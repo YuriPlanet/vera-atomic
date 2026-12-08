@@ -29,6 +29,15 @@ fn u32le(bytes: &[u8], offset: usize) -> Option<u32> {
 
 /// Decode a bounded RIFF/WAVE. Unknown chunks are skipped, including padding.
 pub fn decode_wav(bytes: &[u8]) -> Result<AudioClip, &'static str> {
+    decode_wav_bounded(bytes, MAX_SAMPLES)
+}
+
+/// Decode a music track with a larger, still bounded sample budget.
+pub fn decode_music_wav(bytes: &[u8]) -> Result<AudioClip, &'static str> {
+    decode_wav_bounded(bytes, 16 * 1024 * 1024)
+}
+
+fn decode_wav_bounded(bytes: &[u8], max_samples: usize) -> Result<AudioClip, &'static str> {
     if bytes.len() > 16 * 1024 * 1024
         || bytes.get(..4) != Some(b"RIFF")
         || bytes.get(8..12) != Some(b"WAVE")
@@ -69,7 +78,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<AudioClip, &'static str> {
     let rate = u32le(fmt, 4).ok_or("truncated format")?;
     let block = u16le(fmt, 12).ok_or("truncated format")?;
     let bits = u16le(fmt, 14).ok_or("truncated format")?;
-    decode_raw(data, format, channels, rate, block, bits)
+    decode_raw_bounded(data, format, channels, rate, block, bits, max_samples)
 }
 
 /// Decode raw data described by an IDX entry or WAVE format chunk.
@@ -80,6 +89,18 @@ pub fn decode_raw(
     rate: u32,
     block: u16,
     bits: u16,
+) -> Result<AudioClip, &'static str> {
+    decode_raw_bounded(data, format, channels, rate, block, bits, MAX_SAMPLES)
+}
+
+fn decode_raw_bounded(
+    data: &[u8],
+    format: u16,
+    channels: u16,
+    rate: u32,
+    block: u16,
+    bits: u16,
+    max_samples: usize,
 ) -> Result<AudioClip, &'static str> {
     if !(1..=2).contains(&channels)
         || !(4000..=192000).contains(&rate)
@@ -92,7 +113,7 @@ pub fn decode_raw(
         (1, 8) => {
             if block != channels
                 || !data.len().is_multiple_of(channels as usize)
-                || data.len() > MAX_SAMPLES
+                || data.len() > max_samples
             {
                 return Err("invalid PCM");
             }
@@ -101,7 +122,7 @@ pub fn decode_raw(
         (1, 16) => {
             if block != channels * 2
                 || !data.len().is_multiple_of(usize::from(block))
-                || data.len() / 2 > MAX_SAMPLES
+                || data.len() / 2 > max_samples
             {
                 return Err("invalid PCM");
             }
@@ -113,7 +134,7 @@ pub fn decode_raw(
                     .map(i16::from_le_bytes),
             );
         }
-        (17, 4) => decode_ima(data, channels, block, &mut samples)?,
+        (17, 4) => decode_ima(data, channels, block, &mut samples, max_samples)?,
         _ => return Err("unsupported audio encoding"),
     }
     Ok(AudioClip {
@@ -222,13 +243,14 @@ fn decode_ima(
     channels: u16,
     block: u16,
     out: &mut Vec<i16>,
+    max_samples: usize,
 ) -> Result<(), &'static str> {
     let ch = usize::from(channels);
     let block = usize::from(block);
     if block < 4 * ch || data.is_empty() || (block - 4 * ch) % (4 * ch) != 0 {
         return Err("invalid IMA blocks");
     }
-    if data.len().saturating_mul(2) > MAX_SAMPLES {
+    if data.len().saturating_mul(2) > max_samples {
         return Err("decoded audio too large");
     }
     for bytes in data.chunks(block) {

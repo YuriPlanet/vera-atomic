@@ -208,6 +208,7 @@ impl ConfigFiles {
             .transpose()?)
     }
 
+    #[cfg(test)]
     pub fn visual_config(
         &self,
         rules: &Rules,
@@ -216,6 +217,20 @@ impl ConfigFiles {
         self.visuals
             .as_ref()
             .map(|file| VisualConfig::compile(&file.name, &file.text, rules, symbols))
+            .transpose()
+    }
+
+    pub fn visual_config_for_theater(
+        &self,
+        rules: &Rules,
+        symbols: &Symbols,
+        theater: Option<&str>,
+    ) -> Result<Option<VisualConfig>, crate::ini::IniError> {
+        self.visuals
+            .as_ref()
+            .map(|file| {
+                VisualConfig::compile_for_theater(&file.name, &file.text, rules, symbols, theater)
+            })
             .transpose()
     }
 
@@ -267,6 +282,7 @@ impl ConfigFiles {
 }
 
 pub(super) struct SandboxReload {
+    pub theater: Option<String>,
     pub paths: ConfigPaths,
     pub accepted: ConfigFiles,
     pub scene: Option<SceneFile>,
@@ -390,7 +406,11 @@ impl SandboxReload {
                 let ai = files.ai(&session.host, session.host.symbols())?;
                 session.host.configure_ai(ai)?;
                 if current.recording {
-                    session.host.start_recording()?;
+                    if current.host.recording_is_persistent() {
+                        session.host.start_persistent_recording()?;
+                    } else {
+                        session.host.start_recording()?;
+                    }
                 }
                 session.host.enable_presentation();
                 world = Some(RestartedSandbox {
@@ -433,11 +453,10 @@ impl SandboxReload {
             )?;
         }
         let visuals = if reset || files.visuals != self.accepted.visuals {
-            let config = files.visual_config(host.rules(), names)?;
-            if let (Some(config), Some(plan), Some(scene)) =
-                (&config, &self.retail_plan, &self.scene)
-            {
-                config.validate_damage_stages(&plan.damage_stages(scene, names)?)?;
+            let config =
+                files.visual_config_for_theater(host.rules(), names, self.theater.as_deref())?;
+            if let (Some(config), Some(plan)) = (&config, &self.retail_plan) {
+                config.validate_damage_stages(&plan.damage_stages(names)?)?;
             }
             if reset || config.as_ref() != current.visuals.config() {
                 let bounds = host.map().playable_bounds();
@@ -563,7 +582,7 @@ impl App {
                     .camera
                     .as_ref()
                     .map(|camera| camera.size.map(|value| value as u32)),
-                recording: self.recording,
+                recording: true,
             },
             || -> Result<BoxSource, Box<dyn Error>> { Ok(BoxSource(Box::new(source.clone()))) },
             || -> Result<BoxSource, Box<dyn Error>> {
@@ -634,6 +653,17 @@ impl App {
                     self.overlay.eva
                 },
             );
+            player.set_volume(
+                AudioChannel::Music,
+                if self.overlay.music_muted {
+                    0
+                } else {
+                    self.overlay.music
+                },
+            );
+            if let Some(audio) = &next.audio {
+                player.start_music(audio.config());
+            }
         }
 
         if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {

@@ -6,6 +6,19 @@ use engine_net::MAX_RECORDING_FRAMES;
 use reload::{ConfigPaths, SandboxReload};
 use std::path::{Path, PathBuf};
 
+fn spawn_rate(speed: u8) -> u32 {
+    match speed {
+        0 => 60,
+        1 => 30,
+        2 => 20,
+        _ => 15,
+    }
+}
+
+fn percent(volume: f32) -> u8 {
+    (volume.clamp(0.0, 1.0) * 100.0).round() as u8
+}
+
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() == 1 && args[0] == "--version" {
@@ -28,7 +41,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         println!(
-            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
+            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR | -SPAWN] [--pack DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
         );
         return Ok(());
     }
@@ -41,6 +54,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut record = None;
     let mut scene_file = None;
     let mut asset_dir = None;
+    let mut pack_dir = None;
     let mut config_paths = ConfigPaths::default();
     let mut right_click_orders = false;
     let mut subframe_interpolation = false;
@@ -73,6 +87,16 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             *path = Some(PathBuf::from(
                 args.get(i)
                     .ok_or_else(|| format!("{flag} requires a path"))?,
+            ));
+        } else if is_spawn && args[i] == "--pack" {
+            i += 1;
+            if pack_dir.is_some() {
+                return Err("--pack may only be specified once".into());
+            }
+            pack_dir = Some(PathBuf::from(
+                args.get(i)
+                    .filter(|value| !value.starts_with('-'))
+                    .ok_or("--pack requires a directory")?,
             ));
         } else if args[i] == "--assets" {
             i += 1;
@@ -120,7 +144,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             tps = Some(rate);
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps, --right-click-orders and --subframe-interpolation".into(),
+                "-SPAWN accepts --pack DIR, --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps, --right-click-orders and --subframe-interpolation".into(),
             );
         } else if args[i] == "--presets" {
             i += 1;
@@ -190,6 +214,26 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     if !config_paths.presets.is_empty() && config_paths.rules.is_none() {
         return Err("--presets requires a rules INI".into());
     }
+    let pack_dir = if is_spawn {
+        support::cncnet::discover_pack(pack_dir.as_deref())?
+    } else {
+        None
+    };
+    if let Some(pack) = &pack_dir {
+        for (target, name) in [
+            (&mut config_paths.visuals, "visuals.ini"),
+            (&mut config_paths.audio, "audio.ini"),
+            (&mut config_paths.sidebar, "sidebar.ini"),
+            (&mut config_paths.ui_layout, "ui-layout.ini"),
+            (&mut config_paths.strings, "strings.ini"),
+            (&mut config_paths.hotkeys, "hotkeys.ini"),
+        ] {
+            let path = pack.join(name);
+            if target.is_none() && path.is_file() {
+                *target = Some(path);
+            }
+        }
+    }
     let mut files = config_paths.read()?;
     let hotkeys = files.hotkeys()?;
     let scene = scene_file.as_deref().map(SceneFile::read).transpose()?;
@@ -199,9 +243,28 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             return Err(format!("recording frame count must be 1..={MAX_RECORDING_FRAMES}").into());
         }
     }
+    let mut spawn_audio = None;
+    let mut spawn_colors = None;
+    let mut spawn_inputs = None;
     let (mut session, window_size, art) = if is_spawn {
-        let (config, session, art) = support::cncnet::load_session_with_art(Path::new("."))?;
+        let (config, launch, map) = support::cncnet::read_spawn_inputs(Path::new("."))?;
+        let (config, session, art) = support::cncnet::load_session_with_art_from_inputs(
+            Path::new("."),
+            config,
+            &map,
+            pack_dir.as_deref(),
+        )?;
+        spawn_inputs = Some((launch, map));
         support::cncnet::report(&config, &session);
+        tps = Some(tps.unwrap_or_else(|| spawn_rate(config.speed)));
+        spawn_audio = Some(config.audio);
+        spawn_colors = Some(
+            config
+                .players
+                .iter()
+                .map(|player| player.color)
+                .collect::<Vec<_>>(),
+        );
         (session, config.video, Some(art))
     } else if !legacy {
         let scene = scene.as_ref().ok_or("scenario requires scene.ini")?;
@@ -281,6 +344,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     session.host.configure_ai(ai)?;
     if record.is_some() {
         session.host.start_recording()?;
+    } else {
+        session.host.start_persistent_recording()?;
     }
     session.host.enable_presentation();
     let frame = session.host.snapshot_for(LOCAL_HOUSE, None);
@@ -318,20 +383,38 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             schedule.config(),
         )
     });
+    let levels = spawn_audio.unwrap_or([1.0; 3]).map(percent);
     if let Some(player) = &mut audio_player {
-        let level = if audio_muted { 0 } else { 100 };
-        player.set_volume(crate::presentation::audio::AudioChannel::Effect, level);
-        player.set_volume(crate::presentation::audio::AudioChannel::Eva, level);
+        use crate::presentation::audio::AudioChannel;
+        for (channel, level) in [AudioChannel::Effect, AudioChannel::Eva, AudioChannel::Music]
+            .into_iter()
+            .zip(levels)
+        {
+            player.set_volume(channel, if audio_muted { 0 } else { level });
+        }
+        if let Some(audio) = &audio {
+            player.start_music(audio.config());
+        }
     }
+    let mut overlay = overlay::Overlay::new(overlay::ClockPolicy::Local, audio_muted);
+    overlay.fx = levels[0];
+    overlay.eva = levels[1];
+    overlay.music = levels[2];
     let bounds = session.host.map().playable_bounds();
     let mut visuals = match (
-        files.visual_config(session.host.rules(), session.host.symbols())?,
+        files.visual_config_for_theater(
+            session.host.rules(),
+            session.host.symbols(),
+            art.as_ref().map(|art| art.theater.as_str()),
+        )?,
         &art,
     ) {
-        (Some(config), Some(art)) => {
-            if let (Some(plan), Some(scene)) = (session.retail_plan(), scene.as_ref()) {
-                config
-                    .validate_damage_stages(&plan.damage_stages(scene, session.host.symbols())?)?;
+        (Some(mut config), Some(art)) => {
+            if let Some(colors) = &spawn_colors {
+                config.apply_house_color_indices(colors);
+            }
+            if let Some(plan) = session.retail_plan() {
+                config.validate_damage_stages(&plan.damage_stages(session.host.symbols())?)?;
             }
             SceneVisuals::load(config, art.source(), bounds)?
         }
@@ -380,6 +463,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         Default::default()
     };
     let reload = (!is_spawn).then(|| SandboxReload {
+        theater: art.as_ref().map(|art| art.theater.clone()),
         sources,
         retail_plan: session.retail_plan(),
         paths: config_paths,
@@ -400,7 +484,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         audio,
         audio_player,
         audio_feedback,
-        overlay: overlay::Overlay::new(overlay::ClockPolicy::Local, audio_muted),
+        overlay,
         audio_started: 0,
         audio_dropped: 0,
         visuals,
@@ -432,7 +516,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         formation_key: None,
         formation_locks: Default::default(),
         controls: Default::default(),
-        center_on_observer: scene_file.is_some(),
+        center_on_observer: scene_file.is_some() || is_spawn,
+        debug_overlay: false,
+        spawn_inputs,
+        bug_report_pending: false,
         tactical_mode: None,
         shift: false,
         control: false,
@@ -499,4 +586,18 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cncnet_speed_and_audio_levels_are_client_only() {
+        assert_eq!(
+            (0..=6).map(spawn_rate).collect::<Vec<_>>(),
+            [60, 30, 20, 15, 15, 15, 15]
+        );
+        assert_eq!([0.0, 0.5, 1.0].map(percent), [0, 50, 100]);
+    }
 }

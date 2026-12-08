@@ -37,7 +37,9 @@ pub use rule_compiler::{
     WeightedChoiceDef, WeightedChoiceId,
 };
 pub use rule_compiler::{FogMode, FogOfWarDef};
-pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
+pub use rule_compiler::{
+    IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers, is_rule_section_kind,
+};
 pub use rule_sources::RuleSources;
 pub type EventKind = EventOp;
 pub type Condition = ConditionOp;

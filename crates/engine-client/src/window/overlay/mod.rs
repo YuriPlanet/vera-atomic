@@ -60,8 +60,10 @@ pub(super) struct Overlay {
     pub policy: ClockPolicy,
     pub fx: u8,
     pub eva: u8,
+    pub music: u8,
     pub fx_muted: bool,
     pub eva_muted: bool,
+    pub music_muted: bool,
     pub help: bool,
 }
 
@@ -72,8 +74,10 @@ impl Overlay {
             policy,
             fx: 100,
             eva: 100,
+            music: 100,
             fx_muted: muted,
             eva_muted: muted,
+            music_muted: muted,
             help: false,
         }
     }
@@ -161,6 +165,14 @@ impl super::App {
                     0
                 } else {
                     self.overlay.eva
+                },
+            );
+            player.set_volume(
+                AudioChannel::Music,
+                if self.overlay.music_muted {
+                    0
+                } else {
+                    self.overlay.music
                 },
             );
         }

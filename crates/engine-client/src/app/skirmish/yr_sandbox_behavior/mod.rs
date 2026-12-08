@@ -749,3 +749,5 @@ fn trees_receive_player_fire_but_only_flammable_tree_keeps_burning() {
         }
     }
 }
+
+mod skirmish_pack_tests;

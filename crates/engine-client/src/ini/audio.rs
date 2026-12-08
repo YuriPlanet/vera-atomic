@@ -94,12 +94,14 @@ impl AudioConfig {
         let mut cues = Vec::new();
         let mut events = Vec::new();
         let mut animations = Vec::new();
+        let mut startup_music = None;
         let mut all_sections = sections(source, text, MAX_SECTIONS)?;
         all_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         for section in all_sections {
             let name = section.name.clone();
             let mut reader = Reader { source, section };
             if name == "Audio" {
+                startup_music = reader.section.fields.remove("StartupMusic");
                 config.effect_limit = reader.number("Limit", Some(config.effect_limit), 1..=256)?;
                 config.eva_queue = reader.number("EVAQueue", Some(config.eva_queue), 0..=64)?;
                 if let Some((line, name)) = reader.section.fields.remove("PowerCounter") {
@@ -143,6 +145,20 @@ impl AudioConfig {
             reader.finish()?;
         }
 
+        if let Some((line, name)) = startup_music {
+            let id = definitions.get(&name).copied().ok_or_else(|| {
+                diagnostic(source, "Audio", line, format!("unknown sound {name}"))
+            })?;
+            if config.sounds[id as usize].channel != AudioChannel::Music {
+                return Err(diagnostic(
+                    source,
+                    "Audio",
+                    line,
+                    "StartupMusic must use Channel=Music",
+                ));
+            }
+            config.startup_music = Some(id);
+        }
         for mut reader in cues {
             let name = &reader.section.name["Cue:".len()..];
             let key = cue_key(name, symbols).ok_or_else(|| {
@@ -294,7 +310,11 @@ fn read_sound(reader: &mut Reader<'_>) -> Result<AudioSound, IniError> {
         channel: reader.choice(
             "Channel",
             AudioChannel::Effect,
-            &[("Effect", AudioChannel::Effect), ("EVA", AudioChannel::Eva)],
+            &[
+                ("Effect", AudioChannel::Effect),
+                ("EVA", AudioChannel::Eva),
+                ("Music", AudioChannel::Music),
+            ],
         )?,
         duration: reader.number("Duration", None, 1..=u16::MAX)?,
         limit: reader.number("Limit", Some(1), 1..=256)?,
@@ -343,6 +363,24 @@ mod tests {
 
     const AUDIO: &str = include_str!("../../tests/fixtures/skirmish-regression/audio.ini");
     const RULES: &str = include_str!("../../tests/fixtures/skirmish-regression/rules.ini");
+
+    #[test]
+    fn startup_music_resolves_and_requires_a_music_channel() {
+        let symbols = compile_ini("rules.ini", "").unwrap().symbols;
+        let config = AudioConfig::compile("audio.ini", "[Audio]\nStartupMusic=Theme\n[Sound:Theme]\nAsset=theme.aud\nChannel=Music\nDuration=1\n", &symbols).unwrap();
+        assert_eq!(config.startup_music, Some(0));
+        assert!(
+            AudioConfig::compile(
+                "audio.ini",
+                "[Audio]\nStartupMusic=Theme\n[Sound:Theme]\nAsset=theme.aud\nDuration=1\n",
+                &symbols
+            )
+            .is_err()
+        );
+        assert!(
+            AudioConfig::compile("audio.ini", "[Audio]\nStartupMusic=Missing\n", &symbols).is_err()
+        );
+    }
 
     #[test]
     fn authored_tag_edges_drive_audio_without_replaying_unseen_history() {

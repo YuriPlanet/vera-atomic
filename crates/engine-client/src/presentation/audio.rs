@@ -14,6 +14,7 @@ pub(crate) mod movement;
 pub enum AudioChannel {
     Effect,
     Eva,
+    Music,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -81,6 +82,7 @@ pub struct AudioConfig {
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
     pub(crate) animation_sounds: BTreeMap<String, (Option<u32>, Option<u32>)>,
+    pub(crate) startup_music: Option<u32>,
 }
 
 impl Default for AudioConfig {
@@ -95,6 +97,7 @@ impl Default for AudioConfig {
             power_counter: None,
             power_demand_counter: None,
             animation_sounds: BTreeMap::new(),
+            startup_music: None,
         }
     }
 }
@@ -346,7 +349,7 @@ impl AudioScheduler {
             return;
         }
         match sound.channel {
-            AudioChannel::Effect
+            AudioChannel::Effect | AudioChannel::Music
                 if state.playing < sound.limit
                     && self.effects.len() < usize::from(self.config.effect_limit) =>
             {
@@ -354,7 +357,7 @@ impl AudioScheduler {
                 self.sounds[index].playing += 1;
                 self.effects.push(voice);
             }
-            AudioChannel::Effect => output.dropped += 1,
+            AudioChannel::Effect | AudioChannel::Music => output.dropped += 1,
             AudioChannel::Eva => self.enqueue_eva(trigger, output),
         }
     }

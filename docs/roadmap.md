@@ -2,6 +2,13 @@
 
 > **规则与回放格式**：**Rules V39 / State Hash V50 / Replay V50**（S3-0） · 更新于 2026 年 12 月 8 日。
 
+## S3-T CnCNet 自选图与局内诊断
+
+- 单人 `-SPAWN` 从 Atomic Pack 装配初始阵营、资金和部队，复用 `RetailPlan` 投影已配置的零售地图对象。窗口根据地图战区选择 `AssetProfile`，从本地出生点开始。规则、状态哈希和录像沿用 V39 / V50 / V50。
+- `F4` 在局内查看当前选中单位路径、驾驶弧线、目标格和附近占格。`F9` 保存画面、编译规则与可供无头复验的现场录像。真人手测走 CnCNet 自选图，`yr-sandbox` 保留为原语回归与单点实验。 [五档测试与现场包复现](reference/cncnet-and-testing.md)
+- 本地无头使用官方 CnCNet 生成的 Anytown 输入，验证明文与运行规则包得到相同的地图和规则指纹。`movement-lifecycle` 与 `combat` 各重录 500 帧，1、4、8 worker 的文件逐字节匹配 S3-0 对应基线。离屏与正版素材门禁单独执行，真人窗口自选图按清单交接验收。 [两分钟手测](manual/01-quickstart.md#cncnet-自选图手测)
+- 表现参考以 `vera-mod-base` 为准。`src/app/frontend/cncnet_spawn.rs` 读取 `Scenario` 和存储速度，`src/sim/game_options.rs` 保留 `0` 最快的索引顺序。Atomic 把索引映射到窗口 Pacer。`src/app/presentation/render/build_instances.rs` 调用 `src/app/diagnostics/debug_overlays.rs`，仅画选中对象的剩余路径和目标格，Atomic 复用既有世界叠层几何并增加弧线与占格标记。`src/assets/asset_manager.rs` 按战区激活资产，`src/asset_tools/palette_production.rs` 区分六战区单位色板。验收分别检查启动装配、色板选择和局内诊断，实际手感以真人 `playtest` 为准。
+
 ## S3-0 地面寻路与驾驶
 
 - `Euclidean` 按格距给出几何优先级。`Octile` 按正交和对角步价估算剩余成本。默认步价对斜向格给予较低成本，因此欧氏估计可能超过低价斜线的实际费用。方向平局和转向费用以整数处理，非零转向费用区分到达同格时的入射方向。跨面搜索遇可能缩短几何距离的对角链接时使用切比雪夫下界。
@@ -13,7 +20,7 @@
 - 32 玩家 × 20,000 实体的混战与迷雾各采集 500 帧。两个平台的 1、4、8 worker、观察开关、串行对照及 RuntimePack 共 52 组哈希按场景逐字节一致，末帧分别为 `dbeba71d3d672a2a` 与 `dcbd10f02db45fd0`。默认 4 worker 的无观察混战步进 P95，在 Linux 由 21.75 ms 变为 20.88 ms，在 Windows 由 22.31 ms 变为 19.03 ms。Windows 8 worker 混战平均帧耗由 12.40 ms 变为 13.81 ms。这些是两次工作流的样本。 [S3-0 首轮规模产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48036815990) · [V1-2 对照产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48020931329)
 > **相关入口**：[文档总索引](README.md) · [总规格书](atomic-engine-spec.md) · [INI 说明书](manual/01-quickstart.md) · [历史版本与规模归档](archive/release-history.md)
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`export`、`bench`、`spawn` 命令。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`export`、`bench`、`spawn` 命令。无头和离屏门禁验证逻辑与渲染输出，真人窗口手感、设备音频和实机表现列入 [CnCNet 手测](manual/01-quickstart.md#cncnet-自选图手测)。
 
 ---
 

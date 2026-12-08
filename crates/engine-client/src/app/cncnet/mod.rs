@@ -47,12 +47,10 @@ fn ini(text: &str, source: &str) -> io::Result<Sections> {
                 .ok_or_else(|| error(format!("{source}:{}: invalid section", i + 1)))?
                 .trim()
                 .to_ascii_lowercase();
-            if name.is_empty() || sections.insert(name.clone(), BTreeMap::new()).is_some() {
-                return Err(error(format!(
-                    "{source}:{}: duplicate or empty section",
-                    i + 1
-                )));
+            if name.is_empty() {
+                return Err(error(format!("{source}:{}: empty section", i + 1)));
             }
+            sections.entry(name.clone()).or_default();
             current = name;
         } else {
             let (key, value) = entry
@@ -62,9 +60,10 @@ fn ini(text: &str, source: &str) -> io::Result<Sections> {
             let section = sections
                 .get_mut(&current)
                 .ok_or_else(|| error(format!("{source}:{}: key outside section", i + 1)))?;
-            if key.is_empty() || section.insert(key, value.trim().to_owned()).is_some() {
-                return Err(error(format!("{source}:{}: duplicate or empty key", i + 1)));
+            if key.is_empty() {
+                return Err(error(format!("{source}:{}: empty key", i + 1)));
             }
+            section.insert(key, value.trim().to_owned());
         }
     }
     Ok(sections)
@@ -111,17 +110,30 @@ fn bounded_read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 pub fn read(directory: &Path) -> io::Result<(MatchConfig, Vec<u8>)> {
+    let (config, _, map) = read_spawn_inputs(directory)?;
+    Ok((config, map))
+}
+
+/// Capture the exact launcher inputs before parsing for diagnostics and replay bundles.
+pub fn read_spawn_inputs(directory: &Path) -> io::Result<(MatchConfig, Vec<u8>, Vec<u8>)> {
     let launch = bounded_read(&directory.join("spawn.ini"), 1024 * 1024)?;
-    let launch = std::str::from_utf8(&launch).map_err(|_| error("spawn.ini must be UTF-8"))?;
     let settings_path = directory.join("RA2MD.INI");
     let video = match bounded_read(&settings_path, 1024 * 1024) {
-        Ok(v) => String::from_utf8(v).map_err(|_| error("RA2MD.INI must be UTF-8"))?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Ok(v) => v,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
-    let config = parse(launch, &video)?;
-    let map = bounded_read(&directory.join(&config.scenario), 16 * 1024 * 1024)?;
-    Ok((config, map))
+    let config = parse(
+        &String::from_utf8_lossy(&launch),
+        &String::from_utf8_lossy(&video),
+    )?;
+    let launch_dir = directory.canonicalize()?;
+    let map_path = launch_dir.join(&config.scenario).canonicalize()?;
+    if map_path.parent() != Some(launch_dir.as_path()) {
+        return Err(error("[Settings] Scenario must resolve beside spawn.ini"));
+    }
+    let map = bounded_read(&map_path, 16 * 1024 * 1024)?;
+    Ok((config, launch, map))
 }
 pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
     let s = ini(launch, "spawn.ini")?;
@@ -134,14 +146,17 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
     {
         return Err(error("network launches require CnCNet L2"));
     }
-    for key in [
-        "issingleplayer",
-        "forcesingleplayer",
-        "forcemultiplayer",
-        "loadsavegame",
-        "isspectator",
-        "ra2mode",
-    ] {
+    if get(&s, "settings", "campaignid").is_some()
+        || (flag(&s, "settings", "issingleplayer", false)?
+            && ["difficultymodehuman", "difficultymodecomputer"]
+                .iter()
+                .any(|key| get(&s, "settings", key).is_some()))
+    {
+        return Err(error(
+            "campaign launches are not supported by this skirmish entry",
+        ));
+    }
+    for key in ["forcemultiplayer", "loadsavegame", "isspectator", "ra2mode"] {
         if flag(&s, "settings", key, false)? {
             return Err(error(format!(
                 "[Settings] {key} is not supported by this scene baseline"
@@ -150,6 +165,9 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
     }
     if let Some(rows) = s.get("isspectator") {
         for key in rows.keys() {
+            if !key.starts_with("multi") {
+                continue;
+            }
             let slot = key
                 .strip_prefix("multi")
                 .and_then(|v| v.parse::<usize>().ok())
@@ -165,10 +183,10 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             }
         }
     }
-    let raw =
-        get(&s, "settings", "scenario").ok_or_else(|| error("[Settings] Scenario is required"))?;
+    let raw = get(&s, "settings", "scenario").unwrap_or("spawnmap.ini");
     let scenario = PathBuf::from(raw);
-    if scenario.components().count() != 1
+    if raw.contains([':', '/', '\\'])
+        || scenario.components().count() != 1
         || !matches!(scenario.components().next(), Some(Component::Normal(_)))
     {
         return Err(error(
@@ -195,6 +213,9 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         .contains(&section.as_str())
         {
             for key in rows.keys() {
+                if !key.starts_with("multi") {
+                    continue;
+                }
                 let slot = key
                     .strip_prefix("multi")
                     .and_then(|v| v.parse::<usize>().ok())
@@ -224,16 +245,6 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
                 team: None,
                 ai: Some(ai as u8),
             });
-        } else if [
-            "housecountries",
-            "housecolors",
-            "spawnlocations",
-            "houseteams",
-        ]
-        .iter()
-        .any(|sec| get(&s, sec, &key).is_some())
-        {
-            return Err(error(format!("inactive {key} has slot options")));
         }
     }
     if players.len() != ai_count + 1 {
@@ -291,7 +302,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
                 ]
                 .contains(&key.as_str())
                 {
-                    return Err(error(format!("[{section}] invalid key {key}")));
+                    continue;
                 }
                 let target = raw
                     .parse::<usize>()
@@ -391,6 +402,36 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
                     unconsumed.push(format!("[Settings] {key}"));
                 }
             }
+        } else if [
+            "househandicaps",
+            "housecountries",
+            "housecolors",
+            "spawnlocations",
+            "houseteams",
+            "isspectator",
+        ]
+        .contains(&section.as_str())
+        {
+            for key in rows.keys().filter(|key| !key.starts_with("multi")) {
+                unconsumed.push(format!("[{section}] {key}"));
+            }
+        } else if section.starts_with("multi") && section.ends_with("_alliances") {
+            for key in rows.keys() {
+                if ![
+                    "houseallyone",
+                    "houseallytwo",
+                    "houseallythree",
+                    "houseallyfour",
+                    "houseallyfive",
+                    "houseallysix",
+                    "houseallyseven",
+                    "houseallyeight",
+                ]
+                .contains(&key.as_str())
+                {
+                    unconsumed.push(format!("[{section}] {key}"));
+                }
+            }
         } else if ![
             "househandicaps",
             "housecountries",
@@ -406,6 +447,16 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         }
     }
     let prefs = ini(preferences, "RA2MD.INI")?;
+    for (section, rows) in &prefs {
+        for key in rows.keys() {
+            if !(section == "video" && ["screenwidth", "screenheight"].contains(&key.as_str())
+                || section == "audio"
+                    && ["soundvolume", "voicevolume", "scorevolume"].contains(&key.as_str()))
+            {
+                unconsumed.push(format!("RA2MD.INI [{section}] {key}"));
+            }
+        }
+    }
     let width = number(&prefs, "video", "screenwidth", 1280, 320, 16384)? as u32;
     let height = number(&prefs, "video", "screenheight", 800, 200, 16384)? as u32;
     let mut audio = [1.0; 3];
@@ -440,16 +491,38 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
 pub fn load_session(
     directory: &Path,
 ) -> Result<(MatchConfig, crate::app::session::ScenarioSession), Box<dyn std::error::Error>> {
-    load_session_with_asset_root(directory, std::env::var_os("VERA_ASSET_ROOT"))
+    load_session_with_pack(directory, discover_pack(None)?.as_deref())
 }
 
+pub fn load_session_with_pack(
+    directory: &Path,
+    pack: Option<&Path>,
+) -> Result<(MatchConfig, crate::app::session::ScenarioSession), Box<dyn std::error::Error>> {
+    let (config, session, ()) = assemble_session(
+        directory,
+        std::env::var_os("VERA_ASSET_ROOT"),
+        pack,
+        |root, name, bytes, options| {
+            if pack.is_some() {
+                crate::app::retail::load_scenario_bytes(root, name, bytes, options)
+            } else {
+                crate::app::retail::load_map_bytes(root, name, bytes)
+            }
+            .map(|map| (map, ()))
+        },
+    )?;
+    Ok((config, session))
+}
+
+#[cfg(test)]
 fn load_session_with_asset_root(
     directory: &Path,
     configured: Option<OsString>,
 ) -> Result<(MatchConfig, crate::app::session::ScenarioSession), Box<dyn std::error::Error>> {
-    let (config, session, ()) = assemble_session(directory, configured, |root, name, bytes| {
-        crate::app::retail::load_map_bytes(root, name, bytes).map(|map| (map, ()))
-    })?;
+    let (config, session, ()) =
+        assemble_session(directory, configured, None, |root, name, bytes, _| {
+            crate::app::retail::load_map_bytes(root, name, bytes).map(|map| (map, ()))
+        })?;
     Ok((config, session))
 }
 
@@ -463,26 +536,103 @@ pub fn load_session_with_art(
     ),
     Box<dyn std::error::Error>,
 > {
-    assemble_session(
+    load_session_with_art_and_pack(directory, discover_pack(None)?.as_deref())
+}
+
+pub fn load_session_with_art_and_pack(
+    directory: &Path,
+    pack: Option<&Path>,
+) -> Result<
+    (
+        MatchConfig,
+        crate::app::session::ScenarioSession,
+        crate::app::retail::RetailArt,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let (config, _, bytes) = read_spawn_inputs(directory)?;
+    load_session_with_art_from_inputs(directory, config, &bytes, pack)
+}
+
+pub fn load_session_with_art_from_inputs(
+    directory: &Path,
+    config: MatchConfig,
+    bytes: &[u8],
+    pack: Option<&Path>,
+) -> Result<
+    (
+        MatchConfig,
+        crate::app::session::ScenarioSession,
+        crate::app::retail::RetailArt,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    assemble_captured(
         directory,
         std::env::var_os("VERA_ASSET_ROOT"),
-        crate::app::retail::load_map_bytes_with_art,
+        config,
+        bytes,
+        pack,
+        |root, name, bytes, options| {
+            if pack.is_some() {
+                crate::app::retail::load_scenario_bytes_with_art(root, name, bytes, options)
+            } else {
+                crate::app::retail::load_map_bytes_with_art(root, name, bytes)
+            }
+        },
     )
 }
 
 fn assemble_session<T>(
     directory: &Path,
     configured: Option<OsString>,
+    pack: Option<&Path>,
     load_map: impl FnOnce(
         &Path,
         &str,
         &[u8],
+        &engine_map::retail::ProjectionOptions,
+    ) -> Result<(engine_map::retail::LoadedMap, T), engine_map::MapError>,
+) -> Result<(MatchConfig, crate::app::session::ScenarioSession, T), Box<dyn std::error::Error>> {
+    let (config, bytes) = read(directory)?;
+    assemble_captured(directory, configured, config, &bytes, pack, load_map)
+}
+
+fn assemble_captured<T>(
+    directory: &Path,
+    configured: Option<OsString>,
+    config: MatchConfig,
+    bytes: &[u8],
+    pack: Option<&Path>,
+    load_map: impl FnOnce(
+        &Path,
+        &str,
+        &[u8],
+        &engine_map::retail::ProjectionOptions,
     ) -> Result<(engine_map::retail::LoadedMap, T), engine_map::MapError>,
 ) -> Result<(MatchConfig, crate::app::session::ScenarioSession, T), Box<dyn std::error::Error>> {
     let asset_root = asset_root(directory, configured)?;
-    let (config, bytes) = read(directory)?;
-    let (imported, art) = load_map(&asset_root, &config.scenario.to_string_lossy(), &bytes)?;
-    let session = crate::app::session::ScenarioSession::from_match(imported.map, &config, &bytes)?;
+    let parts = map::extract(bytes)?;
+    let pack = pack
+        .map(|path| pack::Pack::read(path, &parts.typed_layer, config.players.len() as u32))
+        .transpose()?;
+    let options = pack
+        .as_ref()
+        .and_then(|p| p.retail.as_ref())
+        .map_or_else(engine_map::retail::ProjectionOptions::default, |r| {
+            r.projection()
+        });
+    let (imported, art) = load_map(
+        &asset_root,
+        &config.scenario.to_string_lossy(),
+        bytes,
+        &options,
+    )?;
+    let session = if let Some(pack) = pack {
+        crate::app::session::ScenarioSession::from_spawn_pack(imported, &config, &parts, pack)?
+    } else {
+        crate::app::session::ScenarioSession::from_match(imported.map, &config, bytes)?
+    };
     Ok((config, session, art))
 }
 
@@ -500,19 +650,16 @@ fn asset_root(directory: &Path, configured: Option<OsString>) -> io::Result<Path
 pub fn report(config: &MatchConfig, session: &crate::app::session::ScenarioSession) {
     let (rules, map) = session.host.scenario_fingerprints();
     println!(
-        "spawn baseline: map={map:016x} rules={rules:016x} houses={} scout_per_house=1",
+        "spawn check: map={map:016x} rules={rules:016x} active_players={}",
         config.players.len()
     );
     println!(
-        "spawn baseline: credits={} unit_count={} speed={} seed={} and {} mode switches are retained but not executed",
+        "spawn check: credits={} unit_count={} speed={} seed={} mode_switches={}",
         config.credits,
         config.unit_count,
         config.speed,
         config.seed,
         config.switches.len()
-    );
-    println!(
-        "spawn baseline: AI, economy, legacy gameplay rules, mission triggers, colors and audio are not executed"
     );
     if !config.unconsumed.is_empty() {
         println!(
@@ -523,126 +670,8 @@ pub fn report(config: &MatchConfig, session: &crate::app::session::ScenarioSessi
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    const INPUT: &str = "[Settings]\nScenario=spawnmap.ini\nSide=0\nColor=2\nAIPlayers=2\nSeed=-2147483648\n[HouseHandicaps]\nMulti2=0\nMulti3=2\n[HouseCountries]\nMulti2=8\nMulti3=9\n[HouseColors]\nMulti2=1\nMulti3=5\n[SpawnLocations]\nMulti1=3\nMulti2=0\n[Multi1_Alliances]\nHouseAllyOne=1\n[Multi2_Alliances]\nHouseAllyOne=0\n";
-    #[test]
-    fn asset_root_is_explicit_and_defaults_to_launch_directory() {
-        let launch = std::env::current_dir().unwrap().join("launch");
-        let assets = std::env::current_dir().unwrap().join("assets");
-        assert_eq!(asset_root(&launch, None).unwrap(), launch);
-        assert_eq!(
-            asset_root(&launch, Some(assets.clone().into_os_string())).unwrap(),
-            assets
-        );
-        assert!(asset_root(&launch, Some(OsString::new())).is_err());
-        assert!(asset_root(&launch, Some(OsString::from("relative"))).is_err());
-    }
-    #[test]
-    fn session_reads_launch_from_client_and_assets_from_configured_root() {
-        let launch = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cncnet-l1");
-        let missing = launch.join("missing-asset-root");
-        let error = match load_session_with_asset_root(&launch, Some(missing.into_os_string())) {
-            Ok(_) => panic!("missing asset root was accepted"),
-            Err(error) => error,
-        };
-        assert!(
-            error.to_string().starts_with("asset directory [source]"),
-            "{error}"
-        );
-        let error = match load_session_with_asset_root(&launch, None) {
-            Ok(_) => panic!("fixture has no retail archives"),
-            Err(error) => error,
-        };
-        assert!(
-            error.to_string().starts_with("ra2md.mix [source]"),
-            "{error}"
-        );
-    }
-    #[test]
-    fn parses_client_slots_and_reciprocal_teams() {
-        let config = parse(
-            INPUT,
-            "[Video]\nScreenWidth=1024\nScreenHeight=768\n[Audio]\nSoundVolume=0.5\n",
-        )
-        .unwrap();
-        assert_eq!(config.players.len(), 3);
-        assert_eq!(config.seed, 0x80000000);
-        assert_eq!(config.players[0].start, Some(3));
-        assert_eq!(config.players[1].start, Some(0));
-        assert_eq!(config.players[0].team, config.players[1].team);
-        assert_eq!(config.players[2].team, None);
-        assert_eq!(config.video, [1024, 768]);
-        assert_eq!(config.audio[0], 0.5);
-    }
-    #[test]
-    fn spectator_section_is_parsed_independently_and_rejected() {
-        let base = "[Settings]\nScenario=spawnmap.ini\n";
-        for section in [
-            "[IsSpectator]\nMulti1=True\n",
-            "[IsSpectator]\nMulti32=Yes\n",
-            "[IsSpectator]\nMulti1=maybe\n",
-            "[IsSpectator]\nMulti01=False\n",
-            "[IsSpectator]\nMulti33=False\n",
-        ] {
-            assert!(
-                parse(&(base.to_owned() + section), "").is_err(),
-                "accepted {section}"
-            );
-        }
-        let config = parse(&(base.to_owned() + "[IsSpectator]\nMulti1=False\n"), "").unwrap();
-        assert!(!config.unconsumed.iter().any(|v| v == "[isspectator]"));
-    }
-    #[test]
-    fn rejects_stale_out_of_bounds_and_invalid() {
-        for input in [
-            INPUT.replace("AIPlayers=2", "AIPlayers=3"),
-            INPUT.replace("Multi3=2", "Multi33=2"),
-            INPUT.replace("Scenario=spawnmap.ini", "Scenario=../spawnmap.ini"),
-            INPUT.replace("Multi2=0\n[Multi1", "Multi2=3\n[Multi1"),
-            INPUT.replace("PlayerCount=1", "PlayerCount=2") + "\n[Other1]\nName=x\n",
-            INPUT.replace("HouseAllyOne=0", "HouseAllyOne=2"),
-            INPUT.replace("AIPlayers=2", "AIPlayers=bogus"),
-        ] {
-            assert!(parse(&input, "").is_err(), "accepted: {input}");
-        }
-        assert!(parse(INPUT, "[Audio]\nSoundVolume=NaN\n").is_err());
-        assert!(parse(&(INPUT.to_owned() + "\n[Settings]\nName=duplicate\n"), "").is_err());
-    }
-    #[test]
-    fn captures_only_map_beside_launch_and_keeps_its_bytes() {
-        let root = std::env::temp_dir().join(format!("vera-cncnet-test-{}", std::process::id()));
-        let client = root.join("client");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::create_dir(&client).unwrap();
-        std::fs::write(root.join("spawnmap.ini"), b"stale").unwrap();
-        std::fs::write(
-            client.join("spawn.ini"),
-            b"[Settings]\nScenario=spawnmap.ini\n",
-        )
-        .unwrap();
-        assert!(read(&client).is_err());
-        std::fs::write(client.join("spawnmap.ini"), b"fresh").unwrap();
-        let (_, captured) = read(&client).unwrap();
-        std::fs::write(client.join("spawnmap.ini"), b"changed").unwrap();
-        assert_eq!(captured, b"fresh");
-        std::fs::remove_file(client.join("spawn.ini")).unwrap();
-        std::fs::remove_file(client.join("spawnmap.ini")).unwrap();
-        std::fs::remove_file(root.join("spawnmap.ini")).unwrap();
-        std::fs::remove_dir(client).unwrap();
-        std::fs::remove_dir(root).unwrap();
-    }
-    #[test]
-    fn supports_32_and_refuses_33_slots() {
-        let mut input =
-            String::from("[Settings]\nScenario=map.ini\nAIPlayers=31\n[HouseHandicaps]\n");
-        for i in 2..=32 {
-            input.push_str(&format!("Multi{i}=1\n"));
-        }
-        assert_eq!(parse(&input, "").unwrap().players.len(), 32);
-        input.push_str("Multi33=1\n");
-        assert!(parse(&input, "").is_err());
-    }
-}
+mod tests;
 
-pub(crate) mod map;
+pub mod map;
+pub(crate) mod pack;
+pub use pack::discover_pack;

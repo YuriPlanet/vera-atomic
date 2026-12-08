@@ -22,16 +22,51 @@ impl VisualConfig {
         rules: &Rules,
         symbols: &Symbols,
     ) -> Result<Self, IniError> {
+        Self::compile_for_theater(source, text, rules, symbols, None)
+    }
+
+    /// Compile presentation assets using the selected map's theater.
+    pub fn compile_for_theater(
+        source: &str,
+        text: &str,
+        rules: &Rules,
+        symbols: &Symbols,
+        theater: Option<&str>,
+    ) -> Result<Self, IniError> {
         if text.len() > MAX_CONFIG_BYTES {
             return Err(error(source, "", 0, "visual INI exceeds size limit"));
         }
-        let (animation_sections, sections): (Vec<_>, Vec<_>) =
+        let (discovery_sections, mut sections): (Vec<_>, Vec<_>) =
             ini::sections(source, text, usize::MAX)?
                 .into_iter()
                 .partition(|entry| {
-                    entry.name.starts_with("Animation:")
-                        || entry.name.starts_with("AnimationBinding:")
+                    entry.name == "VisualAssets" || entry.name.starts_with("AssetProfile:")
                 });
+        let asset_profile = super::discovery::compile(source, discovery_sections, theater)?;
+        for entry in &mut sections {
+            for key in ["Palette", "Image"] {
+                if let Some((line, value)) = entry.fields.get_mut(key)
+                    && (value.contains("{ext}") || value.contains("{theater}"))
+                {
+                    let ext = asset_profile
+                        .as_ref()
+                        .and_then(|profile| profile.extension())
+                        .ok_or_else(|| {
+                            error(
+                                source,
+                                &entry.name,
+                                *line,
+                                "asset placeholders require a profile Extension",
+                            )
+                        })?;
+                    *value = value.replace("{ext}", ext).replace("{theater}", ext);
+                }
+            }
+        }
+        let (animation_sections, sections): (Vec<_>, Vec<_>) =
+            sections.into_iter().partition(|entry| {
+                entry.name.starts_with("Animation:") || entry.name.starts_with("AnimationBinding:")
+            });
         let animations = super::animations::compile(source, animation_sections, rules, symbols)?;
         let (terrain_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
@@ -46,11 +81,7 @@ impl VisualConfig {
             .partition(|entry| entry.name.starts_with("StateTint:"));
         state_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let state_styles = super::state_tint::compile(source, state_sections, rules, symbols)?;
-        let (discovery_sections, mut sections): (Vec<_>, Vec<_>) =
-            sections.into_iter().partition(|entry| {
-                entry.name == "VisualAssets" || entry.name.starts_with("AssetProfile:")
-            });
-        let asset_profile = super::discovery::compile(source, discovery_sections)?;
+        let mut sections = sections;
         let rank = |name: &str| {
             if name.starts_with("Sequence:") {
                 0

@@ -34,6 +34,8 @@ pub struct SessionHost {
     terrain: TerrainPacket,
     input_templates: Vec<input::TemplateCapabilities>,
     capture: Option<Recorder>,
+    persistent_capture: bool,
+    capture_truncated: bool,
     controller: Option<ai::Controller>,
 }
 
@@ -98,6 +100,8 @@ impl SessionHost {
             terrain,
             input_templates,
             capture: None,
+            persistent_capture: false,
+            capture_truncated: false,
             controller: None,
         })
     }
@@ -214,7 +218,16 @@ impl SessionHost {
             Some(ai) => ai.commands(commands, &self.sim, &self.rules, &self.map),
             None => commands,
         };
-        let receipt = if let Some(capture) = &mut self.capture {
+        if self.persistent_capture
+            && !self.capture_truncated
+            && let Some(capture) = &self.capture
+            && !capture.can_record(commands)?
+        {
+            self.capture_truncated = true;
+        }
+        let receipt = if let Some(capture) = &mut self.capture
+            && !self.capture_truncated
+        {
             if RECEIPT && has_human_command {
                 capture.step_with_ability_receipt(&mut self.sim, commands)?
             } else {
@@ -264,14 +277,47 @@ impl SessionHost {
             self.initial_scene.clone(),
             self.setup.clone(),
         )?);
+        self.persistent_capture = false;
+        self.capture_truncated = false;
         Ok(())
     }
 
+    /// Start background recording, allowing play to continue if V50 limits are reached.
+    pub fn start_persistent_recording(&mut self) -> io::Result<()> {
+        self.start_recording()?;
+        self.persistent_capture = true;
+        Ok(())
+    }
+
+    /// Preserve the active recording policy when a sandbox is restarted.
+    #[cfg(feature = "window")]
+    pub(crate) fn recording_is_persistent(&self) -> bool {
+        self.capture.is_some() && self.persistent_capture
+    }
+
     pub fn finish_recording(&mut self) -> io::Result<Replay> {
+        if self.capture_truncated {
+            return Err(io::Error::other(
+                "recording exceeded V50 limits and no longer covers the current frame",
+            ));
+        }
         self.capture
             .take()
             .ok_or_else(|| io::Error::other("no active recording"))?
             .finish()
+    }
+
+    /// Copy the current recorded prefix while leaving the session running.
+    pub fn snapshot_recording(&self) -> io::Result<Replay> {
+        if self.capture_truncated {
+            return Err(io::Error::other(
+                "recording exceeded V50 limits and no longer covers the current frame",
+            ));
+        }
+        self.capture
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no active recording"))?
+            .snapshot()
     }
 
     pub fn verify(&self, replay: &Replay) -> Result<Vec<u64>, ReplayError> {

@@ -10,6 +10,7 @@ use engine_sim::{Command, HouseSetup, InitialScene, OperationId, Rules, Sim};
 
 use crate::{InputLog, Replay, ReplayWorld, recording};
 
+#[derive(Clone)]
 pub struct Recorder {
     rules_fingerprint: u64,
     input: InputLog,
@@ -20,6 +21,11 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// Check the existing V50 encoding limits without advancing the simulation.
+    pub fn can_record(&self, commands: &[Command]) -> io::Result<bool> {
+        Ok(self.input.frames.len() < recording::MAX_FRAMES
+            && self.bytes + recording::frame_bytes(commands)? <= recording::MAX_BYTES)
+    }
     pub fn new(
         rules: &Rules,
         map: Arc<StaticMap>,
@@ -130,5 +136,10 @@ impl Recorder {
             input: self.input,
             world: Some(self.world),
         })
+    }
+
+    /// Copy the recorded prefix without interrupting subsequent recording.
+    pub fn snapshot(&self) -> io::Result<Replay> {
+        self.clone().finish()
     }
 }

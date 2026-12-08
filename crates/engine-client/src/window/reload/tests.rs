@@ -131,6 +131,10 @@ fn unavailable_observer_layout_is_rejected_before_replacing_canvas() {
 }
 
 pub(super) fn sandbox() -> (SandboxReload, ScenarioSession) {
+    sandbox_with_recording(false)
+}
+
+fn sandbox_with_recording(persistent: bool) -> (SandboxReload, ScenarioSession) {
     let scene = SceneFile::parse(
         "sandbox-scene.ini",
         "[House:0]\nSide=0\nAlliance=0\n[Spawn:Start]\nHouse=0\nTemplate=Scout\nCell=0,0\n",
@@ -152,10 +156,15 @@ pub(super) fn sandbox() -> (SandboxReload, ScenarioSession) {
     };
     let mut session =
         ScenarioSession::from_map_with_scene(map, initial.rules.as_ref(), &scene).unwrap();
-    session.host.start_recording().unwrap();
+    if persistent {
+        session.host.start_persistent_recording().unwrap();
+    } else {
+        session.host.start_recording().unwrap();
+    }
     session.host.step(&[]).unwrap();
     session.host.step(&[]).unwrap();
     let reload = SandboxReload {
+        theater: None,
         paths: ConfigPaths::default(),
         accepted: initial,
         scene: Some(scene),
@@ -519,6 +528,8 @@ fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
     )
     .unwrap();
     let mut next = candidate.world.expect("gameplay restart").session;
+    assert!(!active.host.recording_is_persistent());
+    assert!(!next.host.recording_is_persistent());
     assert!(Arc::ptr_eq(
         &active.host.shared_map(),
         &next.host.shared_map()
@@ -537,6 +548,63 @@ fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
     assert_eq!(new_replay.frame_count(), 1);
     next.host.verify(&new_replay).unwrap();
     assert!(next.host.verify(&old_replay).is_err());
+}
+
+#[test]
+fn gameplay_restart_preserves_background_recording_policy() {
+    let (reload, mut active) = sandbox_with_recording(true);
+    assert!(active.host.recording_is_persistent());
+    let mut next = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeed=0.75\n"),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .world
+    .expect("gameplay restart")
+    .session;
+    assert!(next.host.recording_is_persistent());
+    next.host.step(&[]).unwrap();
+    let new_replay = next.host.snapshot_recording().unwrap();
+    assert_eq!(new_replay.frame_count(), 1);
+    next.host.verify(&new_replay).unwrap();
+    assert_eq!(active.host.finish_recording().unwrap().frame_count(), 2);
+}
+
+#[test]
+fn strict_recording_after_empty_background_capture_stays_strict_on_restart() {
+    let (reload, initial) = sandbox();
+    let mut active = ScenarioSession::from_compiled(
+        initial.host.shared_map(),
+        compile_demo_rules(reload.accepted.rules.as_ref()).unwrap(),
+        reload.count,
+        reload.scene.as_ref(),
+    )
+    .unwrap();
+    active.host.start_persistent_recording().unwrap();
+    assert!(active.host.finish_recording().is_err());
+    active.host.start_recording().unwrap();
+    assert!(!active.host.recording_is_persistent());
+    let mut next = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeed=0.75\n"),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .world
+    .expect("gameplay restart")
+    .session;
+    assert!(!next.host.recording_is_persistent());
+    next.host.step(&[]).unwrap();
+    let replay = next.host.finish_recording().unwrap();
+    assert_eq!(replay.frame_count(), 1);
+    next.host.verify(&replay).unwrap();
 }
 
 #[test]
@@ -637,6 +705,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
     active.host.start_recording().unwrap();
     active.host.step(&[]).unwrap();
     let reload = SandboxReload {
+        theater: None,
         paths: ConfigPaths::default(),
         accepted: ConfigFiles {
             rules: rule(text),

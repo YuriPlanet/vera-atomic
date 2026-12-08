@@ -36,13 +36,15 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             "vera-headless record|verify --suite movement-lifecycle|combat RECORDING [--workers 1|4|8]"
         );
         println!("vera-headless record --suite combat --trace OUTPUT");
+        println!("vera-headless verify --bundle DIRECTORY");
         println!("vera-headless bench m2-scale PROFILE HASH_OUTPUT [--rules PATH.vrules]");
-        println!("vera-headless spawn inspect|check DIRECTORY");
+        println!("vera-headless spawn inspect|check DIRECTORY [--pack DIR]");
         println!("vera-headless export preset INPUT.ini OUTPUT.vrules");
         println!(
             "vera-headless export rules --rules INPUT.ini [--presets PATH]... [--strip-all] OUTPUT.vrules"
         );
         println!("vera-headless export scale PROFILE OUTPUT.vrules");
+        println!("vera-headless export skirmish PACK_DIRECTORY OUTPUT.vrules");
         println!(
             "RuntimeRules retains external names marked @PublicBinding=yes; --strip-all removes all names"
         );
@@ -61,7 +63,20 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn run_session(mode: RunMode, mut args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
-    if mode != RunMode::Run && args.first().is_some_and(|v| v == "--suite") {
+    if mode == RunMode::Verify && args.first().is_some_and(|v| v == "--bundle") {
+        if args.len() != 2 {
+            return Err(io::Error::other("verify --bundle requires exactly one directory").into());
+        }
+        let hashes = crate::app::bundle::verify(&PathBuf::from(&args[1]))?;
+        println!(
+            "bundle verified: {} frames, final hash {}",
+            hashes.len(),
+            hashes
+                .last()
+                .map_or_else(|| "none".to_owned(), |h| format!("{h:016x}"))
+        );
+        Ok(())
+    } else if mode != RunMode::Run && args.first().is_some_and(|v| v == "--suite") {
         args.remove(0);
         suite::run(mode, args.into_iter())
     } else if args.iter().any(|arg| arg == "--scenario") {
@@ -82,6 +97,15 @@ fn spawn(mut args: std::vec::IntoIter<OsString>) -> Result<(), Box<dyn Error>> {
         args.next()
             .ok_or_else(|| io::Error::other("missing DIRECTORY"))?,
     );
+    let pack = match args.next() {
+        None => None,
+        Some(flag) if flag == "--pack" => {
+            Some(PathBuf::from(args.next().ok_or_else(|| {
+                io::Error::other("missing --pack directory")
+            })?))
+        }
+        Some(_) => return Err(io::Error::other("unexpected trailing argument").into()),
+    };
     if args.next().is_some() {
         return Err(io::Error::other("unexpected trailing argument").into());
     }
@@ -97,7 +121,8 @@ fn spawn(mut args: std::vec::IntoIter<OsString>) -> Result<(), Box<dyn Error>> {
         );
         println!("spawn parsed: this command does not validate terrain or execute rules");
     } else {
-        let (config, session) = cncnet::load_session(&root)?;
+        let pack = cncnet::discover_pack(pack.as_deref())?;
+        let (config, session) = cncnet::load_session_with_pack(&root, pack.as_deref())?;
         cncnet::report(&config, &session);
     }
     Ok(())
