@@ -31,11 +31,25 @@ pub struct OffscreenProfile {
     /// CPU wall time spent preparing and enqueueing each fog update.
     #[cfg(test)]
     pub(crate) fog_update_times: Vec<Duration>,
+    /// Opt-in CPU wall segments; submit and wait are not GPU timestamp queries.
+    #[cfg(test)]
+    pub(crate) segments: Vec<OffscreenSegments>,
     pub draw_calls: OffscreenDrawCalls,
     /// Counts from the actual prepared sprite batches after the final sample.
     pub sprite_counts: OffscreenSpriteCounts,
     /// Tightly packed top-to-bottom RGBA8, read back after the measured frames.
     pub rgba: Vec<u8>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OffscreenSegments {
+    pub fog: Duration,
+    pub dynamic_upload: Duration,
+    pub sprite_prepare: Duration,
+    pub encode: Duration,
+    pub submit: Duration,
+    pub wait: Duration,
 }
 
 /// Prepared instances and resident world materials, independent of draw call counts.
@@ -154,6 +168,15 @@ async fn render_profile(
     let width = width as u32;
     let height = height as u32;
     let instance = wgpu::Instance::default();
+    #[cfg(test)]
+    let adapter = if std::env::var_os("VERA_M54_GPU_PROFILE").is_some() {
+        wgpu::util::initialize_adapter_from_env(&instance, None).await?
+    } else {
+        instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await?
+    };
+    #[cfg(not(test))]
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
@@ -278,9 +301,17 @@ async fn render_profile(
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let mut frame_times = Vec::with_capacity(samples);
     #[cfg(test)]
+    let diagnostic = std::env::var_os("VERA_M54_GPU_PROFILE").is_some();
+    #[cfg(test)]
+    let mut segments = Vec::with_capacity(if diagnostic { samples } else { 0 });
+    #[cfg(test)]
     let mut fog_update_times = Vec::with_capacity(samples);
     for frame in 0..samples + usize::from(warm) {
         let started = Instant::now();
+        #[cfg(test)]
+        let mut segment = OffscreenSegments::default();
+        #[cfg(test)]
+        let mut mark = diagnostic.then(Instant::now);
         let current_fog = if frame % 2 == 1 {
             style.alternate_fog.or(geometry.fog.as_ref())
         } else {
@@ -290,6 +321,11 @@ async fn render_profile(
         let fog_started = Instant::now();
         fog.update(&device, &queue, current_fog)?;
         #[cfg(test)]
+        if let Some(start) = mark {
+            segment.fog = start.elapsed();
+            mark = Some(Instant::now());
+        }
+        #[cfg(test)]
         if frame >= usize::from(warm) {
             fog_update_times.push(fog_started.elapsed());
         }
@@ -298,8 +334,18 @@ async fn render_profile(
         if !dynamic_data.is_empty() {
             queue.write_buffer(&dynamic_buffer, 0, dynamic_data);
         }
+        #[cfg(test)]
+        if let Some(start) = mark {
+            segment.dynamic_upload = start.elapsed();
+            mark = Some(Instant::now());
+        }
         sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
         sprites.prepare_overlays(&device, &queue, &geometry.textures)?;
+        #[cfg(test)]
+        if let Some(start) = mark {
+            segment.sprite_prepare = start.elapsed();
+            mark = Some(Instant::now());
+        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("offscreen frame"),
         });
@@ -352,13 +398,32 @@ async fn render_profile(
                 },
             );
         }
-        let submission = queue.submit([encoder.finish()]);
+        let command = encoder.finish();
+        #[cfg(test)]
+        if let Some(start) = mark {
+            segment.encode = start.elapsed();
+            mark = Some(Instant::now());
+        }
+        let submission = queue.submit([command]);
+        #[cfg(test)]
+        if let Some(start) = mark {
+            segment.submit = start.elapsed();
+            mark = Some(Instant::now());
+        }
         device.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(Duration::from_secs(30)),
         })?;
+        #[cfg(test)]
+        if let Some(start) = mark {
+            segment.wait = start.elapsed();
+        }
         if !warm || frame != 0 {
             frame_times.push(started.elapsed());
+            #[cfg(test)]
+            if diagnostic {
+                segments.push(segment);
+            }
         }
     }
     let (opaque_sprites, transparent_sprites) = sprites.draw_counts();
@@ -429,6 +494,8 @@ async fn render_profile(
         frame_times,
         #[cfg(test)]
         fog_update_times,
+        #[cfg(test)]
+        segments,
         draw_calls,
         sprite_counts,
         rgba: pixels,

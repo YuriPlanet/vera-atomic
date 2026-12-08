@@ -75,7 +75,7 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
             },
         });
     }
-    let host = SessionHost::new(
+    let mut host = SessionHost::new(
         map,
         compiled,
         vec![HouseSetup {
@@ -118,7 +118,7 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
     assert!(frame.entities.iter().all(|entity| {
         fog.get((entity.x >> 32) as i32, (entity.y >> 32) as i32) == FogCell::Visible
     }));
-    let mut visuals = SceneVisuals::load(config, &Practice, host.map().bounds()).unwrap();
+    let mut visuals = SceneVisuals::load(config.clone(), &Practice, host.map().bounds()).unwrap();
     visuals.update(&frame, &[], &[]).unwrap();
     assert_eq!(visuals.sprites.instances.len(), COUNT);
     assert!(
@@ -145,8 +145,10 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
         fade_times.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     fade_times.sort_by(f64::total_cmp);
+    let diagnostic = std::env::var_os("VERA_M54_GPU_PROFILE").is_some();
     let terrain = host.terrain();
     assert_eq!(terrain.cells.len(), 128 * 128);
+    let terrain_cells = terrain.cells.len();
     let index = TerrainIndex::new(terrain);
     let cached = StaticGeometry::new(terrain, &CacheStats::default());
     let mut geometry = geometry::build_with_sprites(
@@ -169,6 +171,72 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
         &camera, &cached, &geometry, &alternate, SAMPLES,
     ))
     .unwrap();
+    if diagnostic {
+        let expected = std::env::var("VERA_M54_EXPECT_ADAPTER")
+            .unwrap_or_else(|_| "NVIDIA GeForce RTX 5060".to_owned());
+        assert_eq!(profile.adapter_name, expected);
+        assert_eq!(changed.adapter_name, expected);
+        assert_eq!(profile.backend, "Vulkan");
+        assert_eq!(changed.backend, "Vulkan");
+    }
+    let mut frontend = Vec::new();
+    if diagnostic {
+        let index = TerrainIndex::new(host.terrain());
+        let cached = StaticGeometry::new(host.terrain(), &CacheStats::default());
+        let mut assembled = SceneVisuals::load(config, &Practice, host.map().bounds()).unwrap();
+        // One real no-op tick provides a genuine consecutive previous frame.
+        // It and all setup are outside the measured frontend/GPU intervals.
+        host.step(&[]).unwrap();
+        let warm = host.snapshot_for(HouseId(0), Some(&frame));
+        assert_eq!(warm.frame, frame.frame + 1);
+        assert_eq!(warm.entities.len(), COUNT);
+        assembled
+            .update_with_terrain(&warm, &[], &[], Some(&index), Some(&host))
+            .unwrap();
+        assert_eq!(assembled.sprites.instances.len(), COUNT);
+        assert_eq!(
+            warm.fog.as_ref().unwrap().cells.as_ref(),
+            fog.cells.as_ref()
+        );
+        for _ in 0..SAMPLES {
+            let started = std::time::Instant::now();
+            let observed = host.snapshot_for(HouseId(0), Some(&frame));
+            let snapshot = started.elapsed();
+            assert_eq!(observed.frame, frame.frame + 1);
+            assert_eq!(observed.entities.len(), COUNT);
+            let started = std::time::Instant::now();
+            assembled
+                .update_with_terrain(&observed, &[], &[], Some(&index), Some(&host))
+                .unwrap();
+            let scene = started.elapsed();
+            assert_eq!(assembled.sprites.instances.len(), COUNT);
+            let started = std::time::Instant::now();
+            crate::sprite::apply_fog_fade_with_masks(
+                &mut assembled.sprites,
+                observed.fog.as_ref(),
+                None,
+                None,
+            );
+            let fade = started.elapsed();
+            let started = std::time::Instant::now();
+            let mut draws = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &cached,
+                (&observed, &[], &assembled.sprites),
+                &BTreeSet::new(),
+                None,
+                &[],
+            );
+            draws.set_fog(Some(FogRender::new(
+                observed.fog.clone().unwrap(),
+                [0, 0, 0],
+                0.5,
+            )));
+            std::hint::black_box(draws);
+            frontend.push([snapshot, scene, fade, started.elapsed()]);
+        }
+    }
     assert_eq!(profile.sprite_counts.requested, COUNT);
     assert_eq!(profile.sprite_counts.opaque, 18_000);
     assert_eq!(profile.sprite_counts.transparent, 2_000);
@@ -201,7 +269,7 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
         profile.adapter_name,
         profile.backend,
         camera.zoom,
-        terrain.cells.len(),
+        terrain_cells,
         cell_counts[0],
         cell_counts[1],
         cell_counts[2],
@@ -237,6 +305,49 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
         file.write_all(b"P6\n1920 1080\n255\n").unwrap();
         for pixel in profile.rgba.as_chunks::<4>().0 {
             file.write_all(&pixel[..3]).unwrap();
+        }
+        if diagnostic {
+            assert_eq!(frontend.len(), SAMPLES);
+            assert_eq!(profile.segments.len(), SAMPLES);
+            assert_eq!(changed.segments.len(), SAMPLES);
+            std::fs::write(dir.join("visible-20000-fog-mixed.rgba"), &profile.rgba).unwrap();
+            std::fs::write(
+                dir.join("visible-20000-fog-mixed-changed.rgba"),
+                &changed.rgba,
+            )
+            .unwrap();
+            let mut csv = String::from(
+                "sample,snapshot_ns,scene_ns,fade_ns,geometry_ns,stable_fog_ns,stable_dynamic_upload_ns,stable_sprite_prepare_ns,stable_encode_ns,stable_submit_ns,stable_wait_ns,stable_complete_ns,changed_fog_ns,changed_dynamic_upload_ns,changed_sprite_prepare_ns,changed_encode_ns,changed_submit_ns,changed_wait_ns,changed_complete_ns\n",
+            );
+            for i in 0..SAMPLES {
+                let a = profile.segments[i];
+                let b = changed.segments[i];
+                writeln!(
+                    csv,
+                    "{i},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                    frontend[i][0].as_nanos(),
+                    frontend[i][1].as_nanos(),
+                    frontend[i][2].as_nanos(),
+                    frontend[i][3].as_nanos(),
+                    a.fog.as_nanos(),
+                    a.dynamic_upload.as_nanos(),
+                    a.sprite_prepare.as_nanos(),
+                    a.encode.as_nanos(),
+                    a.submit.as_nanos(),
+                    a.wait.as_nanos(),
+                    profile.frame_times[i].as_nanos(),
+                    b.fog.as_nanos(),
+                    b.dynamic_upload.as_nanos(),
+                    b.sprite_prepare.as_nanos(),
+                    b.encode.as_nanos(),
+                    b.submit.as_nanos(),
+                    b.wait.as_nanos(),
+                    changed.frame_times[i].as_nanos()
+                )
+                .unwrap();
+            }
+            std::fs::write(dir.join("visible-20000-fog-segments.csv"), csv).unwrap();
+            std::fs::write(dir.join("visible-20000-fog-segments-notes.txt"), "Frontend samples repeat the actual consecutive observer snapshot after one untimed no-op simulation step; SceneVisuals::update_with_terrain uses the real host and terrain index. The scene has 20000 synthetic SHP bodies, no retail shadows or debris. GPU samples retain the original fixture geometry; changed fog alternates a test-side one-cell mutation, uploading the full texture. Segments are CPU wall times, not GPU timestamp queries; sprite preparation includes batching and enqueued writes, submit is CPU enqueue, wait includes completion. Readback and one-time setup are excluded. Diagnostic timer overhead is included.\n").unwrap();
         }
     }
 }
