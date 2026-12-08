@@ -49,6 +49,8 @@ pub(crate) struct FogState {
     timers: BinaryHeap<Expiry>,
     expiry_work: usize,
     allied_masks: [u32; 32],
+    // A transient observation callback; never part of state hashes or saves.
+    pub(crate) probe: Option<fn(crate::FogOperation, bool)>,
 }
 
 impl FogState {
@@ -82,6 +84,7 @@ impl FogState {
             timers: BinaryHeap::new(),
             expiry_work: 0,
             allied_masks: [0; 32],
+            probe: None,
         })
     }
 
@@ -322,7 +325,13 @@ impl Sim {
         };
         let radius = self.rules.templates()[template.0 as usize].vision_radius;
         if radius != 0 {
+            if let Some(probe) = fog.probe {
+                probe(crate::FogOperation::Sight, true);
+            }
             fog.change(house.0, cell, radius, if add { 1 } else { -1 }, add);
+            if let Some(probe) = fog.probe {
+                probe(crate::FogOperation::Sight, false);
+            }
         }
     }
     pub(crate) fn fog_move_sight(
@@ -337,7 +346,13 @@ impl Sim {
         };
         let radius = self.rules.templates()[template.0 as usize].vision_radius;
         if radius != 0 {
+            if let Some(probe) = fog.probe {
+                probe(crate::FogOperation::MoveSight, true);
+            }
             fog.move_sight(house.0, old, new, radius);
+            if let Some(probe) = fog.probe {
+                probe(crate::FogOperation::MoveSight, false);
+            }
         }
     }
     pub(crate) fn fog_prepare(&self, ops: &[FogOp], budget: &mut usize) -> Result<PreparedFog, ()> {
@@ -384,6 +399,10 @@ impl Sim {
         let Some(fog) = &mut self.fog else {
             return;
         };
+        let probe = fog.probe.filter(|_| !prepared.0.is_empty());
+        if let Some(probe) = probe {
+            probe(crate::FogOperation::Commit, true);
+        }
         for op in prepared
             .0
             .iter()
@@ -415,6 +434,9 @@ impl Sim {
                     )));
                 }
             }
+        }
+        if let Some(probe) = probe {
+            probe(crate::FogOperation::Commit, false);
         }
     }
 }

@@ -7,6 +7,29 @@ use engine_map::{StaticMap, TerrainCell};
 use engine_schema::compile_ini;
 use std::sync::Arc;
 
+#[test]
+fn observed_failed_frame_clears_transient_probe() {
+    struct Observer;
+    fn probe(_: crate::FogOperation, _: bool) {}
+    impl crate::FrameObserver for Observer {
+        fn fog_probe(&self) -> Option<fn(crate::FogOperation, bool)> {
+            Some(probe)
+        }
+        fn transition(&mut self, _: crate::FramePhase, _: crate::FrameStats) {}
+    }
+    let mut sim = fixture("ShroudAndFog", 1);
+    let spawn = Command::Spawn {
+        template: TemplateId(0),
+        house: HouseId(0),
+        position: Position::at_cell_center(cell(1, 1)),
+    };
+    let invalid = Command::Despawn {
+        entity: crate::EntityId::from_wire(99).unwrap(),
+    };
+    assert!(sim.step_observed(&[spawn, invalid], &mut Observer).is_err());
+    assert!(sim.fog.as_ref().unwrap().probe.is_none());
+}
+
 fn fixture(mode: &str, houses: usize) -> Sim {
     let text = format!(
         "[FogOfWar]\nEnabled=yes\nMode={mode}\n[Entity:Scout]\nVision.Radius=1\nOccupiesCell=no\n"

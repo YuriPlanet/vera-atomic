@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::frame_observer::{NoFrameObserver, transition};
+use crate::frame_observer::{NoFrameObserver, detail, transition};
 
 impl Sim {
     /// Advances one frame. The first successful step returns frame 1.
@@ -40,6 +40,9 @@ impl Sim {
         if self.halted {
             return Err(StepError::Halted);
         }
+        if OBSERVE && let Some(fog) = &mut self.fog {
+            fog.probe = observer.fog_probe();
+        }
         let mut stats = FrameStats::default();
         transition::<OBSERVE>(observer, FramePhase::Commands, &stats);
         let result = if self.rule_trace.is_some() {
@@ -67,6 +70,9 @@ impl Sim {
             if let Some(capture) = &mut self.presentation {
                 capture.begin_frame();
             }
+        }
+        if OBSERVE && let Some(fog) = &mut self.fog {
+            fog.probe = None;
         }
         transition::<OBSERVE>(observer, FramePhase::End, &stats);
         result
@@ -100,9 +106,11 @@ impl Sim {
         self.reset_ability_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
+        detail::<OBSERVE>(observer, FramePhase::FogExpiry, stats);
         if let Some(fog) = &mut self.fog {
             fog.expire(self.frame);
         }
+        detail::<OBSERVE>(observer, FramePhase::CommandDispatch, stats);
         self.begin_data_link_frame();
         self.remove_expired_statuses::<TRACE>();
         let mut operation_diagnostics = (0, 0);
@@ -442,12 +450,20 @@ impl Sim {
         }
         transition::<OBSERVE>(observer, FramePhase::Weapons, stats);
         if !frame_fused {
-            self.auto_weapons::<TRACE, OBSERVE>(&mut frame_derived, &mut frame_fused, stats);
+            self.auto_weapons::<TRACE, OBSERVE>(
+                &mut frame_derived,
+                &mut frame_fused,
+                stats,
+                observer,
+            );
             self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
+        } else {
+            detail::<OBSERVE>(observer, FramePhase::WeaponCommit, stats);
         }
         transition::<OBSERVE>(observer, FramePhase::EcaStatus, stats);
         self.drain_due_events::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
+        detail::<OBSERVE>(observer, FramePhase::StatusPeriodic, stats);
         self.drain_due_statuses::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
@@ -471,7 +487,7 @@ impl Sim {
         let mut budget = VECTOR_COLLISION_BUDGET;
         let mut exhausted = false;
         transition::<OBSERVE>(observer, FramePhase::Ground, stats);
-        self.advance_movement::<TRACE>(frame_derived, fused);
+        self.advance_movement::<TRACE, OBSERVE>(frame_derived, fused, observer, stats);
         transition::<OBSERVE>(observer, FramePhase::VectorBody, stats);
         self.advance_vector_bodies::<TRACE>(
             vector_body::MotionPhase::Body,

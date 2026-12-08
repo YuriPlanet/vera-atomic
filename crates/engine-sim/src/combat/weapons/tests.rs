@@ -72,7 +72,12 @@ fn fog_detector_budget_defers_fire_without_clearing_the_order() {
     assert!(sim.force_attack_target(shooter).is_some());
     sim.weapons.diagnostics.clear();
     let health = sim.health(victim);
-    sim.auto_weapons::<false, false>(&mut 0, &mut false, &mut crate::FrameStats::default());
+    sim.auto_weapons::<false, false>(
+        &mut 0,
+        &mut false,
+        &mut crate::FrameStats::default(),
+        &mut crate::frame_observer::NoFrameObserver,
+    );
     assert!(sim.force_attack_target(shooter).is_some());
     assert_eq!(sim.health(victim), health);
     assert!(

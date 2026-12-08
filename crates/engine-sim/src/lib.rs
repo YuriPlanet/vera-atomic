@@ -332,7 +332,7 @@ pub use abilities::{
 };
 pub use entity_view::{RenderAimTarget, RenderEntityView};
 use events::{Bucket, Event};
-pub use frame_observer::{FrameObserver, FramePhase, FrameStats};
+pub use frame_observer::{FogOperation, FrameObserver, FramePhase, FrameStats};
 pub use house_outcome::HouseOutcome;
 pub use identity::EntityId;
 pub use movement::{

@@ -6,7 +6,7 @@ on:
       suite:
         description: Scale scenario suite
         type: choice
-        options: [default, objects, fog]
+        options: [default, objects, fog, m54]
         default: default
 
 jobs:
@@ -54,6 +54,7 @@ jobs:
             default) profiles='mixed burst status production abilities yielding mixed-combat-off mixed-combat-on subcell' ;;
             objects) profiles='objects' ;;
             fog) profiles='fog-1 fog-4' ;;
+            m54) profiles='m54-mixed-1-off m54-mixed-1-on m54-mixed-4-off m54-mixed-4-on m54-mixed-8-off m54-mixed-8-on m54-fog-1-off m54-fog-1-on m54-fog-4-off m54-fog-4-on m54-fog-8-off m54-fog-8-on' ;;
             *) echo "Unknown scale suite: $SCALE_SUITE" >&2; exit 1 ;;
           esac
           for profile in $profiles; do
@@ -83,8 +84,42 @@ jobs:
             test -s "$windows"
             cmp -- "$linux" "$windows"
             sha256sum "$linux"
-          else
+          elif [ "$SCALE_SUITE" = fog ]; then
             for os in ubuntu-latest windows-latest; do
               diff -u "scale-results/m2-scale-$os/fog-1.hashes" "scale-results/m2-scale-$os/fog-4.hashes"
+            done
+          else
+            for os in ubuntu-latest windows-latest; do
+              root="scale-results/m2-scale-$os"
+              for scene in mixed fog; do
+                expected=2019f522f850f53ecc3632e8738782b87c2e5c20f8db9282b695992c41a31b60
+                if [ "$scene" = fog ]; then expected=f887117d3f39595eb36295d6509406ea12aaaa49253dd2e8e77d2352b4786f9f; fi
+                for workers in 1 4 8; do
+                  for observer in off on; do
+                    file="$root/m54-$scene-$workers-$observer.hashes"
+                    diff -u "$root/m54-$scene-1-off.hashes" "$file"
+                    echo "$expected  $file" | sha256sum -c -
+                  done
+                done
+              done
+              for workers in 1 4 8; do
+                for name in movement-lifecycle combat; do
+                  expected=a17e1162458ddc25f6c9d45d7267f9d11bc54cd816ebaddde8cbf2647c97bc52
+                  final=6ba369ade5fe84d4
+                  if [ "$name" = combat ]; then
+                    expected=bdf49ace41531e4a07c55425959302946f6ee6b6fdff1cbbab2a37a04bf90a57
+                    final=f815a4a20cc9a373
+                  fi
+                  file="$root/goldens/$workers/$name.vareplay"
+                  echo "$expected  $file" | sha256sum -c -
+                  cmp "$root/goldens/1/$name.vareplay" "$file"
+                  grep -Eq "verified_frames=500.*final_hash=$final" "$root/goldens/$workers/$name-verify.log"
+                done
+              done
+            done
+            for workers in 1 4 8; do
+              for name in movement-lifecycle combat; do
+                cmp "scale-results/m2-scale-ubuntu-latest/goldens/$workers/$name.vareplay" "scale-results/m2-scale-windows-latest/goldens/$workers/$name.vareplay"
+              done
             done
           fi

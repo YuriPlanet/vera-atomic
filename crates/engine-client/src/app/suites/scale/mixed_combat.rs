@@ -18,6 +18,8 @@ const RULES: &str = include_str!("scale_mixed.ini");
 const FOG_RULES: &str = include_str!("scale_fog.ini");
 
 mod fog;
+mod fog_times;
+mod matrix;
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -102,6 +104,7 @@ fn battlefield(
     observed: bool,
     failure_hash_output: Option<&Path>,
     fog_workers: Option<usize>,
+    path_workers: Option<usize>,
 ) -> Result<Outcome, Box<dyn Error>> {
     let compiled = if fog_workers.is_some() {
         compile_layers(&[
@@ -205,7 +208,7 @@ fn battlefield(
         }
     }
     let mut host = SessionHost::new(map, compiled, houses, setup)?;
-    if let Some(workers) = fog_workers
+    if let Some(workers) = path_workers.or(fog_workers)
         && !host.set_pathfinding_workers(workers)
     {
         return Err(io::Error::other("invalid pathfinding worker count").into());
@@ -304,7 +307,7 @@ fn battlefield(
     let mut released = false;
     let mut production_frame = None;
     let mut phases = if observed {
-        PhaseTimes::new(layout.frames)
+        PhaseTimes::new(layout.frames, path_workers.is_some())
     } else {
         PhaseTimes::default()
     };
@@ -681,6 +684,8 @@ fn battlefield(
 pub(super) fn run_fog(output: &Path, workers: usize) -> Result<(), Box<dyn Error>> {
     fog::run(output, workers)
 }
+
+pub(super) use matrix::run_matrix;
 
 mod report;
 use report::report_time;

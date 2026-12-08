@@ -1,13 +1,17 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use engine_sim::{FrameObserver, FramePhase, FrameStats};
+use super::fog_times;
+use engine_sim::{FogOperation, FrameObserver, FramePhase, FrameStats};
 use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct PhaseTimes {
     active: Option<(FramePhase, Instant)>,
+    detailed: bool,
     pub(super) samples: Vec<(FramePhase, Vec<u128>)>,
+    pub(super) fog_samples: [Vec<u128>; 3],
+    pub(super) fog_counts: [u64; 3],
     pub(super) weapon_candidates: u64,
     pub(super) weapon_budget_units: u64,
     pub(super) production_due: u64,
@@ -22,11 +26,17 @@ pub(super) struct PhaseTimes {
 }
 
 impl PhaseTimes {
-    pub(super) fn new(frames: usize) -> Self {
+    pub(super) fn new(frames: usize, detailed: bool) -> Self {
         let phases = [
             FramePhase::Commands,
+            FramePhase::FogExpiry,
+            FramePhase::CommandDispatch,
             FramePhase::RootEvents,
             FramePhase::Ground,
+            FramePhase::GroundPaths,
+            FramePhase::GroundMotion,
+            FramePhase::GroundMotionCommit,
+            FramePhase::GroundContacts,
             FramePhase::VectorBody,
             FramePhase::CellEvents,
             FramePhase::VectorProjectile,
@@ -35,13 +45,32 @@ impl PhaseTimes {
             FramePhase::Production,
             FramePhase::Abilities,
             FramePhase::Weapons,
+            FramePhase::WeaponCommit,
             FramePhase::EcaStatus,
+            FramePhase::StatusPeriodic,
             FramePhase::AutoProduction,
         ];
         Self {
             active: None,
+            detailed,
+            fog_samples: std::array::from_fn(|_| Vec::with_capacity(frames)),
+            fog_counts: [0; 3],
             samples: phases
                 .into_iter()
+                .filter(|phase| {
+                    detailed
+                        || !matches!(
+                            phase,
+                            FramePhase::FogExpiry
+                                | FramePhase::CommandDispatch
+                                | FramePhase::GroundPaths
+                                | FramePhase::GroundMotion
+                                | FramePhase::GroundMotionCommit
+                                | FramePhase::GroundContacts
+                                | FramePhase::WeaponCommit
+                                | FramePhase::StatusPeriodic
+                        )
+                })
                 .map(|phase| (phase, Vec::with_capacity(frames)))
                 .collect(),
             weapon_candidates: 0,
@@ -60,7 +89,18 @@ impl PhaseTimes {
 }
 
 impl FrameObserver for PhaseTimes {
+    fn detailed_phases(&self) -> bool {
+        self.detailed
+    }
+
+    fn fog_probe(&self) -> Option<fn(FogOperation, bool)> {
+        self.detailed.then_some(fog_times::probe)
+    }
+
     fn transition(&mut self, phase: FramePhase, stats: FrameStats) {
+        if self.detailed && phase == FramePhase::Commands {
+            fog_times::reset();
+        }
         if let Some((name, start)) = self.active.take() {
             let nanos = start.elapsed().as_nanos();
             self.samples
@@ -73,6 +113,13 @@ impl FrameObserver for PhaseTimes {
         if phase != FramePhase::End {
             self.active = Some((phase, Instant::now()));
         } else {
+            if self.detailed {
+                let (times, counts) = fog_times::finish();
+                for i in 0..3 {
+                    self.fog_samples[i].push(times[i]);
+                    self.fog_counts[i] += counts[i];
+                }
+            }
             self.weapon_candidates += stats.weapon_candidates;
             self.weapon_budget_units += stats.weapon_budget_units;
             self.production_due += stats.production_due_processed;

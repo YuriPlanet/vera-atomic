@@ -1,15 +1,18 @@
 param(
     [Parameter(Mandatory)] [string] $Binary,
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [ValidateSet('default', 'objects', 'fog')] [string] $Suite = 'default'
+    [ValidateSet('default', 'objects', 'fog', 'm54')] [string] $Suite = 'default'
 )
 
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Binary).Path
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$profiles = if ($Suite -eq 'objects') { @('objects') } elseif ($Suite -eq 'fog') { @('fog-1', 'fog-4') } else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on', 'subcell') }
+$profiles = if ($Suite -eq 'objects') { @('objects') } elseif ($Suite -eq 'fog') { @('fog-1', 'fog-4') } elseif ($Suite -eq 'm54') {
+    foreach ($scene in @('mixed', 'fog')) { foreach ($workers in @(1, 4, 8)) { foreach ($observer in @('off', 'on')) { "m54-$scene-$workers-$observer" } } }
+} else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on', 'subcell') }
 $artifactNames = @('environment.txt') + @($profiles | ForEach-Object { "$_.hashes"; "$_.log" })
 if ($Suite -eq 'objects') { $artifactNames += 'objects.vareplay' }
+if ($Suite -eq 'm54' -and (Test-Path -LiteralPath (Join-Path $destination 'goldens'))) { throw 'Scale golden artifact directory already exists' }
 foreach ($name in $artifactNames) {
     if (Test-Path -LiteralPath (Join-Path $destination $name)) {
         throw "Scale artifact already exists: $name in $destination"
@@ -69,6 +72,20 @@ foreach ($profile in $profiles) {
         $message | Tee-Object -FilePath $report -Append
     } finally {
         if ($null -ne $process) { $process.Dispose() }
+    }
+}
+if ($Suite -eq 'm54') {
+    foreach ($workers in @(1, 4, 8)) {
+        $goldenDir = Join-Path $destination "goldens/$workers"
+        New-Item -ItemType Directory -Path $goldenDir | Out-Null
+        foreach ($name in @('movement-lifecycle', 'combat')) {
+            $replay = Join-Path $goldenDir "$name.vareplay"
+            foreach ($action in @('record', 'verify')) {
+                $log = Join-Path $goldenDir "$name-$action.log"
+                & $executable $action --suite $name $replay --workers $workers 2>&1 | Tee-Object -FilePath $log
+                if ($LASTEXITCODE -ne 0) { $failures.Add("golden $name $action workers=$workers failed") }
+            }
+        }
     }
 }
 if ($failures.Count -gt 0) {

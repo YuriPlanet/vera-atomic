@@ -10,8 +10,14 @@ impl Sim {
         frame_derived: &mut usize,
         fused: &mut bool,
         stats: &mut crate::FrameStats,
+        observer: &mut dyn crate::FrameObserver,
     ) {
         if self.weapons.active_count == 0 {
+            crate::frame_observer::detail::<OBSERVE>(
+                observer,
+                crate::FramePhase::WeaponCommit,
+                stats,
+            );
             return;
         }
         let start = self.weapons.cursor.map_or(0, |slot| slot as usize + 1);
@@ -102,6 +108,7 @@ impl Sim {
                 }
             }
         }
+        crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::WeaponCommit, stats);
         for (shooter, target) in observations.drain(..) {
             self.combat_move_observe(shooter, target);
         }
