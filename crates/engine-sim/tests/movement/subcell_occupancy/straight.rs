@@ -1,11 +1,11 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::common::{cell, order, setup, spawn};
+use super::common::{cell, order, setup_ray, spawn};
 
 #[test]
 fn shared_open_move_preserves_its_offset_on_a_real_straight_segment() {
-    let (mut sim, symbols) = setup(false);
+    let (mut sim, symbols) = setup_ray();
     let origin = cell(1, 1);
     let goal = cell(13, 10);
     let _first = spawn(&mut sim, &symbols, "Five", 0, origin).unwrap();
@@ -43,7 +43,7 @@ fn shared_open_move_preserves_its_offset_on_a_real_straight_segment() {
 }
 
 fn newly_occupied_transit_slot_forces_a_safe_replan(block_preferred: bool) {
-    let (mut sim, symbols) = setup(false);
+    let (mut sim, symbols) = setup_ray();
     let origin = cell(1, 1);
     let goal = cell(13, 10);
     let _first = spawn(&mut sim, &symbols, "Five", 0, origin).unwrap();
@@ -115,7 +115,7 @@ fn newly_occupied_transit_slots_force_safe_replanning() {
 
 #[test]
 fn a_compatible_occupied_goal_remains_available_to_the_straight_move() {
-    let (mut sim, symbols) = setup(false);
+    let (mut sim, symbols) = setup_ray();
     let origin = cell(1, 1);
     let goal = cell(13, 10);
     let _first = spawn(&mut sim, &symbols, "Five", 0, origin).unwrap();

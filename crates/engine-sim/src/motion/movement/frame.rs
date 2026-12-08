@@ -143,6 +143,11 @@ impl Sim {
             let locomotor_index = locomotor.0 as usize;
             let locomotor = &self.rules.locomotors[locomotor_index];
             let surface_target = unit.orders.front().and_then(|order| order.surface);
+            let recenter = unit.reserved.is_none()
+                && self.entities.positions[entity.slot as usize] != home_position
+                && (requested == start
+                    || (unit.replans == 0
+                        && locomotor.corner_arc == engine_schema::CornerArc::None));
             // Preserve teleport operations that stay on the current surface.
             if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
                 && surface_target.is_none_or(|surface| surface == placement.surface)
@@ -182,9 +187,7 @@ impl Sim {
                     surface: surface_target.unwrap_or(start_node.surface),
                     cell: requested,
                 };
-                if unit.reserved.is_none()
-                    && self.entities.positions[entity.slot as usize] != home_position
-                {
+                if recenter {
                     self.flush_path_jobs(
                         &mut jobs,
                         &mut claims,
@@ -301,9 +304,7 @@ impl Sim {
                 });
                 continue;
             }
-            if unit.reserved.is_none()
-                && self.entities.positions[entity.slot as usize] != home_position
-            {
+            if recenter {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;

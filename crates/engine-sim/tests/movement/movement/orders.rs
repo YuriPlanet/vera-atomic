@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{coord, map, position, rules, sim, spawn};
+use super::{coord, map, position, sim, spawn};
 use engine_map::{StaticMap, TerrainCell};
 use engine_schema::compile_ini;
 use engine_sim::{Command, HouseId, HouseSetup, MAX_WAYPOINTS, MovementDiagnosticKind, Sim};
@@ -80,7 +80,7 @@ fn path_budget_is_fifo_and_group_destinations_are_distinct() {
         .unwrap(),
     );
     let mut sim = Sim::try_new_on_map(
-        rules(),
+        compile_ini("fifo-preserve.ini", "[Pathfinding]\nGroupFormation=PreserveOffset\nCloseEnoughRadius=0\n[Locomotor:T]\nMode=Ground\nSpeed=0.5\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules,
         vec![HouseSetup {
             side: 0,
             alliance: 0,

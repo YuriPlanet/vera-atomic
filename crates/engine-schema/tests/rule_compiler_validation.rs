@@ -203,7 +203,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 38];
+    let mut expected = vec![0x56, 0x41, 0, 39];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -234,6 +234,10 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
     expected.extend_from_slice(&[0; 24 * 4]); // remaining tables and elevation model
+    expected.extend_from_slice(&[0, 0, 0, 1]);
+    expected.extend_from_slice(&16_u32.to_le_bytes());
+    expected.extend_from_slice(&6_u16.to_le_bytes());
+    expected.extend_from_slice(&3_u16.to_le_bytes());
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies

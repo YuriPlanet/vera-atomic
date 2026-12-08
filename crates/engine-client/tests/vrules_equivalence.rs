@@ -307,9 +307,27 @@ fn plaintext_library_preset_pack_and_runtime_pack_match_every_frame() {
     let runtime = read_runtime_rules(&runtime_bytes).unwrap();
     assert_eq!(plain.rules.fingerprint(), binary.rules.fingerprint());
     assert_eq!(plain.rules.fingerprint(), runtime.rules.fingerprint());
-    assert_eq!(&plain.rules.to_bytes()[..4], &[0x56, 0x41, 0, 38]);
+    assert_eq!(&plain.rules.to_bytes()[..4], &[0x56, 0x41, 0, 39]);
     assert_eq!(plain.rules.to_bytes(), binary.rules.to_bytes());
     assert_eq!(plain.rules.to_bytes(), runtime.rules.to_bytes());
+    for rules in [&plain.rules, &binary.rules, &runtime.rules] {
+        let path = &rules.pathfinding;
+        assert_eq!(path.heuristic, engine_schema::Heuristic::Octile);
+        assert!(!path.direction_tiebreak);
+        assert_eq!(path.turn_cost, 19);
+        assert_eq!(path.path_smoothing, engine_schema::PathSmoothing::Octile);
+        assert_eq!(
+            path.group_formation,
+            engine_schema::GroupFormation::PreserveOffset
+        );
+        assert_eq!(path.gather_ray_steps, 9);
+        assert_eq!(path.close_enough_radius, 4);
+        let drive = &rules.locomotors[0];
+        assert_eq!(drive.corner_arc, engine_schema::CornerArc::TwoCellArc);
+        assert_eq!(drive.acceleration, 1 << 30);
+        assert_eq!(drive.deceleration, 1 << 29);
+        assert_eq!(drive.slowdown_distance, 3 << 30);
+    }
 
     for bytes in [&binary_library, &runtime_bytes] {
         for secret in [

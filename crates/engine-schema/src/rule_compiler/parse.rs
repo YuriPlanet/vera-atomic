@@ -259,6 +259,7 @@ impl Parse for (ArmorId, i64) {
 }
 macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => { impl Parse for $t { fn parse(s: &str, _: &mut Index) -> Result<Self, String> { match s.trim() { $($s => Ok(Self::$v),)* _ => Err(format!("invalid {} value {s}", stringify!($t))) } } } }; }
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
+enumeration!(CornerArc { "None" => None, "CellArc" => CellArc, "TwoCellArc" => TwoCellArc });
 enumeration!(SubCellSlots { "1" => One, "3" => Three, "5" => Five });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
 impl Parse for TriggerMode {

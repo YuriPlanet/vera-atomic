@@ -54,6 +54,7 @@ pub(crate) struct Topology {
     chunks: Vec<[u32; 64]>,
     cells: Vec<SurfaceCell>,
     links: Vec<SurfaceLink>,
+    diagonal_links: bool,
     clearance: Vec<u8>,
 }
 
@@ -158,6 +159,9 @@ impl StaticMap {
                 ));
             }
         }
+        self.topology.diagonal_links = links
+            .iter()
+            .any(|link| link.from.cell.x != link.to.cell.x && link.from.cell.y != link.to.cell.y);
         self.topology.links = links;
         self.rebuild_clearance();
         Ok(self)
@@ -166,6 +170,11 @@ impl StaticMap {
     /// Whether additional surface cells or directed links are installed.
     pub fn has_topology(&self) -> bool {
         !self.topology.cells.is_empty() || !self.topology.links.is_empty()
+    }
+
+    /// A diagonal link can advance both axes at the base cost per cell.
+    pub fn has_diagonal_links(&self) -> bool {
+        self.topology.diagonal_links
     }
     /// Upper bound on all additional surface cells, including stacked surfaces.
     pub fn surface_cell_capacity(&self) -> usize {

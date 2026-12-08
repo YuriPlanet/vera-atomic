@@ -371,6 +371,7 @@ impl Sim {
                 kind: OrderKind::ForceHold,
                 index: 0,
                 forward_yield_used: false,
+                near_yield_used: false,
             });
         }
         if unit.orders.is_empty() && destination.is_none() {
@@ -384,6 +385,7 @@ impl Sim {
             return;
         }
         unit.chase_destination = destination;
+        unit.arc = None;
         unit.projected_goal = None;
         unit.guard_retry_at = None;
         if let Some(request) = unit.request.take() {

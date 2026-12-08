@@ -1,6 +1,6 @@
 # 03 · 移动器、寻路参数、子格、桥梁与向量飞行
 
-> 适用于稳定编码基线 Rules V38 / State Hash V49 / Replay V49；具体示例的静态编译与运行范围以仓库测试为准。
+> 适用于 Rules V39 / State Hash V50 / Replay V50；具体示例的静态编译与运行范围以仓库测试为准。
 
 VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
 
@@ -38,6 +38,9 @@ DownhillSpeedFactor=1.2
 | `TurnRate` | `0..32768`（地面整数） | `32768` | 每帧最大转角（整圈 = `65536`；`32768` = 瞬转） |
 | `MoveWhileTurningAngle` | `0..180`（度） | `0` | 偏角不超过该值时允许边转向边推进 |
 | `CornerSpeedFactor` | `(0, 1]` | `1` | 偏角内边转边走时的速度倍率 |
+| `CornerArc` | `None` / `CellArc` / `TwoCellArc` | `None` | 地面独占格的过弯策略。`CellArc` 在转折格内连起两条格边，`TwoCellArc` 前瞻下一格并在空间受限时回退到格内曲线 |
+| `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 每帧增加或减少的目标速度比例。`0` 表示该方向立即响应。飞行和弹道的 `Acceleration` 继续以向量运动器定义为准 |
+| `SlowdownDistance` | 非负 Q32.32 格 | `0` | 终点减速距离。`0` 关闭距离减速。慢行目标保留至少 25% 的速度比例，最后一步夹紧到终点 |
 | `CarryOverResidual` | `yes \| no` | `true` | 是否结转跨格剩余步长到下一格 |
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 地面共享子槽位数量（`3` 对齐原版步兵 3 个功能子格；仅同 House 同布局且无多格/蓝图占据时共享；实体显式配置优先） |
 | `NavClearance` | `1..255` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |
@@ -46,12 +49,19 @@ DownhillSpeedFactor=1.2
 
 ## 2. 全局寻路配置 `[Pathfinding]`
 
-单例节 `[Pathfinding]` 可按 INI 层逐键覆盖；**默认配置已对齐原版 `gamemd` 寻路直觉**，全部开关开放自由调整：
+单例节 `[Pathfinding]` 支持按 INI 层逐键覆盖。
 
 | 键 | 缺省值 | 范围与语义 |
 | :--- | :--- | :--- |
 | `OrthogonalStepCost` | `1000` | 正整数，正交移动一步的基准权重 |
 | `DiagonalStepCost` | `1004` | `[Orthogonal, 2×Orthogonal]`。默认 `1004` 保持低对角惩罚（贴原版斜切）；填 `1414` 按真实几何距离选路 |
+| `Heuristic` | `Euclidean` | `Euclidean` 用整数欧氏距离偏向目标，低对角步价下偏重路径几何。`Octile` 按配置的正交与斜向步价估计 |
+| `DirectionTiebreak` | `yes` | 以固定的八方向次序解决同分展开 |
+| `TurnCost` | `0` | `u32`。从上一步改变格网方向时加价，`0` 关闭 |
+| `PathSmoothing` | `Octile` | `Octile` 输出相邻网格步。`DirectRay` 可用通过地形和占位验证的任意角度直线 |
+| `GroupFormation` | `Gather` | `Gather` 向点击位置聚拢，`PreserveOffset` 保留原始编队偏移优先级 |
+| `GatherRaySteps` | `6` | `u16`。沿成员相对方位从目标探测格数，之后在目标周边尝试紧凑候选 |
+| `CloseEnoughRadius` | `3` | `u16`。普通 Move 近目标时，若反复被静止友军挡住，可在后排停稳。`0` 使用一格范围 |
 | `TargetCellCost` | `true` | 目标格是否计入占用与硬阻邻格附加费用 |
 | `BlockedGoal` | `Adjacent` | `Adjacent`（目标格不可进入时自动落到最近可达邻格） \| `Fail`（直接失败） |
 | `UnreachableGoal` | `Stop` | `Stop`（目标不可达时清空目的地） \| `Project`（在工作预算内投影到最近可达格） |
@@ -69,6 +79,14 @@ DownhillSpeedFactor=1.2
 | `OutsidePlayableTag` | `Tag` 名 | 持有该标签的实体可进入地图可玩边界外的已著地形 |
 | `FollowingTrailMultiplier` | `0` | `u32`；`>1` 时在 worker 私有表中放大前方同层友军已规划步边代价 |
 | `CorridorRetry` | `no` | 走廊搜索失败后是否在本次请求内排除受阻边重试 |
+
+<a id="s3-0-sandbox"></a>
+
+### `yr-sandbox` 驾驶手测
+
+1. 用默认参数启动 `yr-sandbox`，选择寻路区的 `HeavyTank` 或 `HTNK`。先沿较长空地给出直行命令，再点 L 形障碍另一侧。分别观察起步前几帧、转弯时的姿态和最后一格的减速。
+2. 框选数辆地面载具，依次移动到同一个空地点、障碍格和狭窄通道另一侧。观察成员是否各自取得有效落点，以及通道内等待时原命令是否继续执行。
+3. 在弯中下达另一个移动指令或按停止键，再让第二辆车通过刚刚腾出的格。对照场景可使用 `pathfinding-low-strict.ini` 在 `Strict` 下检查侧格限制。默认窗口按每个仿真帧显示车身 `facing`，另开 `-SubframeInterpolation` 可观察渲染侧插值。
 
 ---
 

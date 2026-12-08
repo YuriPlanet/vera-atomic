@@ -28,6 +28,22 @@ fn distance(a: Position, b: Position) -> u128 {
     root + u128::from(root * root != squared)
 }
 
+/// An off-centre departure can otherwise cross an unleased side cell.
+pub(super) fn needs_portal(
+    current: Position,
+    target: Position,
+    from: CellCoord,
+    to: CellCoord,
+    shared: bool,
+) -> bool {
+    from.x != to.x
+        && from.y != to.y
+        && (shared
+            || !straight::trace(current, target, &mut 2, |_, next| {
+                next == from || next == to
+            }))
+}
+
 /// A diagonal lease covers exactly the two diagonal cells. Route through their
 /// common corner, so different slot offsets cannot enter an unreserved side.
 pub(super) fn step(
@@ -137,5 +153,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn off_center_exclusive_diagonal_uses_the_portal() {
+        let from = CellCoord { x: 4, y: 4 };
+        let mut portal_cases = 0;
+        for (dx, dy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+            let to = CellCoord {
+                x: from.x + dx,
+                y: from.y + dy,
+            };
+            let mut current = straight::center(from);
+            current.x = SimFixed::from_bits(current.x.to_bits() + (1_i64 << 30));
+            let target = straight::center(to);
+            if needs_portal(current, target, from, to, false) {
+                portal_cases += 1;
+                for _ in 0..32 {
+                    let (next, arrived, _) = step(current, from, to, target, 1_i64 << 29);
+                    assert!(next.cell_floor() == from || next.cell_floor() == to);
+                    current = next;
+                    if arrived {
+                        break;
+                    }
+                }
+                assert_eq!(current, target);
+            }
+        }
+        assert!(portal_cases > 0);
     }
 }

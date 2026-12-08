@@ -196,6 +196,8 @@ impl Sim {
             self.movement.requests.remove(&request);
         }
         unit.orders.clear();
+        unit.arc = None;
+        unit.speed_fraction = 0;
         unit.projected_goal = None;
         unit.combat_target = None;
         unit.combat_paused = false;
@@ -227,6 +229,7 @@ impl Sim {
                 kind: OrderKind::Stopping,
                 index: 0,
                 forward_yield_used: false,
+                near_yield_used: false,
             });
             self.movement.active.set(entity.slot as usize, true);
         } else {
@@ -283,6 +286,7 @@ impl Sim {
                 kind: OrderKind::ForceHold,
                 index: 0,
                 forward_yield_used: false,
+                near_yield_used: false,
             });
         }
         unit.force_movement = true;

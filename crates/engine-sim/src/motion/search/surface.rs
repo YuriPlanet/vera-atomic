@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Layered navigation graph for the shared search executor.
-use super::core::{self, Edge, Graph, Visit};
+use super::core::{self, DirectionalVisits, Edge, Graph, Visit};
 use super::{HEADING_RING, HEADING_TURNS, NEIGHBORS, SearchFailure, SearchProfile, heading};
 use engine_map::{CellCoord, StaticMap, SurfaceId, SurfaceNode};
 use std::collections::VecDeque;
@@ -33,17 +33,11 @@ struct State {
 }
 
 #[derive(Default)]
-struct LinkVisits {
-    visits: [Visit<State>; 9],
-}
-
-#[derive(Default)]
 pub(crate) struct SurfaceSearchWorkspace {
     open: core::Open<State>,
     edges: Vec<Edge<State>>,
     visits: Vec<Visit<State>>,
-    links: Vec<LinkVisits>,
-    link_indices: Vec<(u32, usize)>,
+    direction_visits: DirectionalVisits<State>,
     stamp: u32,
     pops: usize,
     link_checks: usize,
@@ -168,8 +162,7 @@ struct SurfaceGraph<'a, W, E> {
     blocked_edge: Option<super::BlockedEdge<'a>>,
     enabled: E,
     visits: &'a mut [Visit<State>],
-    links: &'a mut Vec<LinkVisits>,
-    link_indices: &'a mut [(u32, usize)],
+    direction_visits: &'a mut DirectionalVisits<State>,
     stamp: u32,
     pops: &'a mut usize,
     link_checks: &'a mut usize,
@@ -192,22 +185,21 @@ where
             .node_index(state.node)
             .expect("queued node exists")
             .as_usize();
-        if self.map.surface_links(state.node).is_empty() {
-            return &mut self.visits[index];
+        if self.config.turn_cost != 0 || !self.map.surface_links(state.node).is_empty() {
+            self.direction_visits
+                .visit(index, self.stamp, state.heading)
+        } else {
+            &mut self.visits[index]
         }
-        let entry = &mut self.link_indices[index];
-        if entry.0 != self.stamp {
-            *entry = (self.stamp, self.links.len());
-            self.links.push(LinkVisits::default());
-        }
-        let at = entry.1;
-        &mut self.links[at].visits[usize::from(state.heading)]
     }
     fn goal(&self, state: State) -> bool {
         state.node == self.target
     }
-    // Every local step and link costs at least this much per Chebyshev cell.
     fn heuristic(&self, state: State) -> u64 {
+        if state.node.surface == self.target.surface && !self.map.has_diagonal_links() {
+            return super::distance(state.node.cell, self.target.cell, self.config);
+        }
+        // A diagonal authored link can advance both axes for the base cost.
         cell_distance(state.node.cell, self.target.cell).saturating_mul(u64::from(
             self.config
                 .orthogonal_step_cost
@@ -221,16 +213,16 @@ where
         remaining: &mut usize,
         edges: &mut Vec<Edge<State>>,
     ) -> Result<(), SearchFailure> {
-        let direction = if current.heading == UNKNOWN {
-            heading(current.node.cell, self.target.cell)
-        } else {
+        let previous = (current.heading != UNKNOWN).then(|| {
             HEADING_RING
                 .iter()
                 .position(|&v| v == NEIGHBORS[usize::from(current.heading)])
                 .expect("heading exists")
-        };
+        });
+        let direction = previous.unwrap_or_else(|| heading(current.node.cell, self.target.cell));
         for turn in HEADING_TURNS {
-            let (dx, dy) = HEADING_RING[(direction + turn) % HEADING_RING.len()];
+            let heading = (direction + turn) % HEADING_RING.len();
+            let (dx, dy) = HEADING_RING[heading];
             let (Some(x), Some(y)) = (
                 current.node.cell.x.checked_add(dx),
                 current.node.cell.y.checked_add(dy),
@@ -276,11 +268,6 @@ where
             } else {
                 extra.saturating_add(penalty)
             };
-            let step = if dx != 0 && dy != 0 {
-                self.config.diagonal_step_cost
-            } else {
-                self.config.orthogonal_step_cost
-            };
             let multiplier = if let Some(edge) = self.edge_multiplier {
                 edge(current.node, next, remaining)?
             } else {
@@ -300,9 +287,9 @@ where
                         heading_index(current.node.cell, next.cell).expect("adjacent")
                     },
                 },
-                cost: u64::from(step)
-                    .saturating_mul(u64::from(multiplier.max(1)))
+                cost: super::grid_step_cost(self.config, previous, heading, multiplier)
                     .saturating_add(addition),
+                direction_bias: super::direction_bias(self.config, heading),
                 via_link: false,
             });
         }
@@ -340,6 +327,7 @@ where
                 cost: u64::from(self.config.orthogonal_step_cost)
                     .saturating_mul(cell_distance(current.node.cell, link.to.cell).max(1))
                     .saturating_add(addition),
+                direction_bias: 0,
                 via_link: true,
             });
         }
@@ -436,12 +424,13 @@ impl SurfaceSearchWorkspace {
             return Err(SearchFailure::NoPath);
         }
         self.open.clear();
-        self.links.clear();
-        self.visits.resize(map.node_slots(), Visit::default());
-        self.link_indices.resize(map.node_slots(), (0, 0));
-        if self.stamp == u32::MAX {
+        let reset = self.stamp == u32::MAX;
+        self.direction_visits.begin(map.node_slots(), reset);
+        if config.turn_cost == 0 {
+            self.visits.resize(map.node_slots(), Visit::default());
+        }
+        if reset {
             self.visits.fill(Visit::default());
-            self.link_indices.fill((0, 0));
             self.stamp = 0;
         }
         self.stamp += 1;
@@ -456,8 +445,7 @@ impl SurfaceSearchWorkspace {
             blocked_edge,
             enabled,
             visits: &mut self.visits,
-            links: &mut self.links,
-            link_indices: &mut self.link_indices,
+            direction_visits: &mut self.direction_visits,
             stamp: self.stamp,
             pops: &mut self.pops,
             link_checks: &mut self.link_checks,

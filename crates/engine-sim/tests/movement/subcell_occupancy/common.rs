@@ -27,7 +27,18 @@ pub fn setup(corridor: bool) -> (Sim, Symbols) {
 }
 
 pub fn setup_with(extra: &str, corridor: bool) -> (Sim, Symbols) {
-    let compiled = compile_ini("subcell-occupancy.ini", &format!("{RULES}\n{extra}")).unwrap();
+    setup_rules(&format!("{RULES}\n{extra}"), corridor)
+}
+
+pub fn setup_ray() -> (Sim, Symbols) {
+    setup_rules(
+        &RULES.replacen("[Pathfinding]", "[Pathfinding]\nPathSmoothing=DirectRay", 1),
+        false,
+    )
+}
+
+fn setup_rules(input: &str, corridor: bool) -> (Sim, Symbols) {
+    let compiled = compile_ini("subcell-occupancy.ini", input).unwrap();
     let map = StaticMap::from_cells(
         (0..12)
             .flat_map(|y| {

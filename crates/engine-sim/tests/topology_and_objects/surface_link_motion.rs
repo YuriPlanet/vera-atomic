@@ -39,6 +39,48 @@ fn spawn(template: engine_schema::TemplateId, surface_id: u16) -> InitialEntityS
 }
 
 #[test]
+fn grid_finishing_preserves_the_diagonal_entry_required_by_a_surface_link() {
+    let ini = "[Pathfinding]\nPathSmoothing=Octile\n\
+[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n\
+[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=SE\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=0.25\nCornerArc=TwoCellArc\n\
+[Entity:Mover]\nLocomotor=Drive\n";
+    let compiled = compile_ini("finish-to-directed-link.ini", ini).unwrap();
+    let scene = InitialScene {
+        spawns: vec![spawn(compiled.symbols.template("Mover").unwrap(), 0)],
+        ..Default::default()
+    };
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..2)
+                .flat_map(|y| (0..3).map(move |x| (CellCoord { x, y }, terrain(0, false))))
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map, &scene, &[]).unwrap();
+    let actor = sim.entities().next().unwrap();
+    sim.step(&[Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: vec![actor],
+        target: SurfaceNode {
+            cell: CellCoord { x: 2, y: 1 },
+            surface: SurfaceId(7),
+        },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..60 {
+        if sim.movement_status(actor).unwrap().ready {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.spatial_pose(actor).unwrap().surface_id, 7);
+    assert_eq!(sim.movement_status(actor).unwrap().arrivals, 1);
+}
+
+#[test]
 fn deck_speed_uses_its_own_height_instead_of_ground_slope() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n\
 [Locomotor:Drive]\nMode=Ground\nSpeed=0.5\nUphillSpeedFactor=0.5\n\

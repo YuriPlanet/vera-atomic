@@ -35,6 +35,7 @@ impl Sim {
             unit.entry_heading = None;
         }
         unit.path.clear();
+        unit.arc = None;
         unit.projected_goal = None;
         unit.straight = false;
         unit.reserved = None;

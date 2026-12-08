@@ -7,8 +7,8 @@ use super::super::error;
 use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
-    InitialAim, LocomotorDef, LocomotorMode, MAX_COLLISION_TAGS, VectorMotionDef,
-    slope_speed_resolves,
+    CornerArc, InitialAim, LocomotorDef, LocomotorMode, MAX_COLLISION_TAGS, SubCellSlots,
+    VectorMotionDef, slope_speed_resolves,
 };
 use crate::TagId;
 
@@ -142,6 +142,16 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     }
     let min_speed = reader.optional::<Fixed>("MinSpeed").map_or(0, |v| v.0);
     let acceleration = reader.optional::<Fixed>("Acceleration").map_or(0, |v| v.0);
+    let deceleration = reader.optional::<Fixed>("Deceleration").map_or(0, |v| v.0);
+    let slowdown_distance = reader
+        .optional::<Fixed>("SlowdownDistance")
+        .map_or(0, |v| v.0);
+    let corner_arc = reader
+        .optional::<CornerArc>("CornerArc")
+        .unwrap_or_default();
+    let sub_cell_slots = reader
+        .optional::<SubCellSlots>("SubCellSlots")
+        .unwrap_or_default();
     let drag = reader.optional::<Fixed>("Drag").map_or(0, |v| v.0);
     let gravity = reader.optional::<Fixed>("Gravity").map(|v| v.0);
     let max_fall_speed = reader
@@ -169,6 +179,19 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
     let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     let mut invalid = Vec::new();
+    if deceleration < 0 || slowdown_distance < 0 {
+        invalid.push("ground motion magnitudes must be nonnegative");
+    }
+    if !ground_mode
+        && ["CornerArc", "Deceleration", "SlowdownDistance"]
+            .iter()
+            .any(|key| section.fields.contains_key(*key))
+    {
+        invalid.push("ground motion fields require a ground locomotor");
+    }
+    if corner_arc != CornerArc::None && sub_cell_slots != SubCellSlots::One {
+        invalid.push("CornerArc requires SubCellSlots=1");
+    }
     if blocked_by_tags.len() > MAX_COLLISION_TAGS {
         invalid.push("BlockedByTags must contain at most 8 tags");
     }
@@ -288,7 +311,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "Scatter",
             "Lifetime",
             "MinSpeed",
-            "Acceleration",
             "Drag",
             "Gravity",
             "MaxFallSpeed",
@@ -308,6 +330,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         .any(|key| section.fields.contains_key(*key))
     {
         invalid.push("vector motion fields require Mode=Ballistic or Flight");
+    }
+    if !ground_mode && !vector_mode && section.fields.contains_key("Acceleration") {
+        invalid.push("Acceleration requires a ground or vector locomotor");
     }
     for message in invalid {
         reader.errors.push(error(
@@ -360,8 +385,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         lifetime,
     });
     LocomotorDef {
-        sub_cell_slots: reader.optional("SubCellSlots").unwrap_or_default(),
+        sub_cell_slots,
         mode,
+        corner_arc,
+        acceleration: if ground_mode { acceleration } else { 0 },
+        deceleration,
+        slowdown_distance,
         speed: speed.or_else(|| {
             matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport))
                 .then_some(1_i64 << 32)

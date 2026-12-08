@@ -30,6 +30,7 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
         blocked_neighbor_penalty: 4,
         jam_lookahead_hops: 10,
         replan_urgency_steps: [0, 1, 2],
+        ..PathfindingDef::default()
     };
     assert_eq!(default.pathfinding, expected);
     let text = "[Pathfinding]\nMovingAllyCost=4294967295\nJammedAllyCost=4294967295\nRouteAroundAllyCost=4294967295\nIdleAllyCost=4294967295\nBlockedNeighborPenalty=0\nJamLookaheadHops=65535\nReplanUrgencySteps=0,127,255\n";
@@ -135,7 +136,7 @@ fn layers_share_one_singleton() {
 #[test]
 fn every_pathfinding_field_is_in_current_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
-    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 38]);
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 39]);
     for field in [
         "OrthogonalStepCost=999",
         "DiagonalStepCost=1414",

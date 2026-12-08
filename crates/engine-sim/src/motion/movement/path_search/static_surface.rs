@@ -28,6 +28,64 @@ pub(in crate::motion::movement) fn static_surface_reachable(
         return Ok(false);
     };
     let nonexclusive = sim.nonexclusive_entity(mover);
+    if nodes.0.surface == nodes.1.surface && sim.rules.pathfinding.passage_rules.is_empty() {
+        let before = *remaining;
+        let surface = nodes.0.surface;
+        let structural = |cell| {
+            if nonexclusive {
+                return false;
+            }
+            if surface.0 == 0 {
+                return sim.movement.occupancy.is_structural(cell);
+            }
+            sim.movement
+                .occupants_node(engine_map::SurfaceNode { surface, cell })
+                .into_iter()
+                .flatten()
+                .any(|occupant| {
+                    let template = sim.entities.templates[occupant.slot as usize];
+                    sim.rules.templates()[template.0 as usize].footprint.len() > 1
+                        || (sim.ground_access(occupant).slots == engine_schema::SubCellSlots::One
+                            && matches!(sim.effective_ground_locomotor(occupant), Ok(None)))
+                })
+        };
+        let clear = straight::trace(
+            straight::center(nodes.0.cell),
+            straight::center(nodes.1.cell),
+            remaining,
+            |from, to| {
+                let a = engine_map::SurfaceNode {
+                    surface,
+                    cell: from,
+                };
+                let b = engine_map::SurfaceNode { surface, cell: to };
+                if structural(to)
+                    || !sim.path_cross_playable(mover, a, b)
+                    || !crate::search::can_cross_surface(map, a, b, profile, &|node| {
+                        sim.surface_enabled(node)
+                    })
+                {
+                    return false;
+                }
+                if from.x != to.x
+                    && from.y != to.y
+                    && profile.corner_mode == engine_schema::CornerMode::Strict
+                {
+                    !structural(CellCoord { x: from.x, y: to.y })
+                        && !structural(CellCoord { x: to.x, y: from.y })
+                } else {
+                    true
+                }
+            },
+        );
+        *checks += before - *remaining;
+        if clear {
+            return Ok(true);
+        }
+        if *remaining == 0 {
+            return Err(SearchFailure::Budget);
+        }
+    }
     let edge_fn = |from, to, budget: &mut usize| {
         *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
         Ok(u32::from(sim.path_cross_playable(mover, from, to)))

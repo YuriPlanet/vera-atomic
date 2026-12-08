@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> 规则与回放格式：**Rules V38 / State Hash V49 / Replay V49**（V1 Schema；V1-2 沿用） · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> 规则与回放格式：**Rules V39 / State Hash V50 / Replay V50**（S3-0） · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档按**「Mod 创作者 INI 说明书」**、**「引擎开发与架构参考」**与**「路线图与历史归档」**三层组织；所有配置字段均经源码静态校验，验收记录严格区分**静态编译**、**无头回放 / 规模采样**与**用户窗口手感**三类证据边界。
 
@@ -12,7 +12,7 @@
 | :--- | :--- |
 | [01 · 上手、沙盒与规则分层](manual/01-quickstart.md) | 零编程定位、`$env:VERA_ASSET_ROOT` 与 `./scripts/play.ps1`、`yr-sandbox` 布局与专题场景、INI 分层与 `[#include]`、`F3`/`F5` 调试与排错 |
 | [02 · 泛对象、组件、作用域与地图](manual/02-entities-and-world.md) | `[Entity]` 组件与 `AutoNameTag`、`[Tag]` 5 级与 `[Counter]` 4 级作用域、容器/挂点/蓝图/变形/归属、`TileResource`/`CellQuery`/`CellPlacement`、`scene.ini` |
-| [03 · 移动器、寻路、桥梁与飞行](manual/03-movement-and-map.md) | `[Locomotor]` 地面与瞬移、`[Pathfinding]` 全参数表（含默认对齐参数）、`SubCellSlots`、`NavClearance`、`[SurfaceSpan]`/`[SurfaceLink]` 桥梁隧道、威胁图、`PassageRules`、三维 `Flight`/`Ballistic` 与 `Eff_ApplyImpulse` |
+| [03 · 移动器、寻路、桥梁与飞行](manual/03-movement-and-map.md) | `[Locomotor]` 地面与瞬移、`[Pathfinding]` 全参数表（含 S3-0 路径几何、编队与驾驶参数）、`SubCellSlots`、`NavClearance`、`[SurfaceSpan]`/`[SurfaceLink]` 桥梁隧道、威胁图、`PassageRules`、三维 `Flight`/`Ballistic` 与 `Eff_ApplyImpulse` |
 | [04 · 战斗、伤害、状态与 ECA 全表](manual/04-combat-and-status.md) | `[Armor]`/`[Warhead]`/`[ElevationModel]`、`[Ability]`/`[SearchArea]`/`[Filter]`、8 步同步伤害管线、`[ValueExpr]`、`[Status]`、隐形反隐、`[TileEffect]` 与全部 `EventOp`/`ConditionOp`/`EffectOp` 速查表 |
 | [05 · 泛技能、生产队列、经济与 AI](manual/05-abilities-and-econ.md) | `[Ability]`/`[CastStep]` 选点与研发、`[QueueManager]`（`Entity`/`House`）、`[DataLink]`（`Keep`/`Detach`/`Transfer`）、`RouteCycle` 采矿循环、胜负事件与 `[Commander]`/`[Order]` 遭遇战 AI |
 | [06 · 视觉、音频 EVA、UI 画布与操控](manual/06-visuals-audio-ui.md) | 原生素材发现、步兵动作、建筑状态槽、独立 SHP 动画与持续粒子、状态染色、体素姿态与残骸、`audio.ini` / EVA、INI 画布与侧栏、RTS 默认键位 |
@@ -27,7 +27,7 @@
 | [总规格书与长期蓝图](atomic-engine-spec.md) | 项目初心、三大统一支柱、务实工程权衡、8-Crate 架构、10 大原子原语与 12 条工程宪章 |
 | [开发路线图与验收状态](roadmap.md) | 当前基线、M5-2/P/3/4 已完成验收、单机优先主线（V1 Schema 收口、`.vrules`、单机精磨/强 AI/存档与离线迁移）及延后的 CnCNet L2 联机与生态分发 |
 | [架构图纸](reference/architecture.md) | 模块数据流图、Cargo 依赖矩阵、仿真 7 域组织与 `app`/`window` 边界 |
-| [原语契约与内部运行机制](reference/primitive-contracts.md) | 编译与初始化门控、帧内阶段顺序、空间索引 ADR 契约、工作预算上限与 V38 编码 |
+| [原语契约与内部运行机制](reference/primitive-contracts.md) | 编译与初始化门控、帧内阶段顺序、空间索引 ADR 契约、工作预算上限与编码契约 |
 | [CnCNet 接入与四档测试指南](reference/cncnet-and-testing.md) | CnCNet L1 `-SPAWN` 配置、`.github/scripts/test.ps1` 四档矩阵（`ci`/`gpu`/`retail`/`scale`）与黄金录像更新规程 |
 | [KratosPP 能力对照备忘](reference/kratospp-gap-analysis.md) | 后期扩展能力差距对照与纯 INI `@Preset` / 元逻辑演进方向 |
 

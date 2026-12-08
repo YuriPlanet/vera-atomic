@@ -133,6 +133,7 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
     impl Decode for $t { fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> { match u8::decode(r)? { $($n => Ok($variant),)* _ => Err("invalid enum value") } } }
 }; }
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
+plain_enum!(CornerArc { CornerArc::None => 0, CornerArc::CellArc => 1, CornerArc::TwoCellArc => 2 });
 plain_enum!(SubCellSlots { SubCellSlots::One => 1, SubCellSlots::Three => 3, SubCellSlots::Five => 5 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
 impl Encode for TriggerMode {
@@ -494,13 +495,13 @@ fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 38);
+    let mut out = encode_base(tables, 39);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 37);
+    let mut out = encode_base(tables, 39);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
     out

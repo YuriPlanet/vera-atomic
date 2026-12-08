@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_map::{CellBounds, CellCoord, StaticMap};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::VecDeque;
 
 mod core;
 mod flat;
@@ -12,7 +11,7 @@ mod surface;
 mod zones;
 
 use core::Visit;
-pub(crate) use smooth::smooth_path;
+pub(crate) use smooth::{SMOOTH_LIMIT, smooth_path};
 pub(crate) use surface::{
     SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index,
 };
@@ -73,8 +72,45 @@ fn heading(from: CellCoord, to: CellCoord) -> usize {
 fn distance(a: CellCoord, b: CellCoord, config: &engine_schema::PathfindingDef) -> u64 {
     let x = (i64::from(a.x) - i64::from(b.x)).unsigned_abs();
     let y = (i64::from(a.y) - i64::from(b.y)).unsigned_abs();
-    u64::from(config.diagonal_step_cost) * x.min(y)
-        + u64::from(config.orthogonal_step_cost) * (x.max(y) - x.min(y))
+    let scale = u64::from(config.orthogonal_step_cost);
+    match config.heuristic {
+        engine_schema::Heuristic::Euclidean => {
+            let (x, y, scale) = (u128::from(x), u128::from(y), u128::from(scale));
+            (x * x + y * y).saturating_mul(scale * scale).isqrt() as u64
+        }
+        engine_schema::Heuristic::Octile => {
+            u64::from(config.diagonal_step_cost) * x.min(y) + scale * (x.max(y) - x.min(y))
+        }
+    }
+}
+
+fn grid_step_cost(
+    config: &engine_schema::PathfindingDef,
+    previous: Option<usize>,
+    direction: usize,
+    multiplier: u32,
+) -> u64 {
+    let diagonal = !direction.is_multiple_of(2);
+    let step = if diagonal {
+        config.diagonal_step_cost
+    } else {
+        config.orthogonal_step_cost
+    };
+    let turn = if previous.is_some_and(|previous| previous != direction) {
+        u64::from(config.turn_cost)
+    } else {
+        0
+    };
+    (u64::from(step) * u64::from(multiplier)).saturating_add(turn)
+}
+
+fn direction_bias(config: &engine_schema::PathfindingDef, direction: usize) -> u8 {
+    // Sub-unit priority keeps the compass order independent of authored costs.
+    if config.direction_tiebreak {
+        [0, 4, 1, 5, 2, 6, 3, 7][direction]
+    } else {
+        0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -135,25 +171,32 @@ impl PathCostCache {
     }
 }
 
-type OpenNode = Reverse<(u64, u64, u64, CellCoord, u64)>;
-
 #[derive(Default)]
 pub(crate) struct SearchWorkspace {
-    open: BinaryHeap<OpenNode>,
-    visits: Vec<Visit<CellCoord>>,
-    edges: Vec<core::Edge<CellCoord>>,
+    open: core::Open<flat::State>,
+    visits: Vec<Visit<flat::State>>,
+    direction_visits: core::DirectionalVisits<flat::State>,
+    edges: Vec<core::Edge<flat::State>>,
     stamp: u32,
     pub(crate) cost_cache: PathCostCache,
     pub(crate) surface: SurfaceSearchWorkspace,
 }
 
 impl SearchWorkspace {
-    fn begin(&mut self, bounds: CellBounds) {
+    fn begin(&mut self, bounds: CellBounds, turn_cost: u32) {
         self.open.clear();
-        self.visits.resize(bounds.len(), Visit::default());
-        if self.stamp == u32::MAX {
+        let reset = self.stamp == u32::MAX;
+        if reset {
             self.visits.fill(Visit::default());
             self.stamp = 0;
+        }
+        if turn_cost != 0 {
+            self.direction_visits.begin(bounds.len(), reset);
+        } else {
+            self.visits.resize(bounds.len(), Visit::default());
+            if reset {
+                self.direction_visits.begin(0, true);
+            }
         }
         self.stamp += 1;
     }
@@ -241,7 +284,7 @@ impl SearchWorkspace {
         if start != target && weight(target, false, remaining_pops)?.is_none() {
             return Err(SearchFailure::NoPath);
         }
-        self.begin(bounds);
+        self.begin(bounds, config.turn_cost);
         let mut graph = flat::FlatGraph {
             map,
             bounds,
@@ -253,15 +296,16 @@ impl SearchWorkspace {
             weight,
             edge_multiplier,
             visits: &mut self.visits,
+            direction_visits: &mut self.direction_visits,
             stamp: self.stamp,
         };
         core::run(
             &mut graph,
             &mut self.open,
             &mut self.edges,
-            start,
+            (start, flat::UNKNOWN),
             remaining_pops,
-            |cell, _| path.push_front(cell),
+            |(cell, _), _| path.push_front(cell),
         )
     }
 }

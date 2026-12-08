@@ -6,6 +6,10 @@ use super::*;
 impl Sim {
     pub(super) fn commit_motion(&mut self, delta: MotionDelta) {
         let MotionDelta { entity, action } = delta;
+        if let MotionAction::WideArc(step) = action {
+            self.commit_wide_arc(entity, step);
+            return;
+        }
         if let MotionAction::SurfaceLink { from, to } = action {
             if !self.commit_surface_link(entity, from, to) {
                 self.commit_motion(MotionDelta {
@@ -25,6 +29,9 @@ impl Sim {
             return;
         }
         if let MotionAction::Contact { targets, node, .. } = action {
+            if let Some(unit) = self.movement.units.get_mut(entity.slot) {
+                unit.speed_fraction = 0;
+            }
             if targets
                 .iter()
                 .all(|&target| self.has_attempted_contact_node(entity, node, target))
@@ -48,6 +55,24 @@ impl Sim {
             return;
         }
         let i = entity.slot as usize;
+        let moving_ally_blocked = if let MotionAction::Blocked(Some(request)) = action {
+            self.owner_slot(entity).is_some_and(|house| {
+                self.movement
+                    .occupants_node(request.blocked)
+                    .into_iter()
+                    .flatten()
+                    .any(|other| {
+                        other != entity
+                            && self.movement.active.contains(other.slot as usize)
+                            && self.owner_slot(other).is_some_and(|owner| {
+                                self.house_setup[house.0 as usize].alliance
+                                    == self.house_setup[owner.0 as usize].alliance
+                            })
+                    })
+            })
+        } else {
+            false
+        };
         if let MotionAction::Turn(facing) = action
             && self.entities.attachment_children.get(entity.slot).is_some()
             && let Some(pose) = self.spatial_pose_slot(entity)
@@ -80,7 +105,8 @@ impl Sim {
             });
             return;
         }
-        if matches!(action, MotionAction::Blocked(Some(_))) && self.should_settle_near_goal(entity)
+        if let MotionAction::Blocked(Some(request)) = action
+            && self.should_settle_near_goal(entity, request.blocked)
         {
             let cell = self.movement.anchors[i]
                 .as_ref()
@@ -130,7 +156,8 @@ impl Sim {
         if let MotionAction::Travel { position, .. }
         | MotionAction::Recenter { position, .. }
         | MotionAction::Retreat { position, .. }
-        | MotionAction::Straight { position, .. } = &action
+        | MotionAction::Straight { position, .. }
+        | MotionAction::ArcAdvance { position, .. } = &action
         {
             self.movement.forget_contact(entity);
             self.movement.moved_this_frame.set(i, true);
@@ -184,6 +211,18 @@ impl Sim {
         }
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
+        if matches!(
+            action,
+            MotionAction::Turn(_)
+                | MotionAction::Ready
+                | MotionAction::Blocked(_)
+                | MotionAction::StraightBlocked
+                | MotionAction::ReleaseInvalidReservation { .. }
+                | MotionAction::BeginRetreat
+                | MotionAction::ResumeSurface
+        ) {
+            unit.speed_fraction = 0;
+        }
         if let Some(heading) = crossed_heading {
             unit.entry_heading = Some(heading);
         }
@@ -193,6 +232,7 @@ impl Sim {
             MotionAction::Contact { .. }
             | MotionAction::ContactDeferred
             | MotionAction::Teleport { .. }
+            | MotionAction::WideArc(_)
             | MotionAction::SurfaceLink { .. } => unreachable!(),
             MotionAction::CancelPendingYield => unreachable!(),
             MotionAction::ReleaseInvalidReservation { from, actual } => {
@@ -250,12 +290,12 @@ impl Sim {
                 return;
             }
             MotionAction::StraightBlocked => {
+                unit.arc = None;
                 unit.straight = false;
                 unit.path.clear();
                 unit.replans = unit.replans.saturating_add(1);
-                // Octile waypoints assume a cell-center departure. A direct
-                // segment can stop elsewhere in its owned cell; recenter there
-                // before asking the ordinary path follower to reserve a step.
+                // Replan from the actual position in the retained cell. A
+                // blocked direct segment must not reverse to the cell center.
                 let request = (
                     self.frame
                         .saturating_add(u64::from(self.rules.pathfinding.path_delay)),
@@ -263,14 +303,6 @@ impl Sim {
                 );
                 unit.request = Some(request);
                 movement.requests.insert(request);
-                if self.entities.positions[i]
-                    != slot_center(anchor.placement.unwrap(), access.slots).unwrap()
-                {
-                    unit.path
-                        .set_single_node(anchor.placement.expect("ground lease").node());
-                    unit.straight = true;
-                    return;
-                }
                 return;
             }
             MotionAction::Straight {
@@ -348,6 +380,32 @@ impl Sim {
                         >= self.rules.pathfinding.replan_urgency_steps[2].max(RETRY_LIMIT);
                     unit.replans = unit.replans.saturating_add(1);
                     if exhausted {
+                        if moving_ally_blocked
+                            && unit
+                                .orders
+                                .front()
+                                .is_some_and(|order| order.kind == OrderKind::Move)
+                            && !unit.force_movement
+                            && unit.chase_destination.is_none()
+                        {
+                            // A temporary queue of moving units may outlive the
+                            // escalation threshold. Keep the order and retry on
+                            // the existing path clock instead of silently losing it.
+                            let request = (
+                                self.frame.saturating_add(u64::from(
+                                    self.rules.pathfinding.path_delay.max(1),
+                                )),
+                                entity,
+                            );
+                            unit.request = Some(request);
+                            movement.requests.insert(request);
+                            movement.diagnostics.push(MovementDiagnostic {
+                                frame: self.frame,
+                                entity: self.registry.id(entity),
+                                kind: MovementDiagnosticKind::Congested,
+                            });
+                            return;
+                        }
                         if unit.force_movement
                             || unit
                                 .orders
@@ -409,6 +467,7 @@ impl Sim {
                 facing,
                 reserve,
                 arrived,
+                begin_arc,
             } => {
                 if let Some(order) = unit.orders.front_mut()
                     && order.kind == OrderKind::YieldPending
@@ -435,19 +494,39 @@ impl Sim {
                     )
                     .or(unit.entry_heading);
                     anchor.placement = Some(lease);
-                    unit.path.pop_front();
-                    unit.straight = unit
-                        .path
-                        .front()
-                        .is_some_and(|next| kinematics::is_straight(to, *next));
+                    if let Some(progress) = begin_arc {
+                        unit.arc = Some(progress);
+                    } else {
+                        unit.path.pop_front();
+                        unit.straight = unit
+                            .path
+                            .front()
+                            .is_some_and(|next| kinematics::is_straight(to, *next));
+                    }
                     unit.retries = 0;
                     unit.replans = 0;
+                }
+            }
+            MotionAction::ArcAdvance {
+                facing,
+                progress,
+                arrived,
+                ..
+            } => {
+                anchor.facing = facing;
+                if arrived {
+                    unit.arc = None;
+                    unit.path.pop_front();
+                    unit.straight = false;
+                } else {
+                    unit.arc = Some(progress);
                 }
             }
         }
         if !unit.path.is_empty() || unit.request.is_some() {
             return;
         }
+        unit.speed_fraction = 0;
         let current_target = unit
             .chase_destination
             .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
@@ -511,6 +590,7 @@ impl Sim {
                 kind: OrderKind::ForceHold,
                 index: 0,
                 forward_yield_used: false,
+                near_yield_used: false,
             });
             movement.active.set(i, false);
         } else if unit.orders.is_empty() {

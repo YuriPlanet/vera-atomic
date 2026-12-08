@@ -62,10 +62,91 @@ fn occupied_diagonal_sides_never_count_as_a_near_goal_arrival() {
     if let Some(request) = unit.request.take() {
         sim.movement.requests.remove(&request);
     }
-    assert!(!sim.should_settle_near_goal(handle));
+    assert!(!sim.should_settle_near_goal(
+        handle,
+        engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell: CellCoord { x: 1, y: 0 }
+        }
+    ));
     assert_eq!(
         sim.position(actor).unwrap().cell_floor(),
         CellCoord { x: 0, y: 0 }
     );
     assert_eq!(sim.movement_status(actor).unwrap().arrivals, 0);
+}
+
+#[test]
+fn near_goal_awards_at_most_one_lateral_yield_per_order() {
+    let compiled = engine_schema::compile_ini("s3-near-yield.ini", "[Locomotor:Whole]\nMode=Ground\nSpeed=1\n[Locomotor:Shared]\nMode=Ground\nSpeed=1\nSubCellSlots=5\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\n").unwrap();
+    let ground = engine_map::TerrainCell {
+        land_type: 0,
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let map = std::sync::Arc::new(
+        StaticMap::from_cells(
+            (0..5)
+                .flat_map(|y| (0..5).map(move |x| (CellCoord { x, y }, ground)))
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    let mover = compiled.symbols.template("Mover").unwrap();
+    let ally = compiled.symbols.template("Ally").unwrap();
+    let origin = CellCoord { x: 1, y: 2 };
+    let goal = CellCoord { x: 2, y: 2 };
+    sim.step(&[
+        Command::Spawn {
+            template: mover,
+            house: HouseId(0),
+            position: Position::at_cell_center(origin),
+        },
+        Command::Spawn {
+            template: ally,
+            house: HouseId(0),
+            position: Position::at_cell_center(goal),
+        },
+        Command::Spawn {
+            template: ally,
+            house: HouseId(0),
+            position: Position::at_cell_center(goal),
+        },
+    ])
+    .unwrap();
+    let actor = sim.entities().next().unwrap();
+    let handle = sim.registry.get(actor).unwrap();
+    sim.install_movement_order(handle, vec![goal], false, OrderKind::Move);
+    let from = engine_map::SurfaceNode {
+        surface: engine_map::SurfaceId(0),
+        cell: origin,
+    };
+    let to = engine_map::SurfaceNode {
+        surface: engine_map::SurfaceId(0),
+        cell: goal,
+    };
+    let forbidden = [origin, goal];
+    assert!(sim.request_directional_yield(handle, from, to, to, &forbidden));
+    assert!(!sim.request_directional_yield(handle, from, to, to, &forbidden));
+    assert_eq!(sim.movement.work.yields_awarded, 1);
+    assert!(
+        sim.movement
+            .units
+            .get(handle.slot)
+            .unwrap()
+            .orders
+            .front()
+            .unwrap()
+            .near_yield_used
+    );
 }

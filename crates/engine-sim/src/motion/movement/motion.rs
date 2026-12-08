@@ -50,6 +50,7 @@ impl Sim {
                     self.movement.units.get(i as u32).and_then(|unit| {
                         if unit.surface_paused
                             || unit.request.is_some()
+                            || unit.arc.is_some_and(motion_wide_arc::is_wide)
                             || (unit.combat_paused && unit.reserved.is_none())
                         {
                             return None;
@@ -187,7 +188,36 @@ impl Sim {
                         .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
                         .copied()
                         .unwrap_or(0);
-                    let prop_speed = (i128::from(base_speed) * i128::from(factor)) >> 32;
+                    let nominal_prop_speed = (i128::from(base_speed) * i128::from(factor)) >> 32;
+                    let mut prop_speed = nominal_prop_speed;
+                    if locomotor.acceleration != 0
+                        || locomotor.deceleration != 0
+                        || locomotor.slowdown_distance != 0
+                    {
+                        let goal = unit
+                            .chase_destination
+                            .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
+                        let goal = unit.effective_path_goal(goal.unwrap_or(to));
+                        let fraction = if prop_speed > 0 && terrain_speed > 0 {
+                            kinematics::ground_speed_fraction(
+                                locomotor,
+                                unit.speed_fraction,
+                                self.entities.positions[i],
+                                goal,
+                            )
+                        } else {
+                            0
+                        };
+                        self.movement
+                            .units
+                            .get_mut(entity.slot)
+                            .unwrap()
+                            .speed_fraction = fraction;
+                        if prop_speed > 0 && fraction > 0 {
+                            prop_speed = ((prop_speed * i128::from(fraction)) >> 32).max(1);
+                        }
+                    }
+                    let unit = self.movement.units.get(entity.slot).expect("active unit");
                     let map = self.map.as_ref().expect("moving entity has map");
                     let slope = if locomotor.uphill_speed_factor == 1_i64 << 32
                         && locomotor.downhill_speed_factor == 1_i64 << 32
@@ -208,7 +238,34 @@ impl Sim {
                     } else {
                         kinematics::slope_factor_node(map, locomotor, placement.node(), step.node)
                     };
-                    let speed = kinematics::terrain_speed(prop_speed, terrain_speed, slope);
+                    let mut speed = kinematics::terrain_speed(prop_speed, terrain_speed, slope);
+                    if speed == 0
+                        && prop_speed > 0
+                        && prop_speed != nominal_prop_speed
+                        && kinematics::terrain_speed(nominal_prop_speed, terrain_speed, slope) > 0
+                    {
+                        speed = 1;
+                    }
+                    if (locomotor.corner_arc == engine_schema::CornerArc::TwoCellArc
+                        || unit.arc.is_some_and(motion_wide_arc::is_wide))
+                        && let Some(action) =
+                            self.plan_wide_arc(entity, placement, locomotor_id, speed)
+                    {
+                        self.movement.deltas.push(MotionDelta { entity, action });
+                        continue;
+                    }
+                    if self.plan_active_arc(
+                        entity,
+                        locomotor_id,
+                        speed,
+                        prop_speed,
+                        &mut contact_exhausted,
+                    ) {
+                        continue;
+                    }
+                    let unit = self.movement.units.get(entity.slot).expect("active unit");
+                    let locomotor = &self.rules.locomotors[locomotor_id.0 as usize];
+                    let map = self.map.as_ref().expect("moving entity has map");
                     if unit.straight && placement.surface.0 != 0 && step.node == placement.node() {
                         if !self.ground_node_compatible(entity, placement.node()) {
                             continue;
@@ -336,7 +393,13 @@ impl Sim {
                         }
                         let target =
                             slot_center(placement, access.slots).expect("valid current slot");
-                        let (position, arrived) = if shared && from.x != to.x && from.y != to.y {
+                        let (position, arrived) = if subcell_motion::needs_portal(
+                            self.entities.positions[i],
+                            target,
+                            to,
+                            from,
+                            shared,
+                        ) {
                             let (position, arrived, _) = subcell_motion::step(
                                 self.entities.positions[i],
                                 to,
@@ -515,10 +578,41 @@ impl Sim {
                         }))
                     } else {
                         let lease = lease.expect("available destination lease");
+                        let arc = if !shared
+                            && !nonexclusive
+                            && placement.surface.0 == 0
+                            && !unit.straight
+                            && locomotor.corner_arc != engine_schema::CornerArc::None
+                        {
+                            unit.path
+                                .steps()
+                                .nth(1)
+                                .filter(|next| {
+                                    !next.via_link && next.node.surface == placement.surface
+                                })
+                                .and_then(|next| {
+                                    corner_arc::candidate(
+                                        from,
+                                        to,
+                                        next.node.cell,
+                                        self.entities.positions[i],
+                                    )
+                                })
+                        } else {
+                            None
+                        };
+                        let target = arc.map_or_else(
+                            || slot_center(lease, access.slots).expect("valid destination slot"),
+                            |progress| progress.curve.start,
+                        );
                         let movement = &mut self.movement;
-                        let target =
-                            slot_center(lease, access.slots).expect("valid destination slot");
-                        let (position, arrived) = if shared && from.x != to.x && from.y != to.y {
+                        let (position, arrived) = if subcell_motion::needs_portal(
+                            self.entities.positions[i],
+                            target,
+                            from,
+                            to,
+                            shared,
+                        ) {
                             let (position, arrived, spent) = subcell_motion::step(
                                 self.entities.positions[i],
                                 from,
@@ -620,6 +714,7 @@ impl Sim {
                                 facing,
                                 reserve,
                                 arrived,
+                                begin_arc: arc.filter(|_| arrived),
                             }
                         }
                     }
@@ -627,6 +722,23 @@ impl Sim {
                     MotionAction::Ready
                 };
                 self.movement.deltas.push(MotionDelta { entity, action });
+                let initial_facing = self.movement.anchors[i].as_ref().unwrap().facing;
+                let remaining_turn = match action {
+                    MotionAction::Travel { facing, .. } | MotionAction::Straight { facing, .. } => {
+                        self.effective_ground_locomotor(entity)
+                            .ok()
+                            .flatten()
+                            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                            .map_or(0, |locomotor| {
+                                kinematics::remaining_turn(
+                                    locomotor.turn_rate,
+                                    initial_facing,
+                                    facing,
+                                )
+                            })
+                    }
+                    _ => 0,
+                };
                 if placement.surface.0 == 0
                     && matches!(
                         self.movement.units.get(entity.slot).unwrap().path,
@@ -639,7 +751,13 @@ impl Sim {
                         self.entities.positions[i],
                         residual_speed,
                         residual_prop_speed,
-                        (residual_spent, &mut contact_exhausted),
+                        (
+                            residual_spent,
+                            &mut contact_exhausted,
+                            0,
+                            1_i64 << 32,
+                            remaining_turn,
+                        ),
                     );
                 }
             }

@@ -519,9 +519,22 @@ pub enum SubCellSlots {
     Five,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CornerArc {
+    #[default]
+    None,
+    CellArc,
+    TwoCellArc,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocomotorDef {
     pub mode: Option<LocomotorMode>,
+    pub corner_arc: CornerArc,
+    /// Ground motion magnitudes, in Q32.32.
+    pub acceleration: i64,
+    pub deceleration: i64,
+    pub slowdown_distance: i64,
     /// Q32.32 cells per frame.
     pub speed: Option<i64>,
     pub surfaces: SurfaceMask,
@@ -578,6 +591,10 @@ impl Default for LocomotorDef {
     fn default() -> Self {
         Self {
             mode: None,
+            corner_arc: CornerArc::None,
+            acceleration: 0,
+            deceleration: 0,
+            slowdown_distance: 0,
             speed: None,
             surfaces: SurfaceMask::GROUND,
             nav_clearance: 1,

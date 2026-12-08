@@ -11,6 +11,15 @@ pub(super) fn direct_geometry(
     job: PathJob,
     access: GroundAccess,
 ) -> Option<(Position, Position, Option<SubSlot>)> {
+    let dx = job.start.x.abs_diff(job.target.x);
+    let dy = job.start.y.abs_diff(job.target.y);
+    if sim.rules.pathfinding.path_smoothing == engine_schema::PathSmoothing::Octile
+        && dx != 0
+        && dy != 0
+        && dx != dy
+    {
+        return None;
+    }
     if job.nonexclusive || access.slots == engine_schema::SubCellSlots::One {
         return Some((
             straight::center(job.start),

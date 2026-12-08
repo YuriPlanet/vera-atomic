@@ -9,7 +9,7 @@ use engine_schema::{AbilityId, TemplateId, compile_ini};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 
 // Isolate the yield lifecycle from low-cost diagonal bypasses.
-const INI: &str = "[Pathfinding]\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
+const INI: &str = "[Pathfinding]\nCloseEnoughRadius=0\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
     [Status:Locked]\nModifiers=MoveSpeed(0)\n\
     [Entity:Unit]\nLocomotor=Track\n\
     [Entity:LockedUnit]\nLocomotor=Track\nStatuses=Locked\n\
@@ -115,6 +115,57 @@ fn ally_steps_aside_at_normal_speed_and_replay_is_deterministic() {
     assert_eq!(a.position(entities[0]), Some(position(4, 1)));
     assert_eq!(a.position(entities[1]), Some(position(2, 0)));
     assert_eq!(a.movement_status(entities[1]).unwrap().arrivals, 0);
+}
+
+#[test]
+fn idle_ally_near_a_free_goal_does_not_end_the_order() {
+    let ini = INI.replace("CloseEnoughRadius=0", "CloseEnoughRadius=3");
+    let (mut sim, ids, _) = scenario_with_rules(yield_map(true), &ini);
+    sim.step(&[spawn(ids[0], 0, 1, 1), spawn(ids[0], 1, 2, 1)])
+        .unwrap();
+    let actors: Vec<_> = sim.entities().collect();
+    sim.step(&[move_to(actors[0], 4, 1)]).unwrap();
+    for _ in 0..40 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(actors[0]), Some(position(4, 1)));
+    assert!(sim.movement_status(actors[0]).unwrap().ready);
+}
+
+#[test]
+fn repeated_idle_ally_blockage_near_a_free_goal_settles() {
+    let ini = INI.replace("CloseEnoughRadius=0", "CloseEnoughRadius=3");
+    let map = StaticMap::from_cells(
+        (0..5)
+            .map(|x| {
+                (
+                    CellCoord { x, y: 1 },
+                    TerrainCell {
+                        land_type: 0,
+                        height: 0,
+                        blocked: false,
+                        edges: 15,
+                    },
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let (mut sim, ids, _) = scenario_with_rules(map, &ini);
+    sim.step(&[spawn(ids[0], 0, 1, 1), spawn(ids[0], 1, 2, 1)])
+        .unwrap();
+    let actors: Vec<_> = sim.entities().collect();
+    sim.step(&[move_to(actors[0], 4, 1)]).unwrap();
+    assert!(!sim.movement_status(actors[0]).unwrap().ready);
+    for _ in 0..40 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.position(actors[0]).unwrap().cell_floor(),
+        CellCoord { x: 2, y: 1 }
+    );
+    assert!(sim.movement_status(actors[0]).unwrap().ready);
+    assert_eq!(sim.position(actors[1]), Some(position(3, 1)));
 }
 
 // Keep a side pocket for a real yield while preventing A* from bypassing the

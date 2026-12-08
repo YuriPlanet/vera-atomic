@@ -10,6 +10,20 @@ fn sandbox_threat_demo_real_scene_distinguishes_routes() {
     let map =
         crate::app::scenario::map::load_scenario_map(&scenario_file("yrsandbox.map"), None, &scene)
             .unwrap();
+    let threat = engine_sim::threat::ThreatSnapshot::prepare(
+        map.map.bounds().unwrap(),
+        &[0, 1],
+        &[1],
+        [engine_sim::threat::ThreatSource {
+            house: engine_sim::HouseId(1),
+            cell: CellCoord { x: 88, y: 54 },
+            strength: 100,
+            range: 0,
+        }],
+    )
+    .unwrap()
+    .unwrap();
+    let hot = |&cell: &CellCoord| threat.weighted(PLAYER, cell, 1).unwrap() > 0;
     let mut session = ScenarioSession::from_map_with_scene(map.map, Some(&rules), &scene).unwrap();
     let host = &mut session.host;
     let direct = entity(host, "HeavyTank");
@@ -56,14 +70,10 @@ fn sandbox_threat_demo_real_scene_distinguishes_routes() {
         host.sim().position(source).unwrap().cell_floor(),
         CellCoord { x: 88, y: 54 }
     );
+    assert!(paths[0].iter().any(hot));
+    let exposed: Vec<_> = paths[1].iter().copied().filter(hot).collect();
     assert!(
-        paths[0]
-            .iter()
-            .any(|p| (88..=91).contains(&p.x) && (52..=55).contains(&p.y))
-    );
-    assert!(
-        paths[1]
-            .iter()
-            .all(|p| !(88..=91).contains(&p.x) || !(52..=55).contains(&p.y))
+        exposed.is_empty(),
+        "avoidance entered threat at {exposed:?}"
     );
 }

@@ -80,6 +80,15 @@ pub(super) fn problem(
             Some(l) if movement::is_ground_mode(l.mode) && l.nav_clearance == 0 => {
                 return Some(Field("Locomotor.NavClearance (requires at least 1)"));
             }
+            Some(l)
+                if l.corner_arc != engine_schema::CornerArc::None
+                    && entity.sub_cell_slots.unwrap_or(l.sub_cell_slots)
+                        != engine_schema::SubCellSlots::One =>
+            {
+                return Some(Field(
+                    "Locomotor.CornerArc requires a whole-cell ground lease",
+                ));
+            }
             Some(l) if movement::is_ground_mode(l.mode) && !super::valid_ground_motion(l) => {
                 return Some(Field("Locomotor ground turning configuration"));
             }

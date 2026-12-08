@@ -31,7 +31,10 @@ pub use cell_query::{
 pub use fog::{FogMode, FogOfWarDef};
 pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};
 pub use passage::{PassageDecision, PassageRelation, PassageRule, PassageVisibility};
-pub use pathfinding::{BlockedGoal, CornerMode, PathfindingDef, UnreachableGoal};
+pub use pathfinding::{
+    BlockedGoal, CornerMode, GroupFormation, Heuristic, PathSmoothing, PathfindingDef,
+    UnreachableGoal,
+};
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;
 use crate::{Compilation, Diagnostic, SourceLocation};

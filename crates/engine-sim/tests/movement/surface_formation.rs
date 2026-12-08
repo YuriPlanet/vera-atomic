@@ -89,6 +89,83 @@ fn same_xy_formations_keep_each_surface_and_relative_spacing() {
 }
 
 #[test]
+fn dispersed_deck_units_follow_the_gather_policy() {
+    let ini = "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=0\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=15,15\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let compiled = compile_ini("s3-deck-gather.ini", ini).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..16)
+                .flat_map(|y| {
+                    (0..16).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                edges: 15,
+                                land_type: 0,
+                                blocked: false,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let spawns = [(1, 1), (8, 1), (1, 8)]
+        .into_iter()
+        .map(|(x, y)| InitialEntitySpawn {
+            cell: CellCoord { x, y },
+            template,
+            house: HouseId(0),
+            surface_id: 7,
+            facing: 0,
+            health_override: None,
+        })
+        .collect();
+    let mut sim = Sim::try_start_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+        &InitialScene {
+            spawns,
+            ..InitialScene::default()
+        },
+        &[],
+    )
+    .unwrap();
+    let units: Vec<_> = sim.entities().collect();
+    sim.step(&[Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: units.clone(),
+        target: engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(7),
+            cell: CellCoord { x: 12, y: 12 },
+        },
+        append: false,
+    }])
+    .unwrap();
+    assert_eq!(sim.movement_work().orders_accepted, 1);
+    for _ in 0..150 {
+        sim.step(&[]).unwrap();
+    }
+    for (unit, expected) in units.into_iter().zip([
+        CellCoord { x: 12, y: 12 },
+        CellCoord { x: 13, y: 12 },
+        CellCoord { x: 12, y: 13 },
+    ]) {
+        let cell = sim.position(unit).unwrap().cell_floor();
+        assert_eq!(cell, expected);
+        assert_eq!(sim.spatial_pose(unit).unwrap().surface_id, 7);
+        assert!(sim.movement_status(unit).unwrap().ready);
+    }
+}
+
+#[test]
 fn invalid_member_rejects_whole_multi_surface_order() {
     let mut sim = scenario();
     let ids: Vec<_> = sim.entities().collect();
@@ -421,8 +498,9 @@ fn large_deck_and_explicit_mixed_formation_stay_bounded_and_move() {
         assert_eq!(
             a.movement_work().orders_accepted,
             1,
-            "{:?}",
-            a.movement_diagnostics()
+            "{:?} {:?}",
+            a.movement_diagnostics(),
+            a.movement_work()
         );
         assert!(
             a.movement_work().candidate_checks < 65_536,
