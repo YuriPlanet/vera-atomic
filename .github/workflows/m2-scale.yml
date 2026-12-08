@@ -125,8 +125,8 @@ jobs:
             for os in ubuntu-latest windows-latest; do
               root="scale-results/m2-scale-$os"
               for scene in mixed fog; do
-                expected=9c0d3fa45145cb22a5cf453836652c497d2ab91f3afd028a1aa86096fa39d634
-                if [ "$scene" = fog ]; then expected=c3b86082852726c15bd21383bcf28c1d0cba1444970a01ebce908c313d246885; fi
+                expected=175e8d27dd6ccd05463b46679d34e8ef2c3b5bcf1b4d0eec46186036702fe0e1
+                if [ "$scene" = fog ]; then expected=3f44b6a9c77f1b3e3058a12facfe8ce237363b10a3a9f168af36c5546135a0db; fi
                 for workers in 1 4 8; do
                   for observer in off on; do
                     file="$root/m54-$scene-$workers-$observer.hashes"

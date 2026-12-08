@@ -53,7 +53,7 @@
 
 正时长揭幕进入到期调度，最多保留 32,768 条限时来源。每条按圆盘外接方形预留回收工作，所有未到期来源合计上限 262,144 个格位。计数或工作预算超限时，按现有事件桶事务整体拒绝写入。到期从确认的逻辑帧开始回收。录像逐帧哈希覆盖视野和限时来源的规范顺序。
 
-## 4. 数值编码格式历史（Rules V38 候选）
+## 4. 数值编码格式历史（Rules V38）
 
 `rules.to_bytes()` 输出小端序二进制规则表。V38 魔数头为 `56 41 00 26`，可选字段使用单字节存在标记，枚举写入显式判别值。
 
@@ -63,4 +63,4 @@
 - **V33–V35**：步长权重、目标格与角点策略、`PathDelay`、`SurfaceSpan`/`SurfaceLink`/`NavClearance`/`Footprint.Surfaces`、`Eff_SetSurfaceSpan`、4×4 威胁系数、`PassageRules`、`OutsidePlayableTag`、`FollowingTrailMultiplier` 与 `CorridorRetry`（启用新增可选字段外的默认配置与 V34 指纹语义兼容）。完整历代版本日志见[版本与验收归档](../archive/release-history.md)。
 - **V36**：加入 `[FogOfWar]`、每模板 `Vision.Radius` 和带地格选择器的揭幕／重盖效果。State Hash 与 Replay 同批升至 V47。迷雾启用时，规范哈希覆盖逐格视野和限时来源。观察方截图、纹理和残影属于客户端表现数据。
 - **V37**：V1-1A 收缩 `Warhead` 溅射几何并清理碾压、表现字段、运动别名和旧配置入口；State Hash 与 Replay 同批升至 V48。
-- **V38 候选**：武器索敌、选择条件与连发配置归入 `Ability`，实体只保留有序 `Abilities` 挂载；State Hash 与 Replay 同批升至 V49。候选验收进行中，跨平台 CI 与规模性能结果以实际验收记录为准。
+- **V38**：武器索敌、选择条件与连发配置归入 `Ability`，实体只保留有序 `Abilities` 挂载；State Hash 与 Replay 同批升至 V49。跨平台规模与性能结果见[实际验收记录](../roadmap.md)。
