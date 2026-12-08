@@ -77,6 +77,33 @@ fn observations_do_not_infer_across_gaps_reuse_or_teleports() {
 }
 
 #[test]
+fn reload_without_tracking_keeps_same_frame_observation_then_expires_it() {
+    let c = engine_schema::compile_ini("rules", "[Entity:Shot]\n").unwrap();
+    let tracked = VisualConfig::compile("visual", "[Visual:Shot]\nKind=VXL\nImage=shot.vxl\nHVA=shot.hva\nPalette=unit.pal\nVoxelVelocity=yes\n", &c.rules, &c.symbols).unwrap();
+    let disabled = VisualConfig::compile(
+        "visual",
+        "[Visual:Shot]\nKind=VXL\nImage=shot.vxl\nHVA=shot.hva\nPalette=unit.pal\n",
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    let shot = actor(3, c.symbols.template("Shot").unwrap().0, 0, 0, 0, 0);
+    let frame = |n| RenderFramePacket {
+        frame: n,
+        entities: vec![shot],
+        ..Default::default()
+    };
+    let mut before = VoxelTracker::default();
+    before.observe(&tracked, &frame(1), &[]);
+    assert!(before.entries.contains_key(&shot.handle));
+    let mut reloaded = before.clone();
+    reloaded.observe(&disabled, &frame(1), &[]);
+    assert!(reloaded.entries.contains_key(&shot.handle));
+    reloaded.observe(&disabled, &frame(2), &[]);
+    assert!(reloaded.entries.is_empty());
+}
+
+#[test]
 fn firer_palette_uses_only_matching_visible_launch_source() {
     let c = engine_schema::compile_ini("rules", "[Entity:Shooter]\n[Entity:Shot]\n").unwrap();
     let shooter = c.symbols.template("Shooter").unwrap().0;

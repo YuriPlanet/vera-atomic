@@ -400,6 +400,22 @@ impl VisualConfig {
     }
 
     #[cfg(feature = "window")]
+    pub(crate) fn has_connectivity(&self) -> bool {
+        self.defs
+            .iter()
+            .flatten()
+            .any(|def| def.connectivity.is_some())
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn needs_voxel_tracking(&self) -> bool {
+        self.defs.iter().flatten().any(|def| {
+            def.voxel_pose
+                .is_some_and(|pose| pose.velocity || pose.firers_palette)
+        })
+    }
+
+    #[cfg(feature = "window")]
     pub(crate) fn has_stateful_layers(&self, template: u32) -> bool {
         self.stateful_layers
             .get(template as usize)
