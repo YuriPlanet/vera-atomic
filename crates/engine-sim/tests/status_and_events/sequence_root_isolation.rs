@@ -76,13 +76,13 @@ fn ordinary_roots_keep_their_damage_fifo_at_the_normal_frame_phase() {
 fn middle_projectile_sequence_settles_before_later_root_without_advancing_earlier_hit() {
     let input = "[Tag:Target]\n[Tag:Ready]\n[Warhead:Acquire]\n\
 [Locomotor:Flight]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
-[Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target\n\
-[Entity:LA]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=WA\n\
-[Entity:LB]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=WB\n\
-[Entity:LC]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=WC\n\
-[Entity:PA]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalA,FlightTimeout\n\
-[Entity:PB]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalB,FlightTimeout\n\
-[Entity:PC]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalC,ArrivalCCleanup,FlightTimeout\n\
+[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
+[Entity:LA]\nVitality.MaxHP=100\nWeapons.Slots=WA\n\
+[Entity:LB]\nVitality.MaxHP=100\nWeapons.Slots=WB\n\
+[Entity:LC]\nVitality.MaxHP=100\nWeapons.Slots=WC\n\
+[Entity:PA]\nLocomotor=Flight\nEvents=ArrivalA,FlightTimeout\n\
+[Entity:PB]\nLocomotor=Flight\nEvents=ArrivalB,FlightTimeout\n\
+[Entity:PC]\nLocomotor=Flight\nEvents=ArrivalC,ArrivalCCleanup,FlightTimeout\n\
 [SearchArea:WAAcquisition]\nRadius=8\n[WeaponSlot:WA]\nSearchArea=WAAcquisition\nAbility=FireA\nTargetFilter=Enemy\n\
 [SearchArea:WBAcquisition]\nRadius=8\n[WeaponSlot:WB]\nSearchArea=WBAcquisition\nAbility=FireB\nTargetFilter=Enemy\n\
 [SearchArea:WCAcquisition]\nRadius=8\n[WeaponSlot:WC]\nSearchArea=WCAcquisition\nAbility=FireC\nTargetFilter=Enemy\n\

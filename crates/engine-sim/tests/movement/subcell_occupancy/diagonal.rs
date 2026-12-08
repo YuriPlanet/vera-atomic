@@ -11,7 +11,7 @@ use super::common::{RULES, cell, center, order, spawn};
 
 fn setup() -> (Sim, Symbols) {
     let ini = format!(
-        "{}\n[Entity:CornerBlock]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n",
+        "{}\n[Entity:CornerBlock]\nVitality.MaxHP=100\n",
         RULES.replace("[Pathfinding]", "[Pathfinding]\nCornerMode=Strict")
     );
     let compiled = compile_ini("subcell-diagonal.ini", &ini).unwrap();

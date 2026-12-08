@@ -307,7 +307,7 @@ fn damage_group(
 pub(crate) struct BucketWrites {
     pub(super) leaves: Vec<(EffectOrigin, Effect, Event)>,
     expanded: Vec<(EffectOrigin, Effect, Event)>,
-    expanded_rebound: Vec<bool>,
+    expanded_rebound: Vec<Option<i64>>,
     bound_targets: Vec<Option<SlotHandle>>,
     pub(super) pending: Vec<PendingWrite>,
     ordered_rules: Vec<(i32, usize)>,

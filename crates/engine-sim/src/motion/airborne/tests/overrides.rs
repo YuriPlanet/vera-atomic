@@ -149,11 +149,8 @@ fn impulses_merge_independently_of_event_names_and_conflicting_profiles_reject()
 #[test]
 fn ground_status_gain_and_loss_change_movement_speed() {
     let ini = RULES
-        .replace("Mode=Infantry\nSpeed=0.5", "Mode=Infantry\nSpeed=0.25")
-        .replace(
-            "Locomotor=Walk\nVitality",
-            "Locomotor=Walk\nComponents=Transform,Vitality,CommandQueue\nVitality",
-        )
+        .replace("Mode=Ground\nSpeed=0.5", "Mode=Ground\nSpeed=0.25")
+        .replace("Locomotor=Walk\nVitality", "Locomotor=Walk\nVitality")
         .replace(
             "Eff_ApplyImpulse(Self,Source,1,0,2,0,Throw)",
             "Eff_ApplyStatus(Self,Boost)",
@@ -162,7 +159,7 @@ fn ground_status_gain_and_loss_change_movement_speed() {
             "Eff_AddCounter(Self,Land,1)",
             "Eff_RemoveStatus(Self,Boost)",
         )
-        + "[Locomotor:Fast]\nMode=Infantry\nSpeed=0.5\n[Status:Boost]\nOverrideLocomotor=Fast\n";
+        + "[Locomotor:Fast]\nMode=Ground\nSpeed=0.5\n[Status:Boost]\nOverrideLocomotor=Fast\n";
     let (mut sim, source, unit, _, _) = setup(&ini, false);
     kick(&mut sim, source, unit);
     let before = sim.position(unit).unwrap().x.to_bits();
@@ -255,7 +252,7 @@ fn blocked_timeout_can_later_restore_safe_ground_occupancy() {
             "Events=Kick,Landed,Blocked",
             "Events=Kick,Landed,Blocked,Timeout",
         )
-        + "[Locomotor:Amphibious]\nMode=Infantry\nSpeed=0.5\nSurfaces=Ground|Water\n\
+        + "[Locomotor:Amphibious]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\n\
            [Status:Amphibious]\nOverrideLocomotor=Amphibious\n\
            [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_ApplyStatus(Self,Amphibious)\n";
     let (mut sim, source, unit, landed, blocked) = setup(&ini, true);
@@ -314,10 +311,7 @@ fn started_root_that_exhausts_budget_is_not_retried() {
 #[test]
 fn conflicting_ground_overrides_pause_then_resume_without_losing_occupancy() {
     let ini = RULES
-        .replace(
-            "Locomotor=Walk\nVitality",
-            "Locomotor=Walk\nComponents=Transform,Vitality,CommandQueue\nVitality",
-        )
+        .replace("Locomotor=Walk\nVitality", "Locomotor=Walk\nVitality")
         .replace(
             "Eff_ApplyImpulse(Self,Source,1,0,2,0,Throw)",
             "Eff_ApplyStatus(Self,Boost)",
@@ -327,7 +321,7 @@ fn conflicting_ground_overrides_pause_then_resume_without_losing_occupancy() {
             "Eff_AddCounter(Self,Blocked,1)",
             "Eff_RemoveStatus(Self,Slow)",
         )
-        + "[Locomotor:Fast]\nMode=Infantry\nSpeed=0.5\n[Locomotor:Slow]\nMode=Infantry\nSpeed=0.25\n[Status:Boost]\nOverrideLocomotor=Fast\n[Status:Slow]\nOverrideLocomotor=Slow\n";
+        + "[Locomotor:Fast]\nMode=Ground\nSpeed=0.5\n[Locomotor:Slow]\nMode=Ground\nSpeed=0.25\n[Status:Boost]\nOverrideLocomotor=Fast\n[Status:Slow]\nOverrideLocomotor=Slow\n";
     let (mut sim, source, unit, _, _) = setup(&ini, false);
     kick(&mut sim, source, unit);
     sim.step(&[Command::Move {

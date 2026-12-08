@@ -186,7 +186,10 @@ impl Sim {
                     .lanes
                     .iter()
                     .find_map(|lane| self.weapon_cast_operation(lane.event, lane.rule));
-                let ground_action = (ability_action || weapon_operation.is_some())
+                // Direct weapon dispatch carries a captured firepower value;
+                // production ejection can also use Ability origins but is not a weapon.
+                let direct_weapon = ability_action && group.context.firepower.is_some();
+                let ground_action = (direct_weapon || weapon_operation.is_some())
                     && group.context.event.target.is_none()
                     && group.context.event.target_cell.is_some();
                 let mut writes = std::mem::take(&mut self.event_writes);

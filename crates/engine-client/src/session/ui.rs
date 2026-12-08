@@ -289,14 +289,13 @@ impl SessionHost {
             };
             packet.buttons.push(proto::Button {
                 id: id.0,
-                panel: def.and_then(|d| d.panel).map(|p| p.0),
                 sort_weight: def.and_then(|d| d.sort_weight),
                 value,
             });
         }
         packet
             .buttons
-            .sort_unstable_by_key(|button| (button.panel, button.sort_weight, button.id));
+            .sort_unstable_by_key(|button| (button.sort_weight, button.id));
         Ok(packet)
     }
 }
@@ -317,7 +316,7 @@ mod tests {
             [Status:Timed]\nDuration=5\n\
             [Entity:Child]\n[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
             [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=100\nProduceEntity=Child\n\
-            [UiSlot:Bar]\nColor=Blue\n[UiBinding:A]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
+            [UiSlot:Bar]\n[UiBinding:A]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
             [UiBinding:B]\nVisualSlot=Bar\n[UiBinding:C]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
             [UiButton:BuildButton]\nVisibleCondition=Cond_OwnerHasEntityWithTag(Factory)\n";
         let compiled = compile_ini("ui-packet.ini", ini).unwrap();

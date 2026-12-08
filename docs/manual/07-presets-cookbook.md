@@ -57,6 +57,15 @@ Value=${Entity}_Energy
 | **`LifeSteal(Rate)`** | `Rate`（必填位置参数，0..1） | 在攻击者 `OnPostDealDamage` 读取实际造成伤害 `DamageContext.Final`，调用 `Eff_Heal(Self, Mul(DamageContext.Final, Rate))` |
 | **`ReflectDamage(Rate)`** | `Rate`（必填位置参数，0..1） | 在受击者 `OnPostTakeDamage` 检查 `Final > 0`，向来源反伤 `Eff_DealDamage(Source, Mul(DamageContext.Final, Rate), Source=Self)` |
 
+`BarColor` 决定护盾条引用的槽名称；实际颜色属于客户端 `visuals.ini`，例如：
+
+```ini
+[Meter:StatusBar_Blue]
+Color=Blue
+```
+
+可用颜色为 `Blue`、`Red`、`Green`、`Yellow`、`White`；未配置时显示白色。
+
 ### 一行 `@Preset` 实战用法
 
 ```ini
@@ -88,7 +97,6 @@ Condition=Cond_OwnerHasEntityWithTag(Tech_Radar)
 Effect=Eff_AddCounter(OwnerHouse,ProducedCount,1)
 
 [Entity:NAWEAP]
-Components=Abilities
 Tags=Factory_War
 Abilities=RewardTank
 [Ability:RewardTank]
@@ -101,28 +109,19 @@ Cost=ProducedCount(10)
 ProduceEntity=HTNK
 ```
 
-### 配方 B · 占领中立油井（首次 1,000 + 周期 20）（`yr-sandbox` / 经典规则模式）
+### 配方 B · 占领中立油井（首次 1,000 + 周期 20）
 
-```ini
-[Counter:Money]
-Scope=House
-Min=0
-Max=1000000
-Initial=0
+**运行时验收：yr-sandbox 独立手测场景。** 场景、玩法、侧栏和视觉配置分别见 [oil-demo-scene.ini](../../crates/engine-client/scenarios/yr-sandbox/oil-demo-scene.ini)、[oil-demo-rules.ini](../../crates/engine-client/scenarios/yr-sandbox/oil-demo-rules.ini)、[oil-demo-sidebar.ini](../../crates/engine-client/scenarios/yr-sandbox/oil-demo-sidebar.ini) 和 [oil-demo-visuals.ini](../../crates/engine-client/scenarios/yr-sandbox/oil-demo-visuals.ini)。以工作区为当前目录并设置 `VERA_ASSET_ROOT` 后，在 PowerShell 运行：
 
-[Event:OilCapture]
-Event=OnOwnerChanged
-Condition=Cond_HasTag(Self,OilDerrick),Cond_HasTag(NewOwner,ActivePlayer)
-Effect=Eff_AddCounter(NewOwner,Money,1000)
-
-[Status:OilIncome]
-Period=100
-Pulse=OilTick
-[Event:OilTick]
-Event=OnCustomSignal(OilTick)
-Condition=Cond_HasTag(OwnerHouse,ActivePlayer)
-Effect=Eff_AddCounter(OwnerHouse,Money,20)
+```powershell
+cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --scene crates/engine-client/scenarios/yr-sandbox/oil-demo-scene.ini --rules crates/engine-client/scenarios/yr-sandbox/oil-demo-rules.ini --sidebar crates/engine-client/scenarios/yr-sandbox/oil-demo-sidebar.ini --visuals crates/engine-client/scenarios/yr-sandbox/oil-demo-visuals.ini
 ```
+
+选中工程师，在侧栏点击 **CAPTURE**，再点击相邻的中立油井。油井的规则占地为 2×2；玩家初始资金为 50,000，首次占领后为 51,000，此后每 100 个逻辑帧增加 20（15 TPS 时约 6.67 秒）。如将工程师移远到距离 3 格或更远，选择油井不会完成占领。独立场景复用本地只读素材，不修改默认沙盒。
+
+[自动回归](../../crates/engine-client/tests/oil_demo.rs)加载同一套 INI，检查占地拒绝重叠、侧栏按钮、无效目标、首次及周期收入、阵营资金隔离和录像校验；本机额外验证了引用的 SHP 与调色板可从已有安装读取并解码。画面内鼠标操作仍需按上述步骤手测。
+
+**运行时验收：经典规则模式。** [经典油井配置](../../crates/engine-client/tests/fixtures/classic-rules/retail-oil.ini) 使用同一类占领和周期状态原语，并以 `PresetCompat` 参数配置 2×2 占地和收入；[对应回归](../../crates/engine-client/src/app/session/retail_scene/oil_tests.rs)检查原地图建筑位置映射、旧地图与规则字段不覆盖 Atomic 配置、占地、阵营收入和回放。这一用例与上述独立沙盒场景分别运行。
 
 ### 配方 C · 同格触碰工具箱随机奖励（[cell_placement / crate 模式](02-entities-and-world.md)）
 

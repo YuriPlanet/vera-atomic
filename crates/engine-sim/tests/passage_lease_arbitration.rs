@@ -16,8 +16,8 @@ fn cell(x: i32) -> CellCoord {
 fn blocked_leader_keeps_lease_before_follower_arbitrates_and_both_recover() {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Slow]\nMode=GroundTrack\nSpeed=0.25\n\
-[Locomotor:Fast]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Slow]\nMode=Ground\nSpeed=0.25\n\
+[Locomotor:Fast]\nMode=Ground\nSpeed=1\n\
 [Entity:Leader]\nLocomotor=Slow\n[Entity:Follower]\nLocomotor=Fast\n\
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
 [Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
@@ -121,7 +121,7 @@ fn blocked_leader_keeps_lease_before_follower_arbitrates_and_both_recover() {
 fn residual_gate_scenario(speed: &str, crosses: bool) {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.750000001\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=0.750000001\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
 [Entity:Unit]\nLocomotor=Track\n[Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
 [Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
 [Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
@@ -228,7 +228,7 @@ fn residual_allows_a_safe_half_step_before_the_blocked_cell() {
 fn blocked_first_segment_never_executes_its_residual_segment() {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
 [Status:Slow]\nModifiers=MoveSpeed(25%)\n\
 [Entity:Unit]\nLocomotor=Track\nCounters=Switch\nEvents=SlowAtBirth,SpeedUp\n\
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
@@ -331,7 +331,7 @@ fn blocked_first_segment_never_executes_its_residual_segment() {
 #[test]
 fn same_frame_nonexclusive_arrivals_use_shared_phase_prestate() {
     let ini = "[Tag:Blocked]\n[Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Fast]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Fast]\nMode=Ground\nSpeed=1\n\
 [Entity:Unit]\nLocomotor=Fast\n[Entity:Gate]\nOccupiesCell=no\nLocomotor=Fast\nTags=Blocked\n";
     let compiled = compile_ini("passage-phase.ini", ini).unwrap();
     let terrain = TerrainCell {
@@ -417,7 +417,7 @@ fn same_frame_nonexclusive_arrivals_use_shared_phase_prestate() {
 fn switching_a_live_straight_route_to_teleport_respects_new_block() {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=0.25\n[Locomotor:Warp]\nMode=Teleport\nSpeed=1\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=0.25\n[Locomotor:Warp]\nMode=Teleport\nSpeed=1\n\
 [Status:WarpMode]\nOverrideLocomotor=Warp\n\
 [Entity:Unit]\nLocomotor=Drive\nCounters=Switch\nEvents=ChangeMode\n\
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
@@ -516,7 +516,7 @@ fn strict_diagonal_replans_when_a_side_gate_becomes_blocked() {
     for blocked_before_order in [false, true] {
         let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.25\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=0.25\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\n\
 [Entity:Unit]\nLocomotor=Track\n[Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close\n\
 [Event:Close]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Blocked,true)\n";
         let compiled = compile_ini("passage-diagonal.ini", ini).unwrap();
@@ -625,7 +625,7 @@ fn strict_corner_side_does_not_block_teleport_or_explicit_link() {
     for link in [false, true] {
         let (mode, topology, surface) = if link {
             (
-                "GroundTrack",
+                "Ground",
                 "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=1,1\nTo=1,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Jump]\nFrom=0,0,0\nTo=1,1,7\n",
                 7,
             )

@@ -62,7 +62,7 @@ IndexTag=Caster";
 }
 
 const IMPULSE_CAST: &str = "\
-[Locomotor:Walk]\nMode=Infantry\nSpeed=0.5\n\
+[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=1\nGravity=1\nLifetime=30\n\
 [Tag:VictimTag]\n\
 [Entity:Caster]\nAbilities=Cast\n\

@@ -36,7 +36,7 @@ fn verify_profile_change(teleport: bool, patrol: bool) {
 [Locomotor:Amphibious]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground|Water\n\
 [Status:Amphibious]\nOverrideLocomotor=Amphibious\n\
 [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,Amphibious)\n\
-[Entity:Unit]\nComponents=Transform,CommandQueue,Counters,EcaHost\nLocomotor=Land\nCounters=Switch\nEvents=Switch\n";
+[Entity:Unit]\nLocomotor=Land\nCounters=Switch\nEvents=Switch\n";
     let ini = if teleport {
         ini.replace(
             "[Locomotor:Amphibious]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground|Water",

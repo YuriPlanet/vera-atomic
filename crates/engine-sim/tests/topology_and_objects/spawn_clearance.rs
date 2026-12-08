@@ -62,7 +62,7 @@ fn scene_spawn(template: TemplateId, at: CellCoord) -> InitialEntitySpawn {
         health_override: None,
     }
 }
-const RULES: &str = "[Locomotor:Narrow]\nMode=GroundTrack\nSpeed=1\nSurfaces=Water\n[Locomotor:Wide]\nMode=GroundTrack\nSpeed=1\nSurfaces=Water\nNavClearance=2\n[Entity:Narrow]\nLocomotor=Narrow\n[Entity:Wide]\nLocomotor=Wide\n[Entity:Ghost]\nLocomotor=Wide\nOccupiesCell=no\n";
+const RULES: &str = "[Locomotor:Narrow]\nMode=Ground\nSpeed=1\nSurfaces=Water\n[Locomotor:Wide]\nMode=Ground\nSpeed=1\nSurfaces=Water\nNavClearance=2\n[Entity:Narrow]\nLocomotor=Narrow\n[Entity:Wide]\nLocomotor=Wide\n[Entity:Ghost]\nLocomotor=Wide\nOccupiesCell=no\n";
 #[test]
 fn direct_and_initial_spawn_obey_wide_clearance_and_default_narrow() {
     let c = compile_ini("spawn-clearance.ini", RULES).unwrap();
@@ -108,7 +108,7 @@ fn direct_and_initial_spawn_obey_wide_clearance_and_default_narrow() {
 fn production_retries_narrow_exit_and_uses_wide_or_default_exit() {
     for (product, x, expected) in [("Wide", 1, false), ("Wide", 4, true), ("Narrow", 1, true)] {
         let ini = format!(
-            "{RULES}[Entity:Factory]\nComponents=Abilities\nAbilities=Build\n[QueueManager:Queue]\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(0,1)\n[Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity={product}\n"
+            "{RULES}[Entity:Factory]\nAbilities=Build\n[QueueManager:Queue]\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(0,1)\n[Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity={product}\n"
         );
         let c = compile_ini("production-clearance.ini", &ini).unwrap();
         let factory = c.symbols.template("Factory").unwrap();

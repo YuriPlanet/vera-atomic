@@ -16,7 +16,7 @@ use crate::{
 };
 use engine_map::CellCoord;
 use engine_math::SimFixed;
-use engine_schema::{RuleKind, TileResourceId, UiButtonId, UiPanelId};
+use engine_schema::{RuleKind, TileResourceId, UiButtonId};
 use engine_sim::{AbilityTarget, Command, EntityId, HouseId, Layer, Position, ScopeTarget};
 
 const PLAYER: HouseId = HouseId(0);
@@ -159,13 +159,9 @@ fn authored_map_and_all_presentation_configs_load_without_assets() {
     )
     .unwrap();
     let sidebar = Sidebar::new(config);
-    let panels: Vec<_> = sidebar
-        .panel_info()
-        .into_iter()
-        .map(|panel| panel.id)
-        .collect();
-    let panel = UiPanelId(named(host, RuleKind::UiPanel, "Sandbox"));
-    assert!(panels.contains(&panel));
+    let panels: Vec<_> = sidebar.panel_info();
+    let panel = sidebar.panel_id("Sandbox").unwrap();
+    assert!(panels.iter().any(|info| info.id == panel));
     for ability_name in [
         "ConsoleCash",
         "ConsolePower",
@@ -310,7 +306,7 @@ fn base_produces_units_and_research_unlocks_a_timed_button() {
         )
         .unwrap(),
     );
-    let lab = UiPanelId(named(host, RuleKind::UiPanel, "Lab"));
+    let lab = sidebar.panel_id("Lab").unwrap();
     let button = UiButtonId(named(host, RuleKind::UiButton, "ClaimResearchButton"));
     let ui_request = sidebar
         .ui_request_for(lab, PLAYER, &[tech], Some(tech))

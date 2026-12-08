@@ -65,7 +65,7 @@ fn canvas_grids_share_panel_observation_and_keep_independent_scroll() {
     assert!(sidebar.canvas_grids.contains_key(&fixed));
     let fixed_panel = match &config.node(fixed).unwrap().widget {
         Widget::SlotGrid(grid) => match &grid.panel {
-            crate::ui_canvas::PanelRef::Named(panel) => panel.id.unwrap(),
+            crate::ui_canvas::PanelRef::Named(panel) => sidebar.panel_id(panel).unwrap(),
             _ => panic!("expected fixed panel"),
         },
         _ => panic!("expected grid"),

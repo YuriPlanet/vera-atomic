@@ -32,7 +32,7 @@ fn world(width: i32, height: i32, blocked: &[(i32, i32)]) -> Arc<StaticMap> {
 
 #[test]
 fn teleport_uses_atomic_occupancy_and_presentation_discontinuity() {
-    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Entity:Unit]\nLocomotor=Warp\nComponents=Transform,CommandQueue\n";
+    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Entity:Unit]\nLocomotor=Warp\n";
     let compiled = compile_ini("teleport.ini", ini).unwrap();
     let unit_type = compiled.symbols.template("Unit").unwrap();
     let mut sim = Sim::try_new_on_map(
@@ -81,7 +81,7 @@ fn frozen_teleport_waits_and_executes_once_after_the_status_is_removed() {
 [Status:Frozen]\nModifiers=MoveSpeed(0)\n\
 [Locomotor:Warp]\nMode=Teleport\n\
 [Event:Thaw]\nEvent=OnCounterChanged(Gate)\nEffect=Eff_RemoveStatus(Self,Frozen)\n\
-[Entity:Unit]\nLocomotor=Warp\nComponents=Transform,CommandQueue,Counters,EcaHost\nCounters=Gate\nStatuses=Frozen\nEvents=Thaw\n";
+[Entity:Unit]\nLocomotor=Warp\nCounters=Gate\nStatuses=Frozen\nEvents=Thaw\n";
     let compiled = compile_ini("frozen-teleport.ini", ini).unwrap();
     let unit_type = compiled.symbols.template("Unit").unwrap();
     let gate = compiled.symbols.counter("Gate").unwrap();
@@ -132,7 +132,7 @@ fn frozen_teleport_waits_and_executes_once_after_the_status_is_removed() {
 
 #[test]
 fn teleport_destination_never_overlaps_a_multi_cell_footprint() {
-    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Entity:Unit]\nLocomotor=Warp\nComponents=Transform,CommandQueue\n[Entity:Block]\nFootprint=Rect(2,2)\n";
+    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Entity:Unit]\nLocomotor=Warp\n[Entity:Block]\nFootprint=Rect(2,2)\n";
     let compiled = compile_ini("teleport-footprint.ini", ini).unwrap();
     let unit_type = compiled.symbols.template("Unit").unwrap();
     let block_type = compiled.symbols.template("Block").unwrap();
@@ -174,9 +174,9 @@ fn teleport_destination_never_overlaps_a_multi_cell_footprint() {
 }
 
 fn mixed_teleport_walk_reservation(first_is_teleport: bool) {
-    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Locomotor:Walk]\nMode=Infantry\nSpeed=1\n\
-        [Entity:Warp]\nLocomotor=Warp\nComponents=Transform,CommandQueue\n\
-        [Entity:Walker]\nLocomotor=Walk\nComponents=Transform,CommandQueue\n";
+    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n\
+        [Entity:Warp]\nLocomotor=Warp\n\
+        [Entity:Walker]\nLocomotor=Walk\n";
     let compiled = compile_ini("teleport-walk-conflict.ini", ini).unwrap();
     let warp = compiled.symbols.template("Warp").unwrap();
     let walker = compiled.symbols.template("Walker").unwrap();
@@ -256,10 +256,10 @@ fn walk_before_teleport_wins_the_shared_destination() {
 }
 
 const CONTACT: &str = "\
-[Tag:Crushable]\n[Tag:Immune]\n\
+[Pathfinding]\nPassageRules=FILTER Rule(Mover,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Tag:Immune]\n\
 [Counter:Hits]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Crushable\nFILTER\n\
-[Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\nComponents=Transform,CommandQueue,Counters\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
+[Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
 [Entity:Victim]\nTags=Crushable\n\
 [Event:Touch]\nEvent=OnContact\nEffect=ACTION\n";
 
@@ -394,7 +394,7 @@ fn surviving_contact_is_not_repeated_and_ally_is_never_contacted() {
 
 #[test]
 fn contact_filter_immunity_preserves_target_and_occupancy() {
-    let filter = "CrushFilter=Allowed\n[Filter:Allowed]\nForbidTags=Immune";
+    let filter = "Rule(Mover,Immune,Enemy,Any,Block),";
     let (mut sim, mover, victim, hits) = contact_sim(
         "Eff_AddCounter(Self,Hits,1),Eff_DestroyEntity(Target)",
         filter,

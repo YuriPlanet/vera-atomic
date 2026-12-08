@@ -5,8 +5,8 @@ use engine_schema::{SubCellSlots, compile_ini};
 
 #[test]
 fn entity_overrides_and_locomotor_defaults_are_preserved() {
-    let input = "[Locomotor:Default]\nMode=GroundTrack\n\
-                 [Locomotor:Shared]\nMode=GroundTrack\nSubCellSlots=5\n\
+    let input = "[Locomotor:Default]\nMode=Ground\n\
+                 [Locomotor:Shared]\nMode=Ground\nSubCellSlots=5\n\
                  [Entity:Inherited]\nLocomotor=Shared\n\
                  [Entity:One]\nLocomotor=Shared\nSubCellSlots=1\n\
                  [Entity:Three]\nLocomotor=Shared\nSubCellSlots=3\n\
@@ -32,7 +32,7 @@ fn entity_overrides_and_locomotor_defaults_are_preserved() {
             .iter()
             .any(|l| l.sub_cell_slots == SubCellSlots::Five)
     );
-    assert_eq!(&compiled.rules.to_bytes()[..4], &[0x56, 0x41, 0, 36]);
+    assert_eq!(&compiled.rules.to_bytes()[..4], &[0x56, 0x41, 0, 37]);
 }
 
 #[test]
@@ -53,10 +53,9 @@ fn invalid_values_are_rejected_at_both_ini_entry_points() {
 
 #[test]
 fn authored_override_and_locomotor_values_change_rule_fingerprint() {
-    let base = "[Locomotor:Drive]\nMode=GroundTrack\n[Entity:Unit]\nLocomotor=Drive\n";
+    let base = "[Locomotor:Drive]\nMode=Ground\n[Entity:Unit]\nLocomotor=Drive\n";
     let entity = format!("{base}SubCellSlots=1\n");
-    let loco =
-        "[Locomotor:Drive]\nMode=GroundTrack\nSubCellSlots=3\n[Entity:Unit]\nLocomotor=Drive\n";
+    let loco = "[Locomotor:Drive]\nMode=Ground\nSubCellSlots=3\n[Entity:Unit]\nLocomotor=Drive\n";
     let base = compile_ini("base.ini", base).unwrap().rules.fingerprint();
     assert_ne!(
         base,

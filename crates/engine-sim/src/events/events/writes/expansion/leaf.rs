@@ -304,46 +304,16 @@ impl Sim {
         if let Effect::DealDamage(actor, input, warhead, source) = effect {
             let weapon_action = matches!(rule, EffectOrigin::Ability(..))
                 || self.weapon_cast_operation(event, rule).is_some();
-            let mut center = bound_target
+            let center = bound_target
                 .map(SlotTarget::Entity)
                 .or_else(|| self.actor_target(event, actor));
-            let ground_impact = event.bucket == Some(Bucket::ReachTarget)
-                && event
-                    .entity()
-                    .is_some_and(|entity| self.is_ground_projectile(entity));
-            let ground = event.target_cell.filter(|_| {
-                bound_target.is_none()
-                    && event.target.is_none()
-                    && ((actor == ActorSelector::Target && (weapon_action || ground_impact))
-                        || (ground_impact
-                            && actor == ActorSelector::Self_
-                            && warhead.is_some_and(|id| {
-                                self.rules.warheads[id.0 as usize].cell_spread > 0
-                            })))
-            });
-            if ground.is_some() {
-                center = None;
-            }
-            let impact_pose = self.projectile_splash_pose(
-                event,
-                actor,
-                warhead,
-                binding.area_rebound || bound_target.is_some(),
-            );
-            if !matches!(center, Some(SlotTarget::Entity(_)))
-                && ground.is_none()
-                && impact_pose.is_none()
-            {
+            let Some(SlotTarget::Entity(entity)) = center else {
                 return Ok(());
-            }
-            let Some(damage) = self.eval_integer(event, input) else {
+            };
+            let Some(damage) = self.eval_integer_in_area(event, input, binding.area_distance)
+            else {
                 return self.invalid_ordered_value(rule);
             };
-            // A ground weapon's zero Target damage has no contacts to apply.
-            // Do not spend splash work before trying the next weapon slot.
-            if damage == 0 && ground.is_some() && actor == ActorSelector::Target && weapon_action {
-                return Ok(());
-            }
             let damage_origin = if let Some(source) = source {
                 let Some(SlotTarget::Entity(source)) = self.actor_target(event, source) else {
                     return Ok(());
@@ -359,38 +329,13 @@ impl Sim {
             } else {
                 None
             };
-            let contacts = if let (Some(pose), Some(id)) = (impact_pose, warhead) {
-                self.pose_damage_contacts(pose, damage, id, &mut budget.splash)
-            } else {
-                match center {
-                    Some(SlotTarget::Entity(center)) => {
-                        self.damage_contacts(center, damage, warhead, &mut budget.splash)
-                    }
-                    _ => self.ground_damage_contacts(
-                        Position::at_cell_center(ground.expect("ground center")),
-                        damage,
-                        warhead,
-                        &mut budget.splash,
-                    ),
-                }
-            }
-            .map_err(|()| (rule, DiagnosticKind::SplashWorkLimit))?;
-            if damage != 0
-                && ground.is_some()
-                && weapon_action
-                && warhead.is_some_and(|id| self.rules.warheads[id.0 as usize].cell_spread > 0)
-            {
-                budget.ground_impact = true;
-            }
-            for (entity, amount) in contacts.into_iter() {
-                writes.push(PendingWrite {
-                    target: SlotTarget::Entity(entity),
-                    op: Write::Damage(warhead, i128::from(amount)),
-                    rule,
-                    event,
-                    damage_origin,
-                });
-            }
+            writes.push(PendingWrite {
+                target: SlotTarget::Entity(entity),
+                op: Write::Damage(warhead, i128::from(damage)),
+                rule,
+                event,
+                damage_origin,
+            });
             return Ok(());
         }
 
@@ -417,7 +362,8 @@ impl Sim {
 
         let (actor, op) = match effect {
             Effect::Heal(actor, value) => {
-                let Some(amount) = self.eval_integer(event, value) else {
+                let Some(amount) = self.eval_integer_in_area(event, value, binding.area_distance)
+                else {
                     return self.invalid_ordered_value(rule);
                 };
                 (actor, Write::Heal(i128::from(amount.max(0))))
@@ -466,7 +412,8 @@ impl Sim {
                 counter,
                 delta,
             } => {
-                let Some(amount) = self.eval_amount(event, delta) else {
+                let Some(amount) = self.eval_amount_in_area(event, delta, binding.area_distance)
+                else {
                     return self.invalid_ordered_value(rule);
                 };
                 (
@@ -475,7 +422,8 @@ impl Sim {
                 )
             }
             Effect::SetCounter(actor, counter, value) => {
-                let Some(value) = self.eval_integer(event, value) else {
+                let Some(value) = self.eval_integer_in_area(event, value, binding.area_distance)
+                else {
                     return self.invalid_ordered_value(rule);
                 };
                 (
@@ -500,7 +448,8 @@ impl Sim {
                 ),
             ),
             Effect::SetDamage(value) => {
-                let Some(value) = self.eval_integer(event, value) else {
+                let Some(value) = self.eval_integer_in_area(event, value, binding.area_distance)
+                else {
                     return self.invalid_ordered_value(rule);
                 };
                 (ActorSelector::Self_, Write::SetDamage(value))

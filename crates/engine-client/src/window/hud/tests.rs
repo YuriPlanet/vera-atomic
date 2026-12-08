@@ -20,7 +20,7 @@ const RULES: &str = "\
 [Event:Grant]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Window)\n\
 [Status:Window]\nDuration=8\n\
 [Ability:Act]\nTriggerMode=Active\nEffects=Eff_AddCounter(OwnerHouse,Gate,0)\n\
-[UiPanel:Available]\n[UiPanel:Absent]\n";
+";
 
 const UI: &str = "\
 [UiLayouts]\nDefault=Main\nSide1=Other\nScaleMode=Fixed\n\
@@ -122,9 +122,7 @@ fn optional_switch_panel_tracks_loaded_sidebar_and_reload_candidate() {
     let config = CanvasConfig::compile("optional-panels.ini", source, host.symbols()).unwrap();
     let strings = StringTable::default();
     let sidebar = |name: &str| {
-        let text = format!(
-            "[Sidebar]\nWidth=240\n[Panel:{name}]\nRulePanel={name}\nContext=House\nLabel={name}\n"
-        );
+        let text = format!("[Sidebar]\nWidth=240\n[Panel:{name}]\nContext=House\nLabel={name}\n");
         WindowSidebar::compile_with_strings(
             "sidebar.ini",
             &text,
@@ -137,21 +135,24 @@ fn optional_switch_panel_tracks_loaded_sidebar_and_reload_candidate() {
     };
     let available = sidebar("Available");
     let absent = sidebar("Absent");
-    let panels = available
-        .panel_info()
-        .iter()
-        .map(|panel| panel.id)
-        .collect::<Vec<_>>();
+    let panels = available.panel_info();
     assert!(config.validate_context(host.rules(), Some(&panels)).is_ok());
     let required = source.replace(
         "Optional=yes\nAction=SwitchPanel(Absent)",
         "Action=SwitchPanel(Absent)",
     );
     let required = CanvasConfig::compile("required.ini", &required, host.symbols()).unwrap();
-    assert!(
-        required
-            .validate_context(host.rules(), Some(&panels))
-            .is_err()
+    let error = required
+        .validate_context(host.rules(), Some(&panels))
+        .unwrap_err();
+    assert_eq!(error.source, "required.ini");
+    assert_eq!(error.section, "UiWidget:Missing");
+    assert_eq!(
+        error.line,
+        source
+            .lines()
+            .position(|line| line == "Action=SwitchPanel(Absent)")
+            .unwrap()
     );
 
     let selection = BTreeSet::new();
@@ -227,7 +228,7 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
 [Entity:Caster]\nAbilities=Act\n\
 [Ability:Act]\nTriggerMode=Active\nCastSteps=Choose\n\
 [CastStep:Choose]\nInput=Cell\nEffects=Eff_AddCounter(OwnerHouse,Gold,1)\n\
-[UiPanel:Main]\n";
+";
     let compiled = compile_ini("resources-rules.ini", rules).unwrap();
     let caster_template = compiled.symbols.template("Caster").unwrap();
     let map = StaticMap::from_cells(vec![(
@@ -274,7 +275,7 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
             None
         })
         .expect("active target must be visible");
-    let layout = "[Sidebar]\nWidth=240\n[Panel:Main]\nRulePanel=Main\nContext=House\nLabel=Main\n\
+    let layout = "[Sidebar]\nWidth=240\n[Panel:Main]\nContext=House\nLabel=Main\n\
 [Resource:Gold]\nCounter=Gold\nLabel=Gold\n[Resource:Ore]\nCounter=Ore\nLabel=Ore\n\
 [PowerMeter]\nSupplyCounter=Supply\nDemandCounter=Demand\n";
     let strings = StringTable::compile(
@@ -300,11 +301,7 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
         host.symbols(),
     )
     .unwrap();
-    let panels = sidebar
-        .panel_info()
-        .into_iter()
-        .map(|panel| panel.id)
-        .collect::<Vec<_>>();
+    let panels = sidebar.panel_info();
     config
         .validate_context(host.rules(), Some(&panels))
         .unwrap();

@@ -274,7 +274,7 @@ Effect=Eff_SetTag(Self,Ready,true)
 fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fallback() {
     let compiled = compile_ini(
         "legacy.ini",
-        "[Locomotor:Ground]\nMode=GroundTrack\n[Entity:Scout]\nLocomotor=Ground\n",
+        "[Locomotor:Ground]\nMode=Ground\n[Entity:Scout]\nLocomotor=Ground\n",
     )
     .unwrap();
     let origin = CellCoord { x: 0, y: 0 };
@@ -334,7 +334,7 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
 fn threat_avoidance_order_replay_round_trips_and_detects_changed_coefficient() {
     let compiled = compile_ini(
         "threat-replay.ini",
-        "[Locomotor:Drive]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Unit]\nLocomotor=Drive\n",
+        "[Locomotor:Drive]\nMode=Ground\nSpeed=0.25\n[Entity:Unit]\nLocomotor=Drive\n",
     )
     .unwrap();
     let map = Arc::new(synthetic_map(false));
@@ -409,7 +409,7 @@ fn layered_move_and_surface_events_round_trip_with_each_frame_hash() {
 [SurfaceSpan:Gate]\nSurfaceId=7\nFrom=1,0\nTo=1,0\nHeight=0\nLandType=Clear\n\
 [SurfaceSpan:Arrival]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=0\nLandType=Clear\n\
 [SurfaceLink:Tunnel]\nFrom=0,0,0\nTo=2,0,7\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=1\n\
 [Entity:Mover]\nLocomotor=Drive\n\
 [Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Close,Open\n\
 [Counter:Changes]\nScope=House\nMin=0\nMax=2\nInitial=0\n\

@@ -112,7 +112,7 @@ fn local_queue_restarts_without_starving_others_and_discards_old_generation() {
 
 #[test]
 fn sparse_mounts_keep_slot_and_ability_order_across_generation_reuse() {
-    let rules = compile_ini("auto-index.ini", "[Entity:Factory]\nComponents=Abilities\nAbilities=Beta,Alpha\n[Entity:Child]\n[QueueManager:Queue]\nMode=SingleThread\n[Ability:Alpha]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n[Ability:Beta]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n").expect("rules");
+    let rules = compile_ini("auto-index.ini", "[Entity:Factory]\nAbilities=Beta,Alpha\n[Entity:Child]\n[QueueManager:Queue]\nMode=SingleThread\n[Ability:Alpha]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n[Ability:Beta]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n").expect("rules");
     let template = rules.symbols.template("Factory").unwrap();
     let mut auto = AutoProduction::new(&rules.rules, 2);
     let lower = SlotHandle {

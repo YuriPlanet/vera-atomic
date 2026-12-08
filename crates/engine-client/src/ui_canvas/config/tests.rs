@@ -9,7 +9,7 @@ fn rules() -> engine_schema::Compilation {
         "rules",
         "[Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=10\n\
         [Entity:Unit]\n[Ability:Make]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,Unit,true)\n\
-        [UiPanel:Build]\n[Condition:Ready]\nOp=Cond_Always\n[Status:Timed]\nDuration=5\n",
+        [Condition:Ready]\nOp=Cond_Always\n[Status:Timed]\nDuration=5\n",
     )
     .unwrap()
 }

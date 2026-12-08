@@ -28,11 +28,9 @@ Min=0
 Max=100000
 Initial=100000
 [Entity:Caster]
-Components=Abilities,Counters
 Counters=Fired
 Abilities=Pulse,BindGroup
 [Entity:Marker]
-Components=Abilities,Counters
 Counters=Fired
 Abilities=Pulse,BindGroup
 [Ability:Pulse]

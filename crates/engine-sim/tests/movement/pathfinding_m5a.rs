@@ -15,9 +15,9 @@ mod contact;
 mod nonexclusive;
 
 const UNIT: &str = "\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.25\nTurnRate=32768\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=0.25\nTurnRate=32768\n\
 MoveWhileTurningAngle=180\n\
-[Entity:Unit]\nLocomotor=Track\nComponents=Transform,CommandQueue\n";
+[Entity:Unit]\nLocomotor=Track\n";
 
 fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
@@ -53,7 +53,18 @@ fn setup(settings: &str, blocked: &[(i32, i32)], start: CellCoord) -> (Sim, Enti
 }
 
 fn setup_map(settings: &str, unit_ini: &str, map: StaticMap, start: CellCoord) -> (Sim, EntityId) {
-    let ini = format!("[Pathfinding]\n{settings}\n{unit_ini}");
+    let mut unit_ini = unit_ini.to_owned();
+    let mut extra_settings = String::new();
+    if let Some(start) = unit_ini.find("[Pathfinding]\n") {
+        let end = unit_ini[start + "[Pathfinding]\n".len()..]
+            .find('[')
+            .map_or(unit_ini.len(), |offset| {
+                start + "[Pathfinding]\n".len() + offset
+            });
+        extra_settings.push_str(&unit_ini[start + "[Pathfinding]\n".len()..end]);
+        unit_ini.replace_range(start..end, "");
+    }
+    let ini = format!("[Pathfinding]\n{settings}\n{extra_settings}\n{unit_ini}");
     let compiled = compile_ini("pathfinding-m5a.ini", &ini).unwrap();
     let mut sim = Sim::try_new_on_map(
         compiled.rules,
@@ -286,10 +297,10 @@ fn multi_unit_adjacent_targets_only_reachable_side_of_sealed_wall() {
 #[test]
 fn mixed_surface_formation_retains_each_actors_authored_goal_policy() {
     let ini = "\
-[Locomotor:Land]\nMode=GroundTrack\nSpeed=0.25\nSurfaces=Ground\n\
-[Locomotor:Sea]\nMode=GroundTrack\nSpeed=0.25\nSurfaces=Water\n\
-[Entity:Unit]\nLocomotor=Land\nComponents=Transform,CommandQueue\n\
-[Entity:Boat]\nLocomotor=Sea\nComponents=Transform,CommandQueue\n";
+[Locomotor:Land]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground\n\
+[Locomotor:Sea]\nMode=Ground\nSpeed=0.25\nSurfaces=Water\n\
+[Entity:Unit]\nLocomotor=Land\n\
+[Entity:Boat]\nLocomotor=Sea\n";
     let map = StaticMap::from_cells(
         (0..7)
             .flat_map(|y| {
@@ -363,7 +374,7 @@ fn mixed_surface_formation_retains_each_actors_authored_goal_policy() {
 
 #[test]
 fn blocked_formation_uses_reachable_side_of_structural_wall() {
-    let ini = format!("{UNIT}\n[Entity:Wall]\nComponents=Transform\nFootprint=Rect(1,1)\n");
+    let ini = format!("{UNIT}\n[Entity:Wall]\nFootprint=Rect(1,1)\n");
     let map = StaticMap::from_cells(
         (0..7)
             .flat_map(|y| {
@@ -431,7 +442,7 @@ fn blocked_formation_uses_reachable_side_of_structural_wall() {
 
 #[test]
 fn large_structural_wall_checks_near_side_before_budget_is_exhausted() {
-    let ini = format!("{UNIT}\n[Entity:Wall]\nComponents=Transform\nFootprint=Rect(1,1)\n");
+    let ini = format!("{UNIT}\n[Entity:Wall]\nFootprint=Rect(1,1)\n");
     let map = StaticMap::from_cells(
         (0..128)
             .flat_map(|y| {
@@ -698,7 +709,7 @@ fn path_delay_missing_and_configured_waits_for_temporary_blocker() {
 }
 
 fn three_slot_blocked_straight_retry(delay: u16) -> (Vec<usize>, usize) {
-    let three = UNIT.replace("Mode=GroundTrack", "Mode=Infantry\nSubCellSlots=3");
+    let three = UNIT.replace("Mode=Ground", "Mode=Ground\nSubCellSlots=3");
     let map = StaticMap::from_cells(
         (0..3)
             .flat_map(|y| {

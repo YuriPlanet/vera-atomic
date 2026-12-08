@@ -47,7 +47,6 @@ Container.Capacity=2
 [Entity:Enabler]
 Tags=Enabled
 [Entity:Factory]
-Components=Abilities
 Abilities=Build,AutoBuild
 Attachment.Offset=Offset3(1,0,0)
 Events=EnterEvent,ExitEvent,AttachEvent,StopSpeed,FastSpeed

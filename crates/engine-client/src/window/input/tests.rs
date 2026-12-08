@@ -10,11 +10,10 @@ use engine_sim::{EntityId, HouseId, HouseSetup, Position};
 
 // Runtime INI: two ordinary, independently targeted player Move commands.
 const RULES: &str = r#"[Locomotor:Walk]
-Mode=Infantry
+Mode=Ground
 Speed=0.5
 [Entity:Unit]
 Locomotor=Walk
-Components=Transform,CommandQueue
 "#;
 
 fn position(x: i32, y: i32) -> Position {

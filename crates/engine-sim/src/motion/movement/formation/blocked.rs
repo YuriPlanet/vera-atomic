@@ -111,7 +111,7 @@ impl Sim {
                     }
                     let allowance = (FORMATION_LIMIT - checked).saturating_sub(match_reserve);
                     let mut remaining = allowance;
-                    let result = self.contact_candidates_fresh(entity, candidate, &mut remaining);
+                    let result = self.contact_candidates(entity, candidate, &mut remaining);
                     checked += allowance - remaining;
                     match result {
                         Ok(Some(_)) => contact_target[i] = true,
@@ -170,7 +170,7 @@ impl Sim {
                         } else if let Some(known) = &known_structural {
                             known[candidate_index]
                         } else {
-                            let conditional = !locomotor.crush_tags.is_empty();
+                            let conditional = !self.rules.pathfinding.passage_rules.is_empty();
                             let available =
                                 (FORMATION_LIMIT - checked).saturating_sub(match_reserve);
                             let allowance = available.min(FORMATION_LIMIT / 16);
@@ -193,7 +193,7 @@ impl Sim {
                                     if !conditional {
                                         return Ok(true);
                                     }
-                                    self.contact_candidates_fresh(entity, cell, budget)
+                                    self.contact_candidates(entity, cell, budget)
                                         .map(|candidates| {
                                             candidates.is_none_or(|targets| {
                                                 targets.iter().any(|target| {

@@ -18,9 +18,9 @@ fn position(x: i32) -> Position {
 fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
     let ini = "\
 [Tag:Picked]\n\
-[Locomotor:Ground]\nMode=GroundTrack\nSpeed=0.5\nSpeedByLand=Road(0)\n\
-[Locomotor:Amphibious]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Ground|Water\n\
-[Entity:Caster]\nComponents=Abilities\nAbilities=Cast\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=0.5\nSpeedByLand=Road(0)\n\
+[Locomotor:Amphibious]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\n\
+[Entity:Caster]\nAbilities=Cast\n\
 [Entity:Amphibian]\nLocomotor=Amphibious\nTags=Picked\n\
 [Entity:GroundUnit]\nLocomotor=Ground\nTags=Picked\n\
 [SearchArea:Group]\nRadius=1\nMaxTargets=2\nIndexTag=Picked\n\

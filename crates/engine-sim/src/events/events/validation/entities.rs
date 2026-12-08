@@ -37,11 +37,9 @@ pub(super) fn problem(
         .and_then(|id| rules.locomotors.get(id.0 as usize));
     let ballistic = locomotor.is_some_and(|l| l.mode == Some(LocomotorMode::Ballistic));
     let flight = locomotor.is_some_and(|l| l.mode == Some(LocomotorMode::Flight));
-    if !(0..=(1024_i64 << 32)).contains(&entity.collision_height)
-        || (entity.collision_height > 0 && !entity.components.contains(&Component::Collider))
-    {
+    if !(0..=(1024_i64 << 32)).contains(&entity.collision_height) {
         return Some(Field(
-            "Collider.Height requires Collider and a bounded nonnegative height",
+            "Collider.Height requires a bounded nonnegative height",
         ));
     }
     if locomotor
@@ -62,21 +60,8 @@ pub(super) fn problem(
     if let Some(field) = topology::template_unsupported_field(entity, has_map, ballistic) {
         return Some(Field(field));
     }
-    for &component in &entity.components {
-        let supported = match component {
-            Component::Transform
-            | Component::Counters
-            | Component::EcaHost
-            | Component::Vitality
-            | Component::UiBindings
-            | Component::Weapons
-            | Component::Appearance => true,
-            Component::CommandQueue | Component::Abilities => has_map,
-            Component::Collider => true,
-        };
-        if !supported {
-            return Some(RuntimeUnsupportedReason::Component(component));
-        }
+    if !has_map && let Some(&ability) = entity.abilities.first() {
+        return Some(Ability(ability, "requires a map"));
     }
     if entity
         .counters
@@ -85,15 +70,13 @@ pub(super) fn problem(
     {
         return Some(Field("Counters (entity mounts require Scope=Entity)"));
     }
-    if entity.components.contains(&Component::Vitality) && entity.max_hp.is_none_or(|hp| hp <= 0) {
+    if (entity.max_hp.is_some() || entity.armor.is_some()) && entity.max_hp.is_none_or(|hp| hp <= 0)
+    {
         return Some(Field("Vitality.MaxHP (requires a positive value)"));
     }
     if entity.locomotor.is_some() {
         match locomotor {
             None => return Some(Field("Locomotor reference")),
-            Some(l) if !super::valid_contact(rules, l) => {
-                return Some(Field("Locomotor contact configuration"));
-            }
             Some(l) if movement::is_ground_mode(l.mode) && !has_map => {
                 return Some(Field("Locomotor.Mode requires a map"));
             }

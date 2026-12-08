@@ -26,17 +26,19 @@ fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
         .unwrap();
     let mut visuals = SceneVisuals::load(config, &Practice, host.map().bounds()).unwrap();
     frame.frame = 0;
-    visuals.update(&frame, &[], &host.visual_alpha()).unwrap();
+    visuals
+        .update(&frame, &[], &Vec::<Option<i64>>::new())
+        .unwrap();
     frame.frame = host.snapshot().frame;
-    visuals.update(&frame, &[], &host.visual_alpha()).unwrap();
+    visuals
+        .update(&frame, &[], &Vec::<Option<i64>>::new())
+        .unwrap();
     let before = visuals.sprites.instances[1].frame.rgba.clone();
     let changed = format!("{text}\n[Lighting]\nAmbient=.5\n");
     let candidate = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-                ),
+                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
                 visuals: visual_file(&changed),
                 ..Default::default()
             },
@@ -44,7 +46,7 @@ fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
                 terrain: None,
                 host,
                 frame: &frame,
-                visual_alpha: &host.visual_alpha(),
+
                 visuals: &visuals,
                 sidebar: None,
                 audio: None,
@@ -82,9 +84,7 @@ fn prepare_candidate(
 ) -> Result<PreparedReload, Box<dyn Error>> {
     reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule(
-                "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-            ),
+            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
             visuals: text.and_then(visual_file),
             ..Default::default()
         },
@@ -92,7 +92,7 @@ fn prepare_candidate(
             terrain: None,
             host,
             frame,
-            visual_alpha: &host.visual_alpha(),
+
             visuals,
             sidebar: None,
             audio: None,
@@ -120,7 +120,9 @@ fn paused_f5_relights_and_removing_section_restores_neutral() {
         .unwrap()
         .unwrap();
     let mut visuals = SceneVisuals::load(config, &EmptySource, host.map().bounds()).unwrap();
-    visuals.update(&frame, &[], &host.visual_alpha()).unwrap();
+    visuals
+        .update(&frame, &[], &Vec::<Option<i64>>::new())
+        .unwrap();
     let terrain = host.terrain();
     let index = TerrainIndex::new(terrain);
     let mut geometry = StaticGeometry::new(terrain, &CacheStats::default());

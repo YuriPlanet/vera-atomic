@@ -7,11 +7,14 @@ use engine_schema::compile_ini;
 use engine_sim::{Command, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
 
-const INI: &str = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
+const INI: &str = "[Tag:Target]\n[Warhead:Blast]\n\
+[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n\
+[ValueExpr:BlastDamage]\nExpr=Mul(20,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n\
+[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
 [Locomotor:Shell]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
-[Entity:Shooter]\nComponents=Transform,Vitality,Weapons,EcaHost\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Boost,Expire\n\
-[Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target\n\
-[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Boost,Expire\n\
+[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
+[Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
 [SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
@@ -108,7 +111,7 @@ fn impact_uses_launch_firepower_after_source_modifier_expires_or_source_despawns
 fn impact_splash_shares_the_launch_snapshot_for_all_contacts() {
     let ini = INI.replace(
         "Eff_DealDamage(Target,20)",
-        "Eff_DealDamage(Self,20,Warhead=Blast)",
+        "Eff_SearchArea(Self,BlastArea,BlastLeaf)",
     );
     for despawn in [false, true] {
         let (mut sim, ids) = setup(&ini);
@@ -127,9 +130,17 @@ fn impact_splash_shares_the_launch_snapshot_for_all_contacts() {
 
 #[test]
 fn later_derived_eca_damage_keeps_its_own_dynamic_source() {
-    let ini = format!("[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n{}[Event:TargetBoost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,3)\n[Event:Changed]\nEvent=OnCounterChanged(C)\nEffect=Eff_DealDamage(Self,10)\n", INI
-        .replace("[Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target", "[Entity:Victim]\nComponents=Transform,Vitality,EcaHost\nVitality.MaxHP=100\nTags=Target\nEvents=TargetBoost,Changed")
-        .replace("Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)", "Eff_AddCounter(Target,C,1),Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)"));
+    let ini = format!(
+        "[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n{}[Event:TargetBoost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,3)\n[Event:Changed]\nEvent=OnCounterChanged(C)\nEffect=Eff_DealDamage(Self,10)\n",
+        INI.replace(
+            "[Entity:Victim]\nVitality.MaxHP=100\nTags=Target",
+            "[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nEvents=TargetBoost,Changed"
+        )
+        .replace(
+            "Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)",
+            "Eff_AddCounter(Target,C,1),Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)"
+        )
+    );
     let (mut sim, ids) = setup(&ini);
     sim.step(&[Command::Despawn { entity: ids[0] }]).unwrap();
     for _ in 0..3 {

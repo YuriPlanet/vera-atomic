@@ -24,14 +24,6 @@ pub(super) fn render_layer(layer: engine_sim::Layer) -> Layer {
 }
 
 impl SessionHost {
-    pub fn visual_alpha(&self) -> Vec<Option<i64>> {
-        self.rules
-            .templates()
-            .iter()
-            .map(|entity| entity.alpha)
-            .collect()
-    }
-
     pub fn snapshot(&self) -> RenderFramePacket {
         self.snapshot_with_audio(&[])
     }

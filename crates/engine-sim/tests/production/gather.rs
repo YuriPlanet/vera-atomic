@@ -17,8 +17,8 @@ const RULES: &str = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Crystal]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Tag:DepotReady]\n\
-[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n\
-[Entity:Worker]\nComponents=Transform,CommandQueue,Counters\nLocomotor=Ground\nCounters=OreCargo,GemCargo\nEvents=MineOre,MineGem,Deliver\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=1\n\
+[Entity:Worker]\nLocomotor=Ground\nCounters=OreCargo,GemCargo\nEvents=MineOre,MineGem,Deliver\n\
 RouteCycle.Resources=Ore,Gem\nRouteCycle.Counters=OreCargo,GemCargo\nRouteCycle.DepotFilter=OwnDepot\nRouteCycle.Signal=Deliver\nRouteCycle.Period=1\nRouteCycle.AutoStart=yes\n\
 [Entity:Depot]\nTags=DepotReady\nFootprint=Rect(2,2)\n\
 [TileResource:Ore]\nCapacity=100\nInterval=1\nCells=Cell(4,2,40)\nPulse=MineOre\n\
@@ -355,7 +355,7 @@ fn invalid_other_house_order_cannot_replace_existing_cycle() {
 #[test]
 fn produced_worker_starts_the_same_cycle() {
     let input = format!(
-        "{RULES}\n[Entity:Factory]\nComponents=Abilities\nAbilities=BuildWorker\n[QueueManager:BuildQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n[Ability:BuildWorker]\nTriggerMode=Active\nQueueManager=BuildQueue\nChargeTime=1\nProduceEntity=Worker\n"
+        "{RULES}\n[Entity:Factory]\nAbilities=BuildWorker\n[QueueManager:BuildQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n[Ability:BuildWorker]\nTriggerMode=Active\nQueueManager=BuildQueue\nChargeTime=1\nProduceEntity=Worker\n"
     );
     let (mut sim, symbols) = setup(&input);
     let factory_template = symbols.template("Factory").unwrap();

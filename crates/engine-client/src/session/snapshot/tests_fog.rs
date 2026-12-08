@@ -17,7 +17,7 @@ fn center(x: i32, y: i32) -> Position {
 
 fn setup(enabled: bool) -> SessionHost {
     let rules = format!(
-        "[FogOfWar]\nEnabled={}\nShareAllianceVision=no\nRadarCondition=Radar\n[Condition:Radar]\nOp=Cond_CounterGTE(OwnerHouse,Power,1)\n[Counter:Power]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:Ammo]\nScope=Entity\nMin=0\nMax=10\nInitial=3\n[UiSlot:Bar]\nColor=Blue\n[UiBinding:Meter]\nSource=EntityCounter(Ammo)\nVisualSlot=Bar\n[Entity:Scout]\nVision.Radius=1\n[Entity:Enemy]\nVitality.MaxHP=10\nCounters=Ammo\nUiBindings=Meter\nAbilities=Remove\n[Ability:Remove]\nTriggerMode=Active\nEffects=Eff_DestroyEntity(Self)\n[Entity:Ally]\n[TileResource:Ore]\nCapacity=10\nInterval=1000\nCells=Cell(2,1,3),Cell(7,1,6)\n",
+        "[FogOfWar]\nEnabled={}\nShareAllianceVision=no\nRadarCondition=Radar\n[Condition:Radar]\nOp=Cond_CounterGTE(OwnerHouse,Power,1)\n[Counter:Power]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:Ammo]\nScope=Entity\nMin=0\nMax=10\nInitial=3\n[UiSlot:Bar]\n[UiBinding:Meter]\nSource=EntityCounter(Ammo)\nVisualSlot=Bar\n[Entity:Scout]\nVision.Radius=1\n[Entity:Enemy]\nVitality.MaxHP=10\nCounters=Ammo\nUiBindings=Meter\nAbilities=Remove\n[Ability:Remove]\nTriggerMode=Active\nEffects=Eff_DestroyEntity(Self)\n[Entity:Ally]\n[TileResource:Ore]\nCapacity=10\nInterval=1000\nCells=Cell(2,1,3),Cell(7,1,6)\n",
         if enabled { "yes" } else { "no" }
     );
     let c = compile_ini("rules.ini", &rules).unwrap();

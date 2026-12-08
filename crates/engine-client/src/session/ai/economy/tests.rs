@@ -23,7 +23,7 @@ fn rally_skips_non_factory_with_same_tag() {
     let rules = "\
 [Tag:Selected]\n\
 [Entity:Decoy]\nTags=Selected\n\
-[Entity:Factory]\nComponents=Abilities\nTags=Selected\nAbilities=Build\n\
+[Entity:Factory]\nTags=Selected\nAbilities=Build\n\
 [Entity:Depot]\n\
 [Entity:Product]\n\
 [QueueManager:Queue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\

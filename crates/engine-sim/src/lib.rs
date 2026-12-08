@@ -17,8 +17,8 @@ use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 pub use engine_schema::Rules;
 use engine_schema::{
-    ActorSelector, Component, Condition, CounterId, Effect, EventId, EventKind, Scope, TagId,
-    TemplateId, TileResourceId,
+    ActorSelector, Condition, CounterId, Effect, EventId, EventKind, Scope, TagId, TemplateId,
+    TileResourceId,
 };
 use std::sync::Arc;
 
@@ -258,8 +258,6 @@ pub const MAX_WAYPOINTS: usize = 8;
 pub const MAX_EVENT_DEPTH: u8 = 16;
 pub const MAX_DERIVED_EVENTS: usize = 256;
 pub const MAX_FRAME_DERIVED_EVENTS: usize = 4096;
-/// Maximum occupancy probes and candidate visits by splash effects per frame.
-pub const MAX_FRAME_SPLASH_WORK: usize = 65_536;
 /// Maximum condition, value, named-effect and direct staged/action work per frame.
 pub const MAX_FRAME_EFFECT_WORK: usize = 65_536;
 /// Maximum chunk, candidate and filter work used by event area queries per frame.
@@ -276,7 +274,6 @@ pub enum DiagnosticKind {
     DepthLimit,
     EventLimit,
     FrameEventLimit,
-    SplashWorkLimit,
     TilePlacementLimit,
     TileCapacityLimit,
     EntityCapacity,
@@ -411,7 +408,6 @@ pub struct Sim {
     gather: gather::Gather,
     vector_scratch: vector_body::Scratch,
     vector_collision_budget_exhausted: bool,
-    splash_work_remaining: usize,
     effect_work_remaining: usize,
     topology_work_remaining: usize,
     attachment_slots: Vec<u32>,

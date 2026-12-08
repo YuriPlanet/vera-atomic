@@ -209,13 +209,9 @@ fn alpha_uses_template_not_packet_position() {
 }
 
 #[test]
-fn authored_visual_alpha_overrides_hidden_rule_for_source_and_target() {
+fn authored_visual_alpha_controls_source_and_target() {
     use super::super::{SceneVisuals, runtime_tests::Practice};
-    let rules = compile_ini(
-        "rules.ini",
-        "[Entity:Tank]\nAppearance.Alpha=0%\n[Entity:Target]\nAppearance.Alpha=0%\n",
-    )
-    .unwrap();
+    let rules = compile_ini("rules.ini", "[Entity:Tank]\n[Entity:Target]\n").unwrap();
     let config = VisualConfig::compile("visuals.ini", "[Visual:Tank]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nAlpha=50%\n[Visual:Target]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nAlpha=50%\n[Emitter:Tank:Beam]\nMode=Aim\nPeriod=1\n", &rules.rules, &rules.symbols).unwrap();
     let mut target = unit(2, 4, 100);
     target.template_id = 1;
@@ -238,10 +234,8 @@ fn authored_visual_alpha_overrides_hidden_rule_for_source_and_target() {
 #[test]
 fn missing_optional_art_uses_marker_alpha_for_source_and_target() {
     use super::super::{SceneVisuals, runtime_tests::Practice};
-    for (missing_source, rule_alpha, visual_alpha, expected) in
-        [(true, 0, 50, 0), (false, 0, 50, 0), (true, 100, 0, 1)]
-    {
-        let rules = compile_ini("rules.ini", &format!("[Entity:Tank]\nAppearance.Alpha={rule_alpha}%\n[Entity:Target]\nAppearance.Alpha={rule_alpha}%\n")).unwrap();
+    for (missing_source, visual_alpha, expected) in [(true, 0, 0), (false, 0, 0), (true, 50, 1)] {
+        let rules = compile_ini("rules.ini", "[Entity:Tank]\n[Entity:Target]\n").unwrap();
         let source_image = if missing_source {
             "missing.shp"
         } else {
@@ -257,6 +251,7 @@ fn missing_optional_art_uses_marker_alpha_for_source_and_target() {
         );
         let config =
             VisualConfig::compile("visuals.ini", &text, &rules.rules, &rules.symbols).unwrap();
+        let marker_alpha = config.marker_alphas();
         let mut scene = SceneVisuals::load(config, &Practice, None).unwrap();
         let mut target = unit(2, 4, 100);
         target.template_id = 1;
@@ -265,14 +260,13 @@ fn missing_optional_art_uses_marker_alpha_for_source_and_target() {
             vec![unit(1, 0, 100), target],
             Some(AimTarget::Entity(Handle(2))),
         );
-        let rule_raw = if rule_alpha == 0 { 0 } else { 1_i64 << 32 };
         scene
-            .update_with_terrain(&packet, &[], &[Some(rule_raw), Some(rule_raw)], None, None)
+            .update_with_terrain(&packet, &[], &marker_alpha, None, None)
             .unwrap();
         assert_eq!(
             scene.effects.len(),
             expected,
-            "missing_source={missing_source} rule={rule_alpha} visual={visual_alpha}"
+            "missing_source={missing_source} visual={visual_alpha}"
         );
     }
 }

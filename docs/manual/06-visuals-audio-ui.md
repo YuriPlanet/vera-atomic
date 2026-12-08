@@ -172,14 +172,16 @@ Sound=TankFire
 - **节点树**：`[UiLayout:名]`（`Roots`、`Width`、`Height`）组合 `[UiRegion]`、`[UiContainer]`、`[UiWidget]`；`Type=Tactical` 为战术地图视口。
 - **几何与流式排版**：`X`、`Y`、`W`、`H`（可填 `Fill`）、`Dock`、`Anchor`、`Flow`、`FlowColumns`、`Gap`、`Padding`、`Clip`、`Floating`、`Z`、`AfterGrid` / `AfterGridReserve`。
 - **交互控件与图像**：
-  - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则未定义该名时静默禁用而非报错）。
+  - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。
   - `CounterText`（`Value=MatchTime|Counter(名)`、`Format` 含 `{value}`）、`CounterBar`、`PanelTabs`、`Minimap`（`DisabledWhen=Condition(名)`）、`Overlay`、`Slider`（`Target=FxVolume|EvaVolume`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`）。
   - `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileY|NineSlice`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
+
+只读参考 `vera-mod-base: src/app/presentation/sidebar_render.rs`、`src/ui/sidebar/sidebar_view.rs`、`src/app/presentation/layout_parts.rs`、`src/app/presentation/sidebar_gadgets.rs`、`src/ui/sidebar/frame.rs` 和 `src/render/batch.rs`：侧栏坐标用于绘制与命中，实例 alpha 控制不透明度；页签、滚动、网格与交互由表现层组织。Atomic 自动回归检查分组、具名网格、页签切换、缺失名称诊断和重载后的选中面板。
 
 ### 侧栏 `sidebar.ini`（`--sidebar`）
 - `[Sidebar]`：`Width`、`TabHeight`、`Columns`、`Gap`、`RowHeight`、`Font`（也可用 `VERA_UI_FONT` 环境变量覆盖）。
 - `[PowerMeter]`：`SupplyCounter`、`DemandCounter`；`[Resource:名]`：`Counter`、`Label`/`LabelKey`。
-- `[Panel:名]`：`RulePanel`、`Context=House|Entity`、`TacticalTab=Structure|Defense|Infantry|Unit`。
+- `[Panel:名]`：`Context=House|Entity`、`TacticalTab=Structure|Defense|Infantry|Unit`。画布的具名网格和 `SwitchPanel(名)` 引用这里的名称；面板分组由客户端维护，规则中的 `[UiButton:名]` 仍提供排序和显隐/启用条件。
 - `[Button:名]`：`Panel`、`RuleButton`、`Ability`、`Action=RequestAbility|PreviewBlueprint`、`TacticalAction=Deploy|Repair|Sell`、`Cameo`（读取 `cameo.pal` 60×48 图标）、`TimerStatus`、`Label`/`LabelKey`。左键排队/恢复，**`Shift+左键`** 批量排队（最多 5 次），**右键**暂停进行中订单、**再右键**取消退款。
 
 ---

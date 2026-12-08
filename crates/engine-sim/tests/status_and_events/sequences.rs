@@ -255,10 +255,9 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
     use engine_sim::{DiagnosticKind, HouseSetup};
     use std::sync::Arc;
 
-    // A 33x33 radius-16 query visits 25 chunks and these five occupants.
-    // Exhaust the splash work without consuming named-effect work during this
-    // independent priming root.
-    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Warhead=Blast)", 2185)
+    // Exhaust generic area work while collecting candidates, before any leaf
+    // effects execute, in a root independent of the named-work primer.
+    let repeated_area = std::iter::repeat_n("Eff_SearchArea(Self,HeavyArea,Noop)", 3000)
         .collect::<Vec<_>>()
         .join(",");
     let mut priming = vec!["E0000"; 15];
@@ -272,18 +271,20 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
         };
         definitions.push_str(&format!("[Effect:E{i:04}]\nOp={op}\n"));
     }
-    for (splash_event, long_event) in [("Alpha", "Zulu"), ("Zulu", "Alpha")] {
+    for (area_event, long_event) in [("Alpha", "Zulu"), ("Zulu", "Alpha")] {
         let ini = format!(
-            "[Tag:Primed]\n[Tag:ProbeTag]\n[Warhead:Blast]\nCellSpread=16\n\
+            "[Tag:Primed]\n[Tag:ProbeTag]\n[Tag:Absent]\n[Filter:F]\nRequireTags=Absent\n\
+[SearchArea:HeavyArea]\nRadius=16\nMaxTargets=8\nTargetFilter=F\n\
 [Entity:Heavy]\nEvents=HeavyEvent\n[Entity:Prime]\nEvents=PrimeEvent\n\
-[Entity:Compete]\nEvents={splash_event},{long_event}\n[Entity:Probe]\nEvents=ProbeEvent\n[Entity:Dummy]\n\
-[Event:HeavyEvent]\nEvent=OnSpawn\nEffect={repeated_splash}\n\
+[Entity:Compete]\nEvents={area_event},{long_event}\n[Entity:Probe]\nEvents=ProbeEvent\n[Entity:Dummy]\n\
+[Event:HeavyEvent]\nEvent=OnSpawn\nEffect={repeated_area}\n\
 [Event:PrimeEvent]\nEvent=OnSpawn\nEffect={}\n\
-[Event:{splash_event}]\nEvent=OnSpawn\nEffect=SplashSequence\n\
+[Event:{area_event}]\nEvent=OnSpawn\nEffect=AreaSequence\n\
 [Event:{long_event}]\nEvent=OnSpawn\nEffect=LongSequence\n\
 [Event:ProbeEvent]\nEvent=OnSpawn\nEffect=ProbeLeaf\n\
-[Effect:SplashSequence]\nSequence=SplashLeaf\n\
-[Effect:SplashLeaf]\nOp=Eff_DealDamage(Self,1,Warhead=Blast)\n\
+[Effect:AreaSequence]\nSequence=AreaLeaf\n\
+[Effect:AreaLeaf]\nOp=Eff_SearchArea(Self,HeavyArea,Noop)\n\
+[Effect:Noop]\nOp=Eff_SetTag(Self,Absent,true)\n\
 [Effect:LongSequence]\nSequence=E0001\n\
 [Effect:ProbeLeaf]\nOp=Eff_SetTag(Self,ProbeTag,true)\n{definitions}",
             priming.join(",")
@@ -343,18 +344,18 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
         assert!(sim.has_tag(ScopeTarget::Global, primed));
         assert!(
             !sim.has_tag(ScopeTarget::Entity(id), tag),
-            "splash event {splash_event}"
+            "area event {area_event}"
         );
         assert!(
             sim.diagnostics()
                 .iter()
-                .any(|d| d.kind == DiagnosticKind::SplashWorkLimit)
+                .any(|d| d.kind == DiagnosticKind::AreaWorkLimit)
         );
         assert!(
             sim.diagnostics()
                 .iter()
                 .any(|d| { d.rule == probe_event && d.kind == DiagnosticKind::EffectWorkLimit }),
-            "probe did not exhaust named work when splash event was {splash_event}"
+            "probe did not exhaust named work when area event was {area_event}"
         );
     }
 }

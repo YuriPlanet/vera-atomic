@@ -311,7 +311,7 @@ mod tests {
     fn all_supported_ground_locomotors_are_movable_inputs() {
         let rules = engine_schema::compile_ini(
             "input-modes.ini",
-            "[Locomotor:A]\nMode=Infantry\n[Locomotor:B]\nMode=GroundWheel\n[Locomotor:C]\nMode=GroundTrack\n[Locomotor:D]\nMode=Flight\n[Entity:A]\nLocomotor=A\n[Entity:B]\nLocomotor=B\n[Entity:C]\nLocomotor=C\n[Entity:D]\nLocomotor=D\n",
+            "[Locomotor:A]\nMode=Ground\n[Locomotor:B]\nMode=Ground\n[Locomotor:C]\nMode=Ground\n[Locomotor:D]\nMode=Flight\n[Entity:A]\nLocomotor=A\n[Entity:B]\nLocomotor=B\n[Entity:C]\nLocomotor=C\n[Entity:D]\nLocomotor=D\n",
         ).unwrap().rules;
         let capabilities = template_capabilities(&rules);
         assert!(capabilities[0].ground_movable);
@@ -325,7 +325,7 @@ mod tests {
     fn frame_pose_and_mixed_selection_control_movement_inputs() {
         let compiled = engine_schema::compile_ini(
             "input-poses.ini",
-            "[Locomotor:Ground]\nMode=GroundTrack\n[Locomotor:Jump]\nMode=Teleport\n[Locomotor:Air]\nMode=Flight\n[Entity:Ground]\nLocomotor=Ground\n[Entity:Jump]\nLocomotor=Jump\n[Entity:Air]\nLocomotor=Air\n",
+            "[Locomotor:Ground]\nMode=Ground\n[Locomotor:Jump]\nMode=Teleport\n[Locomotor:Air]\nMode=Flight\n[Entity:Ground]\nLocomotor=Ground\n[Entity:Jump]\nLocomotor=Jump\n[Entity:Air]\nLocomotor=Air\n",
         ).unwrap();
         let templates = template_capabilities(&compiled.rules);
         let entity = |handle, name, layer, house, blueprint_pending| Entity {
@@ -400,7 +400,7 @@ mod tests {
             "\
 [SurfaceSpan:Start]\nSurfaceId=7\nFrom=0,0\nTo=0,0\nHeight=1\nLandType=Clear\n\
 [SurfaceSpan:Target]\nSurfaceId=7\nFrom=1,0\nTo=1,0\nHeight=1\nLandType=Clear\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=1\n\
 [Entity:Unit]\nLocomotor=Drive\n\
 [Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Close\n\
 [Event:Arm]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Close,2)\n\
@@ -579,7 +579,7 @@ mod tests {
         let extra = "\
 [Tag:Observed]\n\
 [Entity:Scout]\nTags=Observed\n\
-[Entity:Captor]\nComponents=Transform,EcaHost\nEvents=Steal\n\
+[Entity:Captor]\nEvents=Steal\n\
 [Filter:ObservedFilter]\nRequireTags=Observed\n\
 [SearchArea:CaptureArea]\nRadius=2\nMaxTargets=1\nIndexTag=Observed\nTargetFilter=ObservedFilter\n\
 [Event:Steal]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,CaptureArea,Capture)\n\

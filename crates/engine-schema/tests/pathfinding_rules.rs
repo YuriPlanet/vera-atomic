@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_schema::{
-    BlockedGoal, CornerMode, IniLayer, PathfindingDef, RuleField, RuleKind, UnreachableGoal,
-    compile_ini, compile_layers, compile_layers_with_defaults,
+    BlockedGoal, CornerMode, IniLayer, PathfindingDef, RuleKind, UnreachableGoal, compile_ini,
+    compile_layers,
 };
 
 #[test]
@@ -26,14 +26,13 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
         moving_ally_cost: 1,
         jammed_ally_cost: 4,
         route_around_ally_cost: 1000,
-        crushable_cost: 60,
         idle_ally_cost: 8,
         blocked_neighbor_penalty: 4,
         jam_lookahead_hops: 10,
         replan_urgency_steps: [0, 1, 2],
     };
     assert_eq!(default.pathfinding, expected);
-    let text = "[Pathfinding]\nMovingAllyCost=4294967295\nJammedAllyCost=4294967295\nRouteAroundAllyCost=4294967295\nCrushableCost=4294967295\nIdleAllyCost=4294967295\nBlockedNeighborPenalty=0\nJamLookaheadHops=65535\nReplanUrgencySteps=0,127,255\n";
+    let text = "[Pathfinding]\nMovingAllyCost=4294967295\nJammedAllyCost=4294967295\nRouteAroundAllyCost=4294967295\nIdleAllyCost=4294967295\nBlockedNeighborPenalty=0\nJamLookaheadHops=65535\nReplanUrgencySteps=0,127,255\n";
     let rules = compile_ini("bounds.ini", text).unwrap().rules;
     assert_eq!(rules.pathfinding.moving_ally_cost, u32::MAX);
     assert_eq!(rules.pathfinding.idle_ally_cost, u32::MAX);
@@ -50,7 +49,6 @@ fn malformed_and_out_of_range_values_report_the_authored_line() {
         "MovingAllyCost",
         "JammedAllyCost",
         "RouteAroundAllyCost",
-        "CrushableCost",
         "IdleAllyCost",
     ] {
         for value in ["0", "-1", "4294967296", "no"] {
@@ -96,15 +94,7 @@ fn malformed_and_out_of_range_values_report_the_authored_line() {
 }
 
 #[test]
-fn layers_and_structured_defaults_share_one_singleton() {
-    let defaults = [RuleField {
-        kind: "Pathfinding",
-        name: "Global",
-        key: "MovingAllyCost",
-        value: "17",
-        source: "defaults",
-        line: 7,
-    }];
+fn layers_share_one_singleton() {
     let layers = [
         IniLayer {
             name: "base",
@@ -115,7 +105,7 @@ fn layers_and_structured_defaults_share_one_singleton() {
             text: "[Pathfinding]\nMovingAllyCost=9\n",
         },
     ];
-    let c = compile_layers_with_defaults(&defaults, &layers).unwrap();
+    let c = compile_layers(&layers).unwrap();
     assert_eq!(c.rules.pathfinding.moving_ally_cost, 9);
     assert_eq!(c.rules.pathfinding.jammed_ally_cost, 11);
     let equivalent = compile_ini(
@@ -124,13 +114,6 @@ fn layers_and_structured_defaults_share_one_singleton() {
     )
     .unwrap();
     assert_eq!(c.rules.to_bytes(), equivalent.rules.to_bytes());
-    let no_layers = compile_layers_with_defaults(&defaults, &[]).unwrap();
-    assert_eq!(no_layers.rules.pathfinding.moving_ally_cost, 17);
-    let bad = [RuleField {
-        name: "Other",
-        ..defaults[0]
-    }];
-    assert!(compile_layers_with_defaults(&bad, &[]).is_err());
     let base = compile_ini("base", "[Entity:Tank]\n[Tag:Mobile]\n").unwrap();
     let with = compile_ini(
         "with",
@@ -152,7 +135,7 @@ fn layers_and_structured_defaults_share_one_singleton() {
 #[test]
 fn every_pathfinding_field_is_in_current_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
-    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 36]);
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 37]);
     for field in [
         "OrthogonalStepCost=999",
         "DiagonalStepCost=1414",
@@ -165,7 +148,6 @@ fn every_pathfinding_field_is_in_current_encoding() {
         "MovingAllyCost=2",
         "JammedAllyCost=5",
         "RouteAroundAllyCost=999",
-        "CrushableCost=9",
         "IdleAllyCost=21",
         "BlockedNeighborPenalty=5",
         "JamLookaheadHops=11",
@@ -202,7 +184,12 @@ fn slopes_use_positive_q32_and_require_ground_mode() {
         .rules;
     assert_eq!(defaults.locomotors[0].uphill_speed_factor, 1_i64 << 32);
     assert_eq!(defaults.locomotors[0].downhill_speed_factor, 1_i64 << 32);
-    let rules = compile_ini("slopes", "[Locomotor:L]\nMode=GroundTrack\nSpeed=1\nUphillSpeedFactor=0.75\nDownhillSpeedFactor=1.2\n").unwrap().rules;
+    let rules = compile_ini(
+        "slopes",
+        "[Locomotor:L]\nMode=Ground\nSpeed=1\nUphillSpeedFactor=0.75\nDownhillSpeedFactor=1.2\n",
+    )
+    .unwrap()
+    .rules;
     assert_eq!(rules.locomotors[0].uphill_speed_factor, 3_i64 << 30);
     assert_eq!(rules.locomotors[0].downhill_speed_factor, 5_153_960_755);
     assert_ne!(defaults.fingerprint(), rules.fingerprint());

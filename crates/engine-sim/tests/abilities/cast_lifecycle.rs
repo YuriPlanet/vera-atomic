@@ -39,7 +39,7 @@ fn map() -> Arc<StaticMap> {
 
 #[test]
 fn stale_selected_entity_is_cleared_before_delayed_payment() {
-    let ini = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n[Tag:Marked]\n[Entity:Caster]\nComponents=Abilities\nAbilities=Cast\n[Entity:Victim]\n[Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCooldown=10\nCastSteps=Pick\n[CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Marked,true)\n";
+    let ini = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n[Tag:Marked]\n[Entity:Caster]\nAbilities=Cast\n[Entity:Victim]\n[Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCooldown=10\nCastSteps=Pick\n[CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Marked,true)\n";
     let compiled = compile_ini("target-stale.ini", ini).unwrap();
     let caster_template = compiled.symbols.template("Caster").unwrap();
     let victim_template = compiled.symbols.template("Victim").unwrap();

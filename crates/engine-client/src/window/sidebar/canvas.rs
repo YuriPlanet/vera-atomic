@@ -3,13 +3,13 @@
 
 //! Canvas grids reuse the same observer-bound sidebar operations as the legacy view.
 use super::*;
+use crate::sidebar::UiPanelId;
 use crate::{
     session::ui::UiRequest,
     sidebar::{GridView, GridVisual, PanelInfo, PresentedGridHits, SidebarDraw, SidebarHit},
     ui_canvas::{CanvasConfig, NodeId, PanelRef, Widget, layout::CanvasLayout},
 };
 use engine_render_proto::ui::UiBindingPacket;
-use engine_schema::UiPanelId;
 use std::sync::Arc;
 
 pub(super) struct GridObservation {
@@ -206,7 +206,7 @@ impl WindowSidebar {
         else {
             return Vec::new();
         };
-        if view.panel != Some(presented.panel) || !view.visible {
+        if !view.visible || !self.sidebar.panel_contains_button(presented.panel, button) {
             return Vec::new();
         }
         let ability = self.sidebar.canvas_button_ability(presented.panel, button);
@@ -555,7 +555,7 @@ impl WindowSidebar {
             }
             let panel = match &grid.panel {
                 PanelRef::Active => active,
-                PanelRef::Named(panel) => match panel.id {
+                PanelRef::Named(panel) => match self.sidebar.panel_id(panel) {
                     Some(id) => id,
                     None => continue,
                 },

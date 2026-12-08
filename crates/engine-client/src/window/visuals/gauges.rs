@@ -5,7 +5,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::{Camera, geometry::Geometry, project, sprite::SpriteScene};
 use engine_render_proto::{Handle, RenderFramePacket, fx::Point};
-use engine_schema::{Color, Rules};
 
 use super::{effects::append_quad, world};
 
@@ -15,18 +14,8 @@ struct BarAnchor {
     depth: f32,
 }
 
-pub fn meter_colors(rules: &Rules) -> Vec<[f32; 3]> {
-    rules
-        .ui_slots
-        .iter()
-        .map(|slot| match slot.color {
-            Some(Color::Blue) => [0.2, 0.55, 1.0],
-            Some(Color::Red) => [1.0, 0.24, 0.22],
-            Some(Color::Green) => [0.23, 0.85, 0.16],
-            Some(Color::Yellow) => [1.0, 0.81, 0.14],
-            Some(Color::White) | None => [0.88, 0.88, 0.88],
-        })
-        .collect()
+pub fn meter_colors(config: Option<&crate::visuals::VisualConfig>) -> Vec<[f32; 3]> {
+    config.map_or_else(Vec::new, |config| config.meter_colors())
 }
 
 pub fn append_meters(

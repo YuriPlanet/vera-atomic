@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use engine_schema::{AbilityId, ConditionId, CounterId, StatusId, UiPanelId};
+use engine_schema::{AbilityId, ConditionId, CounterId, StatusId};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -104,7 +104,7 @@ pub enum LabelMode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
     RequestAbility(NamedId<AbilityId>),
-    SwitchPanel(NamedId<UiPanelId>),
+    SwitchPanel(String),
     ToggleOverlay(NodeId),
     CommandAction(String),
     ScrollSlotGrid { grid: NodeId, delta: i32 },
@@ -124,7 +124,7 @@ pub struct Button {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PanelRef {
     Active,
-    Named(NamedId<UiPanelId>),
+    Named(String),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SlotGrid {

@@ -95,9 +95,8 @@ fn adjacent_uphill_downhill_and_flat_use_the_authored_factor() {
         ),
         (0, 1, "", 1_i64 << 31),
     ] {
-        let ini = format!(
-            "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\n{factors}[Entity:Unit]\nLocomotor=T\n"
-        );
+        let ini =
+            format!("[Locomotor:T]\nMode=Ground\nSpeed=0.5\n{factors}[Entity:Unit]\nLocomotor=T\n");
         let map = terrain(&[start_height, end_height], &[(0, 0), (1, 0)], 2, 1);
         let (mut sim, unit) = setup(&ini, map, cell(0, 0));
         let start = sim.position(unit).unwrap();
@@ -112,7 +111,7 @@ fn adjacent_uphill_downhill_and_flat_use_the_authored_factor() {
 
 #[test]
 fn turning_back_reverses_the_slope_direction() {
-    let ini = "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\nUphillSpeedFactor=0.5\nDownhillSpeedFactor=1.2\n[Entity:Unit]\nLocomotor=T\n";
+    let ini = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nUphillSpeedFactor=0.5\nDownhillSpeedFactor=1.2\n[Entity:Unit]\nLocomotor=T\n";
     let (mut sim, unit) = setup(ini, terrain(&[0, 1], &[(0, 0), (1, 0)], 2, 1), cell(0, 0));
     move_to(&mut sim, unit, cell(1, 0));
     for _ in 0..20 {
@@ -132,8 +131,8 @@ fn turning_back_reverses_the_slope_direction() {
 fn configured_slope_factors_leave_flat_straight_paths_unchanged() {
     let open: Vec<_> = (0..4).flat_map(|y| (0..7).map(move |x| (x, y))).collect();
     let heights = [0; 28];
-    let base = "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Unit]\nLocomotor=T\n";
-    let with_slope = "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\nUphillSpeedFactor=0.5\nDownhillSpeedFactor=1.2\n[Entity:Unit]\nLocomotor=T\n";
+    let base = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\n[Entity:Unit]\nLocomotor=T\n";
+    let with_slope = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nUphillSpeedFactor=0.5\nDownhillSpeedFactor=1.2\n[Entity:Unit]\nLocomotor=T\n";
     let (mut baseline, first) = setup(base, terrain(&heights, &open, 7, 4), cell(0, 0));
     let (mut configured, second) = setup(with_slope, terrain(&heights, &open, 7, 4), cell(0, 0));
     move_to(&mut baseline, first, cell(6, 3));
@@ -153,7 +152,7 @@ fn configured_slope_factors_leave_flat_straight_paths_unchanged() {
 
 #[test]
 fn off_path_height_does_not_change_a_subcell_straight_path() {
-    let ini = "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\nUphillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
+    let ini = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nUphillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
     let open: Vec<_> = (0..7).flat_map(|y| (0..9).map(move |x| (x, y))).collect();
     let flat = [0; 63];
     let mut side_raised = flat;
@@ -183,7 +182,7 @@ fn off_path_height_does_not_change_a_subcell_straight_path() {
 
 #[test]
 fn turning_in_place_does_not_consume_slope_movement() {
-    let ini = "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=4096\nUphillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
+    let ini = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nTurnRate=4096\nUphillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
     let (mut sim, unit) = setup(ini, terrain(&[0, 1], &[(0, 0), (0, 1)], 1, 2), cell(0, 0));
     let initial = sim.position(unit).unwrap();
     move_to(&mut sim, unit, cell(0, 1));
@@ -201,7 +200,7 @@ fn turning_in_place_does_not_consume_slope_movement() {
 
 #[test]
 fn remaining_frame_time_uses_the_next_segments_height() {
-    let ini = "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=GroundTrack\nSpeed=1\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\nDownhillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
+    let ini = "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=1\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\nDownhillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
     let mut heights = vec![0; 20];
     heights[2 * 5 + 1] = 1;
     let open = [(1, 1), (1, 2), (2, 2), (3, 2)];
@@ -223,7 +222,7 @@ fn remaining_frame_time_uses_the_next_segments_height() {
 fn half_health_vehicle_modifier_multiplies_the_slope_speed() {
     for (damage, numerator) in [(49, 4_i64), (50, 3), (51, 3)] {
         let ini = format!(
-            "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\nDownhillSpeedFactor=1.2\n\
+            "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nDownhillSpeedFactor=1.2\n\
 [Condition:Yellow]\nOp=Cond_ValueGTE(MaxHP(Self),Mul(HP(Self),2))\n\
 [Status:Slow]\nModifiers=MoveSpeed(0.75)\nDisableValidator=Yellow\n\
 [Entity:Unit]\nLocomotor=T\nVitality.MaxHP=100\nStatuses=Slow\nEvents=Injury\n\

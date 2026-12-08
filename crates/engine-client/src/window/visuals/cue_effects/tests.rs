@@ -35,12 +35,12 @@ fn real_impact(lethal: bool) -> Vec<Cue> {
     .to_owned();
     if lethal {
         text = text.replace(
-            "[Entity:FlightTarget]\r\nComponents=Transform,Vitality\r\nVitality.MaxHP=100",
-            "[Entity:FlightTarget]\r\nComponents=Transform,Vitality\r\nVitality.MaxHP=40",
+            "[Entity:FlightTarget]\r\nVitality.MaxHP=100",
+            "[Entity:FlightTarget]\r\nVitality.MaxHP=40",
         );
         text = text.replace(
-            "[Entity:FlightTarget]\nComponents=Transform,Vitality\nVitality.MaxHP=100",
-            "[Entity:FlightTarget]\nComponents=Transform,Vitality\nVitality.MaxHP=40",
+            "[Entity:FlightTarget]\nVitality.MaxHP=100",
+            "[Entity:FlightTarget]\nVitality.MaxHP=40",
         );
         assert!(text.contains("Vitality.MaxHP=40"));
     }

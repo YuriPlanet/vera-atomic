@@ -557,9 +557,13 @@ fn global_counter_scope_is_supported() {
 }
 
 #[test]
-fn presentation_alpha_does_not_limit_simulation_capability() {
-    let compiled = compile_ini("typed.ini", "[Entity:A]\nAppearance.Alpha=50%\n").unwrap();
-    Sim::try_new(compiled.rules, 1).unwrap();
+fn presentation_alpha_is_not_a_simulation_rule() {
+    let errors = compile_ini("typed.ini", "[Entity:A]\nAppearance.Alpha=50%\n").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("unknown key Appearance.Alpha"))
+    );
 }
 
 #[test]

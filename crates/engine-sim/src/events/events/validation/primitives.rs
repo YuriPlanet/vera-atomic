@@ -12,7 +12,7 @@ pub(in crate::events_domain::events) struct EffectContext {
     pub(in crate::events_domain::events) launch: bool,
     pub(in crate::events_domain::events) target_entity: bool,
     pub(in crate::events_domain::events) bound_target: bool,
-    pub(in crate::events_domain::events) weapon_ground: bool,
+    pub(in crate::events_domain::events) in_area: bool,
     pub(in crate::events_domain::events) owner_change: bool,
 }
 
@@ -150,11 +150,12 @@ pub(in crate::events_domain::events) fn effect_supported(
     let counter_ok =
         |actor, counter| actor_ok(actor) && values::counter_supported(rules, actor, counter);
     let value_ok = |value| {
-        values::value_supported_with_target(
+        values::value_supported_in_area(
             rules,
             value,
             context.damage_values,
-            context.target_entity,
+            context.target_entity || context.in_area,
+            context.in_area,
         )
     };
     match effect {
@@ -268,32 +269,19 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::Heal(actor, value) => bound_entity(actor) && value_ok(value),
         Effect::DealDamage(actor, value, warhead, source) => {
             entity_actor(actor)
-                && (actor_ok(actor)
-                    || (context.weapon_ground
-                        && actor == ActorSelector::Target
-                        && warhead.is_some_and(|id| {
-                            rules
-                                .warheads
-                                .get(id.0 as usize)
-                                .is_some_and(|w| w.cell_spread > 0)
-                        })))
+                && actor_ok(actor)
                 && source.is_none_or(|source| {
                     entity_actor(source)
                         && (source != ActorSelector::Target || context.target_entity)
                         && (source != ActorSelector::Self_ || context.self_damage_source)
                 })
                 && value_ok(value)
-                && warhead.is_none_or(|id| {
-                    rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
-                        (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
-                            && (0..=(1_i64 << 32)).contains(&warhead.percent_at_max)
-                            && (context.has_map || warhead.cell_spread == 0)
-                    })
-                })
+                && warhead.is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
         }
         Effect::SearchArea(actor, id, _) => {
             context.has_map
-                && bound_entity(actor)
+                && (bound_entity(actor)
+                    || actor == ActorSelector::TargetCell && context.entity_subject)
                 && rules
                     .search_areas
                     .get(id.0 as usize)

@@ -180,8 +180,8 @@ fn forced_cell_aim_uses_the_selected_point_for_direction() {
     let ini = "[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:A]\nShape=Line\nRadius=4\nHalfWidth=0\n\
 [WeaponSlot:Gun]\nAbility=Fire\nSearchArea=A\n\
-[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Blast)\n";
+[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n\
+[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_SearchArea(TargetCell,BlastArea,BlastHit)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
         spawn(&symbols, "Shooter", 0, 4, 3),
@@ -351,7 +351,7 @@ fn exact_five_twelve_thirteen_line_includes_its_length_boundary() {
 fn automatic_burst_rechecks_facing_after_the_target_teleports_away() {
     let ini = "[Locomotor:Warp]\nMode=Teleport\n\
 [Entity:Shooter]\nWeapons.Slots=Gun\n\
-[Entity:Target]\nVitality.MaxHP=100\nLocomotor=Warp\nComponents=Transform,Vitality,CommandQueue\n\
+[Entity:Target]\nVitality.MaxHP=100\nLocomotor=Warp\n\
 [SearchArea:A]\nSHAPE\nRadius=4\n\
 [WeaponSlot:Gun]\nAbility=Fire\nSearchArea=A\nBurst=2\nBurstDelay=2\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n";

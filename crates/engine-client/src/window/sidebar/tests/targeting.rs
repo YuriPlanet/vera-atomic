@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
-    let extra = "\n[Tag:AltMarker]\n[Entity:AltScout]\nComponents=Transform,Abilities\nAbilities=AltDeploy\n[Ability:AltDeploy]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,AltMarker,true)\n[UiButton:AltDeployButton]\nPanel=Orders\nVisibleCondition=Cond_HasTag(Self,AltScout)\n";
+    let extra = "\n[Tag:AltMarker]\n[Entity:AltScout]\nAbilities=AltDeploy\n[Ability:AltDeploy]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,AltMarker,true)\n[UiButton:AltDeployButton]\nVisibleCondition=Cond_HasTag(Self,AltScout)\n";
     let rules = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/rts-controls.ini"
@@ -208,7 +208,6 @@ StartCondition=Cond_HasTag(Self,FactoryEligible)
 [Tag:FactoryEligible]
 
 [Entity:ScoutReady]
-Components=Transform,CommandQueue,Abilities,Counters,UiBindings
 Abilities=BuildPlan,MarkEntity,MarkArea
 Counters=Stock
 UiBindings=StockBar

@@ -25,7 +25,8 @@ fn font_path_is_relative_to_the_sidebar_file() {
 fn invalid_names_scopes_actions_and_selection_are_reported() {
     let c = compiled(HOUSE);
     for bad in [
-        HOUSE_UI.replace("RulePanel=Commands", "RulePanel=Missing"),
+        HOUSE_UI.replace("Panel=Commands", "Panel=Missing"),
+        HOUSE_UI.replace("[Panel:Commands]", "[Panel:Commands]\nRulePanel=Commands"),
         HOUSE_UI.replace("Counter=Funds", "Counter=Stock"),
         HOUSE_UI.replace("Action=RequestAbility", "Action=Untrusted"),
         HOUSE_UI.replace("Context=Entity", "Context=House"),
@@ -147,4 +148,30 @@ fn house_rejects_entity_queues_but_entity_panels_accept_either_scope() {
     SidebarConfig::compile("entity.ui.ini", ENTITY_UI, &entity.rules, &entity.symbols).unwrap();
     let house = compiled(HOUSE);
     SidebarConfig::compile("entity.ui.ini", ENTITY_UI, &house.rules, &house.symbols).unwrap();
+}
+
+#[test]
+fn panel_reconfiguration_preserves_name_when_order_or_membership_changes() {
+    let c = compiled(HOUSE);
+    let original = SidebarConfig::compile("ui", HOUSE_UI, &c.rules, &c.symbols).unwrap();
+    let mut sidebar = Sidebar::new(original);
+    let preview = sidebar.panel_id("Preview").unwrap();
+    assert!(sidebar.set_active_panel(preview));
+    let extra = HOUSE_UI.replace(
+        "[Panel:Commands]",
+        "[Panel:AAA]\nContext=House\nLabel=New\n[Panel:Commands]",
+    );
+    let config = SidebarConfig::compile("ui", &extra, &c.rules, &c.symbols).unwrap();
+    let next = sidebar.reconfigured(config);
+    assert_eq!(next.active_panel(), next.panel_id("Preview").unwrap());
+    let first = "[Panel:Commands]\nContext=House\nLabel=Commands\n";
+    let second = "[Panel:Preview]\nContext=Entity\nLabel=Preview\n";
+    let ui = HOUSE_UI.replace("\r\n", "\n");
+    assert!(ui.contains(first) && ui.contains(second));
+    let reordered = ui
+        .replace(first, "")
+        .replace(second, &format!("{second}{first}"));
+    let config = SidebarConfig::compile("ui", &reordered, &c.rules, &c.symbols).unwrap();
+    let after = sidebar.reconfigured(config);
+    assert_eq!(after.active_panel(), after.panel_id("Preview").unwrap());
 }

@@ -10,7 +10,7 @@ const RULES: &str = "\
 [Counter:Wallet]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
 [Entity:Shooter]\nLocomotor=Track\nWeapons.Slots=Gun\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable,Fired\n\
 [Entity:Target]\nLocomotor=Track\nVitality.MaxHP=100\n\
 [Event:Disable]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Enabled,false)\n\

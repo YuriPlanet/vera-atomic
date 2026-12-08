@@ -145,7 +145,7 @@ fn invalid_artwork_is_rejected_before_static_geometry_is_built() {
 }
 
 #[test]
-fn rules_control_alpha_without_affecting_selection() {
+fn visual_alpha_does_not_affect_selection() {
     let terrain = TerrainPacket::default();
     let index = TerrainIndex::new(&terrain);
     let cached = StaticGeometry::new(&terrain, &CacheStats::default());

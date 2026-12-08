@@ -30,14 +30,6 @@ pub(crate) struct RetailPlan {
     gems: Vec<CellCoord>,
     objects: Vec<Object>,
     outside_structure_sources: Vec<(String, CellCoord)>,
-    pub(crate) defaults: Vec<RetailRuleDefault>,
-}
-
-pub(crate) struct RetailRuleDefault {
-    pub name: String,
-    pub key: &'static str,
-    pub value: String,
-    pub source: String,
 }
 
 impl RetailPlan {
@@ -55,60 +47,6 @@ impl RetailPlan {
         let mut gems = Vec::new();
         let mut objects = Vec::new();
         let mut outside_structure_sources = Vec::new();
-        let mut defaults = Vec::new();
-        let mut by_field = BTreeMap::new();
-        for native in &config.structure_metadata {
-            let metadata = imported
-                .objects
-                .structure_types
-                .iter()
-                .find(|item| item.type_id.eq_ignore_ascii_case(native))
-                .ok_or_else(|| io::Error::other(format!("missing native metadata for {native}")))?;
-            let template = config
-                .structures
-                .get(native)
-                .ok_or_else(|| io::Error::other("missing native structure mapping"))?;
-            let fields = [
-                (
-                    "Footprint",
-                    format!("Rect({},{})", metadata.foundation.0, metadata.foundation.1),
-                    "artmd.ini".to_owned(),
-                ),
-                (
-                    "ProduceCashStartup",
-                    metadata.produce_cash_startup.to_string(),
-                    metadata.cash_sources[0].clone(),
-                ),
-                (
-                    "ProduceCashAmount",
-                    metadata.produce_cash_amount.to_string(),
-                    metadata.cash_sources[1].clone(),
-                ),
-                (
-                    "ProduceCashDelay",
-                    metadata.produce_cash_delay.to_string(),
-                    metadata.cash_sources[2].clone(),
-                ),
-            ];
-            for (key, value, source) in fields {
-                let identity = (template.clone(), key);
-                if let Some(previous) = by_field.insert(identity, value.clone()) {
-                    if previous != value {
-                        return Err(io::Error::other(format!(
-                            "conflicting native {key} defaults for {template}"
-                        ))
-                        .into());
-                    }
-                    continue;
-                }
-                defaults.push(RetailRuleDefault {
-                    name: template.clone(),
-                    key,
-                    value,
-                    source,
-                });
-            }
-        }
         for overlay in &imported.objects.overlays {
             let Some(name) = &overlay.name else {
                 if overlay.entity_selected.is_some() {
@@ -246,7 +184,6 @@ impl RetailPlan {
             gems,
             objects,
             outside_structure_sources,
-            defaults,
         })
     }
 
@@ -434,7 +371,7 @@ impl ScenarioSession {
         scene: &crate::app::scenario::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
         let plan = Arc::new(RetailPlan::new(&imported, scene)?);
-        let compiled = compile_demo_rules_with_plan(layer, Some(&plan))?;
+        let compiled = compile_demo_rules(layer)?;
         Self::from_retail_plan(Arc::new(imported.map), plan, compiled, scene)
     }
     pub(crate) fn from_retail_plan(
@@ -476,6 +413,7 @@ impl ScenarioSession {
         let initial = plan.resolve(config, &compiled)?;
         Ok(Self {
             host: SessionHost::new_shared_with_scene(map, compiled, houses, initial, setup)?,
+            #[cfg(feature = "window")]
             retail_plan: Some(plan),
             waypoints: [(0, 0); 3],
         })

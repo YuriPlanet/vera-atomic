@@ -238,13 +238,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
     let canvas_config = files.canvas(session.host.symbols())?;
-    let panel_ids = sidebar.as_ref().map(|sidebar| {
-        sidebar
-            .panel_info()
-            .into_iter()
-            .map(|panel| panel.id)
-            .collect::<Vec<_>>()
-    });
+    let panel_ids = sidebar.as_ref().map(|sidebar| sidebar.panel_info());
     canvas_config.validate_context(session.host.rules(), panel_ids.as_deref())?;
     let canvas_assets = if crate::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config) {
         if let Some(art) = &art {
@@ -285,8 +279,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let previous_frame = frame.clone();
     let tps = tps.unwrap_or(15);
     let tick_period = timing::tick_interval(tps).expect("validated rate");
-    let visual_alpha = session.host.visual_alpha();
-    let meter_colors = meter_colors(session.host.rules());
     if let (Some(sidebar), Some(art)) = (&mut sidebar, &art)
         && sidebar.has_cameos()
     {
@@ -338,6 +330,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         (Some(_), None) => return Err("visual assets unavailable".into()),
         (None, _) => SceneVisuals::new(bounds),
     };
+    let visual_alpha = visuals
+        .config()
+        .map_or_else(Vec::new, |config| config.marker_alphas());
+    let meter_colors = meter_colors(visuals.config());
     if let Some(minimap) = &mut minimap {
         minimap.set_house_colors(visuals.config());
     }

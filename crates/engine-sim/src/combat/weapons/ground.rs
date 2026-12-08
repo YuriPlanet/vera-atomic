@@ -57,7 +57,7 @@ impl GroundGraph {
                 }
                 Effect::SearchArea(ActorSelector::Target, _, _) if !target_bound => {}
                 Effect::SearchArea(..) => return true,
-                effect if leaf_possible(rules, effect, target_bound) => return true,
+                effect if leaf_possible(effect, target_bound) => return true,
                 _ => {}
             }
         }
@@ -65,7 +65,7 @@ impl GroundGraph {
     }
 }
 
-fn leaf_possible(rules: &Rules, effect: Effect, target_bound: bool) -> bool {
+fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
     let bound = |actor| target_bound || actor != ActorSelector::Target;
     match effect {
         Effect::DealDamage(
@@ -87,15 +87,7 @@ fn leaf_possible(rules: &Rules, effect: Effect, target_bound: bool) -> bool {
         Effect::DealDamage(ActorSelector::Target, engine_schema::ValueInput::Integer(0), _, _) => {
             false
         }
-        Effect::DealDamage(ActorSelector::Target, _, warhead, source) if !target_bound => {
-            source.is_none_or(bound)
-                && warhead.is_some_and(|id| {
-                    rules
-                        .warheads
-                        .get(id.0 as usize)
-                        .is_none_or(|def| def.cell_spread > 0)
-                })
-        }
+        Effect::DealDamage(ActorSelector::Target, _, _, _) if !target_bound => false,
         Effect::DealDamage(_, _, _, Some(ActorSelector::Target)) if !target_bound => false,
         Effect::SetTag { actor, .. } | Effect::AddCounter { actor, .. } => bound(actor),
         Effect::SetCounter(actor, ..)

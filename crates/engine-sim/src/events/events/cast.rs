@@ -126,7 +126,7 @@ fn cast_effect_problem_for(
             target_entity: input == Some(CastInput::Entity)
                 || (input.is_none() && (weapon || def.cast_steps.is_empty())),
             bound_target: false,
-            weapon_ground: weapon && input == Some(CastInput::Cell),
+            in_area: false,
             owner_change: false,
         };
         let timer_ok =
@@ -137,6 +137,7 @@ fn cast_effect_problem_for(
             let context = EffectContext {
                 target_entity: context.target_entity || in_area,
                 bound_target: group.is_some(),
+                in_area,
                 ..context
             };
             if let Effect::PlaceBlueprintAt(actor, destination) = effect {

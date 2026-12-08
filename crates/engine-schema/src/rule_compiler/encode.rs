@@ -118,7 +118,6 @@ ids!(
     UiButtonId,
     LocomotorId,
     UiSlotId,
-    UiPanelId,
     ArmorId,
     TileEffectId,
     WarheadId,
@@ -134,7 +133,6 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
 }; }
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
 plain_enum!(SubCellSlots { SubCellSlots::One => 1, SubCellSlots::Three => 3, SubCellSlots::Five => 5 });
-plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
 impl Encode for TriggerMode {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -147,10 +145,8 @@ plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadPara
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
 plain_enum!(LocomotorMode { LocomotorMode::Ground => 0, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2 });
-plain_enum!(SplashShape { SplashShape::Circle => 0, SplashShape::Square => 1, SplashShape::Sphere => 2 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
-plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
 impl Encode for ModifierKind {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -167,6 +163,7 @@ impl Encode for AreaShape {
             Self::Sphere => variant!(out, 1),
             Self::Cone { cos_half_angle } => variant!(out, 2, cos_half_angle),
             Self::Line { half_width } => variant!(out, 3, half_width),
+            Self::Square => variant!(out, 4),
         }
     }
 }
@@ -183,6 +180,7 @@ impl Encode for ActorSelector {
         match self {
             Self::Self_ => variant!(out, 0),
             Self::Target => variant!(out, 1),
+            Self::TargetCell => variant!(out, 14),
             Self::Actor => variant!(out, 2),
             Self::OwnerHouse => variant!(out, 3),
             Self::TargetGroup => variant!(out, 4),
@@ -374,6 +372,7 @@ impl Encode for ValueOp {
             Self::Floor => variant!(out, 16),
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
+            Self::AreaDistance => variant!(out, 19),
         }
     }
 }
@@ -385,277 +384,8 @@ impl Encode for SourceOp {
     }
 }
 macro_rules! record { ($t:ty { $($field:ident),* $(,)? }) => { impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { $(self.$field.encode(out);)* } } }; }
-record!(CounterDef {
-    scope,
-    min,
-    max,
-    initial
-});
-impl Encode for EntityDef {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.occupancy.encode(out);
-        self.route_cycle.encode(out);
-        self.components.encode(out);
-        self.tags.encode(out);
-        self.max_hp.encode(out);
-        self.locomotor.encode(out);
-        self.weapon_slots.encode(out);
-        self.events.encode(out);
-        self.counters.encode(out);
-        self.abilities.encode(out);
-        self.ui_bindings.encode(out);
-        self.alpha.encode(out);
-        self.armor.encode(out);
-        self.statuses.encode(out);
-        self.container_capacity.encode(out);
-        match self.attachment_offset {
-            Some((x, y, z)) => {
-                1u8.encode(out);
-                x.encode(out);
-                y.encode(out);
-                z.encode(out);
-            }
-            None => 0u8.encode(out),
-        }
-        u32::try_from(self.footprint.len())
-            .expect("footprint length exceeds u32")
-            .encode(out);
-        for &(x, y) in &self.footprint {
-            x.encode(out);
-            y.encode(out);
-        }
-        self.footprint_surfaces.encode(out);
-        self.blueprint.encode(out);
-        self.visibility_hidden_tag.encode(out);
-        self.visibility_detector_tag.encode(out);
-        self.visibility_detector_area.encode(out);
-        self.collision_height.encode(out);
-        self.sub_cell_slots.encode(out);
-        self.vision_radius.encode(out);
-    }
-}
-record!(RouteCycleDef {
-    source,
-    counters,
-    depot_filter,
-    signal,
-    period,
-    auto_start
-});
-record!(StatusDef {
-    override_locomotor,
-    override_priority,
-    modifiers,
-    duration,
-    period,
-    pulse,
-    damage_response,
-    disable_validator,
-    remove_validator
-});
-impl Encode for (ModifierKind, i64) {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
-        self.1.encode(out);
-    }
-}
-record!(EventDef {
-    event,
-    order,
-    conditions,
-    effects,
-    templates,
-    global
-});
-record!(ConditionDef { op, all, any, not });
-record!(EffectDef { op, sequence, set });
-record!(AbilityCost { counter, amount });
-record!(AbilityDef {
-    trigger_mode,
-    start_conditions,
-    target_filter,
-    cooldown,
-    effects,
-    charge_time,
-    cost_mode,
-    cost,
-    cast_steps,
-    queue_manager,
-    produce_entity,
-    eject_effect,
-    data_links
-});
-record!(FilterDef {
-    allow_relation,
-    require_tags,
-    forbid_tags,
-    conditions
-});
-record!(SearchAreaDef {
-    radius,
-    shape,
-    sort_mode,
-    max_targets,
-    layer,
-    surface_id,
-    index_tag,
-    target_filter,
-    priority_profile
-});
-impl Encode for AreaPriorityDef {
-    fn encode(&self, out: &mut Vec<u8>) {
-        u32::try_from(self.templates.len())
-            .expect("priority templates exceed u32")
-            .encode(out);
-        for (id, weight) in &self.templates {
-            id.encode(out);
-            weight.encode(out);
-        }
-        u32::try_from(self.tags.len())
-            .expect("priority tags exceed u32")
-            .encode(out);
-        for (id, weight) in &self.tags {
-            id.encode(out);
-            weight.encode(out);
-        }
-    }
-}
-record!(WeaponSlotDef {
-    search_area,
-    ability,
-    select_conditions,
-    target_filter,
-    burst,
-    burst_delay
-});
-record!(UiBindingDef {
-    source,
-    visual_slot
-});
-record!(CastStepDef {
-    input,
-    capture_area,
-    auto_search_area,
-    auto_search_origin,
-    target_filter,
-    effects
-});
-record!(DataLinkDef {
-    on_source_lost,
-    transfer_filter,
-    conditions,
-    apply_to_child
-});
-impl Encode for (i32, i32) {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
-        self.1.encode(out);
-    }
-}
-record!(QueueManagerDef {
-    mode,
-    scope,
-    concurrency,
-    capacity,
-    exit_offsets,
-    rally_offset
-});
-record!(UiButtonDef {
-    panel,
-    sort_weight,
-    visible_conditions,
-    enabled_conditions
-});
-record!(VectorMotionDef {
-    circling_radius,
-    blocked_by_tags,
-    blocked_by_terrain,
-    min_speed,
-    acceleration,
-    drag,
-    gravity,
-    max_fall_speed,
-    turn_rate,
-    homing,
-    preferred_height,
-    lift_rate,
-    ballistic_aim,
-    initial_aim,
-    flight_time,
-    launch_velocity,
-    homing_delay,
-    homing_altitude,
-    scatter,
-    lifetime
-});
-record!(LocomotorDef {
-    mode,
-    speed,
-    surfaces,
-    nav_clearance,
-    speed_by_land,
-    uphill_speed_factor,
-    downhill_speed_factor,
-    turn_rate,
-    move_while_turning_angle,
-    corner_speed_factor,
-    carry_over_residual,
-    crush_tags,
-    crush_filter,
-    vector_motion,
-    sub_cell_slots
-});
-record!(UiSlotDef { color });
-record!(ArmorDef { parent });
-record!(WarheadDef {
-    verses,
-    cell_spread,
-    percent_at_max,
-    splash_shape,
-    splash_layer,
-    splash_surface_id
-});
-impl Encode for (ArmorId, i64) {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
-        self.1.encode(out);
-    }
-}
-impl Encode for UiPanelDef {
-    fn encode(&self, _out: &mut Vec<u8>) {}
-}
-
-record!(TileEffectDef {
-    duration,
-    interval,
-    signal
-});
-record!(ValueExprDef { ops });
-impl Encode for (i32, i64) {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
-        self.1.encode(out);
-    }
-}
-impl Encode for (i32, i32, i64) {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
-        self.1.encode(out);
-        self.2.encode(out);
-    }
-}
-impl Encode for (i64, i64, i64) {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
-        self.1.encode(out);
-        self.2.encode(out);
-    }
-}
-record!(ElevationModelDef {
-    damage_by_delta,
-    range_by_delta
-});
 mod navigation_map;
+mod records;
 record!(TileResourceDef {
     capacity,
     interval,
@@ -740,7 +470,6 @@ fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
     tables.ui_buttons.encode(&mut out);
     tables.locomotors.encode(&mut out);
     tables.ui_slots.encode(&mut out);
-    tables.ui_panels.encode(&mut out);
     tables.armors.encode(&mut out);
     tables.warheads.encode(&mut out);
     tables.tile_effects.encode(&mut out);
@@ -758,13 +487,13 @@ fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 36);
+    let mut out = encode_base(tables, 37);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 35);
+    let mut out = encode_base(tables, 36);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
     out

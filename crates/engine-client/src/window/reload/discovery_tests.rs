@@ -105,7 +105,7 @@ fn profile_switch_f5_uses_same_binary_discovery_as_initial_load() {
     let config = VisualConfig::compile("visuals.ini", text, host.rules(), host.symbols()).unwrap();
     let mut old = SceneVisuals::load(config, &Source, host.map().bounds()).unwrap();
     let frame = host.snapshot();
-    let alpha = host.visual_alpha();
+    let alpha = Vec::<Option<i64>>::new();
     old.update_with_terrain(&frame, &[], &alpha, None, Some(host))
         .unwrap();
     let first = old.sprites.instances[0].frame.clone();
@@ -113,9 +113,7 @@ fn profile_switch_f5_uses_same_binary_discovery_as_initial_load() {
     let staged = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-                ),
+                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
                 visuals: file(text.replace("Second=A", "Second=B")),
                 ..Default::default()
             },
@@ -123,7 +121,7 @@ fn profile_switch_f5_uses_same_binary_discovery_as_initial_load() {
                 terrain: None,
                 host,
                 frame: &frame,
-                visual_alpha: &alpha,
+
                 visuals: &old,
                 sidebar: None,
                 audio: None,
@@ -160,7 +158,7 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
     .unwrap();
     let mut old = SceneVisuals::load(config, &Source, host.map().bounds()).unwrap();
     let frame = host.snapshot();
-    let alpha = host.visual_alpha();
+    let alpha = Vec::<Option<i64>>::new();
     old.update_with_terrain(&frame, &[], &alpha, None, None)
         .unwrap();
     let normal = old.sprites.instances[0].frame.clone();
@@ -187,9 +185,7 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
     let next = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-                ),
+                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
                 visuals: file(changed),
                 ..Default::default()
             },
@@ -197,7 +193,7 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
                 terrain: None,
                 host,
                 frame: &frame,
-                visual_alpha: &alpha,
+
                 visuals: &old,
                 sidebar: None,
                 audio: None,
@@ -218,9 +214,7 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
     );
     let failed = reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule(
-                "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-            ),
+            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
             visuals: file(
                 visuals("Scout").replace("Palette=unit.pal", "Palette=unit.pal\nAnchor=2,0"),
             ),
@@ -230,7 +224,7 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
             terrain: None,
             host,
             frame: &frame,
-            visual_alpha: &alpha,
+
             visuals: &old,
             sidebar: None,
             audio: None,

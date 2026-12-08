@@ -64,6 +64,7 @@ pub(crate) struct AreaMatch {
     rank: i128,
     tie_distance: i128,
     pub(crate) entity: SlotHandle,
+    pub(crate) distance_squared: i128,
 }
 
 impl Sim {
@@ -217,15 +218,22 @@ impl Sim {
                         } else {
                             0
                         },
+                        distance_squared: distance,
                     },
                     bound,
                     pose,
                     budget,
                 )
             };
-        self.spatial.visit_area(
+        let lane = match (area.layer, area.surface_id) {
+            (Some(AreaLayer::Air | AreaLayer::Subterranean), _) => Some(1),
+            (Some(AreaLayer::Ground), Some(0)) => Some(0),
+            _ => None,
+        };
+        self.spatial.visit_area_in_lane(
             geometry,
             area.index_tag,
+            lane,
             |index| self.indexed_pose(index),
             budget,
             |target, pose, distance, budget| {
@@ -275,18 +283,6 @@ impl Sim {
     }
 
     /// Keep only the best bounded set and expose it after a complete query.
-    pub(crate) fn search_area_targets(
-        &self,
-        origin: SlotHandle,
-        event: Event,
-        area: SearchAreaDef,
-        budget: &mut usize,
-    ) -> Result<Vec<SlotHandle>, ()> {
-        let Some(pose) = self.spatial_pose_slot(origin) else {
-            return Ok(Vec::new());
-        };
-        self.search_area_targets_at(origin, pose, event, area, budget)
-    }
     pub(crate) fn search_area_targets_at(
         &self,
         origin: SlotHandle,
@@ -306,8 +302,24 @@ impl Sim {
         event: Event,
         area: SearchAreaDef,
         budget: &mut usize,
-        mut include: impl FnMut(SlotHandle, &mut usize) -> Result<bool, ()>,
+        include: impl FnMut(SlotHandle, &mut usize) -> Result<bool, ()>,
     ) -> Result<Vec<SlotHandle>, ()> {
+        Ok(self
+            .search_area_matches_at(origin, pose, event, area, budget, include)?
+            .into_iter()
+            .map(|candidate| candidate.entity)
+            .collect())
+    }
+
+    pub(crate) fn search_area_matches_at(
+        &self,
+        origin: SlotHandle,
+        pose: SpatialPose,
+        event: Event,
+        area: SearchAreaDef,
+        budget: &mut usize,
+        mut include: impl FnMut(SlotHandle, &mut usize) -> Result<bool, ()>,
+    ) -> Result<Vec<AreaMatch>, ()> {
         let mut matches = BinaryHeap::new();
         let limit = usize::from(area.max_targets);
         self.visit_area_matches_at(
@@ -316,10 +328,12 @@ impl Sim {
             area,
             (
                 None,
-                matches!(
-                    area.shape,
-                    engine_schema::AreaShape::Cone { .. } | engine_schema::AreaShape::Line { .. }
-                ),
+                area.sample_footprints
+                    || matches!(
+                        area.shape,
+                        engine_schema::AreaShape::Cone { .. }
+                            | engine_schema::AreaShape::Line { .. }
+                    ),
             ),
             budget,
             |candidate, _, _, remaining| {
@@ -336,10 +350,6 @@ impl Sim {
                 Ok(())
             },
         )?;
-        Ok(matches
-            .into_sorted_vec()
-            .into_iter()
-            .map(|candidate| candidate.entity)
-            .collect())
+        Ok(matches.into_sorted_vec())
     }
 }

@@ -15,9 +15,9 @@ fn position(x: i64) -> Position {
 fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
     let ini = format!(
         "[Locomotor:Shot]\nMode=Ballistic\n{profile}\n\
-[Entity:Source]\nComponents=Transform\n\
-[Entity:Target]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n\
-[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shot\nEvents=Hit\n\
+[Entity:Source]\n\
+[Entity:Target]\nVitality.MaxHP=100\n\
+[Entity:Shot]\nLocomotor=Shot\nEvents=Hit\n\
 [Event:Hit]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n"
     );
     let compiled = compile_ini("projectile-pose.ini", &ini).unwrap();
@@ -354,9 +354,9 @@ fn endpoint_height_snapshots_are_hashed_independently() {
 #[test]
 fn ballistic_motion_starts_from_stored_pose_after_relocation() {
     let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
-[Entity:Source]\nComponents=Transform\n\
-[Entity:Target]\nComponents=Transform\n\
-[Entity:Shot]\nComponents=Transform\nLocomotor=Shell\n";
+[Entity:Source]\n\
+[Entity:Target]\n\
+[Entity:Shot]\nLocomotor=Shell\n";
     let compiled = engine_schema::compile_ini("projectile-pose.ini", ini).unwrap();
     let source = compiled.symbols.template("Source").unwrap();
     let target = compiled.symbols.template("Target").unwrap();

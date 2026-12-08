@@ -530,7 +530,7 @@ mod tests {
         .unwrap();
         let frame = host.snapshot();
         scene
-            .update_with_terrain(&frame, &[], &host.visual_alpha(), None, Some(&host))
+            .update_with_terrain(&frame, &[], &Vec::<Option<i64>>::new(), None, Some(&host))
             .unwrap();
         let selected = scene
             .sprites

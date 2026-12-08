@@ -53,15 +53,13 @@ fn paused_visual_reload_retains_air_shadow_ground_anchor() {
     frame.entities[0].layer = Layer::Air;
     frame.entities[0].z = 1_i64 << 32;
     let terrain = TerrainIndex::new(host.terrain());
-    let alpha = host.visual_alpha();
+    let alpha = Vec::<Option<i64>>::new();
     old.update_with_terrain(&frame, &[], &alpha, Some(&terrain), Some(host))
         .unwrap();
     let staged = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-                ),
+                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
                 visuals: file(visual("1,0")),
                 ..Default::default()
             },
@@ -69,7 +67,7 @@ fn paused_visual_reload_retains_air_shadow_ground_anchor() {
                 terrain: Some(&terrain),
                 host,
                 frame: &frame,
-                visual_alpha: &alpha,
+
                 visuals: &old,
                 sidebar: None,
                 audio: None,
@@ -135,14 +133,12 @@ fn terrain_shadow_f5_stages_same_topology_and_preserves_old_on_error() {
     };
     assert_eq!(count(&old), 1);
     let frame = host.snapshot();
-    let alpha = host.visual_alpha();
+
     let prepare = |text: String| {
         reload
             .prepare(
                 ConfigFiles {
-                    rules: super::tests::rule(
-                        "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-                    ),
+                    rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
                     visuals: file(text),
                     ..Default::default()
                 },
@@ -150,7 +146,7 @@ fn terrain_shadow_f5_stages_same_topology_and_preserves_old_on_error() {
                     terrain: None,
                     host,
                     frame: &frame,
-                    visual_alpha: &alpha,
+
                     visuals: &old_visuals,
                     sidebar: None,
                     audio: None,

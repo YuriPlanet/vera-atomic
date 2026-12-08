@@ -337,7 +337,6 @@ Effects=Eff_SetTag(Self,Mark,true),Eff_SetTag(TargetGroup,Mark,true)
 fn cast_with_no_effective_root_writes_charges_in_its_first_committed_stage() {
     let ini = "\
 [Entity:Caster]
-Components=Abilities,Counters,Vitality
 Abilities=Use,HealOnly
 Counters=Fired
 Vitality.MaxHP=10

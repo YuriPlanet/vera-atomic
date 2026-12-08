@@ -1,0 +1,265 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Canonical encoding for rule definition records.
+
+use super::*;
+
+record!(CounterDef {
+    scope,
+    min,
+    max,
+    initial
+});
+impl Encode for EntityDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.occupancy.encode(out);
+        self.route_cycle.encode(out);
+        self.tags.encode(out);
+        self.max_hp.encode(out);
+        self.locomotor.encode(out);
+        self.weapon_slots.encode(out);
+        self.events.encode(out);
+        self.counters.encode(out);
+        self.abilities.encode(out);
+        self.ui_bindings.encode(out);
+        self.armor.encode(out);
+        self.statuses.encode(out);
+        self.container_capacity.encode(out);
+        match self.attachment_offset {
+            Some((x, y, z)) => {
+                1u8.encode(out);
+                x.encode(out);
+                y.encode(out);
+                z.encode(out);
+            }
+            None => 0u8.encode(out),
+        }
+        u32::try_from(self.footprint.len())
+            .expect("footprint length exceeds u32")
+            .encode(out);
+        for &(x, y) in &self.footprint {
+            x.encode(out);
+            y.encode(out);
+        }
+        self.footprint_surfaces.encode(out);
+        self.blueprint.encode(out);
+        self.visibility_hidden_tag.encode(out);
+        self.visibility_detector_tag.encode(out);
+        self.visibility_detector_area.encode(out);
+        self.collision_height.encode(out);
+        self.sub_cell_slots.encode(out);
+        self.vision_radius.encode(out);
+    }
+}
+record!(RouteCycleDef {
+    source,
+    counters,
+    depot_filter,
+    signal,
+    period,
+    auto_start
+});
+record!(StatusDef {
+    override_locomotor,
+    override_priority,
+    modifiers,
+    duration,
+    period,
+    pulse,
+    damage_response,
+    disable_validator,
+    remove_validator
+});
+impl Encode for (ModifierKind, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
+record!(EventDef {
+    event,
+    order,
+    conditions,
+    effects,
+    templates,
+    global
+});
+record!(ConditionDef { op, all, any, not });
+record!(EffectDef { op, sequence, set });
+record!(AbilityCost { counter, amount });
+record!(AbilityDef {
+    trigger_mode,
+    start_conditions,
+    target_filter,
+    cooldown,
+    effects,
+    charge_time,
+    cost_mode,
+    cost,
+    cast_steps,
+    queue_manager,
+    produce_entity,
+    eject_effect,
+    data_links
+});
+record!(FilterDef {
+    allow_relation,
+    require_tags,
+    forbid_tags,
+    conditions
+});
+record!(SearchAreaDef {
+    radius,
+    shape,
+    sort_mode,
+    max_targets,
+    layer,
+    surface_id,
+    sample_footprints,
+    index_tag,
+    target_filter,
+    priority_profile
+});
+impl Encode for AreaPriorityDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        u32::try_from(self.templates.len())
+            .expect("priority templates exceed u32")
+            .encode(out);
+        for (id, weight) in &self.templates {
+            id.encode(out);
+            weight.encode(out);
+        }
+        u32::try_from(self.tags.len())
+            .expect("priority tags exceed u32")
+            .encode(out);
+        for (id, weight) in &self.tags {
+            id.encode(out);
+            weight.encode(out);
+        }
+    }
+}
+record!(WeaponSlotDef {
+    search_area,
+    ability,
+    select_conditions,
+    target_filter,
+    burst,
+    burst_delay
+});
+record!(UiBindingDef {
+    source,
+    visual_slot
+});
+record!(CastStepDef {
+    input,
+    capture_area,
+    auto_search_area,
+    auto_search_origin,
+    target_filter,
+    effects
+});
+record!(DataLinkDef {
+    on_source_lost,
+    transfer_filter,
+    conditions,
+    apply_to_child
+});
+impl Encode for (i32, i32) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
+record!(QueueManagerDef {
+    mode,
+    scope,
+    concurrency,
+    capacity,
+    exit_offsets,
+    rally_offset
+});
+record!(UiButtonDef {
+    sort_weight,
+    visible_conditions,
+    enabled_conditions
+});
+record!(VectorMotionDef {
+    circling_radius,
+    blocked_by_tags,
+    blocked_by_terrain,
+    min_speed,
+    acceleration,
+    drag,
+    gravity,
+    max_fall_speed,
+    turn_rate,
+    homing,
+    preferred_height,
+    lift_rate,
+    ballistic_aim,
+    initial_aim,
+    flight_time,
+    launch_velocity,
+    homing_delay,
+    homing_altitude,
+    scatter,
+    lifetime
+});
+record!(LocomotorDef {
+    mode,
+    speed,
+    surfaces,
+    nav_clearance,
+    speed_by_land,
+    uphill_speed_factor,
+    downhill_speed_factor,
+    turn_rate,
+    move_while_turning_angle,
+    corner_speed_factor,
+    carry_over_residual,
+    vector_motion,
+    sub_cell_slots
+});
+impl Encode for UiSlotDef {
+    fn encode(&self, _out: &mut Vec<u8>) {}
+}
+record!(ArmorDef { parent });
+record!(WarheadDef { verses });
+impl Encode for (ArmorId, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
+
+record!(TileEffectDef {
+    duration,
+    interval,
+    signal
+});
+record!(ValueExprDef { ops });
+impl Encode for (i32, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
+impl Encode for (i32, i32, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+        self.2.encode(out);
+    }
+}
+impl Encode for (i64, i64, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+        self.2.encode(out);
+    }
+}
+record!(ElevationModelDef {
+    damage_by_delta,
+    range_by_delta
+});

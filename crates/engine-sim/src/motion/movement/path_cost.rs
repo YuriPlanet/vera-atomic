@@ -272,54 +272,40 @@ impl Sim {
             cost = cost.max(target_cost);
         }
         if has_enemy {
-            let before = *remaining;
-            let candidates = self.contact_candidates_fresh_node(context.mover, node, remaining);
-            *checks += before - *remaining;
-            if let Some(candidates) = candidates.map_err(|_| SearchFailure::Budget)? {
-                if candidates
-                    .iter()
-                    .any(|target| self.has_attempted_contact_node(context.mover, node, *target))
+            // A movable hostile may vacate, but admission still requires a lease.
+            for target in occupants.into_iter().flatten().filter(|&target| {
+                target != context.mover
+                    && context.excluded.binary_search(&target).is_err()
+                    && !prospective.contains(&Some(target))
+                    && !self.allied(context.mover, target)
+            }) {
+                let Some(id) = self.effective_ground_locomotor(target).ok().flatten() else {
+                    return Ok(None);
+                };
+                let locomotor = &self.rules.locomotors[id.0 as usize];
+                let before = *remaining;
+                let factor = self.combined_modifier_bounded(
+                    target,
+                    engine_schema::ModifierKind::MoveSpeed,
+                    remaining,
+                );
+                *checks += before - *remaining;
+                let factor = factor.map_err(|_| SearchFailure::Budget)?;
+                let unit = self.movement.units.get(target.slot);
+                let moving = self.movement.active.contains(target.slot as usize)
+                    && unit.is_some_and(|unit| {
+                        !unit.surface_paused
+                            && (unit.reserved.is_some()
+                                || !unit.path.is_empty()
+                                || unit.request.is_some())
+                    });
+                if !can_advance(locomotor, unit, moving, factor)
+                    || !self.can_relocate_topology(target)
                 {
                     return Ok(None);
                 }
-                cost = cost.max(u64::from(self.rules.pathfinding.crushable_cost));
-            } else {
-                // A movable hostile may vacate, but is never admitted through
-                // the contact or lease paths unless those checks also succeed.
-                for target in occupants.into_iter().flatten().filter(|&target| {
-                    target != context.mover
-                        && context.excluded.binary_search(&target).is_err()
-                        && !prospective.contains(&Some(target))
-                        && !self.allied(context.mover, target)
-                }) {
-                    let Some(id) = self.effective_ground_locomotor(target).ok().flatten() else {
-                        return Ok(None);
-                    };
-                    let locomotor = &self.rules.locomotors[id.0 as usize];
-                    let before = *remaining;
-                    let factor = self.combined_modifier_bounded(
-                        target,
-                        engine_schema::ModifierKind::MoveSpeed,
-                        remaining,
-                    );
-                    *checks += before - *remaining;
-                    let factor = factor.map_err(|_| SearchFailure::Budget)?;
-                    let unit = self.movement.units.get(target.slot);
-                    let moving = self.movement.active.contains(target.slot as usize)
-                        && unit.is_some_and(|unit| {
-                            !unit.surface_paused
-                                && (unit.reserved.is_some()
-                                    || !unit.path.is_empty()
-                                    || unit.request.is_some())
-                        });
-                    if !can_advance(locomotor, unit, moving, factor)
-                        || !self.can_relocate_topology(target)
-                    {
-                        return Ok(None);
-                    }
-                }
-                cost = cost.max(u64::from(self.rules.pathfinding.enemy_occupied_cost));
             }
+            cost = cost.max(u64::from(self.rules.pathfinding.enemy_occupied_cost));
         }
         Ok(Some(cost.saturating_add(authored_cost)))
     }

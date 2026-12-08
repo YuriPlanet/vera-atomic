@@ -233,14 +233,20 @@ Vitality.MaxHP=100
 Events=Burst
 [Event:Burst]
 Event=OnSpawn
-Effect=Eff_DealDamage(Self,20,Warhead=Burst)
+Effect=Eff_SearchArea(Self,BurstArea,BurstHit)
 [Warhead:Burst]
-CellSpread=1
+[Effect:BurstHit]
+Op=Eff_DealDamage(Target,20,Warhead=Burst)
+[SearchArea:BurstArea]
+Radius=1
+Shape=Square
+MaxTargets=256
+SampleFootprints=yes
 ";
 
 #[test]
 fn square_splash_can_explicitly_hit_air_at_its_inclusive_edge() {
-    for (domain, expected) in [("", [100, 80]), ("SplashLayer=Air\n", [80, 100])] {
+    for (domain, expected) in [("Layer=Ground\n", [100, 80]), ("Layer=Air\n", [80, 100])] {
         let (mut sim, symbols) = setup(&format!("{BLAST}{domain}"));
         sim.step(&[
             spawn(&symbols, "Launcher", 2, 0),

@@ -116,7 +116,15 @@ fn corridor_with_mover(
     blocker: &str,
     blocker_house: HouseId,
 ) -> (Sim, EntityId, EntityId) {
-    let compiled = compile_ini("zone-regressions.ini", &format!("{RULES}\n{EXTRA_RULES}")).unwrap();
+    let rules = if matches!(blocker, "Infantry" | "ZoneCrushableBarrier") {
+        RULES.replace(
+            "[Pathfinding]",
+            "[Pathfinding]\nPassageRules=Rule(Tank,Crushable,Enemy,Any,Prospective(8))",
+        )
+    } else {
+        RULES.to_owned()
+    };
+    let compiled = compile_ini("zone-regressions.ini", &format!("{rules}\n{EXTRA_RULES}")).unwrap();
     let map = StaticMap::from_cells(
         (0..3)
             .flat_map(|y| (0..14).map(move |x| (cell(x, y), terrain(0, y != 1))))
@@ -232,7 +240,7 @@ fn crushable_and_airborne_entities_do_not_seal_a_ground_corridor() {
 }
 
 #[test]
-fn structural_crush_filter_requires_both_enemy_relation_and_matching_filter() {
+fn structural_contact_requires_matching_mover_and_enemy_relation() {
     for (tank, house, can_crush) in [
         ("Tank", HouseId(1), true),
         ("Tank", HouseId(0), false),

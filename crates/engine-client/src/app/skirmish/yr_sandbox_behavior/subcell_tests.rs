@@ -24,7 +24,7 @@ fn squad_button_spawns_five_with_three_slots_per_cell_and_preserves_positions() 
         sidebar
             .panel_info()
             .iter()
-            .any(|panel| panel.id == UiPanelId(named(host, RuleKind::UiPanel, "Sandbox")))
+            .any(|panel| panel.name == "Sandbox")
     );
     host.step(&[request(host, console, "ConsoleSquad")])
         .unwrap();

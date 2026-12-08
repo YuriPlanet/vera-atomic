@@ -13,7 +13,7 @@ use std::sync::Arc;
 fn visibility_budget_exhaustion_retries_are_bounded_and_later_move_arrives() {
     let ini = "[Tag:Cloaked]\n[Tag:Detector]\n\
 [Pathfinding]\nPassageRules=Rule(Any,Cloaked,Enemy,Hidden,Cost(1))\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
 [Entity:Mover]\nLocomotor=Track\n\
 [Entity:Hidden]\nOccupiesCell=no\nTags=Cloaked\nVisibility.HiddenTag=Cloaked\nVisibility.DetectorTag=Detector\n\
 [Entity:Sensor]\nOccupiesCell=no\nTags=Detector\nVisibility.DetectorArea=Detection\n\

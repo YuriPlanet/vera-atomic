@@ -173,7 +173,6 @@ pub fn compile(
                     footprint,
                     footprint_surfaces,
                     blueprint,
-                    components: r.optional("Components").unwrap_or_default(),
                     tags: r.optional("Tags").unwrap_or_default(),
                     max_hp: r.optional("Vitality.MaxHP"),
                     armor: r.optional("Vitality.Armor"),
@@ -185,7 +184,6 @@ pub fn compile(
                     counters: r.optional("Counters").unwrap_or_default(),
                     abilities: r.optional("Abilities").unwrap_or_default(),
                     ui_bindings: r.optional("UiBindings").unwrap_or_default(),
-                    alpha: r.optional::<Fixed>("Appearance.Alpha").map(|v| v.0),
                 });
             }
             Kind::Status => {
@@ -302,6 +300,7 @@ pub fn compile(
                     max_targets,
                     layer: r.optional("Layer"),
                     surface_id: r.optional("SurfaceId"),
+                    sample_footprints: r.optional("SampleFootprints").unwrap_or(false),
                     index_tag: r.optional("IndexTag"),
                     target_filter: r.optional("TargetFilter"),
                     priority_profile,
@@ -407,7 +406,6 @@ pub fn compile(
                 });
             }
             Kind::UiButton => tables.ui_buttons.push(UiButtonDef {
-                panel: r.optional("Panel"),
                 sort_weight: r.optional("SortWeight"),
                 visible_conditions: r.optional("VisibleCondition").unwrap_or_default(),
                 enabled_conditions: r.optional("EnabledCondition").unwrap_or_default(),
@@ -431,10 +429,7 @@ pub fn compile(
                 .cell_placements
                 .push(super::cell_placement::compile(&mut r)),
             Kind::CellQuery => tables.cell_queries.push(super::cell_query::compile(&mut r)),
-            Kind::UiSlot => tables.ui_slots.push(UiSlotDef {
-                color: r.optional("Color"),
-            }),
-            Kind::UiPanel => tables.ui_panels.push(UiPanelDef {}),
+            Kind::UiSlot => tables.ui_slots.push(UiSlotDef {}),
             Kind::Armor => tables.armors.push(ArmorDef {
                 parent: r.optional("Parent"),
             }),
@@ -456,23 +451,6 @@ pub fn compile(
                 });
             }
             Kind::Warhead => {
-                let cell_spread = r.optional::<Fixed>("CellSpread").map_or(0, |v| v.0);
-                let percent_at_max = r
-                    .optional::<Fixed>("PercentAtMax")
-                    .map_or(1_i64 << 32, |v| v.0);
-                if let Some(field) = s.fields.get("CellSpread")
-                    && !(0..=(16_i64 << 32)).contains(&cell_spread)
-                {
-                    r.report(field, "CellSpread must be between 0 and 16 cells");
-                }
-                if let Some(field) = s.fields.get("PercentAtMax") {
-                    if !(0..=(1_i64 << 32)).contains(&percent_at_max) {
-                        r.report(field, "PercentAtMax must be between 0 and 1");
-                    }
-                    if cell_spread == 0 {
-                        r.report(field, "PercentAtMax requires positive CellSpread");
-                    }
-                }
                 let mut verses: Vec<(ArmorId, i64)> = r.optional("Verses").unwrap_or_default();
                 verses.sort_unstable_by_key(|entry| entry.0);
                 if verses.windows(2).any(|pair| pair[0].0 == pair[1].0)
@@ -480,14 +458,7 @@ pub fn compile(
                 {
                     r.report(field, "duplicate armor response");
                 }
-                tables.warheads.push(WarheadDef {
-                    verses,
-                    cell_spread,
-                    percent_at_max,
-                    splash_shape: r.optional("SplashShape").unwrap_or_default(),
-                    splash_layer: r.optional("SplashLayer").unwrap_or_default(),
-                    splash_surface_id: r.optional("SplashSurfaceId").unwrap_or_default(),
-                });
+                tables.warheads.push(WarheadDef { verses });
             }
         }
         if kind == Kind::Entity {
@@ -530,16 +501,8 @@ pub fn compile(
                 r.report(f, format!("{key} cannot be negative"));
             }
         }
-        if kind == Kind::Entity
-            && let Some(f) = s.fields.get("Appearance.Alpha")
-            && let Ok(v) = <Fixed as super::parse::Parse>::parse(&f.value, r.index)
-            && !(0..=(1i64 << 32)).contains(&v.0)
-        {
-            r.report(f, "Appearance.Alpha must be between 0 and 1");
-        }
         r.finish();
     }
-    check_entity_components(&mut tables, &ordered, &mut errors);
     for (ability, section) in tables
         .abilities
         .iter()
@@ -676,68 +639,6 @@ fn check_armor_depth(tables: &TypedTables, ordered: &[&Section], errors: &mut Ve
                 section.location.line,
                 "armor inheritance exceeds 256 definitions",
             ));
-        }
-    }
-}
-
-fn check_entity_components(
-    t: &mut TypedTables,
-    ordered: &[&Section],
-    errors: &mut Vec<Diagnostic>,
-) {
-    for (entity, section) in t
-        .entities
-        .iter_mut()
-        .zip(ordered.iter().filter(|s| s.kind == "Entity"))
-    {
-        let required = [
-            (
-                "Collider.Height",
-                section
-                    .fields
-                    .contains_key("Collider.Height")
-                    .then_some(Component::Collider),
-            ),
-            ("Vitality.MaxHP", entity.max_hp.map(|_| Component::Vitality)),
-            ("Vitality.Armor", entity.armor.map(|_| Component::Vitality)),
-            (
-                "Weapons.Slots",
-                (!entity.weapon_slots.is_empty()).then_some(Component::Weapons),
-            ),
-            (
-                "Counters",
-                (!entity.counters.is_empty()).then_some(Component::Counters),
-            ),
-            (
-                "Abilities",
-                (!entity.abilities.is_empty()).then_some(Component::Abilities),
-            ),
-            (
-                "UiBindings",
-                (!entity.ui_bindings.is_empty()).then_some(Component::UiBindings),
-            ),
-            (
-                "Appearance.Alpha",
-                entity.alpha.map(|_| Component::Appearance),
-            ),
-        ];
-        let explicit = section.fields.contains_key("Components");
-        for (key, component) in required {
-            let Some(component) = component else { continue };
-            if entity.components.contains(&component) {
-                continue;
-            }
-            if explicit {
-                let field = &section.fields[key];
-                errors.push(error(
-                    &field.location.source,
-                    &field.location.section,
-                    field.location.line,
-                    format!("{key} requires component {component:?} in Components"),
-                ));
-            } else {
-                entity.components.push(component);
-            }
         }
     }
 }

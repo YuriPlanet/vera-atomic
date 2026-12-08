@@ -25,7 +25,7 @@ impl ArchiveSource for MemorySource {
 
 fn candidate(visuals: &str) -> ConfigFiles {
     ConfigFiles {
-        rules: rule("[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n"),
+        rules: rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
         visuals: Some(IniFile {
             name: "visuals.ini".into(),
             text: visuals.into(),
@@ -39,14 +39,14 @@ fn reload_preserves_world_on_missing_or_invalid_art() {
     let (reload, active) = sandbox();
     let host = &active.host;
     let frame = host.snapshot();
-    let alpha = host.visual_alpha();
+
     let visuals = SceneVisuals::new(host.map().bounds());
     let empty = BTreeSet::new();
     let current = || CurrentSandbox {
         terrain: None,
         host,
         frame: &frame,
-        visual_alpha: &alpha,
+
         visuals: &visuals,
         sidebar: None,
         audio: None,
@@ -166,7 +166,7 @@ fn opened_mix_is_reused_by_real_reload_preparation() {
     let (reload, active) = sandbox();
     let host = &active.host;
     let frame = host.snapshot();
-    let alpha = host.visual_alpha();
+
     let visuals = SceneVisuals::new(host.map().bounds());
     let empty = BTreeSet::new();
     let next = reload
@@ -176,7 +176,7 @@ fn opened_mix_is_reused_by_real_reload_preparation() {
                 terrain: None,
                 host,
                 frame: &frame,
-                visual_alpha: &alpha,
+
                 visuals: &visuals,
                 sidebar: None,
                 audio: None,

@@ -45,7 +45,7 @@ fn prepared_surface_move_ignores_occupants_on_other_surfaces() {
         "surface-move.ini",
         "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=3,0\nHeight=1\nLandType=Clear\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=1\n\
 [Entity:Unit]\nLocomotor=Drive\n",
     )
     .unwrap();

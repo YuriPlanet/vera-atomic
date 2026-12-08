@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::sidebar::UiPanelId;
 use crate::ui_canvas::layout::PlacedSlot;
-use engine_schema::UiPanelId;
 use engine_sim::{EntityId, HouseId, UiButtonContext};
 
 /// Read-only inputs for one independently scrolled canvas grid.
@@ -129,9 +129,6 @@ impl Sidebar {
         let foreground = [0.92, 0.92, 0.88, 1.0];
         let mut buttons = Vec::new();
         for observed in &packet.buttons {
-            if observed.panel != Some(panel.rule.0) {
-                continue;
-            }
             let Some(def) =
                 self.config.buttons.iter().find(|button| {
                     button.panel == panel_index && button.rule_button.0 == observed.id

@@ -10,8 +10,8 @@ fn projected_destinations_are_distinct_before_either_unit_arrives() {
     let rules = engine_schema::compile_ini(
         "zone-claims.ini",
         "\
-[Pathfinding]\nUnreachableGoal=Project\n[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
-[Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n",
+[Pathfinding]\nUnreachableGoal=Project\n[Locomotor:L]\nMode=Ground\nSpeed=0.5\nTurnRate=32768\n\
+[Entity:U]\nLocomotor=L\n",
     )
     .unwrap();
     let map = StaticMap::from_cells(
@@ -89,8 +89,8 @@ fn projection_respects_same_house_move_target_without_leaking_other_houses() {
         let rules = engine_schema::compile_ini(
             "zone-move-claim.ini",
             "\
-[Pathfinding]\nUnreachableGoal=Project\n[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
-[Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n",
+[Pathfinding]\nUnreachableGoal=Project\n[Locomotor:L]\nMode=Ground\nSpeed=0.5\nTurnRate=32768\n\
+[Entity:U]\nLocomotor=L\n",
         )
         .unwrap();
         let map = StaticMap::from_cells(

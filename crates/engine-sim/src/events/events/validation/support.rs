@@ -200,17 +200,3 @@ pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bo
 pub(super) fn valid_speed(speed: Option<i64>) -> bool {
     speed.is_some_and(|value| (1..=(1i64 << 32)).contains(&value))
 }
-
-pub(super) fn valid_contact(rules: &Rules, locomotor: &engine_schema::LocomotorDef) -> bool {
-    let has_tags = !locomotor.crush_tags.is_empty();
-    (!has_tags && locomotor.crush_filter.is_none())
-        || (has_tags
-            && matches!(locomotor.mode, Some(engine_schema::LocomotorMode::Ground))
-            && locomotor
-                .crush_tags
-                .iter()
-                .all(|tag| (tag.0 as usize) < rules.tag_count())
-            && locomotor
-                .crush_filter
-                .is_none_or(|id| target_filter::supported(rules, id)))
-}

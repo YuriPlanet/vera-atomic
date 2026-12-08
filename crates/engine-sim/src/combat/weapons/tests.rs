@@ -8,7 +8,7 @@ use engine_schema::compile_ini;
 const RULES: &str = "\
 [Entity:Tower]\nWeapons.Slots=Gun\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
-[Entity:Worker]\nComponents=Transform\n\
+[Entity:Worker]\n\
 [SearchArea:Range]\nRadius=8\n\
 [WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
@@ -101,7 +101,7 @@ fn empty_burst_effect_releases_the_slot_but_keeps_the_live_target() {
     let rules = "\
 [Entity:Tower]\nWeapons.Slots=Gun\n\
 [Entity:Victim]\nVitality.MaxHP=100\nEvents=Injury\n\
-[Entity:Worker]\nComponents=Transform\n\
+[Entity:Worker]\n\
 [Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,10)\n\
 [SearchArea:Range]\nRadius=8\n\
 [WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\nBurst=3\nBurstDelay=2\n\

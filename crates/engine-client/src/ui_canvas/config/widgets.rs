@@ -4,7 +4,7 @@
 use super::{images, values::*};
 use crate::ini::{Fields, IniError};
 use crate::ui_canvas::*;
-use engine_schema::{AbilityId, ConditionId, CounterId, RuleKind, StatusId, Symbols, UiPanelId};
+use engine_schema::{AbilityId, ConditionId, CounterId, RuleKind, StatusId, Symbols};
 use std::collections::BTreeMap;
 
 pub(super) struct Location<'a> {
@@ -146,18 +146,11 @@ fn action(
                 line,
             },
         )?)),
-        ("SwitchPanel", [name]) if !name.is_empty() => Ok(Action::SwitchPanel(named(
-            name,
-            RuleKind::UiPanel,
-            UiPanelId,
-            optional,
-            symbols,
-            Location {
-                source,
-                section,
-                line,
-            },
-        )?)),
+        ("SwitchPanel", [name])
+            if !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control) =>
+        {
+            Ok(Action::SwitchPanel((*name).to_owned()))
+        }
         ("ToggleOverlay", [name]) if !name.is_empty() => Ok(Action::ToggleOverlay(node_ref(
             name, nodes, source, section, line,
         )?)),
@@ -247,19 +240,10 @@ pub(super) fn parse(
             let (line, panel) = needed(fields, source, section, at, "Panel")?;
             let panel = if panel == "Active" {
                 PanelRef::Active
+            } else if panel.is_empty() || panel.len() > 128 || panel.chars().any(char::is_control) {
+                return Err(fail(source, section, line, "invalid panel name"));
             } else {
-                PanelRef::Named(named(
-                    &panel,
-                    RuleKind::UiPanel,
-                    UiPanelId,
-                    optional,
-                    symbols,
-                    Location {
-                        source,
-                        section,
-                        line,
-                    },
-                )?)
+                PanelRef::Named(panel)
             };
             let origin = if let Some((line, raw)) = field(fields, "Origin") {
                 tuple(&raw, source, section, line, "Origin")?

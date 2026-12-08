@@ -5,8 +5,8 @@ use super::*;
 
 #[test]
 fn fused_or_exhausted_contact_is_not_consumed_before_dispatch() {
-    let ini = "[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-        [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Target\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=1\n\
         [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
         [Entity:Victim]\nTags=Target\n\
         [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
@@ -98,7 +98,7 @@ fn fused_or_exhausted_contact_is_not_consumed_before_dispatch() {
 
 #[test]
 fn contact_charges_attachment_validation_after_cheap_rejections() {
-    let ini = "[Tag:Target]\n[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Target\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
 [Entity:Mover]\nLocomotor=Track\nEvents=Touch\n\
 [Entity:Victim]\nTags=Target\n[Entity:Other]\n\
 [Entity:Child]\nAttachment.Offset=Offset3(0,0,0)\nEvents=Attach\n\
@@ -159,18 +159,18 @@ fn contact_charges_attachment_validation_after_cheap_rejections() {
     assert_eq!(sim.attachment_children(mover).len(), 1);
     let mut cheap = 1;
     assert_eq!(
-        sim.contact_candidates_fresh(mover, CellCoord { x: 2, y: 0 }, &mut cheap),
+        sim.contact_candidates(mover, CellCoord { x: 2, y: 0 }, &mut cheap),
         Ok(None)
     );
     assert_eq!(cheap, 0, "a tag rejection must not scan attachments");
     let mut insufficient = 2;
     assert_eq!(
-        sim.contact_candidates_fresh(mover, CellCoord { x: 1, y: 0 }, &mut insufficient),
+        sim.contact_candidates(mover, CellCoord { x: 1, y: 0 }, &mut insufficient),
         Err(())
     );
     let mut sufficient = 3;
     assert!(
-        sim.contact_candidates_fresh(mover, CellCoord { x: 1, y: 0 }, &mut sufficient)
+        sim.contact_candidates(mover, CellCoord { x: 1, y: 0 }, &mut sufficient)
             .unwrap()
             .is_some()
     );
@@ -208,9 +208,13 @@ fn contact_charges_attachment_validation_after_cheap_rejections() {
 
 #[test]
 fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
-    let ini = "[Tag:Target]\n[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Target\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
 [Entity:Mover]\nLocomotor=Track\nEvents=Touch\n\
-[Entity:Victim]\nTags=Target\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
+[Entity:Victim]\nTags=Target\n[Entity:Child]\nOccupiesCell=no\nAttachment.Offset=Offset3(0,0,0)\nEvents=Attach\n\
+[SearchArea:FindHost]\nRadius=1\nIndexTag=Mover\n\
+[Event:Attach]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,FindHost,Mount)\n\
+[Effect:Mount]\nOp=Eff_AttachEntity(Self,Target)\n\
+[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
     let compiled = engine_schema::compile_ini("contact-discovery.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
         land_type: 0,
@@ -251,6 +255,8 @@ fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
         spawn("Victim", 1, 1, 0),
         spawn("Mover", 0, 0, 1),
         spawn("Victim", 1, 1, 1),
+        spawn("Child", 0, 0, 0),
+        spawn("Child", 0, 0, 0),
     ])
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
@@ -265,7 +271,7 @@ fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
         });
         sim.movement.requests.remove(&request);
     }
-    assert_eq!(sim.plan_motion_with_contact_limit(1), 1);
+    assert_eq!(sim.plan_motion_with_contact_limit(4), 4);
     let deltas = std::mem::take(&mut sim.movement.deltas);
     for &delta in &deltas {
         sim.commit_motion(delta);
@@ -305,10 +311,10 @@ fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
 
 #[test]
 fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
-    let ini = "[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Target\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
 [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
-[Entity:Victim]\nTags=Target\n[Entity:Child]\nAttachment.Offset=Offset3(0,0,0)\nEvents=Attach\n\
+[Entity:Victim]\nTags=Target\n[Entity:Child]\nOccupiesCell=no\nAttachment.Offset=Offset3(0,0,0)\nEvents=Attach\n\
 [SearchArea:FindHost]\nRadius=2\nIndexTag=Mover\n\
 [Event:Attach]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,FindHost,Mount)\n\
 [Effect:Mount]\nOp=Eff_AttachEntity(Self,Target)\n\
@@ -354,13 +360,14 @@ fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
         spawn("Mover", 0, 0, 2),
         spawn("Victim", 1, 1, 2),
         spawn("Child", 0, 0, 1),
+        spawn("Child", 0, 0, 1),
     ])
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
     let first = sim.registry.get(ids[0]).unwrap();
     let first_target = sim.registry.get(ids[1]).unwrap();
     let later = sim.registry.get(ids[2]).unwrap();
-    assert_eq!(sim.attachment_children(first).len(), 1);
+    assert_eq!(sim.attachment_children(first).len(), 2);
     for (mover, y) in [(first, 0), (later, 2)] {
         sim.install_movement_order(mover, vec![CellCoord { x: 2, y }], false, OrderKind::Move);
         let unit = sim.movement.units.get_mut(mover.slot).unwrap();
@@ -381,7 +388,7 @@ fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
         &mut false,
     );
     for _ in 0..RETRY_LIMIT {
-        assert_eq!(sim.plan_motion_with_contact_limit(2), 2);
+        assert_eq!(sim.plan_motion_with_contact_limit(4), 4);
         let deltas = std::mem::take(&mut sim.movement.deltas);
         assert!(
             deltas.iter().any(|delta| delta.entity == later
@@ -404,9 +411,9 @@ fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
 
 #[test]
 fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
-    let ini = "[Tag:Crushable]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Crushable\n\
-[Locomotor:Infantry]\nMode=Infantry\nSpeed=1\nSubCellSlots=5\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
+[Locomotor:Infantry]\nMode=Ground\nSpeed=1\nSubCellSlots=5\n\
 [Entity:Tank]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
 [Entity:Victim]\nLocomotor=Infantry\nTags=Crushable\n\
 [Entity:Immune]\nLocomotor=Infantry\n\
@@ -461,14 +468,14 @@ fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
         OrderKind::Move,
     );
     let targets = sim
-        .contact_candidates_fresh(mover, cell, &mut 100)
+        .contact_candidates(mover, cell, &mut 100)
         .unwrap()
         .unwrap();
     assert_eq!(targets.iter().count(), 5);
     let last = *targets.iter().last().unwrap();
     sim.entities.owners[last.slot as usize] = HouseId(0);
     assert!(
-        sim.contact_candidates_fresh(mover, cell, &mut 100)
+        sim.contact_candidates(mover, cell, &mut 100)
             .unwrap()
             .is_none()
     );
@@ -476,7 +483,7 @@ fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
     let tag = compiled.symbols.tag("Crushable").unwrap();
     sim.entities.set_tag(last.slot, tag.0, false);
     assert!(
-        sim.contact_candidates_fresh(mover, cell, &mut 100)
+        sim.contact_candidates(mover, cell, &mut 100)
             .unwrap()
             .is_none()
     );
@@ -506,9 +513,9 @@ fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
 
 #[test]
 fn contact_stops_after_first_root_lifts_mover_off_ground() {
-    let ini = "[Tag:Crushable]\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Crushable\n\
-[Locomotor:Infantry]\nMode=Infantry\nSpeed=1\nSubCellSlots=5\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
+[Locomotor:Infantry]\nMode=Ground\nSpeed=1\nSubCellSlots=5\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=1\nGravity=0.25\nLifetime=30\n\
 [Entity:Tank]\nLocomotor=Track\nEvents=Lift\n\
 [Entity:Victim]\nLocomotor=Infantry\nTags=Crushable\n\
@@ -554,7 +561,7 @@ fn contact_stops_after_first_root_lifts_mover_off_ground() {
     assert_eq!(ids.len(), 6);
     let mover = sim.registry.get(ids[0]).unwrap();
     let targets = sim
-        .contact_candidates_fresh(mover, cell, &mut 100)
+        .contact_candidates(mover, cell, &mut 100)
         .unwrap()
         .unwrap();
     sim.dispatch_contact::<false>(mover, targets, cell, &mut 100, &mut 0, &mut false);

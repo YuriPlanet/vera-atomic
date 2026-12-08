@@ -71,7 +71,7 @@ fn shp_frames(sizes: &[[u16; 2]]) -> Vec<u8> {
 }
 
 fn rules() -> engine_schema::Compilation {
-    compile_ini("rules.ini", "[Entity:Tank]\nAppearance.Alpha=75%\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\n").unwrap()
+    compile_ini("rules.ini", "[Entity:Tank]\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\n").unwrap()
 }
 
 fn entity(template_id: u32, pending: bool) -> Entity {

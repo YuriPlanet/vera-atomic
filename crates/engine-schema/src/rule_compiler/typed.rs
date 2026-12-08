@@ -38,7 +38,6 @@ ids!(
     UiButtonId,
     LocomotorId,
     UiSlotId,
-    UiPanelId,
     TileResourceId,
     CellPlacementId,
     WeightedChoiceId,
@@ -50,6 +49,8 @@ ids!(
 pub enum ActorSelector {
     Self_,
     Target,
+    /// A cell coordinate, valid as the center of an area search.
+    TargetCell,
     Actor,
     OwnerHouse,
     CasterHouse,
@@ -72,19 +73,6 @@ pub enum DestinationSelector {
 pub enum CastInput {
     Entity,
     Cell,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Component {
-    Transform,
-    Vitality,
-    Weapons,
-    Appearance,
-    Collider,
-    EcaHost,
-    Counters,
-    Abilities,
-    CommandQueue,
-    UiBindings,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Relation {
@@ -177,15 +165,6 @@ pub struct VectorMotionDef {
     pub scatter: i64,
     pub lifetime: u32,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Color {
-    Blue,
-    Red,
-    Green,
-    Yellow,
-    White,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EventOp {
     Spawn,
@@ -369,6 +348,8 @@ pub enum ValueOp {
     MaxHp(ActorSelector),
     Counter(ActorSelector, CounterId),
     Distance(ActorSelector, ActorSelector),
+    /// Distance from the current area search origin to its selected target.
+    AreaDistance,
     Raw,
     Absorbed,
     Final,
@@ -457,68 +438,8 @@ pub struct FilterDef {
     pub forbid_tags: Vec<TagId>,
     pub conditions: Vec<ConditionOp>,
 }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AreaShape {
-    #[default]
-    Cylinder,
-    Sphere,
-    Cone {
-        cos_half_angle: i64,
-    },
-    Line {
-        half_width: i64,
-    },
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AreaSort {
-    #[default]
-    Nearest,
-    Farthest,
-    LowestHp,
-    DeterministicRandom,
-    HighestPriority,
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AreaLayer {
-    #[default]
-    Ground,
-    Air,
-    Subterranean,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SearchAreaDef {
-    /// Radius in Q32.32 cells.
-    pub radius: i64,
-    pub shape: AreaShape,
-    pub sort_mode: AreaSort,
-    pub max_targets: u16,
-    pub layer: Option<AreaLayer>,
-    pub surface_id: Option<u16>,
-    pub index_tag: Option<TagId>,
-    pub target_filter: Option<FilterId>,
-    pub priority_profile: Option<u32>,
-}
-impl Default for SearchAreaDef {
-    fn default() -> Self {
-        Self {
-            radius: 0,
-            shape: AreaShape::Cylinder,
-            sort_mode: AreaSort::Nearest,
-            max_targets: 1,
-            layer: None,
-            surface_id: None,
-            index_tag: None,
-            target_filter: None,
-            priority_profile: None,
-        }
-    }
-}
-/// Authored additive weights, evaluated only for priority-ranked searches.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct AreaPriorityDef {
-    pub templates: Vec<(TemplateId, i32)>,
-    pub tags: Vec<(TagId, i32)>,
-}
+mod area;
+pub use area::{AreaLayer, AreaPriorityDef, AreaShape, AreaSort, SearchAreaDef};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WeaponSlotDef {
     pub search_area: Option<SearchAreaDef>,
@@ -580,7 +501,6 @@ pub struct QueueManagerDef {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiButtonDef {
-    pub panel: Option<UiPanelId>,
     pub sort_weight: Option<i64>,
     pub visible_conditions: Vec<ConditionOp>,
     pub enabled_conditions: Vec<ConditionOp>,
@@ -614,8 +534,6 @@ pub struct LocomotorDef {
     /// Speed factor during an incomplete turn, in Q32.32.
     pub corner_speed_factor: i64,
     pub carry_over_residual: bool,
-    pub crush_tags: Vec<TagId>,
-    pub crush_filter: Option<FilterId>,
     pub vector_motion: Option<VectorMotionDef>,
     pub sub_cell_slots: SubCellSlots,
 }
@@ -665,43 +583,22 @@ impl Default for LocomotorDef {
             move_while_turning_angle: 0,
             corner_speed_factor: 1_i64 << 32,
             carry_over_residual: true,
-            crush_tags: Vec::new(),
-            crush_filter: None,
             vector_motion: None,
             sub_cell_slots: SubCellSlots::One,
         }
     }
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct UiSlotDef {
-    pub color: Option<Color>,
-}
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct UiPanelDef {}
+pub struct UiSlotDef {}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ArmorDef {
     pub parent: Option<ArmorId>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum SplashShape {
-    #[default]
-    Circle,
-    Square,
-    Sphere,
-}
-
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WarheadDef {
     pub verses: Vec<(ArmorId, i64)>,
-    /// Maximum splash radius in Q32.32 cells; zero is a direct hit.
-    pub cell_spread: i64,
-    /// Q32.32 multiplier at the radius boundary.
-    pub percent_at_max: i64,
-    pub splash_shape: SplashShape,
-    pub splash_layer: AreaLayer,
-    pub splash_surface_id: u16,
 }
 
 /// A generic timed effect applied to one map cell.
@@ -754,7 +651,6 @@ pub struct TypedTables {
     pub ui_buttons: Vec<UiButtonDef>,
     pub locomotors: Vec<LocomotorDef>,
     pub ui_slots: Vec<UiSlotDef>,
-    pub ui_panels: Vec<UiPanelDef>,
     pub armors: Vec<ArmorDef>,
     pub warheads: Vec<WarheadDef>,
     pub tile_effects: Vec<TileEffectDef>,

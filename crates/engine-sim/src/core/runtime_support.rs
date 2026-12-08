@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_schema::{
-    AbilityId, CastStepId, CellPlacementId, Component, ConditionOp, EffectId, EffectOp, EventId,
-    EventOp, StatusId, TileResourceId,
+    AbilityId, CastStepId, CellPlacementId, ConditionOp, EffectId, EffectOp, EventId, EventOp,
+    StatusId, TileResourceId,
 };
 use std::fmt;
 
@@ -24,7 +24,6 @@ pub enum RuntimeUnsupported {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeUnsupportedReason {
     Field(&'static str),
-    Component(Component),
     Ability(AbilityId, &'static str),
     Trigger(EventOp),
     Condition(ConditionOp),
@@ -106,9 +105,6 @@ impl fmt::Display for InitError {
             match detail.reason {
                 RuntimeUnsupportedReason::Field(field) => {
                     write!(output, " has unsupported {field}")?
-                }
-                RuntimeUnsupportedReason::Component(component) => {
-                    write!(output, " cannot mount component {component:?}")?
                 }
                 RuntimeUnsupportedReason::Ability(ability, field) => write!(
                     output,

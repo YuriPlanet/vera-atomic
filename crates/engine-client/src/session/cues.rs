@@ -286,7 +286,7 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        let ini = "[Tag:Target]\n[Counter:Charge]\nScope=Entity\nMin=0\nMax=20\nInitial=7\n[UiBinding:Broken]\n[UiBinding:Meter]\nSource=EntityCounter(Charge)\nVisualSlot=Bar\n[UiSlot:Bar]\nColor=Blue\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nCounters=Charge\nUiBindings=Broken,Meter\n[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n";
+        let ini = "[Tag:Target]\n[Counter:Charge]\nScope=Entity\nMin=0\nMax=20\nInitial=7\n[UiBinding:Broken]\n[UiBinding:Meter]\nSource=EntityCounter(Charge)\nVisualSlot=Bar\n[UiSlot:Bar]\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nCounters=Charge\nUiBindings=Broken,Meter\n[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n";
         let compiled = compile_ini("presentation.ini", ini).unwrap();
         let shooter = compiled.symbols.template("Shooter").unwrap();
         let victim = compiled.symbols.template("Victim").unwrap();

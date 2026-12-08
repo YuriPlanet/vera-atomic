@@ -55,11 +55,10 @@ fn houses() -> Vec<HouseSetup> {
 }
 
 #[test]
-fn all_ground_modes_move_and_flight_spawns_in_air() {
-    for mode in ["GroundTrack", "GroundWheel", "Infantry"] {
-        let input = format!(
-            "[Locomotor:Motor]\nMode={mode}\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Motor\nComponents=Transform,CommandQueue\n"
-        );
+fn ground_mode_moves_and_flight_spawns_in_air() {
+    for mode in ["Ground"] {
+        let input =
+            format!("[Locomotor:Motor]\nMode={mode}\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Motor\n");
         let compiled = compile_ini("ground.ini", &input).unwrap();
         let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map(&[])).unwrap();
         sim.step(&[Command::Spawn {
@@ -82,9 +81,7 @@ fn all_ground_modes_move_and_flight_spawns_in_air() {
         }
         assert_eq!(sim.position(entity), Some(position(3, 1)));
 
-        let input = format!(
-            "[Locomotor:Motor]\nMode={mode}\n[Entity:Unit]\nLocomotor=Motor\nComponents=Transform,CommandQueue\n"
-        );
+        let input = format!("[Locomotor:Motor]\nMode={mode}\n[Entity:Unit]\nLocomotor=Motor\n");
         let compiled = compile_ini("ground-default.ini", &input).unwrap();
         assert_eq!(compiled.rules.locomotors[0].speed, Some(1_i64 << 32));
         assert!(Sim::try_new(compiled.rules.clone(), 1).is_err());
@@ -279,7 +276,7 @@ fn destroying_shooter_discards_burst_before_its_slot_is_reused() {
 fn burst_reacquires_when_original_target_moves_out_of_range() {
     let input = GUN.replace(
         "[Entity:Victim]\nVitality.MaxHP=100",
-        "[Locomotor:Motor]\nMode=GroundTrack\nSpeed=1\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
+        "[Locomotor:Motor]\nMode=Ground\nSpeed=1\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
     );
     let compiled = compile_ini("burst-reacquire.ini", &input).unwrap();
     let symbols = compiled.symbols;
@@ -531,9 +528,9 @@ DamageByDelta=Delta(1,1.5)\n\
 [SearchArea:Aim]\nRadius=4\n\
 [WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
 [Ability:Shot]\nTriggerMode=Auto\nCooldown=20\nEffects=Eff_SpawnEntity(Bolt)\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,10,Warhead=Blast),Eff_DestroyEntity(Self)\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,BlastArea,BlastHit),Eff_DestroyEntity(Self)\n\
 [Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
-[Warhead:Blast]\nCellSpread=2\nPercentAtMax=1\n";
+[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nMaxTargets=256\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
     let compiled = compile_ini("height-projectile.ini", input).unwrap();
     let symbols = compiled.symbols;
     let mut sim =

@@ -92,41 +92,16 @@ fn ground_pages_release_last_occupant_and_clip_candidate_work() {
         index.ground_heads[chunk].as_ref().unwrap().occupied & (1 << offset),
         0
     );
-    let area = SearchArea::new(at, 0).unwrap();
-    let resolve = |slot| match slot {
-        1 => Some((second, pose(at))),
-        2 => panic!("outside clipped cells"),
-        _ => None,
-    };
-    for shape in [
-        engine_schema::SplashShape::Circle,
-        engine_schema::SplashShape::Square,
-    ] {
-        assert_eq!(
-            index
-                .in_splash(area, shape, resolve, Layer::Ground, 0, &mut 2)
-                .unwrap(),
-            [(second, 0)]
-        );
-        assert!(
-            index
-                .in_splash(area, shape, resolve, Layer::Ground, 0, &mut 1)
-                .is_err()
-        );
-        assert!(
-            index
-                .in_splash(
-                    area,
-                    shape,
-                    |_| Some((handle(1, 7), pose(at))),
-                    Layer::Ground,
-                    0,
-                    &mut 2
-                )
-                .unwrap()
-                .is_empty()
-        );
-    }
+    let mut occupants = Vec::new();
+    index
+        .ground_in_cell(at.cell_floor(), &mut 2, &mut occupants)
+        .unwrap();
+    assert_eq!(occupants, [second]);
+    assert!(
+        index
+            .ground_in_cell(at.cell_floor(), &mut 1, &mut occupants)
+            .is_err()
+    );
     index.remove(second, at, Membership::Ground);
     assert_eq!(
         index.ground_heads[chunk]
@@ -208,18 +183,15 @@ fn circle_and_square_include_exact_edges_but_differ_at_diagonals() {
     let diagonal = SearchArea::new(pos(-3, -4), 5_i64 << 32).unwrap();
     assert!(diagonal.circular_distance_squared(pos(0, 0)).is_some());
     assert_eq!(
-        diagonal.splash_distance(pos(0, 0), engine_schema::SplashShape::Circle),
-        Some(5_i64 << 32)
+        diagonal.distance_squared(pose(pos(0, 0))),
+        Some((5_i128 << 32).pow(2))
     );
     let outside = Position {
         x: SimFixed::from_bits(1),
         y: SimFixed::from_int(0),
     };
     assert!(diagonal.circular_distance_squared(outside).is_none());
-    assert_eq!(
-        diagonal.splash_distance(outside, engine_schema::SplashShape::Circle),
-        None
-    );
+    assert_eq!(diagonal.distance_squared(pose(outside)), None);
     assert!(SearchArea::new(pos(0, 0), -1).is_err());
 }
 

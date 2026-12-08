@@ -118,6 +118,27 @@ fn no_shadow_on_primary_disables_attached_layers() {
 }
 
 #[test]
+fn meter_color_is_resolved_from_visual_configuration() {
+    let rules = engine_schema::compile_ini("rules.ini", "[UiSlot:Bar]\n").unwrap();
+    let fingerprint = rules.rules.fingerprint();
+    let config = VisualConfig::compile(
+        "visuals.ini",
+        "[Meter:Bar]\nColor=Blue\n",
+        &rules.rules,
+        &rules.symbols,
+    )
+    .unwrap();
+    assert_eq!(config.meter_colors(), vec![[0.2, 0.55, 1.0]]);
+    assert_eq!(rules.rules.fingerprint(), fingerprint);
+    for bad in [
+        "[Meter:Bar]\nColor=Purple\n",
+        "[Meter:Missing]\nColor=Blue\n",
+    ] {
+        assert!(VisualConfig::compile("visuals.ini", bad, &rules.rules, &rules.symbols).is_err());
+    }
+}
+
+#[test]
 fn binds_names_without_changing_rules_and_preserves_alpha_priority() {
     let c = rules();
     let hash = c.rules.fingerprint();
@@ -126,6 +147,7 @@ fn binds_names_without_changing_rules_and_preserves_alpha_priority() {
     let tank = c.symbols.template("Tank").unwrap().0;
     let plan = c.symbols.template("Plan").unwrap().0;
     assert_eq!(config.alpha(&entity(tank, false)), 0.25);
+    assert_eq!(config.marker_alphas()[tank as usize], Some(1_i64 << 30));
     assert_eq!(config.alpha(&entity(plan, true)), 0.5);
     assert_eq!(config.alpha(&entity(plan, false)), 1.0);
     assert_eq!(
@@ -141,7 +163,7 @@ fn binds_names_without_changing_rules_and_preserves_alpha_priority() {
         &c.symbols,
     )
     .unwrap();
-    assert_eq!(no_override.alpha(&entity(tank, false)), 0.75);
+    assert_eq!(no_override.alpha(&entity(tank, false)), 1.0);
 }
 
 #[test]

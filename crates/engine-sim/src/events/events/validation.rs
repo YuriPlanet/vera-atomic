@@ -162,22 +162,21 @@ pub(crate) fn compute_unsupported(
             (
                 status.override_locomotor.is_none_or(|id| {
                     rules.locomotors.get(id.0 as usize).is_some_and(|l| {
-                        valid_contact(rules, l)
-                            && if movement::is_ground_mode(l.mode) {
-                                has_map
-                                    && valid_speed(l.speed)
-                                    && valid_ground_motion(l)
-                                    && l.speed_by_land.iter().all(|speed| *speed >= 0)
-                                    && valid_ground_surfaces(l.surfaces)
-                            } else {
-                                matches!(
-                                    l.mode,
-                                    Some(
-                                        engine_schema::LocomotorMode::Ballistic
-                                            | engine_schema::LocomotorMode::Flight
-                                    )
-                                ) && vector_motion::valid_locomotor(l)
-                            }
+                        if movement::is_ground_mode(l.mode) {
+                            has_map
+                                && valid_speed(l.speed)
+                                && valid_ground_motion(l)
+                                && l.speed_by_land.iter().all(|speed| *speed >= 0)
+                                && valid_ground_surfaces(l.surfaces)
+                        } else {
+                            matches!(
+                                l.mode,
+                                Some(
+                                    engine_schema::LocomotorMode::Ballistic
+                                        | engine_schema::LocomotorMode::Flight
+                                )
+                            ) && vector_motion::valid_locomotor(l)
+                        }
                     })
                 }),
                 "OverrideLocomotor (unsupported or invalid movement parameters)",
@@ -339,7 +338,7 @@ pub(crate) fn compute_unsupported(
                     _ => false,
                 }
         };
-        let supported_effect = |effect, deferred, _in_area| {
+        let supported_effect = |effect, deferred, in_area| {
             if e.event != EventKind::OwnerChanged && primitives::snapshot_effect(rules, effect) {
                 return false;
             }
@@ -380,7 +379,7 @@ pub(crate) fn compute_unsupported(
                         launch: false,
                         target_entity: true,
                         bound_target: false,
-                        weapon_ground: false,
+                        in_area,
                         owner_change: e.event == EventKind::OwnerChanged,
                     },
                     effect,

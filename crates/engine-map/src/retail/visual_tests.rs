@@ -107,51 +107,6 @@ fn scenario_fill_preserves_explicit_ramp_and_legacy_projection() {
 }
 
 #[test]
-fn selected_structure_metadata_uses_rule_image_and_map_overrides() {
-    let mut source = Source::new();
-    source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[CAOILD]\nImage=OLDART\nProduceCashStartup=1000\nProduceCashAmount=20\nProduceCashDelay=100\n"[..]));
-    source.files.insert(
-        "artmd.ini".into(),
-        Arc::from(&b"[OLDART]\nFoundation=1x1\n[NEWART]\nFoundation=2x2\n"[..]),
-    );
-    let map = format!(
-        "{MAP}\n[Basic]\nNewINIFormat=4\n[CAOILD]\nImage=NEWART\nProduceCashAmount=35\n[Structures]\n0=Neutral,CAOILD,256,13,14,64\n"
-    );
-    let options = ProjectionOptions {
-        structure_metadata: vec!["CAOILD".into()],
-        ..ProjectionOptions::default()
-    };
-    let loaded = project_map_with_options("test.map", map.as_bytes(), &source, &options).unwrap();
-    assert_eq!(loaded.objects.structures.len(), 1);
-    let info = &loaded.objects.structure_types[0];
-    assert_eq!((&*info.image, info.foundation), ("NEWART", (2, 2)));
-    assert_eq!(
-        (
-            info.produce_cash_startup,
-            info.produce_cash_amount,
-            info.produce_cash_delay
-        ),
-        (1000, 35, 100)
-    );
-    assert_eq!(
-        info.cash_sources,
-        ["rulesmd.ini", "test.map", "rulesmd.ini"]
-    );
-    assert!(
-        project_map_with_options(
-            "test.map",
-            map.as_bytes(),
-            &source,
-            &ProjectionOptions::default()
-        )
-        .unwrap()
-        .objects
-        .structure_types
-        .is_empty()
-    );
-}
-
-#[test]
 fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
     let source = Source::new();
     let loaded = project_map("synthetic.map", MAP.as_bytes(), &source).unwrap();
@@ -422,7 +377,6 @@ fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
         dynamic_walls: vec!["wall".into()],
         dynamic_crates: vec![],
         dynamic_terrain: vec!["tree01".into()],
-        structure_metadata: vec![],
         retain_outside_playable: false,
         outside_structure_cells: Vec::new(),
     };
@@ -487,7 +441,6 @@ fn selected_records_remove_only_their_own_blocking_contribution() {
         dynamic_walls: vec!["WALL".into()],
         dynamic_crates: vec![],
         dynamic_terrain: vec!["Tree01".into()],
-        structure_metadata: vec![],
         retain_outside_playable: false,
         outside_structure_cells: Vec::new(),
     };

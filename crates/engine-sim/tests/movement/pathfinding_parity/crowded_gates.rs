@@ -182,11 +182,11 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
     ] {
         let ini = format!(
             "[Pathfinding]\nCornerMode=Strict\nMovingAllyCost=1\nJammedAllyCost=1\nBlockedNeighborPenalty=0\n\
-             [Locomotor:Walk]\nMode=GroundTrack\nSpeed=0.5\n\
+             [Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n\
              [Locomotor:Warp]\nMode=Teleport\n{speed}\
              [Status:Scale]\nModifiers=MoveSpeed({factor})\n\
-             [Entity:Runner]\nComponents=Transform,CommandQueue\nLocomotor=Walk\n\
-             [Entity:WarpUnit]\nComponents=Transform,CommandQueue\nLocomotor=Warp\nStatuses=Scale\n"
+             [Entity:Runner]\nLocomotor=Walk\n\
+             [Entity:WarpUnit]\nLocomotor=Warp\nStatuses=Scale\n"
         );
         let compiled = compile_ini("zone-discrete-teleport.ini", &ini).unwrap();
         let runner_type = compiled.symbols.template("Runner").unwrap();

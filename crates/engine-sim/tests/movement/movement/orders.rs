@@ -134,7 +134,7 @@ fn path_budget_is_fifo_and_group_destinations_are_distinct() {
 fn congestion_replans_around_stationary_occupant() {
     let rules = compile_ini(
         "move.ini",
-        "[Locomotor:T]\nMode=GroundTrack\nSpeed=1\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
+        "[Locomotor:T]\nMode=Ground\nSpeed=1\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
     )
     .unwrap();
     let tank = rules.symbols.template("Tank").unwrap();
@@ -262,8 +262,8 @@ fn unreachable_order_does_not_discard_later_order() {
         .unwrap(),
     );
     let ini = "[Pathfinding]\nUnreachableGoal=Project\n\
-[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\n\
-[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n";
+[Locomotor:T]\nMode=Ground\nSpeed=0.5\n\
+[Entity:Tank]\nLocomotor=T\n";
     let mut sim = Sim::try_new_on_map(
         compile_ini("move-project.ini", ini).unwrap().rules,
         vec![HouseSetup {
@@ -333,7 +333,7 @@ fn congestion_exhaustion_preserves_next_order() {
         Arc::new(StaticMap::from_cells((0..3).map(|x| (coord(x, 0), open)).collect()).unwrap());
     let r = compile_ini(
         "m.ini",
-        "[Locomotor:T]\nMode=GroundTrack\nSpeed=1\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
+        "[Locomotor:T]\nMode=Ground\nSpeed=1\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
     )
     .unwrap();
     let mut sim = Sim::try_new_on_map(

@@ -378,13 +378,19 @@ pub struct VisualConfig {
     pub(crate) layers: Vec<Vec<VisualLayer>>,
     stateful_layers: Vec<bool>,
     pub(crate) resources: Vec<Option<VisualDef>>,
-    pub(crate) rules_alpha: Vec<Option<f32>>,
+    pub(crate) meter_colors: Vec<Option<[f32; 3]>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }
 
 impl VisualConfig {
     pub fn fog_visual(&self) -> &FogVisual {
         &self.fog_visual
+    }
+    pub fn meter_colors(&self) -> Vec<[f32; 3]> {
+        self.meter_colors
+            .iter()
+            .map(|color| color.unwrap_or([0.88; 3]))
+            .collect()
     }
     pub fn radar_offline(&self) -> [u8; 4] {
         let [r, g, b] = self.fog_visual.radar_offline_color;
@@ -530,13 +536,18 @@ impl VisualConfig {
     pub fn alpha(&self, entity: &Entity) -> f32 {
         self.definition(entity.template_id)
             .and_then(|def| def.alpha)
-            .or_else(|| {
-                self.rules_alpha
-                    .get(entity.template_id as usize)
-                    .copied()
-                    .flatten()
-            })
             .unwrap_or(if entity.blueprint_pending { 0.5 } else { 1.0 })
+    }
+    /// Authored alpha for fallback markers, indexed by template ID.
+    pub fn marker_alphas(&self) -> Vec<Option<i64>> {
+        self.defs
+            .iter()
+            .map(|def| {
+                def.as_ref()
+                    .and_then(|visual| visual.alpha)
+                    .map(|alpha| (f64::from(alpha) * 4_294_967_296.0) as i64)
+            })
+            .collect()
     }
     pub fn house_colors(&self, house: u32) -> Option<&[Color; 16]> {
         self.houses.get(house as usize)?.as_ref()

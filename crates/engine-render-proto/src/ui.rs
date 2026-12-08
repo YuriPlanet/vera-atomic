@@ -109,7 +109,6 @@ pub enum ButtonValue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Button {
     pub id: u32,
-    pub panel: Option<u32>,
     pub sort_weight: Option<i64>,
     pub value: ButtonValue,
 }

@@ -9,7 +9,7 @@ mod weighted;
 #[derive(Clone, Copy)]
 struct LeafBinding {
     target: Option<SlotHandle>,
-    area_rebound: bool,
+    area_distance: Option<i64>,
 }
 
 impl Sim {
@@ -94,6 +94,7 @@ impl Sim {
                             ActorSelector::Source => 1,
                             ActorSelector::Target => 2,
                             ActorSelector::Child => 3,
+                            ActorSelector::TargetCell => 4,
                             _ => unreachable!("invalid area selector rejected at initialization"),
                         };
                         (0, actor, area.0, child.0, event.caster_house, event.source)
@@ -114,12 +115,12 @@ impl Sim {
         }
         // Complete all area and Set expansion before charging leaf budgets.
         // An unsuccessful query discards this entire buffer and consumes no
-        // splash or placement work regardless of child declaration order.
+        // placement work regardless of child declaration order.
         if has_area {
             writes.expanded_rebound.clear();
             for &(rule, effect, event) in &writes.leaves {
                 let mut stack = Vec::new();
-                let mut next = Some((event, effect, 0usize, false));
+                let mut next = Some((event, effect, 0usize, None));
                 while let Some((event, effect, depth, rebound)) =
                     next.take().or_else(|| stack.pop())
                 {
@@ -135,24 +136,63 @@ impl Sim {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
                             }
-                            let Some(SlotTarget::Entity(origin)) = self.actor_target(event, actor)
-                            else {
+                            let selected =
+                                self.actor_target(event, actor)
+                                    .and_then(|target| match target {
+                                        SlotTarget::Entity(entity) => Some(entity),
+                                        _ => None,
+                                    });
+                            if selected.is_none() && actor != ActorSelector::TargetCell {
+                                continue;
+                            }
+                            let Some(origin) = selected.or_else(|| event.entity()) else {
                                 continue;
                             };
+                            let pose = if actor == ActorSelector::TargetCell {
+                                let Some(cell) = event.target_cell else {
+                                    continue;
+                                };
+                                let position = Position::at_cell_center(cell);
+                                SpatialPose {
+                                    position,
+                                    z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
+                                    layer: Layer::Ground,
+                                    surface_id: 0,
+                                }
+                            } else {
+                                let Some(pose) = self.spatial_pose_slot(origin) else {
+                                    continue;
+                                };
+                                pose
+                            };
                             let area = self.rules.search_areas[id.0 as usize];
+                            if selected.is_none()
+                                && actor == ActorSelector::TargetCell
+                                && (matches!(rule, EffectOrigin::Ability(..))
+                                    || self.weapon_cast_operation(event, rule).is_some())
+                            {
+                                budget.ground_impact = true;
+                            }
                             let targets = self
-                                .search_area_targets(origin, event, area, &mut budget.area)
+                                .search_area_matches_at(
+                                    origin,
+                                    pose,
+                                    event,
+                                    area,
+                                    &mut budget.area,
+                                    |_, _| Ok(true),
+                                )
                                 .map_err(|()| (rule, DiagnosticKind::AreaWorkLimit))?;
                             spend_effect_work(&mut budget.effects, targets.len(), rule)?;
                             for target in targets.into_iter().rev() {
                                 stack.push((
                                     Event {
-                                        target: Some(target),
+                                        target: Some(target.entity),
                                         ..event
                                     },
                                     Effect::Ref(child),
                                     depth + 1,
-                                    true,
+                                    Some((target.distance_squared as u128).isqrt() as i64),
                                 ));
                             }
                         }
@@ -216,7 +256,11 @@ impl Sim {
             let original = std::mem::take(leaves);
             let original_rebound = std::mem::take(&mut writes.expanded_rebound);
             for (index, (rule, effect, event)) in original.into_iter().enumerate() {
-                let rebound = has_area && original_rebound[index];
+                let rebound = if has_area {
+                    original_rebound[index]
+                } else {
+                    None
+                };
                 if let Some(effect) = cast::group_leaf(effect) {
                     spend_effect_work(&mut budget.effects, captured.len(), rule)?;
                     for &(member, _, _) in captured {
@@ -291,7 +335,6 @@ impl Sim {
             writes.bound_targets.truncate(kept);
         }
         // Charge the independent spatial budgets even when one rejects the bucket.
-        let mut splash_failure: Option<EffectOrigin> = None;
         let mut placement_failure: Option<EffectOrigin> = None;
         let mut leaf_failure: Option<(EffectOrigin, DiagnosticKind)> = None;
         for (index, &(rule, effect, event)) in leaves.iter().enumerate() {
@@ -301,13 +344,16 @@ impl Sim {
                 effect,
                 LeafBinding {
                     target: writes.bound_targets.get(index).copied().flatten(),
-                    area_rebound: has_area && writes.expanded_rebound[index],
+                    area_distance: if has_area {
+                        writes.expanded_rebound[index]
+                    } else {
+                        None
+                    },
                 },
                 &mut writes.pending,
                 budget,
             ) {
                 let failure = match kind {
-                    DiagnosticKind::SplashWorkLimit => &mut splash_failure,
                     DiagnosticKind::TilePlacementLimit => &mut placement_failure,
                     kind => {
                         if leaf_failure.is_none_or(|(previous_rule, previous_kind)| {
@@ -323,8 +369,6 @@ impl Sim {
         }
         if let Some(failure) = leaf_failure {
             Err(failure)
-        } else if let Some(rule) = splash_failure {
-            Err((rule, DiagnosticKind::SplashWorkLimit))
         } else if let Some(rule) = placement_failure {
             Err((rule, DiagnosticKind::TilePlacementLimit))
         } else {

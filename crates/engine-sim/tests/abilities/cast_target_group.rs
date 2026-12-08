@@ -27,7 +27,6 @@ Min=0
 Max=100
 Initial=0
 [Entity:Caster]
-Components=Abilities
 Abilities=Cast
 [Entity:Victim]
 Tags=VictimTag

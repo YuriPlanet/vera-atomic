@@ -8,12 +8,13 @@ use engine_schema::RuleKind;
 use engine_sim::Command;
 use winit::keyboard::KeyCode;
 
-const BASE: &str = "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n";
+const BASE: &str = "[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n";
 const HOUSE_COLORS: &str = concat!(
     "[House:0]\nColors=d1f2ff,afe9ff,8cdafe,6dcafa,4fbaf1,36a8e5,2496d5,1883c3,",
     "1271ae,0f6199,0d5184,0c4170,0a355c,082a4a,071f38,051528",
 );
-const LAB_SIDEBAR: &str = "[Sidebar]\nWidth=300\n[Panel:Lab]\nRulePanel=Lab\nContext=House\nLabel=Tools\nLabelKey=UI:Lab\n";
+const LAB_SIDEBAR: &str =
+    "[Sidebar]\nWidth=300\n[Panel:Lab]\nContext=House\nLabel=Tools\nLabelKey=UI:Lab\n";
 const UNSUPPORTED: &str = concat!(
     "[Entity:Unsupported]\nLocomotor=Aerial\nFootprint=Rect(2,2)\n",
     "[Locomotor:Aerial]\nMode=Flight\nSpeed=1\n",
@@ -50,11 +51,11 @@ fn included_rules_reload_and_keep_the_old_world_after_an_error() {
     let files = Files(directory);
     let root = files.0.join("rules.ini");
     let units = files.0.join("units.ini");
-    fs::write(&root, "[#include]\nUnits=units.ini\n[UiPanel:Lab]\n").unwrap();
+    fs::write(&root, "[#include]\nUnits=units.ini\n").unwrap();
     let write_speed = |speed| {
         fs::write(
             &units,
-            format!("[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed={speed}\n"),
+            format!("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed={speed}\n"),
         )
         .unwrap()
     };
@@ -177,7 +178,7 @@ pub(super) fn prepare(
             terrain: None,
             host,
             frame: &host.snapshot(),
-            visual_alpha: &host.visual_alpha(),
+
             visuals: &SceneVisuals::new(host.map().bounds()),
             sidebar: None,
             audio: None,
@@ -321,31 +322,40 @@ fn invalid_config_preserves_playable_world_and_reports_the_source() {
 }
 
 #[test]
-fn changing_a_symbol_without_changing_ids_revalidates_existing_references() {
-    let (mut reload, active) = sandbox();
-    let renamed = rule(&BASE.replace("[UiPanel:Lab]", "[UiPanel:Other]"));
+fn renaming_rule_button_revalidates_sidebar_reference() {
+    let (mut reload, old) = sandbox();
+    let source = format!("{BASE}[UiButton:Known]\n");
+    let initial = rule(&source);
+    let active = ScenarioSession::from_map_with_scene(
+        old.host.map().clone(),
+        initial.as_ref(),
+        reload.scene.as_ref().unwrap(),
+    )
+    .unwrap();
+    let sidebar = format!(
+        "{}[Button:B]\nPanel=Lab\nRuleButton=Known\nAction=PreviewBlueprint\nLabel=B\n",
+        LAB_SIDEBAR.replace("Context=House", "Context=Entity")
+    );
+    reload.accepted.rules = initial;
+    reload.accepted.sidebar = file("sandbox-sidebar.ini", &sidebar);
+    let renamed = rule(&source.replace("[UiButton:Known]", "[UiButton:Other]"));
     let compiled = compile_demo_rules(renamed.as_ref()).unwrap();
     assert_eq!(&compiled.rules, active.host.rules());
-    reload.accepted.sidebar = file("sandbox-sidebar.ini", LAB_SIDEBAR);
     let error = prepare(
         &reload,
         &active,
         ConfigFiles {
             rules: renamed,
-            sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
+            sidebar: file("sandbox-sidebar.ini", &sidebar),
             ..Default::default()
         },
     )
     .err()
-    .expect("stale sidebar rule name must be rejected");
+    .expect("stale sidebar button name must be rejected");
     assert!(
-        error
-            .to_string()
-            .contains("sandbox-sidebar.ini:3 [Panel:Lab]"),
+        error.to_string().contains("unknown UiButton Known"),
         "{error}"
     );
-    assert!(error.to_string().contains("unknown UiPanel Lab"), "{error}");
-    assert_eq!(active.host.sim().frame(), 3);
 }
 
 #[test]
@@ -371,7 +381,7 @@ fn equivalent_visual_text_updates_source_without_opening_the_archive() {
                 terrain: None,
                 host,
                 frame: &host.snapshot(),
-                visual_alpha: &host.visual_alpha(),
+
                 visuals: &visuals,
                 sidebar: None,
                 audio: None,
@@ -456,7 +466,7 @@ fn an_inherited_anchor_follows_visual_reload_without_restarting() {
         .unwrap();
     let mut old = SceneVisuals::load(old, &Sprites, host.map().bounds()).unwrap();
     let frame = host.snapshot();
-    let alpha = host.visual_alpha();
+    let alpha = Vec::<Option<i64>>::new();
     old.update(&frame, &[], &alpha).unwrap();
     let next = reload
         .prepare(
@@ -469,7 +479,7 @@ fn an_inherited_anchor_follows_visual_reload_without_restarting() {
                 terrain: None,
                 host,
                 frame: &frame,
-                visual_alpha: &alpha,
+
                 visuals: &old,
                 sidebar: None,
                 audio: None,
@@ -532,7 +542,7 @@ fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
 #[test]
 fn ai_config_error_keeps_session_and_valid_policy_restarts_recording() {
     let text = format!(
-        "{BASE}\n[Entity:Scout]\nComponents=Transform,CommandQueue,Abilities\nAbilities=Ready\n[Ability:Ready]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,Scout,true)\n"
+        "{BASE}\n[Entity:Scout]\nAbilities=Ready\n[Ability:Ready]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,Scout,true)\n"
     );
     let (mut reload, initial) = sandbox();
     reload.accepted.rules = rule(&text);
@@ -620,7 +630,6 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
             }],
             terrain: vec![],
             structures: vec![],
-            structure_types: vec![],
         },
     };
     let mut active =
@@ -686,7 +695,7 @@ fn sidebar_without_cameos_does_not_open_language_archives() {
                 terrain: None,
                 host,
                 frame: &host.snapshot(),
-                visual_alpha: &host.visual_alpha(),
+
                 visuals: &SceneVisuals::new(host.map().bounds()),
                 sidebar: None,
                 audio: None,

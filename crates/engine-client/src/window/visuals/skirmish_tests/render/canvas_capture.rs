@@ -92,7 +92,7 @@ pub(super) fn capture(
             camera,
             frame,
             &visuals.sprites,
-            &meter_colors(host.rules()),
+            &meter_colors(visuals.config()),
             (selected, None),
         );
         geometry.set_world_clip(state.layout.as_ref().unwrap().tactical);

@@ -18,7 +18,11 @@ fn terrain(land_type: u8) -> TerrainCell {
 
 #[test]
 fn large_homogeneous_selection_scans_candidates_once_within_budget() {
-    let compiled = compile_ini("formation-line.ini", "[Locomotor:Walk]\nMode=Infantry\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Walk\nComponents=Transform,CommandQueue\n").unwrap();
+    let compiled = compile_ini(
+        "formation-line.ini",
+        "[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Walk\n",
+    )
+    .unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let world = Arc::new(
         StaticMap::from_cells((0..=510).map(|x| (coord(x, 0), terrain(0))).collect()).unwrap(),
@@ -62,10 +66,10 @@ fn large_homogeneous_selection_scans_candidates_once_within_budget() {
 
 #[test]
 fn flexible_unit_releases_only_water_cell_for_water_only_unit() {
-    let ini = "[Locomotor:Both]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Ground|Water\n\
-        [Locomotor:Water]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Water\n\
-        [Entity:Both]\nLocomotor=Both\nComponents=Transform,CommandQueue\n\
-        [Entity:Water]\nLocomotor=Water\nComponents=Transform,CommandQueue\n";
+    let ini = "[Locomotor:Both]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\n\
+        [Locomotor:Water]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\n\
+        [Entity:Both]\nLocomotor=Both\n\
+        [Entity:Water]\nLocomotor=Water\n";
     let compiled = compile_ini("formation-surfaces.ini", ini).unwrap();
     let both = compiled.symbols.template("Both").unwrap();
     let water = compiled.symbols.template("Water").unwrap();
@@ -128,8 +132,9 @@ fn flexible_unit_releases_only_water_cell_for_water_only_unit() {
 fn group_anchor_and_relative_destinations_ignore_selection_order() {
     let compiled = compile_ini(
         "formation-centroid.ini",
-        "[Locomotor:Walk]\nMode=Infantry\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\nComponents=Transform,CommandQueue\n",
-    ).unwrap();
+        "[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n",
+    )
+    .unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let world = Arc::new(
         StaticMap::from_cells(

@@ -206,7 +206,7 @@ fn deferred_arrival_does_not_bind_a_reused_target_slot() {
 #[test]
 fn older_deferred_arrival_precedes_new_arrival_even_with_higher_slot() {
     let ini = format!(
-        "[Tag:Ready]\n{}[Entity:Early]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shell\nEvents=EarlyImpact\n[Event:EarlyImpact]\nEvent=OnReachTarget\nEffect=Eff_SetTag(Global,Ready,true),Eff_DestroyEntity(Self)\n",
+        "[Tag:Ready]\n{}[Entity:Early]\nLocomotor=Shell\nEvents=EarlyImpact\n[Event:EarlyImpact]\nEvent=OnReachTarget\nEffect=Eff_SetTag(Global,Ready,true),Eff_DestroyEntity(Self)\n",
         INI.replace("Speed=0.5", "Speed=1").replace(
             "Condition=Cond_Always",
             "Condition=Cond_HasTag(Global,Ready)"

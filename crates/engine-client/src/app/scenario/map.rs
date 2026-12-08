@@ -48,12 +48,12 @@ fn outside_configuration_with_force(
     rules: Option<&crate::app::session::RuleLayerFile>,
     force: bool,
 ) -> Result<Option<Vec<engine_map::CellCoord>>, Box<dyn Error>> {
-    use crate::app::session::{RetailPlan, compile_demo_rules_with_plan};
+    use crate::app::session::{RetailPlan, compile_demo_rules};
     let plan = scene
         .filter(|scene| scene.retail().is_some())
         .map(|scene| RetailPlan::new(map, scene))
         .transpose()?;
-    let compiled = compile_demo_rules_with_plan(rules, plan.as_ref())?;
+    let compiled = compile_demo_rules(rules)?;
     if !force && compiled.rules.pathfinding.outside_playable_tag.is_none() {
         return Ok(None);
     }
@@ -65,7 +65,7 @@ fn outside_configuration_with_force(
     Ok(Some(cells))
 }
 
-/// Load once for rule-dependent defaults, then retain external authored cells when requested.
+/// Load once, then retain external authored cells when requested by rules.
 pub fn load_scenario_map_for_rules(
     map_path: &Path,
     asset_root: Option<&Path>,
@@ -518,9 +518,7 @@ mod outside_tests {
                 "footprint.ini".into(),
                 format!("[Entity:Building]\nFootprint=Rect({width},1)\n"),
             );
-            let compiled =
-                crate::app::session::compile_demo_rules_with_plan(Some(&input), Some(&plan))
-                    .unwrap();
+            let compiled = crate::app::session::compile_demo_rules(Some(&input)).unwrap();
             plan.outside_structure_cells(&compiled.rules, &compiled.symbols, Some(&marked))
                 .unwrap()
         };

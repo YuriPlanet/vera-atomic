@@ -28,8 +28,8 @@ const RULES: &str = "\
 [Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n\
 [Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n\
 [Entity:Wall]\nVitality.MaxHP=300\nFootprint=Rect(1,1)\n\
-[Entity:Scout]\nComponents=Transform,CommandQueue,Abilities\nLocomotor=Track\nAbilities=Break\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n\
+[Entity:Scout]\nLocomotor=Track\nAbilities=Break\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
 [Ability:Break]\nTriggerMode=Active\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_DealDamage(Target,200)\n\
 [TileResource:Ore]\nCapacity=10\nInterval=10\n[TileResource:Gem]\nCapacity=10\nInterval=10\n";
@@ -107,7 +107,6 @@ fn imported() -> LoadedMap {
             overlays,
             terrain: vec![],
             structures: vec![],
-            structure_types: vec![],
         },
     }
 }
@@ -132,7 +131,7 @@ fn draw_and_check(
 ) -> RenderFramePacket {
     let frame = session.host.snapshot();
     visuals
-        .update(&frame, &[], &session.host.visual_alpha())
+        .update(&frame, &[], &Vec::<Option<i64>>::new())
         .unwrap();
     let camera = Camera {
         center: [0.0, 0.0],

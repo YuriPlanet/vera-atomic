@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bind a presentation-only layout to explicitly named compiled rule IDs.
+use super::UiPanelId;
 use super::strings::{MAX_UI_CHARACTERS, StringTable, valid_key};
 pub use crate::ini::IniError as SidebarError;
 use crate::ini::{self, Fields, Section, diagnostic as err, number, required};
 use engine_schema::{
     AbilityId, CounterId, QueueManagerId, RuleKind, Rules, Scope, StatusId, Symbols, UiButtonId,
-    UiPanelId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,7 +38,8 @@ pub enum TacticalTab {
 }
 #[derive(Clone, Debug)]
 pub(super) struct Panel {
-    pub rule: UiPanelId,
+    pub id: UiPanelId,
+    pub name: String,
     pub context: PanelContext,
     pub label: String,
     pub tactical_tab: Option<TacticalTab>,
@@ -302,7 +303,8 @@ impl SidebarConfig {
         }
         let mut panels = Vec::with_capacity(panels_raw.len());
         let mut panel_names = BTreeMap::new();
-        let mut rule_panels = BTreeSet::new();
+        let mut sorted_names: Vec<_> = panels_raw.iter().map(|(_, name)| name.clone()).collect();
+        sorted_names.sort_unstable();
         let mut tactical_tabs = BTreeSet::new();
         for (_, section) in panels_raw {
             let (line, mut fields) = sections.remove(&section).expect("indexed panel");
@@ -310,18 +312,7 @@ impl SidebarConfig {
             if local.is_empty() {
                 return Err(err(source, &section, line, "empty panel name"));
             }
-            let name = required(&mut fields, source, &section, line, "RulePanel")?;
-            let rule = UiPanelId(resolve(
-                symbols,
-                RuleKind::UiPanel,
-                &name,
-                source,
-                &section,
-                line,
-            )?);
-            if !rule_panels.insert(rule) {
-                return Err(err(source, &section, line, "duplicate rule panel"));
-            }
+            let id = UiPanelId(sorted_names.binary_search(&section).expect("indexed panel") as u32);
             let context = match required(&mut fields, source, &section, line, "Context")?.as_str() {
                 "House" => PanelContext::House,
                 "Entity" => PanelContext::Entity,
@@ -356,7 +347,8 @@ impl SidebarConfig {
             no_fields(fields, source, &section)?;
             panel_names.insert(local.to_owned(), panels.len());
             panels.push(Panel {
-                rule,
+                id,
+                name: local.to_owned(),
                 context,
                 label,
                 tactical_tab,
@@ -393,14 +385,6 @@ impl SidebarConfig {
                     .ui_buttons
                     .get(rule_button.0 as usize)
                     .ok_or_else(|| err(source, &section, line, "invalid RuleButton ID"))?;
-                if rule_def.panel != Some(panels[panel].rule) {
-                    return Err(err(
-                        source,
-                        &section,
-                        line,
-                        "RuleButton panel differs from configured panel",
-                    ));
-                }
                 let action_name = required(&mut fields, source, &section, line, "Action")?;
                 let (action, manager) = match action_name.as_str() {
                     "RequestAbility" => {

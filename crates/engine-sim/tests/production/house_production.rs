@@ -18,7 +18,7 @@ struct Case {
 fn setup(mode: &str, concurrency: &str) -> Case {
     let ini = format!(
         "[Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
-        [Entity:Factory]\nComponents=Abilities\nAbilities=Build\n[Entity:Child]\n\
+        [Entity:Factory]\nAbilities=Build\n[Entity:Child]\n\
         [QueueManager:Queue]\nScope=House\nMode={mode}\n{concurrency}\nCapacity=4\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=4\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n"
     );

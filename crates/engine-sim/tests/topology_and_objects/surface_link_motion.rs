@@ -41,7 +41,7 @@ fn spawn(template: engine_schema::TemplateId, surface_id: u16) -> InitialEntityS
 #[test]
 fn deck_speed_uses_its_own_height_instead_of_ground_slope() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=0.5\nUphillSpeedFactor=0.5\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=0.5\nUphillSpeedFactor=0.5\n\
 [Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("surface-slope.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
@@ -101,7 +101,7 @@ fn deck_speed_uses_its_own_height_instead_of_ground_slope() {
 #[test]
 fn long_directed_link_reports_snapshot_discontinuity_without_changing_hash() {
     let ini = "[SurfaceLink:Tunnel]\nFrom=1,0,0\nTo=5,0,0\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
+[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("surface-link.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
@@ -153,12 +153,12 @@ fn long_directed_link_reports_snapshot_discontinuity_without_changing_hash() {
 fn temporary_locomotor_override_uses_deck_terrain_over_water() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=2,0\nHeight=2\nLandType=Clear\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Base]\nMode=GroundTrack\nSpeed=0.25\nSurfaces=Ground\n\
-[Locomotor:Temporary]\nMode=GroundTrack\nSpeed=0.25\nSurfaces=Ground\n\
+[Locomotor:Base]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground\n\
+[Locomotor:Temporary]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground\n\
 [Status:Temporary]\nOverrideLocomotor=Temporary\n\
 [Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Temporary)\n\
 [Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Temporary)\n\
-[Entity:Mover]\nComponents=Transform,CommandQueue,Counters\nLocomotor=Base\nCounters=Switch\nEvents=On,Off\n";
+[Entity:Mover]\nLocomotor=Base\nCounters=Switch\nEvents=On,Off\n";
     let compiled = compile_ini("surface-override.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
@@ -313,7 +313,7 @@ fn warp_any_direction_link_can_be_crossed() {
 #[test]
 fn ini_directed_tunnel_accepts_entry_heading_and_rejects_reverse() {
     let ini = "[SurfaceLink:Tunnel]\nFrom=1,0,0\nTo=5,0,0\nEntryDirections=E\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
+[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("directed-tunnel.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
@@ -362,7 +362,7 @@ fn ini_directed_tunnel_accepts_entry_heading_and_rejects_reverse() {
 fn direct_arrival_heading_controls_next_surface_link() {
     for (direction, allowed) in [("E", true), ("W", false)] {
         let ini = format!(
-            "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,0,0\nTo=2,0,7\nEntryDirections={direction}\n[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n"
+            "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,0,0\nTo=2,0,7\nEntryDirections={direction}\n[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n"
         );
         let compiled = compile_ini("direct-heading.ini", &ini).unwrap();
         let template = compiled.symbols.template("Mover").unwrap();
@@ -424,7 +424,7 @@ fn direct_arrival_heading_controls_next_surface_link() {
 
 #[test]
 fn direct_diagonal_final_crossing_sets_heading_to_last_actual_edge() {
-    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=E\n[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=E\n[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("corner-heading.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
@@ -484,11 +484,11 @@ fn teleport_does_not_reuse_heading_from_before_discontinuous_relocation() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=4,0\nTo=4,0\nHeight=1\nLandType=Clear\n\
 [SurfaceLink:Up]\nFrom=4,0,0\nTo=4,0,7\nEntryDirections=E\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Locomotor:Warp]\nMode=Teleport\nSpeed=1\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Locomotor:Warp]\nMode=Teleport\nSpeed=1\n\
 [Status:Warp]\nOverrideLocomotor=Warp\n\
 [Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Warp)\n\
 [Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Warp)\n\
-[Entity:Mover]\nComponents=Transform,CommandQueue,Counters\nLocomotor=Drive\nCounters=Switch\nEvents=On,Off\n";
+[Entity:Mover]\nLocomotor=Drive\nCounters=Switch\nEvents=On,Off\n";
     let compiled = compile_ini("teleport-heading.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();

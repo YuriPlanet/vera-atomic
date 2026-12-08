@@ -14,7 +14,7 @@ fn authored_bindings_and_button_conditions_are_bounded_and_read_only() {
     let ini = "[Tag:Factory]\n[Counter:Stock]\nScope=Entity\nMin=0\nMax=30\nInitial=12\n\
 [Counter:Funds]\nScope=House\nMin=0\nMax=100\nInitial=20\n\
 [Entity:Unit]\nTags=Factory\nCounters=Stock\nUiBindings=A,B,C\n\
-[UiSlot:Bar]\nColor=Blue\n[UiBinding:A]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
+[UiSlot:Bar]\n[UiBinding:A]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
 [UiBinding:B]\nVisualSlot=Bar\n[UiBinding:C]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
 [UiButton:House]\nVisibleCondition=Cond_OwnerHasEntityWithTag(Factory)\nEnabledCondition=Cond_CounterGTE(OwnerHouse,Funds,10)\n\
 [UiButton:Self]\nVisibleCondition=Cond_HasTag(Self,Factory,true)\n";

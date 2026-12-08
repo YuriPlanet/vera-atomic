@@ -1,6 +1,6 @@
 # 01 · 上手、沙盒与规则分层
 
-> **适用版本**：Rules V36 / State Hash V47 / Replay V47 · 仅面向纯 INI 配置（零编程语言要求）。
+> **候选版本（验收进行中）**：Rules V37 / State Hash V48 / Replay V48 · 仅面向纯 INI 配置（零编程语言要求）。
 
 VERA Atomic 是一个**纯局内 RTS 引擎**：Mod 作者无需编写 Rust、C++ 或任何脚本代码，所有单位、武器、技能、生产、寻路、界面与音画表现均通过纯 INI 声明与组合；局外大厅、选图和联机房间由外部 CnCNet 客户端承担。
 
@@ -105,5 +105,5 @@ combat=rules/combat.ini
 
 - **启动提示缺少素材目录**：确认已设置 `$env:VERA_ASSET_ROOT` 为绝对路径（含 YR 的 `.mix` 文件）或传入 `-Assets`。
 - **`unknown key ...` 或 `unknown ... reference`**：原版 `rulesmd.ini` 的非原子键不可直接粘贴；请先按后续各章或 [07 · 预设手册](07-presets-cookbook.md) 展开为原子节与支持的预设键。
-- **`requires component ... in Components`**：一旦显式写了 `Components=`，就必须把用到的字段对应组件列全；省略 `Components=` 时编译器会自动按字段推断所需组件。
+- **`unknown key Components`**：删除旧的 `Components=` 声明，直接配置 `Vitality.MaxHP`、`Weapons.Slots` 等实际字段。
 - **修改 `F5` 后不生效或报错**：检查报错指向的文件与行号；`[Tag:X]` 与自动生成的 `[Entity:X]` 同名标签冲突时会直接报编译错误，只需删除显式的 `[Tag:X]` 即可。

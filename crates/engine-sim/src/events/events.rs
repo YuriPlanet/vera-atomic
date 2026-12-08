@@ -76,7 +76,6 @@ struct EventContext {
     firepower: Option<i64>,
 }
 struct WriteBudget {
-    splash: usize,
     tile_placements: usize,
     effects: usize,
     area: usize,
@@ -242,7 +241,6 @@ impl Sim {
     }
     fn write_budget(&self) -> WriteBudget {
         WriteBudget {
-            splash: self.splash_work_remaining,
             tile_placements: self.tile_placements_remaining,
             effects: self.effect_work_remaining,
             area: self.area_work_remaining,
@@ -250,7 +248,6 @@ impl Sim {
         }
     }
     fn save_write_budget(&mut self, budget: WriteBudget) {
-        self.splash_work_remaining = budget.splash;
         self.tile_placements_remaining = budget.tile_placements;
         self.effect_work_remaining = budget.effects;
         self.area_work_remaining = budget.area;
