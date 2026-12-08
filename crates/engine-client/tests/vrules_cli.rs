@@ -222,12 +222,24 @@ fn published_fixture_binds_scene_visual_audio_and_ai_from_runtime_rules() {
 
     let unmarked = root.join("unmarked.ini");
     let unmarked_pack = root.join("unmarked.vrules");
-    let text = fs::read_to_string(&rules).unwrap().replace(
-        "[Condition:PublicReady]\n@PublicBinding=yes",
-        "[Condition:PublicReady]",
-    );
+    let crlf = fs::read_to_string(&rules)
+        .unwrap()
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n");
+    let public_condition = "[Condition:PublicReady]\r\n@PublicBinding=yes";
+    assert_eq!(crlf.matches(public_condition).count(), 1);
+    let text = crlf.replacen(public_condition, "[Condition:PublicReady]", 1);
+    assert!(!text.contains(public_condition));
     fs::write(&unmarked, text).unwrap();
     ok(&export(&unmarked, &unmarked_pack));
+    let negative =
+        engine_schema::vrules::read_runtime_rules(&fs::read(&unmarked_pack).unwrap()).unwrap();
+    assert!(
+        !negative
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "PublicReady")
+    );
     let invalid = scenario(&unmarked_pack);
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("unknown condition"));
