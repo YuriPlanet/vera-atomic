@@ -28,7 +28,7 @@ fn area_shape_defaults_to_cylinder_and_encodes_explicit_square() {
 #[test]
 fn search_area_compiles_all_fields_and_child_reference() {
     let compiled = compile(
-        "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroyEntity(Self)\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[WeaponSlot:Gun]\nSearchArea=Area\n",
+        "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroyEntity(Self)\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[Ability:Gun]\nSearchArea=Area\n",
     ).unwrap();
     let area = SearchAreaDef {
         radius: 5_i64 << 31,
@@ -43,7 +43,10 @@ fn search_area_compiles_all_fields_and_child_reference() {
         priority_profile: None,
     };
     assert_eq!(compiled.rules.search_areas, vec![area]);
-    assert_eq!(compiled.rules.weapon_slots[0].search_area, Some(area));
+    assert_eq!(
+        compiled.rules.abilities[0].search_area,
+        Some(SearchAreaId(0))
+    );
     assert_eq!(
         compiled.rules.effects[1].op,
         Some(EffectOp::SearchArea(
@@ -59,22 +62,22 @@ fn search_area_is_the_only_weapon_range_configuration() {
     let named = compile(
         "[SearchArea:Area]
 Radius=2.5
-[WeaponSlot:Gun]
+[Ability:Gun]
 SearchArea=Area
 [Warhead:Blast]
 ",
     )
     .unwrap();
     assert_eq!(
-        named.rules.weapon_slots[0].search_area,
-        Some(SearchAreaDef {
+        named.rules.search_areas[named.rules.abilities[0].search_area.unwrap().0 as usize],
+        SearchAreaDef {
             radius: 5_i64 << 31,
             ..SearchAreaDef::default()
-        })
+        }
     );
     assert!(
         compile(
-            "[WeaponSlot:Gun]
+            "[Ability:Gun]
 Range=2.5
 "
         )
@@ -83,7 +86,7 @@ Range=2.5
     assert!(
         compile(
             "[Warhead:W]
-[WeaponSlot:Gun]
+[Ability:Gun]
 AcquireWarhead=W
 "
         )
@@ -173,8 +176,8 @@ fn set_is_canonical_and_rejects_empty_conflicting_or_cyclic_definitions() {
 
 #[test]
 fn compatibility_preset_range_uses_the_same_weapon_normalization() {
-    let compat = "[Preset:Ranged]\nArguments=Radius\nRequired=Radius\nType.Radius=Int\nTemplates=Ranged_Area,Ranged_Slot\nBindings=Ranged_Bind\n[PresetSection:Ranged_Area]\nKind=SearchArea\nName=${Entity}_GunArea\nRadius=${Radius}\n[PresetSection:Ranged_Slot]\nKind=WeaponSlot\nName=${Entity}_Gun\nSearchArea=${Entity}_GunArea\n[PresetBinding:Ranged_Bind]\nSelect=Self\nField=Weapons.Slots\nValue=${Entity}_Gun\n[PresetCompat:Ranged]\nPreset=Ranged\nMap.Radius=Gun.Range\n[Entity:Unit]\nGun.Range=2\n";
-    let explicit = "[Entity:Unit]\nWeapons.Slots=Unit_Gun\n[SearchArea:Unit_GunArea]\nRadius=2\n[WeaponSlot:Unit_Gun]\nSearchArea=Unit_GunArea\n";
+    let compat = "[Preset:Ranged]\nArguments=Radius\nRequired=Radius\nType.Radius=Int\nTemplates=Ranged_Area,Ranged_Ability\nBindings=Ranged_Bind\n[PresetSection:Ranged_Area]\nKind=SearchArea\nName=${Entity}_GunArea\nRadius=${Radius}\n[PresetSection:Ranged_Ability]\nKind=Ability\nName=${Entity}_Gun\nTriggerMode=Auto\nSearchArea=${Entity}_GunArea\n[PresetBinding:Ranged_Bind]\nSelect=Self\nField=Abilities\nValue=${Entity}_Gun\n[PresetCompat:Ranged]\nPreset=Ranged\nMap.Radius=Gun.Range\n[Entity:Unit]\nGun.Range=2\n";
+    let explicit = "[Entity:Unit]\nAbilities=Unit_Gun\n[SearchArea:Unit_GunArea]\nRadius=2\n[Ability:Unit_Gun]\nTriggerMode=Auto\nSearchArea=Unit_GunArea\n";
     assert_eq!(
         compile(compat).unwrap().rules,
         compile(explicit).unwrap().rules

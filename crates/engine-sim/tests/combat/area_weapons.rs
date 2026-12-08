@@ -48,13 +48,11 @@ fn spawn(symbols: &Symbols, name: &str, x: i32, house: u32) -> Command {
 
 const WEAPON: &str = "\
 [Entity:Shooter]
-Weapons.Slots=Gun
+Abilities=Fire
 [Entity:Target]
 Vitality.MaxHP=100
-[WeaponSlot:Gun]
-Ability=Fire
-SearchArea=Acquisition
 [Ability:Fire]
+SearchArea=Acquisition
 TriggerMode=Auto
 Cooldown=100
 Effects=Eff_DealDamage(Target,20)
@@ -113,7 +111,9 @@ fn lowest_hp_weapon_selects_the_wounded_target_instead_of_the_nearest() {
 fn deterministic_random_filters_then_truncates_and_ignores_event_names() {
     let selected = |event_name: &str| {
         let ini = format!(
-            "[Tag:Allowed]\n[Tag:Marked]\n[Tag:Seen]\n\
+            "[Tag:Allowed]\n\
+[Tag:Marked]\n\
+[Tag:Seen]\n\
              [Entity:Emitter]\nEvents={event_name},Middle\n\
              [Entity:Candidate]\nVitality.MaxHP=100\nTags=Allowed\n\
              [Entity:Excluded]\nVitality.MaxHP=100\n\
@@ -199,7 +199,7 @@ Op=Eff_SetTag(Target,Seen,true)
 const BLAST: &str = "\
 [Tag:Destination]
 [Entity:Launcher]
-Weapons.Slots=Gun
+Abilities=Launch
 [Entity:Target]
 Tags=Destination
 Vitality.MaxHP=100
@@ -218,13 +218,11 @@ Event=OnMotionTimeout
 Effect=Eff_DestroyEntity(Self)
 [SearchArea:LaunchRange]
 Radius=12
-[WeaponSlot:Gun]
-Ability=Launch
-SearchArea=LaunchRange
 TargetFilter=Destination
 [Filter:Destination]
 RequireTags=Destination
 [Ability:Launch]
+SearchArea=LaunchRange
 TriggerMode=Auto
 Cooldown=100
 Effects=Eff_SpawnEntity(Bolt)

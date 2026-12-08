@@ -8,6 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 type Sections = BTreeMap<(String, String), Section>;
 type ParsedArguments<'a> = Vec<(&'a str, Option<&'a str>)>;
 const META: &[&str] = &["Preset", "PresetSection", "PresetBinding", "PresetCompat"];
+const HOST_KINDS: &[&str] = &["Entity", "Ability", "Effect", "Locomotor"];
+
+struct Definitions {
+    sections: Sections,
+    host_kinds: BTreeMap<(String, String), Vec<String>>,
+}
 
 fn fail(errors: &mut Vec<Diagnostic>, loc: &SourceLocation, message: impl Into<String>) {
     errors.push(Diagnostic {
@@ -72,18 +78,21 @@ fn parse_call(value: &str) -> Option<(&str, ParsedArguments<'_>)> {
 }
 fn append(
     sections: &mut Sections,
-    entity: &str,
+    target: &(String, String),
     key: &str,
     value: &str,
+    mode: &str,
     location: &SourceLocation,
 ) {
-    let section = sections
-        .get_mut(&(String::from("Entity"), entity.to_owned()))
-        .expect("selected entity exists");
-    if matches!(key, "AutoNameTag" | "Vision.Radius") {
+    let section = sections.get_mut(target).expect("selected section exists");
+    if mode == "Default"
+        || (mode == "Legacy"
+            && (target.0 != "Entity" || matches!(key, "AutoNameTag" | "Vision.Radius")))
+    {
         let incoming = Field {
             value: value.into(),
             location: location.clone(),
+            layer: 0,
         };
         set_default_scalar(section, key, incoming);
         return;
@@ -91,8 +100,21 @@ fn append(
     let field = section.fields.entry(key.into()).or_insert_with(|| Field {
         value: String::new(),
         location: location.clone(),
+        layer: 0,
     });
-    if !field.value.split(',').any(|s| s.trim() == value) {
+    let Ok(items) = super::parse::list(&field.value) else {
+        return;
+    };
+    let preserve_duplicates = target.0 == "Entity" && key == "Abilities";
+    if mode == "Prepend" {
+        let mut ordered = vec![value];
+        ordered.extend(
+            items
+                .into_iter()
+                .filter(|item| preserve_duplicates || *item != value),
+        );
+        field.value = ordered.join(",");
+    } else if preserve_duplicates || !items.contains(&value) {
         if !field.value.trim().is_empty() {
             field.value.push(',');
         }
@@ -105,17 +127,29 @@ fn set_default_scalar(section: &mut Section, key: &str, value: Field) {
 }
 fn apply(
     sections: &mut Sections,
-    defs: &Sections,
+    defs: &Definitions,
     errors: &mut Vec<Diagnostic>,
-    host: &str,
+    host: &(String, String),
     preset: &str,
     supplied: Vec<(String, Option<String>, SourceLocation)>,
     loc: &SourceLocation,
 ) {
-    let Some(def) = defs.get(&("Preset".into(), preset.into())) else {
+    let def_key = ("Preset".into(), preset.into());
+    let Some(def) = defs.sections.get(&def_key) else {
         fail(errors, loc, format!("unknown preset {preset}"));
         return;
     };
+    let Some(host_kinds) = defs.host_kinds.get(&def_key) else {
+        return;
+    };
+    if !host_kinds.contains(&host.0) {
+        fail(
+            errors,
+            loc,
+            format!("preset {preset} cannot be applied to {}", host.0),
+        );
+        return;
+    }
     let Some(arguments) = metadata_list(def, "Arguments", errors, loc) else {
         return;
     };
@@ -133,7 +167,9 @@ fn apply(
     };
     let allowed: BTreeSet<_> = arguments.iter().copied().collect();
     if allowed.len() != arguments.len()
-        || allowed.contains("Entity")
+        || ["Entity", "Section", "SectionKind"]
+            .iter()
+            .any(|key| allowed.contains(key))
         || positionals.iter().any(|x| !allowed.contains(x))
     {
         fail(
@@ -145,7 +181,11 @@ fn apply(
     }
     let mut vars = BTreeMap::new();
     let mut var_locations = BTreeMap::new();
-    vars.insert("Entity".into(), host.into());
+    vars.insert("Section".into(), host.1.clone());
+    vars.insert("SectionKind".into(), host.0.clone());
+    if host.0 == "Entity" {
+        vars.insert("Entity".into(), host.1.clone());
+    }
     let mut next_pos = 0;
     let mut named = false;
     for (value, key, argument_location) in supplied {
@@ -296,7 +336,10 @@ fn apply(
         }
     }
     for template in templates {
-        let Some(section) = defs.get(&("PresetSection".into(), template.into())) else {
+        let Some(section) = defs
+            .sections
+            .get(&("PresetSection".into(), template.into()))
+        else {
             fail(errors, loc, format!("unknown preset section {template}"));
             return;
         };
@@ -320,6 +363,7 @@ fn apply(
                     key.clone(),
                     Field {
                         value: render(&field.value, &vars)?,
+                        layer: 0,
                         location: var_locations
                             .iter()
                             .find(|(name, _)| field.value.contains(&format!("${{{name}}}")))
@@ -372,11 +416,11 @@ fn apply(
         }
     }
     for binding in bindings {
-        let Some(definition) = defs.get(&("PresetBinding".into(), binding.into())) else {
+        let Some(definition) = defs.sections.get(&("PresetBinding".into(), binding.into())) else {
             fail(errors, loc, format!("unknown preset binding {binding}"));
             return;
         };
-        let result = (|| -> Result<(String, String, String), String> {
+        let result = (|| -> Result<(String, String, String, &str), String> {
             Ok((
                 render(
                     get(definition, "Select").ok_or("missing binding Select")?,
@@ -390,17 +434,22 @@ fn apply(
                     get(definition, "Value").ok_or("missing binding Value")?,
                     &vars,
                 )?,
+                get(definition, "Mode").unwrap_or("Legacy"),
             ))
         })();
-        let (select, field, value) = match result {
+        let (select, field, value, mode) = match result {
             Ok(v) => v,
             Err(e) => {
                 fail(errors, loc, e);
                 return;
             }
         };
-        let targets: Vec<String> = if select == "Self" {
-            vec![host.into()]
+        if !["Legacy", "Default", "Append", "Prepend"].contains(&mode) {
+            fail(errors, loc, format!("invalid binding mode {mode}"));
+            return;
+        }
+        let targets: Vec<(String, String)> = if select == "Self" {
+            vec![host.clone()]
         } else if let Some(tag) = select.strip_prefix("Tag:") {
             sections
                 .values()
@@ -411,7 +460,7 @@ fn apply(
                                 super::parse::list(v).is_ok_and(|tags| tags.contains(&tag))
                             }))
                 })
-                .map(|s| s.name.clone())
+                .map(|s| (s.kind.clone(), s.name.clone()))
                 .collect()
         } else {
             fail(errors, loc, format!("invalid binding selector {select}"));
@@ -421,12 +470,12 @@ fn apply(
             fail(
                 errors,
                 loc,
-                format!("binding {binding} selects no entities"),
+                format!("binding {binding} selects no sections"),
             );
             return;
         }
         for target in targets {
-            append(sections, &target, &field, &value, loc);
+            append(sections, &target, &field, &value, mode, loc);
         }
     }
 }
@@ -441,15 +490,52 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
     for key in meta {
         defs.insert(key.clone(), sections.remove(&key).unwrap());
     }
+    let mut host_kinds = BTreeMap::new();
+    for (key, def) in &defs {
+        if !matches!(def.kind.as_str(), "Preset" | "PresetCompat") {
+            continue;
+        }
+        let kinds = if let Some(field) = def.fields.get("HostKinds") {
+            let Ok(kinds) = super::parse::list(&field.value) else {
+                fail(errors, &field.location, "invalid HostKinds list");
+                continue;
+            };
+            let unique: BTreeSet<_> = kinds.iter().copied().collect();
+            if kinds.is_empty()
+                || unique.len() != kinds.len()
+                || kinds.iter().any(|kind| !HOST_KINDS.contains(kind))
+            {
+                fail(
+                    errors,
+                    &field.location,
+                    "HostKinds must contain distinct Entity, Ability, Effect or Locomotor names",
+                );
+                continue;
+            }
+            kinds.into_iter().map(str::to_owned).collect()
+        } else {
+            vec!["Entity".to_owned()]
+        };
+        host_kinds.insert(key.clone(), kinds);
+    }
+    let defs = Definitions {
+        sections: defs,
+        host_kinds,
+    };
     let hosts: Vec<_> = sections
         .values()
-        .filter(|s| s.kind == "Entity")
-        .map(|s| s.name.clone())
+        .filter(|s| {
+            matches!(
+                s.kind.as_str(),
+                "Entity" | "Ability" | "Effect" | "Locomotor"
+            )
+        })
+        .map(|s| (s.kind.clone(), s.name.clone()))
         .collect();
     for host in hosts {
-        let key = ("Entity".into(), host.clone());
+        let key = host.clone();
         let explicit = sections.get_mut(&key).unwrap().fields.remove("@Preset");
-        let calls = explicit.as_ref().map(|field| {
+        let mut calls = explicit.as_ref().map(|field| {
             let parsed = super::parse::list(&field.value).and_then(|items| {
                 if items.is_empty() {
                     return Err("empty preset list".to_owned());
@@ -469,7 +555,17 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                 }
             }
         });
-        for compat in defs.values().filter(|s| s.kind == "PresetCompat") {
+        for (compat_key, compat) in defs
+            .sections
+            .iter()
+            .filter(|(_, s)| s.kind == "PresetCompat")
+        {
+            let Some(host_kinds) = defs.host_kinds.get(compat_key) else {
+                continue;
+            };
+            if !host_kinds.contains(&host.0) {
+                continue;
+            }
             let Some(preset) = get(compat, "Preset") else {
                 fail(
                     errors,
@@ -484,7 +580,7 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                 .filter_map(|(k, v)| k.strip_prefix("Map.").map(|arg| (arg, v.value.as_str())))
                 .collect();
             let mut args = Vec::new();
-            let mut loc = None;
+            let mut newest = None;
             for (arg, field) in maps {
                 if field == "AutoNameTag" {
                     if let Some(value) = sections.get(&key).unwrap().fields.get(field) {
@@ -497,23 +593,36 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                     continue;
                 }
                 if let Some(value) = sections.get_mut(&key).unwrap().fields.remove(field) {
-                    if loc.is_none() {
-                        loc = Some(value.location.clone());
+                    if newest
+                        .as_ref()
+                        .is_none_or(|(layer, _)| value.layer > *layer)
+                    {
+                        newest = Some((value.layer, value.location.clone()));
                     }
                     args.push((value.value, Some(arg.to_owned()), value.location));
                 }
             }
-            if let Some(loc) = loc {
+            if let Some((layer, loc)) = newest {
                 let matching_call = calls
                     .as_ref()
                     .is_some_and(|calls| calls.iter().any(|(name, _)| *name == preset));
                 if matching_call {
-                    fail(
-                        errors,
-                        &loc,
-                        format!("cannot combine preset {preset} with compatibility fields"),
-                    );
-                    continue;
+                    let explicit_layer = explicit.as_ref().expect("matching call has source").layer;
+                    if layer == explicit_layer {
+                        fail(
+                            errors,
+                            &loc,
+                            format!("cannot combine preset {preset} with compatibility fields"),
+                        );
+                        continue;
+                    }
+                    if layer < explicit_layer {
+                        continue;
+                    }
+                    calls
+                        .as_mut()
+                        .expect("matching call exists")
+                        .retain(|(name, _)| *name != preset);
                 }
                 apply(sections, &defs, errors, &host, preset, args, &loc);
             }

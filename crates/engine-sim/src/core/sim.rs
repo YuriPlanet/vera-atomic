@@ -104,6 +104,22 @@ impl Sim {
             )?,
         };
         let weapons = weapons::Weapons::new(&rules);
+        let queue_automatic_inputs = rules
+            .abilities
+            .iter()
+            .enumerate()
+            .map(|(index, def)| {
+                def.search_area.is_some()
+                    && def.queue_manager.is_some()
+                    && abilities::validate_automatic_cast_fields(
+                        &rules,
+                        engine_schema::AbilityId(index as u32),
+                        map.is_some(),
+                        false,
+                    )
+                    .is_ok()
+            })
+            .collect();
         let visibility_detector_radius = visibility::max_detector_radius(&rules);
         let fog = if rules.fog_of_war().enabled {
             let Some(bounds) = map.as_deref().and_then(|map| map.bounds()) else {
@@ -137,12 +153,6 @@ impl Sim {
                 .search_areas
                 .iter()
                 .filter_map(|area| area.index_tag)
-                .chain(
-                    rules
-                        .weapon_slots
-                        .iter()
-                        .filter_map(|slot| slot.search_area.and_then(|area| area.index_tag)),
-                )
                 .chain(
                     rules
                         .templates()
@@ -204,6 +214,7 @@ impl Sim {
             fog,
             visibility_detector_radius,
             production: production::Production::default(),
+            queue_automatic_inputs,
             abilities: abilities::Abilities::default(),
             operation_store: operation_store::OperationStore::new(counter_count),
             ui_button_validation,

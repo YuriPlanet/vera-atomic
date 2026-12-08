@@ -3,6 +3,7 @@
 
 //! Snapshot-only automatic target selection with ordered, budget-preserving collection.
 use super::*;
+use crate::operations::{AdmissionOrder, OperationAdmission};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 #[cfg(test)]
@@ -28,6 +29,8 @@ struct Collected<'a> {
     stats: &'a mut crate::FrameStats,
     cursor: Option<u32>,
     remaining: usize,
+    reserved: usize,
+    exhausted: bool,
 }
 
 impl Sim {
@@ -38,7 +41,7 @@ impl Sim {
         expired: &mut Vec<SlotHandle>,
         diagnostics: &mut Vec<WeaponDiagnostic>,
         stats: &mut crate::FrameStats,
-    ) -> Option<u32> {
+    ) -> (Option<u32>, usize) {
         let mut output = Collected {
             shots,
             observations,
@@ -47,6 +50,8 @@ impl Sim {
             stats,
             cursor: self.weapons.cursor,
             remaining: PER_FRAME,
+            reserved: 0,
+            exhausted: false,
         };
         let workers = self
             .weapons
@@ -85,7 +90,7 @@ impl Sim {
                 drop(crew);
             });
         }
-        output.cursor
+        (output.cursor, output.remaining + output.reserved)
     }
 
     fn collect_weapon_order<const TRACE: bool, const OBSERVE: bool>(
@@ -121,7 +126,7 @@ impl Sim {
                 // Reserve a full worst-case allowance for every task. Therefore
                 // each receives exactly the budget its serial visit would see.
                 // Smaller tails and forced orders use the original serial path.
-                let limit = crew.jobs.len().min(output.remaining / PER_SHOOTER);
+                let limit = crew.jobs.len().min(output.remaining / (3 * PER_SHOOTER));
                 let mut group = [shooter; 8];
                 let mut count = 1;
                 while count < limit {
@@ -158,6 +163,7 @@ impl Sim {
                         if OBSERVE {
                             output.stats.weapon_candidates += result.candidates;
                         }
+                        let initial_shots = output.shots.len();
                         self.collect_result::<OBSERVE>(
                             shooter,
                             None,
@@ -165,10 +171,18 @@ impl Sim {
                             result.spent,
                             output,
                         );
+                        self.reserve_weapon_rechecks::<OBSERVE>(initial_shots, output);
+                        if output.exhausted {
+                            break;
+                        }
+                    }
+                    if output.exhausted {
+                        break;
                     }
                     continue;
                 }
             }
+            let initial_shots = output.shots.len();
             let allowance = output.remaining.min(PER_SHOOTER);
             let mut work = allowance;
             let selected = match forced {
@@ -204,6 +218,10 @@ impl Sim {
                 None => self.select_weapon::<TRACE, OBSERVE>(shooter, &mut work, output.stats),
             };
             self.collect_result::<OBSERVE>(shooter, forced, selected, allowance - work, output);
+            self.reserve_weapon_rechecks::<OBSERVE>(initial_shots, output);
+            if output.exhausted {
+                break;
+            }
         }
     }
 
@@ -237,6 +255,108 @@ impl Sim {
                     WeaponDiagnosticKind::ShooterBudget
                 },
             }),
+        }
+    }
+    fn reserve_weapon_rechecks<const OBSERVE: bool>(
+        &self,
+        start: usize,
+        output: &mut Collected<'_>,
+    ) {
+        for index in start..output.shots.len() {
+            let shot = output.shots[index];
+            let allowance = output.remaining.min(PER_SHOOTER);
+            let mut budget = allowance;
+            self.preview_weapon_recheck(shot, &mut budget);
+            let spent = allowance - budget;
+            output.remaining -= spent;
+            if OBSERVE {
+                output.stats.weapon_budget_units += spent as u64;
+            }
+            if output.remaining < spent || spent == 0 {
+                output.shots.truncate(index);
+                output.exhausted = true;
+                output.diagnostics.push(WeaponDiagnostic {
+                    entity: self.registry.id(shot.source),
+                    kind: WeaponDiagnosticKind::FrameBudget,
+                });
+                output.diagnostics.push(WeaponDiagnostic {
+                    entity: None,
+                    kind: WeaponDiagnosticKind::FrameBudget,
+                });
+                return;
+            }
+            output.remaining -= spent;
+            output.reserved += spent;
+        }
+    }
+
+    // Charge a bounded read-only preview and reserve the work it actually used.
+    // Commit repeats every dynamic check because earlier intents can change state.
+    fn preview_weapon_recheck(&self, shot: FireIntent, budget: &mut usize) {
+        if !self.template_slot(shot.source).is_some_and(|template| {
+            self.rules.templates()[template.0 as usize]
+                .abilities
+                .get(shot.priority as usize)
+                .copied()
+                == Some(shot.ability)
+        }) {
+            return;
+        }
+        if self.ability_in_flight_bounded(shot.source, shot.ability, budget) != Ok(false) {
+            return;
+        }
+        let target = match shot.target {
+            ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => Some(target),
+            ForceTarget::Cell(_) => None,
+        };
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(shot.source),
+            source: Some(shot.source),
+            caster_house: Some(shot.source_owner),
+            target,
+            target_cell: match shot.target {
+                ForceTarget::Cell(cell) => Some(cell),
+                _ => None,
+            },
+            depth: 0,
+            sequence_parent: None,
+        };
+        if self.weapon_is_immediate(shot.source, shot.ability) {
+            let ability = &self.rules.abilities[shot.ability.0 as usize];
+            self.check_operation_admission(
+                OperationAdmission {
+                    ability: shot.ability,
+                    event,
+                    payment: ability
+                        .cost
+                        .map(|cost| (self.resolve_ability_payer(shot.source, shot.ability), cost)),
+                    payment_work: true,
+                    order: AdmissionOrder::PaymentFirst,
+                },
+                budget,
+            );
+        } else {
+            let trigger = crate::operation_store::WeaponTrigger {
+                shooter: shot.source,
+                target: shot.target,
+                target_owner: shot.target_owner,
+                automatic: shot.automatic,
+            };
+            if self.validate_mounted_weapon_trigger(
+                trigger,
+                shot.ability,
+                shot.source_owner,
+                budget,
+            ) == Ok(true)
+            {
+                let _ = self.weapon_trigger_start_allowed(
+                    trigger,
+                    shot.ability,
+                    shot.source_owner,
+                    budget,
+                );
+            }
         }
     }
 }

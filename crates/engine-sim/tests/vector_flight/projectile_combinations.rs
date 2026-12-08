@@ -10,16 +10,15 @@ use std::sync::Arc;
 const INPUT: &str = "[Tag:Destination]\n[Tag:Package]\n[Tag:Delivered]\n\
 \
 [Locomotor:Delivery]\nMode=Ballistic\nTrajectory=Arc\nHeight=2\nFlightTime=4\n\
-[Entity:Launcher]\nVitality.MaxHP=100\nWeapons.Slots=Launch\n\
+[Entity:Launcher]\nVitality.MaxHP=100\nAbilities=Deliver\n\
 [Entity:Recipient]\nVitality.MaxHP=100\nTags=Destination\n\
 [Entity:Payload]\nVitality.MaxHP=10\nTags=Package\nLocomotor=Delivery\nEvents=Arrival,ProjectileTimeout\n\
-[Entity:Interceptor]\nVitality.MaxHP=100\nWeapons.Slots=Intercept\n\
-[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Launch]\nAbility=Deliver\nSearchArea=Acquisition\nTargetFilter=DeliveryTarget\n\
-[WeaponSlot:Intercept]\nAbility=Stop\nSearchArea=Acquisition\nTargetFilter=PayloadTarget\n\
+[Entity:Interceptor]\nVitality.MaxHP=100\nAbilities=Stop\n\
+[SearchArea:Acquisition]\nRadius=8\n\
 [Filter:DeliveryTarget]\nAllowRelation=Enemy\nRequireTags=Destination\n\
 [Filter:PayloadTarget]\nAllowRelation=Enemy\nRequireTags=Package\n\
-[Ability:Deliver]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Payload)\n\
-[Ability:Stop]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:Deliver]\nSearchArea=Acquisition\nTargetFilter=DeliveryTarget\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Payload)\n\
+[Ability:Stop]\nSearchArea=Acquisition\nTargetFilter=PayloadTarget\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n\
 [Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_SetTag(Target,Delivered,true),Eff_DestroyEntity(Self)\n\
 [Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
 

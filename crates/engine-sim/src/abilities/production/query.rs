@@ -23,17 +23,7 @@ impl Sim {
             return lanes;
         };
         let def = &self.rules.templates()[template.0 as usize];
-        for ability in def
-            .abilities
-            .iter()
-            .copied()
-            .chain(def.weapon_slots.iter().filter_map(|id| {
-                self.rules
-                    .weapon_slots
-                    .get(id.0 as usize)
-                    .and_then(|slot| slot.ability)
-            }))
-        {
+        for ability in def.abilities.iter().copied() {
             if let Some(manager) = self
                 .rules
                 .abilities

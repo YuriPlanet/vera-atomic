@@ -19,13 +19,11 @@ fn instant_and_charged_weapons_pay_house_or_entity_in_each_mode() {
                     let ini = format!(
                         "[Counter:Wallet]\nScope={scope}\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n{mount}\
-[Entity:Target]\nVitality.MaxHP=100\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n{mount}[Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
 [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
-[Ability:Shot]\nTriggerMode=Auto\n{queue}ChargeTime={charge}\nCooldown=100\nCostMode={mode}\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\n{queue}ChargeTime={charge}\nCooldown=100\nCostMode={mode}\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n"
                     );
                     let (mut sim, symbols) = setup(&ini);
                     let shooter = symbols.template("Shooter").unwrap();
@@ -82,16 +80,14 @@ fn instant_and_charged_weapons_pay_house_or_entity_in_each_mode() {
 
 #[test]
 fn zero_attack_speed_defers_weapon_and_resumes_after_modifier_change() {
-    let ini = "\
-[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+    let ini = "[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nCounters=Switch\nEvents=Freeze,Resume\n\
+[Entity:Shooter]\nAbilities=Shot\nCounters=Switch\nEvents=Freeze,Resume\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,AttackSpeed,0)\n\
 [Event:Resume]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetModifier(Self,Self,AttackSpeed,2)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=4\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=4\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n";
     let (mut sim, symbols) = setup(ini);
     let shooter = symbols.template("Shooter").unwrap();
     let target = symbols.template("Target").unwrap();
@@ -140,11 +136,9 @@ fn charged_weapon_waits_for_account_credit_and_retries_once() {
                 };
                 let ini = format!(
                     "[Counter:Wallet]\nScope={scope}\nMin=0\nMax=100\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n{mount}\
-[Entity:Target]\nVitality.MaxHP=100\n\
+[Entity:Shooter]\nAbilities=Shot\n{mount}[Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime={charge}\nCooldown=100\nCostMode={mode}\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime={charge}\nCooldown=100\nCostMode={mode}\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n"
                 );
                 let (mut sim, symbols) = setup(&ini);
                 let shooter = symbols.template("Shooter").unwrap();

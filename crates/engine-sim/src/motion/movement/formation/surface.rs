@@ -557,10 +557,9 @@ impl Sim {
         self.movement.work.path_cost_checks += checks;
         let mut orders = Vec::with_capacity(source.len());
         for (&entity, points) in source.iter().zip(destinations) {
-            let armed = !self.rules.templates()
-                [self.entities.templates[entity.slot as usize].0 as usize]
-                .weapon_slots
-                .is_empty();
+            let armed = self
+                .weapons
+                .template_has_weapon(self.entities.templates[entity.slot as usize]);
             let entity_kind = if kind == OrderKind::AttackMove && !armed {
                 OrderKind::Move
             } else {

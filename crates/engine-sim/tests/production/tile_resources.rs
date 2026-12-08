@@ -460,11 +460,10 @@ fn docked_worker_retries_after_house_storage_space_returns() {
 fn wall_occupancy_is_released_when_a_normal_weapon_destroys_it() {
     let input = "\
 [Entity:Wall]\nVitality.MaxHP=10\nFootprint=Rect(1,1)\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Fire\n\
 [Entity:Unit]\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
 [SearchArea:Range]\nRadius=4\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,10)\n";
     let (mut blocked, blocked_symbols) = setup(input);
     blocked
         .step(&[spawn(&blocked_symbols, "Wall", 1, 2, 2)])

@@ -3,7 +3,7 @@
 
 //! Optional presentation observations; never authoritative simulation state.
 use super::{EntityId, Position, Sim, SimFixed, SlotHandle, SpatialPose};
-use engine_schema::{AbilityId, TemplateId, WarheadId, WeaponSlotId};
+use engine_schema::{AbilityId, TemplateId, WarheadId};
 
 /// Maximum observations retained for one frame; later observations are counted.
 pub const MAX_PRESENTATION_EVENTS_PER_FRAME: usize = 65_536;
@@ -13,8 +13,6 @@ pub enum PresentationEvent {
     WeaponFired {
         source: EntityId,
         source_template: TemplateId,
-        weapon_slot: WeaponSlotId,
-        weapon_index: u32,
         ability: AbilityId,
         source_pose: SpatialPose,
         facing: u16,

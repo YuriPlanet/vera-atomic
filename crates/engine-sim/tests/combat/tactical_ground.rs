@@ -217,11 +217,7 @@ fn equal_authored_speeds_do_not_apply_mode_specific_uphill_penalties() {
 
 #[test]
 fn hostile_damage_does_not_interrupt_an_explicit_move() {
-    let ini = "[Locomotor:Foot]\nMode=Ground\nSpeed=0.5\n\
-[Entity:Victim]\nLocomotor=Foot\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
-[Entity:Attacker]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
-[SearchArea:Range]\nRadius=6\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,1)\n";
+    let ini = "[Locomotor:Foot]\nMode=Ground\nSpeed=0.5\n[Entity:Victim]\nLocomotor=Foot\nVitality.MaxHP=100\nAbilities=Fire\n[Entity:Attacker]\nVitality.MaxHP=100\nAbilities=Fire\n[SearchArea:Range]\nRadius=6\n[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,1)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
         Command::Spawn {

@@ -25,7 +25,7 @@ fn authored_muzzle_animation_uses_displayed_turret_heading() {
     } = fixture();
     let compiled = compile_ini(
         "practice",
-        "[Entity:Scout]\n[Entity:Tank]\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n",
+        "[Entity:Scout]\n[Entity:Tank]\nAbilities=Gun\n[Ability:Gun]\n",
     )
     .unwrap();
     let text = format!(
@@ -145,7 +145,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let compiled = compile_ini(
         "practice",
-        "[Entity:Scout]\n[Entity:Tank]\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n",
+        "[Entity:Scout]\n[Entity:Tank]\nAbilities=Gun\n[Ability:Gun]\n",
     )
     .unwrap();
     let terrain = TerrainPacket {
@@ -236,8 +236,6 @@ fn fire(frame: u64, shooter: Entity, target: Option<Handle>, aim: Entity) -> Cue
         kind: CueKind::WeaponFired {
             source: shooter.handle,
             source_template: shooter.template_id,
-            weapon_slot: 0,
-            weapon_index: 0,
             ability: 0,
             source_pose: pose(shooter),
             facing: shooter.facing,
@@ -411,7 +409,7 @@ fn default_voxel_turns_per_tick_and_zero_override_is_immediate() {
 fn subframe_body_turn_uses_cached_sprites_without_rotating_turret() {
     let compiled = compile_ini(
         "practice",
-        "[Entity:Scout]\n[Entity:Tank]\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n",
+        "[Entity:Scout]\n[Entity:Tank]\nAbilities=Gun\n[Ability:Gun]\n",
     )
     .unwrap();
     let text = INI.replace(

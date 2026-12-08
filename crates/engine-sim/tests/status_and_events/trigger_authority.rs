@@ -7,14 +7,13 @@ use engine_sim::{
 };
 
 #[test]
-fn weapon_charge_does_not_block_same_manual_ability_or_its_target_selection() {
+fn automatic_charge_and_manual_activation_share_busy_state_and_cost() {
     let ini = "\
 [Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
-[Entity:Shooter]\nAbilities=Shared\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Shared\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=5\n\
-[WeaponSlot:Gun]\nAbility=Shared\nSearchArea=Aim\n\
-[Ability:Shared]\nTriggerMode=Active\nChargeTime=10\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nCastSteps=Pick\n\
+[Ability:Shared]\nTriggerMode=Active,Auto\nSearchArea=Aim\nChargeTime=10\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_DealDamage(Target,10)\n";
     let (mut sim, symbols) = setup(ini);
     let ability = symbols.ability("Shared").unwrap();
@@ -27,8 +26,8 @@ fn weapon_charge_does_not_block_same_manual_ability_or_its_target_selection() {
     let ids: Vec<_> = sim.entities().collect();
     let weapon = sim.cast_sessions(ids[0])[0].id;
     let button = sim.observe_ability(HouseId(0), ids[0], ability).unwrap();
-    assert!(!button.busy);
-    assert!(button.cast.is_none());
+    assert!(button.busy);
+    assert_eq!(button.cast, Some(weapon));
     let request = Command::RequestAbility {
         house: HouseId(0),
         caster: ids[0],
@@ -37,14 +36,21 @@ fn weapon_charge_does_not_block_same_manual_ability_or_its_target_selection() {
     let (_, manual) = sim
         .step_with_ability_receipt(std::slice::from_ref(&request))
         .unwrap();
-    let Some(OperationId::EntityCast { cast: manual, .. }) = manual else {
-        panic!("manual ability must be admitted while weapon charges")
-    };
-    assert_ne!(manual, weapon);
-    assert_eq!(sim.cast_sessions(ids[0]).len(), 2);
-    let button = sim.observe_ability(HouseId(0), ids[0], ability).unwrap();
-    assert!(button.busy);
-    assert_eq!(button.cast, Some(manual));
+    assert!(manual.is_none());
+    assert_eq!(sim.cast_sessions(ids[0]).len(), 1);
+    assert!(
+        sim.ability_diagnostics()
+            .iter()
+            .any(|d| d.kind == AbilityDiagnosticKind::Busy)
+    );
+    for _ in 0..15 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.health(ids[1]), Some((90, 100)));
+    assert_eq!(
+        sim.counter(ScopeTarget::House(HouseId(0)), wallet),
+        Some(90)
+    );
     assert!(
         sim.step_with_ability_receipt(&[request])
             .unwrap()
@@ -54,31 +60,7 @@ fn weapon_charge_does_not_block_same_manual_ability_or_its_target_selection() {
     assert!(
         sim.ability_diagnostics()
             .iter()
-            .any(|d| d.kind == AbilityDiagnosticKind::Busy)
-    );
-    for _ in 0..15 {
-        if sim
-            .cast_session(ids[0], manual)
-            .is_some_and(|s| s.phase == CastPhase::WaitingForTarget)
-        {
-            break;
-        }
-        sim.step(&[]).unwrap();
-    }
-    sim.step(&[Command::SelectAbilityTarget {
-        house: HouseId(0),
-        caster: ids[0],
-        cast: manual,
-        target: AbilityTarget::Entity(ids[1]),
-    }])
-    .unwrap();
-    for _ in 0..5 {
-        sim.step(&[]).unwrap();
-    }
-    assert_eq!(sim.health(ids[1]), Some((80, 100)));
-    assert_eq!(
-        sim.counter(ScopeTarget::House(HouseId(0)), wallet),
-        Some(80)
+            .any(|d| d.kind == AbilityDiagnosticKind::Cooldown)
     );
 }
 
@@ -100,31 +82,25 @@ fn automatic_casts_reject_manual_targets_but_accept_hold_and_cancel() {
         } else {
             "Disable"
         };
-        let weapons = if entry == "weapon" {
-            "Weapons.Slots=Gun\n"
+        let search = if entry == "weapon" {
+            "SearchArea=Aim\n"
         } else {
             ""
-        };
-        let mounted = if entry == "weapon" {
-            ""
-        } else {
-            "Abilities=Shared\n"
         };
         let ini = format!(
             "\
 [Tag:Enabled]\n[Tag:Candidate]\n[Tag:Chosen]\n\
 [Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Entity:Actor]\n{mounted}Counters=Switch\nTags=Enabled\nEvents={events}\n{weapons}\
+[Entity:Actor]\nAbilities=Shared\nCounters=Switch\nTags=Enabled\nEvents={events}\n\
 [Entity:Target]\n\
 [Entity:Enemy]\nVitality.MaxHP=100\n\
 [Event:Disable]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Enabled,false)\n\
 [Event:Start]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Shared)\n\
 [SearchArea:Find]\nRadius=5\nIndexTag=Candidate\n\
 [SearchArea:Aim]\nRadius=5\n\
-[WeaponSlot:Gun]\nAbility=Shared\nSearchArea=Aim\n\
 [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
-[Ability:Shared]\n{trigger}{queue}ChargeTime=3\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(10)\nCastSteps=Pick\n\
+[Ability:Shared]\n{trigger}{queue}{search}ChargeTime=3\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nAutoSearchArea=Find\nEffects=Eff_SetTag(Target,Chosen,true)\n"
         );
         let (mut sim, symbols) = setup(&ini);

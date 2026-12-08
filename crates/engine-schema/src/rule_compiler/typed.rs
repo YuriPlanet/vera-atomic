@@ -30,7 +30,6 @@ ids!(
     AbilityId,
     FilterId,
     SearchAreaId,
-    WeaponSlotId,
     UiBindingId,
     CastStepId,
     DataLinkId,
@@ -415,10 +414,14 @@ pub struct AbilityCost {
     pub counter: CounterId,
     pub amount: i64,
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AbilityDef {
     pub trigger_mode: Option<TriggerMode>,
     pub start_conditions: Vec<ConditionOp>,
+    pub search_area: Option<SearchAreaId>,
+    pub select_conditions: Vec<ConditionOp>,
+    pub burst: u16,
+    pub burst_delay: u32,
     pub target_filter: Option<FilterId>,
     pub cooldown: Option<i64>,
     pub effects: Vec<EffectOp>,
@@ -431,6 +434,29 @@ pub struct AbilityDef {
     pub eject_effect: Vec<EffectOp>,
     pub data_links: Vec<DataLinkId>,
 }
+impl Default for AbilityDef {
+    fn default() -> Self {
+        Self {
+            trigger_mode: None,
+            start_conditions: Vec::new(),
+            search_area: None,
+            select_conditions: Vec::new(),
+            burst: 1,
+            burst_delay: 0,
+            target_filter: None,
+            cooldown: None,
+            effects: Vec::new(),
+            charge_time: None,
+            cost_mode: None,
+            cost: None,
+            cast_steps: Vec::new(),
+            queue_manager: None,
+            produce_entity: None,
+            eject_effect: Vec::new(),
+            data_links: Vec::new(),
+        }
+    }
+}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FilterDef {
     pub allow_relation: Vec<Relation>,
@@ -440,27 +466,6 @@ pub struct FilterDef {
 }
 mod area;
 pub use area::{AreaLayer, AreaPriorityDef, AreaShape, AreaSort, SearchAreaDef};
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WeaponSlotDef {
-    pub search_area: Option<SearchAreaDef>,
-    pub ability: Option<AbilityId>,
-    pub select_conditions: Vec<ConditionOp>,
-    pub target_filter: Option<FilterId>,
-    pub burst: u16,
-    pub burst_delay: u32,
-}
-impl Default for WeaponSlotDef {
-    fn default() -> Self {
-        Self {
-            search_area: None,
-            ability: None,
-            select_conditions: Vec::new(),
-            target_filter: None,
-            burst: 1,
-            burst_delay: 0,
-        }
-    }
-}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiBindingDef {
     pub source: Option<SourceOp>,
@@ -643,7 +648,6 @@ pub struct TypedTables {
     pub filters: Vec<FilterDef>,
     pub search_areas: Vec<SearchAreaDef>,
     pub area_priorities: Vec<AreaPriorityDef>,
-    pub weapon_slots: Vec<WeaponSlotDef>,
     pub ui_bindings: Vec<UiBindingDef>,
     pub cast_steps: Vec<CastStepDef>,
     pub data_links: Vec<DataLinkDef>,

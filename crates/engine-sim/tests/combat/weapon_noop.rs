@@ -12,12 +12,11 @@ fn charged_empty_weapon_effect_refunds_and_does_not_fire_or_cool_down() {
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Score]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\nCounters=Switch,Score\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode={mode}\nCost=Ammo(30)\nEffects=Eff_AddCounter(Target,Score,Counter(Target,Switch))\n"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode={mode}\nCost=Ammo(30)\nEffects=Eff_AddCounter(Target,Score,Counter(Target,Switch))\n"
         );
         let (mut sim, symbols) = setup(&ini);
         let shooter = symbols.template("Shooter").unwrap();
@@ -62,17 +61,15 @@ fn charged_empty_weapon_effect_refunds_and_does_not_fire_or_cool_down() {
 
 #[test]
 fn empty_intermediate_weapon_stage_can_advance_to_a_real_effect() {
-    let ini = "\
-[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+    let ini = "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Score]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\nCounters=Switch,Score\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\nCastSteps=Empty,Damage\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\nCastSteps=Empty,Damage\n\
 [CastStep:Empty]\nInput=Entity\nEffects=Eff_AddCounter(Target,Score,Counter(Target,Switch))\n\
 [CastStep:Damage]\nInput=Entity\nEffects=Eff_DealDamage(Target,10)\n";
     let (mut sim, symbols) = setup(ini);
@@ -96,17 +93,15 @@ fn empty_intermediate_weapon_stage_can_advance_to_a_real_effect() {
 
 #[test]
 fn pay_on_cast_waits_before_gameplay_then_empty_final_stage_fires_once() {
-    let ini = "\
-[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
+    let ini = "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Score]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\nCounters=Switch,Score\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\nCastSteps=Damage,Empty\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\nCastSteps=Damage,Empty\n\
 [CastStep:Damage]\nInput=Entity\nEffects=Eff_DealDamage(Target,10)\n\
 [CastStep:Empty]\nInput=Entity\nEffects=Eff_AddCounter(Target,Score,Counter(Target,Switch))\n";
     let (mut sim, symbols) = setup(ini);
@@ -156,15 +151,13 @@ fn pay_on_cast_waits_before_gameplay_then_empty_final_stage_fires_once() {
 
 #[test]
 fn payment_wait_is_checked_before_same_wallet_gameplay_debit() {
-    let ini = "\
-[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=5\n\
+    let ini = "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=5\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(10)\nCastSteps=Commit\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(10)\nCastSteps=Commit\n\
 [CastStep:Commit]\nInput=Entity\nEffects=Eff_AddCounter(OwnerHouse,Ammo,-1)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
@@ -199,18 +192,16 @@ fn payment_wait_is_checked_before_same_wallet_gameplay_debit() {
 fn charged_repeated_tag_write_refunds_and_does_not_begin_cooldown() {
     for mode in ["Prepay", "DuringCharge"] {
         let ini = format!(
-            "\
-[Tag:Marked]\n\
+            "[Tag:Marked]\n\
 [Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\nCounters=Switch\nTags=Marked\nEvents=Clear\n\
 [Event:Clear]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Marked,false)\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode={mode}\nCost=Ammo(30)\nEffects=Eff_SetTag(Target,Marked,true)\n"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode={mode}\nCost=Ammo(30)\nEffects=Eff_SetTag(Target,Marked,true)\n"
         );
         let (mut sim, symbols) = setup(&ini);
         sim.step(&[

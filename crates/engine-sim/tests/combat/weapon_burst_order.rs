@@ -6,15 +6,13 @@ use engine_sim::{HouseId, ScopeTarget};
 
 fn scenario(hp: u32) -> String {
     format!(
-        "\
-[Tag:Victim]\n\
+        "[Tag:Victim]\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nTags=Victim\nVitality.MaxHP={hp}\n\
 [Event:Fired]\nEvent=OnFire\nCondition=Cond_HasTag(Target,Victim)\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=5\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\nBurst=2\nBurstDelay=1\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=0\nEffects=Eff_DealDamage(Target,10)\n"
+[Ability:Shot]\nSearchArea=Aim\nBurst=2\nBurstDelay=1\nTriggerMode=Auto\nCooldown=0\nEffects=Eff_DealDamage(Target,10)\n"
     )
 }
 

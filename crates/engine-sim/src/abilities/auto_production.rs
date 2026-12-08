@@ -134,6 +134,7 @@ impl AutoProduction {
                         let def = &rules.abilities[id.0 as usize];
                         def.trigger_mode.is_some_and(TriggerMode::allows_auto)
                             && def.queue_manager.is_some()
+                            && def.search_area.is_none()
                     })
                     .collect();
                 abilities.sort_unstable();
@@ -175,6 +176,7 @@ impl AutoProduction {
         for (index, ability) in rules.abilities.iter().enumerate() {
             if !ability.trigger_mode.is_some_and(TriggerMode::allows_auto)
                 || ability.queue_manager.is_none()
+                || ability.search_area.is_some()
             {
                 continue;
             }

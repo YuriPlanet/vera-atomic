@@ -54,6 +54,9 @@ pub(crate) struct OperationRecord {
     pub waiting_for_funds: bool,
     pub charge_complete: bool,
     pub charge_due: Option<u64>,
+    /// Remaining commits in this operation, including the current shot.
+    pub burst_remaining: u16,
+    pub next_shot_due: Option<u64>,
     pub refund_committed: bool,
 }
 
@@ -84,6 +87,8 @@ impl OperationRecord {
             waiting_for_funds: false,
             charge_complete: false,
             charge_due: None,
+            burst_remaining: 1,
+            next_shot_due: None,
             refund_committed: false,
         }
     }
@@ -192,7 +197,9 @@ impl OperationStore {
         if slot.owners == 1 {
             self.payers
                 .unregister(handle, slot.record.expect("live operation").payer);
-            let cast = self.casts.remove(handle);
+            let cast = self
+                .casts
+                .remove(handle, slot.record.expect("live operation").ability);
             debug_assert!(cast.is_none());
         }
         let slot = &mut self.slots[handle.slot as usize];
@@ -309,6 +316,8 @@ impl OperationStore {
             h.u8(record.waiting_for_funds as u8);
             h.u8(record.charge_complete as u8);
             h.u64(record.charge_due.unwrap_or(u64::MAX));
+            h.u32(u32::from(record.burst_remaining));
+            h.u64(record.next_shot_due.unwrap_or(u64::MAX));
             h.u8(record.refund_committed as u8);
         }
         h.u64(self.free.len() as u64);

@@ -167,7 +167,7 @@ fn binds_names_without_changing_rules_and_preserves_alpha_priority() {
 }
 
 #[test]
-fn shot_flh_uses_committed_pose_facing_and_logical_slot() {
+fn shot_flh_uses_committed_pose_facing_and_ability() {
     let c = rules();
     let config = VisualConfig::compile(
         "v",
@@ -177,13 +177,11 @@ fn shot_flh_uses_committed_pose_facing_and_logical_slot() {
     )
     .unwrap();
     let template = c.symbols.template("Tank").unwrap().0;
-    let weapon_slot = c.rules.templates()[template as usize].weapon_slots[0].0;
+    let ability = c.rules.templates()[template as usize].abilities[0].0;
     let cue = |facing| CueKind::WeaponFired {
         source: Handle(4),
         source_template: template,
-        weapon_slot,
-        weapon_index: 0,
-        ability: 0,
+        ability,
         source_pose: Pose {
             position: Point {
                 x: 3_i64 << 32,
@@ -238,6 +236,49 @@ fn shot_flh_uses_committed_pose_facing_and_logical_slot() {
             z: (5_i64 << 32) + (1_i64 << 30)
         })
     );
+}
+
+#[test]
+fn ability_bindings_select_independent_muzzles_and_beams() {
+    let c = engine_schema::compile_ini("rules.ini", "[Entity:Tank]\nAbilities=GunA,GunB\n[Entity:Other]\nAbilities=Elsewhere\n[Ability:GunA]\n[Ability:GunB]\n[Ability:Elsewhere]\n").unwrap();
+    let ini = "[Visual:Tank]\nKind=SHP\nImage=x.shp\nPalette=x.pal\nFireFLH.GunA=256,0,0\nFireFLH.GunB=512,0,0\nFireBeam.GunB=yes\n";
+    let config = VisualConfig::compile("visual.ini", ini, &c.rules, &c.symbols).unwrap();
+    let pose = Pose {
+        position: Point { x: 0, y: 0, z: 0 },
+        layer: Layer::Ground,
+        surface_id: 0,
+    };
+    let cue = |ability| CueKind::WeaponFired {
+        source: Handle(1),
+        source_template: c.symbols.template("Tank").unwrap().0,
+        ability,
+        source_pose: pose,
+        facing: 0,
+        target: None,
+        aim: pose,
+    };
+    let a = cue(c.symbols.ability("GunA").unwrap().0);
+    let b = cue(c.symbols.ability("GunB").unwrap().0);
+    assert_eq!(config.muzzle(&a).unwrap().x, 1_i64 << 32);
+    assert_eq!(config.muzzle(&b).unwrap().x, 2_i64 << 32);
+    assert!(!config.is_beam(&a));
+    assert!(config.is_beam(&b));
+    for key in [
+        "FireFLH.Elsewhere=1,2,3",
+        "FireBeam.Elsewhere=yes",
+        "FireFLH.Missing=1,2,3",
+    ] {
+        assert!(
+            VisualConfig::compile(
+                "bad.ini",
+                &format!("[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\n{key}\n"),
+                &c.rules,
+                &c.symbols
+            )
+            .is_err(),
+            "{key}"
+        );
+    }
 }
 
 #[test]

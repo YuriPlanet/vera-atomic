@@ -190,9 +190,7 @@ impl Pool {
         }
         for cue in cues {
             let key = match cue.kind {
-                CueKind::WeaponFired { weapon_slot, .. } => {
-                    (AnimationTrigger::WeaponFired, weapon_slot)
-                }
+                CueKind::WeaponFired { ability, .. } => (AnimationTrigger::WeaponFired, ability),
                 CueKind::ProjectileArrived { template, .. } => {
                     (AnimationTrigger::ProjectileArrived, template)
                 }
@@ -209,11 +207,11 @@ impl Pool {
                 let (point, owner) = match cue.kind {
                     CueKind::WeaponFired {
                         source,
-                        weapon_slot,
+                        ability,
                         source_pose,
                         ..
                     } if binding.trigger == AnimationTrigger::WeaponFired
-                        && weapon_slot == binding.subject
+                        && ability == binding.subject
                         && in_bounds(bounds, source_pose.position) =>
                     {
                         (

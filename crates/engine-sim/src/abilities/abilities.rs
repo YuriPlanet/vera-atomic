@@ -59,6 +59,7 @@ pub enum AbilityDiagnosticKind {
     NotOwner,
     NotMounted,
     Unsupported,
+    Disabled,
     Busy,
     Cooldown,
     StartCondition,
@@ -117,6 +118,8 @@ pub(crate) struct Session {
     pub(crate) caster_index: usize,
     stage: u16,
     selection: Option<Selection>,
+    /// Authored selections from the first shot, reused and revalidated for bursts.
+    burst_inputs: Vec<(u16, Selection)>,
     previous_cell: Option<CellCoord>,
     weapon_effectful: bool,
     captured: CapturedGroup,
@@ -137,6 +140,7 @@ impl Session {
             caster_index: self.caster_index,
             stage: self.stage,
             selection: self.selection,
+            burst_inputs: Vec::new(),
             previous_cell: self.previous_cell,
             weapon_effectful: self.weapon_effectful,
             captured: Vec::new(),
@@ -209,7 +213,7 @@ impl Sim {
         )
     }
 
-    fn remove_cast_ready(&mut self, operation: OperationHandle) {
+    pub(crate) fn remove_cast_ready(&mut self, operation: OperationHandle) {
         let store = &self.operation_store;
         self.abilities
             .ready
@@ -284,6 +288,43 @@ impl Sim {
         self.abilities.work = AbilityWork::default();
         self.abilities.charge_started = false;
     }
+
+    /// A target-acquiring ability shares its in-flight operation across triggers.
+    pub(crate) fn ability_in_flight(&self, caster: SlotHandle, ability: AbilityId) -> bool {
+        self.weapon_operation(caster, ability).is_some()
+            || self
+                .operation_store
+                .casts
+                .iter_caster(caster)
+                .any(|op| self.operation_store.record(op).ability == ability)
+    }
+
+    pub(crate) fn ability_in_flight_bounded(
+        &self,
+        caster: SlotHandle,
+        ability: AbilityId,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        crate::spatial::spend(budget)?;
+        if self.weapon_operation(caster, ability).is_some() {
+            return Ok(true);
+        }
+        let mut found = false;
+        for op in self.operation_store.casts.iter_caster(caster) {
+            crate::spatial::spend(budget)?;
+            if self.operation_store.record(op).ability == ability {
+                found = true;
+            }
+        }
+        Ok(found)
+    }
+
+    pub(crate) fn targeted_ability_disabled(&self, caster: SlotHandle, ability: AbilityId) -> bool {
+        self.rules.abilities[ability.0 as usize]
+            .search_area
+            .is_some()
+            && self.combined_modifier(caster, engine_schema::ModifierKind::AttackSpeed) == 0
+    }
     pub(crate) fn request_active_ability(
         &mut self,
         house: HouseId,
@@ -322,10 +363,22 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return None;
         }
-        if self.operation_store.casts.iter_caster(caster).any(|op| {
-            let record = self.operation_store.record(op);
-            record.queue.is_none() && !record.trigger.is_automatic() && record.ability == ability
-        }) {
+        if !def.select_conditions.is_empty() && self.weapons.first_input_step(ability).is_none() {
+            self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
+            return None;
+        }
+        if self.targeted_ability_disabled(caster, ability) {
+            self.abilities.reject(AbilityDiagnosticKind::Disabled);
+            return None;
+        }
+        if (def.search_area.is_some() && self.ability_in_flight(caster, ability))
+            || self.operation_store.casts.iter_caster(caster).any(|op| {
+                let record = self.operation_store.record(op);
+                record.queue.is_none()
+                    && !record.trigger.is_automatic()
+                    && record.ability == ability
+            })
+        {
             self.abilities.reject(AbilityDiagnosticKind::Busy);
             return None;
         }

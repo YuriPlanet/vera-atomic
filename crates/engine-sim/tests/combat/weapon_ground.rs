@@ -10,15 +10,15 @@ fn shot(extra: &str) -> String {
         "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=50\n\
 [Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Tag:Candidate]\n[Tag:Marked]\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Tag:Candidate]\n\
+[Tag:Marked]\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Child]\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Candidate\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=6\n\
 [SearchArea:Candidates]\nRadius=6\nIndexTag=Candidate\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\n{extra}"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\n{extra}"
     )
 }
 

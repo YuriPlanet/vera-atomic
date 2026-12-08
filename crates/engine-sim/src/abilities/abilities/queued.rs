@@ -24,7 +24,14 @@ impl Sim {
         if self.operation_store.casts.get(operation).is_some() {
             return Err(AbilityDiagnosticKind::Busy);
         }
-        if record.trigger.weapon().is_none() && self.ability_cooldown_due(caster, ability).is_some()
+        let targeted = self.rules.abilities[ability.0 as usize]
+            .search_area
+            .is_some();
+        if targeted && self.operation_store.casts.has_ability(caster, ability) {
+            return Err(AbilityDiagnosticKind::Busy);
+        }
+        if (targeted || record.trigger.weapon().is_none())
+            && self.ability_cooldown_due(caster, ability).is_some()
         {
             return Err(AbilityDiagnosticKind::Cooldown);
         }
@@ -95,7 +102,12 @@ impl Sim {
     }
 
     pub(crate) fn queued_cast_available(&self, caster: SlotHandle, ability: AbilityId) -> bool {
-        self.is_spatial(caster) && self.ability_cooldown_due(caster, ability).is_none()
+        self.is_spatial(caster)
+            && self.ability_cooldown_due(caster, ability).is_none()
+            && (self.rules.abilities[ability.0 as usize]
+                .search_area
+                .is_none()
+                || !self.operation_store.casts.has_ability(caster, ability))
     }
 
     pub(crate) fn complete_queued_birth_before_notify(&mut self, caster: SlotHandle, cast: CastId) {
@@ -105,13 +117,7 @@ impl Sim {
         let Some(queued) = self.operation_store.record(operation).queue else {
             return;
         };
-        if self
-            .operation_store
-            .record(operation)
-            .trigger
-            .weapon()
-            .is_some_and(|weapon| weapon.burst_remaining > 1)
-        {
+        if self.operation_store.record(operation).burst_remaining > 1 {
             return;
         }
         if self.finish_queued_cast(queued.lane, queued.id, caster, true, false) {

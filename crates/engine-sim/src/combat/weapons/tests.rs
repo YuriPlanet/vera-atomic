@@ -6,21 +6,21 @@ use engine_map::TerrainCell;
 use engine_schema::compile_ini;
 
 const RULES: &str = "\
-[Entity:Tower]\nWeapons.Slots=Gun\n\
+[Entity:Tower]\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [Entity:Worker]\n\
 [SearchArea:Range]\nRadius=8\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
+[Ability:Fire]\nSearchArea=Range\n\
+TriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
 
 #[test]
 fn fog_detector_budget_defers_fire_without_clearing_the_order() {
     let rules = "[FogOfWar]\nEnabled=yes\n[Tag:Hidden]\n[Tag:Detector]\n\
-[Entity:Tower]\nWeapons.Slots=Gun\n[Entity:Decoy]\nTags=Detector\nOccupiesCell=no\n\
+[Entity:Tower]\nAbilities=Fire\n[Entity:Decoy]\nTags=Detector\nOccupiesCell=no\n\
 [Entity:Sensor]\nTags=Detector\nOccupiesCell=no\nVision.Radius=2\nVisibility.DetectorArea=Detection\n\
 [Entity:Victim]\nOccupiesCell=no\nVitality.MaxHP=100\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
 [SearchArea:Detection]\nRadius=2\n[SearchArea:Range]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
     let compiled = compile_ini("fog-weapon-budget.ini", rules).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
@@ -99,13 +99,13 @@ fn fog_detector_budget_defers_fire_without_clearing_the_order() {
 #[test]
 fn empty_burst_effect_releases_the_slot_but_keeps_the_live_target() {
     let rules = "\
-[Entity:Tower]\nWeapons.Slots=Gun\n\
+[Entity:Tower]\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nEvents=Injury\n\
 [Entity:Worker]\n\
 [Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,10)\n\
 [SearchArea:Range]\nRadius=8\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\nBurst=3\nBurstDelay=2\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_Heal(Target,10)\n";
+[Ability:Fire]\nSearchArea=Range\nBurst=3\nBurstDelay=2\n\
+TriggerMode=Auto\nCooldown=3\nEffects=Eff_Heal(Target,10)\n";
     let sequence_rules = rules.replace(
         "Effects=Eff_Heal(Target,10)",
         "Effects=Healing\n[Effect:Healing]\nSequence=Heal\n[Effect:Heal]\nOp=Eff_Heal(Target,10)",
@@ -114,12 +114,12 @@ fn empty_burst_effect_releases_the_slot_but_keeps_the_live_target() {
         let (mut sim, ids) = setup(input, false);
         let tower = sim.registry.get(ids[0]).unwrap();
         assert_eq!(sim.health(ids[1]), Some((100, 100)));
-        assert!(sim.weapon_operation(tower, 0).is_some());
+        assert!(sim.weapon_operation(tower, AbilityId(0)).is_some());
         sim.step(&[]).unwrap();
         sim.step(&[]).unwrap();
         assert_eq!(sim.health(ids[1]), Some((100, 100)));
         assert!(sim.is_alive_slot(sim.registry.get(ids[1]).unwrap()));
-        assert!(sim.weapon_operation(tower, 0).is_none());
+        assert!(sim.weapon_operation(tower, AbilityId(0)).is_none());
     }
 }
 
@@ -312,4 +312,74 @@ fn ordered_attack_still_respects_explicit_weapon_filters() {
         sim.step(&[]).unwrap();
     }
     assert_eq!(sim.health(ids[1]), Some((100, 100)));
+}
+
+#[test]
+fn burst_bounds_match_ini_and_runtime_validation() {
+    let ini = RULES.replace(
+        "SearchArea=Range\nTriggerMode",
+        "SearchArea=Range\nBurst=256\nBurstDelay=1\nTriggerMode",
+    );
+    let compiled = compile_ini("burst-limit.ini", &ini).unwrap();
+    let entity = compiled.symbols.template("Tower").unwrap();
+    assert!(supported(
+        &compiled.rules,
+        &compiled.rules.entities[entity.0 as usize],
+        true
+    ));
+    assert!(compile_ini("burst-limit.ini", &ini.replace("Burst=256", "Burst=257")).is_err());
+}
+
+#[test]
+fn many_zero_charge_bursts_fire_on_the_first_frame() {
+    let ini = "\
+[Entity:Shooter]\nOccupiesCell=no\nAbilities=Fire\n\
+[Entity:Victim]\nOccupiesCell=no\nVitality.MaxHP=1000\n\
+[SearchArea:Range]\nRadius=4\n\
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nBurst=2\nBurstDelay=2\nEffects=Eff_DealDamage(Target,1)\n";
+    let compiled = compile_ini("burst-scale.ini", ini).unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..3)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            land_type: 0,
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 1,
+                alliance: 1,
+            },
+        ],
+        map,
+    )
+    .unwrap();
+    let spawn = |name, house, x| Command::Spawn {
+        template: compiled.symbols.template(name).unwrap(),
+        house: HouseId(house),
+        position: Position::at_cell_center(CellCoord { x, y: 0 }),
+    };
+    let mut commands = vec![spawn("Victim", 1, 2)];
+    commands.extend((0..64).map(|_| spawn("Shooter", 0, 0)));
+    sim.step(&commands).unwrap();
+    let victim = sim.entities().next().unwrap();
+    assert_eq!(sim.health(victim), Some((936, 1000)));
+    assert!(sim.weapon_diagnostics().is_empty());
 }

@@ -102,10 +102,10 @@ fn aliased_house_tag_initializes_storage_and_isolates_houses() {
 #[test]
 fn ability_and_damage_hooks_share_aliases_and_preserve_source_and_target() {
     let ini = "[Tag:Marked]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=9\nInitial=0\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nEvents=Hurt\n\
-[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Shot\n\
+[SearchArea:Acquisition]\nRadius=8\n\
+[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Shot\n\
 [Effect:Shot]\nOp=ShotLeaf\n[Effect:ShotLeaf]\nOp=Eff_DealDamage(Target,20)\n\
 [Event:Hurt]\nEvent=OnPostTakeDamage\nEffect=MarkSource,CountTarget\n\
 [Effect:MarkSource]\nOp=Eff_SetTag(Source,Marked,true)\n\
@@ -251,10 +251,10 @@ fn unordered_false_conditions_exhaust_effect_work_and_discard_the_whole_bucket()
 fn ability_exceeding_effect_work_with_direct_leaves_rejects_the_entire_shot() {
     use engine_sim::WeaponDiagnosticKind;
 
-    let mut ini = "[Tag:Marked]\n[Entity:Shooter]\nWeapons.Slots=Gun\n\
+    let mut ini = "[Tag:Marked]\n[Entity:Shooter]\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\n[SearchArea:Acquisition]\nRadius=1\n\
-[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects="
+\
+[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=100\nEffects="
         .to_owned();
     ini.push_str(&"Eff_SetTag(Target,Marked,true),".repeat(MAX_FRAME_EFFECT_WORK));
     ini.push_str("Eff_DealDamage(Target,20)\n");
@@ -316,7 +316,7 @@ Effect=Eff_SetCounter(Self,Charge,0),Eff_SetDamage(0),Eff_SignalAfter(Self,Pulse
 fn automatic_reference_limit_matches_the_event_executor() {
     fn input(nodes: usize) -> String {
         let mut ini = String::from(
-            "[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\n[SearchArea:Acquisition]\nRadius=1\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=E0000\n",
+            "[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n[Entity:Victim]\nVitality.MaxHP=100\n[SearchArea:Acquisition]\nRadius=1\n[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=100\nEffects=E0000\n",
         );
         for i in 0..nodes {
             let op = if i + 1 == nodes {
@@ -365,10 +365,10 @@ fn automatic_reference_limit_matches_the_event_executor() {
 fn automatic_weapon_sequence_settles_hit_and_derived_events_before_area_followup() {
     let ini = "[Tag:Marked]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=9\nInitial=0\n\
 [Counter:Observed]\nScope=Entity\nMin=0\nMax=9\nInitial=0\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nEvents=Hurt\n[Entity:Bystander]\nVitality.MaxHP=100\n\
-[SearchArea:Acquisition]\nRadius=3\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Shot\n\
+[SearchArea:Acquisition]\nRadius=3\n\
+[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Shot\n\
 [Status:Resistant]\nModifiers=DamageTaken(0.5)\n\
 [Effect:Shot]\nSequence=First,After\n[Effect:First]\nSet=Grant,Hit\n\
 [Effect:Grant]\nOp=Eff_ApplyStatus(Target,Resistant)\n[Effect:Hit]\nOp=Eff_DealDamage(Target,20)\n\
@@ -410,13 +410,13 @@ fn automatic_weapon_sequence_settles_hit_and_derived_events_before_area_followup
 fn weapon_sequence_retries_when_its_first_set_cannot_fit_entity_capacity() {
     use engine_sim::{MAX_ENTITIES, WeaponDiagnosticKind};
 
-    let ini = "[Tag:Marked]\n[Entity:Shooter]\nWeapons.Slots=Gun\n\
+    let ini = "[Tag:Marked]\n[Entity:Shooter]\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\n[Entity:Scenery]\n\
 [Entity:Bolt]\nLocomotor=Flight\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
 [Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
-[SearchArea:Acquisition]\nRadius=1\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Staged\n\
+[SearchArea:Acquisition]\nRadius=1\n\
+[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Staged\n\
 [Effect:Staged]\nSequence=Shot\n\
 [Effect:Shot]\nSet=Launch,FireAgain,Mark\n\
 [Effect:Launch]\nOp=Eff_SpawnEntity(Bolt)\n[Effect:FireAgain]\nOp=Launch\n\
@@ -468,13 +468,13 @@ fn weapon_sequence_retries_when_its_first_set_cannot_fit_entity_capacity() {
 #[test]
 fn newly_launched_projectile_validates_status_after_the_entire_bucket_commits() {
     let ini = "[Counter:Ready]\nScope=Global\nMin=0\nMax=1\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\n\
+[Entity:Shooter]\nAbilities=Fire\n[Entity:Victim]\nVitality.MaxHP=100\n\
 [Entity:Bolt]\nLocomotor=Flight\nStatuses=Mounted\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
 [Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [Status:Mounted]\nRemoveValidator=Keep\n[Condition:Keep]\nOp=Cond_CounterGTE(Global,Ready,1)\n\
-[SearchArea:Acquisition]\nRadius=1\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Bolt),Eff_AddCounter(Global,Ready,1)\n";
+[SearchArea:Acquisition]\nRadius=1\n\
+[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Bolt),Eff_AddCounter(Global,Ready,1)\n";
     let c = compile_ini("weapon-status-birth.ini", ini).unwrap();
     let mut sim = Sim::try_new_on_map(c.rules, houses(), map()).unwrap();
     let commands: Vec<_> = [("Shooter", 0, 0), ("Victim", 1, 1)]
@@ -502,10 +502,10 @@ fn newly_launched_projectile_validates_status_after_the_entire_bucket_commits() 
 #[test]
 fn automatic_ability_timer_guard_reads_the_shared_trigger_count() {
     let ini = "[Tag:PulseSeen]\n[Tag:Marked]\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Start,Pulse,Outcome\n\
+[Entity:Shooter]\nAbilities=Fire\nEvents=Start,Pulse,Outcome\n\
 [Entity:Victim]\nVitality.MaxHP=100\n[SearchArea:Acquisition]\nRadius=1\n\
-[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_SignalAfterIf(Self,Outcome,1,Triggered)\n\
+\
+[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_SignalAfterIf(Self,Outcome,1,Triggered)\n\
 [Condition:Triggered]\nOp=Cond_TriggeredTimesGTE(Self,Pulse,1)\n\
 [Event:Start]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Pulse,1)\n\
 [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_SetTag(Self,PulseSeen,true)\n\

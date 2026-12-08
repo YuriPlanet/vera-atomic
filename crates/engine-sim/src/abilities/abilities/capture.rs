@@ -46,6 +46,50 @@ impl Sim {
 }
 
 impl Sim {
+    /// The first input binds a non-weapon request's acquisition target. Later
+    /// stages are independent authored selections and keep their own filters.
+    pub(super) fn first_acquisition_input(
+        &self,
+        session: &Session,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let record = self.operation_store.record(session.operation);
+        let ability = &self.rules.abilities[record.ability.0 as usize];
+        if record.trigger.weapon().is_some()
+            || (ability.search_area.is_none() && ability.select_conditions.is_empty())
+        {
+            return Ok(false);
+        }
+        crate::spatial::spend(budget)?;
+        Ok(self.weapons.first_input_step(record.ability) == Some(session.stage as usize))
+    }
+
+    pub(super) fn acquisition_conditions(
+        &self,
+        session: &Session,
+        event: Event,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let id = self.operation_store.record(session.operation).ability;
+        let ability = &self.rules.abilities[id.0 as usize];
+        if ability.search_area.is_some() {
+            self.ability_selected_target_valid(
+                session.caster,
+                id,
+                event.target,
+                event.target_cell,
+                budget,
+            )
+        } else {
+            for &condition in &ability.select_conditions {
+                if !self.target_condition(event, condition, budget)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+    }
+
     pub(super) fn capture_for_step(
         &mut self,
         session: &Session,
@@ -66,10 +110,26 @@ impl Sim {
                     .initiator_house,
             ),
             target: selection.entity,
-            target_cell: None,
+            target_cell: Some(selection.cell),
             depth: 0,
             sequence_parent: None,
         };
+        let mut acquisition_budget = self.area_work_remaining;
+        let acquisition = self
+            .first_acquisition_input(session, &mut acquisition_budget)
+            .and_then(|first| {
+                if first {
+                    self.acquisition_conditions(session, event, &mut acquisition_budget)
+                } else {
+                    Ok(true)
+                }
+            });
+        self.area_work_remaining = acquisition_budget;
+        match acquisition {
+            Ok(true) => {}
+            Ok(false) => return Err(AbilityDiagnosticKind::InvalidTarget),
+            Err(()) => return Err(AbilityDiagnosticKind::CaptureBudget),
+        }
         if let Some(entity) = selection.entity {
             let house = self
                 .operation_store
@@ -230,6 +290,7 @@ mod tests {
             caster_index: 0,
             stage: 0,
             selection: None,
+            burst_inputs: Vec::new(),
             previous_cell: None,
             weapon_effectful: false,
             captured: Vec::new(),
@@ -253,6 +314,68 @@ mod tests {
                 )
             })
             .collect()
+    }
+    #[test]
+    fn in_flight_budget_is_independent_of_caster_cache_order() {
+        let rules = compile_ini("in-flight-budget.ini", "[Entity:Empty]\n")
+            .unwrap()
+            .rules;
+        let mut sim = Sim::new(rules, 1);
+        let caster = SlotHandle {
+            slot: 0,
+            generation: 1,
+        };
+        let mut handles = Vec::new();
+        for ability in [AbilityId(0), AbilityId(1)] {
+            let operation = sim.operation_store.insert(OperationRecord {
+                ability,
+                initiator_house: HouseId(0),
+                payer: None,
+                queue: None,
+                trigger: crate::operation_store::TriggerContext::Manual,
+                cost: None,
+                mode: CostMode::Prepay,
+                paid: 0,
+                clock: Some(WorkClock::new(0, 0, 1_i64 << 32)),
+                held: false,
+                waiting_for_funds: false,
+                charge_complete: true,
+                charge_due: None,
+                burst_remaining: 1,
+                next_shot_due: None,
+                refund_committed: false,
+            });
+            sim.operation_store
+                .casts
+                .insert(operation, session(caster, operation), ability);
+            handles.push(operation);
+        }
+        let query = |sim: &Sim, mut budget: usize| {
+            let result = sim.ability_in_flight_bounded(caster, AbilityId(0), &mut budget);
+            (result, budget)
+        };
+        let before = (query(&sim, 2), query(&sim, 3));
+        assert!(sim.operation_store.casts.has_ability(caster, AbilityId(0)));
+        assert!(sim.operation_store.casts.has_ability(caster, AbilityId(1)));
+        assert!(!sim.operation_store.casts.has_ability(
+            SlotHandle {
+                generation: 2,
+                ..caster
+            },
+            AbilityId(0)
+        ));
+        let first = sim
+            .operation_store
+            .casts
+            .remove(handles[0], AbilityId(0))
+            .unwrap();
+        assert!(!sim.operation_store.casts.has_ability(caster, AbilityId(0)));
+        sim.operation_store
+            .casts
+            .insert(handles[0], first, AbilityId(0));
+        assert!(sim.operation_store.casts.has_ability(caster, AbilityId(0)));
+        assert_eq!((query(&sim, 2), query(&sim, 3)), before);
+        assert_eq!(before, ((Err(()), 0), (Ok(true), 0)));
     }
     #[test]
     fn prepared_entity_target_is_rechecked_after_funds_wait() {
@@ -570,11 +693,13 @@ mod tests {
                 waiting_for_funds: false,
                 charge_complete: true,
                 charge_due: None,
+                burst_remaining: 1,
+                next_shot_due: None,
                 refund_committed: false,
             });
             sim.operation_store
                 .casts
-                .insert(operation, session(caster, operation));
+                .insert(operation, session(caster, operation), AbilityId(0));
             sim.set_cast_capture(operation, group(256)).unwrap();
             operations.push(operation);
         }

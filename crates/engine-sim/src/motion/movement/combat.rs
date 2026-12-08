@@ -311,10 +311,9 @@ impl Sim {
         self.set_combat_paused(entity, false);
         self.set_temporary_destination(entity, None);
         let unit = self.movement.units.get(entity.slot).expect("movement unit");
-        let armed = !self.rules.templates()
-            [self.entities.templates[entity.slot as usize].0 as usize]
-            .weapon_slots
-            .is_empty();
+        let armed = self
+            .weapons
+            .template_has_weapon(self.entities.templates[entity.slot as usize]);
         self.movement.combat.set(
             entity.slot as usize,
             unit.orders.front().is_some_and(|order| {

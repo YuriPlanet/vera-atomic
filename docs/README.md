@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> 当前格式：**Rules V37 / State Hash V48 / Replay V48**（V1-1A） · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> V1-1B 格式候选：**Rules V38 / State Hash V49 / Replay V49**（验收进行中） · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档按**「Mod 创作者 INI 说明书」**、**「引擎开发与架构参考」**与**「路线图与历史归档」**三层组织；所有配置字段均经源码静态校验，验收记录严格区分**静态编译**、**无头回放 / 规模采样**与**用户窗口手感**三类证据边界。
 
@@ -13,7 +13,7 @@
 | [01 · 上手、沙盒与规则分层](manual/01-quickstart.md) | 零编程定位、`$env:VERA_ASSET_ROOT` 与 `./scripts/play.ps1`、`yr-sandbox` 布局与专题场景、INI 分层与 `[#include]`、`F3`/`F5` 调试与排错 |
 | [02 · 泛对象、组件、作用域与地图](manual/02-entities-and-world.md) | `[Entity]` 组件与 `AutoNameTag`、`[Tag]` 5 级与 `[Counter]` 4 级作用域、容器/挂点/蓝图/变形/归属、`TileResource`/`CellQuery`/`CellPlacement`、`scene.ini` |
 | [03 · 移动器、寻路、桥梁与飞行](manual/03-movement-and-map.md) | `[Locomotor]` 地面与瞬移、`[Pathfinding]` 全参数表（含默认对齐参数）、`SubCellSlots`、`NavClearance`、`[SurfaceSpan]`/`[SurfaceLink]` 桥梁隧道、威胁图、`PassageRules`、三维 `Flight`/`Ballistic` 与 `Eff_ApplyImpulse` |
-| [04 · 战斗、伤害、状态与 ECA 全表](manual/04-combat-and-status.md) | `[Armor]`/`[Warhead]`/`[ElevationModel]`、`[WeaponSlot]`/`[SearchArea]`/`[Filter]`、8 步同步伤害管线、`[ValueExpr]`、`[Status]`、隐形反隐、`[TileEffect]` 与全部 `EventOp`/`ConditionOp`/`EffectOp` 速查表 |
+| [04 · 战斗、伤害、状态与 ECA 全表](manual/04-combat-and-status.md) | `[Armor]`/`[Warhead]`/`[ElevationModel]`、`[Ability]`/`[SearchArea]`/`[Filter]`、8 步同步伤害管线、`[ValueExpr]`、`[Status]`、隐形反隐、`[TileEffect]` 与全部 `EventOp`/`ConditionOp`/`EffectOp` 速查表 |
 | [05 · 泛技能、生产队列、经济与 AI](manual/05-abilities-and-econ.md) | `[Ability]`/`[CastStep]` 选点与研发、`[QueueManager]`（`Entity`/`House`）、`[DataLink]`（`Keep`/`Detach`/`Transfer`）、`RouteCycle` 采矿循环、胜负事件与 `[Commander]`/`[Order]` 遭遇战 AI |
 | [06 · 视觉、音频 EVA、UI 画布与操控](manual/06-visuals-audio-ui.md) | 原生素材发现、步兵动作、建筑状态槽、独立 SHP 动画与持续粒子、状态染色、体素姿态与残骸、`audio.ini` / EVA、INI 画布与侧栏、RTS 默认键位 |
 | [07 · `@Preset` 宏系统与配方手册](manual/07-presets-cookbook.md) | `@Preset`/`PresetSection`/`PresetBinding`/`PresetCompat` 语法、六大内置成品预设，以及雷达奖励/油井/工具箱/研发纯 INI 拼装范例 |

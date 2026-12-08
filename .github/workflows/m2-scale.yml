@@ -8,6 +8,11 @@ on:
         type: choice
         options: [default, objects, fog, m54]
         default: default
+      baseline:
+        description: Optional same-runner V1-1A performance baseline (m54 only)
+        type: choice
+        options: [none, 04dd17e355180eb1741e268ea20c5b423d03167f]
+        default: none
 
 jobs:
   scale:
@@ -19,6 +24,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Validate optional baseline
+        shell: pwsh
+        env:
+          SCALE_SUITE: ${{ inputs.suite }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          if ($env:BASELINE -notin @('none', '04dd17e355180eb1741e268ea20c5b423d03167f')) { throw 'Invalid baseline' }
+          if ($env:BASELINE -ne 'none' -and $env:SCALE_SUITE -ne 'm54') { throw 'Baseline requires m54 suite' }
+      - name: Check out verified V1-1A baseline
+        if: inputs.baseline == '04dd17e355180eb1741e268ea20c5b423d03167f'
+        uses: actions/checkout@v4
+        with:
+          ref: 04dd17e355180eb1741e268ea20c5b423d03167f
+          path: baseline-src
+      - name: Build verified baseline
+        if: inputs.baseline == '04dd17e355180eb1741e268ea20c5b423d03167f'
+        shell: pwsh
+        run: |
+          $actual = (git -C baseline-src rev-parse HEAD).Trim()
+          if ($actual -cne '04dd17e355180eb1741e268ea20c5b423d03167f') { throw 'Unexpected baseline commit' }
+          cargo build --release --locked --manifest-path baseline-src/Cargo.toml -p engine-client --no-default-features --features app --bin vera-headless
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
       - name: Check 32 players and 20,000 live entities for 500 frames per profile
         shell: pwsh
@@ -27,6 +54,12 @@ jobs:
         run: |
           $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
           ./.github/scripts/run-m2-scale.ps1 -Binary $binary -OutputDirectory scale-results -Suite $env:SCALE_SUITE
+      - name: Compare performance on the same worker
+        if: inputs.baseline == '04dd17e355180eb1741e268ea20c5b423d03167f'
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          ./.github/scripts/run-m54-ab.ps1 -BaselineBinary "./baseline-src/target/release/vera-headless$suffix" -CandidateBinary "./target/release/vera-headless$suffix" -CandidateScaleDirectory scale-results -OutputDirectory scale-results/ab
       - name: Verify in-place transformation at the live entity limit
         if: inputs.suite == 'default'
         shell: pwsh
@@ -111,11 +144,11 @@ jobs:
               done
               for workers in 1 4 8; do
                 for name in movement-lifecycle combat; do
-                  expected=10cd0da37e1aac22ee2b3013646f6587139d1b926f818ad77b02ec3c438bd962
-                  final=c7fb131ab41f6b10
+                  expected=4080394ad4b675e41fa072ab5c21f1ef8eec361de32075ae50701344b1aaf102
+                  final=2cc7b492cff080bb
                   if [ "$name" = combat ]; then
-                    expected=a74e12755e6fe4c41ddc6a417689b02bd299f272c917c1373be6470ee03ce2c3
-                    final=0caa25d34d4ac1e7
+                    expected=e8c0fa108c75a30f9bb31444fc6850260ad325b4ab56f0c96302c0178e446e17
+                    final=c25b211870db0686
                   fi
                   file="$root/goldens/$workers/$name.vareplay"
                   echo "$expected  $file" | sha256sum -c -

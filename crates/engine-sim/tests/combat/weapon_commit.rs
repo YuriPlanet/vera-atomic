@@ -15,12 +15,11 @@ fn lethal_first_stage_commits_a_paid_shot_and_preserves_cooldown() {
             let ini = format!(
                 "[Counter:Ammo]\nScope=House\nMin=0\nMax=200\nInitial={initial}\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=10\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=10\nCostMode={mode}\nCost=Ammo(30)\nCastSteps=Damage,After\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=10\nCostMode={mode}\nCost=Ammo(30)\nCastSteps=Damage,After\n\
 [CastStep:Damage]\nInput=Entity\nEffects=Eff_DealDamage(Target,20)\n\
 [CastStep:After]\nInput=Entity\nEffects=Eff_AddCounter(OwnerHouse,Fired,1)\n"
             );
@@ -114,13 +113,12 @@ fn stop_after_effectful_stage_finishes_the_paid_shot_before_next_cooldown() {
             "[Tag:Never]\n\
 [Counter:Ammo]\nScope=House\nMin=0\nMax=200\nInitial=100\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
 [SearchArea:Missing]\nRadius=1\nIndexTag=Never\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=10\nCostMode={mode}\nCost=Ammo(30)\nCastSteps=Damage,Wait\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=10\nCostMode={mode}\nCost=Ammo(30)\nCastSteps=Damage,Wait\n\
 [CastStep:Damage]\nInput=Entity\nEffects=Eff_DealDamage(Target,10)\n\
 [CastStep:Wait]\nInput=Entity\nAutoSearchArea=Missing\nEffects=Eff_AddCounter(OwnerHouse,Fired,1)\n"
         );
@@ -183,18 +181,16 @@ fn stop_after_effectful_stage_finishes_the_paid_shot_before_next_cooldown() {
 
 #[test]
 fn first_stage_payment_and_inner_enqueue_compete_atomically_for_same_funds() {
-    let ini = "\
-[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=30\n\
+    let ini = "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=30\n\
 [Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nAbilities=Research\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Research,Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
 [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
 [Ability:Research]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=20\nCostMode=Prepay\nCost=Ammo(30)\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\nCastSteps=Commit\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\nCastSteps=Commit\n\
 [CastStep:Commit]\nInput=Entity\nEffects=Eff_EnqueueAbility(Self,Research),Eff_AddCounter(OwnerHouse,Done,1)\n";
     for independent_effect in [false, true] {
         let ini = if independent_effect {

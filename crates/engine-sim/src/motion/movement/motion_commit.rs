@@ -377,9 +377,7 @@ impl Sim {
                         unit.chase_candidate_target = None;
                         unit.chase_attempt = 0;
                         unit.replans = 0;
-                        let armed = !self.rules.templates()[self.entities.templates[i].0 as usize]
-                            .weapon_slots
-                            .is_empty();
+                        let armed = self.weapons.template_has_weapon(self.entities.templates[i]);
                         movement.combat.set(
                             i,
                             unit.orders.front().is_some_and(|order| {
@@ -527,9 +525,7 @@ impl Sim {
         unit.chase_destination = None;
         unit.chase_candidate_target = None;
         unit.chase_attempt = 0;
-        let armed = !self.rules.templates()[self.entities.templates[i].0 as usize]
-            .weapon_slots
-            .is_empty();
+        let armed = self.weapons.template_has_weapon(self.entities.templates[i]);
         movement.combat.set(
             i,
             unit.force_movement

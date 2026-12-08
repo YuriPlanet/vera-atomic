@@ -69,7 +69,10 @@ impl Sim {
     pub(crate) fn ability_speed_changed(&mut self, caster: SlotHandle) {
         for operation in self.operation_store.casts.for_caster(caster) {
             let record = *self.operation_store.record(operation);
-            if record.trigger.weapon().is_some() {
+            if self.rules.abilities[record.ability.0 as usize]
+                .search_area
+                .is_some()
+            {
                 let executing = self
                     .operation_store
                     .casts
@@ -161,14 +164,10 @@ impl Sim {
         if self.cast_is_held(session) || self.operation_store.record(operation).waiting_for_funds {
             return;
         }
-        if self
-            .operation_store
-            .record(operation)
-            .trigger
-            .weapon()
-            .is_some()
-            && self.combined_modifier(session.caster, ModifierKind::AttackSpeed) == 0
-        {
+        if self.targeted_ability_disabled(
+            session.caster,
+            self.operation_store.record(operation).ability,
+        ) {
             return;
         }
         if !self.operation_store.record(operation).charge_complete {
@@ -183,9 +182,7 @@ impl Sim {
                 .take()
                 .unwrap_or(self.frame)
                 .max(self.frame);
-            if let Some(weapon) = self.operation_store.record(operation).trigger.weapon()
-                && let Some(next) = weapon.next_shot_due
-            {
+            if let Some(next) = self.operation_store.record(operation).next_shot_due {
                 due = due.max(next);
             }
             self.set_cast_ready(operation, due);
@@ -209,14 +206,10 @@ impl Sim {
             }
             self.operation_store.record_mut(operation).waiting_for_funds = false;
             if self.is_spatial(caster) && !self.operation_store.record(operation).held {
-                if self
-                    .operation_store
-                    .record(operation)
-                    .trigger
-                    .weapon()
-                    .is_some()
-                    && self.combined_modifier(caster, ModifierKind::AttackSpeed) == 0
-                {
+                if self.targeted_ability_disabled(
+                    caster,
+                    self.operation_store.record(operation).ability,
+                ) {
                     continue;
                 }
                 if self.operation_store.record(operation).charge_complete {
@@ -294,7 +287,7 @@ impl Sim {
         self.abilities.charge_schedule.reuse_batch(batch);
     }
 
-    pub(super) fn advance_charge<const TRACE: bool>(&mut self, operation: OperationHandle) {
+    pub(crate) fn advance_charge<const TRACE: bool>(&mut self, operation: OperationHandle) {
         let caster = self
             .operation_store
             .casts
@@ -302,6 +295,16 @@ impl Sim {
             .expect("live cast")
             .caster;
         self.remove_charge(operation);
+        if self.targeted_ability_disabled(caster, self.operation_store.record(operation).ability) {
+            let record = self.operation_store.record_mut(operation);
+            record
+                .clock
+                .as_mut()
+                .expect("ability clock")
+                .change_rate(self.frame, 0);
+            record.charge_due = None;
+            return;
+        }
         if self
             .operation_store
             .record(operation)
@@ -309,16 +312,6 @@ impl Sim {
             .weapon()
             .is_some()
         {
-            if self.combined_modifier(caster, ModifierKind::AttackSpeed) == 0 {
-                let record = self.operation_store.record_mut(operation);
-                record
-                    .clock
-                    .as_mut()
-                    .expect("weapon clock")
-                    .change_rate(self.frame, 0);
-                record.charge_due = None;
-                return;
-            }
             let mut budget = self.area_work_remaining;
             let valid = self.validate_weapon_operation(operation, &mut budget);
             self.area_work_remaining = budget;
@@ -342,7 +335,18 @@ impl Sim {
                 }
             }
         }
-        if let InstallmentResult::InsufficientFunds = self.settle_operation_installment(operation) {
+        let record = self.operation_store.record(operation);
+        let def = &self.rules.abilities[record.ability.0 as usize];
+        let atomic_instant_shot = record.trigger.weapon().is_some()
+            && record.queue.is_none()
+            && def.burst > 1
+            && def.charge_time.unwrap_or(0) == 0
+            && def.cast_steps.is_empty()
+            && def.produce_entity.is_none();
+        if !atomic_instant_shot
+            && let InstallmentResult::InsufficientFunds =
+                self.settle_operation_installment(operation)
+        {
             if TRACE {
                 let ability = self.operation_store.record(operation).ability;
                 self.trace_entity(

@@ -31,11 +31,14 @@ CastSteps=SelectArea,PickDest
 
 | 字段 | 值域与缺省 | 说明 |
 | :--- | :--- | :--- |
-| `TriggerMode` | `Active` / `Auto` / `Active,Auto` | 缺省允许事件入队与 `WeaponSlot` 直接触发 |
+| `TriggerMode` | `Active` / `Auto` / `Active,Auto` | 按需开启主动或自动入口；缺省仍允许事件入队 |
 | `StartCondition` | `Condition` 列表 | 启动前置条件 |
+| `SearchArea` | `SearchArea` 名 | 实体/地格目标的武器索敌范围；可与自动或手动入口组合 |
+| `SelectCondition` | `Condition` 列表 | 候选目标选择阶段求值，可引用 `Target`；与 `StartCondition` 分别在各自阶段判断 |
 | `TargetFilter` | `Filter` 名 | 目标合法性校验 |
+| `Burst` / `BurstDelay` | `1..256`（缺省 1）/ 非负整数帧（缺省 0） | 连发次数与间隔；多发时间隔必须为正 |
 | `ChargeTime` | 非负整数帧（缺省 0） | 蓄力/工时总帧数；武器受 `RechargeSpeed`，队列受 `BuildSpeed`（包含绑定射手的队列武器） |
-| `Cooldown` | 非负整数帧（缺省 0） | 最终阶段成功后启动冷却；`WeaponSlot` 末发后按槽位冷却（受 `AttackSpeed` 调节） |
+| `Cooldown` | 非负整数帧（缺省 0） | 最终阶段成功后启动冷却；连发末次成功发射后开始冷却，武器冷却受 `AttackSpeed` 调节 |
 | `Cost` | `计数器(正整数)` | 仅支持 `House` 或 `Entity` 作用域计数器；**声明 `Cost` 时必须同时声明 `CostMode`** |
 | `CostMode` | `Prepay` \| `DuringCharge` \| `PayOnCast` | `Prepay` 入队/请求时一次性预扣；`DuringCharge` 随工时分期扣款（缺钱自动停表）；`PayOnCast` 在最终有效提交时扣费 |
 | `CastSteps` | `CastStep` 列表 | 顺序执行的多段选点/自动搜寻步骤（可与 `QueueManager` 组合，完成工时后再选点） |
@@ -44,6 +47,8 @@ CastSteps=SelectArea,PickDest
 | `EjectEffect` | `Effect` 列表 | 产物出生后、`OnProducedFromFactory` 前执行（`Child` 为产物，`Source` 为工厂） |
 | `DataLink` | `DataLink` 列表（最多 16） | 建立父子数据链 |
 | `Effects` | `Effect` 列表 | 最终提交效果 |
+
+实体通过 `Abilities` 的声明顺序确定自动能力的选择优先级；同一能力不能重复挂载。需要同时筛选区域和技能目标时，分别配置 `[SearchArea]` 的 `TargetFilter` 和 `[Ability]` 的 `TargetFilter`，两者都会参与判断。
 
 ### `[CastStep:名称]`
 
@@ -56,7 +61,7 @@ CastSteps=SelectArea,PickDest
 | `AutoSearchOrigin` | `Self`（默认） \| `Previous`（以上一步 `Input` 绑定的位置为原点；须配 `AutoSearchArea`） |
 | `Effects` | 本阶段提交效果 |
 
-> **退款与清理语义**：手动取消或实体付款者死亡/易主时，按尚可退款实付金额退回原账户（受 `Counter.Max` 限幅）；`WeaponSlot` 已经实际生效发射出的那一发不因后续失靶或移动打断退款。
+> **退款与清理语义**：手动取消或实体付款者死亡/易主时，按尚可退款实付金额退回原账户（受 `Counter.Max` 限幅）；已实际生效的发射不因后续失靶或移动打断退款。
 
 ---
 

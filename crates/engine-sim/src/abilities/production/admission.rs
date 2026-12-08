@@ -67,6 +67,11 @@ impl Sim {
         }
         let initiator_house = self.owner_slot(factory)?;
         let def = self.rules.abilities.get(ability.0 as usize)?;
+        if self.targeted_ability_disabled(factory, ability)
+            || !self.queue_target_input_supported(ability, trigger)
+        {
+            return None;
+        }
         if trigger.weapon().is_some() {
             self.spatial_pose_slot(factory)?;
         } else if !self.factory_executor_eligible(factory, ability) {
@@ -87,6 +92,27 @@ impl Sim {
             key,
             trigger,
         })
+    }
+
+    /// A targeted queue operation needs an input path unless its trigger already binds a target.
+    pub(crate) fn queue_target_input_supported(
+        &self,
+        ability: AbilityId,
+        trigger: TriggerContext,
+    ) -> bool {
+        let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
+            return false;
+        };
+        if def.search_area.is_none() || trigger.weapon().is_some() {
+            return true;
+        }
+        self.weapons.first_input_step(ability).is_some()
+            && (!trigger.is_automatic()
+                || self
+                    .queue_automatic_inputs
+                    .get(ability.0 as usize)
+                    .copied()
+                    .unwrap_or(false))
     }
 
     pub(super) fn factory_executor_eligible(

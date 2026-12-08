@@ -10,15 +10,14 @@ use engine_sim::{Command, HouseId, HouseSetup, Position, PresentationEvent, Sim}
 
 const RULES: &str = "[Tag:Target]\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,1),Eff_DestroyEntity(Self)\n\
 [Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [SearchArea:Acquisition]\nRadius=8\n\
-[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n";
+[Ability:Fire]\nSearchArea=Acquisition\nTargetFilter=Enemy\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n";
 
 fn position(x: i32) -> Position {
     Position {
@@ -172,8 +171,8 @@ fn weapon_fire_captures_source_even_if_dispatch_kills_it() {
 fn selected_shooter_killed_by_an_earlier_shot_does_not_fire() {
     let rules = RULES
         .replace(
-            "Vitality.MaxHP=100\nWeapons.Slots=Gun",
-            "Vitality.MaxHP=100\nWeapons.Slots=Gun\nTags=Target",
+            "Vitality.MaxHP=100\nAbilities=Fire",
+            "Vitality.MaxHP=100\nAbilities=Fire\nTags=Target",
         )
         .replace("Eff_SpawnEntity(Shot)", "Eff_DestroyEntity(Target)");
     let (mut sim, shooter, _, _) = setup(&rules);

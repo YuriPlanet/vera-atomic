@@ -10,16 +10,9 @@ use crate::{
 };
 use engine_schema::AbilityId;
 
-/// Casts share their ability key; weapon triggers use their mounted-slot index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum CooldownKey {
-    Ability(AbilityId),
-    WeaponSlot(u32),
-}
-
 struct EntityCooldowns {
     generation: u32,
-    entries: Vec<(CooldownKey, u64)>,
+    entries: Vec<(AbilityId, u64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,7 +43,7 @@ pub(crate) struct Cooldowns {
 }
 
 impl Cooldowns {
-    fn due(&self, entity: SlotHandle, key: CooldownKey) -> Option<u64> {
+    fn due(&self, entity: SlotHandle, key: AbilityId) -> Option<u64> {
         let row = self.entities.get(entity.slot)?;
         if row.generation != entity.generation {
             return None;
@@ -77,7 +70,7 @@ impl Cooldowns {
         }
     }
 
-    fn set(&mut self, entity: SlotHandle, key: CooldownKey, due: u64) {
+    fn set(&mut self, entity: SlotHandle, key: AbilityId, due: u64) {
         if self
             .entities
             .get(entity.slot)
@@ -105,33 +98,6 @@ impl Cooldowns {
             Err(index) => row.entries.insert(index, (key, due)),
         }
         self.schedule(entity);
-    }
-
-    fn retire_abilities(&mut self, entity: SlotHandle) {
-        let Some(row) = self
-            .entities
-            .get_mut(entity.slot)
-            .filter(|row| row.generation == entity.generation)
-        else {
-            return;
-        };
-        row.entries
-            .retain(|entry| !matches!(entry.0, CooldownKey::Ability(_)));
-        self.schedule(entity);
-    }
-
-    fn remove(&mut self, entity: SlotHandle, key: CooldownKey) {
-        let Some(row) = self
-            .entities
-            .get_mut(entity.slot)
-            .filter(|row| row.generation == entity.generation)
-        else {
-            return;
-        };
-        if let Ok(index) = row.entries.binary_search_by_key(&key, |entry| entry.0) {
-            row.entries.remove(index);
-            self.schedule(entity);
-        }
     }
 
     pub(crate) fn retire_all(&mut self, entity: SlotHandle) {
@@ -169,16 +135,7 @@ impl Cooldowns {
             h.u32(row.generation);
             h.u64(row.entries.len() as u64);
             for &(key, due) in &row.entries {
-                match key {
-                    CooldownKey::Ability(id) => {
-                        h.u8(0);
-                        h.u32(id.0);
-                    }
-                    CooldownKey::WeaponSlot(index) => {
-                        h.u8(1);
-                        h.u32(index);
-                    }
-                }
+                h.u32(key.0);
                 h.u64(due);
             }
         }
@@ -192,7 +149,7 @@ impl Sim {
         ability: AbilityId,
     ) -> Option<u64> {
         self.cooldowns
-            .due(caster, CooldownKey::Ability(ability))
+            .due(caster, ability)
             .filter(|&due| due > self.frame)
     }
 
@@ -202,29 +159,12 @@ impl Sim {
         ability: AbilityId,
         delay: u64,
     ) {
-        self.cooldowns.set(
-            caster,
-            CooldownKey::Ability(ability),
-            self.frame.saturating_add(delay),
-        );
+        self.cooldowns
+            .set(caster, ability, self.frame.saturating_add(delay));
     }
 
     pub(crate) fn retire_ability_cooldowns(&mut self, caster: SlotHandle) {
-        self.cooldowns.retire_abilities(caster);
-    }
-
-    pub(crate) fn weapon_cooldown_due(&self, caster: SlotHandle, weapon_index: u32) -> Option<u64> {
-        self.cooldowns
-            .due(caster, CooldownKey::WeaponSlot(weapon_index))
-    }
-
-    pub(crate) fn set_weapon_cooldown(&mut self, caster: SlotHandle, weapon_index: u32, due: u64) {
-        let key = CooldownKey::WeaponSlot(weapon_index);
-        if due <= self.frame {
-            self.cooldowns.remove(caster, key);
-        } else {
-            self.cooldowns.set(caster, key, due);
-        }
+        self.cooldowns.retire_all(caster);
     }
 }
 
@@ -239,8 +179,8 @@ mod tests {
             slot: 4,
             generation: 2,
         };
-        let ability = CooldownKey::Ability(AbilityId(0));
-        let weapon = CooldownKey::WeaponSlot(0);
+        let ability = AbilityId(0);
+        let weapon = AbilityId(1);
         cooldowns.set(entity, ability, 8);
         cooldowns.set(entity, weapon, 4);
         cooldowns.set(entity, weapon, 6);
@@ -250,9 +190,9 @@ mod tests {
         assert_eq!(cooldowns.due(entity, weapon), None);
         assert_eq!(cooldowns.due(entity, ability), Some(8));
         cooldowns.set(entity, weapon, 10);
-        cooldowns.retire_abilities(entity);
+        cooldowns.retire_all(entity);
         assert_eq!(cooldowns.due(entity, ability), None);
-        assert_eq!(cooldowns.due(entity, weapon), Some(10));
+        assert_eq!(cooldowns.due(entity, weapon), None);
         let reused = SlotHandle {
             generation: 3,
             ..entity

@@ -15,13 +15,13 @@ fn charged_weapon_cancel_and_reused_target_replay_each_frame() {
 [Counter:Wallet]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Locomotor:Track]\nMode=Ground\nSpeed=1\n\
-[Entity:Shooter]\nLocomotor=Track\nWeapons.Slots=Gun\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable\n\
+[Entity:Shooter]\nLocomotor=Track\nAbilities=Shot\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Entity:Replacement]\n\
 [Event:Disable]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Enabled,false)\n\
 [SearchArea:Aim]\nRadius=5\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=8\nCooldown=30\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n";
+\
+[Ability:Shot]\nTriggerMode=Auto\nSearchArea=Aim\nChargeTime=8\nCooldown=30\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n";
     let compiled = compile_ini("charged-weapon-replay.ini", ini).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(

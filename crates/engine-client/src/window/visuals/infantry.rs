@@ -318,8 +318,6 @@ mod tests {
             kind: CueKind::WeaponFired {
                 source: actor.handle,
                 source_template: actor.template_id,
-                weapon_slot: 0,
-                weapon_index: 0,
                 ability: 0,
                 source_pose: at,
                 facing: actor.facing,

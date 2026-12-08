@@ -193,9 +193,9 @@ fn tagged_search_destroys_non_vitality_entities_and_does_not_reuse_stale_members
 #[test]
 fn search_preserves_source_and_self_while_rebinding_target() {
     let ini = "[Tag:SourceMark]\n[Tag:SelfMark]\n[Tag:TargetMark]\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nEvents=Hurt\n\
-[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1)\n\
+[SearchArea:GunAcquisition]\nRadius=8\n[Ability:Fire]\nSearchArea=GunAcquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1)\n\
 [Filter:Enemy]\nAllowRelation=Enemy\n[SearchArea:A]\nRadius=4\nMaxTargets=1\nTargetFilter=Enemy\n\
 [Event:Hurt]\nEvent=OnPostTakeDamage\nEffect=Source,Subject,Selected\n\
 [Effect:Source]\nOp=Eff_SearchArea(Self,A,MarkSource)\n[Effect:Subject]\nOp=Eff_SearchArea(Self,A,MarkSelf)\n\

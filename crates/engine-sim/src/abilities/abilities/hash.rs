@@ -28,6 +28,26 @@ impl crate::operation_store::CastStore {
             } else {
                 h.u8(0);
             }
+            h.u64(s.burst_inputs.len() as u64);
+            for &(stage, selection) in &s.burst_inputs {
+                h.u32(u32::from(stage));
+                if let Some(entity) = selection.entity {
+                    h.u8(1);
+                    h.u32(entity.slot);
+                    h.u32(entity.generation);
+                } else {
+                    h.u8(0);
+                }
+                h.u32(selection.cell.x as u32);
+                h.u32(selection.cell.y as u32);
+                match selection.public {
+                    AbilityTarget::Entity(id) => {
+                        h.u8(1);
+                        h.u64(id.to_wire());
+                    }
+                    AbilityTarget::Cell(_) => h.u8(0),
+                }
+            }
             if let Some(selection) = s.selection {
                 h.u8(1);
                 if let Some(entity) = selection.entity {

@@ -31,8 +31,8 @@ const VISUALS: &str = concat!(
         "/tests/fixtures/retail-scout-visuals.ini"
     )),
     r#"
-FireFLH.Gun=60,0,110
-FireBeam.Gun=yes
+FireFLH.Fire=60,0,110
+FireBeam.Fire=yes
 [Visual:Tank]
 Kind=VXL
 Image=gtnk.vxl
@@ -69,7 +69,7 @@ Source=EntityCounter(Shield)
 VisualSlot=ShieldBar
 [Entity:Scout]
 Vitality.MaxHP=100
-Weapons.Slots=Gun
+Abilities=Fire
 [Entity:Tank]
 Vitality.MaxHP=200
 Tags=Target
@@ -82,14 +82,12 @@ Blueprint=yes
 Footprint=Offset(0,0)
 [SearchArea:Acquisition]
 Radius=8
-[WeaponSlot:Gun]
-Ability=Fire
-SearchArea=Acquisition
-TargetFilter=Enemy
 [Filter:Enemy]
 AllowRelation=Enemy
 RequireTags=Target
 [Ability:Fire]
+SearchArea=Acquisition
+TargetFilter=Enemy
 TriggerMode=Auto
 Cooldown=100
 Effects=Eff_DealDamage(Target,20)

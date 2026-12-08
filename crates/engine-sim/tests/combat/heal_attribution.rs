@@ -40,16 +40,17 @@ fn map() -> Arc<StaticMap> {
     )
 }
 
-const PROJECTILE: &str = "[Tag:Target]\n[Warhead:Acquire]\n\
+const PROJECTILE: &str = "[Tag:Target]\n\
+[Warhead:Acquire]\n\
 [Counter:Dealt]\nScope=Global\nMin=0\nMax=10\nInitial=0\n\
 [Locomotor:Shell]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Dealt\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\nEvents=Dealt\n\
 [Entity:Replacement]\nVitality.MaxHP=100\nEvents=Dealt\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
-[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\nTargetFilter=Enemy\n\
+[SearchArea:GunAcquisition]\nRadius=8\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
+[Ability:Fire]\nSearchArea=GunAcquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)\n\
 [Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:Dealt]\nEvent=OnPostDealDamage\nEffect=Eff_AddCounter(Global,Dealt,1)\n";
@@ -117,11 +118,11 @@ fn self_damage_and_fully_absorbed_hit_do_not_fire_post_deal() {
     let ini = "[Tag:Target]\n\
 [Counter:Dealt]\nScope=Global\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Shield]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=SelfHit,Dealt\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\nEvents=SelfHit,Dealt\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nEvents=Absorb\n\
-[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\nTargetFilter=Enemy\n\
+[SearchArea:GunAcquisition]\nRadius=8\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n\
+[Ability:Fire]\nSearchArea=GunAcquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n\
 [Event:SelfHit]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,10)\n\
 [Event:Absorb]\nEvent=OnPreTakeDamage\nOrder=0\nEffect=Eff_SetDamage(Sub(DamageContext.Final,Min(DamageContext.Final,Counter(Self,Shield)))),Eff_AddCounter(Self,Shield,Sub(0,Min(DamageContext.Final,Counter(Self,Shield))))\n\
 [Event:Dealt]\nEvent=OnPostDealDamage\nEffect=Eff_AddCounter(Global,Dealt,1)\n";

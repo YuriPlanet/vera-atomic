@@ -58,7 +58,8 @@ impl Sim {
                 .filter_map(|op| self.operation_store.casts.get(op))
                 .filter(|s| {
                     let record = self.operation_store.record(s.operation);
-                    record.ability == ability && !record.trigger.is_automatic()
+                    record.ability == ability
+                        && (def.search_area.is_some() || !record.trigger.is_automatic())
                 })
                 .min_by_key(|s| s.id)
         });
@@ -112,7 +113,8 @@ impl Sim {
                     && !record.held
                     && self.is_spatial(caster)
             }),
-            busy: direct.is_some(),
+            busy: direct.is_some()
+                || def.search_area.is_some() && self.ability_in_flight(caster, ability),
         }
     }
 

@@ -110,7 +110,6 @@ ids!(
     AbilityId,
     FilterId,
     SearchAreaId,
-    WeaponSlotId,
     UiBindingId,
     CastStepId,
     DataLinkId,
@@ -462,7 +461,6 @@ fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
     tables.filters.encode(&mut out);
     tables.search_areas.encode(&mut out);
     tables.area_priorities.encode(&mut out);
-    tables.weapon_slots.encode(&mut out);
     tables.ui_bindings.encode(&mut out);
     tables.cast_steps.encode(&mut out);
     tables.data_links.encode(&mut out);
@@ -487,13 +485,13 @@ fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 37);
+    let mut out = encode_base(tables, 38);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 36);
+    let mut out = encode_base(tables, 37);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
     out

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Derived weapon-slot index into the authoritative operation store.
+//! Derived per-ability index into the authoritative operation store.
 use super::*;
 use crate::operation_store::OperationHandle;
 
@@ -13,7 +13,7 @@ pub(crate) struct WeaponCommit {
 #[derive(Clone, Copy)]
 pub(super) enum WeaponFinish {
     Immediate(FireIntent, Event),
-    Operation(OperationHandle),
+    Operation(OperationHandle, Event),
 }
 
 #[derive(Default)]
@@ -140,8 +140,9 @@ impl WeaponOperations {
 }
 
 impl Sim {
-    /// Suppress this slot only for the remainder of the current frame.
-    pub(crate) fn suppress_weapon_retrigger(&mut self, shooter: SlotHandle, slot: u32) {
+    /// Suppress this ability only for the remainder of the current frame.
+    pub(crate) fn suppress_weapon_retrigger(&mut self, shooter: SlotHandle, ability: AbilityId) {
+        let key = ability.0;
         if self
             .weapons
             .suppressed_slots
@@ -157,29 +158,52 @@ impl Sim {
             .suppressed_slots
             .get_mut(shooter.slot)
             .expect("suppressed shooter");
-        if let Err(index) = row.1.binary_search(&slot) {
-            row.1.insert(index, slot);
+        if let Err(index) = row.1.binary_search(&key) {
+            row.1.insert(index, key);
         }
     }
 
-    pub(super) fn weapon_retrigger_suppressed(&self, shooter: SlotHandle, slot: u32) -> bool {
+    pub(super) fn weapon_retrigger_suppressed(
+        &self,
+        shooter: SlotHandle,
+        ability: AbilityId,
+    ) -> bool {
         self.weapons
             .suppressed_slots
             .get(shooter.slot)
-            .is_some_and(|row| row.0 == shooter.generation && row.1.binary_search(&slot).is_ok())
+            .is_some_and(|row| {
+                row.0 == shooter.generation && row.1.binary_search(&ability.0).is_ok()
+            })
     }
-    pub(crate) fn capture_weapon_commit(&self, operation: OperationHandle) -> Option<WeaponCommit> {
+    pub(crate) fn capture_weapon_commit(
+        &self,
+        operation: OperationHandle,
+        event: Event,
+    ) -> Option<WeaponCommit> {
         let record = self.operation_store.get(operation)?;
-        let trigger = record.trigger.weapon()?;
+        let shooter = self.operation_store.casts.get(operation)?.caster;
+        let target = event
+            .target
+            .map(ForceTarget::Entity)
+            .or_else(|| event.target_cell.map(ForceTarget::Cell));
         Some(WeaponCommit {
-            rate: self.combined_modifier(trigger.shooter, ModifierKind::AttackSpeed),
-            observation: self.capture_weapon_observation(
-                trigger.shooter,
-                trigger.weapon_index,
-                record.ability,
-                trigger.target,
-                None,
-            ),
+            rate: self.combined_modifier(shooter, ModifierKind::AttackSpeed),
+            observation: if let Some(target) = target {
+                self.capture_weapon_observation(shooter, record.ability, target, None)
+            } else {
+                self.presentation.as_ref().and_then(|_| {
+                    let pose = self.spatial_pose_slot(shooter)?;
+                    Some(PresentationEvent::WeaponFired {
+                        source: self.registry.id(shooter)?,
+                        source_template: self.template_slot(shooter)?,
+                        ability: record.ability,
+                        source_pose: pose,
+                        facing: self.facing_slot(shooter)?,
+                        target: None,
+                        aim: pose,
+                    })
+                })
+            },
         })
     }
 
@@ -193,7 +217,6 @@ impl Sim {
             rate: 0,
             observation: self.capture_weapon_observation(
                 shot.source,
-                shot.weapon_index,
                 shot.ability,
                 shot.target,
                 Some((source_pose, aim)),
@@ -272,16 +295,12 @@ impl Sim {
     fn capture_weapon_observation(
         &self,
         source: SlotHandle,
-        weapon_index: u32,
         ability: AbilityId,
         target: ForceTarget,
         poses: Option<(SpatialPose, SpatialPose)>,
     ) -> Option<PresentationEvent> {
         self.presentation.as_ref()?;
         let source_template = self.template_slot(source)?;
-        let weapon_slot = *self.rules.templates()[source_template.0 as usize]
-            .weapon_slots
-            .get(weapon_index as usize)?;
         let target_id = match target {
             ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
                 Some(self.registry.id(entity)?)
@@ -303,8 +322,6 @@ impl Sim {
         Some(PresentationEvent::WeaponFired {
             source: self.registry.id(source)?,
             source_template,
-            weapon_slot,
-            weapon_index,
             ability,
             source_pose,
             facing: self.facing_slot(source)?,
@@ -317,13 +334,14 @@ impl Sim {
         &mut self,
         operation: OperationHandle,
         commit: Option<WeaponCommit>,
+        event: Event,
         derived: &mut usize,
         fused: &mut bool,
     ) {
         let Some(commit) = commit else { return };
         self.finish_weapon_shot::<TRACE>(
             commit,
-            WeaponFinish::Operation(operation),
+            WeaponFinish::Operation(operation, event),
             derived,
             fused,
         );
@@ -339,39 +357,16 @@ impl Sim {
         if let Some(observation) = commit.observation {
             self.record_presentation(observation);
         }
-        let (shooter, weapon_index, event, operation) = match finish {
-            WeaponFinish::Immediate(shot, event) => (shot.source, shot.weapon_index, event, None),
-            WeaponFinish::Operation(operation) => {
+        let (shooter, ability, event, operation) = match finish {
+            WeaponFinish::Immediate(shot, event) => (shot.source, shot.ability, event, None),
+            WeaponFinish::Operation(operation, event) => {
                 let Some(record) = self.operation_store.get(operation).copied() else {
                     return;
                 };
-                let Some(trigger) = record.trigger.weapon() else {
+                let Some(session) = self.operation_store.casts.get(operation) else {
                     return;
                 };
-                let event = Event {
-                    bucket: None,
-                    subject: SlotTarget::Entity(trigger.shooter),
-                    source: Some(trigger.shooter),
-                    caster_house: Some(record.initiator_house),
-                    target: match trigger.target {
-                        ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
-                            Some(target)
-                        }
-                        ForceTarget::Cell(_) => None,
-                    },
-                    target_cell: match trigger.target {
-                        ForceTarget::Cell(cell) => Some(cell),
-                        _ => None,
-                    },
-                    depth: 0,
-                    sequence_parent: None,
-                };
-                (
-                    trigger.shooter,
-                    trigger.weapon_index,
-                    event,
-                    Some((record, trigger)),
-                )
+                (session.caster, record.ability, event, Some(record))
             }
         };
         if !self.is_alive_slot(shooter) {
@@ -379,45 +374,21 @@ impl Sim {
         }
         let template = self.entities.templates[shooter.slot as usize];
         let cooldown = match finish {
-            WeaponFinish::Immediate(shot, _) => {
-                let slot_id =
-                    self.rules.templates()[template.0 as usize].weapon_slots[weapon_index as usize];
-                let slot = &self.rules.weapon_slots[slot_id.0 as usize];
-                let remaining = slot.burst.saturating_sub(1);
-                if remaining > 0 {
-                    let trigger = crate::operation_store::WeaponTrigger {
-                        shooter,
-                        weapon_index,
-                        target: shot.target,
-                        target_owner: shot.target_owner,
-                        automatic: shot.automatic,
-                        burst_remaining: remaining,
-                        next_shot_due: Some(self.frame.saturating_add(u64::from(slot.burst_delay))),
-                    };
-                    self.start_weapon_operation(shot.ability, trigger);
-                    None
-                } else {
-                    Some(shot.cooldown)
-                }
-            }
-            WeaponFinish::Operation(_) => {
-                let (record, trigger) = operation.expect("weapon operation checked");
-                if trigger.burst_remaining == 1 && commit.rate > 0 {
+            WeaponFinish::Immediate(shot, _) => Some(shot.cooldown),
+            WeaponFinish::Operation(_, _) => {
+                let record = operation.expect("weapon operation checked");
+                if record.burst_remaining == 1 && commit.rate > 0 {
                     let base = self.rules.abilities[record.ability.0 as usize]
                         .cooldown
-                        .unwrap_or(0) as u128;
-                    Some(
-                        (base << 32)
-                            .div_ceil(commit.rate as u128)
-                            .min(u128::from(u64::MAX)) as u64,
-                    )
+                        .unwrap_or(0) as u64;
+                    scaled_cooldown(base, commit.rate)
                 } else {
                     None
                 }
             }
         };
-        if let Some(delay) = cooldown {
-            self.set_weapon_cooldown(shooter, weapon_index, self.frame.saturating_add(delay));
+        if let Some(delay) = cooldown.filter(|&delay| delay > 0) {
+            self.set_ability_cooldown(shooter, ability, delay);
         }
         if self.event_rules.accepts_fire(template) {
             self.drain::<TRACE>(
@@ -442,9 +413,9 @@ impl Sim {
     pub(crate) fn weapon_operation(
         &self,
         shooter: SlotHandle,
-        slot: u32,
+        ability: AbilityId,
     ) -> Option<OperationHandle> {
-        self.weapons.operations.get(shooter, slot)
+        self.weapons.operations.get(shooter, ability.0)
     }
 
     pub(crate) fn weapon_operations(
@@ -457,18 +428,22 @@ impl Sim {
     pub(crate) fn register_weapon_operation(
         &mut self,
         shooter: SlotHandle,
-        slot: u32,
+        ability: AbilityId,
         operation: OperationHandle,
     ) -> bool {
-        self.weapons.operations.insert(shooter, slot, operation)
+        self.weapons
+            .operations
+            .insert(shooter, ability.0, operation)
     }
 
     pub(crate) fn unregister_weapon_operation(
         &mut self,
         shooter: SlotHandle,
-        slot: u32,
+        ability: AbilityId,
         operation: OperationHandle,
     ) {
-        self.weapons.operations.remove(shooter, slot, operation);
+        self.weapons
+            .operations
+            .remove(shooter, ability.0, operation);
     }
 }

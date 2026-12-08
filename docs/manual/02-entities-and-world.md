@@ -34,11 +34,10 @@ Tags=SandboxTarget
 | `Container.Capacity` | `1..256` | 无 | 声明离散离图容器容量（运兵车、可驻军建筑、机场等） |
 | `Attachment.Offset` | `Offset3(x,y,z)` | 无 | 在图挂点相对宿主的局部 Q32.32 偏移，每轴 `-64..64` |
 | `Collider.Height` | Q32.32 `0..1024` | `0` | 被 `BlockedByTags` 弹道/飞行扫掠检查时从占地格地面起算的碰撞柱体高度 |
-| `Weapons.Slots` | `WeaponSlot` 列表 | 空 | 挂载武器槽 |
 | `Events` | `Event` 列表 | 空 | 挂载规则事件 |
 | `Statuses` | `Status` 列表 | 空 | 出生即挂载的状态 |
 | `Counters` | `Counter` 列表 | 空 | 出生即挂载的实体作用域计数器 |
-| `Abilities` | `Ability` 列表 | 空 | 挂载主动、自动或队列能力 |
+| `Abilities` | `Ability` 列表 | 空 | 唯一的技能挂载列表；自动能力按声明顺序选择，不允许重复挂载同一能力 |
 | `UiBindings` | `UiBinding` 列表 | 空 | 绑定实体计数器到 UI 槽 |
 | `Threat.Strength` / `Threat.Range` | 整数 | `0` / `0` | 向 4×4 威胁图贡献强度与切比雪夫半径 |
 | `ThreatAvoidanceCoefficient` | `u32` | `0` | 非 0 时该实体寻路会按系数规避敌对威胁区 |

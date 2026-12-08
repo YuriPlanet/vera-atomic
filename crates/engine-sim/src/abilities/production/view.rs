@@ -158,17 +158,6 @@ impl Sim {
                                 .get(id.0 as usize)
                                 .is_some_and(|ability| ability.queue_manager == Some(manager))
                         })
-                    && !self.rules.templates()[template.0 as usize]
-                        .weapon_slots
-                        .iter()
-                        .any(|slot| {
-                            self.rules
-                                .weapon_slots
-                                .get(slot.0 as usize)
-                                .and_then(|slot| slot.ability)
-                                .and_then(|ability| self.rules.abilities.get(ability.0 as usize))
-                                .is_some_and(|ability| ability.queue_manager == Some(manager))
-                        })
                 {
                     return Err(UiObservationError::InvalidReference);
                 }

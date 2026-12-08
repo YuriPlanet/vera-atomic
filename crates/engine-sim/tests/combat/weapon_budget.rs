@@ -15,11 +15,10 @@ fn charged_weapon_budget_rejection_rolls_back_effect_and_escrow() {
         .join(",");
     let ini = format!(
         "[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Shot\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=30\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10),{effects}\n{counters}"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=30\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10),{effects}\n{counters}"
     );
     let (mut sim, symbols) = setup(&ini);
     let shooter = symbols.template("Shooter").unwrap();

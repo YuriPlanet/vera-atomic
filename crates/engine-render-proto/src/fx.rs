@@ -25,8 +25,6 @@ pub enum CueKind {
     WeaponFired {
         source: Handle,
         source_template: u32,
-        weapon_slot: u32,
-        weapon_index: u32,
         ability: u32,
         source_pose: Pose,
         facing: u16,

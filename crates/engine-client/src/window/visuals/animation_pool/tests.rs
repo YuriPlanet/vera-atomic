@@ -33,7 +33,7 @@ impl ArchiveSource for Source {
     }
 }
 
-const RULES: &str = "[Entity:Tank]\nWeapons.Slots=Gun\nFootprint=Rect(2,1)\n[Entity:Shell]\n[WeaponSlot:Gun]\n[Warhead:Blast]\n";
+const RULES: &str = "[Entity:Tank]\nAbilities=Gun\nFootprint=Rect(2,1)\n[Entity:Shell]\n[Ability:Gun]\n[Ability:Silent]\n[Warhead:Blast]\n";
 const CONFIG: &str = "[Animation:Hit]\nImage=anim.shp\nPalette=anim.pal\nFrames=2\nTicksPerFrame=1\nOpacity=75\n\
 [AnimationBinding:Hit]\nTrigger=ProjectileArrived\nSubject=Shell\nAnimList=Hit\n";
 
@@ -297,7 +297,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
     let weapon = rules
         .symbols
         .iter()
-        .find(|symbol| symbol.kind == engine_schema::RuleKind::WeaponSlot && symbol.name == "Gun")
+        .find(|symbol| symbol.kind == engine_schema::RuleKind::Ability && symbol.name == "Gun")
         .unwrap()
         .id;
     let cue = Cue {
@@ -306,9 +306,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
         kind: CueKind::WeaponFired {
             source: owner.handle,
             source_template: tank,
-            weapon_slot: weapon,
-            weapon_index: 0,
-            ability: 0,
+            ability: weapon,
             source_pose: pose(0, 0),
             facing: 0,
             target: None,
@@ -363,6 +361,51 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
     )
     .unwrap();
     assert!(!pool.replaces(&outside));
+}
+
+#[test]
+fn muzzle_animation_binding_ignores_a_different_ability() {
+    let text = CONFIG.replace(
+        "Trigger=ProjectileArrived\nSubject=Shell",
+        "Trigger=WeaponFired\nSubject=Gun",
+    );
+    let (config, mut assets, bounds, _, tank) = fixture(&text);
+    let rules = compile_ini("rules.ini", RULES).unwrap();
+    let owner = super::super::runtime_tests::entity(7, tank, 0, 0);
+    let frame = RenderFramePacket {
+        frame: 2,
+        entities: vec![owner],
+        ..Default::default()
+    };
+    let cue = Cue {
+        frame: 2,
+        sequence: 1,
+        kind: CueKind::WeaponFired {
+            source: owner.handle,
+            source_template: tank,
+            ability: rules.symbols.ability("Silent").unwrap().0,
+            source_pose: pose(0, 0),
+            facing: 0,
+            target: None,
+            aim: pose(1, 1),
+        },
+    };
+    let mut pool = Pool::default();
+    let mut scene = SpriteScene::default();
+    pool.update(
+        &config,
+        &mut assets,
+        &mut scene,
+        Input {
+            frame: &frame,
+            cues: &[cue],
+            muzzles: &BTreeMap::new(),
+            bounds: Some(bounds),
+        },
+    )
+    .unwrap();
+    assert!(scene.instances.is_empty());
+    assert!(!pool.replaces(&cue));
 }
 
 #[test]
@@ -701,7 +744,7 @@ fn session_host_committed_weapon_and_arrival_start_authored_animations() {
         .unwrap()
         .host;
     host.enable_presentation();
-    let text = "[Animation:Hit]\nImage=anim.shp\nPalette=anim.pal\nFrames=2\n[AnimationBinding:Impact]\nTrigger=ProjectileArrived\nSubject=CombatShell\nAnimList=Hit\n[AnimationBinding:Fire]\nTrigger=WeaponFired\nSubject=CombatLaunch\nAnimList=Hit\n";
+    let text = "[Animation:Hit]\nImage=anim.shp\nPalette=anim.pal\nFrames=2\n[AnimationBinding:Impact]\nTrigger=ProjectileArrived\nSubject=CombatShell\nAnimList=Hit\n[AnimationBinding:Fire]\nTrigger=WeaponFired\nSubject=CombatFireShell\nAnimList=Hit\n";
     let config = VisualConfig::compile("visuals.ini", text, host.rules(), host.symbols()).unwrap();
     let mut visuals = SceneVisuals::load(config, &Source, host.map().bounds()).unwrap();
     let spawn = engine_sim::Command::Spawn {

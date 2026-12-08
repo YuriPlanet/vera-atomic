@@ -8,12 +8,27 @@ impl Sim {
         &self,
         shooter: SlotHandle,
         cell: CellCoord,
-        slot: &WeaponSlotDef,
+        ability: (AbilityId, &AbilityDef),
         area: (SearchAreaDef, i128),
         require_range: bool,
         budget: &mut usize,
     ) -> Result<bool, ()> {
+        self.cell_target_matches(shooter, cell, ability, area, (require_range, true), budget)
+    }
+
+    /// Manual stages need the same geometry, but may acquire an entity in a
+    /// later stage without a ground-trigger automatic acquisition path.
+    pub(super) fn cell_target_matches(
+        &self,
+        shooter: SlotHandle,
+        cell: CellCoord,
+        ability: (AbilityId, &AbilityDef),
+        area: (SearchAreaDef, i128),
+        mode: (bool, bool),
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         spend(budget)?;
+        let (require_range, require_ground_effect) = mode;
         let (area, base_range) = area;
         let (Some(origin), Some(pose), Some(owner)) = (
             self.spatial_pose_slot(shooter),
@@ -22,9 +37,7 @@ impl Sim {
         ) else {
             return Ok(false);
         };
-        let Some(ability) = slot.ability else {
-            return Ok(false);
-        };
+        let (ability_id, ability) = ability;
         // IndexTag and target filters select entities. A cell order has no
         // candidate entity; area effects apply their own hit rules at commit time.
         if area
@@ -63,12 +76,13 @@ impl Sim {
         {
             return Ok(false);
         }
-        if !self
-            .weapons
-            .ground_possible
-            .get(ability.0 as usize)
-            .copied()
-            .unwrap_or(true)
+        if require_ground_effect
+            && !self
+                .weapons
+                .ground_possible
+                .get(ability_id.0 as usize)
+                .copied()
+                .unwrap_or(true)
         {
             return Ok(false);
         }
@@ -82,7 +96,7 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
-        for &condition in &slot.select_conditions {
+        for &condition in &ability.select_conditions {
             if !self.target_condition(event, condition, budget)? {
                 return Ok(false);
             }
@@ -101,12 +115,15 @@ impl Sim {
             return Ok(false);
         };
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
-        for &id in &self.rules.templates()[template.0 as usize].weapon_slots {
+        for &id in &self.rules.templates()[template.0 as usize].abilities {
             spend(budget)?;
-            let slot = &self.rules.weapon_slots[id.0 as usize];
-            let area = slot.search_area.unwrap();
+            let ability = &self.rules.abilities[id.0 as usize];
+            if ability.search_area.is_none() {
+                continue;
+            }
+            let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
             let area = (area, range_base(area.radius, range));
-            if self.weapon_target_matches(shooter, target, slot, area, check, budget)? {
+            if self.weapon_target_matches(shooter, target, ability, area, check, budget)? {
                 return Ok(true);
             }
         }
@@ -155,37 +172,33 @@ impl Sim {
         let mut has_ready = false;
         let initial_ground_shots = if TRACE { ground_shots.len() } else { 0 };
         let mut retry_gated = false;
-        for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
+        for (priority, &ability_id) in entity.abilities.iter().enumerate() {
             spend(budget)?;
-            if self.weapon_retrigger_suppressed(shooter, weapon_index as u32)
-                || self
-                    .weapon_operation(shooter, weapon_index as u32)
-                    .is_some()
+            let ability = &self.rules.abilities[ability_id.0 as usize];
+            if ability.search_area.is_none() {
+                continue;
+            }
+            if self.weapon_retrigger_suppressed(shooter, ability_id)
+                || self.ability_in_flight_bounded(shooter, ability_id, budget)?
             {
                 continue;
             }
-            if self
-                .weapon_cooldown_due(shooter, weapon_index as u32)
-                .is_some_and(|due| due > self.frame)
-            {
+            if self.ability_cooldown_due(shooter, ability_id).is_some() {
                 continue;
             }
             if TRACE {
                 has_ready = true;
             }
-            let slot = &self.rules.weapon_slots[id.0 as usize];
-            let ability_id = slot.ability.unwrap();
-            let ability = &self.rules.abilities[ability_id.0 as usize];
             if !self.weapon_queue_available(shooter, ability_id, budget)? {
                 continue;
             }
-            let area = slot.search_area.unwrap();
+            let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
             let area = (area, range_base(area.radius, range));
             let allowed = match target {
                 ForceTarget::Entity(entity) => self.weapon_target_matches(
                     shooter,
                     entity,
-                    slot,
+                    ability,
                     area,
                     EntityTargetCheck {
                         require_range: true,
@@ -199,7 +212,7 @@ impl Sim {
                         && self.weapon_target_matches(
                             shooter,
                             entity,
-                            slot,
+                            ability,
                             area,
                             EntityTargetCheck {
                                 require_range: true,
@@ -209,9 +222,14 @@ impl Sim {
                             budget,
                         )?
                 }
-                ForceTarget::Cell(cell) => {
-                    self.weapon_cell_matches(shooter, cell, slot, area, true, budget)?
-                }
+                ForceTarget::Cell(cell) => self.weapon_cell_matches(
+                    shooter,
+                    cell,
+                    (ability_id, ability),
+                    area,
+                    true,
+                    budget,
+                )?,
             };
             if !allowed {
                 continue;
@@ -235,7 +253,7 @@ impl Sim {
                     depth: 0,
                     sequence_parent: None,
                 };
-                if !self.weapon_can_pay(shooter, ability_id, weapon_index as u32, budget)?
+                if !self.weapon_can_pay(shooter, ability_id, budget)?
                     || !self.weapon_start_allowed(ability_id, event, budget)?
                 {
                     continue;
@@ -243,9 +261,8 @@ impl Sim {
             }
             let firepower =
                 self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
-            let cooldown = ((ability.cooldown.unwrap_or(0) as u128) << 32)
-                .div_ceil(rate as u128)
-                .min(u128::from(u64::MAX));
+            let cooldown = scaled_cooldown(ability.cooldown.unwrap_or(0) as u64, rate)
+                .expect("ready ability has positive attack speed");
             let intent = FireIntent {
                 source: shooter,
                 target,
@@ -258,8 +275,8 @@ impl Sim {
                 },
                 ability: ability_id,
                 firepower,
-                weapon_index: weapon_index as u32,
-                cooldown: cooldown as u64,
+                priority: priority as u32,
+                cooldown,
                 automatic: false,
             };
             if matches!(target, ForceTarget::Cell(_))

@@ -49,13 +49,13 @@ fn run(workers: usize, fog: bool, trace: bool) -> (Vec<Snapshot>, Vec<(u64, u64,
     let rules = format!(
         "[FogOfWar]\nEnabled={}\nShareAllianceVision=no\n\
 [Tag:Hidden]\n[Tag:Detector]\n\
-[Entity:Shooter]\nOccupiesCell=no\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nOccupiesCell=no\nAbilities=Fire\n\
 [Entity:Sensor]\nOccupiesCell=no\nVision.Radius=4\nTags=Detector\nVisibility.DetectorArea=Detection\n\
 [Entity:Visible]\nOccupiesCell=no\nVitality.MaxHP=1000000\n\
 [Entity:Cloaked]\nOccupiesCell=no\nVitality.MaxHP=1000000\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
 [SearchArea:Detection]\nRadius=1\n[SearchArea:Range]\nRadius=15\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
+[Ability:Fire]\nSearchArea=Range\n\
+TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
         if fog { "yes" } else { "no" }
     );
     let compiled = compile_ini("targeting-parity.ini", &rules).unwrap();

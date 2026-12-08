@@ -40,7 +40,7 @@ fn position(x: i32) -> Position {
 }
 
 #[test]
-fn golden_weapon_slots_select_launch_fly_and_apply_named_impact_events() {
+fn golden_weapon_abilities_select_launch_fly_and_apply_named_impact_events() {
     let compiled = compile_ini("01_weapons.ini", INPUT).unwrap();
     let ground_projectile = compiled.symbols.template("Proj_120mm_Entity").unwrap();
     let air_projectile = compiled.symbols.template("Proj_Flak_Entity").unwrap();

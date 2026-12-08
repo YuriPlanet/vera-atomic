@@ -116,7 +116,8 @@ impl Sim {
         self.mount_template_statuses(entity, template);
 
         let def = &self.rules.templates()[template.0 as usize];
-        self.weapons.spawn(entity, def.weapon_slots.len());
+        let has_weapon = self.template_has_weapon(template);
+        self.weapons.spawn(entity, usize::from(has_weapon));
         if let Some(max_hp) = def.max_hp {
             self.entities.health.insert(entity.slot, max_hp);
         }

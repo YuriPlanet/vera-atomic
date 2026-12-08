@@ -14,13 +14,13 @@ const RULES: &str = "[FogOfWar]\nEnabled=yes\nShareAllianceVision=no\n\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n[Tag:Marked]\n\
 [Entity:Caster]\nAbilities=Cast,CellCast\n\
 [Entity:Scout]\nVision.Radius=1\n[Entity:Victim]\nVitality.MaxHP=100\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Fire\n\
 [Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Marked,true)\n\
 [Ability:CellCast]\nTriggerMode=Active\nCastSteps=Ground\n\
 [CastStep:Ground]\nInput=Cell\nEffects=Eff_RevealArea(TargetCell,0,0)\n\
-[SearchArea:Range]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=30\nEffects=Eff_DealDamage(Target,1)\n";
+[SearchArea:Range]\nRadius=8\n\
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=30\nEffects=Eff_DealDamage(Target,1)\n";
 
 fn setup(fog: bool) -> (Sim, Symbols, [EntityId; 4]) {
     setup_with(fog, false)

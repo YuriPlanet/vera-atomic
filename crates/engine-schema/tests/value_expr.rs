@@ -245,7 +245,11 @@ Effect=";
 
 #[test]
 fn life_steal_binds_source_event_and_heal_while_reflection_sets_source() {
-    let c = compile("[Entity:Unit]\n@Preset=ReflectDamage(0.5),LifeSteal(0.5)\n").unwrap();
+    let c = compile(&format!(
+        "{}\n[Entity:Unit]\n@Preset=ReflectDamage(0.5),LifeSteal(0.5)\n",
+        include_str!("fixtures/test-mechanics-presets.ini")
+    ))
+    .unwrap();
     let event = |name| {
         let id = c
             .symbols

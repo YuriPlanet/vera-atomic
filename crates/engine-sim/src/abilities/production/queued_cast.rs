@@ -9,7 +9,7 @@ impl Sim {
         if record.queue.is_some_and(|queue| !queue.casting)
             && let Some(weapon) = record.trigger.weapon()
         {
-            self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
+            self.unregister_weapon_operation(weapon.shooter, record.ability, operation);
         }
         self.release_operation(operation);
     }

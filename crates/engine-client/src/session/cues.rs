@@ -33,8 +33,6 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
         PresentationEvent::WeaponFired {
             source,
             source_template,
-            weapon_slot,
-            weapon_index,
             ability,
             source_pose,
             facing,
@@ -43,8 +41,6 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
         } => CueKind::WeaponFired {
             source: handle(source),
             source_template: source_template.0,
-            weapon_slot: weapon_slot.0,
-            weapon_index,
             ability: ability.0,
             source_pose: pose(source_pose),
             facing,
@@ -159,7 +155,7 @@ impl SessionHost {
 mod tests {
     use super::*;
     use engine_render_proto::Layer;
-    use engine_schema::{AbilityId, TemplateId, WeaponSlotId};
+    use engine_schema::{AbilityId, TemplateId};
 
     #[test]
     fn captured_poses_and_missed_arrival_survive_mapping() {
@@ -183,8 +179,6 @@ mod tests {
         let fire = cue_kind(PresentationEvent::WeaponFired {
             source,
             source_template: TemplateId(1),
-            weapon_slot: WeaponSlotId(2),
-            weapon_index: 3,
             ability: AbilityId(4),
             source_pose,
             facing: 123,
@@ -192,7 +186,7 @@ mod tests {
             aim: air,
         });
         assert!(
-            matches!(fire, CueKind::WeaponFired { source: Handle(id), source_pose: Pose { position: Point { x: -11, y: 12, z: 13 }, surface_id: 2, .. }, facing: 123, target: Some(Handle(target_id)), aim: Pose { position: Point { z: 15, .. }, .. }, .. } if id == source.to_wire() && target_id == target.to_wire())
+            matches!(fire, CueKind::WeaponFired { ability: 4, source: Handle(id), source_pose: Pose { position: Point { x: -11, y: 12, z: 13 }, surface_id: 2, .. }, facing: 123, target: Some(Handle(target_id)), aim: Pose { position: Point { z: 15, .. }, .. }, .. } if id == source.to_wire() && target_id == target.to_wire())
         );
         let launch = cue_kind(PresentationEvent::ProjectileLaunched {
             projectile,
@@ -286,11 +280,11 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        let ini = "[Tag:Target]\n[Counter:Charge]\nScope=Entity\nMin=0\nMax=20\nInitial=7\n[UiBinding:Broken]\n[UiBinding:Meter]\nSource=EntityCounter(Charge)\nVisualSlot=Bar\n[UiSlot:Bar]\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nCounters=Charge\nUiBindings=Broken,Meter\n[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n";
+        let ini = "[Tag:Target]\n[Counter:Charge]\nScope=Entity\nMin=0\nMax=20\nInitial=7\n[UiBinding:Broken]\n[UiBinding:Meter]\nSource=EntityCounter(Charge)\nVisualSlot=Bar\n[UiSlot:Bar]\n[Entity:Shooter]\nAbilities=Fire\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nCounters=Charge\nUiBindings=Broken,Meter\n[SearchArea:Acquisition]\nRadius=8\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nSearchArea=Acquisition\nTargetFilter=Enemy\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n";
         let compiled = compile_ini("presentation.ini", ini).unwrap();
         let shooter = compiled.symbols.template("Shooter").unwrap();
         let victim = compiled.symbols.template("Victim").unwrap();
-        let weapon = compiled.rules.templates()[shooter.0 as usize].weapon_slots[0].0;
+        let weapon = compiled.rules.templates()[shooter.0 as usize].abilities[0].0;
         let mut session = SessionHost::new(
             map,
             compiled,

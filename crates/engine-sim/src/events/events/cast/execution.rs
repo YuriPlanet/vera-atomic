@@ -11,9 +11,10 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> CastStepResult {
-        if request.trigger.weapon().is_none()
-            && let Some((payer, counter, amount)) = request.pay_on_cast
-        {
+        let targeted = self.rules.abilities[request.ability.0 as usize]
+            .search_area
+            .is_some();
+        if !targeted && let Some((payer, counter, amount)) = request.pay_on_cast {
             let target = payer.target();
             let Some(old) = self.counter_slot(target, counter) else {
                 return CastStepResult::Rejected;
@@ -73,7 +74,7 @@ impl Sim {
             &[]
         };
         let needs_firepower = request.target.is_some()
-            || request.trigger.weapon().is_some() && request.target_cell.is_some()
+            || targeted && request.target_cell.is_some()
             || (!request.captured.is_empty() && (!local.is_empty() || !ending.is_empty()));
         let result = needs_firepower
             .then(|| {
@@ -180,7 +181,7 @@ impl Sim {
                 blocked |= claims.windows(2).any(|cells| cells[0] == cells[1]);
                 Ok(firepower)
             });
-        let ground_impact = request.trigger.weapon().is_some()
+        let ground_impact = targeted
             && request.target.is_none()
             && request.target_cell.is_some()
             && budget.ground_impact;
@@ -198,12 +199,12 @@ impl Sim {
         let mut waiting_funds = false;
         let mut weapon_gameplay = false;
         let weapon_operation = self.weapon_cast_operation(event, origin);
-        let snapshot = weapon_operation.and_then(|op| self.capture_weapon_commit(op));
+        let snapshot = weapon_operation.and_then(|op| self.capture_weapon_commit(op, event));
         let result = result.and_then(|firepower| {
             let debit = request.pay_on_cast.map(|(payer, counter, amount)| {
                 PendingWrite::ability_debit(event, origin, payer.target(), counter, amount)
             });
-            if request.trigger.weapon().is_some() {
+            if targeted {
                 let can_pay = weapon_operation.is_none_or(|op| self.weapon_cast_can_pay(op));
                 let mut preview =
                     DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
@@ -291,7 +292,7 @@ impl Sim {
                 }),
             })
         });
-        let effective_writes = if request.trigger.weapon().is_some() {
+        let effective_writes = if targeted {
             weapon_gameplay
         } else {
             !writes.pending.is_empty()
@@ -309,7 +310,7 @@ impl Sim {
         }
         let (immediate, born) = match result {
             Ok(Some((committed, born))) => {
-                let immediate = if request.trigger.weapon().is_some() {
+                let immediate = if targeted {
                     effective_writes || ground_impact || plan.is_some() || born.is_some()
                 } else {
                     committed || plan.is_some() || born.is_some()
@@ -355,7 +356,7 @@ impl Sim {
         self.drain_queue::<TRACE>(&mut queue, &[], frame_derived, frame_fused, &mut chain);
         queue.clear();
         self.chain = queue;
-        let simple_weapon = request.trigger.weapon().is_some()
+        let simple_weapon = targeted
             && self.rules.abilities[request.ability.0 as usize]
                 .cast_steps
                 .is_empty();
@@ -380,7 +381,7 @@ impl Sim {
             && let Some(op) = weapon_operation
             && self.weapon_cast_effectful(op)
         {
-            self.finish_weapon_operation::<TRACE>(op, snapshot, frame_derived, frame_fused);
+            self.finish_weapon_operation::<TRACE>(op, snapshot, event, frame_derived, frame_fused);
         }
         if weapon_operation.is_some_and(|op| {
             self.operation_store
@@ -391,14 +392,14 @@ impl Sim {
         }
         if !immediate {
             if !staged {
-                if request.trigger.weapon().is_some()
+                if targeted
                     && (!final_stage || request.had_prior_weapon_effect)
                     && !*frame_fused
                     && self.ability_diagnostics().len() == diagnostics_before
                 {
                     return CastStepResult::CompletedEmpty;
                 }
-                if (request.pay_on_cast.is_some() || request.trigger.weapon().is_some())
+                if (request.pay_on_cast.is_some() || targeted)
                     && !*frame_fused
                     && self.ability_diagnostics().len() == diagnostics_before
                 {
@@ -415,7 +416,7 @@ impl Sim {
                 );
             }
         }
-        if request.trigger.weapon().is_some()
+        if targeted
             && !effective_writes
             && !did_relocate
             && born.is_none()

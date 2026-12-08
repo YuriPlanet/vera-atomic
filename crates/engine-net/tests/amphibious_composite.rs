@@ -192,6 +192,6 @@ fn composite_ini_replays_every_frame_with_observable_results() {
         (acc ^ hash).wrapping_mul(0x100000001b3)
     });
     println!("600-frame composite digest {digest:016x}");
-    // The complete 600-frame digest uses the V48 state-hash domain.
-    assert_eq!(digest, 0xefba_e123_0b66_11b1);
+    // The complete 600-frame digest uses the V49 state-hash domain.
+    assert_eq!(digest, 0x1b12_ddd6_c8b3_1d8b);
 }

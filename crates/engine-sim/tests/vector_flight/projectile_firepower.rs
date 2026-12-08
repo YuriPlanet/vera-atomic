@@ -12,12 +12,12 @@ const INI: &str = "[Tag:Target]\n[Warhead:Blast]\n\
 [ValueExpr:BlastDamage]\nExpr=Mul(20,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n\
 [Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
 [Locomotor:Shell]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Boost,Expire\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\nEvents=Boost,Expire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
-[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\nTargetFilter=Enemy\n\
+[SearchArea:Acquisition]\nRadius=8\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
+[Ability:Fire]\nSearchArea=Acquisition\nTargetFilter=Enemy\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
 [Event:Boost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
 [Event:Expire]\nEvent=OnPeriodicTick(1)\nEffect=Eff_RemoveModifier(Self,Self,WeaponDamage)\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)\n\

@@ -15,6 +15,11 @@ pub(super) fn typed_enqueue_reason(
     } = problem
         && let Err(field) =
             abilities::validate_automatic_cast_fields(rules, ability, has_map, false)
+        && (field != "CastStep.Input requires automatic target"
+            || rules
+                .abilities
+                .get(ability.0 as usize)
+                .is_none_or(|def| def.search_area.is_none()))
     {
         return RuntimeUnsupportedReason::Ability(ability, field);
     }
@@ -54,16 +59,6 @@ pub(super) fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
                 .filter_map(|id| rules.cast_steps.get(id.0 as usize))
             {
                 work.extend(step.effects.iter().copied().map(Work::Effect));
-            }
-        }
-        for slot in &entity.weapon_slots {
-            if let Some(ability) = rules
-                .weapon_slots
-                .get(slot.0 as usize)
-                .and_then(|slot| slot.ability)
-                .and_then(|id| rules.abilities.get(id.0 as usize))
-            {
-                work.extend(ability.effects.iter().copied().map(Work::Effect));
             }
         }
     }

@@ -1,6 +1,6 @@
 # VERA Atomic 路线图
 
-> **当前格式**：**Rules V37 / State Hash V48 / Replay V48**（V1-1A） · 更新于 2026 年 12 月 8 日。
+> **V1-1B 格式候选**：**Rules V38 / State Hash V49 / Replay V49**（验收进行中） · 更新于 2026 年 12 月 8 日。
 > **相关入口**：[文档总索引](README.md) · [总规格书](atomic-engine-spec.md) · [INI 说明书](manual/01-quickstart.md) · [历史版本与规模归档](archive/release-history.md)
 
 应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
@@ -19,13 +19,14 @@
 | **M5-P** | ✅ 已完成 | P1–P4 原生 INI 表现层对齐，含沙盒固定机位回归和 20,000 实体同屏离屏测量 |
 | **M5-3** | ✅ 已完成 | 32 玩家增量视野、原生 INI 雷达条件及观察方过滤，GPU 迷雾与黑幕、建筑残影及雷达小地图 |
 | **M5-4** | ✅ 已完成 | 只读索敌的双平台 1、4、8 线程确定性、观察方快照复用和精灵实例化；Intel Arc 140T / Vulkan 下 20,000 实例离屏绘制 P50 降至 **3.483 / 3.447 ms** |
-| **V1 收口与 `.vrules`** | ⚙️ V1-1A | 清理历史 Schema 残余；后续 V1-1B 完成 `WeaponSlot` 合流与跨节预设，V1-2 交付 `.vrules` 双载荷 |
+| **V1 收口与 `.vrules`** | ⚙️ V1-1B 验收中 | V1-1A 已清理历史 Schema 残余；V1-1B 正验证武器技能合流与跨节预设，V1-2 交付 `.vrules` 双载荷 |
 | **单机精磨与闭环** | 📋 已规划 | 红警味程序特效/动态光标/Pip/活水/BGM 空间音频、强声明式 AI、离线批处理迁移工具（迁出零售 INI 读取）与单机规范态存档/读档 |
 | **联机与生态（延后）** | 📋 延后规划 | CnCNet L2 锁步联机与断线重连（原 M5-5 联机部分）、32 玩家 × 20,000 实体 1,200 帧跨平台联机验收、`.vpak`/`.fingerprints`/LSP 与混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
 ### 当前格式与历史基线
 
+- **V49 本地预验**：`movement-lifecycle` 与 `combat` 各录制并校验 500 帧，1/4/8 线程录像逐字节一致，候选末帧分别为 `2cc7b492cff080bb` 和 `c25b211870db0686`。这些是未冻结候选的本地结果，完整门禁与双平台规模验收尚需复验。
 - **黄金回放与门禁**：V1-1A 本地重录并验证 `movement-lifecycle` 与 `combat` 各 500 帧，1/4/8 线程录像逐字节一致，V48 末帧分别为 `c7fb131ab41f6b10` 和 `0caa25d34d4ac1e7`。历史 V47 对应末帧为 `6ba369ade5fe84d4` 和 `f815a4a20cc9a373`。M5-4A/B 在历史基线上验证 32 玩家 × 20,000 实体混战（末帧 `eccee8551e4f2b71`）与迷雾（末帧 `af6be5f50e465b1d`）在 Windows/Linux 及 1/4/8 线程下逐帧一致，并将 Intel Arc 140T / Vulkan 下 20,000 实例同屏离屏绘制 P50 压至 **3.483 / 3.447 ms**（低于 4 ms 目标）；这些结果属于 V47 基线。 [历史哈希与规模数据](archive/release-history.md)
 - **V48 规模探针**：提交 `64dd9bc` 在 Windows/Linux 的 32 玩家 × 20,000 实体混战及迷雾场景中，1/4/8 线程、观察开关和串行对照的 500 帧哈希一致，末帧分别为 `95cc4d02a8692e59` 与 `6a4ae670d6352334`。这次探针与历史基线使用的机器不同，不据耗时比较性能回退。 [双平台探针](https://github.com/YuriPlanet/vera-atomic/actions/runs/47993175015)
 - **代码与测试结构**：工作区维持八个 crate 的单向依赖和 Rust 行数门禁。`vera-client` 使用本机正版 YR 素材，`vera-headless` 可以通过合成 `NEWURBAN` 头表无素材投影 `yrsandbox.map`。 [四档测试指南](reference/cncnet-and-testing.md)
@@ -112,7 +113,7 @@
 
 ### 阶段 1 · V1 Schema 极简收口
 
-此项拆为 V1-1A 与 V1-1B 两个顺序批次。V1-1A 收缩溅射并清理相关残余，V1-1B 才完成武器技能合流与跨节预设；两批均完成后才定型 V1 Schema。
+此项拆为 V1-1A 与 V1-1B 两个顺序批次。V1-1A 已收缩溅射并清理相关残余；V1-1B 的武器技能合流与跨节预设正在验收，完成后定型 V1 Schema。
 
 - [ ] 补齐 `Eff_SearchArea` 按落点坐标中心搜索能力，将 `Warhead` 溅射几何迁至通用 `SearchArea` 效果器包与预设，内核仅保留纯 `Verses` 护甲倍率表与 `WarheadId` 标识。
 - [ ] 清理历史 Schema 残余：`Locomotor.CrushTags` / `CrushFilter` 并入 `PassageRules`、`[WeaponSlot]` 收归 `[Ability]`（合并连发与自动槽序）、移出 `Appearance.Alpha` / `Component::Appearance` / `UiSlot.Color` / 空壳 `UiPanel` 等纯表现字段、移除 `GroundTrack` / `GroundWheel` / `Infantry` 别名、消除冗余强制 `Components=` 声明，并移除 `NativeFields=yes` 历史入口。

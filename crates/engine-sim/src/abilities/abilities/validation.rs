@@ -75,7 +75,10 @@ fn validate_cast_fields_for(
             "CastSteps count",
         ),
         (
-            trigger_binding || !ability.cast_steps.is_empty() || ability.target_filter.is_none(),
+            trigger_binding
+                || ability.search_area.is_some()
+                || !ability.cast_steps.is_empty()
+                || ability.target_filter.is_none(),
             "TargetFilter without CastSteps",
         ),
         (
@@ -147,6 +150,7 @@ fn validate_cast_fields_for(
         }
     }
     if !trigger_binding
+        && ability.search_area.is_none()
         && ability.target_filter.is_some()
         && !ability
             .cast_steps

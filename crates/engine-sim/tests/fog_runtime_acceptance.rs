@@ -51,7 +51,7 @@ fn automatic_weapon_fires_only_with_live_sight_and_required_detection() {
             ""
         };
         let ini = format!(
-            "[FogOfWar]\nEnabled=yes\nShareAllianceVision=no\n[Tag:Hidden]\n[Tag:Detector]\n[Entity:Shooter]\nWeapons.Slots=Gun\nVision.Radius=1\n[Entity:Target]\nVitality.MaxHP=100\n{target}[Entity:Scout]\nVision.Radius=1\nOccupiesCell=no\n[Entity:Sensor]\nTags=Detector\nVisibility.DetectorArea=Detection\nOccupiesCell=no\n[SearchArea:Range]\nRadius=12\n[SearchArea:Detection]\nRadius=2\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,10)\n"
+            "[FogOfWar]\nEnabled=yes\nShareAllianceVision=no\n[Tag:Hidden]\n[Tag:Detector]\n[Entity:Shooter]\nAbilities=Fire\nVision.Radius=1\n[Entity:Target]\nVitality.MaxHP=100\n{target}[Entity:Scout]\nVision.Radius=1\nOccupiesCell=no\n[Entity:Sensor]\nTags=Detector\nVisibility.DetectorArea=Detection\nOccupiesCell=no\n[SearchArea:Range]\nRadius=12\n[SearchArea:Detection]\nRadius=2\n[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,10)\n"
         );
         let compiled = compile_ini("fog-weapon.ini", &ini).unwrap();
         let symbols = &compiled.symbols;

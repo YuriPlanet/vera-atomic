@@ -1,6 +1,6 @@
 # VERA Atomic 架构图纸
 
-> 当前候选格式为 **Rules V37 / State Hash V48 / Replay V48**（V1-1A，验收进行中）。各阶段双平台规模与回归范围见[路线图](../roadmap.md#当前基线与阶段总览)。
+> 当前候选格式为 **Rules V38 / State Hash V49 / Replay V49**（V1-1B，验收进行中）。各阶段双平台规模与回归范围见[路线图](../roadmap.md#当前基线与阶段总览)。
 
 箭头表示已接通的数据流；后续接入点见[路线图](../roadmap.md)。
 
@@ -10,15 +10,15 @@ flowchart TB
         Layered["分层 INI · compile_layers"] --> Compiler["共享的 INI 编译器<br/>合并、展开预设、校验引用"]
         Prototype["单份 INI · compile_ini"] --> Compiler
         Compiler --> Rules["Rules<br/>强类型规则表"]
-        Rules --> Binary["版本化数值编码 V37"]
+        Rules --> Binary["版本化数值编码 V38"]
         Compiler --> Symbols["源位置与符号表"]
     end
 
     Math["engine-math<br/>Q32.32 定点数"] --> Sim
     Rules --> Gate["仿真能力检查<br/>实体、事件、计数器、状态与瓦片资源 ID"] --> Sim["engine-sim<br/>共享效果事务 · 技能与生产调度<br/>空间查询 · 容器、挂点和占位"]
-    Log["录像 V48 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
+    Log["录像 V49 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
     Net --> Sim
-    Sim --> Hash["逐帧 state_hash V48"]
+    Sim --> Hash["逐帧 state_hash V49"]
 
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
@@ -43,7 +43,7 @@ flowchart TB
 
 ## 仿真源码组织
 
-`engine-sim/src/` 按七个领域组织，状态由仿真单写者持有；整理目录不引入新 crate 或新运行阶段（全仓最长源文件 ≤ 771 行，`engine-sim/src/` 共 268 个文件、最长 725 行）：
+`engine-sim/src/` 按七个领域组织，状态由仿真单写者持有；整理目录不引入新 crate 或新运行阶段：
 
 | 目录 | 主要职责 |
 | :--- | :--- |
@@ -52,7 +52,7 @@ flowchart TB
 | `events` | 事件收集、分发、写集仲裁和提交 |
 | `abilities` | 技能、操作账本、充能、冷却和生产队列 |
 | `motion` | 地面移动、寻路与连通块、表面链接、威胁/轨迹缓存、飞行和向量运动 |
-| `combat` | 伤害、武器、状态、弹体和溅射 |
+| `combat` | 伤害、武器目标选择、状态、弹体和通用范围查询 |
 | `world` | 占位拓扑、空间索引、瓦片资源/效果、采集与只读观察 |
 
 根模块通过重新导出保留内部访问路径，`events` 与 `abilities` 使用编译期模块挂载别名避免重名。[仿真入口](../../crates/engine-sim/src/lib.rs)
@@ -77,4 +77,5 @@ flowchart TB
 
 - **地图与地形**：地图导入同时产出 `StaticMap` 与 `TerrainVisuals`（或无头合成 `NEWURBAN` 头信息表）。窗口加载时构建地形图集，CPU 拾取与 `Depth32Float` 渲染共用逐像素深度与投影；无素材窗口降级已退役，详见 [01 · 上手与沙盒](../manual/01-quickstart.md)。
 - **跨线程快照**：`SessionHost` 经仿真单遍只读访问构造 `RenderFramePacket` 与 `UiBindingPacket`，关闭观察时零分配且不改变 `state_hash`。客户端侧栏与画布绘制、裁剪、命中共用量化后物理像素边界。
+- **技能与武器边界**：实体以有序 `Abilities` 列表挂载技能；`SearchArea`、选择条件与连发参数归 `Ability`。武器目标选择继续使用只读空间查询，技能和生产通过共享操作账本处理充能、费用、连发和冷却；范围伤害通过 `SearchArea`、数值表达式及伤害效果组合。
 - **确定性寻路与空间索引**：地面静态连通域、8×8 动态局部块修补、`SurfaceId` 表面与 4×4 惰性威胁图均由 `engine-sim` 按有界工作预算维护，4 worker 只读并行计算后按实体槽位顺序仲裁提交。

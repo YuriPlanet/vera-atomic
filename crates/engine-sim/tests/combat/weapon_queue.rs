@@ -10,16 +10,15 @@ fn queued_weapon_keeps_its_shooter_for_birth_and_cancels_on_loss() {
         for loss in ["none", "despawn", "eca"] {
             let ini = format!(
                 "[Counter:Wallet]\nScope=House\nMin=0\nMax=200\nInitial=100\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Shot\n\
 [Entity:Factory]\nAbilities=Reserve\n\
 [Entity:Dummy]\n\
 [Entity:Killer]\nAbilities=Destroy\n\
 [Entity:Child]\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
 [QueueManager:Q]\nScope={scope}\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
-[Ability:Shot]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=4\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nProduceEntity=Child\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=4\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nProduceEntity=Child\nEffects=Eff_DealDamage(Target,10)\n\
 [Ability:Reserve]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=50\nProduceEntity=Child\n\
 [Ability:Destroy]\nTriggerMode=Active\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_DestroyEntity(Target)\n"
@@ -121,16 +120,14 @@ fn queued_weapon_keeps_its_shooter_for_birth_and_cancels_on_loss() {
 
 #[test]
 fn queued_burst_retains_its_seat_and_charges_each_shot() {
-    let ini = "\
-[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+    let ini = "[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\nBurst=2\nBurstDelay=3\n\
 [QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\n\
-[Ability:Shot]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Shot]\nSearchArea=Aim\nBurst=2\nBurstDelay=3\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n";
     let compiled = engine_schema::compile_ini("queued-burst.ini", ini).unwrap();
     let ability = compiled.symbols.ability("Shot").unwrap();
     let manager = compiled.rules.abilities[ability.0 as usize]
@@ -179,16 +176,14 @@ fn queued_burst_retains_its_seat_and_charges_each_shot() {
 
 #[test]
 fn weapon_product_and_effect_wait_together_for_a_free_exit() {
-    let ini = "\
-[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+    let ini = "[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+[Entity:Shooter]\nAbilities=Shot\n\
 [Entity:Blocker]\n\
 [Entity:Child]\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
 [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
-[Ability:Shot]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nProduceEntity=Child\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nProduceEntity=Child\nEffects=Eff_DealDamage(Target,10)\n";
     let (mut sim, symbols) = setup(ini);
     let shooter = symbols.template("Shooter").unwrap();
     let blocker = symbols.template("Blocker").unwrap();
@@ -234,13 +229,7 @@ fn weapon_product_and_effect_wait_together_for_a_free_exit() {
 
 #[test]
 fn weapon_without_exit_offsets_creates_product_at_the_ground_target() {
-    let ini = "\
-[Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
-[Entity:Child]\n\
-[SearchArea:Aim]\nRadius=6\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nProduceEntity=Child\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n";
+    let ini = "[Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Shooter]\nAbilities=Shot\n[Entity:Child]\n[SearchArea:Aim]\nRadius=6\n[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nProduceEntity=Child\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n";
     let (mut sim, symbols) = setup(ini);
     let shooter = symbols.template("Shooter").unwrap();
     let child = symbols.template("Child").unwrap();

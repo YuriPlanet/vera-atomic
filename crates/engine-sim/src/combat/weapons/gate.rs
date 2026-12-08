@@ -73,7 +73,6 @@ impl Sim {
         &self,
         shooter: SlotHandle,
         ability: AbilityId,
-        weapon_index: u32,
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let def = &self.rules.abilities[ability.0 as usize];
@@ -81,7 +80,7 @@ impl Sim {
             return Ok(true);
         };
         if def.cost_mode.unwrap_or(CostMode::Prepay) != CostMode::Prepay
-            && !self.weapon_is_immediate(shooter, weapon_index, ability)
+            && !self.weapon_is_immediate(shooter, ability)
         {
             return Ok(true);
         }
@@ -89,29 +88,16 @@ impl Sim {
         Ok(self.operation_payment_allowed(self.resolve_ability_payer(shooter, ability), cost))
     }
 
-    pub(super) fn weapon_is_immediate(
-        &self,
-        shooter: SlotHandle,
-        index: u32,
-        ability: AbilityId,
-    ) -> bool {
-        let Some(template) = self.template_slot(shooter) else {
-            return false;
-        };
-        let Some(slot) = self.rules.templates()[template.0 as usize]
-            .weapon_slots
-            .get(index as usize)
-            .and_then(|id| self.rules.weapon_slots.get(id.0 as usize))
-        else {
-            return false;
-        };
+    // The caller has already checked that the ability is mounted on this live template.
+    pub(super) fn weapon_is_immediate(&self, shooter: SlotHandle, ability: AbilityId) -> bool {
         let def = &self.rules.abilities[ability.0 as usize];
         let affordable = def.cost.is_none_or(|cost| {
             def.cost_mode.unwrap_or(CostMode::Prepay) != CostMode::DuringCharge
                 || self
                     .operation_payment_allowed(self.resolve_ability_payer(shooter, ability), cost)
         });
-        slot.ability == Some(ability)
+        def.search_area.is_some()
+            && def.burst == 1
             && def.charge_time.unwrap_or(0) == 0
             && def.cast_steps.is_empty()
             && def.queue_manager.is_none()

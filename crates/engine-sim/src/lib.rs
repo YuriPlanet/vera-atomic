@@ -270,6 +270,7 @@ pub const VECTOR_COLLISION_BUDGET: usize = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
     InvalidTopology,
+    InvalidAbilityTarget,
     TopologyWorkLimit,
     DepthLimit,
     EventLimit,
@@ -419,6 +420,8 @@ pub struct Sim {
     // Derived from immutable detector areas; excluded from simulation state.
     visibility_detector_radius: Option<i64>,
     production: production::Production,
+    // Derived from immutable rules; admission cache is not simulation state.
+    queue_automatic_inputs: Vec<bool>,
     abilities: abilities::Abilities,
     operation_store: operation_store::OperationStore,
     // Derived from immutable rules; UI-only and intentionally excluded from state_hash.

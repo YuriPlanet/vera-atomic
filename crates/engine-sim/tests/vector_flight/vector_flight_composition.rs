@@ -19,15 +19,14 @@ fn launch(profile: &str) -> (Sim, EntityId) {
         "\
 [Tag:Target]\n\
 [Locomotor:Shell]\nMode=Ballistic\n{profile}\nLifetime=20\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,Timeout\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [SearchArea:Acquisition]\nRadius=8\n\
-[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n"
+[Ability:Fire]\nSearchArea=Acquisition\nTargetFilter=Enemy\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n"
     );
     let compiled = compile_ini("vector-flight.ini", &ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();

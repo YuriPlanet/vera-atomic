@@ -12,10 +12,9 @@ const RULES: &str = "\
 [Entity:Cloaked]\nVitality.MaxHP=100\nTags=Hidden\n\
 Visibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
 [Entity:Visible]\nVitality.MaxHP=100\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Fire\n\
 [SearchArea:Range]\nRadius=12\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=10\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=10\nEffects=Eff_DealDamage(Target,10)\n";
 
 const SENSOR: &str = "\
 [Entity:Sensor]\nVisibility.DetectorArea=Detection\nEvents=Activate\n\

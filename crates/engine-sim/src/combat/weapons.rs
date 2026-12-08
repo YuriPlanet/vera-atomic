@@ -23,6 +23,22 @@ use super::{
 };
 use engine_schema::{AbilityId, CastInput, CostMode, ModifierKind, Relation};
 
+/// Enumerate target-acquiring abilities in their authored priority order.
+pub(crate) fn weapon_abilities<'a>(
+    rules: &'a Rules,
+    entity: &'a engine_schema::EntityDef,
+) -> impl Iterator<Item = (AbilityId, &'a engine_schema::AbilityDef)> + 'a {
+    entity.abilities.iter().copied().filter_map(|id| {
+        let ability = rules.abilities.get(id.0 as usize)?;
+        ability.search_area.map(|_| (id, ability))
+    })
+}
+
+pub(crate) fn scaled_cooldown(base: u64, rate: i64) -> Option<u64> {
+    (rate > 0)
+        .then(|| ((u128::from(base) << 32).div_ceil(rate as u128)).min(u128::from(u64::MAX)) as u64)
+}
+
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +55,7 @@ struct FireIntent {
     target_owner: Option<HouseId>,
     ability: AbilityId,
     firepower: i64,
-    weapon_index: u32,
+    priority: u32,
     cooldown: u64,
     automatic: bool,
 }
@@ -79,6 +95,9 @@ pub(crate) struct Weapons {
     ground_possible: Vec<bool>,
     // Unambiguous carried hit warheads derived from immutable ability graphs.
     hit_warheads: Vec<Option<engine_schema::WarheadId>>,
+    /// Derived once from immutable templates; never authored or hashed.
+    template_has_weapon: Vec<bool>,
+    first_input_step: Vec<Option<usize>>,
     active: BitSet,
     active_count: usize,
     cursor: Option<u32>,
@@ -92,27 +111,31 @@ pub(crate) struct Weapons {
     maximum_elevation_range: i64,
 }
 impl Weapons {
+    pub(crate) fn template_has_weapon(&self, template: TemplateId) -> bool {
+        self.template_has_weapon
+            .get(template.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+    pub(crate) fn first_input_step(&self, ability: AbilityId) -> Option<usize> {
+        self.first_input_step
+            .get(ability.0 as usize)
+            .copied()
+            .flatten()
+    }
     pub(crate) fn new(rules: &Rules) -> Self {
         let mut graph = ground::GroundGraph::default();
         let mut ground_possible = vec![true; rules.abilities.len()];
         let mut hit_warheads = vec![None; rules.abilities.len()];
-        let mut examined = vec![false; rules.abilities.len()];
         let global_impact = rules
             .rules()
             .iter()
             .any(|event| event.global && event.event == EventKind::ReachTarget);
-        for slot in &rules.weapon_slots {
-            let Some(id) = slot.ability else {
-                continue;
-            };
-            let index = id.0 as usize;
-            let Some(ability) = rules.abilities.get(index) else {
-                continue;
-            };
-            if examined[index] {
+        for (index, ability) in rules.abilities.iter().enumerate() {
+            if ability.search_area.is_none() {
                 continue;
             }
-            examined[index] = true;
+            let id = AbilityId(index as u32);
             let cell_inputs = abilities::weapon_cell_inputs_resolvable(rules, id);
             let final_entity = ability.cast_steps.last().is_some_and(|step| {
                 rules.cast_steps.get(step.0 as usize).is_some_and(|step| {
@@ -137,6 +160,23 @@ impl Weapons {
             selection_workers: 1,
             ground_possible,
             hit_warheads,
+            template_has_weapon: rules
+                .templates()
+                .iter()
+                .map(|entity| weapon_abilities(rules, entity).next().is_some())
+                .collect(),
+            first_input_step: rules
+                .abilities
+                .iter()
+                .map(|ability| {
+                    ability.cast_steps.iter().position(|step| {
+                        rules
+                            .cast_steps
+                            .get(step.0 as usize)
+                            .is_some_and(|step| step.input.is_some())
+                    })
+                })
+                .collect(),
             active: BitSet::default(),
             active_count: 0,
             cursor: None,
@@ -199,6 +239,9 @@ impl Weapons {
 }
 
 impl Sim {
+    pub(crate) fn template_has_weapon(&self, template: TemplateId) -> bool {
+        self.weapons.template_has_weapon(template)
+    }
     /// Configure path searches and read-only automatic weapon selection together.
     /// This execution policy is not part of simulation state or its hash.
     pub fn set_simulation_workers(&mut self, workers: usize) -> bool {
@@ -212,33 +255,22 @@ impl Sim {
 }
 
 pub(crate) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_map: bool) -> bool {
-    if entity.weapon_slots.is_empty() {
-        return true;
-    }
-    has_map
-        && entity.weapon_slots.iter().all(|id| {
-            let Some(slot) = rules.weapon_slots.get(id.0 as usize) else {
-                return false;
-            };
-            let Some(_) = slot
-                .ability
-                .and_then(|id| rules.abilities.get(id.0 as usize))
-            else {
-                return false;
-            };
-            slot.burst > 0
-                && (slot.burst == 1 || slot.burst_delay > 0)
-                && slot
-                    .search_area
-                    .is_some_and(|area| area_effects::supported(rules, area))
-                && slot
-                    .select_conditions
-                    .iter()
-                    .all(|&c| target_filter::condition_supported(rules, c))
-                && slot
-                    .target_filter
-                    .is_none_or(|f| target_filter::supported(rules, f))
-        })
+    weapon_abilities(rules, entity).all(|(_, ability)| {
+        has_map
+            && (1..=256).contains(&ability.burst)
+            && (ability.burst == 1 || ability.burst_delay > 0)
+            && ability
+                .search_area
+                .and_then(|id| rules.search_areas.get(id.0 as usize))
+                .is_some_and(|&area| area_effects::supported(rules, area))
+            && ability
+                .select_conditions
+                .iter()
+                .all(|&c| target_filter::condition_supported(rules, c))
+            && ability
+                .target_filter
+                .is_none_or(|f| target_filter::supported(rules, f))
+    })
 }
 
 pub(crate) fn elevation_factor(

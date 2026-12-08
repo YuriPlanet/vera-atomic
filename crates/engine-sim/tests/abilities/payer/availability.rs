@@ -14,9 +14,14 @@ fn missing_entity_counter_mount_reports_template_and_ability_at_initialization()
                 "Effects=Eff_AddCounter(OwnerHouse,Done,1)\n",
             ),
             "queue" => ("Abilities=Act\n", "QueueManager=Q\nProduceEntity=Unit\n"),
-            _ => ("Weapons.Slots=Gun\n", "Effects=Eff_DealDamage(Target,1)\n"),
+            _ => ("Abilities=Act\n", "Effects=Eff_DealDamage(Target,1)\n"),
         };
         let trigger = if entry == "weapon" { "Auto" } else { "Active" };
+        let search = if entry == "weapon" {
+            "SearchArea=Aim\n"
+        } else {
+            ""
+        };
         let mode = if entry == "weapon" {
             "PayOnCast"
         } else {
@@ -28,9 +33,8 @@ fn missing_entity_counter_mount_reports_template_and_ability_at_initialization()
 [Entity:Actor]\n{mount}\
 [Entity:Unit]\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Act\nSearchArea=Aim\n\
 [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
-[Ability:Act]\nTriggerMode={trigger}\nCooldown=10\nCostMode={mode}\nCost=Money(30)\n{operation}"
+[Ability:Act]\n{search}TriggerMode={trigger}\nCooldown=10\nCostMode={mode}\nCost=Money(30)\n{operation}"
         );
         let compiled = compile_ini("unmounted-payer.ini", &ini).unwrap();
         let actor = compiled.symbols.template("Actor").unwrap();
