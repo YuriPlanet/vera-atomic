@@ -85,6 +85,9 @@ pub(super) fn retain_cues(
     view: &FogView,
     allow_old: impl Fn(&Entity) -> bool,
 ) {
+    if cues.is_empty() {
+        return;
+    }
     let current: BTreeSet<_> = entities.iter().map(|entity| entity.handle).collect();
     let old: BTreeSet<_> = previous
         .into_iter()

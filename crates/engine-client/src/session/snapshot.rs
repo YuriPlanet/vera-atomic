@@ -45,16 +45,26 @@ impl SessionHost {
         observer: HouseId,
         previous: Option<&RenderFramePacket>,
     ) -> RenderFramePacket {
+        let mut frame = RenderFramePacket::default();
+        self.snapshot_for_into(observer, previous, &mut frame);
+        frame
+    }
+
+    pub(crate) fn snapshot_for_into(
+        &self,
+        observer: HouseId,
+        previous: Option<&RenderFramePacket>,
+        frame: &mut RenderFramePacket,
+    ) {
         if self.houses().get(observer.0 as usize).is_none() {
-            return RenderFramePacket {
-                frame: self.sim.frame(),
-                observer: Some(observer.0),
-                fog: fog::invalid_view(self, observer),
-                radar_enabled: false,
-                ..Default::default()
-            };
+            clear_packet(frame);
+            frame.frame = self.sim.frame();
+            frame.observer = Some(observer.0);
+            frame.fog = fog::invalid_view(self, observer);
+            frame.radar_enabled = false;
+            return;
         }
-        let mut frame = self.snapshot_observed(&[], 65_536, Some(observer));
+        self.snapshot_observed_into(&[], 65_536, Some(observer), frame);
         if let Some(view) = &frame.fog {
             let previous = previous.filter(|previous| {
                 previous.observer == Some(observer.0)
@@ -87,7 +97,6 @@ impl SessionHost {
         {
             retain_observed_cues(&mut frame.transient_fx.cues, &frame.entities, previous);
         }
-        frame
     }
 
     pub(super) fn snapshot_with_budget(
@@ -95,18 +104,24 @@ impl SessionHost {
         audio: &[AudioRule],
         meter_budget: usize,
     ) -> RenderFramePacket {
-        self.snapshot_observed(audio, meter_budget, None)
+        let mut frame = RenderFramePacket::default();
+        self.snapshot_observed_into(audio, meter_budget, None, &mut frame);
+        frame
     }
 
-    fn snapshot_observed(
+    fn snapshot_observed_into(
         &self,
         audio: &[AudioRule],
         mut meter_budget: usize,
         observer: Option<HouseId>,
-    ) -> RenderFramePacket {
-        let mut entities = Vec::new();
-        let mut meters = Vec::new();
-        let mut meter_errors = Vec::new();
+        frame: &mut RenderFramePacket,
+    ) {
+        let mut entities = std::mem::take(&mut frame.entities);
+        let mut meters = std::mem::take(&mut frame.meters);
+        let mut meter_errors = std::mem::take(&mut frame.meter_errors);
+        entities.clear();
+        meters.clear();
+        meter_errors.clear();
         let mut meter_budget_exhausted = false;
         let mut visibility_budget = 65_536;
         let bounds = self.map().playable_bounds();
@@ -244,7 +259,7 @@ impl SessionHost {
         if observer.is_none() {
             transient_fx.audio_triggers = audio_triggers(&transient_fx.cues, audio);
         }
-        RenderFramePacket {
+        *frame = RenderFramePacket {
             frame: self.sim.frame(),
             observer: observer.map(|house| house.0),
             fog,
@@ -256,11 +271,29 @@ impl SessionHost {
             meter_errors,
             meter_budget_exhausted,
             transient_fx,
-        }
+        };
     }
 }
 
+fn clear_packet(frame: &mut RenderFramePacket) {
+    frame.entities.clear();
+    frame.meters.clear();
+    frame.meter_errors.clear();
+    let entities = std::mem::take(&mut frame.entities);
+    let meters = std::mem::take(&mut frame.meters);
+    let meter_errors = std::mem::take(&mut frame.meter_errors);
+    *frame = RenderFramePacket {
+        entities,
+        meters,
+        meter_errors,
+        ..Default::default()
+    };
+}
+
 fn retain_observed_aims(aims: &mut Vec<AimIntent>, entities: &[Entity]) {
+    if aims.is_empty() {
+        return;
+    }
     let visible: BTreeSet<_> = entities.iter().map(|entity| entity.handle).collect();
     aims.retain(|intent| {
         visible.contains(&intent.source)

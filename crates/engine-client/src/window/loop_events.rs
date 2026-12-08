@@ -478,11 +478,12 @@ impl ApplicationHandler for App {
             {
                 sidebar.set_feedback(feedback, self.session.host.sim().frame());
             }
-            let current = self
-                .session
-                .host
-                .snapshot_for(LOCAL_HOUSE, Some(&self.frame));
-            self.previous_frame = std::mem::replace(&mut self.frame, current);
+            self.session.host.snapshot_for_into(
+                LOCAL_HOUSE,
+                Some(&self.frame),
+                &mut self.previous_frame,
+            );
+            std::mem::swap(&mut self.frame, &mut self.previous_frame);
             let frame_number = self.frame.frame;
             let cues = std::mem::replace(
                 &mut self.frame.transient_fx,

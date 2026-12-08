@@ -3,6 +3,7 @@
 
 //! wgpu presentation of cached terrain and ordered entity geometry.
 mod buffer_limit;
+mod draw;
 mod fog;
 mod offscreen;
 #[cfg(test)]
@@ -13,6 +14,9 @@ use crate::{
     Camera,
     geometry::{CacheStats, Draw, Geometry, StaticGeometry, Vertex},
 };
+#[cfg(test)]
+use draw::scissor;
+use draw::{DrawResources, draw_geometry};
 #[cfg(test)]
 pub(crate) use offscreen::profile_offscreen_fog_changes;
 pub use offscreen::{
@@ -423,169 +427,6 @@ impl Gpu {
         self.window.pre_present_notify();
         self.queue.present(frame);
         Ok(true)
-    }
-}
-
-struct DrawResources<'a> {
-    pipeline: &'a wgpu::RenderPipeline,
-    marker_pipeline: &'a wgpu::RenderPipeline,
-    marker_buffer: &'a wgpu::Buffer,
-    ground_pipeline: &'a wgpu::RenderPipeline,
-    effect_pipeline: &'a wgpu::RenderPipeline,
-    camera: &'a wgpu::BindGroup,
-    terrain_buffer: &'a wgpu::Buffer,
-    terrain_fog_buffer: &'a wgpu::Buffer,
-    fog: &'a wgpu::BindGroup,
-    terrain_texture: Option<&'a terrain::TexturedTerrain>,
-    dynamic_buffer: &'a wgpu::Buffer,
-    sprites: &'a sprite::Sprites,
-    extent: [u32; 2],
-}
-
-fn scissor(rect: [f32; 4], extent: [u32; 2]) -> Option<[u32; 4]> {
-    if rect.iter().any(|value| !value.is_finite()) || extent.contains(&0) {
-        return None;
-    }
-    let x0 = rect[0].ceil().clamp(0.0, extent[0] as f32) as u32;
-    let y0 = rect[1].ceil().clamp(0.0, extent[1] as f32) as u32;
-    let x1 = rect[2].floor().clamp(0.0, extent[0] as f32) as u32;
-    let y1 = rect[3].floor().clamp(0.0, extent[1] as f32) as u32;
-    if x0 >= x1 || y0 >= y1 {
-        None
-    } else {
-        Some([x0, y0, x1 - x0, y1 - y0])
-    }
-}
-
-fn draw_geometry(
-    pass: &mut wgpu::RenderPass<'_>,
-    geometry: &Geometry,
-    resources: DrawResources<'_>,
-) {
-    let DrawResources {
-        pipeline,
-        marker_pipeline,
-        marker_buffer,
-        ground_pipeline,
-        effect_pipeline,
-        camera,
-        terrain_buffer,
-        terrain_fog_buffer,
-        fog,
-        terrain_texture,
-        dynamic_buffer,
-        sprites,
-        extent,
-    } = resources;
-    pass.set_bind_group(0, camera, &[]);
-    pass.set_bind_group(2, fog, &[]);
-    let (clip, end) = geometry.world_clip.unwrap_or((
-        [0.0, 0.0, extent[0] as f32, extent[1] as f32],
-        geometry.commands.len(),
-    ));
-    let (world, overlay) = geometry.commands.split_at(end.min(geometry.commands.len()));
-    if let Some([x, y, width, height]) = scissor(clip, extent) {
-        pass.set_scissor_rect(x, y, width, height);
-        for command in world {
-            if let Draw::Terrain(range) = command {
-                if let Some(terrain) = terrain_texture {
-                    pass.set_pipeline(&terrain.pipeline);
-                    pass.set_bind_group(1, &terrain.bind_group, &[]);
-                    pass.set_vertex_buffer(0, terrain.buffer.slice(..));
-                } else {
-                    pass.set_pipeline(ground_pipeline);
-                    pass.set_vertex_buffer(0, terrain_buffer.slice(..));
-                }
-                pass.set_vertex_buffer(1, terrain_fog_buffer.slice(..));
-                pass.draw(range.clone(), 0..1);
-            }
-        }
-        for command in world {
-            if let Draw::SurfaceEffect(range) = command {
-                pass.set_pipeline(effect_pipeline);
-                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
-                pass.draw(range.clone(), 0..1);
-            }
-        }
-        sprites.draw_terrain_shadows(pass, camera);
-        sprites.draw(pass, camera);
-        draw_dynamic(
-            pass,
-            world,
-            DynamicResources {
-                pipeline,
-                effect_pipeline,
-                camera,
-                dynamic_buffer,
-                sprites,
-                world_fog: geometry
-                    .fog
-                    .as_ref()
-                    .map(|_| (marker_pipeline, marker_buffer)),
-                fog,
-            },
-        );
-    }
-    pass.set_scissor_rect(0, 0, extent[0], extent[1]);
-    draw_dynamic(
-        pass,
-        overlay,
-        DynamicResources {
-            pipeline,
-            effect_pipeline,
-            camera,
-            dynamic_buffer,
-            sprites,
-            world_fog: None,
-            fog,
-        },
-    );
-}
-
-struct DynamicResources<'a> {
-    pipeline: &'a wgpu::RenderPipeline,
-    effect_pipeline: &'a wgpu::RenderPipeline,
-    camera: &'a wgpu::BindGroup,
-    dynamic_buffer: &'a wgpu::Buffer,
-    sprites: &'a sprite::Sprites,
-    world_fog: Option<(&'a wgpu::RenderPipeline, &'a wgpu::Buffer)>,
-    fog: &'a wgpu::BindGroup,
-}
-fn draw_dynamic(
-    pass: &mut wgpu::RenderPass<'_>,
-    commands: &[Draw],
-    resources: DynamicResources<'_>,
-) {
-    let DynamicResources {
-        pipeline,
-        effect_pipeline,
-        camera,
-        dynamic_buffer,
-        sprites,
-        world_fog,
-        fog,
-    } = resources;
-    for command in commands {
-        match command {
-            Draw::Terrain(_) | Draw::SurfaceEffect(_) => {}
-            Draw::Dynamic(range) => {
-                if let Some((fog_pipeline, coordinates)) = world_fog {
-                    pass.set_pipeline(fog_pipeline);
-                    pass.set_vertex_buffer(1, coordinates.slice(..));
-                    pass.set_bind_group(2, fog, &[]);
-                } else {
-                    pass.set_pipeline(pipeline);
-                }
-                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
-                pass.draw(range.clone(), 0..1);
-            }
-            Draw::Effect(range) => {
-                pass.set_pipeline(effect_pipeline);
-                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
-                pass.draw(range.clone(), 0..1);
-            }
-            Draw::Texture(index) => sprites.draw_overlay(pass, camera, *index),
-        }
     }
 }
 

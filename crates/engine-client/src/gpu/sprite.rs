@@ -5,6 +5,7 @@
 use super::*;
 use crate::sprite::{DepthMode, SpriteFrame, SpriteInstance, SpriteScene};
 mod materials;
+mod overlay;
 #[cfg(test)]
 use materials::MATERIAL_BYTES;
 use materials::{Material, Materials};
@@ -15,15 +16,44 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(2) var depth_picture: texture_2d<f32>;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32>, @location(5) lighting: vec4<f32>, @location(6) fog_pos: vec3<f32> };
+struct OverlayInput { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32>, @location(5) lighting: vec4<f32>, @location(6) fog_pos: vec3<f32> };
 struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32 };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
-@vertex fn vs_main(v: Input) -> Output {
+@vertex fn vs_overlay(v: OverlayInput) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
     o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity; o.tint = v.tint; o.lighting = v.lighting;
     o.fog_pos = v.fog_pos.xy; o.fog_kind = v.fog_pos.z;
+    return o;
+}
+struct InstanceInput {
+    @location(0) rect: vec4<f32>,
+    @location(1) anchor: vec2<f32>,
+    @location(2) fog: vec3<f32>,
+    @location(3) depth_opacity: vec2<f32>,
+    @location(4) tint: vec3<f32>,
+    @location(5) lighting: vec4<f32>,
+};
+@vertex fn vs_instance(v: InstanceInput, @builtin(vertex_index) index: u32) -> Output {
+    let corners = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
+    let corner = corners[index];
+    let right = corner == 1u || corner == 2u;
+    let bottom = corner == 2u || corner == 3u;
+    let position = vec2<f32>(select(v.rect.x, v.rect.z, right), select(v.rect.y, v.rect.w, bottom));
+    var o: Output;
+    let p = (position - camera.center_zoom.xy) * camera.center_zoom.z;
+    o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
+    o.uv = vec2<f32>(select(0.0, 1.0, right), select(0.0, 1.0, bottom));
+    o.depth = v.depth_opacity.x; o.opacity = v.depth_opacity.y; o.tint = v.tint; o.lighting = v.lighting;
+    if (v.fog.z > 1.5) {
+        let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
+        let dy = (position.y - v.anchor.y) / __HALF_HEIGHT__;
+        o.fog_pos = vec2<f32>(v.fog.x + (dx + dy) * 0.5, v.fog.y + (dy - dx) * 0.5);
+    } else {
+        o.fog_pos = v.fog.xy;
+    }
+    o.fog_kind = v.fog.z;
     return o;
 }
 fn sample_sprite(v: Output) -> Fragment {
@@ -58,7 +88,7 @@ fn sample_sprite(v: Output) -> Fragment {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct SpriteVertex {
+struct OverlayVertex {
     position: [f32; 2],
     uv: [f32; 2],
     depth: f32,
@@ -66,6 +96,18 @@ struct SpriteVertex {
     tint: [f32; 3],
     lighting: [f32; 4],
     fog_pos: [f32; 3],
+}
+
+/// One world sprite; screen bounds and anchor are precomputed on the CPU.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct WorldInstance {
+    rect: [f32; 4],
+    anchor: [f32; 2],
+    fog: [f32; 3],
+    depth_opacity: [f32; 2],
+    tint: [f32; 3],
+    lighting: [f32; 4],
 }
 
 struct Batch {
@@ -85,12 +127,15 @@ pub(super) struct Sprites {
     overlay_cache: Materials,
     buffer: wgpu::Buffer,
     capacity: u64,
+    world_instances: Vec<WorldInstance>,
+    #[cfg(test)]
+    world_upload_bytes: usize,
     batches: Vec<Batch>,
     terrain_batches: usize,
     overlay_buffer: wgpu::Buffer,
     overlay_capacity: u64,
     overlay_materials: Vec<Option<usize>>,
-    overlay_vertices: Vec<SpriteVertex>,
+    overlay_vertices: Vec<OverlayVertex>,
     warned_world_limit: bool,
     warned_world_material: bool,
     warned_overlay_limit: bool,
@@ -119,7 +164,7 @@ impl Sprites {
     pub(super) fn admission_counts(&self) -> (usize, usize, usize) {
         let (mut opaque, mut transparent) = (0, 0);
         for batch in &self.batches {
-            let count = ((batch.range.end - batch.range.start) / 6) as usize;
+            let count = (batch.range.end - batch.range.start) as usize;
             if batch.transparent {
                 transparent += count;
             } else {
@@ -127,6 +172,11 @@ impl Sprites {
             }
         }
         (opaque, transparent, self.materials.entries.len())
+    }
+
+    #[cfg(test)]
+    pub(super) fn world_upload_bytes(&self) -> usize {
+        self.world_upload_bytes
     }
 
     pub(super) fn new(
@@ -179,10 +229,13 @@ impl Sprites {
             bind_group_layouts: &[Some(camera), Some(&layout), Some(fog)],
             immediate_size: 0,
         });
+        let shader_source = SHADER
+            .replace("__HALF_WIDTH__", &format!("{:?}", crate::HALF_WIDTH))
+            .replace("__HALF_HEIGHT__", &format!("{:?}", crate::HALF_HEIGHT));
         let shader_source = if format.is_srgb() {
-            SHADER.to_owned()
+            shader_source
         } else {
-            SHADER.replace("0.21404114", "0.5")
+            shader_source.replace("0.21404114", "0.5")
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sprite shader"),
@@ -190,21 +243,63 @@ impl Sprites {
                 format!("{shader_source}{}", super::fog::SHADER).into(),
             ),
         });
-        let pipeline = |write, compare, darken| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sprite"), layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SpriteVertex>() as u64,
+        let overlay_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3];
+        let world_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x3, 3 => Float32x2, 4 => Float32x3, 5 => Float32x4];
+        let pipeline = |write, compare, darken, overlay| {
+            let vertex_layout = if overlay {
+                wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<OverlayVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3] })] },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(if darken { "fs_darken" } else { "fs_main" }), compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(if darken { wgpu::BlendState {
-                    color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::Src, operation: wgpu::BlendOperation::Add },
-                    alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
-                }} else { wgpu::BlendState::ALPHA_BLENDING }), write_mask: wgpu::ColorWrites::ALL })] }),
-            primitive: Default::default(), depth_stencil: Some(depth_state(write, compare)),
-            multisample: Default::default(), multiview_mask: None, cache: None,
-        })
+                    attributes: &overlay_attributes,
+                }
+            } else {
+                wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<WorldInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &world_attributes,
+                }
+            };
+            let blend = if darken {
+                wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::Src,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }
+            } else {
+                wgpu::BlendState::ALPHA_BLENDING
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("sprite"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(if overlay { "vs_overlay" } else { "vs_instance" }),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(vertex_layout)],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(if darken { "fs_darken" } else { "fs_main" }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: Some(depth_state(write, compare)),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
         };
         let capacity = 256;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -221,15 +316,18 @@ impl Sprites {
         });
         Self {
             layout,
-            opaque: pipeline(true, wgpu::CompareFunction::LessEqual, false),
-            transparent: pipeline(false, wgpu::CompareFunction::LessEqual, false),
-            darken: pipeline(false, wgpu::CompareFunction::LessEqual, true),
-            overlay: pipeline(false, wgpu::CompareFunction::Always, false),
+            opaque: pipeline(true, wgpu::CompareFunction::LessEqual, false, false),
+            transparent: pipeline(false, wgpu::CompareFunction::LessEqual, false, false),
+            darken: pipeline(false, wgpu::CompareFunction::LessEqual, true, false),
+            overlay: pipeline(false, wgpu::CompareFunction::Always, false, true),
             sampler,
             materials: Materials::default(),
             overlay_cache: Materials::default(),
             buffer,
             capacity,
+            world_instances: Vec::new(),
+            #[cfg(test)]
+            world_upload_bytes: 0,
             batches: Vec::new(),
             terrain_batches: 0,
             overlay_buffer,
@@ -241,137 +339,6 @@ impl Sprites {
             warned_overlay_limit: false,
             warned_overlay_material: false,
         }
-    }
-
-    pub(super) fn prepare_overlays(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        textures: &[crate::geometry::OverlayTexture],
-    ) -> Result<(), Box<dyn Error>> {
-        let max_textures = (device.limits().max_buffer_size
-            / (6 * std::mem::size_of::<SpriteVertex>()) as u64) as usize;
-        let visible = textures.len().min(max_textures);
-        if visible < textures.len() && !self.warned_overlay_limit {
-            eprintln!(
-                "HUD textures exceeded the GPU buffer limit; remaining textures were omitted"
-            );
-            self.warned_overlay_limit = true;
-        } else if visible == textures.len() {
-            self.warned_overlay_limit = false;
-        }
-        let count = visible
-            .checked_mul(6)
-            .ok_or("overlay vertex count overflow")?;
-        super::buffer_limit::bytes_for::<SpriteVertex>(count, device.limits().max_buffer_size)?;
-        self.overlay_vertices.clear();
-        self.overlay_materials.clear();
-        // Keep cached textures while a caller still owns their frames.
-        self.overlay_cache
-            .entries
-            .retain(|_, material| Arc::strong_count(&material.frame) > 1);
-        self.overlay_cache.bytes = self
-            .overlay_cache
-            .entries
-            .values()
-            .map(|material| material.frame.rgba.len() + material.frame.depth.len() * 4)
-            .sum();
-        self.overlay_cache
-            .begin_frame(textures.iter().take(visible).map(|texture| &texture.frame));
-        let mut material_failure = false;
-        for (index, texture) in textures.iter().enumerate() {
-            if index >= visible {
-                self.overlay_materials.push(None);
-                continue;
-            }
-            if texture
-                .rect
-                .iter()
-                .chain(&texture.uv)
-                .any(|v| !v.is_finite())
-            {
-                return Err("invalid overlay texture coordinates".into());
-            }
-            let max_dimension = device.limits().max_texture_dimension_2d;
-            let key = if texture.frame.width > max_dimension || texture.frame.height > max_dimension
-            {
-                Err("HUD texture exceeds device dimension limit".into())
-            } else {
-                self.overlay_cache.prepare_frame(&texture.frame, |frame| {
-                    Self::material(device, queue, &self.layout, &self.sampler, frame)
-                })
-            };
-            let key = match key {
-                Ok(key) => Some(key),
-                Err(error) => {
-                    material_failure = true;
-                    if !self.warned_overlay_material {
-                        eprintln!("HUD texture unavailable: {error}");
-                        self.warned_overlay_material = true;
-                    }
-                    None
-                }
-            };
-            self.overlay_materials.push(key);
-            let [x0, y0, x1, y1] = texture.rect;
-            let [u0, v0, u1, v1] = texture.uv;
-            let make = |position, uv| SpriteVertex {
-                position,
-                uv,
-                depth: 0.0,
-                opacity: 1.0,
-                tint: [1.0; 3],
-                lighting: [1.0; 4],
-                fog_pos: [0.0; 3],
-            };
-            let corners = [
-                make([x0, y0], [u0, v0]),
-                make([x1, y0], [u1, v0]),
-                make([x1, y1], [u1, v1]),
-                make([x0, y1], [u0, v1]),
-            ];
-            self.overlay_vertices.extend_from_slice(&[
-                corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
-            ]);
-        }
-        if !material_failure {
-            self.warned_overlay_material = false;
-        }
-        let bytes = bytemuck::cast_slice(&self.overlay_vertices);
-        if bytes.len() as u64 > self.overlay_capacity {
-            self.overlay_capacity = super::buffer_limit::capacity(
-                bytes.len() as u64,
-                self.overlay_capacity,
-                device.limits().max_buffer_size,
-            )?;
-            self.overlay_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("overlay texture vertices"),
-                size: self.overlay_capacity,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-        if !bytes.is_empty() {
-            queue.write_buffer(&self.overlay_buffer, 0, bytes);
-        }
-        Ok(())
-    }
-
-    pub(super) fn draw_overlay(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        camera: &wgpu::BindGroup,
-        index: usize,
-    ) {
-        let Some(Some(key)) = self.overlay_materials.get(index) else {
-            return;
-        };
-        pass.set_pipeline(&self.overlay);
-        pass.set_bind_group(0, camera, &[]);
-        pass.set_bind_group(1, &self.overlay_cache.entries[key].bind_group, &[]);
-        pass.set_vertex_buffer(0, self.overlay_buffer.slice(..));
-        let start = index as u32 * 6;
-        pass.draw(start..start + 6, 0..1);
     }
 
     /// Upload the replacement materials under an independent budget. The old
@@ -423,9 +390,8 @@ impl Sprites {
         scene: &SpriteScene,
         mode: DepthMode,
     ) -> Result<(), Box<dyn Error>> {
-        let max_instances = (device.limits().max_buffer_size
-            / (6 * std::mem::size_of::<SpriteVertex>()) as u64)
-            as usize;
+        // Preserve the historical 384-byte-per-sprite admission limit on constrained devices.
+        let max_instances = (device.limits().max_buffer_size / 384) as usize;
         let instance_count = scene.instances.len().min(max_instances);
         if instance_count < scene.instances.len() && !self.warned_world_limit {
             eprintln!(
@@ -435,13 +401,14 @@ impl Sprites {
         } else if instance_count == scene.instances.len() {
             self.warned_world_limit = false;
         }
-        let count = instance_count
-            .checked_mul(6)
-            .ok_or("sprite vertex count overflow")?;
-        super::buffer_limit::bytes_for::<SpriteVertex>(count, device.limits().max_buffer_size)?;
+        super::buffer_limit::bytes_for::<[u8; 384]>(
+            instance_count,
+            device.limits().max_buffer_size,
+        )?;
         self.batches.clear();
         self.terrain_batches = 0;
-        let mut vertices = Vec::with_capacity(count);
+        self.world_instances.clear();
+        self.world_instances.reserve(instance_count);
         let mut instances = Vec::with_capacity(instance_count);
         let layout = &self.layout;
         let sampler = &self.sampler;
@@ -506,47 +473,28 @@ impl Sprites {
                 min[0] + item.frame.width as f32,
                 min[1] + item.frame.height as f32,
             ];
-            let anchor = position;
-            let make = |position: [f32; 2], uv| {
-                let fog_pos = if item.entity.0 == u64::MAX || item.frame.darken() {
-                    let dx = (position[0] - anchor[0]) / crate::HALF_WIDTH;
-                    let dy = (position[1] - anchor[1]) / crate::HALF_HEIGHT;
-                    [
-                        item.position[0] + (dx + dy) * 0.5,
-                        item.position[1] + (dy - dx) * 0.5,
-                        2.0,
-                    ]
-                } else {
-                    [item.position[0], item.position[1], 1.0]
-                };
-                SpriteVertex {
-                    position,
-                    uv,
-                    depth: mode.at(item.position),
-                    opacity: item.opacity.clamp(0.0, 1.0),
-                    tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
-                    lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
-                    fog_pos,
-                }
+            let kind = if item.entity.0 == u64::MAX || item.frame.darken() {
+                2.0
+            } else {
+                1.0
             };
-            let corners = [
-                make(min, [0.0, 0.0]),
-                make([max[0], min[1]], [1.0, 0.0]),
-                make(max, [1.0, 1.0]),
-                make([min[0], max[1]], [0.0, 1.0]),
-            ];
-            let start = vertices.len() as u32;
-            vertices.extend_from_slice(&[
-                corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
-            ]);
+            let start = self.world_instances.len() as u32;
+            self.world_instances.push(WorldInstance {
+                rect: [min[0], min[1], max[0], max[1]],
+                anchor: position,
+                fog: [item.position[0], item.position[1], kind],
+                depth_opacity: [mode.at(item.position), item.opacity.clamp(0.0, 1.0)],
+                tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
+                lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
+            });
             if let Some(last) = self.batches.last_mut().filter(|last| {
                 last.material == key && last.transparent == transparent && last.range.end == start
             }) {
-                last.range.end = vertices.len() as u32;
+                last.range.end = self.world_instances.len() as u32;
             } else {
                 self.batches.push(Batch {
                     material: key,
-                    range: start..vertices.len() as u32,
+                    range: start..self.world_instances.len() as u32,
                     transparent,
                 });
             }
@@ -556,7 +504,7 @@ impl Sprites {
                 .frame
                 .terrain_darken()
         });
-        let data = bytemuck::cast_slice(&vertices);
+        let data = bytemuck::cast_slice(&self.world_instances);
         if data.len() as u64 > self.capacity {
             self.capacity = super::buffer_limit::capacity(
                 data.len() as u64,
@@ -569,6 +517,10 @@ impl Sprites {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
+        }
+        #[cfg(test)]
+        {
+            self.world_upload_bytes = data.len();
         }
         if !data.is_empty() {
             queue.write_buffer(&self.buffer, 0, data);
@@ -685,7 +637,7 @@ impl Sprites {
                 &self.opaque
             });
             pass.set_bind_group(1, &material.bind_group, &[]);
-            pass.draw(batch.range.clone(), 0..1);
+            pass.draw(0..6, batch.range.clone());
         }
     }
 }

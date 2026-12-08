@@ -39,6 +39,10 @@ pub(super) struct VoxelTracker {
 
 impl VoxelTracker {
     pub fn observe(&mut self, config: &VisualConfig, frame: &RenderFramePacket, cues: &[Cue]) {
+        if !config.needs_voxel_tracking() {
+            self.entries.retain(|_, item| item.frame == frame.frame);
+            return;
+        }
         // An owner is admitted only if that source is visible in this packet.
         // Full handles prevent a reused source slot from supplying another owner.
         let mut launches = HashMap::new();

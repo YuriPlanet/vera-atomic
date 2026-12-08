@@ -301,6 +301,7 @@ fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
     assert_eq!(profile.rgba, pixels);
     assert_eq!(profile.draw_calls.opaque_sprites, 1);
     assert_eq!(profile.draw_calls.transparent_sprites, 1);
+    assert_eq!(profile.world_upload_bytes, 2 * 72);
     let at = |x: usize| &pixels[(10 * 20 + x) * 4..(10 * 20 + x) * 4 + 4];
     assert!(at(10)[0] > 50 && at(10)[2] > 50);
     assert_eq!(at(11), [255, 0, 0, 255]);

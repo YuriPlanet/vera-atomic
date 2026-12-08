@@ -128,6 +128,7 @@ impl SceneVisuals {
         let connected = self
             .assets
             .as_ref()
+            .filter(|(config, _)| config.has_connectivity())
             .map(|(config, _)| connectivity::Index::new(config, frame));
         if let Some((config, assets)) = &mut self.assets {
             self.animation

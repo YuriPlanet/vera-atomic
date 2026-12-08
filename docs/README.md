@@ -39,7 +39,7 @@
 | :--- | :--- |
 | [历史版本与规模验收归档](archive/release-history.md) | 历史格式基线、黄金录像哈希与 20,000 实体实测，含迷雾和自动索敌的双平台确定性、阶段耗时与线程对照 |
 | [Anytown 历史对局档案](archive/anytown-skirmish.md) | 已退役 `anytown` / `classic-ai` 场景的历史验收记录与截图 |
-| [SHP / VXL 渲染对照与离屏验收](archive/shp-vxl-render-comparison.md) | M5-P 与 M5-3B 的参考调用路径、沙盒固定机位、战争迷雾像素回归及 20,000 实体离屏实测 |
+| [SHP / VXL 渲染对照与离屏验收](archive/shp-vxl-render-comparison.md) | M5-P、M5-3B 与 M5-4B 的参考调用路径、沙盒固定机位、战争迷雾像素回归及 20,000 实体离屏实测 |
 
 ---
 
