@@ -190,10 +190,15 @@ impl VisualAssets {
             }
         };
         let raw_facing = facing.wrapping_add(layout.facing_offset);
-        let direction = if matches!(def.kind, VisualKind::Vxl { .. }) && layout.facings == 32 {
-            u32::from(voxel::facing_index(raw_facing))
-        } else {
-            u32::from(raw_facing) * u32::from(layout.facings) / 65_536
+        let direction = match def.kind {
+            VisualKind::Vxl { .. } if layout.facings == 32 => {
+                u32::from(voxel::facing_index(raw_facing))
+            }
+            VisualKind::Vxl { .. } => {
+                ((u32::from(raw_facing) * u32::from(layout.facings) + 32_768) / 65_536)
+                    % u32::from(layout.facings)
+            }
+            VisualKind::Shp => u32::from(raw_facing) * u32::from(layout.facings) / 65_536,
         };
         let heading = ((direction * 65_536 / u32::from(layout.facings)) & 65_535) as u16;
         let mut frame = match def.kind {

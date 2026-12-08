@@ -251,7 +251,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 39]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 40]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

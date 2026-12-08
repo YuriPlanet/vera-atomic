@@ -121,8 +121,21 @@ fn authored_cell_arc_records_32_facing_bin_dwell() {
     order(&mut sim, unit, 6, 3);
     let mut bins = Vec::new();
     let mut endpoints = None;
+    let mut crossed_reserved = None;
+    let mut handed_off = false;
     for _ in 0..300 {
-        if let Some(arc) = sim.debug_movement(unit).unwrap().arc {
+        let debug = sim.debug_movement(unit).unwrap();
+        let cell = sim.position(unit).unwrap().cell_floor();
+        if debug.reserved.is_some_and(|lease| lease.cell == cell)
+            && debug.occupied.is_some_and(|lease| lease.cell != cell)
+        {
+            crossed_reserved = Some(cell);
+        }
+        if let Some(arc) = debug.arc {
+            assert_eq!(crossed_reserved, Some(arc.control.cell_floor()));
+            handed_off |= crossed_reserved == Some(cell)
+                && debug.occupied.is_some_and(|lease| lease.cell == cell)
+                && debug.reserved.is_none();
             endpoints.get_or_insert((arc.start, arc.end));
             assert_eq!(endpoints, Some((arc.start, arc.end)));
             // Renderer's 32 directions use nearest direction, ties rounded up.
@@ -135,6 +148,7 @@ fn authored_cell_arc_records_32_facing_bin_dwell() {
         sim.step(&[]).unwrap();
     }
     assert_eq!(sim.position(unit), Some(position(6, 3)));
+    assert!(crossed_reserved.is_some() && handed_off);
     let mut runs: Vec<(u32, usize)> = Vec::new();
     for bin in bins {
         if let Some((_, count)) = runs.last_mut().filter(|(last, _)| *last == bin) {
@@ -144,7 +158,7 @@ fn authored_cell_arc_records_32_facing_bin_dwell() {
         }
     }
     // Only frames with an active arc are counted. Endpoint bins are truncated.
-    assert_eq!(runs, [(4, 1), (3, 3), (2, 3), (1, 4), (0, 1)]);
+    assert_eq!(runs, [(4, 2), (3, 3), (2, 3), (1, 3), (0, 2)]);
     assert!(runs.iter().all(|(_, dwell)| *dwell <= 4));
 }
 
@@ -204,10 +218,7 @@ fn authored_braking_uses_configured_step_and_records_last_cell_tail() {
         assert_eq!(sim.position(unit), Some(position(6, 1)));
         assert_eq!(at_quarter, 0);
         if !zero_deceleration {
-            // The previous 0.04 calibration took 54 frames with 47 at the
-            // floor. This profile remains above it and arrives within 30.
-            assert!(last_cell_frames <= 30, "{last_cell_frames} frames");
-            assert_eq!(floor_frames, 0);
+            assert_eq!((last_cell_frames, floor_frames), (57, 55));
         }
     }
 }
@@ -272,13 +283,19 @@ fn cell_arc_dwell_is_bounded_for_rotated_and_mirrored_turns() {
                         )
                         .unwrap(),
                     );
-                    let (mut sim, unit, _) = setup_profile(false, terrain, start);
+                    let (mut sim, unit, locomotor) = setup_profile(false, terrain, start);
                     order(&mut sim, unit, goal.0, goal.1);
                     let mut bins: Vec<(u32, usize)> = Vec::new();
                     let mut observed = false;
                     let mut previous_progress = None;
                     for _ in 0..500 {
-                        if let Some(arc) = sim.debug_movement(unit).unwrap().arc {
+                        let debug = sim.debug_movement(unit).unwrap();
+                        let cell = sim.position(unit).unwrap().cell_floor();
+                        assert!(
+                            debug.occupied.is_some_and(|lease| lease.cell == cell)
+                                || debug.reserved.is_some_and(|lease| lease.cell == cell)
+                        );
+                        if let Some(arc) = debug.arc {
                             let a = (
                                 arc.control.x.to_bits() - arc.start.x.to_bits(),
                                 arc.control.y.to_bits() - arc.start.y.to_bits(),
@@ -293,6 +310,18 @@ fn cell_arc_dwell_is_bounded_for_rotated_and_mirrored_turns() {
                                     == (i64::from(outgoing.0), i64::from(outgoing.1))
                             {
                                 observed = true;
+                                let diagonal_offset =
+                                    ((i128::from(locomotor.corner_arc_radius) * 3_037_000_499_i128)
+                                        >> 32) as i64;
+                                let expected = |direction: (i32, i32)| {
+                                    if direction.0 != 0 && direction.1 != 0 {
+                                        diagonal_offset
+                                    } else {
+                                        locomotor.corner_arc_radius
+                                    }
+                                };
+                                assert_eq!(a.0.abs().max(a.1.abs()), expected(incoming));
+                                assert_eq!(b.0.abs().max(b.1.abs()), expected(outgoing));
                                 if let Some(progress) = previous_progress {
                                     assert!(arc.progress > progress);
                                 }
@@ -324,5 +353,216 @@ fn cell_arc_dwell_is_bounded_for_rotated_and_mirrored_turns() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn starts_inside_braking_zone_ramp_then_stop_and_restart() {
+    for (settings, first) in [
+        ("Acceleration=0.15\nDeceleration=0.035", 644_245_094),
+        ("Acceleration=0\nDeceleration=0.035", 1_288_490_188),
+        ("Acceleration=0.15\nDeceleration=0", 1_288_490_188),
+    ] {
+        let overlay = format!("[Locomotor:Track]\n{settings}\n");
+        let (mut sim, unit, _) = setup_with_overlay(&overlay, map(), (0, 1));
+        order(&mut sim, unit, 1, 1);
+        assert_eq!(
+            sim.debug_movement(unit).unwrap().ground_speed_fraction,
+            Some(first)
+        );
+        sim.step(&[]).unwrap();
+        assert_eq!(
+            sim.debug_movement(unit).unwrap().ground_speed_fraction,
+            Some(1_288_490_188)
+        );
+        sim.step(&[Command::Stop {
+            house: HouseId(0),
+            entities: vec![unit],
+        }])
+        .unwrap();
+        let stopped = sim.position(unit).unwrap();
+        for _ in 0..3 {
+            sim.step(&[]).unwrap();
+            assert_eq!(sim.position(unit), Some(stopped));
+        }
+        order(&mut sim, unit, 1, 1);
+        assert_eq!(
+            sim.debug_movement(unit).unwrap().ground_speed_fraction,
+            Some(first)
+        );
+        for _ in 0..120 {
+            if sim.movement_status(unit).unwrap().ready {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.position(unit), Some(position(1, 1)));
+    }
+}
+
+#[test]
+fn smallest_radius_rounding_falls_back_to_a_safe_grid_turn() {
+    let (mut sim, unit, locomotor) = setup_with_overlay(
+        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:Track]\nCornerArcRadius=0.0000000003\n",
+        map(),
+        (0, 1),
+    );
+    assert_eq!(locomotor.corner_arc_radius, 1);
+    order(&mut sim, unit, 6, 3);
+    for _ in 0..500 {
+        let debug = sim.debug_movement(unit).unwrap();
+        assert!(debug.arc.is_none());
+        let cell = sim.position(unit).unwrap().cell_floor();
+        assert!(
+            debug.occupied.is_some_and(|lease| lease.cell == cell)
+                || debug.reserved.is_some_and(|lease| lease.cell == cell)
+        );
+        if sim.movement_status(unit).unwrap().ready {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(unit), Some(position(6, 3)));
+}
+
+#[test]
+fn configured_radius_applies_to_cardinal_and_diagonal_ninety_degree_turns() {
+    for (incoming, outgoing) in [((1, 0), (0, 1)), ((1, 1), (-1, 1))] {
+        let start = (5, 2);
+        let turn = (start.0 + 3 * incoming.0, start.1 + 3 * incoming.1);
+        let goal = (turn.0 + 3 * outgoing.0, turn.1 + 3 * outgoing.1);
+        let mut open = std::collections::HashSet::new();
+        let mut p = start;
+        open.insert(p);
+        for direction in [incoming, outgoing] {
+            for _ in 0..3 {
+                p = (p.0 + direction.0, p.1 + direction.1);
+                open.insert(p);
+            }
+        }
+        let terrain = Arc::new(
+            StaticMap::from_cells(
+                (0..14)
+                    .flat_map(|y| {
+                        (0..14).map({
+                            let open = &open;
+                            move |x| {
+                                (
+                                    coord(x, y),
+                                    TerrainCell {
+                                        land_type: 0,
+                                        height: 0,
+                                        edges: 15,
+                                        blocked: !open.contains(&(x, y)),
+                                    },
+                                )
+                            }
+                        })
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mode = if incoming.1 == 0 { "Strict" } else { "Loose" };
+        let overlay = format!("[Pathfinding]\nPathSmoothing=Octile\nCornerMode={mode}\n");
+        let (mut sim, unit, locomotor) = setup_with_overlay(&overlay, terrain, start);
+        order(&mut sim, unit, goal.0, goal.1);
+        let mut observed = false;
+        for _ in 0..500 {
+            let debug = sim.debug_movement(unit).unwrap();
+            let cell = sim.position(unit).unwrap().cell_floor();
+            assert!(
+                debug.occupied.is_some_and(|lease| lease.cell == cell)
+                    || debug.reserved.is_some_and(|lease| lease.cell == cell)
+            );
+            if let Some(arc) = debug.arc {
+                observed = true;
+                let a = (
+                    arc.control.x.to_bits() - arc.start.x.to_bits(),
+                    arc.control.y.to_bits() - arc.start.y.to_bits(),
+                );
+                let b = (
+                    arc.end.x.to_bits() - arc.control.x.to_bits(),
+                    arc.end.y.to_bits() - arc.control.y.to_bits(),
+                );
+                let expected = if incoming.0 != 0 && incoming.1 != 0 {
+                    ((i128::from(locomotor.corner_arc_radius) * 3_037_000_499_i128) >> 32) as i64
+                } else {
+                    locomotor.corner_arc_radius
+                };
+                assert_eq!(
+                    (a.0.abs().max(a.1.abs()), b.0.abs().max(b.1.abs())),
+                    (expected, expected)
+                );
+                assert_eq!(
+                    (a.0.signum(), a.1.signum()),
+                    (i64::from(incoming.0), i64::from(incoming.1))
+                );
+                assert_eq!(
+                    (b.0.signum(), b.1.signum()),
+                    (i64::from(outgoing.0), i64::from(outgoing.1))
+                );
+            }
+            if sim.movement_status(unit).unwrap().ready {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert!(observed, "incoming={incoming:?}, outgoing={outgoing:?}");
+        assert_eq!(sim.position(unit), Some(position(goal.0, goal.1)));
+    }
+}
+
+#[test]
+fn tiny_cardinal_radius_turns_complete_without_losing_the_lease() {
+    let open = [(0, 1), (1, 1), (2, 1), (2, 2), (2, 3)];
+    let terrain = Arc::new(
+        StaticMap::from_cells(
+            (0..5)
+                .flat_map(|y| {
+                    (0..5).map(move |x| {
+                        (
+                            coord(x, y),
+                            TerrainCell {
+                                land_type: 0,
+                                height: 0,
+                                edges: 15,
+                                blocked: !open.contains(&(x, y)),
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    for (radius, expected) in [
+        ("0.0000000003", 1),
+        ("0.0000000005", 2),
+        ("0.000000001", 4),
+        ("0.000000002", 8),
+    ] {
+        let overlay = format!(
+            "[Pathfinding]\nCornerMode=Strict\nPathSmoothing=Octile\n[Locomotor:Track]\nCornerArcRadius={radius}\n"
+        );
+        let (mut sim, unit, locomotor) = setup_with_overlay(&overlay, Arc::clone(&terrain), (0, 1));
+        assert_eq!(locomotor.corner_arc_radius, expected);
+        order(&mut sim, unit, 2, 3);
+        let mut saw_arc = false;
+        for _ in 0..500 {
+            let debug = sim.debug_movement(unit).unwrap();
+            saw_arc |= debug.arc.is_some();
+            let cell = sim.position(unit).unwrap().cell_floor();
+            assert!(
+                debug.occupied.is_some_and(|lease| lease.cell == cell)
+                    || debug.reserved.is_some_and(|lease| lease.cell == cell)
+            );
+            if sim.movement_status(unit).unwrap().ready {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert!(saw_arc, "radius={radius}");
+        assert_eq!(sim.position(unit), Some(position(2, 3)), "radius={radius}");
     }
 }

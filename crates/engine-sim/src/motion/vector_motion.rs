@@ -138,6 +138,7 @@ pub(crate) fn valid_locomotor(locomotor: &engine_schema::LocomotorDef) -> bool {
         return false;
     };
     locomotor.nav_clearance == 1
+        && locomotor.corner_arc_radius == ONE / 2
         && locomotor
             .speed
             .is_none_or(|speed| (1..=ONE).contains(&speed))

@@ -6,6 +6,7 @@
 //! Each table is encoded in the order below, each sequence is prefixed with a
 //! little-endian u32 length, and each optional value with a one-byte presence
 //! marker. Enum discriminants are explicit and must never be renumbered.
+use super::RULES_FORMAT_VERSION;
 use super::cell_placement::{
     CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
 };
@@ -457,8 +458,8 @@ record!(CellQueryDef {
 mod fog;
 mod navigation;
 
-fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, version];
+fn encode_base(tables: &TypedTables) -> Vec<u8> {
+    let mut out = vec![0x56, 0x41, 0, RULES_FORMAT_VERSION];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -495,13 +496,13 @@ fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 39);
+    let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 39);
+    let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
     out

@@ -282,7 +282,7 @@ impl SessionHost {
         Ok(())
     }
 
-    /// Start background recording, allowing play to continue if V51 limits are reached.
+    /// Start background recording, allowing play to continue if V52 limits are reached.
     pub fn start_persistent_recording(&mut self) -> io::Result<()> {
         self.start_recording()?;
         self.persistent_capture = true;
@@ -298,7 +298,7 @@ impl SessionHost {
     pub fn finish_recording(&mut self) -> io::Result<Replay> {
         if self.capture_truncated {
             return Err(io::Error::other(
-                "recording exceeded V51 limits and no longer covers the current frame",
+                "recording exceeded V52 limits and no longer covers the current frame",
             ));
         }
         self.capture
@@ -311,7 +311,7 @@ impl SessionHost {
     pub fn snapshot_recording(&self) -> io::Result<Replay> {
         if self.capture_truncated {
             return Err(io::Error::other(
-                "recording exceeded V51 limits and no longer covers the current frame",
+                "recording exceeded V52 limits and no longer covers the current frame",
             ));
         }
         self.capture

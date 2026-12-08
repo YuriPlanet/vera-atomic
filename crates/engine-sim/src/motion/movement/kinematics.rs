@@ -4,6 +4,7 @@
 use super::*;
 
 pub(super) const FULL_SPEED: i64 = 1_i64 << 32;
+const BRAKE_FLOOR: i64 = FULL_SPEED * 3 / 10;
 
 /// Integrate acceleration outside the braking zone and decelerate to a floor
 /// inside it, once per frame.
@@ -20,11 +21,20 @@ pub(super) fn ground_speed_fraction(
         let distance = (dx * dx).saturating_add(dy * dy).isqrt();
         let slowdown = locomotor.slowdown_distance as u128;
         if distance < slowdown {
-            let floor = FULL_SPEED * 3 / 10;
             return if locomotor.deceleration == 0 {
-                floor
+                BRAKE_FLOOR
+            } else if previous < BRAKE_FLOOR {
+                if locomotor.acceleration == 0 {
+                    BRAKE_FLOOR
+                } else {
+                    previous
+                        .saturating_add(locomotor.acceleration)
+                        .min(BRAKE_FLOOR)
+                }
             } else {
-                previous.saturating_sub(locomotor.deceleration).max(floor)
+                previous
+                    .saturating_sub(locomotor.deceleration)
+                    .max(BRAKE_FLOOR)
             };
         }
     }

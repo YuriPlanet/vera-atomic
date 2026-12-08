@@ -6,7 +6,7 @@ use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
-fn default_voxel_resolver_rounds_headings_and_wraps_its_frame_and_shadow_cache() {
+fn voxel_resolver_rounds_configured_headings_and_wraps_frame_and_shadow_cache() {
     let compiled = rules();
     let ini =
         "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\n";
@@ -27,10 +27,23 @@ fn default_voxel_resolver_rounds_headings_and_wraps_its_frame_and_shadow_cache()
             vec![
                 (0, 0),
                 (4095, 0),
-                (4096, 0),
-                (8191, 0),
+                (4096, 8192),
+                (8191, 8192),
                 (8192, 8192),
-                (65535, 57344),
+                (61439, 57344),
+                (61440, 0),
+                (65535, 0),
+            ],
+        ),
+        (
+            5,
+            vec![
+                (0, 0),
+                (6553, 0),
+                (6554, 13107),
+                (58982, 52428),
+                (58983, 0),
+                (65535, 0),
             ],
         ),
     ] {

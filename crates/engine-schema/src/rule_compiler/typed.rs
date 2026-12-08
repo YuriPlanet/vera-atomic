@@ -531,6 +531,8 @@ pub enum CornerArc {
 pub struct LocomotorDef {
     pub mode: Option<LocomotorMode>,
     pub corner_arc: CornerArc,
+    /// Ground corner arc radius in cells (Q32.32).
+    pub corner_arc_radius: i64,
     /// Ground motion magnitudes, in Q32.32.
     pub acceleration: i64,
     pub deceleration: i64,
@@ -592,6 +594,7 @@ impl Default for LocomotorDef {
         Self {
             mode: None,
             corner_arc: CornerArc::None,
+            corner_arc_radius: 1_i64 << 31,
             acceleration: 0,
             deceleration: 0,
             slowdown_distance: 0,

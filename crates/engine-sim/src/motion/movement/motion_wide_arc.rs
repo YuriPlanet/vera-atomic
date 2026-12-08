@@ -177,7 +177,13 @@ fn candidate(unit: &Unit, from: SurfaceNode, current: Position) -> Option<corner
     }) {
         return None;
     }
-    corner_arc::candidate(from.cell, turn.node.cell, exit.node.cell, current)?;
+    corner_arc::candidate(
+        from.cell,
+        turn.node.cell,
+        exit.node.cell,
+        current,
+        1_i64 << 31,
+    )?;
     Some(corner_arc::ArcProgress {
         curve: corner_arc::CornerArc {
             start: current,

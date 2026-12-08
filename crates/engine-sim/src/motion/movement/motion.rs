@@ -596,6 +596,7 @@ impl Sim {
                                         to,
                                         next.node.cell,
                                         self.entities.positions[i],
+                                        locomotor.corner_arc_radius,
                                     )
                                 })
                         } else {

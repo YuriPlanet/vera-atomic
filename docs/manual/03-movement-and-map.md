@@ -1,6 +1,6 @@
 # 03 · 移动器、寻路参数、子格、桥梁与向量飞行
 
-> 适用于 Rules V39 / State Hash V51 / Replay V51。具体示例的静态编译与运行范围以仓库测试为准。
+> 适用于 Rules V40 / State Hash V52 / Replay V52。具体示例的静态编译与运行范围以仓库测试为准。
 
 VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
 
@@ -38,8 +38,9 @@ DownhillSpeedFactor=1.2
 | `TurnRate` | `0..32768`（地面整数） | `32768` | 每帧最大转角（整圈 = `65536`；`32768` = 瞬转） |
 | `MoveWhileTurningAngle` | `0..180`（度） | `0` | 偏角不超过该值时允许边转向边推进 |
 | `CornerSpeedFactor` | `(0, 1]` | `1` | 偏角内边转边走时的速度倍率 |
-| `CornerArc` | `None` / `CellArc` / `TwoCellArc` | `None` | 地面独占格的过弯策略。`CellArc` 在转折格内连起两条格边，`TwoCellArc` 前瞻下一格并在空间受限时回退到格内曲线 |
-| `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 地面移动在减速区外逐帧以 `Acceleration` 提升速度比例，区内逐帧扣除 `Deceleration`。`0` 分别表示立即达到全速和立即取制动下限。飞行和弹道按向量运动器的定义使用 `Acceleration` |
+| `CornerArc` | `None` / `CellArc` / `TwoCellArc` | `None` | 地面独占格的过弯策略。`CellArc` 在转折格内接入两侧直线，`TwoCellArc` 前瞻下一格并在空间受限时回退到格内曲线 |
+| `CornerArcRadius` | `(0, 0.5]` Q32.32 格 | `0.5` | 仅 `Mode=Ground` 可显式配置。控制格内弧线的入点和出点到转折格中心的世界距离。斜向按 `1/√2` 换算轴向偏移，保证入出点留在转折格内。`TwoCellArc` 回退到格内曲线时使用此值 |
+| `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 地面移动在减速区外逐帧以 `Acceleration` 提升速度比例。区内有正 `Deceleration` 时逐帧制动，低于制动下限的起步则按 `Acceleration` 加速至下限。`Acceleration=0` 表示加速立即到位，`Deceleration=0` 表示进入区内立即取制动下限 |
 | `SlowdownDistance` | 非负 Q32.32 格 | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。制动下限为 30%，最后一步夹紧到终点 |
 | `CarryOverResidual` | `yes \| no` | `true` | 是否结转跨格剩余步长到下一格 |
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 地面共享子槽位数量（`3` 对齐原版步兵 3 个功能子格；仅同 House 同布局且无多格/蓝图占据时共享；实体显式配置优先） |
@@ -84,7 +85,7 @@ DownhillSpeedFactor=1.2
 
 ### `yr-sandbox` 驾驶手测
 
-1. 用默认参数启动 `yr-sandbox`，选择寻路区的 `HeavyTank` 或 `HTNK`。先沿较长空地给出直行命令，再点 L 形障碍另一侧。分别观察起步前几帧、转弯时的姿态和最后一格的减速。
+1. 用默认参数启动 `yr-sandbox`，在寻路区分别测试 `HTNK` 的 `CellArc`（半径 0.38 格）和 `HeavyTank` 的 `TwoCellArc`。先沿较长空地给出直行命令，再点 L 形障碍另一侧。按 `F4` 看入出弧与格内占位，也可在离目标一格处下达移动命令，观察区内起步和精确停车。
 2. 框选数辆地面载具，依次移动到同一个空地点、障碍格和狭窄通道另一侧。观察成员是否各自取得有效落点，以及通道内等待时原命令是否继续执行。
 3. 在弯中下达另一个移动指令或按停止键，再让第二辆车通过刚刚腾出的格。对照场景可使用 `pathfinding-low-strict.ini` 在 `Strict` 下检查侧格限制。默认窗口按每个仿真帧显示车身 `facing`，另开 `-SubframeInterpolation` 可观察渲染侧插值。
 

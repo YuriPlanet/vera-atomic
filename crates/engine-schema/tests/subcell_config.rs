@@ -32,7 +32,7 @@ fn entity_overrides_and_locomotor_defaults_are_preserved() {
             .iter()
             .any(|l| l.sub_cell_slots == SubCellSlots::Five)
     );
-    assert_eq!(&compiled.rules.to_bytes()[..4], &[0x56, 0x41, 0, 39]);
+    assert_eq!(&compiled.rules.to_bytes()[..4], &[0x56, 0x41, 0, 40]);
 }
 
 #[test]

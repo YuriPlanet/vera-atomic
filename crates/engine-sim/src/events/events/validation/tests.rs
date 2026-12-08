@@ -80,6 +80,33 @@ fn nav_clearance_is_checked_for_ground_and_vector_profiles() {
 }
 
 #[test]
+fn typed_radius_is_checked_in_ground_and_non_ground_profiles() {
+    let ini = "[Locomotor:G]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=G\n";
+    let compiled = engine_schema::compile_ini("ground-radius.ini", ini).unwrap();
+    for radius in [0, -1, (1_i64 << 31) + 1] {
+        let mut ground = compiled.rules.locomotors[0].clone();
+        ground.corner_arc_radius = radius;
+        assert!(!valid_ground_motion(&ground));
+    }
+    for radius in [1, 1_i64 << 31] {
+        let mut ground = compiled.rules.locomotors[0].clone();
+        ground.corner_arc_radius = radius;
+        assert!(valid_ground_motion(&ground));
+    }
+    let teleport =
+        engine_schema::compile_ini("teleport.ini", "[Locomotor:T]\nMode=Teleport\n").unwrap();
+    let mut teleport = teleport.rules.locomotors[0].clone();
+    assert!(valid_ground_motion(&teleport));
+    teleport.corner_arc_radius = 1;
+    assert!(!valid_ground_motion(&teleport));
+    let flight = engine_schema::compile_ini("flight.ini", "[Locomotor:F]\nMode=Flight\n").unwrap();
+    let mut flight = flight.rules.locomotors[0].clone();
+    assert!(crate::vector_motion::valid_locomotor(&flight));
+    flight.corner_arc_radius = 1;
+    assert!(!crate::vector_motion::valid_locomotor(&flight));
+}
+
+#[test]
 fn ini_ground_and_vector_override_profiles_use_runtime_validation() {
     use std::sync::Arc;
     let ini = "[Locomotor:G]\nMode=Ground\nSpeed=1\nNavClearance=2\n\

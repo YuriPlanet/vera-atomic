@@ -1,14 +1,13 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V39 / State Hash V51 / Replay V51**（S3-0b） · 更新于 2026 年 12 月 8 日。
+> **规则与回放格式** · **Rules V40 / State Hash V52 / Replay V52**（S3-0b） · 更新于 2026 年 12 月 8 日。
 
 ## S3-0b 载具行驶、朝向与接地
 
-- `skirmish-pack` 履带车使用 `CellArc` 紧弯。45° 弧线使用等长切线，直向伸出 √2/4 格，斜向在各坐标轴各伸出 1/4 格。进入 1.5 格减速区后，示例每帧扣除 0.015 速度比例。仿真制动下限为 30%，终步精确夹到目标。规则布局沿用 V39，状态哈希域和录像升至 V51。
-- 32 档体素车身按最近的 11.25° 档位取整，半档进位并环回 0°。示例的 AMCV、HTNK、GTNK、GI 启用阴影。GI 的配对帧为空时使用显式配置的独立阴影素材，深度冲突另在 S3-1 处理。
-- 纯 INI 回归在 16 组旋转、镜像、直向转斜向和斜向转直向的 45° 走廊中检查活动弧线。32 档朝向的最长连续停留为 4 帧。固定直线路径最后 1 格耗时 26 个逻辑帧，速度未降至 30% 下限。正版素材测试检查六战区四种单位本体和阴影的非透明像素。
-- `movement-lifecycle` 与 `combat` 的 500 帧黄金录像在独立进程中按 1、4、8 个 worker 重录并复验，同场景文件逐字节一致。V51 末帧分别为 `b617e9a878d2160f` 和 `1d6ec039b3a2cbff`。减速行为由上述纯 INI 轨迹单独检验。
-- 两平台的 32 玩家 × 20,000 实体混战与迷雾各比较 500 帧。52 组逐帧哈希流按场景逐字节一致，覆盖 1、4、8 worker、观察、串行对照和 RuntimeRules。V51 混战末帧为 `fc75ac16f6f2341d`，迷雾为 `5c8eeef70528628b`。
+- `skirmish-pack` 履带车使用 `CellArc` 与 `CornerArcRadius=0.38`。格内弧线的直向与斜向腿使用相同世界距离。斜向以 Q32.32 的 `1/√2` 将半径换算为每轴偏移。连续弯道沿前一条弧线的切线接回直行段。
+- 进入 1.75 格减速区后，逐帧扣除 INI 配置的 `Deceleration=0.035`，制动下限为 30%。区内低速起步按 `Acceleration` 加速至下限，最后一步精确夹到目标。Rules V40 编码新半径字段，状态哈希域与录像同步升至 V52。
+- VXL 按配置方向数就近取档，半档进位并环回 0°。32 档的方向间隔为 11.25°。示例的 AMCV、HTNK、GTNK、GI 启用阴影。GI 的配对帧为空时使用显式配置的独立阴影素材，深度冲突另在 S3-1 处理。
+- 纯仿真用例中，代表性的 45° 活动弧段在同一 32 档朝向最多停留 3 帧，旋转、镜像与斜直腿互换的 16 组走廊均不超过 4 帧。从 `(0,1)` 格中心直驶至 `(6,1)`，最后一格用 57 个逻辑步，其中 55 步的帧前速度比例在 30% 制动下限，25% 驻留为 0。指定的制动配置仍有慢尾。
 - 只读对照 `vera-mod-base` 的 `2b49b6823`。`src/sim/movement/track_speed.rs` 调用 `src/sim/movement/drive_locomotion.rs`，从当前速度比例逐帧制动并使用 30% 下限。Atomic 直接使用 INI 定点步长。`src/app/presentation/render_pose.rs` 读取车身朝向，`src/app/presentation/instances/units.rs` 将其用于体素绘制，`src/render/vxl_raster.rs` 用最近的 32 档构造绘制方向，`src/app/presentation/render/terrain_ground_gpu_tests.rs` 体现载具和阴影的接地顺序。Atomic 验收覆盖定点轨迹、朝向分档与阴影素材，真人驾驶交由自选图复测。 [驾驶配置](manual/03-movement-and-map.md) · [两分钟手测](manual/01-quickstart.md#cncnet-自选图手测)
 
 ## S3-T CnCNet 自选图与局内诊断
