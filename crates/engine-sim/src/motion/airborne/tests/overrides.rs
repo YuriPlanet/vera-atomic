@@ -150,7 +150,6 @@ fn impulses_merge_independently_of_event_names_and_conflicting_profiles_reject()
 fn ground_status_gain_and_loss_change_movement_speed() {
     let ini = RULES
         .replace("Mode=Ground\nSpeed=0.5", "Mode=Ground\nSpeed=0.25")
-        .replace("Locomotor=Walk\nVitality", "Locomotor=Walk\nVitality")
         .replace(
             "Eff_ApplyImpulse(Self,Source,1,0,2,0,Throw)",
             "Eff_ApplyStatus(Self,Boost)",
@@ -311,7 +310,6 @@ fn started_root_that_exhausts_budget_is_not_retried() {
 #[test]
 fn conflicting_ground_overrides_pause_then_resume_without_losing_occupancy() {
     let ini = RULES
-        .replace("Locomotor=Walk\nVitality", "Locomotor=Walk\nVitality")
         .replace(
             "Eff_ApplyImpulse(Self,Source,1,0,2,0,Throw)",
             "Eff_ApplyStatus(Self,Boost)",

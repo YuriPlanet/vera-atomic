@@ -28,6 +28,13 @@ fn oil_demo_capture_button_footprint_income_and_replay() {
     let (houses, setup) = scene
         .assemble(&map, &compilation.symbols, &compilation.rules)
         .unwrap();
+    let mut placement_host = SessionHost::new(
+        map.clone(),
+        compile_demo_rules(Some(&rules)).unwrap(),
+        houses.clone(),
+        setup.clone(),
+    )
+    .unwrap();
     let mut host = SessionHost::new(map, compilation, houses, setup).unwrap();
     let symbols = host.symbols();
     let oil_template = symbols.template("OilDerrick").unwrap();
@@ -51,6 +58,25 @@ fn oil_demo_capture_button_footprint_income_and_replay() {
         .find(|&id| host.sim().template(id) == Some(infantry_template))
         .unwrap();
     assert_eq!(host.sim().owner(oil), Some(HouseId(1)));
+    let overlap = engine_map::CellCoord { x: 85, y: 59 };
+    assert!(!host.map().cell(overlap).unwrap().blocked);
+    assert!(
+        placement_host
+            .step(&[Command::Spawn {
+                template: infantry_template,
+                house: HouseId(0),
+                position: engine_sim::Position {
+                    x: engine_math::SimFixed::from_bits(
+                        (i64::from(overlap.x) << 32) + (1_i64 << 31)
+                    ),
+                    y: engine_math::SimFixed::from_bits(
+                        (i64::from(overlap.y) << 32) + (1_i64 << 31)
+                    ),
+                },
+            }])
+            .is_err(),
+        "a non-anchor oil footprint cell must reject an overlapping spawn"
+    );
     let visual_text = std::fs::read_to_string(dir.join("oil-demo-visuals.ini")).unwrap();
     let visuals = VisualConfig::compile(
         "oil-demo-visuals.ini",

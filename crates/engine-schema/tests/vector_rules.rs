@@ -114,15 +114,7 @@ fn vertical_height_controls_homing_gate_and_unsupported_surface_fields_are_rejec
     assert_eq!(low_profile.homing_altitude, 1_i64 << 32);
     assert_eq!(high_profile.homing_altitude, 3_i64 << 32);
     assert_ne!(low.to_bytes(), high.to_bytes());
-    for mode in ["Ground"] {
-        assert!(
-            compile_ini(
-                "invalid.ini",
-                &format!("[Locomotor:L]\nMode={mode}\nSurfaces=Air\n")
-            )
-            .is_err()
-        );
-    }
+    assert!(compile_ini("invalid.ini", "[Locomotor:L]\nMode=Ground\nSurfaces=Air\n").is_err());
     for mode in ["Ballistic", "Flight"] {
         assert!(
             compile_ini(

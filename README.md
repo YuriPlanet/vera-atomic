@@ -4,7 +4,7 @@
 
 VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**，服务喜欢红色警戒的 Mod 创作者。Mod 作者通过高级 INI 标签和预设组合玩法，引擎开发者维护 `@Preset` / `PresetCompat`。引擎保留经典格网微操、二进制原版素材解码和外部 CnCNet 薄协议。原版 INI 与旧地图规则由外部离线批处理工具迁移，现有外围读取在迁出前冻结。 [迁移路线图](docs/roadmap.md#offline-migration)
 
-> **当前格式候选**：**Rules V37 / State Hash V48 / Replay V48**（V1-1A；验收进行中） · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
+> **当前格式**：**Rules V37 / State Hash V48 / Replay V48**（V1-1A） · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
 
 ---
 
@@ -12,7 +12,7 @@ VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**�
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`/`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance`、`FogOfWar` 及版本化数值编码（V37 候选） | V1 Schema 极简收口、`@Preset` 跨节挂载、去逻辑符号 `.vrules` 导出/加载与离线批处理迁移工具 |
+| **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`/`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance`、`FogOfWar` 及版本化数值编码（V37） | V1 Schema 极简收口、`@Preset` 跨节挂载、去逻辑符号 `.vrules` 导出/加载与离线批处理迁移工具 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、`Sequence` 阶段屏障、三阶段同步伤害钩子、双模 `QueueManager`、`DataLink`（`Keep`/`Detach`/`Transfer`）、多段选点技能、采集 `RouteCycle`、3D `VectorBody` 与冲量、`SurfaceId` 桥隧、4×4 威胁、`PassageRules`、32 玩家增量视野、可显式并行的只读寻路与自动索敌 | 单机规范态确定性快照（存读档 / 录像快进）与（延后）断线重连 |
 | **地图与资产** | 冻结中的零售 `.map` 外围导入、`ArchiveSource`（目录 / `.mix`）、MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 WAV/BAG/IDX 只读解码、`yrsandbox.map` 合成无头投影与零售一致校验 | 离线批处理迁出零售 INI 读取、`.vpak` 容器及内容指纹（延后） |
 | **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、观察方过滤和快照缓冲复用、15 TPS 与亚帧插值、SHP/VXL 深度渲染和世界精灵硬件实例化、原生素材发现与建筑状态槽、独立 SHP 动画和持续粒子、状态染色与体素残骸、GPU 黑幕与迷雾、建筑残影和雷达小地图、EVA、`UiCanvas`、F3/F5、CnCNet L1 `-SPAWN` | 单机红警味特效/光标/BGM 精磨、声明式强 AI、真机窗口手测与（延后）CnCNet L2 锁步联机 |
