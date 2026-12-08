@@ -41,6 +41,7 @@ struct Snapshot {
     diagnostics: Vec<WeaponDiagnostic>,
     candidates: u64,
     work: u64,
+    recheck: u64,
     detected_health: Option<(i64, i64)>,
     hidden_health: Option<(i64, i64)>,
 }
@@ -124,6 +125,7 @@ TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
         diagnostics: sim.weapon_diagnostics().to_vec(),
         candidates: stats.weapon_candidates,
         work: stats.weapon_budget_units,
+        recheck: stats.weapon_recheck_units,
         detected_health: sim.health(detected),
         hidden_health: sim.health(hidden),
     };
@@ -184,9 +186,11 @@ fn capped_target_scans_roll_over_and_match_across_worker_counts() {
         );
         for sample in &reference {
             assert_eq!(
-                sample.work, PER_FRAME as u64,
+                sample.work - sample.recheck,
+                PER_FRAME as u64,
                 "frame budget must be exhausted"
             );
+            assert!(sample.recheck > 0 && sample.recheck <= PER_FRAME as u64);
             assert!(sample.candidates > 0);
             assert_eq!(sample.diagnostics.len(), 2);
             assert_eq!(

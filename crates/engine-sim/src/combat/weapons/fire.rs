@@ -24,7 +24,7 @@ impl Sim {
         let mut observations = std::mem::take(&mut self.weapons.observations);
         let mut expired_orders = std::mem::take(&mut self.weapons.expired_orders);
         let mut diagnostics = std::mem::take(&mut self.weapons.diagnostics);
-        let (cursor, recheck_budget) = self.collect_weapons::<TRACE, OBSERVE>(
+        let cursor = self.collect_weapons::<TRACE, OBSERVE>(
             &mut shots,
             &mut observations,
             &mut expired_orders,
@@ -45,8 +45,8 @@ impl Sim {
         // Arbitrate in stable entity order after all decisions use the same snapshot.
         shots.sort_unstable_by_key(|shot| (shot.source, shot.priority));
         let mut finished_shooter = None;
-        // The collector reserved part of the same frame budget for rechecks.
-        let mut recheck_frame = recheck_budget;
+        // Rechecks have their own frame budget so collection cannot starve selected intents.
+        let mut recheck_frame = PER_FRAME;
         let mut recheck_shooter = None;
         let mut recheck_remaining = PER_SHOOTER;
         for shot in shots.drain(..) {
@@ -150,6 +150,7 @@ impl Sim {
                     let spent = allowance - work;
                     if OBSERVE {
                         stats.weapon_budget_units += spent as u64;
+                        stats.weapon_recheck_units += spent as u64;
                     }
                     recheck_frame -= spent;
                     recheck_remaining -= spent;
@@ -158,6 +159,7 @@ impl Sim {
                 Err(()) => {
                     if OBSERVE {
                         stats.weapon_budget_units += (allowance - work) as u64;
+                        stats.weapon_recheck_units += (allowance - work) as u64;
                     }
                     recheck_frame -= allowance - work;
                     recheck_remaining -= allowance - work;
@@ -202,6 +204,7 @@ impl Sim {
                 let spent = allowance - work;
                 if OBSERVE {
                     stats.weapon_budget_units += spent as u64;
+                    stats.weapon_recheck_units += spent as u64;
                 }
                 recheck_frame -= spent;
                 recheck_remaining -= spent;
@@ -267,6 +270,7 @@ impl Sim {
             let spent = allowance - work;
             if OBSERVE {
                 stats.weapon_budget_units += spent as u64;
+                stats.weapon_recheck_units += spent as u64;
             }
             recheck_frame -= spent;
             recheck_remaining -= spent;

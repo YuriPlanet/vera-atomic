@@ -14,6 +14,7 @@ pub(super) struct PhaseTimes {
     pub(super) fog_counts: [u64; 3],
     pub(super) weapon_candidates: u64,
     pub(super) weapon_budget_units: u64,
+    pub(super) weapon_recheck_units: u64,
     pub(super) weapon_selection_parallel_batches: u64,
     pub(super) weapon_selection_parallel_shooters: u64,
     pub(super) weapon_selection_peak_workers: u64,
@@ -78,6 +79,7 @@ impl PhaseTimes {
                 .collect(),
             weapon_candidates: 0,
             weapon_budget_units: 0,
+            weapon_recheck_units: 0,
             weapon_selection_parallel_batches: 0,
             weapon_selection_parallel_shooters: 0,
             weapon_selection_peak_workers: 0,
@@ -128,6 +130,7 @@ impl FrameObserver for PhaseTimes {
             }
             self.weapon_candidates += stats.weapon_candidates;
             self.weapon_budget_units += stats.weapon_budget_units;
+            self.weapon_recheck_units += stats.weapon_recheck_units;
             self.weapon_selection_parallel_batches += stats.weapon_selection_parallel_batches;
             self.weapon_selection_parallel_shooters += stats.weapon_selection_parallel_shooters;
             self.weapon_selection_peak_workers = self

@@ -41,6 +41,28 @@ fn classic_optional_visuals_compile_against_classic_rules() {
 }
 
 #[test]
+fn retail_capture_layer_preserves_infantry_abilities_and_visual_bindings() {
+    let layer = RuleLayerFile::read(&preset("retail-rules.ini")).unwrap();
+    let compiled = compile_demo_rules(Some(&layer)).unwrap();
+    let infantry = compiled.symbols.template("Infantry").unwrap();
+    let expected = ["InfantryFire", "Treat", "RetailCapture"]
+        .map(|name| compiled.symbols.ability(name).unwrap());
+    assert_eq!(
+        compiled.rules.entities[infantry.0 as usize].abilities,
+        expected
+    );
+
+    let visuals = std::fs::read_to_string(preset("visuals.ini")).unwrap();
+    crate::visuals::VisualConfig::compile(
+        "visuals.ini",
+        &visuals,
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+}
+
+#[test]
 #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
 fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
     use crate::app::retail::{open_cameo_sources, open_visual_sources};

@@ -171,7 +171,7 @@ fn mixed_status_datalink_and_modifier_caches_match_across_workers() {
 #[test]
 fn deep_admission_near_frame_limit_matches_all_worker_counts() {
     let run_deep = |workers| {
-        let conditions = ["Cond_HasTag(Self,Shooter)"; 250].join(",");
+        let conditions = ["Cond_HasTag(Self,Shooter)"; 800].join(",");
         let rules = format!(
             "\
 [Entity:Shooter]\nOccupiesCell=no\nAbilities=Fire\n\
@@ -233,7 +233,10 @@ fn deep_admission_near_frame_limit_matches_all_worker_counts() {
                 .iter()
                 .any(|d| d.kind == WeaponDiagnosticKind::FrameBudget)
         );
-        assert!(observer.0.weapon_budget_units <= PER_FRAME as u64);
+        assert!(
+            observer.0.weapon_budget_units - observer.0.weapon_recheck_units <= PER_FRAME as u64
+        );
+        assert!(observer.0.weapon_recheck_units <= PER_FRAME as u64);
         assert!(remaining_health < 1000 && remaining_health > 872);
         if workers > 1 {
             assert!(observer.0.weapon_selection_parallel_shooters > 0);
@@ -244,6 +247,7 @@ fn deep_admission_near_frame_limit_matches_all_worker_counts() {
             diagnostics,
             remaining_health,
             observer.0.weapon_budget_units,
+            observer.0.weapon_recheck_units,
         )
     };
     let serial = run_deep(1);
