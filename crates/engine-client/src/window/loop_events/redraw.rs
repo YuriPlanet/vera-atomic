@@ -21,6 +21,28 @@ use engine_render_proto::Handle;
 use std::time::Instant;
 use winit::event_loop::ActiveEventLoop;
 
+fn redraw_alpha(
+    enabled: bool,
+    previous: &engine_render_proto::RenderFramePacket,
+    current: &engine_render_proto::RenderFramePacket,
+    now: Instant,
+    next_tick: Instant,
+    tick_period: std::time::Duration,
+) -> f32 {
+    if enabled
+        && previous.frame.checked_add(1) == Some(current.frame)
+        && previous.observer == current.observer
+        && current
+            .fog
+            .as_ref()
+            .is_none_or(|fog| current.observer == Some(fog.observer))
+    {
+        timing::alpha(now, next_tick, tick_period)
+    } else {
+        1.0
+    }
+}
+
 impl App {
     pub(super) fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         if self
@@ -42,35 +64,33 @@ impl App {
         if let Some(camera) = self.display_camera {
             self.refresh_formation_preview(&camera, now);
         }
-        let alpha = if self.previous_frame.frame.checked_add(1) == Some(self.frame.frame)
-            && self.previous_frame.observer == self.frame.observer
-            && self
-                .frame
-                .fog
-                .as_ref()
-                .is_none_or(|fog| self.frame.observer == Some(fog.observer))
-        {
-            timing::alpha(now, self.next_tick, self.tick_period)
-        } else {
-            1.0
-        };
+        let alpha = redraw_alpha(
+            self.subframe_interpolation,
+            &self.previous_frame,
+            &self.frame,
+            now,
+            self.next_tick,
+            self.tick_period,
+        );
         let (display_frame, mut display_sprites, snapped) = timing::interpolate_for_display(
             &self.previous_frame,
             &self.frame,
             &self.visuals.sprites,
             alpha,
         );
-        if let Err(error) =
+        if alpha < 1.0 {
+            if let Err(error) =
+                self.visuals
+                    .interpolate_facing_with_snaps(&mut display_sprites, alpha, &snapped)
+            {
+                self.fail(event_loop, error);
+                return;
+            }
             self.visuals
-                .interpolate_facing_with_snaps(&mut display_sprites, alpha, &snapped)
-        {
-            self.fail(event_loop, error);
-            return;
+                .interpolate_markers(&mut display_sprites, &display_frame);
+            self.visuals
+                .reanchor_air_shadows(&mut display_sprites, &self.terrain_index);
         }
-        self.visuals
-            .interpolate_markers(&mut display_sprites, &display_frame);
-        self.visuals
-            .reanchor_air_shadows(&mut display_sprites, &self.terrain_index);
         if self.lighting.update(&self.frame, self.visuals.config()) {
             let ranges = self
                 .lighting
@@ -271,5 +291,59 @@ impl App {
         if self.frames.is_some_and(|limit| self.ticks >= limit) {
             event_loop.exit();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redraw_alpha;
+    use engine_render_proto::{
+        RenderFramePacket,
+        fog::{FogCell, FogMode, FogView},
+    };
+    use std::time::{Duration, Instant};
+
+    fn packet(frame: u64, observer: Option<u32>, fog_observer: Option<u32>) -> RenderFramePacket {
+        RenderFramePacket {
+            frame,
+            observer,
+            fog: fog_observer.map(|obs| FogView {
+                observer: obs,
+                allied_houses: 1 << obs,
+                mode: FogMode::ShroudAndFog,
+                min: [0, 0],
+                width: 1,
+                height: 1,
+                cells: std::sync::Arc::from([FogCell::Visible as u8]),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn subframe_interpolation_disabled_returns_exact_tick_alpha() {
+        let prev = packet(4, Some(0), Some(0));
+        let curr = packet(5, Some(0), Some(0));
+        let period = Duration::from_millis(66);
+        let now = Instant::now();
+        let next = now + Duration::from_millis(33);
+        assert_eq!(redraw_alpha(false, &prev, &curr, now, next, period), 1.0);
+        let enabled = redraw_alpha(true, &prev, &curr, now, next, period);
+        assert!(enabled > 0.4 && enabled < 0.6);
+    }
+
+    #[test]
+    fn subframe_interpolation_snaps_on_gap_or_observer_mismatch() {
+        let period = Duration::from_millis(66);
+        let now = Instant::now();
+        let next = now + Duration::from_millis(33);
+        let prev = packet(3, Some(0), Some(0));
+        let gap = packet(5, Some(0), Some(0));
+        assert_eq!(redraw_alpha(true, &prev, &gap, now, next, period), 1.0);
+        let curr_mismatch = packet(4, Some(1), Some(0));
+        assert_eq!(
+            redraw_alpha(true, &prev, &curr_mismatch, now, next, period),
+            1.0
+        );
     }
 }

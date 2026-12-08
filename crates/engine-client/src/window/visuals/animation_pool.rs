@@ -11,6 +11,24 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_ANIMATIONS: usize = 2048;
 const CELL: f64 = 4_294_967_296.0;
 
+fn opacity(base: u8, steps: bool, stage: u64, frames: u64) -> f32 {
+    let fade = if steps {
+        let progress = stage * 5;
+        if progress > frames * 3 {
+            0.25
+        } else if progress > frames * 2 {
+            0.5
+        } else if progress > frames {
+            0.75
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
+    f32::from(base) / 100.0 * fade
+}
+
 #[derive(Clone)]
 struct Instance {
     clip: usize,
@@ -324,12 +342,19 @@ impl Pool {
                 item.started = true;
             }
             let visual = assets.resolve_animation(config, item.clip, elapsed)?;
+            let stage = (elapsed / u64::from(clip.ticks)) % u64::from(clip.visual.idle.frames);
+            let opacity = opacity(
+                clip.opacity,
+                clip.opacity_steps,
+                stage,
+                u64::from(clip.visual.idle.frames),
+            );
             if let Some(shadow) = &visual.shadow {
                 scene.instances.push(SpriteInstance {
                     entity: item.owner.unwrap_or(Handle(u64::MAX)),
                     frame: shadow.clone(),
                     position: item.position,
-                    opacity: f32::from(clip.opacity) / 100.0,
+                    opacity,
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
                     primary: false,
@@ -361,7 +386,7 @@ impl Pool {
                     entity: item.owner.unwrap_or(Handle(u64::MAX)),
                     frame: visual.frame.clone(),
                     position,
-                    opacity: f32::from(clip.opacity) / 100.0,
+                    opacity,
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
                     primary: false,

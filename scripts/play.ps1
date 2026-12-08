@@ -8,7 +8,8 @@ param(
     [string]$Scene,
     [switch]$Record,
     [string]$RecordingPath,
-    [int]$Frames = 1000
+    [int]$Frames = 1000,
+    [switch]$SubframeInterpolation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,7 @@ try {
     if ($Scene) { $scenarioArgs += @('--scene', $Scene) }
 
     $clientArgs = @('run', '--locked', '-p', 'engine-client', '--bin', 'vera-client', '--') + $scenarioArgs
+    if ($SubframeInterpolation) { $clientArgs += '--subframe-interpolation' }
     if ($Record) {
         if ($Frames -lt 1) { throw '-Frames must be positive.' }
         if (-not $RecordingPath) {

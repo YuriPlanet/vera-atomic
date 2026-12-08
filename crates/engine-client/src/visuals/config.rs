@@ -293,6 +293,8 @@ pub struct VisualDef {
     pub no_shadow: bool,
     /// VXL section used by the independent ground shadow.
     pub shadow_index: u32,
+    /// Authored screen-pixel displacement of a projected VXL shadow.
+    pub shadow_offset: [i32; 2],
     /// Independent airborne SHP mask, alongside the paired ground mask.
     pub shadow_image: Option<String>,
     pub shadow_frame: u32,

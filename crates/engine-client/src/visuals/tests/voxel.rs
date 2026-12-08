@@ -242,6 +242,44 @@ fn ini_voxel_shadow_is_bounded_cached_and_can_be_disabled() {
         .unwrap();
     assert!(Arc::ptr_eq(&shadow, &again));
     assert!(shadow.rgba().as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+    let shifted_config = VisualConfig::compile(
+        "v",
+        &(ini.to_owned() + "ShadowOffset=3,0\n"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let shifted = assets
+        .resolve_frame(&shifted_config, &tank, pose)
+        .unwrap()
+        .shadow
+        .unwrap();
+    assert_eq!(
+        (shifted.offset_x, shifted.offset_y),
+        (shadow.offset_x + 3, shadow.offset_y)
+    );
+    assert_eq!(shifted.rgba(), shadow.rgba());
+    assert!(!Arc::ptr_eq(&shifted, &shadow));
+    let shifted_again = assets
+        .resolve_frame(&shifted_config, &tank, pose)
+        .unwrap()
+        .shadow
+        .unwrap();
+    assert!(Arc::ptr_eq(&shifted, &shifted_again));
+    let invalid_offset = VisualConfig::compile(
+        "v",
+        &(ini.to_owned() + "ShadowOffset=257,0\n"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap_err();
+    assert!(
+        invalid_offset
+            .to_string()
+            .contains("ShadowOffset requires a VXL")
+    );
+    let shp = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nShadowOffset=3,0\n";
+    assert!(VisualConfig::compile("v", shp, &compiled.rules, &compiled.symbols).is_err());
     let slope = assets
         .resolve_frame_on_ramp(&config, &tank, pose, Some(1))
         .unwrap()

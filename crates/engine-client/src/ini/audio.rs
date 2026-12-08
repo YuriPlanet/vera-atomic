@@ -171,6 +171,7 @@ impl AudioConfig {
             let event = match kind {
                 "Select" => AudioEvent::Select,
                 "Move" => AudioEvent::Move,
+                "MoveStart" => AudioEvent::MoveStart,
                 "Attack" => AudioEvent::Attack,
                 "Building" => AudioEvent::Building,
                 "Ready" => AudioEvent::Ready,
@@ -190,6 +191,11 @@ impl AudioConfig {
                 ),
                 None => None,
             };
+            if event == AudioEvent::MoveStart && template.is_none() {
+                return Err(
+                    reader.error(reader.section.line, "MoveStart requires an entity template")
+                );
+            }
             if matches!(event, AudioEvent::Cloak | AudioEvent::Decloak) {
                 let template = template.ok_or_else(|| {
                     reader.error(reader.section.line, "tag edge requires an entity template")
@@ -205,6 +211,11 @@ impl AudioConfig {
                 .get(&sound)
                 .copied()
                 .ok_or_else(|| reader.error(line, format!("unknown sound {sound}")))?;
+            if event == AudioEvent::MoveStart
+                && config.sounds[id as usize].channel != AudioChannel::Effect
+            {
+                return Err(reader.error(line, "MoveStart requires an Effect sound"));
+            }
             if config.events.insert((event, template), id).is_some() {
                 return Err(reader.error(reader.section.line, "duplicate audio event binding"));
             }

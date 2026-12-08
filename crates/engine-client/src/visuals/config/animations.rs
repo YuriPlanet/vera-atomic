@@ -20,6 +20,7 @@ pub(crate) struct Clip {
     pub visual: VisualDef,
     pub ticks: u16,
     pub opacity: u8,
+    pub opacity_steps: bool,
     pub mode: Mode,
     pub tiles: u8,
 }
@@ -150,6 +151,18 @@ pub(super) fn compile(
             1,
         )?;
         let opacity: u8 = number(&mut section.fields, source, &section.name, "Opacity", 100)?;
+        let opacity_steps = match section.fields.remove("OpacityFade") {
+            None => false,
+            Some((_, value)) if value == "Steps" => true,
+            Some((line, _)) => {
+                return Err(error(
+                    source,
+                    &section.name,
+                    line,
+                    "OpacityFade must be Steps",
+                ));
+            }
+        };
         let tiles: u8 = number(&mut section.fields, source, &section.name, "Tiles", 16)?;
         let y_sort: i32 = number(&mut section.fields, source, &section.name, "YSortAdjust", 0)?;
         let z: i32 = number(&mut section.fields, source, &section.name, "ZAdjust", 0)?;
@@ -208,6 +221,7 @@ pub(super) fn compile(
             visual,
             ticks,
             opacity,
+            opacity_steps,
             mode,
             tiles,
         });

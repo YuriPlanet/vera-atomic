@@ -18,6 +18,7 @@ pub(super) enum CacheKey {
         section: u32,
         airborne: bool,
         ramp: Option<u8>,
+        offset: [i32; 2],
     },
 }
 

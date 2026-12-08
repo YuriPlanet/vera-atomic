@@ -133,6 +133,7 @@ struct App {
     right_pressed: Option<[f32; 2]>,
     right_dragged: bool,
     right_click_orders: bool,
+    subframe_interpolation: bool,
     hotkeys: Hotkeys,
     formation_key: Option<winit::keyboard::KeyCode>,
     formation_locks: formation_lock::FormationLocks,

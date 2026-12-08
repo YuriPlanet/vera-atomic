@@ -4,7 +4,9 @@
 
 ---
 
-## 1. CnCNet L1 本地启动适配（L2 联机随 M5-5 接入）
+## 1. CnCNet L1 本地启动适配
+
+L2 联机在单机主线完成后接入。 [联机路线图](../roadmap.md#cncnet-l2)
 
 VERA Atomic **严格只做局内引擎**，大厅、房间列表、地图选择与战役菜单统一由外部 CnCNet（DTA / XNA）客户端承担：
 
@@ -46,8 +48,8 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 | 档位 | 运行命令 | 前置条件 | 覆盖范围 |
 | :--- | :--- | :--- | :--- |
 | **`ci`**（默认 PR 门禁） | `pwsh -File ./.github/scripts/test.ps1 -Tier ci` | 无（**无需商业素材、无需 GPU**） | 运行 `check.ps1`（依赖白名单、1000 行上限、`engine-sim` 禁用项与 `#![forbid(unsafe_code)]`、格式检查、严格 Clippy、锁定测试）；用 `cargo tree` 验证 `vera-headless` 不含 `wgpu`/`winit`/`cpal`/`alsa`；用纯无头二进制运行 `yr-sandbox` 并独立进程录制/校验 `movement-lifecycle` 与 `combat` 黄金录像 |
-| **`gpu`** | `pwsh -File ./.github/scripts/test.ps1 -Tier gpu` | 硬件或软件 GPU 适配器 | 17 项离屏 GPU 深度、像素拾取、裁剪、画布排版与 sRGB 回归；可追加 `-IncludeFont` 验证系统字体光栅 |
-| **`retail`** | `pwsh -File ./.github/scripts/test.ps1 -Tier retail` | 绝对路径环境变量 `VERA_ASSET_ROOT` + GPU 适配器 | 14 项正版 YR 资产测试（`yrsandbox.map` 合成与正版地形一致性、单位深度、SHP/VXL/Cameo、音频解码等） |
+| **`gpu`** | `pwsh -File ./.github/scripts/test.ps1 -Tier gpu` | 硬件或软件 GPU 适配器 | 离屏 GPU 深度、像素拾取、裁剪、光照与阴影、画布排版及 sRGB 回归，可追加 `-IncludeFont` 验证系统字体光栅 |
+| **`retail`** | `pwsh -File ./.github/scripts/test.ps1 -Tier retail` | 绝对路径环境变量 `VERA_ASSET_ROOT` + GPU 适配器 | 正版 YR 资产测试，覆盖 `yrsandbox.map` 合成与正版地形一致性、单位深度和视觉回归、SHP/VXL/Cameo 与音频解码 |
 | **`scale`** | `pwsh -File ./.github/scripts/test.ps1 -Tier scale -Binary <path> -OutputDirectory <dir>` | Release 构建的 `vera-headless` | 运行 `run-m2-scale.ps1` 的 32 玩家 × 20,000 实体规模套件（`-Suite default\|objects`）及全图变形存储槽位复用测试 |
 
 ### 统一环境变量

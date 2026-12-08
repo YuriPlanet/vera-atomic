@@ -3,7 +3,7 @@
 
 //! Presentation-only layer selection using existing rule observations.
 use crate::ini::{Fields, IniError, diagnostic, number};
-use engine_schema::{CounterId, Rules, Scope, Symbols, TagId};
+use engine_schema::{CounterId, Rules, Scope, Symbols, TagId, TemplateId};
 
 const MAX_LAYERS: usize = 64;
 const MAX_DEPTH_OFFSET: u32 = 256;
@@ -94,6 +94,7 @@ pub(crate) enum Playback {
     #[default]
     Loop,
     Once,
+    OnceThenHide,
     Reverse,
 }
 
@@ -102,6 +103,7 @@ pub(crate) struct LayerState {
     pub slot: Option<String>,
     pub priority: i32,
     pub replace_body: bool,
+    pub replaces: Option<TemplateId>,
     pub tag: Option<TagId>,
     pub not_tag: Option<TagId>,
     pub health_at_most: Option<u8>,
@@ -141,7 +143,7 @@ pub(super) fn validate_replacement(
     }
     if fields
         .get("Playback")
-        .is_some_and(|(_, value)| matches!(value.as_str(), "Once" | "Reverse"))
+        .is_some_and(|(_, value)| matches!(value.as_str(), "Once" | "OnceThenHide" | "Reverse"))
         || fields.keys().any(|key| key.starts_with("Pause."))
     {
         for (key, (line, _)) in fields {
@@ -186,10 +188,9 @@ pub(super) fn validate_clips(
     motion: bool,
 ) -> Result<(), IniError> {
     if motion
-        && (fields
-            .get("Playback")
-            .is_some_and(|(_, value)| matches!(value.as_str(), "Once" | "Reverse"))
-            || fields.keys().any(|key| key.starts_with("Pause.")))
+        && (fields.get("Playback").is_some_and(|(_, value)| {
+            matches!(value.as_str(), "Once" | "OnceThenHide" | "Reverse")
+        }) || fields.keys().any(|key| key.starts_with("Pause.")))
     {
         return Err(diagnostic(
             source,
@@ -394,24 +395,42 @@ pub(super) fn compile(
             "ReplaceBody cannot synchronize to itself",
         ));
     }
+    let replaces = fields
+        .remove("When.Replaces")
+        .map(|(at, value)| {
+            symbols
+                .template(&value)
+                .ok_or_else(|| diagnostic(source, section, at, "unknown When.Replaces template"))
+        })
+        .transpose()?;
     let playback = match fields.remove("Playback") {
         None => Playback::Loop,
         Some((_, value)) if value == "Loop" => Playback::Loop,
         Some((_, value)) if value == "Once" => Playback::Once,
+        Some((_, value)) if value == "OnceThenHide" => Playback::OnceThenHide,
         Some((_, value)) if value == "Reverse" => Playback::Reverse,
         Some((at, _)) => {
             return Err(diagnostic(
                 source,
                 section,
                 at,
-                "Playback must be Loop, Once or Reverse",
+                "Playback must be Loop, Once, OnceThenHide or Reverse",
             ));
         }
     };
+    if (playback == Playback::OnceThenHide) != replaces.is_some() {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "OnceThenHide requires When.Replaces and When.Replaces requires OnceThenHide",
+        ));
+    }
     Ok(LayerState {
         slot,
         priority,
         replace_body,
+        replaces,
         tag,
         not_tag,
         health_at_most,

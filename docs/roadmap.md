@@ -16,16 +16,17 @@
 | **Locomotor V2** | ✅ 已交付 | 地面 `LandType`/8 向/坡度、`VectorBody` 统一运动体、三维冲量与活体抛射、空军、扫掠与碾压 |
 | **M4c** | ⚙️ 主体完成 | 泛技能化管道、`OperationStore` 单一账本、`UiCanvas` 纯 INI 画布、泛对象收口、仓库四档整理（混战火焰图收口待做） |
 | **M5-1 & M5-2** | ✅ 已闭环 | 2 万稀疏回归 + **M5-2A/B/C**（`gamemd` 默认对齐 `[Pathfinding]` INI 开放、`SurfaceId` 桥隧、`NavClearance`、4×4 威胁、通用 `PassageRules`）；Linux 混战 Ground 降至 **3.47–3.82 ms** |
-| **M5-P** | 已完成 | P1–P4 原生 INI 表现层对齐，含沙盒固定机位回归和 20,000 实体同屏离屏测量。 |
-| **M5-3** | 已完成 | 32 玩家增量视野、原生 INI 雷达条件及观察方过滤，GPU 迷雾与黑幕、建筑残影及雷达小地图。 |
-| **M5-4** | 已完成 | 只读索敌的双平台 1、4、8 线程确定性、观察方快照复用和精灵实例化。Intel Arc 140T / Vulkan 的 20,000 实例离屏绘制 P50 为 3.483 ms（雾图稳定）和 3.447 ms（雾图逐帧变化）。 |
-| **M5-5** | 📋 已规划 | 规范态快照（存读档/重连）与 CnCNet L2 锁步联机 |
-| **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
+| **M5-P** | ✅ 已完成 | P1–P4 原生 INI 表现层对齐，含沙盒固定机位回归和 20,000 实体同屏离屏测量 |
+| **M5-3** | ✅ 已完成 | 32 玩家增量视野、原生 INI 雷达条件及观察方过滤，GPU 迷雾与黑幕、建筑残影及雷达小地图 |
+| **M5-4** | ✅ 已完成 | 只读索敌的双平台 1、4、8 线程确定性、观察方快照复用和精灵实例化；Intel Arc 140T / Vulkan 下 20,000 实例离屏绘制 P50 降至 **3.483 / 3.447 ms** |
+| **V1 收口与 `.vrules`** | 📋 下一阶段 | 清理历史 Schema 残余（`Warhead` 溅射收缩、`CrushTags`/`WeaponSlot`/表现越界与别名）、`@Preset` 跨节挂载、去逻辑符号 `.vrules` 导出与加载（支持源 INI 私下分发、公开仅发布 `.vrules`） |
+| **单机精磨与闭环** | 📋 已规划 | 红警味程序特效/动态光标/Pip/活水/BGM 空间音频、强声明式 AI、离线批处理迁移工具（迁出零售 INI 读取）与单机规范态存档/读档 |
+| **联机与生态（延后）** | 📋 延后规划 | CnCNet L2 锁步联机与断线重连（原 M5-5 联机部分）、32 玩家 × 20,000 实体 1,200 帧跨平台联机验收、`.vpak`/`.fingerprints`/LSP 与混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
 ### 当前基线要点（Rules V36 / State Hash V47 / Replay V47）
 
-- **黄金回放与门禁**：`movement-lifecycle` 与 `combat` 各有 500 帧 V47 黄金哈希，末帧分别为 `6ba369ade5fe84d4` 和 `f815a4a20cc9a373`。M5-3A 启雾后的 32 玩家 × 20,000 实体场景在 Windows、Linux 和 1、4 寻路线程下逐帧一致，末帧为 `af6be5f50e465b1d`。 [历史哈希与规模数据](archive/release-history.md)
+- **黄金回放与门禁**：`movement-lifecycle` 与 `combat` 各有 500 帧 V47 黄金哈希，末帧分别为 `6ba369ade5fe84d4` 和 `f815a4a20cc9a373`。M5-4A/B 进一步验证 32 玩家 × 20,000 实体混战（末帧 `eccee8551e4f2b71`）与迷雾（末帧 `af6be5f50e465b1d`）在 Windows/Linux 及 1/4/8 线程下逐帧一致，并将 Intel Arc 140T / Vulkan 下 20,000 实例同屏离屏绘制 P50 压至 **3.483 / 3.447 ms**（低于 4 ms 目标）。 [历史哈希与规模数据](archive/release-history.md)
 - **代码与测试结构**：工作区维持八个 crate 的单向依赖和 Rust 行数门禁。`vera-client` 使用本机正版 YR 素材，`vera-headless` 可以通过合成 `NEWURBAN` 头表无素材投影 `yrsandbox.map`。 [四档测试指南](reference/cncnet-and-testing.md)
 
 ---
@@ -66,7 +67,7 @@
 
 ### M5-P 贴近 YR 表现层对齐（纯表现层，零格式升版）
 > **架构红线**：本专题所有改动限制在 `engine-client`（必要时在 `engine-render-proto` 补充只读表现提示字段），**严禁污染 `engine-sim` 状态或改变 `state_hash` / 录像格式**；玩法伤害、状态和死亡判定仍严格由仿真原语驱动。
-> **配置入口**：P1–P4 使用 Atomic 原生严格 `visuals.ini` / `audio.ini`。素材发现、动作序列和动画均由作者显式声明。原版规则、美术、音频、AI、战区 INI 与旧地图内联规则的迁移由 M6 外部离线批处理工具承担。既有零售外围读取冻结。
+> **配置入口**：P1–P4 使用 Atomic 原生严格 `visuals.ini` / `audio.ini`。素材发现、动作序列和动画均由作者显式声明。原版规则、美术、音频、AI、战区 INI 与旧地图内联规则由外部离线批处理工具迁移。既有零售外围读取在迁出前冻结。 [迁移计划](#offline-migration)
 > **已核确认**：`BUILDNGZ.SHA` 的非零像素 `wrapping_sub(65)` 与 8 位无符号加 `+191` 完全等价，建筑深度基线已对齐（仅补充核对地基宽 > 7 时忽略 `ZShape` 的边界）；**不复刻** 2×2 粗像素 VXL 深度、256×256 单字节索引离屏面、8 位查表伪半透明、内存不足清空全部缓存与软件环形 `A-buffer`。
 
 - [x] **P1 · 光照系统与全对象目标压暗阴影**：
@@ -100,24 +101,56 @@
 - [x] **M5-4B**。复用观察方快照缓冲，跳过未配置的场景扫描，以硬件实例化绘制世界精灵。20,000 个实例完全入镜且零遗漏，每帧世界精灵上传从约 7.68 MB 降至 1.44 MB，固定离屏画面 RGBA 逐字节一致。 [同机分段剖析与像素对照](archive/shp-vxl-render-comparison.md#m5-4b-同机离屏对照)
 - [x] 步兵同格多子位（`SubCellSlots=1|3|5`）已由 PR #83 交付并通过 20,000 实体双平台规模验收（`yr-sandbox` 对齐原版配置 `3`）。
 
-### M5-5 规范态快照、CnCNet L2 锁步联机与 2 万实体终验收
-- [ ] 实现锁步命令流、规则摘要握手（`rules_fingerprint`）、规范态确定性快照序列化（存档/读档、录像快进、断线重连且与连续运行 `state_hash` 一致）、断线检测和 CnCNet L2。UDP 与 Tunnel 适配由 `engine-net` 负责，仅连接使用本引擎的两端。
-- [ ] 在 32 玩家槽、20,000 个同时存活实体的混合场景测量仿真与渲染。1 线程、8 线程与跨平台 1,200 帧哈希须一致，同引擎双端须通过 CnCNet Tunnel 完成联机验证。目标为仿真帧平均耗时小于 15 ms、客户端渲染小于 4 ms。验收记录硬件与运行配置。
+---
+
+## 单机优先主线（M5-4 后）
+
+> 在维持双平台 + 多线程确定性 CI 门禁的前提下，先把单机内核、`.vrules` 分发格式、红警味表现与强 AI 打磨成型，再统一接入 CnCNet L2 联机与 `.vpak` 分发。
+
+<a name="v1-schema"></a>
+
+### 阶段 1 · V1 Schema 极简收口
+
+此项为集中升级 V1 Schema、清除历史兼容残余的独立批次，完成前继续冻结下列历史接口：
+
+- [ ] 补齐 `Eff_SearchArea` 按落点坐标中心搜索能力，将 `Warhead` 溅射几何迁至通用 `SearchArea` 效果器包与预设，内核仅保留纯 `Verses` 护甲倍率表与 `WarheadId` 标识。
+- [ ] 清理历史 Schema 残余：`Locomotor.CrushTags` / `CrushFilter` 并入 `PassageRules`、`[WeaponSlot]` 收归 `[Ability]`（合并连发与自动槽序）、移出 `Appearance.Alpha` / `Component::Appearance` / `UiSlot.Color` / 空壳 `UiPanel` 等纯表现字段、移除 `GroundTrack` / `GroundWheel` / `Infantry` 别名、消除冗余强制 `Components=` 声明，并移除 `NativeFields=yes` 历史入口。
+- [ ] 扩展 `@Preset` / `PresetCompat` 支持非实体节（如 `Ability` / `Effect` / `Locomotor`）挂载，夯实“引擎开发者维护预设、Mod 作者使用成品高级标签”分工。
+
+### 阶段 2 · `.vrules` 二进制规则导出与加载
+
+- [ ] 在定型 V1 Schema 上实现 `.vrules` 离线编译导出、校验与运行时直接加载（文件头含魔数、V1 格式版本、`rules_fingerprint` 与 `SHA-256` 校验）。
+- [ ] 默认剥离源码路径、行号、注释、`@Preset` 定义及内部逻辑节名（`Event` / `Condition` / `Effect` / `ValueExpr` / `Filter` / `SearchArea`），仅保留最小外部绑定索引供 `visuals.ini` / `audio.ini` / `scene.ini` / `ai.ini` 挂接；同时提供 `--strip-all` 完全去符号模式，支持源 INI 私下分发、公开发布仅提供 `.vrules`（且与直接编译源 INI 的 `rules_fingerprint` 及逐帧 `state_hash` 100% 一致）。
+
+### 阶段 3 · 单机“红警味”表现与操控精磨（纯客户端表现层，零格式升版）
+
+- [ ] 补齐红警标志性程序特效与地表细节：磁暴多段折线电弧、光棱双芯激光与折射、辐射场地面绿雾染色、核爆/气象全屏调色闪屏、活水/矿石动态效果与 SHP 弹坑贴图。
+- [ ] 补齐经典局内操控反馈与装饰件：多状态 SHP 动画光标（移动/攻击/禁行/部署/进驻/维修/变卖/超武）、Pip 载客/弹药格、星级晋升徽章、建筑集结点虚线与点击落点瞬时反馈。
+- [ ] 补齐音频完整度：BGM 背景音乐播放器（曲目轮播/切歌/淡入淡出，接入 `ScoreVolume`）、屏幕空间声像 Pan 与距离衰减、单位语音节流；完成真机高刷窗口全链路手测。
+
+<a name="offline-migration"></a>
+
+### 阶段 4 · 单机完整可玩闭环（强 AI + 离线迁移工具 + 单机存档）
+
+- [ ] 演进现有 `AiPlan` 为高强度声明式/效用对战 AI（不复刻 YR 四层套娃）：按敌方 `Tag` 观测动态调权反制、可读多步小队战术剧本（集结/登船/绕后/卸货/定向打击/残血回修）、基地应急与经济管理，并对接 M5-3 观察方视野提供公平迷雾/难度开关。
+- [ ] 交付外部离线批处理工具，将原版 RA2/YR、Ares、Phobos 的 `rulesmd.ini`、`artmd.ini`、`soundmd.ini`、`aimd.ini`、战区 INI 和旧 `.map` 内联规则统一转换为 Atomic V1 原生配置。覆盖无前导零小数、大小写不敏感与无前缀节名，输出未覆盖差异报告，迁出既有零售外围读取，并持续沉淀高频 `@Preset` 配方。引擎保留二进制资产解码与 CnCNet 薄协议。
+- [ ] 根据实机手测评估长途行军是否需要前瞻重检。若实施，通过原生 INI 配置前瞻格数，并验证寻路行为与回放确定性。
+- [ ] 实现规范态确定性快照序列化，支持单机存档/读档与录像快进（读档续跑与连续运行 `state_hash` 逐帧一致）。
 
 ---
 
-## M6 前 · V1 Schema 极简收口
+## 延后阶段 · 联机与生态分发
 
-此项为独立批次。M5-P 保持当前 Schema、仿真语义和三项格式版本，禁止扩充以下历史接口。
+<a name="cncnet-l2"></a>
 
-- [ ] 将 `Warhead` 的溅射迁至通用 `SearchArea` 效果器包与预设，内核仅保留纯 `Verses` 护甲倍率表。
-- [ ] 清理 `Locomotor.CrushTags`、`WeaponSlot`、`Appearance.Alpha`、`UiSlot.Color`、`UiPanel`、`GroundTrack` / `GroundWheel` / `Infantry` 别名和 `NativeFields=yes` 历史入口。
-- [ ] 扩展 `@Preset` 的非实体节挂载。引擎开发者维护 `@Preset` / `PresetCompat`，Mod 作者使用成品高级标签和参数。
+### 联机 · CnCNet L2 锁步与 2 万实体联机终验收（原 M5-5 联机部分）
 
-## M6 模组生态、迁移工具与分发
+- [ ] 在单机打磨完成后接入锁步命令流、规则摘要握手（`rules_fingerprint`）、基于规范态快照的断线重连、断线检测与 `engine-net` UDP / Tunnel 适配（仅连接使用本引擎的两端）。
+- [ ] 在 32 玩家槽、20,000 活实体混合场景完成 1 / 8 线程与跨平台 1,200 帧哈希一致及同引擎双端 CnCNet Tunnel 联机验收（目标保持仿真帧均值 < 15 ms、客户端渲染 < 4 ms，验收记录硬件与运行配置）。
 
-- [ ] 交付外部离线批处理工具，将原版 RA2/YR、Ares、Phobos 的 `rulesmd.ini`、`artmd.ini`、`soundmd.ini`、`aimd.ini`、战区 INI 和旧 `.map` 内联规则统一转换为 Atomic 配置，迁出既有零售外围读取。覆盖无前导零小数、大小写不敏感与无前缀节名，输出未覆盖差异报告，并持续沉淀高频 `@Preset` 配方。引擎保留二进制资产解码与 CnCNet 薄协议。
-- [ ] 实现去符号 `.vrules` 导出与加载，以及 `.vpak` 打包与 `ArchiveSource` 后端（包头署名、`SHA-256` 校验、可选 Ed25519 签名、外部启动器模组面板规范展示与离线 `.fingerprints` 内容比对；不承诺防逆向 DRM，永久禁止 `.dll`/Wasm 解密插件）。
+### 分发 · `.vpak`、LSP 与工具生态（原 M6 分发部分）
+
+- [ ] 实现 `.vpak` 打包与 `ArchiveSource` 后端（包头署名、`SHA-256` 校验、可选 Ed25519 签名、外部启动器模组面板规范展示与离线 `.fingerprints` 内容比对；不承诺防逆向 DRM，永久禁止 `.dll`/Wasm 解密插件）。
 - [ ] 在 Schema 稳定后跟进 IDE 补全 / LSP 与外部可视化构筑工具（如模板打包工程）的词典及模块导出契约，并交付轻量 Mod 混装管理器（自动重命名、引用补正，不以混装零冲突为目标）。
 
 ## V2 长期演进

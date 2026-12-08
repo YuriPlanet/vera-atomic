@@ -105,6 +105,7 @@ pub(super) fn compile(
         shadow,
         no_shadow: false,
         shadow_index: 0,
+        shadow_offset: [0, 0],
         shadow_image: None,
         shadow_frame: 1,
         idle: FrameLayout {

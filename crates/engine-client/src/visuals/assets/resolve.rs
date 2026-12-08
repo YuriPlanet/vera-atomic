@@ -384,6 +384,7 @@ impl VisualAssets {
             section: def.shadow_index,
             airborne,
             ramp,
+            offset: def.shadow_offset,
         };
         if let Some(frame) = self.cache.get(&key) {
             return Ok(frame);
@@ -413,8 +414,8 @@ impl VisualAssets {
             SpriteFrame::new(
                 image.width,
                 image.height,
-                image.offset_x - def.anchor[0],
-                image.offset_y - def.anchor[1],
+                image.offset_x - def.anchor[0] + def.shadow_offset[0],
+                image.offset_y - def.anchor[1] + def.shadow_offset[1],
                 image.rgba,
                 image.depth,
             )

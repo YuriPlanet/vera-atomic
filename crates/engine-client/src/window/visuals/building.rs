@@ -3,11 +3,13 @@
 
 //! Deterministic presentation-only selection and clocks for named visual slots.
 use super::observe;
+#[path = "building_replacements.rs"]
+mod replacements;
 use crate::{
     session::SessionHost,
     visuals::{Playback, VisualConfig, VisualLayer, VisualPose},
 };
-use engine_render_proto::{Entity, Handle};
+use engine_render_proto::{Entity, Handle, RenderFramePacket};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -22,6 +24,7 @@ struct Clock {
 pub(super) struct Slots {
     clocks: BTreeMap<(Handle, u32, usize), Clock>,
     epoch: u64,
+    replacements: replacements::Observations,
 }
 
 pub(super) struct Selection {
@@ -90,6 +93,11 @@ fn paused(layer: &VisualLayer, entity: &Entity, host: Option<&SessionHost>) -> b
 }
 
 impl Slots {
+    #[cfg(test)]
+    pub(super) fn clock_count(&self) -> usize {
+        self.clocks.len()
+    }
+
     pub fn compatible(
         previous: &Self,
         old: Option<&VisualConfig>,
@@ -97,8 +105,10 @@ impl Slots {
     ) -> Self {
         let mut result = Self {
             epoch: previous.epoch,
+            replacements: previous.replacements.clone(),
             ..Self::default()
         };
+        result.replacements.bind(new);
         if let (Some(old), Some(new)) = (old, new) {
             for (&(handle, template, index), &clock) in &previous.clocks {
                 let Some(layer) = old.layers(template).get(index) else {
@@ -117,6 +127,18 @@ impl Slots {
     }
     pub fn begin(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
+    }
+    pub fn observe(&mut self, config: Option<&VisualConfig>, frame: &RenderFramePacket) {
+        if self.replacements.observe(config, frame)
+            && let Some(config) = config
+        {
+            self.clocks.retain(|&(_, template, index), _| {
+                config
+                    .layers(template)
+                    .get(index)
+                    .is_none_or(|layer| layer.state.playback != Playback::OnceThenHide)
+            });
+        }
     }
     pub fn finish(&mut self) {
         self.clocks.retain(|_, clock| clock.epoch == self.epoch);
@@ -140,6 +162,35 @@ impl Slots {
             }
             if !matches(layer, entity, host) {
                 continue;
+            }
+            if layer.state.playback == Playback::OnceThenHide {
+                let key = (entity.handle, entity.template_id, index);
+                if !self.clocks.contains_key(&key)
+                    && !layer
+                        .state
+                        .replaces
+                        .is_some_and(|source| self.replacements.starts(source.0, entity))
+                {
+                    continue;
+                }
+                let duration = u64::from(layer.visual.idle.frames)
+                    * u64::from(layer.visual.idle.ticks_per_frame);
+                let pause = paused(layer, entity, host);
+                let clock = self.clocks.entry(key).or_insert(Clock {
+                    elapsed: 0,
+                    last: now,
+                    paused: pause,
+                    epoch: self.epoch,
+                });
+                if !clock.paused {
+                    clock.elapsed = clock.elapsed.saturating_add(now.saturating_sub(clock.last));
+                }
+                clock.last = now;
+                clock.paused = pause;
+                if clock.elapsed >= duration {
+                    continue;
+                }
+                clock.epoch = self.epoch;
             }
             if layer.state.replace_body {
                 if replacement.is_none_or(|(priority, _)| layer.state.priority > priority) {

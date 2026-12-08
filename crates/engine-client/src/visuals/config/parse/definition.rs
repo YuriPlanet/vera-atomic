@@ -221,6 +221,20 @@ pub(super) fn compile(
         ));
     }
     let vxl = matches!(kind, VisualKind::Vxl { .. });
+    let shadow_offset = if let Some((at, value)) = fields.remove("ShadowOffset") {
+        let offset: [i32; 2] = array(source, section, at, "ShadowOffset", &value)?;
+        if !vxl || offset.iter().any(|v| v.unsigned_abs() > 256) {
+            return Err(error(
+                source,
+                section,
+                at,
+                "ShadowOffset requires a VXL and pixel offsets within +/-256",
+            ));
+        }
+        offset
+    } else {
+        [0, 0]
+    };
     let voxel_pose = super::super::voxel_pose::compile(
         fields,
         source,
@@ -460,6 +474,7 @@ pub(super) fn compile(
         shadow,
         no_shadow,
         shadow_index,
+        shadow_offset,
         shadow_image,
         shadow_frame,
         idle: animation.idle,
