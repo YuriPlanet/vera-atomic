@@ -198,9 +198,10 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
             warm.fog.as_ref().unwrap().cells.as_ref(),
             fog.cells.as_ref()
         );
+        let mut observed = warm;
         for _ in 0..SAMPLES {
             let started = std::time::Instant::now();
-            let observed = host.snapshot_for(HouseId(0), Some(&frame));
+            host.snapshot_for_into(HouseId(0), Some(&frame), &mut observed);
             let snapshot = started.elapsed();
             assert_eq!(observed.frame, frame.frame + 1);
             assert_eq!(observed.entities.len(), COUNT);

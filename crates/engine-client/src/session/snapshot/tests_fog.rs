@@ -75,6 +75,39 @@ fn setup(enabled: bool) -> SessionHost {
 }
 
 #[test]
+fn reused_packet_matches_fresh_and_clears_prior_observer_data() {
+    let host = setup(true);
+    let mut reused = host.snapshot();
+    assert!(reused.entities.len() > host.snapshot_for(HouseId(0), None).entities.len());
+    assert!(reused.meters.len() >= 2);
+    let entities_ptr = reused.entities.as_ptr();
+    let meters_ptr = reused.meters.as_ptr();
+    reused.meter_errors.push(MeterError {
+        entity: Handle(123),
+        binding: None,
+    });
+    reused.meter_budget_exhausted = true;
+    host.snapshot_for_into(HouseId(0), None, &mut reused);
+    assert_eq!(reused, host.snapshot_for(HouseId(0), None));
+    assert_eq!(reused.entities.as_ptr(), entities_ptr);
+    assert_eq!(reused.meters.as_ptr(), meters_ptr);
+    assert_eq!(reused.meters.len(), 1);
+
+    for observer in [HouseId(1), HouseId(31), HouseId(0)] {
+        host.snapshot_for_into(observer, None, &mut reused);
+        assert_eq!(reused, host.snapshot_for(observer, None));
+    }
+    let no_fog = setup(false);
+    no_fog.snapshot_for_into(HouseId(0), None, &mut reused);
+    assert_eq!(reused, no_fog.snapshot_for(HouseId(0), None));
+    assert!(reused.fog.is_none());
+    for budget in [0, 1, 65_536] {
+        host.snapshot_observed_into(&[], budget, None, &mut reused);
+        assert_eq!(reused, host.snapshot_with_budget(&[], budget));
+    }
+}
+
+#[test]
 fn observer_snapshot_filters_unseen_actors_resources_and_dynamic_alliances() {
     let mut host = setup(true);
     let observed = host.snapshot_for(HouseId(0), None);
@@ -198,6 +231,9 @@ fn destroyed_cues_require_current_cell_visibility_and_same_observer_previous_fra
         2
     );
     let after = host.snapshot_for(HouseId(0), Some(&own_previous));
+    let mut reused = raw.clone();
+    host.snapshot_for_into(HouseId(0), Some(&own_previous), &mut reused);
+    assert_eq!(reused, after);
     let destroyed: Vec<_> = after
         .transient_fx
         .cues
@@ -211,10 +247,14 @@ fn destroyed_cues_require_current_cell_visibility_and_same_observer_previous_fra
     assert!(after.transient_fx.audio_triggers.is_empty());
     assert_eq!(after.transient_fx.dropped, 0);
     let wrong_observer = host.snapshot_for(HouseId(0), Some(&other_previous));
+    host.snapshot_for_into(HouseId(0), Some(&other_previous), &mut reused);
+    assert_eq!(reused, wrong_observer);
     let unrestricted_previous = host.snapshot_for(HouseId(0), Some(&raw_previous));
     let mut stale = own_previous.clone();
     stale.frame = stale.frame.saturating_sub(1);
     let stale_previous = host.snapshot_for(HouseId(0), Some(&stale));
+    host.snapshot_for_into(HouseId(0), Some(&stale), &mut reused);
+    assert_eq!(reused, stale_previous);
     assert!(wrong_observer.transient_fx.cues.is_empty());
     assert!(unrestricted_previous.transient_fx.cues.is_empty());
     assert!(stale_previous.transient_fx.cues.is_empty());
