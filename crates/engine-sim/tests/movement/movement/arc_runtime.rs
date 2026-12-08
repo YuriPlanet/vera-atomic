@@ -13,7 +13,7 @@ fn setup(open: Option<&[(i32, i32)]>, arc: &str) -> (Sim, EntityId) {
     let ini = format!(
         "[Pathfinding]\nCornerMode=Strict\nPathSmoothing=Octile\n\
          [Locomotor:T]\nMode=Ground\nSpeed=0.125\nTurnRate=4096\n\
-         MoveWhileTurningAngle=0\nCornerArc={arc}\n[Entity:Tank]\nLocomotor=T\n"
+         MoveWhileTurningAngle=0\nCornerArc={arc}\nCornerArcRadius=0.38\n[Entity:Tank]\nLocomotor=T\n"
     );
     let map = StaticMap::from_cells(
         (0..6)
@@ -65,7 +65,16 @@ fn mixed_delta(a: Position, b: Position) -> bool {
 
 #[test]
 fn two_cell_driver_keeps_moving_and_steering_through_a_wall_side_s_bend() {
-    let (mut sim, unit) = setup(Some(STRICT_S), "TwoCellArc");
+    s_bend("TwoCellArc");
+}
+
+#[test]
+fn cell_arc_driver_keeps_moving_and_steering_through_a_wall_side_s_bend() {
+    s_bend("CellArc");
+}
+
+fn s_bend(arc: &str) {
+    let (mut sim, unit) = setup(Some(STRICT_S), arc);
     let mut previous = sim.position(unit).unwrap();
     let mut facing = sim.facing(unit).unwrap();
     let mut moving = false;

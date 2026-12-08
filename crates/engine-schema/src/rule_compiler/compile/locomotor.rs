@@ -149,6 +149,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let corner_arc = reader
         .optional::<CornerArc>("CornerArc")
         .unwrap_or_default();
+    let corner_arc_radius = reader
+        .optional::<Fixed>("CornerArcRadius")
+        .map_or(1_i64 << 31, |v| v.0);
     let sub_cell_slots = reader
         .optional::<SubCellSlots>("SubCellSlots")
         .unwrap_or_default();
@@ -182,10 +185,18 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if deceleration < 0 || slowdown_distance < 0 {
         invalid.push("ground motion magnitudes must be nonnegative");
     }
+    if !(1..=(1_i64 << 31)).contains(&corner_arc_radius) {
+        invalid.push("CornerArcRadius must be greater than 0 and at most 0.5 cells");
+    }
     if !ground_mode
-        && ["CornerArc", "Deceleration", "SlowdownDistance"]
-            .iter()
-            .any(|key| section.fields.contains_key(*key))
+        && [
+            "CornerArc",
+            "CornerArcRadius",
+            "Deceleration",
+            "SlowdownDistance",
+        ]
+        .iter()
+        .any(|key| section.fields.contains_key(*key))
     {
         invalid.push("ground motion fields require a ground locomotor");
     }
@@ -388,6 +399,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         sub_cell_slots,
         mode,
         corner_arc,
+        corner_arc_radius,
         acceleration: if ground_mode { acceleration } else { 0 },
         deceleration,
         slowdown_distance,

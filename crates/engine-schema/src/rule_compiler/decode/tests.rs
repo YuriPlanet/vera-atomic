@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Every explicit V39 discriminant must decode and re-encode without drift.
+//! Every explicit V40 discriminant must decode and re-encode without drift.
 use super::super::encode::Encode;
 use super::*;
 
@@ -66,11 +66,21 @@ fn forged_ground_motion_fields_are_rejected() {
     let compiled = crate::compile_ini("ground", "[Locomotor:G]\nMode=Ground\n").unwrap();
     let base = (*compiled.rules).clone();
     let mut forged = base.clone();
+    for radius in [0, -1, (1_i64 << 31) + 1] {
+        forged.locomotors[0].corner_arc_radius = radius;
+        assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+    }
+    forged = base.clone();
     forged.locomotors[0].acceleration = -1;
     assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
     forged = base.clone();
     forged.locomotors[0].corner_arc = CornerArc::CellArc;
     forged.locomotors[0].sub_cell_slots = SubCellSlots::Three;
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+    forged = base.clone();
+    forged.locomotors[0].mode = Some(LocomotorMode::Teleport);
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_ok());
+    forged.locomotors[0].corner_arc_radius = 1;
     assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
     forged = base;
     forged.locomotors[0].mode = Some(LocomotorMode::Teleport);

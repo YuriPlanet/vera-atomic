@@ -28,6 +28,7 @@ fn defaults_and_authored_values_round_trip() {
         (true, 0, 6, 3)
     );
     let l = &defaults.rules.locomotors[0];
+    assert_eq!(l.corner_arc_radius, 1 << 31);
     assert_eq!(
         (
             l.corner_arc,
@@ -37,7 +38,7 @@ fn defaults_and_authored_values_round_trip() {
         ),
         (CornerArc::None, 0, 0, 0)
     );
-    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nDirectionTiebreak=no\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=TwoCellArc\nAcceleration=0.25\nDeceleration=0.5\nSlowdownDistance=2\n";
+    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nDirectionTiebreak=no\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=TwoCellArc\nCornerArcRadius=0.25\nAcceleration=0.25\nDeceleration=0.5\nSlowdownDistance=2\n";
     let compiled = compile_ini("authored", ini).unwrap();
     let p = &compiled.rules.pathfinding;
     assert_eq!(
@@ -58,6 +59,7 @@ fn defaults_and_authored_values_round_trip() {
         (false, u32::MAX, u16::MAX, u16::MAX)
     );
     let l = &compiled.rules.locomotors[0];
+    assert_eq!(l.corner_arc_radius, 1 << 30);
     assert_eq!(
         (
             l.corner_arc,
@@ -78,6 +80,12 @@ fn defaults_and_authored_values_round_trip() {
 
 #[test]
 fn bad_values_modes_and_subcell_slots_are_rejected() {
+    let minimum = compile_ini(
+        "minimum",
+        "[Locomotor:G]\nMode=Ground\nCornerArcRadius=0.000000000232830644\n",
+    )
+    .unwrap();
+    assert_eq!(minimum.rules.locomotors[0].corner_arc_radius, 1);
     for field in [
         "Heuristic=Bad",
         "PathSmoothing=Bad",
@@ -95,6 +103,10 @@ fn bad_values_modes_and_subcell_slots_are_rejected() {
     }
     for field in [
         "CornerArc=Bad",
+        "CornerArcRadius=0",
+        "CornerArcRadius=-0.25",
+        "CornerArcRadius=0.500000001",
+        "CornerArcRadius=0.0000000001",
         "Acceleration=-1",
         "Deceleration=-1",
         "SlowdownDistance=-1",
@@ -107,7 +119,12 @@ fn bad_values_modes_and_subcell_slots_are_rejected() {
         );
     }
     for mode in ["Flight", "Ballistic", "Teleport"] {
-        for field in ["CornerArc=CellArc", "Deceleration=1", "SlowdownDistance=1"] {
+        for field in [
+            "CornerArc=CellArc",
+            "CornerArcRadius=0.5",
+            "Deceleration=1",
+            "SlowdownDistance=1",
+        ] {
             assert!(
                 compile_ini("bad", &format!("[Locomotor:L]\nMode={mode}\n{field}\n")).is_err(),
                 "{mode}: {field}"
@@ -151,6 +168,7 @@ fn each_new_field_participates_in_simulation_fingerprint() {
     for field in [
         "CornerArc=CellArc",
         "CornerArc=TwoCellArc",
+        "CornerArcRadius=0.25",
         "Acceleration=0.25",
         "Deceleration=0.25",
         "SlowdownDistance=0.25",

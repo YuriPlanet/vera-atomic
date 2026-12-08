@@ -7,6 +7,7 @@ use super::{CellCoord, Position, SimFixed, straight};
 const ONE: u64 = 1_u64 << 32;
 const SEGMENTS: u64 = 16;
 const SEGMENT_T: u64 = ONE / SEGMENTS;
+const INV_SQRT2_Q32: i128 = 3_037_000_499;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CornerArc {
@@ -30,6 +31,7 @@ pub(super) fn candidate(
     turn: CellCoord,
     next: CellCoord,
     current: Position,
+    radius: i64,
 ) -> Option<ArcProgress> {
     let incoming = (
         i64::from(turn.x) - i64::from(from.x),
@@ -50,18 +52,33 @@ pub(super) fn candidate(
     }
     let a = straight::center(from);
     let b = straight::center(turn);
-    let c = straight::center(next);
     let dx = i128::from(current.x.to_bits()) - i128::from(a.x.to_bits());
     let dy = i128::from(current.y.to_bits()) - i128::from(a.y.to_bits());
     if (dx * i128::from(incoming.1) - dy * i128::from(incoming.0)).abs() > 4 {
         return None;
     }
-    let inset = |point: Position, direction: (i64, i64)| Position {
-        x: SimFixed::from_bits(point.x.to_bits() + direction.0 * 8),
-        y: SimFixed::from_bits(point.y.to_bits() + direction.1 * 8),
+    let max_offset = (1_i64 << 31) - 8;
+    let offset = |direction: (i64, i64)| {
+        let distance = if direction.0 != 0 && direction.1 != 0 {
+            ((i128::from(radius) * INV_SQRT2_Q32) >> 32) as i64
+        } else {
+            radius
+        };
+        distance.min(max_offset)
     };
-    let start = inset(CornerArc::midpoint(a, b), incoming);
-    let end = inset(CornerArc::midpoint(b, c), (-outgoing.0, -outgoing.1));
+    let incoming_offset = offset(incoming);
+    let outgoing_offset = offset(outgoing);
+    // A one-unit radius rounds a diagonal tangent to zero. Fall back to a
+    // normal cell turn instead of installing a degenerate curve.
+    if incoming_offset <= 0 || outgoing_offset <= 0 {
+        return None;
+    }
+    let point = |direction: (i64, i64), sign: i64, distance: i64| Position {
+        x: SimFixed::from_bits(b.x.to_bits() + sign * direction.0 * distance),
+        y: SimFixed::from_bits(b.y.to_bits() + sign * direction.1 * distance),
+    };
+    let start = point(incoming, -1, incoming_offset);
+    let end = point(outgoing, 1, outgoing_offset);
     let remaining = (i128::from(start.x.to_bits()) - i128::from(current.x.to_bits()))
         * i128::from(incoming.0)
         + (i128::from(start.y.to_bits()) - i128::from(current.y.to_bits()))
@@ -109,6 +126,7 @@ fn distance(a: Position, b: Position) -> u64 {
 }
 
 impl CornerArc {
+    #[cfg(test)]
     pub(super) fn midpoint(a: Position, b: Position) -> Position {
         lerp(a, b, ONE / 2)
     }
@@ -124,9 +142,21 @@ impl CornerArc {
 
     pub(super) fn facing(self, t: u64) -> u16 {
         let t = t.min(ONE);
-        straight::facing(
-            lerp(self.start, self.control, t),
-            lerp(self.control, self.end, t),
+        let tangent = |a: i64, b: i64, c: i64| {
+            (i128::from(b) - i128::from(a)) * i128::from(ONE - t)
+                + (i128::from(c) - i128::from(b)) * i128::from(t)
+        };
+        straight::facing_components(
+            tangent(
+                self.start.x.to_bits(),
+                self.control.x.to_bits(),
+                self.end.x.to_bits(),
+            ),
+            tangent(
+                self.start.y.to_bits(),
+                self.control.y.to_bits(),
+                self.end.y.to_bits(),
+            ),
         )
     }
 
@@ -343,7 +373,9 @@ mod tests {
                     x: turn.x + ex,
                     y: turn.y + ey,
                 };
-                let Some(progress) = candidate(from, turn, next, straight::center(from)) else {
+                let Some(progress) =
+                    candidate(from, turn, next, straight::center(from), 1_i64 << 31)
+                else {
                     continue;
                 };
                 let curve = progress.curve;

@@ -16,6 +16,8 @@ mod contact_v2;
 mod corner_arc;
 #[path = "movement/corner_precision.rs"]
 mod corner_precision;
+#[path = "movement/drive_feel.rs"]
+mod drive_feel;
 #[path = "movement/formation_assignment.rs"]
 mod formation_assignment;
 #[path = "movement/ground_v2.rs"]

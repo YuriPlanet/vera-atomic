@@ -6,6 +6,120 @@ use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
+fn voxel_resolver_rounds_configured_headings_and_wraps_frame_and_shadow_cache() {
+    let compiled = rules();
+    let ini =
+        "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\n";
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxel_bytes()),
+        ("body.hva".into(), voxel_hva()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    for (facings, inputs) in [
+        (
+            32_u16,
+            vec![(0, 0), (1023, 0), (1024, 2048), (64512, 0), (65535, 0)],
+        ),
+        (
+            8,
+            vec![
+                (0, 0),
+                (4095, 0),
+                (4096, 8192),
+                (8191, 8192),
+                (8192, 8192),
+                (61439, 57344),
+                (61440, 0),
+                (65535, 0),
+            ],
+        ),
+        (
+            5,
+            vec![
+                (0, 0),
+                (6553, 0),
+                (6554, 13107),
+                (58982, 52428),
+                (58983, 0),
+                (65535, 0),
+            ],
+        ),
+    ] {
+        let config = VisualConfig::compile(
+            "v",
+            &format!("{ini}Idle.Facings={facings}\n"),
+            &compiled.rules,
+            &compiled.symbols,
+        )
+        .unwrap();
+        let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+        for (input, expected) in inputs {
+            tank.facing = expected;
+            let baseline = assets.resolve_frame(&config, &tank, pose).unwrap();
+            tank.facing = input;
+            let resolved = assets.resolve_frame(&config, &tank, pose).unwrap();
+            assert!(
+                Arc::ptr_eq(&baseline.frame, &resolved.frame),
+                "{facings}: {input}"
+            );
+            assert!(
+                Arc::ptr_eq(
+                    baseline.shadow.as_ref().unwrap(),
+                    resolved.shadow.as_ref().unwrap()
+                ),
+                "shadow {facings}: {input}"
+            );
+        }
+        tank.facing = 0;
+        let zero = assets.resolve_frame(&config, &tank, pose).unwrap();
+        tank.facing = (65_536_u32 / u32::from(facings)) as u16;
+        let next = assets.resolve_frame(&config, &tank, pose).unwrap();
+        assert!(!Arc::ptr_eq(&zero.frame, &next.frame));
+    }
+}
+
+#[test]
+fn explicit_voxel_orientation_still_overrides_layout_heading() {
+    use crate::visuals::VoxelOverrides;
+    let compiled = rules();
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nIdle.Facings=1\nShadow=yes\n";
+    let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxel_bytes()),
+        ("body.hva".into(), voxel_hva()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let mut resolve = |yaw| {
+        assets
+            .resolve_frame_with_voxel(
+                &config,
+                &tank,
+                pose,
+                None,
+                false,
+                VoxelOverrides {
+                    orientation: Some((yaw, 0, 0)),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    let zero = resolve(0);
+    let next = resolve(2048);
+    assert!(!Arc::ptr_eq(&zero.frame, &next.frame));
+    assert!(!Arc::ptr_eq(
+        zero.shadow.as_ref().unwrap(),
+        next.shadow.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(&next.frame, &resolve(2048).frame));
+}
+
+#[test]
 fn voxel_lighting_ini_requires_vxl_vpl_and_known_mode() {
     let compiled = rules();
     let base = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";

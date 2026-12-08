@@ -1,6 +1,15 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式**：**Rules V39 / State Hash V50 / Replay V50**（S3-0） · 更新于 2026 年 12 月 8 日。
+> **规则与回放格式** · **Rules V40 / State Hash V52 / Replay V52**（S3-0b） · 更新于 2026 年 12 月 8 日。
+
+## S3-0b 载具行驶、朝向与接地
+
+- `skirmish-pack` 履带车使用 `CellArc` 与 `CornerArcRadius=0.38`。格内弧线的直向与斜向腿使用相同世界距离。斜向以 Q32.32 的 `1/√2` 将半径换算为每轴偏移。连续弯道沿前一条弧线的切线接回直行段。
+- 进入 1.75 格减速区后，逐帧扣除 INI 配置的 `Deceleration=0.035`，制动下限为 30%。区内低速起步按 `Acceleration` 加速至下限，最后一步精确夹到目标。Rules V40 编码新半径字段，状态哈希域与录像同步升至 V52。
+- VXL 按配置方向数就近取档，半档进位并环回 0°。32 档的方向间隔为 11.25°。示例的 AMCV、HTNK、GTNK、GI 启用阴影。GI 的配对帧为空时使用显式配置的独立阴影素材，深度冲突另在 S3-1 处理。
+- 纯仿真用例中，代表性的 45° 活动弧段在同一 32 档朝向最多停留 3 帧，旋转、镜像与斜直腿互换的 16 组走廊均不超过 4 帧。从 `(0,1)` 格中心直驶至 `(6,1)`，最后一格用 57 个逻辑步，其中 55 步的帧前速度比例在 30% 制动下限，25% 驻留为 0。指定的制动配置仍有慢尾。
+- Linux 与 Windows 的混战和迷雾规模场景各运行 32 玩家 × 20,000 实体 × 500 帧。1、4、8 worker、观察开关、串行对照和 `RuntimeRules` 共 52 组哈希流按场景逐帧一致，末帧分别为 `4ca42107f0fd9d86` 和 `c6cfd1f1ba7a297e`。两套 500 帧黄金各以三个 worker 配置在双平台复现，末帧为 `69beef661dc20981` 与 `062cde97173382af`。 [规模产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48056725974)
+- 只读对照 `vera-mod-base` 的 `2b49b6823`。`src/sim/movement/track_speed.rs` 调用 `src/sim/movement/drive_locomotion.rs`，从当前速度比例逐帧制动并使用 30% 下限。Atomic 直接使用 INI 定点步长。`src/app/presentation/render_pose.rs` 读取车身朝向，`src/app/presentation/instances/units.rs` 将其用于体素绘制，`src/render/vxl_raster.rs` 用最近的 32 档构造绘制方向，`src/app/presentation/render/terrain_ground_gpu_tests.rs` 体现载具和阴影的接地顺序。Atomic 验收覆盖定点轨迹、朝向分档与阴影素材，真人驾驶交由自选图复测。 [驾驶配置](manual/03-movement-and-map.md) · [两分钟手测](manual/01-quickstart.md#cncnet-自选图手测)
 
 ## S3-T CnCNet 自选图与局内诊断
 

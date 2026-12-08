@@ -204,6 +204,7 @@ record!(VectorMotionDef {
 record!(LocomotorDef {
     mode,
     corner_arc,
+    corner_arc_radius,
     acceleration,
     deceleration,
     slowdown_distance,

@@ -242,7 +242,9 @@ impl Sim {
                 .steps()
                 .nth(path_skip + 2)
                 .filter(|step| !step.via_link && step.node.surface == first_lease.surface)
-                .and_then(|step| corner_arc::candidate(from, to, step.node.cell, at))
+                .and_then(|step| {
+                    corner_arc::candidate(from, to, step.node.cell, at, locomotor.corner_arc_radius)
+                })
         } else {
             None
         };

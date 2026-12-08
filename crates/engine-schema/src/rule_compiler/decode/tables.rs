@@ -6,7 +6,7 @@ use super::*;
 
 pub(crate) fn decode_tables(bytes: &[u8]) -> Result<TypedTables, &'static str> {
     let mut r = Decoder::new(bytes);
-    if r.take(4)? != [0x56, 0x41, 0, 39] {
+    if r.take(4)? != [0x56, 0x41, 0, RULES_FORMAT_VERSION] {
         return Err("unsupported rules version");
     }
     let mut tables = TypedTables {

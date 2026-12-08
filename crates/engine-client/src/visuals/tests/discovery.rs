@@ -145,8 +145,36 @@ fn skirmish_pack_loads_retail_visuals_when_assets_available() {
             Some(theater),
         )
         .unwrap();
-        VisualAssets::load(&config, &source, AssetLimits::default())
+        let mut assets = VisualAssets::load(&config, &source, AssetLimits::default())
             .unwrap_or_else(|error| panic!("{theater}: {error}"));
+        for name in ["AMCV", "HTNK", "GTNK", "GI"] {
+            let unit = entity(compiled.symbols.template(name).unwrap().0, false);
+            let visual = assets
+                .resolve_frame(&config, &unit, VisualPose::Idle { elapsed_frames: 0 })
+                .unwrap_or_else(|error| panic!("{theater} {name}: {error}"));
+            assert!(
+                visual
+                    .frame
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0),
+                "{theater} {name} body"
+            );
+            let shadow = visual
+                .shadow
+                .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
+            assert!(
+                shadow
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0),
+                "{theater} {name} shadow empty"
+            );
+        }
     }
 }
 
