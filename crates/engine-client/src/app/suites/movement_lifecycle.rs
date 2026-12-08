@@ -121,6 +121,10 @@ pub struct Observations {
     pub factory_link_kept: bool,
 }
 pub fn record() -> io::Result<(Replay, Observations)> {
+    record_with_workers(None)
+}
+
+pub fn record_with_workers(workers: Option<usize>) -> io::Result<(Replay, Observations)> {
     let compiled = compile_ini("movement-lifecycle.ini", RULES)
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
     let wall = compiled.symbols.template("Wall").unwrap();
@@ -172,6 +176,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     let map = map();
     let mut sim = Sim::try_new_on_map(compiled.rules.clone(), house(), Arc::clone(&map))
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    super::set_workers(&mut sim, workers);
     sim.step(&setup)
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
     let tank = sim
@@ -315,10 +320,20 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     Ok((recorder.finish()?, observations))
 }
 pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
+    verify_with_workers(replay, None)
+}
+
+pub fn verify_with_workers(
+    replay: &Replay,
+    workers: Option<usize>,
+) -> Result<Vec<u64>, ReplayError> {
     let rules = compile_ini("movement-lifecycle.ini", RULES)
         .expect("valid scenario rules")
         .rules;
-    replay.verify_on_map(rules, map())
+    match workers {
+        Some(workers) => replay.verify_on_map_with_workers(rules, map(), workers),
+        None => replay.verify_on_map(rules, map()),
+    }
 }
 
 pub fn matches_golden(hashes: &[u64]) -> bool {
@@ -363,6 +378,11 @@ mod tests {
         assert!(observed.removed_factory_refunded);
         let hashes = verify(&replay).unwrap();
         assert_eq!(hashes.len(), 500);
+        let rules = compile_ini("movement-lifecycle.ini", RULES).unwrap().rules;
+        assert!(matches!(
+            replay.verify_on_map_with_workers(rules, map(), 0),
+            Err(ReplayError::InvalidWorkers(0))
+        ));
         let crlf = hashes
             .iter()
             .map(|h| format!("{h:016x}\r\n"))

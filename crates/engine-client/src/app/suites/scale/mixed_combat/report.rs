@@ -29,7 +29,7 @@ pub(in crate::app::suites::scale) fn run(
         reserve: 33,
         frames: FRAMES,
     };
-    let mut result = battlefield(layout, observed, Some(output), None)?;
+    let mut result = battlefield(layout, observed, Some(output), None, None, false)?;
     write_hashes(output, &result.hashes)?;
     println!(
         "profile=mixed-combat-{} frames={} houses={} per_house={} live={} map={:016x} rules={:016x} final_hash={:016x} snapshot_observer=0",

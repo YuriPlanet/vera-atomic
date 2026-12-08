@@ -45,14 +45,32 @@ impl Movement {
 }
 
 impl Sim {
-    pub(crate) fn advance_movement<const TRACE: bool>(
+    pub(crate) fn advance_movement<const TRACE: bool, const OBSERVE: bool>(
         &mut self,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
+        observer: &mut dyn crate::FrameObserver,
+        stats: &crate::FrameStats,
     ) {
         self.update_combat_movement();
+        crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::GroundPaths, stats);
         self.movement.zones.expire_structural_query(self.frame);
         let Some(map) = self.map.as_ref().map(std::sync::Arc::clone) else {
+            crate::frame_observer::detail::<OBSERVE>(
+                observer,
+                crate::FramePhase::GroundMotion,
+                stats,
+            );
+            crate::frame_observer::detail::<OBSERVE>(
+                observer,
+                crate::FramePhase::GroundMotionCommit,
+                stats,
+            );
+            crate::frame_observer::detail::<OBSERVE>(
+                observer,
+                crate::FramePhase::GroundContacts,
+                stats,
+            );
             return;
         };
         let mut previous = None;
@@ -609,12 +627,23 @@ impl Sim {
         for request in deferred {
             self.movement.requests.insert(request);
         }
+        crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::GroundMotion, stats);
         let discovery_work = self.plan_motion();
         let mut contact_budget = contact::CONTACT_WORK_PER_FRAME;
         let mut deltas = std::mem::take(&mut self.movement.deltas);
+        crate::frame_observer::detail::<OBSERVE>(
+            observer,
+            crate::FramePhase::GroundMotionCommit,
+            stats,
+        );
         for &delta in &deltas {
             self.commit_motion(delta);
         }
+        crate::frame_observer::detail::<OBSERVE>(
+            observer,
+            crate::FramePhase::GroundContacts,
+            stats,
+        );
         for MotionDelta { entity, action } in deltas.drain(..) {
             if let MotionAction::Contact {
                 targets,

@@ -7,8 +7,8 @@ use crate::session::SessionHost;
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_schema::{AbilityId, CounterId, IniLayer, TemplateId, compile_ini, compile_layers};
 use engine_sim::{
-    Command, EntityId, FrameObserver, FramePhase, FrameStats, HouseId, HouseSetup, MovementWork,
-    OperationId, ProductionOrderId, ScopeTarget,
+    Command, EntityId, HouseId, HouseSetup, MovementWork, OperationId, ProductionOrderId,
+    ScopeTarget,
 };
 use std::{error::Error, io, path::Path, time::Instant};
 
@@ -18,6 +18,8 @@ const RULES: &str = include_str!("scale_mixed.ini");
 const FOG_RULES: &str = include_str!("scale_fog.ini");
 
 mod fog;
+mod fog_times;
+mod matrix;
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -45,97 +47,8 @@ struct Members {
     reserve: Vec<EntityId>,
 }
 
-#[derive(Default)]
-struct PhaseTimes {
-    active: Option<(FramePhase, Instant)>,
-    samples: Vec<(FramePhase, Vec<u128>)>,
-    weapon_candidates: u64,
-    weapon_budget_units: u64,
-    production_due: u64,
-    production_charge_due: u64,
-    ability_due: u64,
-    ability_charge_due: u64,
-    production_lateness: u64,
-    production_oldest_due_lateness: Option<u64>,
-    production_charge_lateness: u64,
-    ability_lateness: u64,
-    ability_oldest_due_lateness: Option<u64>,
-}
-
-impl PhaseTimes {
-    fn new(frames: usize) -> Self {
-        let phases = [
-            FramePhase::Commands,
-            FramePhase::RootEvents,
-            FramePhase::Ground,
-            FramePhase::VectorBody,
-            FramePhase::CellEvents,
-            FramePhase::VectorProjectile,
-            FramePhase::Economy,
-            FramePhase::WeaponValidation,
-            FramePhase::Production,
-            FramePhase::Abilities,
-            FramePhase::Weapons,
-            FramePhase::EcaStatus,
-            FramePhase::AutoProduction,
-        ];
-        Self {
-            active: None,
-            samples: phases
-                .into_iter()
-                .map(|phase| (phase, Vec::with_capacity(frames)))
-                .collect(),
-            weapon_candidates: 0,
-            weapon_budget_units: 0,
-            production_due: 0,
-            production_charge_due: 0,
-            ability_due: 0,
-            ability_charge_due: 0,
-            production_lateness: 0,
-            production_oldest_due_lateness: None,
-            production_charge_lateness: 0,
-            ability_lateness: 0,
-            ability_oldest_due_lateness: None,
-        }
-    }
-}
-
-impl FrameObserver for PhaseTimes {
-    fn transition(&mut self, phase: FramePhase, stats: FrameStats) {
-        if let Some((name, start)) = self.active.take() {
-            let nanos = start.elapsed().as_nanos();
-            self.samples
-                .iter_mut()
-                .find(|(key, _)| *key == name)
-                .expect("known frame phase")
-                .1
-                .push(nanos);
-        }
-        if phase != FramePhase::End {
-            self.active = Some((phase, Instant::now()));
-        } else {
-            self.weapon_candidates += stats.weapon_candidates;
-            self.weapon_budget_units += stats.weapon_budget_units;
-            self.production_due += stats.production_due_processed;
-            self.production_charge_due += stats.production_charge_due_processed;
-            self.ability_due += stats.ability_due_processed;
-            self.ability_charge_due += stats.ability_charge_due_processed;
-            self.production_charge_lateness = self
-                .production_charge_lateness
-                .max(stats.production_charge_due_max_lateness);
-            self.production_lateness = self
-                .production_lateness
-                .max(stats.production_due_max_lateness);
-            self.production_oldest_due_lateness = self
-                .production_oldest_due_lateness
-                .max(stats.production_oldest_due_lateness);
-            self.ability_lateness = self.ability_lateness.max(stats.ability_due_max_lateness);
-            self.ability_oldest_due_lateness = self
-                .ability_oldest_due_lateness
-                .max(stats.ability_oldest_due_lateness);
-        }
-    }
-}
+mod phases;
+use phases::PhaseTimes;
 
 struct Outcome {
     hashes: Vec<u64>,
@@ -191,6 +104,8 @@ fn battlefield(
     observed: bool,
     failure_hash_output: Option<&Path>,
     fog_workers: Option<usize>,
+    path_workers: Option<usize>,
+    serial_weapons: bool,
 ) -> Result<Outcome, Box<dyn Error>> {
     let compiled = if fog_workers.is_some() {
         compile_layers(&[
@@ -294,7 +209,14 @@ fn battlefield(
         }
     }
     let mut host = SessionHost::new(map, compiled, houses, setup)?;
-    if let Some(workers) = fog_workers
+    if let Some(workers) = path_workers {
+        let simulation_workers = if serial_weapons { 1 } else { workers };
+        if !host.set_simulation_workers(simulation_workers)
+            || (serial_weapons && !host.set_pathfinding_workers(workers))
+        {
+            return Err(io::Error::other("invalid simulation worker count").into());
+        }
+    } else if let Some(workers) = fog_workers
         && !host.set_pathfinding_workers(workers)
     {
         return Err(io::Error::other("invalid pathfinding worker count").into());
@@ -393,7 +315,7 @@ fn battlefield(
     let mut released = false;
     let mut production_frame = None;
     let mut phases = if observed {
-        PhaseTimes::new(layout.frames)
+        PhaseTimes::new(layout.frames, path_workers.is_some())
     } else {
         PhaseTimes::default()
     };
@@ -770,6 +692,8 @@ fn battlefield(
 pub(super) fn run_fog(output: &Path, workers: usize) -> Result<(), Box<dyn Error>> {
     fog::run(output, workers)
 }
+
+pub(super) use matrix::run_matrix;
 
 mod report;
 use report::report_time;

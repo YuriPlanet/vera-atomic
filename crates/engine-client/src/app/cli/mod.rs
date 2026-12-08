@@ -31,7 +31,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         println!(
             "vera-headless run|record|verify --scenario NAME|DIR [RECORDING] [FRAMES] [--assets DIR]"
         );
-        println!("vera-headless record|verify --suite movement-lifecycle|combat RECORDING");
+        println!(
+            "vera-headless record|verify --suite movement-lifecycle|combat RECORDING [--workers 1|4|8]"
+        );
         println!("vera-headless record --suite combat --trace OUTPUT");
         println!("vera-headless bench m2-scale PROFILE HASH_OUTPUT");
         println!("vera-headless spawn inspect|check DIRECTORY");

@@ -54,6 +54,7 @@ pub enum ReplayError {
         actual: u64,
     },
     MapRequired,
+    InvalidWorkers(usize),
     Diverged {
         frame: usize,
         expected: u64,
@@ -125,6 +126,25 @@ impl Replay {
         rules: Rules,
         map: Arc<StaticMap>,
     ) -> Result<Vec<u64>, ReplayError> {
+        self.verify_on_map_configured(rules, map, None)
+    }
+
+    /// Select runtime-only workers after setup and before recorded frames.
+    pub fn verify_on_map_with_workers(
+        &self,
+        rules: Rules,
+        map: Arc<StaticMap>,
+        workers: usize,
+    ) -> Result<Vec<u64>, ReplayError> {
+        self.verify_on_map_configured(rules, map, Some(workers))
+    }
+
+    fn verify_on_map_configured(
+        &self,
+        rules: Rules,
+        map: Arc<StaticMap>,
+        workers: Option<usize>,
+    ) -> Result<Vec<u64>, ReplayError> {
         self.validate_rules(&rules)?;
         let world = self.world.as_ref().ok_or(ReplayError::MapRequired)?;
         let actual = map.fingerprint();
@@ -134,7 +154,7 @@ impl Replay {
                 actual,
             });
         }
-        let sim = Sim::try_start_on_map(
+        let mut sim = Sim::try_start_on_map(
             rules,
             world.houses.clone(),
             map,
@@ -142,6 +162,11 @@ impl Replay {
             &self.input.setup,
         )
         .map_err(ReplayError::SceneInitialization)?;
+        if let Some(workers) = workers
+            && !sim.set_simulation_workers(workers)
+        {
+            return Err(ReplayError::InvalidWorkers(workers));
+        }
         self.input.apply_frames(sim, Some(&world.expected))
     }
 }

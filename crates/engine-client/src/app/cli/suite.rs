@@ -49,19 +49,25 @@ pub(super) fn run(
         return Ok(());
     }
     let path = PathBuf::from(path);
-    if args.next().is_some() {
-        return Err(io::Error::other("unexpected trailing argument").into());
-    }
+    let workers = parse_workers(&mut args)?;
     if operation == RunMode::Record {
         if scenario == "combat" {
-            let (replay, observed) = combat::record()?;
+            let (replay, observed) = if workers.is_some() {
+                combat::record_with_workers(workers)?
+            } else {
+                combat::record()?
+            };
             replay.write_file(path)?;
             println!(
                 "recorded_frames={} combat={observed:?}",
                 replay.frame_count()
             );
         } else {
-            let (replay, observations) = movement_lifecycle::record()?;
+            let (replay, observations) = if workers.is_some() {
+                movement_lifecycle::record_with_workers(workers)?
+            } else {
+                movement_lifecycle::record()?
+            };
             replay.write_file(path)?;
             println!(
                 "recorded_frames={} detoured={} wall_avoided={} initial_arrived={} patrolled={} entity_replaced={} production_waited={} produced={} reward_produced={} cancel_refund={} destroy_refund={} factory_link_kept={}",
@@ -85,9 +91,17 @@ pub(super) fn run(
             return Err(io::Error::other("expected exactly 500 frames").into());
         }
         let hashes = if scenario == "combat" {
-            combat::verify(&replay)
+            if workers.is_some() {
+                combat::verify_with_workers(&replay, workers)
+            } else {
+                combat::verify(&replay)
+            }
         } else {
-            movement_lifecycle::verify(&replay)
+            if workers.is_some() {
+                movement_lifecycle::verify_with_workers(&replay, workers)
+            } else {
+                movement_lifecycle::verify(&replay)
+            }
         }
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
         let matches = if scenario == "combat" {
@@ -107,4 +121,23 @@ pub(super) fn run(
         );
     }
     Ok(())
+}
+
+fn parse_workers(args: &mut std::vec::IntoIter<OsString>) -> io::Result<Option<usize>> {
+    let Some(option) = args.next() else {
+        return Ok(None);
+    };
+    if option != "--workers" {
+        return Err(io::Error::other("unexpected trailing argument"));
+    }
+    let workers = match args.next().as_deref().and_then(OsStr::to_str) {
+        Some("1") => 1,
+        Some("4") => 4,
+        Some("8") => 8,
+        _ => return Err(io::Error::other("--workers requires 1, 4, or 8")),
+    };
+    if args.next().is_some() {
+        return Err(io::Error::other("unexpected trailing argument"));
+    }
+    Ok(Some(workers))
 }

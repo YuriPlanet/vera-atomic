@@ -111,6 +111,11 @@ impl SessionHost {
         self.sim.set_pathfinding_workers(workers)
     }
 
+    /// Configure read-only selection and path-search workers for headless scale runs.
+    pub(crate) fn set_simulation_workers(&mut self, workers: usize) -> bool {
+        self.sim.set_simulation_workers(workers)
+    }
+
     pub fn rules(&self) -> &Rules {
         &self.rules
     }

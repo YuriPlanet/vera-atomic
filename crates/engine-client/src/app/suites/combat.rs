@@ -130,12 +130,18 @@ pub fn record() -> io::Result<(Replay, Observations)> {
 pub fn record_with_trace(
     enabled: bool,
 ) -> io::Result<(Replay, Observations, Vec<RuleTraceRecord>)> {
-    record_combat(enabled, false, |_| {})
+    record_combat(enabled, false, None, |_| {})
+}
+
+pub fn record_with_workers(workers: Option<usize>) -> io::Result<(Replay, Observations)> {
+    let (replay, observations, _) = record_combat(false, false, workers, |_| {})?;
+    Ok((replay, observations))
 }
 
 fn record_combat(
     trace: bool,
     presentation: bool,
+    workers: Option<usize>,
     mut observe: impl FnMut(&Sim),
 ) -> io::Result<(Replay, Observations, Vec<RuleTraceRecord>)> {
     let compiled = compile()?;
@@ -209,6 +215,7 @@ fn record_combat(
     let houses = houses();
     let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&world))
         .map_err(other)?;
+    super::set_workers(&mut sim, workers);
     sim.set_rule_trace_enabled(trace);
     sim.set_presentation_enabled(presentation);
     let mut trace_records = Vec::new();
@@ -331,7 +338,17 @@ fn record_combat(
     Ok((recorder.finish()?, observed, trace_records))
 }
 pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
-    replay.verify_on_map(compile().expect("valid combat fixture").rules, map())
+    verify_with_workers(replay, None)
+}
+pub fn verify_with_workers(
+    replay: &Replay,
+    workers: Option<usize>,
+) -> Result<Vec<u64>, ReplayError> {
+    let rules = compile().expect("valid combat fixture").rules;
+    match workers {
+        Some(workers) => replay.verify_on_map_with_workers(rules, map(), workers),
+        None => replay.verify_on_map(rules, map()),
+    }
 }
 pub fn matches_golden(hashes: &[u64]) -> bool {
     hashes
@@ -450,7 +467,7 @@ mod tests {
         let mut launched = false;
         let mut arrived = false;
         let mut damaged = false;
-        let (replay, observed, _) = record_combat(false, true, |sim| {
+        let (replay, observed, _) = record_combat(false, true, None, |sim| {
             assert_eq!(sim.presentation_dropped(), 0);
             for event in sim.presentation_events() {
                 match event {

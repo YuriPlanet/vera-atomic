@@ -64,9 +64,41 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         "mixed-combat-on" => return mixed_combat::run(output, true),
         "fog-1" => return mixed_combat::run_fog(output, 1),
         "fog-4" => return mixed_combat::run_fog(output, 4),
+        profile if profile.starts_with("m54-") => {
+            let (profile, serial_weapons) = match profile.strip_suffix("-serial") {
+                Some(profile) => (profile, true),
+                None => (profile, false),
+            };
+            let parts: Vec<_> = profile.split('-').collect();
+            if let ["m54", scene, workers, observer] = parts.as_slice() {
+                let fog = match *scene {
+                    "mixed" => false,
+                    "fog" => true,
+                    _ => return Err(io::Error::other("invalid m54 scene").into()),
+                };
+                let workers = match *workers {
+                    "1" => 1,
+                    "4" => 4,
+                    "8" => 8,
+                    _ => return Err(io::Error::other("expected 1, 4 or 8 workers").into()),
+                };
+                let observed = match *observer {
+                    "off" => false,
+                    "on" => true,
+                    _ => return Err(io::Error::other("expected observer on or off").into()),
+                };
+                if serial_weapons && workers == 1 {
+                    return Err(
+                        io::Error::other("serial control requires 4 or 8 path workers").into(),
+                    );
+                }
+                return mixed_combat::run_matrix(output, fog, workers, observed, serial_weapons);
+            }
+            return Err(io::Error::other("invalid m54 profile").into());
+        }
         _ => {
             return Err(io::Error::other(
-                "expected scale profile mixed, burst, status, production, abilities, yielding, objects, subcell, mixed-combat-off, mixed-combat-on, fog-1 or fog-4",
+                "expected scale profile mixed, burst, status, production, abilities, yielding, objects, subcell, mixed-combat-off, mixed-combat-on, fog-1, fog-4 or m54-{mixed|fog}-{1|4|8}-{off|on}[-serial]",
             )
             .into());
         }
