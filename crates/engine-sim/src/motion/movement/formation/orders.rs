@@ -38,6 +38,7 @@ impl Sim {
         (append, kind): (bool, OrderKind),
         planned: &mut Vec<PlannedOrder>,
     ) -> bool {
+        let formation_work_before = self.movement.work.candidate_checks;
         let Some(map) = self.map.clone() else {
             self.reject_move();
             return false;
@@ -377,18 +378,52 @@ impl Sim {
                             .zip(&assigned)
                             .map(|(&cell, path)| path.last().copied().unwrap_or(cell))
                             .collect();
-                        match self.blocked_formation_destinations(
-                            &map,
-                            &source,
-                            &members,
-                            &starts,
-                            &accesses,
-                            &layouts,
-                            target,
-                            &per_actor,
-                            entry_checks,
-                        ) {
+                        let whole_cell_count = source
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, entity)| {
+                                !self.nonexclusive_entity(**entity)
+                                    && accesses[*i].slots == engine_schema::SubCellSlots::One
+                            })
+                            .count();
+                        let result = if whole_cell_count > 8 {
+                            Err(MovementDiagnosticKind::FormationFull)
+                        } else {
+                            self.blocked_formation_destinations(
+                                &map,
+                                &source,
+                                &members,
+                                &starts,
+                                &accesses,
+                                &layouts,
+                                target,
+                                &per_actor,
+                                entry_checks,
+                            )
+                        };
+                        match result {
                             Ok(destinations) => destinations,
+                            Err(MovementDiagnosticKind::FormationFull) => {
+                                let spent = (self.movement.work.candidate_checks
+                                    - formation_work_before)
+                                    .max(entry_checks);
+                                let Some(mut orders) = self.plan_layered_formation_with_budget(
+                                    &map,
+                                    &members,
+                                    points,
+                                    (append, kind, Some(engine_map::SurfaceId(0))),
+                                    FORMATION_LIMIT.saturating_sub(spent),
+                                ) else {
+                                    return false;
+                                };
+                                if !map.has_topology() {
+                                    for order in &mut orders {
+                                        order.surface = None;
+                                    }
+                                }
+                                planned.extend(orders);
+                                return true;
+                            }
                             Err(kind) => {
                                 self.movement.diagnostics.push(MovementDiagnostic {
                                     frame: self.frame,
@@ -431,6 +466,14 @@ impl Sim {
             let mut destinations = vec![None; source.len()];
             let mut checked = entry_checks;
             let mut exhausted = false;
+            let mut angular_used = 0;
+            // Failed rays remain unavailable as the transaction claims more
+            // slots. Cache only homogeneous groups, where every actor has the
+            // same terrain and occupancy gates.
+            let cache_rays = profiles.iter().all(|&id| id == profiles[0])
+                && accesses.iter().all(|&access| access == accesses[0])
+                && nonexclusive.iter().all(|&value| value == nonexclusive[0]);
+            let mut full_rays = DenseSparseSet::<()>::default();
             // A shared-layout move explicitly aimed at one cell first fills
             // that cell's compatible slots. Whole-cell formations retain the
             // original relative-position preference below.
@@ -460,9 +503,41 @@ impl Sim {
                 }
                 let dx = i64::from(cell.x) - i64::from(anchor.x);
                 let dy = i64::from(cell.y) - i64::from(anchor.y);
-                // Preserve relative formation first, then try its radial direction.
-                // Unassigned members share the single bounded augmenting search below.
-                for (ox, oy) in [(dx, dy), (dx.signum(), dy.signum())] {
+                // Prefer compact directional probes for Gather. PreserveOffset
+                // remains available to scenarios that author relative spacing.
+                let gather =
+                    self.rules.pathfinding.group_formation == engine_schema::GroupFormation::Gather;
+                let ray_key = (gather && cache_rays && !angular::worth_attempting(source.len()))
+                    .then(|| gather_ray::direction_key(dx, dy, bounds.width(), bounds.height()))
+                    .flatten();
+                if ray_key.is_some_and(|key| full_rays.get(key).is_some()) {
+                    continue;
+                }
+                let probe_count = if gather {
+                    u32::from(self.rules.pathfinding.gather_ray_steps) + 1
+                } else {
+                    2
+                };
+                let mut previous = None;
+                for probe in 0..probe_count {
+                    if formation_spend(&mut checked).is_err() {
+                        exhausted = true;
+                        break;
+                    }
+                    if gather && probe > 0 && dx == 0 && dy == 0 {
+                        break;
+                    }
+                    let (ox, oy) = if gather {
+                        gather_ray::offset(dx, dy, probe as u16)
+                    } else if probe == 0 {
+                        (dx, dy)
+                    } else {
+                        (dx.signum(), dy.signum())
+                    };
+                    if previous == Some((ox, oy)) {
+                        continue;
+                    }
+                    previous = Some((ox, oy));
                     let x = i64::from(target.x) + ox;
                     let y = i64::from(target.y) + oy;
                     let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) else {
@@ -470,13 +545,12 @@ impl Sim {
                     };
                     let destination = CellCoord { x, y };
                     let Some(index) = bounds.index(destination) else {
+                        if gather {
+                            break;
+                        }
                         continue;
                     };
                     let index = index.as_usize() as u32;
-                    if formation_spend(&mut checked).is_err() {
-                        exhausted = true;
-                        break;
-                    }
                     if !available(source[i], destination) {
                         continue;
                     }
@@ -501,8 +575,72 @@ impl Sim {
                         destinations[i] = Some(destination);
                         break;
                     }
-                    if dx == dx.signum() && dy == dy.signum() {
+                    if !gather && dx == dx.signum() && dy == dy.signum() {
                         break;
+                    }
+                }
+                if destinations[i].is_none()
+                    && !exhausted
+                    && let Some(key) = ray_key
+                {
+                    full_rays.insert(key, ());
+                }
+                if gather
+                    && angular::worth_attempting(source.len())
+                    && destinations[i].is_none()
+                    && !exhausted
+                {
+                    for radius in 1..bounds.width().saturating_add(bounds.height()) {
+                        let limit = angular::LIMIT
+                            .saturating_sub(angular_used)
+                            .min(FORMATION_LIMIT.saturating_sub(checked));
+                        if limit == 0 {
+                            break;
+                        }
+                        let mut work = 0;
+                        let candidates =
+                            match angular::ring(bounds, target, (dx, dy), radius, &mut work, limit)
+                            {
+                                Ok(candidates) => candidates,
+                                Err(()) => {
+                                    checked += work;
+                                    angular_used += work;
+                                    break;
+                                }
+                            };
+                        checked += work;
+                        angular_used += work;
+                        for destination in candidates {
+                            if !available(source[i], destination) {
+                                continue;
+                            }
+                            let index = bounds
+                                .index(destination)
+                                .expect("ring cell in bounds")
+                                .as_usize() as u32;
+                            let can_claim = if nonexclusive[i] {
+                                if any_assigned.get(index).is_none() {
+                                    nonexclusive_assigned.insert(index, ());
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else if nonexclusive_assigned.get(index).is_some() {
+                                false
+                            } else {
+                                let snapshot =
+                                    formation_snapshot(self, &mut snapshots, &members, destination);
+                                claim_formation_slot(snapshot, accesses[i])
+                            };
+                            if can_claim {
+                                any_assigned.insert(index, ());
+                                destinations[i] = Some(destination);
+                                break;
+                            }
+                        }
+                        if destinations[i].is_some() {
+                            break;
+                        }
                     }
                 }
                 if exhausted {
@@ -580,6 +718,54 @@ impl Sim {
                     },
                 });
                 return false;
+            }
+            if source.len() > 1
+                && self.rules.pathfinding.group_formation == engine_schema::GroupFormation::Gather
+            {
+                let starts: Vec<_> = cells
+                    .iter()
+                    .zip(&assigned)
+                    .map(|(&cell, path)| path.last().copied().unwrap_or(cell))
+                    .collect();
+                let disconnected = match self.gather_disconnected(
+                    &map,
+                    &source,
+                    &members,
+                    &profiles,
+                    &starts,
+                    &destinations,
+                    FORMATION_LIMIT.saturating_sub(checked),
+                ) {
+                    Ok(value) => value,
+                    Err(()) => {
+                        self.movement.diagnostics.push(MovementDiagnostic {
+                            frame: self.frame,
+                            entity: None,
+                            kind: MovementDiagnosticKind::FormationBudget,
+                        });
+                        return false;
+                    }
+                };
+                if disconnected {
+                    let spent = (self.movement.work.candidate_checks - formation_work_before)
+                        .max(entry_checks);
+                    let Some(mut orders) = self.plan_layered_formation_with_budget(
+                        &map,
+                        &members,
+                        points,
+                        (append, kind, Some(engine_map::SurfaceId(0))),
+                        FORMATION_LIMIT.saturating_sub(spent),
+                    ) else {
+                        return false;
+                    };
+                    if !map.has_topology() {
+                        for order in &mut orders {
+                            order.surface = None;
+                        }
+                    }
+                    planned.extend(orders);
+                    return true;
+                }
             }
             for (assigned, destination) in assigned.iter_mut().zip(destinations) {
                 assigned.push(destination.expect("every actor has a destination"));

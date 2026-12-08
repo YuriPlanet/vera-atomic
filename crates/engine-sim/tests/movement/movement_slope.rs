@@ -152,7 +152,7 @@ fn configured_slope_factors_leave_flat_straight_paths_unchanged() {
 
 #[test]
 fn off_path_height_does_not_change_a_subcell_straight_path() {
-    let ini = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nUphillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
+    let ini = "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=0.5\nUphillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
     let open: Vec<_> = (0..7).flat_map(|y| (0..9).map(move |x| (x, y))).collect();
     let flat = [0; 63];
     let mut side_raised = flat;
@@ -178,6 +178,76 @@ fn off_path_height_does_not_change_a_subcell_straight_path() {
         raised.step(&[]).unwrap();
     }
     panic!("off-axis movement did not complete");
+}
+
+#[test]
+fn octile_finishes_a_downhill_passage_route_in_two_legs() {
+    let ini = "[Pathfinding]\nPathSmoothing=Octile\nPassageRules=Rule(Driver,Gate,Enemy,Any,Prospective(60))\n\
+[Tag:Driver]\n[Tag:Gate]\n[Locomotor:T]\nMode=Ground\nSpeed=0.25\nDownhillSpeedFactor=1.2\n\
+[Entity:Unit]\nLocomotor=T\nTags=Driver\n";
+    let open: Vec<_> = (0..12).flat_map(|y| (0..22).map(move |x| (x, y))).collect();
+    let heights: Vec<_> = (0..12).flat_map(|_| (0..22).map(|x| 22 - x)).collect();
+    let (mut sim, unit) = setup(ini, terrain(&heights, &open, 22, 12), cell(2, 2));
+    move_to(&mut sim, unit, cell(18, 8));
+    let mut visited = vec![cell(2, 2)];
+    for _ in 0..120 {
+        let next = sim.position(unit).unwrap().cell_floor();
+        if visited.last() != Some(&next) {
+            visited.push(next);
+        }
+        if sim.movement_status(unit).unwrap().ready {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(unit), Some(position(18, 8)));
+    let mut directions: Vec<_> = visited
+        .windows(2)
+        .map(|pair| (pair[1].x - pair[0].x, pair[1].y - pair[0].y))
+        .collect();
+    directions.dedup();
+    assert_eq!(directions, [(1, 1), (1, 0)], "visited {visited:?}");
+}
+
+#[test]
+fn authored_ground_inertia_ramps_and_reaches_the_exact_center() {
+    let ini = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nAcceleration=0.25\n\
+Deceleration=0.125\nSlowdownDistance=2\n[Entity:Unit]\nLocomotor=T\n";
+    let open: Vec<_> = (0..10).map(|x| (x, 0)).collect();
+    let goal = position(9, 0);
+    let (mut sim, unit) = setup(ini, terrain(&[0; 10], &open, 10, 1), cell(0, 0));
+    let mut previous = sim.position(unit).unwrap().x.to_bits();
+    let mut startup = Vec::new();
+    let mut braking = Vec::new();
+    move_to(&mut sim, unit, cell(9, 0));
+    for _ in 0..100 {
+        let current = sim.position(unit).unwrap().x.to_bits();
+        let delta = current - previous;
+        assert!(delta > 0);
+        if startup.len() < 4 {
+            startup.push(delta);
+        }
+        let remaining = goal.x.to_bits() - previous;
+        if remaining < 2_i64 << 32 && braking.len() < 6 {
+            braking.push(delta);
+        }
+        if sim.movement_status(unit).unwrap().ready {
+            break;
+        }
+        previous = current;
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        startup,
+        [1_i64 << 29, 1_i64 << 30, 3_i64 << 29, 1_i64 << 31]
+    );
+    assert_eq!(braking.len(), 6);
+    assert!(
+        braking.windows(2).all(|pair| pair[1] < pair[0]),
+        "{braking:?}"
+    );
+    assert_eq!(sim.position(unit), Some(goal));
+    assert!(sim.movement_status(unit).unwrap().ready);
 }
 
 #[test]

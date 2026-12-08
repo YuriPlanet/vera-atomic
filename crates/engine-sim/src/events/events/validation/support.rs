@@ -172,6 +172,16 @@ pub(super) fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
 
 pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bool {
     locomotor.nav_clearance > 0
+        && locomotor.acceleration >= 0
+        && locomotor.deceleration >= 0
+        && locomotor.slowdown_distance >= 0
+        && (locomotor.mode == Some(engine_schema::LocomotorMode::Ground)
+            || (locomotor.corner_arc == engine_schema::CornerArc::None
+                && locomotor.acceleration == 0
+                && locomotor.deceleration == 0
+                && locomotor.slowdown_distance == 0))
+        && (locomotor.corner_arc == engine_schema::CornerArc::None
+            || locomotor.sub_cell_slots == engine_schema::SubCellSlots::One)
         && locomotor.turn_rate <= 32768
         && locomotor.move_while_turning_angle <= 32768
         && (1..=(1_i64 << 32)).contains(&locomotor.corner_speed_factor)

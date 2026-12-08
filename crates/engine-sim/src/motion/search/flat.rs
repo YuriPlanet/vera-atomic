@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Surface-zero graph backed by the original direct cell array.
-use super::core::{Edge, Graph, Visit};
+use super::core::{DirectionalVisits, Edge, Graph, Visit};
 use super::{
     ChunkCorridor, HEADING_RING, HEADING_TURNS, SearchFailure, SearchProfile, clearance_ok,
     distance, heading,
 };
 use engine_map::{CellBounds, CellCoord, StaticMap};
+
+pub(super) type State = (CellCoord, u8);
+pub(super) const UNKNOWN: u8 = 8;
 
 pub(super) struct FlatGraph<'a, W> {
     pub map: &'a StaticMap,
@@ -19,7 +22,8 @@ pub(super) struct FlatGraph<'a, W> {
     pub config: &'a engine_schema::PathfindingDef,
     pub weight: W,
     pub edge_multiplier: Option<super::EdgeMultiplier<'a>>,
-    pub visits: &'a mut [Visit<CellCoord>],
+    pub visits: &'a mut [Visit<State>],
+    pub direction_visits: &'a mut DirectionalVisits<State>,
     pub stamp: u32,
 }
 
@@ -27,38 +31,40 @@ impl<W> Graph for FlatGraph<'_, W>
 where
     W: FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
 {
-    type State = CellCoord;
+    type State = State;
     fn stamp(&self) -> u32 {
         self.stamp
     }
-    fn visit(&mut self, cell: CellCoord) -> &mut Visit<CellCoord> {
-        &mut self.visits[self
+    fn visit(&mut self, (cell, direction): State) -> &mut Visit<State> {
+        let index = self
             .bounds
             .index(cell)
             .expect("queued cell is in bounds")
-            .as_usize()]
+            .as_usize();
+        if self.config.turn_cost == 0 {
+            &mut self.visits[index]
+        } else {
+            self.direction_visits.visit(index, self.stamp, direction)
+        }
     }
-    fn goal(&self, cell: CellCoord) -> bool {
+    fn goal(&self, (cell, _): State) -> bool {
         cell == self.target
     }
-    fn heuristic(&self, cell: CellCoord) -> u64 {
+    fn heuristic(&self, (cell, _): State) -> u64 {
         distance(cell, self.target, self.config)
     }
     fn expand(
         &mut self,
-        cell: CellCoord,
-        visit: Visit<CellCoord>,
+        (cell, arrival): State,
+        _: Visit<State>,
         remaining: &mut usize,
-        edges: &mut Vec<Edge<CellCoord>>,
+        edges: &mut Vec<Edge<State>>,
     ) -> Result<(), SearchFailure> {
-        let origin = visit.parent.unwrap_or(self.start);
-        let direction = if cell == self.start {
-            heading(self.start, self.target)
-        } else {
-            heading(origin, cell)
-        };
+        let previous = (arrival != UNKNOWN).then_some(usize::from(arrival));
+        let direction = previous.unwrap_or_else(|| heading(self.start, self.target));
         for turn in HEADING_TURNS {
-            let (dx, dy) = HEADING_RING[(direction + turn) % HEADING_RING.len()];
+            let heading = (direction + turn) % HEADING_RING.len();
+            let (dx, dy) = HEADING_RING[heading];
             let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy)) else {
                 continue;
             };
@@ -104,11 +110,6 @@ where
             } else {
                 extra.saturating_add(penalty)
             };
-            let step = if dx != 0 && dy != 0 {
-                self.config.diagonal_step_cost
-            } else {
-                self.config.orthogonal_step_cost
-            };
             let multiplier = if let Some(edge) = self.edge_multiplier {
                 edge(
                     engine_map::SurfaceNode {
@@ -128,10 +129,10 @@ where
                 continue;
             }
             edges.push(Edge {
-                state: next,
-                cost: u64::from(step)
-                    .saturating_mul(u64::from(multiplier.max(1)))
+                state: (next, heading as u8),
+                cost: super::grid_step_cost(self.config, previous, heading, multiplier)
                     .saturating_add(addition),
+                direction_bias: super::direction_bias(self.config, heading),
                 via_link: false,
             });
         }

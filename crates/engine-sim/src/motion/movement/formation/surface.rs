@@ -20,6 +20,39 @@ struct FormationActors<'a> {
     shared: &'a [bool],
 }
 
+struct WaitingActors {
+    head: Option<usize>,
+    next: Vec<Option<usize>>,
+    previous: Vec<Option<usize>>,
+}
+
+impl WaitingActors {
+    fn new(count: usize) -> Self {
+        Self {
+            head: (count != 0).then_some(0),
+            next: (0..count)
+                .map(|index| (index + 1 < count).then_some(index + 1))
+                .collect(),
+            previous: (0..count).map(|index| index.checked_sub(1)).collect(),
+        }
+    }
+
+    fn remove(&mut self, actor: usize) {
+        let previous = self.previous[actor];
+        let next = self.next[actor];
+        if let Some(previous) = previous {
+            self.next[previous] = next;
+        } else {
+            self.head = next;
+        }
+        if let Some(next) = next {
+            self.previous[next] = previous;
+        }
+        self.next[actor] = None;
+        self.previous[actor] = None;
+    }
+}
+
 #[derive(Default)]
 struct AugmentWork {
     queue: VecDeque<usize>,
@@ -185,6 +218,23 @@ impl Sim {
         points: &[CellCoord],
         (append, kind, destination_surface): (bool, OrderKind, Option<SurfaceId>),
     ) -> Option<Vec<PlannedOrder>> {
+        self.plan_layered_formation_with_budget(
+            map,
+            source,
+            points,
+            (append, kind, destination_surface),
+            FORMATION_LIMIT,
+        )
+    }
+
+    pub(super) fn plan_layered_formation_with_budget(
+        &mut self,
+        map: &StaticMap,
+        source: &[SlotHandle],
+        points: &[CellCoord],
+        (append, kind, destination_surface): (bool, OrderKind, Option<SurfaceId>),
+        budget: usize,
+    ) -> Option<Vec<PlannedOrder>> {
         let mut surfaces: Vec<_> = destination_surface.map_or_else(
             || {
                 source
@@ -197,7 +247,7 @@ impl Sim {
         surfaces.sort_unstable();
         surfaces.dedup();
         let mut destinations = vec![Vec::with_capacity(points.len()); source.len()];
-        let mut remaining = FORMATION_LIMIT;
+        let mut remaining = budget;
         let mut checks = 0;
         let mut search = SearchWorkspace::default();
         let mut scratch = VecDeque::<SurfacePathStep>::new();
@@ -239,16 +289,16 @@ impl Sim {
                     let dy = i128::from(cell.y) - i128::from(anchor.y);
                     (dx * dx + dy * dy, cell.y, cell.x, source[index])
                 });
-                let actors: Vec<_> = indices.iter().map(|&index| source[index]).collect();
-                let accesses: Vec<_> = actors
+                let mut actors: Vec<_> = indices.iter().map(|&index| source[index]).collect();
+                let mut accesses: Vec<_> = actors
                     .iter()
                     .map(|&entity| self.ground_access(entity))
                     .collect();
-                let shared: Vec<_> = actors
+                let mut shared: Vec<_> = actors
                     .iter()
                     .map(|&entity| self.nonexclusive_entity(entity))
                     .collect();
-                let starts: Vec<_> = indices
+                let mut starts: Vec<_> = indices
                     .iter()
                     .map(|&index| {
                         destinations[index].last().copied().unwrap_or_else(|| {
@@ -304,6 +354,31 @@ impl Sim {
                     }
                 }
                 let blocked_target = blocked.iter().any(|&value| value);
+                let homogeneous = blocked_target
+                    && !map.has_outside_playable_cells()
+                    && self.rules.pathfinding.passage_rules.is_empty()
+                    && shared.iter().all(|&value| !value)
+                    && accesses.iter().all(|&access| access == accesses[0])
+                    && actors.iter().all(|&actor| {
+                        self.entities.surfaces[actor.slot as usize]
+                            == self.entities.surfaces[actors[0].slot as usize]
+                            && self.effective_ground_locomotor(actor)
+                                == self.effective_ground_locomotor(actors[0])
+                    });
+                if homogeneous {
+                    let mut order: Vec<_> = (0..actors.len()).collect();
+                    order.sort_unstable_by_key(|&i| {
+                        let dx = i128::from(starts[i].x) - i128::from(target.x);
+                        let dy = i128::from(starts[i].y) - i128::from(target.y);
+                        (dx * dx + dy * dy, actors[i])
+                    });
+                    indices = order.iter().map(|&i| indices[i]).collect();
+                    actors = order.iter().map(|&i| actors[i]).collect();
+                    accesses = order.iter().map(|&i| accesses[i]).collect();
+                    shared = order.iter().map(|&i| shared[i]).collect();
+                    starts = order.iter().map(|&i| starts[i]).collect();
+                    blocked = order.iter().map(|&i| blocked[i]).collect();
+                }
                 if blocked_target
                     && self.rules.pathfinding.blocked_goal == engine_schema::BlockedGoal::Fail
                 {
@@ -318,11 +393,22 @@ impl Sim {
                     shared: &shared,
                 };
                 let mut assignments = vec![None; actors.len()];
+                let mut waiting = WaitingActors::new(actors.len());
                 let mut unassigned = actors.len();
                 let mut candidates = Vec::<Candidate>::new();
                 let mut augment_work = AugmentWork::default();
                 let mut budget_failure = false;
+                let mut angular_used = 0;
                 let bounds = map.bounds().expect("validated map");
+                // A missing surface projects only to its immediate neighbors;
+                // an existing blocked surface expands until the work budget.
+                let missing_target_surface =
+                    map.surface_cell(target_node).is_none() || !self.surface_enabled(target_node);
+                let blocked_radius = if missing_target_surface {
+                    2
+                } else {
+                    bounds.width().saturating_add(bounds.height())
+                };
                 // Cache only requested actor edges; use augmenting search only
                 // when a direct preferred reservation could not be made.
                 let mut offered = Vec::<(CellCoord, Option<usize>)>::new();
@@ -391,7 +477,13 @@ impl Sim {
                         Err(_) => Err(()),
                     }
                 };
-                let mut visit = |cell, preferred: Option<usize>| {
+                let mut visit = |cell, preferred: Option<usize>, remaining: &mut usize| {
+                    let Some(next) = remaining.checked_sub(1) else {
+                        budget_failure = true;
+                        return (false, false);
+                    };
+                    *remaining = next;
+                    let mut new_candidate = false;
                     let candidate_index = match offered
                         .binary_search_by_key(&cell, |&(cell, _)| cell)
                     {
@@ -399,19 +491,23 @@ impl Sim {
                         Err(index) => {
                             let Some(next) = remaining.checked_sub(1) else {
                                 budget_failure = true;
-                                return false;
+                                return (false, false);
                             };
-                            remaining = next;
+                            *remaining = next;
                             let node = SurfaceNode {
                                 surface: SurfaceId(surface),
                                 cell,
                             };
-                            let permitted = (!blocked_target
-                                || ((i64::from(cell.x) - i64::from(target.x)).abs() <= 1
-                                    && (i64::from(cell.y) - i64::from(target.y)).abs() <= 1))
+                            let radius = (i64::from(cell.x) - i64::from(target.x)).unsigned_abs()
+                                + (i64::from(cell.y) - i64::from(target.y)).unsigned_abs();
+                            let permitted = (!blocked_target || radius <= blocked_radius as u64)
+                                && (!missing_target_surface
+                                    || ((i64::from(cell.x) - i64::from(target.x)).abs() <= 1
+                                        && (i64::from(cell.y) - i64::from(target.y)).abs() <= 1))
                                 && self.surface_enabled(node)
                                 && map.surface_cell(node).is_some();
                             let candidate_index = permitted.then(|| {
+                                new_candidate = true;
                                 let mut snapshot = self.movement.cell_snapshot_node(node);
                                 for occupant in
                                     self.movement.occupants_node(node).into_iter().flatten()
@@ -431,9 +527,9 @@ impl Sim {
                             });
                             let Some(next) = remaining.checked_sub(offered.len() - index) else {
                                 budget_failure = true;
-                                return false;
+                                return (false, false);
                             };
-                            remaining = next;
+                            *remaining = next;
                             offered.insert(index, (cell, candidate_index));
                             candidate_index
                         }
@@ -444,50 +540,88 @@ impl Sim {
                         {
                             let candidate = &mut candidates[index];
                             if available_after_removing(candidate, actor, None, &actor_view) {
-                                match cached_edge(candidate, actor, &mut remaining, &mut evaluate) {
+                                match cached_edge(candidate, actor, remaining, &mut evaluate) {
                                     Ok(true) => {
                                         if !actor_view.shared[actor] {
                                             candidate.assigned.push(actor);
                                         }
                                         assignments[actor] = Some(index);
+                                        waiting.remove(actor);
                                         unassigned -= 1;
                                     }
                                     Ok(false) => {}
                                     Err(()) => {
                                         budget_failure = true;
-                                        return false;
+                                        return (false, false);
                                     }
                                 }
                             }
                         }
-                    } else {
-                        for actor in 0..actors.len() {
-                            if assignments[actor].is_none() {
+                    } else if let Some(index) = candidate_index {
+                        let mut direct = false;
+                        let mut cursor = waiting.head;
+                        while let Some(actor) = cursor {
+                            cursor = waiting.next[actor];
+                            let Some(next) = remaining.checked_sub(1) else {
+                                budget_failure = true;
+                                return (false, false);
+                            };
+                            *remaining = next;
+                            let candidate = &mut candidates[index];
+                            if available_after_removing(candidate, actor, None, &actor_view) {
+                                match cached_edge(candidate, actor, remaining, &mut evaluate) {
+                                    Ok(true) => {
+                                        if !actor_view.shared[actor] {
+                                            candidate.assigned.push(actor);
+                                        }
+                                        assignments[actor] = Some(index);
+                                        waiting.remove(actor);
+                                        unassigned -= 1;
+                                        direct = true;
+                                    }
+                                    Ok(false) => {}
+                                    Err(()) => {
+                                        budget_failure = true;
+                                        return (false, false);
+                                    }
+                                }
+                            }
+                        }
+                        if !direct && new_candidate {
+                            let mut cursor = waiting.head;
+                            while let Some(actor) = cursor {
+                                cursor = waiting.next[actor];
                                 match augment(
                                     actor,
                                     &mut candidates,
                                     &mut assignments,
                                     &actor_view,
-                                    &mut remaining,
+                                    remaining,
                                     &mut evaluate,
                                     &mut augment_work,
                                 ) {
-                                    Ok(true) => unassigned -= 1,
+                                    Ok(true) => {
+                                        waiting.remove(actor);
+                                        unassigned -= 1;
+                                    }
                                     Ok(false) => {}
                                     Err(()) => {
                                         budget_failure = true;
-                                        return false;
+                                        return (false, false);
                                     }
                                 }
                             }
                         }
                     }
-                    unassigned != 0
+                    (
+                        unassigned != 0,
+                        preferred.is_some_and(|actor| assignments[actor].is_some()),
+                    )
                 };
                 let mut more = true;
                 for (actor, access) in accesses.iter().enumerate() {
                     if access.slots != engine_schema::SubCellSlots::One {
-                        more = visit(target, Some(actor));
+                        more = visit(target, Some(actor), &mut remaining).0;
                         if !more {
                             break;
                         }
@@ -497,17 +631,81 @@ impl Sim {
                     for (actor, &start) in starts.iter().enumerate() {
                         let dx = i64::from(start.x) - i64::from(anchor.x);
                         let dy = i64::from(start.y) - i64::from(anchor.y);
-                        for (ox, oy) in [(dx, dy), (dx.signum(), dy.signum())] {
+                        let gather = self.rules.pathfinding.group_formation
+                            == engine_schema::GroupFormation::Gather;
+                        let probe_count = if gather {
+                            u32::from(self.rules.pathfinding.gather_ray_steps) + 1
+                        } else {
+                            2
+                        };
+                        let mut assigned = false;
+                        for probe in 0..probe_count {
+                            if gather && probe > 0 && dx == 0 && dy == 0 {
+                                break;
+                            }
+                            let (ox, oy) = if gather {
+                                gather_ray::offset(dx, dy, probe as u16)
+                            } else if probe == 0 {
+                                (dx, dy)
+                            } else {
+                                (dx.signum(), dy.signum())
+                            };
                             let (Ok(x), Ok(y)) = (
                                 i32::try_from(i64::from(target.x) + ox),
                                 i32::try_from(i64::from(target.y) + oy),
                             ) else {
+                                if gather {
+                                    break;
+                                }
                                 continue;
                             };
                             let cell = CellCoord { x, y };
                             if bounds.index(cell).is_some() {
-                                more = visit(cell, Some(actor));
-                                if !more {
+                                let (keep_going, done) = visit(cell, Some(actor), &mut remaining);
+                                more = keep_going;
+                                assigned = done;
+                                if !more || done {
+                                    break;
+                                }
+                            } else if gather {
+                                break;
+                            }
+                        }
+                        if gather && angular::worth_attempting(actors.len()) && !assigned && more {
+                            for radius in 1..bounds.width().saturating_add(bounds.height()) {
+                                if blocked_target && radius > blocked_radius {
+                                    break;
+                                }
+                                let mut extra = 0;
+                                let limit = angular::LIMIT
+                                    .saturating_sub(angular_used)
+                                    .min(remaining / 2);
+                                if limit == 0 {
+                                    break;
+                                }
+                                let ring = angular::ring(
+                                    bounds,
+                                    target,
+                                    (dx, dy),
+                                    radius,
+                                    &mut extra,
+                                    limit,
+                                );
+                                angular_used += extra;
+                                remaining -= extra;
+                                let Ok(candidates) = ring else {
+                                    break;
+                                };
+                                for cell in candidates {
+                                    let (keep_going, done) =
+                                        visit(cell, Some(actor), &mut remaining);
+                                    more = keep_going;
+                                    assigned = done;
+                                    if !more || done {
+                                        break;
+                                    }
+                                }
+                                if !more || assigned {
                                     break;
                                 }
                             }
@@ -518,24 +716,15 @@ impl Sim {
                     }
                 }
                 if more {
-                    if blocked_target {
-                        for (dx, dy) in crate::search::NEIGHBORS {
-                            let (Some(x), Some(y)) =
-                                (target.x.checked_add(dx), target.y.checked_add(dy))
-                            else {
-                                continue;
-                            };
-                            let cell = CellCoord { x, y };
-                            if bounds.index(cell).is_some() && !visit(cell, None) {
-                                break;
-                            }
-                        }
-                    } else {
-                        formation_candidates(bounds, target, |cell| visit(cell, None));
-                    }
+                    formation_candidates(bounds, target, |cell| {
+                        let radius = (i64::from(cell.x) - i64::from(target.x)).unsigned_abs()
+                            + (i64::from(cell.y) - i64::from(target.y)).unsigned_abs();
+                        (!blocked_target || radius <= blocked_radius as u64)
+                            && visit(cell, None, &mut remaining).0
+                    });
                 }
                 if assignments.iter().any(Option::is_none) {
-                    self.movement.work.candidate_checks += FORMATION_LIMIT - remaining;
+                    self.movement.work.candidate_checks += budget - remaining;
                     self.movement.work.path_cost_checks += checks;
                     self.movement.diagnostics.push(MovementDiagnostic {
                         frame: self.frame,
@@ -553,7 +742,7 @@ impl Sim {
                 }
             }
         }
-        self.movement.work.candidate_checks += FORMATION_LIMIT - remaining;
+        self.movement.work.candidate_checks += budget - remaining;
         self.movement.work.path_cost_checks += checks;
         let mut orders = Vec::with_capacity(source.len());
         for (&entity, points) in source.iter().zip(destinations) {

@@ -7,8 +7,13 @@ use engine_schema::{TemplateId, compile_ini};
 use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Position, Sim};
 use std::sync::Arc;
 
+#[path = "movement/arc_runtime.rs"]
+mod arc_runtime;
+
 #[path = "movement/contact_v2.rs"]
 mod contact_v2;
+#[path = "movement/corner_arc.rs"]
+mod corner_arc;
 #[path = "movement/corner_precision.rs"]
 mod corner_precision;
 #[path = "movement/formation_assignment.rs"]

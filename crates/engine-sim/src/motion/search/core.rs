@@ -25,11 +25,66 @@ impl<S> Default for Visit<S> {
     }
 }
 
-pub(super) type Open<S> = BinaryHeap<Reverse<(u64, u64, u64, S, u64)>>;
+struct Arrival<S> {
+    visit: Visit<S>,
+    next: usize,
+    heading: u8,
+}
+
+/// Keep the direct index for ordinary visits and allocate arrival headings
+/// only for cells reached by the active search.
+pub(super) struct DirectionalVisits<S> {
+    heads: Vec<(u32, usize)>,
+    arrivals: Vec<Arrival<S>>,
+}
+
+impl<S> Default for DirectionalVisits<S> {
+    fn default() -> Self {
+        Self {
+            heads: Vec::new(),
+            arrivals: Vec::new(),
+        }
+    }
+}
+
+impl<S> DirectionalVisits<S> {
+    pub fn begin(&mut self, slots: usize, reset: bool) {
+        self.heads.resize(slots, (0, 0));
+        if reset {
+            self.heads.fill((0, 0));
+        }
+        self.arrivals.clear();
+    }
+
+    pub fn visit(&mut self, index: usize, stamp: u32, heading: u8) -> &mut Visit<S> {
+        let head = &mut self.heads[index];
+        if head.0 != stamp {
+            *head = (stamp, 0);
+        }
+        let mut link = head.1;
+        while link != 0 {
+            let arrival = &self.arrivals[link - 1];
+            if arrival.heading == heading {
+                return &mut self.arrivals[link - 1].visit;
+            }
+            link = arrival.next;
+        }
+        self.arrivals.push(Arrival {
+            visit: Visit::default(),
+            next: head.1,
+            heading,
+        });
+        head.1 = self.arrivals.len();
+        &mut self.arrivals[head.1 - 1].visit
+    }
+}
+
+pub(super) type Open<S> = BinaryHeap<Reverse<(u64, u64, u8, u64, S, u64)>>;
 
 pub(super) struct Edge<S> {
     pub state: S,
     pub cost: u64,
+    pub direction_bias: u8,
     pub via_link: bool,
 }
 
@@ -65,11 +120,11 @@ pub(super) fn run<G: Graph>(
         via_link: false,
     };
     let h = graph.heuristic(start);
-    open.push(Reverse((h, h, 0, start, 0)));
+    open.push(Reverse((h, h, 0, 0, start, 0)));
     let mut sequence = 0_u64;
     while !open.is_empty() {
         *remaining = remaining.checked_sub(1).ok_or(SearchFailure::Budget)?;
-        let Reverse((_, _, _, state, cost)) = open.pop().expect("nonempty heap");
+        let Reverse((_, _, _, _, state, cost)) = open.pop().expect("nonempty heap");
         graph.popped();
         let visit = *graph.visit(state);
         if visit.stamp != stamp || visit.cost != cost {
@@ -102,6 +157,7 @@ pub(super) fn run<G: Graph>(
             open.push(Reverse((
                 next_cost.saturating_add(h),
                 h,
+                edge.direction_bias,
                 sequence,
                 edge.state,
                 next_cost,

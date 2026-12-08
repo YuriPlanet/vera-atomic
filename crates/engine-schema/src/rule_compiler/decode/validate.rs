@@ -11,7 +11,18 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             locomotive.mode,
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
-        if locomotive.vector_motion.is_some() != vector_mode
+        let ground_mode = locomotive.mode == Some(LocomotorMode::Ground);
+        if locomotive.acceleration < 0
+            || locomotive.deceleration < 0
+            || locomotive.slowdown_distance < 0
+            || (!ground_mode
+                && (locomotive.corner_arc != CornerArc::None
+                    || locomotive.acceleration != 0
+                    || locomotive.deceleration != 0
+                    || locomotive.slowdown_distance != 0))
+            || (locomotive.corner_arc != CornerArc::None
+                && locomotive.sub_cell_slots != SubCellSlots::One)
+            || locomotive.vector_motion.is_some() != vector_mode
             || locomotive.surfaces.0 == 0
             || locomotive.nav_clearance == 0
             || locomotive.turn_rate > 32768

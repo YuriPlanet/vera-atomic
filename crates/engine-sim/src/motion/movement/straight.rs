@@ -84,6 +84,19 @@ pub(crate) fn facing(from: Position, to: Position) -> u16 {
     if x == 0 && y == 0 {
         return 0;
     }
+    // CORDIC loses precision when a seam is only a few fixed-point units
+    // long. Exact grid headings must be independent of vector magnitude.
+    match (x.signum(), y.signum()) {
+        (1, 0) => return 0,
+        (1, 1) if x == y => return 8192,
+        (0, 1) => return 16384,
+        (-1, 1) if -x == y => return 24576,
+        (-1, 0) => return 32768,
+        (-1, -1) if x == y => return 40960,
+        (0, -1) => return 49152,
+        (1, -1) if x == -y => return 57344,
+        _ => {}
+    }
     let mut angle = 0_i32;
     if x < 0 {
         x = -x;
@@ -181,6 +194,27 @@ pub(crate) fn trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_compass_vectors_keep_exact_facing() {
+        let origin = center(CellCoord { x: 2, y: 2 });
+        for (dx, dy, expected) in [
+            (1, 0, 0),
+            (1, 1, 8192),
+            (0, 1, 16384),
+            (-1, 1, 24576),
+            (-1, 0, 32768),
+            (-1, -1, 40960),
+            (0, -1, 49152),
+            (1, -1, 57344),
+        ] {
+            let target = Position {
+                x: SimFixed::from_bits(origin.x.to_bits() + dx * 16),
+                y: SimFixed::from_bits(origin.y.to_bits() + dy * 16),
+            };
+            assert_eq!(facing(origin, target), expected);
+        }
+    }
 
     #[test]
     fn traversal_visits_faces_and_corners_in_order_and_obeys_budget() {

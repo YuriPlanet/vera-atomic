@@ -92,72 +92,6 @@ fn cached_cost(
     Ok(value)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn smooth_flat_route(
-    sim: &Sim,
-    job: PathJob,
-    context: &path_cost::PathCostContext<'_>,
-    snapshot: Option<&crate::threat::ThreatSnapshot>,
-    trail: Option<&crate::following_trail::TrailCache>,
-    remaining: usize,
-    cost_checks: &mut usize,
-    hits: &std::cell::Cell<usize>,
-    cache: &mut PathCostCache,
-    route: &mut VecDeque<CellCoord>,
-) -> usize {
-    if !job.nonexclusive && context.access.slots != engine_schema::SubCellSlots::One {
-        return 0;
-    }
-    let map = sim.map.as_ref().expect("ground search has a map");
-    let locomotor = &sim.rules.locomotors[job.locomotor];
-    let budget = std::cell::Cell::new(remaining);
-    let checks = std::cell::Cell::new(*cost_checks);
-    let work = smooth_path(
-        map,
-        job.start,
-        context.profile,
-        |cell| {
-            if !job.nonexclusive && sim.movement.cell_occupied(cell) {
-                return true;
-            }
-            let mut left = budget.get();
-            let mut count = checks.get();
-            let cost = cached_cost(sim, context, cell, &mut left, &mut count, hits, cache)
-                .map(|value| threat::add(value, threat::cost(sim, snapshot, job, cell)));
-            budget.set(left);
-            checks.set(count);
-            !matches!(cost, Ok(Some((0, 0))))
-        },
-        |from, to| {
-            sim.path_cross_playable(
-                job.entity,
-                engine_map::SurfaceNode {
-                    surface: engine_map::SurfaceId(0),
-                    cell: from,
-                },
-                engine_map::SurfaceNode {
-                    surface: engine_map::SurfaceId(0),
-                    cell: to,
-                },
-            ) && kinematics::slope_factor(map, locomotor, from, to) == 1_i64 << 32
-                && trail::multiplier(
-                    trail,
-                    engine_map::SurfaceNode {
-                        surface: engine_map::SurfaceId(0),
-                        cell: from,
-                    },
-                    engine_map::SurfaceNode {
-                        surface: engine_map::SurfaceId(0),
-                        cell: to,
-                    },
-                ) == 1
-        },
-        route,
-    );
-    *cost_checks = checks.get();
-    work
-}
-
 pub(super) fn solve(
     sim: &Sim,
     task: &PathTask,
@@ -236,7 +170,7 @@ pub(super) fn solve(
         let mut remaining = search_budget;
         let mut checks = 0usize;
         let mut hits = 0usize;
-        let mut dynamic_blocked = false;
+        let mut dynamic_blocked = job.dynamic_unreachable;
         let mut cache = std::mem::take(&mut search.cost_cache);
         cache.begin(map.node_slots());
         let context = path_cost::PathCostContext {
@@ -353,26 +287,33 @@ pub(super) fn solve(
             && route
                 .iter()
                 .all(|step| step.node.surface.0 == 0 && !step.via_link);
-        let mut smooth_checks = 0;
-        let route = if flat {
+        let mut finishing = smoothing::Finishing {
+            sim,
+            job,
+            context: &context,
+            snapshot,
+            trail: trail_cache.as_ref(),
+            remaining: &mut remaining,
+            checks: &mut checks,
+            hits: &mut hits,
+            cache: &mut cache,
+        };
+        let ground = locomotor.mode == Some(engine_schema::LocomotorMode::Ground);
+        let (route, smooth_checks) = if flat {
             let mut cells = route.into_iter().map(|step| step.node.cell).collect();
-            let cache_hits = std::cell::Cell::new(hits);
-            smooth_checks = smooth_flat_route(
-                sim,
-                job,
-                &context,
-                snapshot,
-                trail_cache.as_ref(),
-                remaining,
-                &mut checks,
-                &cache_hits,
-                &mut cache,
-                &mut cells,
-            );
-            hits = cache_hits.get();
-            super::route::Route::Flat(cells)
+            let work = if ground {
+                finishing.flat(&mut cells)
+            } else {
+                0
+            };
+            (super::route::Route::Flat(cells), work)
         } else {
-            super::route::Route::Surface(route)
+            let work = if ground && result.is_ok() {
+                finishing.surface(nodes.0, &mut route)
+            } else {
+                0
+            };
+            (super::route::Route::Surface(route), work)
         };
         search.cost_cache = cache;
         return PathResult {
@@ -567,19 +508,20 @@ pub(super) fn solve(
         route.clear();
     }
     let astar_pops = (astar_budget - remaining).saturating_sub(cost_checks - astar_cost_checks);
+    let mut cache_hits = hits.get();
     let smooth_checks = if result.is_ok() && !direct {
-        smooth_flat_route(
+        smoothing::Finishing {
             sim,
             job,
-            &context,
+            context: &context,
             snapshot,
-            trail_cache.as_ref(),
-            remaining,
-            &mut cost_checks,
-            &hits,
-            &mut cache,
-            &mut route,
-        )
+            trail: trail_cache.as_ref(),
+            remaining: &mut remaining,
+            checks: &mut cost_checks,
+            hits: &mut cache_hits,
+            cache: &mut cache,
+        }
+        .flat(&mut route)
     } else {
         0
     };
@@ -598,7 +540,7 @@ pub(super) fn solve(
         detached_retries: 0,
         detached_successes: 0,
         cost_checks,
-        cache_hits: hits.get(),
+        cache_hits,
         trace_work,
         smooth_checks,
         astar_pops,
@@ -611,6 +553,7 @@ mod direct;
 pub(super) use direct::probe_direct;
 use direct::{DirectBudget, direct_blocked, direct_geometry};
 mod corridor;
+mod smoothing;
 mod static_surface;
 pub(super) use static_surface::static_surface_reachable;
 mod threat;

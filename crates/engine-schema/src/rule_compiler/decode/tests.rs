@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Every explicit V38 discriminant must decode and re-encode without drift.
+//! Every explicit V39 discriminant must decode and re-encode without drift.
 use super::super::encode::Encode;
 use super::*;
 
@@ -31,6 +31,10 @@ fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8]
 
 #[test]
 fn explicit_variants_roundtrip_and_reject_truncation() {
+    check_variants::<CornerArc>(3, |_, _| {});
+    check_variants::<super::super::Heuristic>(2, |_, _| {});
+    check_variants::<super::super::PathSmoothing>(2, |_, _| {});
+    check_variants::<super::super::GroupFormation>(2, |_, _| {});
     check_variants::<AreaShape>(5, |_, _| {});
     check_variants::<RouteCycleSource>(2, |_, _| {});
     check_variants::<ActorSelector>(14, |_, _| {});
@@ -55,6 +59,23 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<ValueOp>(20, |_, _| {});
     check_variants::<SourceOp>(1, |_, _| {});
     check_variants::<CellResourceFilter>(4, |_, _| {});
+}
+
+#[test]
+fn forged_ground_motion_fields_are_rejected() {
+    let compiled = crate::compile_ini("ground", "[Locomotor:G]\nMode=Ground\n").unwrap();
+    let base = (*compiled.rules).clone();
+    let mut forged = base.clone();
+    forged.locomotors[0].acceleration = -1;
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+    forged = base.clone();
+    forged.locomotors[0].corner_arc = CornerArc::CellArc;
+    forged.locomotors[0].sub_cell_slots = SubCellSlots::Three;
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+    forged = base;
+    forged.locomotors[0].mode = Some(LocomotorMode::Teleport);
+    forged.locomotors[0].slowdown_distance = 1;
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
 }
 
 #[test]

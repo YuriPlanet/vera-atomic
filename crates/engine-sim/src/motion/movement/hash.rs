@@ -21,8 +21,25 @@ impl Movement {
             };
             h.u8(1);
             hash_lease_option(h, unit.reserved);
+            h.i64(unit.speed_fraction);
             h.u8(unit.entry_heading.unwrap_or(8));
             h.u8(unit.straight as u8);
+            if let Some(progress) = unit.arc {
+                h.u8(1);
+                for position in [
+                    progress.curve.start,
+                    progress.curve.control,
+                    progress.curve.end,
+                ] {
+                    h.i64(position.x.to_bits());
+                    h.i64(position.y.to_bits());
+                }
+                h.u64(progress.t);
+                h.i64(progress.credit);
+                hash_cell(h, progress.cell);
+            } else {
+                h.u8(0);
+            }
             if let Some(goal) = unit.projected_goal {
                 h.u8(1);
                 hash_cell(h, goal.requested);
@@ -102,6 +119,7 @@ impl Movement {
                     None => h.u8(0),
                 }
                 h.u8(order.forward_yield_used as u8);
+                h.u8(order.near_yield_used as u8);
                 h.u64(order.index as u64);
                 h.u64(order.points.len() as u64);
                 for &cell in &order.points {

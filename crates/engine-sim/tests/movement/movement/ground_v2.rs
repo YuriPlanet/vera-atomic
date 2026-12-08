@@ -98,8 +98,20 @@ fn occupied_corner_after_reservation_returns_to_anchor_and_replans() {
 
 #[test]
 fn off_axis_direct_motion_is_normalized_and_replans_around_new_blocker() {
-    let mut a = sim();
-    let mut b = sim();
+    let compiled = compile_ini("off-axis-ray.ini", "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=0.5\n[Entity:Tank]\nLocomotor=T\n").unwrap();
+    let setup = || {
+        Sim::try_new_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(),
+        )
+        .unwrap()
+    };
+    let mut a = setup();
+    let mut b = setup();
     for state in [&mut a, &mut b] {
         state.step(&[spawn(0, 0, 0)]).unwrap();
         let entity = state.entities().next().unwrap();
@@ -127,8 +139,52 @@ fn off_axis_direct_motion_is_normalized_and_replans_around_new_blocker() {
 }
 
 #[test]
+fn direct_ray_blocker_replans_from_actual_position_without_recentering() {
+    let rules = compile_ini(
+        "direct-blocker.ini",
+        "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=0.25\n[Entity:Tank]\nLocomotor=T\n",
+    )
+    .unwrap()
+    .rules;
+    let mut state = Sim::try_new_on_map(
+        rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map(),
+    )
+    .unwrap();
+    state.step(&[spawn(0, 0, 0)]).unwrap();
+    let entity = state.entities().next().unwrap();
+    state
+        .step(&[Command::Move {
+            house: HouseId(0),
+            entities: vec![entity],
+            target: coord(6, 3),
+            append: false,
+        }])
+        .unwrap();
+    state.step(&[spawn(2, 1, 0)]).unwrap();
+    let mut previous = state.position(entity).unwrap();
+    for _ in 0..80 {
+        state.step(&[]).unwrap();
+        let current = state.position(entity).unwrap();
+        assert!(
+            current.x.to_bits() >= previous.x.to_bits(),
+            "{previous:?} -> {current:?}"
+        );
+        previous = current;
+        if current == position(6, 3) {
+            break;
+        }
+    }
+    assert_eq!(previous, position(6, 3));
+}
+
+#[test]
 fn direct_motion_emits_each_entered_cell_in_a_two_face_step() {
-    let input = "[Counter:Entries]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
+    let input = "[Pathfinding]\nPathSmoothing=DirectRay\n[Counter:Entries]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
 [Locomotor:T]\nMode=Ground\nSpeed=1\n\
 [Entity:Tank]\nLocomotor=T\nCounters=Entries\nEvents=Entry\n\
 [Event:Entry]\nEvent=OnCellEntered\nEffect=Eff_AddCounter(Self,Entries,1)\n";
@@ -526,7 +582,7 @@ fn incompatible_override_releases_the_unoccupied_reservation_on_both_sides() {
 fn reissued_move_recenters_before_reserving_an_octile_step() {
     let compiled = compile_ini(
         "reissue-off-center.ini",
-        "[Locomotor:T]\nMode=Ground\nSpeed=0.375\n[Entity:Tank]\nLocomotor=T\n",
+        "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=0.375\n[Entity:Tank]\nLocomotor=T\n",
     )
     .unwrap();
     let mut sim = Sim::try_new_on_map(

@@ -1,6 +1,16 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式**：**Rules V38 / State Hash V49 / Replay V49**（V1 Schema；V1-2 沿用） · 更新于 2026 年 12 月 8 日。
+> **规则与回放格式**：**Rules V39 / State Hash V50 / Replay V50**（S3-0） · 更新于 2026 年 12 月 8 日。
+
+## S3-0 地面寻路与驾驶
+
+- `Euclidean` 按格距给出几何优先级。`Octile` 按正交和对角步价估算剩余成本。默认步价对斜向格给予较低成本，因此欧氏估计可能超过低价斜线的实际费用。方向平局和转向费用以整数处理，非零转向费用区分到达同格时的入射方向。跨面搜索遇可能缩短几何距离的对角链接时使用切比雪夫下界。
+- `Octile` 修整先折叠可走的直角段，再将单调段整理为直线与斜线。输出仍按相邻格取地形倍率，跨面链接的入射格边保留。`DirectRay` 允许直接射线，整段受阻时可缩短到已验证的路径前缀。
+- `Gather` 通过质心方向在目标周边分配格，优先利用共享子格，受阻目标在编队预算内扩展候选。`PreserveOffset` 保留旧式偏移编队。动态车流与静态阻挡采用各自的重规划策略。
+- 地面排他占格驾驶可配置 `CellArc` 或 `TwoCellArc`，以定点位移和曲线切向朝向驱动局内表现。`Acceleration`、`Deceleration` 和 `SlowdownDistance` 控制速度比例，终点减速保留 25% 爬行比例，位置精确收在目标。状态哈希覆盖驾驶状态。
+- 对照仓库 `vera-mod-base` 的 `2b49b6823`。`src/sim/pathfinding/core.rs` 与 `src/sim/movement/path_finishing.rs` → `src/sim/pathfinding/path_smooth.rs` 提供欧氏择路和两段修整的行为参考。`src/sim/world/command_schedule.rs` → `src/sim/movement/group_destination.rs` 提供质心、方向探格与同区选址参考。`src/sim/movement/track_fresh.rs` → `src/sim/movement/track_host.rs`、`track_process.rs`、`track_speed.rs`、`drive_track.rs` 提供转向路径窗口、过弯姿态和速度交接参考，`scatter.rs` 提供静止让格的动作门槛。`src/app/presentation/render_pose.rs` 读取当前车身朝向；Atomic 沙盒在默认逐帧模式中同样直接消费仿真朝向。
+- Windows 无头验收录制并校验 `movement-lifecycle` 与 `combat` 各 500 帧。1、4、8 个 worker 分别产生逐字节一致的 Replay V50 文件，末帧哈希为 `d5f15ae277d67944` 和 `5478057131dd7636`。新驾驶用例另逐帧比较定点曲线、加减速和八个并行移动命令；规模耗时与实机手感单独记录。 [S3-0 配置与手测](manual/03-movement-and-map.md#s3-0-sandbox)
+- 32 玩家 × 20,000 实体的混战与迷雾各采集 500 帧。两个平台的 1、4、8 worker、观察开关、串行对照及 RuntimePack 共 52 组哈希按场景逐字节一致，末帧分别为 `dbeba71d3d672a2a` 与 `dcbd10f02db45fd0`。默认 4 worker 的无观察混战步进 P95，在 Linux 由 21.75 ms 变为 20.88 ms，在 Windows 由 22.31 ms 变为 19.03 ms。Windows 8 worker 混战平均帧耗由 12.40 ms 变为 13.81 ms。这些是两次工作流的样本。 [S3-0 首轮规模产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48036815990) · [V1-2 对照产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48020931329)
 > **相关入口**：[文档总索引](README.md) · [总规格书](atomic-engine-spec.md) · [INI 说明书](manual/01-quickstart.md) · [历史版本与规模归档](archive/release-history.md)
 
 应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`export`、`bench`、`spawn` 命令。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
@@ -66,7 +76,7 @@
 - [x] **A. 核心寻路数值与行为对齐**：`[Pathfinding]` 全部参数开放纯 INI 配置（默认正交/对角 `1000/1004`、`TargetCellCost=true`、`BlockedGoal=Adjacent`、`UnreachableGoal=Stop`、`CornerMode=Loose`、`PathDelay=8`；附加费用按正交基底倍数 `idle_ally=8×`、`enemy_occupied=20×`、`crushable=60×` 统一量纲）；升级为 90° 折角消除 + 严格空闲直段重写；`yr-sandbox` 步兵采用 `SubCellSlots=3`；2 万混战 Linux Ground 均值由 7.932 ms 降至 **3.473 ms**，各 House 穿门升至 88–114。
 - [x] **B. 通用 `SurfaceId` 桥梁表面、隧道与 `Clearance` 净空图**：`[SurfaceSpan]` / `[SurfaceLink]` 多层表面与限向连接、同坐标分层独立占位与 `Eff_SetSurfaceSpan` 8×8 局部修补；`1 B/格` 静态 `NavClearance` 宽窄航道与 `Footprint.Surfaces` 海陆混合占地；基面 `SurfaceId(0)` 保持直接数组快路径。
 - [x] **C. 可选增量项**：4×4 惰性威胁图（`ThreatAvoidanceCoefficient=0` 时零分配跳过）与 AI 小队 `AvoidThreats`；泛对象动态通行规则表 `PassageRules`（零硬编码兵种分支，支持 `Cost`/`Block`/`Prospective` 与 `OnContact` 开门）；`OutsidePlayableTag` 外域移动；请求内局部走廊摘链 `CorridorRetry` 与 worker 私有表前车轨迹加权 `FollowingTrailMultiplier`。
-- [x] **不复刻历史怪癖并保留优势**：保留直线 probe、8×8 局部修补、每搜索代价缓存、4 worker 只读并行 + 槽序仲裁与编队二部图；不复刻欧氏过估 `h`、`1.009` 浮点松弛、固定 10,000 上限 / `depth > 1` / 24 步方向码队列与全图 BFS 重建。
+- [x] **M5-2 搜索底座**：保留直线 probe、8×8 局部修补、每搜索代价缓存、4 worker 只读并行与槽序仲裁、编队二部图和 100,000 搜索预算。S3-0 增加可选的整数距离估算与方向状态。
 
 ### M5-P 贴近 YR 表现层对齐（纯表现层，零格式升版）
 > **架构红线**：本专题所有改动限制在 `engine-client`（必要时在 `engine-render-proto` 补充只读表现提示字段），**严禁污染 `engine-sim` 状态或改变 `state_hash` / 录像格式**；玩法伤害、状态和死亡判定仍严格由仿真原语驱动。

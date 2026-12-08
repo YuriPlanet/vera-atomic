@@ -30,7 +30,17 @@ record!(super::super::SurfaceLinkDef {
 plain_enum!(super::super::BlockedGoal { super::super::BlockedGoal::Adjacent => 0, super::super::BlockedGoal::Fail => 1 });
 plain_enum!(super::super::UnreachableGoal { super::super::UnreachableGoal::Stop => 0, super::super::UnreachableGoal::Project => 1 });
 plain_enum!(super::super::CornerMode { super::super::CornerMode::Loose => 0, super::super::CornerMode::TerrainOnly => 1, super::super::CornerMode::Strict => 2 });
+plain_enum!(super::super::Heuristic { super::super::Heuristic::Euclidean => 0, super::super::Heuristic::Octile => 1 });
+plain_enum!(super::super::PathSmoothing { super::super::PathSmoothing::Octile => 0, super::super::PathSmoothing::DirectRay => 1 });
+plain_enum!(super::super::GroupFormation { super::super::GroupFormation::Gather => 0, super::super::GroupFormation::PreserveOffset => 1 });
 record_partial!(super::super::PathfindingDef {
+    heuristic,
+    path_smoothing,
+    group_formation,
+    direction_tiebreak,
+    turn_cost,
+    gather_ray_steps,
+    close_enough_radius,
     orthogonal_step_cost,
     diagonal_step_cost,
     target_cell_cost,

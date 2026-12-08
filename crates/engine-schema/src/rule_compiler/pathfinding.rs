@@ -23,6 +23,25 @@ pub enum CornerMode {
     Strict,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Heuristic {
+    #[default]
+    Euclidean,
+    Octile,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PathSmoothing {
+    #[default]
+    Octile,
+    DirectRay,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum GroupFormation {
+    #[default]
+    Gather,
+    PreserveOffset,
+}
+
 macro_rules! parse_policy {
     ($name:ty { $($value:literal => $variant:path),+ $(,)? }) => {
         impl Parse for $name {
@@ -38,9 +57,19 @@ macro_rules! parse_policy {
 parse_policy!(BlockedGoal { "Adjacent" => BlockedGoal::Adjacent, "Fail" => BlockedGoal::Fail });
 parse_policy!(UnreachableGoal { "Stop" => UnreachableGoal::Stop, "Project" => UnreachableGoal::Project });
 parse_policy!(CornerMode { "Loose" => CornerMode::Loose, "TerrainOnly" => CornerMode::TerrainOnly, "Strict" => CornerMode::Strict });
+parse_policy!(Heuristic { "Euclidean" => Heuristic::Euclidean, "Octile" => Heuristic::Octile });
+parse_policy!(PathSmoothing { "Octile" => PathSmoothing::Octile, "DirectRay" => PathSmoothing::DirectRay });
+parse_policy!(GroupFormation { "Gather" => GroupFormation::Gather, "PreserveOffset" => GroupFormation::PreserveOffset });
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PathfindingDef {
+    pub heuristic: Heuristic,
+    pub path_smoothing: PathSmoothing,
+    pub group_formation: GroupFormation,
+    pub direction_tiebreak: bool,
+    pub turn_cost: u32,
+    pub gather_ray_steps: u16,
+    pub close_enough_radius: u16,
     /// Only entities bearing this tag may enter authored cells outside the playable boundary.
     pub outside_playable_tag: Option<crate::TagId>,
     /// Retry a failed corridor with search-local edge exclusions.
@@ -72,6 +101,13 @@ pub struct PathfindingDef {
 impl Default for PathfindingDef {
     fn default() -> Self {
         Self {
+            heuristic: Heuristic::Euclidean,
+            path_smoothing: PathSmoothing::Octile,
+            group_formation: GroupFormation::Gather,
+            direction_tiebreak: true,
+            turn_cost: 0,
+            gather_ray_steps: 6,
+            close_enough_radius: 3,
             outside_playable_tag: None,
             corridor_retry: false,
             passage_rules: Vec::new(),
@@ -158,6 +194,23 @@ impl Parse for UrgencySteps {
 pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
     let defaults = PathfindingDef::default();
     let result = PathfindingDef {
+        heuristic: reader.optional("Heuristic").unwrap_or(defaults.heuristic),
+        path_smoothing: reader
+            .optional("PathSmoothing")
+            .unwrap_or(defaults.path_smoothing),
+        group_formation: reader
+            .optional("GroupFormation")
+            .unwrap_or(defaults.group_formation),
+        direction_tiebreak: reader
+            .optional("DirectionTiebreak")
+            .unwrap_or(defaults.direction_tiebreak),
+        turn_cost: reader.optional("TurnCost").unwrap_or(defaults.turn_cost),
+        gather_ray_steps: reader
+            .optional("GatherRaySteps")
+            .unwrap_or(defaults.gather_ray_steps),
+        close_enough_radius: reader
+            .optional("CloseEnoughRadius")
+            .unwrap_or(defaults.close_enough_radius),
         outside_playable_tag: reader.optional("OutsidePlayableTag"),
         corridor_retry: reader.optional("CorridorRetry").unwrap_or(false),
         passage_rules: reader.optional("PassageRules").unwrap_or_default(),

@@ -282,6 +282,7 @@ impl Sim {
         }
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         if !append {
+            unit.arc = None;
             unit.straight = false;
             unit.projected_goal = None;
             if let Some(request) = unit.request.take() {
@@ -320,6 +321,7 @@ impl Sim {
             kind,
             index: 0,
             forward_yield_used: false,
+            near_yield_used: false,
         });
         let armed = self
             .weapons

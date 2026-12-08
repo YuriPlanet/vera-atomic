@@ -4,15 +4,18 @@
 mod air;
 mod combat;
 mod contact;
+mod corner_arc;
 mod formation;
 mod frame;
 mod hash;
 mod kinematics;
 mod motion;
+mod motion_arc;
 mod motion_commit;
 mod motion_reservation;
 mod motion_straight;
 mod motion_teleport;
+mod motion_wide_arc;
 mod occupancy;
 mod orders;
 mod path_cost;
@@ -139,6 +142,7 @@ struct Order {
     kind: OrderKind,
     index: usize,
     forward_yield_used: bool,
+    near_yield_used: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -171,6 +175,8 @@ struct ProjectedGoal {
 #[derive(Clone, Default)]
 struct Unit {
     path: route::Route,
+    arc: Option<corner_arc::ArcProgress>,
+    speed_fraction: i64,
     entry_heading: Option<u8>,
     straight: bool,
     projected_goal: Option<ProjectedGoal>,
@@ -282,7 +288,15 @@ enum MotionAction {
         facing: u16,
         reserve: bool,
         arrived: bool,
+        begin_arc: Option<corner_arc::ArcProgress>,
     },
+    ArcAdvance {
+        position: Position,
+        facing: u16,
+        progress: corner_arc::ArcProgress,
+        arrived: bool,
+    },
+    WideArc(motion_wide_arc::Traversal),
 }
 
 #[derive(Clone, Copy)]
@@ -569,7 +583,8 @@ impl Sim {
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
-        let projected = unit.projected_goal.take().is_some();
+        let had_arc = unit.arc.take().is_some();
+        let projected = unit.projected_goal.take().is_some() || had_arc;
         if unit.orders.is_empty() && unit.chase_destination.is_none() {
             return;
         }

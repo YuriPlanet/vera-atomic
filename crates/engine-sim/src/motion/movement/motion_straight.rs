@@ -297,13 +297,19 @@ impl Sim {
             }
         };
         self.movement.deltas.push(MotionDelta { entity, action });
+        let turn_left = match action {
+            MotionAction::Straight { facing, .. } => {
+                kinematics::remaining_turn(locomotor.turn_rate, current_facing, facing)
+            }
+            _ => 0,
+        };
         self.plan_residual(
             entity,
             action,
             current,
             speed,
             prop_speed,
-            (None, contact_exhausted),
+            (None, contact_exhausted, 0, 1_i64 << 32, turn_left),
         );
     }
 }

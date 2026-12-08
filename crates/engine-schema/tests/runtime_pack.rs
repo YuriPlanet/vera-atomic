@@ -46,7 +46,7 @@ fn assert_round_trip(name: &str, text: &str) {
         assert_eq!(
             original.rules.to_bytes(),
             loaded.rules.to_bytes(),
-            "{name}: V38 bytes"
+            "{name}: V39 bytes"
         );
         assert_eq!(
             original.rules.fingerprint(),

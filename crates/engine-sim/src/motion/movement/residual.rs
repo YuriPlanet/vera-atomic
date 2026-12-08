@@ -12,8 +12,80 @@ impl Sim {
         initial: Position,
         speed: i64,
         prop_speed: i128,
-        (spent_override, contact_exhausted): (Option<u128>, &mut bool),
+        (spent_override, contact_exhausted, path_skip, time_budget, turn_left): (
+            Option<u128>,
+            &mut bool,
+            usize,
+            i64,
+            u16,
+        ),
     ) {
+        if let MotionAction::Travel {
+            position,
+            facing,
+            arrived: true,
+            begin_arc: Some(progress),
+            ..
+        } = first
+        {
+            if facing != progress.curve.facing(progress.t) {
+                return;
+            }
+            let locomotor = self
+                .effective_ground_locomotor(entity)
+                .ok()
+                .flatten()
+                .and_then(|id| self.rules.locomotors.get(id.0 as usize));
+            if let Some(locomotor) = locomotor.filter(|l| l.carry_over_residual)
+                && speed > 0
+            {
+                let dx = i128::from(position.x.to_bits()) - i128::from(initial.x.to_bits());
+                let dy = i128::from(position.y.to_bits()) - i128::from(initial.y.to_bits());
+                let squared = (dx * dx + dy * dy) as u128;
+                let root = squared.isqrt();
+                let spent = spent_override.unwrap_or(root + u128::from(root * root != squared));
+                let used = (spent * time_budget.max(0) as u128).div_ceil(speed as u128);
+                let time_left = time_budget.saturating_sub(used.min(i64::MAX as u128) as i64);
+                let terrain = self
+                    .map
+                    .as_ref()
+                    .and_then(|map| map.cell(progress.cell))
+                    .map_or(0, |cell| {
+                        locomotor.speed_by_land[usize::from(cell.land_type)]
+                    });
+                let base = kinematics::terrain_speed(prop_speed, terrain, 1_i64 << 32);
+                let base = ((i128::from(base) * i128::from(locomotor.corner_speed_factor)) >> 32)
+                    .max(i128::from(base > 0)) as i64;
+                let left = ((i128::from(base) * i128::from(time_left)) >> 32) as i64;
+                if left > 0
+                    && let Some((action, remaining)) =
+                        self.plan_arc_step(entity, progress, left, turn_left)
+                {
+                    self.movement.deltas.push(MotionDelta { entity, action });
+                    let remaining_turn = match action {
+                        MotionAction::ArcAdvance { facing: next, .. } => {
+                            kinematics::remaining_turn(turn_left, facing, next)
+                        }
+                        _ => 0,
+                    };
+                    self.plan_residual(
+                        entity,
+                        action,
+                        position,
+                        left,
+                        prop_speed,
+                        (
+                            Some((left - remaining).max(0) as u128),
+                            contact_exhausted,
+                            path_skip,
+                            time_left,
+                            remaining_turn,
+                        ),
+                    );
+                }
+            }
+            return;
+        }
         let (from, at, facing, arrived, first_lease) = match first {
             MotionAction::Travel {
                 to,
@@ -21,8 +93,25 @@ impl Sim {
                 position,
                 facing,
                 arrived,
+                begin_arc: None,
                 ..
             } => (to, position, facing, arrived, lease),
+            MotionAction::ArcAdvance {
+                position,
+                facing,
+                progress,
+                arrived,
+            } => (
+                progress.cell,
+                position,
+                facing,
+                arrived,
+                CellLease {
+                    surface: engine_map::SurfaceId(0),
+                    cell: progress.cell,
+                    slot: SubSlot::Whole,
+                },
+            ),
             MotionAction::Straight {
                 to,
                 position,
@@ -63,7 +152,7 @@ impl Sim {
         {
             return;
         }
-        let Some(to) = unit.path.get(1).copied() else {
+        let Some(to) = unit.path.get(path_skip + 1).copied() else {
             return;
         };
         let ground = engine_map::SurfaceId(0);
@@ -95,8 +184,9 @@ impl Sim {
         let root = squared.isqrt();
         let spent = spent_override.unwrap_or(root + u128::from(root * root != squared));
         // Convert the first segment to used frame time before applying a new corner factor.
-        let one = 1_i128 << 32;
-        let used_time = ((spent as i128 * one) + i128::from(speed) - 1) / i128::from(speed);
+        let used_time =
+            ((spent as i128 * i128::from(time_budget)) + i128::from(speed) - 1) / i128::from(speed);
+        let time_left = (i128::from(time_budget) - used_time).max(0);
         let terrain_speed = self
             .map
             .as_ref()
@@ -111,7 +201,7 @@ impl Sim {
             terrain_speed,
             slope_factor,
         ));
-        let left = ((next_base * (one - used_time).max(0)) >> 32) as i64;
+        let left = ((next_base * time_left) >> 32) as i64;
         if left <= 0 {
             return;
         }
@@ -121,33 +211,7 @@ impl Sim {
             surface: first_lease.surface,
             cell: to,
         };
-        if !straight_segment && !self.rules.pathfinding.passage_rules.is_empty() {
-            let before = self.movement.passage_budget;
-            let mut remaining = before;
-            let from_node = engine_map::SurfaceNode {
-                surface: first_lease.surface,
-                cell: from,
-            };
-            let blocked = self.passage_cross_blocked(entity, from_node, next, &mut remaining);
-            self.movement.passage_budget = remaining;
-            self.movement.work.passage_checks += before - remaining;
-            match blocked {
-                Ok(false) => {}
-                Ok(true) => return,
-                Err(()) => {
-                    *contact_exhausted = true;
-                    return;
-                }
-            }
-        }
-        let previous = self.movement.anchors[entity.slot as usize]
-            .as_ref()
-            .expect("ground anchor")
-            .facing;
-        let used = (facing.wrapping_sub(previous) as i16 as i32)
-            .unsigned_abs()
-            .min(u32::from(locomotor.turn_rate));
-        let budget = locomotor.turn_rate - used as u16;
+        let budget = turn_left;
         let access = self.ground_access(entity);
         let next_lease = if shared {
             let Some(lease) = self.movement.reservations.select_lease(
@@ -167,7 +231,22 @@ impl Sim {
                 slot: SubSlot::Whole,
             }
         };
-        let target = slot_center(
+        let arc = if !shared
+            && !straight_segment
+            && locomotor.corner_arc != engine_schema::CornerArc::None
+            && !self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .is_some_and(|anchor| anchor.nonexclusive)
+        {
+            unit.path
+                .steps()
+                .nth(path_skip + 2)
+                .filter(|step| !step.via_link && step.node.surface == first_lease.surface)
+                .and_then(|step| corner_arc::candidate(from, to, step.node.cell, at))
+        } else {
+            None
+        };
+        let slot_target = slot_center(
             next_lease,
             if shared {
                 access.slots
@@ -176,6 +255,7 @@ impl Sim {
             },
         )
         .expect("valid slot");
+        let target = arc.map_or(slot_target, |progress| progress.curve.start);
         let desired = straight::facing(at, target);
         let (next_facing, next_speed, _) = kinematics::turn_and_speed(
             facing,
@@ -205,7 +285,7 @@ impl Sim {
         if !allows(from) {
             return;
         }
-        let (position, reached) = if shared && from.x != to.x && from.y != to.y {
+        let (position, reached) = if subcell_motion::needs_portal(at, target, from, to, shared) {
             let (position, reached, _) = subcell_motion::step(at, from, to, target, next_speed);
             (position, reached)
         } else {
@@ -229,6 +309,40 @@ impl Sim {
                 next_facing,
             ) {
                 return;
+            }
+        }
+        if !straight_segment && !self.rules.pathfinding.passage_rules.is_empty() {
+            let from_node = engine_map::SurfaceNode {
+                surface: first_lease.surface,
+                cell: from,
+            };
+            let before = self.movement.passage_budget;
+            let mut remaining = before;
+            let blocked = self.passage_cross_blocked(entity, from_node, next, &mut remaining);
+            self.movement.passage_budget = remaining;
+            self.movement.work.passage_checks += before - remaining;
+            match blocked {
+                Ok(false) => {}
+                Ok(true) if destination == from => {
+                    // Spend time inside the retained cell without reserving the blocked one.
+                    self.movement.deltas.push(MotionDelta {
+                        entity,
+                        action: MotionAction::Straight {
+                            from,
+                            to: from,
+                            position,
+                            facing: next_facing,
+                            arrived: false,
+                            crossed: [None; 2],
+                        },
+                    });
+                    return;
+                }
+                Ok(true) => return,
+                Err(()) => {
+                    *contact_exhausted = true;
+                    return;
+                }
             }
         }
         let action = if straight_segment {
@@ -383,8 +497,31 @@ impl Sim {
                 facing: next_facing,
                 reserve: true,
                 arrived: reached,
+                begin_arc: arc.filter(|_| reached),
             }
         };
         self.movement.deltas.push(MotionDelta { entity, action });
+        if matches!(
+            action,
+            MotionAction::Travel {
+                begin_arc: Some(_),
+                ..
+            }
+        ) {
+            self.plan_residual(
+                entity,
+                action,
+                at,
+                next_speed,
+                prop_speed,
+                (
+                    None,
+                    contact_exhausted,
+                    path_skip + 1,
+                    time_left as i64,
+                    kinematics::remaining_turn(turn_left, facing, next_facing),
+                ),
+            );
+        }
     }
 }

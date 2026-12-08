@@ -3,6 +3,37 @@
 
 use super::*;
 
+pub(super) const FULL_SPEED: i64 = 1_i64 << 32;
+
+/// Integrate the requested speed once per frame. The crawl floor keeps
+/// fixed-point decay finite as the last remaining distance approaches zero.
+pub(super) fn ground_speed_fraction(
+    locomotor: &engine_schema::LocomotorDef,
+    previous: i64,
+    current: Position,
+    goal: CellCoord,
+) -> i64 {
+    let mut target = FULL_SPEED;
+    if locomotor.slowdown_distance > 0 {
+        let goal = straight::center(goal);
+        let dx = u128::from(current.x.to_bits().abs_diff(goal.x.to_bits()));
+        let dy = u128::from(current.y.to_bits().abs_diff(goal.y.to_bits()));
+        let distance = (dx * dx).saturating_add(dy * dy).isqrt();
+        let slowdown = locomotor.slowdown_distance as u128;
+        if distance < slowdown {
+            target = ((distance << 32) / slowdown) as i64;
+            target = target.max(FULL_SPEED / 4);
+        }
+    }
+    if previous < target && locomotor.acceleration > 0 {
+        target.min(previous.saturating_add(locomotor.acceleration))
+    } else if previous > target && locomotor.deceleration > 0 {
+        target.max(previous.saturating_sub(locomotor.deceleration))
+    } else {
+        target
+    }
+}
+
 /// Apply terrain and the current grid transition before enforcing the frame cap.
 pub(super) fn terrain_speed(prop_speed: i128, terrain_factor: i64, slope_factor: i64) -> i64 {
     let terrain = (prop_speed * i128::from(terrain_factor)) >> 32;
@@ -71,6 +102,11 @@ pub(super) fn turn_and_speed(
     } else {
         (facing, None, remaining)
     }
+}
+
+pub(super) fn remaining_turn(budget: u16, before: u16, after: u16) -> u16 {
+    let used = (after.wrapping_sub(before) as i16 as i32).unsigned_abs();
+    budget.saturating_sub(used.min(u32::from(u16::MAX)) as u16)
 }
 
 /// Actual next grid transitions on the already installed path, excluding `to`.

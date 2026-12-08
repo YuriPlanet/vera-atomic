@@ -75,7 +75,12 @@ fn advance_until_ready(sim: &mut Sim, entity: EntityId, max: usize) {
         }
         sim.step(&[]).unwrap();
     }
-    panic!("unit did not finish its order in {max} frames");
+    panic!(
+        "unit did not finish its order in {max} frames: {:?}, {:?}, {:?}",
+        sim.position(entity),
+        sim.movement_status(entity),
+        sim.movement_diagnostics()
+    );
 }
 
 #[test]
@@ -253,7 +258,7 @@ fn smoothed_detour_replans_after_dynamic_blocker() {
 #[test]
 fn side_yield_is_allied_and_near_full_target_completes() {
     let ini = format!(
-        "[Pathfinding]\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\nBlockedNeighborPenalty=0\n{}",
+        "[Pathfinding]\nCloseEnoughRadius=0\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\nBlockedNeighborPenalty=0\n{}",
         BASE.replace("TurnRate=4096", "TurnRate=32768")
             .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
     );
@@ -293,7 +298,7 @@ fn side_yield_is_allied_and_near_full_target_completes() {
         .collect();
     sim.step(&fill).unwrap();
     advance_until_ready(&mut sim, requester, 160);
-    assert_eq!(sim.position(requester), Some(position(4, 2)));
+    assert_eq!(sim.position(requester).unwrap().cell_floor(), cell(4, 2));
     let stable = sim.position(requester);
     for _ in 0..20 {
         sim.step(&[]).unwrap();

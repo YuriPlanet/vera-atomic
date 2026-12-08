@@ -3,7 +3,10 @@
 
 //! Deterministic formation destination assignment.
 
+mod angular;
 mod blocked;
+mod connectivity;
+mod gather_ray;
 mod orders;
 mod preflight;
 mod surface;

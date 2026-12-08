@@ -105,7 +105,7 @@ impl Sim {
         true
     }
     /// Stop adjacent to an idle ally at the goal if it has no legal side exit.
-    pub(super) fn should_settle_near_goal(&self, entity: SlotHandle) -> bool {
+    pub(super) fn should_settle_near_goal(&self, entity: SlotHandle, blocked: SurfaceNode) -> bool {
         if self.rules.pathfinding.blocked_goal != engine_schema::BlockedGoal::Adjacent
             || !self.is_alive_slot(entity)
         {
@@ -135,11 +135,6 @@ impl Sim {
         else {
             return false;
         };
-        if Some(self.entities.positions[entity.slot as usize])
-            != subcell::slot_center(placement, self.ground_access(entity).slots)
-        {
-            return false;
-        }
         let current = placement.cell;
         let target = order.points[order.index];
         if order
@@ -148,20 +143,21 @@ impl Sim {
         {
             return false;
         }
-        let target_node = SurfaceNode {
-            surface: placement.surface,
-            cell: target,
-        };
-        if self
-            .movement
-            .select_lease_node(target_node, self.ground_access(entity), Some(entity), None)
-            .is_some()
-        {
-            return false;
-        }
         let dx = (i64::from(current.x) - i64::from(target.x)).abs();
         let dy = (i64::from(current.y) - i64::from(target.y)).abs();
-        if dx.max(dy) != 1 {
+        let distance = dx.max(dy);
+        let radius = i64::from(self.rules.pathfinding.close_enough_radius.max(1));
+        if distance == 0 || distance > radius || blocked.surface != placement.surface {
+            return false;
+        }
+        // A corner-side obstruction cannot stand in for the next route cell.
+        if (distance == 1 && blocked.cell != target)
+            || (!unit.straight
+                && unit
+                    .path
+                    .front_step()
+                    .is_none_or(|step| step.node != blocked))
+        {
             return false;
         }
         let Some(house) = self.owner_slot(entity) else {
@@ -178,10 +174,10 @@ impl Sim {
         else {
             return false;
         };
-        if !self.yield_step_open(map, entity, placement.node(), target_node, locomotor, true) {
+        if !self.yield_step_open(map, entity, placement.node(), blocked, locomotor, true) {
             return false;
         }
-        if target_node.surface.0 == 0 && self.movement.occupancy.is_footprint(target) {
+        if blocked.surface.0 == 0 && self.movement.occupancy.is_footprint(blocked.cell) {
             return false;
         }
         let stationary_ally = |owner: SlotHandle| {
@@ -194,9 +190,13 @@ impl Sim {
                 && self.movement.units.get(owner.slot).is_none_or(can_yield)
                 && self.can_relocate_topology(owner)
         };
+        if distance > 1 && unit.retries == 0 && unit.replans == 0 {
+            // Give the ordinary yield or detour one attempt before settling.
+            return false;
+        }
         let mut eligible = false;
         for blocker in self
-            .actual_ground_occupants_node(target_node)
+            .actual_ground_occupants_node(blocked)
             .into_iter()
             .flatten()
             .filter(|&owner| stationary_ally(owner))
@@ -211,6 +211,9 @@ impl Sim {
                 continue;
             };
             eligible = true;
+            if distance > 1 || order.near_yield_used {
+                continue;
+            }
             let heading_x = i64::from(target.x) - i64::from(current.x);
             let heading_y = i64::from(target.y) - i64::from(current.y);
             for (dx, dy) in [
@@ -226,16 +229,21 @@ impl Sim {
                 if i64::from(dx) * heading_y == i64::from(dy) * heading_x {
                     continue;
                 }
-                let Some((x, y)) = target.x.checked_add(dx).zip(target.y.checked_add(dy)) else {
+                let Some((x, y)) = blocked
+                    .cell
+                    .x
+                    .checked_add(dx)
+                    .zip(blocked.cell.y.checked_add(dy))
+                else {
                     continue;
                 };
                 let cell = CellCoord { x, y };
                 if self.yield_step_open(
                     map,
                     blocker,
-                    target_node,
+                    blocked,
                     SurfaceNode {
-                        surface: target_node.surface,
+                        surface: blocked.surface,
                         cell,
                     },
                     blocker_locomotor,
@@ -293,6 +301,19 @@ impl Sim {
             i64::from(to.cell.x) - i64::from(from.cell.x),
             i64::from(to.cell.y) - i64::from(from.cell.y),
         );
+        let near = self.movement.units.get(requester.slot).and_then(|unit| {
+            let order = unit.orders.front()?;
+            if order.kind != OrderKind::Move || unit.force_movement {
+                return None;
+            }
+            let goal = unit.effective_path_goal(order.points[order.index]);
+            let dx = (i64::from(from.cell.x) - i64::from(goal.x)).abs();
+            let dy = (i64::from(from.cell.y) - i64::from(goal.y)).abs();
+            (dx.max(dy) == 1).then_some(order.near_yield_used)
+        });
+        if near == Some(true) {
+            return false;
+        }
         let forward = self.movement.units.get(requester.slot).and_then(|unit| {
             let order = unit.orders.front()?;
             if order.kind != OrderKind::Move || unit.force_movement || blocked != to {
@@ -310,10 +331,22 @@ impl Sim {
                 y: blocked.cell.y.checked_add(dy)?,
             };
             let goal = unit.effective_path_goal(order.points[order.index]);
-            let permitted = !order.forward_yield_used && blocked.cell != goal && cell != goal;
+            let permitted =
+                near.is_none() && !order.forward_yield_used && blocked.cell != goal && cell != goal;
             Some((cell, permitted))
         });
-        self.request_yield(requester, blocked, forbidden, Some(direction), forward)
+        let awarded = self.request_yield(requester, blocked, forbidden, Some(direction), forward);
+        if near.is_some() && awarded {
+            self.movement
+                .units
+                .get_mut(requester.slot)
+                .expect("requester has a move")
+                .orders
+                .front_mut()
+                .expect("requester has an order")
+                .near_yield_used = true;
+        }
+        awarded
     }
 
     fn request_yield(
@@ -506,6 +539,7 @@ impl Sim {
             kind: OrderKind::YieldPending,
             index: 0,
             forward_yield_used: false,
+            near_yield_used: false,
         });
         unit.reserved = Some(lease);
         self.movement.active.set(i, true);
