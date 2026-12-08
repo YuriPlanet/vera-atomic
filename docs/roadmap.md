@@ -1,6 +1,14 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V40 / State Hash V52 / Replay V52**（S3-0c 沿用） · 更新于 2026 年 12 月 8 日。
+> **规则与回放格式** · **Rules V40 / State Hash V53 / Replay V53**（S3-0d） · 更新于 2026 年 12 月 8 日。
+
+## S3-0d 地面载具位移与朝向
+
+- 地面整格路径推进先选实际位移目标，再用当前位置至该目标的定点方向转向。偏离格心且 `MoveWhileTurningAngle=0` 的载具必须对准后才能推进。格内弧线只算一次，入弧与子格门户各自沿用原有占位和交接流程。
+- 回归通过移动命令建立原格占位和目标格预约，再注入 F9 描述的格心偏移。旧版在车头为 `49152` 时就斜移。修复后车头先转至 `45056` 且位置保持不动，朝向 `40960` 后每个推进步的两个位移分量同为负数且等长，最终停在目标格心。
+- 两套 500 帧 Replay V53 黄金的末帧为 `20423842fa511992`（`movement-lifecycle`）和 `f9fbb745a182a432`（`combat`）。默认、1、4、8 worker 与独立进程的录制结果逐字节相同。
+- Windows 和 Linux 的混战与迷雾场景分别运行 32 玩家 × 20,000 实体 × 500 帧，52 组哈希流按场景逐帧一致，末帧分别为 `534ee5880df66e9d` 和 `41c3493acb1f9879`；12 份黄金录像也与各自的固定值一致。 [规模回放产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48063035052)
+- 只读对照 `vera-mod-base` 的 `2b49b6823`。`src/sim/movement/track_process.rs` 的 `PaidSample::transform` 同时产出坐标与车身朝向，`src/sim/movement/track_host.rs` 提交位置，`src/app/presentation/render_pose.rs` 读取地面单位的车身朝向。Atomic 用当前位置和直线目标独立计算方向。验收覆盖偏离格心的推进、格心起步和连续弯道。 [沙盒驾驶手测](manual/03-movement-and-map.md#s3-0-sandbox)
 
 ## S3-0c 移动器速度与地面转向刻度
 

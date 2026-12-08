@@ -1,6 +1,6 @@
 # 原子化 INI 驱动 RTS 引擎：架构规格书、工程约束与执行蓝图
 
-> **规则与回放格式** · **Rules V40 / State Hash V52 / Replay V52**（S3-0b） · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
+> **规则与回放格式** · **Rules V40 / State Hash V53 / Replay V53**（S3-0d） · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
 
 > **项目初心**为服务喜欢红色警戒的 Mod 创作者。引擎用 Atomic 原生 INI 组合玩法，保留干脆的格网微操、只读二进制素材解码和外部 CnCNet 启动链。局内引擎面向 32 玩家与 2 万实体，Mod 作者通过高级 INI 标签和参数创作。
 
@@ -30,6 +30,8 @@ S3-T 沿用 V39 / V50 / V50。CnCNet 初始场景、运行规则和资源映射�
 S3-0b 的 Rules V40 记录 `CornerArcRadius`。`CellArc` 使用同一世界距离计算直向和斜向入出点。地面终点减速按 `Deceleration` 逐帧扣除速度比例，保持 Q32.32 积分与精确到格。State Hash 和 Replay 同步升至 V52，体素朝向取档继续由表现层负责。 [S3-0b 行为与验收范围](roadmap.md#s3-0b-载具行驶朝向与接地)
 
 S3-0c 在 INI 编译期换算移动器刻度。所有模式的 `Speed` 为 `(0, 100]`，飞行和弹道的 `MinSpeed` 为 `[0, 100]`，`100` 对应每逻辑帧 1 格。地面与瞬移 `TurnRate` 为 `[0, 128]`，每单位对应每帧 1/256 圈，`128` 可在一帧转向任意朝向。飞行和弹道的 `TurnRate` 继续使用 `[0, 1]` 的归一化系数，`SlowdownDistance` 与 `CornerArcRadius` 仍以格为单位。编译后的定点语义与 Rules V40 / State Hash V52 / Replay V52 一致。 [INI 迁移方法](manual/03-movement-and-map.md#locomotor-scales)
+
+S3-0d 的地面整格移动从当前位置朝向本次位移目标。目标为本格路径段的格心或下一条格内弧线的入点。共享子格的门户步进及起点等于目标的情形继续使用离散格方向。State Hash 与 Replay 升至 V53，规则编码沿用 V40。 [S3-0d 验收范围](roadmap.md#s3-0d-地面载具位移与朝向)
 
 迷雾的格网视野、实时目标授权与雷达规则由仿真求值。客户端只消费观察方快照，用表现配置决定遮罩颜色、边缘素材与雷达离线样式。敌方对象的亚帧显示位置须通过当前格网视野检查。客户端从已披露画面维护有界残影，观察方切换或视觉配置重载后重新建立记录。渲染纹理和残影只随客户端会话生存。 [规则入口](manual/02-entities-and-world.md#5-战争迷雾和雷达条件)
 

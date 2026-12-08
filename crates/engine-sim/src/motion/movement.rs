@@ -31,6 +31,8 @@ mod subcell_motion;
 #[cfg(test)]
 mod subcell_tests;
 mod surface_motion;
+#[cfg(test)]
+mod travel_facing_tests;
 mod yielding;
 
 use super::path_queue::PathQueue;

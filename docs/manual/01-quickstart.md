@@ -1,6 +1,6 @@
 # 01 · 上手、沙盒与规则分层
 
-> **适用格式** · Rules V40 / State Hash V52 / Replay V52 · 面向纯 INI 配置。
+> **适用格式** · Rules V40 / State Hash V53 / Replay V53 · 面向纯 INI 配置。
 
 VERA Atomic 是一个**纯局内 RTS 引擎**：Mod 作者无需编写 Rust、C++ 或任何脚本代码，所有单位、武器、技能、生产、寻路、界面与音画表现均通过纯 INI 声明与组合；局外大厅、选图和联机房间由外部 CnCNet 客户端承担。
 
