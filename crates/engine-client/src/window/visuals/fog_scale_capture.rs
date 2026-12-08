@@ -325,16 +325,16 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
             let mut csv = String::from(
                 "sample,snapshot_ns,scene_ns,fade_ns,geometry_ns,stable_fog_ns,stable_dynamic_upload_ns,stable_sprite_prepare_ns,stable_encode_ns,stable_submit_ns,stable_wait_ns,stable_complete_ns,changed_fog_ns,changed_dynamic_upload_ns,changed_sprite_prepare_ns,changed_encode_ns,changed_submit_ns,changed_wait_ns,changed_complete_ns\n",
             );
-            for i in 0..SAMPLES {
+            for (i, sample) in frontend.iter().enumerate() {
                 let a = profile.segments[i];
                 let b = changed.segments[i];
                 writeln!(
                     csv,
                     "{i},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
-                    frontend[i][0].as_nanos(),
-                    frontend[i][1].as_nanos(),
-                    frontend[i][2].as_nanos(),
-                    frontend[i][3].as_nanos(),
+                    sample[0].as_nanos(),
+                    sample[1].as_nanos(),
+                    sample[2].as_nanos(),
+                    sample[3].as_nanos(),
                     a.fog.as_nanos(),
                     a.dynamic_upload.as_nanos(),
                     a.sprite_prepare.as_nanos(),
