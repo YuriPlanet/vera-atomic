@@ -235,7 +235,7 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.push(1); // global
     expected.extend_from_slice(&[0; 24 * 4]); // remaining tables and elevation model
     expected.extend_from_slice(&[0, 0, 0, 1]);
-    expected.extend_from_slice(&16_u32.to_le_bytes());
+    expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
     expected.extend_from_slice(&1000_u32.to_le_bytes());

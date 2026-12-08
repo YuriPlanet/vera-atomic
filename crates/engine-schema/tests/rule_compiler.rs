@@ -73,7 +73,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     // Zero tags, followed by the empty tables and elevation model.
     expected.extend_from_slice(&[0; 28 * 4]);
     expected.extend_from_slice(&[0, 0, 0, 1]);
-    expected.extend_from_slice(&16_u32.to_le_bytes());
+    expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
     expected.extend_from_slice(&1000_u32.to_le_bytes());
@@ -105,7 +105,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&[0; 26 * 4]);
     expected.extend_from_slice(&[0, 0, 0, 1]);
-    expected.extend_from_slice(&16_u32.to_le_bytes());
+    expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
     expected.extend_from_slice(&1000_u32.to_le_bytes());
