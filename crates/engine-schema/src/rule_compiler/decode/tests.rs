@@ -1,0 +1,98 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Every explicit V38 discriminant must decode and re-encode without drift.
+use super::super::encode::Encode;
+use super::*;
+
+fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8])) {
+    let mut accepted = 0;
+    for variant in 0..=u8::MAX {
+        let mut input = vec![0; 256];
+        input[0] = variant;
+        prepare(variant, &mut input);
+        let mut reader = Decoder::new(&input);
+        if let Ok(value) = T::decode(&mut reader) {
+            accepted += 1;
+            let mut encoded = Vec::new();
+            value.encode(&mut encoded);
+            assert_eq!(encoded, input[..reader.offset], "discriminant {variant}");
+            for n in 0..reader.offset {
+                let mut truncated = Decoder::new(&input[..n]);
+                assert!(
+                    T::decode(&mut truncated).is_err(),
+                    "variant {variant}, length {n}"
+                );
+            }
+        }
+    }
+    assert_eq!(accepted, expected);
+}
+
+#[test]
+fn explicit_variants_roundtrip_and_reject_truncation() {
+    check_variants::<AreaShape>(5, |_, _| {});
+    check_variants::<RouteCycleSource>(2, |_, _| {});
+    check_variants::<ActorSelector>(14, |_, _| {});
+    check_variants::<EventOp>(25, |v, bytes| {
+        if v == 5 {
+            bytes[1] = 1;
+        }
+    });
+    check_variants::<ConditionOp>(10, |_, _| {});
+    check_variants::<EffectOp>(47, |v, bytes| {
+        if [22, 23, 24, 26, 66].contains(&v) {
+            bytes[6] = 1;
+        }
+        if v == 6 {
+            bytes[11] = 1;
+        }
+        if v == 61 {
+            bytes[10] = 1;
+        }
+    });
+    check_variants::<ValueInput>(3, |_, _| {});
+    check_variants::<ValueOp>(20, |_, _| {});
+    check_variants::<SourceOp>(1, |_, _| {});
+    check_variants::<CellResourceFilter>(4, |_, _| {});
+}
+
+#[test]
+fn forged_structural_values_are_rejected_after_reference_checks() {
+    let compiled = crate::compile_ini(
+        "test.ini",
+        "[Entity:E]\nAbilities=A\n[Ability:A]\nTriggerMode=Active\n",
+    )
+    .unwrap();
+    let base = (*compiled.rules).clone();
+    let mut altered = base.clone();
+    altered.abilities[0].burst = 0;
+    assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
+    altered = base.clone();
+    altered.entities[0].abilities.push(AbilityId(0));
+    assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
+    altered = base.clone();
+    altered.search_areas.push(SearchAreaDef {
+        priority_profile: Some(u32::MAX),
+        ..SearchAreaDef::default()
+    });
+    assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
+    altered = base;
+    altered.value_exprs.push(ValueExprDef {
+        ops: vec![ValueOp::Add],
+    });
+    assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
+}
+
+#[test]
+fn rejects_duplicate_warhead_entries_and_impossible_sequence_lengths() {
+    let compiled =
+        crate::compile_ini("armor.ini", "[Armor:A]\n[Warhead:W]\nVerses=A(1)\n").unwrap();
+    let mut forged = (*compiled.rules).clone();
+    let first = forged.warheads[0].verses[0];
+    forged.warheads[0].verses.push(first);
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+    let bytes = 100_u32.to_le_bytes();
+    assert!(Vec::<EntityDef>::decode(&mut Decoder::new(&bytes)).is_err());
+    assert!(Vec::<CounterId>::decode(&mut Decoder::new(&bytes)).is_err());
+}

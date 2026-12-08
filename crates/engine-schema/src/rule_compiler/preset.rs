@@ -5,6 +5,9 @@ use super::parse::{Fixed, Index, Parse};
 use super::{Diagnostic, Field, Section, SourceLocation};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod library;
+pub(crate) use library::validate_library;
+
 type Sections = BTreeMap<(String, String), Section>;
 type ParsedArguments<'a> = Vec<(&'a str, Option<&'a str>)>;
 const META: &[&str] = &["Preset", "PresetSection", "PresetBinding", "PresetCompat"];
@@ -13,6 +16,7 @@ const HOST_KINDS: &[&str] = &["Entity", "Ability", "Effect", "Locomotor"];
 struct Definitions {
     sections: Sections,
     host_kinds: BTreeMap<(String, String), Vec<String>>,
+    private_templates: BTreeMap<String, bool>,
 }
 
 fn fail(errors: &mut Vec<Diagnostic>, loc: &SourceLocation, message: impl Into<String>) {
@@ -401,10 +405,32 @@ fn apply(
                     {
                         set_default_scalar(existing, "AutoNameTag", auto_name_tag.clone());
                     }
+                    if ensure
+                        && matches!(kind.as_str(), "Tag" | "UiSlot")
+                        && defs
+                            .private_templates
+                            .get(template)
+                            .copied()
+                            .unwrap_or(true)
+                    {
+                        existing.externally_bindable.get_or_insert(true);
+                    }
                 } else {
                     sections.insert(
                         key,
                         Section {
+                            externally_bindable: (ensure
+                                && matches!(kind.as_str(), "Tag" | "UiSlot")
+                                && defs
+                                    .private_templates
+                                    .get(template)
+                                    .copied()
+                                    .unwrap_or(true))
+                            .then_some(true),
+                            private_to_preset_pack: defs
+                                .private_templates
+                                .get(template)
+                                .is_some_and(|public| !public),
                             kind,
                             name,
                             fields,
@@ -480,7 +506,11 @@ fn apply(
     }
 }
 
-pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
+pub(super) fn expand(
+    sections: &mut Sections,
+    errors: &mut Vec<Diagnostic>,
+    private_templates: &BTreeMap<String, bool>,
+) {
     let mut defs = Sections::new();
     let meta: Vec<_> = sections
         .keys()
@@ -521,6 +551,7 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
     let defs = Definitions {
         sections: defs,
         host_kinds,
+        private_templates: private_templates.clone(),
     };
     let hosts: Vec<_> = sections
         .values()

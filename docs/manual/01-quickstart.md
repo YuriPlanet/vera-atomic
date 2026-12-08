@@ -1,6 +1,6 @@
 # 01 · 上手、沙盒与规则分层
 
-> **适用版本（V1-1B）**：Rules V38 / State Hash V49 / Replay V49 · 仅面向纯 INI 配置（零编程语言要求）。
+> **适用版本（V1-2）**：Rules V38 / State Hash V49 / Replay V49 · 仅面向纯 INI 配置（零编程语言要求）。
 
 VERA Atomic 是一个**纯局内 RTS 引擎**：Mod 作者无需编写 Rust、C++ 或任何脚本代码，所有单位、武器、技能、生产、寻路、界面与音画表现均通过纯 INI 声明与组合；局外大厅、选图和联机房间由外部 CnCNet 客户端承担。
 
@@ -33,7 +33,35 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 
 - 默认录像保存至 `target/manual-recordings/`，拒绝覆盖已有文件；`-RecordingPath` 的父目录须已存在。
 - 校验复用相同的场景目录、`-Scene` 覆盖与素材目录。如果局内按 `F5` 热重载修改了玩法规则或 AI，对局与录像会从新规则重开，校验时须使用最终生效的配置。
-- 直接调用 `vera-client` 时可用覆盖参数：`--scenario NAME|DIR`、`--assets DIR`、`--map PATH`、`--scene PATH`、`--rules PATH`、`--sidebar PATH`、`--ui-layout PATH`、`--visuals PATH`、`--audio PATH`、`--strings PATH`、`--csf PATH`、`--ai PATH`、`--hotkeys PATH`、`--record PATH`、`--frames N`、`--tps 15|20|30|60`、`--mute`、`--right-click-orders`、`--subframe-interpolation`（默认关闭，开启后在现有重绘节奏下插值逻辑帧；不会提高重绘频率）。
+- 直接调用 `vera-client` 时可用覆盖参数：`--scenario NAME|DIR`、`--assets DIR`、`--map PATH`、`--scene PATH`、`--rules PATH`、可重复的 `--presets PATH`、`--sidebar PATH`、`--ui-layout PATH`、`--visuals PATH`、`--audio PATH`、`--strings PATH`、`--csf PATH`、`--ai PATH`、`--hotkeys PATH`、`--record PATH`、`--frames N`、`--tps 15|20|30|60`、`--mute`、`--right-click-orders`、`--subframe-interpolation`（默认关闭，开启后在现有重绘节奏下插值逻辑帧；不会提高重绘频率）。
+
+### 规则包与预设库
+
+`PresetPack` 是可挂载的预设库，`RuntimeRules` 是已经完成编译、可直接用于对局的规则。以下命令从仓库根目录运行，使用无窗口构建；`--presets` 可重复，并按给定顺序挂载。预设来源可以是 Atomic 预设 INI 或已导出的 `PresetPack`。
+
+预设生成的内部名称默认不作为外部绑定公开。需要供场景或表现配置引用的共享名称，只可在 `PresetSection` 同时声明 `PublicName=yes`、`Ensure=yes` 和 `Kind=Tag` 或 `Kind=UiSlot`；具体用法见 [07 · 预设手册](07-presets-cookbook.md)。
+
+```powershell
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export preset crates/engine-client/tests/fixtures/vrules-equivalence/library.ini target/example-presets.vrules
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export rules --rules crates/engine-client/tests/fixtures/vrules-equivalence/rules.ini --presets target/example-presets.vrules target/example-rules.vrules
+
+# 可执行的公开绑定示例：复用沙盒地图与独立的纯 INI 场景
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export rules --rules crates/engine-client/tests/fixtures/vrules-cli-demo/rules.ini target/example-scene.vrules
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- record --scenario crates/engine-client/tests/fixtures/vrules-cli-demo target/example.vareplay 30 --map crates/engine-client/scenarios/yr-sandbox/yrsandbox.map --rules target/example-scene.vrules
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- verify --scenario crates/engine-client/tests/fixtures/vrules-cli-demo target/example.vareplay --map crates/engine-client/scenarios/yr-sandbox/yrsandbox.map --rules target/example-scene.vrules
+
+# 为混战规模矩阵导出匹配规则，再交给同一 profile 读取
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export scale m54-mixed-1-off target/m54.vrules
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- bench m2-scale m54-mixed-1-off target/m54-hashes.txt --rules target/m54.vrules
+```
+
+运行规则默认只保留对应规则节中显式声明 `@PublicBinding=yes` 的外部绑定名称，以及预设明确公开的共享 Tag/UiSlot；`export rules` 可加 `--strip-all` 完全去除名称，此时使用名称的场景、视觉、音频或 AI 配置不能解析，需使用支持数字 ID 的入口。`RuntimeRules` 已经包含编译后的规则，不能再与 `--presets` 一起挂载。窗口客户端的 `F5` 会重新读取规则包和每个预设库，按现有候选配置验证流程决定是否重开对局。
+
+规模矩阵需要按名称绑定它所用的实体、技能和计数器，`export scale` 仅导出这些绑定，不接受 `--strip-all`；不带绑定的运行规则包无法用于该入口。
+
+窗口输入配置对照：`vera-mod-base` 的 `src/app/input/keyboard.rs` 调用 `src/app/persistence/keyboard.rs` 重新读取用户键位；本批验收规则来源读取、重载失败保留现有会话，以及场景和视觉绑定解析。
+
+检查器对照：`vera-mod-base` 的 `src/app/debug_tools.rs` 控制局内事件记录，`src/app/telemetry_capture.rs` 读取选中对象的类型与近期事件。Atomic 验收公开绑定按类型、名称和 ID 显示；已剥离的内部名称仅显示类型和 ID，没有来源位置时不显示虚构文件或行号。
 
 ### 沙盒场景布局与内置对照
 
@@ -94,7 +122,7 @@ combat=rules/combat.ini
 
 | 按键 | 功能说明 |
 | :--- | :--- |
-| **`F3`** | 切换**只读因果检查器**：选中实体查看其当前标签、实体计数器、活动 `Status` 与有效修饰器倍率；清空选区查看全局/阵营事件、胜负结算。用 `Page Up` / `Page Down` 翻页，`F` 为帧号、`B` 为事件桶编号，条目附带 INI 节名与行号（关闭时零分配、零哈希影响；单帧最多记录 2,048 条）。 |
+| **`F3`** | 切换**只读因果检查器**：选中实体查看其当前标签、实体计数器、活动 `Status` 与有效修饰器倍率；清空选区查看全局/阵营事件、胜负结算。用 `Page Up` / `Page Down` 翻页，`F` 为帧号、`B` 为事件桶编号，明文来源条目附带 INI 节名与行号，规则包只显示公开名称或数字 ID（关闭时零分配、零哈希影响；单帧最多记录 2,048 条）。 |
 | **`F5`** | **沙盒热重载**：重新校验所有配置。若只改了视觉、侧栏、音频、字符串或键位，**保留当前帧与录像**继续；若改了玩法规则或 AI，则从初始场景重开对局；候选配置有语法/引用错误时显示诊断并保留当前对局，按 `Esc` 关闭诊断。修改 `scene.ini` 或 `.map` 需重启客户端。 |
 | **`F6` / `F7`** | 降低 / 提高客户端播放速度（仅改变墙钟节拍，若开启 `--subframe-interpolation` 也影响亚帧插值，不改变 15 TPS 逻辑基准与 `state_hash`）。 |
 | **`Esc`** | 取消当前选中/指令模式，或打开局内暂停覆盖层。 |

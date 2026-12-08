@@ -248,3 +248,72 @@ fn adding_default_csf_keeps_the_already_read_rules_snapshot() {
     assert!(files.rules == Some(expected));
     assert_eq!(files.csf.unwrap().get("UI:Lab"), Some("Game"));
 }
+
+#[test]
+fn reload_reads_runtime_and_preset_packages_as_snapshots() {
+    use engine_schema::vrules::{StripMode, export_runtime_rules};
+
+    let dir = TempDir::new();
+    let ini = dir.0.join("rules.ini");
+    let runtime = dir.0.join("rules.vrules");
+    fs::write(&ini, "[Entity:Before]\n@PublicBinding=yes\n").unwrap();
+    let layer = RuleLayerFile::read(&ini).unwrap();
+    let first = compile_demo_rules(Some(&layer)).unwrap();
+    fs::write(
+        &runtime,
+        export_runtime_rules(&first, StripMode::Bindings).unwrap(),
+    )
+    .unwrap();
+    let paths = ConfigPaths {
+        rules: Some(runtime.clone()),
+        ..Default::default()
+    };
+    let accepted = paths.read().unwrap();
+    fs::write(&ini, "[Entity:After]\n@PublicBinding=yes\n").unwrap();
+    let layer = RuleLayerFile::read(&ini).unwrap();
+    let second = compile_demo_rules(Some(&layer)).unwrap();
+    fs::write(
+        &runtime,
+        export_runtime_rules(&second, StripMode::Bindings).unwrap(),
+    )
+    .unwrap();
+    assert!(paths.read().unwrap().rules != accepted.rules);
+    assert!(
+        compile_demo_rules(accepted.rules.as_ref())
+            .unwrap()
+            .symbols
+            .template("Before")
+            .is_some()
+    );
+    fs::write(&runtime, b"broken").unwrap();
+    assert!(paths.read().is_err());
+    assert!(
+        compile_demo_rules(accepted.rules.as_ref())
+            .unwrap()
+            .symbols
+            .template("Before")
+            .is_some()
+    );
+
+    let preset = dir.0.join("library.vrules");
+    let library = include_str!("../../../tests/fixtures/vrules-equivalence/library.ini");
+    let pack = engine_schema::vrules::compile_preset_library(&[engine_schema::IniLayer {
+        name: "library.ini",
+        text: library,
+    }])
+    .unwrap();
+    fs::write(
+        &preset,
+        engine_schema::vrules::export_preset_pack(&pack).unwrap(),
+    )
+    .unwrap();
+    let paths = ConfigPaths {
+        rules: Some(ini),
+        presets: vec![preset.clone()],
+        ..Default::default()
+    };
+    let accepted = paths.read().unwrap();
+    fs::write(&preset, b"broken").unwrap();
+    assert!(paths.read().is_err());
+    assert!(compile_demo_rules(accepted.rules.as_ref()).is_ok());
+}

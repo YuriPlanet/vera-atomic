@@ -241,7 +241,14 @@ impl SceneFile {
             let section = format!("Spawn:{}", spawn.name);
             let template = symbols
                 .template(&spawn.template)
-                .ok_or_else(|| invalid(&self.source, &section, spawn.line, "unknown Template"))?;
+                .ok_or_else(|| {
+                    let message = if symbols.iter().next().is_none() {
+                        "Template requires binding symbols; rules have none (for example, RuntimeRules exported with --strip-all)"
+                    } else {
+                        "unknown Template"
+                    };
+                    invalid(&self.source, &section, spawn.line, message)
+                })?;
             if rules.templates()[template.0 as usize].occupancy == CellOccupancy::Exclusive
                 && !occupied.insert((spawn.surface_id, spawn.cell))
             {

@@ -1,0 +1,243 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Definitions with hand-written V38 layouts.
+use super::super::terrain::{LandType, LandTypeMask, SurfaceMask};
+use super::*;
+
+impl Decode for LandTypeMask {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let value = u16::decode(r)?;
+        if value & !LandTypeMask::ALL.0 != 0 {
+            return Err("invalid land type mask");
+        }
+        Ok(Self(value))
+    }
+}
+impl Decode for SurfaceMask {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let value = u8::decode(r)?;
+        if value & !7 != 0 {
+            return Err("invalid surface mask");
+        }
+        Ok(Self(value))
+    }
+}
+impl Decode for TransformInherit {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        {
+            let flags = u16::decode(r)?;
+            if flags & !1 != 0 {
+                return Err("invalid inheritance flags");
+            }
+            Ok(Self(flags))
+        }
+    }
+}
+impl Decode for TriggerMode {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            1 => Ok(Self::ACTIVE),
+            2 => Ok(Self::AUTO),
+            3 => Ok(Self::ACTIVE | Self::AUTO),
+            _ => Err("invalid trigger mode"),
+        }
+    }
+}
+impl Decode for ModifierKind {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::WeaponDamage),
+            1 => Ok(Self::DamageTaken),
+            2 => Ok(Self::MoveSpeed),
+            3 => Ok(Self::AttackSpeed),
+            4 => Ok(Self::Range),
+            5 => Ok(Self::BuildSpeed),
+            6 => Ok(Self::RechargeSpeed),
+            _ => Err("invalid modifier"),
+        }
+    }
+}
+impl Decode for CellSelector {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        if r.bytes.get(r.offset) == Some(&255) {
+            r.take(1)?;
+            Ok(Self::TargetCell)
+        } else {
+            Ok(Self::Actor(Decode::decode(r)?))
+        }
+    }
+}
+impl Decode for OccupiedSurfacePolicy {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Reject),
+            1 => Ok(Self::Destroy),
+            _ => Err("invalid surface policy"),
+        }
+    }
+}
+impl Decode for EntityDef {
+    const MIN_SIZE: usize = 16;
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let occupancy = Decode::decode(r)?;
+        let route_cycle = Decode::decode(r)?;
+        let tags = Decode::decode(r)?;
+        let max_hp = Decode::decode(r)?;
+        let locomotor = Decode::decode(r)?;
+        let events = Decode::decode(r)?;
+        let counters = Decode::decode(r)?;
+        let abilities = Decode::decode(r)?;
+        let ui_bindings = Decode::decode(r)?;
+        let armor = Decode::decode(r)?;
+        let statuses = Decode::decode(r)?;
+        let container_capacity = Decode::decode(r)?;
+        let attachment_offset = Decode::decode(r)?;
+        let footprint = Decode::decode(r)?;
+        let footprint_surfaces = Decode::decode(r)?;
+        let blueprint = Decode::decode(r)?;
+        let visibility_hidden_tag = Decode::decode(r)?;
+        let visibility_detector_tag = Decode::decode(r)?;
+        let visibility_detector_area = Decode::decode(r)?;
+        let collision_height = Decode::decode(r)?;
+        let sub_cell_slots = Decode::decode(r)?;
+        let vision_radius = Decode::decode(r)?;
+        Ok(Self {
+            occupancy,
+            route_cycle,
+            tags,
+            max_hp,
+            locomotor,
+            events,
+            counters,
+            abilities,
+            ui_bindings,
+            armor,
+            statuses,
+            container_capacity,
+            attachment_offset,
+            footprint,
+            footprint_surfaces,
+            blueprint,
+            visibility_hidden_tag,
+            visibility_detector_tag,
+            visibility_detector_area,
+            collision_height,
+            sub_cell_slots,
+            vision_radius,
+            ..Default::default()
+        })
+    }
+}
+impl Decode for AreaPriorityDef {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        Ok(Self {
+            templates: Decode::decode(r)?,
+            tags: Decode::decode(r)?,
+        })
+    }
+}
+impl Decode for UiSlotDef {
+    const MIN_SIZE: usize = 0;
+    fn decode(_r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        Ok(Self {})
+    }
+}
+impl Decode for SurfacePoint {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        Ok(Self {
+            x: Decode::decode(r)?,
+            y: Decode::decode(r)?,
+            surface_id: Decode::decode(r)?,
+        })
+    }
+}
+impl Decode for SurfaceSpanDef {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let surface_id = Decode::decode(r)?;
+        let from = Decode::decode(r)?;
+        let to = Decode::decode(r)?;
+        let height = Decode::decode(r)?;
+        let land_type = match u8::decode(r)? {
+            0 => LandType::Clear,
+            1 => LandType::Road,
+            2 => LandType::Rough,
+            3 => LandType::Water,
+            4 => LandType::Beach,
+            5 => LandType::Rock,
+            6 => LandType::Cliff,
+            7 => LandType::Ice,
+            8 => LandType::Paving,
+            _ => return Err("invalid land type"),
+        };
+        Ok(Self {
+            surface_id,
+            from,
+            to,
+            height,
+            land_type,
+        })
+    }
+}
+impl Decode for FogMode {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::ShroudAndFog),
+            1 => Ok(Self::ShroudOnly),
+            2 => Ok(Self::FogOnly),
+            _ => Err("invalid fog mode"),
+        }
+    }
+}
+impl Decode for FogOfWarDef {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        Ok(Self {
+            enabled: Decode::decode(r)?,
+            mode: Decode::decode(r)?,
+            share_alliance_vision: Decode::decode(r)?,
+            radar_condition: Decode::decode(r)?,
+        })
+    }
+}
+impl Decode for PassageRelation {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Any),
+            1 => Ok(Self::SameHouse),
+            2 => Ok(Self::Ally),
+            3 => Ok(Self::Enemy),
+            _ => Err("invalid passage relation"),
+        }
+    }
+}
+impl Decode for PassageVisibility {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Any),
+            1 => Ok(Self::Visible),
+            2 => Ok(Self::Hidden),
+            _ => Err("invalid passage visibility"),
+        }
+    }
+}
+impl Decode for PassageDecision {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Block),
+            1 => Ok(Self::Cost(Decode::decode(r)?)),
+            2 => Ok(Self::Prospective(Decode::decode(r)?)),
+            _ => Err("invalid passage decision"),
+        }
+    }
+}
+impl Decode for PassageRule {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        Ok(Self {
+            mover_tag: Decode::decode(r)?,
+            occupant_tag: Decode::decode(r)?,
+            relation: Decode::decode(r)?,
+            visibility: Decode::decode(r)?,
+            decision: Decode::decode(r)?,
+        })
+    }
+}

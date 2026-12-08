@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub mod ini_text;
 mod rule_compiler;
 mod rule_sources;
+pub mod vrules;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
@@ -179,7 +180,7 @@ impl Rules {
     pub fn fingerprint(&self) -> u64 {
         Self::hash_bytes(&self.to_bytes())
     }
-    fn hash_bytes(bytes: &[u8]) -> u64 {
+    pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
         bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
         })

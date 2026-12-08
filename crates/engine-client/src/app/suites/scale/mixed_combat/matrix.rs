@@ -11,6 +11,7 @@ pub(in crate::app::suites::scale) fn run_matrix(
     workers: usize,
     observed: bool,
     serial_weapons: bool,
+    compilation: Option<engine_schema::Compilation>,
 ) -> Result<(), Box<dyn Error>> {
     let layout = Layout {
         houses: MAX_PLAYERS as usize,
@@ -20,13 +21,14 @@ pub(in crate::app::suites::scale) fn run_matrix(
         reserve: 33,
         frames: FRAMES,
     };
-    let mut result = battlefield(
+    let mut result = battlefield_with_rules(
         layout,
         observed,
         Some(output),
         fog.then_some(workers),
         Some(workers),
         serial_weapons,
+        compilation,
     )?;
     if result.path_requests == 0
         || result.search_batches == 0

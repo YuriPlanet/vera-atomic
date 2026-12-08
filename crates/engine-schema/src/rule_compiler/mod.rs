@@ -5,16 +5,18 @@
 mod cell_placement;
 mod cell_query;
 mod compile;
+mod decode;
+pub(crate) use decode::decode_tables;
 mod cycles;
 mod elevation;
 mod encode;
 mod fog;
 mod navigation;
 mod ops;
-mod parse;
+pub(crate) mod parse;
 mod passage;
 mod pathfinding;
-mod preset;
+pub(crate) mod preset;
 mod schema;
 mod terrain;
 mod tile_resource;
@@ -41,15 +43,17 @@ pub struct IniLayer<'a> {
     pub text: &'a str,
 }
 #[derive(Clone, Debug)]
-pub(super) struct Field {
+pub(crate) struct Field {
     pub value: String,
     pub location: SourceLocation,
     pub layer: usize,
 }
 #[derive(Clone, Debug)]
-pub(super) struct Section {
+pub(crate) struct Section {
     pub kind: String,
     pub name: String,
+    pub externally_bindable: Option<bool>,
+    pub private_to_preset_pack: bool,
     pub location: SourceLocation,
     pub fields: BTreeMap<String, Field>,
 }
@@ -58,6 +62,10 @@ pub struct Symbol {
     pub kind: Kind,
     pub id: u32,
     pub name: String,
+    /// Whether presentation and scenario configuration may bind this name.
+    pub externally_bindable: bool,
+    /// The symbol is an anonymous implementation detail of a mounted preset pack.
+    pub private_to_preset_pack: bool,
     pub location: SourceLocation,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -103,7 +111,25 @@ pub(crate) fn threat_sources_fingerprint(t: &TypedTables) -> u64 {
 }
 type SectionKey = (String, String);
 type Sections = BTreeMap<SectionKey, Section>;
-pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnostic>) {
+pub(crate) fn valid_rule_kind(kind: &str) -> bool {
+    schema::kind(kind).is_some() || kind == "EntityDefaults"
+}
+pub(crate) fn externally_bindable_kind(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Tag
+            | Kind::Counter
+            | Kind::Entity
+            | Kind::Condition
+            | Kind::Ability
+            | Kind::UiButton
+            | Kind::UiSlot
+            | Kind::Warhead
+            | Kind::Status
+            | Kind::TileResource
+    )
+}
+pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let mut sections: BTreeMap<(String, String), Section> = BTreeMap::new();
     for (layer_index, layer) in layers.iter().enumerate() {
@@ -173,6 +199,8 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                 sections.entry(id.clone()).or_insert_with(|| Section {
                     kind: kind.into(),
                     name: name.into(),
+                    externally_bindable: None,
+                    private_to_preset_pack: false,
                     location: SourceLocation {
                         source: layer.name.into(),
                         section: inner.into(),
@@ -229,6 +257,12 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
     (sections, errors)
 }
 pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagnostic>> {
+    compile_layers_with_private_templates(layers, &BTreeMap::new())
+}
+pub(crate) fn compile_layers_with_private_templates(
+    layers: &[IniLayer<'_>],
+    private_templates: &BTreeMap<String, bool>,
+) -> Result<Compilation, Vec<Diagnostic>> {
     let layers: Vec<_> = std::iter::once(IniLayer {
         name: "<built-in presets>",
         text: include_str!("presets.ini"),
@@ -236,7 +270,35 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
     .chain(layers.iter().copied())
     .collect();
     let (mut sections, mut errors) = load_sections(&layers);
-    preset::expand(&mut sections, &mut errors);
+    for section in sections.values_mut() {
+        let Some(field) = section.fields.remove("@PublicBinding") else {
+            continue;
+        };
+        if !schema::kind(&section.kind).is_some_and(externally_bindable_kind) {
+            errors.push(error(
+                &field.location.source,
+                &field.location.section,
+                field.location.line,
+                "@PublicBinding is unsupported for this rule kind",
+            ));
+            continue;
+        }
+        match field.value.as_str() {
+            "yes" => {
+                section.externally_bindable = Some(true);
+            }
+            "no" => {
+                section.externally_bindable = Some(false);
+            }
+            _ => errors.push(error(
+                &field.location.source,
+                &field.location.section,
+                field.location.line,
+                "@PublicBinding must be yes or no",
+            )),
+        }
+    }
+    preset::expand(&mut sections, &mut errors, private_templates);
     let mut index = parse::Index::default();
     let default_auto_tag = sections
         .remove(&("EntityDefaults".into(), "Global".into()))
@@ -251,9 +313,16 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
         let entities: Vec<_> = sections
             .values()
             .filter(|s| s.kind == "Entity")
-            .map(|s| (s.name.clone(), s.location.clone()))
+            .map(|s| {
+                (
+                    s.name.clone(),
+                    s.location.clone(),
+                    s.externally_bindable,
+                    s.private_to_preset_pack,
+                )
+            })
             .collect();
-        for (name, location) in entities {
+        for (name, location, externally_bindable, private_to_preset_pack) in entities {
             if let Some(tag) = sections.get(&("Tag".into(), name.clone())) {
                 errors.push(error(
                     &tag.location.source,
@@ -270,6 +339,8 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
                 .or_insert_with(|| Section {
                     kind: "Tag".into(),
                     name: name.clone(),
+                    externally_bindable,
+                    private_to_preset_pack,
                     location: location.clone(),
                     fields: BTreeMap::new(),
                 });

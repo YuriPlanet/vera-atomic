@@ -19,6 +19,7 @@ pub(crate) fn run(
     let mut name = None;
     let mut assets = None;
     let mut overrides = Vec::new();
+    let mut presets = Vec::new();
     let mut positional = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -33,6 +34,7 @@ pub(crate) fn run(
                         return Err(io::Error::other("duplicate --scenario").into());
                     }
                 }
+                "--presets" => presets.push(PathBuf::from(value)),
                 "--assets" => {
                     if assets.replace(PathBuf::from(value)).is_some() {
                         return Err(io::Error::other("duplicate --assets").into());
@@ -91,8 +93,11 @@ pub(crate) fn run(
     let rules = paths
         .rules
         .as_deref()
-        .map(RuleLayerFile::read)
+        .map(|path| RuleLayerFile::read_with_presets(path, &presets))
         .transpose()?;
+    if !presets.is_empty() && rules.is_none() {
+        return Err("--presets requires a rules INI".into());
+    }
     let map_path = paths.map.as_deref().ok_or("missing map")?;
     if operation == RunMode::Verify {
         use crate::app::session::compile_demo_rules;

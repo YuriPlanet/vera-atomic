@@ -29,6 +29,88 @@ fn symbol_index_follows_new_source_locations_after_reload() {
 }
 
 #[test]
+fn stripped_runtime_symbols_show_public_labels_without_false_source_locations() {
+    use engine_schema::vrules::{StripMode, export_runtime_rules, read_runtime_rules};
+
+    let input = "[Entity:PublicScout]\n@PublicBinding=yes\nCounters=PrivateCounter\n\
+[Counter:PrivateCounter]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n";
+    let compiled = engine_schema::compile_ini("private.ini", input).unwrap();
+    let entity = compiled.symbols.template("PublicScout").unwrap().0;
+    let counter = compiled.symbols.counter("PrivateCounter").unwrap().0;
+    let bytes = export_runtime_rules(&compiled, StripMode::Bindings).unwrap();
+    let loaded = read_runtime_rules(&bytes).unwrap();
+    let inspector = Inspector::new(&loaded.symbols);
+    let symbols = inspector.lookup(&loaded.symbols);
+    assert_eq!(
+        label(symbols, RuleKind::Entity, entity),
+        format!("Entity:PublicScout#{entity}")
+    );
+    assert_eq!(
+        label(symbols, RuleKind::Counter, counter),
+        format!("Counter#{counter}")
+    );
+    assert!(!name(symbols, RuleKind::Counter, counter).contains("PrivateCounter"));
+}
+
+#[test]
+fn mounted_preset_private_symbols_are_hidden_from_inspector() {
+    use engine_schema::vrules::{compile_preset_library, compile_with_preset_packs};
+
+    let library = include_str!("../../../tests/fixtures/vrules-equivalence/library.ini");
+    let rules = include_str!("../../../tests/fixtures/vrules-equivalence/rules.ini");
+    let pack = compile_preset_library(&[IniLayer {
+        name: "private.ini",
+        text: library,
+    }])
+    .unwrap();
+    let compiled = compile_with_preset_packs(
+        &[pack],
+        &[IniLayer {
+            name: "mod.ini",
+            text: rules,
+        }],
+    )
+    .unwrap();
+    let private = compiled
+        .symbols
+        .iter()
+        .find(|symbol| symbol.private_to_preset_pack)
+        .expect("private preset symbol");
+    let inspector = Inspector::new(&compiled.symbols);
+    let lookup = inspector.lookup(&compiled.symbols);
+    let expected = format!("{:?}#{}", private.kind, private.id);
+    assert_eq!(name(lookup, private.kind, private.id), expected);
+    assert_eq!(label(lookup, private.kind, private.id), expected);
+
+    let dynamic = "[Preset:MakeTag]\nArguments=Name\nRequired=Name\nTemplates=HiddenTemplate\n\
+[PresetSection:HiddenTemplate]\nKind=Tag\nName=${Name}\nEnsure=yes\n";
+    let pack = compile_preset_library(&[IniLayer {
+        name: "private.ini",
+        text: dynamic,
+    }])
+    .unwrap();
+    let compiled = compile_with_preset_packs(
+        &[pack],
+        &[IniLayer {
+            name: "mod.ini",
+            text: "[Entity:Owner]\n@Preset=MakeTag(Name=ChosenByAuthor)\n",
+        }],
+    )
+    .unwrap();
+    let private = compiled
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "ChosenByAuthor")
+        .unwrap();
+    assert!(private.private_to_preset_pack);
+    let inspector = Inspector::new(&compiled.symbols);
+    let lookup = inspector.lookup(&compiled.symbols);
+    let expected = format!("Tag#{}", private.id);
+    assert_eq!(name(lookup, private.kind, private.id), expected);
+    assert_eq!(label(lookup, private.kind, private.id), expected);
+}
+
+#[test]
 fn inspector_resolves_live_values_and_a_real_shield_order() {
     let combat_ini = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

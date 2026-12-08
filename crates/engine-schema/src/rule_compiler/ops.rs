@@ -73,9 +73,7 @@ impl Parse for EventOp {
             ("OnCustomSignal", [a0]) => Self::CustomSignal(EventId::parse(a0, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };
-        if matches!(result, Self::PeriodicTick(n) if n <= 0) {
-            return Err("OnPeriodicTick interval must be positive".into());
-        }
+        validate_event(&result).map_err(str::to_owned)?;
         Ok(result)
     }
 }
@@ -86,9 +84,6 @@ impl Parse for ConditionOp {
             ("Cond_Always", []) => Self::Always,
             ("Cond_Chance", [pct]) | ("Cond_Chance", [pct, _]) => {
                 let pct = Fixed::parse(pct.strip_suffix('%').unwrap_or(pct), i)?.0;
-                if !(0..=(100_i64 << 32)).contains(&pct) {
-                    return Err("Cond_Chance percentage must be between 0 and 100".into());
-                }
                 let salt = args.get(1).map_or(Ok(0), |salt| u64::parse(salt, i))?;
                 Self::Chance { pct, salt }
             }
@@ -142,6 +137,7 @@ impl Parse for ConditionOp {
             (_, []) if !s.contains('(') => Self::Ref(ConditionId::parse(s, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };
+        validate_condition(&result).map_err(str::to_owned)?;
         Ok(result)
     }
 }
@@ -151,9 +147,6 @@ impl Parse for EffectOp {
         let result = match (name, args.as_slice()) {
             ("Eff_RevealArea", [center, radius, duration]) => {
                 let radius = u16::parse(radius, i)?;
-                if radius > 64 {
-                    return Err("RevealArea radius must be between 0 and 64".into());
-                }
                 Self::RevealArea {
                     center: CellSelector::parse(center, i)?,
                     radius,
@@ -162,9 +155,6 @@ impl Parse for EffectOp {
             }
             ("Eff_ShroudArea", [center, radius, relation]) => {
                 let radius = u16::parse(radius, i)?;
-                if radius > 64 {
-                    return Err("ShroudArea radius must be between 0 and 64".into());
-                }
                 Self::ShroudArea {
                     center: CellSelector::parse(center, i)?,
                     radius,
@@ -187,9 +177,6 @@ impl Parse for EffectOp {
             ),
             ("Eff_AddTileResource", [cell, resource, amount]) => {
                 let amount = i64::parse(amount, i)?;
-                if amount <= 0 {
-                    return Err("tile resource amount must be positive".into());
-                }
                 Self::AddTileResource(
                     CellSelector::parse(cell, i)?,
                     TileResourceId::parse(resource, i)?,
@@ -218,11 +205,6 @@ impl Parse for EffectOp {
             | ("Eff_TransferTileCounter", [resource, actor, counter, factor, _]) => {
                 let factor = i64::parse(factor, i)?;
                 let limit = args.get(4).map(|value| i64::parse(value, i)).transpose()?;
-                if factor <= 0 || limit.is_some_and(|value| value < 0) {
-                    return Err(
-                        "tile transfer Factor must be positive and Limit nonnegative".into(),
-                    );
-                }
                 Self::TransferTileCounter(
                     TileResourceId::parse(resource, i)?,
                     ActorSelector::parse(actor, i)?,
@@ -300,9 +282,6 @@ impl Parse for EffectOp {
             }
             ("Eff_TransferCounterScaled", [a0, a1, a2, a3, factor, options @ ..]) => {
                 let factor = i64::parse(factor, i)?;
-                if factor <= 0 {
-                    return Err("transfer factor must be positive".into());
-                }
                 let mut limit = None;
                 for option in options {
                     let (name, value) = option
@@ -312,9 +291,6 @@ impl Parse for EffectOp {
                         return Err(format!("unknown or duplicate transfer option {name}"));
                     }
                     let parsed = i64::parse(value, i)?;
-                    if parsed <= 0 {
-                        return Err("transfer Limit must be positive".into());
-                    }
                     limit = Some(parsed);
                 }
                 Self::TransferCounterScaled(
@@ -395,15 +371,57 @@ impl Parse for EffectOp {
             (_, []) if !s.contains('(') => Self::Ref(EffectId::parse(s, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };
-        if matches!(result, Self::SignalAfter(_, _, delay) | Self::SignalAfterIf(_, _, delay, _) | Self::ResetTimer(_, _, delay) | Self::AddTimerDuration(_, _, delay) if delay <= 0)
-        {
-            return Err("scheduled signal delay must be positive".into());
-        }
-        if matches!(result, Self::SetModifier(_, _, _, factor) if factor < 0) {
-            return Err("modifier factor must be nonnegative".into());
-        }
+        validate_effect(&result).map_err(str::to_owned)?;
         Ok(result)
     }
+}
+
+pub(super) fn validate_event(op: &EventOp) -> Result<(), &'static str> {
+    if matches!(op, EventOp::PeriodicTick(n) if *n <= 0) {
+        return Err("OnPeriodicTick interval must be positive");
+    }
+    Ok(())
+}
+
+pub(super) fn validate_condition(op: &ConditionOp) -> Result<(), &'static str> {
+    if matches!(op, ConditionOp::Chance { pct, .. } if !(0..=(100_i64 << 32)).contains(pct)) {
+        return Err("Cond_Chance percentage must be between 0 and 100");
+    }
+    Ok(())
+}
+
+pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
+    if matches!(op, EffectOp::SignalAfter(_, _, delay) | EffectOp::SignalAfterIf(_, _, delay, _) | EffectOp::ResetTimer(_, _, delay) | EffectOp::AddTimerDuration(_, _, delay) if *delay <= 0)
+    {
+        return Err("scheduled signal delay must be positive");
+    }
+    if matches!(op, EffectOp::SetModifier(_, _, _, factor) if *factor < 0) {
+        return Err("modifier factor must be nonnegative");
+    }
+    match op {
+        EffectOp::RevealArea { radius, .. } if *radius > 64 => {
+            return Err("RevealArea radius must be between 0 and 64");
+        }
+        EffectOp::ShroudArea { radius, .. } if *radius > 64 => {
+            return Err("ShroudArea radius must be between 0 and 64");
+        }
+        EffectOp::AddTileResource(_, _, amount) if *amount <= 0 => {
+            return Err("tile resource amount must be positive");
+        }
+        EffectOp::TransferTileCounter(_, _, _, factor, limit)
+            if *factor <= 0 || limit.is_some_and(|n| n < 0) =>
+        {
+            return Err("tile transfer Factor must be positive and Limit nonnegative");
+        }
+        EffectOp::TransferCounterScaled(_, _, _, _, factor, _) if *factor <= 0 => {
+            return Err("transfer factor must be positive");
+        }
+        EffectOp::TransferCounterScaled(_, _, _, _, _, Some(limit)) if *limit <= 0 => {
+            return Err("transfer Limit must be positive");
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn damage_options(

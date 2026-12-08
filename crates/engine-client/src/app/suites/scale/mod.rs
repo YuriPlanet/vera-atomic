@@ -50,7 +50,90 @@ fn spawn(template: TemplateId, house: usize, cell: CellCoord) -> Command {
     }
 }
 
-pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
+/// Compile the exact original rules used by the selected battlefield profile.
+pub fn compiled_rules_for_profile(
+    profile: &str,
+) -> Result<engine_schema::Compilation, Box<dyn Error>> {
+    let fog = match profile {
+        "mixed-combat-off" | "mixed-combat-on" => false,
+        "fog-1" | "fog-4" => true,
+        name if name.starts_with("m54-") => {
+            let (name, serial) = name
+                .strip_suffix("-serial")
+                .map_or((name, false), |name| (name, true));
+            let parts: Vec<_> = name.split('-').collect();
+            match parts.as_slice() {
+                [
+                    "m54",
+                    scene @ ("mixed" | "fog"),
+                    workers @ ("1" | "4" | "8"),
+                    "on" | "off",
+                ] if !serial || *workers != "1" => *scene == "fog",
+                _ => return Err(io::Error::other("invalid m54 profile").into()),
+            }
+        }
+        _ => {
+            return Err(
+                io::Error::other("runtime rules are unsupported for this scale profile").into(),
+            );
+        }
+    };
+    mixed_combat::compiled_rules(fog)
+}
+
+/// Export just the public names required to assemble this benchmark's scene.
+pub fn export_profile_rules(
+    profile: &str,
+    strip: engine_schema::vrules::StripMode,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    use engine_schema::{RuleKind, vrules};
+    if strip == vrules::StripMode::All {
+        return Err(io::Error::other(
+            "scale profiles require named bindings; --strip-all is unavailable",
+        )
+        .into());
+    }
+    let compiled = compiled_rules_for_profile(profile)?;
+    let bindings = [
+        (RuleKind::Entity, "Factory"),
+        (RuleKind::Entity, "Caster"),
+        (RuleKind::Entity, "Instant"),
+        (RuleKind::Entity, "Charged"),
+        (RuleKind::Entity, "GroundMover"),
+        (RuleKind::Entity, "AirMover"),
+        (RuleKind::Entity, "Reserve"),
+        (RuleKind::Entity, "Product"),
+        (RuleKind::Ability, "Build"),
+        (RuleKind::Ability, "Research"),
+        (RuleKind::Ability, "Pulse"),
+        (RuleKind::Counter, "InstantFire"),
+        (RuleKind::Counter, "ChargedFire"),
+        (RuleKind::Counter, "ResearchDone"),
+        (RuleKind::Counter, "CastDone"),
+        (RuleKind::Counter, "Produced"),
+        (RuleKind::Counter, "Funds"),
+    ];
+    Ok(vrules::export_runtime_rules_with_bindings(
+        &compiled, strip, &bindings,
+    )?)
+}
+
+pub fn run_with_rules(
+    profile: &str,
+    output: &Path,
+    compilation: Option<engine_schema::Compilation>,
+) -> Result<(), Box<dyn Error>> {
+    if compilation.is_some()
+        && !matches!(
+            profile,
+            "mixed-combat-off" | "mixed-combat-on" | "fog-1" | "fog-4"
+        )
+        && !profile.starts_with("m54-")
+    {
+        return Err(
+            io::Error::other("runtime rules are unsupported for this scale profile").into(),
+        );
+    }
     let burst = match profile {
         "mixed" => false,
         "burst" => true,
@@ -60,10 +143,10 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         "yielding" => return yielding::run(output),
         "objects" => return objects::run(output),
         "subcell" => return subcell::run(output),
-        "mixed-combat-off" => return mixed_combat::run(output, false),
-        "mixed-combat-on" => return mixed_combat::run(output, true),
-        "fog-1" => return mixed_combat::run_fog(output, 1),
-        "fog-4" => return mixed_combat::run_fog(output, 4),
+        "mixed-combat-off" => return mixed_combat::run(output, false, compilation),
+        "mixed-combat-on" => return mixed_combat::run(output, true, compilation),
+        "fog-1" => return mixed_combat::run_fog(output, 1, compilation),
+        "fog-4" => return mixed_combat::run_fog(output, 4, compilation),
         profile if profile.starts_with("m54-") => {
             let (profile, serial_weapons) = match profile.strip_suffix("-serial") {
                 Some(profile) => (profile, true),
@@ -92,7 +175,14 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
                         io::Error::other("serial control requires 4 or 8 path workers").into(),
                     );
                 }
-                return mixed_combat::run_matrix(output, fog, workers, observed, serial_weapons);
+                return mixed_combat::run_matrix(
+                    output,
+                    fog,
+                    workers,
+                    observed,
+                    serial_weapons,
+                    compilation,
+                );
             }
             return Err(io::Error::other("invalid m54 profile").into());
         }

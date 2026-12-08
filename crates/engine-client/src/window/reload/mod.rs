@@ -29,6 +29,7 @@ const MAX_VISUAL_BYTES: usize = 1024 * 1024;
 #[derive(Default)]
 pub(super) struct ConfigPaths {
     pub rules: Option<PathBuf>,
+    pub presets: Vec<PathBuf>,
     pub sidebar: Option<PathBuf>,
     pub ui_layout: Option<PathBuf>,
     pub visuals: Option<PathBuf>,
@@ -111,8 +112,15 @@ pub(super) struct ConfigFiles {
 
 impl ConfigPaths {
     pub fn read(&self) -> io::Result<ConfigFiles> {
+        if !self.presets.is_empty() && self.rules.is_none() {
+            return Err(io::Error::other("--presets requires a rules INI"));
+        }
         Ok(ConfigFiles {
-            rules: self.rules.as_deref().map(RuleLayerFile::read).transpose()?,
+            rules: self
+                .rules
+                .as_deref()
+                .map(|path| RuleLayerFile::read_with_presets(path, &self.presets))
+                .transpose()?,
             sidebar: IniFile::read(self.sidebar.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
             ui_layout: IniFile::read(self.ui_layout.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
             visuals: IniFile::read(self.visuals.as_deref(), MAX_VISUAL_BYTES)?,

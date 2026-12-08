@@ -99,15 +99,8 @@ fn counter(symbols: &engine_schema::Symbols, name: &str) -> io::Result<CounterId
         .ok_or_else(|| io::Error::other(format!("missing counter {name}")))
 }
 
-fn battlefield(
-    layout: Layout,
-    observed: bool,
-    failure_hash_output: Option<&Path>,
-    fog_workers: Option<usize>,
-    path_workers: Option<usize>,
-    serial_weapons: bool,
-) -> Result<Outcome, Box<dyn Error>> {
-    let compiled = if fog_workers.is_some() {
+pub(super) fn compiled_rules(fog: bool) -> Result<engine_schema::Compilation, Box<dyn Error>> {
+    let compiled = if fog {
         compile_layers(&[
             IniLayer {
                 name: "scale-mixed.ini",
@@ -122,6 +115,42 @@ fn battlefield(
         compile_ini("scale-mixed.ini", RULES)
     }
     .map_err(|errors| io::Error::other(format!("mixed combat rules: {errors:?}")))?;
+    Ok(compiled)
+}
+
+#[cfg(test)]
+fn battlefield(
+    layout: Layout,
+    observed: bool,
+    failure_hash_output: Option<&Path>,
+    fog_workers: Option<usize>,
+    path_workers: Option<usize>,
+    serial_weapons: bool,
+) -> Result<Outcome, Box<dyn Error>> {
+    battlefield_with_rules(
+        layout,
+        observed,
+        failure_hash_output,
+        fog_workers,
+        path_workers,
+        serial_weapons,
+        None,
+    )
+}
+
+fn battlefield_with_rules(
+    layout: Layout,
+    observed: bool,
+    failure_hash_output: Option<&Path>,
+    fog_workers: Option<usize>,
+    path_workers: Option<usize>,
+    serial_weapons: bool,
+    compilation: Option<engine_schema::Compilation>,
+) -> Result<Outcome, Box<dyn Error>> {
+    let compiled = match compilation {
+        Some(compiled) => compiled,
+        None => compiled_rules(fog_workers.is_some())?,
+    };
     if fog_workers.is_some()
         && (!compiled.rules.fog_of_war().enabled
             || compiled
@@ -689,8 +718,12 @@ fn battlefield(
     })
 }
 
-pub(super) fn run_fog(output: &Path, workers: usize) -> Result<(), Box<dyn Error>> {
-    fog::run(output, workers)
+pub(super) fn run_fog(
+    output: &Path,
+    workers: usize,
+    compilation: Option<engine_schema::Compilation>,
+) -> Result<(), Box<dyn Error>> {
+    fog::run(output, workers, compilation)
 }
 
 pub(super) use matrix::run_matrix;

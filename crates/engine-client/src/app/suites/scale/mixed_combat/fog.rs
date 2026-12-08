@@ -13,7 +13,11 @@ pub(super) fn probe(house: usize) -> CellCoord {
     }
 }
 
-pub(super) fn run(output: &Path, workers: usize) -> Result<(), Box<dyn Error>> {
+pub(super) fn run(
+    output: &Path,
+    workers: usize,
+    compilation: Option<engine_schema::Compilation>,
+) -> Result<(), Box<dyn Error>> {
     let layout = Layout {
         houses: MAX_PLAYERS as usize,
         fighters: 180,
@@ -22,7 +26,15 @@ pub(super) fn run(output: &Path, workers: usize) -> Result<(), Box<dyn Error>> {
         reserve: 33,
         frames: FRAMES,
     };
-    let mut result = battlefield(layout, false, Some(output), Some(workers), None, false)?;
+    let mut result = battlefield_with_rules(
+        layout,
+        false,
+        Some(output),
+        Some(workers),
+        None,
+        false,
+        compilation,
+    )?;
     if result.path_requests == 0
         || result.search_batches == 0
         || (workers == 1 && result.parallel_batches != 0)

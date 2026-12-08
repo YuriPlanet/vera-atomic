@@ -1,9 +1,9 @@
 # VERA Atomic 路线图
 
-> **V1 Schema 格式**：**Rules V38 / State Hash V49 / Replay V49**（V1-1B） · 更新于 2026 年 12 月 8 日。
+> **规则与回放格式**：**Rules V38 / State Hash V49 / Replay V49**（V1 Schema；V1-2 沿用） · 更新于 2026 年 12 月 8 日。
 > **相关入口**：[文档总索引](README.md) · [总规格书](atomic-engine-spec.md) · [INI 说明书](manual/01-quickstart.md) · [历史版本与规模归档](archive/release-history.md)
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`export`、`bench`、`spawn` 命令。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
 
 ---
 
@@ -19,7 +19,7 @@
 | **M5-P** | ✅ 已完成 | P1–P4 原生 INI 表现层对齐，含沙盒固定机位回归和 20,000 实体同屏离屏测量 |
 | **M5-3** | ✅ 已完成 | 32 玩家增量视野、原生 INI 雷达条件及观察方过滤，GPU 迷雾与黑幕、建筑残影及雷达小地图 |
 | **M5-4** | ✅ 已完成 | 只读索敌的双平台 1、4、8 线程确定性、观察方快照复用和精灵实例化；Intel Arc 140T / Vulkan 下 20,000 实例离屏绘制 P50 降至 **3.483 / 3.447 ms** |
-| **V1 收口与 `.vrules`** | ⚙️ V1 Schema 收口 | V1-1A 清理历史 Schema 残余；V1-1B 合流武器技能与跨节预设，V1-2 待交付 `.vrules` 双载荷 |
+| **V1 收口与 `.vrules`** | ⚙️ V1-2 双载荷 | V1-1A 清理历史 Schema 残余；V1-1B 合流武器技能与跨节预设，V1-2 增加 `.vrules` 双载荷 |
 | **单机精磨与闭环** | 📋 已规划 | 红警味程序特效/动态光标/Pip/活水/BGM 空间音频、强声明式 AI、离线批处理迁移工具（迁出零售 INI 读取）与单机规范态存档/读档 |
 | **联机与生态（延后）** | 📋 延后规划 | CnCNet L2 锁步联机与断线重连（原 M5-5 联机部分）、32 玩家 × 20,000 实体 1,200 帧跨平台联机验收、`.vpak`/`.fingerprints`/LSP 与混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
@@ -122,8 +122,9 @@
 
 ### 阶段 2 · `.vrules` 二进制规则导出与加载
 
-- [ ] 在定型 V1 Schema 上实现 `.vrules` 离线编译导出、校验与运行时直接加载：`PresetPack` 支持 Mod 纯 INI 挂载预设，`RuntimeRules` 支持直接启动（文件头含魔数、版本、载荷类型、摘要与 `SHA-256` 校验）。
-- [ ] 默认剥离源码路径、行号、注释、`@Preset` 定义及内部逻辑节名（`Event` / `Condition` / `Effect` / `ValueExpr` / `Filter` / `SearchArea`），仅保留最小外部绑定索引供 `visuals.ini` / `audio.ini` / `scene.ini` / `ai.ini` 挂接；同时提供 `--strip-all` 完全去符号模式，支持源 INI 私下分发、公开发布仅提供 `.vrules`（且与直接编译源 INI 的 `rules_fingerprint` 及逐帧 `state_hash` 100% 一致）。
+- [x] 在定型 V1 Schema 上实现 `.vrules` 离线编译导出、校验与运行时直接加载：`PresetPack` 支持 Mod 纯 INI 挂载预设，`RuntimeRules` 支持直接启动（容器头包含版本、载荷类型、指纹、长度及覆盖头部与载荷的 `SHA-256` 校验）。
+- [x] 默认剥离源码路径、行号、注释、`@Preset` 定义及内部 `Event` / `Effect` / `ValueExpr` / `Filter` / `SearchArea` 节名；外部表现、场景和 AI 按名称引用的允许类型需在对应节声明 `@PublicBinding=yes`，其中 `Condition` 可供 UI 与 AI 使用。公开的 Ensure Tag/UiSlot 按预设声明保留；`--strip-all` 完全去符号，需要名称绑定的场景应使用默认模式。
+- [x] 规模回归门禁：Windows/Linux 的 32 玩家、20,000 实体 mixed/fog 验收按 1/4/8 工作线程比较规则包与原生输入的 500 帧哈希；具体运行结果见对应 PR 的验收记录。
 
 ### 阶段 3 · 单机“红警味”表现与操控精磨（纯客户端表现层，零格式升版）
 
