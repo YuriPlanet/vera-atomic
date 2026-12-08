@@ -40,7 +40,7 @@ CastSteps=SelectArea,PickDest
 | `ChargeTime` | 非负整数帧（缺省 0） | 蓄力/工时总帧数；武器受 `RechargeSpeed`，队列受 `BuildSpeed`（包含绑定射手的队列武器） |
 | `Cooldown` | 非负整数帧（缺省 0） | 最终阶段成功后启动冷却；连发末次成功发射后开始冷却，武器冷却受 `AttackSpeed` 调节 |
 | `Cost` | `计数器(正整数)` | 仅支持 `House` 或 `Entity` 作用域计数器；**声明 `Cost` 时必须同时声明 `CostMode`** |
-| `CostMode` | `Prepay` \| `DuringCharge` \| `PayOnCast` | `Prepay` 入队/请求时一次性预扣；`DuringCharge` 随工时分期扣款（缺钱自动停表）；`PayOnCast` 在最终有效提交时扣费 |
+| `CostMode` | `Prepay` \| `DuringCharge` \| `PayOnCast` | `Prepay` 在相应操作开始时预扣；`DuringCharge` 随工时分期扣款（缺钱自动停表）；`PayOnCast` 在最终有效提交时扣费 |
 | `CastSteps` | `CastStep` 列表 | 顺序执行的多段选点/自动搜寻步骤（可与 `QueueManager` 组合，完成工时后再选点） |
 | `QueueManager` | `QueueManager` 名 | 绑定生产/研发队列（研发可只配 `Effects` 而省略 `ProduceEntity`） |
 | `ProduceEntity` | `Entity` 模板名 | 生产出的实体模板 |
@@ -49,6 +49,8 @@ CastSteps=SelectArea,PickDest
 | `Effects` | `Effect` 列表 | 最终提交效果 |
 
 实体通过 `Abilities` 的声明顺序确定自动能力的选择优先级；同一能力不能重复挂载。需要同时筛选区域和技能目标时，分别配置 `[SearchArea]` 的 `TargetFilter` 和 `[Ability]` 的 `TargetFilter`，两者都会参与判断。
+
+连发按每次发射分别结算费用和效果；已生效的一发不因后续中断退款。有工时或队列的操作按所选费用模式预扣或分期。零工时、无队列、无步骤和产物的即时武器，以及符合这些条件的连发，费用与有效效果在提交时一并结算；地格范围效果的空命中按 [04 · 战斗、伤害、状态与 ECA](04-combat-and-status.md) 的地面开火规则处理。
 
 ### `[CastStep:名称]`
 

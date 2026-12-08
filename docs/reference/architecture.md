@@ -1,6 +1,6 @@
 # VERA Atomic 架构图纸
 
-> 当前候选格式为 **Rules V38 / State Hash V49 / Replay V49**（V1-1B，验收进行中）。各阶段双平台规模与回归范围见[路线图](../roadmap.md#当前基线与阶段总览)。
+> 当前稳定编码基线为 **Rules V38 / State Hash V49 / Replay V49**（V1-1B）。各阶段双平台规模与回归范围见[路线图](../roadmap.md#当前基线与阶段总览)。
 
 箭头表示已接通的数据流；后续接入点见[路线图](../roadmap.md)。
 

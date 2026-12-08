@@ -1,6 +1,6 @@
 # 04 · 战斗、伤害管线、状态与 ECA 原语全表
 
-本手册对应 **Rules V38 / State Hash V49 / Replay V49 候选**的战斗节与 ECA 原语（[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs)）。仓库测试分别覆盖静态编译和所列运行行为，跨平台 CI 与规模性能验收仍在进行。
+本手册对应稳定编码基线 **Rules V38 / State Hash V49 / Replay V49** 的战斗节与 ECA 原语（[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs)）。仓库测试分别覆盖静态编译和所列运行行为；跨平台与规模性能结果以实际验收记录为准。
 
 ---
 
@@ -40,11 +40,11 @@ RangeByDelta=Delta(1,1.25)
 | **`[Filter:名称]`** | `AllowRelation`（`Self \| Ally \| Enemy \| Neutral` 列表，注意运行期自动索敌与区域筛选默认支持 `Self \| Ally \| Enemy`）、`RequireTags`、`ForbidTags`、`Condition` |
 | **`[Ability:名称]`** | `SearchArea` 引用共享区域；`SelectCondition` 在候选选择时求值；`TargetFilter` 校验能力目标；`Burst`（`1..256`，缺省 `1`）大于 `1` 时须配正数 `BurstDelay` 帧间隔 |
 
-> **射程与顺序**：地面多格目标按距离射手最近的实际占用格边缘计算。实体使用唯一的 `Abilities` 列表挂载技能；自动武器要求 `TriggerMode=Auto` 和 `SearchArea`，按列表顺序选取可用能力，成功提交触发 `OnFire`。同一技能不能在同一实体重复挂载。
+> **射程与顺序**：地面多格目标按距离射手最近的实际占用格边缘计算。实体使用唯一的 `Abilities` 列表挂载技能；自动武器要求 `TriggerMode` 包含 `Auto`（包括 `Active,Auto`）并配置 `SearchArea`，按列表顺序选取可用能力，成功提交触发 `OnFire`。同一技能不能在同一实体重复挂载。
 
 `SearchArea.TargetFilter` 属于区域候选筛选；`Ability.TargetFilter` 还用于技能目标合法性校验，二者均配置时共同生效。`SelectCondition` 在候选选择时求值，可以引用 `Target`；`StartCondition` 是能力准入条件，手动准入不能依赖尚未绑定的目标。自动和强制攻击的目标检查会保留可用的候选目标。带 `SearchArea` 的能力也可配置 `QueueManager`。地格强制攻击不能直接提供实体目标，因此实体输入的 `CastStep` 须声明 `AutoSearchArea` 以自动选择实体。
 
-同一实体的同一 `Ability` 在主动、自动与强制攻击入口共用冷却。[纯 INI 运行时回归](../../crates/engine-sim/tests/ability_weapon_unified.rs)覆盖三入口连发逐发扣费、`Prepay` 后目标失效退款，以及手动首目标的射程检查；首发零效果的后备选择和队列缺少目标的边界仍在验收。
+同一实体的同一 `Ability` 在主动、自动与强制攻击入口共用冷却。[纯 INI 运行时回归](../../crates/engine-sim/tests/ability_weapon_unified.rs)覆盖三入口连发逐发扣费、`Prepay` 后目标失效退款、手动首目标射程检查、首发无效果时的后备选择，以及队列缺少目标时不扣费的行为；这些均已通过本地回归。
 
 运行时验收原稿见 [自动技能优先与筛选 fixture](../../crates/engine-sim/tests/fixtures/auto-weapons.ini)、[连发与开火事件测试](../../crates/engine-sim/tests/combat/weapon_burst_order.rs) 和[队列武器付款矩阵](../../crates/engine-sim/tests/combat/weapon_costs.rs)；这些测试的存在不代表跨平台或规模性能已经验收。
 
