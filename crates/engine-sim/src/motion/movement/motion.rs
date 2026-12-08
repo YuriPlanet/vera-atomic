@@ -463,16 +463,44 @@ impl Sim {
                     if speed == 0 {
                         continue;
                     }
-                    let desired_facing: u16 = match (to.x - from.x, to.y - from.y) {
-                        (1, 0) => 0,
-                        (1, 1) => 8192,
-                        (0, 1) => 16384,
-                        (-1, 1) => 24576,
-                        (-1, 0) => 32768,
-                        (-1, -1) => 40960,
-                        (0, -1) => 49152,
-                        (1, -1) => 57344,
-                        _ => unreachable!("path moves to a neighboring cell"),
+                    let arc = if !shared
+                        && !nonexclusive
+                        && placement.surface.0 == 0
+                        && locomotor.corner_arc != engine_schema::CornerArc::None
+                    {
+                        unit.path
+                            .steps()
+                            .nth(1)
+                            .filter(|next| !next.via_link && next.node.surface == placement.surface)
+                            .and_then(|next| {
+                                corner_arc::candidate(
+                                    from,
+                                    to,
+                                    next.node.cell,
+                                    self.entities.positions[i],
+                                    locomotor.corner_arc_radius,
+                                )
+                            })
+                    } else {
+                        None
+                    };
+                    let current = self.entities.positions[i];
+                    let target =
+                        arc.map_or_else(|| straight::center(to), |progress| progress.curve.start);
+                    let desired_facing = if !shared && current != target {
+                        straight::facing(current, target)
+                    } else {
+                        match (to.x - from.x, to.y - from.y) {
+                            (1, 0) => 0,
+                            (1, 1) => 8192,
+                            (0, 1) => 16384,
+                            (-1, 1) => 24576,
+                            (-1, 0) => 32768,
+                            (-1, -1) => 40960,
+                            (0, -1) => 49152,
+                            (1, -1) => 57344,
+                            _ => unreachable!("path moves to a neighboring cell"),
+                        }
                     };
                     let facing = self.movement.anchors[i].as_ref().unwrap().facing;
                     let (facing, moving, _) = kinematics::turn_and_speed(
@@ -578,34 +606,11 @@ impl Sim {
                         }))
                     } else {
                         let lease = lease.expect("available destination lease");
-                        let arc = if !shared
-                            && !nonexclusive
-                            && placement.surface.0 == 0
-                            && !unit.straight
-                            && locomotor.corner_arc != engine_schema::CornerArc::None
-                        {
-                            unit.path
-                                .steps()
-                                .nth(1)
-                                .filter(|next| {
-                                    !next.via_link && next.node.surface == placement.surface
-                                })
-                                .and_then(|next| {
-                                    corner_arc::candidate(
-                                        from,
-                                        to,
-                                        next.node.cell,
-                                        self.entities.positions[i],
-                                        locomotor.corner_arc_radius,
-                                    )
-                                })
+                        let target = if shared {
+                            slot_center(lease, access.slots).expect("valid destination slot")
                         } else {
-                            None
+                            target
                         };
-                        let target = arc.map_or_else(
-                            || slot_center(lease, access.slots).expect("valid destination slot"),
-                            |progress| progress.curve.start,
-                        );
                         let movement = &mut self.movement;
                         let (position, arrived) = if subcell_motion::needs_portal(
                             self.entities.positions[i],

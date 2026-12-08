@@ -66,3 +66,4 @@
 - **V38**：武器索敌、选择条件与连发配置归入 `Ability`，实体只保留有序 `Abilities` 挂载；State Hash 与 Replay 同批升至 V49。跨平台规模与性能结果见[实际验收记录](../roadmap.md)。
 - **V39** 增加地面寻路几何、编队策略与驾驶参数。State Hash V50 加入定点曲线进度、速度比例与近距离让路状态，Replay 升至 V50。 [S3-0 验收范围](../roadmap.md#s3-0-地面寻路与驾驶)
 - **V40** 增加地面移动器的定点 `CornerArcRadius`。距离减速区按既有 `Deceleration` 逐帧制动，区内低速起步按 `Acceleration` 达到制动下限。State Hash 和 Replay 同步升至 V52。 [S3-0b 验收范围](../roadmap.md#s3-0b-载具行驶朝向与接地)
+- **S3-0d** 沿用 Rules V40。地面整格推进对准实际位移目标，State Hash 与 Replay 升至 V53。 [S3-0d 验收范围](../roadmap.md#s3-0d-地面载具位移与朝向)
