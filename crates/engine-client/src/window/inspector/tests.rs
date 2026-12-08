@@ -30,13 +30,24 @@ fn symbol_index_follows_new_source_locations_after_reload() {
 
 #[test]
 fn inspector_resolves_live_values_and_a_real_shield_order() {
+    let combat_ini = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/combat.ini"
+    ));
+    let mut shield_sections = combat_ini
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.trim() == "[Event:ShieldAbsorb]");
+    let shield_line = shield_sections.next().expect("ShieldAbsorb section").0 + 1;
+    assert!(
+        shield_sections.next().is_none(),
+        "ShieldAbsorb section must be unique"
+    );
+    let expected_source = format!("[Event:ShieldAbsorb] combat.ini:{shield_line} ");
     let compiled = compile_layers(&[
         IniLayer {
             name: "combat.ini",
-            text: include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/combat.ini"
-            )),
+            text: combat_ini,
         },
         IniLayer {
             name: "inspector.ini",
@@ -116,8 +127,7 @@ fn inspector_resolves_live_values_and_a_real_shield_order() {
     assert_eq!(order.subject, Some(TraceSubject::Entity(entity)));
     assert!(inspector.history.iter().any(|record| {
         record.bucket == order.bucket
-            && describe(inspector.lookup(host.symbols()), record)
-                .contains("[Event:ShieldAbsorb] combat.ini:63")
+            && describe(inspector.lookup(host.symbols()), record).contains(&expected_source)
     }));
 
     let camera = Camera {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 const BASE: &str = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=1000\n\
-[Locomotor:Wheel]\nMode=GroundWheel\nSpeed=1\n\
+[Locomotor:Wheel]\nMode=Ground\nSpeed=1\n\
 [Entity:Collector]\nVitality.MaxHP=100\nLocomotor=Wheel\n\
 [Entity:Attacker]\nWeapons.Slots=Gun\n\
 [SearchArea:GunRange]\nRadius=8\n\
@@ -153,13 +153,13 @@ fn damaged_tree_ignites_and_embers_hurt_a_passing_unit_after_removal() {
 fn stock_tree01_takes_damage_without_igniting() {
     let base = BASE.replace(
         "Eff_DealDamage(Target,5)",
-        "Eff_DealDamage(Target,5,Warhead=Blast)",
+        "Eff_SearchArea(Target,BlastArea,BlastLeaf)",
     );
     let compiled = engine_schema::compile_layers(&[
         engine_schema::IniLayer { name: "base.ini", text: &base },
         engine_schema::IniLayer { name: "extended.ini", text: include_str!("fixtures/classic-rules/extended.ini") },
         engine_schema::IniLayer { name: "retail.ini", text: include_str!("fixtures/classic-rules/retail.ini") },
-        engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[WeaponSlot:Gun]\nTargetFilter=RetailCombatTarget\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=1\n" },
+        engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[WeaponSlot:Gun]\nTargetFilter=RetailCombatTarget\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,5,Warhead=Blast)\n" },
     ]).unwrap();
     let cells = (0..4)
         .flat_map(|y| {

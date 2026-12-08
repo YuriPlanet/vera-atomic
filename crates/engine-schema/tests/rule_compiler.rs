@@ -69,15 +69,15 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 36];
+    let mut expected = vec![0x56, 0x41, 0, 37];
     // Zero tags, followed by the empty tables and elevation model.
-    expected.extend_from_slice(&[0; 30 * 4]);
+    expected.extend_from_slice(&[0; 29 * 4]);
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 60, 8, 4] {
+    for value in [1_u32, 4, 1000, 8, 4] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
@@ -92,20 +92,20 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 36];
+    let mut expected = vec![0x56, 0x41, 0, 37];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&258i64.to_le_bytes());
     expected.extend_from_slice(&1i64.to_le_bytes());
-    expected.extend_from_slice(&[0; 28 * 4]);
+    expected.extend_from_slice(&[0; 27 * 4]);
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 60, 8, 4] {
+    for value in [1_u32, 4, 1000, 8, 4] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
@@ -210,8 +210,8 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     );
     let bar = &c.rules.ui_bindings[unit.ui_bindings[0].0 as usize];
     assert_eq!(
-        c.rules.ui_slots[bar.visual_slot.unwrap().0 as usize].color,
-        Some(engine_schema::Color::Blue)
+        bar.visual_slot.unwrap().0,
+        id(&c, RuleKind::UiSlot, "StatusBar_Blue") as u32
     );
 
     let c = compile(FIXTURES[3].0, FIXTURES[3].1);
@@ -295,15 +295,15 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
 }
 #[test]
 fn shield_preset_legacy_and_explicit_atoms_are_byte_identical() {
-    let explicit = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\nVitality.MaxHP=300\n@Preset=StandardShield(Max=300,RegenPerSec=10,IdleDelay=90,BarColor=Blue)\n";
-    let legacy = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\nVitality.MaxHP=300\nShield.Strength=300\nShield.Respawn=10\nShield.RespawnRate=15\nShield.IdleRate=90\n";
+    let explicit = "[Entity:Shield_Unit]\nVitality.MaxHP=300\n@Preset=StandardShield(Max=300,RegenPerSec=10,IdleDelay=90,BarColor=Blue)\n";
+    let legacy = "[Entity:Shield_Unit]\nVitality.MaxHP=300\nShield.Strength=300\nShield.Respawn=10\nShield.RespawnRate=15\nShield.IdleRate=90\n";
     let expected = compile(FIXTURES[2].0, FIXTURES[2].1).rules.to_bytes();
     assert_eq!(expected, compile("preset.ini", explicit).rules.to_bytes());
     assert_eq!(expected, compile("legacy.ini", legacy).rules.to_bytes());
     let atomic_program = compile(FIXTURES[2].0, FIXTURES[2].1).rules;
     assert_eq!(atomic_program, compile("preset.ini", explicit).rules);
     assert_eq!(atomic_program, compile("legacy.ini", legacy).rules);
-    let positional = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\nVitality.MaxHP=300\n@Preset=StandardShield(300)\n";
+    let positional = "[Entity:Shield_Unit]\nVitality.MaxHP=300\n@Preset=StandardShield(300)\n";
     assert_eq!(
         expected,
         compile("positional.ini", positional).rules.to_bytes()
@@ -328,7 +328,7 @@ fn compile_with_milestone(
 fn milestone_preset_is_available_only_if_authored_as_a_layer() {
     let preset = "[Tag:Tech_Radar]\n[Tag:BuildingTypes]\n[Tag:Factory_War]\n[Entity:E2]\n\
 [Entity:NARADR]\nTags=BuildingTypes,Tech_Radar\n@Preset=ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK,RadarTag=Tech_Radar)\n\
-[Entity:NAWEAP]\nComponents=Abilities\nTags=BuildingTypes,Factory_War\nAbilities=NARADR_ProduceE2\n[Entity:HTNK]\n\
+[Entity:NAWEAP]\nTags=BuildingTypes,Factory_War\nAbilities=NARADR_ProduceE2\n[Entity:HTNK]\n\
 [Ability:NARADR_ProduceE2]\nTriggerMode=Active\nQueueManager=NARADR_ProductionQueue\nChargeTime=1\nProduceEntity=E2\n\
 [QueueManager:NARADR_ProductionQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n";
     assert!(engine_schema::compile_ini("preview.ini", preset).is_err());
@@ -667,22 +667,11 @@ Effect=Eff_AddCounter(Self,HQ_ModCounter,1)
 }
 
 #[test]
-fn preset_and_atomic_ui_colors_use_the_same_validation() {
+fn preset_creates_a_named_slot_and_rules_reject_visual_color() {
     let white = "[Entity:E]\n@Preset=StandardShield(300,BarColor=White)\n";
     let compiled = compile("white.ini", white);
-    assert_eq!(
-        compiled.rules.ui_slots[0].color,
-        Some(engine_schema::Color::White)
-    );
-    let bad = white.replace("White", "Purple");
+    assert_eq!(id(&compiled, RuleKind::UiSlot, "StatusBar_White"), 0);
     let direct = "[UiSlot:Purple]\nColor=Purple\n";
-    assert!(
-        compile_layers(&[IniLayer {
-            name: "bad-preset.ini",
-            text: &bad
-        }])
-        .is_err()
-    );
     assert!(
         compile_layers(&[IniLayer {
             name: "bad-slot.ini",

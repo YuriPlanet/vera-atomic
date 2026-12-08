@@ -194,7 +194,6 @@ impl Sim {
             gather,
             vector_scratch: vector_body::Scratch::default(),
             vector_collision_budget_exhausted: false,
-            splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,
             topology_work_remaining: topology::preflight::MAX_TOPOLOGY_WORK,
             attachment_slots: Vec::new(),

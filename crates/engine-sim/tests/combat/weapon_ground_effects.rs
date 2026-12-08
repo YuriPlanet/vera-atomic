@@ -10,9 +10,9 @@ fn charged_ground_splash_applies_firepower_and_fires_even_without_victims() {
     for sequence in [false, true] {
         for victim in [false, true] {
             let effect = if sequence {
-                "Effects=BlastSeq\n[Effect:BlastSeq]\nSequence=BlastLeaf\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n"
+                "Effects=BlastSeq\n[Effect:BlastSeq]\nSequence=BlastLeaf\n[Effect:BlastLeaf]\nOp=Eff_SearchArea(TargetCell,BlastArea,BlastHit)\n"
             } else {
-                "Effects=Eff_DealDamage(Target,20,Warhead=Blast)\n"
+                "Effects=Eff_SearchArea(TargetCell,BlastArea,BlastHit)\n"
             };
             let ini = format!(
                 "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
@@ -24,7 +24,7 @@ fn charged_ground_splash_applies_firepower_and_fires_even_without_victims() {
 [SearchArea:Aim]\nRadius=8\n\
 [WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
 [Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\n{effect}\
-[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n"
+[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n"
             );
             let (mut sim, symbols) = setup(&ini);
             let shooter = symbols.template("Shooter").unwrap();

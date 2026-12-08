@@ -13,19 +13,19 @@ pub use rule_compiler::{
     BlockedGoal, CastStepDef, ConditionDef, CornerMode, DataLinkDef, EffectDef, ElevationModelDef,
     EntityDef, EventDef, FilterDef, LocomotorDef, OccupiedSurfacePolicy, PassageDecision,
     PassageRelation, PassageRule, PassageVisibility, PathfindingDef, QueueManagerDef,
-    RouteCycleDef, RouteCycleSource, SearchAreaDef, SplashShape, StatusDef, SurfaceLinkDef,
-    SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef,
-    UiButtonDef, UiPanelDef, UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef,
-    WeaponSlotDef, slope_speed_resolves,
+    RouteCycleDef, RouteCycleSource, SearchAreaDef, StatusDef, SurfaceLinkDef, SurfacePoint,
+    SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
+    UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef,
+    slope_speed_resolves,
 };
 pub use rule_compiler::{
-    AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, Color, Component,
-    ConditionId, ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector,
-    EffectId, EffectOp, EventId, EventOp, FilterId, InitialAim, LandType, LandTypeMask,
-    LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId,
-    SourceLost, SourceOp, StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId,
-    TileResourceId, TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId,
-    ValueExprId, ValueInput, ValueOp, WarheadId, WeaponSlotId,
+    AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
+    ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp,
+    EventId, EventOp, FilterId, InitialAim, LandType, LandTypeMask, LocomotorId, LocomotorMode,
+    ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId, SourceLost, SourceOp,
+    StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId,
+    TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput,
+    ValueOp, WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,
@@ -36,10 +36,7 @@ pub use rule_compiler::{
     WeightedChoiceDef, WeightedChoiceId,
 };
 pub use rule_compiler::{FogMode, FogOfWarDef};
-pub use rule_compiler::{
-    IniLayer, Kind as RuleKind, RuleField, Symbol as RuleSymbol, compile_layers,
-    compile_layers_with_defaults,
-};
+pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub use rule_sources::RuleSources;
 pub type EventKind = EventOp;
 pub type Condition = ConditionOp;
@@ -251,7 +248,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 36]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 37]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

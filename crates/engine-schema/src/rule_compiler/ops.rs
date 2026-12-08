@@ -26,6 +26,7 @@ impl Parse for ActorSelector {
         Ok(match s.trim() {
             "Self" => Self::Self_,
             "Target" => Self::Target,
+            "TargetCell" => Self::TargetCell,
             "Actor" => Self::Actor,
             "OwnerHouse" => Self::OwnerHouse,
             "CasterHouse" => Self::CasterHouse,

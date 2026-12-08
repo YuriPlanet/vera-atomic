@@ -59,6 +59,7 @@ fn expression(
         ("Counter", [a, c]) => {
             ValueOp::Counter(ActorSelector::parse(a, index)?, CounterId::parse(c, index)?)
         }
+        ("Distance", ["AreaCenter", "Target"] | ["Target", "AreaCenter"]) => ValueOp::AreaDistance,
         ("Distance", [a, b]) => ValueOp::Distance(
             ActorSelector::parse(a, index)?,
             ActorSelector::parse(b, index)?,

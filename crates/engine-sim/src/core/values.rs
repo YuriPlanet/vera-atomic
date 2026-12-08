@@ -59,6 +59,16 @@ pub(crate) fn value_supported_with_target(
     allow_damage_context: bool,
     target_entity: bool,
 ) -> bool {
+    value_supported_in_area(rules, input, allow_damage_context, target_entity, false)
+}
+
+pub(crate) fn value_supported_in_area(
+    rules: &Rules,
+    input: ValueInput,
+    allow_damage_context: bool,
+    target_entity: bool,
+    in_area: bool,
+) -> bool {
     let actor_ok = |actor| actor != ActorSelector::Target || target_entity;
     let id = match input {
         ValueInput::Integer(_) => return true,
@@ -90,6 +100,7 @@ pub(crate) fn value_supported_with_target(
             {
                 0
             }
+            ValueOp::AreaDistance if in_area => 0,
             ValueOp::Counter(actor, counter)
                 if actor_ok(actor) && counter_supported(rules, actor, counter) =>
             {
@@ -268,22 +279,41 @@ impl Sim {
     }
 
     fn eval_bits(&self, event: Event, input: ValueInput) -> Option<i128> {
+        self.eval_bits_in_area(event, input, None)
+    }
+
+    fn eval_bits_in_area(
+        &self,
+        event: Event,
+        input: ValueInput,
+        area_distance: Option<i64>,
+    ) -> Option<i128> {
         match input {
             ValueInput::Integer(value) => Some(i128::from(value) * ONE),
             ValueInput::Counter(actor, id) => {
                 Some(i128::from(self.eval_counter(event, actor, id)?) * ONE)
             }
-            ValueInput::Expr(id) => self.eval_value(event, id),
+            ValueInput::Expr(id) => self.eval_value(event, id, area_distance),
         }
     }
 
-    pub(crate) fn eval_amount(&self, event: Event, input: ValueInput) -> Option<i128> {
-        Some(self.eval_bits(event, input)? / ONE)
+    pub(crate) fn eval_amount_in_area(
+        &self,
+        event: Event,
+        input: ValueInput,
+        area_distance: Option<i64>,
+    ) -> Option<i128> {
+        Some(self.eval_bits_in_area(event, input, area_distance)? / ONE)
     }
 
-    pub(crate) fn eval_integer(&self, event: Event, input: ValueInput) -> Option<i64> {
+    pub(crate) fn eval_integer_in_area(
+        &self,
+        event: Event,
+        input: ValueInput,
+        area_distance: Option<i64>,
+    ) -> Option<i64> {
         Some(
-            self.eval_amount(event, input)?
+            self.eval_amount_in_area(event, input, area_distance)?
                 .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
         )
     }
@@ -304,7 +334,12 @@ impl Sim {
             })
     }
 
-    fn eval_value(&self, event: Event, id: ValueExprId) -> Option<i128> {
+    fn eval_value(
+        &self,
+        event: Event,
+        id: ValueExprId,
+        area_distance: Option<i64>,
+    ) -> Option<i128> {
         let definition = self.rules.value_exprs.get(id.0 as usize)?;
         if definition.ops.len() > MAX_OPS {
             return None;
@@ -342,6 +377,7 @@ impl Sim {
                     let squared = (dx * dx).saturating_add(dy * dy);
                     squared.isqrt() as i128
                 }
+                ValueOp::AreaDistance => i128::from(area_distance?),
                 ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final | ValueOp::ArmorFactor(_) => {
                     if !self.damage.context_active
                         || !matches!(event.bucket, Some(Bucket::Damage(_)))

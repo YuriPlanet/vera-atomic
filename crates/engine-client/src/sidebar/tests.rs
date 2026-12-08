@@ -62,7 +62,6 @@ fn packet(c: &Compilation, request: &UiRequest, selected: Vec<SelectedEntity>) -
             let def = &c.rules.ui_buttons[id.0 as usize];
             Button {
                 id: id.0,
-                panel: def.panel.map(|p| p.0),
                 sort_weight: def.sort_weight,
                 value: ButtonValue::Known {
                     visible: true,
@@ -71,7 +70,7 @@ fn packet(c: &Compilation, request: &UiRequest, selected: Vec<SelectedEntity>) -
             }
         })
         .collect();
-    buttons.sort_unstable_by_key(|button| (button.panel, button.sort_weight, button.id));
+    buttons.sort_unstable_by_key(|button| (button.sort_weight, button.id));
     UiBindingPacket {
         frame: 10,
         observer: request.observer.0,

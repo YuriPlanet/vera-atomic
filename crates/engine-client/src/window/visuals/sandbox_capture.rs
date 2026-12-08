@@ -50,7 +50,7 @@ fn advance(
             .update_with_terrain(
                 &frame,
                 &frame.transient_fx.cues,
-                &host.visual_alpha(),
+                &Vec::<Option<i64>>::new(),
                 Some(index),
                 Some(host)
             )
@@ -162,7 +162,7 @@ fn capture_variant(
         camera,
         index,
         terrain,
-        (frame, &host.visual_alpha(), &sprites),
+        (frame, &Vec::<Option<i64>>::new(), &sprites),
         &BTreeSet::new(),
         None,
         &[],

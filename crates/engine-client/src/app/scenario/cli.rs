@@ -95,7 +95,7 @@ pub(crate) fn run(
         .transpose()?;
     let map_path = paths.map.as_deref().ok_or("missing map")?;
     if operation == RunMode::Verify {
-        use crate::app::session::{RetailPlan, compile_demo_rules_with_plan};
+        use crate::app::session::compile_demo_rules;
         let replay = Replay::read_file(output.expect("verify path"))?;
         let map = scenario_map::load_scenario_map_for_replay(
             map_path,
@@ -104,11 +104,7 @@ pub(crate) fn run(
             rules.as_ref(),
             replay.map_fingerprint(),
         )?;
-        let plan = scene
-            .retail()
-            .map(|_| RetailPlan::new(&map, &scene))
-            .transpose()?;
-        let compiled = compile_demo_rules_with_plan(rules.as_ref(), plan.as_ref())?;
+        let compiled = compile_demo_rules(rules.as_ref())?;
         let hashes = replay
             .verify_on_map(compiled.rules, std::sync::Arc::new(map.map))
             .map_err(|e| io::Error::other(format!("{e:?}")))?;
@@ -261,13 +257,7 @@ fn validate_presentation(
             &text,
             session.host.symbols(),
         )?;
-        let panels = sidebar.as_ref().map(|sidebar| {
-            sidebar
-                .panel_info()
-                .into_iter()
-                .map(|panel| panel.id)
-                .collect::<Vec<_>>()
-        });
+        let panels = sidebar.as_ref().map(|sidebar| sidebar.panel_info());
         canvas.validate_context(session.host.rules(), panels.as_deref())?;
     }
     Ok(())

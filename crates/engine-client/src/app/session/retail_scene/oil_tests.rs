@@ -7,16 +7,15 @@ use engine_assets::{ArchiveSource, AssetError, SharedBytes};
 use engine_sim::{AbilityTarget, EntityId, ScopeTarget};
 use std::sync::Arc;
 
-const MAP: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,20,20\nLocalSize=0,0,20,20\n[Basic]\nNewINIFormat=4\n[IsoMapPack5]\n1=jACIAJkMAA0AAAAAAAAAAA0ADQAAAAAAAAAADgANAAAAAAAAAAAMAA4AAAAAAAAAAA0ADgAAAAAAAAAADgAOAAAAAAAAAAAMAA8AAAAAAAAAAA0ADwAAAAAAAAAADgAPAAAAAAAAAAAPAA0AAAAAAAAAAA8ADgAAAAAAAAAADwAPAAAAAAAAAAAAAAAAEQAA\n[Structures]\n0=Neutral,CAOILD,256,12,13,64\n";
-const SCENE: &str = "[Retail]\nNeutralHouse=2\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:CAOILD]\nTemplate=RetailCAOILD\nNativeFields=yes\n[RetailOwner:Neutral]\nHouse=2\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[House:2]\nSide=2\nAlliance=2\n[Spawn:A]\nTemplate=Captor\nHouse=0\nCell=14,13\n[Spawn:B]\nTemplate=Captor\nHouse=1\nCell=14,14\n[Spawn:C]\nTemplate=Captor\nHouse=0\nCell=15,15\n";
+const MAP: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,20,20\nLocalSize=0,0,20,20\n[Basic]\nNewINIFormat=4\n[IsoMapPack5]\n1=jACIAJkMAA0AAAAAAAAAAA0ADQAAAAAAAAAADgANAAAAAAAAAAAMAA4AAAAAAAAAAA0ADgAAAAAAAAAADgAOAAAAAAAAAAAMAA8AAAAAAAAAAA0ADwAAAAAAAAAADgAPAAAAAAAAAAAPAA0AAAAAAAAAAA8ADgAAAAAAAAAADwAPAAAAAAAAAAAAAAAAEQAA\n[CAOILD]\nProduceCashStartup=9999\nProduceCashAmount=999\nProduceCashDelay=1\n[Structures]\n0=Neutral,CAOILD,256,12,13,64\n";
+const SCENE: &str = "[Retail]\nNeutralHouse=2\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:CAOILD]\nTemplate=RetailCAOILD\n[RetailOwner:Neutral]\nHouse=2\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[House:2]\nSide=2\nAlliance=2\n[Spawn:A]\nTemplate=Captor\nHouse=0\nCell=14,13\n[Spawn:B]\nTemplate=Captor\nHouse=1\nCell=14,14\n[Spawn:C]\nTemplate=Captor\nHouse=0\nCell=15,15\n";
 const RULES: &str = "[Counter:Money]\nScope=House\nMin=0\nMax=100000\nInitial=0\n[Armor:ClassicStructure]\n[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=ExcludeSceneryHouse\n[Entity:Captor]\nAbilities=RetailCapture\n[TileResource:OreField]\nCapacity=100\nInterval=10\n[TileResource:GemField]\nCapacity=100\nInterval=10\n";
 
 struct Source;
 impl ArchiveSource for Source {
     fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
         let bytes = match name.to_ascii_lowercase().as_str() {
-            "rulesmd.ini" => b"[Clear]\nTrack=1\n[CAOILD]\nImage=OILART\nProduceCashStartup=1000\nProduceCashAmount=20\nProduceCashDelay=100\n".to_vec(),
-            "artmd.ini" => b"[OILART]\nFoundation=2x2\n".to_vec(),
+            "rulesmd.ini" => b"[Clear]\nTrack=1\n[CAOILD]\nImage=OILART\nProduceCashStartup=8888\nProduceCashAmount=888\nProduceCashDelay=1\n".to_vec(),
             "temperatmd.ini" => b"[General]\nClearTile=0\n[TileSet0000]\nTilesInSet=1\nFileName=tile\n".to_vec(),
             "tile01.tem" => {
                 let mut tmp = vec![0; 72];
@@ -56,7 +55,12 @@ fn capture(session: &mut ScenarioSession, house: u32, caster: EntityId, target: 
 }
 
 #[test]
-fn native_structure_metadata_capture_income_and_replay_share_one_plan() {
+fn atomic_structure_rules_capture_income_and_replay_share_one_plan() {
+    let legacy = SCENE.replace(
+        "Template=RetailCAOILD\n",
+        "Template=RetailCAOILD\nNativeFields=yes\n",
+    );
+    assert!(SceneFile::parse("legacy.ini", &legacy).is_err());
     let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
     let imported = engine_map::retail::project_map_with_options(
         "fixture.map",
@@ -66,12 +70,11 @@ fn native_structure_metadata_capture_income_and_replay_share_one_plan() {
     )
     .unwrap();
     assert_eq!(imported.objects.structures.len(), 1);
-    assert_eq!(imported.objects.structure_types[0].foundation, (2, 2));
     let oil_rules = include_str!("../../../../tests/fixtures/classic-rules/retail-oil.ini");
     let layer = RuleLayerFile::new(
         "rules.ini".into(),
         format!(
-            "{RULES}\n[UiPanel:Orders]\n{}\n{oil_rules}",
+            "{RULES}\n{}\n{oil_rules}",
             include_str!("../../../../tests/fixtures/classic-rules/capture.ini")
         ),
     );
@@ -97,7 +100,7 @@ fn native_structure_metadata_capture_income_and_replay_share_one_plan() {
                 },
             }])
             .is_err(),
-        "the 2x2 native footprint blocks an overlapping spawn"
+        "the configured 2x2 footprint blocks an overlapping spawn"
     );
     let mut session = ScenarioSession::from_retail_scene(imported, Some(&layer), &scene).unwrap();
     let sim = session.host.sim();
@@ -213,7 +216,6 @@ fn native_structure_metadata_capture_income_and_replay_share_one_plan() {
         session.host.verify(&replay).unwrap().last().copied(),
         Some(session.host.sim().state_hash())
     );
-    let plan = session.retail_plan().unwrap();
-    let recompiled = compile_demo_rules_with_plan(Some(&layer), Some(&plan)).unwrap();
+    let recompiled = compile_demo_rules(Some(&layer)).unwrap();
     assert_eq!(&recompiled.rules, session.host.rules());
 }

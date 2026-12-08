@@ -24,6 +24,9 @@ use engine_sim::{EntityId, HouseId};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Paletted cameo decoded into the same sRGB texture format as other HUD art.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct UiPanelId(pub u32);
+
 pub type Cameo = crate::sprite::SpriteFrame;
 
 pub struct Sidebar {
@@ -108,8 +111,8 @@ impl Sidebar {
     }
 
     pub fn reconfigured(&self, config: SidebarConfig) -> Self {
-        let panel = self.config.panels[self.active].rule;
-        let active = config.panels.iter().position(|item| item.rule == panel);
+        let panel = &self.config.panels[self.active].name;
+        let active = config.panels.iter().position(|item| &item.name == panel);
         Self {
             config,
             active: active.unwrap_or(0),

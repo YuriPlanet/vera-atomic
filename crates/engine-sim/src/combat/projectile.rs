@@ -215,30 +215,6 @@ impl Sim {
         Ok(entity)
     }
 
-    pub(crate) fn is_ground_projectile(&self, entity: SlotHandle) -> bool {
-        self.is_alive_slot(entity)
-            && self
-                .entities
-                .vector_bodies
-                .get(entity.slot)
-                .is_some_and(|flight| {
-                    flight.launcher.is_some()
-                        && (flight
-                            .point_guidance()
-                            .is_some_and(|point| point.target.is_none())
-                            || (flight.impact_cell.is_some() && flight.impact_target.is_none()))
-                })
-    }
-
-    pub(crate) fn is_swept_projectile_impact(&self, entity: SlotHandle) -> bool {
-        self.is_alive_slot(entity)
-            && self
-                .entities
-                .vector_bodies
-                .get(entity.slot)
-                .is_some_and(|flight| flight.launcher.is_some() && flight.impact_cell.is_some())
-    }
-
     pub(crate) fn impact_firepower(&self, entity: SlotHandle) -> Option<i64> {
         self.is_alive_slot(entity)
             .then(|| self.entities.vector_bodies.get(entity.slot))

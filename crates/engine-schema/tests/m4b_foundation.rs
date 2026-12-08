@@ -129,7 +129,6 @@ fn tile_resource_compiles_sorted_cells_and_validates_transfer() {
 #[test]
 fn prototype_only_spellings_are_rejected() {
     for text in [
-        "[Entity:E]\nComponents=UiGrants\n",
         "[Event:E]\nEvent=OnEntityEnterArea\n",
         "[UiButton:B]\nOnClickEffect=Eff_DestroyEntity(Self)\n",
     ] {

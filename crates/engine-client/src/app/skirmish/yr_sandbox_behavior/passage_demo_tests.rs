@@ -25,6 +25,25 @@ fn sandbox_allied_gate_opens_on_contact_before_cell_entry() {
         ScopeTarget::Entity(gate),
         host.symbols().tag("TargetVehicle").unwrap()
     ));
+    assert_eq!(
+        host.sim().resolve_path_passage(mover, gate, &mut 100),
+        Ok(Some(engine_schema::PassageDecision::Prospective(1)))
+    );
+    let passage = &host.rules().pathfinding.passage_rules;
+    assert_eq!(passage.len(), 2);
+    assert_eq!(passage[0].occupant_tag, host.symbols().tag("TargetVehicle"));
+    assert_eq!(passage[0].relation, engine_schema::PassageRelation::Ally);
+    assert_eq!(
+        passage[0].decision,
+        engine_schema::PassageDecision::Prospective(1)
+    );
+    assert_eq!(passage[1].mover_tag, host.symbols().tag("Crusher"));
+    assert_eq!(passage[1].occupant_tag, host.symbols().tag("Crushable"));
+    assert_eq!(passage[1].relation, engine_schema::PassageRelation::Enemy);
+    assert_eq!(
+        passage[1].decision,
+        engine_schema::PassageDecision::Prospective(60)
+    );
     let gate_cell = CellCoord { x: 85, y: 54 };
     let target = CellCoord { x: 88, y: 54 };
     let initial_money = house_counter(host, "Money");

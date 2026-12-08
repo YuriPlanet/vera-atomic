@@ -7,9 +7,9 @@ use super::*;
 fn occupied_diagonal_sides_never_count_as_a_near_goal_arrival() {
     let compiled = engine_schema::compile_ini(
         "diagonal-goal.ini",
-        "[Pathfinding]\nCornerMode=Strict\n[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n\
-[Entity:Mover]\nLocomotor=Track\nComponents=Transform,CommandQueue\n\
-[Entity:Wall]\nComponents=Transform\n",
+        "[Pathfinding]\nCornerMode=Strict\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
+[Entity:Mover]\nLocomotor=Track\n\
+[Entity:Wall]\n",
     )
     .unwrap();
     let ground = engine_map::TerrainCell {

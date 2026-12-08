@@ -93,19 +93,7 @@ pub(in crate::motion::movement) fn static_surface_reachable(
                 {
                     return Ok(Some((0, 0)));
                 }
-                if side || locomotor.crush_tags.is_empty() {
-                    return Ok(None);
-                }
-                let before = *budget;
-                let candidates = sim.contact_candidates_fresh_node(mover, node, budget);
-                *checks += before - *budget;
-                let candidates = candidates.map_err(|_| SearchFailure::Budget)?;
-                let blocked = candidates.is_none_or(|targets| {
-                    targets
-                        .iter()
-                        .any(|target| sim.has_attempted_contact_node(mover, node, *target))
-                });
-                Ok((!blocked).then_some((0, 0)))
+                Ok(None)
             },
             edge,
         ),

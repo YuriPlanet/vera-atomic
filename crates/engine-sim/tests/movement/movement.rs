@@ -52,7 +52,12 @@ fn map() -> Arc<StaticMap> {
     )
 }
 fn rules() -> engine_schema::Rules {
-    compile_ini("move.ini", "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n").unwrap().rules
+    compile_ini(
+        "move.ini",
+        "[Locomotor:T]\nMode=Ground\nSpeed=0.5\n[Entity:Tank]\nLocomotor=T\n",
+    )
+    .unwrap()
+    .rules
 }
 fn spawn(x: i32, y: i32, house: u32) -> Command {
     Command::Spawn {
@@ -85,7 +90,12 @@ fn runtime_accepts_compiler_default_speed() {
         side: 0,
         alliance: 0,
     }];
-    let default = compile_ini("move.ini", "[Locomotor:T]\nMode=GroundTrack\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n").unwrap().rules;
+    let default = compile_ini(
+        "move.ini",
+        "[Locomotor:T]\nMode=Ground\n[Entity:Tank]\nLocomotor=T\n",
+    )
+    .unwrap()
+    .rules;
     assert_eq!(default.locomotors[0].speed, Some(1i64 << 32));
     assert!(Sim::try_new_on_map(default, setup, map()).is_ok());
 }
@@ -345,9 +355,9 @@ fn legacy_locomotor_component_is_rejected() {
     assert!(
         errors
             .iter()
-            .any(|error| error.message.contains("Locomotor_Track"))
+            .any(|error| error.message.contains("unknown key Components"))
     );
-    let compiled = compile_ini("ok.ini", "[Entity:Tank]\nComponents=CommandQueue\n").unwrap();
+    let compiled = compile_ini("ok.ini", "[Entity:Tank]\n").unwrap();
     assert!(
         Sim::try_new_on_map(
             compiled.rules,

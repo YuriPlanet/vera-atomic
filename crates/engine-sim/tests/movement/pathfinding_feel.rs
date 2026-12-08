@@ -9,10 +9,10 @@ use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
 
 const BASE: &str = "\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=4096\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=0.5\nTurnRate=4096\n\
 MoveWhileTurningAngle=45\nCornerSpeedFactor=0.75\nCarryOverResidual=true\n\
-[Entity:Unit]\nLocomotor=Track\nComponents=Transform,CommandQueue\n\
-[Entity:Wall]\nComponents=Transform\n";
+[Entity:Unit]\nLocomotor=Track\n\
+[Entity:Wall]\n";
 
 fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
@@ -305,12 +305,12 @@ fn side_yield_is_allied_and_near_full_target_completes() {
 #[test]
 fn centroid_formation_preserves_mixed_surface_compatibility() {
     let ini = "\
-[Locomotor:Land]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Ground\n\
-[Locomotor:Water]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Water\n\
-[Locomotor:Both]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Ground|Water\n\
-[Entity:Land]\nLocomotor=Land\nComponents=Transform,CommandQueue\n\
-[Entity:Water]\nLocomotor=Water\nComponents=Transform,CommandQueue\n\
-[Entity:Both]\nLocomotor=Both\nComponents=Transform,CommandQueue\n";
+[Locomotor:Land]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground\n\
+[Locomotor:Water]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\n\
+[Locomotor:Both]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\n\
+[Entity:Land]\nLocomotor=Land\n\
+[Entity:Water]\nLocomotor=Water\n\
+[Entity:Both]\nLocomotor=Both\n";
     let water: Vec<_> = (0..3).flat_map(|y| (3..7).map(move |x| (x, y))).collect();
     let (mut sim, symbols) = fixture(ini, map(7, 3, &[], &water));
     let land = symbols.template("Land").unwrap();
@@ -442,11 +442,11 @@ fn residual_uses_next_segment_terrain_and_applies_modifier_once() {
     ] {
         let ini = "\
 [Pathfinding]\nCornerMode=Strict\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nTurnRate=32768\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=1\nTurnRate=32768\n\
 MoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\n\
 SpeedByLand=Rough(0.125)\n\
 [Status:Slow]\nModifiers=MoveSpeed(0.5)\n\
-[Entity:Unit]\nLocomotor=Track\nComponents=Transform,CommandQueue\n";
+[Entity:Unit]\nLocomotor=Track\n";
         let ini = if slowed {
             format!("{ini}Statuses=Slow\n")
         } else {

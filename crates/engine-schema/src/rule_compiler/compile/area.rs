@@ -49,6 +49,7 @@ pub(super) fn priority(reader: &mut Reader<'_>, sort: AreaSort) -> Option<AreaPr
 enum ShapeName {
     Cylinder,
     Sphere,
+    Square,
     Cone,
     Line,
 }
@@ -57,6 +58,7 @@ impl Parse for ShapeName {
         match s.trim() {
             "Cylinder" => Ok(Self::Cylinder),
             "Sphere" => Ok(Self::Sphere),
+            "Square" => Ok(Self::Square),
             "Cone" => Ok(Self::Cone),
             "Line" => Ok(Self::Line),
             _ => Err(format!("invalid area shape {s}")),
@@ -102,6 +104,7 @@ pub(super) fn shape(reader: &mut Reader<'_>) -> AreaShape {
     match name {
         ShapeName::Cylinder => AreaShape::Cylinder,
         ShapeName::Sphere => AreaShape::Sphere,
+        ShapeName::Square => AreaShape::Square,
         ShapeName::Cone => AreaShape::Cone {
             cos_half_angle: cosine.unwrap_or(0),
         },

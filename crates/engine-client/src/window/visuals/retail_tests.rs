@@ -51,6 +51,8 @@ Image=ggpowr.shp
 Palette=unittem.pal
 Anchor=70,106
 Alpha=35%
+[Meter:ShieldBar]
+Color=Blue
 "#
 );
 
@@ -62,7 +64,6 @@ Min=0
 Max=20
 Initial=12
 [UiSlot:ShieldBar]
-Color=Blue
 [UiBinding:ShieldMeter]
 Source=EntityCounter(Shield)
 VisualSlot=ShieldBar
@@ -134,7 +135,7 @@ fn anytown_mineral_sources_have_one_body_and_one_shadow() {
     let mut visuals = SceneVisuals::load(config, &source, session.host.map().bounds()).unwrap();
     let packet = session.host.snapshot();
     visuals
-        .update(&packet, &[], &session.host.visual_alpha())
+        .update(&packet, &[], &Vec::<Option<i64>>::new())
         .unwrap();
     let terrain = TerrainIndex::new(session.host.terrain());
     let mut adjacent_pick_checked = false;
@@ -321,6 +322,8 @@ fn retail_units_render_in_anytown() {
 
     let config =
         VisualConfig::compile("retail-visuals.ini", VISUALS, host.rules(), host.symbols()).unwrap();
+    let shield_slot = packet.meters[0].slot as usize;
+    assert_eq!(config.meter_colors()[shield_slot], [0.2, 0.55, 1.0]);
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
     assert_eq!(
         visuals
@@ -429,7 +432,7 @@ fn retail_units_render_in_anytown() {
         &camera,
         &packet,
         &visuals.sprites,
-        &super::meter_colors(host.rules()),
+        &super::meter_colors(visuals.config()),
         (&selected, None),
     );
     assert_eq!(bars, 3);
@@ -500,7 +503,9 @@ fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     )
     .unwrap();
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
-    visuals.update(&frame, &[], &host.visual_alpha()).unwrap();
+    visuals
+        .update(&frame, &[], &Vec::<Option<i64>>::new())
+        .unwrap();
     let tank = host.symbols().template("HTNK").unwrap().0;
     let handle = frame
         .entities
@@ -614,7 +619,7 @@ fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     let yard_handle = engine_render_proto::Handle(yard.to_wire());
     let before = host.snapshot();
     visuals
-        .update_with_terrain(&before, &[], &host.visual_alpha(), None, Some(host))
+        .update_with_terrain(&before, &[], &Vec::<Option<i64>>::new(), None, Some(host))
         .unwrap();
     assert_eq!(
         visuals
@@ -638,7 +643,7 @@ fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     }
     let after = host.snapshot();
     visuals
-        .update_with_terrain(&after, &[], &host.visual_alpha(), None, Some(host))
+        .update_with_terrain(&after, &[], &Vec::<Option<i64>>::new(), None, Some(host))
         .unwrap();
     let marker = visuals
         .sprites
@@ -693,7 +698,7 @@ fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
         .update_with_terrain(
             &host.snapshot(),
             &[],
-            &host.visual_alpha(),
+            &Vec::<Option<i64>>::new(),
             None,
             Some(host),
         )

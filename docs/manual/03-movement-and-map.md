@@ -10,7 +10,7 @@ VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomot
 
 ```ini
 [Locomotor:Loco_Tank]
-Mode=GroundTrack
+Mode=Ground
 Speed=0.05859375
 TurnRate=1280
 MoveWhileTurningAngle=60
@@ -22,15 +22,13 @@ Surfaces=Ground
 SpeedByLand=Road(1.5),Rough(0.75)
 UphillSpeedFactor=1
 DownhillSpeedFactor=1.2
-CrushTags=Crushable
-CrushFilter=EnemyCrushable
 ```
 
 ### 地面 / 瞬移字段速查
 
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `Mode` | `Ground` / `GroundTrack` / `GroundWheel` / `Infantry` / `Teleport` | 必填 | 前四者共用 `Ground` 寻路核心；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
+| `Mode` | `Ground` / `Teleport` | 必填 | `Ground` 使用格网寻路；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
 | `Speed` | `(0, 1]` 格/帧 | `1` | 地面每帧基准速度 |
 | `Surfaces` | `Ground \| Water \| Air` 组合 | 地面 `Ground`；飞行/弹道 `Air` | 允许通行的地面/水体表面掩码 |
 | `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名：`Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。**`0` 表示禁入**；编译器强制检查所有 `Speed × SpeedByLand <= 1` |
@@ -41,7 +39,6 @@ CrushFilter=EnemyCrushable
 | `CarryOverResidual` | `yes \| no` | `true` | 是否结转跨格剩余步长到下一格 |
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 地面共享子槽位数量（`3` 对齐原版步兵 3 个功能子格；仅同 House 同布局且无多格/蓝图占据时共享；实体显式配置优先） |
 | `NavClearance` | `1..255` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |
-| `CrushTags` / `CrushFilter` | `Tag` 列表 / `Filter` 名 | 空 | 满足接触条件时触发 `OnContact` 与碾压判定（`CrushFilter` 要求 `CrushTags` 非空） |
 
 ---
 
@@ -63,7 +60,6 @@ CrushFilter=EnemyCrushable
 | `RouteAroundAllyCost` | `1000` | 正整数倍数，最高重规划等级或无法让开的友军 |
 | `IdleAllyCost` | `8` | 正整数倍数，可让格的静止友军 |
 | `EnemyOccupiedCost` | `20` | 正整数倍数，可作为绕路代价的非友军占格 |
-| `CrushableCost` | `60` | 正整数倍数，符合碾压条件的非友军占格者 |
 | `BlockedNeighborPenalty` | `4` | 非负整数倍数，邻居存在硬阻地面单位时的追加惩罚 |
 | `JamLookaheadHops` | `10` | `u16`，友军拥堵链前瞻跳数（`0` 保守按拥堵处理） |
 | `ReplanUrgencySteps` | `0,1,2` | 3 个严格递增阈值（首项须为 `0`），把重规划次数映射为 urgency `0 / 1 / 2` |
@@ -126,6 +122,30 @@ PassageRules=Rule(Any,AlliedGate,Ally,Any,Prospective(1)),Rule(Any,WallTag,Any,A
 | `关系` | `Any` \| `Self` \| `Ally` \| `Enemy` |
 | `可见性` | `Any` \| `Visible` \| `Hidden`（按移动者所属 House 观测） |
 | `决定` | `Block`（禁止通过） \| `Cost(n)`（加 `n` 倍正交代价，原有准入不变） \| `Prospective(n)`（搜索期预判可通过，常配合 `OnContact` 开门移除门体后再实际进格） |
+
+碾压可以用同一机制组合：给移动者和目标配置标签，用 `Enemy` 限制阵营；接触事件负责销毁目标。以下原稿由仓库测试直接进行静态编译；对应运行行为由接触回归和 `yr-sandbox` 验证：
+
+```ini
+[Tag:Crusher]
+[Tag:Crushable]
+[Pathfinding]
+PassageRules=Rule(Crusher,Crushable,Enemy,Any,Prospective(1))
+[Locomotor:TankMove]
+Mode=Ground
+Speed=1
+[Entity:Tank]
+Tags=Crusher
+Locomotor=TankMove
+Events=CrushContact
+[Entity:Infantry]
+Tags=Crushable
+[Event:CrushContact]
+Event=OnContact
+Condition=Cond_HasTag(Target,Crushable)
+Effect=Eff_DestroyEntity(Target)
+```
+
+`Prospective` 只允许搜索预判，实际进入仍须在接触事件处理后取得空闲占格；同一移动命令对同一目标只触发一次接触，目标存活时不会反复触发。新移动命令可重试，标签变化影响之后的匹配。可在现有 `yr-sandbox` 中将坦克驶向敌方步兵手测，友方和无 `Crushable` 标签目标不会被此规则碾压。
 
 ---
 

@@ -19,11 +19,9 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
-#[cfg(test)]
-use support::session::compile_demo_rules;
 use support::{
     scenario::SceneFile,
-    session::{RetailPlan, RuleLayerFile, compile_demo_rules_with_plan},
+    session::{RetailPlan, RuleLayerFile, compile_demo_rules},
 };
 
 const MAX_VISUAL_BYTES: usize = 1024 * 1024;
@@ -279,7 +277,6 @@ struct CurrentSandbox<'a> {
     host: &'a SessionHost,
     terrain: Option<&'a crate::terrain::TerrainIndex>,
     frame: &'a RenderFramePacket,
-    visual_alpha: &'a [Option<i64>],
     visuals: &'a SceneVisuals,
     sidebar: Option<&'a WindowSidebar>,
     audio: Option<&'a AudioConfig>,
@@ -291,7 +288,6 @@ struct CurrentSandbox<'a> {
 struct RestartedSandbox {
     session: ScenarioSession,
     frame: RenderFramePacket,
-    visual_alpha: Vec<Option<i64>>,
 }
 
 struct PreparedReload {
@@ -329,8 +325,7 @@ impl SandboxReload {
         let mut symbols = None;
         let ai_changed = files.ai != self.accepted.ai;
         if files.rules != self.accepted.rules || ai_changed {
-            let compiled =
-                compile_demo_rules_with_plan(files.rules.as_ref(), self.retail_plan.as_deref())?;
+            let compiled = compile_demo_rules(files.rules.as_ref())?;
             if compiled.rules.pathfinding.outside_playable_tag.is_some()
                 && !current.host.shared_map().retains_outside_playable()
             {
@@ -392,7 +387,6 @@ impl SandboxReload {
                 session.host.enable_presentation();
                 world = Some(RestartedSandbox {
                     frame: session.host.snapshot_for(LOCAL_HOUSE, None),
-                    visual_alpha: session.host.visual_alpha(),
                     session,
                 });
             }
@@ -450,15 +444,15 @@ impl SandboxReload {
                 if !reset {
                     next.copy_transients(current.visuals);
                 }
-                let alpha = world
-                    .as_ref()
-                    .map_or(current.visual_alpha, |next| next.visual_alpha.as_slice());
+                let alpha = next
+                    .config()
+                    .map_or_else(Vec::new, |config| config.marker_alphas());
                 let cues = if reset {
                     frame.transient_fx.cues.as_slice()
                 } else {
                     &[]
                 };
-                next.update_with_terrain(frame, cues, alpha, current.terrain, Some(host))
+                next.update_with_terrain(frame, cues, &alpha, current.terrain, Some(host))
                     .map_err(|error| files.locate_asset_error(error))?;
                 Some(next)
             } else {
@@ -553,7 +547,6 @@ impl App {
                 host: &self.session.host,
                 terrain: Some(&self.terrain_index),
                 frame: &self.frame,
-                visual_alpha: &self.visual_alpha,
                 visuals: &self.visuals,
                 sidebar: self.sidebar.as_ref(),
                 audio: self.audio.as_ref().map(AudioScheduler::config),
@@ -588,13 +581,7 @@ impl App {
                 .then_some(self.sidebar.as_ref())
                 .flatten()
         });
-        let panel_ids = candidate_sidebar.map(|sidebar| {
-            sidebar
-                .panel_info()
-                .into_iter()
-                .map(|panel| panel.id)
-                .collect::<Vec<_>>()
-        });
+        let panel_ids = candidate_sidebar.map(|sidebar| sidebar.panel_info());
         canvas_config.validate_context(next_host.rules(), panel_ids.as_deref())?;
         let canvas_assets = if crate::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config)
         {
@@ -657,8 +644,6 @@ impl App {
             self.session = world.session;
             self.frame = world.frame;
             self.previous_frame = self.frame.clone();
-            self.visual_alpha = world.visual_alpha;
-            self.meter_colors = meter_colors(self.session.host.rules());
             self.presentation = Handoff::new(PRESENTATION_QUEUE_CAPACITY);
             self.selected.clear();
             self.formation_locks = Default::default();
@@ -695,6 +680,10 @@ impl App {
             self.shown_title = None;
         }
         if let Some(visuals) = next.visuals {
+            self.visual_alpha = visuals
+                .config()
+                .map_or_else(Vec::new, |config| config.marker_alphas());
+            self.meter_colors = meter_colors(visuals.config());
             self.visuals = visuals;
         }
         if let Some(terrain_shadows) = terrain_shadows {

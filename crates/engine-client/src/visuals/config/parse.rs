@@ -13,7 +13,6 @@ use engine_schema::{RuleKind, Rules, Symbols};
 use std::collections::BTreeMap;
 
 const MAX_CONFIG_BYTES: usize = 1024 * 1024;
-const Q32: f64 = 4_294_967_296.0;
 
 impl VisualConfig {
     /// Compile visual definitions without changing the simulation rules or symbols.
@@ -78,11 +77,7 @@ impl VisualConfig {
             layers: vec![Vec::new(); rules.templates().len()],
             stateful_layers: vec![false; rules.templates().len()],
             resources: vec![None; rules.tile_resources.len()],
-            rules_alpha: rules
-                .templates()
-                .iter()
-                .map(|entity| entity.alpha.map(|alpha| (alpha as f64 / Q32) as f32))
-                .collect(),
+            meter_colors: vec![None; rules.ui_slots.len()],
             houses: [None; 32],
         };
         for mut entry in sections {
@@ -93,6 +88,28 @@ impl VisualConfig {
                 result.fog_visual = super::fog::compile(fields, source, section)?;
             } else if section == "Lighting" {
                 result.lighting = super::lighting::compile(fields, source, section)?;
+            } else if let Some(name) = section.strip_prefix("Meter:") {
+                let id = symbols
+                    .iter()
+                    .find(|s| s.kind == RuleKind::UiSlot && s.name == name)
+                    .ok_or_else(|| error(source, section, line, format!("unknown UiSlot {name}")))?
+                    .id as usize;
+                let color = required(fields, source, section, line, "Color")?;
+                let value = match color.as_str() {
+                    "Blue" => [0.2, 0.55, 1.0],
+                    "Red" => [1.0, 0.24, 0.22],
+                    "Green" => [0.23, 0.85, 0.16],
+                    "Yellow" => [1.0, 0.81, 0.14],
+                    "White" => [0.88; 3],
+                    _ => return Err(error(source, section, line, "invalid meter color")),
+                };
+                let slot = result
+                    .meter_colors
+                    .get_mut(id)
+                    .ok_or_else(|| error(source, section, line, "invalid UiSlot ID"))?;
+                if slot.replace(value).is_some() {
+                    return Err(error(source, section, line, "duplicate meter"));
+                }
             } else if let Some(name) = section.strip_prefix("Sequence:") {
                 if name.is_empty() || name.contains(':') {
                     return Err(error(source, section, line, "Sequence requires a name"));

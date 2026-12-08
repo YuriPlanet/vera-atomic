@@ -13,7 +13,7 @@ const RULES: &str = "\
 [Counter:Launch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
 [Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Walk]\nMode=Infantry\nSpeed=0.5\n\
+[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=1\nGravity=0.25\nLifetime=30\nBlockedByTerrain=yes\n\
 [Locomotor:Fly]\nMode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=6\nLiftRate=0.5\n\
 [Locomotor:Fall]\nMode=Flight\nSpeed=0.5\nMinSpeed=0\nGravity=0.5\n\
@@ -24,7 +24,7 @@ const RULES: &str = "\
 [Event:BeginFlight]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,2)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Flying)\n\
 [Event:BeginFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGTE(Self,Switch,2)\nEffect=Eff_RemoveStatus(Self,Flying),Eff_ApplyStatus(Self,Falling)\n\
 [Event:Landing]\nEvent=OnLanded\nEffect=Eff_SetTag(Self,Landed,true)\n\
-[Entity:Unit]\nComponents=Transform,Vitality,Counters,EcaHost,CommandQueue\nLocomotor=Walk\nVitality.MaxHP=100\nCounters=Launch,Switch,Hits\nStatuses=Armed\nTags=Persistent,Interceptable\nEvents=Kick,BeginFlight,BeginFall,Landing\n\
+[Entity:Unit]\nLocomotor=Walk\nVitality.MaxHP=100\nCounters=Launch,Switch,Hits\nStatuses=Armed\nTags=Persistent,Interceptable\nEvents=Kick,BeginFlight,BeginFall,Landing\n\
 [Entity:Decoy]\nLocomotor=Walk\nVitality.MaxHP=100\nCounters=Hits\nTags=Interceptable\n\
 [Entity:Blocker]\nLocomotor=Walk\nVitality.MaxHP=100\n\
 [Entity:Detector]\nEvents=Scan\n\

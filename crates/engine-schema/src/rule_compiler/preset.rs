@@ -84,7 +84,6 @@ fn append(
         let incoming = Field {
             value: value.into(),
             location: location.clone(),
-            is_default: false,
         };
         set_default_scalar(section, key, incoming);
         return;
@@ -92,7 +91,6 @@ fn append(
     let field = section.fields.entry(key.into()).or_insert_with(|| Field {
         value: String::new(),
         location: location.clone(),
-        is_default: false,
     });
     if !field.value.split(',').any(|s| s.trim() == value) {
         if !field.value.trim().is_empty() {
@@ -102,17 +100,8 @@ fn append(
     }
 }
 
-fn set_auto_name_tag(section: &mut Section, value: Field) {
-    set_default_scalar(section, "AutoNameTag", value);
-}
 fn set_default_scalar(section: &mut Section, key: &str, value: Field) {
-    let field = section
-        .fields
-        .entry(key.into())
-        .or_insert_with(|| value.clone());
-    if field.is_default {
-        *field = value;
-    }
+    section.fields.entry(key.into()).or_insert(value);
 }
 fn apply(
     sections: &mut Sections,
@@ -335,7 +324,6 @@ fn apply(
                             .iter()
                             .find(|(name, _)| field.value.contains(&format!("${{{name}}}")))
                             .map_or_else(|| loc.clone(), |(_, location)| location.clone()),
-                        is_default: false,
                     },
                 );
             }
@@ -367,7 +355,7 @@ fn apply(
                     if kind == "Entity"
                         && let Some(auto_name_tag) = fields.get("AutoNameTag")
                     {
-                        set_auto_name_tag(existing, auto_name_tag.clone());
+                        set_default_scalar(existing, "AutoNameTag", auto_name_tag.clone());
                     }
                 } else {
                     sections.insert(
@@ -461,7 +449,7 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
     for host in hosts {
         let key = ("Entity".into(), host.clone());
         let explicit = sections.get_mut(&key).unwrap().fields.remove("@Preset");
-        let mut calls = explicit.as_ref().map(|field| {
+        let calls = explicit.as_ref().map(|field| {
             let parsed = super::parse::list(&field.value).and_then(|items| {
                 if items.is_empty() {
                     return Err("empty preset list".to_owned());
@@ -497,7 +485,6 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                 .collect();
             let mut args = Vec::new();
             let mut loc = None;
-            let mut authored = false;
             for (arg, field) in maps {
                 if field == "AutoNameTag" {
                     if let Some(value) = sections.get(&key).unwrap().fields.get(field) {
@@ -510,10 +497,9 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                     continue;
                 }
                 if let Some(value) = sections.get_mut(&key).unwrap().fields.remove(field) {
-                    if loc.is_none() || (!value.is_default && !authored) {
+                    if loc.is_none() {
                         loc = Some(value.location.clone());
                     }
-                    authored |= !value.is_default;
                     args.push((value.value, Some(arg.to_owned()), value.location));
                 }
             }
@@ -521,17 +507,7 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                 let matching_call = calls
                     .as_ref()
                     .is_some_and(|calls| calls.iter().any(|(name, _)| *name == preset));
-                let explicit_default = explicit.as_ref().is_some_and(|field| field.is_default);
-                if matching_call && !explicit_default && !authored {
-                    // An authored invocation wins over imported compatibility defaults.
-                    continue;
-                }
-                if matching_call && explicit_default && authored {
-                    // Authored compatibility fields win over an imported invocation.
-                    if let Some(calls) = calls.as_mut() {
-                        calls.retain(|(name, _)| *name != preset);
-                    }
-                } else if matching_call {
+                if matching_call {
                     fail(
                         errors,
                         &loc,

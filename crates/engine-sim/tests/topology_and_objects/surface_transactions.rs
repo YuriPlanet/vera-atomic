@@ -12,7 +12,7 @@ use std::sync::Arc;
 const COMMON: &str = "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=1,1\nTo=2,1\nHeight=2\nLandType=Clear\n\
 [Counter:Committed]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=1\n\
 [Entity:Unit]\nLocomotor=Ground\n\
 [Entity:Marker]\nOccupiesCell=no\n\
 [Entity:Controller]\nEvents=Break,Repair\n\
@@ -157,7 +157,7 @@ fn ini_break_routes_via_second_surface_then_repair_restores_first() {
 [SurfaceLink:BDown]\nFrom=9,3,8\nTo=9,3,0\n\
 [SurfaceLink:BReturnUp]\nFrom=9,3,0\nTo=9,3,8\n\
 [SurfaceLink:BReturnDown]\nFrom=7,3,8\nTo=7,3,0\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=1\n\
 [Entity:Mover]\nLocomotor=Drive\n\
 [Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Break,Repair\n\
 [Event:Arm]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Break,80),Eff_SignalAfter(Self,Repair,160)\n\
@@ -278,7 +278,7 @@ fn closing_surface_cancels_a_nonexclusive_inflight_destination() {
     let ini = "\
 [SurfaceSpan:Start]\nSurfaceId=7\nFrom=0,0\nTo=0,0\nHeight=0\nLandType=Clear\n\
 [SurfaceSpan:End]\nSurfaceId=7\nFrom=1,0\nTo=1,0\nHeight=0\nLandType=Clear\n\
-[Locomotor:Drive]\nMode=GroundTrack\nSpeed=0.125\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=0.125\n\
 [Entity:Walker]\nLocomotor=Drive\nOccupiesCell=no\n\
 [Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Close,Repair\n\
 [Counter:Closed]\nScope=House\nMin=0\nMax=1\nInitial=0\n\

@@ -12,7 +12,7 @@ fn automatic_conditions_wake_on_entity_and_decreasing_house_counter() {
     let ini = "[Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=20\n\
         [Counter:HouseGate]\nScope=House\nMin=0\nMax=2\nInitial=1\n\
         [Counter:EntityGate]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
-        [Entity:Factory]\nComponents=Abilities,Counters\nAbilities=Build\nCounters=EntityGate\n\
+        [Entity:Factory]\nAbilities=Build\nCounters=EntityGate\n\
         [Entity:Child]\n[QueueManager:Queue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Auto\nQueueManager=Queue\nChargeTime=10\nProduceEntity=Child\n\
         CostMode=Prepay\nCost=Money(10)\n\

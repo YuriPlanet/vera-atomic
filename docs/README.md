@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> 当前格式基线：**Rules V36 / State Hash V47 / Replay V47** · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> 当前格式：**Rules V37 / State Hash V48 / Replay V48**（V1-1A） · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档按**「Mod 创作者 INI 说明书」**、**「引擎开发与架构参考」**与**「路线图与历史归档」**三层组织；所有配置字段均经源码静态校验，验收记录严格区分**静态编译**、**无头回放 / 规模采样**与**用户窗口手感**三类证据边界。
 
@@ -27,7 +27,7 @@
 | [总规格书与长期蓝图](atomic-engine-spec.md) | 项目初心、三大统一支柱、务实工程权衡、8-Crate 架构、10 大原子原语与 12 条工程宪章 |
 | [开发路线图与验收状态](roadmap.md) | 当前基线、M5-2/P/3/4 已完成验收、单机优先主线（V1 Schema 收口、`.vrules`、单机精磨/强 AI/存档与离线迁移）及延后的 CnCNet L2 联机与生态分发 |
 | [架构图纸](reference/architecture.md) | 模块数据流图、Cargo 依赖矩阵、仿真 7 域组织与 `app`/`window` 边界 |
-| [原语契约与内部运行机制](reference/primitive-contracts.md) | 编译与初始化门控、帧内阶段顺序、空间索引 ADR 契约、工作预算上限与 Rules V36 二进制编码 |
+| [原语契约与内部运行机制](reference/primitive-contracts.md) | 编译与初始化门控、帧内阶段顺序、空间索引 ADR 契约与工作预算上限；编码说明待 V1 收口同步 |
 | [CnCNet 接入与四档测试指南](reference/cncnet-and-testing.md) | CnCNet L1 `-SPAWN` 配置、`.github/scripts/test.ps1` 四档矩阵（`ci`/`gpu`/`retail`/`scale`）与黄金录像更新规程 |
 | [KratosPP 能力对照备忘](reference/kratospp-gap-analysis.md) | 后期扩展能力差距对照与纯 INI `@Preset` / 元逻辑演进方向 |
 

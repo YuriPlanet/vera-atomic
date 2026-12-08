@@ -17,7 +17,7 @@ fn fog_session() -> ScenarioSession {
 }
 
 fn click(sidebar: &mut Sidebar, host: &SessionHost, button: &str, ability: &str) -> Command {
-    let panel = UiPanelId(named(host, RuleKind::UiPanel, "Sandbox"));
+    let panel = sidebar.panel_id("Sandbox").unwrap();
     assert!(sidebar.set_active_panel(panel));
     let caster = entity(host, "FogConsole");
     let request = sidebar.ui_request(PLAYER, &[caster], None).unwrap();

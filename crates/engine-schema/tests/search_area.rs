@@ -3,7 +3,7 @@
 
 use engine_schema::{
     ActorSelector, AreaLayer, AreaShape, AreaSort, EffectId, EffectOp, FilterId, IniLayer,
-    SearchAreaDef, SearchAreaId, SplashShape, TagId, compile_layers,
+    SearchAreaDef, SearchAreaId, TagId, compile_layers,
 };
 
 fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::Diagnostic>> {
@@ -14,21 +14,21 @@ fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::
 }
 
 #[test]
-fn warhead_splash_shape_defaults_to_circle_and_encodes_explicit_square() {
-    let default = compile("[Warhead:W]\nCellSpread=2\n").unwrap();
-    let circle = compile("[Warhead:W]\nCellSpread=2\nSplashShape=Circle\n").unwrap();
-    let square = compile("[Warhead:W]\nCellSpread=2\nSplashShape=Square\n").unwrap();
-    assert_eq!(default.rules.warheads[0].splash_shape, SplashShape::Circle);
-    assert_eq!(square.rules.warheads[0].splash_shape, SplashShape::Square);
-    assert_eq!(default.rules.to_bytes(), circle.rules.to_bytes());
+fn area_shape_defaults_to_cylinder_and_encodes_explicit_square() {
+    let default = compile("[SearchArea:A]\nRadius=2\n").unwrap();
+    let cylinder = compile("[SearchArea:A]\nRadius=2\nShape=Cylinder\n").unwrap();
+    let square = compile("[SearchArea:A]\nRadius=2\nShape=Square\n").unwrap();
+    assert_eq!(default.rules.search_areas[0].shape, AreaShape::Cylinder);
+    assert_eq!(square.rules.search_areas[0].shape, AreaShape::Square);
+    assert_eq!(default.rules.to_bytes(), cylinder.rules.to_bytes());
     assert_ne!(default.rules.to_bytes(), square.rules.to_bytes());
-    assert!(compile("[Warhead:W]\nSplashShape=Triangle\n").is_err());
+    assert!(compile("[SearchArea:A]\nRadius=2\nShape=Triangle\n").is_err());
 }
 
 #[test]
 fn search_area_compiles_all_fields_and_child_reference() {
     let compiled = compile(
-        "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroyEntity(Self)\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[WeaponSlot:Gun]\nSearchArea=Area\n[Warhead:Blast]\nSplashLayer=Air\nSplashSurfaceId=7\n",
+        "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroyEntity(Self)\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[WeaponSlot:Gun]\nSearchArea=Area\n",
     ).unwrap();
     let area = SearchAreaDef {
         radius: 5_i64 << 31,
@@ -37,6 +37,7 @@ fn search_area_compiles_all_fields_and_child_reference() {
         max_targets: 256,
         layer: Some(AreaLayer::Air),
         surface_id: Some(65535),
+        sample_footprints: false,
         index_tag: Some(TagId(0)),
         target_filter: Some(FilterId(0)),
         priority_profile: None,
@@ -51,8 +52,6 @@ fn search_area_compiles_all_fields_and_child_reference() {
             EffectId(0)
         ))
     );
-    assert_eq!(compiled.rules.warheads[0].splash_layer, AreaLayer::Air);
-    assert_eq!(compiled.rules.warheads[0].splash_surface_id, 7);
 }
 
 #[test]
@@ -73,8 +72,6 @@ SearchArea=Area
             ..SearchAreaDef::default()
         })
     );
-    assert_eq!(named.rules.warheads[0].splash_layer, AreaLayer::Ground);
-    assert_eq!(named.rules.warheads[0].splash_surface_id, 0);
     assert!(
         compile(
             "[WeaponSlot:Gun]
@@ -117,7 +114,6 @@ fn search_area_rejects_invalid_bounds_and_references() {
         compile("[SearchArea:A]\nRadius=1\n[Effect:E]\nOp=Eff_SearchArea(Self,A,Missing)\n")
             .is_err()
     );
-    assert!(compile("[Warhead:W]\nSplashSurfaceId=-1\n").is_err());
 }
 
 #[test]

@@ -66,7 +66,6 @@ pub enum WeaponDiagnosticKind {
     EntityCapacity,
     EventLimit,
     FrameEventLimit,
-    SplashWorkLimit,
     EffectRejected(DiagnosticKind),
     InvalidTarget,
     InvalidShooter,
@@ -214,7 +213,7 @@ impl Sim {
 
 pub(crate) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_map: bool) -> bool {
     if entity.weapon_slots.is_empty() {
-        return !entity.components.contains(&Component::Weapons);
+        return true;
     }
     has_map
         && entity.weapon_slots.iter().all(|id| {

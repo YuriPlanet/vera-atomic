@@ -42,7 +42,6 @@ record!(super::super::PathfindingDef {
     moving_ally_cost,
     jammed_ally_cost,
     route_around_ally_cost,
-    crushable_cost,
     idle_ally_cost,
     blocked_neighbor_penalty,
     jam_lookahead_hops,

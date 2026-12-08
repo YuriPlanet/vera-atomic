@@ -10,10 +10,10 @@ use std::sync::Arc;
 const INPUT: &str = "[Tag:Destination]\n[Tag:Package]\n[Tag:Delivered]\n\
 \
 [Locomotor:Delivery]\nMode=Ballistic\nTrajectory=Arc\nHeight=2\nFlightTime=4\n\
-[Entity:Launcher]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=Launch\n\
-[Entity:Recipient]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Destination\n\
-[Entity:Payload]\nComponents=Transform,Vitality,EcaHost\nVitality.MaxHP=10\nTags=Package\nLocomotor=Delivery\nEvents=Arrival,ProjectileTimeout\n\
-[Entity:Interceptor]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=Intercept\n\
+[Entity:Launcher]\nVitality.MaxHP=100\nWeapons.Slots=Launch\n\
+[Entity:Recipient]\nVitality.MaxHP=100\nTags=Destination\n\
+[Entity:Payload]\nVitality.MaxHP=10\nTags=Package\nLocomotor=Delivery\nEvents=Arrival,ProjectileTimeout\n\
+[Entity:Interceptor]\nVitality.MaxHP=100\nWeapons.Slots=Intercept\n\
 [SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Launch]\nAbility=Deliver\nSearchArea=Acquisition\nTargetFilter=DeliveryTarget\n\
 [WeaponSlot:Intercept]\nAbility=Stop\nSearchArea=Acquisition\nTargetFilter=PayloadTarget\n\
 [Filter:DeliveryTarget]\nAllowRelation=Enemy\nRequireTags=Destination\n\
@@ -125,10 +125,7 @@ fn ordinary_targeting_and_damage_can_intercept_a_flying_payload() {
 
 #[test]
 fn only_projectiles_with_vitality_are_eligible_for_weapon_acquisition() {
-    let without_vitality = INPUT.replace(
-        "Components=Transform,Vitality,EcaHost\nVitality.MaxHP=10\nTags=Package",
-        "Components=Transform,EcaHost\nTags=Package",
-    );
+    let without_vitality = INPUT.replace("Vitality.MaxHP=10\nTags=Package", "Tags=Package");
     for (input, should_deliver) in [(INPUT, false), (without_vitality.as_str(), true)] {
         let (mut sim, recipient, delivered) = setup_input(input, true);
         for _ in 0..6 {

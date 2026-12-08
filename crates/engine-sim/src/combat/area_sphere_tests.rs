@@ -4,6 +4,7 @@
 use super::*;
 use engine_map::TerrainCell;
 use engine_schema::compile_ini;
+use std::sync::Arc;
 
 fn position(x: i32, y: i32) -> Position {
     Position {
@@ -14,12 +15,12 @@ fn position(x: i32, y: i32) -> Position {
 
 #[test]
 fn projectile_reach_event_sphere_uses_actual_airburst_height() {
-    let input = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=1\nSplashShape=Sphere\nSplashLayer=Air\n\
+    let input = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Sphere\nLayer=Air\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,100,Warhead=Blast)\n\
 [Locomotor:Shell]\nMode=Ballistic\nTrajectory=Linear\nSpeed=1\n\
-[Entity:Attacker]\nComponents=Transform\n\
-[Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=200\n\
-[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact,Timeout\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,100,Warhead=Blast),Eff_DestroyEntity(Self)\n\
+[Entity:Attacker]\n\
+[Entity:Victim]\nVitality.MaxHP=200\n\
+[Entity:Shot]\nLocomotor=Shell\nEvents=Impact,Timeout\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,BlastArea,BlastLeaf),Eff_DestroyEntity(Self)\n\
 [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
     let compiled = compile_ini("sphere-airburst.ini", input).unwrap();
     let source = compiled.symbols.template("Attacker").unwrap();
@@ -91,12 +92,12 @@ fn projectile_reach_event_sphere_uses_actual_airburst_height() {
 
 #[test]
 fn sphere_early_collision_uses_actual_impact_not_original_target() {
-    let input = "[Tag:Solid]\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=1\nSplashShape=Sphere\nSplashLayer=Air\n\
+    let input = "[Tag:Solid]\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Sphere\nLayer=Air\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,100,Warhead=Blast)\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nBlockedByTags=Solid\n\
-[Entity:Attacker]\nComponents=Transform\n[Entity:Victim]\nVitality.MaxHP=200\n\
-[Entity:Wall]\nComponents=Collider,Vitality\nCollider.Height=3\nTags=Solid\nVitality.MaxHP=100\n\
-[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,100,Warhead=Blast),Eff_DestroyEntity(Self)\n";
+[Entity:Attacker]\n[Entity:Victim]\nVitality.MaxHP=200\n\
+[Entity:Wall]\nCollider.Height=3\nTags=Solid\nVitality.MaxHP=100\n\
+[Entity:Shot]\nLocomotor=Shell\nEvents=Impact\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,BlastArea,BlastLeaf),Eff_DestroyEntity(Self)\n";
     let compiled = compile_ini("sphere-early-impact.ini", input).unwrap();
     let terrain = TerrainCell {
         land_type: 0,

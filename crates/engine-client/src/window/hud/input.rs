@@ -292,7 +292,9 @@ impl App {
             Widget::Button(button) if capture.button == MouseButton::Left => match button.action {
                 Action::ToggleOverlay(id) => self.canvas_toggle(id),
                 Action::SwitchPanel(panel) => {
-                    if let (Some(sidebar), Some(id)) = (&mut self.sidebar, panel.id) {
+                    if let Some(sidebar) = &mut self.sidebar
+                        && let Some(id) = sidebar.panel_id(&panel)
+                    {
                         sidebar.set_active_panel(id);
                     }
                 }

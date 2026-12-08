@@ -47,8 +47,7 @@ impl ScenarioSession {
                 layer,
                 replay.map_fingerprint(),
             )?;
-            let plan = RetailPlan::new(&imported, scene)?;
-            let rules = compile_demo_rules_with_plan(layer, Some(&plan))?.rules;
+            let rules = compile_demo_rules(layer)?.rules;
             (rules, Arc::new(imported.map))
         } else {
             let imported = crate::app::scenario::map::load_retail_map_for_replay(

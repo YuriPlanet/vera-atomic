@@ -124,12 +124,12 @@ pub(super) fn problem(
         launch: false,
         target_entity: true,
         bound_target: false,
-        weapon_ground: false,
+        in_area: false,
         owner_change: false,
     };
     let timer_ok =
         |a, signal, delay| ability_timer_supported(event_rules, child, actor(a), signal, delay);
-    validation.event_problem(rules, &def.eject_effect, &|effect, _, _| {
+    validation.event_problem(rules, &def.eject_effect, &|effect, _, in_area| {
         if let Effect::MoveTo(a, destination) = effect {
             return a == ActorSelector::Child
                 && destination == DestinationSelector::RallyPoint
@@ -146,6 +146,12 @@ pub(super) fn problem(
                             .is_none_or(|(x, y)| (-64..=64).contains(&x) && (-64..=64).contains(&y))
                     });
         }
-        effect_supported(rules, event_rules, context, ordinary(effect), timer_ok)
+        effect_supported(
+            rules,
+            event_rules,
+            EffectContext { in_area, ..context },
+            ordinary(effect),
+            timer_ok,
+        )
     })
 }

@@ -376,9 +376,9 @@ fn exhausted_event_budget_rejects_effect_and_debit_together() {
 fn empty_ground_slot_falls_through_to_paid_splash_including_sequence() {
     for sequence in [false, true] {
         let effect = if sequence {
-            "Chain\n[Effect:Chain]\nSequence=BlastLeaf\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)"
+            "Chain\n[Effect:Chain]\nSequence=BlastLeaf\n[Effect:BlastLeaf]\nOp=Eff_SearchArea(TargetCell,BlastArea,BlastDamage)"
         } else {
-            "Eff_DealDamage(Target,10,Warhead=Blast)"
+            "Eff_SearchArea(TargetCell,BlastArea,BlastDamage)"
         };
         let input = RULES
             .replace("Weapons.Slots=Gun", "Weapons.Slots=Empty,Gun")
@@ -388,7 +388,7 @@ fn empty_ground_slot_falls_through_to_paid_splash_including_sequence() {
         let input = input.replace(
             &format!("Effects={effect}\n[WeaponSlot:Gun]"),
             "Effects=Eff_DealDamage(Target,10)\n[WeaponSlot:Gun]",
-        ) + "\n[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n";
+        ) + "\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastDamage]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
         let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
         let ammo = compiled.symbols.counter("Ammo").unwrap();
         let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1)]);

@@ -10,7 +10,7 @@ use engine_sim::{Command, HouseId};
 #[test]
 fn stationary_nonstructural_target_respects_goal_policy() {
     let ini = format!(
-        "{UNIT}\n[Status:Stopped]\nModifiers=MoveSpeed(0)\n[Entity:Stopped]\nLocomotor=Track\nStatuses=Stopped\nComponents=Transform,CommandQueue\n"
+        "{UNIT}\n[Status:Stopped]\nModifiers=MoveSpeed(0)\n[Entity:Stopped]\nLocomotor=Track\nStatuses=Stopped\n"
     );
     let map = StaticMap::from_cells(
         (0..7)
@@ -64,7 +64,7 @@ fn stationary_nonstructural_target_respects_goal_policy() {
 #[test]
 fn frozen_nonstructural_goal_is_not_rewritten_by_group_move_or_patrol() {
     let ini = format!(
-        "{UNIT}\n[Status:Stopped]\nModifiers=MoveSpeed(0)\n[Entity:Stopped]\nLocomotor=Track\nStatuses=Stopped\nComponents=Transform,CommandQueue\n"
+        "{UNIT}\n[Status:Stopped]\nModifiers=MoveSpeed(0)\n[Entity:Stopped]\nLocomotor=Track\nStatuses=Stopped\n"
     );
     let map = StaticMap::from_cells(
         (0..7)
@@ -154,7 +154,7 @@ fn frozen_nonstructural_goal_is_not_rewritten_by_group_move_or_patrol() {
 #[test]
 fn installed_path_goal_later_occupied_by_ally_respects_goal_policy() {
     let ini = format!(
-        "{UNIT}\n[Status:Stopped]\nModifiers=MoveSpeed(0)\n[Entity:Stopped]\nLocomotor=Track\nStatuses=Stopped\nComponents=Transform,CommandQueue\n"
+        "{UNIT}\n[Status:Stopped]\nModifiers=MoveSpeed(0)\n[Entity:Stopped]\nLocomotor=Track\nStatuses=Stopped\n"
     );
     let map = StaticMap::from_cells(
         (0..7)
@@ -209,11 +209,11 @@ fn installed_path_goal_later_occupied_by_ally_respects_goal_policy() {
 
 #[test]
 fn diagonal_contact_respects_terrain_and_occupied_corner_modes() {
-    let ini = "[Tag:Crushable]\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.25\nTurnRate=32768\nMoveWhileTurningAngle=180\nCrushTags=Crushable\n\
-[Entity:Unit]\nLocomotor=Track\nEvents=Touch\nComponents=Transform,CommandQueue,EcaHost\n\
-[Entity:Victim]\nTags=Crushable\nComponents=Transform\n\
-[Entity:Wall]\nComponents=Transform\nFootprint=Rect(1,1)\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=0.25\nTurnRate=32768\nMoveWhileTurningAngle=180\n\
+[Entity:Unit]\nLocomotor=Track\nEvents=Touch\n\
+[Entity:Victim]\nTags=Crushable\n\
+[Entity:Wall]\nFootprint=Rect(1,1)\n\
 [Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
     for dynamic in [false, true] {
         for mode in ["Loose", "TerrainOnly", "Strict"] {
@@ -272,7 +272,7 @@ fn diagonal_contact_respects_terrain_and_occupied_corner_modes() {
 
 #[test]
 fn single_blocked_structural_goal_uses_the_reachable_wall_side() {
-    let ini = format!("{UNIT}\n[Entity:Wall]\nComponents=Transform\nFootprint=Rect(1,1)\n");
+    let ini = format!("{UNIT}\n[Entity:Wall]\nFootprint=Rect(1,1)\n");
     let map = StaticMap::from_cells(
         (0..7)
             .flat_map(|y| {
@@ -318,7 +318,7 @@ fn single_blocked_structural_goal_uses_the_reachable_wall_side() {
 #[test]
 fn mixed_formation_keeps_contact_capable_members_authored_target() {
     let ini = format!(
-        "{UNIT}\n[Tag:Crushable]\n[Locomotor:Crusher]\nMode=GroundTrack\nSpeed=0.25\nCrushTags=Crushable\n[Entity:Crusher]\nLocomotor=Crusher\nEvents=Touch\nComponents=Transform,CommandQueue,EcaHost\n[Entity:Victim]\nTags=Crushable\nComponents=Transform\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
+        "{UNIT}\n[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Locomotor:Crusher]\nMode=Ground\nSpeed=0.25\n[Entity:Crusher]\nLocomotor=Crusher\nEvents=Touch\n[Entity:Victim]\nTags=Crushable\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
     );
     let map = StaticMap::from_cells(
         (0..7)

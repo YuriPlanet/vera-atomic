@@ -47,7 +47,6 @@ pub struct EntityDef {
     /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
     pub footprint_surfaces: Option<SurfaceMask>,
     pub blueprint: Option<bool>,
-    pub components: Vec<Component>,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
     pub armor: Option<ArmorId>,
@@ -60,5 +59,4 @@ pub struct EntityDef {
     pub counters: Vec<CounterId>,
     pub abilities: Vec<AbilityId>,
     pub ui_bindings: Vec<UiBindingId>,
-    pub alpha: Option<i64>,
 }

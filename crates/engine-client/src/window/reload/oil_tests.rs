@@ -8,13 +8,13 @@ use super::{
 use engine_map::{
     StaticMap, TerrainCell,
     native::MapHeader,
-    retail::{LoadedMap, RetailObjects, StructureTypeMetadata, TerrainVisuals},
+    retail::{LoadedMap, RetailObjects, TerrainVisuals},
     theater::Theater,
 };
 
 #[test]
-fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
-    let scene = SceneFile::parse("scene.ini", "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:CAOILD]\nTemplate=RetailCAOILD\nNativeFields=yes\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n").unwrap();
+fn retail_reload_reuses_atomic_rules_and_honors_authored_change() {
+    let scene = SceneFile::parse("scene.ini", "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:CAOILD]\nTemplate=RetailCAOILD\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n").unwrap();
     let map = StaticMap::from_cells(
         (0..4)
             .flat_map(|y| {
@@ -45,19 +45,6 @@ fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
             cells: vec![],
         },
         objects: RetailObjects {
-            structure_types: vec![StructureTypeMetadata {
-                type_id: "CAOILD".into(),
-                image: "OILART".into(),
-                foundation: (2, 2),
-                produce_cash_startup: 1000,
-                produce_cash_amount: 20,
-                produce_cash_delay: 100,
-                cash_sources: [
-                    "rulesmd.ini".into(),
-                    "rulesmd.ini".into(),
-                    "rulesmd.ini".into(),
-                ],
-            }],
             ..RetailObjects::default()
         },
     };
@@ -95,7 +82,7 @@ fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
     assert!(equivalent.world.is_none());
     let section = "[Entity:RetailCAOILD]";
     assert_eq!(text.matches(section).count(), 1);
-    let changed_text = text.replace(section, "[Entity:RetailCAOILD]\r\nProduceCashAmount=35");
+    let changed_text = text.replace("ProduceCashAmount=20", "ProduceCashAmount=35");
     assert_ne!(
         changed_text, text,
         "the reload fixture must change the rule"

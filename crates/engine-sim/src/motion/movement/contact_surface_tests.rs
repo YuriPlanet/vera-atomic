@@ -5,8 +5,8 @@ use super::*;
 
 #[test]
 fn contact_candidates_and_dispatch_isolate_stacked_surfaces() {
-    let ini = "[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-        [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Target\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=1\n\
         [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
         [Entity:Victim]\nTags=Target\n\
         [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
@@ -78,11 +78,11 @@ fn contact_candidates_and_dispatch_isolate_stacked_surfaces() {
     let lower = sim.registry.get(ids[1]).unwrap();
     let upper = sim.registry.get(ids[2]).unwrap();
     let lower_targets = sim
-        .contact_candidates_fresh_node(mover, ground, &mut 100)
+        .contact_candidates_node(mover, ground, &mut 100)
         .unwrap()
         .unwrap();
     let upper_targets = sim
-        .contact_candidates_fresh_node(mover, deck, &mut 100)
+        .contact_candidates_node(mover, deck, &mut 100)
         .unwrap()
         .unwrap();
     assert_eq!(lower_targets.iter().copied().collect::<Vec<_>>(), [lower]);
@@ -111,8 +111,8 @@ fn contact_candidates_and_dispatch_isolate_stacked_surfaces() {
 
 #[test]
 fn occupied_link_target_rechecks_heading_before_dispatch() {
-    let ini = "[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-        [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Target\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=1\n\
         [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
         [Entity:Victim]\nTags=Target\n\
         [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
@@ -190,7 +190,7 @@ fn occupied_link_target_rechecks_heading_before_dispatch() {
     ]));
     unit.entry_heading = Some(2);
     let targets = sim
-        .contact_candidates_fresh_node(mover, destination, &mut 100)
+        .contact_candidates_node(mover, destination, &mut 100)
         .unwrap()
         .unwrap();
     sim.dispatch_contact_node::<false>(

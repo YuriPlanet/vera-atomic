@@ -9,9 +9,7 @@ use engine_sim::{Command, HouseId};
 
 #[test]
 fn shared_members_use_no_ground_lease_and_do_not_consume_exclusive_destination() {
-    let ini = format!(
-        "{UNIT}\n[Entity:Ghost]\nLocomotor=Track\nOccupiesCell=no\nComponents=Transform,CommandQueue\n"
-    );
+    let ini = format!("{UNIT}\n[Entity:Ghost]\nLocomotor=Track\nOccupiesCell=no\n");
     let map = StaticMap::from_cells(
         (0..7)
             .flat_map(|y| {

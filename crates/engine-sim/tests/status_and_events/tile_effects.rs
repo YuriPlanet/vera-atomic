@@ -173,7 +173,14 @@ fn no_map_or_invalid_parameters_are_diagnosed() {
 }
 #[test]
 fn reserved_cell_does_not_count_until_position_crosses_into_it() {
-    let input=INPUT.replace("\r\n","\n").replace("Interval=2","Interval=1").replace("Components=Transform,Vitality,EcaHost\nVitality.MaxHP=100\nEvents=SawSource","Components=Transform,Vitality,EcaHost,CommandQueue\nVitality.MaxHP=100\nLocomotor=Slow\nEvents=SawSource")+"\n[Locomotor:Slow]\nMode=GroundTrack\nSpeed=0.25\n";
+    let input = INPUT
+        .replace("\r\n", "\n")
+        .replace("Interval=2", "Interval=1")
+        .replace(
+            "Vitality.MaxHP=100\nEvents=SawSource",
+            "Vitality.MaxHP=100\nLocomotor=Slow\nEvents=SawSource",
+        )
+        + "\n[Locomotor:Slow]\nMode=Ground\nSpeed=0.25\n";
     let c = compile_ini("moving.ini", &input).unwrap();
     let mut sim = sim(&c, map(8, 8));
     sim.step(&[spawn(&c, "Emitter", 3, 3)]).unwrap();
@@ -262,17 +269,10 @@ fn field_damage_on_shield_due_frame_delays_shield_recovery() {
 
 #[test]
 fn living_source_is_preserved_after_moving_away() {
-    let input = INPUT
-        .replace("\r\n", "\n")
-        .replace(
-            "Components=Transform,Vitality,EcaHost,Counters",
-            "Components=Transform,Vitality,EcaHost,Counters,CommandQueue",
-        )
-        .replace(
-            "Vitality.MaxHP=100\nCounters=Refresh",
-            "Vitality.MaxHP=100\nLocomotor=Fast\nCounters=Refresh",
-        )
-        + "\n[Locomotor:Fast]\nMode=GroundTrack\nSpeed=1\n";
+    let input = INPUT.replace("\r\n", "\n").replace(
+        "Vitality.MaxHP=100\nCounters=Refresh",
+        "Vitality.MaxHP=100\nLocomotor=Fast\nCounters=Refresh",
+    ) + "\n[Locomotor:Fast]\nMode=Ground\nSpeed=1\n";
     let c = compile_ini("source.ini", &input).unwrap();
     let mut sim = sim(&c, map(8, 8));
     sim.step(&[spawn(&c, "Emitter", 3, 3)]).unwrap();
@@ -413,7 +413,7 @@ fn same_frame_refresh_reorders_the_deadline_before_due_work() {
          [TileEffect:Deferred]\nDuration=2\nInterval=10\nSignal=Pulse\n\
          [TileEffect:Due]\nDuration=3\nInterval=2\nSignal=Pulse\n\
          [Entity:Refreshed]\nEvents=TakeCell,RefreshCell\n\
-         [Entity:InRange]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nEvents=TakeDueCell\n\
+         [Entity:InRange]\nVitality.MaxHP=100\nEvents=TakeDueCell\n\
          [Event:TakeCell]\nEvent=OnSpawn\nEffect=Eff_ApplyTileEffect(Self,Deferred)\n\
          [Event:TakeDueCell]\nEvent=OnSpawn\nEffect=Eff_ApplyTileEffect(Self,Due)\n\
          [Event:RefreshCell]\nEvent=OnCounterChanged(Refresh)\nEffect=Eff_ApplyTileEffect(Self,Deferred)\n\

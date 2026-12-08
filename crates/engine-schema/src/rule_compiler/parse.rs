@@ -101,7 +101,7 @@ impl Parse for bool {
     }
 }
 macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &mut Index) -> Result<Self, String> { i.resolve(Kind::$kind,s).map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
-reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
+reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot);
 reference!(StatusId => Status);
 reference!(ValueExprId => ValueExpr, ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
 reference!(TileResourceId => TileResource);
@@ -260,7 +260,6 @@ impl Parse for (ArmorId, i64) {
 macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => { impl Parse for $t { fn parse(s: &str, _: &mut Index) -> Result<Self, String> { match s.trim() { $($s => Ok(Self::$v),)* _ => Err(format!("invalid {} value {s}", stringify!($t))) } } } }; }
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
 enumeration!(SubCellSlots { "1" => One, "3" => Three, "5" => Five });
-enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
 impl Parse for TriggerMode {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
@@ -285,11 +284,9 @@ impl Parse for TriggerMode {
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
 enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" => MultiThreadParallel });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
-enumeration!(LocomotorMode { "Ground" => Ground, "GroundTrack" => Ground, "GroundWheel" => Ground, "Infantry" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });
-enumeration!(SplashShape { "Circle" => Circle, "Square" => Square, "Sphere" => Sphere });
+enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom, "HighestPriority" => HighestPriority });
 enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });
-enumeration!(Color { "Blue" => Blue, "Red" => Red, "Green" => Green, "Yellow" => Yellow, "White" => White });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target, "TargetCell" => TargetCell });
 enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });
 enumeration!(AutoSearchOrigin { "Self" => Self_, "Previous" => Previous });

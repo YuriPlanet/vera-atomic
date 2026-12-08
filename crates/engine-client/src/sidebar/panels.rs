@@ -2,20 +2,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Panel-scoped read-only observations for independent canvas grids.
-use super::{PanelContext, Sidebar, SidebarError, TacticalTab, config};
+use super::{PanelContext, Sidebar, SidebarError, TacticalTab, UiPanelId, config};
 use crate::session::ui::UiRequest;
-use engine_schema::{AbilityId, UiPanelId};
+use engine_schema::AbilityId;
 use engine_sim::{EntityId, HouseId, UiButtonContext};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PanelInfo {
     pub id: UiPanelId,
+    pub name: String,
     pub label: String,
     pub context: PanelContext,
     pub tactical_tab: Option<TacticalTab>,
 }
 
 impl Sidebar {
+    pub fn panel_contains_button(
+        &self,
+        panel: UiPanelId,
+        button: engine_schema::UiButtonId,
+    ) -> bool {
+        self.panel_index(panel).is_some_and(|panel| {
+            self.config
+                .buttons
+                .iter()
+                .any(|entry| entry.panel == panel && entry.rule_button == button)
+        })
+    }
+
     pub fn canvas_button_output(
         &self,
         panel: UiPanelId,
@@ -41,8 +55,16 @@ impl Sidebar {
             .ability()
     }
     pub(super) fn panel_index(&self, id: UiPanelId) -> Option<usize> {
-        self.config.panels.iter().position(|panel| panel.rule == id)
+        self.config.panels.iter().position(|panel| panel.id == id)
     }
+    pub fn panel_id(&self, name: &str) -> Option<UiPanelId> {
+        self.config
+            .panels
+            .iter()
+            .find(|panel| panel.name == name)
+            .map(|panel| panel.id)
+    }
+
     /// Whether this sidebar actually contains the configured panel.
     pub fn has_panel(&self, id: UiPanelId) -> bool {
         self.panel_index(id).is_some()
@@ -52,7 +74,8 @@ impl Sidebar {
             .panels
             .iter()
             .map(|panel| PanelInfo {
-                id: panel.rule,
+                id: panel.id,
+                name: panel.name.clone(),
                 label: panel.label.clone(),
                 context: panel.context,
                 tactical_tab: panel.tactical_tab,
@@ -60,7 +83,7 @@ impl Sidebar {
             .collect()
     }
     pub fn active_panel(&self) -> UiPanelId {
-        self.config.panels[self.active].rule
+        self.config.panels[self.active].id
     }
     /// Switch any authored panel, including ones without a tactical role.
     pub fn set_active_panel(&mut self, id: UiPanelId) -> bool {

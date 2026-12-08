@@ -196,7 +196,7 @@ fn land_filter_preserves_explicit_stock_and_limits_growth_and_spread() {
 fn explicit_stock_on_disallowed_land_remains_collectable() {
     let input = "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [TileResource:Ore]\nCapacity=10\nInterval=1\nGrowth=1\nLandTypes=Clear\nCells=Cell(0,0,2)\n\
-[Entity:Collector]\nComponents=Transform,Counters\nCounters=Cargo\nEvents=Collect\n\
+[Entity:Collector]\nCounters=Cargo\nEvents=Collect\n\
 [Event:Collect]\nEvent=OnSpawn\nEffect=Eff_TransferTileCounter(Ore,Self,Cargo,1,1)\n";
     let compiled = compile_ini("stock-on-road.ini", input).unwrap();
     let collector = compiled.symbols.template("Collector").unwrap();
@@ -417,7 +417,7 @@ fn docked_worker_retries_after_house_storage_space_returns() {
 [Counter:Money]\nScope=House\nMin=0\nMax=10\nInitial=10\n\
 [Tag:Dock]\n\
 [TileResource:Ore]\nCapacity=1\nInterval=1\nCells=Cell(2,2,1)\nPulse=Gather\n\
-[Entity:Worker]\nComponents=Transform,Counters\nCounters=Cargo\nEvents=Gather,Arrive,LoadChanged,Retry\n\
+[Entity:Worker]\nCounters=Cargo\nEvents=Gather,Arrive,LoadChanged,Retry\n\
 [Entity:Refinery]\nTags=Dock\n\
 [Event:Gather]\nEvent=OnCustomSignal(Gather)\nEffect=Eff_TransferTileCounter(Ore,Self,Cargo,1,1)\n\
 [Event:Arrive]\nEvent=OnCellEntered\nCondition=Cond_CounterGT(Self,Cargo,0)\nEffect=Eff_SearchArea(Self,Nearby,Unload)\n\
@@ -459,9 +459,9 @@ fn docked_worker_retries_after_house_storage_space_returns() {
 #[test]
 fn wall_occupancy_is_released_when_a_normal_weapon_destroys_it() {
     let input = "\
-[Entity:Wall]\nComponents=Transform,Vitality\nVitality.MaxHP=10\nFootprint=Rect(1,1)\n\
-[Entity:Shooter]\nComponents=Transform,Weapons\nWeapons.Slots=Gun\n\
-[Entity:Unit]\nComponents=Transform\n\
+[Entity:Wall]\nVitality.MaxHP=10\nFootprint=Rect(1,1)\n\
+[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Unit]\n\
 [WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
 [SearchArea:Range]\nRadius=4\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,10)\n";

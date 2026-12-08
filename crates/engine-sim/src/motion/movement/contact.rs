@@ -199,110 +199,6 @@ impl Sim {
         node: SurfaceNode,
         budget: &mut usize,
     ) -> Result<Option<ContactTargets>, ()> {
-        self.contact_candidates_inner(mover, node, budget, true)
-    }
-
-    pub(super) fn contact_candidates_fresh(
-        &self,
-        mover: SlotHandle,
-        cell: CellCoord,
-        budget: &mut usize,
-    ) -> Result<Option<ContactTargets>, ()> {
-        self.contact_candidates_fresh_node(
-            mover,
-            SurfaceNode {
-                surface: SurfaceId(0),
-                cell,
-            },
-            budget,
-        )
-    }
-
-    pub(super) fn contact_candidates_fresh_node(
-        &self,
-        mover: SlotHandle,
-        node: SurfaceNode,
-        budget: &mut usize,
-    ) -> Result<Option<ContactTargets>, ()> {
-        self.contact_candidates_inner(mover, node, budget, false)
-    }
-
-    fn contact_target_eligible(
-        &self,
-        mover: SlotHandle,
-        target: SlotHandle,
-        node: SurfaceNode,
-        budget: &mut usize,
-        honor_previous: bool,
-    ) -> Result<bool, ()> {
-        if target != mover
-            && self.is_alive_slot(target)
-            && !self.rules.pathfinding.passage_rules.is_empty()
-        {
-            let decision = self
-                .resolve_path_passage_slot(mover, target, budget)
-                .map_err(|_| ())?;
-            match decision {
-                Some(engine_schema::PassageDecision::Block) => return Ok(false),
-                Some(engine_schema::PassageDecision::Prospective(_)) => {
-                    return Ok(self.event_rules.listens(
-                        Bucket::Contact,
-                        self.entities.templates[mover.slot as usize],
-                    ));
-                }
-                _ => {}
-            }
-        }
-        let Some(id) = self.effective_ground_locomotor(mover).ok().flatten() else {
-            return Ok(false);
-        };
-        let locomotor = &self.rules.locomotors[id.0 as usize];
-        if locomotor.crush_tags.is_empty()
-            || target == mover
-            || !self.is_alive_slot(target)
-            || self.house_setup[self.entities.owners[mover.slot as usize].0 as usize].alliance
-                == self.house_setup[self.entities.owners[target.slot as usize].0 as usize].alliance
-            || !self.event_rules.listens(
-                Bucket::Contact,
-                self.entities.templates[mover.slot as usize],
-            )
-        {
-            return Ok(false);
-        }
-        if honor_previous && self.has_attempted_contact_node(mover, node, target) {
-            return Ok(true);
-        }
-        let mut matched = false;
-        for &tag in &locomotor.crush_tags {
-            *budget = budget.checked_sub(1).ok_or(())?;
-            if self.has_tag_slot(SlotTarget::Entity(target), tag) {
-                matched = true;
-                break;
-            }
-        }
-        if !matched {
-            return Ok(false);
-        }
-        let filter = locomotor
-            .crush_filter
-            .and_then(|id| self.rules.filters.get(id.0 as usize));
-        self.target_filter(
-            filter,
-            self.contact_event(mover, target, node.cell),
-            mover,
-            target,
-            Some(engine_schema::Relation::Enemy),
-            budget,
-        )
-    }
-
-    fn contact_candidates_inner(
-        &self,
-        mover: SlotHandle,
-        node: SurfaceNode,
-        budget: &mut usize,
-        honor_previous: bool,
-    ) -> Result<Option<ContactTargets>, ()> {
         if !self.is_alive_slot(mover) {
             return Ok(None);
         }
@@ -311,7 +207,12 @@ impl Sim {
             return Ok(None);
         }
         for &target in targets.iter() {
-            if !self.contact_target_eligible(mover, target, node, budget, honor_previous)? {
+            if target == mover
+                || !self.is_alive_slot(target)
+                || !self
+                    .prospective_contact_allowed(mover, target, budget)
+                    .map_err(|_| ())?
+            {
                 return Ok(None);
             }
         }
@@ -512,10 +413,10 @@ impl Sim {
                 continue;
             }
             if changed {
-                match self.contact_target_eligible(mover, target, node, budget, false) {
+                match self.prospective_contact_allowed(mover, target, budget) {
                     Ok(true) => {}
                     Ok(false) => continue,
-                    Err(()) => {
+                    Err(_) => {
                         self.contact_budget_exhausted(mover, before);
                         break;
                     }

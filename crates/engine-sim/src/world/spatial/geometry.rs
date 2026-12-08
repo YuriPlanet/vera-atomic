@@ -3,7 +3,7 @@
 
 //! Shared, bounded fixed-point area geometry.
 use super::{CellBounds, CellCoord, Layer, Position, SpatialPose};
-use engine_schema::{AreaShape, SplashShape};
+use engine_schema::AreaShape;
 
 const ONE: i128 = 1_i128 << 32;
 
@@ -102,6 +102,11 @@ pub(crate) struct SearchArea {
 }
 
 impl SearchArea {
+    #[cfg(test)]
+    pub(super) fn square(mut self) -> Self {
+        self.shape = AreaShape::Square;
+        self
+    }
     pub(crate) fn new(origin: Position, radius: i64) -> Result<Self, ()> {
         Self::world(
             SpatialPose {
@@ -150,6 +155,10 @@ impl SearchArea {
                 (squared <= i128::from(self.radius).pow(2)).then_some(squared)
             }
             AreaShape::Cylinder => (squared <= i128::from(self.radius).pow(2)).then_some(squared),
+            AreaShape::Square => {
+                let distance = dx.abs().max(dy.abs());
+                (distance <= i128::from(self.radius)).then_some(distance * distance)
+            }
             AreaShape::Cone { cos_half_angle } => {
                 if squared > i128::from(self.radius).pow(2) {
                     return None;
@@ -205,33 +214,6 @@ impl SearchArea {
         (squared <= i128::from(self.radius).pow(2)).then_some(squared)
     }
 
-    #[cfg(test)]
-    pub(crate) fn splash_distance(self, position: Position, shape: SplashShape) -> Option<i64> {
-        self.splash_pose_distance(
-            SpatialPose {
-                position,
-                z: super::super::SimFixed::from_bits(0),
-                layer: Layer::Ground,
-                surface_id: 0,
-            },
-            shape,
-        )
-    }
-
-    pub(crate) fn splash_pose_distance(self, pose: SpatialPose, shape: SplashShape) -> Option<i64> {
-        let (dx, dy) = offsets(self.origin, pose.position);
-        if shape == SplashShape::Square {
-            let distance = dx.abs().max(dy.abs());
-            return (distance <= i128::from(self.radius)).then_some(distance as i64);
-        }
-        let mut squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
-        if shape == SplashShape::Sphere {
-            let dz = i128::from(self.z) - i128::from(pose.z.to_bits());
-            squared = squared.checked_add(dz.checked_mul(dz)?)?;
-        }
-        (squared <= i128::from(self.radius).pow(2)).then(|| (squared as u128).isqrt() as i64)
-    }
-
     pub(crate) fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
         let extent = match self.shape {
             AreaShape::Line { half_width } => self.radius.saturating_add(half_width),
@@ -275,6 +257,16 @@ mod tests {
     }
 
     #[test]
+    fn square_area_includes_diagonal_boundary_and_ranks_by_square_distance() {
+        let area = SearchArea::world(pose(0, 0, 0), 2_i64 << 32, AreaShape::Square).unwrap();
+        assert_eq!(
+            area.distance_squared(pose(2, 2, 0)),
+            area.distance_squared(pose(2, 0, 0))
+        );
+        assert!(area.distance_squared(pose(3, 0, 0)).is_none());
+    }
+
+    #[test]
     fn cardinal_and_diagonal_facing_preserve_exact_boundaries() {
         let origin = pose(0, 0, 0);
         assert!(Direction::between(origin.position, origin.position).is_none());
@@ -298,16 +290,8 @@ mod tests {
         assert!(cone.distance_squared(pose(0, 2, 0)).is_some());
         assert!(cone.distance_squared(pose(-1, 0, 0)).is_none());
         let sphere = SearchArea::world(origin, 2_i64 << 32, AreaShape::Sphere).unwrap();
-        assert!(
-            sphere
-                .splash_pose_distance(pose(0, 0, 2), SplashShape::Sphere)
-                .is_some()
-        );
-        assert!(
-            sphere
-                .splash_pose_distance(pose(1, 0, 2), SplashShape::Sphere)
-                .is_none()
-        );
+        assert!(sphere.distance_squared(pose(0, 0, 2)).is_some());
+        assert!(sphere.distance_squared(pose(1, 0, 2)).is_none());
     }
 
     #[test]

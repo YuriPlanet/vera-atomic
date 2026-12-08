@@ -258,7 +258,7 @@ mod tests {
     fn prepared_entity_target_is_rechecked_after_funds_wait() {
         use engine_map::{CellCoord, StaticMap, TerrainCell};
         use std::sync::Arc;
-        let text = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n[Tag:Mark]\n[Entity:Caster]\nComponents=Abilities\nAbilities=Cast\n[Entity:Victim]\n[Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCooldown=4\nCastSteps=Pick\n[CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Mark,true)\n";
+        let text = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n[Tag:Mark]\n[Entity:Caster]\nAbilities=Cast\n[Entity:Victim]\n[Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCooldown=4\nCastSteps=Pick\n[CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Mark,true)\n";
         let compiled = compile_ini("prepared-target.ini", text).unwrap();
         let caster_type = compiled.symbols.template("Caster").unwrap();
         let victim_type = compiled.symbols.template("Victim").unwrap();
@@ -369,7 +369,7 @@ mod tests {
         use std::sync::Arc;
         let text = "[FogOfWar]\nEnabled=yes\n[Tag:Hidden]\n[Tag:Detector]\n[Tag:Mark]\n\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Entity:Caster]\nComponents=Abilities\nAbilities=Cast\nVision.Radius=2\nTags=Detector\nVisibility.DetectorArea=Detection\n\
+[Entity:Caster]\nAbilities=Cast\nVision.Radius=2\nTags=Detector\nVisibility.DetectorArea=Detection\n\
 [Entity:Victim]\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
 [SearchArea:Detection]\nRadius=2\n[Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Mark,true)\n";
@@ -481,7 +481,7 @@ mod tests {
     fn targetless_budget_rejection_cancels_and_refunds() {
         use engine_map::{CellCoord, StaticMap, TerrainCell};
         use std::sync::Arc;
-        let text = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=100\n[Tag:Mark]\n[Entity:Caster]\nComponents=Abilities\nAbilities=Cast\n[Ability:Cast]\nTriggerMode=Active\nChargeTime=1\nCostMode=Prepay\nCost=Credits(10)\nEffects=Eff_SetTag(Self,Mark,true)\n";
+        let text = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=100\n[Tag:Mark]\n[Entity:Caster]\nAbilities=Cast\n[Ability:Cast]\nTriggerMode=Active\nChargeTime=1\nCostMode=Prepay\nCost=Credits(10)\nEffects=Eff_SetTag(Self,Mark,true)\n";
         let compiled = compile_ini("targetless-budget.ini", text).unwrap();
         let template = compiled.symbols.template("Caster").unwrap();
         let credits = compiled.symbols.counter("Credits").unwrap();

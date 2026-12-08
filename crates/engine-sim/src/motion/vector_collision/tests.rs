@@ -16,7 +16,11 @@ fn longest_clipped_single_occupant_sweep_fits_the_shared_budget() {
 }
 
 fn setup() -> (Sim, SlotHandle, TagId) {
-    let compiled = compile_ini("collision.ini", "[Tag:Solid]\n[Entity:Barrier]\nComponents=Collider\nTags=Solid\nCollider.Height=2\nFootprint=Rect(2,1)\n").unwrap();
+    let compiled = compile_ini(
+        "collision.ini",
+        "[Tag:Solid]\n[Entity:Barrier]\nTags=Solid\nCollider.Height=2\nFootprint=Rect(2,1)\n",
+    )
+    .unwrap();
     let tag = compiled.symbols.tag("Solid").unwrap();
     let template = compiled.symbols.template("Barrier").unwrap();
     let cells = (0..3)
@@ -109,7 +113,7 @@ fn footprint_height_and_budget_use_the_real_traversal_interval() {
 
 #[test]
 fn footprint_columns_start_at_each_cells_terrain_height() {
-    let ini = "[Tag:Solid]\n[Entity:Barrier]\nComponents=Collider\nTags=Solid\nCollider.Height=1\nFootprint=Rect(2,1)\n";
+    let ini = "[Tag:Solid]\n[Entity:Barrier]\nTags=Solid\nCollider.Height=1\nFootprint=Rect(2,1)\n";
     let compiled = compile_ini("uneven-footprint.ini", ini).unwrap();
     let wall = compiled.symbols.template("Barrier").unwrap();
     let tag = compiled.symbols.tag("Solid").unwrap();
@@ -246,7 +250,7 @@ fn terrain_hit_uses_height_and_long_segments_are_clipped_to_map() {
 
 #[test]
 fn projectile_budget_defers_whole_step_then_hits_actual_wall() {
-    let ini = "[Tag:Solid]\n[Locomotor:Shot]\nMode=Ballistic\nSpeed=1\nBlockedByTags=Solid\n[Entity:Source]\nComponents=Transform\n[Entity:Target]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n[Entity:Barrier]\nComponents=Collider,Vitality\nCollider.Height=2\nFootprint=Rect(2,1)\nTags=Solid\nVitality.MaxHP=100\n[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shot\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n";
+    let ini = "[Tag:Solid]\n[Locomotor:Shot]\nMode=Ballistic\nSpeed=1\nBlockedByTags=Solid\n[Entity:Source]\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Barrier]\nCollider.Height=2\nFootprint=Rect(2,1)\nTags=Solid\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shot\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n";
     let compiled = compile_ini("collision.ini", ini).unwrap();
     let source = compiled.symbols.template("Source").unwrap();
     let target = compiled.symbols.template("Target").unwrap();
@@ -332,7 +336,11 @@ fn projectile_budget_defers_whole_step_then_hits_actual_wall() {
 
 #[test]
 fn equal_time_corner_contacts_choose_the_lowest_cell() {
-    let compiled = compile_ini("corner.ini", "[Tag:Solid]\n[Entity:Barrier]\nComponents=Collider\nCollider.Height=2\nTags=Solid\nFootprint=Rect(1,1)\n").unwrap();
+    let compiled = compile_ini(
+        "corner.ini",
+        "[Tag:Solid]\n[Entity:Barrier]\nCollider.Height=2\nTags=Solid\nFootprint=Rect(1,1)\n",
+    )
+    .unwrap();
     let wall = compiled.symbols.template("Barrier").unwrap();
     let tag = compiled.symbols.tag("Solid").unwrap();
     let cells = (0..3)
@@ -390,9 +398,9 @@ fn equal_time_corner_contacts_choose_the_lowest_cell() {
 
 #[test]
 fn sweep_checks_later_subcell_occupants_and_discards_exhausted_step() {
-    let ini = "[Tag:Solid]\n[Locomotor:Foot]\nMode=Infantry\nSpeed=1\nSubCellSlots=5\n\
-[Entity:Plain]\nLocomotor=Foot\nComponents=Collider\nCollider.Height=2\n\
-[Entity:Target]\nLocomotor=Foot\nComponents=Collider\nCollider.Height=2\nTags=Solid\n";
+    let ini = "[Tag:Solid]\n[Locomotor:Foot]\nMode=Ground\nSpeed=1\nSubCellSlots=5\n\
+[Entity:Plain]\nLocomotor=Foot\nCollider.Height=2\n\
+[Entity:Target]\nLocomotor=Foot\nCollider.Height=2\nTags=Solid\n";
     let compiled = compile_ini("subcell-collision.ini", ini).unwrap();
     let tag = compiled.symbols.tag("Solid").unwrap();
     let map = Arc::new(

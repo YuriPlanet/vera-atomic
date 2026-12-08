@@ -218,7 +218,7 @@ fn assert_retail_voxel_lighting(
     )
     .unwrap();
     let mut unlit = SceneVisuals::load(unlit_config, source, host.map().bounds()).unwrap();
-    let opacity = host.visual_alpha();
+    let opacity = Vec::<Option<i64>>::new();
     for scene in [&mut *visuals, &mut unlit] {
         scene.update(initial, &[], &opacity).unwrap();
     }
@@ -279,12 +279,12 @@ fn draw(
         size: SCREEN.map(|v| v as f32),
     };
     let sample = std::time::Instant::now();
-    let colors = meter_colors(host.rules());
+    let colors = meter_colors(visuals.config());
     visuals
         .update(
             &capture.frame,
             &capture.frame.transient_fx.cues,
-            &host.visual_alpha(),
+            &Vec::<Option<i64>>::new(),
         )
         .unwrap();
     let mut geometry = geometry::build_with_sprites(
@@ -487,7 +487,7 @@ fn retail_classic_skirmish_effect_image() {
     .unwrap();
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
     visuals
-        .update(&frame, &frame.transient_fx.cues, &host.visual_alpha())
+        .update(&frame, &frame.transient_fx.cues, &Vec::<Option<i64>>::new())
         .unwrap();
     for (name, dimensions) in [("Wall", [42, 43]), ("Defense", [48, 29])] {
         let template = host.symbols().template(name).unwrap();
@@ -563,7 +563,7 @@ fn retail_classic_skirmish_effect_image() {
         &camera,
         &frame,
         &visuals.sprites,
-        &meter_colors(host.rules()),
+        &meter_colors(visuals.config()),
         (&selected, None),
     );
     append_sidebar(

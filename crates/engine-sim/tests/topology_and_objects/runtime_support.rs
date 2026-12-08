@@ -11,6 +11,44 @@ use engine_sim::{
 };
 
 #[test]
+fn field_derived_capabilities_validate_map_and_vitality() {
+    let compiled = compile_ini(
+        "ability.ini",
+        "[Entity:Unit]\nAbilities=Use\n[Ability:Use]\nTriggerMode=Active\n",
+    )
+    .unwrap();
+    let entity = compiled.symbols.template("Unit").unwrap();
+    let ability = compiled.symbols.ability("Use").unwrap();
+    let error = Sim::try_new(compiled.rules, 1).err().unwrap();
+    assert!(error.details.iter().any(|detail| detail.subject
+        == RuntimeUnsupported::Entity(entity)
+        && detail.reason == RuntimeUnsupportedReason::Ability(ability, "requires a map")));
+
+    let rules = compile_ini(
+        "bad-vitality.ini",
+        "[Armor:A]\n[Entity:Unit]\nVitality.Armor=A\n",
+    )
+    .unwrap()
+    .rules;
+    assert!(
+        Sim::try_new(rules, 1)
+            .err()
+            .unwrap()
+            .details
+            .iter()
+            .any(|detail| detail.reason
+                == RuntimeUnsupportedReason::Field("Vitality.MaxHP (requires a positive value)"))
+    );
+    let rules = compile_ini(
+        "good-vitality.ini",
+        "[Armor:A]\n[Entity:Unit]\nVitality.Armor=A\nVitality.MaxHP=10\n",
+    )
+    .unwrap()
+    .rules;
+    assert!(Sim::try_new(rules, 1).is_ok());
+}
+
+#[test]
 fn ejection_without_a_product_names_the_ability_and_field() {
     let compiled = compile_ini(
         "production.ini",

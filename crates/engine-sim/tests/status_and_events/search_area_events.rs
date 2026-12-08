@@ -363,26 +363,23 @@ fn area_budget_failure_and_later_independent_root_ignore_event_names() {
 }
 
 #[test]
-fn failed_nested_area_never_spends_leaf_budget_regardless_of_set_order() {
+fn failed_nested_area_rolls_back_leaf_writes_regardless_of_set_order() {
     let tags = vec!["Candidate"; 9000].join(",");
     let mut children = vec!["ADamage"; 1000];
     children.push("ZFail");
-    let probe_damage = std::iter::repeat_n("Eff_DealDamage(Self,1,Warhead=Blast)", 5400)
-        .collect::<Vec<_>>()
-        .join(",");
     for reverse in [false, true] {
         if reverse {
             children.reverse();
         }
         let ini = format!(
-            "[Tag:Candidate]\n[Tag:Passed]\n[Warhead:Blast]\nCellSpread=16\n\
-[Entity:Host]\nVitality.MaxHP=100000\nEvents=HostEvent\n[Entity:Probe]\nEvents=ProbeEvent\n\
+            "[Tag:Candidate]\n[Tag:Passed]\n\
+[Entity:Host]\nVitality.MaxHP=100000\nEvents=HostEvent\n[Entity:Probe]\nVitality.MaxHP=100\nEvents=ProbeEvent\n\
 [Entity:Victim]\nVitality.MaxHP=100000\nTags=Candidate\n\
 [Filter:F]\nRequireTags={tags}\n[SearchArea:A]\nRadius=0\n\
 [SearchArea:B]\nRadius=10\nMaxTargets=8\nTargetFilter=F\n\
 [Event:HostEvent]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,A,Bundle)\n\
-[Event:ProbeEvent]\nEvent=OnSpawn\nEffect=Eff_SetTag(Self,Passed,true),{probe_damage}\n\
-[Effect:Bundle]\nSet={}\n[Effect:ADamage]\nOp=Eff_DealDamage(Self,1,Warhead=Blast)\n\
+[Event:ProbeEvent]\nEvent=OnSpawn\nEffect=Eff_SetTag(Self,Passed,true),Eff_DealDamage(Self,1)\n\
+[Effect:Bundle]\nSet={}\n[Effect:ADamage]\nOp=Eff_DealDamage(Self,1)\n\
 [Effect:ZFail]\nOp=Eff_SearchArea(Self,B,ADamage)\n",
             children.join(",")
         );
@@ -395,17 +392,19 @@ fn failed_nested_area_never_spends_leaf_budget_regardless_of_set_order() {
         let mut commands = vec![spawn(host, 0, 0), spawn(probe, 0, 9)];
         commands.extend((1..=8).map(|x| spawn(victim, 1, x)));
         sim.step(&commands).unwrap();
+        let host = sim.entities().next().unwrap();
         let probe = sim.entities().nth(1).unwrap();
         assert!(
             sim.diagnostics()
                 .iter()
                 .any(|d| d.kind == DiagnosticKind::AreaWorkLimit)
         );
-        assert!(
-            !sim.diagnostics()
-                .iter()
-                .any(|d| d.kind == DiagnosticKind::SplashWorkLimit)
+        assert_eq!(
+            sim.health(host),
+            Some((100000, 100000)),
+            "reverse={reverse}"
         );
+        assert_eq!(sim.health(probe), Some((99, 100)), "reverse={reverse}");
         assert!(
             sim.has_tag(ScopeTarget::Entity(probe), passed),
             "reverse={reverse}"

@@ -10,19 +10,17 @@ VERA Atomic 不按建筑、步兵、载具、战机、抛射体或地形物硬�
 
 ```ini
 [Entity:TargetVehicle]
-Components=Transform,Vitality
 Vitality.MaxHP=400
 Vitality.Armor=HeavyArmor
 Tags=SandboxTarget
 ```
 
-> 省略 `Components=` 时，编译器会根据字段自动推断所需组件（`Vitality.*`、`Weapons.Slots`、`Counters`、`Abilities`、`UiBindings`、`Appearance.Alpha`、`Collider.Height`）；一旦显式书写 `Components=`，则必须包含对应组件名，否则报错。
+> 直接声明所需字段：引擎依据实际配置启用能力，无需填写 `Components=`。透明度由客户端 `visuals.ini` 的 `[Visual:名称]` 中 `Alpha` 指定；待落位蓝图默认半透明。
 
 ### 完整字段表
 
 | 字段 | 类型 / 值域 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `Components` | 列表 | 自动推断 | 可选枚举：`Transform`、`Vitality`、`Weapons`、`Appearance`、`Collider`、`EcaHost`、`Counters`、`Abilities`、`CommandQueue`、`UiBindings` |
 | `AutoNameTag` | `yes \| no` | `yes`（受 `[EntityDefaults]` 控制） | 是否在出生时自动获得同名标签；实体同名标签始终在编译器注册，显式声明同名 `[Tag:名称]` 报错 |
 | `Tags` | `Tag` 列表 | 空 | 出生初始挂载标签（不允许重复） |
 | `Vitality.MaxHP` | 非负整数 | 无（无 `Vitality` 组件时不可受伤） | 最大生命值 |
@@ -42,7 +40,6 @@ Tags=SandboxTarget
 | `Counters` | `Counter` 列表 | 空 | 出生即挂载的实体作用域计数器 |
 | `Abilities` | `Ability` 列表 | 空 | 挂载主动、自动或队列能力 |
 | `UiBindings` | `UiBinding` 列表 | 空 | 绑定实体计数器到 UI 槽 |
-| `Appearance.Alpha` | `0..1` | 蓝图待落位 `0.5`，其余 `1` | 表现层透明度（不改变选中拾取） |
 | `Threat.Strength` / `Threat.Range` | 整数 | `0` / `0` | 向 4×4 威胁图贡献强度与切比雪夫半径 |
 | `ThreatAvoidanceCoefficient` | `u32` | `0` | 非 0 时该实体寻路会按系数规避敌对威胁区 |
 | `Visibility.*` | `HiddenTag` / `DetectorTag` / `DetectorArea` | 无 | 隐形与反隐探测（见 [04 · 战斗、伤害、状态与 ECA](04-combat-and-status.md)） |
@@ -155,7 +152,9 @@ SurfaceId=0
 - **`.map` 映射段**（可选，用于把 `.map` 原生覆盖物/地形物/建筑实体化）：
   - `[Retail]`：`OreResource` / `GemResource` / `OreAmount` / `GemAmount`。
   - `[RetailCrate:原名]`：`Template`、`House`、`Surface=Land|Water`。
-  - `[RetailWall:原名]`、`[RetailTerrain:原名]`、`[RetailStructure:原名]`、`[RetailOwner:原名]`，支持 `NativeFields=yes` 将原地图与规则的 `Foundation` 等字段以低优先结构化默认层注入规则编译器。
+  - `[RetailWall:原名]`、`[RetailTerrain:原名]`、`[RetailStructure:原名]`、`[RetailOwner:原名]`；建筑占地和玩法字段须在 Atomic 规则 INI 中显式配置。
+
+油井占地与捕获收入可由 Atomic INI 显式配置。只读参考 `vera-mod-base: src/rules/art_data.rs` 的 Foundation 解析、`src/app/input/entity_pick.rs` 的建筑占地拾取与 `src/app/presentation/instances/units.rs` 的占地相关深度处理。自动回归检查 2×2 占地、捕获收入、旧地图字段不覆盖规则以及回放。
 
 ## 5. 战争迷雾和雷达条件
 

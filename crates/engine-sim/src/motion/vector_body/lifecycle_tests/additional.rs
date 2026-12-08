@@ -142,7 +142,7 @@ fn ground_override_after_waypoint_flight_controls_landing_surfaces() {
             "Eff_RemoveStatus(Self,Flying),Eff_ApplyStatus(Self,Falling)",
             "Eff_RemoveStatus(Self,Flying),Eff_ApplyStatus(Self,Grounded)",
         ) + &format!(
-            "[Locomotor:Landing]\nMode=Infantry\nSpeed=0.5\n{surfaces}\n\
+            "[Locomotor:Landing]\nMode=Ground\nSpeed=0.5\n{surfaces}\n\
                      [Status:Grounded]\nOverrideLocomotor=Landing\n"
         );
         let mut f = fixture_with_water(&ini, true);

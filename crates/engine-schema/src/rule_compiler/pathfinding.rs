@@ -61,7 +61,6 @@ pub struct PathfindingDef {
     pub moving_ally_cost: u32,
     pub jammed_ally_cost: u32,
     pub route_around_ally_cost: u32,
-    pub crushable_cost: u32,
     pub idle_ally_cost: u32,
     /// Added once for a qualifying hard-blocked ground-unit neighbor.
     pub blocked_neighbor_penalty: u32,
@@ -88,7 +87,6 @@ impl Default for PathfindingDef {
             moving_ally_cost: 1,
             jammed_ally_cost: 4,
             route_around_ally_cost: 1000,
-            crushable_cost: 60,
             idle_ally_cost: 8,
             blocked_neighbor_penalty: 4,
             jam_lookahead_hops: 10,
@@ -106,7 +104,7 @@ fn valid_step_ratio(orthogonal: u32, diagonal: u32) -> bool {
 }
 
 impl PathfindingDef {
-    fn positive_costs(&self) -> [(&'static str, u32); 8] {
+    fn positive_costs(&self) -> [(&'static str, u32); 7] {
         [
             ("OrthogonalStepCost", self.orthogonal_step_cost),
             ("DiagonalStepCost", self.diagonal_step_cost),
@@ -114,7 +112,6 @@ impl PathfindingDef {
             ("MovingAllyCost", self.moving_ally_cost),
             ("JammedAllyCost", self.jammed_ally_cost),
             ("RouteAroundAllyCost", self.route_around_ally_cost),
-            ("CrushableCost", self.crushable_cost),
             ("IdleAllyCost", self.idle_ally_cost),
         ]
     }
@@ -198,9 +195,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
         route_around_ally_cost: reader
             .optional("RouteAroundAllyCost")
             .unwrap_or(defaults.route_around_ally_cost),
-        crushable_cost: reader
-            .optional("CrushableCost")
-            .unwrap_or(defaults.crushable_cost),
         idle_ally_cost: reader
             .optional("IdleAllyCost")
             .unwrap_or(defaults.idle_ally_cost),

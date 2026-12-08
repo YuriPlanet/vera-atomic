@@ -8,16 +8,16 @@ use engine_schema::compile_ini;
 #[test]
 fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
     let ini = "\
-[Locomotor:G]\nMode=GroundTrack\nSpeed=0.5\nSpeedByLand=Road(0)\n\
-[Locomotor:A]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Ground|Water\n\
-[Locomotor:W]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Water\n\
+[Locomotor:G]\nMode=Ground\nSpeed=0.5\nSpeedByLand=Road(0)\n\
+[Locomotor:A]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\n\
+[Locomotor:W]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\n\
 [Status:UseWater]\nOverrideLocomotor=W\n\
 [Status:UseGround]\nOverrideLocomotor=G\n\
 [Event:WaterOn]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,UseWater)\n\
 [Event:ConflictOn]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,UseWater),Eff_ApplyStatus(Self,UseGround)\n\
 [Entity:GroundUnit]\nLocomotor=G\n\
 [Entity:Amphibian]\nLocomotor=A\n\
-[Entity:Stationary]\nComponents=Transform\n\
+[Entity:Stationary]\n\
 [Entity:Overridden]\nLocomotor=A\nEvents=WaterOn\n\
 [Entity:Conflict]\nLocomotor=A\nEvents=ConflictOn\n\
 [Entity:Nonblocking]\nOccupiesCell=no\n";

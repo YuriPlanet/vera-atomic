@@ -26,7 +26,7 @@ impl Sim {
             return Ok(false);
         };
         // IndexTag and target filters select entities. A cell order has no
-        // candidate entity; splash applies its own hit rules at commit time.
+        // candidate entity; area effects apply their own hit rules at commit time.
         if area
             .layer
             .is_some_and(|l| area_effects::layer(l) != Layer::Ground)

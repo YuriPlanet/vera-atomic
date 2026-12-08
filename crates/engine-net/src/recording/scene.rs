@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Trusted scene layout with surface IDs in the current V47 format.
+//! Trusted scene layout with surface IDs in the current V48 format.
 
 use super::*;
 use engine_sim::{

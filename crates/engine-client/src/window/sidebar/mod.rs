@@ -384,8 +384,8 @@ impl WindowSidebar {
         !self.sidebar.tactical_bindings(role).is_empty()
     }
 
-    pub(crate) fn has_panel(&self, id: engine_schema::UiPanelId) -> bool {
-        self.sidebar.has_panel(id)
+    pub(crate) fn panel_id(&self, name: &str) -> Option<crate::sidebar::UiPanelId> {
+        self.sidebar.panel_id(name)
     }
 
     /// Select a configured tactical page. Unknown roles leave the page unchanged.

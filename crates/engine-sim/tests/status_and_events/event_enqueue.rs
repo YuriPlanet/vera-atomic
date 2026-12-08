@@ -11,7 +11,7 @@ use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 fn run(initial: i64, adjustment: i64, names: (&str, &str)) -> (Vec<u32>, i64) {
     let ini = format!(
         "[Counter:Money]\nScope=House\nMin=0\nMax=1000\nInitial={initial}\n\
-         [Entity:Factory]\nComponents=Abilities\nAbilities=BuildA,BuildB\nEvents={},{}\n\
+         [Entity:Factory]\nAbilities=BuildA,BuildB\nEvents={},{}\n\
          [Entity:Child]\n[QueueManager:Queue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
          [Ability:BuildA]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=10\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(100)\n\
          [Ability:BuildB]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=10\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(100)\n\

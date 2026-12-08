@@ -4,13 +4,14 @@
 //! Validate canvas references that require actual rules and sidebar membership.
 use super::{Action, BarValue, CanvasConfig, Node, PanelRef, TextValue, Widget};
 use crate::ini::{IniError, diagnostic};
-use engine_schema::{CounterId, Rules, Scope, UiPanelId};
+use crate::sidebar::PanelInfo;
+use engine_schema::{CounterId, Rules, Scope};
 
 impl CanvasConfig {
     pub fn validate_context(
         &self,
         rules: &Rules,
-        sidebar_panels: Option<&[UiPanelId]>,
+        sidebar_panels: Option<&[PanelInfo]>,
     ) -> Result<(), IniError> {
         for node in &self.nodes {
             let counter = |id: Option<CounterId>, key: &str| -> Result<(), IniError> {
@@ -24,9 +25,10 @@ impl CanvasConfig {
                 }
                 Ok(())
             };
-            let panel = |id: Option<UiPanelId>, key: &str| -> Result<(), IniError> {
+            let panel = |name: &str, key: &str| -> Result<(), IniError> {
                 if !node.optional
-                    && id.is_none_or(|id| sidebar_panels.is_none_or(|panels| !panels.contains(&id)))
+                    && sidebar_panels
+                        .is_none_or(|panels| !panels.iter().any(|panel| panel.name == name))
                 {
                     return Err(self.context_error(
                         node,
@@ -62,12 +64,12 @@ impl CanvasConfig {
                 }
                 Widget::SlotGrid(grid) => {
                     if let PanelRef::Named(id) = &grid.panel {
-                        panel(id.id, "Panel")?;
+                        panel(id, "Panel")?;
                     }
                 }
                 Widget::Button(button) => {
                     if let Action::SwitchPanel(id) = &button.action {
-                        panel(id.id, "Action")?;
+                        panel(id, "Action")?;
                     }
                 }
                 _ => {}
@@ -112,7 +114,7 @@ mod tests {
 
     #[test]
     fn named_panel_requires_loaded_membership_and_reports_field() {
-        let compiled = compile_ini("rules.ini", "[UiPanel:Known]\n").unwrap();
+        let compiled = compile_ini("rules.ini", "").unwrap();
         let text = "[UiLayouts]\nDefault=Main\n[UiLayout:Main]\nRoots=Grid\n[UiWidget:Grid]\nType=SlotGrid\nPanel=Known\nCellSize=20,20\nW=40\nH=40\n";
         let config = CanvasConfig::compile("panel.ini", text, &compiled.symbols).unwrap();
         let error = config
@@ -128,7 +130,16 @@ mod tests {
         };
         assert!(
             config
-                .validate_context(&compiled.rules, Some(&[panel.id.unwrap()]))
+                .validate_context(
+                    &compiled.rules,
+                    Some(&[PanelInfo {
+                        id: crate::sidebar::UiPanelId(0),
+                        name: panel.clone(),
+                        label: String::new(),
+                        context: crate::sidebar::PanelContext::House,
+                        tactical_tab: None
+                    }])
+                )
                 .is_ok()
         );
     }

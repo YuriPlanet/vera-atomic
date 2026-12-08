@@ -324,7 +324,7 @@ fn topology_operations_have_explicit_encodings() {
         ..EntityDef::default()
     }
     .encode(&mut bytes);
-    let mut expected = vec![0; 38]; // Includes occupancy and the absent route cycle.
+    let mut expected = vec![0; 33]; // Includes occupancy and the absent route cycle.
     expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&(-2i64).to_le_bytes());

@@ -302,7 +302,6 @@ impl Sim {
             DiagnosticKind::EntityCapacity => WeaponDiagnosticKind::EntityCapacity,
             DiagnosticKind::EventLimit => WeaponDiagnosticKind::EventLimit,
             DiagnosticKind::FrameEventLimit => WeaponDiagnosticKind::FrameEventLimit,
-            DiagnosticKind::SplashWorkLimit => WeaponDiagnosticKind::SplashWorkLimit,
             reason => WeaponDiagnosticKind::EffectRejected(reason),
         };
         self.weapons.diagnostics.push(WeaponDiagnostic {

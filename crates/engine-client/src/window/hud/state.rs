@@ -60,7 +60,7 @@ pub(crate) struct Capture {
     pub button: winit::event::MouseButton,
     pub caster: Option<EntityId>,
     pub hit: Option<crate::sidebar::SidebarHit>,
-    pub panel: Option<engine_schema::UiPanelId>,
+    pub panel: Option<crate::sidebar::UiPanelId>,
     pub start: [f32; 2],
 }
 
@@ -79,8 +79,8 @@ pub(crate) struct CanvasState {
     generation: u64,
 }
 
-fn panel_available(id: Option<engine_schema::UiPanelId>, sidebar: Option<&WindowSidebar>) -> bool {
-    id.is_some_and(|id| sidebar.is_some_and(|sidebar| sidebar.has_panel(id)))
+fn panel_available(name: &str, sidebar: Option<&WindowSidebar>) -> bool {
+    sidebar.is_some_and(|sidebar| sidebar.panel_id(name).is_some())
 }
 
 struct PresentedCanvas {
@@ -327,7 +327,7 @@ impl CanvasState {
                                 && !view.suspended
                         });
                 }
-                Action::SwitchPanel(panel) => return panel_available(panel.id, sidebar),
+                Action::SwitchPanel(panel) => return panel_available(panel, sidebar),
                 _ => {}
             }
         }
@@ -522,7 +522,7 @@ impl CanvasState {
                                 }
                             })
                         }),
-                        Action::SwitchPanel(panel) => !panel_available(panel.id, sidebar),
+                        Action::SwitchPanel(panel) => !panel_available(panel, sidebar),
                         _ => false,
                     };
                     if unavailable {

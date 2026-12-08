@@ -8,9 +8,9 @@ use engine_sim::{AbilityTarget, Command, EntityId, HouseId, HouseSetup, Position
 use std::sync::Arc;
 
 const RULES: &str = "\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.5\n\
-[Entity:Tank]\nLocomotor=Track\nComponents=Transform,CommandQueue,Weapons,Vitality\nWeapons.Slots=Gun\nVitality.MaxHP=1000\n\
-[Entity:Unarmed]\nLocomotor=Track\nComponents=Transform,CommandQueue,Vitality\nVitality.MaxHP=1000\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
+[Entity:Tank]\nLocomotor=Track\nWeapons.Slots=Gun\nVitality.MaxHP=1000\n\
+[Entity:Unarmed]\nLocomotor=Track\nVitality.MaxHP=1000\n\
 [SearchArea:Range]\nRadius=2\n\
 [WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
@@ -274,8 +274,8 @@ fn queued_move_after_force_attack_survives_target_loss() {
 fn ground_force_attack_chases_until_in_range_then_fires() {
     let rules = RULES.replace(
         "Eff_DealDamage(Target,1)",
-        "Eff_DealDamage(Target,1,Warhead=Blast)",
-    ) + "[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n";
+        "Eff_SearchArea(TargetCell,BlastArea,BlastLeaf)",
+    ) + "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,1,Warhead=Blast)\n";
     let (mut sim, symbols) = setup_with_rules(&rules);
     sim.step(&[
         spawn(&symbols, "Tank", 0, 0),
@@ -306,7 +306,7 @@ fn ground_force_chases_into_range_of_a_usable_secondary_weapon() {
         )
         .replace(
             "Eff_DealDamage(Target,1)",
-            "Eff_DealDamage(Target,1,Warhead=Blast)",
+            "Eff_SearchArea(TargetCell,BlastArea,BlastLeaf)",
         )
         + "[Tag:Allowed]\n[SearchArea:LongRange]\nRadius=8\n\
 [WeaponSlot:Long]\nAbility=DirectFire\nSearchArea=LongRange\nTargetFilter=Enemy\n\
@@ -319,7 +319,7 @@ fn ground_force_chases_into_range_of_a_usable_secondary_weapon() {
 [Effect:TargetArea]\nOp=Eff_SearchArea(Target,LongRange,DirectLeaf)\n\
 [Effect:TargetAreaSet]\nSet=TargetArea\n\
 [Effect:TargetAreaSequence]\nSequence=TargetArea\n\
-[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n";
+[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,1,Warhead=Blast)\n";
     for effect in [
         "Eff_DealDamage(Target,10)",
         "Eff_DealDamage(Target,0,Warhead=Blast)",
@@ -536,8 +536,8 @@ fn force_chase_keeps_its_reachable_destination_in_a_branched_corridor() {
 fn force_chase_after_original_move_finishes_handles_target_loss() {
     let rules = RULES
         .replace(
-            "Components=Transform,CommandQueue,Vitality\nVitality.MaxHP=1000",
-            "Components=Transform,CommandQueue,Vitality,EcaHost\nVitality.MaxHP=1000\nEvents=Arm,Enable",
+            "Vitality.MaxHP=1000",
+            "Vitality.MaxHP=1000\nEvents=Arm,Enable",
         )
         .replace(
             "Ability=Fire\nSearchArea=Range",

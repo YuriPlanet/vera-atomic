@@ -92,7 +92,15 @@ fn fixture(name: &str) -> Fixture {
 }
 
 fn run(case: &Fixture) -> Run {
-    run_with_rules(case, RULES)
+    if matches!(case.name.as_str(), "enemy-crush" | "ally-no-crush") {
+        let rules = RULES.replace(
+            "[Pathfinding]",
+            "[Pathfinding]\nPassageRules=Rule(Tank,Crushable,Enemy,Any,Prospective(8))",
+        );
+        run_with_rules(case, &rules)
+    } else {
+        run_with_rules(case, RULES)
+    }
 }
 
 fn run_with_rules(case: &Fixture, rules: &str) -> Run {

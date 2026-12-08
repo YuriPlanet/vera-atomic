@@ -15,13 +15,12 @@ fn compile(
 }
 
 #[test]
-fn aliases_compile_to_one_profile_and_encoding() {
+fn old_ground_aliases_are_rejected() {
     let expected = compile("Ground", "").unwrap();
     for alias in ["GroundTrack", "GroundWheel", "Infantry"] {
-        let rules = compile(alias, "").unwrap();
-        assert_eq!(rules.locomotors[0].mode, Some(LocomotorMode::Ground));
-        assert_eq!(rules.to_bytes(), expected.to_bytes());
+        assert!(compile(alias, "").is_err());
     }
+    assert_eq!(expected.locomotors[0].mode, Some(LocomotorMode::Ground));
 }
 
 #[test]

@@ -5,9 +5,9 @@ use super::*;
 use engine_schema::compile_ini;
 
 const INI: &str = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
-[Entity:Attacker]\nComponents=Transform\n\
-[Entity:Target]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n\
-[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shell\nEvents=Impact,Timeout\n\
+[Entity:Attacker]\n\
+[Entity:Target]\nVitality.MaxHP=100\n\
+[Entity:Shot]\nLocomotor=Shell\nEvents=Impact,Timeout\n\
 [Event:Impact]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n\
 [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
 

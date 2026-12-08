@@ -49,18 +49,8 @@ fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
 
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail asset directory"));
     let source = open_visual_sources(&root).unwrap();
-    let scene = SceneFile::read(&preset("retail-scene.ini")).unwrap();
-    let imported = crate::app::retail::load_retail_scene_map(
-        &root,
-        "multimd.mix",
-        "XMP03T4.MAP",
-        &scene.retail().unwrap().projection(),
-    )
-    .unwrap();
-    let plan = crate::app::session::RetailPlan::new(&imported, &scene).unwrap();
     let layer = RuleLayerFile::read(&preset("retail-rules.ini")).unwrap();
-    let compiled =
-        crate::app::session::compile_demo_rules_with_plan(Some(&layer), Some(&plan)).unwrap();
+    let compiled = crate::app::session::compile_demo_rules(Some(&layer)).unwrap();
     let ini = std::fs::read_to_string(preset("visuals.ini")).unwrap();
     let config =
         VisualConfig::compile("visuals.ini", &ini, &compiled.rules, &compiled.symbols).unwrap();
@@ -693,8 +683,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // Includes opposing scouts; this digest uses the V47 state-hash domain.
-    assert_eq!(digest, 0x1600_1f83_b29d_c276);
+    // Includes opposing scouts; this digest uses the V48 state-hash domain.
+    assert_eq!(digest, 0x8869_0645_7c29_737e);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

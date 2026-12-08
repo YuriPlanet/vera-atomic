@@ -188,7 +188,7 @@ impl Sim {
                 .any(Option::is_some)
         {
             let mut remaining = FORMATION_LIMIT;
-            let candidate = self.contact_candidates_fresh(source[0], points[0], &mut remaining);
+            let candidate = self.contact_candidates(source[0], points[0], &mut remaining);
             contact_checks = FORMATION_LIMIT - remaining;
             match candidate {
                 Ok(targets) => targets.map(|_| points[0]),

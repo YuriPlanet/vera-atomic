@@ -4,6 +4,71 @@
 use super::*;
 
 #[test]
+fn base_ground_area_clips_dense_chunk_before_candidate_work() {
+    let map = map();
+    let mut index = SpatialIndex::new(Some(&map));
+    let mut positions = Vec::new();
+    for y in 0..8 {
+        for x in 0..8 {
+            let position = Position::at_cell_center(CellCoord { x, y });
+            let entity = handle(positions.len() as u32, 0);
+            positions.push(position);
+            index.insert(entity, position, Membership::GroundWithVitality);
+        }
+    }
+    let center = positions[27];
+    let area = SearchArea::new(center, (3_i64 << 32) / 10).unwrap();
+    let resolve = |slot| Some((handle(slot, 0), pose(positions[slot as usize])));
+    let mut hits = Vec::new();
+    let mut budget = 2;
+    index
+        .visit_area_in_lane(
+            area,
+            None,
+            Some(0),
+            resolve,
+            &mut budget,
+            |entity, _, _, _| {
+                hits.push(entity);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(hits, [handle(27, 0)]);
+    assert_eq!(budget, 0, "one chunk and the single intersecting candidate");
+    assert!(
+        index
+            .visit_area_in_lane(area, None, Some(0), resolve, &mut 1, |_, _, _, _| Ok(()))
+            .is_err()
+    );
+
+    let non_vital = handle(64, 0);
+    let tag = engine_schema::TagId(0);
+    index.configure_tags(1, [tag].into_iter());
+    index.insert(non_vital, center, Membership::Ground);
+    index.update_tag(non_vital, center, tag, false, true);
+    let mut hits = Vec::new();
+    index
+        .visit_area_in_lane(
+            area,
+            Some(tag),
+            Some(0),
+            |slot| (slot == 64).then_some((non_vital, pose(center))),
+            &mut 2,
+            |entity, _, _, _| {
+                hits.push(entity);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        hits,
+        [non_vital],
+        "explicit tag still selects non-vital entities"
+    );
+}
+
+#[test]
 fn tracked_tags_move_and_survive_reclassification_but_not_slot_reuse() {
     let map = map();
     let mut index = SpatialIndex::new(Some(&map));
@@ -142,85 +207,48 @@ fn spherical_distance_respects_height_and_vitality_excludes_other_entities() {
 }
 
 #[test]
-fn splash_selects_layer_and_surface_including_entities_without_health() {
+fn tagged_area_query_visits_entities_without_health_and_filters_layer() {
     let map = map();
     let mut index = SpatialIndex::new(Some(&map));
+    let tag = engine_schema::TagId(0);
+    index.configure_tags(1, [tag].into_iter());
     let ground = handle(0, 0);
     let air = handle(1, 0);
-    index.insert(ground, pos(0, 0), Membership::Ground);
-    index.insert(air, pos(0, 0), Membership::Vitality);
-    index.configure_tags(1, [engine_schema::TagId(0)].into_iter());
-    for slot in 2..102 {
-        let projectile = handle(slot, 0);
-        index.insert(projectile, pos(0, 0), Membership::Other);
-        index.update_tag(projectile, pos(0, 0), engine_schema::TagId(0), false, true);
-    }
+    let at = pos(0, 0);
+    index.insert(ground, at, Membership::Ground);
+    index.insert(air, at, Membership::Other);
+    index.update_tag(ground, at, tag, false, true);
+    index.update_tag(air, at, tag, false, true);
     let airborne = SpatialPose {
         layer: Layer::Air,
         surface_id: 7,
-        ..pose(pos(0, 0))
+        ..pose(at)
     };
     let resolve = |slot| match slot {
-        0 => Some((ground, pose(pos(0, 0)))),
+        0 => Some((ground, pose(at))),
         1 => Some((air, airborne)),
         _ => None,
     };
-    let area = SearchArea::new(pos(0, 0), 0).unwrap();
-    assert_eq!(
+    let area = SearchArea::new(at, 0).unwrap();
+    let query = |layer, surface, budget: &mut usize| {
+        let mut hits = Vec::new();
         index
-            .in_splash(
-                area,
-                engine_schema::SplashShape::Square,
-                resolve,
-                Layer::Ground,
-                0,
-                &mut 2
-            )
-            .unwrap(),
-        [(ground, 0)]
-    );
-    assert_eq!(
-        index
-            .in_splash(
-                area,
-                engine_schema::SplashShape::Square,
-                resolve,
-                Layer::Air,
-                7,
-                &mut 2
-            )
-            .unwrap(),
-        [(air, 0)]
-    );
-    assert!(
-        index
-            .in_splash(
-                area,
-                engine_schema::SplashShape::Square,
-                resolve,
-                Layer::Air,
-                0,
-                &mut 2
-            )
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        index
-            .in_splash(
-                area,
-                engine_schema::SplashShape::Square,
-                resolve,
-                Layer::Air,
-                7,
-                &mut 1
-            )
-            .is_err()
-    );
+            .visit_area(area, Some(tag), resolve, budget, |entity, pose, _, _| {
+                if pose.layer == layer && pose.surface_id == surface {
+                    hits.push(entity);
+                }
+                Ok(())
+            })
+            .map(|()| hits)
+    };
+    assert_eq!(query(Layer::Ground, 0, &mut 3).unwrap(), [ground]);
+    assert_eq!(query(Layer::Air, 7, &mut 3).unwrap(), [air]);
+    assert!(query(Layer::Air, 0, &mut 3).unwrap().is_empty());
+    assert!(query(Layer::Air, 7, &mut 2).is_err());
 }
 
 #[test]
-fn airborne_splash_budget_isolated_from_ground_vitality_and_reuse() {
+fn airborne_area_budget_isolated_from_ground_vitality_and_slot_reuse() {
     let map = map();
     let mut index = SpatialIndex::new(Some(&map));
     let at = pos(1, 1);
@@ -234,35 +262,36 @@ fn airborne_splash_budget_isolated_from_ground_vitality_and_reuse() {
         ..pose(at)
     };
     let area = SearchArea::new(at, 0).unwrap();
-    let mut budget = 2; // one chunk and one airborne candidate, regardless of ground population
-    let matches = index
-        .in_splash(
+    let mut budget = 2;
+    let mut hits = Vec::new();
+    index
+        .visit_area_in_lane(
             area,
-            engine_schema::SplashShape::Circle,
+            None,
+            Some(1),
             |slot| (slot == air.slot).then_some((air, air_pose)),
-            Layer::Air,
-            0,
             &mut budget,
+            |entity, _, _, _| {
+                hits.push(entity);
+                Ok(())
+            },
         )
         .unwrap();
-    assert_eq!(matches, [(air, 0)]);
+    assert_eq!(hits, [air]);
     assert_eq!(budget, 0);
     index.remove(air, at, Membership::Vitality);
     let reused = handle(air.slot, 2);
     index.insert(reused, at, Membership::GroundWithVitality);
     let mut budget = 1;
-    assert!(
-        index
-            .in_splash(
-                area,
-                engine_schema::SplashShape::Circle,
-                |_| unreachable!(),
-                Layer::Air,
-                0,
-                &mut budget
-            )
-            .unwrap()
-            .is_empty()
-    );
+    index
+        .visit_area_in_lane(
+            area,
+            None,
+            Some(1),
+            |_| unreachable!(),
+            &mut budget,
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
     assert_eq!(budget, 0);
 }

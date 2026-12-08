@@ -12,7 +12,7 @@ fn controlled_flight_integrates_and_starts_orders_from_committed_pose() {
         "air-pose.ini",
         "\
 [Locomotor:Air]\nMode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n\
-[Entity:Plane]\nComponents=Transform,CommandQueue\nLocomotor=Air\n",
+[Entity:Plane]\nLocomotor=Air\n",
     )
     .unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
@@ -90,7 +90,7 @@ fn reached_waypoint_advances_when_landing_is_blocked_without_reach_event() {
 [Event:Reach]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Reach,1)\n\
 [Event:Blocked]\nEvent=OnLandingBlocked\nEffect=Eff_AddCounter(Self,Blocked,1)\n\
 [Entity:Blocker]\n\
-[Entity:Plane]\nLocomotor=Air\nComponents=Transform,Counters,EcaHost,CommandQueue\nCounters=Reach,Blocked\nEvents=Reach,Blocked\n";
+[Entity:Plane]\nLocomotor=Air\nCounters=Reach,Blocked\nEvents=Reach,Blocked\n";
     let compiled = compile_ini("air-reach-blocked.ini", ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
     let blocker = compiled.symbols.template("Blocker").unwrap();

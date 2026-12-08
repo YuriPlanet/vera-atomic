@@ -11,14 +11,14 @@ fn hash(bytes: &[u8]) -> u64 {
 
 #[test]
 fn all_default_navigation_keeps_the_b_simulation_baseline() {
-    let mut expected = vec![0x56, 0x41, 0, 36];
-    expected.extend_from_slice(&[0; 30 * 4]);
+    let mut expected = vec![0x56, 0x41, 0, 37];
+    expected.extend_from_slice(&[0; 29 * 4]);
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]);
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 60, 8, 4] {
+    for value in [1_u32, 4, 1000, 8, 4] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
@@ -26,7 +26,7 @@ fn all_default_navigation_keeps_the_b_simulation_baseline() {
     expected.extend_from_slice(&[0; 8]); // B surface span and link tables
     expected.extend_from_slice(&[0, 0, 1, 0]); // default fog configuration
     let mut simulation = expected.clone();
-    simulation[3] = 35;
+    simulation[3] = 36;
     for text in ["", "[Pathfinding]\nPassageRules=\n"] {
         let rules = compile_ini("base", text).unwrap().rules;
         assert_eq!(rules.to_bytes(), expected);
@@ -301,14 +301,14 @@ fn unrelated_navigation_settings_do_not_activate_dormant_threat_sources() {
 #[test]
 fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
     let rules = compile_ini("surfaces", "[SurfaceSpan:Bridge]\nSurfaceId=7\nFrom=1,2\nTo=3,4\nHeight=6\nLandType=Road\n[SurfaceLink:Entry]\nFrom=0,2,0\nTo=1,2,7\nEntryDirections=E,SE\n").unwrap().rules;
-    let mut bytes = vec![0x56, 0x41, 0, 35];
-    bytes.extend_from_slice(&[0; 30 * 4]);
+    let mut bytes = vec![0x56, 0x41, 0, 36];
+    bytes.extend_from_slice(&[0; 29 * 4]);
     bytes.extend_from_slice(&1000_u32.to_le_bytes());
     bytes.extend_from_slice(&1004_u32.to_le_bytes());
     bytes.extend_from_slice(&[1, 0, 0, 0]);
     bytes.extend_from_slice(&8_u16.to_le_bytes());
     bytes.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 60, 8, 4] {
+    for value in [1_u32, 4, 1000, 8, 4] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&10_u16.to_le_bytes());
@@ -329,7 +329,7 @@ fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
     bytes.push(0b0001_0001);
     bytes.extend_from_slice(&[0, 0, 1, 0]); // default fog configuration
     assert_eq!(rules.simulation_fingerprint(), hash(&bytes));
-    bytes[3] = 36;
+    bytes[3] = 37;
     assert_eq!(rules.to_bytes(), bytes);
 }
 

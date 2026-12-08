@@ -9,12 +9,12 @@ use engine_sim::{
 };
 use std::sync::Arc;
 
-const INPUT: &str = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
-[Entity:Shooter]\nComponents=Transform,Weapons\nWeapons.Slots=Gun\n\
-[Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target\n\
+const INPUT: &str = "[Tag:Target]\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nMaxTargets=256\nIndexTag=Target\n[ValueExpr:BlastDamage]\nExpr=Mul(20,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
+[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Warhead=Blast)\n";
+[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SearchArea(Target,BlastArea,BlastHit)\n";
 fn position(x: i32) -> Position {
     Position {
         x: SimFixed::from_bits((i64::from(x) << 32) + (1_i64 << 31)),
@@ -141,7 +141,10 @@ fn direct_hit_owns_its_derived_budget() {
     let input = format!(
         "{counters}{}[Event:Pre]\nEvent=OnPreTakeDamage\nEffect={effects}\n",
         INPUT
-            .replace("CellSpread=2\nPercentAtMax=0.5", "CellSpread=0")
+            .replace(
+                "Eff_SearchArea(Target,BlastArea,BlastHit)",
+                "Eff_DealDamage(Target,20,Warhead=Blast)"
+            )
             .replace(
                 "Vitality.MaxHP=100\nTags=Target",
                 "Vitality.MaxHP=100\nEvents=Pre\nTags=Target"
@@ -164,7 +167,7 @@ fn direct_hit_owns_its_derived_budget() {
 fn mixed_frame_budget(direct_damage: i32, spent: usize) -> (Sim, Vec<engine_sim::EntityId>) {
     let ini = format!(
         "[Tag:Target]\n[Counter:Burn]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n\
+[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\nIndexTag=Target\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n\
 [Entity:Burner]\nEvents=BurnEvent\n[Event:BurnEvent]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Self,Burn,1)\n\
 [Entity:Direct]\nWeapons.Slots=DirectGun\n[Entity:Splash]\nWeapons.Slots=SplashGun\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
@@ -172,7 +175,7 @@ fn mixed_frame_budget(direct_damage: i32, spent: usize) -> (Sim, Vec<engine_sim:
 [WeaponSlot:SplashGun]\nAbility=SplashFire\nSearchArea=Acquisition\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:DirectFire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,{direct_damage})\n\
-[Ability:SplashFire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Warhead=Blast)\n"
+[Ability:SplashFire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SearchArea(Target,BlastArea,BlastHit)\n"
     );
     let compiled = compile_ini("mixed-budget.ini", &ini).unwrap();
     let direct = compiled.symbols.template("Direct").unwrap();
@@ -245,12 +248,12 @@ fn zero_direct_damage_does_not_spend_a_derived_hit() {
 }
 
 #[test]
-fn oversized_splash_rejects_all_hits_then_retries_after_targets_leave() {
-    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\nPercentAtMax=1\nSplashShape=Square\n\
+fn area_target_cap_limits_hits_and_can_reach_the_remainder() {
+    let ini = "[Tag:Target]\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=16\nShape=Square\nMaxTargets=256\nIndexTag=Target\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n\
 [Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [SearchArea:Acquisition]\nRadius=64\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Warhead=Blast)\n";
+[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SearchArea(Target,BlastArea,BlastHit)\n";
     let compiled = compile_ini("root-budget.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();
@@ -308,25 +311,41 @@ fn oversized_splash_rejects_all_hits_then_retries_after_targets_leave() {
         .entities()
         .filter(|&id| sim.template(id) == Some(victim))
         .collect();
-    assert!(
-        sim.weapon_diagnostics()
-            .iter()
-            .any(|d| d.kind == engine_sim::WeaponDiagnosticKind::EventLimit)
-    );
-    assert!(victims.iter().all(|&id| sim.health(id) == Some((100, 100))));
-    sim.step(&[Command::Despawn { entity: victims[0] }])
-        .unwrap();
     assert!(sim.weapon_diagnostics().is_empty());
-    assert!(
-        victims[1..]
+    assert_eq!(
+        victims
             .iter()
-            .all(|&id| sim.health(id) == Some((80, 100)))
+            .filter(|&&id| sim.health(id) == Some((80, 100)))
+            .count(),
+        MAX_DERIVED_EVENTS
+    );
+    let untouched = *victims
+        .iter()
+        .find(|&&id| sim.health(id) == Some((100, 100)))
+        .unwrap();
+    let removed = *victims
+        .iter()
+        .find(|&&id| sim.health(id) == Some((80, 100)))
+        .unwrap();
+    sim.step(&[Command::Despawn { entity: removed }]).unwrap();
+    for _ in 0..100 {
+        if sim.health(untouched) == Some((80, 100)) {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.health(untouched), Some((80, 100)));
+    assert!(
+        victims
+            .iter()
+            .filter(|&&id| id != removed && id != untouched)
+            .all(|&id| sim.health(id) == Some((60, 100)))
     );
 }
 
 #[test]
 fn automatic_splash_shares_the_frame_probe_budget() {
-    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=10000\nTags=Target\n[Entity:Scenery]\n[SearchArea:Acquisition]\nRadius=64\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1,Warhead=Blast)\n";
+    let ini = "[Tag:Target]\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=16\nMaxTargets=256\nTargetFilter=Candidates\n[Filter:Candidates]\nRequireTags=Target\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,1,Warhead=Blast)\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=10000\nTags=Target\n[Entity:Scenery]\nVitality.MaxHP=1000000\n[SearchArea:Acquisition]\nRadius=64\nIndexTag=Target\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SearchArea(Target,BlastArea,BlastHit)\n";
     let compiled = compile_ini("auto-budget.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();
@@ -374,6 +393,11 @@ fn automatic_splash_shares_the_frame_probe_budget() {
         house: HouseId(1),
         position: center(16, 16),
     }];
+    commands.push(Command::Spawn {
+        template: victim,
+        house: HouseId(1),
+        position: center(17, 16),
+    });
     commands.extend((0..64).map(|i| Command::Spawn {
         template: shooter,
         house: HouseId(0),
@@ -383,7 +407,7 @@ fn automatic_splash_shares_the_frame_probe_budget() {
     commands.extend(
         (0..33)
             .flat_map(|y| (0..33).map(move |x| (x, y)))
-            .filter(|&(x, y)| (x >= 8 || y >= 8) && (x, y) != (16, 16))
+            .filter(|&(x, y)| (x >= 8 || y >= 8) && (x, y) != (16, 16) && (x, y) != (17, 16))
             .map(|(x, y)| Command::Spawn {
                 template: scenery,
                 house: HouseId(0),
@@ -391,17 +415,23 @@ fn automatic_splash_shares_the_frame_probe_budget() {
             }),
     );
     sim.step(&commands).unwrap();
-    assert!(
-        sim.weapon_diagnostics()
-            .iter()
-            .any(|d| d.kind == engine_sim::WeaponDiagnosticKind::SplashWorkLimit)
-    );
-    let target = sim.entities().next().unwrap();
-    let hp = sim.health(target).unwrap().0;
-    assert!(hp < 10_000 && hp > 10_000 - 64);
+    assert!(sim.weapon_diagnostics().iter().any(|d| d.kind
+        == engine_sim::WeaponDiagnosticKind::EffectRejected(DiagnosticKind::AreaWorkLimit)));
+    let targets: Vec<_> = sim.entities().take(2).collect();
+    let rejected = sim
+        .weapon_diagnostics()
+        .iter()
+        .filter(|d| {
+            d.kind
+                == engine_sim::WeaponDiagnosticKind::EffectRejected(DiagnosticKind::AreaWorkLimit)
+        })
+        .count() as i64;
+    let hp = sim.health(targets[0]).unwrap().0;
+    assert_eq!(hp, 10_000 - (64 - rejected));
+    assert_eq!(sim.health(targets[1]).unwrap().0, hp);
     sim.step(&[]).unwrap();
     assert!(
-        sim.health(target).unwrap().0 < hp,
+        sim.health(targets[0]).unwrap().0 < hp,
         "rejected shots retry without cooldown"
     );
 }

@@ -7,7 +7,7 @@ use engine_sim::{Command, HouseId, HouseSetup, InitialEntitySpawn, InitialScene,
 use std::sync::Arc;
 
 fn scenario() -> Sim {
-    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=7,2\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=7,2\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("formation-surfaces.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(
@@ -140,7 +140,7 @@ fn explicit_surface_order_rejects_stale_member_without_moving_live_members() {
 
 #[test]
 fn remote_surface_keeps_large_ground_formation_within_budget_and_deterministic() {
-    let ini = "[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=60,0\nTo=61,0\nHeight=2\nLandType=Clear\n[SurfaceSpan:Near]\nSurfaceId=7\nFrom=35,40\nTo=45,40\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let ini = "[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=60,0\nTo=61,0\nHeight=2\nLandType=Clear\n[SurfaceSpan:Near]\nSurfaceId=7\nFrom=35,40\nTo=45,40\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("remote-ground-formation.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(
@@ -264,7 +264,7 @@ fn remote_surface_keeps_large_ground_formation_within_budget_and_deterministic()
 
 #[test]
 fn nonexclusive_same_cell_formation_scales_to_twenty_thousand() {
-    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Ghost]\nOccupiesCell=no\nLocomotor=Ground\n";
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=1\n[Entity:Ghost]\nOccupiesCell=no\nLocomotor=Ground\n";
     let compiled = compile_ini("nonexclusive-layered-formation.ini", ini).unwrap();
     let template = compiled.symbols.template("Ghost").unwrap();
     let terrain = TerrainCell {
@@ -331,7 +331,7 @@ fn nonexclusive_same_cell_formation_scales_to_twenty_thousand() {
 
 #[test]
 fn large_deck_and_explicit_mixed_formation_stay_bounded_and_move() {
-    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=39,39\nHeight=2\nLandType=Clear\n[SurfaceLink:Exit]\nFrom=20,20,7\nTo=20,20,0\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=39,39\nHeight=2\nLandType=Clear\n[SurfaceLink:Exit]\nFrom=20,20,7\nTo=20,20,0\n[Locomotor:Ground]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("large-layered-formation.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(
@@ -448,7 +448,7 @@ fn large_deck_and_explicit_mixed_formation_stay_bounded_and_move() {
 
 #[test]
 fn disconnected_deck_members_get_reachable_adjacent_cells() {
-    let ini = "[SurfaceSpan:Left]\nSurfaceId=7\nFrom=0,0\nTo=2,0\nHeight=2\nLandType=Clear\n[SurfaceSpan:Right]\nSurfaceId=7\nFrom=4,0\nTo=6,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let ini = "[SurfaceSpan:Left]\nSurfaceId=7\nFrom=0,0\nTo=2,0\nHeight=2\nLandType=Clear\n[SurfaceSpan:Right]\nSurfaceId=7\nFrom=4,0\nTo=6,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("formation-disconnected.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(

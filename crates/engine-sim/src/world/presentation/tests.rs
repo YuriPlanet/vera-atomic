@@ -15,7 +15,7 @@ fn position(x: i32, y: i32) -> Position {
 }
 
 fn topology_sim() -> (Sim, engine_schema::TemplateId, engine_schema::TemplateId) {
-    let compiled = compile_ini("presentation-topology.ini", "[Locomotor:T]\nMode=GroundTrack\nSpeed=1\n[Entity:Host]\nLocomotor=T\nContainer.Capacity=1\n[Entity:Child]\nLocomotor=T\nAttachment.Offset=Offset3(1,0,1)\n").unwrap();
+    let compiled = compile_ini("presentation-topology.ini", "[Locomotor:T]\nMode=Ground\nSpeed=1\n[Entity:Host]\nLocomotor=T\nContainer.Capacity=1\n[Entity:Child]\nLocomotor=T\nAttachment.Offset=Offset3(1,0,1)\n").unwrap();
     let host = compiled.symbols.template("Host").unwrap();
     let child = compiled.symbols.template("Child").unwrap();
     let map = StaticMap::from_cells(

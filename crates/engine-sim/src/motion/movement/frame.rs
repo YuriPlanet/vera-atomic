@@ -119,6 +119,10 @@ impl Sim {
                 .and_then(|anchor| anchor.placement)
                 .expect("validated ground anchor");
             let valid_start = self.ground_node_compatible(entity, placement.node());
+            let passage_applies = self.rules.pathfinding.passage_rules.iter().any(|rule| {
+                rule.mover_tag
+                    .is_none_or(|tag| self.has_tag_slot(SlotTarget::Entity(entity), tag))
+            });
             let unit = self.movement.units.get_mut(entity.slot).unwrap();
             let requested = unit.chase_destination.unwrap_or_else(|| {
                 unit.orders.front().unwrap().points[unit.orders.front().unwrap().index]
@@ -169,7 +173,7 @@ impl Sim {
             }
             if map.has_topology()
                 || map.has_outside_playable_cells()
-                || !self.rules.pathfinding.passage_rules.is_empty()
+                || passage_applies
                 || placement.surface.0 != 0
                 || surface_target.is_some()
             {
@@ -464,16 +468,14 @@ impl Sim {
             let mut dynamic_unreachable = false;
             let mut remaining = probe.map_or(goal_budget, |probe| probe.remaining);
             if !nonexclusive
-                && self.rules.pathfinding.passage_rules.is_empty()
+                && !passage_applies
                 && !map.has_outside_playable_cells()
                 && !probe.is_some_and(|probe| probe.clear)
                 && start != requested
                 && (!needs_projection || (may_project && projected.is_ok()))
                 && (has_structural || long_route)
             {
-                let conditional = has_structural && !locomotor.crush_tags.is_empty();
                 let resume = (has_structural
-                    && !conditional
                     && self.frame.saturating_sub(request.0) < u64::from(RETRY_LIMIT))
                 .then_some((request.0, entity, self.frame));
                 let coarse_allowance = remaining.min(SEARCH_LIMIT / 4);
@@ -488,20 +490,7 @@ impl Sim {
                     },
                     &profile,
                     |cell| has_structural && self.movement.occupancy.is_structural(cell),
-                    |cell, budget| {
-                        if !conditional {
-                            return Ok(true);
-                        }
-                        self.contact_candidates_fresh(entity, cell, budget)
-                            .map(|candidates| {
-                                candidates.is_none_or(|candidates| {
-                                    candidates.iter().any(|target| {
-                                        self.has_attempted_contact(entity, cell, *target)
-                                    })
-                                })
-                            })
-                            .map_err(|_| SearchFailure::Budget)
-                    },
+                    |_, _| Ok(true),
                     &mut coarse_remaining,
                 );
                 let coarse_spent = coarse_allowance - coarse_remaining;

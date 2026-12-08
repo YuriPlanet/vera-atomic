@@ -46,8 +46,7 @@ fn armor_inheritance_is_bounded_and_reports_its_ini_section() {
 
 #[test]
 fn fixed_values_use_signed_q32_and_checked_input() {
-    let result = compile("[Entity:E]\nAppearance.Alpha=0.5\n[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_SetModifier(Child,Source,WeaponDamage,125%)\n").unwrap();
-    assert_eq!(result.rules.entities[0].alpha, Some(1i64 << 31));
+    let result = compile("[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_SetModifier(Child,Source,WeaponDamage,125%)\n").unwrap();
     assert_eq!(
         result.rules.data_links[0].apply_to_child,
         vec![EffectOp::SetModifier(
@@ -57,8 +56,6 @@ fn fixed_values_use_signed_q32_and_checked_input() {
             5i64 << 30
         )]
     );
-    assert!(compile("[Entity:E]\nAppearance.Alpha=2147483648\n").is_err());
-    assert!(compile("[Entity:E]\nAppearance.Alpha=NaN\n").is_err());
 }
 
 #[test]
@@ -164,8 +161,7 @@ fn entity_name_tag_and_layers_are_deterministic() {
 #[test]
 fn additions_preserve_existing_ids_and_entity_name_tag() {
     let base = "[Tag:Z]\n[Tag:A]\n[Entity:Unit]\nTags=Z\n[Event:B]\nEvent=OnSpawn()\n";
-    let richer = base.replace("Tags=Z", "Tags=Z\nComponents=Transform")
-        + "[Event:Unrelated]\nEvent=OnSpawn()\n";
+    let richer = base.to_owned() + "[Event:Unrelated]\nEvent=OnSpawn()\n";
     let a = compile(base).unwrap();
     let b = compile(&richer).unwrap();
     assert_eq!(a.symbols.tag("A"), Some(TagId(0)));
@@ -207,7 +203,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 36];
+    let mut expected = vec![0x56, 0x41, 0, 37];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -237,13 +233,13 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
-    expected.extend_from_slice(&[0; 26 * 4]); // remaining tables and elevation model
+    expected.extend_from_slice(&[0; 25 * 4]); // remaining tables and elevation model
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 60, 8, 4] {
+    for value in [1_u32, 4, 1000, 8, 4] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
@@ -257,7 +253,7 @@ fn ground_track_speed_is_bounded_fixed_and_encoded() {
     let compile = |speed: &str| {
         engine_schema::compile_ini(
             "speed.ini",
-            &format!("[Locomotor:T]\nMode=GroundTrack\nSpeed={speed}\n"),
+            &format!("[Locomotor:T]\nMode=Ground\nSpeed={speed}\n"),
         )
     };
     assert_eq!(
@@ -366,7 +362,6 @@ fn obsolete_trigger_modes_are_rejected_statically() {
 
 #[test]
 fn entity_fields_and_components_are_consistent() {
-    use engine_schema::Component;
     let removed = compile("[Entity:E]\nCollider.Enabled=no\n").unwrap_err();
     assert!(
         removed
@@ -376,39 +371,28 @@ fn entity_fields_and_components_are_consistent() {
     let err = compile("[Entity:E]\nComponents=Transform\nVitality.MaxHP=100\n").unwrap_err();
     assert!(
         err.iter()
-            .any(|e| e.line == 3 && e.message.contains("Vitality")),
-        "{err:?}"
+            .any(|e| e.message.contains("unknown key Components"))
     );
-    let inferred = compile("[Locomotor:L]\nMode=GroundTrack\n[Entity:E]\nVitality.MaxHP=100\nLocomotor=L\nAppearance.Alpha=0.5\n").unwrap();
-    assert_eq!(
-        inferred.rules.entities[0].components,
-        vec![Component::Vitality, Component::Appearance]
-    );
-    let explicit =
-        compile("[Entity:E]\nComponents=Transform,Vitality,CommandQueue\nVitality.MaxHP=100\n")
+    let inferred =
+        compile("[Locomotor:L]\nMode=Ground\n[Entity:E]\nVitality.MaxHP=100\nLocomotor=L\n")
             .unwrap();
-    assert_eq!(
-        explicit.rules.entities[0].components,
-        vec![
-            Component::Transform,
-            Component::Vitality,
-            Component::CommandQueue
-        ]
-    );
-    let tags_events = compile(
-        "[Tag:T]\n[Entity:E]\nComponents=Transform\nTags=T\nEvents=R\n[Event:R]\nEvent=OnSpawn\n",
-    )
-    .unwrap();
-    assert_eq!(
-        tags_events.rules.entities[0].components,
-        vec![Component::Transform]
-    );
+    assert_eq!(inferred.rules.entities[0].max_hp, Some(100));
+    let tags_events =
+        compile("[Tag:T]\n[Entity:E]\nTags=T\nEvents=R\n[Event:R]\nEvent=OnSpawn\n").unwrap();
+    assert_eq!(tags_events.rules.entities[0].events.len(), 1);
+}
+
+#[test]
+fn presentation_panels_and_button_panel_are_not_rule_fields() {
+    for input in ["[UiPanel:Build]\n", "[UiButton:Build]\nPanel=Build\n"] {
+        assert!(compile(input).is_err(), "unexpectedly accepted {input}");
+    }
 }
 
 #[test]
 fn ground_track_omitted_speed_remains_one() {
-    let default = compile("[Locomotor:L]\nMode=GroundTrack\n").unwrap();
-    let explicit = compile("[Locomotor:L]\nMode=GroundTrack\nSpeed=1\n").unwrap();
+    let default = compile("[Locomotor:L]\nMode=Ground\n").unwrap();
+    let explicit = compile("[Locomotor:L]\nMode=Ground\nSpeed=1\n").unwrap();
     assert_eq!(default.rules.locomotors[0].speed, Some(1i64 << 32));
     assert_eq!(default.rules.to_bytes(), explicit.rules.to_bytes());
 }
@@ -417,8 +401,7 @@ fn ground_track_omitted_speed_remains_one() {
 fn locomotor_mode_is_derived_only_from_the_definition() {
     use engine_schema::{LocomotorId, LocomotorMode};
     for (mode, value) in [
-        ("GroundTrack", LocomotorMode::Ground),
-        ("GroundWheel", LocomotorMode::Ground),
+        ("Ground", LocomotorMode::Ground),
         ("Flight", LocomotorMode::Flight),
         ("Ballistic", LocomotorMode::Ballistic),
     ] {
@@ -426,25 +409,20 @@ fn locomotor_mode_is_derived_only_from_the_definition() {
             "[Locomotor:L]
 Mode={mode}
 [Entity:E]
-Components=Transform
 Locomotor=L
 "
         );
         let compiled = compile(&input).unwrap();
         assert_eq!(compiled.rules.entities[0].locomotor, Some(LocomotorId(0)));
         assert_eq!(compiled.rules.locomotors[0].mode, Some(value));
-        for flag in ["Locomotor_Track", "Locomotor_Ballistic"] {
-            let invalid = input.replace(
-                "Components=Transform",
-                &format!("Components=Transform,{flag}"),
-            );
-            assert!(
-                compile(&invalid)
-                    .unwrap_err()
-                    .iter()
-                    .any(|error| error.line == 4 && error.message.contains(flag))
-            );
-        }
+    }
+    for alias in ["GroundTrack", "GroundWheel", "Infantry"] {
+        let errors = compile(&format!("[Locomotor:L]\nMode={alias}\n")).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.line == 2 && error.message.contains(alias))
+        );
     }
 }
 
@@ -463,29 +441,19 @@ fn generated_tag_collision_reports_preset_invocation() {
 
 #[test]
 fn field_component_requirements_cover_referenced_lists() {
-    use engine_schema::Component;
     let definitions = "[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Ability:A]\n[UiBinding:U]\n[WeaponSlot:W]\n";
     let fields = "Weapons.Slots=W\nCounters=C\nAbilities=A\nUiBindings=U\n";
     let inferred = compile(&format!("{definitions}[Entity:E]\n{fields}")).unwrap();
+    let entity = &inferred.rules.entities[0];
     assert_eq!(
-        inferred.rules.entities[0].components,
-        vec![
-            Component::Weapons,
-            Component::Counters,
-            Component::Abilities,
-            Component::UiBindings
-        ]
+        (
+            entity.weapon_slots.len(),
+            entity.counters.len(),
+            entity.abilities.len(),
+            entity.ui_bindings.len()
+        ),
+        (1, 1, 1, 1)
     );
-    let errors = compile(&format!(
-        "{definitions}[Entity:E]\nComponents=Transform\n{fields}"
-    ))
-    .unwrap_err();
-    for field in ["Weapons.Slots", "Counters", "Abilities", "UiBindings"] {
-        assert!(
-            errors.iter().any(|e| e.message.contains(field)),
-            "{errors:?}"
-        );
-    }
 }
 
 #[test]

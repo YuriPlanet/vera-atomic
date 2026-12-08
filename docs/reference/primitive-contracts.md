@@ -8,7 +8,7 @@
 
 ## 1. 编译、初始化门控与帧内阶段
 
-- **编译边界**：`compile_ini` 与 `compile_layers`（及低优先结构化默认层入口 `compile_layers_with_defaults`）共用同一编译流程，产出不可变强类型 `Rules` 与独立 `Symbols`。同类别按名称分配 ID；实体模板同名标签始终注册并检查显式 `[Tag:X]` 冲突；同步组合条件/效果通过静态环检查列出完整构环成员。
+- **编译边界**：`compile_ini` 与 `compile_layers` 共用同一编译流程，产出不可变强类型 `Rules` 与独立 `Symbols`。同类别按名称分配 ID；实体模板同名标签始终注册并检查显式 `[Tag:X]` 冲突；同步组合条件/效果通过静态环检查列出完整构环成员。
 - **初始化门控**：`Sim::try_new` 与有地图入口通过 `RuntimeUnsupported::{Entity, Event, Counter, Status}` 报告运行器不支持的编译定义，可通过 `Symbols` 定位源文件与行号。
 - **帧内阶段顺序（`Sim::step`）**：
   1. 提交外部输入命令（`Move`/`Patrol` 按发令 House 校验），复核本帧到期 `Status` 验证器；
@@ -42,7 +42,7 @@
 | 7. 事件与状态 | `EventDef` / `EffectDef` / `StatusDef` / `TileEffectDef` | `EventBus`、BFS 队列、到期堆与三阶段伤害钩子 | 同桶共享前态，`OnPostDealDamage` 读取实损，延迟信号锁定 `CasterHouse` |
 | 8. 技能与生产 | `AbilityDef` / `CastStepDef` / `QueueManagerDef` / `DataLinkDef` | 统一 `OperationStore` 账本与充能时钟 | 生产为技能真子集；取消/销毁/易主统一退款原账户 |
 | 9. 移动与导航 | `LocomotorDef` / `PathfindingDef` / `SurfaceSpanDef` / `SurfaceLinkDef` | 地面 8×8 局部块、表面图、`NavClearance`、`VectorMotion`、`VectorBody` | 并行只读寻路（4 worker + 槽序仲裁），绝不写全局标志位 |
-| 10. UI 与表现协议 | `UiBindingDef` / `UiSlotDef` / `UiPanelDef` / `UiButtonDef` | 只读 `RenderFramePacket` 与 `UiBindingPacket` 导出 | 观察开关严格零哈希差异；`z` 按每地形级 **13/32 世界格**统一换算 |
+| 10. UI 与表现协议 | `UiBindingDef` / `UiSlotDef` / `UiButtonDef` | 只读 `RenderFramePacket` 与 `UiBindingPacket` 导出，颜色与布局归客户端配置 | 观察开关严格零哈希差异；`z` 按每地形级 **13/32 世界格**统一换算 |
 
 ---
 
@@ -52,12 +52,13 @@
 
 正时长揭幕进入到期调度，最多保留 32,768 条限时来源。每条按圆盘外接方形预留回收工作，所有未到期来源合计上限 262,144 个格位。计数或工作预算超限时，按现有事件桶事务整体拒绝写入。到期从确认的逻辑帧开始回收。录像逐帧哈希覆盖视野和限时来源的规范顺序。
 
-## 4. 数值编码格式历史（当前 Rules V36）
+## 4. 数值编码格式历史（Rules V37）
 
-`rules.to_bytes()` 输出小端序二进制规则表。V36 魔数头为 `56 41 00 24`，可选字段使用单字节存在标记，枚举写入显式判别值。
+`rules.to_bytes()` 输出小端序二进制规则表。V37 魔数头为 `56 41 00 25`，可选字段使用单字节存在标记，枚举写入显式判别值。
 
 - **V12–V20**：同步伤害来源、治疗、弹头溅射形状、表达式输入、`Order`、`CastStep`/重定位、`DataLink`（含 `Keep`/`Detach`/`Transfer`）与 `QueueManager`。
 - **V21–V27**：蓝图目标格、胜负与标签消失、瓦片资源、高地倍率、连射、`RouteCycle`、立体飞行与 `Cone`/`Line`、自动能力及地面转弯/余量。
 - **V28–V32**：`Active`/`Auto` 触发组合、`AutoSearchArea`、非排他占格、`CellQuery`/`CellPlacement`、`Pathfinding`/上下坡及 `SubCellSlots`。
 - **V33–V35**：步长权重、目标格与角点策略、`PathDelay`、`SurfaceSpan`/`SurfaceLink`/`NavClearance`/`Footprint.Surfaces`、`Eff_SetSurfaceSpan`、4×4 威胁系数、`PassageRules`、`OutsidePlayableTag`、`FollowingTrailMultiplier` 与 `CorridorRetry`（启用新增可选字段外的默认配置与 V34 指纹语义兼容）。完整历代版本日志见[版本与验收归档](../archive/release-history.md)。
 - **V36**：加入 `[FogOfWar]`、每模板 `Vision.Radius` 和带地格选择器的揭幕／重盖效果。State Hash 与 Replay 同批升至 V47。迷雾启用时，规范哈希覆盖逐格视野和限时来源。观察方截图、纹理和残影属于客户端表现数据。
+- **V37**：V1-1A 收缩 `Warhead` 溅射几何并清理碾压、表现字段、运动别名和旧配置入口；State Hash 与 Replay 同批升至 V48。V1 Schema 仍待 V1-1B 完成。

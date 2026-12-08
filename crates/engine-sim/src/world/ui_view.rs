@@ -4,8 +4,7 @@
 //! Read-only observations for presentation. The caller binds the observer identity.
 use super::*;
 use engine_schema::{
-    AbilityId, QueueManagerId, SourceOp, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueInput,
-    ValueOp,
+    AbilityId, QueueManagerId, SourceOp, UiBindingId, UiButtonId, UiSlotId, ValueInput, ValueOp,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +166,6 @@ pub enum UiButtonContext {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiButtonObservation {
     pub button: UiButtonId,
-    pub panel: Option<UiPanelId>,
     pub sort_weight: Option<i64>,
     pub visible: bool,
     pub enabled: bool,
@@ -421,7 +419,6 @@ impl Sim {
         let enabled = evaluate(&def.enabled_conditions)?;
         Ok(UiButtonObservation {
             button,
-            panel: def.panel,
             sort_weight: def.sort_weight,
             visible,
             enabled,

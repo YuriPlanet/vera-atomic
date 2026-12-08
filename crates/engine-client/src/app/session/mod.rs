@@ -29,7 +29,6 @@ pub(crate) use retail_scene::RetailPlan;
 mod scenario;
 pub use commands::Order;
 use map::{center_coordinate, layout};
-pub(crate) use scenario::compile_demo_rules_with_plan;
 pub use scenario::{RuleLayerFile, compile_demo_rules};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,12 +41,12 @@ pub struct DemoProgress {
 pub struct ScenarioSession {
     pub(crate) host: SessionHost,
     waypoints: [(i32, i32); 3],
-    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    #[cfg(feature = "window")]
     retail_plan: Option<Arc<RetailPlan>>,
 }
 
 impl ScenarioSession {
-    #[cfg(any(test, feature = "window"))]
+    #[cfg(feature = "window")]
     pub(crate) fn retail_plan(&self) -> Option<Arc<RetailPlan>> {
         self.retail_plan.clone()
     }
@@ -181,7 +180,7 @@ mod spawn_tests {
                 .collect(),
         )
         .unwrap();
-        let compiled = compile_ini("visual.ini", "[Entity:Unit]\nAppearance.Alpha=50%\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAbilities=Place\n[Entity:TintedPlan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAppearance.Alpha=25%\nAbilities=Place\n[Ability:Place]\nTriggerMode=Active\nEffects=Eff_PlaceBlueprint(Self)\n").unwrap();
+        let compiled = compile_ini("visual.ini", "[Entity:Unit]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAbilities=Place\n[Entity:TintedPlan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAbilities=Place\n[Ability:Place]\nTriggerMode=Active\nEffects=Eff_PlaceBlueprint(Self)\n").unwrap();
         let unit = compiled.symbols.template("Unit").unwrap();
         let plan = compiled.symbols.template("Plan").unwrap();
         let tinted = compiled.symbols.template("TintedPlan").unwrap();
@@ -214,7 +213,7 @@ mod spawn_tests {
                     .unwrap()
             })
             .collect();
-        let visuals = session.visual_alpha();
+        let visuals = crate::visuals::VisualConfig::compile("visuals.ini", "[Visual:Unit]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nAlpha=50%\n[Visual:TintedPlan]\nKind=SHP\nImage=plan.shp\nPalette=unit.pal\nAlpha=25%\n", session.rules(), session.symbols()).unwrap().marker_alphas();
         let terrain = session.terrain();
         let index = TerrainIndex::new(terrain);
         let cached = StaticGeometry::new(terrain, &CacheStats::default());
@@ -286,7 +285,7 @@ mod spawn_tests {
                 .collect(),
         )
         .unwrap();
-        let compiled = compile_ini("attached.ini", "[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Entity:Host]\nLocomotor=Track\n[Entity:Child]\nAttachment.Offset=Offset3(1,0,0)\nEvents=Mount\n[Filter:FindHost]\nRequireTags=Host\n[SearchArea:Area]\nRadius=5\nMaxTargets=1\nIndexTag=Host\nTargetFilter=FindHost\n[Event:Mount]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Area,Attach)\n[Effect:Attach]\nOp=Eff_AttachEntity(Self,Target)\n").unwrap();
+        let compiled = compile_ini("attached.ini", "[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Host]\nLocomotor=Track\n[Entity:Child]\nAttachment.Offset=Offset3(1,0,0)\nEvents=Mount\n[Filter:FindHost]\nRequireTags=Host\n[SearchArea:Area]\nRadius=5\nMaxTargets=1\nIndexTag=Host\nTargetFilter=FindHost\n[Event:Mount]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Area,Attach)\n[Effect:Attach]\nOp=Eff_AttachEntity(Self,Target)\n").unwrap();
         let host_type = compiled.symbols.template("Host").unwrap();
         let child_type = compiled.symbols.template("Child").unwrap();
         let spawn = |template, x| Command::Spawn {

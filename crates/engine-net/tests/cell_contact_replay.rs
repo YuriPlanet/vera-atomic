@@ -21,7 +21,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 fn seeded_weighted_cell_contact_round_trips() {
     let ini = "\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=1\n\
 [Entity:Unit]\nLocomotor=Ground\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_ChooseWeighted(42,Choice(1,Seven),Choice(3,Eleven))\n\
@@ -139,7 +139,7 @@ fn seeded_weighted_cell_contact_round_trips() {
         NEXT_PATH.fetch_add(1, Ordering::Relaxed)
     ));
     recorder.finish().unwrap().write_file(&path).unwrap();
-    assert_eq!(fs::read(&path).unwrap()[7], 47);
+    assert_eq!(fs::read(&path).unwrap()[7], 48);
     let replay = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(

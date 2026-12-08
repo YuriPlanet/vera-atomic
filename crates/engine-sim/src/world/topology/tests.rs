@@ -12,7 +12,7 @@ fn pos(x: i32, y: i32) -> Position {
     }
 }
 fn fixture() -> (Sim, Vec<TemplateId>) {
-    let compiled = compile_ini("topology.ini", "[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Locomotor:Slow]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Host]\nContainer.Capacity=1\nLocomotor=Track\n[Entity:Child]\nLocomotor=Slow\nAttachment.Offset=Offset3(1,0,1)\n[Entity:Block]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0),Offset(1,0)\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:CustomPlan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAppearance.Alpha=25%\n").unwrap();
+    let compiled = compile_ini("topology.ini", "[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Locomotor:Slow]\nMode=Ground\nSpeed=0.25\n[Entity:Host]\nContainer.Capacity=1\nLocomotor=Track\n[Entity:Child]\nLocomotor=Slow\nAttachment.Offset=Offset3(1,0,1)\n[Entity:Block]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0),Offset(1,0)\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:CustomPlan]\nBlueprint=yes\nFootprint=Offset(0,0)\n").unwrap();
     let ids = ["Host", "Child", "Block", "Plan", "Wide", "CustomPlan"]
         .iter()
         .map(|name| {

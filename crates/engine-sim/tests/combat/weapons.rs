@@ -364,7 +364,14 @@ fn crowded_acquisition_stops_at_the_work_budget_without_partial_choice() {
 
 #[test]
 fn moving_target_crosses_chunk_boundary_and_enters_range() {
-    let input=INPUT.replace("\r\n", "\n").replace("Radius=8","Radius=2").replace("Components=Transform,Vitality\nVitality.MaxHP=100\nTags=Ground", "Components=Transform,Vitality,CommandQueue\nVitality.MaxHP=100\nLocomotor=Run\nTags=Ground") + "\n[Locomotor:Run]\nMode=GroundTrack\nSpeed=1\n";
+    let input = INPUT
+        .replace("\r\n", "\n")
+        .replace("Radius=8", "Radius=2")
+        .replace(
+            "Vitality.MaxHP=100\nTags=Ground",
+            "Vitality.MaxHP=100\nLocomotor=Run\nTags=Ground",
+        )
+        + "\n[Locomotor:Run]\nMode=Ground\nSpeed=1\n";
     let c = compile_ini("movement.ini", &input).unwrap();
     let mut sim = Sim::try_new_on_map(
         c.rules,
@@ -420,8 +427,8 @@ fn moving_target_crosses_chunk_boundary_and_enters_range() {
 fn accepted_simultaneous_shots_keep_their_firepower_after_source_death() {
     let rules = compile_ini(
         "simultaneous.ini",
-        "[Entity:Fragile]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=20\nWeapons.Slots=Gun\nEvents=Power\n\
-         [Entity:Armored]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=40\nWeapons.Slots=Gun\n\
+        "[Entity:Fragile]\nVitality.MaxHP=20\nWeapons.Slots=Gun\nEvents=Power\n\
+         [Entity:Armored]\nVitality.MaxHP=40\nWeapons.Slots=Gun\n\
          [Event:Power]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
          [SearchArea:Acquisition]\nRadius=2\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
          [Ability:Fire]\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,20)\n",
@@ -464,7 +471,7 @@ fn out_of_range_and_allied_units_do_not_spend_armor_lookup_budget() {
         .collect();
     let input = format!(
         "{}\n[Armor:Chain0]\n{inheritance}\n[Entity:Bystander]\n\
-         Components=Transform,Vitality\nVitality.MaxHP=100\nVitality.Armor=Chain240\nTags=Ground\n",
+         Vitality.MaxHP=100\nVitality.Armor=Chain240\nTags=Ground\n",
         INPUT.replace("Radius=8", "Radius=2")
     );
     let rules = compile_ini("armor-budget.ini", &input).unwrap();

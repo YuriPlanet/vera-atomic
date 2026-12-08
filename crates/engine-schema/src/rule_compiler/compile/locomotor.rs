@@ -160,18 +160,11 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         .map_or(0, |v| v.0);
     let mut blocked_by_tags: Vec<TagId> = reader.optional("BlockedByTags").unwrap_or_default();
     let blocked_by_terrain = reader.optional("BlockedByTerrain").unwrap_or(false);
-    let mut crush_tags: Vec<TagId> = reader.optional("CrushTags").unwrap_or_default();
-    let crush_filter = reader.optional("CrushFilter");
-    for (key, tags) in [
-        ("BlockedByTags", &mut blocked_by_tags),
-        ("CrushTags", &mut crush_tags),
-    ] {
-        tags.sort_unstable();
-        if tags.windows(2).any(|pair| pair[0] == pair[1])
-            && let Some(field) = section.fields.get(key)
-        {
-            reader.report(field, format!("duplicate {key} tag"));
-        }
+    blocked_by_tags.sort_unstable();
+    if blocked_by_tags.windows(2).any(|pair| pair[0] == pair[1])
+        && let Some(field) = section.fields.get("BlockedByTags")
+    {
+        reader.report(field, "duplicate BlockedByTags tag".to_owned());
     }
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
     let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
@@ -184,12 +177,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid
             .push("CirclingRadius must be between 0 and 64 and requires Mode=Flight when positive");
-    }
-    if crush_filter.is_some() && crush_tags.is_empty() {
-        invalid.push("CrushFilter requires nonempty CrushTags");
-    }
-    if !crush_tags.is_empty() && !matches!(mode, Some(LocomotorMode::Ground)) {
-        invalid.push("CrushTags require a ground locomotor");
     }
     if (ground_mode || mode == Some(LocomotorMode::Teleport))
         && surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0
@@ -390,8 +377,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             / (360_i128 << 32)) as u16,
         corner_speed_factor,
         carry_over_residual,
-        crush_tags,
-        crush_filter,
         vector_motion,
     }
 }

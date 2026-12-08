@@ -6,27 +6,6 @@
 use super::*;
 
 impl Sim {
-    #[cfg(test)]
-    pub(crate) fn dispatch_ground_weapon(
-        &mut self,
-        shooter: SlotHandle,
-        cell: CellCoord,
-        ability: AbilityId,
-        firepower: i64,
-        frame_derived: &mut usize,
-        fused: &mut bool,
-    ) -> bool {
-        self.dispatch_ground_weapon_result::<false>(
-            shooter,
-            cell,
-            ability,
-            firepower,
-            frame_derived,
-            fused,
-        )
-        .unwrap_or(false)
-    }
-
     /// `Ok(false)` is an empty ground effect; `Err` is a rejected bucket.
     pub(crate) fn dispatch_ground_weapon_result<const TRACE: bool>(
         &mut self,

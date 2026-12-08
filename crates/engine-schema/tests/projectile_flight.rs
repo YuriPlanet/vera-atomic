@@ -35,7 +35,7 @@ fn ini_profiles_compile_into_typed_and_fingerprinted_rules() {
 #[test]
 fn ini_rejects_unsupported_combinations_and_ranges() {
     for fields in [
-        "Mode=GroundTrack\nTrajectory=Arc\nHeight=1\nFlightTime=4",
+        "Mode=Ground\nTrajectory=Arc\nHeight=1\nFlightTime=4",
         "Mode=Ballistic\nTrajectory=Unknown",
         "Mode=Ballistic\nTrajectory=Arc\nHeight=1",
         "Mode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\nSpeed=1",
@@ -58,25 +58,18 @@ fn ini_rejects_unsupported_combinations_and_ranges() {
 }
 
 #[test]
-fn warhead_splash_bounds_and_defaults_are_typed() {
-    let direct = compile_ini("warhead.ini", "[Warhead:Direct]\n").unwrap();
-    assert_eq!(direct.rules.warheads[0].cell_spread, 0);
-    assert_eq!(direct.rules.warheads[0].percent_at_max, 1_i64 << 32);
-    let blast = compile_ini(
-        "warhead.ini",
-        "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n",
-    )
-    .unwrap();
-    assert_eq!(blast.rules.warheads[0].cell_spread, 2_i64 << 32);
-    assert_eq!(blast.rules.warheads[0].percent_at_max, 1_i64 << 31);
-    assert_ne!(direct.rules.fingerprint(), blast.rules.fingerprint());
-    for fields in [
-        "CellSpread=-1",
-        "CellSpread=17",
+fn warhead_rejects_removed_splash_geometry_keys() {
+    for field in [
+        "CellSpread=2",
         "PercentAtMax=0.5",
-        "CellSpread=1\nPercentAtMax=-0.1",
-        "CellSpread=1\nPercentAtMax=1.1",
+        "SplashShape=Sphere",
+        "SplashLayer=Air",
+        "SplashSurfaceId=7",
     ] {
-        assert!(compile_ini("warhead.ini", &format!("[Warhead:X]\n{fields}\n")).is_err());
+        let errors = compile_ini("warhead.ini", &format!("[Warhead:X]\n{field}\n")).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains("unknown key")),
+            "{field}: {errors:?}"
+        );
     }
 }

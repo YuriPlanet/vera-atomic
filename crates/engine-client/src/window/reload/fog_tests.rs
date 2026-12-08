@@ -38,13 +38,11 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
     let first = Arc::clone(old.shroud_mask().unwrap());
     reload.accepted.visuals = file(old_ini);
     let frame = host.snapshot();
-    let alpha = host.visual_alpha();
+
     let selected = BTreeSet::new();
     let candidate = reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule(
-                "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-            ),
+            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
             visuals: file("[FogOfWar]\nShroudImage=missing.shp\n"),
             ..Default::default()
         },
@@ -52,7 +50,7 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
             terrain: None,
             host,
             frame: &frame,
-            visual_alpha: &alpha,
+
             visuals: &old,
             sidebar: None,
             audio: None,
@@ -75,9 +73,7 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
     let no_change = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
-                ),
+                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
                 visuals: file("; source location changed\n[FogOfWar]\nShroudImage=good.shp\n"),
                 ..Default::default()
             },
@@ -85,7 +81,7 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
                 terrain: None,
                 host,
                 frame: &frame,
-                visual_alpha: &alpha,
+
                 visuals: &old,
                 sidebar: None,
                 audio: None,

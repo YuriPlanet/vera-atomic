@@ -21,11 +21,11 @@ fn setup() -> (Sim, Symbols, EntityId, EntityId, EntityId) {
 [Tag:WallTag]\n\
 [Counter:Hits]\nScope=Global\nMin=0\nMax=20\nInitial=0\n\
 [Locomotor:Air]\nMode=Flight\nSpeed=0.5\nPreferredHeight=2\nLiftRate=0.5\nBlockedByTags=WallTag\n\
-[Locomotor:Ground]\nMode=GroundTrack\nSpeed=0.5\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=0.5\n\
 [Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Global,Hits,1)\n\
-[Entity:Plane]\nLocomotor=Air\nComponents=Transform,CommandQueue,EcaHost\nEvents=Arrival\n\
-[Entity:Tank]\nLocomotor=Ground\nComponents=Transform,CommandQueue\n\
-[Entity:Wall]\nComponents=Transform,Collider\nCollider.Height=3\nTags=WallTag\n";
+[Entity:Plane]\nLocomotor=Air\nEvents=Arrival\n\
+[Entity:Tank]\nLocomotor=Ground\n\
+[Entity:Wall]\nCollider.Height=3\nTags=WallTag\n";
     let compiled = compile_ini("air-commands.ini", ini).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
