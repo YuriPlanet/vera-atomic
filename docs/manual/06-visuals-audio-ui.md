@@ -1,6 +1,6 @@
 # 06 · 视觉配置、音频 EVA、UI 画布与 RTS 操控
 
-表现层、音频与局内操控配置和仿真解耦。仅修改下列客户端 INI 时，规则与录像校验保持一致。`yr-sandbox` 可以按 `F5` 在当前帧重载 Atomic 配置。原版 INI 与旧地图内联规则属于外部离线迁移输入。 [迁移路线图](../roadmap.md#m6-模组生态迁移工具与分发)
+表现层、音频与局内操控配置和仿真解耦。仅修改下列客户端 INI 时，规则与录像校验保持一致。`yr-sandbox` 可以按 `F5` 在当前帧重载 Atomic 配置。原版 INI 与旧地图内联规则属于外部离线迁移输入。 [迁移路线图](../roadmap.md#offline-migration)
 
 ---
 
@@ -50,7 +50,7 @@ Remap=House
 
 - Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。省略该节时环境为中性，局部光源和对象附加亮度仍可单独配置。环境光以 `visuals.ini` 为唯一来源，旧 `.map` 中的同名节不参与计算。
 - `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
-- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
+- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
 ### 战争迷雾、建筑残影与雷达
@@ -101,11 +101,12 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
 - `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、健康百分比和所属阵营的计数器比较。
 - `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，或用 `Playback=Reverse` 表达变卖。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
+- `Playback=OnceThenHide` 与 `When.Replaces=<模板名>` 配对使用。同一观察方的连续快照中，恰有一个源对象消失、一个新对象出现，且两者同阵营、同格、同移动层和同表面时，播放一次。`yr-sandbox` 以 `When.Replaces=AMCV` 播放 `GACNSTMK` 并替换建造厂主体，播完回到常态主体。切换观察方或建筑重新进入视野时显示常态主体。
 - **沙盒手测**。在 `yr-sandbox` 选中建造车并按 `D` 部署，再在沙盒侧栏点击 `Toggle Low Power`。建造场上方应显示小标记，再点一次应消失。示例读取所属阵营的供需计数器。屋顶门、地面门、地基帧同步和替换动画另用合成素材验收。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 ### 独立 SHP 动画与持续发射器
 
-- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和 `TicksPerFrame`。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
+- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和 `TicksPerFrame`。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityFade=Steps` 在帧进度超过 20%、40%、60% 时，将基准不透明度依次乘以 0.75、0.50、0.25。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
 - `[AnimationBinding:名称]` 用 `Trigger`、`Subject` 和 `AnimList` 把片段绑定至已提交的表现提示。`WeaponFired` 使用武器槽，可设置 `Follow=yes` 跟随开火者；`ProjectileArrived` 使用弹体模板，`DamageApplied`、`EntityDestroyed`、`Attached` 使用实体模板。`Attached` 始终跟随所属实体。仅 `EntityDestroyed` 提供可选 `Warhead` 过滤。摧毁时可用 `Footprint=yes` 与 `DelayStep` 按建筑占格延时播放。
 - 客户端会合并同帧中完整句柄、位置与顺序均匹配的内置命中闪光。偏离目标锚点的碰撞、没有目标的溅射和关联含糊的多次命中会各自保留表现提示。自定义 SHP 和粒子、音效、光照沿用独立绑定。把沙盒初始重型坦克移到敌军的开火距离内，可以看到原生 `ProjectileArrived` 绑定的 SHP 爆炸。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `[Emitter:模板:名称]` 配置持续的 `Mode=Point` 或 `Mode=Aim` 发射。用 `Tag` 或 `HealthBelow` 控制开启，用 `Period`、`Count`、`Lifetime` 定义出生节奏和寿命。`Period` 和 `Lifetime` 的单位是逻辑帧，`Offset` 的单位是 leptons，`Velocity` 的单位是每帧 leptons。`OffsetFacing` 决定起点的参考方向，瞄准模式可用 `Speed` 和 `Along` 控制沿目标线的速度及千分比发射区间。目标离场后停止对应持续发射，已出现的粒子按各自寿命消失。
@@ -113,7 +114,7 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
 
 ### 体素姿态和发射者色盘
 
-- 主体 VXL 使用 `VoxelVelocity=yes` 按相邻观测位置的速度向量求水平角和俯仰。`VoxelSlerp=yes` 在显示帧之间插值四元数姿态。`TurretOffset3D`、`BarrelPivot` 和 `ScalePivot` 使用模型坐标，`BarrelPitch` 的单位为一周的 1/65536，`VoxelScale` 按百分比填写。沙盒重型坦克的 `[Visual:HTNK]` 启用了 Slerp，可下达移动命令观察转向。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
+- 主体 VXL 使用 `VoxelVelocity=yes` 按相邻观测位置的速度向量求水平角和俯仰。`VoxelSlerp=yes` 在启用亚帧插值时插值四元数姿态。`TurretOffset3D`、`BarrelPivot` 和 `ScalePivot` 使用模型坐标，`BarrelPitch` 的单位为一周的 1/65536，`VoxelScale` 按百分比填写。用 `./scripts/play.ps1 -SubframeInterpolation` 启动沙盒，再给启用了 Slerp 的 HTNK 下达移动命令观察转向。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `FirersPalette=yes` 为 VXL 弹体读取已观察到的发射者色盘及阵营颜色。发射者资料缺失时使用弹体自己的配置。
 
 ### 状态染色、亮度与闪烁
@@ -155,6 +156,7 @@ Sound=TankFire
 - **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）。
 - **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，须覆盖音频实际时长），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=EVA`（独占语音通道）。
 - **事件映射**：`[Cue:<事件>:<对象>]`（`Weapon` 填武器槽名，`ProjectileLaunch`/`ProjectileArrival`/`EntityDestroyed`/`DamageApplied`/`UnitProduced`/`BlueprintPlaced` 填实体模板名）；`[Event:Select|Move|Attack:<模板名>]`（支持不带模板名全局回退）及 `Building`、`Ready`、`Funds`、`LowPower`、`BaseUnderAttack`。
+- `[Event:MoveStart:<模板名>]` 的 `Sound` 指向一个 Effect 音效。在连续观察中，对象从静止开始水平位移时播放一次，持续移动期间保持静默，下次起步可以再次播放。`[Event:Move:<模板名>]` 仍用于接收移动命令的语音。
 - `[AnimationSound:动画名]` 在动画首次出现和结束时用 `Start`、`Stop` 触发已有的 `[Sound:名]`。两个字段可以只配置其一，声音沿用场景的并发和调度规则。
 
 ### 字符串本地化（`--strings` / `--csf`）

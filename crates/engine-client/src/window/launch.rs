@@ -28,7 +28,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         println!(
-            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders]"
+            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
         );
         return Ok(());
     }
@@ -43,6 +43,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut asset_dir = None;
     let mut config_paths = ConfigPaths::default();
     let mut right_click_orders = false;
+    let mut subframe_interpolation = false;
     let mut audio_muted = false;
     let mut i = if is_spawn || bare_scenario {
         1
@@ -100,6 +101,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             ));
         } else if args[i] == "--right-click-orders" {
             right_click_orders = true;
+        } else if args[i] == "--subframe-interpolation" {
+            subframe_interpolation = true;
         } else if args[i] == "--mute" {
             audio_muted = true;
         } else if args[i] == "--tps" {
@@ -117,7 +120,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             tps = Some(rate);
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps and --right-click-orders".into(),
+                "-SPAWN accepts --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps, --right-click-orders and --subframe-interpolation".into(),
             );
         } else if args[i] == "--rules" {
             i += 1;
@@ -304,6 +307,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let audio = files
         .audio(session.host.rules(), session.host.symbols())?
         .map(crate::presentation::audio::AudioScheduler::new);
+    let mut audio_feedback = audio::AudioFeedback::default();
+    if let Some(audio) = &audio {
+        audio_feedback.prime_initial(audio.config(), &frame);
+    }
     let mut audio_player = audio.as_ref().map(|schedule| {
         audio::player(
             config_paths.audio.as_deref(),
@@ -388,7 +395,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
         audio,
         audio_player,
-        audio_feedback: Default::default(),
+        audio_feedback,
         overlay: overlay::Overlay::new(overlay::ClockPolicy::Local, audio_muted),
         audio_started: 0,
         audio_dropped: 0,
@@ -416,6 +423,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         right_pressed: None,
         right_dragged: false,
         right_click_orders,
+        subframe_interpolation,
         hotkeys,
         formation_key: None,
         formation_locks: Default::default(),

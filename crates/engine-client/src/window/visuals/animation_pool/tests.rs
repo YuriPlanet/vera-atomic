@@ -78,6 +78,57 @@ fn pose(x: i64, y: i64) -> Pose {
 }
 
 #[test]
+fn authored_stepped_opacity_drives_sprite_and_rejects_invalid_value() {
+    let text = CONFIG.replace("Opacity=75", "Opacity=100\nOpacityFade=Steps");
+    let (config, mut assets, bounds, shell, _) = fixture(&text);
+    let mut pool = animation_pool::Pool::default();
+    let cue = Cue {
+        frame: 4,
+        sequence: 0,
+        kind: CueKind::ProjectileArrived {
+            projectile: Handle(10),
+            template: shell,
+            pose: pose(0, 0),
+            target: None,
+        },
+    };
+    for (frame_number, cues, expected) in [(4, vec![cue], 1.0), (5, vec![], 0.5)] {
+        let frame = RenderFramePacket {
+            frame: frame_number,
+            ..Default::default()
+        };
+        let mut scene = SpriteScene::default();
+        pool.update(
+            &config,
+            &mut assets,
+            &mut scene,
+            Input {
+                frame: &frame,
+                cues: &cues,
+                muzzles: &BTreeMap::new(),
+                bounds: Some(bounds),
+            },
+        )
+        .unwrap();
+        assert_eq!(scene.instances[0].opacity, expected);
+    }
+    assert_eq!(
+        (
+            opacity(100, true, 0, 13),
+            opacity(100, true, 3, 13),
+            opacity(100, true, 6, 13),
+            opacity(100, true, 8, 13)
+        ),
+        (1.0, 0.75, 0.5, 0.25)
+    );
+    assert_eq!(opacity(75, false, 8, 13), 0.75);
+    let rules = compile_ini("rules.ini", RULES).unwrap();
+    let bad = text.replace("OpacityFade=Steps", "OpacityFade=invalid");
+    let err = VisualConfig::compile("visuals.ini", &bad, &rules.rules, &rules.symbols).unwrap_err();
+    assert!(err.to_string().contains("OpacityFade must be Steps"));
+}
+
+#[test]
 fn arrivals_targeted_and_untargeted_start_and_expire_once() {
     let (config, mut assets, bounds, shell, _) = fixture(CONFIG);
     let mut pool = animation_pool::Pool::default();

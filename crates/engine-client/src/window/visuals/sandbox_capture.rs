@@ -4,6 +4,10 @@
 //! Reproducible captures through the regular sandbox visual and GPU pipeline.
 #[path = "fog_demo_capture.rs"]
 mod fog_demo;
+#[path = "sandbox_capture/metrics.rs"]
+mod metrics;
+#[path = "sandbox_capture/motion.rs"]
+mod motion;
 use super::{SceneLighting, SceneVisuals, append_effects};
 use crate::{
     Camera,
@@ -20,6 +24,7 @@ use crate::{
 };
 use engine_render_proto::{Handle, RenderFramePacket, fx::CueKind};
 use engine_sim::{Command, EntityId, HouseId, Position};
+use metrics::{assert_animation_material, changed_pixels, record_roi};
 use std::{collections::BTreeSet, io::Write, path::PathBuf};
 
 fn find(host: &SessionHost, name: &str) -> EntityId {
@@ -123,9 +128,9 @@ fn capture_variant(
             .retain(|sprite| sprite.entity != entity || sprite.primary);
     }
     if let Some(material) = hidden_material {
-        sprites.instances.retain(|sprite| {
-            sprite.entity != Handle(u64::MAX) || !std::sync::Arc::ptr_eq(&sprite.frame, material)
-        });
+        sprites
+            .instances
+            .retain(|sprite| !std::sync::Arc::ptr_eq(&sprite.frame, material));
     }
     lighting.apply(index, &mut sprites);
     if styled {
@@ -194,63 +199,6 @@ fn capture_variant(
     result.rgba
 }
 
-fn record_roi(name: &str, changed: usize) {
-    println!("{name}_roi_pixels_changed={changed}");
-    if let Some(root) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
-        std::fs::write(
-            PathBuf::from(root).join(format!("{name}-roi.txt")),
-            format!("same-frame same-camera ROI changed pixels: {changed}\n"),
-        )
-        .unwrap();
-    }
-}
-
-fn assert_animation_material(
-    visuals: &mut SceneVisuals,
-    name: &str,
-) -> crate::sprite::SpriteInstance {
-    let (config, assets) = visuals.assets.as_mut().unwrap();
-    let index = config
-        .animations
-        .clips
-        .iter()
-        .position(|clip| clip.name == name)
-        .expect("configured animation");
-    let expected = assets.resolve_animation(config, index, 0).unwrap().frame;
-    visuals
-        .sprites
-        .instances
-        .iter()
-        .find(|sprite| {
-            sprite.entity == Handle(u64::MAX) && std::sync::Arc::ptr_eq(&sprite.frame, &expected)
-        })
-        .unwrap_or_else(|| panic!("authored animation {name} must appear in the scene"))
-        .clone()
-}
-
-fn changed_pixels(
-    a: &[u8],
-    b: &[u8],
-    camera: &Camera,
-    sprite: &crate::sprite::SpriteInstance,
-) -> usize {
-    let origin = camera.screen(project(
-        sprite.position[0],
-        sprite.position[1],
-        sprite.position[2],
-    ));
-    let left = (origin[0] + sprite.frame.offset_x as f32).floor() as i32;
-    let top = (origin[1] + sprite.frame.offset_y as f32).floor() as i32;
-    let mut changed = 0;
-    for y in top.max(0)..(top + sprite.frame.height as i32).min(640) {
-        for x in left.max(0)..(left + sprite.frame.width as i32).min(960) {
-            let offset = (y as usize * 960 + x as usize) * 4;
-            changed += usize::from(a[offset..offset + 4] != b[offset..offset + 4]);
-        }
-    }
-    changed
-}
-
 #[test]
 #[ignore = "requires installed retail YR assets and a GPU adapter"]
 fn sandbox_fixed_camera_visual_states() {
@@ -302,7 +250,14 @@ fn sandbox_fixed_camera_visual_states() {
         tank_light[3] > 0.90 && tank_light[0] > tank_light[2],
         "configured local HTNK light: {tank_light:?}"
     );
-    capture(
+    let amcv_shadow = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|sprite| sprite.entity == Handle(amcv.to_wire()) && sprite.frame.darken())
+        .expect("AMCV must have its real voxel shadow")
+        .clone();
+    let amcv_image = capture(
         host,
         &frame,
         &visuals,
@@ -311,10 +266,218 @@ fn sandbox_fixed_camera_visual_states() {
         &building_camera,
         "sandbox-baseline-light-and-shadow",
     );
+    let amcv_no_shadow = capture_variant(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-amcv-shadow-control",
+        Some(Handle(amcv.to_wire())),
+        true,
+        None,
+        0,
+    );
+    let amcv_changed = changed_pixels(&amcv_image, &amcv_no_shadow, &building_camera, &amcv_shadow);
+    record_roi("amcv-shadow", amcv_changed);
+    let amcv_body = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|sprite| sprite.entity == Handle(amcv.to_wire()) && sprite.primary)
+        .unwrap()
+        .frame
+        .clone();
+    let isolated = capture_variant(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-amcv-shadow-isolated",
+        None,
+        true,
+        Some(&amcv_body),
+        0,
+    );
+    let isolated_control = capture_variant(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-amcv-shadow-isolated-control",
+        Some(Handle(amcv.to_wire())),
+        true,
+        Some(&amcv_body),
+        0,
+    );
+    let isolated_changed =
+        changed_pixels(&isolated, &isolated_control, &building_camera, &amcv_shadow);
+    record_roi("amcv-shadow-isolated", isolated_changed);
+    assert!(
+        isolated_changed > 0,
+        "AMCV shadow must darken actual terrain pixels"
+    );
     let deploy = request(host, amcv, "RetailDeploy");
     advance(host, &mut visuals, &index, &[deploy]);
     let mut frame = advance(host, &mut visuals, &index, &[]);
     let yard = find(host, "GACNST");
+    let yard_handle = Handle(yard.to_wire());
+    let build_start = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|sprite| sprite.entity == yard_handle && sprite.primary)
+        .expect("new yard has a pickable buildup body")
+        .clone();
+    assert!(build_start.pickable);
+    assert!(
+        visuals
+            .sprites
+            .instances
+            .iter()
+            .any(|sprite| sprite.entity == yard_handle && sprite.frame.darken())
+    );
+    let start_image = capture(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-yard-buildup-start",
+    );
+    let start_control = capture_variant(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-yard-buildup-start-control",
+        None,
+        true,
+        Some(&build_start.frame),
+        0,
+    );
+    let start_pixels = changed_pixels(&start_image, &start_control, &building_camera, &build_start);
+    assert!(start_pixels > 0, "initial buildup must draw actual pixels");
+    record_roi("yard-buildup-start", start_pixels);
+    for _ in 0..14 {
+        frame = advance(host, &mut visuals, &index, &[]);
+    }
+    let build_mid = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|sprite| sprite.entity == yard_handle && sprite.primary)
+        .unwrap()
+        .clone();
+    assert!(!std::sync::Arc::ptr_eq(
+        &build_start.frame,
+        &build_mid.frame
+    ));
+    let mid_image = capture(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-yard-buildup-middle",
+    );
+    let mid_control = capture_variant(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-yard-buildup-middle-control",
+        None,
+        true,
+        Some(&build_mid.frame),
+        0,
+    );
+    let mid_pixels = changed_pixels(&mid_image, &mid_control, &building_camera, &build_mid);
+    assert!(
+        mid_pixels > 0 && start_image != mid_image,
+        "middle buildup must advance and draw actual pixels"
+    );
+    record_roi("yard-buildup-middle", mid_pixels);
+    for _ in 0..13 {
+        frame = advance(host, &mut visuals, &index, &[]);
+    }
+    let last_buildup = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|sprite| sprite.entity == yard_handle && sprite.primary)
+        .unwrap()
+        .clone();
+    let last_image = capture(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-yard-buildup-last",
+    );
+    frame = advance(host, &mut visuals, &index, &[]);
+    let settled = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|sprite| sprite.entity == yard_handle && sprite.primary)
+        .unwrap()
+        .clone();
+    assert!(settled.pickable && !std::sync::Arc::ptr_eq(&settled.frame, &build_mid.frame));
+    let yard_entity = frame
+        .entities
+        .iter()
+        .find(|entity| entity.handle == yard_handle)
+        .unwrap();
+    let (config, assets) = visuals.assets.as_mut().unwrap();
+    let normal = assets
+        .resolve_frame(
+            config,
+            yard_entity,
+            crate::visuals::VisualPose::Idle { elapsed_frames: 0 },
+        )
+        .unwrap();
+    assert!(
+        std::sync::Arc::ptr_eq(&settled.frame, &normal.frame),
+        "buildup must return to the normal body"
+    );
+    let end_image = capture(
+        host,
+        &frame,
+        &visuals,
+        &index,
+        &mut terrain,
+        &building_camera,
+        "sandbox-yard-buildup-complete",
+    );
+    let transition = changed_pixels(&last_image, &end_image, &building_camera, &last_buildup);
+    assert_eq!(
+        (last_buildup.frame.offset_x, last_buildup.frame.offset_y),
+        (settled.frame.offset_x, settled.frame.offset_y),
+        "stock last buildup and normal body must share their anchor"
+    );
+    println!(
+        "yard terminal transition changed={transition} last_offset=({}, {}) normal_offset=({}, {})",
+        last_buildup.frame.offset_x,
+        last_buildup.frame.offset_y,
+        settled.frame.offset_x,
+        settled.frame.offset_y
+    );
+    record_roi("yard-buildup-transition", transition);
+    assert_ne!(end_image, mid_image);
     let console = find(host, "SandboxConsole");
     let before = capture(
         host,
@@ -560,4 +723,5 @@ fn sandbox_fixed_camera_visual_states() {
         fired && hit && destroyed,
         "expected real shot, impact, and debris: fired={fired} hit={hit} destroyed={destroyed}"
     );
+    motion::assert_moving_amcv_shadow(&root, &dir);
 }

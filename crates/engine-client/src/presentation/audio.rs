@@ -7,6 +7,9 @@ use super::{AudioKey, mapped_audio_triggers};
 use engine_render_proto::fx::{AudioTrigger, Cue, Point};
 use std::{cmp::Reverse, collections::BTreeMap};
 
+#[cfg(all(feature = "app", any(feature = "window", test)))]
+pub(crate) mod movement;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioChannel {
     Effect,
@@ -56,6 +59,7 @@ pub(crate) enum AudioControl {
 pub enum AudioEvent {
     Select,
     Move,
+    MoveStart,
     Attack,
     Building,
     Ready,
@@ -128,6 +132,20 @@ impl AudioConfig {
 
     pub(crate) fn has_tag_edges(&self) -> bool {
         !self.tag_edges.is_empty()
+    }
+
+    #[cfg(all(feature = "app", any(feature = "window", test)))]
+    pub(crate) fn has_move_start(&self) -> bool {
+        self.events
+            .range((AudioEvent::MoveStart, None)..=(AudioEvent::MoveStart, Some(u32::MAX)))
+            .next()
+            .is_some()
+    }
+
+    #[cfg(all(feature = "app", any(feature = "window", test)))]
+    pub(crate) fn has_move_start_for(&self, template: u32) -> bool {
+        self.events
+            .contains_key(&(AudioEvent::MoveStart, Some(template)))
     }
 
     pub fn power_counter(&self) -> Option<u32> {

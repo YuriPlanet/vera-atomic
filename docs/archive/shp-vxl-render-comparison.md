@@ -4,6 +4,12 @@
 
 本记录对照 Atomic 工作树（HEAD `6f6d846`，含当时未提交修改）和 `vera-mod-base`（HEAD `2b49b6823`，仅 `.gitignore` 有本地修改）。结论来自只读源码检查，不代表两边窗口画面、原版逐像素一致性或性能实测。下文 Atomic 路径相对于本仓库，`vera-mod-base:` 路径相对于参考仓库。
 
+## 可选亚帧插值对照
+
+只读核对参考项目 `2b49b6823`：`src/app/presentation/frame.rs` 在已提交的仿真帧调用 `src/app/presentation/render_pose.rs` 读取姿态，`src/app/presentation/render/build_instances.rs` 按 Display 顺序调用 `src/app/presentation/instances/units.rs` 绘制单位；`src/app/match_runtime/redraw_gate.rs` 的 `screen_picture_interval` 根据高刷新选项、滚屏、VSync、绘制耗时与屏幕刷新率决定重绘间隔。`src/app/persistence/options_profile.rs` 则把旧 `RenderInterpolation` 设置列为退役键。这些源码不证明参考项目提供同样的帧间插值。
+
+Atomic 按 C12 独立在客户端快照上实现：默认显示当前逻辑帧，可选开关允许在相邻且观察方一致的帧间插值；断帧、观察方或迷雾不一致时回到当前帧，敌方位置仍受当前视野约束。开关不改变当前 16 ms 重绘间隔。运行时单元测试覆盖开关、观察间隙、观察方、朝向及阴影接收地面；录像校验覆盖仿真结果。未验证真实显示器的刷新表现、流畅度或两项目逐像素一致性。
+
 ## M5-P1 实施前核对
 
 Atomic 基线为 `927987e`，参考项目为 `2b49b6823`。以下范围来自参考项目的只读源码核对。Atomic 按 C12 在局内表现层独立实现。
@@ -334,3 +340,17 @@ Atomic 基线为 `008b65e`，参考项目为 `2b49b6823`。以下为实施前的
 窗口交替复用快照里的实体与仪表向量，省去空瞄准列表和空瞬态提示的成员查找表。两条客户端准备路径采用串行复用与条件门控，观察方授权、预算与输出维持既有顺序。视觉准备 P50 降低，P95 落在两次基线观测之间。
 
 每个世界精灵从六条 64 字节顶点改为一条 72 字节实例，固定矩形在顶点着色器生成。每帧世界精灵缓冲从 7,680,000 字节降至实测写入的 1,440,000 字节，缩小约 5.33 倍。全部 20,000 个精灵准入，地形、不透明精灵和半透明精灵各一次 draw call。两组全帧 RGBA 与两次基线逐字节一致。P50 两档均低于 4 ms，P95 为 5.167 和 5.040 ms。表中提交耗时以 CPU 墙钟统计到 GPU 完成，固定离屏负载用于比较渲染路径。
+
+## 沙盒 AMCV 与 HTNK 表现核对
+
+Atomic 基线为 `920d6f6`，参考项目为 `2b49b6823`。下表记录实施前的只读核对。Atomic 配置从原生 `visuals.ini` 和 `audio.ini` 声明，素材由本机提供，表现由已有局内观测驱动。
+
+| 环节 | `vera-mod-base` 调用路径 | 可观测规格与验收范围 |
+| --- | --- | --- |
+| AMCV 阴影与展开 | `src/app/presentation/instances/units.rs` 选择体素阴影，`src/render/vxl_shadow.rs` 生成投影。`src/sim/mcv_deploy.rs` 提交部署，`src/app/presentation/instances/shp.rs` 在建造期间选择建造动画，`src/render/sprite_atlas.rs` 解析 `Buildup` 素材。 | 验证基地车的投影与拾取、部署后一次性播放建造动画、播完回到建造厂主体。保留现有部署授权。 |
+| HTNK 开火与命中 | `src/sim/combat/fire_coord.rs` 使用武器动画配置与炮口坐标，`src/sim/combat/detonation_anim.rs` 按弹头与伤害档选择命中动画。 | 验证原版 `GUNFIRE` 与正在开火的炮口对齐，普通 120mm 炮弹到达后播放对应 AP 命中特效。固定镜头验证素材实际改变像素。 |
+| 位移起步音 | `src/sim/world/move_sound.rs` 在移动开始时提交位置音效，持续位移期间维持播放状态。 | 用连续观察帧检查静止到移动、持续移动、停止再起步，以及视野中断和快照切换。Atomic 从可见位置差分产生客户端音效。 |
+
+`yr-sandbox` 从本机零售档案解码 `GACNSTMK` 的 29 个主体帧与配对阴影。展开由连续观察中的同格、同阵营 AMCV 消失及 GACNST 接替触发。建造动画和常态主体共用画面锚点，播完切回常态主体。AMCV 使用向右 3 像素的体素投影偏移。起始朝向的投影被场景遮挡，真实移动命令让车转向后，完整离屏画面中有 58 个像素因车影变暗。犀牛普通炮使用 `GUNFIRE` 和 90 伤害对应的 `S_CLSN22`，配合逐帧阶梯淡出与零售炮声、爆炸声。GPU 回归对照了这些素材实际产生的画面差异。
+
+原生 `MoveStart` 独立于移动命令语音。真实沙盒测试分别观察两台车的位移起步、受阻和停车再起步，零售音频用例解码了声明的起步与战斗音效。 [原生视听配置说明](../manual/06-visuals-audio-ui.md)

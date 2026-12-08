@@ -19,9 +19,9 @@
 
 ### 1.2 原生配置与迁移边界
 
-Atomic 运行时的新增内容入口采用原生严格 INI。RA2/YR、Ares、Phobos 的规则、美术、音频、AI、战区 INI 与旧 `.map` 内联规则由 M6 外部离线批处理工具迁移。已有零售外围读取冻结至 M6，禁止新增原版解析或向原版文件混写 Atomic 键。运行时保留二进制素材解码和 CnCNet `spawn.ini` / `RA2MD.INI` 薄协议。
+Atomic 运行时的新增内容入口采用原生严格 INI。RA2/YR、Ares、Phobos 的规则、美术、音频、AI、战区 INI 与旧 `.map` 内联规则由外部离线批处理工具迁移。已有零售外围读取在迁出前冻结，禁止新增原版解析或向原版文件混写 Atomic 键。运行时保留二进制素材解码和 CnCNet `spawn.ini` / `RA2MD.INI` 薄协议。 [迁移路线图](roadmap.md#offline-migration)
 
-M5-P 在 Rules V35、State Hash V46 和 Replay V46 下交付。M5-3A 集中升版到 V36 / V47 / V47，M5-3B 沿用三项版本。历史接口继续冻结，由单独批次处理。 [V1 Schema 极简收口清单](roadmap.md#m6-前--v1-schema-极简收口)
+M5-P 在 Rules V35、State Hash V46 和 Replay V46 下交付。M5-3A 集中升版到 V36 / V47 / V47，M5-3B 沿用三项版本。历史接口继续冻结，由单独批次处理。 [V1 Schema 极简收口清单](roadmap.md#v1-schema)
 
 迷雾的格网视野、实时目标授权与雷达规则由仿真求值。客户端只消费观察方快照，用表现配置决定遮罩颜色、边缘素材与雷达离线样式。敌方对象的亚帧显示位置须通过当前格网视野检查。客户端从已披露画面维护有界残影，观察方切换或视觉配置重载后重新建立记录。渲染纹理和残影只随客户端会话生存。 [规则入口](manual/02-entities-and-world.md#5-战争迷雾和雷达条件)
 
@@ -43,11 +43,11 @@ M5-P 在 Rules V35、State Hash V46 和 Replay V46 下交付。M5-3A 集中升�
 
 | 决策维度 | 当前基线结论 | 说明与边界 |
 | :--- | :--- | :--- |
-| **V1 玩法兼容范围** | **通用原语底座 + 现代直觉经典遭遇战** | 底层原子原语覆盖 YR 与高频扩展通用能力；遭遇战预设坚持 L3 现代直觉并保留原生寻路/表现对齐选项，不还原 `gamemd` 历史崩溃/内存怪癖；Ares/Phobos 批量迁移脚本留待 M6 |
+| **V1 玩法兼容范围** | **通用原语底座 + 现代直觉经典遭遇战** | 底层原子原语覆盖 YR 与高频扩展通用能力；遭遇战预设坚持 L3 现代直觉并保留原生寻路/表现对齐选项，不还原 `gamemd` 历史崩溃/内存怪癖；Ares/Phobos 配置由计划中的离线工具批量迁移 |
 | **父子数据链失联策略** | 编译期显式指定 | `DataLink.OnSourceLost` 必须显式指定 `Keep` / `Detach` / `Transfer`（`Transfer` 须配 `TransferFilter`） |
 | **高层封装 INI 语法** | **Atomic 高级标签与显式 `@Preset`** | `PresetCompat` 处理已定义的 Atomic 高级标签别名。历史语法入口以当前 Schema 为界冻结。 |
 | **V1 地形系统边界** | **原版高度/阻挡导入 + 稀疏瓦片 AE + `SurfaceId` 桥梁表面** | 辐射等效果作为稀疏 `TileEffect` 挂在地图格；桥梁/隧道经 `[SurfaceSpan]`/`[SurfaceLink]` 表达；自由角点网格划入 V2 |
-| **现有 CnCNet 客户端接入** | **外围两阶段适配（L1 已就绪、L2 进 M5-5）** | 适配器严格隔离在 `engine-client` 与 `engine-net`，`engine-sim` 完全无感知，不与旧 `gamemd.exe` 跨引擎联机 |
+| **现有 CnCNet 客户端接入** | **外围两阶段适配（L1 已就绪、L2 延后）** | 适配器严格隔离在 `engine-client` 与 `engine-net`，`engine-sim` 完全无感知，不与旧 `gamemd.exe` 跨引擎联机 |
 | **Mod 分发与资产保护** | **去符号 `.vrules` + `.vpak` 署名清单与内容指纹，不搞 DRM/插件** | 不承诺防逆向 DRM，永久禁止 `.dll`/Wasm 解密插件（详情见 §2.5） |
 
 ---
@@ -111,12 +111,12 @@ flowchart TD
 ### 2.3 原 VERA20k 资产解码复用边界与许可证
 
 - **全仓 `GPL-3.0-only`**：全部 8 个工作区 Crate 统一采用 `GPL-3.0-only`；Mod 作者编写与分发的 INI、`.vrules`、`.vpak` 与美术音频数据属于外部数据输入，版权与许可归原作者所有。
-- **4 级复用红线**。二进制素材解码归 `engine-assets` / `engine-map`，旧 `.map` 外围读取冻结至 M6。渲染数学与深度方案按 `RenderFramePacket` 在 `engine-client` 独立实现。`spawn.ini` / `RA2MD.INI` 与 Tunnel 薄适配隔离在 `engine-client` / `engine-net`。禁止引入旧 `vera20k-core`、`sim/`、`rules/`、`app/` 代码。 [局内表现参考合同](../AGENTS.md)
+- **4 级复用红线**。二进制素材解码归 `engine-assets` / `engine-map`，旧 `.map` 外围读取在迁出前冻结。渲染数学与深度方案按 `RenderFramePacket` 在 `engine-client` 独立实现。`spawn.ini` / `RA2MD.INI` 与 Tunnel 薄适配隔离在 `engine-client` / `engine-net`。禁止引入旧 `vera20k-core`、`sim/`、`rules/`、`app/` 代码。 [局内表现参考合同](../AGENTS.md)
 
 ### 2.4 CnCNet 启动适配与 2.5 Mod 分发安全策略
 
-- **CnCNet 分阶段接入**：L1（本地 `-SPAWN` / `spawn.ini` / `spawnmap.ini` / `RA2MD.INI`）已隔离在 `engine-client/src/app/cncnet/`；L2（同引擎借道房间/Tunnel 联机与 `rules_fingerprint` 握手）随 `M5-5` 接入 `engine-net`；永久保留纯 CLI 与无头测试作为一等入口。[接入契约与四档测试](reference/cncnet-and-testing.md)
-- **去符号 `.vrules` 与署名 `.vpak` / `.fingerprints`（M6 规划）**：发布期导出剥离 `symbols` 的纯数字字节码 `.vrules` 防抄玩法逻辑；`.vpak` 支持现代压缩、包头署名元数据（`SHA-256` + 可选 Ed25519）与离线像素/音频纯内容指纹 `.fingerprints` 抓拆包盗用；**永久禁止 `.dll` 原生插件与 Wasm 资产解密扩展**，严禁对 256 色 SHP/VXL 做破坏调色板与 Remap 的隐写水印。
+- **CnCNet 分阶段接入**：L1（本地 `-SPAWN` / `spawn.ini` / `spawnmap.ini` / `RA2MD.INI`）已隔离在 `engine-client/src/app/cncnet/`；L2（同引擎借道房间/Tunnel 联机与 `rules_fingerprint` 握手）延后至单机打磨及 V1 Schema / `.vrules` 完成后接入 `engine-net`；永久保留纯 CLI 与无头测试作为一等入口。[接入契约与四档测试](reference/cncnet-and-testing.md)
+- **去逻辑符号 `.vrules` 与署名 `.vpak` / `.fingerprints`**：紧随 V1 Schema 极简收口实现 `.vrules` 导出与加载，默认剥离源码路径、行号、注释、`@Preset` 宏定义与内部逻辑节名（仅保留最小外部绑定索引供表现/场景/AI 挂接，另提供 `--strip-all` 完全去符号模式），支持源 INI 私下分发、公开发布仅提供 `.vrules`。后续 `.vpak` 支持现代压缩、包头署名元数据（`SHA-256` + 可选 Ed25519）与离线像素/音频纯内容指纹 `.fingerprints` 抓拆包盗用；**永久禁止 `.dll` 原生插件与 Wasm 资产解密扩展**，严禁对 256 色 SHP/VXL 做破坏调色板与 Remap 的隐写水印。
 
 ---
 
@@ -177,12 +177,11 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    M0["M0–M3 原语与生产 ✅"] --> M4["M4a–M4c 垂直切片与大一统 ✅"]
-    M4 --> M5P2["M5-2 寻路对齐/桥梁/净空 ✅"]
-    M5P2 --> M5P["M5-P 贴近 YR 表现层"]
-    M5P --> M5F["M5-3..5 迷雾/并行/快照与 CnCNet L2"]
-    M5F --> M6["M6 迁移工具/.vrules/.vpak/LSP"]
-    M6 --> V2["V2 自由角点网格与立体多层桥"]
+    M0["M0–M4c 原语与大一统 ✅"] --> M5["M5-2/P/3/4 寻路/表现/迷雾/性能 ✅"]
+    M5 --> V1["V1 Schema 极简收口与 .vrules"]
+    V1 --> SP["单机精磨 / 强AI / 离线迁移 / 存档快照"]
+    SP --> NET["CnCNet L2 锁步联机与 .vpak/LSP（延后）"]
+    NET --> V2["V2 自由角点网格与立体多层桥"]
 ```
 
 各里程碑的详细拆解、格式基线与验收状态见[开发路线图](roadmap.md)。

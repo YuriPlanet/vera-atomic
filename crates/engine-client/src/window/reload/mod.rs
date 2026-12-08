@@ -721,6 +721,10 @@ impl App {
         if let Some(audio) = next.audio {
             self.audio_player = audio_player;
             self.audio_feedback = Default::default();
+            if reset {
+                self.audio_feedback
+                    .prime_initial(audio.config(), &self.frame);
+            }
             self.audio = Some(audio);
         }
         if self.minimap.is_none() {

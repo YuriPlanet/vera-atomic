@@ -10,7 +10,7 @@ use engine_assets::{ArchiveSource, AssetError, SharedBytes};
 
 use crate::{
     presentation::{
-        audio::{AudioConfig, AudioEvent},
+        audio::{AudioConfig, AudioEvent, movement::MovementAudio},
         tag_edges::{self, TagEdges},
     },
     session::{SessionHost, audio_output::AudioPlayer},
@@ -105,9 +105,14 @@ pub(super) struct AudioFeedback {
     last_voice: Option<Instant>,
     low_power: bool,
     tag_edges: TagEdges,
+    movement: MovementAudio,
 }
 
 impl AudioFeedback {
+    pub(super) fn prime_initial(&mut self, config: &AudioConfig, frame: &RenderFramePacket) {
+        self.movement.prime(config, frame);
+    }
+
     pub(super) fn selected(&mut self, handle: Option<Handle>) {
         self.selection = handle;
     }
@@ -237,6 +242,7 @@ impl AudioFeedback {
         .flatten()
         .collect();
         triggers.extend(tag_edges::audio_triggers(current.frame, &edges, config));
+        triggers.extend(self.movement.observe(config, previous, current));
         triggers
     }
 }

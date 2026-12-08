@@ -1,6 +1,6 @@
 # 01 · 上手、沙盒与规则分层
 
-> **适用版本**：Rules V35 / State Hash V46 / Replay V46 · 仅面向纯 INI 配置（零编程语言要求）。
+> **适用版本**：Rules V36 / State Hash V47 / Replay V47 · 仅面向纯 INI 配置（零编程语言要求）。
 
 VERA Atomic 是一个**纯局内 RTS 引擎**：Mod 作者无需编写 Rust、C++ 或任何脚本代码，所有单位、武器、技能、生产、寻路、界面与音画表现均通过纯 INI 声明与组合；局外大厅、选图和联机房间由外部 CnCNet 客户端承担。
 
@@ -24,13 +24,16 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 ./scripts/play.ps1 -Assets '<本机 YR 素材目录>' -Scenario yr-sandbox
 ./scripts/play.ps1 -Scene crates/engine-client/scenarios/yr-sandbox/threat-demo-scene.ini
 
+# 可选开启逻辑帧之间的亚帧插值（默认关闭）
+./scripts/play.ps1 -SubframeInterpolation
+
 # 录制对局（从首条玩家指令开始计帧，关闭窗口后自动调用 vera-headless 逐帧校验）
 ./scripts/play.ps1 -Record -Frames 2000 -RecordingPath 'target/my-play.vareplay'
 ```
 
 - 默认录像保存至 `target/manual-recordings/`，拒绝覆盖已有文件；`-RecordingPath` 的父目录须已存在。
 - 校验复用相同的场景目录、`-Scene` 覆盖与素材目录。如果局内按 `F5` 热重载修改了玩法规则或 AI，对局与录像会从新规则重开，校验时须使用最终生效的配置。
-- 直接调用 `vera-client` 时可用覆盖参数：`--scenario NAME|DIR`、`--assets DIR`、`--map PATH`、`--scene PATH`、`--rules PATH`、`--sidebar PATH`、`--ui-layout PATH`、`--visuals PATH`、`--audio PATH`、`--strings PATH`、`--csf PATH`、`--ai PATH`、`--hotkeys PATH`、`--record PATH`、`--frames N`、`--tps 15|20|30|60`、`--mute`、`--right-click-orders`。
+- 直接调用 `vera-client` 时可用覆盖参数：`--scenario NAME|DIR`、`--assets DIR`、`--map PATH`、`--scene PATH`、`--rules PATH`、`--sidebar PATH`、`--ui-layout PATH`、`--visuals PATH`、`--audio PATH`、`--strings PATH`、`--csf PATH`、`--ai PATH`、`--hotkeys PATH`、`--record PATH`、`--frames N`、`--tps 15|20|30|60`、`--mute`、`--right-click-orders`、`--subframe-interpolation`（默认关闭，开启后在现有重绘节奏下插值逻辑帧；不会提高重绘频率）。
 
 ### 沙盒场景布局与内置对照
 
@@ -93,7 +96,7 @@ combat=rules/combat.ini
 | :--- | :--- |
 | **`F3`** | 切换**只读因果检查器**：选中实体查看其当前标签、实体计数器、活动 `Status` 与有效修饰器倍率；清空选区查看全局/阵营事件、胜负结算。用 `Page Up` / `Page Down` 翻页，`F` 为帧号、`B` 为事件桶编号，条目附带 INI 节名与行号（关闭时零分配、零哈希影响；单帧最多记录 2,048 条）。 |
 | **`F5`** | **沙盒热重载**：重新校验所有配置。若只改了视觉、侧栏、音频、字符串或键位，**保留当前帧与录像**继续；若改了玩法规则或 AI，则从初始场景重开对局；候选配置有语法/引用错误时显示诊断并保留当前对局，按 `Esc` 关闭诊断。修改 `scene.ini` 或 `.map` 需重启客户端。 |
-| **`F6` / `F7`** | 降低 / 提高客户端播放速度（仅改变墙钟节拍与亚帧插值，不改变 15 TPS 逻辑基准与 `state_hash`）。 |
+| **`F6` / `F7`** | 降低 / 提高客户端播放速度（仅改变墙钟节拍，若开启 `--subframe-interpolation` 也影响亚帧插值，不改变 15 TPS 逻辑基准与 `state_hash`）。 |
 | **`Esc`** | 取消当前选中/指令模式，或打开局内暂停覆盖层。 |
 
 ---

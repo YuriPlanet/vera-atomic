@@ -62,6 +62,300 @@ fn bib_and_roof_door_follow_body_and_health_at_runtime() {
 }
 
 #[test]
+fn replacement_animation_requires_a_consecutive_unambiguous_observation() {
+    let c = compile_ini("rules", "[Entity:A]\n[Entity:B]\n").unwrap();
+    let text = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n\
+[Layer:B:Build]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=6\nIdle.Frames=4\nRole=ReplaceBody\nPlayback=OnceThenHide\nWhen.Replaces=A\n";
+    let config = VisualConfig::compile("visuals", text, &c.rules, &c.symbols).unwrap();
+    let old = c.symbols.template("A").unwrap().0;
+    let target = c.symbols.template("B").unwrap().0;
+    let source = entity(1, old, 0, 0);
+    let preplaced = entity(2, target, 4 << 32, 0);
+    let transformed = entity((1_u64 << 32) | 1, target, 0, 0);
+    let mut slots = Slots::default();
+    slots.begin();
+    slots.observe(Some(&config), &packet(1, &[source, preplaced]));
+    assert_eq!(
+        slots
+            .select(config.layers(target), &preplaced, None, 1, None, None)
+            .replacement,
+        None
+    );
+    slots.finish();
+    slots.begin();
+    slots.observe(Some(&config), &packet(2, &[transformed, preplaced]));
+    let first = slots.select(config.layers(target), &transformed, None, 2, None, None);
+    assert_eq!(
+        first.poses[first.replacement.unwrap()],
+        Some(VisualPose::Idle { elapsed_frames: 0 })
+    );
+    slots.finish();
+    slots.begin();
+    slots.observe(Some(&config), &packet(3, &[transformed, preplaced]));
+    let middle = slots.select(config.layers(target), &transformed, None, 3, None, None);
+    assert_eq!(
+        middle.poses[middle.replacement.unwrap()],
+        Some(VisualPose::Idle { elapsed_frames: 1 })
+    );
+    slots.finish();
+    let mut reloaded = Slots::compatible(&slots, Some(&config), Some(&config));
+    reloaded.begin();
+    reloaded.observe(Some(&config), &packet(3, &[transformed, preplaced]));
+    let same_frame = reloaded.select(config.layers(target), &transformed, None, 3, None, None);
+    assert_eq!(
+        same_frame.poses[same_frame.replacement.unwrap()],
+        Some(VisualPose::Idle { elapsed_frames: 1 })
+    );
+    reloaded.finish();
+    let changed = VisualConfig::compile(
+        "visuals",
+        &text.replace("Idle.Frames=4", "Idle.Frames=3"),
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    let mut modified = Slots::compatible(&slots, Some(&config), Some(&changed));
+    modified.begin();
+    modified.observe(Some(&changed), &packet(3, &[transformed, preplaced]));
+    assert_eq!(
+        modified
+            .select(changed.layers(target), &transformed, None, 3, None, None)
+            .replacement,
+        None
+    );
+    modified.finish();
+    for n in 4..=6 {
+        reloaded.begin();
+        reloaded.observe(Some(&config), &packet(n, &[transformed, preplaced]));
+        let selection = reloaded.select(config.layers(target), &transformed, None, n, None, None);
+        if n == 6 {
+            assert_eq!(selection.replacement, None);
+        }
+        reloaded.finish();
+    }
+    assert_eq!(
+        reloaded.clock_count(),
+        0,
+        "completed one-shot clock is released"
+    );
+    reloaded.begin();
+    reloaded.observe(Some(&config), &packet(6, &[transformed, preplaced]));
+    assert_eq!(
+        reloaded
+            .select(config.layers(target), &transformed, None, 6, None, None)
+            .replacement,
+        None,
+        "reobserving the completed frame cannot restart the one-shot"
+    );
+    reloaded.finish();
+    reloaded.begin();
+    reloaded.observe(Some(&config), &packet(7, &[preplaced]));
+    reloaded.finish();
+    reloaded.begin();
+    reloaded.observe(Some(&config), &packet(8, &[transformed, preplaced]));
+    assert_eq!(
+        reloaded
+            .select(config.layers(target), &transformed, None, 8, None, None)
+            .replacement,
+        None
+    );
+    reloaded.finish();
+    let unrelated = entity(3, target, 8 << 32, 0);
+    reloaded.begin();
+    reloaded.observe(
+        Some(&config),
+        &packet(9, &[transformed, preplaced, unrelated]),
+    );
+    assert_eq!(
+        reloaded
+            .select(config.layers(target), &unrelated, None, 9, None, None)
+            .replacement,
+        None
+    );
+}
+#[test]
+fn replacement_rebind_tracks_sources_added_by_reload() {
+    let c = compile_ini("rules", "[Entity:A]\n[Entity:B]\n[Entity:C]\n").unwrap();
+    let text = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n\
+[Layer:B:Build]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nRole=ReplaceBody\nPlayback=OnceThenHide\nWhen.Replaces=A\n";
+    let old = VisualConfig::compile("v", text, &c.rules, &c.symbols).unwrap();
+    let new = VisualConfig::compile(
+        "v",
+        &text.replace("When.Replaces=A", "When.Replaces=C"),
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    let source = entity(1, c.symbols.template("C").unwrap().0, 0, 0);
+    let target_id = c.symbols.template("B").unwrap().0;
+    let target = entity(2, target_id, 0, 0);
+    let mut initial = Slots::default();
+    initial.observe(Some(&old), &packet(1, &[]));
+    let mut reloaded = Slots::compatible(&initial, Some(&old), Some(&new));
+    reloaded.begin();
+    reloaded.observe(Some(&new), &packet(2, &[source]));
+    reloaded.finish();
+    reloaded.begin();
+    reloaded.observe(Some(&new), &packet(3, &[target]));
+    assert!(
+        reloaded
+            .select(new.layers(target_id), &target, None, 3, None, None)
+            .replacement
+            .is_some()
+    );
+}
+
+#[test]
+fn replacement_pairing_is_unique_per_handle_and_checks_view_and_surface() {
+    let c = compile_ini("rules", "[Entity:A]\n[Entity:B]\n").unwrap();
+    let text = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n\
+[Layer:B:Low]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nRole=ReplaceBody\nPlayback=OnceThenHide\nWhen.Replaces=A\n\
+[Layer:B:High]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nRole=ReplaceBody\nPlayback=OnceThenHide\nWhen.Replaces=A\nPriority=2\n";
+    let config = VisualConfig::compile("v", text, &c.rules, &c.symbols).unwrap();
+    let source_id = c.symbols.template("A").unwrap().0;
+    let target_id = c.symbols.template("B").unwrap().0;
+    let high = config
+        .layers(target_id)
+        .iter()
+        .position(|layer| layer.name == "High")
+        .expect("high-priority replacement layer");
+    let source = entity(1, source_id, 0, 0);
+    let still_present = entity(2, source_id, 0, 0);
+    let target = entity(3, target_id, 0, 0);
+    let select = |before: &[engine_render_proto::Entity],
+                  after: &[engine_render_proto::Entity],
+                  observer: Option<u32>,
+                  next_observer: Option<u32>,
+                  next_frame: u64| {
+        let mut slots = Slots::default();
+        let mut old = packet(1, before);
+        old.observer = observer;
+        let mut new = packet(next_frame, after);
+        new.observer = next_observer;
+        slots.begin();
+        slots.observe(Some(&config), &old);
+        slots.finish();
+        slots.begin();
+        slots.observe(Some(&config), &new);
+        slots
+            .select(
+                config.layers(target_id),
+                &target,
+                None,
+                next_frame,
+                None,
+                None,
+            )
+            .replacement
+    };
+    assert_eq!(
+        select(
+            &[source, still_present],
+            &[still_present, target],
+            Some(0),
+            Some(0),
+            2
+        ),
+        Some(high),
+        "two layers on one target preserve priority"
+    );
+    assert_eq!(
+        select(&[source, still_present], &[target], Some(0), Some(0), 2),
+        None,
+        "two missing sources are ambiguous"
+    );
+    assert_eq!(
+        select(
+            &[source],
+            &[target, entity(4, target_id, 0, 0)],
+            Some(0),
+            Some(0),
+            2
+        ),
+        None,
+        "two new targets are ambiguous"
+    );
+    assert_eq!(select(&[source], &[target], Some(0), Some(1), 2), None);
+    assert_eq!(select(&[source], &[target], Some(0), Some(0), 3), None);
+    let mut other_surface = source;
+    other_surface.surface_id = 1;
+    assert_eq!(
+        select(&[other_surface], &[target], Some(0), Some(0), 2),
+        None
+    );
+    let mut other_house = source;
+    other_house.house = 1;
+    assert_eq!(select(&[other_house], &[target], Some(0), Some(0), 2), None);
+    let mut active = Slots::default();
+    let mut first = packet(1, &[source]);
+    first.observer = Some(0);
+    let mut second = packet(2, &[target]);
+    second.observer = Some(0);
+    active.begin();
+    active.observe(Some(&config), &first);
+    active.finish();
+    active.begin();
+    active.observe(Some(&config), &second);
+    assert_eq!(
+        active
+            .select(config.layers(target_id), &target, None, 2, None, None)
+            .replacement,
+        Some(high)
+    );
+    active.finish();
+    let mut changed_view = active.clone();
+    let mut other = packet(3, &[target]);
+    other.observer = Some(1);
+    changed_view.begin();
+    changed_view.observe(Some(&config), &other);
+    assert_eq!(
+        changed_view
+            .select(config.layers(target_id), &target, None, 3, None, None)
+            .replacement,
+        None
+    );
+    let mut malformed = packet(3, &[target]);
+    malformed.observer = Some(0);
+    malformed.fog = Some(engine_render_proto::fog::FogView {
+        observer: 1,
+        allied_houses: 1,
+        mode: engine_render_proto::fog::FogMode::ShroudAndFog,
+        min: [0, 0],
+        width: 1,
+        height: 1,
+        cells: vec![2].into(),
+    });
+    active.begin();
+    active.observe(Some(&config), &malformed);
+    assert_eq!(
+        active
+            .select(config.layers(target_id), &target, None, 3, None, None)
+            .replacement,
+        None
+    );
+    assert!(
+        VisualConfig::compile(
+            "v",
+            &text.replace("When.Replaces=A", "When.Replaces=Missing"),
+            &c.rules,
+            &c.symbols
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("unknown When.Replaces template")
+    );
+    assert!(
+        VisualConfig::compile(
+            "v",
+            &text.replace("When.Replaces=A\n", ""),
+            &c.rules,
+            &c.symbols
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn unchanged_once_clock_survives_unrelated_paused_reload() {
     let c = compile_ini("rules", "[Entity:B]\n").unwrap();
     let old = VisualConfig::compile("old", BASE, &c.rules, &c.symbols).unwrap();
