@@ -62,7 +62,7 @@ pub struct FrameStats {
     pub weapon_selection_parallel_batches: u64,
     /// Automatic shooters evaluated by those batches.
     pub weapon_selection_parallel_shooters: u64,
-    /// Greatest simultaneous worker count used by one selection batch.
+    /// Largest number of workers assigned in a selection batch.
     pub weapon_selection_peak_workers: u64,
     /// Due production orders selected for an attempt, including blocked attempts.
     pub production_due_processed: u64,

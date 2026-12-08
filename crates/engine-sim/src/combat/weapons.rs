@@ -1,8 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
-mod fire;
 mod collector;
+mod fire;
 mod gate;
 mod ground;
 mod hit_warhead;
@@ -11,9 +11,9 @@ mod orders;
 mod selection;
 mod targeting;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod targeting_determinism_tests;
+#[cfg(test)]
+mod tests;
 use super::spatial::spend;
 use super::{
     events::Event,
