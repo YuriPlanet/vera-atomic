@@ -342,7 +342,7 @@ fn plaintext_library_preset_pack_and_runtime_pack_match_every_frame() {
         let mut fired = false;
         let mut damaged = false;
         let mut moved = false;
-        let initial = hosts[0].snapshot().entities[0].clone();
+        let initial = hosts[0].snapshot().entities[0];
         let mut previous: Option<RenderFramePacket> = None;
         for frame in 0..500 {
             for host in &mut hosts {
