@@ -15,7 +15,7 @@ VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**�
 | **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`/`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance`、`FogOfWar` 及版本化数值编码（V36） | 发布态去符号 `.vrules` 与 RA2/Ares/Phobos 迁移脚本（M6） |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、`Sequence` 阶段屏障、三阶段同步伤害钩子、双模 `QueueManager`、`DataLink`（`Keep`/`Detach`/`Transfer`）、多段选点技能、采集 `RouteCycle`、3D `VectorBody` 与冲量、`SurfaceId` 桥隧、4×4 威胁、`PassageRules`、32 玩家增量视野、可显式并行的只读寻路与自动索敌 | M5-5 规范态快照 |
 | **地图与资产** | 冻结中的零售 `.map` 外围导入、`ArchiveSource`（目录 / `.mix`）、MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 WAV/BAG/IDX 只读解码、`yrsandbox.map` 合成无头投影与零售一致校验 | 外部离线迁移与 `.vpak` 容器及内容指纹（M6） |
-| **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、观察方过滤、15 TPS 与亚帧插值、SHP/VXL 深度渲染、原生素材发现与建筑状态槽、独立 SHP 动画和持续粒子、状态染色与体素残骸、GPU 黑幕与迷雾、建筑残影和雷达小地图、EVA、`UiCanvas`、F3/F5、CnCNet L1 `-SPAWN` | 真实窗口手感验收及 M5-5 CnCNet L2 |
+| **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、观察方过滤和快照缓冲复用、15 TPS 与亚帧插值、SHP/VXL 深度渲染和世界精灵硬件实例化、原生素材发现与建筑状态槽、独立 SHP 动画和持续粒子、状态染色与体素残骸、GPU 黑幕与迷雾、建筑残影和雷达小地图、EVA、`UiCanvas`、F3/F5、CnCNet L1 `-SPAWN` | 真实窗口手感验收及 M5-5 CnCNet L2 |
 
 ---
 

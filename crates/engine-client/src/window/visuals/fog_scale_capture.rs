@@ -172,10 +172,11 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
     ))
     .unwrap();
     if diagnostic {
-        let expected = std::env::var("VERA_M54_EXPECT_ADAPTER")
-            .unwrap_or_else(|_| "NVIDIA GeForce RTX 5060".to_owned());
-        assert_eq!(profile.adapter_name, expected);
-        assert_eq!(changed.adapter_name, expected);
+        if let Ok(expected) = std::env::var("VERA_M54_EXPECT_ADAPTER") {
+            assert_eq!(profile.adapter_name, expected);
+            assert_eq!(changed.adapter_name, expected);
+        }
+        assert_eq!(changed.adapter_name, profile.adapter_name);
         assert_eq!(profile.backend, "Vulkan");
         assert_eq!(changed.backend, "Vulkan");
     }

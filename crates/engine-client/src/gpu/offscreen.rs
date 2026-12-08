@@ -172,7 +172,9 @@ async fn render_profile(
     let height = height as u32;
     let instance = wgpu::Instance::default();
     #[cfg(test)]
-    let adapter = if std::env::var_os("VERA_M54_GPU_PROFILE").is_some() {
+    let adapter = if std::env::var_os("VERA_M54_GPU_PROFILE").is_some()
+        && std::env::var_os("WGPU_ADAPTER_NAME").is_some()
+    {
         wgpu::util::initialize_adapter_from_env(&instance, None).await?
     } else {
         instance
