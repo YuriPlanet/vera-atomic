@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn ability_target_and_cancel_layout_and_validation() {
-        assert_eq!(VERSION, 50);
+        assert_eq!(VERSION, 51);
         let house = HouseId(MAX_PLAYERS - 1);
         let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
         let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();

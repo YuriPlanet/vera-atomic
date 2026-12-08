@@ -155,7 +155,14 @@ fn empty_paired_ground_shadow_uses_only_an_authored_fallback() {
             .shadow
             .unwrap();
         assert_eq!(shadow.width, 2);
-        assert!(shadow.rgba().chunks_exact(4).any(|pixel| pixel[3] != 0));
+        assert!(
+            shadow
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0)
+        );
         assert!(Arc::ptr_eq(
             &shadow,
             &assets
@@ -176,7 +183,14 @@ fn empty_paired_ground_shadow_uses_only_an_authored_fallback() {
             .unwrap()
             .shadow
             .unwrap();
-        assert!(blank.rgba().chunks_exact(4).all(|pixel| pixel[3] == 0));
+        assert!(
+            blank
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 0)
+        );
     }
 }
 

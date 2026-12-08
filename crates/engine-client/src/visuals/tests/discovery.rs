@@ -156,7 +156,9 @@ fn skirmish_pack_loads_retail_visuals_when_assets_available() {
                 visual
                     .frame
                     .rgba()
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .any(|pixel| pixel[3] != 0),
                 "{theater} {name} body"
             );
@@ -164,7 +166,12 @@ fn skirmish_pack_loads_retail_visuals_when_assets_available() {
                 .shadow
                 .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
             assert!(
-                shadow.rgba().chunks_exact(4).any(|pixel| pixel[3] != 0),
+                shadow
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0),
                 "{theater} {name} shadow empty"
             );
         }

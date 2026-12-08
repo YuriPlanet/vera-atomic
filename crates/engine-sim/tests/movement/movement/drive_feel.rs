@@ -22,6 +22,14 @@ fn setup_profile(
     } else {
         "[Pathfinding]\nPathSmoothing=Octile\n"
     };
+    setup_with_overlay(overlay, terrain, start)
+}
+
+fn setup_with_overlay(
+    overlay: &str,
+    terrain: Arc<StaticMap>,
+    start: (i32, i32),
+) -> (Sim, EntityId, engine_schema::LocomotorDef) {
     let compiled = compile_layers(&[
         IniLayer {
             name: "skirmish-pack.ini",
@@ -55,6 +63,46 @@ fn setup_profile(
     .unwrap();
     let unit = sim.entities().next().unwrap();
     (sim, unit, locomotor)
+}
+
+#[test]
+fn positive_deceleration_clamps_at_floor_until_arrival() {
+    let (mut sim, unit, locomotor) =
+        setup_with_overlay("[Locomotor:Track]\nDeceleration=0.04\n", map(), (0, 1));
+    assert!(locomotor.deceleration > 0);
+    order(&mut sim, unit, 6, 1);
+    let floor = (1_i64 << 32) * 3 / 10;
+    let mut saw_cruise = false;
+    let mut saw_clamp = false;
+    for _ in 0..500 {
+        if sim.movement_status(unit).unwrap().ready {
+            break;
+        }
+        let before = sim
+            .debug_movement(unit)
+            .unwrap()
+            .ground_speed_fraction
+            .unwrap();
+        saw_cruise |= before == 1_i64 << 32;
+        sim.step(&[]).unwrap();
+        if sim.movement_status(unit).unwrap().ready {
+            break;
+        }
+        let after = sim
+            .debug_movement(unit)
+            .unwrap()
+            .ground_speed_fraction
+            .unwrap();
+        if saw_cruise && before > floor && before.saturating_sub(locomotor.deceleration) < floor {
+            assert_eq!(after, floor);
+            saw_clamp = true;
+        }
+        if saw_clamp {
+            assert_eq!(after, floor);
+        }
+    }
+    assert!(saw_cruise && saw_clamp);
+    assert_eq!(sim.position(unit), Some(position(6, 1)));
 }
 
 fn order(sim: &mut Sim, unit: EntityId, x: i32, y: i32) {
