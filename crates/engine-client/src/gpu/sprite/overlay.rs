@@ -13,7 +13,8 @@ impl Sprites {
         textures: &[crate::geometry::OverlayTexture],
     ) -> Result<(), Box<dyn Error>> {
         let max_textures = (device.limits().max_buffer_size
-            / (6 * std::mem::size_of::<SpriteVertex>()) as u64) as usize;
+            / (6 * std::mem::size_of::<OverlayVertex>()) as u64)
+            as usize;
         let visible = textures.len().min(max_textures);
         if visible < textures.len() && !self.warned_overlay_limit {
             eprintln!(
@@ -26,7 +27,7 @@ impl Sprites {
         let count = visible
             .checked_mul(6)
             .ok_or("overlay vertex count overflow")?;
-        buffer_limit::bytes_for::<SpriteVertex>(count, device.limits().max_buffer_size)?;
+        buffer_limit::bytes_for::<OverlayVertex>(count, device.limits().max_buffer_size)?;
         self.overlay_vertices.clear();
         self.overlay_materials.clear();
         // Keep cached textures while a caller still owns their frames.
@@ -78,7 +79,7 @@ impl Sprites {
             self.overlay_materials.push(key);
             let [x0, y0, x1, y1] = texture.rect;
             let [u0, v0, u1, v1] = texture.uv;
-            let make = |position, uv| SpriteVertex {
+            let make = |position, uv| OverlayVertex {
                 position,
                 uv,
                 depth: 0.0,

@@ -242,6 +242,8 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
     assert_eq!(profile.sprite_counts.opaque, 18_000);
     assert_eq!(profile.sprite_counts.transparent, 2_000);
     assert_eq!(profile.sprite_counts.omitted, 0);
+    assert_eq!(profile.world_upload_bytes, COUNT * 72);
+    assert_eq!(changed.world_upload_bytes, COUNT * 72);
     assert!(
         profile.draw_calls.terrain > 0
             && profile.draw_calls.opaque_sprites > 0
@@ -266,7 +268,7 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
         .collect::<Vec<_>>();
     update_times.sort_by(f64::total_cmp);
     let report = format!(
-        "scenario=fog-mixed-90-10\nadapter={}\nbackend={}\nresolution=1920x1080 zoom={}\nsamples={SAMPLES}\nterrain_cells={} fog_unexplored={} fog_explored={} fog_visible={}\nin_camera_unexplored={} in_camera_fog={} in_camera_visible={}\ndistinct_terrain_anchors={} nonoccupying_entities_overlap=true\nrequested={} opaque={} transparent={} omitted={} materials={}\ndraws={:?}\nwarm_p50_ms={:.3} warm_p95_ms={:.3} warm_max_ms={:.3}\nchanged_p50_ms={:.3} changed_p95_ms={:.3} changed_max_ms={:.3}\nchanged_fog_enqueue_p50_ms={:.3} changed_fog_enqueue_p95_ms={:.3}\nfade_cpu_p50_ms={:.3} fade_cpu_p95_ms={:.3}\npercentiles=nearest-rank\ntiming=CPU wall through completed submission; scene construction and readback excluded; changed alternates one cell and uploads the full texture; fog enqueue excludes GPU completion; fade is a separate 20k-sprite CPU pass\n",
+        "scenario=fog-mixed-90-10\nadapter={}\nbackend={}\nresolution=1920x1080 zoom={}\nsamples={SAMPLES}\nterrain_cells={} fog_unexplored={} fog_explored={} fog_visible={}\nin_camera_unexplored={} in_camera_fog={} in_camera_visible={}\ndistinct_terrain_anchors={} nonoccupying_entities_overlap=true\nrequested={} opaque={} transparent={} omitted={} materials={}\nworld_sprite_upload_bytes={} changed_world_sprite_upload_bytes={}\ndraws={:?}\nwarm_p50_ms={:.3} warm_p95_ms={:.3} warm_max_ms={:.3}\nchanged_p50_ms={:.3} changed_p95_ms={:.3} changed_max_ms={:.3}\nchanged_fog_enqueue_p50_ms={:.3} changed_fog_enqueue_p95_ms={:.3}\nfade_cpu_p50_ms={:.3} fade_cpu_p95_ms={:.3}\npercentiles=nearest-rank\ntiming=CPU wall through completed submission; scene construction and readback excluded; changed alternates one cell and uploads the full texture; fog enqueue excludes GPU completion; fade is a separate 20k-sprite CPU pass\n",
         profile.adapter_name,
         profile.backend,
         camera.zoom,
@@ -283,6 +285,8 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
         profile.sprite_counts.transparent,
         profile.sprite_counts.omitted,
         profile.sprite_counts.materials,
+        profile.world_upload_bytes,
+        changed.world_upload_bytes,
         profile.draw_calls,
         times[(SAMPLES * 50_usize).div_ceil(100) - 1],
         times[(SAMPLES * 95_usize).div_ceil(100) - 1],

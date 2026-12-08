@@ -34,6 +34,9 @@ pub struct OffscreenProfile {
     /// Opt-in CPU wall segments; submit and wait are not GPU timestamp queries.
     #[cfg(test)]
     pub(crate) segments: Vec<OffscreenSegments>,
+    /// World sprite bytes actually submitted by the final preparation.
+    #[cfg(test)]
+    pub(crate) world_upload_bytes: usize,
     pub draw_calls: OffscreenDrawCalls,
     /// Counts from the actual prepared sprite batches after the final sample.
     pub sprite_counts: OffscreenSpriteCounts,
@@ -496,6 +499,8 @@ async fn render_profile(
         fog_update_times,
         #[cfg(test)]
         segments,
+        #[cfg(test)]
+        world_upload_bytes: sprites.world_upload_bytes(),
         draw_calls,
         sprite_counts,
         rgba: pixels,

@@ -123,6 +123,7 @@ fn materials_evict_idle_frames_but_keep_the_whole_current_draw() {
     assert_eq!(sprites.materials.bytes, 16);
     assert_eq!(sprites.materials.entries.len(), 2);
     assert_eq!(sprites.draw_counts(), (2, 0));
+    assert_eq!(sprites.world_upload_bytes(), 2 * 72);
 
     let mut oversized = second;
     oversized.instances.push(instance(200));
@@ -132,6 +133,11 @@ fn materials_evict_idle_frames_but_keep_the_whole_current_draw() {
     assert!(sprites.warned_world_material);
     assert_eq!(sprites.materials.entries.len(), 2);
     assert_eq!(sprites.draw_counts(), (2, 0));
+    assert_eq!(
+        sprites.world_upload_bytes(),
+        2 * 72,
+        "rejected material must not count as uploaded"
+    );
 
     // With bytes unconstrained, the independent entry limit still evicts
     // an idle frame while protecting a later frame in this same draw.
