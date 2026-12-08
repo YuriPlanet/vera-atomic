@@ -114,9 +114,10 @@ pub(in crate::app::suites::scale) fn run_matrix(
             return Err(io::Error::other("incomplete detailed phase samples").into());
         }
         println!(
-            "weapon_candidates={} weapon_budget_units={} production_ready_attempts={} production_charge_due={} ability_ready_attempts={} ability_charge_due={}",
+            "weapon_candidates={} weapon_budget_units={} weapon_recheck_units={} production_ready_attempts={} production_charge_due={} ability_ready_attempts={} ability_charge_due={}",
             result.phases.weapon_candidates,
             result.phases.weapon_budget_units,
+            result.phases.weapon_recheck_units,
             result.phases.production_due,
             result.phases.production_charge_due,
             result.phases.ability_due,

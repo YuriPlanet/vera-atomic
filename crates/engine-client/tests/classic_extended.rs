@@ -11,10 +11,9 @@ const BASE: &str = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=1000\n\
 [Locomotor:Wheel]\nMode=Ground\nSpeed=1\n\
 [Entity:Collector]\nVitality.MaxHP=100\nLocomotor=Wheel\n\
-[Entity:Attacker]\nWeapons.Slots=Gun\n\
+[Entity:Attacker]\nAbilities=Fire\n\
 [SearchArea:GunRange]\nRadius=8\n\
-[WeaponSlot:Gun]\nSearchArea=GunRange\nAbility=Fire\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,5)\n";
+[Ability:Fire]\nSearchArea=GunRange\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,5)\n";
 
 fn setup() -> (Sim, Symbols) {
     let input = format!(
@@ -159,7 +158,7 @@ fn stock_tree01_takes_damage_without_igniting() {
         engine_schema::IniLayer { name: "base.ini", text: &base },
         engine_schema::IniLayer { name: "extended.ini", text: include_str!("fixtures/classic-rules/extended.ini") },
         engine_schema::IniLayer { name: "retail.ini", text: include_str!("fixtures/classic-rules/retail.ini") },
-        engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[WeaponSlot:Gun]\nTargetFilter=RetailCombatTarget\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,5,Warhead=Blast)\n" },
+        engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[SearchArea:GunRange]\nTargetFilter=RetailCombatTarget\n[SearchArea:InfantryRange]\nRadius=3\n[SearchArea:TankRange]\nRadius=4\n[SearchArea:DefenseRange]\nRadius=5\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,5,Warhead=Blast)\n" },
     ]).unwrap();
     let cells = (0..4)
         .flat_map(|y| {

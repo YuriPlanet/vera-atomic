@@ -254,8 +254,6 @@ fn firing_parts_return_to_global_idle_after_their_own_windows() {
         kind: CueKind::WeaponFired {
             source: entity.handle,
             source_template: entity.template_id,
-            weapon_slot: 0,
-            weapon_index: 0,
             ability: 0,
             source_pose: pose,
             facing: 0,

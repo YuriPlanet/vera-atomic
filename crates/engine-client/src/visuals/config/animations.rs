@@ -270,7 +270,7 @@ pub(super) fn compile(
             "Subject",
         )?;
         let kind = if trigger == Trigger::WeaponFired {
-            RuleKind::WeaponSlot
+            RuleKind::Ability
         } else {
             RuleKind::Entity
         };

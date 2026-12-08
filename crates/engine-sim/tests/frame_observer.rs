@@ -28,9 +28,9 @@ impl FrameObserver for Observer {
 
 fn setup() -> (Sim, engine_schema::Symbols) {
     let ini = "[FogOfWar]\nEnabled=yes\n[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
-[Entity:Tank]\nLocomotor=Track\nVision.Radius=2\nWeapons.Slots=Gun\nVitality.MaxHP=100\n\
-[SearchArea:Range]\nRadius=4\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
+[Entity:Tank]\nLocomotor=Track\nVision.Radius=2\nAbilities=Fire\nVitality.MaxHP=100\n\
+[SearchArea:Range]\nRadius=4\n\
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
     let compiled = compile_ini("profile.ini", ini).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(

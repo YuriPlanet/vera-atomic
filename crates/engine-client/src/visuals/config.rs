@@ -556,14 +556,14 @@ impl VisualConfig {
     pub fn is_beam(&self, cue: &CueKind) -> bool {
         let CueKind::WeaponFired {
             source_template,
-            weapon_slot,
+            ability,
             ..
         } = *cue
         else {
             return false;
         };
         self.definition(source_template)
-            .is_some_and(|def| def.fire_beam.contains(&weapon_slot))
+            .is_some_and(|def| def.fire_beam.contains(&ability))
     }
 
     pub fn particles(&self, cue: &CueKind) -> Option<ParticleStyle> {
@@ -586,7 +586,7 @@ impl VisualConfig {
     pub fn muzzle_facing(&self, cue: &CueKind, facing_override: Option<u16>) -> Option<Point> {
         let CueKind::WeaponFired {
             source_template,
-            weapon_slot,
+            ability,
             source_pose,
             facing,
             ..
@@ -594,10 +594,7 @@ impl VisualConfig {
         else {
             return None;
         };
-        let &[forward, left, height] = self
-            .definition(source_template)?
-            .fire_flh
-            .get(&weapon_slot)?;
+        let &[forward, left, height] = self.definition(source_template)?.fire_flh.get(&ability)?;
         let angle = f64::from(facing_override.unwrap_or(facing)) * std::f64::consts::TAU / 65_536.0;
         let (sin, cos) = angle.sin_cos();
         let scale = (1_u64 << 24) as f64;

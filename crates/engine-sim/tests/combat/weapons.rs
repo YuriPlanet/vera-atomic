@@ -13,9 +13,9 @@ fn earlier_weapon_can_invalidate_the_targets_of_later_intents() {
     let input = "\
 [Entity:Carrier]
 Container.Capacity=1
-Weapons.Slots=Board
+Abilities=BoardEnemy
 [Entity:Launcher]
-Weapons.Slots=Launch
+Abilities=LaunchBolt
 [Entity:Victim]
 Vitality.MaxHP=10
 [Entity:Bolt]
@@ -34,22 +34,17 @@ Event=OnMotionTimeout
 Effect=Eff_DestroyEntity(Self)
 [SearchArea:Nearby]
 Radius=5
+TargetFilter=Enemies
 [Filter:Enemies]
 AllowRelation=Enemy
 RequireTags=Victim
-[WeaponSlot:Board]
-Ability=BoardEnemy
-SearchArea=Nearby
-TargetFilter=Enemies
-[WeaponSlot:Launch]
-Ability=LaunchBolt
-SearchArea=Nearby
-TargetFilter=Enemies
 [Ability:BoardEnemy]
+SearchArea=Nearby
 TriggerMode=Auto
 Cooldown=10
 Effects=Eff_EnterContainer(Target,Self)
 [Ability:LaunchBolt]
+SearchArea=Nearby
 TriggerMode=Auto
 Cooldown=10
 Effects=Eff_SpawnEntity(Bolt)";
@@ -261,8 +256,8 @@ fn nearest_tie_uses_entity_slot_and_all_shots_share_the_frame_snapshot() {
     assert_eq!(sim.health(ids[1]), Some((80, 100)));
     assert_eq!(sim.health(ids[2]), Some((100, 100)));
     let mutual = INPUT.replace("\r\n", "\n").replace(
-        "Vitality.MaxHP=100\nWeapons.Slots",
-        "Vitality.MaxHP=20\nTags=Ground\nWeapons.Slots",
+        "Vitality.MaxHP=100\nAbilities",
+        "Vitality.MaxHP=20\nTags=Ground\nAbilities",
     );
     let c = compile_ini("mutual.ini", &mutual).unwrap();
     let shooter = c.symbols.template("Shooter").unwrap();
@@ -427,11 +422,11 @@ fn moving_target_crosses_chunk_boundary_and_enters_range() {
 fn accepted_simultaneous_shots_keep_their_firepower_after_source_death() {
     let rules = compile_ini(
         "simultaneous.ini",
-        "[Entity:Fragile]\nVitality.MaxHP=20\nWeapons.Slots=Gun\nEvents=Power\n\
-         [Entity:Armored]\nVitality.MaxHP=40\nWeapons.Slots=Gun\n\
-         [Event:Power]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
-         [SearchArea:Acquisition]\nRadius=2\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
-         [Ability:Fire]\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,20)\n",
+        "[Entity:Fragile]\nVitality.MaxHP=20\nAbilities=Fire\nEvents=Power\n\
+[Entity:Armored]\nVitality.MaxHP=40\nAbilities=Fire\n\
+[Event:Power]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
+[SearchArea:Acquisition]\nRadius=2\n\
+[Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,20)\n",
     )
     .unwrap();
     let houses = vec![

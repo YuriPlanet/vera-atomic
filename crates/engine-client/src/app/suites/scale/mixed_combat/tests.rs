@@ -15,6 +15,15 @@ fn observer_does_not_change_mixed_battle_hashes() {
     let plain = battlefield(layout, false, None, None, None, false).unwrap();
     let observed = battlefield(layout, true, None, None, None, false).unwrap();
     assert_eq!(plain.hashes, observed.hashes);
+    for result in [&plain, &observed] {
+        assert!(result.instant_shots > 0);
+        assert!(result.charged_shots > 0);
+        assert!(result.damage > 0);
+        assert_eq!(result.products, layout.houses);
+        assert_eq!(result.research_completed, layout.houses as i64);
+        assert_eq!(result.casts_completed, layout.houses as i64);
+        assert_eq!(result.spent, 15 * layout.houses as i64);
+    }
     assert!(plain.phases.samples.is_empty());
     assert!(!observed.phases.samples.is_empty());
     assert!(observed.phases.weapon_candidates > 0);

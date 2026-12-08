@@ -98,11 +98,10 @@ fn instant_weapon_pays_house_or_mounted_entity_account() {
         };
         let ini = format!(
             "[Counter:Money]\nScope={scope}\nMin=0\nMax=100\nInitial=50\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n{mounted}\
+[Entity:Shooter]\nAbilities=Shot\n{mounted}\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=20\nCostMode=PayOnCast\nCost=Money(30)\nEffects=Eff_DealDamage(Target,10)\n"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=20\nCostMode=PayOnCast\nCost=Money(30)\nEffects=Eff_DealDamage(Target,10)\n"
         );
         let compiled = compile_ini("weapon-payer-matrix.ini", &ini).unwrap();
         let shooter = compiled.symbols.template("Shooter").unwrap();

@@ -252,17 +252,7 @@ impl Sim {
         changed_factory: Option<SlotHandle>,
     ) {
         let entity = &self.rules.templates()[template.0 as usize];
-        let abilities: Vec<_> = entity
-            .abilities
-            .iter()
-            .copied()
-            .chain(entity.weapon_slots.iter().filter_map(|id| {
-                self.rules
-                    .weapon_slots
-                    .get(id.0 as usize)
-                    .and_then(|slot| slot.ability)
-            }))
-            .collect();
+        let abilities: Vec<_> = entity.abilities.to_vec();
         let mut managers: Vec<_> = abilities
             .iter()
             .filter_map(|id| self.rules.abilities.get(id.0 as usize)?.queue_manager)

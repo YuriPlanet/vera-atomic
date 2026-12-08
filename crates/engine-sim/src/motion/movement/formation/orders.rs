@@ -126,10 +126,9 @@ impl Sim {
         }
         if source.len() == 1 && self.entities.surfaces[source[0].slot as usize] != 0 {
             let entity = source[0];
-            let armed = !self.rules.templates()
-                [self.entities.templates[entity.slot as usize].0 as usize]
-                .weapon_slots
-                .is_empty();
+            let armed = self
+                .weapons
+                .template_has_weapon(self.entities.templates[entity.slot as usize]);
             let entity_kind = if kind == OrderKind::AttackMove && !armed {
                 OrderKind::Move
             } else {
@@ -264,10 +263,9 @@ impl Sim {
                     && self.rules.pathfinding.blocked_goal == engine_schema::BlockedGoal::Fail))
         {
             let entity = source[0];
-            let armed = !self.rules.templates()
-                [self.entities.templates[entity.slot as usize].0 as usize]
-                .weapon_slots
-                .is_empty();
+            let armed = self
+                .weapons
+                .template_has_weapon(self.entities.templates[entity.slot as usize]);
             let entity_kind = if kind == OrderKind::AttackMove && !armed {
                 OrderKind::Move
             } else {
@@ -588,10 +586,9 @@ impl Sim {
             }
         }
         for (entity, destinations) in source.into_iter().zip(assigned) {
-            let armed = !self.rules.templates()
-                [self.entities.templates[entity.slot as usize].0 as usize]
-                .weapon_slots
-                .is_empty();
+            let armed = self
+                .weapons
+                .template_has_weapon(self.entities.templates[entity.slot as usize]);
             let entity_kind = if kind == OrderKind::AttackMove && !armed {
                 OrderKind::Move
             } else {

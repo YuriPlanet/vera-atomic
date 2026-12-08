@@ -120,6 +120,13 @@ impl Sim {
         let ability_filter = self.rules.abilities[record.ability.0 as usize].target_filter;
         let mut best = None;
         let mut budget = self.area_work_remaining;
+        let first_acquisition = match self.first_acquisition_input(session, &mut budget) {
+            Ok(first) => first,
+            Err(()) => {
+                self.area_work_remaining = budget;
+                return AutoSelection::Budget;
+            }
+        };
         let result = self.visit_area_matches_at(
             (session.caster, pose),
             event,
@@ -133,6 +140,11 @@ impl Sim {
             ),
             &mut budget,
             |candidate, bound_event, _, remaining| {
+                if first_acquisition
+                    && !self.acquisition_conditions(session, bound_event, remaining)?
+                {
+                    return Ok(());
+                }
                 if self.fog.is_some()
                     && !self.visible_to_slot(record.initiator_house, candidate.entity, remaining)?
                 {

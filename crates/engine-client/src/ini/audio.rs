@@ -6,7 +6,7 @@ use crate::presentation::{
     AudioKey,
     audio::{AudioChannel, AudioConfig, AudioControl, AudioEvent, AudioPriority, AudioSound},
 };
-use engine_schema::{RuleKind, Symbols};
+use engine_schema::Symbols;
 use std::{collections::BTreeMap, ops::RangeInclusive};
 
 const MAX_SOUNDS: usize = 256;
@@ -143,14 +143,9 @@ impl AudioConfig {
             reader.finish()?;
         }
 
-        let weapons: BTreeMap<_, _> = symbols
-            .iter()
-            .filter(|symbol| symbol.kind == RuleKind::WeaponSlot)
-            .map(|symbol| (symbol.name.as_str(), symbol.id))
-            .collect();
         for mut reader in cues {
             let name = &reader.section.name["Cue:".len()..];
-            let key = cue_key(name, symbols, &weapons).ok_or_else(|| {
+            let key = cue_key(name, symbols).ok_or_else(|| {
                 reader.error(reader.section.line, "unknown cue kind or rule symbol")
             })?;
             let (line, sound) = reader.text("Sound")?;
@@ -319,10 +314,10 @@ fn read_sound(reader: &mut Reader<'_>) -> Result<AudioSound, IniError> {
     })
 }
 
-fn cue_key(name: &str, symbols: &Symbols, weapons: &BTreeMap<&str, u32>) -> Option<AudioKey> {
+fn cue_key(name: &str, symbols: &Symbols) -> Option<AudioKey> {
     let (kind, subject) = name.split_once(':')?;
     if kind == "Weapon" {
-        return weapons.get(subject).copied().map(AudioKey::Weapon);
+        return symbols.ability(subject).map(|id| AudioKey::Weapon(id.0));
     }
     let id = symbols.template(subject)?.0;
     Some(match kind {
@@ -422,11 +417,7 @@ mod tests {
     fn anytown_audio_resolves_symbols_and_delivers_through_the_frame_handoff() {
         let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
         let config = AudioConfig::compile("audio.ini", AUDIO, &symbols).unwrap();
-        let weapon_slot = symbols
-            .iter()
-            .find(|symbol| symbol.kind == RuleKind::WeaponSlot && symbol.name == "InfantryGun")
-            .unwrap()
-            .id;
+        let ability = symbols.ability("InfantryFire").unwrap().0;
         let pose = Pose {
             position: Point { x: 1, y: 2, z: 3 },
             layer: Layer::Ground,
@@ -438,9 +429,7 @@ mod tests {
             kind: CueKind::WeaponFired {
                 source: Handle(1),
                 source_template: symbols.template("Infantry").unwrap().0,
-                weapon_slot,
-                weapon_index: 0,
-                ability: 0,
+                ability,
                 source_pose: pose,
                 facing: 0,
                 target: None,
@@ -470,6 +459,48 @@ mod tests {
     }
 
     #[test]
+    fn weapon_cues_resolve_sound_by_ability() {
+        let symbols = compile_ini(
+            "rules.ini",
+            "[Ability:Primary]\n[Ability:Secondary]\n[Ability:Silent]\n",
+        )
+        .unwrap()
+        .symbols;
+        let text = "[Sound:A]\nAsset=a.wav\nDuration=1\n[Sound:B]\nAsset=b.wav\nDuration=1\n[Cue:Weapon:Primary]\nSound=A\n[Cue:Weapon:Secondary]\nSound=B\n";
+        let config = AudioConfig::compile("audio.ini", text, &symbols).unwrap();
+        let pose = Pose {
+            position: Point { x: 1, y: 2, z: 3 },
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        let cue = |name| Cue {
+            frame: 1,
+            sequence: 0,
+            kind: CueKind::WeaponFired {
+                source: Handle(1),
+                source_template: 0,
+                ability: symbols.ability(name).unwrap().0,
+                source_pose: pose,
+                facing: 0,
+                target: None,
+                aim: pose,
+            },
+        };
+        let triggers = config.triggers(&[cue("Primary"), cue("Secondary"), cue("Silent")]);
+        assert_eq!(triggers.len(), 2);
+        assert_eq!(config.sound(triggers[0].sound).unwrap().asset, "a.wav");
+        assert_eq!(config.sound(triggers[1].sound).unwrap().asset, "b.wav");
+        assert!(
+            AudioConfig::compile(
+                "audio.ini",
+                &text.replace("Cue:Weapon:Primary", "Cue:Weapon:Missing"),
+                &symbols
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn invalid_range_or_reference_reports_the_authored_location() {
         let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
         let source = "[Sound:Shot]\nAsset=shot\nDuration=0\n";
@@ -492,7 +523,7 @@ mod tests {
     fn declaration_order_does_not_change_numeric_sound_ids() {
         let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
         let a = "[Sound:A]\nAsset=a\nDuration=1\n";
-        let b = "[Cue:Weapon:TankGun]\nSound=B\n[Sound:B]\nAsset=b\nDuration=2\n";
+        let b = "[Cue:Weapon:TankFire]\nSound=B\n[Sound:B]\nAsset=b\nDuration=2\n";
         assert_eq!(
             AudioConfig::compile("audio.ini", &format!("{a}{b}"), &symbols).unwrap(),
             AudioConfig::compile("audio.ini", &format!("{b}{a}"), &symbols).unwrap()

@@ -212,8 +212,6 @@ mod tests {
         CueKind::WeaponFired {
             source: Handle(source),
             source_template: 0,
-            weapon_slot: 0,
-            weapon_index: 0,
             ability: 0,
             source_pose: pose(0),
             facing: 0,

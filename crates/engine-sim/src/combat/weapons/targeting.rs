@@ -5,7 +5,7 @@
 mod selection;
 
 use super::*;
-use engine_schema::{SearchAreaDef, WeaponSlotDef};
+use engine_schema::{AbilityDef, SearchAreaDef};
 
 #[derive(Clone, Copy)]
 struct EntityTargetCheck {
@@ -15,6 +15,54 @@ struct EntityTargetCheck {
 }
 
 impl Sim {
+    /// Validate the first explicit target using the same geometry and filters
+    /// as weapon acquisition, without imposing them on later cast stages.
+    pub(crate) fn ability_selected_target_valid(
+        &self,
+        caster: SlotHandle,
+        ability: AbilityId,
+        target: Option<SlotHandle>,
+        cell: Option<CellCoord>,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let Some(definition) = self.rules.abilities.get(ability.0 as usize) else {
+            return Ok(false);
+        };
+        let Some(area) = definition
+            .search_area
+            .and_then(|id| self.rules.search_areas.get(id.0 as usize))
+            .copied()
+        else {
+            return Ok(false);
+        };
+        let range = self.combined_modifier_bounded(caster, ModifierKind::Range, budget)?;
+        let area = (area, range_base(area.radius, range));
+        if let Some(target) = target {
+            self.weapon_target_matches(
+                caster,
+                target,
+                definition,
+                area,
+                EntityTargetCheck {
+                    require_range: true,
+                    default_relation: None,
+                    aim_at_target: true,
+                },
+                budget,
+            )
+        } else if let Some(cell) = cell {
+            self.cell_target_matches(
+                caster,
+                cell,
+                (ability, definition),
+                area,
+                (true, false),
+                budget,
+            )
+        } else {
+            Ok(false)
+        }
+    }
     /// Recheck the exact selected slot and retained target before an operation advances.
     pub(crate) fn validate_weapon_trigger(
         &self,
@@ -32,15 +80,42 @@ impl Sim {
         let Some(template) = self.template_slot(shooter) else {
             return Ok(false);
         };
-        let Some(slot) = self.rules.templates()[template.0 as usize]
-            .weapon_slots
-            .get(trigger.weapon_index as usize)
-            .and_then(|id| self.rules.weapon_slots.get(id.0 as usize))
-            .filter(|slot| slot.ability == Some(ability))
-        else {
+        let mut mounted = false;
+        for &candidate in &self.rules.templates()[template.0 as usize].abilities {
+            spend(budget)?;
+            if candidate == ability {
+                mounted = true;
+                break;
+            }
+        }
+        if !mounted {
+            return Ok(false);
+        }
+        self.validate_mounted_weapon_trigger(trigger, ability, source_owner, budget)
+    }
+
+    /// The caller has just checked the live template's authored ability index.
+    pub(super) fn validate_mounted_weapon_trigger(
+        &self,
+        trigger: crate::operation_store::WeaponTrigger,
+        ability: AbilityId,
+        source_owner: HouseId,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let shooter = trigger.shooter;
+        if self.owner_slot(shooter) != Some(source_owner)
+            || self.spatial_pose_slot(shooter).is_none()
+        {
+            return Ok(false);
+        }
+        let Some(definition) = self.rules.abilities.get(ability.0 as usize) else {
             return Ok(false);
         };
-        let Some(area) = slot.search_area else {
+        let Some(area) = definition
+            .search_area
+            .and_then(|id| self.rules.search_areas.get(id.0 as usize))
+            .copied()
+        else {
             return Ok(false);
         };
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
@@ -56,7 +131,7 @@ impl Sim {
                 if !self.weapon_target_matches(
                     shooter,
                     target,
-                    slot,
+                    definition,
                     area,
                     EntityTargetCheck {
                         require_range: true,
@@ -73,7 +148,14 @@ impl Sim {
                 }
             }
             ForceTarget::Cell(cell) => {
-                if !self.weapon_cell_matches(shooter, cell, slot, area, true, budget)? {
+                if !self.weapon_cell_matches(
+                    shooter,
+                    cell,
+                    (ability, definition),
+                    area,
+                    true,
+                    budget,
+                )? {
                     return Ok(false);
                 }
             }
@@ -180,7 +262,7 @@ impl Sim {
         &self,
         shooter: SlotHandle,
         target: SlotHandle,
-        slot: &WeaponSlotDef,
+        ability: &AbilityDef,
         area: (SearchAreaDef, i128),
         check: EntityTargetCheck,
         budget: &mut usize,
@@ -237,12 +319,6 @@ impl Sim {
                 return Ok(false);
             }
         }
-        let Some(ability) = slot
-            .ability
-            .and_then(|id| self.rules.abilities.get(id.0 as usize))
-        else {
-            return Ok(false);
-        };
         let event = Event {
             bucket: None,
             subject: SlotTarget::Entity(shooter),
@@ -255,23 +331,18 @@ impl Sim {
         };
         if check.default_relation == Some(Relation::Enemy)
             && area.target_filter.is_none()
-            && slot.target_filter.is_none()
             && ability.target_filter.is_none()
             && self.house_setup[self.entities.owners[shooter.slot as usize].0 as usize].alliance
                 == self.house_setup[self.entities.owners[target.slot as usize].0 as usize].alliance
         {
             return Ok(false);
         }
-        for &condition in &slot.select_conditions {
+        for &condition in &ability.select_conditions {
             if !self.target_condition(event, condition, budget)? {
                 return Ok(false);
             }
         }
-        for filter in [
-            area.target_filter,
-            slot.target_filter,
-            ability.target_filter,
-        ] {
+        for filter in [area.target_filter, ability.target_filter] {
             if !self.target_filter(
                 filter.map(|id| &self.rules.filters[id.0 as usize]),
                 event,
@@ -335,12 +406,22 @@ impl Sim {
             return Ok(false);
         };
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
-        for &id in &self.rules.templates()[template.0 as usize].weapon_slots {
+        for &id in &self.rules.templates()[template.0 as usize].abilities {
             spend(budget)?;
-            let slot = &self.rules.weapon_slots[id.0 as usize];
-            let area = slot.search_area.unwrap();
+            let ability = &self.rules.abilities[id.0 as usize];
+            if ability.search_area.is_none() {
+                continue;
+            }
+            let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
             let area = (area, range_base(area.radius, range));
-            if self.weapon_cell_matches(shooter, cell, slot, area, require_range, budget)? {
+            if self.weapon_cell_matches(
+                shooter,
+                cell,
+                (id, ability),
+                area,
+                require_range,
+                budget,
+            )? {
                 return Ok(true);
             }
         }

@@ -5,19 +5,17 @@ use crate::test_support::{setup, spawn};
 use engine_map::CellCoord;
 use engine_sim::{Command, HouseId, ScopeTarget};
 
-const RULES: &str = "\
-[Tag:Enabled]\n\
+const RULES: &str = "[Tag:Enabled]\n\
 [Counter:Wallet]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Locomotor:Track]\nMode=Ground\nSpeed=1\n\
-[Entity:Shooter]\nLocomotor=Track\nWeapons.Slots=Gun\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable,Fired\n\
+[Entity:Shooter]\nLocomotor=Track\nAbilities=Shot\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable,Fired\n\
 [Entity:Target]\nLocomotor=Track\nVitality.MaxHP=100\n\
 [Event:Disable]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Enabled,false)\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=3\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=20\nCooldown=30\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=20\nCooldown=30\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n";
 
 #[test]
 fn rejected_orders_keep_charging_and_accepted_orders_cancel_and_refund() {

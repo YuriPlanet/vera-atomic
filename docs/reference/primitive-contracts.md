@@ -9,6 +9,7 @@
 ## 1. 编译、初始化门控与帧内阶段
 
 - **编译边界**：`compile_ini` 与 `compile_layers` 共用同一编译流程，产出不可变强类型 `Rules` 与独立 `Symbols`。同类别按名称分配 ID；实体模板同名标签始终注册并检查显式 `[Tag:X]` 冲突；同步组合条件/效果通过静态环检查列出完整构环成员。
+- **预设展开**：`@Preset` / `PresetCompat` 可按声明的宿主类型用于实体、技能、效果与移动器等节；实体继续支持原有预设写法。跨层覆盖、宿主检查及展开后环检查的静态回归见 [preset_cross_section.rs](../../crates/engine-schema/tests/preset_cross_section.rs)。
 - **初始化门控**：`Sim::try_new` 与有地图入口通过 `RuntimeUnsupported::{Entity, Event, Counter, Status}` 报告运行器不支持的编译定义，可通过 `Symbols` 定位源文件与行号。
 - **帧内阶段顺序（`Sim::step`）**：
   1. 提交外部输入命令（`Move`/`Patrol` 按发令 House 校验），复核本帧到期 `Status` 验证器；
@@ -25,7 +26,7 @@
 - **三锚点角色透传**：具名叶效果、`Eff_SearchArea` 与 `Sequence` 阶段均保留 `(Caster/Self, Source, Target)` 三锚点上下文，按实体代际句柄校验有效性。
 - **确定性预算上界**：
   - 派生事件深度 ≤ **16**、每根派生 ≤ **256**、每帧派生 ≤ **4,096**、全帧效果工作预算 **65,536**、具名效果路径 ≤ **4,096**；
-  - 碰撞扫掠全帧共用 **65,536** 预算；每射手自动索敌 ≤ **2,048** 次检查（全帧 **65,536**）；拓扑与归属预检共用 **65,536**（每桶最多 **4,096**）；数据链转接/条件重算 **65,536**；采集循环 **16,384**；地格效果每帧处理 ≤ **4,096** 节点（最多保留 **65,536** 个格-类型组合，单帧申请 ≤ **16,384**）。超限只丢弃违例桶或顺延待办，记录类型化诊断。
+  - 碰撞扫掠全帧共用 **65,536** 预算；自动武器的选靶和提交复验各有全帧 **65,536**、每射手 **2,048** 的独立工作预算。遥测 `weapon_budget_units` 是两阶段工作总量，`weapon_recheck_units` 是其中提交复验的分量；拓扑与归属预检共用 **65,536**（每桶最多 **4,096**）；数据链转接/条件重算 **65,536**；采集循环 **16,384**；地格效果每帧处理 ≤ **4,096** 节点（最多保留 **65,536** 个格-类型组合，单帧申请 ≤ **16,384**）。超限只丢弃违例桶或顺延待办，记录类型化诊断。
 
 ---
 
@@ -34,13 +35,13 @@
 | 原语 | `Rules` 静态归属 | `engine-sim` 运行归属 | 关键不变量 |
 | :--- | :--- | :--- | :--- |
 | 1. 统一实体 | `EntityDef` / `TemplateId` | `EntityStore` 代际槽位与世界姿态 | 上限 **32 玩家 / 20,000 活实体**，外部仅暴露不透明 `EntityId` |
-| 2. 稀疏组件 | `Vec<Component>` / 各组件字段 | 按需挂载的稀疏表与位集 | 禁用 `HashMap`/`HashSet`/`BTreeMap`/`BTreeSet`、浮点与墙钟 |
+| 2. 稀疏组件 | 实体的实际配置字段 | 按需挂载的稀疏表与位集 | 禁用 `HashMap`/`HashSet`/`BTreeMap`/`BTreeSet`、浮点与墙钟 |
 | 3. 作用域标签 | `TagId` 与默认标签表 | 5 级分页位集（Entity/House/Ally/Side/Global） | 同桶同时增删以**清除优先** |
 | 4. 作用域计数器 | `CounterDef`（4 级作用域与范围） | 稀疏/作用域计数器表 | 同桶增量先**合并后限幅**，仅实变时派发事件 |
 | 5. 条件验证器 | `ConditionDef` / 数值表达式字节码 | 无状态只读求值 + 有界工作计费 | 单条件展开及表达式指令 ≤ 4,096（`ValueExpr` 深度 16、指令 64） |
 | 6. 目标筛选器 | `FilterDef` / `SearchAreaDef` | 基于分块空间索引的无指针筛选 | 同一候选池可按多种 `SortMode` 截取前 `MaxTargets` |
 | 7. 事件与状态 | `EventDef` / `EffectDef` / `StatusDef` / `TileEffectDef` | `EventBus`、BFS 队列、到期堆与三阶段伤害钩子 | 同桶共享前态，`OnPostDealDamage` 读取实损，延迟信号锁定 `CasterHouse` |
-| 8. 技能与生产 | `AbilityDef` / `CastStepDef` / `QueueManagerDef` / `DataLinkDef` | 统一 `OperationStore` 账本与充能时钟 | 生产为技能真子集；取消/销毁/易主统一退款原账户 |
+| 8. 技能与生产 | `AbilityDef` / `CastStepDef` / `QueueManagerDef` / `DataLinkDef` | 统一 `OperationStore` 账本与充能时钟 | 实体通过有序 `Abilities` 列表挂载；生产为技能真子集；取消/销毁/易主统一退款原账户 |
 | 9. 移动与导航 | `LocomotorDef` / `PathfindingDef` / `SurfaceSpanDef` / `SurfaceLinkDef` | 地面 8×8 局部块、表面图、`NavClearance`、`VectorMotion`、`VectorBody` | 并行只读寻路（4 worker + 槽序仲裁），绝不写全局标志位 |
 | 10. UI 与表现协议 | `UiBindingDef` / `UiSlotDef` / `UiButtonDef` | 只读 `RenderFramePacket` 与 `UiBindingPacket` 导出，颜色与布局归客户端配置 | 观察开关严格零哈希差异；`z` 按每地形级 **13/32 世界格**统一换算 |
 
@@ -52,13 +53,14 @@
 
 正时长揭幕进入到期调度，最多保留 32,768 条限时来源。每条按圆盘外接方形预留回收工作，所有未到期来源合计上限 262,144 个格位。计数或工作预算超限时，按现有事件桶事务整体拒绝写入。到期从确认的逻辑帧开始回收。录像逐帧哈希覆盖视野和限时来源的规范顺序。
 
-## 4. 数值编码格式历史（Rules V37）
+## 4. 数值编码格式历史（Rules V38）
 
-`rules.to_bytes()` 输出小端序二进制规则表。V37 魔数头为 `56 41 00 25`，可选字段使用单字节存在标记，枚举写入显式判别值。
+`rules.to_bytes()` 输出小端序二进制规则表。V38 魔数头为 `56 41 00 26`，可选字段使用单字节存在标记，枚举写入显式判别值。
 
 - **V12–V20**：同步伤害来源、治疗、弹头溅射形状、表达式输入、`Order`、`CastStep`/重定位、`DataLink`（含 `Keep`/`Detach`/`Transfer`）与 `QueueManager`。
 - **V21–V27**：蓝图目标格、胜负与标签消失、瓦片资源、高地倍率、连射、`RouteCycle`、立体飞行与 `Cone`/`Line`、自动能力及地面转弯/余量。
 - **V28–V32**：`Active`/`Auto` 触发组合、`AutoSearchArea`、非排他占格、`CellQuery`/`CellPlacement`、`Pathfinding`/上下坡及 `SubCellSlots`。
 - **V33–V35**：步长权重、目标格与角点策略、`PathDelay`、`SurfaceSpan`/`SurfaceLink`/`NavClearance`/`Footprint.Surfaces`、`Eff_SetSurfaceSpan`、4×4 威胁系数、`PassageRules`、`OutsidePlayableTag`、`FollowingTrailMultiplier` 与 `CorridorRetry`（启用新增可选字段外的默认配置与 V34 指纹语义兼容）。完整历代版本日志见[版本与验收归档](../archive/release-history.md)。
 - **V36**：加入 `[FogOfWar]`、每模板 `Vision.Radius` 和带地格选择器的揭幕／重盖效果。State Hash 与 Replay 同批升至 V47。迷雾启用时，规范哈希覆盖逐格视野和限时来源。观察方截图、纹理和残影属于客户端表现数据。
-- **V37**：V1-1A 收缩 `Warhead` 溅射几何并清理碾压、表现字段、运动别名和旧配置入口；State Hash 与 Replay 同批升至 V48。V1 Schema 仍待 V1-1B 完成。
+- **V37**：V1-1A 收缩 `Warhead` 溅射几何并清理碾压、表现字段、运动别名和旧配置入口；State Hash 与 Replay 同批升至 V48。
+- **V38**：武器索敌、选择条件与连发配置归入 `Ability`，实体只保留有序 `Abilities` 挂载；State Hash 与 Replay 同批升至 V49。跨平台规模与性能结果见[实际验收记录](../roadmap.md)。

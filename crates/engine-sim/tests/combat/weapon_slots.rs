@@ -7,20 +7,17 @@ use engine_sim::{Command, HouseId, ScopeTarget};
 #[test]
 fn two_charging_slots_run_independently_and_cancel_only_unfinished_shots() {
     for cancel in [false, true] {
-        let ini = "\
-[Tag:Enabled]\n\
+        let ini = "[Tag:Enabled]\n\
 [Counter:Wallet]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=First,Second\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable,Fired\n\
+[Entity:Shooter]\nAbilities=ShotA,ShotB\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable,Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Disable]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Enabled,false)\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:First]\nAbility=ShotA\nSearchArea=Aim\n\
-[WeaponSlot:Second]\nAbility=ShotB\nSearchArea=Aim\n\
-[Ability:ShotA]\nTriggerMode=Auto\nChargeTime=5\nCooldown=100\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
-[Ability:ShotB]\nTriggerMode=Auto\nChargeTime=5\nCooldown=100\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,20)\n";
+[Ability:ShotA]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=5\nCooldown=100\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:ShotB]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=5\nCooldown=100\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,20)\n";
         let (mut sim, symbols) = setup(ini);
         let shooter = symbols.template("Shooter").unwrap();
         let target = symbols.template("Target").unwrap();
@@ -93,18 +90,15 @@ fn two_charging_slots_run_independently_and_cancel_only_unfinished_shots() {
 
 #[test]
 fn full_primary_weapon_queue_does_not_starve_an_independent_secondary_slot() {
-    let ini = "\
-[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+    let ini = "[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Research]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nAbilities=Research\nWeapons.Slots=First,Second\n\
+[Entity:Shooter]\nAbilities=Research,QueuedShot,IndependentShot\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
 [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
-[WeaponSlot:First]\nAbility=QueuedShot\nSearchArea=Aim\n\
-[WeaponSlot:Second]\nAbility=IndependentShot\nSearchArea=Aim\n\
 [Ability:Research]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=100\nEffects=Eff_AddCounter(OwnerHouse,Research,1)\n\
-[Ability:QueuedShot]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
-[Ability:IndependentShot]\nTriggerMode=Auto\nCooldown=100\nCostMode=Prepay\nCost=Wallet(20)\nEffects=Eff_DealDamage(Target,20)\n";
+[Ability:QueuedShot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:IndependentShot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=100\nCostMode=Prepay\nCost=Wallet(20)\nEffects=Eff_DealDamage(Target,20)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[spawn(symbols.template("Shooter").unwrap(), 0, 1, 1)])
         .unwrap();
@@ -140,18 +134,15 @@ fn full_primary_weapon_queue_does_not_starve_an_independent_secondary_slot() {
 
 #[test]
 fn shared_queue_last_seat_loser_reselects_its_other_slot_next_frame() {
-    let ini = "\
-[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+    let ini = "[Counter:Wallet]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=First,Second\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=QueuedShot,IndependentShot\nEvents=Fired\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=5\n\
 [QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\n\
-[WeaponSlot:First]\nAbility=QueuedShot\nSearchArea=Aim\n\
-[WeaponSlot:Second]\nAbility=IndependentShot\nSearchArea=Aim\n\
-[Ability:QueuedShot]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=10\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
-[Ability:IndependentShot]\nTriggerMode=Auto\nCooldown=100\nCostMode=Prepay\nCost=Wallet(20)\nEffects=Eff_DealDamage(Target,20)\n";
+[Ability:QueuedShot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=10\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:IndependentShot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=100\nCostMode=Prepay\nCost=Wallet(20)\nEffects=Eff_DealDamage(Target,20)\n";
     let compiled = engine_schema::compile_ini("queue-race.ini", ini).unwrap();
     let queued = compiled.symbols.ability("QueuedShot").unwrap();
     let manager = compiled.rules.abilities[queued.0 as usize]

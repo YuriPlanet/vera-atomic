@@ -15,8 +15,7 @@ pub use rule_compiler::{
     PassageRelation, PassageRule, PassageVisibility, PathfindingDef, QueueManagerDef,
     RouteCycleDef, RouteCycleSource, SearchAreaDef, StatusDef, SurfaceLinkDef, SurfacePoint,
     SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
-    UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef,
-    slope_speed_resolves,
+    UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
@@ -25,7 +24,7 @@ pub use rule_compiler::{
     ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId, SourceLost, SourceOp,
     StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId,
     TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput,
-    ValueOp, WarheadId, WeaponSlotId,
+    ValueOp, WarheadId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,
@@ -248,7 +247,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 37]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 38]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

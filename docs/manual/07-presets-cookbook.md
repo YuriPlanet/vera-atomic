@@ -1,78 +1,121 @@
-# 07 · `@Preset` 宏系统与常用机制配方手册
+# 07 · 预设与纯 INI 机制配方
 
-VERA Atomic 坚持**“引擎内核纯正交原语 + 上层 `@Preset` 声明式配方”**：常见机制只需 1–3 行预设即可在 INI 中调用，且编译后 100% 展开为标准原子节，零硬编码、零额外内核分支。
+引擎内置少量基础示范预设；Mod 作者也可用纯 INI 定义和调用自己的预设。预设在编译时展开成普通原子规则，不要求玩家编写源码。
 
----
+## 1. 自定义预设与跨节挂载
 
-## 1. `@Preset` 声明与展开语法
-
-任何内置或 Mod 自定义 INI 层都可通过以下 4 个元节定义新预设（完整内置实现见 [presets.ini](../../crates/engine-schema/src/rule_compiler/presets.ini)）：
+以下原稿由 [跨节编译测试](../../crates/engine-schema/tests/preset_cross_section.rs)直接编译，属于**静态编译验收**：
 
 ```ini
-[Preset:MyPreset]
-Arguments=Max,Rate,BarColor
-Required=Max
-Positional=Max
-Type.Max=Int
-Min.Max=1
-Type.Rate=Fixed
-Min.Rate=0
-Max.Rate=1
-Default.Rate=0.5
-Default.BarColor=Blue
-Templates=MyCounter,MyEvent
-Bindings=MyCounterBind,MyEventBind
-
-[PresetSection:MyCounter]
-Kind=Counter
-Name=${Entity}_Energy
-Scope=Entity
-Min=0
-Max=${Max}
-Initial=${Max}
-; Ensure=yes 允许多个宿主共享同一个公共生成节并校验字段一致
-
-[PresetBinding:MyCounterBind]
+[Preset:Drive]
+HostKinds=Locomotor
+Arguments=Speed
+Required=Speed
+Positional=Speed
+Type.Speed=Fixed
+Bindings=DriveMode,DriveSpeed
+[PresetBinding:DriveMode]
 Select=Self
-Field=Counters
-Value=${Entity}_Energy
+Field=Mode
+Value=Ground
+[PresetBinding:DriveSpeed]
+Select=Self
+Field=Speed
+Value=${Speed}
+[PresetCompat:OldDrive]
+HostKinds=Locomotor
+Preset=Drive
+Map.Speed=OldSpeed
+[Locomotor:Walk]
+@Preset=Drive(0.5)
 ```
 
-### 核心规则
-- **调用方式**：在 `[Entity:名]` 内写 `@Preset=PresetA(arg1,Key=arg2),PresetB(...)`，位置参数必须写在具名参数前；列表参数用括号包裹，展开时自动剥离外层括号。
-- **参数类型**：`Type.<参数>` 支持 `Name`（默认）、`Int`、`Fixed`、`Bool`、`List`；`Int` 与 `Fixed` 支持 `Min.`/`Max.` 闭区间限制；`Default.` 可引用同一预设更早声明的参数；`${Entity}` 自动绑定当前宿主实体模板名。
-- **绑定目标 `[PresetBinding]`**：`Select=Self` 绑定宿主自身，或 `Select=Tag:<标签>` 绑定全部带有该静态标签的实体模板；`Field` 与 `Value` 追加到对应列表字段。
-- **旧键兼容 `[PresetCompat]`**：通过 `Preset=` 与 `Map.<参数>=<旧字段>` 将扁平旧键（如 `Primary=120mm`、`Shield.Strength=300`）映射到同一个预设。同一实体不得在同优先级既调用 `@Preset` 又写对应的兼容旧键；高优先覆盖层的写法胜出；`AutoNameTag` 为保留键不可映射。
+- `@Preset` 可挂在 `[Entity:*]`、`[Ability:*]`、`[Effect:*]` 和 `[Locomotor:*]`。`HostKinds` 指定允许的宿主类型列表；省略时仅允许实体。`PresetCompat` 的 `HostKinds` 独立指定，省略同样仅匹配实体。
+- `${Section}` 是宿主名，`${SectionKind}` 是宿主节类型；例如 `Ability:Gun` 与 `Effect:Gun` 分别得到 `Ability_Gun` 和 `Effect_Gun` 前缀。实体中 `${Entity}` 继续指实体名，其他宿主使用它会报错。这三个名字不能声明为普通参数。
+- `Arguments`、`Required`、`Positional` 定义参数；`Type.<参数>` 支持 `Name`、`Int`、`Fixed`、`Bool`、`List`。数值可设 `Min.`/`Max.`，默认值可引用已绑定变量和此前声明的参数。位置参数必须位于具名参数之前。
+- `PresetSection` 用 `Kind` 和 `Name` 创建具名节。相同类型和名称的生成节发生冲突时报错；`Ensure=yes` 仅允许与已有节对应字段一致的共享定义。不同宿主类型同名时，建议在生成名称包含 `${SectionKind}`。
+- `PresetBinding.Select=Self` 指向当前类型的宿主；`Tag:<标签>` 选择带该标签的实体。`Mode=Default` 仅在作者未声明字段时写入，`Mode=Append` 在列表末追加，`Mode=Prepend` 在列表前插入。未写 `Mode` 时，实体保留既有列表追加及 `AutoNameTag`/`Vision.Radius` 默认值行为，非实体字段按默认值写入。生成默认值不覆盖作者显式字段。
+- 同一宿主的同一预设在同一 INI 层同时使用 `@Preset` 和兼容键会报错；跨层时较晚层的写法胜出。兼容键组中若参数分别来自多层，以其中最新层判断该组优先级；普通同键仍按后层覆盖。
 
----
+## 2. 内置基础示范
 
-## 2. 六大内置成品预设速查
+| 预设 | 宿主与说明 |
+| :--- | :--- |
+| `Primary(Ability)` / `Primary=<能力>` | 实体主武：将能力前置到 `Abilities`；能力本身的 `SearchArea`、筛选和效果须由作者配置。 |
+| `Secondary(Ability)` / `Secondary=<能力>` | 实体副武：将能力追加到 `Abilities`。自动武器按该列表顺序选择；重复能力会报编译错误。 |
+| `StandardShield(Max,...)` | 实体护盾：前置伤害事件、计数器、延迟回复及状态条。 |
+| `PointDefense(Range,Period=15)` | 实体点防御：定时扫描 `Interceptable` 敌方空中实体并销毁。 |
+| `Splash(Radius=...,Damage=...,PercentAtMax=0.5,Center=TargetCell)` | 效果：生成地面圆柱搜索、距离衰减表达式和伤害叶节点；`Center` 也可设为 `Self` 或 `Target`。本示范不指定弹头。 |
+| `Crush()` | 实体：添加 `AtomicCrusher` 标签和接触销毁事件，并注册 `AtomicCrushable` 标签。作者还须在 `[Pathfinding]` 显式配置敌方 `Prospective` 规则，目标须带 `AtomicCrushable`。其他接触规则应避免对友方触发此事件。 |
 
-| 预设名 / 兼容写法 | 参数与缺省值 | 展开等价原子机制 |
-| :--- | :--- | :--- |
-| **`Primary(Ability)`**<br>兼容键：`Primary=<能力>` | `Ability`（必填） | 生成 `[WeaponSlot:${Entity}_Primary]` 并绑定至 `Weapons.Slots` |
-| **`StandardShield(...)`**<br>兼容键：`Shield.Strength` / `Shield.Respawn` / `Shield.RespawnRate` / `Shield.IdleRate` | `Max`（必填位置参数，≥1）、`RegenPerSec=10`、`RespawnRate=15`、`IdleDelay=90`、`BarColor=Blue`、`Order=0` | `OnPreTakeDamage` 吸收全部剩余伤害并扣减实体计数器 + `IdleDelay` 后周期回复 + 绑定实体状态条 `[UiSlot:StatusBar_<颜色>]` |
-| **`ArmoredShield(...)`** | `Max`（必填）、`Armor`（必填）、`Cap=0`（0=不限单次上限）、`Penetration=0`（0..1 穿透比例）、`Period=15`、`Recovery=10`、`Order=0` | 挂载到 **`OnPreArmorDamage`**（按护盾自身 `Armor` + `ArmorFactor` 计算扣费与吸收、支持穿透与单次吸收上限，超出容量自动溢出到本体，按 `Status` 周期回复） |
-| **`PointDefense(Range[,Period])`**<br>兼容键：`Interceptor.Range` | `Range`（必填位置参数，0..64）、`Period=15` | 确保注册 `Interceptable` 标签 + 每 `Period` 帧扫描 `Layer=Air, IndexTag=Interceptable` 的敌方弹体并执行 `Eff_DestroyEntity(Target)` |
-| **`LifeSteal(Rate)`** | `Rate`（必填位置参数，0..1） | 在攻击者 `OnPostDealDamage` 读取实际造成伤害 `DamageContext.Final`，调用 `Eff_Heal(Self, Mul(DamageContext.Final, Rate))` |
-| **`ReflectDamage(Rate)`** | `Rate`（必填位置参数，0..1） | 在受击者 `OnPostTakeDamage` 检查 `Final > 0`，向来源反伤 `Eff_DealDamage(Source, Mul(DamageContext.Final, Rate), Source=Self)` |
-
-`BarColor` 决定护盾条引用的槽名称；实际颜色属于客户端 `visuals.ini`，例如：
+以下片段来自 [基础预设回归原稿](../../crates/engine-sim/tests/fixtures/basic-presets.ini)；[对应运行时测试](../../crates/engine-sim/tests/preset_examples.rs)验收敌方接触、友方保留、空地范围及距离衰减：
 
 ```ini
-[Meter:StatusBar_Blue]
-Color=Blue
+[Pathfinding]
+PassageRules=Rule(AtomicCrusher,AtomicCrushable,Enemy,Any,Prospective(1))
+[Preset:GroundMove]
+HostKinds=Locomotor
+Bindings=GroundMode,GroundSpeed
+[PresetBinding:GroundMode]
+Select=Self
+Field=Mode
+Value=Ground
+[PresetBinding:GroundSpeed]
+Select=Self
+Field=Speed
+Value=1
+[Locomotor:TankMove]
+@Preset=GroundMove()
+[Entity:Tank]
+Locomotor=TankMove
+@Preset=Crush()
+Events=CountCrush
+[Counter:CrushContacts]
+Scope=House
+Min=0
+Max=10
+Initial=0
+[Event:CountCrush]
+Event=OnContact
+Effect=Eff_AddCounter(OwnerHouse,CrushContacts,1)
+[Entity:Infantry]
+Tags=AtomicCrushable
+Vitality.MaxHP=100
+[Entity:Emitter]
+Abilities=Pulse
+[Counter:PulseCount]
+Scope=House
+Min=0
+Max=10
+Initial=0
+[Preset:CountPulse]
+HostKinds=Ability
+Bindings=CountPulseEffect
+[PresetBinding:CountPulseEffect]
+Select=Self
+Field=Effects
+Mode=Append
+Value=Eff_AddCounter(OwnerHouse,PulseCount,1)
+[Ability:Pulse]
+TriggerMode=Active
+CastSteps=Choose
+@Preset=CountPulse()
+[CastStep:Choose]
+Input=Cell
+Effects=Blast
+[Effect:Blast]
+@Preset=Splash(Radius=2,Damage=40,PercentAtMax=0.5)
 ```
 
-可用颜色为 `Blue`、`Red`、`Green`、`Yellow`、`White`；未配置时显示白色。
+`StandardShield` 的 `BarColor` 决定状态条槽名；实际颜色由客户端配置。复杂示范如护甲护盾、吸血与反伤保留在测试专用 [test-mechanics-presets.ini](../../crates/engine-schema/tests/fixtures/test-mechanics-presets.ini)，Mod 可依据该原稿自行定义；它们不再属于内置库。
 
-### 一行 `@Preset` 实战用法
+**运行时验收：yr-sandbox 独立场景。** [场景](../../crates/engine-client/scenarios/yr-sandbox/preset-demo-scene.ini)与[规则](../../crates/engine-client/scenarios/yr-sandbox/preset-demo-overrides.ini)以 `Crush` 挂载轻型车辆，以 `Splash` 在出生时造成一次范围伤害。以工作区为当前目录并设置 `VERA_ASSET_ROOT` 后运行：
 
-```ini
-[Entity:EliteTank]
-Vitality.MaxHP=600
-@Preset=StandardShield(400,IdleDelay=60,BarColor=Blue),PointDefense(6),LifeSteal(0.25)
+```powershell
+cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --scene crates/engine-client/scenarios/yr-sandbox/preset-demo-scene.ini --rules crates/engine-client/scenarios/yr-sandbox/preset-demo-rules.ini
 ```
+
+场景启动后，靠近范围中心一格和两格的敌方步兵生命分别为 30 和 40（初始 60）。选择轻型车辆并命令其驶向附近敌军步兵所在格，步兵应被接触销毁；再命令其驶向友军步兵所在格，友军应存活并保有占格。[自动回归](../../crates/engine-client/tests/preset_demo.rs)加载同一规则与场景，检查生命、敌军接触次数及友军占格；画面内操作仍需手测。
 
 ---
 

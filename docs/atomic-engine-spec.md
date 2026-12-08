@@ -1,6 +1,6 @@
 # 原子化 INI 驱动 RTS 引擎：架构规格书、工程约束与执行蓝图
 
-> **当前格式**：**Rules V37 / State Hash V48 / Replay V48**（V1-1A） · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
+> **V1 Schema 格式**：**Rules V38 / State Hash V49 / Replay V49**（V1-1B） · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
 
 > **项目初心**为服务喜欢红色警戒的 Mod 创作者。引擎用 Atomic 原生 INI 组合玩法，保留干脆的格网微操、只读二进制素材解码和外部 CnCNet 启动链。局内引擎面向 32 玩家与 2 万实体，Mod 作者通过高级 INI 标签和参数创作。
 
@@ -21,7 +21,7 @@
 
 Atomic 运行时的新增内容入口采用原生严格 INI。RA2/YR、Ares、Phobos 的规则、美术、音频、AI、战区 INI 与旧 `.map` 内联规则由外部离线批处理工具迁移。已有零售外围读取在迁出前冻结，禁止新增原版解析或向原版文件混写 Atomic 键。运行时保留二进制素材解码和 CnCNet `spawn.ini` / `RA2MD.INI` 薄协议。 [迁移路线图](roadmap.md#offline-migration)
 
-M5-P 在 Rules V35、State Hash V46 和 Replay V46 下交付。M5-3A 集中升版到 V36 / V47 / V47，M5-3B 沿用三项版本。V1-1A 升至 V37 / V48 / V48，收缩弹头溅射与历史接口；后续 V1-1B 的武器技能合流与跨节预设仍待完成。 [V1 Schema 极简收口清单](roadmap.md#v1-schema)
+M5-P 在 Rules V35、State Hash V46 和 Replay V46 下交付。M5-3A 集中升版到 V36 / V47 / V47，M5-3B 沿用三项版本。V1-1A 升至 V37 / V48 / V48，收缩弹头溅射与历史接口；V1-1B 将武器合流到 `Ability` 并扩展跨节预设，V38 / V49 / V49 是 V1 Schema 稳定编码基线。 [V1 Schema 收口与验收范围](roadmap.md#v1-schema)
 
 迷雾的格网视野、实时目标授权与雷达规则由仿真求值。客户端只消费观察方快照，用表现配置决定遮罩颜色、边缘素材与雷达离线样式。敌方对象的亚帧显示位置须通过当前格网视野检查。客户端从已披露画面维护有界残影，观察方切换或视觉配置重载后重新建立记录。渲染纹理和残影只随客户端会话生存。 [规则入口](manual/02-entities-and-world.md#5-战争迷雾和雷达条件)
 
@@ -142,7 +142,7 @@ flowchart TD
 ## §4 六大黄金纯 INI 验证基线
 
 六套黄金原型原稿持续参与编译与回归验证（详见 [07 · 预设与配方手册](manual/07-presets-cookbook.md)）：
-1. [条件武器槽与抛射体](../crates/engine-schema/tests/fixtures/rule_compiler/01_weapons.ini)
+1. [条件武器技能与抛射体](../crates/engine-schema/tests/fixtures/rule_compiler/01_weapons.ini)
 2. [矿车与精炼厂（通用采集循环原型）](../crates/engine-schema/tests/fixtures/rule_compiler/02_harvesting.ini)
 3. [黄金护盾与伤害拦截](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini)
 4. [两次选格多段主动技能](../crates/engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini)

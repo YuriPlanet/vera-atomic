@@ -41,14 +41,14 @@ impl Sim {
         }
         self.remove_cast_ready(operation);
         self.remove_charge(operation);
+        let record = *self.operation_store.record(operation);
         let session = self
             .operation_store
             .casts
-            .remove(operation)
+            .remove(operation, record.ability)
             .expect("live cast");
-        let record = *self.operation_store.record(operation);
         if let Some(weapon) = record.trigger.weapon() {
-            self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
+            self.unregister_weapon_operation(weapon.shooter, record.ability, operation);
         }
         self.remove_cast_watchers(operation, &session.captured, &session.watcher_indices);
         if record.queue.is_none() && refund {
@@ -183,7 +183,7 @@ impl Sim {
             self.remove_cast_retiring(operation, refund, retiring);
         }
     }
-    pub(super) fn start_cast_cooldown(&mut self, session: &Session) {
+    pub(super) fn start_cast_cooldown(&mut self, session: &Session, attack_rate: Option<i64>) {
         let ability = self.operation_store.record(session.operation).ability;
         let delay = self.rules.abilities[ability.0 as usize]
             .cooldown
@@ -191,6 +191,9 @@ impl Sim {
         if delay == 0 || !self.is_alive_slot(session.caster) {
             return;
         }
+        let delay = attack_rate
+            .and_then(|rate| crate::weapons::scaled_cooldown(delay, rate))
+            .unwrap_or(delay);
         self.set_ability_cooldown(session.caster, ability, delay);
     }
 }

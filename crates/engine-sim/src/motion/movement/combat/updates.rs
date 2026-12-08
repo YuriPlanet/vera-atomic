@@ -182,13 +182,9 @@ impl Sim {
     ) -> Result<bool, ()> {
         let template =
             &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
-        *remaining = remaining
-            .checked_sub(template.weapon_slots.len())
-            .ok_or(())?;
-        let base = template
-            .weapon_slots
-            .iter()
-            .filter_map(|id| self.rules.weapon_slots.get(id.0 as usize)?.search_area)
+        *remaining = remaining.checked_sub(template.abilities.len()).ok_or(())?;
+        let base = crate::weapons::weapon_abilities(&self.rules, template)
+            .filter_map(|(_, ability)| self.rules.search_areas.get(ability.search_area?.0 as usize))
             .map(|area| area.radius)
             .max()
             .unwrap_or(0);

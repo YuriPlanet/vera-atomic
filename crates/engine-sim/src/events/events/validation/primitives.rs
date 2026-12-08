@@ -371,8 +371,14 @@ pub(in crate::events_domain::events) fn effect_supported(
             context.has_map
                 && bound_entity(actor)
                 && production::ability_supported(rules, ability, true)
-                && abilities::validate_automatic_cast_fields(rules, ability, context.has_map, false)
-                    .is_ok()
+                && (rules.abilities[ability.0 as usize].search_area.is_some()
+                    || abilities::validate_automatic_cast_fields(
+                        rules,
+                        ability,
+                        context.has_map,
+                        false,
+                    )
+                    .is_ok())
         }
         Effect::SignalAfter(actor, signal, delay)
         | Effect::ResetTimer(actor, signal, delay)

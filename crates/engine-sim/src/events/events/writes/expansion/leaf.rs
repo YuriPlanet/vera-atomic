@@ -202,6 +202,12 @@ impl Sim {
             {
                 return Ok(());
             }
+            if !self.queue_target_input_supported(
+                ability,
+                crate::operation_store::TriggerContext::Enqueue,
+            ) {
+                return Err((rule, DiagnosticKind::InvalidAbilityTarget));
+            }
             let admission = Event {
                 bucket: None,
                 subject: SlotTarget::Entity(factory),

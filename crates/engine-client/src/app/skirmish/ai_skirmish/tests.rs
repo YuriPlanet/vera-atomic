@@ -41,6 +41,28 @@ fn classic_optional_visuals_compile_against_classic_rules() {
 }
 
 #[test]
+fn retail_capture_layer_preserves_infantry_abilities_and_visual_bindings() {
+    let layer = RuleLayerFile::read(&preset("retail-rules.ini")).unwrap();
+    let compiled = compile_demo_rules(Some(&layer)).unwrap();
+    let infantry = compiled.symbols.template("Infantry").unwrap();
+    let expected = ["InfantryFire", "Treat", "RetailCapture"]
+        .map(|name| compiled.symbols.ability(name).unwrap());
+    assert_eq!(
+        compiled.rules.entities[infantry.0 as usize].abilities,
+        expected
+    );
+
+    let visuals = std::fs::read_to_string(preset("visuals.ini")).unwrap();
+    crate::visuals::VisualConfig::compile(
+        "visuals.ini",
+        &visuals,
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+}
+
+#[test]
 #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
 fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
     use crate::app::retail::{open_cameo_sources, open_visual_sources};
@@ -683,8 +705,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // Includes opposing scouts; this digest uses the V48 state-hash domain.
-    assert_eq!(digest, 0x8869_0645_7c29_737e);
+    // Includes opposing scouts; this digest uses the V49 state-hash domain.
+    assert_eq!(digest, 0xf5ec_9801_1050_170b);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

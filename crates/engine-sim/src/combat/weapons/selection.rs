@@ -33,29 +33,32 @@ impl Sim {
         let mut threat = None;
         let mut has_ready = false;
         let mut condition_failure = None;
-        for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
+        for (priority, &ability_id) in entity.abilities.iter().enumerate() {
             if *budget == 0 {
                 return Err(());
             }
             *budget -= 1;
-            let cooling = self
-                .weapon_cooldown_due(shooter, weapon_index as u32)
-                .is_some_and(|due| due > self.frame);
+            let ability = &self.rules.abilities[ability_id.0 as usize];
+            if ability.search_area.is_none() {
+                continue;
+            }
+            if !ability
+                .trigger_mode
+                .is_some_and(engine_schema::TriggerMode::allows_auto)
+            {
+                continue;
+            }
+            let cooling = self.ability_cooldown_due(shooter, ability_id).is_some();
             let mut ready = rate != 0
                 && !cooling
-                && !self.weapon_retrigger_suppressed(shooter, weapon_index as u32)
-                && self
-                    .weapon_operation(shooter, weapon_index as u32)
-                    .is_none();
+                && !self.weapon_retrigger_suppressed(shooter, ability_id)
+                && !self.ability_in_flight_bounded(shooter, ability_id, budget)?;
             if TRACE {
                 has_ready |= ready;
             }
             if !ready && (!combat_move || threat.is_some()) {
                 continue;
             }
-            let slot = &self.rules.weapon_slots[id.0 as usize];
-            let ability_id = slot.ability.unwrap();
-            let ability = &self.rules.abilities[ability_id.0 as usize];
             if ready && !self.weapon_queue_available(shooter, ability_id, budget)? {
                 ready = false;
                 if !combat_move || threat.is_some() {
@@ -64,14 +67,14 @@ impl Sim {
             }
             if ready
                 && ability.cost.is_some()
-                && !self.weapon_can_pay(shooter, ability_id, weapon_index as u32, budget)?
+                && !self.weapon_can_pay(shooter, ability_id, budget)?
             {
                 ready = false;
                 if !combat_move || threat.is_some() {
                     continue;
                 }
             }
-            let mut area = slot.search_area.unwrap();
+            let mut area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
             let base_range = range_base(area.radius, range);
             let event = Event {
                 bucket: None,
@@ -132,7 +135,6 @@ impl Sim {
                         return Ok(());
                     }
                     if area.target_filter.is_none()
-                        && slot.target_filter.is_none()
                         && ability.target_filter.is_none()
                         && self.house_setup[self.entities.owners[shooter.slot as usize].0 as usize]
                             .alliance
@@ -142,7 +144,7 @@ impl Sim {
                     {
                         return Ok(());
                     }
-                    for &condition in &slot.select_conditions {
+                    for &condition in &ability.select_conditions {
                         if !self.target_condition(event, condition, budget)? {
                             if TRACE && ready && condition_failure.is_none() {
                                 condition_failure = Some((ability_id, condition, target));
@@ -157,14 +159,6 @@ impl Sim {
                         return Ok(());
                     }
                     if !self.target_filter(
-                        slot.target_filter
-                            .map(|id| &self.rules.filters[id.0 as usize]),
-                        event,
-                        shooter,
-                        target,
-                        Some(Relation::Enemy),
-                        budget,
-                    )? || !self.target_filter(
                         ability
                             .target_filter
                             .map(|id| &self.rules.filters[id.0 as usize]),
@@ -195,10 +189,8 @@ impl Sim {
                 }
                 let firepower =
                     self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
-                let base = ability.cooldown.unwrap_or(0) as u128;
-                let cooldown = (base << 32)
-                    .div_ceil(rate as u128)
-                    .min(u128::from(u64::MAX));
+                let cooldown = scaled_cooldown(ability.cooldown.unwrap_or(0) as u64, rate)
+                    .expect("ready ability has positive attack speed");
                 return Ok(WeaponSelection {
                     shot: Some(FireIntent {
                         source: shooter,
@@ -207,8 +199,8 @@ impl Sim {
                         target_owner: self.owner_slot(target),
                         ability: ability_id,
                         firepower,
-                        weapon_index: weapon_index as u32,
-                        cooldown: cooldown as u64,
+                        priority: priority as u32,
+                        cooldown,
                         automatic: true,
                     }),
                     threat,
@@ -231,11 +223,11 @@ impl Sim {
                     } else {
                         TraceWeaponOutcome::NoTarget
                     };
-                    let ability = entity
-                        .weapon_slots
-                        .first()
-                        .filter(|_| entity.weapon_slots.len() == 1)
-                        .and_then(|id| self.rules.weapon_slots[id.0 as usize].ability);
+                    let mut mounted = weapon_abilities(&self.rules, entity);
+                    let ability = mounted
+                        .next()
+                        .map(|(id, _)| id)
+                        .filter(|_| mounted.next().is_none());
                     (ability, None, outcome)
                 };
             self.trace_weapon(self.registry.id(shooter), target, ability, outcome);

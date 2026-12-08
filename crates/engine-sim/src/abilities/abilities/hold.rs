@@ -44,8 +44,7 @@ impl Sim {
         let rate = if held
             || record.waiting_for_funds
             || !self.is_spatial(caster)
-            || (record.trigger.weapon().is_some()
-                && self.combined_modifier(caster, engine_schema::ModifierKind::AttackSpeed) == 0)
+            || self.targeted_ability_disabled(caster, record.ability)
         {
             0
         } else {

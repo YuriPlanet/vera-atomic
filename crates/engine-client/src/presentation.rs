@@ -168,10 +168,10 @@ fn mapped_audio_triggers(
     for cue in cues {
         let (key, position) = match cue.kind {
             CueKind::WeaponFired {
-                weapon_slot,
+                ability,
                 source_pose,
                 ..
-            } => (AudioKey::Weapon(weapon_slot), source_pose.position),
+            } => (AudioKey::Weapon(ability), source_pose.position),
             CueKind::ProjectileLaunched { template, pose, .. } => {
                 (AudioKey::ProjectileLaunch(template), pose.position)
             }

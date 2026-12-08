@@ -8,12 +8,12 @@ use engine_schema::compile_ini;
 #[test]
 fn fog_visibility_budget_defers_pursuit_without_losing_attack_order() {
     let text = "[FogOfWar]\nEnabled=yes\n[Tag:Hidden]\n[Tag:Detector]\n\
-[Entity:Shooter]\nLocomotor=Walk\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nLocomotor=Walk\nAbilities=Fire\n\
 [Entity:Sensor]\nVision.Radius=2\nTags=Detector\nVisibility.DetectorArea=Detection\n\
 [Entity:Victim]\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
 [Locomotor:Walk]\nMode=Ground\nSpeed=1\n[SearchArea:Detection]\nRadius=2\n\
-[SearchArea:Range]\nRadius=4\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=30\nEffects=Eff_DealDamage(Target,1)\n";
+[SearchArea:Range]\nRadius=4\n\
+[Ability:Fire]\nTriggerMode=Auto\nSearchArea=Range\nCooldown=30\nEffects=Eff_DealDamage(Target,1)\n";
     let compiled = compile_ini("fog-pursuit-budget.ini", text).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
@@ -86,6 +86,76 @@ fn fog_visibility_budget_defers_pursuit_without_losing_attack_order() {
         sim.ordered_attack_target_valid(shooter, order, &mut budget),
         Ok(true)
     );
+}
+
+#[test]
+fn attack_move_requires_a_searching_ability_even_when_other_abilities_are_mounted() {
+    let ini = "[Counter:C]\nScope=Global\nMin=0\nMax=10\nInitial=0\n\
+[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n\
+[SearchArea:Range]\nRadius=3\n\
+[Ability:Utility]\nTriggerMode=Active\nEffects=Eff_AddCounter(Global,C,1)\n\
+[Ability:Gun]\nTriggerMode=Auto\nSearchArea=Range\nEffects=Eff_DealDamage(Target,1)\n\
+[Entity:Unarmed]\nLocomotor=Walk\nAbilities=Utility\n\
+[Entity:Armed]\nLocomotor=Walk\nAbilities=Utility,Gun\n";
+    let compiled = compile_ini("attack-move-abilities.ini", ini).unwrap();
+    for (template, expected) in [
+        ("Unarmed", OrderKind::Move),
+        ("Armed", OrderKind::AttackMove),
+    ] {
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..8)
+                    .map(|x| {
+                        (
+                            CellCoord { x, y: 0 },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                                land_type: 0,
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap();
+        sim.step(&[Command::Spawn {
+            template: compiled.symbols.template(template).unwrap(),
+            house: HouseId(0),
+            position: Position::at_cell_center(CellCoord { x: 0, y: 0 }),
+        }])
+        .unwrap();
+        let entity = sim.entities().next().unwrap();
+        sim.step(&[Command::AttackMove {
+            house: HouseId(0),
+            entities: vec![entity],
+            target: CellCoord { x: 6, y: 0 },
+            append: false,
+        }])
+        .unwrap();
+        let slot = sim.registry.get(entity).unwrap();
+        assert!(
+            sim.movement
+                .units
+                .get(slot.slot)
+                .unwrap()
+                .orders
+                .front()
+                .unwrap()
+                .kind
+                == expected
+        );
+    }
 }
 
 #[test]

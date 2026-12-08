@@ -96,13 +96,18 @@ fn cone_and_line_filter_forward_edges_and_line_width() {
 
 #[test]
 fn line_broad_phase_and_footprint_use_every_actual_candidate_cell() {
-    let ini = "[Tag:WideMark]\n[Tag:ThinMark]\n[Entity:Emitter]\nEvents=Scan\n[Entity:Target]\nVitality.MaxHP=10\n\
+    let ini = "[Tag:WideMark]\n\
+[Tag:ThinMark]\n\
+[Entity:Emitter]\nEvents=Scan\n\
+[Entity:Target]\nVitality.MaxHP=10\n\
 [Entity:Building]\nVitality.MaxHP=20\nFootprint=Offset(0,0),Offset(1,-1)\n\
 [SearchArea:Wide]\nShape=Line\nRadius=1\nHalfWidth=3\nMaxTargets=8\n\
 [SearchArea:Thin]\nShape=Line\nRadius=3\nHalfWidth=0\nMaxTargets=8\n\
 [Event:Scan]\nEvent=OnSpawn\nEffect=WideSearch,ThinSearch\n\
-[Effect:WideSearch]\nOp=Eff_SearchArea(Self,Wide,MarkWide)\n[Effect:ThinSearch]\nOp=Eff_SearchArea(Self,Thin,MarkThin)\n\
-[Effect:MarkWide]\nOp=Eff_SetTag(Target,WideMark,true)\n[Effect:MarkThin]\nOp=Eff_SetTag(Target,ThinMark,true)\n";
+[Effect:WideSearch]\nOp=Eff_SearchArea(Self,Wide,MarkWide)\n\
+[Effect:ThinSearch]\nOp=Eff_SearchArea(Self,Thin,MarkThin)\n\
+[Effect:MarkWide]\nOp=Eff_SetTag(Target,WideMark,true)\n\
+[Effect:MarkThin]\nOp=Eff_SetTag(Target,ThinMark,true)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
         spawn(&symbols, "Emitter", 0, 2, 3),
@@ -125,7 +130,9 @@ fn line_broad_phase_and_footprint_use_every_actual_candidate_cell() {
 
 #[test]
 fn radial_effects_preserve_anchor_based_search_for_multicell_entities() {
-    let ini = "[Tag:Marked]\n[Tag:Candidate]\n[Entity:Emitter]\nEvents=Scan\n\
+    let ini = "[Tag:Marked]\n\
+[Tag:Candidate]\n\
+[Entity:Emitter]\nEvents=Scan\n\
 [Entity:Building]\nTags=Candidate\nVitality.MaxHP=20\nFootprint=Offset(0,0),Offset(-1,0)\n\
 [Entity:Target]\nTags=Candidate\nVitality.MaxHP=10\n\
 [SearchArea:A]\nShape=SHAPE\nRadius=1\nIndexTag=Candidate\nMaxTargets=8\n\
@@ -154,10 +161,7 @@ fn radial_effects_preserve_anchor_based_search_for_multicell_entities() {
 
 #[test]
 fn forced_entity_aim_uses_its_target_but_automatic_discovery_uses_facing() {
-    let ini = "[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Target]\nVitality.MaxHP=100\n\
-[SearchArea:A]\nShape=Cone\nRadius=4\nCosHalfAngle=1\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=A\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,20)\n";
+    let ini = "[Entity:Shooter]\nAbilities=Fire\n[Entity:Target]\nVitality.MaxHP=100\n[SearchArea:A]\nShape=Cone\nRadius=4\nCosHalfAngle=1\n[Ability:Fire]\nSearchArea=A\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,20)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
         spawn(&symbols, "Shooter", 0, 4, 3),
@@ -177,11 +181,13 @@ fn forced_entity_aim_uses_its_target_but_automatic_discovery_uses_facing() {
 
 #[test]
 fn forced_cell_aim_uses_the_selected_point_for_direction() {
-    let ini = "[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Target]\nVitality.MaxHP=100\n\
+    let ini = "[Entity:Shooter]\nAbilities=Fire\n\
+[Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:A]\nShape=Line\nRadius=4\nHalfWidth=0\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=A\n\
-[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_SearchArea(TargetCell,BlastArea,BlastHit)\n";
+[Warhead:Blast]\n\
+[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n\
+[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n\
+[Ability:Fire]\nSearchArea=A\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_SearchArea(TargetCell,BlastArea,BlastHit)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
         spawn(&symbols, "Shooter", 0, 4, 3),
@@ -201,11 +207,7 @@ fn forced_cell_aim_uses_the_selected_point_for_direction() {
 
 #[test]
 fn automatic_weapon_uses_a_footprint_cell_that_matches_the_line() {
-    let ini = "[Entity:Shooter]\nWeapons.Slots=Gun\n\
-[Entity:Building]\nVitality.MaxHP=100\nFootprint=Offset(0,0),Offset(1,-1)\n\
-[SearchArea:A]\nShape=Line\nRadius=3\nHalfWidth=0\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=A\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n";
+    let ini = "[Entity:Shooter]\nAbilities=Fire\n[Entity:Building]\nVitality.MaxHP=100\nFootprint=Offset(0,0),Offset(1,-1)\n[SearchArea:A]\nShape=Line\nRadius=3\nHalfWidth=0\n[Ability:Fire]\nSearchArea=A\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
         spawn(&symbols, "Shooter", 0, 2, 3),
@@ -218,11 +220,14 @@ fn automatic_weapon_uses_a_footprint_cell_that_matches_the_line() {
 
 #[test]
 fn selected_cell_sets_direction_and_zero_vector_uses_caster_facing() {
-    let ini = "[Tag:Marked]\n[Entity:Caster]\nAbilities=Scan\n[Entity:Target]\nVitality.MaxHP=10\n\
+    let ini = "[Tag:Marked]\n\
+[Entity:Caster]\nAbilities=Scan\n\
+[Entity:Target]\nVitality.MaxHP=10\n\
 [SearchArea:A]\nShape=Cone\nRadius=4\nCosHalfAngle=1\nMaxTargets=8\n\
 [Ability:Scan]\nTriggerMode=Active\nCastSteps=Choose\n\
 [CastStep:Choose]\nInput=Cell\nEffects=Search\n\
-[Effect:Search]\nOp=Eff_SearchArea(Self,A,Mark)\n[Effect:Mark]\nOp=Eff_SetTag(Target,Marked,true)\n";
+[Effect:Search]\nOp=Eff_SearchArea(Self,A,Mark)\n\
+[Effect:Mark]\nOp=Eff_SetTag(Target,Marked,true)\n";
     for (aim, expected) in [
         (CellCoord { x: 1, y: 3 }, [true, false]),
         (CellCoord { x: 3, y: 3 }, [false, true]),
@@ -260,11 +265,14 @@ fn selected_cell_sets_direction_and_zero_vector_uses_caster_facing() {
 
 #[test]
 fn non_integral_explicit_aim_keeps_exact_zero_width_and_zero_angle() {
-    let ini = "[Tag:Marked]\n[Entity:Caster]\nAbilities=Scan\n[Entity:Target]\nVitality.MaxHP=10\n\
+    let ini = "[Tag:Marked]\n\
+[Entity:Caster]\nAbilities=Scan\n\
+[Entity:Target]\nVitality.MaxHP=10\n\
 [SearchArea:A]\nSHAPE\nRadius=5\nMaxTargets=8\n\
 [Ability:Scan]\nTriggerMode=Active\nCastSteps=Choose\n\
 [CastStep:Choose]\nInput=Cell\nEffects=Search\n\
-[Effect:Search]\nOp=Eff_SearchArea(Self,A,Mark)\n[Effect:Mark]\nOp=Eff_SetTag(Target,Marked,true)\n";
+[Effect:Search]\nOp=Eff_SearchArea(Self,A,Mark)\n\
+[Effect:Mark]\nOp=Eff_SetTag(Target,Marked,true)\n";
     for shape in ["Shape=Line\nHalfWidth=0", "Shape=Cone\nCosHalfAngle=1"] {
         let (mut sim, symbols) = setup(&ini.replace("SHAPE", shape));
         sim.step(&[
@@ -302,10 +310,14 @@ fn non_integral_explicit_aim_keeps_exact_zero_width_and_zero_angle() {
 
 #[test]
 fn exact_five_twelve_thirteen_line_includes_its_length_boundary() {
-    let ini = "[Tag:Marked]\n[Entity:Caster]\nAbilities=Scan\n[Entity:Target]\nVitality.MaxHP=10\n\
+    let ini = "[Tag:Marked]\n\
+[Entity:Caster]\nAbilities=Scan\n\
+[Entity:Target]\nVitality.MaxHP=10\n\
 [SearchArea:A]\nShape=Line\nRadius=13\nHalfWidth=WIDTH\nMaxTargets=8\n\
-[Ability:Scan]\nTriggerMode=Active\nCastSteps=Choose\n[CastStep:Choose]\nInput=Cell\nEffects=Search\n\
-[Effect:Search]\nOp=Eff_SearchArea(Self,A,Mark)\n[Effect:Mark]\nOp=Eff_SetTag(Target,Marked,true)\n";
+[Ability:Scan]\nTriggerMode=Active\nCastSteps=Choose\n\
+[CastStep:Choose]\nInput=Cell\nEffects=Search\n\
+[Effect:Search]\nOp=Eff_SearchArea(Self,A,Mark)\n\
+[Effect:Mark]\nOp=Eff_SetTag(Target,Marked,true)\n";
     for (width, expected_near) in [("0", false), ("1", true)] {
         let (mut sim, symbols) = setup(&ini.replace("WIDTH", width));
         sim.step(&[
@@ -349,12 +361,7 @@ fn exact_five_twelve_thirteen_line_includes_its_length_boundary() {
 
 #[test]
 fn automatic_burst_rechecks_facing_after_the_target_teleports_away() {
-    let ini = "[Locomotor:Warp]\nMode=Teleport\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
-[Entity:Target]\nVitality.MaxHP=100\nLocomotor=Warp\n\
-[SearchArea:A]\nSHAPE\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=A\nBurst=2\nBurstDelay=2\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n";
+    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Entity:Shooter]\nAbilities=Fire\n[Entity:Target]\nVitality.MaxHP=100\nLocomotor=Warp\n[SearchArea:A]\nSHAPE\nRadius=4\n[Ability:Fire]\nSearchArea=A\nBurst=2\nBurstDelay=2\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n";
     for (shape, destination) in [
         ("Shape=Cone\nCosHalfAngle=1", CellCoord { x: 2, y: 3 }),
         ("Shape=Line\nHalfWidth=0", CellCoord { x: 4, y: 5 }),

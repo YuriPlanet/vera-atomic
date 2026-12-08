@@ -1,10 +1,10 @@
 # 04 · 战斗、伤害管线、状态与 ECA 原语全表
 
-本手册列出截至 **Rules V35** 所有经 `engine-schema` 编译器实证支持的战斗节与 ECA 原语（[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs)）。
+本手册对应稳定编码基线 **Rules V38 / State Hash V49 / Replay V49** 的战斗节与 ECA 原语（[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs)）。仓库测试分别覆盖静态编译和所列运行行为；跨平台与规模性能结果以实际验收记录为准。
 
 ---
 
-## 1. 护甲、弹头、高地与武器槽
+## 1. 护甲、弹头、高地与武器技能
 
 ### 护甲继承 `[Armor:名称]` 与弹头 `[Warhead:名称]`
 
@@ -19,7 +19,7 @@ Verses=BaseArmor(100%),SteelArmor(45%)
 
 - `Armor.Parent` 最多支持 **256** 级继承；查找 `Verses` 时按最近匹配父链读取，未声明的护甲默认倍率 **`1`（100%）**。
 - 自动索敌会跳过明确只有单目标直击效果且对目标护甲 `Verses=0%` 的免疫候选。包含范围或其他效果的复合效果不会按单一弹头直接跳过。
-- 复合范围武器若需要限制主目标，可在武器的 `TargetFilter` 中按显式标签筛选；标签需由规则作者维护，不会自动跟随护甲继承或 `Verses` 变化。
+- 复合范围武器若需要限制主目标，可在 `SearchArea.TargetFilter` 中按显式标签筛选；标签需由规则作者维护，不会自动跟随护甲继承或 `Verses` 变化。
 
 ### 高地修正 `[ElevationModel]`
 
@@ -38,9 +38,15 @@ RangeByDelta=Delta(1,1.25)
 | **`[SearchArea:名称]`** | `Radius`（必填，`0..64` 世界格）、`Shape`（`Cylinder` 缺省 \| `Square` \| `Sphere` \| `Cone` 需 `CosHalfAngle` 0..1 \| `Line` 需 `HalfWidth` 0..64）、`Layer`（`Ground \| Air \| Subterranean`）、`SurfaceId`、`IndexTag`（指定时仅扫该标签分桶，可选中无生命组件对象）、`SampleFootprints=yes`（按多格目标实际占地搜索）、`TargetFilter`、`MaxTargets`（`1..256`，缺省 `1`） |
 | `SearchArea.SortMode` | `Nearest`（缺省） \| `Farthest` \| `LowestHP` \| `DeterministicRandom` \| `HighestPriority`（可配 `PriorityTemplates=模板(权重)` 与 `PriorityTags=标签(权重)`） |
 | **`[Filter:名称]`** | `AllowRelation`（`Self \| Ally \| Enemy \| Neutral` 列表，注意运行期自动索敌与区域筛选默认支持 `Self \| Ally \| Enemy`）、`RequireTags`、`ForbidTags`、`Condition` |
-| **`[WeaponSlot:名称]`** | `Ability`（关联开火 `[Ability]`）、`SearchArea`、`TargetFilter`、`SelectCondition`（满足才选该槽）、`Burst`（`1..256`，>1 时须配正数 `BurstDelay` 帧间隔） |
+| **`[Ability:名称]`** | `SearchArea` 引用共享区域；`SelectCondition` 在候选选择时求值；`TargetFilter` 校验能力目标；`Burst`（`1..256`，缺省 `1`）大于 `1` 时须配正数 `BurstDelay` 帧间隔 |
 
-> **射程测距**：地面多格目标按距离射手最近的实际占用格边缘计算；实体按 `Weapons.Slots` 顺序择第一个冷却完成且命中候选的槽开火；成功提交触发 `OnFire`。
+> **射程与顺序**：地面多格目标按距离射手最近的实际占用格边缘计算。实体使用唯一的 `Abilities` 列表挂载技能；自动武器要求 `TriggerMode` 包含 `Auto`（包括 `Active,Auto`）并配置 `SearchArea`，按列表顺序选取可用能力，成功提交触发 `OnFire`。同一技能不能在同一实体重复挂载。
+
+`SearchArea.TargetFilter` 属于区域候选筛选；`Ability.TargetFilter` 还用于技能目标合法性校验，二者均配置时共同生效。`SelectCondition` 在候选选择时求值，可以引用 `Target`；`StartCondition` 是能力准入条件，手动准入不能依赖尚未绑定的目标。自动和强制攻击的目标检查会保留可用的候选目标。带 `SearchArea` 的能力也可配置 `QueueManager`。地格强制攻击不能直接提供实体目标，因此实体输入的 `CastStep` 须声明 `AutoSearchArea` 以自动选择实体。
+
+同一实体的同一 `Ability` 在主动、自动与强制攻击入口共用冷却。[纯 INI 运行时回归](../../crates/engine-sim/tests/ability_weapon_unified.rs)覆盖三入口连发逐发扣费、`Prepay` 后目标失效退款、手动首目标射程检查、首发无效果时的后备选择，以及队列缺少目标时不扣费的行为；这些均已通过本地回归。
+
+运行时验收原稿见 [自动技能优先与筛选 fixture](../../crates/engine-sim/tests/fixtures/auto-weapons.ini)、[连发与开火事件测试](../../crates/engine-sim/tests/combat/weapon_burst_order.rs) 和[队列武器付款矩阵](../../crates/engine-sim/tests/combat/weapon_costs.rs)；这些测试的存在不代表跨平台或规模性能已经验收。
 
 范围伤害由范围搜索、距离表达式和直接伤害组合。以下原稿来自运行时验收用例：玩家选择空地，以该格中心为原点，距离 1 格造成 30 点伤害、距离 2 格造成 20 点伤害。
 
@@ -69,7 +75,7 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 
 `MaxTargets` 是筛选上限：候选超过上限时按 `SortMode` 选出前几项并正常提交，其他候选不受效果影响；它与工作预算耗尽的整桶回滚不同。
 
-地面武器显式使用 `TargetCell` 选择区域时，即使范围内没有目标或最终伤害为零，也可以完成地面开火；直接单目标的零伤害仍按原规则尝试后续武器槽。普通主动技能的范围查询若没有有效结果或仅产生零伤害，不会扣除 `PayOnCast` 费用。
+地面武器显式使用 `TargetCell` 选择区域时，即使范围内没有目标或最终伤害为零，也可以完成地面开火；直接单目标的零伤害仍按优先顺序尝试后续能力。普通主动技能的范围查询若没有有效结果或仅产生零伤害，不会扣除 `PayOnCast` 费用。
 
 ---
 

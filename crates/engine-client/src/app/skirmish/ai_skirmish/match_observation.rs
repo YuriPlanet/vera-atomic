@@ -7,7 +7,6 @@ use crate::session::SessionHost;
 use engine_map::CellCoord;
 use engine_schema::{
     AbilityId, CounterId, EventKind, ModifierKind, RuleKind, StatusId, TagId, TemplateId,
-    WeaponSlotId,
 };
 use engine_sim::{
     EntityId, HouseId, PresentationEvent, RenderAimTarget, RuleTraceEvent, ScopeTarget,
@@ -62,7 +61,7 @@ pub(super) struct MatchObservation {
     harvester: TemplateId,
     power_plant: TemplateId,
     shell: TemplateId,
-    shell_weapon: WeaponSlotId,
+    shell_weapon: AbilityId,
     refinery: TagId,
     burning: TagId,
     hidden: TagId,
@@ -79,7 +78,7 @@ pub(super) struct MatchObservation {
     idle_armed: Vec<EntityId>,
     before_health: BTreeMap<EntityId, i64>,
     launched: BTreeMap<EntityId, u64>,
-    previous_shots: BTreeMap<(EntityId, WeaponSlotId), u64>,
+    previous_shots: BTreeMap<(EntityId, AbilityId), u64>,
 }
 
 impl MatchObservation {
@@ -101,7 +100,7 @@ impl MatchObservation {
             harvester: template("Harvester"),
             power_plant: template("PowerPlant"),
             shell: template("TankShell"),
-            shell_weapon: WeaponSlotId(named(host, RuleKind::WeaponSlot, "TankGun")),
+            shell_weapon: AbilityId(named(host, RuleKind::Ability, "TankFire")),
             refinery: tag("RefineryReady"),
             burning: tag("TreeBurning"),
             hidden: tag("Cloaked"),
@@ -143,9 +142,10 @@ impl MatchObservation {
                 self.before_health.insert(entity, hp);
             }
             if self.evidence.retaliation.is_none()
-                && !host.rules().templates()[template.0 as usize]
-                    .weapon_slots
-                    .is_empty()
+                && host.rules().templates()[template.0 as usize]
+                    .abilities
+                    .iter()
+                    .any(|id| host.rules().abilities[id.0 as usize].search_area.is_some())
                 && sim
                     .movement_status(entity)
                     .is_some_and(|movement| movement.ready)
@@ -310,23 +310,24 @@ impl MatchObservation {
                 }
                 PresentationEvent::WeaponFired {
                     source,
-                    weapon_slot,
                     ability,
                     target,
                     source_pose,
                     aim,
                     ..
                 } => {
-                    let weapon = &host.rules().weapon_slots[weapon_slot.0 as usize];
-                    let previous = self.previous_shots.insert((source, weapon_slot), frame);
-                    if weapon_slot == self.shell_weapon
+                    let weapon = &host.rules().abilities[ability.0 as usize];
+                    let previous = self.previous_shots.insert((source, ability), frame);
+                    if ability == self.shell_weapon
                         && weapon.burst > 1
                         && previous
                             .is_some_and(|prior| frame - prior == u64::from(weapon.burst_delay))
                     {
                         self.evidence.shell_burst.get_or_insert(frame);
                     }
-                    if let Some(area) = weapon.search_area
+                    if let Some(area) = weapon
+                        .search_area
+                        .and_then(|id| host.rules().search_areas.get(id.0 as usize))
                         && let Some(target) = target
                         && source_pose.z > aim.z
                         && host.sim().modifier_factor(source, ModifierKind::Range)

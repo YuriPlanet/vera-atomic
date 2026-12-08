@@ -203,7 +203,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 37];
+    let mut expected = vec![0x56, 0x41, 0, 38];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -233,7 +233,7 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
-    expected.extend_from_slice(&[0; 25 * 4]); // remaining tables and elevation model
+    expected.extend_from_slice(&[0; 24 * 4]); // remaining tables and elevation model
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
@@ -441,18 +441,18 @@ fn generated_tag_collision_reports_preset_invocation() {
 
 #[test]
 fn field_component_requirements_cover_referenced_lists() {
-    let definitions = "[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Ability:A]\n[UiBinding:U]\n[WeaponSlot:W]\n";
-    let fields = "Weapons.Slots=W\nCounters=C\nAbilities=A\nUiBindings=U\n";
+    let definitions =
+        "[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Ability:A]\n[UiBinding:U]\n";
+    let fields = "Counters=C\nAbilities=A\nUiBindings=U\n";
     let inferred = compile(&format!("{definitions}[Entity:E]\n{fields}")).unwrap();
     let entity = &inferred.rules.entities[0];
     assert_eq!(
         (
-            entity.weapon_slots.len(),
             entity.counters.len(),
             entity.abilities.len(),
             entity.ui_bindings.len()
         ),
-        (1, 1, 1, 1)
+        (1, 1, 1)
     );
 }
 
@@ -460,12 +460,12 @@ fn field_component_requirements_cover_referenced_lists() {
 fn weapon_search_radius_is_fixed_and_affects_the_fingerprint() {
     let text = "[SearchArea:A]
 Radius=2.5
-[WeaponSlot:Gun]
+[Ability:Gun]
 SearchArea=A
 ";
     let c = compile_ini("range.ini", text).unwrap();
     assert_eq!(
-        c.rules.weapon_slots[0].search_area.unwrap().radius,
+        c.rules.search_areas[c.rules.abilities[0].search_area.unwrap().0 as usize].radius,
         5i64 << 31
     );
     let changed = compile_ini("range.ini", &text.replace("2.5", "3")).unwrap();

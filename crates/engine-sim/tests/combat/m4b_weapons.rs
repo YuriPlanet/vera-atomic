@@ -142,16 +142,12 @@ fn ground_mode_moves_and_flight_spawns_in_air() {
     assert_eq!(sim.spatial_pose(plane).unwrap().layer, Layer::Air);
 }
 
-const GUN: &str = "\
-[ElevationModel]\n\
-DamageByDelta=Delta(1,1.5),Delta(-1,0.5)\n\
-RangeByDelta=Delta(1,2),Delta(-1,0.5)\n\
+const GUN: &str = "[ElevationModel]\nDamageByDelta=Delta(1,1.5),Delta(-1,0.5)\nRangeByDelta=Delta(1,2),Delta(-1,0.5)\n\
 [Counter:Fired]\nScope=Entity\nMin=0\nInitial=0\nMax=100\n\
-[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nCounters=Fired\nEvents=Fired\n\
+[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Shot\nCounters=Fired\nEvents=Fired\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=2\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\nBurst=3\nBurstDelay=2\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=5\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:Shot]\nSearchArea=Aim\nBurst=3\nBurstDelay=2\nTriggerMode=Auto\nCooldown=5\nEffects=Eff_DealDamage(Target,10)\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(Self,Fired,1)\n";
 
 #[test]
@@ -366,8 +362,8 @@ fn burst_rechecks_alliances_and_preserves_explicit_ally_filter() {
     assert_eq!(sim.health(second), Some((90, 100)));
 
     let friendly_input = GUN.replace(
-        "Ability=Shot\nSearchArea=Aim\nBurst=3",
-        "Ability=Shot\nSearchArea=Aim\nTargetFilter=Allies\nBurst=3",
+        "[SearchArea:Aim]\nRadius=",
+        "[SearchArea:Aim]\nTargetFilter=Allies\nRadius=",
     ) + "\n[Filter:Allies]\nAllowRelation=Ally\n";
     let compiled = compile_ini("burst-ally-filter.ini", &friendly_input).unwrap();
     let symbols = compiled.symbols;
@@ -405,8 +401,8 @@ fn burst_reacquires_when_target_no_longer_passes_the_slot_condition() {
             "[Entity:Victim]\nVitality.MaxHP=100\nTags=Eligible\nCounters=Switch\nEvents=Change",
         )
         .replace(
-            "Ability=Shot\nSearchArea=Aim\nBurst=3",
-            "Ability=Shot\nSearchArea=Aim\nSelectCondition=Cond_HasTag(Target,Eligible)\nBurst=3",
+            "[Ability:Shot]\nSearchArea=Aim\nBurst=3",
+            "[Ability:Shot]\nSearchArea=Aim\nSelectCondition=Cond_HasTag(Target,Eligible)\nBurst=3",
         )
         + "\n[Tag:Eligible]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Event:Change]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Eligible,false)\n";
     let compiled = compile_ini("burst-condition.ini", &input).unwrap();
@@ -448,14 +444,12 @@ fn burst_reacquires_when_target_no_longer_passes_the_slot_condition() {
 
 #[test]
 fn range_modifier_and_elevation_are_multiplied_before_the_range_cap() {
-    let input = "\
-[ElevationModel]\nRangeByDelta=Delta(-1,0.5)\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Boost\n\
+    let input = "[ElevationModel]\nRangeByDelta=Delta(-1,0.5)\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Boost\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [Event:Boost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,Range,2)\n\
 [SearchArea:Aim]\nRadius=64\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=5\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=5\nEffects=Eff_DealDamage(Target,10)\n";
     for force in [false, true] {
         let compiled = compile_ini("height-range-cap.ini", input).unwrap();
         let symbols = compiled.symbols;
@@ -518,19 +512,18 @@ fn range_modifier_and_elevation_are_multiplied_before_the_range_cap() {
 
 #[test]
 fn projectile_splash_uses_launch_height_for_each_surviving_victim() {
-    let input = "\
-[ElevationModel]\n\
-DamageByDelta=Delta(1,1.5)\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+    let input = "[ElevationModel]\nDamageByDelta=Delta(1,1.5)\n\
+[Entity:Shooter]\nAbilities=Shot\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [Entity:Bolt]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=20\nEffects=Eff_SpawnEntity(Bolt)\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=20\nEffects=Eff_SpawnEntity(Bolt)\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,BlastArea,BlastHit),Eff_DestroyEntity(Self)\n\
 [Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
-[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nMaxTargets=256\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
+[Warhead:Blast]\n\
+[SearchArea:BlastArea]\nRadius=2\nMaxTargets=256\n\
+[Effect:BlastHit]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
     let compiled = compile_ini("height-projectile.ini", input).unwrap();
     let symbols = compiled.symbols;
     let mut sim =

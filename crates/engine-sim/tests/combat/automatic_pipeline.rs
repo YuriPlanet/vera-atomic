@@ -4,11 +4,13 @@
 use crate::test_support::{setup, spawn};
 use engine_sim::{AbilityTarget, Command, HouseId, OperationId, ScopeTarget};
 
-const RULES: &str = "\
-[Tag:Anchor]\n[Tag:Goal]\n[Tag:MarkedAnchor]\n[Tag:MarkedGoal]\n\
+const RULES: &str = "[Tag:Anchor]\n\
+[Tag:Goal]\n\
+[Tag:MarkedAnchor]\n\
+[Tag:MarkedGoal]\n\
 [Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Lab]\nAbilities=Shared\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Shared\n\
 [Entity:AnchorEntity]\nTags=Anchor\n\
 [Entity:GoalEntity]\nTags=Goal\n\
 [Entity:Invalid]\n\
@@ -16,16 +18,20 @@ const RULES: &str = "\
 [SearchArea:FindAnchor]\nRadius=8\nIndexTag=Anchor\n\
 [SearchArea:FindGoal]\nRadius=2\nIndexTag=Goal\n\
 [SearchArea:Aim]\nRadius=8\n\
-[WeaponSlot:Gun]\nAbility=Shared\nSearchArea=Aim\n\
 [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
-[Ability:Shared]\nTriggerMode=Active,Auto\nQueueManager=Q\nChargeTime=4\nCooldown=100\nStartCondition=Cond_CounterLT(OwnerHouse,Done,1)\nCastSteps=First,Second\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
+[Ability:Shared]\nSearchArea=Aim\nTriggerMode=Active,Auto\nQueueManager=Q\nChargeTime=4\nCooldown=100\nStartCondition=Cond_CounterLT(OwnerHouse,Done,1)\nCastSteps=First,Second\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
 [CastStep:First]\nInput=Entity\nAutoSearchArea=FindAnchor\nEffects=Eff_SetTag(Target,MarkedAnchor,true)\n\
 [CastStep:Second]\nInput=Entity\nAutoSearchArea=FindGoal\nAutoSearchOrigin=Previous\nEffects=Eff_SetTag(Target,MarkedGoal,true)\n";
 
 #[test]
 fn same_ability_runs_as_button_auto_queue_and_weapon_with_two_stages() {
     for entry in ["button", "auto", "weapon"] {
-        let (mut sim, symbols) = setup(RULES);
+        let rules = if entry == "weapon" {
+            RULES.to_owned()
+        } else {
+            RULES.replace("SearchArea=Aim\n", "")
+        };
+        let (mut sim, symbols) = setup(&rules);
         let actor = symbols
             .template(if entry == "weapon" { "Shooter" } else { "Lab" })
             .unwrap();

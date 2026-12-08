@@ -35,7 +35,7 @@ fn rectangle_footprint_expands_to_the_same_offsets_and_encoding() {
 #[test]
 fn burst_status_and_chance_compile_with_checked_parameters() {
     let compiled = compile(
-        "[WeaponSlot:Gun]\nBurst=3\nBurstDelay=2\n\
+        "[Ability:Gun]\nBurst=3\nBurstDelay=2\n\
          [Status:Timed]\nDuration=42\n\
          [Event:Expire]\nEvent=OnStatusExpired(Timed)\n\
          Condition=Cond_Chance(50%,123)\n\
@@ -43,8 +43,8 @@ fn burst_status_and_chance_compile_with_checked_parameters() {
     );
     assert_eq!(
         (
-            compiled.rules.weapon_slots[0].burst,
-            compiled.rules.weapon_slots[0].burst_delay
+            compiled.rules.abilities[0].burst,
+            compiled.rules.abilities[0].burst_delay
         ),
         (3, 2)
     );
@@ -62,9 +62,9 @@ fn burst_status_and_chance_compile_with_checked_parameters() {
     );
     assert_eq!(compiled.rules.events[1].event, EventOp::Fire);
     for text in [
-        "[WeaponSlot:Gun]\nBurst=0\n",
-        "[WeaponSlot:Gun]\nBurst=257\n",
-        "[WeaponSlot:Gun]\nBurst=2\n",
+        "[Ability:Gun]\nBurst=0\n",
+        "[Ability:Gun]\nBurst=257\n",
+        "[Ability:Gun]\nBurst=2\n",
         "[Status:S]\nDuration=0\n",
         "[Event:E]\nEvent=OnStatusExpired(Missing)\n",
         "[Condition:C]\nOp=Cond_Chance(100.01)\n",

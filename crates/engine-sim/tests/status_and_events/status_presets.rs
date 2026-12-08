@@ -29,7 +29,14 @@ fn map() -> Arc<StaticMap> {
 }
 
 fn setup(input: &str) -> (Sim, Symbols) {
-    let compiled = compile_ini("status-presets.ini", input).unwrap();
+    let compiled = compile_ini(
+        "status-presets.ini",
+        &format!(
+            "{}\n{input}",
+            include_str!("../../../engine-schema/tests/fixtures/test-mechanics-presets.ini")
+        ),
+    )
+    .unwrap();
     let houses = (0..2)
         .map(|alliance| HouseSetup { side: 0, alliance })
         .collect();
@@ -197,11 +204,11 @@ fn armored_shield_due_recovery_observes_damage_from_the_same_frame() {
 
 fn combat_ini(shooter_preset: &str, victim_preset: &str) -> String {
     format!(
-        "[Tag:EnemyTarget]\n[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Injury\n{shooter_preset}\n\
+        "[Tag:EnemyTarget]\n[Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\nEvents=Injury\n{shooter_preset}\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=EnemyTarget\n{victim_preset}\n\
-[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\nTargetFilter=Enemies\n\
+[SearchArea:GunAcquisition]\nRadius=8\n\
 [Filter:Enemies]\nAllowRelation=Enemy\nRequireTags=EnemyTarget\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n\
+[Ability:Fire]\nSearchArea=GunAcquisition\nTargetFilter=Enemies\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n\
 [Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40)\n"
     )
 }

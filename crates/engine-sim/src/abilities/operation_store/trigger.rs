@@ -15,14 +15,9 @@ pub(crate) enum TriggerContext {
 #[derive(Clone, Copy)]
 pub(crate) struct WeaponTrigger {
     pub(crate) shooter: SlotHandle,
-    pub(crate) weapon_index: u32,
     pub(crate) target: ForceTarget,
     pub(crate) target_owner: Option<HouseId>,
     pub(crate) automatic: bool,
-    /// Includes the shot currently being prepared.
-    pub(crate) burst_remaining: u16,
-    /// Earliest start of the next shot after an accepted burst shot.
-    pub(crate) next_shot_due: Option<u64>,
 }
 
 impl TriggerContext {
@@ -47,7 +42,6 @@ impl TriggerContext {
                 h.u8(3);
                 h.u32(weapon.shooter.slot);
                 h.u32(weapon.shooter.generation);
-                h.u32(weapon.weapon_index);
                 match weapon.target {
                     ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
                         h.u8(if matches!(weapon.target, ForceTarget::Entity(_)) {
@@ -71,8 +65,6 @@ impl TriggerContext {
                     h.u8(0);
                 }
                 h.u8(weapon.automatic as u8);
-                h.u32(u32::from(weapon.burst_remaining));
-                h.u64(weapon.next_shot_due.unwrap_or(u64::MAX));
             }
         }
     }

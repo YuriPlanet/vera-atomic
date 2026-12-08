@@ -58,6 +58,8 @@ pub struct FrameStats {
     pub weapon_candidates: u64,
     /// Work units spent on weapon selection and the separate fire recheck.
     pub weapon_budget_units: u64,
+    /// Portion of weapon work spent rechecking selected intents at commit.
+    pub weapon_recheck_units: u64,
     /// Observed automatic-selection batches with at least two workers.
     pub weapon_selection_parallel_batches: u64,
     /// Automatic shooters evaluated by those batches.

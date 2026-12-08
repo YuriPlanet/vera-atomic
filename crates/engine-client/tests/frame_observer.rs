@@ -32,11 +32,11 @@ fn position(x: i64, y: i64) -> Position {
 fn scene() -> SessionHost {
     let ini = "\
 [Locomotor:T]\nMode=Ground\nSpeed=1\n\
-[Entity:Shooter]\nLocomotor=T\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nLocomotor=T\nAbilities=Shot\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=5\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
+\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
     let compiled = compile_ini("frame-observer.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();

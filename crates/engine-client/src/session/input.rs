@@ -38,7 +38,12 @@ pub(super) fn template_capabilities(rules: &Rules) -> Vec<TemplateCapabilities> 
                 .locomotor
                 .and_then(|id| rules.locomotors.get(id.0 as usize))
                 .is_some_and(|locomotor| locomotor.mode == Some(LocomotorMode::Flight)),
-            armed: !template.weapon_slots.is_empty(),
+            armed: template.abilities.iter().any(|id| {
+                rules
+                    .abilities
+                    .get(id.0 as usize)
+                    .is_some_and(|ability| ability.search_area.is_some())
+            }),
             factory: template.abilities.iter().any(|id| {
                 rules
                     .abilities
@@ -304,6 +309,15 @@ mod tests {
     use super::*;
     use engine_map::{CellCoord, StaticMap, TerrainCell};
     use engine_math::SimFixed;
+
+    #[test]
+    fn force_attack_capability_uses_targeted_abilities_including_active_only() {
+        let rules = engine_schema::compile_ini("capabilities.ini", "[SearchArea:Range]\nRadius=4\n[Ability:Manual]\nTriggerMode=Active\nSearchArea=Range\n[Ability:Auto]\nTriggerMode=Auto\nSearchArea=Range\n[Ability:Other]\nTriggerMode=Active\n[Entity:ManualUnit]\nAbilities=Manual\n[Entity:AutoUnit]\nAbilities=Auto\n[Entity:NonCombat]\nAbilities=Other\n").unwrap();
+        let caps = template_capabilities(&rules.rules);
+        assert!(caps[rules.symbols.template("ManualUnit").unwrap().0 as usize].armed);
+        assert!(caps[rules.symbols.template("AutoUnit").unwrap().0 as usize].armed);
+        assert!(!caps[rules.symbols.template("NonCombat").unwrap().0 as usize].armed);
+    }
     use engine_schema::{IniLayer, compile_layers};
     use engine_sim::{Command, HouseSetup, Position};
 

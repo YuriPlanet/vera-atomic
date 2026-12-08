@@ -20,7 +20,6 @@ pub fn kind(s: &str) -> Option<Kind> {
         "Ability" => Kind::Ability,
         "Filter" => Kind::Filter,
         "SearchArea" => Kind::SearchArea,
-        "WeaponSlot" => Kind::WeaponSlot,
         "UiBinding" => Kind::UiBinding,
         "CastStep" => Kind::CastStep,
         "DataLink" => Kind::DataLink,

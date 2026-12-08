@@ -18,7 +18,6 @@ impl Encode for EntityDef {
         self.tags.encode(out);
         self.max_hp.encode(out);
         self.locomotor.encode(out);
-        self.weapon_slots.encode(out);
         self.events.encode(out);
         self.counters.encode(out);
         self.abilities.encode(out);
@@ -91,6 +90,10 @@ record!(AbilityCost { counter, amount });
 record!(AbilityDef {
     trigger_mode,
     start_conditions,
+    search_area,
+    select_conditions,
+    burst,
+    burst_delay,
     target_filter,
     cooldown,
     effects,
@@ -139,14 +142,6 @@ impl Encode for AreaPriorityDef {
         }
     }
 }
-record!(WeaponSlotDef {
-    search_area,
-    ability,
-    select_conditions,
-    target_filter,
-    burst,
-    burst_delay
-});
 record!(UiBindingDef {
     source,
     visual_slot

@@ -44,6 +44,7 @@ pub struct IniLayer<'a> {
 pub(super) struct Field {
     pub value: String,
     pub location: SourceLocation,
+    pub layer: usize,
 }
 #[derive(Clone, Debug)]
 pub(super) struct Section {
@@ -69,7 +70,6 @@ pub enum Kind {
     Effect,
     Ability,
     Filter,
-    WeaponSlot,
     UiBinding,
     CastStep,
     DataLink,
@@ -106,7 +106,7 @@ type Sections = BTreeMap<SectionKey, Section>;
 pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let mut sections: BTreeMap<(String, String), Section> = BTreeMap::new();
-    for layer in layers {
+    for (layer_index, layer) in layers.iter().enumerate() {
         let mut current: Option<(String, String)> = None;
         let mut seen = BTreeSet::new();
         let mut keys = BTreeSet::new();
@@ -215,6 +215,7 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     key.into(),
                     Field {
                         value: value.trim().into(),
+                        layer: layer_index,
                         location: SourceLocation {
                             source: layer.name.into(),
                             section: label,
@@ -284,6 +285,7 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
             let tags = entity.fields.entry("Tags".into()).or_insert_with(|| Field {
                 value: String::new(),
                 location,
+                layer: 0,
             });
             if !parse::list(&tags.value).is_ok_and(|xs| xs.contains(&name.as_str())) {
                 if !tags.value.is_empty() {

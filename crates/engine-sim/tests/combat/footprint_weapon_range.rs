@@ -17,10 +17,10 @@ fn center(x: i32, y: i32) -> Position {
 fn setup(range: u32, shooter_x: i32, shooter_y: i32) -> (Sim, EntityId, EntityId) {
     let ini = format!(
         "[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
-[Entity:Shooter]\nLocomotor=Track\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nLocomotor=Track\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Building]\nFootprint=Rect(2,2)\nVitality.MaxHP=200\n\
-[SearchArea:Range]\nRadius={range}\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,10)\n"
+[SearchArea:Range]\nRadius={range}\n\
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,10)\n"
     );
     let compiled = compile_ini("footprint-weapon-range.ini", &ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
@@ -112,12 +112,7 @@ fn ordered_and_forced_attacks_move_to_the_nearest_edge_and_stop_to_fire() {
 
 #[test]
 fn unused_footprint_and_dense_unarmed_decorations_do_not_exhaust_weapon_budget() {
-    let ini = "[Entity:Shooter]\nWeapons.Slots=Gun\n\
-[Entity:Target]\nVitality.MaxHP=100\n\
-[Entity:Decoration]\n\
-[Entity:UnusedBuilding]\nVitality.MaxHP=100\nFootprint=Rect(2,2)\n\
-[SearchArea:Range]\nRadius=32\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,10)\n";
+    let ini = "[Entity:Shooter]\nAbilities=Fire\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Decoration]\n[Entity:UnusedBuilding]\nVitality.MaxHP=100\nFootprint=Rect(2,2)\n[SearchArea:Range]\nRadius=32\n[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,10)\n";
     let compiled = compile_ini("dense-decoration.ini", ini).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(

@@ -15,12 +15,11 @@ const RULES: &str = "\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Score]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
 [Tag:Allowed]\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Shot\n\
 [Entity:Near]\nVitality.MaxHP=100\n\
 [Entity:Far]\nVitality.MaxHP=100\nTags=Allowed\n\
 [SearchArea:Aim]\nRadius=6\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=10\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=10\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n";
 
 fn map() -> Arc<StaticMap> {
     Arc::new(
@@ -108,10 +107,10 @@ fn shared_house_ammo_is_rechecked_after_each_shot() {
 fn paid_burst_charges_and_notifies_each_shot_then_cools_down_from_last_shot() {
     let input = RULES
         .replace("Initial=3", "Initial=12")
-        .replace("Weapons.Slots=Gun", "Weapons.Slots=Gun\nEvents=Fired")
+        .replace("Abilities=Shot", "Abilities=Shot\nEvents=Fired")
         .replace(
-            "Ability=Shot\nSearchArea=Aim",
-            "Ability=Shot\nSearchArea=Aim\nBurst=3\nBurstDelay=2",
+            "[Ability:Shot]\nSearchArea=Aim",
+            "[Ability:Shot]\nSearchArea=Aim\nBurst=3\nBurstDelay=2",
         )
         .replace("Cooldown=10", "Cooldown=5")
         + "\n[Counter:Shots]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
@@ -150,16 +149,14 @@ fn selection_frame_saturation_does_not_starve_earlier_paid_shot() {
     let input = "\
 [Counter:Ammo]\nScope=House\nMin=0\nMax=3\nInitial=3\n\
 [Tag:Close]\n\
-[Entity:Fast]\nWeapons.Slots=FastGun\n\
-[Entity:Slow]\nWeapons.Slots=SlowGun\n\
+[Entity:Fast]\nAbilities=PaidShot\n\
+[Entity:Slow]\nAbilities=SlowShot\n\
 [Entity:CloseVictim]\nVitality.MaxHP=100\nTags=Close\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [SearchArea:Near]\nRadius=2\nIndexTag=Close\n\
 [SearchArea:Wide]\nRadius=64\n\
-[WeaponSlot:FastGun]\nAbility=PaidShot\nSearchArea=Near\n\
-[WeaponSlot:SlowGun]\nAbility=SlowShot\nSearchArea=Wide\n\
-[Ability:PaidShot]\nTriggerMode=Auto\nCooldown=10\nStartCondition=Cond_HasTag(Target,Close)\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n\
-[Ability:SlowShot]\nTriggerMode=Auto\nCooldown=10\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:PaidShot]\nSearchArea=Near\nTriggerMode=Auto\nCooldown=10\nStartCondition=Cond_HasTag(Target,Close)\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:SlowShot]\nSearchArea=Wide\nTriggerMode=Auto\nCooldown=10\nEffects=Eff_DealDamage(Target,10)\n";
     let compiled = compile_ini("weapon-saturation.ini", input).unwrap();
     let fast = compiled.symbols.template("Fast").unwrap();
     let slow = compiled.symbols.template("Slow").unwrap();
@@ -238,7 +235,7 @@ fn entity_ammo_is_per_mount_and_refill_retries_without_cooldown() {
             "Scope=House\nMin=0\nMax=100\nInitial=3",
             "Scope=Entity\nMin=0\nMax=100\nInitial=3",
         )
-        .replace("Weapons.Slots=Gun", "Weapons.Slots=Gun\nCounters=Ammo");
+        .replace("Abilities=Shot", "Abilities=Shot\nCounters=Ammo");
     let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
     let ammo = compiled.symbols.counter("Ammo").unwrap();
     let (mut sim, ids) = setup(
@@ -381,14 +378,10 @@ fn empty_ground_slot_falls_through_to_paid_splash_including_sequence() {
             "Eff_SearchArea(TargetCell,BlastArea,BlastDamage)"
         };
         let input = RULES
-            .replace("Weapons.Slots=Gun", "Weapons.Slots=Empty,Gun")
-            .replace("[WeaponSlot:Gun]", "[WeaponSlot:Empty]\nAbility=EmptyShot\nSearchArea=Aim\n[Ability:EmptyShot]\nTriggerMode=Auto\nCooldown=10\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n[WeaponSlot:Gun]")
-            .replace("Eff_DealDamage(Target,10)\n", &format!("{effect}\n"));
-        // Keep the first slot empty for an unbound ground target.
-        let input = input.replace(
-            &format!("Effects={effect}\n[WeaponSlot:Gun]"),
-            "Effects=Eff_DealDamage(Target,10)\n[WeaponSlot:Gun]",
-        ) + "\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastDamage]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
+            .replace("Abilities=Shot", "Abilities=EmptyShot,Shot")
+            .replace("Eff_DealDamage(Target,10)\n", &format!("{effect}\n"))
+            .replace("[Ability:Shot]", "[Ability:EmptyShot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=10\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n[Ability:Shot]")
+            + "\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastDamage]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
         let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
         let ammo = compiled.symbols.counter("Ammo").unwrap();
         let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1)]);

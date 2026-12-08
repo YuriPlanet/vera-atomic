@@ -11,13 +11,12 @@ use std::sync::Arc;
 fn active_and_weapon_cooldowns_have_distinct_keys_and_weapon_rate() {
     let ini = "\
 [Counter:Activations]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nAbilities=Active\nWeapons.Slots=Gun\nCounters=Activations\nEvents=Boost\n\
+[Entity:Shooter]\nAbilities=Shot,Active\nCounters=Activations\nEvents=Boost\n\
 [Entity:Target]\nVitality.MaxHP=200\n\
 [Event:Boost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,AttackSpeed,2)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\nBurst=2\nBurstDelay=2\n\
 [Ability:Active]\nTriggerMode=Active\nCooldown=8\nEffects=Eff_AddCounter(Self,Activations,1)\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=8\nEffects=Eff_DealDamage(Target,10)\n";
+[Ability:Shot]\nSearchArea=Aim\nBurst=2\nBurstDelay=2\nTriggerMode=Auto\nCooldown=8\nEffects=Eff_DealDamage(Target,10)\n";
     let compiled = compile_ini("cooldown-keys.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let target = compiled.symbols.template("Target").unwrap();

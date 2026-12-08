@@ -41,6 +41,7 @@ struct Snapshot {
     diagnostics: Vec<WeaponDiagnostic>,
     candidates: u64,
     work: u64,
+    recheck: u64,
     detected_health: Option<(i64, i64)>,
     hidden_health: Option<(i64, i64)>,
 }
@@ -49,13 +50,13 @@ fn run(workers: usize, fog: bool, trace: bool) -> (Vec<Snapshot>, Vec<(u64, u64,
     let rules = format!(
         "[FogOfWar]\nEnabled={}\nShareAllianceVision=no\n\
 [Tag:Hidden]\n[Tag:Detector]\n\
-[Entity:Shooter]\nOccupiesCell=no\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nOccupiesCell=no\nAbilities=Fire\n\
 [Entity:Sensor]\nOccupiesCell=no\nVision.Radius=4\nTags=Detector\nVisibility.DetectorArea=Detection\n\
 [Entity:Visible]\nOccupiesCell=no\nVitality.MaxHP=1000000\n\
 [Entity:Cloaked]\nOccupiesCell=no\nVitality.MaxHP=1000000\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
 [SearchArea:Detection]\nRadius=1\n[SearchArea:Range]\nRadius=15\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
+[Ability:Fire]\nSearchArea=Range\n\
+TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
         if fog { "yes" } else { "no" }
     );
     let compiled = compile_ini("targeting-parity.ini", &rules).unwrap();
@@ -124,6 +125,7 @@ fn run(workers: usize, fog: bool, trace: bool) -> (Vec<Snapshot>, Vec<(u64, u64,
         diagnostics: sim.weapon_diagnostics().to_vec(),
         candidates: stats.weapon_candidates,
         work: stats.weapon_budget_units,
+        recheck: stats.weapon_recheck_units,
         detected_health: sim.health(detected),
         hidden_health: sim.health(hidden),
     };
@@ -184,9 +186,11 @@ fn capped_target_scans_roll_over_and_match_across_worker_counts() {
         );
         for sample in &reference {
             assert_eq!(
-                sample.work, PER_FRAME as u64,
+                sample.work - sample.recheck,
+                PER_FRAME as u64,
                 "frame budget must be exhausted"
             );
+            assert!(sample.recheck > 0 && sample.recheck <= PER_FRAME as u64);
             assert!(sample.candidates > 0);
             assert_eq!(sample.diagnostics.len(), 2);
             assert_eq!(

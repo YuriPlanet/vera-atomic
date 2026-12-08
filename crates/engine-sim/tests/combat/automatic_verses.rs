@@ -9,15 +9,15 @@ use engine_sim::{
 };
 use std::sync::Arc;
 
-const RULES: &str = "\
-[Armor:Base]\n[Armor:Immune]\nParent=Base\n[Armor:Effective]\nParent=Base\n\
+const RULES: &str = "[Armor:Base]\n\
+[Armor:Immune]\nParent=Base\n\
+[Armor:Effective]\nParent=Base\n\
 [Warhead:Round]\nVerses=Base(0%),Effective(100%)\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Shot\n\
 [Entity:ImmuneUnit]\nVitality.MaxHP=100\nVitality.Armor=Immune\n\
 [Entity:EffectiveUnit]\nVitality.MaxHP=100\nVitality.Armor=Effective\n\
 [SearchArea:Range]\nRadius=8\n\
-[WeaponSlot:Gun]\nSearchArea=Range\nAbility=Shot\n\
-[Ability:Shot]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n";
+[Ability:Shot]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n";
 
 fn setup(input: &str) -> (Sim, Symbols) {
     let compiled = compile_ini("automatic-verses.ini", input).unwrap();
@@ -108,7 +108,11 @@ fn explicit_projectile_impact_warhead_uses_the_same_inheritance() {
     let ini = RULES.replace(
         "Eff_DealDamage(Target,20,Warhead=Round)",
         "Eff_SpawnEntity(Bolt)",
-    ) + "[Entity:Bolt]\nLocomotor=Flight\nEvents=Impact,ProjectileTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n[Event:Impact]\nEvent=OnReachTarget\nEffect=Hit,Eff_DestroyEntity(Self)\n[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n[Effect:Hit]\nOp=Eff_DealDamage(Target,20,Warhead=Round)\n";
+    ) + "[Entity:Bolt]\nLocomotor=Flight\nEvents=Impact,ProjectileTimeout\n\
+[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Hit,Eff_DestroyEntity(Self)\n\
+[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
+[Effect:Hit]\nOp=Eff_DealDamage(Target,20,Warhead=Round)\n";
     let (mut sim, symbols) = setup(&ini);
     sim.step(&[
         spawn(&symbols, "Shooter", 0, 0),
@@ -165,7 +169,7 @@ fn unspecified_armor_entry_falls_back_to_full_damage() {
 #[test]
 fn immune_trigger_target_still_allows_an_effectful_earlier_cast_stage() {
     let ini = RULES
-        .replace("[Entity:Shooter]\nWeapons.Slots=Gun", "[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired")
+        .replace("[Entity:Shooter]\nAbilities=Shot", "[Entity:Shooter]\nAbilities=Shot\nEvents=Fired")
         .replace(
             "Cooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)",
             "ChargeTime=1\nCooldown=100\nCastSteps=Mark\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n\
@@ -199,10 +203,10 @@ fn immune_trigger_target_still_allows_an_effectful_earlier_cast_stage() {
 #[test]
 fn immune_trigger_target_does_not_hide_a_search_stage_that_retargets_damage() {
     let ini = RULES
-        .replace("[Entity:Shooter]\nWeapons.Slots=Gun", "[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired")
+        .replace("[Entity:Shooter]\nAbilities=Shot", "[Entity:Shooter]\nAbilities=Shot\nEvents=Fired")
         .replace("[Entity:ImmuneUnit]\nVitality", "[Entity:ImmuneUnit]\nTags=ImmuneTag\nVitality")
         .replace("[Entity:EffectiveUnit]\nVitality", "[Entity:EffectiveUnit]\nTags=Allowed\nVitality")
-        .replace("SearchArea=Range\nAbility=Shot", "SearchArea=Range\nAbility=Shot\nTargetFilter=OnlyImmune")
+        .replace("[SearchArea:Range]\nRadius=", "[SearchArea:Range]\nTargetFilter=OnlyImmune\nRadius=")
         .replace(
             "Cooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)",
             "ChargeTime=1\nCooldown=100\nCastSteps=Pick\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n\
@@ -247,8 +251,8 @@ fn immune_trigger_target_does_not_hide_product_only_or_composite_birth() {
             format!("ChargeTime=1\nCooldown=100\nQueueManager=Q\nProduceEntity=Child\n{effects}");
         let ini = RULES
             .replace(
-                "[Entity:Shooter]\nWeapons.Slots=Gun",
-                "[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired",
+                "[Entity:Shooter]\nAbilities=Shot",
+                "[Entity:Shooter]\nAbilities=Shot\nEvents=Fired",
             )
             .replace(
                 "Cooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n",

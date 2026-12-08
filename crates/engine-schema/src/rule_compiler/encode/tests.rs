@@ -169,7 +169,9 @@ fn production_records_have_stable_encodings() {
         ..AbilityDef::default()
     }
     .encode(&mut bytes);
-    let mut expected = vec![0; 7]; // trigger, empty start conditions, filter, cooldown
+    let mut expected = vec![0; 10]; // trigger, start conditions, search area and select conditions
+    expected.extend_from_slice(&1_u16.to_le_bytes()); // default burst
+    expected.extend_from_slice(&[0; 6]); // burst delay, filter and cooldown
     expected.extend_from_slice(&[0; 4]); // effects
     expected.extend_from_slice(&[0, 1, 0, 1]); // charge and cost presence
     expected.extend_from_slice(&[2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
@@ -324,7 +326,7 @@ fn topology_operations_have_explicit_encodings() {
         ..EntityDef::default()
     }
     .encode(&mut bytes);
-    let mut expected = vec![0; 33]; // Includes occupancy and the absent route cycle.
+    let mut expected = vec![0; 29]; // Includes occupancy and the absent route cycle.
     expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&(-2i64).to_le_bytes());

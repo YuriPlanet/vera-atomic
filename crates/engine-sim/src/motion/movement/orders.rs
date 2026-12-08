@@ -321,10 +321,9 @@ impl Sim {
             index: 0,
             forward_yield_used: false,
         });
-        let armed = !self.rules.templates()
-            [self.entities.templates[entity.slot as usize].0 as usize]
-            .weapon_slots
-            .is_empty();
+        let armed = self
+            .weapons
+            .template_has_weapon(self.entities.templates[entity.slot as usize]);
         self.movement.combat.set(
             entity.slot as usize,
             unit.force_movement

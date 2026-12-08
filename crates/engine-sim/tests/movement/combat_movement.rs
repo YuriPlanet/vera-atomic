@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 const RULES: &str = "\
 [Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
-[Entity:Tank]\nLocomotor=Track\nWeapons.Slots=Gun\nVitality.MaxHP=1000\n\
+[Entity:Tank]\nLocomotor=Track\nAbilities=Fire\nVitality.MaxHP=1000\n\
 [Entity:Unarmed]\nLocomotor=Track\nVitality.MaxHP=1000\n\
 [SearchArea:Range]\nRadius=2\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
+\
+[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
 
 fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
@@ -299,7 +299,7 @@ fn ground_force_attack_chases_until_in_range_then_fires() {
 #[test]
 fn ground_force_chases_into_range_of_a_usable_secondary_weapon() {
     let base = RULES
-        .replace("Weapons.Slots=Gun", "Weapons.Slots=Long,Gun\nTags=Allowed")
+        .replace("Abilities=Fire", "Abilities=DirectFire,Fire\nTags=Allowed")
         .replace(
             "SearchArea=Range\n",
             "SearchArea=Range\nSelectCondition=Cond_HasTag(Self,Allowed)\n",
@@ -309,9 +309,9 @@ fn ground_force_chases_into_range_of_a_usable_secondary_weapon() {
             "Eff_SearchArea(TargetCell,BlastArea,BlastLeaf)",
         )
         + "[Tag:Allowed]\n[SearchArea:LongRange]\nRadius=8\n\
-[WeaponSlot:Long]\nAbility=DirectFire\nSearchArea=LongRange\nTargetFilter=Enemy\n\
+\
 [Filter:Enemy]\nAllowRelation=Enemy\n\
-[Ability:DirectFire]\nTriggerMode=Auto\nCooldown=3\nEffects=LONG_EFFECT\n\
+[Ability:DirectFire]\nSearchArea=LongRange\nTargetFilter=Enemy\nTriggerMode=Auto\nCooldown=3\nEffects=LONG_EFFECT\n\
 [Tag:Marked]\n\
 [Effect:DirectLeaf]\nOp=Eff_DealDamage(Target,10)\n\
 [Effect:DirectSet]\nSet=DirectLeaf\n\
@@ -540,10 +540,20 @@ fn force_chase_after_original_move_finishes_handles_target_loss() {
             "Vitality.MaxHP=1000\nEvents=Arm,Enable",
         )
         .replace(
-            "Ability=Fire\nSearchArea=Range",
-            "Ability=Fire\nSearchArea=Range\nSelectCondition=Cond_HasTag(Target,Aimable)",
+            "[Ability:Fire]\nSearchArea=Range",
+            "[Ability:Fire]\nSearchArea=Range\nSelectCondition=Cond_HasTag(Target,Aimable)",
         )
         + "[Tag:Aimable]\n[Event:Arm]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Enable,8)\n[Event:Enable]\nEvent=OnCustomSignal(Enable)\nEffect=Eff_SetTag(Self,Aimable,true)\n";
+    let compiled = compile_ini("guarded-chase.ini", &rules).unwrap();
+    let ability = compiled.symbols.ability("Fire").unwrap();
+    assert_eq!(
+        compiled.rules.abilities[ability.0 as usize].select_conditions,
+        vec![engine_schema::ConditionOp::HasTag {
+            actor: engine_schema::ActorSelector::Target,
+            tag: compiled.symbols.tag("Aimable").unwrap(),
+            present: true,
+        }]
+    );
     for during_reserved_step in [true, false] {
         let (mut sim, symbols) = setup_with_rules(&rules);
         sim.step(&[

@@ -17,14 +17,14 @@ fn charged_ground_splash_applies_firepower_and_fires_even_without_victims() {
             let ini = format!(
                 "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Buff,Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Buff,Fired\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [Event:Buff]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=8\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\n{effect}\
-[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n"
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\n{effect}[Warhead:Blast]\n\
+[SearchArea:BlastArea]\nRadius=1\nMaxTargets=256\n\
+[Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n"
             );
             let (mut sim, symbols) = setup(&ini);
             let shooter = symbols.template("Shooter").unwrap();
@@ -68,11 +68,10 @@ fn charged_ground_splash_applies_firepower_and_fires_even_without_victims() {
 
 #[test]
 fn charged_burst_launches_two_ground_targeted_projectiles() {
-    let ini = "\
-[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+    let ini = "[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Born]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired\n\
+[Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
 [Locomotor:Arc]\nMode=Ballistic\nTrajectory=Arc\nFlightTime=10\nHeight=1\n\
 [Entity:Bolt]\nLocomotor=Arc\nEvents=Born,Arrived,Timeout\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
@@ -80,8 +79,7 @@ fn charged_burst_launches_two_ground_targeted_projectiles() {
 [Event:Arrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [SearchArea:Aim]\nRadius=8\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\nBurst=2\nBurstDelay=2\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Ammo(30)\nEffects=Eff_SpawnEntity(Bolt)\n";
+[Ability:Shot]\nSearchArea=Aim\nBurst=2\nBurstDelay=2\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Ammo(30)\nEffects=Eff_SpawnEntity(Bolt)\n";
     let (mut sim, symbols) = setup(ini);
     let shooter = symbols.template("Shooter").unwrap();
     let ammo = symbols.counter("Ammo").unwrap();

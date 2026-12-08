@@ -53,11 +53,10 @@ fn cell_input_allows_search_leaf_and_captured_group_to_bind_entities() {
 #[test]
 fn weapon_step_without_input_keeps_its_pinned_entity_target() {
     let ini = "\
-[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Shooter]\nAbilities=Shot\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=5\n\
-[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
-[Ability:Shot]\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCastSteps=Begin\n\
+[Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCastSteps=Begin\n\
 [CastStep:Begin]\nEffects=Eff_DealDamage(Target,10)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[

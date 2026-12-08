@@ -65,9 +65,10 @@ pub(in crate::app::suites::scale) fn run(
     );
     if observed {
         println!(
-            "weapon_candidates={} weapon_budget_units={} production_ready_attempts={} production_charge_due={} ability_ready_attempts={} ability_charge_due={} production_attempt_max_lateness={} production_oldest_due_lateness={:?} production_charge_max_lateness={} ability_attempt_max_lateness={} ability_oldest_due_lateness={:?}",
+            "weapon_candidates={} weapon_budget_units={} weapon_recheck_units={} production_ready_attempts={} production_charge_due={} ability_ready_attempts={} ability_charge_due={} production_attempt_max_lateness={} production_oldest_due_lateness={:?} production_charge_max_lateness={} ability_attempt_max_lateness={} ability_oldest_due_lateness={:?}",
             result.phases.weapon_candidates,
             result.phases.weapon_budget_units,
+            result.phases.weapon_recheck_units,
             result.phases.production_due,
             result.phases.production_charge_due,
             result.phases.ability_due,

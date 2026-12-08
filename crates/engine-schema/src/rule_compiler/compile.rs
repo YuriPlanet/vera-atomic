@@ -149,6 +149,15 @@ pub fn compile(
                 {
                     r.report(field, "Collider.Height must be between 0 and 1024 cells");
                 }
+                let abilities = r
+                    .optional::<Vec<AbilityId>>("Abilities")
+                    .unwrap_or_default();
+                let mut seen = BTreeSet::new();
+                if abilities.iter().any(|ability| !seen.insert(*ability))
+                    && let Some(field) = s.fields.get("Abilities")
+                {
+                    r.report(field, "duplicate ability mount");
+                }
                 tables.entities.push(EntityDef {
                     vision_radius,
                     threat_strength: r.optional("Threat.Strength").unwrap_or(0),
@@ -178,11 +187,10 @@ pub fn compile(
                     armor: r.optional("Vitality.Armor"),
                     locomotor: r.optional("Locomotor"),
                     sub_cell_slots: r.optional("SubCellSlots"),
-                    weapon_slots: r.optional("Weapons.Slots").unwrap_or_default(),
                     events: r.optional("Events").unwrap_or_default(),
                     statuses: r.optional("Statuses").unwrap_or_default(),
                     counters: r.optional("Counters").unwrap_or_default(),
-                    abilities: r.optional("Abilities").unwrap_or_default(),
+                    abilities,
                     ui_bindings: r.optional("UiBindings").unwrap_or_default(),
                 });
             }
@@ -252,21 +260,40 @@ pub fn compile(
                 }
                 tables.effects.push(EffectDef { op, sequence, set });
             }
-            Kind::Ability => tables.abilities.push(AbilityDef {
-                trigger_mode: r.optional("TriggerMode"),
-                start_conditions: r.optional("StartCondition").unwrap_or_default(),
-                target_filter: r.optional("TargetFilter"),
-                cooldown: r.optional("Cooldown"),
-                effects: r.optional("Effects").unwrap_or_default(),
-                charge_time: r.optional("ChargeTime"),
-                cost_mode: r.optional("CostMode"),
-                cost: r.optional("Cost"),
-                cast_steps: r.optional("CastSteps").unwrap_or_default(),
-                queue_manager: r.optional("QueueManager"),
-                produce_entity: r.optional("ProduceEntity"),
-                eject_effect: r.optional("EjectEffect").unwrap_or_default(),
-                data_links: r.optional("DataLink").unwrap_or_default(),
-            }),
+            Kind::Ability => {
+                let burst = r.optional::<u16>("Burst").unwrap_or(1);
+                let burst_delay = r.optional::<u32>("BurstDelay").unwrap_or(0);
+                if !(1..=256).contains(&burst)
+                    && let Some(field) = s.fields.get("Burst")
+                {
+                    r.report(field, "Burst must be between 1 and 256");
+                }
+                if burst > 1 && burst_delay == 0 {
+                    let field = s.fields.get("BurstDelay").or_else(|| s.fields.get("Burst"));
+                    if let Some(field) = field {
+                        r.report(field, "Burst greater than 1 requires positive BurstDelay");
+                    }
+                }
+                tables.abilities.push(AbilityDef {
+                    trigger_mode: r.optional("TriggerMode"),
+                    start_conditions: r.optional("StartCondition").unwrap_or_default(),
+                    search_area: r.optional("SearchArea"),
+                    select_conditions: r.optional("SelectCondition").unwrap_or_default(),
+                    burst,
+                    burst_delay,
+                    target_filter: r.optional("TargetFilter"),
+                    cooldown: r.optional("Cooldown"),
+                    effects: r.optional("Effects").unwrap_or_default(),
+                    charge_time: r.optional("ChargeTime"),
+                    cost_mode: r.optional("CostMode"),
+                    cost: r.optional("Cost"),
+                    cast_steps: r.optional("CastSteps").unwrap_or_default(),
+                    queue_manager: r.optional("QueueManager"),
+                    produce_entity: r.optional("ProduceEntity"),
+                    eject_effect: r.optional("EjectEffect").unwrap_or_default(),
+                    data_links: r.optional("DataLink").unwrap_or_default(),
+                });
+            }
             Kind::Filter => tables.filters.push(FilterDef {
                 allow_relation: r.optional("AllowRelation").unwrap_or_default(),
                 require_tags: r.optional("RequireTags").unwrap_or_default(),
@@ -304,31 +331,6 @@ pub fn compile(
                     index_tag: r.optional("IndexTag"),
                     target_filter: r.optional("TargetFilter"),
                     priority_profile,
-                });
-            }
-            Kind::WeaponSlot => {
-                let area = r.optional::<SearchAreaId>("SearchArea");
-                let burst = r.optional::<u16>("Burst").unwrap_or(1);
-                let burst_delay = r.optional::<u32>("BurstDelay").unwrap_or(0);
-                if !(1..=256).contains(&burst)
-                    && let Some(field) = s.fields.get("Burst")
-                {
-                    r.report(field, "Burst must be between 1 and 256");
-                }
-                if burst > 1 && burst_delay == 0 {
-                    let field = s.fields.get("BurstDelay").or_else(|| s.fields.get("Burst"));
-                    if let Some(field) = field {
-                        r.report(field, "Burst greater than 1 requires positive BurstDelay");
-                    }
-                }
-                tables.weapon_slots.push(WeaponSlotDef {
-                    // SearchArea sections sort before WeaponSlot sections.
-                    search_area: area.map(|id| tables.search_areas[id.0 as usize]),
-                    ability: r.optional("Ability"),
-                    select_conditions: r.optional("SelectCondition").unwrap_or_default(),
-                    target_filter: r.optional("TargetFilter"),
-                    burst,
-                    burst_delay,
                 });
             }
             Kind::UiBinding => tables.ui_bindings.push(UiBindingDef {

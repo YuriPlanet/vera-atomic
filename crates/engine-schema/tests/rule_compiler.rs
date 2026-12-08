@@ -69,9 +69,9 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 37];
+    let mut expected = vec![0x56, 0x41, 0, 38];
     // Zero tags, followed by the empty tables and elevation model.
-    expected.extend_from_slice(&[0; 29 * 4]);
+    expected.extend_from_slice(&[0; 28 * 4]);
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
@@ -92,14 +92,14 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 37];
+    let mut expected = vec![0x56, 0x41, 0, 38];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&258i64.to_le_bytes());
     expected.extend_from_slice(&1i64.to_le_bytes());
-    expected.extend_from_slice(&[0; 27 * 4]);
+    expected.extend_from_slice(&[0; 26 * 4]);
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
@@ -118,8 +118,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
 fn fixtures_link_typed_rules_across_all_six_examples() {
     let c = compile(FIXTURES[0].0, FIXTURES[0].1);
     let tank = &c.rules.entities[id(&c, RuleKind::Entity, "HTNK_EX")];
-    let slot = &c.rules.weapon_slots[tank.weapon_slots[0].0 as usize];
-    let ability = &c.rules.abilities[slot.ability.unwrap().0 as usize];
+    let ability = &c.rules.abilities[tank.abilities[0].0 as usize];
     let projectile = id(&c, RuleKind::Entity, "Proj_120mm_Entity") as u32;
     assert_eq!(
         ability.effects,
@@ -127,7 +126,7 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     );
     let ground = id(&c, RuleKind::Tag, "Ground") as u32;
     assert_eq!(
-        slot.select_conditions,
+        ability.select_conditions,
         vec![C::HasTag {
             actor: A::Target,
             tag: engine_schema::TagId(ground),
@@ -462,9 +461,9 @@ fn multiple_preset_lists_reject_malformed_calls_and_repeated_keys() {
 }
 
 #[test]
-fn primary_shorthand_and_explicit_slot_are_byte_identical() {
+fn primary_shorthand_and_explicit_ability_are_byte_identical() {
     let shorthand = "[Entity:Tank]\nPrimary=Cannon\n[Ability:Cannon]\nTriggerMode=Auto\n";
-    let atomic = "[Entity:Tank]\nWeapons.Slots=Tank_Primary\n[WeaponSlot:Tank_Primary]\nAbility=Cannon\n[Ability:Cannon]\nTriggerMode=Auto\n";
+    let atomic = "[Entity:Tank]\nAbilities=Cannon\n[Ability:Cannon]\nTriggerMode=Auto\n";
     assert_eq!(
         compile("legacy.ini", shorthand).rules.to_bytes(),
         compile("atomic.ini", atomic).rules.to_bytes()

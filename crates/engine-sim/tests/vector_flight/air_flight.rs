@@ -54,12 +54,11 @@ fn setup_with_fall(
 [Event:EndFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Falling)\n\
 [Event:Landing]\nEvent=OnLanded\nEffect=Eff_SetTag(Self,Landed,true)\n\
 [Event:BlockedLanding]\nEvent=OnLandingBlocked\nEffect=Eff_SetTag(Self,Blocked,true)\n\
-[Entity:Plane]\nLocomotor=Air\nWeapons.Slots=Gun\nCounters=Switch\nEvents=BeginFall,EndFall,Landing,BlockedLanding\n\
+[Entity:Plane]\nLocomotor=Air\nAbilities=Fire\nCounters=Switch\nEvents=BeginFall,EndFall,Landing,BlockedLanding\n\
 [Entity:Target]\nVitality.MaxHP=100\nTags=Victim\n\
 [SearchArea:Range]\nRadius=6\n\
-[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Victim\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n"
+[Ability:Fire]\nSearchArea=Range\nTargetFilter=Enemy\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n"
     );
     let compiled = compile_ini("air-flight.ini", &ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();

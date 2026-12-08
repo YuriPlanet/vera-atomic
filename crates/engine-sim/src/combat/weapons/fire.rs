@@ -43,10 +43,9 @@ impl Sim {
         }
         self.weapons.expired_orders = expired_orders;
         // Arbitrate in stable entity order after all decisions use the same snapshot.
-        shots.sort_unstable_by_key(|shot| (shot.source, shot.weapon_index));
+        shots.sort_unstable_by_key(|shot| (shot.source, shot.priority));
         let mut finished_shooter = None;
-        // Selection can exhaust its budget after earlier intents were chosen.
-        // Keep rechecks bounded independently so those intents are not starved.
+        // Rechecks have their own frame budget so collection cannot starve selected intents.
         let mut recheck_frame = PER_FRAME;
         let mut recheck_shooter = None;
         let mut recheck_remaining = PER_SHOOTER;
@@ -74,6 +73,12 @@ impl Sim {
                 if TRACE {
                     self.trace_shot(shot, TraceWeaponOutcome::SourceChanged);
                 }
+                continue;
+            }
+            if self
+                .ability_cooldown_due(shot.source, shot.ability)
+                .is_some()
+            {
                 continue;
             }
             let (target, aim) = match shot.target {
@@ -125,21 +130,65 @@ impl Sim {
             }
             let allowance = recheck_frame.min(recheck_remaining);
             let mut work = allowance;
-            if !self.weapon_is_immediate(shot.source, shot.weapon_index, shot.ability) {
-                let template = self.entities.templates[shot.source.slot as usize];
-                let slot_id = self.rules.templates()[template.0 as usize].weapon_slots
-                    [shot.weapon_index as usize];
+            // Priority is the original index in Entity.abilities, including ordinary skills.
+            // A live generation and current template check validates the mounted ability
+            // without rescanning every entry after earlier effects have committed.
+            let mounted = self.template_slot(shot.source).is_some_and(|template| {
+                self.rules.templates()[template.0 as usize]
+                    .abilities
+                    .get(shot.priority as usize)
+                    .copied()
+                    == Some(shot.ability)
+            });
+            if !mounted {
+                continue;
+            }
+            let readiness = self.ability_in_flight_bounded(shot.source, shot.ability, &mut work);
+            let immediate = match readiness {
+                Ok(false) => self.weapon_is_immediate(shot.source, shot.ability),
+                Ok(true) => {
+                    let spent = allowance - work;
+                    if OBSERVE {
+                        stats.weapon_budget_units += spent as u64;
+                        stats.weapon_recheck_units += spent as u64;
+                    }
+                    recheck_frame -= spent;
+                    recheck_remaining -= spent;
+                    continue;
+                }
+                Err(()) => {
+                    if OBSERVE {
+                        stats.weapon_budget_units += (allowance - work) as u64;
+                        stats.weapon_recheck_units += (allowance - work) as u64;
+                    }
+                    recheck_frame -= allowance - work;
+                    recheck_remaining -= allowance - work;
+                    self.weapons.diagnostics.push(WeaponDiagnostic {
+                        entity: self.registry.id(shot.source),
+                        kind: if recheck_frame == 0 {
+                            WeaponDiagnosticKind::FrameBudget
+                        } else {
+                            WeaponDiagnosticKind::ShooterBudget
+                        },
+                    });
+                    finished_shooter = Some(shot.source);
+                    continue;
+                }
+            };
+            if !immediate {
                 let trigger = crate::operation_store::WeaponTrigger {
                     shooter: shot.source,
-                    weapon_index: shot.weapon_index,
                     target: shot.target,
                     target_owner: shot.target_owner,
                     automatic: shot.automatic,
-                    burst_remaining: self.rules.weapon_slots[slot_id.0 as usize].burst,
-                    next_shot_due: None,
                 };
                 let valid = self
-                    .validate_weapon_trigger(trigger, shot.ability, shot.source_owner, &mut work)
+                    .validate_mounted_weapon_trigger(
+                        trigger,
+                        shot.ability,
+                        shot.source_owner,
+                        &mut work,
+                    )
                     .and_then(|valid| {
                         if valid {
                             self.weapon_trigger_start_allowed(
@@ -155,13 +204,40 @@ impl Sim {
                 let spent = allowance - work;
                 if OBSERVE {
                     stats.weapon_budget_units += spent as u64;
+                    stats.weapon_recheck_units += spent as u64;
                 }
                 recheck_frame -= spent;
                 recheck_remaining -= spent;
                 match valid {
                     Ok(true) => {
-                        if self.start_weapon_operation(shot.ability, trigger).is_some() {
-                            finished_shooter = Some(shot.source);
+                        let def = &self.rules.abilities[shot.ability.0 as usize];
+                        let ready_now = def.burst > 1
+                            && def.charge_time.unwrap_or(0) == 0
+                            && def.queue_manager.is_none()
+                            && def.cast_steps.is_empty()
+                            && def.produce_entity.is_none();
+                        if let Some(operation) = self.start_weapon_operation(shot.ability, trigger)
+                        {
+                            let mut committed = false;
+                            if ready_now {
+                                self.advance_charge::<TRACE>(operation);
+                                if self
+                                    .operation_store
+                                    .get(operation)
+                                    .is_some_and(|record| record.charge_complete)
+                                {
+                                    self.remove_cast_ready(operation);
+                                    committed = self.advance_one_cast::<TRACE>(
+                                        operation,
+                                        self.frame,
+                                        frame_derived,
+                                        fused,
+                                    );
+                                }
+                            }
+                            if committed || self.operation_store.get(operation).is_some() {
+                                finished_shooter = Some(shot.source);
+                            }
                         }
                     }
                     Ok(false) => {}
@@ -194,6 +270,7 @@ impl Sim {
             let spent = allowance - work;
             if OBSERVE {
                 stats.weapon_budget_units += spent as u64;
+                stats.weapon_recheck_units += spent as u64;
             }
             recheck_frame -= spent;
             recheck_remaining -= spent;

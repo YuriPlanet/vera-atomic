@@ -189,7 +189,7 @@ Min=0
 Max=10
 Initial=0
 [Entity:Shooter]
-Weapons.Slots=Gun
+Abilities=Shoot
 [Entity:Victim]
 Vitality.MaxHP=20
 Events=Award
@@ -204,10 +204,8 @@ Speed=1
 [Warhead:Round]
 [SearchArea:GunAcquisition]
 Radius=6
-[WeaponSlot:Gun]
-Ability=Shoot
-SearchArea=GunAcquisition
 [Ability:Shoot]
+SearchArea=GunAcquisition
 TriggerMode=Auto
 Cooldown=100
 Effects=Eff_SpawnEntity(Bolt)

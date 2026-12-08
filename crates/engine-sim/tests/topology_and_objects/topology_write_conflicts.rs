@@ -44,20 +44,18 @@ fn map() -> Arc<StaticMap> {
 
 const WEAPON: &str = "\
 [Entity:Shooter]
-Weapons.Slots=Gun
+Abilities=Fire
 Events=Remember
 [Entity:Victim]
 Vitality.MaxHP=30
-[WeaponSlot:Gun]
-Ability=Fire
-SearchArea=Range
-TargetFilter=VictimOnly
 [SearchArea:Range]
 Radius=8
 [Filter:VictimOnly]
 AllowRelation=Enemy
 RequireTags=Victim
 [Ability:Fire]
+SearchArea=Range
+TargetFilter=VictimOnly
 TriggerMode=Auto
 Cooldown=100
 Effects=Eff_SpawnEntity(Bolt)
@@ -387,7 +385,7 @@ fn boarding_and_position_dependent_effects_reject_the_entire_weapon_bucket() {
 [Tag:Leaked]
 [Entity:Shooter]
 Container.Capacity=1
-Weapons.Slots=Gun
+Abilities=Fire
 [Entity:Victim]
 Container.Capacity=1
 Vitality.MaxHP=10
@@ -411,11 +409,9 @@ IndexTag=Victim
 [Filter:Enemies]
 AllowRelation=Enemy
 RequireTags=Victim
-[WeaponSlot:Gun]
-Ability=Fire
+[Ability:Fire]
 SearchArea=Nearby
 TargetFilter=Enemies
-[Ability:Fire]
 TriggerMode=Auto
 Cooldown=10
 Effects=BOARD,POSITION,Eff_SetTag(Self,Leaked,true)

@@ -53,7 +53,6 @@ pub struct EntityDef {
     pub locomotor: Option<LocomotorId>,
     /// Explicit value overrides the template's authored locomotor.
     pub sub_cell_slots: Option<SubCellSlots>,
-    pub weapon_slots: Vec<WeaponSlotId>,
     pub events: Vec<EventId>,
     pub statuses: Vec<StatusId>,
     pub counters: Vec<CounterId>,

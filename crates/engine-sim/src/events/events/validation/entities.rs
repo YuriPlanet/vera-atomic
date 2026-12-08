@@ -21,12 +21,9 @@ pub(super) fn problem(
                     && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
             })
         });
-        let weapon = entity.weapon_slots.iter().find_map(|id| {
-            rules
-                .weapon_slots
-                .get(id.0 as usize)
-                .and_then(|slot| slot.ability)
-        });
+        let weapon = crate::weapons::weapon_abilities(rules, entity)
+            .next()
+            .map(|(id, _)| id);
         if let Some(ability) = automatic_queue.or(weapon) {
             return Some(Ability(ability, "automatic cast requires a map"));
         }
@@ -113,12 +110,7 @@ pub(super) fn problem(
             Some(_) => return Some(Field("Locomotor.Mode is not executable")),
         }
     }
-    for ability in entity.weapon_slots.iter().filter_map(|id| {
-        rules
-            .weapon_slots
-            .get(id.0 as usize)
-            .and_then(|slot| slot.ability)
-    }) {
+    for (ability, _) in crate::weapons::weapon_abilities(rules, entity) {
         if let Err(field) = abilities::validate_weapon_cast_fields(rules, ability, has_map) {
             return Some(Ability(ability, field));
         }
@@ -180,14 +172,32 @@ pub(super) fn problem(
         }
     }
     if !super::super::weapons::supported(rules, entity, has_map) {
-        return Some(Field(
-            "Weapons.Slots or the mounted weapon's SearchArea, filters or Ability",
-        ));
+        return Some(Field("Ability SearchArea, burst or filters"));
     }
     for &ability in &entity.abilities {
         let Some(def) = rules.abilities.get(ability.0 as usize) else {
             return Some(Ability(ability, "Abilities reference"));
         };
+        if def.search_area.is_none() && !def.select_conditions.is_empty() {
+            let first_input = def.cast_steps.iter().find_map(|id| {
+                rules
+                    .cast_steps
+                    .get(id.0 as usize)
+                    .and_then(|step| step.input)
+            });
+            let Some(first_input) = first_input else {
+                return Some(Ability(ability, "SelectCondition requires a target input"));
+            };
+            if !conditions::supported_list(rules, &def.select_conditions, &|condition| {
+                target_filter::condition_supported(rules, condition)
+                    && conditions::actor_inputs_available(rules, condition, &|actor| {
+                        actor != ActorSelector::Target
+                            || first_input == engine_schema::CastInput::Entity
+                    })
+            }) {
+                return Some(Ability(ability, "SelectCondition for its first input"));
+            }
+        }
         if def.cost.is_some_and(|cost| {
             rules
                 .counters()
@@ -197,8 +207,12 @@ pub(super) fn problem(
         }) {
             return Some(Ability(ability, "Cost Entity counter is not mounted"));
         }
+        if def.search_area.is_some() && !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
+            continue;
+        }
         if def.queue_manager.is_some() {
-            if def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+            if def.search_area.is_none()
+                && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
                 && let Err(field) =
                     abilities::validate_automatic_cast_fields(rules, ability, has_map, false)
             {

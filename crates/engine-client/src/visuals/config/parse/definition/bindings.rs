@@ -111,38 +111,38 @@ pub(super) fn weapons(
         .collect();
     for key in keys {
         let (at, value) = fields.remove(&key).unwrap();
-        let (is_beam, slot_name) = if let Some(name) = key.strip_prefix("FireBeam.") {
+        let (is_beam, ability_name) = if let Some(name) = key.strip_prefix("FireBeam.") {
             (true, name)
         } else {
             (false, key.strip_prefix("FireFLH.").unwrap())
         };
-        let slot = symbols
+        let ability = symbols
             .iter()
-            .find(|symbol| symbol.kind == RuleKind::WeaponSlot && symbol.name == slot_name)
+            .find(|symbol| symbol.kind == RuleKind::Ability && symbol.name == ability_name)
             .ok_or_else(|| {
                 error(
                     source,
                     section,
                     at,
-                    format!("unknown weapon slot {slot_name}"),
+                    format!("unknown ability {ability_name}"),
                 )
             })?;
         if !rules.templates()[index]
-            .weapon_slots
+            .abilities
             .iter()
-            .any(|weapon| weapon.0 == slot.id)
+            .any(|weapon| weapon.0 == ability.id)
         {
             return Err(error(
                 source,
                 section,
                 at,
-                format!("weapon slot {slot_name} is not mounted"),
+                format!("ability {ability_name} is not mounted"),
             ));
         }
         if is_beam {
             match value.as_str() {
                 "yes" => {
-                    fire_beam.insert(slot.id);
+                    fire_beam.insert(ability.id);
                 }
                 "no" => {}
                 _ => {
@@ -150,7 +150,7 @@ pub(super) fn weapons(
                 }
             }
         } else {
-            fire_flh.insert(slot.id, array(source, section, at, &key, &value)?);
+            fire_flh.insert(ability.id, array(source, section, at, &key, &value)?);
         }
     }
     Ok((fire_flh, fire_beam))
