@@ -3,7 +3,7 @@
 > **规则与回放格式**：**Rules V38 / State Hash V49 / Replay V49**（V1 Schema；V1-2 沿用） · 更新于 2026 年 12 月 8 日。
 > **相关入口**：[文档总索引](README.md) · [总规格书](atomic-engine-spec.md) · [INI 说明书](manual/01-quickstart.md) · [历史版本与规模归档](archive/release-history.md)
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`export`、`bench`、`spawn` 命令。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
 
 ---
 

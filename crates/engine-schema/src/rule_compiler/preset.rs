@@ -405,17 +405,28 @@ fn apply(
                     {
                         set_default_scalar(existing, "AutoNameTag", auto_name_tag.clone());
                     }
+                    if ensure
+                        && matches!(kind.as_str(), "Tag" | "UiSlot")
+                        && defs
+                            .private_templates
+                            .get(template)
+                            .copied()
+                            .unwrap_or(true)
+                    {
+                        existing.externally_bindable.get_or_insert(true);
+                    }
                 } else {
                     sections.insert(
                         key,
                         Section {
-                            externally_bindable: ensure
+                            externally_bindable: (ensure
                                 && matches!(kind.as_str(), "Tag" | "UiSlot")
                                 && defs
                                     .private_templates
                                     .get(template)
                                     .copied()
-                                    .unwrap_or(true),
+                                    .unwrap_or(true))
+                            .then_some(true),
                             private_to_preset_pack: defs
                                 .private_templates
                                 .get(template)

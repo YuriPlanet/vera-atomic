@@ -52,7 +52,7 @@ pub(crate) struct Field {
 pub(crate) struct Section {
     pub kind: String,
     pub name: String,
-    pub externally_bindable: bool,
+    pub externally_bindable: Option<bool>,
     pub private_to_preset_pack: bool,
     pub location: SourceLocation,
     pub fields: BTreeMap<String, Field>,
@@ -199,7 +199,7 @@ pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                 sections.entry(id.clone()).or_insert_with(|| Section {
                     kind: kind.into(),
                     name: name.into(),
-                    externally_bindable: false,
+                    externally_bindable: None,
                     private_to_preset_pack: false,
                     location: SourceLocation {
                         source: layer.name.into(),
@@ -284,8 +284,12 @@ pub(crate) fn compile_layers_with_private_templates(
             continue;
         }
         match field.value.as_str() {
-            "yes" => section.externally_bindable = true,
-            "no" => section.externally_bindable = false,
+            "yes" => {
+                section.externally_bindable = Some(true);
+            }
+            "no" => {
+                section.externally_bindable = Some(false);
+            }
             _ => errors.push(error(
                 &field.location.source,
                 &field.location.section,
