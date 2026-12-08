@@ -4,8 +4,8 @@
 use super::*;
 
 const RULES: &str = "\
-[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n\
-[Locomotor:Throw]\nMode=Ballistic\nSpeed=1\nGravity=1\nLifetime=30\n\
+[Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
+[Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=1\nLifetime=30\n\
 [Counter:Land]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Blocked]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Source]\n\
@@ -315,8 +315,8 @@ fn unreachable_landing_remains_airborne_and_emits_once() {
 fn landing_checks_surface_permission_and_zero_land_speed() {
     let amphibious = RULES
         .replace(
-            "Mode=Ground\nSpeed=0.5",
-            "Mode=Ground\nSpeed=0.5\nSurfaces=Ground|Water",
+            "Mode=Ground\nSpeed=50",
+            "Mode=Ground\nSpeed=50\nSurfaces=Ground|Water",
         )
         .replace("1,0,2,0,Throw", "2,0,2,0,Throw");
     for (ini, should_land) in [

@@ -33,7 +33,7 @@ fn ground() -> TerrainCell {
 fn unrelated_mover_tags_keep_the_ground_coarse_corridor() {
     fn trace(passage: &str, mover_config: &str) -> (usize, Vec<CellCoord>) {
         let ini = format!(
-            "[Tag:Other]\n[Locomotor:Drive]\nMode=Ground\nSpeed=1\n\
+            "[Tag:Other]\n[Locomotor:Drive]\nMode=Ground\nSpeed=100\n\
 [Entity:Mover]\nLocomotor=Drive\n{mover_config}[Entity:Wall]\n\
 [Pathfinding]\n{passage}\n"
         );
@@ -99,60 +99,60 @@ fn unrelated_mover_tags_keep_the_ground_coarse_corridor() {
 
 const COLD_PROFILE_INI: &str = r#"[Locomotor:L00]
 Mode=Ground
-Speed=0.5
+Speed=50
 [Entity:U00]
 Locomotor=L00
 [Locomotor:L01]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Road(0)
 [Entity:U01]
 Locomotor=L01
 [Locomotor:L02]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Rough(0)
 [Entity:U02]
 Locomotor=L02
 [Locomotor:L03]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Water(0)
 [Entity:U03]
 Locomotor=L03
 [Locomotor:L04]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Beach(0)
 [Entity:U04]
 Locomotor=L04
 [Locomotor:L05]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Rock(0)
 [Entity:U05]
 Locomotor=L05
 [Locomotor:L06]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Cliff(0)
 [Entity:U06]
 Locomotor=L06
 [Locomotor:L07]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Ice(0)
 [Entity:U07]
 Locomotor=L07
 [Locomotor:L08]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Paving(0)
 [Entity:U08]
 Locomotor=L08
 [Locomotor:L09]
 Mode=Ground
-Speed=0.5
+Speed=50
 SpeedByLand=Road(0),Rough(0)
 [Entity:U09]
 Locomotor=L09
@@ -235,7 +235,7 @@ fn cold_profiles_are_deferred_in_order_without_losing_requests() {
 #[test]
 fn different_unreachable_orders_do_not_share_a_projected_destination() {
     let ini = "[Pathfinding]\nUnreachableGoal=Project\n\
-               [Locomotor:L]\nMode=Ground\nSpeed=0.5\nTurnRate=32768\n\
+               [Locomotor:L]\nMode=Ground\nSpeed=50\nTurnRate=128\n\
                [Entity:U]\nLocomotor=L\n";
     let compiled = compile_ini("zone-claims.ini", ini).unwrap();
     let cells = (0..7)

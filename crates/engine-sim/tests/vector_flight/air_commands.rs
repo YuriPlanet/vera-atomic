@@ -20,8 +20,8 @@ fn setup() -> (Sim, Symbols, EntityId, EntityId, EntityId) {
     let ini = "\
 [Tag:WallTag]\n\
 [Counter:Hits]\nScope=Global\nMin=0\nMax=20\nInitial=0\n\
-[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nPreferredHeight=2\nLiftRate=0.5\nBlockedByTags=WallTag\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=0.5\n\
+[Locomotor:Air]\nMode=Flight\nSpeed=50\nPreferredHeight=2\nLiftRate=0.5\nBlockedByTags=WallTag\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=50\n\
 [Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Global,Hits,1)\n\
 [Entity:Plane]\nLocomotor=Air\nEvents=Arrival\n\
 [Entity:Tank]\nLocomotor=Ground\n\

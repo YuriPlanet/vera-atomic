@@ -16,7 +16,7 @@ fn position(x: i32, y: i32) -> Position {
 
 #[test]
 fn unrepresentable_attachment_turn_keeps_pose_and_facing() {
-    let ini = "[Locomotor:Move]\nMode=Ground\nSpeed=0.5\nTurnRate=8192\n\
+    let ini = "[Locomotor:Move]\nMode=Ground\nSpeed=50\nTurnRate=32\n\
 [Entity:Host]\nLocomotor=Move\n\
 [Entity:Child]\nAttachment.Offset=Offset3(0,-1,0)\nEvents=Attach\n\
 [SearchArea:FindHost]\nRadius=2\nMaxTargets=1\nIndexTag=Host\n\

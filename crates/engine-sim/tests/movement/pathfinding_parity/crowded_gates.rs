@@ -176,13 +176,13 @@ fn terrain_restricted_ally_forces_replan_then_the_other_gate() {
 #[test]
 fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
     for (speed, factor, is_mobile, expected_speed, expected_product) in [
-        ("Speed=0.0000000003\n", "0.0000000003", true, 1, 0),
+        ("Speed=0.00000003\n", "0.0000000003", true, 1, 0),
         ("", "0.0000000003", true, 1_i64 << 32, 1),
-        ("Speed=0.0000000003\n", "0", false, 1, 0),
+        ("Speed=0.00000003\n", "0", false, 1, 0),
     ] {
         let ini = format!(
             "[Pathfinding]\nCornerMode=Strict\nMovingAllyCost=1\nJammedAllyCost=1\nBlockedNeighborPenalty=0\n\
-             [Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n\
+             [Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
              [Locomotor:Warp]\nMode=Teleport\n{speed}\
              [Status:Scale]\nModifiers=MoveSpeed({factor})\n\
              [Entity:Runner]\nLocomotor=Walk\n\

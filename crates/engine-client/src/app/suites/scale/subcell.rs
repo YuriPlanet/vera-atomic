@@ -8,7 +8,7 @@ use engine_schema::{SubCellSlots, compile_ini};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 use std::{error::Error, io, path::Path, sync::Arc, time::Instant};
 
-const RULES: &str = "[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\nSubCellSlots=5\n\
+const RULES: &str = "[Locomotor:Walk]\nMode=Ground\nSpeed=50\nSubCellSlots=5\n\
                      [Entity:Unit]\nLocomotor=Walk\n";
 const SLOTS: usize = 5;
 const GROUPS_PER_HOUSE: usize = PER_HOUSE / SLOTS;

@@ -218,7 +218,7 @@ fn authored_braking_uses_configured_step_and_records_last_cell_tail() {
         assert_eq!(sim.position(unit), Some(position(6, 1)));
         assert_eq!(at_quarter, 0);
         if !zero_deceleration {
-            assert_eq!((last_cell_frames, floor_frames), (57, 55));
+            assert_eq!((last_cell_frames, floor_frames), (56, 54));
         }
     }
 }

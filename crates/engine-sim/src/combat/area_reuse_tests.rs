@@ -7,7 +7,7 @@ use engine_schema::compile_ini;
 use std::sync::Arc;
 
 const INI: &str = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[ValueExpr:BlastDamage]\nExpr=Mul(100,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
-[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\n\
 [Entity:Attacker]\n\
 [Entity:Victim]\nVitality.MaxHP=200\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
@@ -104,7 +104,7 @@ fn impact_splash_uses_landing_cell_after_original_target_is_replaced() {
 #[test]
 fn area_damage_hits_a_unit_with_two_leases_once() {
     let ini = "[Counter:Fire]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
 [Entity:Controller]\nCounters=Fire\nEvents=Pulse\n\
 [Entity:Runner]\nLocomotor=Track\nVitality.MaxHP=200\n\
 [SearchArea:BlastArea]\nRadius=8\nLayer=Ground\nSurfaceId=0\nIndexTag=Runner\nSampleFootprints=yes\n\
@@ -425,7 +425,7 @@ fn default_circle_uses_radial_falloff_and_excludes_square_corners() {
 
 #[test]
 fn scattered_ground_projectile_searches_from_its_actual_landing() {
-    let ini = INI.replace("Speed=1", "Speed=1\nScatter=1");
+    let ini = INI.replace("Speed=100", "Speed=100\nScatter=1");
     let compiled = compile_ini("ground-scatter.ini", &ini).unwrap();
     let attacker = compiled.symbols.template("Attacker").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();

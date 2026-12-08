@@ -19,7 +19,7 @@ fn trace(multiplier: u32, workers: usize, mode: u8) -> (Vec<Vec<CellCoord>>, Vec
     let ini = format!(
         "\
 {surface}[Pathfinding]\nFollowingTrailMultiplier={multiplier}\nJamLookaheadHops=10\nDiagonalStepCost=2000\nBlockedNeighborPenalty=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=0.125\nSubCellSlots=3\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=12.5\nSubCellSlots=3\n\
 [Entity:Unit]\nLocomotor=Ground\n"
     );
     let compiled = compile_ini("following-trail.ini", &ini).unwrap();

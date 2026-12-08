@@ -20,7 +20,7 @@ fn terrain(land_type: u8) -> TerrainCell {
 fn large_homogeneous_selection_scans_candidates_once_within_budget() {
     let compiled = compile_ini(
         "formation-line.ini",
-        "[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Walk\n",
+        "[Locomotor:Walk]\nMode=Ground\nSpeed=50\n[Entity:Unit]\nLocomotor=Walk\n",
     )
     .unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
@@ -66,8 +66,8 @@ fn large_homogeneous_selection_scans_candidates_once_within_budget() {
 
 #[test]
 fn flexible_unit_releases_only_water_cell_for_water_only_unit() {
-    let ini = "[Locomotor:Both]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\n\
-        [Locomotor:Water]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\n\
+    let ini = "[Locomotor:Both]\nMode=Ground\nSpeed=50\nSurfaces=Ground|Water\n\
+        [Locomotor:Water]\nMode=Ground\nSpeed=50\nSurfaces=Water\n\
         [Entity:Both]\nLocomotor=Both\n\
         [Entity:Water]\nLocomotor=Water\n";
     let compiled = compile_ini("formation-surfaces.ini", ini).unwrap();
@@ -132,7 +132,7 @@ fn flexible_unit_releases_only_water_cell_for_water_only_unit() {
 fn group_anchor_and_relative_destinations_ignore_selection_order() {
     let compiled = compile_ini(
         "formation-centroid.ini",
-        "[Pathfinding]\nGroupFormation=PreserveOffset\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n",
+        "[Pathfinding]\nGroupFormation=PreserveOffset\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n",
     )
     .unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
@@ -206,7 +206,7 @@ fn gather_compacts_eight_dispersed_units_deterministically() {
     let compiled = compile_ini(
         "s3-gather-eight.ini",
         "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=3\n\
-         [Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n",
+         [Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n",
     )
     .unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
@@ -278,7 +278,7 @@ fn gather_compacts_eight_dispersed_units_deterministically() {
 
 #[test]
 fn blocked_destination_fits_twelve_units_outside_the_first_ring() {
-    let compiled = compile_ini("s3-blocked-twelve.ini", "[Pathfinding]\nGroupFormation=Gather\nCloseEnoughRadius=0\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n[Entity:Wall]\nFootprint=Rect(1,1)\n").unwrap();
+    let compiled = compile_ini("s3-blocked-twelve.ini", "[Pathfinding]\nGroupFormation=Gather\nCloseEnoughRadius=0\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n[Entity:Wall]\nFootprint=Rect(1,1)\n").unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let wall = compiled.symbols.template("Wall").unwrap();
     let world = Arc::new(
@@ -341,7 +341,7 @@ fn blocked_destination_fits_twelve_units_outside_the_first_ring() {
 
 #[test]
 fn blocked_single_cell_corridor_expands_for_twelve_units() {
-    let compiled = compile_ini("s3-blocked-corridor.ini", "[Pathfinding]\nGroupFormation=Gather\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n[Entity:Wall]\nFootprint=Rect(1,1)\n").unwrap();
+    let compiled = compile_ini("s3-blocked-corridor.ini", "[Pathfinding]\nGroupFormation=Gather\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n[Entity:Wall]\nFootprint=Rect(1,1)\n").unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let wall = compiled.symbols.template("Wall").unwrap();
     let world = Arc::new(
@@ -420,7 +420,7 @@ fn blocked_single_cell_corridor_expands_for_twelve_units() {
 
 #[test]
 fn two_units_can_expand_beyond_a_five_by_five_footprint() {
-    let compiled = compile_ini("s3-large-footprint.ini", "[Pathfinding]\nGroupFormation=Gather\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n[Entity:Wall]\nFootprint=Rect(5,5)\n").unwrap();
+    let compiled = compile_ini("s3-large-footprint.ini", "[Pathfinding]\nGroupFormation=Gather\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n[Entity:Wall]\nFootprint=Rect(5,5)\n").unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let wall = compiled.symbols.template("Wall").unwrap();
     let world = Arc::new(
@@ -488,7 +488,7 @@ fn two_units_can_expand_beyond_a_five_by_five_footprint() {
 
 #[test]
 fn six_units_cross_a_single_cell_chokepoint_without_losing_orders() {
-    let compiled = compile_ini("s3-chokepoint-six.ini", "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=6\n[Locomotor:Walk]\nMode=Ground\nSpeed=0.25\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
+    let compiled = compile_ini("s3-chokepoint-six.ini", "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=6\n[Locomotor:Walk]\nMode=Ground\nSpeed=25\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let world = Arc::new(
         StaticMap::from_cells((0..30).map(|x| (coord(x, 0), terrain(0))).collect()).unwrap(),
@@ -537,7 +537,7 @@ fn six_units_cross_a_single_cell_chokepoint_without_losing_orders() {
 
 #[test]
 fn maximum_ray_steps_stop_at_the_map_edge_within_budget() {
-    let compiled = compile_ini("s3-long-ray.ini", "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=65535\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
+    let compiled = compile_ini("s3-long-ray.ini", "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=65535\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let world = Arc::new(
         StaticMap::from_cells((0..12).map(|x| (coord(x, 0), terrain(0))).collect()).unwrap(),
@@ -582,7 +582,7 @@ fn maximum_ray_steps_stop_at_the_map_edge_within_budget() {
 
 #[test]
 fn gather_rejects_an_isolated_ray_cell_and_finds_a_reachable_slot() {
-    let compiled = compile_ini("s3-isolated-ray.ini", "[Pathfinding]\nGroupFormation=Gather\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
+    let compiled = compile_ini("s3-isolated-ray.ini", "[Pathfinding]\nGroupFormation=Gather\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let world = Arc::new(
         StaticMap::from_cells(
@@ -647,7 +647,7 @@ fn gather_rejects_an_isolated_ray_cell_and_finds_a_reachable_slot() {
 
 #[test]
 fn exhausted_ray_prefers_the_same_direction_within_the_nearest_ring() {
-    let compiled = compile_ini("s3-angular-fallback.ini", "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=0\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
+    let compiled = compile_ini("s3-angular-fallback.ini", "[Pathfinding]\nGroupFormation=Gather\nGatherRaySteps=0\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Walk\n").unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let world = Arc::new(
         StaticMap::from_cells(
@@ -697,7 +697,7 @@ fn exhausted_ray_prefers_the_same_direction_within_the_nearest_ring() {
 fn cold_large_map_profile_gather(detour: bool) {
     let mut ini = String::from("[Pathfinding]\nGroupFormation=Gather\n");
     for i in 1..=9 {
-        ini.push_str(&format!("[Locomotor:L{i}]\nMode=Ground\nSpeed=1\nNavClearance={i}\n[Entity:U{i}]\nLocomotor=L{i}\n"));
+        ini.push_str(&format!("[Locomotor:L{i}]\nMode=Ground\nSpeed=100\nNavClearance={i}\n[Entity:U{i}]\nLocomotor=L{i}\n"));
     }
     let compiled = compile_ini("s3-cold-large-zone.ini", &ini).unwrap();
     let template = compiled.symbols.template("U9").unwrap();

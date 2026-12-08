@@ -397,7 +397,7 @@ fn fog_precedes_cloak_detection_for_enemy_targets() {
 #[test]
 fn container_and_attachment_spatial_transitions_update_sight() {
     use crate::topology::TopologyOp;
-    let text = "[FogOfWar]\nEnabled=yes\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Host]\nContainer.Capacity=1\nLocomotor=Track\n[Entity:Child]\nVision.Radius=1\nLocomotor=Track\nAttachment.Offset=Offset3(1,0,0)\n";
+    let text = "[FogOfWar]\nEnabled=yes\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Host]\nContainer.Capacity=1\nLocomotor=Track\n[Entity:Child]\nVision.Radius=1\nLocomotor=Track\nAttachment.Offset=Offset3(1,0,0)\n";
     let compiled = compile_ini("fog", text).unwrap();
     let (host, child) = (
         compiled.symbols.template("Host").unwrap(),

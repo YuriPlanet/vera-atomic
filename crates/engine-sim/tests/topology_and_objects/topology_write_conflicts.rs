@@ -62,7 +62,7 @@ Effects=Eff_SpawnEntity(Bolt)
 [Locomotor:Flight]
 Mode=Ballistic
 Trajectory=Linear
-Speed=1
+Speed=100
 [Event:FlightArrived]
 Event=OnReachTarget
 Effect=Eff_DestroyEntity(Self)

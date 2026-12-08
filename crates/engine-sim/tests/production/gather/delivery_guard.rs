@@ -12,7 +12,7 @@ fn an_earlier_delivery_lifting_the_next_worker_discards_its_queued_delivery() {
     let rules = RULES.replace("Footprint=Rect(2,2)", "Footprint=Offset(0,0)")
         .replace("Eff_TransferCounterScaled(Self,GemCargo,OwnerHouse,Crystal,5)",
             "Eff_TransferCounterScaled(Self,GemCargo,OwnerHouse,Crystal,5),Eff_SearchArea(Self,LiftArea,LiftWorkers)")
-        + "[Locomotor:Throw]\nMode=Ballistic\nSpeed=1\nGravity=0.25\nLifetime=30\n\
+        + "[Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=0.25\nLifetime=30\n\
            [SearchArea:LiftArea]\nRadius=4\nIndexTag=Worker\nMaxTargets=2\n\
            [Effect:LiftWorkers]\nOp=Eff_ApplyImpulse(Target,Self,0,0,2,0,Throw)\n";
     let compiled = compile_ini("delivery-lift.ini", &rules).unwrap();

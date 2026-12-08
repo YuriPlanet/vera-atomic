@@ -6,6 +6,8 @@
 
 `scripts/play.ps1` 默认以 Release 启动 `yr-sandbox`，用于原语回归与单点实验。真人遭遇战手测通过 CnCNet 自选图，按两分钟清单验收，异常用 `F9` 导出现场包。 [双轨启动与五步清单](manual/01-quickstart.md#cncnet-自选图手测)
 
+S3-0c 的移动器 INI 采用红警速度和地面 `ROT` 刻度，旧版 Atomic INI 与预设可按同一公式迁移。 [移动器刻度与迁移](manual/03-movement-and-map.md#locomotor-scales)
+
 ---
 
 ## 1. Mod 创作者纯 INI 说明书（`docs/manual/`）

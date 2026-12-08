@@ -12,6 +12,11 @@ use super::super::typed::{
 };
 use crate::TagId;
 
+const SPEED_SCALE: i64 = 100;
+const MAX_SPEED_RAW: i64 = SPEED_SCALE << 32;
+const MAX_GROUND_TURN_RAW: i64 = 128_i64 << 32;
+const GROUND_TURN_SCALE: i128 = 256;
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum LegacyTrajectory {
     Linear,
@@ -63,21 +68,30 @@ impl Parse for Vector3 {
 pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let section = reader.section;
     let mode = reader.optional("Mode");
-    let speed = reader.optional::<Fixed>("Speed").map(|v| v.0);
+    let speed_raw = reader.optional::<Fixed>("Speed").map(|v| v.0);
+    let speed = speed_raw.map(|value| value / SPEED_SCALE);
     let legacy = reader.optional::<LegacyTrajectory>("Trajectory");
     let height = reader.optional::<Fixed>("Height").map(|v| v.0);
     let flight_time = reader.optional::<u32>("FlightTime").unwrap_or(0);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
     let lifetime = reader.optional::<u32>("Lifetime").unwrap_or(3600);
-    let (ground_turn, vector_turn) =
+    let (ground_turn_raw, vector_turn) =
         if mode == Some(LocomotorMode::Ballistic) || mode == Some(LocomotorMode::Flight) {
             (
-                32768,
+                MAX_GROUND_TURN_RAW,
                 reader.optional::<Fixed>("TurnRate").map_or(0, |v| v.0),
             )
         } else {
-            (reader.optional::<u16>("TurnRate").unwrap_or(32768), 0)
+            (
+                reader
+                    .optional::<Fixed>("TurnRate")
+                    .map_or(MAX_GROUND_TURN_RAW, |v| v.0),
+                0,
+            )
         };
+    let ground_turn = ((i128::from(ground_turn_raw.clamp(0, MAX_GROUND_TURN_RAW))
+        * GROUND_TURN_SCALE)
+        >> 32) as u16;
     let angle = reader
         .optional::<Fixed>("MoveWhileTurningAngle")
         .map_or(0, |v| v.0);
@@ -140,7 +154,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             }
         }
     }
-    let min_speed = reader.optional::<Fixed>("MinSpeed").map_or(0, |v| v.0);
+    let min_speed_raw = reader.optional::<Fixed>("MinSpeed").map_or(0, |v| v.0);
+    let min_speed = min_speed_raw / SPEED_SCALE;
     let acceleration = reader.optional::<Fixed>("Acceleration").map_or(0, |v| v.0);
     let deceleration = reader.optional::<Fixed>("Deceleration").map_or(0, |v| v.0);
     let slowdown_distance = reader
@@ -220,8 +235,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if vector_mode && section.fields.contains_key("SpeedByLand") {
         invalid.push("SpeedByLand requires a ground locomotor");
     }
-    if speed.is_some_and(|v| !(1..=(1_i64 << 32)).contains(&v)) {
-        invalid.push("Speed must be greater than 0 and at most 1");
+    if speed_raw.is_some_and(|v| !(1..=MAX_SPEED_RAW).contains(&v) || v / SPEED_SCALE == 0) {
+        invalid.push("Speed must be greater than 0, at most 100, and resolve to a positive speed");
     }
     if matches!(mode, Some(LocomotorMode::Ground))
         && speed_by_land.iter().any(|factor| {
@@ -247,11 +262,13 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("ground turning fields require a ground locomotor");
     }
-    if ground_turn > 32768 {
-        invalid.push("ground TurnRate must be at most 32768");
+    if !(0..=MAX_GROUND_TURN_RAW).contains(&ground_turn_raw) {
+        invalid.push("ground TurnRate must be between 0 and 128");
     }
-    if min_speed < 0
-        || acceleration < 0
+    if !(0..=MAX_SPEED_RAW).contains(&min_speed_raw) {
+        invalid.push("MinSpeed must be between 0 and 100");
+    }
+    if acceleration < 0
         || !(0..=(1_i64 << 32)).contains(&drag)
         || gravity.is_some_and(|v| v < 0)
         || max_fall_speed < 0
@@ -280,7 +297,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("Vertical and Raise do not use FlightTime or TurnRate");
     }
-    if min_speed > speed.unwrap_or(1_i64 << 32) {
+    if min_speed_raw > speed_raw.unwrap_or(MAX_SPEED_RAW) {
         invalid.push("MinSpeed must not exceed Speed");
     }
     if !(0..=(64_i64 << 32)).contains(&scatter)

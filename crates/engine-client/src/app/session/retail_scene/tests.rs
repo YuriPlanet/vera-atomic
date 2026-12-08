@@ -195,7 +195,7 @@ fn selected_wall_and_tree_require_ground_occupying_templates() {
         let original = format!("[Entity:{template}]\n");
         let replacement = format!("[Entity:{template}]\nLocomotor=Air\n");
         let input = format!(
-            "{}\n[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nGravity=0.5\n",
+            "{}\n[Locomotor:Air]\nMode=Flight\nSpeed=50\nGravity=0.5\n",
             RULES.replace(&original, &replacement)
         );
         let rules = RuleLayerFile::new("rules.ini".into(), input);
@@ -441,7 +441,7 @@ fn configured_land_and_water_crates_preserve_independent_resource_layer() {
     let flying = RuleLayerFile::new(
         "bad.ini".into(),
         format!(
-            "{}\n[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nGravity=0.5\n",
+            "{}\n[Locomotor:Air]\nMode=Flight\nSpeed=50\nGravity=0.5\n",
             rule_text.replace(
                 "[Entity:LandBox]\nOccupiesCell=no",
                 "[Entity:LandBox]\nOccupiesCell=no\nLocomotor=Air"

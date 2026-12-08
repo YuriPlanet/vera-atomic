@@ -321,7 +321,7 @@ fn no_ground_effect_does_not_fire_or_consume_cooldown() {
 #[test]
 fn ground_selection_skips_empty_direct_area_and_sequence_slots() {
     let rules = "[Entity:Shooter]\nAbilities=DirectFire,AreaFire,SequenceFire,AreaSpawnFire,BlastFire\n\
-[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=FlightArrived,FlightTimeout\n\
 [Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
@@ -386,7 +386,7 @@ fn ground_sequence_splash_and_projectile_are_real_shots_without_victims() {
 [Effect:BlastHit]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n\
 [Effect:BlastHit40]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n",
     );
-    let projectile = RULES.replace("Effects=Eff_DealDamage(Target,20)", "Effects=Eff_SpawnEntity(Shot)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n[Entity:Shot]\nLocomotor=Shell\nEvents=FlightArrived,FlightTimeout\n[Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n");
+    let projectile = RULES.replace("Effects=Eff_DealDamage(Target,20)", "Effects=Eff_SpawnEntity(Shot)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\n[Entity:Shot]\nLocomotor=Shell\nEvents=FlightArrived,FlightTimeout\n[Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n");
     for (rules, launches) in [(blast, false), (set, false), (projectile, true)] {
         let (mut sim, symbols) = setup(&rules);
         sim.set_presentation_enabled(true);

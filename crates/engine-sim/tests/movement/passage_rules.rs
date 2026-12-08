@@ -25,7 +25,7 @@ fn gate_scenario(behavior: &str) -> (Sim, Vec<engine_sim::EntityId>, engine_sche
         "Eff_AddCounter(CasterHouse,Touches,1)"
     };
     let ini = format!(
-        "[Counter:Touches]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Pathfinding]\nPassageRules=Rule(Any,Gate,Ally,Any,Prospective(1))\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Track\n{events}[Entity:Gate]\n[Event:Open]\nEvent=OnContact\nEffect={effect}\n"
+        "[Counter:Touches]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Pathfinding]\nPassageRules=Rule(Any,Gate,Ally,Any,Prospective(1))\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Mover]\nLocomotor=Track\n{events}[Entity:Gate]\n[Event:Open]\nEvent=OnContact\nEffect={effect}\n"
     );
     let compiled = compile_ini("allied-gate.ini", &ini).unwrap();
     let touches = compiled.symbols.counter("Touches").unwrap();
@@ -112,7 +112,7 @@ fn prospective_allied_gate_requires_contact_and_real_lease_clearance() {
 
 #[test]
 fn block_on_nonexclusive_object_projects_to_reachable_surface_cell() {
-    let ini = "[Pathfinding]\nUnreachableGoal=Project\nPassageRules=Rule(Any,Blocker,Self,Any,Block)\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=5,0\nTo=5,0\nHeight=2\nLandType=Clear\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Track\n[Entity:Blocker]\nOccupiesCell=no\n";
+    let ini = "[Pathfinding]\nUnreachableGoal=Project\nPassageRules=Rule(Any,Blocker,Self,Any,Block)\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=5,0\nTo=5,0\nHeight=2\nLandType=Clear\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Mover]\nLocomotor=Track\n[Entity:Blocker]\nOccupiesCell=no\n";
     let compiled = compile_ini("project-past-block.ini", ini).unwrap();
     let terrain = TerrainCell {
         height: 0,
@@ -236,7 +236,7 @@ fn newly_matching_block_stops_nonexclusive_teleport_and_ground_motion() {
                 ("", false)
             };
             let ini = format!(
-                "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n[Locomotor:Move]\nMode={mode}\nSpeed=0.25\n[Status:Hold]\nModifiers=MoveSpeed(0)\n[Entity:Mover]\nOccupiesCell=no\nLocomotor=Move\nCounters=Switch\n{mover_events}[Entity:Gate]\n{gate_occupancy}Counters=Switch\nEvents=Close\n[Event:Hold]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Hold)\n[Event:Release]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Hold)\n[Event:Close]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Blocked,true)\n"
+                "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n[Locomotor:Move]\nMode={mode}\nSpeed=25\n[Status:Hold]\nModifiers=MoveSpeed(0)\n[Entity:Mover]\nOccupiesCell=no\nLocomotor=Move\nCounters=Switch\n{mover_events}[Entity:Gate]\n{gate_occupancy}Counters=Switch\nEvents=Close\n[Event:Hold]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Hold)\n[Event:Release]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Hold)\n[Event:Close]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Blocked,true)\n"
             );
             let compiled = compile_ini("entry-block.ini", &ini).unwrap();
             let switch = compiled.symbols.counter("Switch").unwrap();
@@ -318,7 +318,7 @@ fn newly_matching_block_stops_nonexclusive_teleport_and_ground_motion() {
 
 #[test]
 fn mixed_outside_permissions_assign_only_reachable_legal_cells_atomically() {
-    let ini = "[Tag:Explorer]\n[Pathfinding]\nOutsidePlayableTag=Explorer\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Scout]\nTags=Explorer\nLocomotor=Track\n[Entity:Ordinary]\nLocomotor=Track\n";
+    let ini = "[Tag:Explorer]\n[Pathfinding]\nOutsidePlayableTag=Explorer\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Scout]\nTags=Explorer\nLocomotor=Track\n[Entity:Ordinary]\nLocomotor=Track\n";
     let compiled = compile_ini("outside-formation.ini", ini).unwrap();
     let terrain = TerrainCell {
         height: 0,
@@ -400,7 +400,7 @@ fn mixed_outside_permissions_assign_only_reachable_legal_cells_atomically() {
 
 #[test]
 fn prospective_enemy_wall_is_removed_by_authored_contact_effect() {
-    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Wall,Enemy,Any,Prospective(3))\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Track\nEvents=Break\n[Entity:Wall]\nBlueprint=yes\nFootprint=Rect(1,1)\n[Event:Break]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Wall,Enemy,Any,Prospective(3))\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Mover]\nLocomotor=Track\nEvents=Break\n[Entity:Wall]\nBlueprint=yes\nFootprint=Rect(1,1)\n[Event:Break]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
     let compiled = compile_ini("prospective-wall.ini", ini).unwrap();
     let terrain = TerrainCell {
         height: 0,
@@ -463,7 +463,7 @@ fn prospective_enemy_wall_is_removed_by_authored_contact_effect() {
 
 #[test]
 fn hidden_hostile_authored_cost_selects_a_real_detour() {
-    let ini = "[Tag:Cloaked]\n[Tag:Detector]\n[Pathfinding]\nOrthogonalStepCost=1000\nDiagonalStepCost=2000\nBlockedNeighborPenalty=0\nEnemyOccupiedCost=1\nPassageRules=Rule(Any,Enemy,Enemy,Hidden,Cost(1000))\n[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Track\n[Entity:Enemy]\nLocomotor=Track\nTags=Cloaked\nVisibility.HiddenTag=Cloaked\nVisibility.DetectorTag=Detector\n[Entity:Sensor]\nTags=Detector\nVisibility.DetectorArea=Detection\n[SearchArea:Detection]\nRadius=8\n";
+    let ini = "[Tag:Cloaked]\n[Tag:Detector]\n[Pathfinding]\nOrthogonalStepCost=1000\nDiagonalStepCost=2000\nBlockedNeighborPenalty=0\nEnemyOccupiedCost=1\nPassageRules=Rule(Any,Enemy,Enemy,Hidden,Cost(1000))\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Mover]\nLocomotor=Track\n[Entity:Enemy]\nLocomotor=Track\nTags=Cloaked\nVisibility.HiddenTag=Cloaked\nVisibility.DetectorTag=Detector\n[Entity:Sensor]\nTags=Detector\nVisibility.DetectorArea=Detection\n[SearchArea:Detection]\nRadius=8\n";
     let compiled = compile_ini("hidden-cost.ini", ini).unwrap();
     let terrain = TerrainCell {
         height: 0,

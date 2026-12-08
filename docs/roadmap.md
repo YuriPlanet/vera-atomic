@@ -1,6 +1,12 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V40 / State Hash V52 / Replay V52**（S3-0b） · 更新于 2026 年 12 月 8 日。
+> **规则与回放格式** · **Rules V40 / State Hash V52 / Replay V52**（S3-0c 沿用） · 更新于 2026 年 12 月 8 日。
+
+## S3-0c 移动器速度与地面转向刻度
+
+- `Speed` 和 `MinSpeed` 按每 100 点对应每逻辑帧 1 格换算。地面和瞬移 `TurnRate` 按每点对应每帧 1/256 圈换算，默认 128。飞行和弹道的 `TurnRate` 继续使用 0 至 1 的系数。转换在 Rules 编译阶段进行，运行时沿用 V40 / V52 / V52。 [移动器刻度与迁移](manual/03-movement-and-map.md#locomotor-scales)
+- `skirmish-pack` 的履带车使用 `Speed=6`、`TurnRate=7`，步兵使用 `Speed=4.5`。履带车在同一直线路径的最后一格用 56 个逻辑步，54 步的帧前速度比例在制动下限。代表性的 45° 活动弧同档最长 3 帧。既有黄金用例按精确比例迁移。
+- `yr-sandbox` 和混战、迷雾规模场景的三份 `RuntimeRules` 编译包逐字节匹配 S3-0b。沙盒的 10 帧录像以及 `movement-lifecycle`、`combat` 各 500 帧的黄金录像也逐字节匹配，新构建可直接验证三份旧录像。
 
 ## S3-0b 载具行驶、朝向与接地
 

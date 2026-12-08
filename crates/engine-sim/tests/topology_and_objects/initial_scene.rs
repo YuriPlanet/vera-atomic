@@ -61,7 +61,7 @@ fn position(c: CellCoord) -> Position {
 const LAYER_RULES: &str = "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=4,2\nHeight=2\nLandType=Clear\n\
 [Counter:Contacts]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=1\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
 [Entity:Unit]\nLocomotor=Ground\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Contacts,1),Eff_DestroyEntity(Self)\n";
@@ -205,8 +205,8 @@ fn contacts_are_filtered_by_surface_with_positive_control() {
 #[test]
 fn shared_leases_are_independent_per_surface_and_release_exact_slot() {
     let rules = LAYER_RULES.replace(
-        "[Locomotor:Ground]\nMode=Ground\nSpeed=1",
-        "[Locomotor:Ground]\nMode=Ground\nSpeed=1\nSubCellSlots=3",
+        "[Locomotor:Ground]\nMode=Ground\nSpeed=100",
+        "[Locomotor:Ground]\nMode=Ground\nSpeed=100\nSubCellSlots=3",
     );
     let compiled = compile_ini("layered-subcells.ini", &rules).unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
@@ -420,7 +420,7 @@ fn setup_and_scene_conflicts_report_the_scene_index() {
 
 #[test]
 fn stationary_aircraft_preserves_initial_heading_and_does_not_claim_ground() {
-    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n[Entity:Ground]\n";
+    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n[Entity:Ground]\n";
     let compiled = compile_ini("initial-air.ini", ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
     let ground = compiled.symbols.template("Ground").unwrap();
@@ -448,7 +448,7 @@ fn stationary_aircraft_preserves_initial_heading_and_does_not_claim_ground() {
 
 #[test]
 fn stationary_aircraft_keeps_diagonal_and_arbitrary_scene_headings() {
-    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n";
+    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n";
     let compiled = compile_ini("initial-air-headings.ini", ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
     for facing in [8192_u16, 12345, 40000, 60000] {
@@ -474,7 +474,7 @@ fn stationary_aircraft_keeps_diagonal_and_arbitrary_scene_headings() {
 
 #[test]
 fn aircraft_initialization_preserves_world_relative_launch_velocity() {
-    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nMinSpeed=0.25\nPreferredHeight=2\nLiftRate=0.5\nLaunchVelocity=Vector3(0.25,0,0)\n[Entity:Plane]\nLocomotor=Air\n";
+    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=25\nPreferredHeight=2\nLiftRate=0.5\nLaunchVelocity=Vector3(0.25,0,0)\n[Entity:Plane]\nLocomotor=Air\n";
     let compiled = compile_ini("initial-air-moving.ini", ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
     let scene = InitialScene {

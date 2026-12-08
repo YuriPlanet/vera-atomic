@@ -11,7 +11,7 @@ fn produce(
     rally: &str,
     destination: Option<CellCoord>,
 ) -> (Sim, engine_sim::EntityId, engine_schema::TagId) {
-    produce_with_locomotor(rally, destination, "Mode=Ground\nSpeed=1")
+    produce_with_locomotor(rally, destination, "Mode=Ground\nSpeed=100")
 }
 
 fn produce_with_locomotor(
@@ -119,7 +119,7 @@ fn flight_ejection_commits_buff_and_reaches_rally_above_ground() {
     let (mut sim, child, buff) = produce_with_locomotor(
         "RallyOffset=Offset(3,0)",
         None,
-        "Mode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5",
+        "Mode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5",
     );
     assert!(sim.has_tag(ScopeTarget::Entity(child), buff));
     for _ in 0..20 {
@@ -141,7 +141,7 @@ fn flight_invalid_rally_rolls_back_other_ejection_writes() {
     let (sim, child, buff) = produce_with_locomotor(
         "RallyOffset=Offset(64,0)",
         None,
-        "Mode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5",
+        "Mode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5",
     );
     assert!(!sim.has_tag(ScopeTarget::Entity(child), buff));
     assert_eq!(
@@ -219,7 +219,7 @@ fn explicit_rally_replaces_authored_offset_for_both_queue_scopes() {
 fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
     let rules = "\
         [Tag:Buff]\n[Entity:Factory]\nAbilities=Build\nBlueprint=yes\nFootprint=Offset(0,0),Offset(-64,-64)\n\
-        [Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Child]\nLocomotor=Track\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Child]\nLocomotor=Track\n\
         [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(64,64)\nRallyOffset=Offset(-64,-64)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity=Child\n\
         EjectEffect=Eff_PlaceBlueprint(Source),Eff_SetTag(Child,Buff,true),Eff_MoveTo(Child,RallyPoint)\n";

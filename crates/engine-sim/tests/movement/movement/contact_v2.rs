@@ -174,7 +174,7 @@ fn teleport_destination_never_overlaps_a_multi_cell_footprint() {
 }
 
 fn mixed_teleport_walk_reservation(first_is_teleport: bool) {
-    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Locomotor:Walk]\nMode=Ground\nSpeed=1\n\
+    let ini = "[Locomotor:Warp]\nMode=Teleport\n[Locomotor:Walk]\nMode=Ground\nSpeed=100\n\
         [Entity:Warp]\nLocomotor=Warp\n\
         [Entity:Walker]\nLocomotor=Walk\n";
     let compiled = compile_ini("teleport-walk-conflict.ini", ini).unwrap();
@@ -258,7 +258,7 @@ fn walk_before_teleport_wins_the_shared_destination() {
 const CONTACT: &str = "\
 [Pathfinding]\nPassageRules=FILTER Rule(Mover,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Tag:Immune]\n\
 [Counter:Hits]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=1\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
 [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
 [Entity:Victim]\nTags=Crushable\n\
 [Event:Touch]\nEvent=OnContact\nEffect=ACTION\n";

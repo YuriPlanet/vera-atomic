@@ -10,8 +10,8 @@ use engine_schema::compile_ini;
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
 
-const RULES: &str = "[Locomotor:Narrow]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\nNavClearance=1\n\
-[Locomotor:Wide]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\nNavClearance=2\n\
+const RULES: &str = "[Locomotor:Narrow]\nMode=Ground\nSpeed=50\nSurfaces=Water\nNavClearance=1\n\
+[Locomotor:Wide]\nMode=Ground\nSpeed=50\nSurfaces=Water\nNavClearance=2\n\
 [Entity:Narrow]\nLocomotor=Narrow\n[Entity:Wide]\nLocomotor=Wide\n";
 const MAP: &str = "[Case]\nName=clearance\nInput=WireMove\nSeed=5062274\nReferenceTickMs=66\nWidth=14\nHeight=11\nFrames=300\n\
 Terrain=Water,0,0,2,0,2|Water,0,0,3,0,13|Water,0,0,4,0,2|Water,0,0,5,0,2|Water,0,0,6,0,13|Water,0,0,7,0,13|Water,0,0,8,0,2|Water,0,0,2,10,13|Water,0,0,4,10,13|Water,0,0,5,10,13|Water,0,0,8,10,13\nBuildings=\nWalls=\n";

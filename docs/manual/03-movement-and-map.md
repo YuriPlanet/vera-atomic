@@ -8,13 +8,19 @@ VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomot
 
 ## 1. `[Locomotor:名称]` 地面与瞬移模式
 
+<a id="locomotor-scales"></a>
+
+`Speed` 和 `MinSpeed` 使用红警速度刻度，`100` 对应每个逻辑帧 1 格。非向量模式的 `TurnRate` 使用 `ROT` 刻度，`1` 对应每帧 1/256 圈。三个字段均支持小数。旧 Atomic INI 与预设中，`Speed`、`MinSpeed` 乘以 100，地面与瞬移 `TurnRate` 除以 256。旧 `PresetPack` 含待编译的字段，请迁移预设 INI 后重新导出。已编译的 `RuntimeRules` 保留运行时定点刻度。飞行和弹道的 `TurnRate`、以格为单位的 `SlowdownDistance` 和 `CornerArcRadius` 沿用原刻度。
+
+编译后的 `Speed` 至少为一个 Q32.32 最小单位，低于该精度时会报错。地面和瞬移的 `TurnRate` 乘以 256 后向下取整。
+
 ### 最小可运行示例
 
 ```ini
 [Locomotor:Loco_Tank]
 Mode=Ground
-Speed=0.05859375
-TurnRate=1280
+Speed=6
+TurnRate=5
 MoveWhileTurningAngle=60
 CornerSpeedFactor=0.75
 CarryOverResidual=true
@@ -31,11 +37,11 @@ DownhillSpeedFactor=1.2
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `Mode` | `Ground` / `Teleport` | 必填 | `Ground` 使用格网寻路；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
-| `Speed` | `(0, 1]` 格/帧 | `1` | 地面每帧基准速度 |
+| `Speed` | `(0, 100]` | `100` | 基准速度，`100` 对应 1 格/帧 |
 | `Surfaces` | `Ground \| Water \| Air` 组合 | 地面 `Ground`；飞行/弹道 `Air` | 允许通行的地面/水体表面掩码 |
-| `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名：`Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。**`0` 表示禁入**；编译器强制检查所有 `Speed × SpeedByLand <= 1` |
+| `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`0` 表示禁入，地材倍率下的速度最多为 1 格/帧 |
 | `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32 | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
-| `TurnRate` | `0..32768`（地面整数） | `32768` | 每帧最大转角（整圈 = `65536`；`32768` = 瞬转） |
+| `TurnRate` | `[0, 128]` | `128` | 每帧最大转角，`1` 对应 1/256 圈，`128` 可瞬转 |
 | `MoveWhileTurningAngle` | `0..180`（度） | `0` | 偏角不超过该值时允许边转向边推进 |
 | `CornerSpeedFactor` | `(0, 1]` | `1` | 偏角内边转边走时的速度倍率 |
 | `CornerArc` | `None` / `CellArc` / `TwoCellArc` | `None` | 地面独占格的过弯策略。`CellArc` 在转折格内接入两侧直线，`TwoCellArc` 前瞻下一格并在空间受限时回退到格内曲线 |
@@ -153,7 +159,7 @@ PassageRules=Rule(Any,AlliedGate,Ally,Any,Prospective(1)),Rule(Any,WallTag,Any,A
 PassageRules=Rule(Crusher,Crushable,Enemy,Any,Prospective(1))
 [Locomotor:TankMove]
 Mode=Ground
-Speed=1
+Speed=100
 [Entity:Tank]
 Tags=Crusher
 Locomotor=TankMove
@@ -184,7 +190,7 @@ Scatter=0.25
 
 [Locomotor:HoverGunship]
 Mode=Flight
-Speed=0.35
+Speed=35
 MinSpeed=0
 TurnRate=0.25
 PreferredHeight=2
@@ -196,8 +202,8 @@ CirclingRadius=4
 
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `Speed` / `MinSpeed` | `(0, 1]` / `>=0`（且 `<= Speed`） | `1` / `0` | 推进速度与最小速度下限（格/帧） |
-| `TurnRate` | `0..1`（浮点/定点，切向步长） | `0` | 向量模式下为 `0..1`（`0` = 立即转向），**与地面模式的整数 0..32768 不同** |
+| `Speed` / `MinSpeed` | `(0, 100]` / `[0, 100]`（且 `<= Speed`） | `100` / `0` | 推进速度和下限，`100` 对应 1 格/帧 |
+| `TurnRate` | `[0, 1]` | `0` | 归一化切向步长，`0` 表示立即转向 |
 | `Acceleration` / `Drag` / `Gravity` | `>=0` / `0..1` / `>=0` | `0` / `0` / `0` | 加速、阻尼比例、向下重力（每帧每格） |
 | `MaxFallSpeed` | `>=0` | 最大定点 | 垂直下落上限 |
 | `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度；同时设 `MinSpeed=0, LiftRate>0, PreferredHeight>0` 为贴地悬停模式 |

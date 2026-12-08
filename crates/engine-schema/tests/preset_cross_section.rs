@@ -11,12 +11,12 @@ const DRIVE: &str = "\
 
 #[test]
 fn scalar_defaults_and_explicit_overrides_work_on_locomotors() {
-    let preset = format!("{DRIVE}[Locomotor:Walk]\n@Preset=Drive(0.5)\n");
+    let preset = format!("{DRIVE}[Locomotor:Walk]\n@Preset=Drive(50)\n");
     let expanded = compile_ini("preset.ini", &preset).unwrap();
-    let direct = compile_ini("direct.ini", "[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n").unwrap();
+    let direct = compile_ini("direct.ini", "[Locomotor:Walk]\nMode=Ground\nSpeed=50\n").unwrap();
     assert_eq!(expanded.rules, direct.rules);
-    let overridden = format!("{DRIVE}[Locomotor:Walk]\n@Preset=Drive(0.5)\nSpeed=0.25\n");
-    let direct = compile_ini("direct.ini", "[Locomotor:Walk]\nMode=Ground\nSpeed=0.25\n").unwrap();
+    let overridden = format!("{DRIVE}[Locomotor:Walk]\n@Preset=Drive(50)\nSpeed=25\n");
+    let direct = compile_ini("direct.ini", "[Locomotor:Walk]\nMode=Ground\nSpeed=25\n").unwrap();
     assert_eq!(
         compile_ini("preset.ini", &overridden).unwrap().rules,
         direct.rules
@@ -109,13 +109,13 @@ fn compat_and_preset_use_true_layer_priority_even_with_equal_source_names() {
             },
         ])
     };
-    let old = "[Locomotor:Walk]\nOldSpeed=0.25\n";
-    let new = "[Locomotor:Walk]\n@Preset=Drive(0.5)\n";
-    let half = compile_ini("direct", "[Locomotor:Walk]\nMode=Ground\nSpeed=0.5\n").unwrap();
-    let quarter = compile_ini("direct", "[Locomotor:Walk]\nMode=Ground\nSpeed=0.25\n").unwrap();
+    let old = "[Locomotor:Walk]\nOldSpeed=25\n";
+    let new = "[Locomotor:Walk]\n@Preset=Drive(50)\n";
+    let half = compile_ini("direct", "[Locomotor:Walk]\nMode=Ground\nSpeed=50\n").unwrap();
+    let quarter = compile_ini("direct", "[Locomotor:Walk]\nMode=Ground\nSpeed=25\n").unwrap();
     assert_eq!(run(old, new).unwrap().rules, half.rules);
     assert_eq!(run(new, old).unwrap().rules, quarter.rules);
-    let same = "[Locomotor:Walk]\nOldSpeed=0.25\n@Preset=Drive(0.5)\n";
+    let same = "[Locomotor:Walk]\nOldSpeed=25\n@Preset=Drive(50)\n";
     let errors = run(same, "").unwrap_err();
     assert!(
         errors.iter().any(|e| e.source == "same-name"
@@ -137,11 +137,11 @@ fn latest_compat_parameter_layer_decides_the_group() {
         },
         IniLayer {
             name: "base",
-            text: "[Locomotor:L]\nOldSpeed=0.25\n",
+            text: "[Locomotor:L]\nOldSpeed=25\n",
         },
         IniLayer {
             name: "middle",
-            text: "[Locomotor:L]\n@Preset=Drive(0.5)\n",
+            text: "[Locomotor:L]\n@Preset=Drive(50)\n",
         },
         IniLayer {
             name: "overlay",
@@ -149,10 +149,10 @@ fn latest_compat_parameter_layer_decides_the_group() {
         },
     ];
     let actual = compile_layers(&layers).unwrap();
-    let expected = compile_ini("expected", "[Locomotor:L]\nMode=Ground\nSpeed=0.25\n").unwrap();
+    let expected = compile_ini("expected", "[Locomotor:L]\nMode=Ground\nSpeed=25\n").unwrap();
     assert_eq!(actual.rules, expected.rules);
     let mut conflict = layers;
-    conflict[3].text = "[Locomotor:L]\nOldMode=Ground\n@Preset=Drive(0.5)\n";
+    conflict[3].text = "[Locomotor:L]\nOldMode=Ground\n@Preset=Drive(50)\n";
     let errors = compile_layers(&conflict).unwrap_err();
     assert!(errors.iter().any(|error| error.source == "overlay"
         && error.line == 2

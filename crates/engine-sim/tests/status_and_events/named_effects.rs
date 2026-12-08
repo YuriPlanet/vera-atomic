@@ -412,7 +412,7 @@ fn weapon_sequence_retries_when_its_first_set_cannot_fit_entity_capacity() {
 
     let ini = "[Tag:Marked]\n[Entity:Shooter]\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\n[Entity:Scenery]\n\
-[Entity:Bolt]\nLocomotor=Flight\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Entity:Bolt]\nLocomotor=Flight\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=100\n\
 [Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [SearchArea:Acquisition]\nRadius=1\n\
@@ -469,7 +469,7 @@ fn weapon_sequence_retries_when_its_first_set_cannot_fit_entity_capacity() {
 fn newly_launched_projectile_validates_status_after_the_entire_bucket_commits() {
     let ini = "[Counter:Ready]\nScope=Global\nMin=0\nMax=1\nInitial=0\n\
 [Entity:Shooter]\nAbilities=Fire\n[Entity:Victim]\nVitality.MaxHP=100\n\
-[Entity:Bolt]\nLocomotor=Flight\nStatuses=Mounted\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Entity:Bolt]\nLocomotor=Flight\nStatuses=Mounted\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=100\n\
 [Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [Status:Mounted]\nRemoveValidator=Keep\n[Condition:Keep]\nOp=Cond_CounterGTE(Global,Ready,1)\n\

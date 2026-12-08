@@ -209,7 +209,7 @@ Vitality.MaxHP=100
 Events=FlightArrived,FlightTimeout
 [Locomotor:Flight]
 Mode=Ballistic
-Speed=1
+Speed=100
 [Event:FlightArrived]
 Event=OnReachTarget
 Effect=Eff_DestroyEntity(Self)

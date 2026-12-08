@@ -34,7 +34,7 @@ fn diagonal_distance_is_bounded_by_authored_speed() {
 fn turn_rate_updates_facing_before_motion() {
     let rules = compile_ini(
         "turn.ini",
-        "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nTurnRate=4096\n[Entity:Tank]\nLocomotor=T\n",
+        "[Locomotor:T]\nMode=Ground\nSpeed=50\nTurnRate=16\n[Entity:Tank]\nLocomotor=T\n",
     )
     .unwrap()
     .rules;
@@ -67,7 +67,7 @@ fn turn_rate_updates_facing_before_motion() {
 
 #[test]
 fn occupied_corner_after_reservation_returns_to_anchor_and_replans() {
-    let rules = compile_ini("corner.ini", "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=0.25\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
+    let rules = compile_ini("corner.ini", "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=25\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
     let mut sim = Sim::try_new_on_map(
         rules,
         vec![HouseSetup {
@@ -98,7 +98,7 @@ fn occupied_corner_after_reservation_returns_to_anchor_and_replans() {
 
 #[test]
 fn off_axis_direct_motion_is_normalized_and_replans_around_new_blocker() {
-    let compiled = compile_ini("off-axis-ray.ini", "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=0.5\n[Entity:Tank]\nLocomotor=T\n").unwrap();
+    let compiled = compile_ini("off-axis-ray.ini", "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=50\n[Entity:Tank]\nLocomotor=T\n").unwrap();
     let setup = || {
         Sim::try_new_on_map(
             compiled.rules.clone(),
@@ -142,7 +142,7 @@ fn off_axis_direct_motion_is_normalized_and_replans_around_new_blocker() {
 fn direct_ray_blocker_replans_from_actual_position_without_recentering() {
     let rules = compile_ini(
         "direct-blocker.ini",
-        "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=0.25\n[Entity:Tank]\nLocomotor=T\n",
+        "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=25\n[Entity:Tank]\nLocomotor=T\n",
     )
     .unwrap()
     .rules;
@@ -185,7 +185,7 @@ fn direct_ray_blocker_replans_from_actual_position_without_recentering() {
 #[test]
 fn direct_motion_emits_each_entered_cell_in_a_two_face_step() {
     let input = "[Pathfinding]\nPathSmoothing=DirectRay\n[Counter:Entries]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
-[Locomotor:T]\nMode=Ground\nSpeed=1\n\
+[Locomotor:T]\nMode=Ground\nSpeed=100\n\
 [Entity:Tank]\nLocomotor=T\nCounters=Entries\nEvents=Entry\n\
 [Event:Entry]\nEvent=OnCellEntered\nEffect=Eff_AddCounter(Self,Entries,1)\n";
     let compiled = compile_ini("two-face.ini", input).unwrap();
@@ -222,8 +222,8 @@ fn direct_motion_emits_each_entered_cell_in_a_two_face_step() {
 #[test]
 fn paused_path_requests_do_not_starve_later_units() {
     let input = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:G]\nMode=Ground\nSpeed=0.5\n\
-[Locomotor:W]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\n\
+[Locomotor:G]\nMode=Ground\nSpeed=50\n\
+[Locomotor:W]\nMode=Ground\nSpeed=50\nSurfaces=Water\n\
 [Status:Water]\nOverrideLocomotor=W\n\
 [Event:Change]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,Water)\n\
 [Entity:Tank]\nLocomotor=G\nCounters=Switch\nEvents=Change\n";
@@ -277,8 +277,8 @@ fn paused_path_requests_do_not_starve_later_units() {
 #[test]
 fn surface_override_pauses_reserved_ground_step_and_resumes() {
     let input = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:G]\nMode=Ground\nSpeed=0.25\n\
-[Locomotor:W]\nMode=Ground\nSpeed=0.25\nSurfaces=Water\n\
+[Locomotor:G]\nMode=Ground\nSpeed=25\n\
+[Locomotor:W]\nMode=Ground\nSpeed=25\nSurfaces=Water\n\
 [Status:Water]\nOverrideLocomotor=W\n\
 [Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Water)\n\
 [Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Water)\n\
@@ -348,9 +348,9 @@ fn surface_override_pauses_reserved_ground_step_and_resumes() {
 
 #[test]
 fn authored_surfaces_control_spawn_and_crossing() {
-    let input = "[Locomotor:Ground]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground\n\
-[Locomotor:Water]\nMode=Ground\nSpeed=0.5\nSurfaces=Water\n\
-[Locomotor:Both]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\n\
+    let input = "[Locomotor:Ground]\nMode=Ground\nSpeed=50\nSurfaces=Ground\n\
+[Locomotor:Water]\nMode=Ground\nSpeed=50\nSurfaces=Water\n\
+[Locomotor:Both]\nMode=Ground\nSpeed=50\nSurfaces=Ground|Water\n\
 [Entity:Ground]\nLocomotor=Ground\n\
 [Entity:Water]\nLocomotor=Water\n\
 [Entity:Both]\nLocomotor=Both\n";
@@ -427,7 +427,7 @@ fn authored_surfaces_control_spawn_and_crossing() {
 
 #[test]
 fn road_multiplier_changes_runtime_speed() {
-    let input = "[Locomotor:T]\nMode=Ground\nSpeed=0.25\nSpeedByLand=Road(2)\n\
+    let input = "[Locomotor:T]\nMode=Ground\nSpeed=25\nSpeedByLand=Road(2)\n\
 [Entity:Tank]\nLocomotor=T\n";
     let compiled = compile_ini("road-speed.ini", input).unwrap();
     let cells = (0..2)
@@ -476,7 +476,7 @@ fn road_multiplier_changes_runtime_speed() {
 
 #[test]
 fn zero_land_speed_rejects_spawn_instead_of_stranding_a_unit() {
-    let input = "[Locomotor:T]\nMode=Ground\nSpeed=0.5\nSpeedByLand=Clear(0)\n\
+    let input = "[Locomotor:T]\nMode=Ground\nSpeed=50\nSpeedByLand=Clear(0)\n\
 [Entity:Tank]\nLocomotor=T\n";
     let compiled = compile_ini("zero-land-speed.ini", input).unwrap();
     let mut sim = Sim::try_new_on_map(
@@ -497,9 +497,9 @@ fn zero_land_speed_rejects_spawn_instead_of_stranding_a_unit() {
 #[test]
 fn incompatible_override_releases_the_unoccupied_reservation_on_both_sides() {
     let input = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Both]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground|Water\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground\n\
-[Locomotor:Water]\nMode=Ground\nSpeed=0.25\nSurfaces=Water\n\
+[Locomotor:Both]\nMode=Ground\nSpeed=25\nSurfaces=Ground|Water\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=25\nSurfaces=Ground\n\
+[Locomotor:Water]\nMode=Ground\nSpeed=25\nSurfaces=Water\n\
 [Status:GroundOnly]\nOverrideLocomotor=Ground\n\
 [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,GroundOnly)\n\
 [Entity:Amphibian]\nLocomotor=Both\nCounters=Switch\nEvents=Switch\n\
@@ -582,7 +582,7 @@ fn incompatible_override_releases_the_unoccupied_reservation_on_both_sides() {
 fn reissued_move_recenters_before_reserving_an_octile_step() {
     let compiled = compile_ini(
         "reissue-off-center.ini",
-        "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=0.375\n[Entity:Tank]\nLocomotor=T\n",
+        "[Pathfinding]\nPathSmoothing=DirectRay\n[Locomotor:T]\nMode=Ground\nSpeed=37.5\n[Entity:Tank]\nLocomotor=T\n",
     )
     .unwrap();
     let mut sim = Sim::try_new_on_map(
@@ -630,8 +630,8 @@ fn reissued_move_recenters_before_reserving_an_octile_step() {
 #[test]
 fn same_profile_status_replacement_does_not_pause_or_reset_a_water_step() {
     let input = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground\n\
-[Locomotor:Both]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground|Water\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=25\nSurfaces=Ground\n\
+[Locomotor:Both]\nMode=Ground\nSpeed=25\nSurfaces=Ground|Water\n\
 [Status:Old]\nOverrideLocomotor=Both\n[Status:New]\nOverrideLocomotor=Both\n\
 [Event:Swap]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Old),Eff_ApplyStatus(Self,New)\n\
 [Entity:Tank]\nLocomotor=Ground\nCounters=Switch\nStatuses=Old\nEvents=Swap\n";
@@ -707,8 +707,8 @@ fn same_profile_status_replacement_does_not_pause_or_reset_a_water_step() {
 #[test]
 fn inactive_replacement_cannot_keep_the_removed_profile() {
     let input = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground\n\
-[Locomotor:Both]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground|Water\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=25\nSurfaces=Ground\n\
+[Locomotor:Both]\nMode=Ground\nSpeed=25\nSurfaces=Ground|Water\n\
 [Condition:NotReady]\nOp=Cond_CounterLT(Self,Switch,1)\n\
 [Status:Old]\nOverrideLocomotor=Both\n[Status:New]\nOverrideLocomotor=Both\nDisableValidator=NotReady\n\
 [Event:Swap]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Old),Eff_ApplyStatus(Self,New)\n\

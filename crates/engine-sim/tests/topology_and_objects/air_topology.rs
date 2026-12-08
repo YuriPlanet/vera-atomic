@@ -35,7 +35,7 @@ fn active_flight_cannot_enter_or_host_container_or_attachment() {
         let ini = format!(
             "\
 [Tag:AirTag]\n[Tag:GroundTag]\n\
-[Locomotor:Fly]\nMode=Flight\nSpeed=0.5\nPreferredHeight=2\nLiftRate=0.5\n\
+[Locomotor:Fly]\nMode=Flight\nSpeed=50\nPreferredHeight=2\nLiftRate=0.5\n\
 [Entity:Air]\nLocomotor=Fly\nTags=AirTag\nContainer.Capacity=1\nAttachment.Offset=Offset3(0,0,0)\n{}\
 [Entity:Ground]\nTags=GroundTag\nContainer.Capacity=1\nAttachment.Offset=Offset3(0,0,0)\n{}\
 [SearchArea:Carriers]\nRadius=4\nMaxTargets=1\nIndexTag={target}\nLayer={layer}\n\
