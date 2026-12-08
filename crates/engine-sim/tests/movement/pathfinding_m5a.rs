@@ -15,7 +15,7 @@ mod contact;
 mod nonexclusive;
 
 const UNIT: &str = "\
-[Locomotor:Track]\nMode=Ground\nSpeed=0.25\nTurnRate=32768\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=25\nTurnRate=128\n\
 MoveWhileTurningAngle=180\n\
 [Entity:Unit]\nLocomotor=Track\n";
 
@@ -297,8 +297,8 @@ fn multi_unit_adjacent_targets_only_reachable_side_of_sealed_wall() {
 #[test]
 fn mixed_surface_formation_retains_each_actors_authored_goal_policy() {
     let ini = "\
-[Locomotor:Land]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground\n\
-[Locomotor:Sea]\nMode=Ground\nSpeed=0.25\nSurfaces=Water\n\
+[Locomotor:Land]\nMode=Ground\nSpeed=25\nSurfaces=Ground\n\
+[Locomotor:Sea]\nMode=Ground\nSpeed=25\nSurfaces=Water\n\
 [Entity:Unit]\nLocomotor=Land\n\
 [Entity:Boat]\nLocomotor=Sea\n";
     let map = StaticMap::from_cells(
@@ -633,10 +633,7 @@ fn smoothed_detour_preserves_configured_slope_speed() {
     .unwrap();
     let mut observations = Vec::new();
     for factor in ["1", "0.25"] {
-        let ini = UNIT.replace(
-            "Speed=0.25",
-            &format!("Speed=0.25\nUphillSpeedFactor={factor}"),
-        );
+        let ini = UNIT.replace("Speed=25", &format!("Speed=25\nUphillSpeedFactor={factor}"));
         let (mut sim, id) = setup_map("CornerMode=Strict", &ini, map.clone(), cell(1, 3));
         issue(&mut sim, id, cell(9, 3));
         let mut smooth = sim.movement_work().smooth_checks;

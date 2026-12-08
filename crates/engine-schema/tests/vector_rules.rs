@@ -5,7 +5,7 @@ use engine_schema::{ActorSelector, EffectOp, EventOp, LandType, SurfaceMask, com
 
 #[test]
 fn terrain_configuration_is_typed_and_canonical() {
-    let ini = "[Locomotor:L]\nMode=Ground\nSpeed=0.5\nSurfaces=Ground|Water\nSpeedByLand=Road(1.5),Rough(0.5)\nTurnRate=42\n[TileResource:R]\nCapacity=10\nInterval=1\nLandTypes=Clear,Rough\n";
+    let ini = "[Locomotor:L]\nMode=Ground\nSpeed=50\nSurfaces=Ground|Water\nSpeedByLand=Road(1.5),Rough(0.5)\nTurnRate=0.1640625\n[TileResource:R]\nCapacity=10\nInterval=1\nLandTypes=Clear,Rough\n";
     let rules = compile_ini("terrain.ini", ini).unwrap().rules;
     let loco = &rules.locomotors[0];
     assert!(loco.surfaces.contains(SurfaceMask::GROUND));
@@ -34,7 +34,7 @@ fn terrain_configuration_is_typed_and_canonical() {
             .is_err()
         );
     }
-    let too_fast = "[Locomotor:L]\nMode=Ground\nSpeed=0.75\nSpeedByLand=Road(1.5)\n";
+    let too_fast = "[Locomotor:L]\nMode=Ground\nSpeed=75\nSpeedByLand=Road(1.5)\n";
     let diagnostics = compile_ini("invalid.ini", too_fast).unwrap_err();
     assert!(
         diagnostics

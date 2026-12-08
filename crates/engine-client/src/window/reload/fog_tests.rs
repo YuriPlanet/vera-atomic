@@ -42,7 +42,7 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
     let selected = BTreeSet::new();
     let candidate = reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
+            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=50\n"),
             visuals: file("[FogOfWar]\nShroudImage=missing.shp\n"),
             ..Default::default()
         },
@@ -73,7 +73,7 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
     let no_change = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=0.5\n"),
+                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=50\n"),
                 visuals: file("; source location changed\n[FogOfWar]\nShroudImage=good.shp\n"),
                 ..Default::default()
             },

@@ -109,7 +109,7 @@ fn explicit_projectile_impact_warhead_uses_the_same_inheritance() {
         "Eff_DealDamage(Target,20,Warhead=Round)",
         "Eff_SpawnEntity(Bolt)",
     ) + "[Entity:Bolt]\nLocomotor=Flight\nEvents=Impact,ProjectileTimeout\n\
-[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Locomotor:Flight]\nMode=Ballistic\nSpeed=100\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Hit,Eff_DestroyEntity(Self)\n\
 [Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [Effect:Hit]\nOp=Eff_DealDamage(Target,20,Warhead=Round)\n";

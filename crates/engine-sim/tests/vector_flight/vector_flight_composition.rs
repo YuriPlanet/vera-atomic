@@ -88,7 +88,7 @@ fn launch(profile: &str) -> (Sim, EntityId) {
 #[test]
 fn delayed_homing_respects_opposite_authored_launch_velocity() {
     let (mut sim, shot) = launch(
-        "Speed=1\nHoming=yes\nHomingDelay=2\nTurnRate=0.01\nInitialAim=no\nLaunchVelocity=Vector3(-1,0,0)",
+        "Speed=100\nHoming=yes\nHomingDelay=2\nTurnRate=0.01\nInitialAim=no\nLaunchVelocity=Vector3(-1,0,0)",
     );
     let initial = sim.position(shot).unwrap();
     sim.step(&[]).unwrap();
@@ -108,7 +108,7 @@ fn delayed_homing_respects_opposite_authored_launch_velocity() {
 
 #[test]
 fn homing_and_gravity_both_affect_flight() {
-    let (mut sim, shot) = launch("Speed=1\nHoming=yes\nGravity=0.25");
+    let (mut sim, shot) = launch("Speed=100\nHoming=yes\nGravity=0.25");
     sim.step(&[]).unwrap();
     assert_eq!(sim.spatial_pose(shot).unwrap().z.to_bits(), -(1_i64 << 30));
     sim.step(&[]).unwrap();

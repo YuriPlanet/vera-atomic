@@ -96,8 +96,8 @@ fn blocked_landing_precedes_timeout_when_both_occur_in_one_frame() {
 #[test]
 fn authored_hover_clamps_at_terrain_without_false_wall_contact() {
     let ini = RULES.replace(
-        "Speed=0.5\nMinSpeed=0\nPreferredHeight=6\nLiftRate=0.5",
-        "Speed=0.5\nMinSpeed=0\nPreferredHeight=1\nLiftRate=0.25\nGravity=1\nBlockedByTerrain=yes",
+        "Speed=50\nMinSpeed=0\nPreferredHeight=6\nLiftRate=0.5",
+        "Speed=50\nMinSpeed=0\nPreferredHeight=1\nLiftRate=0.25\nGravity=1\nBlockedByTerrain=yes",
     );
     let mut f = fixture(&ini);
     let handle = f.sim.registry.get(f.unit).unwrap();
@@ -142,7 +142,7 @@ fn ground_override_after_waypoint_flight_controls_landing_surfaces() {
             "Eff_RemoveStatus(Self,Flying),Eff_ApplyStatus(Self,Falling)",
             "Eff_RemoveStatus(Self,Flying),Eff_ApplyStatus(Self,Grounded)",
         ) + &format!(
-            "[Locomotor:Landing]\nMode=Ground\nSpeed=0.5\n{surfaces}\n\
+            "[Locomotor:Landing]\nMode=Ground\nSpeed=50\n{surfaces}\n\
                      [Status:Grounded]\nOverrideLocomotor=Landing\n"
         );
         let mut f = fixture_with_water(&ini, true);

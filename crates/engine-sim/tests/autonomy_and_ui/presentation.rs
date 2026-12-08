@@ -9,7 +9,7 @@ use engine_schema::{TemplateId, compile_ini};
 use engine_sim::{Command, HouseId, HouseSetup, Position, PresentationEvent, Sim};
 
 const RULES: &str = "[Tag:Target]\n\
-[Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeed=50\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
@@ -199,7 +199,7 @@ fn selected_shooter_killed_by_an_earlier_shot_does_not_fire() {
 #[test]
 fn projectile_destroyed_by_spawn_event_has_no_arrival_observation() {
     let rules = RULES
-        .replace("Speed=0.5", "Speed=1")
+        .replace("Speed=50", "Speed=100")
         .replace("Events=Impact", "Events=Impact,Born")
         + "[Event:Born]\nEvent=OnSpawn\nEffect=Eff_DestroyEntity(Self)\n";
     let (mut sim, shooter, victim, _) = setup(&rules);

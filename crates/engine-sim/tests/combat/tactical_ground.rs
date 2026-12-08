@@ -50,7 +50,7 @@ fn setup(ini: &str) -> (Sim, engine_schema::Symbols) {
         compiled.symbols,
     )
 }
-const MOVE: &str = "[Locomotor:Foot]\nMode=Ground\nSpeed=0.5\n[Locomotor:Wheel]\nMode=Ground\nSpeed=0.75\n[Locomotor:Track]\nMode=Ground\nSpeed=0.25\n[Entity:A]\nLocomotor=Foot\n[Entity:B]\nLocomotor=Wheel\n[Entity:C]\nLocomotor=Track\n";
+const MOVE: &str = "[Locomotor:Foot]\nMode=Ground\nSpeed=50\n[Locomotor:Wheel]\nMode=Ground\nSpeed=75\n[Locomotor:Track]\nMode=Ground\nSpeed=25\n[Entity:A]\nLocomotor=Foot\n[Entity:B]\nLocomotor=Wheel\n[Entity:C]\nLocomotor=Track\n";
 
 #[test]
 fn scatter_is_bounded_distinct_and_rejects_foreign_actor() {
@@ -152,8 +152,8 @@ fn configured_ground_speeds_change_movement_without_randomness() {
 #[test]
 fn equal_authored_speeds_do_not_apply_mode_specific_uphill_penalties() {
     let ini = MOVE
-        .replace("Speed=0.75", "Speed=0.5")
-        .replace("Speed=0.25", "Speed=0.5");
+        .replace("Speed=75", "Speed=50")
+        .replace("Speed=25", "Speed=50");
     let compiled = compile_ini("uphill-ground.ini", &ini).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
@@ -217,7 +217,7 @@ fn equal_authored_speeds_do_not_apply_mode_specific_uphill_penalties() {
 
 #[test]
 fn hostile_damage_does_not_interrupt_an_explicit_move() {
-    let ini = "[Locomotor:Foot]\nMode=Ground\nSpeed=0.5\n[Entity:Victim]\nLocomotor=Foot\nVitality.MaxHP=100\nAbilities=Fire\n[Entity:Attacker]\nVitality.MaxHP=100\nAbilities=Fire\n[SearchArea:Range]\nRadius=6\n[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,1)\n";
+    let ini = "[Locomotor:Foot]\nMode=Ground\nSpeed=50\n[Entity:Victim]\nLocomotor=Foot\nVitality.MaxHP=100\nAbilities=Fire\n[Entity:Attacker]\nVitality.MaxHP=100\nAbilities=Fire\n[SearchArea:Range]\nRadius=6\n[Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,1)\n";
     let (mut sim, symbols) = setup(ini);
     sim.step(&[
         Command::Spawn {

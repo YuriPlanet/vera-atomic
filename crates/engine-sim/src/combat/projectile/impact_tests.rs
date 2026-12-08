@@ -43,7 +43,7 @@ fn set_air(sim: &mut Sim, entity: SlotHandle, z: i32) {
 
 #[test]
 fn natural_air_impact_requires_current_height_and_generation() {
-    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n[Entity:Source]\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n";
+    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\n[Entity:Source]\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n";
     for (target_z_after_launch, landed, expected) in
         [(8, false, 60), (4, false, 100), (0, true, 100)]
     {
@@ -108,7 +108,7 @@ fn natural_air_impact_requires_current_height_and_generation() {
 fn area_search_uses_actual_cliff_impact_and_preserves_impact_cell() {
     for shape in ["Cylinder", "Square"] {
         let ini = format!(
-            "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(2,0,10)\n[Warhead:Blast]\n[SearchArea:ImpactArea]\nRadius=0.75\nShape={shape}\nLayer=Ground\nMaxTargets=256\nSampleFootprints=yes\n[Effect:ImpactDamage]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nBlockedByTerrain=yes\n[Entity:Source]\nCounters=Cargo\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Victim]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,ImpactArea,ImpactDamage),Eff_TransferTileCounter(Ore,Source,Cargo,1,1),Eff_DestroyEntity(Self)\n"
+            "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(2,0,10)\n[Warhead:Blast]\n[SearchArea:ImpactArea]\nRadius=0.75\nShape={shape}\nLayer=Ground\nMaxTargets=256\nSampleFootprints=yes\n[Effect:ImpactDamage]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\nBlockedByTerrain=yes\n[Entity:Source]\nCounters=Cargo\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Victim]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,ImpactArea,ImpactDamage),Eff_TransferTileCounter(Ore,Source,Cargo,1,1),Eff_DestroyEntity(Self)\n"
         );
         let compiled = compile_ini("cliff-impact.ini", &ini).unwrap();
         let source = compiled.symbols.template("Source").unwrap();
@@ -172,7 +172,7 @@ fn area_search_uses_actual_cliff_impact_and_preserves_impact_cell() {
 }
 
 fn two_collision_shots() -> (Sim, [SlotHandle; 2]) {
-    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nBlockedByTerrain=yes\n[Entity:Source]\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\n";
+    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\nBlockedByTerrain=yes\n[Entity:Source]\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\n";
     let compiled = compile_ini("order.ini", ini).unwrap();
     let source = compiled.symbols.template("Source").unwrap();
     let target = compiled.symbols.template("Target").unwrap();
@@ -217,7 +217,7 @@ fn two_collision_shots() -> (Sim, [SlotHandle; 2]) {
 fn first_sweep_collision_updates_spawn_target_cell() {
     let ini = "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(1,0,10),Cell(6,0,10)\n\
-[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nBlockedByTerrain=yes\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\nBlockedByTerrain=yes\n\
 [Entity:Source]\nCounters=Cargo\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Spawn\n\
 [Event:Spawn]\nEvent=OnSpawn\nEffect=Eff_TransferTileCounter(Ore,Source,Cargo,1,1)\n";

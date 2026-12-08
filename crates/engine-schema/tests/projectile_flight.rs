@@ -6,7 +6,7 @@ use engine_schema::{InitialAim, compile_ini};
 #[test]
 fn ini_profiles_compile_into_typed_and_fingerprinted_rules() {
     let input = "[Locomotor:A]\nMode=Ballistic\nTrajectory=Arc\nHeight=2\nFlightTime=4\nScatter=0.25\n\
-[Locomotor:B]\nMode=Ballistic\nTrajectory=Guided\nSpeed=0.5\nTurnRate=0.125\nLifetime=30\n\
+[Locomotor:B]\nMode=Ballistic\nTrajectory=Guided\nSpeed=50\nTurnRate=0.125\nLifetime=30\n\
 [Locomotor:C]\nMode=Ballistic\nTrajectory=Vertical\nHeight=5\n\
 [Locomotor:D]\nMode=Ballistic\nTrajectory=Raise\nHeight=3\n";
     let compiled = compile_ini("profiles.ini", input).unwrap();

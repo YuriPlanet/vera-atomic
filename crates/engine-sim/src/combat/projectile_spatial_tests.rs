@@ -9,7 +9,7 @@ use engine_schema::compile_ini;
 fn ordinary_flights_cost_no_vitality_visits_when_crossing_chunks() {
     let ini = "[Entity:Shooter]\n[Entity:Target]\nVitality.MaxHP=100\n\
 [Entity:Bolt]\nLocomotor=Flight\nEvents=FlightArrived,FlightTimeout\n\
-[Locomotor:Flight]\nMode=Ballistic\nSpeed=0.5\n\
+[Locomotor:Flight]\nMode=Ballistic\nSpeed=50\n\
 [Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
     let compiled = compile_ini("unindexed-projectiles.ini", ini).unwrap();

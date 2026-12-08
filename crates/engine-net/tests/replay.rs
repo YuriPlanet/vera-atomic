@@ -148,7 +148,7 @@ fn reports_rule_mismatch_and_step_location() {
 fn reports_an_unsupported_locomotor_at_initialization() {
     let compiled = compile_layers(&[IniLayer {
         name: "flight.ini",
-        text: "[Entity:Drone]\nLocomotor=Aerial\n[Locomotor:Aerial]\nMode=Flight\nSpeed=1\n",
+        text: "[Entity:Drone]\nLocomotor=Aerial\n[Locomotor:Aerial]\nMode=Flight\nSpeed=100\n",
     }])
     .expect("flight is a valid static locomotor definition");
     let replay = Replay::new(&compiled.rules, 1, vec![], vec![]);

@@ -14,7 +14,7 @@ fn position(x: i64) -> Position {
 
 fn sim(map: bool) -> Sim {
     let input = if map {
-        "[Locomotor:T]\nMode=Ground\nSpeed=0.25\n[Entity:Tank]\nLocomotor=T\nVitality.MaxHP=10\n"
+        "[Locomotor:T]\nMode=Ground\nSpeed=25\n[Entity:Tank]\nLocomotor=T\nVitality.MaxHP=10\n"
     } else {
         "[Entity:Tank]\nVitality.MaxHP=10\n"
     };

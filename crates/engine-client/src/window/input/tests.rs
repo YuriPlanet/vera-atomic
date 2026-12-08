@@ -11,7 +11,7 @@ use engine_sim::{EntityId, HouseId, HouseSetup, Position};
 // Runtime INI: two ordinary, independently targeted player Move commands.
 const RULES: &str = r#"[Locomotor:Walk]
 Mode=Ground
-Speed=0.5
+Speed=50
 [Entity:Unit]
 Locomotor=Walk
 "#;

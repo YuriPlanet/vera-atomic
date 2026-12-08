@@ -124,7 +124,7 @@ mod tests {
     use super::*;
     #[test]
     fn extracts_only_typed_layer_and_playable_starts() {
-        let parts=extract(b"[Map]\nTheater=SNOW\n[Basic]\nMaxPlayer=2\n[Waypoints]\n0=8009\n1=10010\n20=not-a-start\n33=99999999\n[Comment:legacy]\nNotAtomic=yes\n[Locomotor:Ground]\nSpeed=1\n").unwrap();
+        let parts=extract(b"[Map]\nTheater=SNOW\n[Basic]\nMaxPlayer=2\n[Waypoints]\n0=8009\n1=10010\n20=not-a-start\n33=99999999\n[Comment:legacy]\nNotAtomic=yes\n[Locomotor:Ground]\nSpeed=100\n").unwrap();
         assert_eq!(parts.player_limit, 2);
         assert_eq!(parts.starts.len(), 2);
         assert_eq!(parts.starts[&0], CellCoord { x: 9, y: 8 });

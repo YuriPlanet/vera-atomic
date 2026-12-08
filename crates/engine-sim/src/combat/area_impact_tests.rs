@@ -47,7 +47,7 @@ fn air(sim: &mut Sim, id: SlotHandle, z: i32) {
 fn area_search_uses_non_anchor_projectile_sweep_impact() {
     for shape in ["Cylinder", "Square"] {
         let ini = format!(
-            "[Tag:Solid]\n[Warhead:Blast]\n[SearchArea:ImpactArea]\nRadius=1.25\nShape={shape}\nLayer=Ground\nMaxTargets=256\nSampleFootprints=yes\n[Effect:ImpactDamage]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nBlockedByTags=Solid\n[Entity:Source]\n[Entity:Victim]\nVitality.MaxHP=100\n[Entity:Wall]\nCollider.Height=2\nFootprint=Rect(1,4)\nTags=Solid\n[Entity:Shot]\nLocomotor=Shell\nEvents=Impact\n[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,ImpactArea,ImpactDamage),Eff_DestroyEntity(Self)\n"
+            "[Tag:Solid]\n[Warhead:Blast]\n[SearchArea:ImpactArea]\nRadius=1.25\nShape={shape}\nLayer=Ground\nMaxTargets=256\nSampleFootprints=yes\n[Effect:ImpactDamage]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\nBlockedByTags=Solid\n[Entity:Source]\n[Entity:Victim]\nVitality.MaxHP=100\n[Entity:Wall]\nCollider.Height=2\nFootprint=Rect(1,4)\nTags=Solid\n[Entity:Shot]\nLocomotor=Shell\nEvents=Impact\n[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,ImpactArea,ImpactDamage),Eff_DestroyEntity(Self)\n"
         );
         let c = compile_ini("wall.ini", &ini).unwrap();
         let source = c.symbols.template("Source").unwrap();

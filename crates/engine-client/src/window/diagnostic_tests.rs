@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 fn overlay_and_bundle_are_read_only_and_replayable() {
     let compilation = engine_schema::compile_ini(
         "test.ini",
-        "[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Drive\n",
+        "[Locomotor:Drive]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Drive\n",
     )
     .unwrap();
     let template = compilation.symbols.template("Unit").unwrap();
@@ -196,7 +196,7 @@ fn layered_path_uses_navigation_surface_height_and_reports_nodes() {
     let rules = "[Pathfinding]\nPathSmoothing=Octile\n\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n\
 [SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=SE\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=0.25\nCornerArc=TwoCellArc\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=25\nCornerArc=TwoCellArc\n\
 [Entity:Mover]\nLocomotor=Drive\n";
     let compilation = engine_schema::compile_ini("layers.ini", rules).unwrap();
     let template = compilation.symbols.template("Mover").unwrap();

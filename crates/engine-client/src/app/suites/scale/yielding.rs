@@ -10,7 +10,7 @@ use engine_sim::{Command, HouseId, HouseSetup, Sim};
 use std::{error::Error, io, path::Path, sync::Arc, time::Instant};
 
 const LANES: usize = 16;
-const RULES: &str = "[Locomotor:Track]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Track\n";
+const RULES: &str = "[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Track\n";
 
 pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
     let compiled = compile_ini("scale-yielding.ini", RULES)

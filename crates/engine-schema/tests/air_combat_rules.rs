@@ -43,7 +43,7 @@ fn area_shapes_have_typed_parameters_and_reject_misplaced_fields() {
 
 #[test]
 fn flight_teleport_contact_and_collision_fields_are_typed() {
-    let ini = "[Tag:Solid]\n[Tag:Crushable]\n[Filter:Enemies]\nAllowRelation=Enemy\n[Locomotor:Aircraft]\nMode=Flight\nSpeed=0.5\nCirclingRadius=3\nBlockedByTags=Solid\nBlockedByTerrain=yes\n[Locomotor:Tank]\nMode=Ground\n[Locomotor:Warp]\nMode=Teleport\n[Entity:Wall]\nCollider.Height=2\n[Event:Contact]\nEvent=OnContact\n";
+    let ini = "[Tag:Solid]\n[Tag:Crushable]\n[Filter:Enemies]\nAllowRelation=Enemy\n[Locomotor:Aircraft]\nMode=Flight\nSpeed=50\nCirclingRadius=3\nBlockedByTags=Solid\nBlockedByTerrain=yes\n[Locomotor:Tank]\nMode=Ground\n[Locomotor:Warp]\nMode=Teleport\n[Entity:Wall]\nCollider.Height=2\n[Event:Contact]\nEvent=OnContact\n";
     let rules = compile_ini("motion.ini", ini).unwrap().rules;
     let flight = rules
         .locomotors

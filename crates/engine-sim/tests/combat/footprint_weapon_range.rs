@@ -16,7 +16,7 @@ fn center(x: i32, y: i32) -> Position {
 
 fn setup(range: u32, shooter_x: i32, shooter_y: i32) -> (Sim, EntityId, EntityId) {
     let ini = format!(
-        "[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
+        "[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
 [Entity:Shooter]\nLocomotor=Track\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Building]\nFootprint=Rect(2,2)\nVitality.MaxHP=200\n\
 [SearchArea:Range]\nRadius={range}\n\

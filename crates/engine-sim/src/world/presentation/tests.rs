@@ -15,7 +15,7 @@ fn position(x: i32, y: i32) -> Position {
 }
 
 fn topology_sim() -> (Sim, engine_schema::TemplateId, engine_schema::TemplateId) {
-    let compiled = compile_ini("presentation-topology.ini", "[Locomotor:T]\nMode=Ground\nSpeed=1\n[Entity:Host]\nLocomotor=T\nContainer.Capacity=1\n[Entity:Child]\nLocomotor=T\nAttachment.Offset=Offset3(1,0,1)\n").unwrap();
+    let compiled = compile_ini("presentation-topology.ini", "[Locomotor:T]\nMode=Ground\nSpeed=100\n[Entity:Host]\nLocomotor=T\nContainer.Capacity=1\n[Entity:Child]\nLocomotor=T\nAttachment.Offset=Offset3(1,0,1)\n").unwrap();
     let host = compiled.symbols.template("Host").unwrap();
     let child = compiled.symbols.template("Child").unwrap();
     let map = StaticMap::from_cells(
@@ -218,7 +218,7 @@ fn outbox_retains_first_events_and_resets_drop_count_at_frame_boundary() {
 fn direct_launch_and_fused_physical_arrival_are_observed_but_expiry_is_not() {
     for (distance, lifetime, arrives) in [(1, 10, true), (2, 1, false)] {
         let ini = format!(
-            "[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nLifetime={lifetime}\n[Entity:Source]\n[Entity:Target]\n[Entity:Shot]\nLocomotor=Shell\nEvents=Arrival,Timeout\n[Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n[Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n"
+            "[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\nLifetime={lifetime}\n[Entity:Source]\n[Entity:Target]\n[Entity:Shot]\nLocomotor=Shell\nEvents=Arrival,Timeout\n[Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n[Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n"
         );
         let compiled = compile_ini("direct-presentation.ini", &ini).unwrap();
         let source = compiled.symbols.template("Source").unwrap();

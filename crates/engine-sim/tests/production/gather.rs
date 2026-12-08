@@ -17,7 +17,7 @@ const RULES: &str = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Crystal]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Tag:DepotReady]\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=1\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
 [Entity:Worker]\nLocomotor=Ground\nCounters=OreCargo,GemCargo\nEvents=MineOre,MineGem,Deliver\n\
 RouteCycle.Resources=Ore,Gem\nRouteCycle.Counters=OreCargo,GemCargo\nRouteCycle.DepotFilter=OwnDepot\nRouteCycle.Signal=Deliver\nRouteCycle.Period=1\nRouteCycle.AutoStart=yes\n\
 [Entity:Depot]\nTags=DepotReady\nFootprint=Rect(2,2)\n\
@@ -189,7 +189,7 @@ fn temporary_airborne_worker_cancels_and_rejects_ground_gather_routes() {
             "Events=MineOre,MineGem,Deliver,LiftOff\n",
         )
         + "[Counter:Lift]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-           [Locomotor:Throw]\nMode=Ballistic\nSpeed=1\nGravity=0.25\nLifetime=30\n\
+           [Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=0.25\nLifetime=30\n\
            [Event:LiftOff]\nEvent=OnCounterChanged(Lift)\nEffect=Eff_ApplyImpulse(Self,Self,0,0,2,0,Throw)\n";
     let (mut sim, symbols) = setup(&input);
     let worker = sim.entities().next().unwrap();

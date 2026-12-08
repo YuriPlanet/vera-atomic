@@ -9,7 +9,7 @@ use engine_schema::{AbilityId, TemplateId, compile_ini};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 
 // Isolate the yield lifecycle from low-cost diagonal bypasses.
-const INI: &str = "[Pathfinding]\nCloseEnoughRadius=0\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n[Locomotor:Track]\nMode=Ground\nSpeed=0.5\n\
+const INI: &str = "[Pathfinding]\nCloseEnoughRadius=0\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
     [Status:Locked]\nModifiers=MoveSpeed(0)\n\
     [Entity:Unit]\nLocomotor=Track\n\
     [Entity:LockedUnit]\nLocomotor=Track\nStatuses=Locked\n\

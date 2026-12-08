@@ -1,6 +1,6 @@
 # 07 · 预设与纯 INI 机制配方
 
-> **适用版本（V1-2）**：Rules V38 / State Hash V49 / Replay V49。
+> 适用于 Rules V40 / State Hash V52 / Replay V52。
 
 引擎内置少量基础示范预设；Mod 作者也可用纯 INI 定义和调用自己的预设。预设在编译时展开成普通原子规则，不要求玩家编写源码。
 
@@ -29,7 +29,7 @@ HostKinds=Locomotor
 Preset=Drive
 Map.Speed=OldSpeed
 [Locomotor:Walk]
-@Preset=Drive(0.5)
+@Preset=Drive(50)
 ```
 
 - `@Preset` 可挂在 `[Entity:*]`、`[Ability:*]`、`[Effect:*]` 和 `[Locomotor:*]`。`HostKinds` 指定允许的宿主类型列表；省略时仅允许实体。`PresetCompat` 的 `HostKinds` 独立指定，省略同样仅匹配实体。
@@ -67,7 +67,7 @@ Value=Ground
 [PresetBinding:GroundSpeed]
 Select=Self
 Field=Speed
-Value=1
+Value=100
 [Locomotor:TankMove]
 @Preset=GroundMove()
 [Entity:Tank]
