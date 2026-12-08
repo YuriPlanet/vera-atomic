@@ -105,6 +105,7 @@ fn battlefield(
     failure_hash_output: Option<&Path>,
     fog_workers: Option<usize>,
     path_workers: Option<usize>,
+    serial_weapons: bool,
 ) -> Result<Outcome, Box<dyn Error>> {
     let compiled = if fog_workers.is_some() {
         compile_layers(&[
@@ -208,7 +209,14 @@ fn battlefield(
         }
     }
     let mut host = SessionHost::new(map, compiled, houses, setup)?;
-    if let Some(workers) = path_workers.or(fog_workers)
+    if let Some(workers) = path_workers {
+        let simulation_workers = if serial_weapons { 1 } else { workers };
+        if !host.set_simulation_workers(simulation_workers)
+            || (serial_weapons && !host.set_pathfinding_workers(workers))
+        {
+            return Err(io::Error::other("invalid simulation worker count").into());
+        }
+    } else if let Some(workers) = fog_workers
         && !host.set_pathfinding_workers(workers)
     {
         return Err(io::Error::other("invalid pathfinding worker count").into());

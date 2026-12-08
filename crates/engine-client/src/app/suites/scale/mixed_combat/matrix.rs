@@ -10,6 +10,7 @@ pub(in crate::app::suites::scale) fn run_matrix(
     fog: bool,
     workers: usize,
     observed: bool,
+    serial_weapons: bool,
 ) -> Result<(), Box<dyn Error>> {
     let layout = Layout {
         houses: MAX_PLAYERS as usize,
@@ -25,6 +26,7 @@ pub(in crate::app::suites::scale) fn run_matrix(
         Some(output),
         fog.then_some(workers),
         Some(workers),
+        serial_weapons,
     )?;
     if result.path_requests == 0
         || result.search_batches == 0
@@ -42,9 +44,10 @@ pub(in crate::app::suites::scale) fn run_matrix(
     }
     write_hashes(output, &result.hashes)?;
     println!(
-        "profile=m54-{}-{workers}-{} frames={} houses={} live={} map={:016x} rules={:016x} final_hash={:016x}",
+        "profile=m54-{}-{workers}-{}{} frames={} houses={} live={} map={:016x} rules={:016x} final_hash={:016x}",
         if fog { "fog" } else { "mixed" },
         if observed { "on" } else { "off" },
+        if serial_weapons { "-serial" } else { "" },
         layout.frames,
         layout.houses,
         layout.houses * layout.per_house(),
@@ -53,7 +56,8 @@ pub(in crate::app::suites::scale) fn run_matrix(
         result.hashes[layout.frames - 1]
     );
     println!(
-        "path_workers={workers} path_requests={} search_batches={} parallel_batches={} batch_peak={} fog_mover_houses={} reveals_expired={}",
+        "path_workers={workers} weapon_workers={} path_requests={} search_batches={} parallel_batches={} batch_peak={} fog_mover_houses={} reveals_expired={}",
+        if serial_weapons { 1 } else { workers },
         result.path_requests,
         result.search_batches,
         result.parallel_batches,
@@ -64,6 +68,29 @@ pub(in crate::app::suites::scale) fn run_matrix(
     report_time("step", &mut result.step_ns);
     report_time("snapshot", &mut result.snapshot_ns);
     if observed {
+        let parallel = !serial_weapons && workers > 1;
+        if (parallel
+            && (result.phases.weapon_selection_parallel_batches == 0
+                || result.phases.weapon_selection_parallel_shooters == 0
+                || result.phases.weapon_selection_peak_workers != workers as u64))
+            || (!parallel
+                && (result.phases.weapon_selection_parallel_batches != 0
+                    || result.phases.weapon_selection_parallel_shooters != 0
+                    || result.phases.weapon_selection_peak_workers != 0))
+        {
+            return Err(io::Error::other(format!(
+                "unexpected weapon parallelism: batches={} shooters={} peak={} requested={workers} serial={serial_weapons}",
+                result.phases.weapon_selection_parallel_batches,
+                result.phases.weapon_selection_parallel_shooters,
+                result.phases.weapon_selection_peak_workers
+            )).into());
+        }
+        println!(
+            "weapon_selection_parallel_batches={} weapon_selection_parallel_shooters={} weapon_selection_peak_workers={}",
+            result.phases.weapon_selection_parallel_batches,
+            result.phases.weapon_selection_parallel_shooters,
+            result.phases.weapon_selection_peak_workers
+        );
         for (index, name) in [
             "FogSight_inclusive",
             "FogMoveSight_inclusive",

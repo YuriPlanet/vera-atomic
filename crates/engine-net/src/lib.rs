@@ -163,7 +163,7 @@ impl Replay {
         )
         .map_err(ReplayError::SceneInitialization)?;
         if let Some(workers) = workers
-            && !sim.set_pathfinding_workers(workers)
+            && !sim.set_simulation_workers(workers)
         {
             return Err(ReplayError::InvalidWorkers(workers));
         }

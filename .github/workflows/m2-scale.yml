@@ -54,7 +54,7 @@ jobs:
             default) profiles='mixed burst status production abilities yielding mixed-combat-off mixed-combat-on subcell' ;;
             objects) profiles='objects' ;;
             fog) profiles='fog-1 fog-4' ;;
-            m54) profiles='m54-mixed-1-off m54-mixed-1-on m54-mixed-4-off m54-mixed-4-on m54-mixed-8-off m54-mixed-8-on m54-fog-1-off m54-fog-1-on m54-fog-4-off m54-fog-4-on m54-fog-8-off m54-fog-8-on' ;;
+            m54) profiles='m54-mixed-1-off m54-mixed-1-on m54-mixed-4-off m54-mixed-4-on m54-mixed-8-off m54-mixed-8-on m54-fog-1-off m54-fog-1-on m54-fog-4-off m54-fog-4-on m54-fog-8-off m54-fog-8-on m54-mixed-4-off-serial m54-mixed-4-on-serial m54-mixed-8-off-serial m54-mixed-8-on-serial m54-fog-4-off-serial m54-fog-4-on-serial m54-fog-8-off-serial m54-fog-8-on-serial' ;;
             *) echo "Unknown scale suite: $SCALE_SUITE" >&2; exit 1 ;;
           esac
           for profile in $profiles; do
@@ -97,6 +97,13 @@ jobs:
                 for workers in 1 4 8; do
                   for observer in off on; do
                     file="$root/m54-$scene-$workers-$observer.hashes"
+                    diff -u "$root/m54-$scene-1-off.hashes" "$file"
+                    echo "$expected  $file" | sha256sum -c -
+                  done
+                done
+                for workers in 4 8; do
+                  for observer in off on; do
+                    file="$root/m54-$scene-$workers-$observer-serial.hashes"
                     diff -u "$root/m54-$scene-1-off.hashes" "$file"
                     echo "$expected  $file" | sha256sum -c -
                   done

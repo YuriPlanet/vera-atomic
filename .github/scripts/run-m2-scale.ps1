@@ -8,7 +8,14 @@ $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Binary).Path
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $profiles = if ($Suite -eq 'objects') { @('objects') } elseif ($Suite -eq 'fog') { @('fog-1', 'fog-4') } elseif ($Suite -eq 'm54') {
-    foreach ($scene in @('mixed', 'fog')) { foreach ($workers in @(1, 4, 8)) { foreach ($observer in @('off', 'on')) { "m54-$scene-$workers-$observer" } } }
+    foreach ($scene in @('mixed', 'fog')) {
+        foreach ($workers in @(1, 4, 8)) {
+            foreach ($observer in @('off', 'on')) {
+                "m54-$scene-$workers-$observer"
+                if ($workers -gt 1) { "m54-$scene-$workers-$observer-serial" }
+            }
+        }
+    }
 } else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on', 'subcell') }
 $artifactNames = @('environment.txt') + @($profiles | ForEach-Object { "$_.hashes"; "$_.log" })
 if ($Suite -eq 'objects') { $artifactNames += 'objects.vareplay' }

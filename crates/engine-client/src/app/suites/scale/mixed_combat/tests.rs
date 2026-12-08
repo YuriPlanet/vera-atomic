@@ -12,8 +12,8 @@ fn observer_does_not_change_mixed_battle_hashes() {
         reserve: 2,
         frames: 120,
     };
-    let plain = battlefield(layout, false, None, None, None).unwrap();
-    let observed = battlefield(layout, true, None, None, None).unwrap();
+    let plain = battlefield(layout, false, None, None, None, false).unwrap();
+    let observed = battlefield(layout, true, None, None, None, false).unwrap();
     assert_eq!(plain.hashes, observed.hashes);
     assert!(plain.phases.samples.is_empty());
     assert!(!observed.phases.samples.is_empty());
@@ -35,7 +35,7 @@ fn dense_movers_advance_in_the_same_ini_battlefield() {
         reserve: 33,
         frames: 500,
     };
-    let result = battlefield(layout, false, None, None, None).unwrap();
+    let result = battlefield(layout, false, None, None, None, false).unwrap();
     assert!(result.ground_moved >= layout.houses);
     assert!(result.air_moved >= layout.houses);
 }
@@ -50,8 +50,8 @@ fn fog_mixed_battle_is_equal_across_pathfinding_worker_counts() {
         reserve: 2,
         frames: 120,
     };
-    let single = battlefield(layout, false, None, Some(1), None).unwrap();
-    let parallel = battlefield(layout, false, None, Some(4), None).unwrap();
+    let single = battlefield(layout, false, None, Some(1), None, false).unwrap();
+    let parallel = battlefield(layout, false, None, Some(4), None, false).unwrap();
     assert_eq!(single.hashes, parallel.hashes);
     assert!(single.path_requests > 0 && parallel.path_requests > 0);
     assert_eq!(single.parallel_batches, 0);
@@ -72,7 +72,7 @@ fn fog_initial_reveals_fit_the_budget_for_all_32_houses() {
         reserve: 2,
         frames: 120,
     };
-    let result = battlefield(layout, false, None, Some(1), None).unwrap();
+    let result = battlefield(layout, false, None, Some(1), None, false).unwrap();
     assert_eq!(result.fog_reveals_expired, layout.houses);
     assert_eq!(result.fog_movers_observed, layout.houses);
 }
@@ -97,6 +97,7 @@ fn matrix_profiles_match_for_each_worker_and_observer() {
                     None,
                     fog.then_some(workers),
                     Some(workers),
+                    false,
                 )
                 .unwrap();
                 if let Some(hashes) = &reference {
@@ -107,6 +108,15 @@ fn matrix_profiles_match_for_each_worker_and_observer() {
                 assert!(result.path_requests > 0 && result.search_batches > 0);
                 assert_eq!(result.parallel_batches > 0, workers > 1);
                 if observed {
+                    if workers == 1 {
+                        assert_eq!(result.phases.weapon_selection_parallel_batches, 0);
+                        assert_eq!(result.phases.weapon_selection_parallel_shooters, 0);
+                        assert_eq!(result.phases.weapon_selection_peak_workers, 0);
+                    } else {
+                        assert!(result.phases.weapon_selection_parallel_batches > 0);
+                        assert!(result.phases.weapon_selection_parallel_shooters > 0);
+                        assert_eq!(result.phases.weapon_selection_peak_workers, workers as u64);
+                    }
                     assert!(
                         result
                             .phases
@@ -131,6 +141,22 @@ fn matrix_profiles_match_for_each_worker_and_observer() {
                     }
                 }
             }
+        }
+        for workers in [4, 8] {
+            let serial = battlefield(
+                layout,
+                true,
+                None,
+                fog.then_some(workers),
+                Some(workers),
+                true,
+            )
+            .unwrap();
+            assert_eq!(&serial.hashes, reference.as_ref().unwrap());
+            assert!(serial.path_requests > 0 && serial.parallel_batches > 0);
+            assert_eq!(serial.phases.weapon_selection_parallel_batches, 0);
+            assert_eq!(serial.phases.weapon_selection_parallel_shooters, 0);
+            assert_eq!(serial.phases.weapon_selection_peak_workers, 0);
         }
     }
 }

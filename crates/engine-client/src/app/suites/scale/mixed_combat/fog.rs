@@ -22,7 +22,7 @@ pub(super) fn run(output: &Path, workers: usize) -> Result<(), Box<dyn Error>> {
         reserve: 33,
         frames: FRAMES,
     };
-    let mut result = battlefield(layout, false, Some(output), Some(workers), None)?;
+    let mut result = battlefield(layout, false, Some(output), Some(workers), None, false)?;
     if result.path_requests == 0
         || result.search_batches == 0
         || (workers == 1 && result.parallel_batches != 0)

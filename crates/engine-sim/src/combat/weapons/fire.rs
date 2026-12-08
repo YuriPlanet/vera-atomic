@@ -20,94 +20,19 @@ impl Sim {
             );
             return;
         }
-        let start = self.weapons.cursor.map_or(0, |slot| slot as usize + 1);
-        let mut remaining = PER_FRAME;
         let mut shots = std::mem::take(&mut self.weapons.shots);
         let mut observations = std::mem::take(&mut self.weapons.observations);
         let mut expired_orders = std::mem::take(&mut self.weapons.expired_orders);
-        let active = &self.weapons.active;
-        for slot in active
-            .iter_from(start)
-            .chain(active.iter_from(0).take_while(|&slot| slot < start))
-        {
-            let slot = slot as u32;
-            let shooter = SlotHandle {
-                slot,
-                generation: self.entities.generations[slot as usize],
-            };
-            if self.weapons.interrupted.get(slot) == Some(&shooter.generation) {
-                continue;
-            }
-            if remaining == 0 {
-                self.weapons.diagnostics.push(WeaponDiagnostic {
-                    entity: None,
-                    kind: WeaponDiagnosticKind::FrameBudget,
-                });
-                break;
-            }
-            let allowance = remaining.min(PER_SHOOTER);
-            let mut work = allowance;
-            let forced = self.entities.force_attack.get(shooter.slot).copied();
-            let selected = match forced {
-                Some(target) => {
-                    match self.ordered_attack_target_valid(shooter, target, &mut work) {
-                        Ok(false) => {
-                            expired_orders.push(shooter);
-                            if TRACE {
-                                self.trace_weapon(
-                                    self.registry.id(shooter),
-                                    None,
-                                    None,
-                                    TraceWeaponOutcome::NoTarget,
-                                );
-                            }
-                            Ok(WeaponSelection {
-                                shot: None,
-                                threat: None,
-                            })
-                        }
-                        Ok(true) => self
-                            .select_forced_weapon::<TRACE>(shooter, target, &mut work, &mut shots)
-                            .map(|selection| WeaponSelection {
-                                shot: match selection {
-                                    ForcedSelection::Ready(shot) => shot,
-                                    ForcedSelection::Disabled => None,
-                                },
-                                threat: None,
-                            }),
-                        Err(()) => Err(()),
-                    }
-                }
-                None => self.select_weapon::<TRACE, OBSERVE>(shooter, &mut work, stats),
-            };
-            if OBSERVE {
-                stats.weapon_budget_units += (allowance - work) as u64;
-            }
-            remaining -= allowance - work;
-            self.weapons.cursor = Some(slot);
-            match selected {
-                Ok(selection) => {
-                    if forced.is_none() && self.combat_move_enabled(shooter) {
-                        observations.push((shooter, selection.threat));
-                    }
-                    if let Some(shot) = selection.shot {
-                        shots.push(shot);
-                    }
-                }
-                Err(()) => {
-                    // Ground intents already appended are a fully checked
-                    // priority prefix; only this and later slots are unknown.
-                    self.weapons.diagnostics.push(WeaponDiagnostic {
-                        entity: self.registry.id(shooter),
-                        kind: if remaining == 0 {
-                            WeaponDiagnosticKind::FrameBudget
-                        } else {
-                            WeaponDiagnosticKind::ShooterBudget
-                        },
-                    });
-                }
-            }
-        }
+        let mut diagnostics = std::mem::take(&mut self.weapons.diagnostics);
+        let cursor = self.collect_weapons::<TRACE, OBSERVE>(
+            &mut shots,
+            &mut observations,
+            &mut expired_orders,
+            &mut diagnostics,
+            stats,
+        );
+        self.weapons.cursor = cursor;
+        self.weapons.diagnostics = diagnostics;
         crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::WeaponCommit, stats);
         for (shooter, target) in observations.drain(..) {
             self.combat_move_observe(shooter, target);

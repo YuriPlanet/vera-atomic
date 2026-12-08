@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
 mod fire;
+mod collector;
 mod gate;
 mod ground;
 mod hit_warhead;
@@ -11,6 +12,8 @@ mod selection;
 mod targeting;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod targeting_determinism_tests;
 use super::spatial::spend;
 use super::{
     events::Event,
@@ -71,6 +74,8 @@ pub enum WeaponDiagnosticKind {
 }
 
 pub(crate) struct Weapons {
+    // Execution policy only, intentionally excluded from the state hash.
+    selection_workers: usize,
     // Derived once from immutable rules; it is not simulation state.
     ground_possible: Vec<bool>,
     // Unambiguous carried hit warheads derived from immutable ability graphs.
@@ -130,6 +135,7 @@ impl Weapons {
             }
         }
         Self {
+            selection_workers: 1,
             ground_possible,
             hit_warheads,
             active: BitSet::default(),
@@ -190,6 +196,19 @@ impl Weapons {
             }
             None => h.u8(0),
         }
+    }
+}
+
+impl Sim {
+    /// Configure path searches and read-only automatic weapon selection together.
+    /// This execution policy is not part of simulation state or its hash.
+    pub fn set_simulation_workers(&mut self, workers: usize) -> bool {
+        if !(1..=8).contains(&workers) {
+            return false;
+        }
+        self.set_pathfinding_workers(workers);
+        self.weapons.selection_workers = workers;
+        true
     }
 }
 
