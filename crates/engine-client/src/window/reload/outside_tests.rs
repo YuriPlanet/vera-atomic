@@ -82,6 +82,7 @@ fn retained() -> (SandboxReload, ScenarioSession) {
         ScenarioSession::from_retail_scene(imported, rule(RULES).as_ref(), &scene).unwrap();
     session.host.start_recording().unwrap();
     let reload = SandboxReload {
+        theater: None,
         paths: ConfigPaths::default(),
         accepted: ConfigFiles {
             rules: rule(RULES),
@@ -295,6 +296,7 @@ fn outside_anchor_footprint_change_inside_playfield_requires_reopen() {
         ScenarioSession::from_retail_scene(imported, rule(RULES).as_ref(), &scene).unwrap();
     active.host.start_recording().unwrap();
     let reload = SandboxReload {
+        theater: None,
         paths: ConfigPaths::default(),
         accepted: ConfigFiles {
             rules: rule(RULES),
@@ -372,6 +374,7 @@ fn outside_reload_disabled_recording_verifies_after_independent_map_load() {
         ScenarioSession::from_map_with_scene(loaded.map, start.as_ref(), &scene).unwrap();
     active.host.start_recording().unwrap();
     let reload = SandboxReload {
+        theater: None,
         paths: ConfigPaths::default(),
         accepted: ConfigFiles {
             rules: start,

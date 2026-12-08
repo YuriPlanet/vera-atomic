@@ -149,7 +149,11 @@ impl App {
                 format!(" | {text}")
             });
         format!(
-            "VERA Atomic{} | frame {} | {} TPS (F6/F7) | selected {}{} | shortcuts in HUD | Ctrl+click: fire Alt+click: move | Ctrl+1..0: group | arrows: pan wheel: zoom{}{}",
+            concat!(
+                "VERA Atomic ",
+                env!("VERA_GIT_HASH"),
+                "{} | frame {} | {} TPS (F6/F7) | selected {}{} | shortcuts in HUD | Ctrl+click: fire Alt+click: move | Ctrl+1..0: group | arrows: pan wheel: zoom{}{}"
+            ),
             match outcome::label(self.session.host.sim().house_outcome(LOCAL_HOUSE)) {
                 Some("VICTORY") => " | VICTORY",
                 Some("DEFEAT") => " | DEFEAT",

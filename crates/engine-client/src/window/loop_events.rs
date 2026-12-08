@@ -61,7 +61,11 @@ impl ApplicationHandler for App {
             self.session.host.terrain(),
             [size.width.max(1) as f32, size.height.max(1) as f32],
         );
-        if (self.sidebar.is_some() || self.center_on_observer)
+        if self.spawn_inputs.is_some() {
+            let (x, y) = self.session.waypoints()[0];
+            camera.center = crate::project_cell(x, y, self.terrain_index.height(x, y));
+            camera.zoom = camera.zoom.max(1.5);
+        } else if (self.sidebar.is_some() || self.center_on_observer)
             && let Some(unit) = self
                 .frame
                 .entities
@@ -277,9 +281,11 @@ impl ApplicationHandler for App {
                             }
                             KeyCode::F1 => self.canvas_command("Help", event_loop),
                             KeyCode::F3 => self.canvas_command("Inspector", event_loop),
+                            KeyCode::F4 => self.debug_overlay = !self.debug_overlay,
                             KeyCode::F5 => self.canvas_command("Reload", event_loop),
                             KeyCode::F6 => self.canvas_command("Slower", event_loop),
                             KeyCode::F7 => self.canvas_command("Faster", event_loop),
+                            KeyCode::F9 => self.bug_report_pending = true,
                             _ => {}
                         }
                         if let Some(gpu) = &self.gpu {
@@ -294,6 +300,8 @@ impl ApplicationHandler for App {
                         return;
                     }
                     match code {
+                        KeyCode::F4 => self.debug_overlay = !self.debug_overlay,
+                        KeyCode::F9 => self.bug_report_pending = true,
                         KeyCode::F6 => self.change_speed(false),
                         KeyCode::F7 => self.change_speed(true),
                         KeyCode::F3 if self.reload.is_some() => self.toggle_inspector(),

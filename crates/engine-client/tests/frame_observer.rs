@@ -29,6 +29,25 @@ fn position(x: i64, y: i64) -> Position {
     }
 }
 
+#[test]
+fn recording_snapshot_does_not_interrupt_simulation() {
+    let mut host = scene();
+    host.start_persistent_recording().unwrap();
+    host.step(&[]).unwrap();
+    let first_hash = host.sim().state_hash();
+    let first = host.snapshot_recording().unwrap();
+    assert_eq!(first.frame_count(), 1);
+    assert_eq!(host.verify(&first).unwrap().last(), Some(&first_hash));
+    host.step(&[]).unwrap();
+    let second = host.snapshot_recording().unwrap();
+    assert_eq!(second.frame_count(), 2);
+    assert_eq!(
+        host.verify(&second).unwrap().last(),
+        Some(&host.sim().state_hash())
+    );
+    assert_eq!(first.frame_count(), 1);
+}
+
 fn scene() -> SessionHost {
     let ini = "\
 [Locomotor:T]\nMode=Ground\nSpeed=1\n\

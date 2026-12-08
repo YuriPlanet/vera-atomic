@@ -25,6 +25,8 @@ M5-P 在 Rules V35、State Hash V46 和 Replay V46 下交付。M5-3A 集中升�
 
 S3-0 升至 V39 / V50 / V50。V1-2 的预设包保留配置展开所需的驾驶字段，运行包写入已编译的寻路和驾驶策略。规则字段、定点载具弧线和速度比例参与确定性校验，表现层从仿真快照取得车身方向。 [S3-0 行为与验收范围](roadmap.md#s3-0-地面寻路与驾驶)
 
+S3-T 沿用 V39 / V50 / V50。CnCNet 初始场景、运行规则和资源映射在 `app` 层装配，速度与音量由窗口使用。调试查询只读访问当前移动与占格状态，现场包在仿真和回放编码之外保存复验所需的输入。 `yr-sandbox` 验证原语与回归，CnCNet 自选图验证真人手感。 [五档测试指南](reference/cncnet-and-testing.md)
+
 迷雾的格网视野、实时目标授权与雷达规则由仿真求值。客户端只消费观察方快照，用表现配置决定遮罩颜色、边缘素材与雷达离线样式。敌方对象的亚帧显示位置须通过当前格网视野检查。客户端从已披露画面维护有界残影，观察方切换或视觉配置重载后重新建立记录。渲染纹理和残影只随客户端会话生存。 [规则入口](manual/02-entities-and-world.md#5-战争迷雾和雷达条件)
 
 仿真可以指定寻路与自动索敌的工作线程数。自动索敌的并行批次由剩余帧预算约束，批内每个射手都能获得完整的原定工作额度。游标、真实耗用及诊断按原顺序归并，尾部不足完整额度时以实际剩余预算串行计算。射击复核及提交继续使用同一稳定顺序。线程配置属于运行时策略；所链接实测针对历史 V47 基线。 [双平台 1、4、8 线程实测](archive/release-history.md#5-m5-4a-只读武器索敌)
@@ -117,7 +119,7 @@ flowchart TD
 
 ### 2.4 CnCNet 启动适配与 2.5 Mod 分发安全策略
 
-- **CnCNet 分阶段接入**：L1（本地 `-SPAWN` / `spawn.ini` / `spawnmap.ini` / `RA2MD.INI`）已隔离在 `engine-client/src/app/cncnet/`；L2（同引擎借道房间/Tunnel 联机与 `rules_fingerprint` 握手）延后至单机打磨及 V1 Schema / `.vrules` 完成后接入 `engine-net`；永久保留纯 CLI 与无头测试作为一等入口。[接入契约与四档测试](reference/cncnet-and-testing.md)
+- **CnCNet 分阶段接入**：L1（本地 `-SPAWN` / `spawn.ini` / `spawnmap.ini` / `RA2MD.INI`）已隔离在 `engine-client/src/app/cncnet/`；L2（同引擎借道房间/Tunnel 联机与 `rules_fingerprint` 握手）延后至单机打磨及 V1 Schema / `.vrules` 完成后接入 `engine-net`；永久保留纯 CLI 与无头测试作为一等入口。[接入契约与五档测试](reference/cncnet-and-testing.md)
 - **去逻辑符号 `.vrules` 与署名 `.vpak` / `.fingerprints`**：V1-2 提供预设库和运行规则两种 `.vrules` 载荷，默认剥离源码路径、行号、注释、`@Preset` 宏定义与内部逻辑节名；允许的表现、场景和 AI 绑定通过对应规则节的 `@PublicBinding=yes` 显式公开，包括 UI 和 AI 引用的 `Condition`；预设可声明公开共享 Tag/UiSlot。`--strip-all` 完全去符号，适用于无需名称绑定的入口。`SHA-256` 校验容器完整性，不是签名或防逆向保证。后续 `.vpak` 支持现代压缩、包头署名元数据（`SHA-256` + 可选 Ed25519）与离线像素/音频纯内容指纹 `.fingerprints` 抓拆包盗用；**永久禁止 `.dll` 原生插件与 Wasm 资产解密扩展**，严禁对 256 色 SHP/VXL 做破坏调色板与 Remap 的隐写水印。
 
 ---

@@ -334,7 +334,8 @@ pub use frame_observer::{FogOperation, FrameObserver, FramePhase, FrameStats};
 pub use house_outcome::HouseOutcome;
 pub use identity::EntityId;
 pub use movement::{
-    MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
+    DebugArc, DebugLease, DebugMovement, DebugPathStep, MovementDiagnostic, MovementDiagnosticKind,
+    MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 pub use presentation::{MAX_PRESENTATION_EVENTS_PER_FRAME, PresentationEvent};
 pub use production::{

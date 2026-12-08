@@ -26,11 +26,19 @@ if ($RecordingPath -and -not $Record) {
 }
 
 Push-Location -LiteralPath $workspaceRoot
+$savedBuildGit = $env:VERA_BUILD_GIT
 try {
+    $env:VERA_BUILD_GIT = 'dev'
+    if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+        $revision = & git rev-parse --short HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $revision -match '^[0-9a-f]{4,40}$') { $env:VERA_BUILD_GIT = $revision }
+    }
     $scenarioArgs = @('--scenario', $Scenario, '--assets', $assetsPath)
     if ($Scene) { $scenarioArgs += @('--scene', $Scene) }
 
-    $clientArgs = @('run', '--locked', '-p', 'engine-client', '--bin', 'vera-client', '--') + $scenarioArgs
+    $cargoRun = @('run', '--locked')
+    if (-not $PSBoundParameters['Debug']) { $cargoRun += '--release' }
+    $clientArgs = $cargoRun + @('-p', 'engine-client', '--bin', 'vera-client', '--') + $scenarioArgs
     if ($SubframeInterpolation) { $clientArgs += '--subframe-interpolation' }
     if ($Record) {
         if ($Frames -lt 1) { throw '-Frames must be positive.' }
@@ -51,11 +59,12 @@ try {
         if (-not (Test-Path -LiteralPath $RecordingPath -PathType Leaf)) {
             throw "No recording was created: $RecordingPath"
         }
-        $verifyArgs = @('run', '--locked', '-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-headless', '--', 'verify') + $scenarioArgs + @($RecordingPath)
+        $verifyArgs = $cargoRun + @('-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-headless', '--', 'verify') + $scenarioArgs + @($RecordingPath)
         & cargo @verifyArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Write-Host "Recording verified: $RecordingPath"
     }
 } finally {
+    $env:VERA_BUILD_GIT = $savedBuildGit
     Pop-Location
 }

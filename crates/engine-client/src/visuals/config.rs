@@ -553,6 +553,16 @@ impl VisualConfig {
         self.houses.get(house as usize)?.as_ref()
     }
 
+    /// Map authored color indices onto the active houses in session order.
+    pub fn apply_house_color_indices(&mut self, colors: &[u32]) {
+        let authored = self.houses;
+        for (house, &color) in colors.iter().enumerate().take(self.houses.len()) {
+            if let Some(Some(remap)) = authored.get(color as usize) {
+                self.houses[house] = Some(*remap);
+            }
+        }
+    }
+
     pub fn is_beam(&self, cue: &CueKind) -> bool {
         let CueKind::WeaponFired {
             source_template,

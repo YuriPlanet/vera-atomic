@@ -60,6 +60,7 @@ fn retail_reload_reuses_atomic_rules_and_honors_authored_change() {
     active.host.start_recording().unwrap();
     active.host.step(&[]).unwrap();
     let reload = SandboxReload {
+        theater: None,
         paths: ConfigPaths::default(),
         accepted: ConfigFiles {
             rules: rule(&text),

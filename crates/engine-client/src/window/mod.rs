@@ -9,8 +9,12 @@ use crate::{
     terrain::TerrainIndex,
 };
 mod audio;
+mod bug_report;
 mod canvas_cast;
 mod controls;
+mod debug_overlay;
+#[cfg(test)]
+mod diagnostic_tests;
 mod display;
 mod formation_line;
 mod formation_lock;
@@ -155,6 +159,9 @@ struct App {
     tps: u32,
     frames: Option<u64>,
     recording: bool,
+    debug_overlay: bool,
+    bug_report_pending: bool,
+    spawn_inputs: Option<(Vec<u8>, Vec<u8>)>,
     ticks: u64,
     error: Option<String>,
     reload: Option<SandboxReload>,

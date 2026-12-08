@@ -30,6 +30,7 @@ pub(crate) struct RetailPlan {
     gems: Vec<CellCoord>,
     objects: Vec<Object>,
     outside_structure_sources: Vec<(String, CellCoord)>,
+    wall_stages: Vec<(String, u32)>,
 }
 
 impl RetailPlan {
@@ -40,6 +41,14 @@ impl RetailPlan {
         let config = scene
             .retail()
             .ok_or_else(|| io::Error::other("scene has no [Retail] mapping"))?;
+        Self::from_config(imported, config, false)
+    }
+
+    pub(crate) fn from_config(
+        imported: &LoadedMap,
+        config: &crate::app::scenario::scene::retail::RetailConfig,
+        unknown_owner_is_neutral: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         if config.ore_resource == config.gem_resource {
             return Err(io::Error::other("retail ore and gem resources must be distinct").into());
         }
@@ -159,12 +168,17 @@ impl RetailPlan {
                         continue;
                     }
                 }
-                let house = *config
-                    .owners
-                    .get(&structure.owner.to_ascii_lowercase())
-                    .ok_or_else(|| {
-                        io::Error::other(format!("unmapped structure owner {}", structure.owner))
-                    })?;
+                let house = match config.owners.get(&structure.owner.to_ascii_lowercase()) {
+                    Some(house) => *house,
+                    None if unknown_owner_is_neutral => config.neutral_house,
+                    None => {
+                        return Err(io::Error::other(format!(
+                            "unmapped structure owner {}",
+                            structure.owner
+                        ))
+                        .into());
+                    }
+                };
                 objects.push(Object {
                     cell: structure.cell,
                     template: template.clone(),
@@ -184,6 +198,11 @@ impl RetailPlan {
             gems,
             objects,
             outside_structure_sources,
+            wall_stages: config
+                .walls
+                .values()
+                .map(|wall| (wall.template.clone(), wall.damage_levels))
+                .collect(),
         })
     }
 
@@ -226,33 +245,27 @@ impl RetailPlan {
 
     pub(crate) fn damage_stages(
         &self,
-        scene: &crate::app::scenario::scene::SceneFile,
         symbols: &engine_schema::Symbols,
     ) -> io::Result<Vec<(u32, u32)>> {
         let mut stages = BTreeMap::new();
-        for mapping in scene
-            .retail()
-            .ok_or_else(|| io::Error::other("missing retail mapping"))?
-            .walls
-            .values()
-        {
-            let id = symbols.template(&mapping.template).ok_or_else(|| {
-                io::Error::other(format!("unknown retail template {}", mapping.template))
-            })?;
+        for (template, levels) in &self.wall_stages {
+            let id = symbols
+                .template(template)
+                .ok_or_else(|| io::Error::other(format!("unknown retail template {template}")))?;
             if stages
-                .insert(id.0, mapping.damage_levels)
-                .is_some_and(|previous| previous != mapping.damage_levels)
+                .insert(id.0, *levels)
+                .is_some_and(|previous| previous != *levels)
             {
                 return Err(io::Error::other(format!(
                     "conflicting damage levels for {}",
-                    mapping.template
+                    template
                 )));
             }
         }
         Ok(stages.into_iter().collect())
     }
 
-    fn resolve(
+    pub(crate) fn resolve(
         &self,
         config: &crate::app::scenario::scene::retail::RetailConfig,
         compiled: &Compilation,
@@ -364,6 +377,28 @@ impl RetailPlan {
     }
 }
 
+pub(crate) fn neutral_marker(
+    config: &crate::app::scenario::scene::retail::RetailConfig,
+    compiled: &Compilation,
+    position: Position,
+) -> io::Result<Command> {
+    let template = compiled
+        .symbols
+        .template(&config.neutral_template)
+        .ok_or_else(|| io::Error::other("unknown retail neutral marker template"))?;
+    let marker = &compiled.rules.templates()[template.0 as usize];
+    if marker.blueprint != Some(true) || marker.footprint.as_slice() != [(0, 0)] {
+        return Err(io::Error::other(
+            "retail neutral marker must be a single-cell blueprint",
+        ));
+    }
+    Ok(Command::Spawn {
+        template,
+        house: HouseId(config.neutral_house),
+        position,
+    })
+}
+
 impl ScenarioSession {
     pub fn from_retail_scene(
         imported: LoadedMap,
@@ -394,22 +429,8 @@ impl ScenarioSession {
             })
             .ok_or_else(|| io::Error::other("retail scene requires a player spawn anchor"))?;
         if setup.iter().any(|command| matches!(command, Command::Spawn { house, .. } | Command::SpawnOnSurface { house, .. } if house.0 == config.neutral_house)) { return Err(io::Error::other("retail neutral house must not own player spawns").into()); }
-        let neutral_marker = compiled
-            .symbols
-            .template(&config.neutral_template)
-            .ok_or_else(|| io::Error::other("unknown retail neutral marker template"))?;
-        let marker = &compiled.rules.templates()[neutral_marker.0 as usize];
-        if marker.blueprint != Some(true) || marker.footprint.as_slice() != [(0, 0)] {
-            return Err(
-                io::Error::other("retail neutral marker must be a single-cell blueprint").into(),
-            );
-        }
-        setup.push(Command::Spawn {
-            template: neutral_marker,
-            house: HouseId(config.neutral_house),
-            position,
-        });
-        plan.damage_stages(scene, &compiled.symbols)?;
+        setup.push(neutral_marker(config, &compiled, position)?);
+        plan.damage_stages(&compiled.symbols)?;
         let initial = plan.resolve(config, &compiled)?;
         Ok(Self {
             host: SessionHost::new_shared_with_scene(map, compiled, houses, initial, setup)?,
@@ -423,4 +444,4 @@ impl ScenarioSession {
 #[cfg(test)]
 mod oil_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

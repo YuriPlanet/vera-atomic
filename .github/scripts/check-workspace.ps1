@@ -17,14 +17,14 @@ $optionalNormal = @{
 }
 $clientFeatures = @{
     app = @('ab_glyph', 'engine-assets', 'engine-map', 'engine-net', 'engine-schema', 'engine-sim')
-    window = @('bytemuck', 'cpal', 'pollster', 'wgpu', 'winit')
+    window = @('bytemuck', 'cpal', 'png', 'pollster', 'serde_json', 'wgpu', 'winit')
 }
 $clientFeatureDependencies = $clientFeatures.app + $clientFeatures.window
 $development = @{}
 $registryVersions = @{
     'engine-schema' = @{ 'sha2' = '^0.10' }
     'engine-assets' = @{ 'num-bigint' = '^0.4'; 'thiserror' = '^2' }
-    'engine-client' = @{ 'ab_glyph' = '^0.2'; 'wgpu' = '^30'; 'winit' = '^0.30'; 'pollster' = '^0.4'; 'bytemuck' = '^1'; 'cpal' = '^0.17' }
+    'engine-client' = @{ 'ab_glyph' = '^0.2'; 'wgpu' = '^30'; 'winit' = '^0.30'; 'pollster' = '^0.4'; 'bytemuck' = '^1'; 'cpal' = '^0.17'; 'png' = '^0.18'; 'serde_json' = '^1' }
 }
 $members = @($metadata.packages | Where-Object { $_.id -in $metadata.workspace_members })
 $actualNames = @($members.name | Sort-Object)

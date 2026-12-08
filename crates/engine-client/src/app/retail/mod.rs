@@ -66,6 +66,7 @@ pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
 }
 
 pub struct RetailArt {
+    pub theater: String,
     pub terrain: TerrainArt,
     pub radar: Vec<[[u8; 3]; 2]>,
     pub terrain_shadows: TerrainShadows,
@@ -294,9 +295,11 @@ fn attach_art(
     sources.extend_for_art()?;
     let (terrain, radar) = art::decode_terrain_with_radar(&imported, &sources)?;
     let terrain_shadows = TerrainShadows::from_cells(&imported.visuals.cells);
+    let theater = imported.header.theater.clone();
     Ok((
         imported,
         RetailArt {
+            theater,
             terrain,
             radar,
             terrain_shadows,

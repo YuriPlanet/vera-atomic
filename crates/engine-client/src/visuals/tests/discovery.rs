@@ -12,6 +12,145 @@ use std::{collections::BTreeMap, sync::Arc};
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
 
 #[test]
+fn automatic_profiles_choose_theater_and_expand_unit_palette() {
+    let compiled = rules();
+    let mut text =
+        String::from("[VisualAssets]\nSelectedProfile=Auto\nFallbackProfile=TEMPERATE\n");
+    for (name, ext) in [
+        ("TEMPERATE", "tem"),
+        ("SNOW", "sno"),
+        ("URBAN", "urb"),
+        ("NEWURBAN", "ubn"),
+        ("DESERT", "des"),
+        ("LUNAR", "lun"),
+    ] {
+        text.push_str(&format!("[AssetProfile:{name}]\nExtension={ext}\n"));
+    }
+    text.push_str("[Visual:Tank]\nKind=SHP\nImage=gtank.shp\nPalette=unit{ext}.pal\nImageDiscovery=Extension\n");
+    for (name, ext) in [
+        ("temperate", "tem"),
+        ("SnOw", "sno"),
+        ("urban", "urb"),
+        ("newurban", "ubn"),
+        ("desert", "des"),
+        ("lunar", "lun"),
+        ("unknown", "tem"),
+    ] {
+        let config = VisualConfig::compile_for_theater(
+            "v",
+            &text,
+            &compiled.rules,
+            &compiled.symbols,
+            Some(name),
+        )
+        .unwrap();
+        let source = Source(BTreeMap::from([
+            (format!("gtank.{ext}"), shp()),
+            (format!("unit{ext}.pal"), vec![10; 768]),
+        ]));
+        assert!(
+            VisualAssets::load(&config, &source, AssetLimits::default()).is_ok(),
+            "{name}"
+        );
+    }
+    let missing = text.replace("FallbackProfile=TEMPERATE\n", "");
+    assert!(
+        VisualConfig::compile_for_theater(
+            "v",
+            &missing,
+            &compiled.rules,
+            &compiled.symbols,
+            Some("unknown")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn skirmish_pack_visuals_compile_for_all_theaters() {
+    let compiled = compile_ini(
+        "rules.ini",
+        include_str!("../../../scenarios/skirmish-pack/rules.ini"),
+    )
+    .unwrap();
+    let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
+    for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
+        VisualConfig::compile_for_theater(
+            "visuals.ini",
+            text,
+            &compiled.rules,
+            &compiled.symbols,
+            Some(theater),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn spawn_colors_follow_dense_house_order() {
+    let compiled = compile_ini(
+        "rules.ini",
+        include_str!("../../../scenarios/skirmish-pack/rules.ini"),
+    )
+    .unwrap();
+    let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
+    let mut config = VisualConfig::compile_for_theater(
+        "visuals.ini",
+        text,
+        &compiled.rules,
+        &compiled.symbols,
+        Some("TEMPERATE"),
+    )
+    .unwrap();
+    // CnCNet chooser order: yellow, red, blue, green, orange, cyan, purple, pink.
+    let colors: Vec<_> = (0..8)
+        .map(|id| config.house_colors(id).unwrap()[7])
+        .collect();
+    let [yellow, red, blue, green, orange, cyan, purple, pink] = colors.as_slice() else {
+        panic!("expected eight launcher colors");
+    };
+    assert!(yellow.r > yellow.b && yellow.g > yellow.b * 2);
+    assert!(red.r > red.g * 2 && red.r > red.b * 2);
+    assert!(blue.b > blue.r * 2 && blue.b > blue.g);
+    assert!(green.g > green.r && green.g > green.b * 2);
+    assert!(orange.r > orange.g && orange.g > orange.b);
+    assert!(cyan.b > cyan.r * 2 && cyan.g > cyan.r * 2);
+    assert!(purple.b > purple.r && purple.r > purple.g);
+    assert!(pink.r > pink.b && pink.b > pink.g * 2);
+    let local = *config.house_colors(1).unwrap();
+    let ai = *config.house_colors(5).unwrap();
+    config.apply_house_color_indices(&[1, 5]);
+    assert_eq!(*config.house_colors(0).unwrap(), local);
+    assert_eq!(*config.house_colors(1).unwrap(), ai);
+}
+
+#[test]
+fn skirmish_pack_loads_retail_visuals_when_assets_available() {
+    let Some(root) = std::env::var_os("VERA_ASSET_ROOT") else {
+        return;
+    };
+    let compiled = compile_ini(
+        "rules.ini",
+        include_str!("../../../scenarios/skirmish-pack/rules.ini"),
+    )
+    .unwrap();
+    let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
+    let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
+        let config = VisualConfig::compile_for_theater(
+            "visuals.ini",
+            text,
+            &compiled.rules,
+            &compiled.symbols,
+            Some(theater),
+        )
+        .unwrap();
+        VisualAssets::load(&config, &source, AssetLimits::default())
+            .unwrap_or_else(|error| panic!("{theater}: {error}"));
+    }
+}
+
+#[test]
 fn candidates_choose_profile_then_generic_then_literal_and_share_materials() {
     let compiled = rules();
     let ini = format!(

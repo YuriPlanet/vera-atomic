@@ -4,6 +4,8 @@
 mod air;
 mod combat;
 mod contact;
+mod debug_view;
+pub use debug_view::{DebugArc, DebugLease, DebugMovement, DebugPathStep};
 mod corner_arc;
 mod formation;
 mod frame;

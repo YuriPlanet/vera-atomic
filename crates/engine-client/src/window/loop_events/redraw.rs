@@ -209,6 +209,12 @@ impl App {
                 &self.terrain_index,
                 &self.selected,
             );
+            crate::window::debug_overlay::append(
+                self.debug_overlay,
+                &mut draws,
+                &self.session.host,
+                &self.selected,
+            );
             if let Some(WorldPress::Formation { preview, .. }) = &self.world_pressed {
                 append_formation_preview(&mut draws, camera, preview);
             }
@@ -251,9 +257,9 @@ impl App {
             }
             if let Some(notice) = &self.reload_notice {
                 let title = if notice.failed {
-                    "F5 RELOAD FAILED - ESC DISMISS"
+                    "NOTICE FAILED - ESC DISMISS"
                 } else {
-                    "F5 SANDBOX RELOAD"
+                    "NOTICE"
                 };
                 inspector::append_lines(
                     &mut draws,
@@ -269,6 +275,38 @@ impl App {
                     &self.session.host,
                     self.selected.first().copied(),
                 );
+            }
+            if self.bug_report_pending {
+                self.bug_report_pending = false;
+                let screenshot =
+                    crate::window::bug_report::capture(camera, &self.terrain_geometry, &mut draws);
+                let report = crate::window::bug_report::write(
+                    &self.session.host,
+                    camera,
+                    &self.selected,
+                    &self.previous_frame,
+                    &self.frame,
+                    screenshot,
+                    self.spawn_inputs.as_ref(),
+                );
+                let (text, failed) = match report {
+                    Ok(report) => (
+                        format!(
+                            "F9 report saved: {}{}",
+                            report.path.display(),
+                            report
+                                .screenshot_warning
+                                .map_or_else(String::new, |warning| format!("\n{warning}"))
+                        ),
+                        false,
+                    ),
+                    Err(error) => (format!("F9 report failed: {error}"), true),
+                };
+                self.reload_notice = Some(crate::window::reload::ReloadNotice {
+                    text,
+                    failed,
+                    expires: Some(now + std::time::Duration::from_secs(8)),
+                });
             }
             match gpu.render_presented(camera, &draws) {
                 Ok(true) => {

@@ -23,6 +23,7 @@ const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
 mod commands;
 mod map;
+mod pack;
 mod replay;
 mod retail_scene;
 pub(crate) use retail_scene::RetailPlan;

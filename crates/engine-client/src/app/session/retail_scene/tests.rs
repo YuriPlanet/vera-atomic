@@ -13,7 +13,7 @@ use engine_map::{
 const SCENE: &str = "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=40\nGemAmount=20\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailWall:GAWALL]\nTemplate=Wall\nDamageLevels=3\n[RetailTerrain:TREE01]\nTemplate=Tree01\n[RetailStructure:CAOILD]\nTemplate=Derrick\n[RetailOwner:Neutral]\nHouse=1\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n";
 const RULES: &str = "[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[Entity:Wall]\nVitality.MaxHP=300\nFootprint=Rect(1,1)\n[Entity:Tree01]\nVitality.MaxHP=200\nFootprint=Rect(1,1)\n[Entity:Derrick]\nVitality.MaxHP=200\nFootprint=Rect(1,1)\n[TileResource:OreField]\nCapacity=200\nInterval=4\nGrowth=1\nSpread=0\nCells=Cell(7,3,10)\n[TileResource:GemField]\nCapacity=100\nInterval=4\nCells=Cell(6,3,10)\n";
 
-fn fixture() -> LoadedMap {
+pub(in crate::app::session) fn fixture() -> LoadedMap {
     let map = StaticMap::from_cells(
         (0..4)
             .flat_map(|y| {

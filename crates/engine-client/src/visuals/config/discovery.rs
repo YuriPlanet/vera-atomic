@@ -175,12 +175,15 @@ fn letter(
 pub(super) fn compile(
     source: &str,
     sections: Vec<Section>,
+    theater: Option<&str>,
 ) -> Result<Option<AssetProfile>, IniError> {
     let mut selected = None;
     let mut profiles = BTreeMap::new();
+    let mut fallback = None;
     for mut entry in sections {
         let section = entry.name.as_str();
         if section == "VisualAssets" {
+            fallback = entry.fields.remove("FallbackProfile");
             let line = entry
                 .fields
                 .get("SelectedProfile")
@@ -228,7 +231,17 @@ pub(super) fn compile(
                 second: letter(&mut entry.fields, "Second", source, section)?,
                 fallback_second: letter(&mut entry.fields, "FallbackSecond", source, section)?,
             };
-            profiles.insert(name.to_owned(), profile);
+            if profiles
+                .insert(name.to_ascii_uppercase(), profile)
+                .is_some()
+            {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    entry.line,
+                    "duplicate asset profile name",
+                ));
+            }
         }
         if let Some((key, (line, _))) = entry.fields.into_iter().next() {
             return Err(diagnostic(
@@ -240,14 +253,32 @@ pub(super) fn compile(
         }
     }
     match selected {
-        Some((name, line)) => profiles.remove(&name).map(Some).ok_or_else(|| {
-            diagnostic(
-                source,
-                "VisualAssets",
-                line,
-                format!("unknown asset profile {name}"),
-            )
-        }),
+        Some((name, line)) => {
+            let name = if name.eq_ignore_ascii_case("Auto") {
+                theater
+                    .map(str::to_ascii_uppercase)
+                    .filter(|name| profiles.contains_key(name))
+                    .or_else(|| fallback.map(|(_, name)| name.to_ascii_uppercase()))
+                    .ok_or_else(|| {
+                        diagnostic(
+                            source,
+                            "VisualAssets",
+                            line,
+                            "Auto requires a matching theater or FallbackProfile",
+                        )
+                    })?
+            } else {
+                name.to_ascii_uppercase()
+            };
+            profiles.remove(&name).map(Some).ok_or_else(|| {
+                diagnostic(
+                    source,
+                    "VisualAssets",
+                    line,
+                    format!("unknown asset profile {name}"),
+                )
+            })
+        }
         None if profiles.is_empty() => Ok(None),
         None => Err(diagnostic(
             source,
@@ -280,6 +311,10 @@ pub(super) fn mode(
 }
 
 impl AssetProfile {
+    pub(super) fn extension(&self) -> Option<&str> {
+        self.extension.as_deref()
+    }
+
     pub(super) fn supports(&self, mode: DiscoveryMode) -> bool {
         mode == DiscoveryMode::Letters || self.extension.is_some()
     }

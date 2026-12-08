@@ -307,6 +307,7 @@ impl ScenarioSession {
         }
         let mut setup = Vec::new();
         let mut houses = Vec::new();
+        let mut local_start = None;
         for player in &config.players {
             let start = if let Some(start) = player.start {
                 start
@@ -331,6 +332,9 @@ impl ScenarioSession {
                 .starts
                 .get(&start)
                 .ok_or_else(|| io::Error::other(format!("missing starting waypoint {start}")))?;
+            if local_start.is_none() {
+                local_start = Some((cell.x, cell.y));
+            }
             houses.push(HouseSetup {
                 side: player.side,
                 alliance: player.team.map_or(32 + player.slot as u32, |v| v as u32),
@@ -344,9 +348,11 @@ impl ScenarioSession {
                 },
             });
         }
+        let local_start =
+            local_start.ok_or_else(|| io::Error::other("match has no local player"))?;
         Ok(Self {
             host: SessionHost::new(map, compiled, houses, setup)?,
-            waypoints: [(0, 0); 3],
+            waypoints: [local_start; 3],
             #[cfg(feature = "window")]
             retail_plan: None,
         })

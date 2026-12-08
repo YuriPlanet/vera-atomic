@@ -8,6 +8,19 @@ use std::{error::Error, ffi::OsString, io, path::PathBuf};
 pub(super) fn run(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
     let mut args = args.into_iter();
     let kind = args.next().ok_or("expected export preset or rules")?;
+    if kind == "skirmish" {
+        let dir = PathBuf::from(args.next().ok_or("missing pack directory")?);
+        let output = PathBuf::from(args.next().ok_or("missing output path")?);
+        if args.next().is_some() {
+            return Err("unexpected trailing argument".into());
+        }
+        let compiled = crate::app::cncnet::pack::compile_rules(&dir, "")?;
+        std::fs::write(
+            output,
+            vrules::export_runtime_rules(&compiled, vrules::StripMode::Bindings)?,
+        )?;
+        return Ok(());
+    }
     if kind == "scale" {
         let profile = args.next().ok_or("missing scale profile")?;
         let output = PathBuf::from(args.next().ok_or("missing output path")?);

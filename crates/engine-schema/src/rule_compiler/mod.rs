@@ -178,14 +178,7 @@ pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     errors.push(error(layer.name, inner, line, "expected [FogOfWar]"));
                     continue;
                 }
-                if (schema::kind(kind).is_none()
-                    && kind != "EntityDefaults"
-                    && !matches!(
-                        kind,
-                        "Preset" | "PresetSection" | "PresetBinding" | "PresetCompat"
-                    ))
-                    || !crate::named(name)
-                {
+                if !is_rule_section_kind(kind) || !crate::named(name) {
                     errors.push(error(
                         layer.name,
                         inner,
@@ -258,6 +251,16 @@ pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
         }
     }
     (sections, errors)
+}
+
+/// Whether a section kind belongs to the Atomic rule compiler.
+pub fn is_rule_section_kind(kind: &str) -> bool {
+    schema::kind(kind).is_some()
+        || kind == "EntityDefaults"
+        || matches!(
+            kind,
+            "Preset" | "PresetSection" | "PresetBinding" | "PresetCompat"
+        )
 }
 pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagnostic>> {
     compile_layers_with_private_templates(layers, &BTreeMap::new())
