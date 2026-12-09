@@ -10,6 +10,7 @@ mod corner_arc;
 mod formation;
 mod frame;
 mod hash;
+mod handoff;
 mod kinematics;
 mod motion;
 mod motion_arc;

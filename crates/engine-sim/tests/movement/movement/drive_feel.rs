@@ -36,6 +36,12 @@ fn setup_with_overlay(
             text: include_str!("../../../../engine-client/scenarios/skirmish-pack/rules.ini"),
         },
         IniLayer {
+            name: "drive-feel-profile.ini",
+            // Preserve the original 0.06-cell/frame physical profile under
+            // the /64 speed scale independently of the product tank presets.
+            text: "[Locomotor:Track]\nSpeed=3.84\nCornerArc=CellArc\nCornerArcRadius=0.38\nTurnRate=7\nMoveWhileTurningAngle=0\nCornerSpeedFactor=0.95\nAcceleration=0.15\nDeceleration=0.035\nSlowdownDistance=1.75\n[Entity:HTNK]\nLocomotor=Track\n",
+        },
+        IniLayer {
             name: "drive-feel-overlay.ini",
             text: overlay,
         },
@@ -126,10 +132,12 @@ fn authored_cell_arc_records_32_facing_bin_dwell() {
     for _ in 0..300 {
         let debug = sim.debug_movement(unit).unwrap();
         let cell = sim.position(unit).unwrap().cell_floor();
-        if debug.reserved.is_some_and(|lease| lease.cell == cell)
-            && debug.occupied.is_some_and(|lease| lease.cell != cell)
+        if let Some(reserved) = debug.reserved
+            && debug
+                .occupied
+                .is_some_and(|lease| lease.cell != reserved.cell)
         {
-            crossed_reserved = Some(cell);
+            crossed_reserved = Some(reserved.cell);
         }
         if let Some(arc) = debug.arc {
             assert_eq!(crossed_reserved, Some(arc.control.cell_floor()));

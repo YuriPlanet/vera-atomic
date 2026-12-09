@@ -5,7 +5,7 @@ use super::*;
 use std::sync::Arc;
 
 #[test]
-fn reserved_cell_offset_steers_toward_actual_travel_before_advancing() {
+fn promoted_cell_offset_steers_toward_actual_travel_before_advancing() {
     let compiled = engine_schema::compile_ini(
         "travel-facing.ini",
         "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=6.4\nTurnRate=16\nMoveWhileTurningAngle=0\n[Entity:Tank]\nLocomotor=T\n",
@@ -55,16 +55,19 @@ fn reserved_cell_offset_steers_toward_actual_travel_before_advancing() {
     sim.movement.units.get_mut(slot.slot).unwrap().straight = false;
     for _ in 0..10 {
         let state = sim.debug_movement(id).unwrap();
-        if sim.position(id).unwrap().cell_floor() == to && state.reserved.is_some() {
+        if sim.position(id).unwrap().cell_floor() == to
+            && state.occupied.is_some_and(|lease| lease.cell == to)
+            && state.reserved.is_none()
+        {
             break;
         }
         sim.step(&[]).unwrap();
     }
     let state = sim.debug_movement(id).unwrap();
-    assert_eq!(state.occupied.unwrap().cell, from);
-    assert_eq!(state.reserved.unwrap().cell, to);
+    assert_eq!(state.occupied.unwrap().cell, to);
+    assert!(state.reserved.is_none());
     assert_eq!(sim.facing(id), Some(49152));
-    // Emulate a captured in-flight offset while keeping both actual leases.
+    // Emulate the observed offset after the destination cell was promoted.
     let offset = Position::at_cell_center(to).x.to_bits() + (1_i64 << 30);
     sim.entities.positions[slot.slot as usize] = Position {
         x: SimFixed::from_bits(offset),

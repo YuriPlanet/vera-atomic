@@ -69,6 +69,55 @@ fn two_cell_driver_keeps_moving_and_steering_through_a_wall_side_s_bend() {
 }
 
 #[test]
+fn redirected_cell_arc_finishes_before_replanning_for_a_new_destination() {
+    for target in [coord(2, 0), coord(0, 1)] {
+        let (mut sim, unit) = setup(None, "CellArc");
+        move_to(&mut sim, unit, coord(4, 3));
+        let previous_arc = loop {
+            if let Some(arc) = sim.debug_movement(unit).unwrap().arc
+                && arc.progress > (1_u64 << 30)
+                && arc.progress < 3 * (1_u64 << 30)
+            {
+                break arc;
+            }
+            assert!(!sim.movement_status(unit).unwrap().ready);
+            sim.step(&[]).unwrap();
+        };
+        assert_ne!(sim.position(unit).unwrap().cell_floor(), target);
+        let previous_position = sim.position(unit).unwrap();
+        move_to(&mut sim, unit, target);
+        let redirected = sim
+            .debug_movement(unit)
+            .unwrap()
+            .arc
+            .expect("redirect must keep the active curve");
+        assert_eq!(
+            (redirected.start, redirected.control, redirected.end),
+            (previous_arc.start, previous_arc.control, previous_arc.end)
+        );
+        assert!(redirected.progress > previous_arc.progress);
+        assert_ne!(sim.position(unit), Some(previous_position));
+        let mut previous_facing = sim.facing(unit).unwrap();
+        for _ in 0..150 {
+            if sim.movement_status(unit).unwrap().ready {
+                break;
+            }
+            let active_arc = sim.debug_movement(unit).unwrap().arc.is_some();
+            let previous = sim.position(unit).unwrap();
+            sim.step(&[]).unwrap();
+            if active_arc && sim.debug_movement(unit).unwrap().arc.is_some() {
+                assert_ne!(sim.position(unit), Some(previous));
+                let facing = sim.facing(unit).unwrap();
+                assert!((facing.wrapping_sub(previous_facing) as i16).unsigned_abs() < 8192);
+            }
+            previous_facing = sim.facing(unit).unwrap();
+        }
+        assert_eq!(sim.position(unit), Some(position(target.x, target.y)));
+        assert!(sim.movement_status(unit).unwrap().ready);
+    }
+}
+
+#[test]
 fn cell_arc_driver_keeps_moving_and_steering_through_a_wall_side_s_bend() {
     s_bend("CellArc");
 }

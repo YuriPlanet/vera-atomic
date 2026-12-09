@@ -22,6 +22,8 @@ mod drive_feel;
 mod formation_assignment;
 #[path = "movement/ground_v2.rs"]
 mod ground_v2;
+#[path = "movement/handoff.rs"]
+mod handoff;
 #[path = "movement/orders.rs"]
 mod orders;
 #[path = "movement/scopes.rs"]

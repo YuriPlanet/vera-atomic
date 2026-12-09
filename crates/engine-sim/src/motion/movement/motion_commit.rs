@@ -29,9 +29,6 @@ impl Sim {
             return;
         }
         if let MotionAction::Contact { targets, node, .. } = action {
-            if let Some(unit) = self.movement.units.get_mut(entity.slot) {
-                unit.speed_fraction = 0;
-            }
             if targets
                 .iter()
                 .all(|&target| self.has_attempted_contact_node(entity, node, target))
@@ -40,6 +37,8 @@ impl Sim {
                     entity,
                     action: MotionAction::Blocked(None),
                 });
+            } else {
+                self.decay_stopped_speed(entity);
             }
             return;
         }
@@ -209,14 +208,17 @@ impl Sim {
         {
             access.slots = engine_schema::SubCellSlots::One;
         }
+        if matches!(
+            action,
+            MotionAction::Turn(_) | MotionAction::Blocked(_) | MotionAction::StraightBlocked
+        ) {
+            self.decay_stopped_speed(entity);
+        }
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
         if matches!(
             action,
-            MotionAction::Turn(_)
-                | MotionAction::Ready
-                | MotionAction::Blocked(_)
-                | MotionAction::StraightBlocked
+            MotionAction::Ready
                 | MotionAction::ReleaseInvalidReservation { .. }
                 | MotionAction::BeginRetreat
                 | MotionAction::ResumeSurface
@@ -463,7 +465,7 @@ impl Sim {
             MotionAction::Travel {
                 to,
                 lease,
-                position: _,
+                position,
                 facing,
                 reserve,
                 arrived,
@@ -481,7 +483,7 @@ impl Sim {
                     unit.reserved = Some(lease);
                 }
                 anchor.facing = facing;
-                if arrived {
+                if position.cell_floor() == to && anchor.placement.expect("ground lease") != lease {
                     if exclusive {
                         movement
                             .occupancy
@@ -494,6 +496,8 @@ impl Sim {
                     )
                     .or(unit.entry_heading);
                     anchor.placement = Some(lease);
+                }
+                if arrived {
                     if let Some(progress) = begin_arc {
                         unit.arc = Some(progress);
                     } else {
@@ -526,12 +530,12 @@ impl Sim {
         if !unit.path.is_empty() || unit.request.is_some() {
             return;
         }
-        unit.speed_fraction = 0;
         let current_target = unit
             .chase_destination
             .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
         let current_target = current_target.map(|target| unit.effective_path_goal(target));
         if current_target.is_none() {
+            unit.speed_fraction = 0;
             movement.active.set(i, false);
             return;
         }
@@ -550,6 +554,7 @@ impl Sim {
             }
             return;
         }
+        unit.speed_fraction = 0;
         unit.retries = 0;
         unit.replans = 0;
         if unit.chase_destination.is_some()

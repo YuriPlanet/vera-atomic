@@ -468,30 +468,14 @@ impl Sim {
             if destination != from && destination != to {
                 return;
             }
-            if shared {
-                self.movement.reservations.reserve_lease(
-                    &self.movement.occupancy,
-                    next_lease,
-                    access,
-                    entity,
-                );
-                if reached {
-                    self.movement.reservations.release_lease(
-                        &self.movement.occupancy,
-                        first_lease,
-                        entity,
-                    );
-                }
-            } else {
-                self.movement
-                    .reservations
-                    .set(&self.movement.occupancy, to, true);
-                if reached {
-                    self.movement
-                        .reservations
-                        .set(&self.movement.occupancy, from, false);
-                }
-            }
+            handoff::stage_leases(
+                &mut self.movement,
+                entity,
+                access,
+                (first_lease, next_lease),
+                (true, destination == to),
+                shared,
+            );
             MotionAction::Travel {
                 to,
                 lease: next_lease,

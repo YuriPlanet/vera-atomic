@@ -187,11 +187,12 @@ impl Sim {
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
-        let recenter =
-            (unit.straight && unit.chase_destination.is_some() && unit.reserved.is_none())
-                .then_some(anchor)
-                .flatten()
-                .filter(|&cell| position != straight::center(cell));
+        let recenter = (unit.chase_destination.is_some()
+            && unit.reserved.is_none()
+            && (unit.straight || unit.path.front().copied() == anchor))
+            .then_some(anchor)
+            .flatten()
+            .filter(|&cell| position != straight::center(cell));
         if let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
         }
