@@ -84,7 +84,7 @@ fn both_pack_readers_reject_corruption_wrong_type_and_version() {
         let mut corrupt = bytes.clone();
         *corrupt.last_mut().unwrap() ^= 0x80;
         let mut wrong_version = bytes;
-        wrong_version[8] = 2;
+        wrong_version[8] = 1;
         if index == 0 {
             assert!(matches!(
                 read_preset_pack(&corrupt),
@@ -92,7 +92,7 @@ fn both_pack_readers_reject_corruption_wrong_type_and_version() {
             ));
             assert!(matches!(
                 read_preset_pack(&wrong_version),
-                Err(PackError::UnsupportedVersion(2))
+                Err(PackError::UnsupportedVersion(1))
             ));
         } else {
             assert!(matches!(
@@ -101,7 +101,7 @@ fn both_pack_readers_reject_corruption_wrong_type_and_version() {
             ));
             assert!(matches!(
                 read_runtime_rules(&wrong_version),
-                Err(PackError::UnsupportedVersion(2))
+                Err(PackError::UnsupportedVersion(1))
             ));
         }
     }
@@ -308,7 +308,7 @@ fn plaintext_library_preset_pack_and_runtime_pack_match_every_frame() {
     let runtime = read_runtime_rules(&runtime_bytes).unwrap();
     assert_eq!(plain.rules.fingerprint(), binary.rules.fingerprint());
     assert_eq!(plain.rules.fingerprint(), runtime.rules.fingerprint());
-    assert_eq!(&plain.rules.to_bytes()[..4], &[0x56, 0x41, 0, 41]);
+    assert_eq!(&plain.rules.to_bytes()[..4], &[0x56, 0x41, 0, 42]);
     assert_eq!(plain.rules.to_bytes(), binary.rules.to_bytes());
     assert_eq!(plain.rules.to_bytes(), runtime.rules.to_bytes());
     for rules in [&plain.rules, &binary.rules, &runtime.rules] {

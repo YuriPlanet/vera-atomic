@@ -9,7 +9,7 @@ use engine_schema::{TemplateId, compile_ini};
 use engine_sim::{Command, HouseId, HouseSetup, Position, PresentationEvent, Sim};
 
 const RULES: &str = "[Tag:Target]\n\
-[Locomotor:Shell]\nMode=Ballistic\nSpeed=50\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeed=32\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\

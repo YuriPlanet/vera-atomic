@@ -12,6 +12,15 @@ const BRIDGE: &str = include_str!("vector-surface-bridge.ini");
 const FLAT: &str = include_str!("vector-surface-flat.ini");
 const CELL: CellCoord = CellCoord { x: 0, y: 0 };
 
+fn replace_once(input: &str, from: &str, to: &str) -> String {
+    assert_eq!(
+        input.matches(from).count(),
+        1,
+        "fixture key changed: {from}"
+    );
+    input.replacen(from, to, 1)
+}
+
 struct Fixture {
     sim: Sim,
     unit: EntityId,
@@ -208,20 +217,30 @@ fn stacked_surfaces_land_on_first_crossing_not_lowest_surface_id() {
 
 #[test]
 fn entity_collision_wins_when_its_top_equals_deck_height() {
-    let rules = BRIDGE
-        .replace(
-            "Mode=Ballistic\nSpeed=32\n",
-            "Mode=Ballistic\nSpeed=32\nBlockedByTags=Solid\n",
-        )
-        .replace(
-            "[Entity:Blocker]",
-            "[Entity:Blocker]\nTags=Solid\nCollider.Height=0.8125",
-        )
-        .replace(
-            "Events=Kick,KickLow,TakeOff,CloseDeck,Landed,Blocked",
-            "Events=Kick,KickLow,TakeOff,CloseDeck,Landed,Blocked,Hit",
-        )
-        + "\n[Tag:Solid]\n[Counter:Hit]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Hit,1)\n";
+    let lf = BRIDGE.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    for input in [&lf, &crlf] {
+        check_entity_collision(input);
+    }
+}
+
+fn check_entity_collision(input: &str) {
+    let normalized = input.replace("\r\n", "\n");
+    let rules = replace_once(
+        &normalized,
+        "Mode=Ballistic\nSpeed=32\n",
+        "Mode=Ballistic\nSpeed=32\nBlockedByTags=Solid\n",
+    );
+    let rules = replace_once(
+        &rules,
+        "[Entity:Blocker]",
+        "[Entity:Blocker]\nTags=Solid\nCollider.Height=0.8125",
+    );
+    let rules = replace_once(
+        &rules,
+        "Events=Kick,KickLow,TakeOff,CloseDeck,Landed,Blocked",
+        "Events=Kick,KickLow,TakeOff,CloseDeck,Landed,Blocked,Hit",
+    ) + "\n[Tag:Solid]\n[Counter:Hit]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Hit,1)\n";
     let hit = compile_ini("collision-tie.ini", &rules)
         .unwrap()
         .symbols
@@ -257,9 +276,13 @@ fn flight_override_takes_off_and_returns_to_the_deck() {
 
 #[test]
 fn controlled_zero_height_descent_falls_through_an_occupied_deck() {
-    let rules = BRIDGE
-        .replace("PreferredHeight=0.5", "PreferredHeight=0")
-        .replace("GroundContact=HoverClamp", "GroundContact=LandToGrid");
+    let normalized = BRIDGE.replace("\r\n", "\n");
+    let rules = replace_once(&normalized, "PreferredHeight=0.5", "PreferredHeight=0");
+    let rules = replace_once(
+        &rules,
+        "GroundContact=HoverClamp",
+        "GroundContact=LandToGrid",
+    );
     let mut f = fixture(&rules, 7);
     let switch = f.switch.unwrap();
     increment(&mut f, switch);
@@ -280,7 +303,8 @@ fn controlled_zero_height_descent_falls_through_an_occupied_deck() {
 
 #[test]
 fn bridge_flight_move_uses_deck_relative_waypoint_altitude() {
-    let rules = BRIDGE.replace("To=0,0", "To=2,0");
+    let normalized = BRIDGE.replace("\r\n", "\n");
+    let rules = replace_once(&normalized, "To=0,0", "To=2,0");
     let mut f = fixture_with_width(&rules, 7, 3);
     let deck_z = engine_math::terrain_level_z(2);
     let switch = f.switch.unwrap();

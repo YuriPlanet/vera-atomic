@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Every explicit V41 discriminant must decode and re-encode without drift.
+//! Every explicit V42 discriminant must decode and re-encode without drift.
 use super::super::encode::Encode;
 use super::*;
 

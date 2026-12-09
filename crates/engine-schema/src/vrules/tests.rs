@@ -13,16 +13,16 @@ fn envelope_has_fixed_layout_and_sha256_over_header_and_body() {
     )
     .unwrap();
     assert_eq!(&bytes[..8], b"VRULES\0\0");
-    assert_eq!(&bytes[8..12], &[1, 0, 2, 1]);
+    assert_eq!(&bytes[8..12], &[2, 0, 2, 1]);
     assert_eq!(&bytes[12..20], &0x1122_3344_5566_7788_u64.to_le_bytes());
     assert_eq!(&bytes[20..28], &3_u64.to_le_bytes());
     // SHA-256 of the 28-byte header followed by "abc", calculated independently.
     assert_eq!(
         &bytes[28..60],
         &[
-            0xba, 0xfc, 0x69, 0xd2, 0x7e, 0x82, 0x05, 0xac, 0x24, 0xd3, 0x90, 0xfb, 0x68, 0x9f,
-            0x93, 0x7a, 0x38, 0xe6, 0x34, 0x29, 0xfd, 0x0e, 0x94, 0x0e, 0xb4, 0x99, 0xfc, 0xfe,
-            0x01, 0x03, 0x99, 0x14,
+            0x8d, 0x7e, 0xb7, 0x63, 0x84, 0xaf, 0x0d, 0x5e, 0x4a, 0x5a, 0x50, 0xdf, 0x9d, 0xd1,
+            0x29, 0xee, 0xec, 0x14, 0x6e, 0x42, 0xb2, 0x96, 0x4f, 0x02, 0x1a, 0x3f, 0x7f, 0x2d,
+            0x90, 0xe6, 0xa1, 0xbc,
         ]
     );
     assert_eq!(
@@ -55,7 +55,8 @@ fn rejects_wrong_type_version_magic_and_flags() {
     ));
     for (offset, value, expected) in [
         (0, b'X', PackError::BadMagic),
-        (8, 2, PackError::UnsupportedVersion(2)),
+        (8, 1, PackError::UnsupportedVersion(1)),
+        (8, 3, PackError::UnsupportedVersion(3)),
         (10, 255, PackError::InvalidKind(255)),
         (11, 255, PackError::InvalidStripMode(255)),
     ] {
