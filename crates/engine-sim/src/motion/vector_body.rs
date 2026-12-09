@@ -76,6 +76,15 @@ pub(crate) enum GroundContactPolicy {
     HoverClamp,
 }
 
+impl From<engine_schema::GroundContactPolicy> for GroundContactPolicy {
+    fn from(policy: engine_schema::GroundContactPolicy) -> Self {
+        match policy {
+            engine_schema::GroundContactPolicy::LandToGrid => Self::LandToGrid,
+            engine_schema::GroundContactPolicy::HoverClamp => Self::HoverClamp,
+        }
+    }
+}
+
 /// Immutable launch context for an effect emitted when a body reaches a target.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LauncherContext {

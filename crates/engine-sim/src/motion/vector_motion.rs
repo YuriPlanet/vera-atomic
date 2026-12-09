@@ -141,13 +141,13 @@ pub(crate) fn valid_locomotor(locomotor: &engine_schema::LocomotorDef) -> bool {
         && locomotor.corner_arc_radius == ONE / 2
         && locomotor
             .speed
-            .is_none_or(|speed| (1..=ONE).contains(&speed))
+            .is_none_or(engine_schema::valid_compiled_locomotor_speed)
         && profile.blocked_by_tags.len() <= engine_schema::MAX_COLLISION_TAGS
         && (0..=(64_i64 << 32)).contains(&profile.circling_radius)
         && (profile.circling_radius == 0
             || locomotor.mode == Some(engine_schema::LocomotorMode::Flight))
         && (0..=(64_i64 << 32)).contains(&profile.scatter)
-        && (1..=65535).contains(&profile.lifetime)
+        && profile.lifetime.is_none_or(|n| (1..=65535).contains(&n))
         && (0..=ONE).contains(&profile.drag)
         && profile.gravity >= 0
         && profile.max_fall_speed >= 0
@@ -158,7 +158,9 @@ pub(crate) fn valid_locomotor(locomotor: &engine_schema::LocomotorDef) -> bool {
         && profile.lift_rate >= 0
         && profile.preferred_height >= 0
         && profile.homing_altitude >= 0
-        && (!profile.ballistic_aim || (1..=profile.lifetime).contains(&profile.flight_time))
+        && (!profile.ballistic_aim
+            || (profile.flight_time > 0
+                && profile.lifetime.is_none_or(|n| profile.flight_time <= n)))
 }
 
 #[derive(Clone, Copy, Debug)]

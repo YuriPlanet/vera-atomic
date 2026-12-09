@@ -6,6 +6,34 @@ use super::*;
 use crate::vector_body::{VectorControl, VectorUpdate};
 
 impl Sim {
+    pub(crate) fn advance_held_air_timeout(
+        &mut self,
+        entity: SlotHandle,
+        body: &mut VectorBody,
+        selected: engine_schema::LocomotorId,
+    ) {
+        let Some(lifetime) = self
+            .rules
+            .locomotors
+            .get(selected.0 as usize)
+            .and_then(|profile| profile.vector_motion.as_ref())
+            .and_then(|profile| profile.lifetime)
+        else {
+            return;
+        };
+        if body.timed_out {
+            return;
+        }
+        body.age = body.age.saturating_add(1);
+        body.timed_out = body.age >= lifetime;
+        if let Some(stored) = self.entities.vector_bodies.get_mut(entity.slot) {
+            *stored = *body;
+        }
+        if body.timed_out {
+            self.queue_airborne_event(entity, 2, None);
+        }
+    }
+
     pub(crate) fn prepare_waypoint_vector(
         &mut self,
         entity: SlotHandle,
@@ -14,7 +42,8 @@ impl Sim {
         selected: engine_schema::LocomotorId,
         preserve_velocity: bool,
     ) -> Option<VectorControl> {
-        if self.air_event_pending(entity, 3) || self.air_event_pending(entity, 1) {
+        if body.timed_out || self.air_event_pending(entity, 3) || self.air_event_pending(entity, 1)
+        {
             return None;
         }
         let Some(profile) = self
@@ -36,7 +65,6 @@ impl Sim {
             .to_bits();
         params.preferred_height = params.preferred_height.saturating_add(ground);
         params.homing_altitude = params.homing_altitude.saturating_add(ground);
-        body.age = body.age.saturating_add(1);
         if body.blocked && params.lift_rate > 0 && params.preferred_height > ground {
             body.blocked = false;
             body.landing_cell = None;
@@ -44,8 +72,10 @@ impl Sim {
         // A failed landing remains a stable air-layer terminal until an
         // authored status restores lift (or another rule removes it).
         if body.blocked {
+            self.advance_held_air_timeout(entity, body, selected);
             return None;
         }
+        body.age = body.age.saturating_add(1);
         let mut vector = VectorState::from_pose(old, body.motion);
         let destination =
             (waypoints.head < waypoints.len).then(|| waypoints.points[waypoints.head as usize]);

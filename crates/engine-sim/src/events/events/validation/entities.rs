@@ -92,7 +92,7 @@ pub(super) fn problem(
             Some(l) if movement::is_ground_mode(l.mode) && !super::valid_ground_motion(l) => {
                 return Some(Field("Locomotor ground turning configuration"));
             }
-            Some(l) if movement::is_ground_mode(l.mode) && !valid_speed(l.mode, l.speed) => {
+            Some(l) if movement::is_ground_mode(l.mode) && !valid_speed(l.speed) => {
                 return Some(Field("Locomotor.Speed for ground movement"));
             }
             Some(l)

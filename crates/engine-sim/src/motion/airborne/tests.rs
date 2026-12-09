@@ -146,6 +146,22 @@ fn impulse_preserves_live_identity_and_lands_with_occupancy() {
 }
 
 #[test]
+fn inertial_impulse_obeys_explicit_hover_contact() {
+    let ini = RULES.replace(
+        "Gravity=1\nLifetime=30",
+        "Gravity=1\nLifetime=30\nGroundContact=HoverClamp",
+    );
+    let (mut sim, source, unit, landed, _) = setup(&ini, false);
+    kick(&mut sim, source, unit);
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Air);
+    assert_eq!(sim.spatial_pose(unit).unwrap().z, SimFixed::from_int(0));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(0));
+}
+
+#[test]
 fn impulse_uses_stored_pose_and_discards_exhausted_motion() {
     let ini = terrain_collision_rules();
     let (mut sim, source, unit, _, _) = setup(&ini, false);

@@ -34,7 +34,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || locomotive.downhill_speed_factor <= 0
             || locomotive
                 .speed
-                .is_some_and(|speed| !valid_compiled_locomotor_speed(locomotive.mode, speed))
+                .is_some_and(|speed| !valid_compiled_locomotor_speed(speed))
             || locomotive
                 .speed_by_land
                 .iter()
@@ -61,10 +61,11 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 || motion.lift_rate < 0
                 || motion.homing_altitude < 0
                 || !(0..=(64_i64 << 32)).contains(&motion.scatter)
-                || !(1..=65535).contains(&motion.lifetime)
+                || motion.lifetime.is_some_and(|n| !(1..=65535).contains(&n))
                 || motion.flight_time > 65535
                 || (motion.ballistic_aim
-                    && (motion.flight_time == 0 || motion.flight_time > motion.lifetime)))
+                    && (motion.flight_time == 0
+                        || motion.lifetime.is_some_and(|n| motion.flight_time > n))))
         {
             return Err("invalid vector motion");
         }

@@ -59,7 +59,7 @@ fn arrival_without_explicit_destroy_is_terminal_and_not_repeated() {
 
 #[test]
 fn physical_flight_defers_an_unstarted_arrival_after_event_fuse() {
-    let (mut sim, source, target, shot) = setup_with("Speed=100");
+    let (mut sim, source, target, shot) = setup_with("Speed=64");
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
         .unwrap();
@@ -99,7 +99,7 @@ fn real_frame_fuse_defers_unstarted_arrival_to_next_frame() {
     let ini = format!(
         "{INI}[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Entity:Overflow]\nEvents=Increment\n[Event:Increment]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Self,C,1)\n"
     );
-    let (mut sim, source, target, shot) = setup_ini(&ini.replace("Speed=50", "Speed=100"));
+    let (mut sim, source, target, shot) = setup_ini(&ini.replace("Speed=32", "Speed=64"));
     set_position(&mut sim, target, pos(1));
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
@@ -127,7 +127,7 @@ fn real_frame_fuse_defers_unstarted_arrival_to_next_frame() {
 
 #[test]
 fn unstarted_timeout_is_dispatched_after_fuse() {
-    let (mut sim, source, target, shot) = setup_with("Speed=50\nLifetime=2");
+    let (mut sim, source, target, shot) = setup_with("Speed=32\nLifetime=2");
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
         .unwrap();
@@ -163,7 +163,7 @@ fn unstarted_timeout_is_dispatched_after_fuse() {
 
 #[test]
 fn deferred_arrival_does_not_bind_a_reused_target_slot() {
-    let (mut sim, source, target, shot) = setup_with("Speed=100");
+    let (mut sim, source, target, shot) = setup_with("Speed=64");
     set_position(&mut sim, target, pos(1));
     let projectile = sim
         .launch_projectile(source, target, shot, 1 << 32)
@@ -207,7 +207,7 @@ fn deferred_arrival_does_not_bind_a_reused_target_slot() {
 fn older_deferred_arrival_precedes_new_arrival_even_with_higher_slot() {
     let ini = format!(
         "[Tag:Ready]\n{}[Entity:Early]\nLocomotor=Shell\nEvents=EarlyImpact\n[Event:EarlyImpact]\nEvent=OnReachTarget\nEffect=Eff_SetTag(Global,Ready,true),Eff_DestroyEntity(Self)\n",
-        INI.replace("Speed=50", "Speed=100").replace(
+        INI.replace("Speed=32", "Speed=64").replace(
             "Condition=Cond_Always",
             "Condition=Cond_HasTag(Global,Ready)"
         )
@@ -252,7 +252,7 @@ fn older_deferred_arrival_precedes_new_arrival_even_with_higher_slot() {
 fn started_arrival_that_fuses_after_damage_is_never_replayed() {
     let ini = format!(
         "[Counter:C]\nScope=Global\nMin=0\nMax=10\nInitial=0\n{}[Effect:Steps]\nSequence=First,Second\n[Effect:First]\nOp=Eff_AddCounter(Global,C,1)\n[Effect:Second]\nOp=Eff_AddCounter(Global,C,1)\n",
-        INI.replace("Speed=50", "Speed=100").replace(
+        INI.replace("Speed=32", "Speed=64").replace(
             "Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)",
             "Eff_DealDamage(Target,40),Steps"
         )
@@ -307,7 +307,7 @@ fn started_arrival_that_fuses_after_damage_is_never_replayed() {
 
 #[test]
 fn guided_projectiles_read_the_same_pre_movement_positions() {
-    let (mut sim, left, right, shot) = setup_with("Trajectory=Guided\nSpeed=50\nTurnRate=1");
+    let (mut sim, left, right, shot) = setup_with("Trajectory=Guided\nSpeed=32\nTurnRate=1");
     let a = sim
         .launch_projectile(left, right, shot, 1_i64 << 32)
         .unwrap();

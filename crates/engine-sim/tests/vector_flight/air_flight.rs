@@ -344,7 +344,7 @@ fn air_templates_reject_ground_blueprints_and_multicell_footprints() {
 fn unsupported_status_override_pauses_with_a_visible_profile_diagnostic() {
     let (mut sim, plane, _, switch, _, _) = setup_with_fall(
         "Speed=50\nPreferredHeight=2\nLiftRate=0.5",
-        "Speed=50\nLifetime=2",
+        "Speed=50\nScatter=1",
     );
     let before = sim.spatial_pose(plane).unwrap();
     sim.step(&[Command::AddCounter {

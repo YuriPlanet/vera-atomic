@@ -15,18 +15,18 @@ fn compile(
 
 #[test]
 fn speed_and_min_speed_convert_after_fixed_parsing() {
-    for mode in ["Teleport", "Flight", "Ballistic"] {
+    for mode in ["Ground", "Teleport", "Flight", "Ballistic"] {
         let rules = compile(mode, "Speed=25").unwrap().rules;
-        assert_eq!(rules.locomotors[0].speed, Some(1_i64 << 30), "{mode}");
+        assert_eq!(rules.locomotors[0].speed, Some(25_i64 << 26), "{mode}");
         assert_eq!(
             compile(mode, "Speed=6").unwrap().rules.locomotors[0].speed,
-            Some(257_698_037)
+            Some(3_i64 << 27)
         );
         assert_eq!(
             compile(mode, "Speed=50").unwrap().rules.locomotors[0].speed,
-            Some(1_i64 << 31)
+            Some(25_i64 << 27)
         );
-        let minimum = compile(mode, "Speed=0.000000023283064366").unwrap().rules;
+        let minimum = compile(mode, "Speed=0.000000014901161194").unwrap().rules;
         assert_eq!(minimum.locomotors[0].speed, Some(1), "{mode}");
         for speed in [
             "0",
@@ -34,7 +34,7 @@ fn speed_and_min_speed_convert_after_fixed_parsing() {
             "100.01",
             "0.00000000001",
             "0.00000001",
-            "0.000000023283064365",
+            "0.000000014901161193",
         ] {
             assert!(
                 compile(mode, &format!("Speed={speed}")).is_err(),
@@ -43,7 +43,7 @@ fn speed_and_min_speed_convert_after_fixed_parsing() {
         }
         assert_eq!(
             compile(mode, "Speed=100").unwrap().rules.locomotors[0].speed,
-            Some(1_i64 << 32)
+            Some(25_i64 << 28)
         );
     }
     let ground = |speed: &str| compile("Ground", &format!("Speed={speed}"));
@@ -76,13 +76,13 @@ fn speed_and_min_speed_convert_after_fixed_parsing() {
                 .as_ref()
                 .unwrap()
                 .min_speed,
-            1_i64 << 30
+            25_i64 << 26
         );
         for fields in [
             "MinSpeed=-0.25",
             "MinSpeed=100.01",
             "Speed=25\nMinSpeed=50",
-            "Speed=0.000000023283064366\nMinSpeed=0.000000023515895010",
+            "Speed=0.000000014901161194\nMinSpeed=0.000000023515895010",
         ] {
             assert!(compile(mode, fields).is_err(), "{mode}: {fields}");
         }

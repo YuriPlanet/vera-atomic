@@ -86,7 +86,10 @@ impl Sim {
             .as_ref()
             .expect("projectile profile")
             .lifetime;
-        let expired = !update.deferred && !body.terminal && !arrived && body.age >= lifetime;
+        let expired = !update.deferred
+            && !body.terminal
+            && !arrived
+            && lifetime.is_some_and(|n| body.age >= n);
         if let Some((pose, target, cell)) = update.hit {
             if let Some(point) = body.point_guidance_mut() {
                 point.aim = pose.position;

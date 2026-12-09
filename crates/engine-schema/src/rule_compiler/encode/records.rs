@@ -199,7 +199,8 @@ record!(VectorMotionDef {
     homing_delay,
     homing_altitude,
     scatter,
-    lifetime
+    lifetime,
+    ground_contact
 });
 record!(LocomotorDef {
     mode,

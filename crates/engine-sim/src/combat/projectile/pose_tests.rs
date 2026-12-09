@@ -75,11 +75,11 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
 #[test]
 fn vector_profiles_use_world_height_on_sloping_terrain() {
     for profile in [
-        "Trajectory=Linear\nSpeed=100",
-        "Trajectory=Guided\nSpeed=100\nTurnRate=1",
+        "Trajectory=Linear\nSpeed=64",
+        "Trajectory=Guided\nSpeed=64\nTurnRate=1",
         "Trajectory=Arc\nHeight=2\nFlightTime=4",
-        "Trajectory=Vertical\nHeight=2\nSpeed=100",
-        "Trajectory=Raise\nHeight=2\nSpeed=100",
+        "Trajectory=Vertical\nHeight=2\nSpeed=64",
+        "Trajectory=Raise\nHeight=2\nSpeed=64",
     ] {
         let (mut sim, source, target, shot) = setup(profile);
         let projectile = sim
@@ -114,7 +114,7 @@ fn vector_profiles_use_world_height_on_sloping_terrain() {
 
 #[test]
 fn guided_keeps_last_aim_and_height_after_target_slot_reuse() {
-    let (mut sim, source, target, shot) = setup("Trajectory=Guided\nSpeed=50\nTurnRate=1");
+    let (mut sim, source, target, shot) = setup("Trajectory=Guided\nSpeed=32\nTurnRate=1");
     let projectile = sim
         .launch_projectile(source, target, shot, 1 << 32)
         .unwrap();
@@ -163,7 +163,7 @@ fn guided_keeps_last_aim_and_height_after_target_slot_reuse() {
 
 #[test]
 fn scatter_uses_terrain_or_target_height_based_on_aim_cell() {
-    let (mut sim, source, target, shot) = setup("Speed=50\nScatter=1");
+    let (mut sim, source, target, shot) = setup("Speed=32\nScatter=1");
     let mut pose = sim.spatial_pose_slot(target).unwrap();
     pose.z = SimFixed::from_int(7);
     sim.commit_spatial_pose(target, pose);
@@ -198,7 +198,7 @@ fn scatter_uses_terrain_or_target_height_based_on_aim_cell() {
 #[test]
 fn vertical_and_raise_climb_then_approach_the_target() {
     for trajectory in ["Vertical", "Raise"] {
-        let profile = format!("Trajectory={trajectory}\nHeight=2\nSpeed=100");
+        let profile = format!("Trajectory={trajectory}\nHeight=2\nSpeed=64");
         let (mut sim, source, target, shot) = setup(&profile);
         let source_z = sim.spatial_pose_slot(source).unwrap().z;
         let target_pose = sim.spatial_pose_slot(target).unwrap();
@@ -233,7 +233,7 @@ fn vertical_and_raise_climb_then_approach_the_target() {
 
 #[test]
 fn vertical_same_xy_target_below_still_climbs_before_diving() {
-    let (mut sim, source, target, shot) = setup("Trajectory=Vertical\nHeight=2\nSpeed=100");
+    let (mut sim, source, target, shot) = setup("Trajectory=Vertical\nHeight=2\nSpeed=64");
     let source_pose = sim.spatial_pose_slot(source).unwrap();
     sim.commit_spatial_pose(
         source,
@@ -276,7 +276,7 @@ fn vertical_same_xy_target_below_still_climbs_before_diving() {
 
 #[test]
 fn vertical_diagonal_launch_advances_both_horizontal_axes_while_climbing() {
-    let (mut sim, source, target, shot) = setup("Trajectory=Vertical\nHeight=2\nSpeed=100");
+    let (mut sim, source, target, shot) = setup("Trajectory=Vertical\nHeight=2\nSpeed=64");
     let pose = sim.spatial_pose_slot(target).unwrap();
     sim.commit_spatial_pose(
         target,
@@ -310,8 +310,8 @@ fn vertical_diagonal_launch_advances_both_horizontal_axes_while_climbing() {
 #[test]
 fn same_xy_linear_and_guided_arrive_and_bind_target_despite_z_difference() {
     for profile in [
-        "Trajectory=Linear\nSpeed=100",
-        "Trajectory=Guided\nSpeed=100\nTurnRate=1",
+        "Trajectory=Linear\nSpeed=64",
+        "Trajectory=Guided\nSpeed=64\nTurnRate=1",
     ] {
         let (mut sim, source, target, shot) = setup(profile);
         let target_pose = sim.spatial_pose_slot(target).unwrap();
@@ -354,7 +354,7 @@ fn endpoint_height_snapshots_are_hashed_independently() {
 
 #[test]
 fn ballistic_motion_starts_from_stored_pose_after_relocation() {
-    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=50\n\
+    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=32\n\
 [Entity:Source]\n\
 [Entity:Target]\n\
 [Entity:Shot]\nLocomotor=Shell\n";

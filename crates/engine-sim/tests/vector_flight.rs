@@ -5,6 +5,7 @@
 mod suite {
     mod air_commands;
     mod air_flight;
+    mod flight_lifetime;
     mod projectile_combinations;
     mod projectile_firepower;
     mod vector_flight_composition;

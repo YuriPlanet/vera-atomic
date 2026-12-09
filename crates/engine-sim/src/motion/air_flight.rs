@@ -9,7 +9,7 @@ mod step;
 mod tests;
 
 use course::course_target;
-use vector_body::{GroundContactPolicy, MotionPhase, VectorBody, VectorGuidance, WaypointGuidance};
+use vector_body::{MotionPhase, VectorBody, VectorGuidance, WaypointGuidance};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 const NO_PATROL: u8 = u8::MAX;
 const ONE: i64 = 1_i64 << 32;
@@ -23,7 +23,6 @@ pub(crate) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) 
                 && v.scatter == 0
                 && v.homing_delay == 0
                 && v.homing_altitude == 0
-                && v.lifetime == 3600
         })
 }
 
@@ -184,11 +183,7 @@ impl Sim {
             motion,
             MotionPhase::Body,
             VectorGuidance::Waypoints(WaypointGuidance::new(pose)),
-            if def.min_speed == 0 && def.lift_rate > 0 && def.preferred_height > 0 {
-                GroundContactPolicy::HoverClamp
-            } else {
-                GroundContactPolicy::LandToGrid
-            },
+            def.ground_contact.into(),
         );
         body.ground_facing = vector_motion::vector_facing(facing, 0);
         self.entities.vector_bodies.insert(entity.slot, body);
