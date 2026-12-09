@@ -28,6 +28,18 @@ const MAX_SIDE: usize = 512;
 const MAX_PIXEL_WORK: usize = 8_000_000;
 const MAX_COORDINATE: f32 = 4096.0;
 
+// A single section has an unambiguous index even when retail names differ.
+// Multi-section assets retain their explicit name and order validation.
+pub(crate) fn section_name_matches(vxl: &VxlFile, hva: &HvaFile, index: usize) -> bool {
+    match (vxl.limbs.get(index), hva.section_names.get(index)) {
+        (Some(limb), Some(section)) => {
+            (vxl.limbs.len() == 1 && hva.section_names.len() == 1)
+                || limb.name.eq_ignore_ascii_case(section)
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoxelFrame {
     pub width: u32,
@@ -256,7 +268,7 @@ pub fn rasterize_with_mode(
     let mut maximum = [f32::NEG_INFINITY; 2];
     let mut total_voxels = 0usize;
     for (index, limb) in vxl.limbs.iter().enumerate() {
-        if !limb.name.eq_ignore_ascii_case(&hva.section_names[index])
+        if !section_name_matches(vxl, hva, index)
             || (0..index).any(|prior| limb.name.eq_ignore_ascii_case(&vxl.limbs[prior].name))
         {
             return Err(VoxelError::SectionMismatch);

@@ -4,7 +4,7 @@
 //! Client-only projection of one HVA frame-zero section onto the ground.
 use super::{
     Canvas, DECODE_LIMITS, HEADING, MAX_COORDINATE, MAX_PIXEL_WORK, MAX_SIDE, Point, VoxelError,
-    VoxelFrame, facing_index, project, valid,
+    VoxelFrame, facing_index, project, section_name_matches, valid,
 };
 use engine_assets::{hva_file::HvaFile, vxl_file::VxlFile};
 
@@ -86,7 +86,7 @@ pub fn rasterize_shadow_with_pose(
     }
     let index = shadow_index as usize;
     let limb = vxl.limbs.get(index).ok_or(VoxelError::SectionMismatch)?;
-    if !limb.name.eq_ignore_ascii_case(&hva.section_names[index]) {
+    if !section_name_matches(vxl, hva, index) {
         return Err(VoxelError::SectionMismatch);
     }
     let matrix = hva
