@@ -58,5 +58,8 @@ record_partial!(super::super::PathfindingDef {
     idle_ally_cost,
     blocked_neighbor_penalty,
     jam_lookahead_hops,
-    replan_urgency_steps
+    replan_urgency_steps,
+    scatter_chain_depth,
+    scatter_all_subcells,
+    pre_scatter_on_contact
 });

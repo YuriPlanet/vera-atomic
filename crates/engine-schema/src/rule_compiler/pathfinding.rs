@@ -106,6 +106,12 @@ pub struct PathfindingDef {
     pub jam_lookahead_hops: u16,
     /// Replan-count thresholds for urgency levels 0, 1, and 2.
     pub replan_urgency_steps: [u8; 3],
+    /// Maximum number of adjacent idle blockers to consider beyond the first.
+    pub scatter_chain_depth: u8,
+    /// Dispatch a yield to each eligible occupant sharing the blocking cell.
+    pub scatter_all_subcells: bool,
+    /// Allow a qualifying prospective contact to trigger an early sidestep.
+    pub pre_scatter_on_contact: bool,
 }
 
 impl Default for PathfindingDef {
@@ -139,6 +145,9 @@ impl Default for PathfindingDef {
             blocked_neighbor_penalty: 0,
             jam_lookahead_hops: 10,
             replan_urgency_steps: [0, 1, 2],
+            scatter_chain_depth: 2,
+            scatter_all_subcells: true,
+            pre_scatter_on_contact: true,
         }
     }
 }
@@ -186,6 +195,16 @@ impl PathfindingDef {
 }
 
 struct UrgencySteps([u8; 3]);
+struct ScatterDepth(u8);
+
+impl Parse for ScatterDepth {
+    fn parse(text: &str, _: &mut Index) -> Result<Self, String> {
+        text.trim()
+            .parse::<u8>()
+            .map(Self)
+            .map_err(|_| "ScatterChainDepth must be between 0 and 255".to_string())
+    }
+}
 
 impl Parse for UrgencySteps {
     fn parse(text: &str, _: &mut Index) -> Result<Self, String> {
@@ -280,6 +299,15 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
         replan_urgency_steps: reader
             .optional::<UrgencySteps>("ReplanUrgencySteps")
             .map_or(defaults.replan_urgency_steps, |steps| steps.0),
+        scatter_chain_depth: reader
+            .optional::<ScatterDepth>("ScatterChainDepth")
+            .map_or(defaults.scatter_chain_depth, |depth| depth.0),
+        scatter_all_subcells: reader
+            .optional("ScatterAllSubCells")
+            .unwrap_or(defaults.scatter_all_subcells),
+        pre_scatter_on_contact: reader
+            .optional("PreScatterOnContact")
+            .unwrap_or(defaults.pre_scatter_on_contact),
     };
     for (key, value) in result.positive_costs() {
         if value == 0

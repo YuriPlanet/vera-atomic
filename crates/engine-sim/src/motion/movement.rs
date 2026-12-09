@@ -27,6 +27,7 @@ mod path_search;
 mod relocation;
 mod residual;
 mod route;
+mod scatter;
 pub(crate) mod straight;
 mod subcell;
 mod subcell_motion;

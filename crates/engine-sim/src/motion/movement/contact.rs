@@ -164,7 +164,12 @@ impl Sim {
         ))
     }
 
-    fn contact_event(&self, mover: SlotHandle, target: SlotHandle, cell: CellCoord) -> Event {
+    pub(super) fn contact_event(
+        &self,
+        mover: SlotHandle,
+        target: SlotHandle,
+        cell: CellCoord,
+    ) -> Event {
         Event {
             bucket: Some(Bucket::Contact),
             subject: SlotTarget::Entity(mover),
@@ -221,7 +226,7 @@ impl Sim {
             .then_some(targets))
     }
 
-    fn contact_step_valid(
+    pub(super) fn contact_step_valid(
         &self,
         mover: SlotHandle,
         placement: CellLease,

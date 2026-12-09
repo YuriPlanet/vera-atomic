@@ -12,9 +12,9 @@ mod tests;
 #[path = "yielding_surface_tests.rs"]
 mod surface_tests;
 
-const MAX_YIELD_MODIFIER_WORK: usize = 65_536;
+pub(super) const MAX_YIELD_WORK: usize = 65_536;
 
-fn can_yield(unit: &Unit) -> bool {
+pub(super) fn can_yield(unit: &Unit) -> bool {
     unit.orders.is_empty()
         && unit.path.is_empty()
         && unit.request.is_none()
@@ -24,7 +24,7 @@ fn can_yield(unit: &Unit) -> bool {
 impl Sim {
     /// Test one same-surface yield edge against the mover's profile and the
     /// destination/diagonal occupancy. This preserves the flat fast path.
-    fn yield_step_open(
+    pub(super) fn yield_step_open(
         &self,
         map: &StaticMap,
         actor: SlotHandle,
@@ -358,19 +358,62 @@ impl Sim {
         forward: Option<(CellCoord, bool)>,
     ) -> bool {
         self.movement.work.yield_requests += 1;
+        let mut awarded = false;
         for entity in self
             .actual_ground_occupants_node(blocked)
             .into_iter()
             .flatten()
         {
-            if self.try_yield_actor(requester, entity, blocked, forbidden, direction, forward) {
-                return true;
+            if self.try_yield_actor(
+                requester, entity, blocked, forbidden, direction, forward, false,
+            ) {
+                awarded = true;
+                if !self.rules.pathfinding.scatter_all_subcells {
+                    break;
+                }
             }
         }
-        false
+        if awarded {
+            return true;
+        }
+        self.scatter_chain(requester, blocked, forbidden, direction)
     }
 
-    fn try_yield_actor(
+    pub(super) fn yield_actor_eligible(
+        &self,
+        requester: SlotHandle,
+        entity: SlotHandle,
+        blocked: SurfaceNode,
+        allow_enemy: bool,
+    ) -> bool {
+        let Some(house) = self.owner_slot(requester) else {
+            return false;
+        };
+        let i = entity.slot as usize;
+        entity != requester
+            && self.is_alive_slot(entity)
+            && (allow_enemy
+                || self.house_setup[house.0 as usize].alliance
+                    == self.house_setup[self.entities.owners[i].0 as usize].alliance)
+            && !self.movement.active.contains(i)
+            && !self.movement.moved_this_frame.contains(i)
+            && self.movement.units.get(entity.slot).is_none_or(can_yield)
+            && self.can_relocate_topology(entity)
+            && self
+                .movement
+                .anchors
+                .get(i)
+                .and_then(Option::as_ref)
+                .and_then(|anchor| anchor.placement)
+                .map(CellLease::node)
+                == Some(blocked)
+            && self.spatial_pose_slot(entity).is_some_and(|pose| {
+                pose.layer == Layer::Ground && pose.surface_id == blocked.surface.0
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_yield_actor(
         &mut self,
         requester: SlotHandle,
         entity: SlotHandle,
@@ -378,42 +421,17 @@ impl Sim {
         forbidden: &[CellCoord],
         direction: Option<(i64, i64)>,
         forward: Option<(CellCoord, bool)>,
+        allow_enemy: bool,
     ) -> bool {
-        let Some(house) = self.owner_slot(requester) else {
-            return false;
-        };
-        let i = entity.slot as usize;
-        if entity == requester
-            || !self.is_alive_slot(entity)
-            || self.house_setup[house.0 as usize].alliance
-                != self.house_setup[self.entities.owners[i].0 as usize].alliance
-            || self.movement.active.contains(i)
-            || self.movement.moved_this_frame.contains(i)
-            || self
-                .movement
-                .units
-                .get(entity.slot)
-                .is_some_and(|unit| !can_yield(unit))
-            || !self.can_relocate_topology(entity)
-            || self
-                .movement
-                .anchors
-                .get(i)
-                .and_then(Option::as_ref)
-                .and_then(|anchor| anchor.placement)
-                .map(CellLease::node)
-                != Some(blocked)
-            || self.spatial_pose_slot(entity).is_none_or(|pose| {
-                pose.layer != Layer::Ground || pose.surface_id != blocked.surface.0
-            })
-        {
+        if !self.yield_actor_eligible(requester, entity, blocked, allow_enemy) {
             return false;
         }
+        let i = entity.slot as usize;
         let Some(locomotor) = self
             .effective_ground_locomotor(entity)
             .ok()
             .flatten()
-            .map(|id| &self.rules.locomotors[id.0 as usize])
+            .map(|id| self.rules.locomotors[id.0 as usize].clone())
         else {
             return false;
         };
@@ -421,7 +439,7 @@ impl Sim {
             return false;
         }
         let speed = locomotor.speed.unwrap_or(0);
-        let Some(map) = self.map.as_ref() else {
+        let Some(map) = self.map.as_ref().cloned() else {
             return false;
         };
         let mut destination = None;
@@ -445,6 +463,19 @@ impl Sim {
             });
         }
         for (dx, dy) in directions {
+            if allow_enemy
+                && direction.is_some_and(|(forward_x, forward_y)| {
+                    i64::from(dx) * forward_x + i64::from(dy) * forward_y < 0
+                })
+            {
+                continue;
+            }
+            if self.movement.work.yield_candidate_checks + self.movement.work.yield_modifier_checks
+                >= MAX_YIELD_WORK
+            {
+                self.movement.work.yield_modifier_budget_exhausted = true;
+                return false;
+            }
             self.movement.work.yield_candidate_checks += 1;
             let Some((x, y)) = blocked
                 .cell
@@ -460,15 +491,23 @@ impl Sim {
             }
             if forbidden.binary_search(&cell).is_err()
                 && self.yield_step_open(
-                    map,
+                    &map,
                     entity,
                     blocked,
                     SurfaceNode {
                         surface: blocked.surface,
                         cell,
                     },
-                    locomotor,
+                    &locomotor,
                     false,
+                )
+                && self.scatter_passage_open(
+                    entity,
+                    blocked,
+                    SurfaceNode {
+                        surface: blocked.surface,
+                        cell,
+                    },
                 )
             {
                 destination = Some(cell);
@@ -478,25 +517,42 @@ impl Sim {
         let mut used_forward = false;
         if destination.is_none()
             && let Some((cell, true)) = forward
-            && self.yield_step_open(
-                map,
+        {
+            if self.movement.work.yield_candidate_checks + self.movement.work.yield_modifier_checks
+                >= MAX_YIELD_WORK
+            {
+                self.movement.work.yield_modifier_budget_exhausted = true;
+                return false;
+            }
+            self.movement.work.yield_candidate_checks += 1;
+            if self.yield_step_open(
+                &map,
                 entity,
                 blocked,
                 SurfaceNode {
                     surface: blocked.surface,
                     cell,
                 },
-                locomotor,
+                &locomotor,
                 false,
-            )
-        {
-            destination = Some(cell);
-            used_forward = true;
+            ) && self.scatter_passage_open(
+                entity,
+                blocked,
+                SurfaceNode {
+                    surface: blocked.surface,
+                    cell,
+                },
+            ) {
+                destination = Some(cell);
+                used_forward = true;
+            }
         }
         let Some(destination) = destination else {
             return false;
         };
-        let available = MAX_YIELD_MODIFIER_WORK - self.movement.work.yield_modifier_checks;
+        let available = MAX_YIELD_WORK.saturating_sub(
+            self.movement.work.yield_modifier_checks + self.movement.work.yield_candidate_checks,
+        );
         let mut remaining = available;
         let factor = self.combined_modifier_bounded(
             entity,

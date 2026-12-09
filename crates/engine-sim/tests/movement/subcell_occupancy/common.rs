@@ -26,6 +26,18 @@ pub fn setup(corridor: bool) -> (Sim, Symbols) {
     setup_with("", corridor)
 }
 
+/// Preserve a contact-only fixture for the crush and immunity assertions.
+pub fn setup_contact() -> (Sim, Symbols) {
+    setup_rules(
+        &RULES.replacen(
+            "[Pathfinding]",
+            "[Pathfinding]\nPreScatterOnContact=false\nScatterChainDepth=0\nScatterAllSubCells=false",
+            1,
+        ),
+        true,
+    )
+}
+
 pub fn setup_with(extra: &str, corridor: bool) -> (Sim, Symbols) {
     setup_rules(&format!("{RULES}\n{extra}"), corridor)
 }
