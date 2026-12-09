@@ -6,10 +6,14 @@ use std::sync::Arc;
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
-use engine_schema::{CornerArc, IniLayer, SubCellSlots, Symbols, compile_ini, compile_layers};
+use engine_schema::{CornerArc, IniLayer, RuleSources, SubCellSlots, Symbols, compile_layers};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 
-const RULES: &str = include_str!("../../engine-client/scenarios/skirmish-pack/rules.ini");
+fn pack_sources() -> RuleSources {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine-client/scenarios/skirmish-pack/rules.ini");
+    RuleSources::read(&path).unwrap()
+}
 
 fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
@@ -20,17 +24,13 @@ fn setup() -> (Sim, Symbols) {
 }
 
 fn setup_with_override(overlay: &str) -> (Sim, Symbols) {
-    let compiled = compile_layers(&[
-        IniLayer {
-            name: "skirmish-pack/rules.ini",
-            text: RULES,
-        },
-        IniLayer {
-            name: "test-override.ini",
-            text: overlay,
-        },
-    ])
-    .unwrap();
+    let sources = pack_sources();
+    let mut layers: Vec<_> = sources.layers().collect();
+    layers.push(IniLayer {
+        name: "test-override.ini",
+        text: overlay,
+    });
+    let compiled = compile_layers(&layers).unwrap();
     let terrain = TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -62,7 +62,7 @@ fn setup_with_override(overlay: &str) -> (Sim, Symbols) {
 fn sample_speed_and_frame_cap_are_observable_on_clear_ground() {
     for (overlay, expected) in [
         ("", 3_i64 << 27),
-        ("[Locomotor:FastTrack]\nSpeed=100\n", 1_i64 << 32),
+        ("[Locomotor:RhinoTrack]\nSpeed=100\n", 1_i64 << 32),
     ] {
         let (mut sim, symbols) = setup_with_override(overlay);
         let unit = spawn(&mut sim, &symbols, "HTNK", cell(2, 3));
@@ -109,7 +109,7 @@ fn spawn(sim: &mut Sim, symbols: &Symbols, name: &str, at: CellCoord) -> EntityI
 
 #[test]
 fn sample_units_use_the_authored_track_and_foot_profiles() {
-    let compiled = compile_ini("skirmish-pack/rules.ini", RULES).unwrap();
+    let compiled = compile_layers(&pack_sources().layers().collect::<Vec<_>>()).unwrap();
     let locomotor = |name| {
         let entity = compiled.symbols.template(name).unwrap();
         let id = compiled.rules.entities[entity.0 as usize]
@@ -119,12 +119,13 @@ fn sample_units_use_the_authored_track_and_foot_profiles() {
     };
     let heavy = locomotor("AMCV");
     let tank = locomotor("HTNK");
-    assert_eq!(tank, locomotor("GTNK"));
-    assert_eq!(heavy.speed, Some(3_i64 << 27));
-    assert_eq!(tank.speed, heavy.speed);
+    assert_eq!(locomotor("GTNK").speed, Some(7_i64 << 26));
+    assert_eq!(heavy.speed, Some(1_i64 << 28));
+    assert_eq!(tank.speed, Some(3_i64 << 27));
     assert_eq!(tank.corner_arc, CornerArc::CellArc);
     assert_eq!(tank.corner_arc_radius, heavy.corner_arc_radius);
-    assert_eq!(tank.turn_rate, heavy.turn_rate);
+    assert_eq!(tank.turn_rate, 1280);
+    assert_eq!(heavy.turn_rate, 1280);
     assert_eq!(
         tank.move_while_turning_angle,
         heavy.move_while_turning_angle

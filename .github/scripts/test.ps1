@@ -56,7 +56,7 @@ $retail = @(
     'oil_demo_visual_assets_decode_from_the_supplied_installation',
     'actual_anytown_preserves_mapped_deposits_and_scenery', 'retail_anytown_raw_records',
     'retail_anytown_art_and_anchors', 'retail_anytown_ramp_overlap_matches_picking',
-    'owned_retail_audio_decodes_without_opening_a_device', 'sandbox_declared_audio_decodes_without_opening_a_device', 'retail_samples_decode_from_the_retail_asset_stack', 'synthetic_and_retail_scenario_terrain_are_identical', 'sandbox_map_gpu_depth_agrees_with_sprite_picking'
+    'owned_retail_audio_decodes_without_opening_a_device', 'sandbox_declared_audio_decodes_without_opening_a_device', 'skirmish_pack_audio_decodes_without_opening_a_device', 'skirmish_pack_loads_retail_visuals_when_assets_available', 'retail_samples_decode_from_the_retail_asset_stack', 'synthetic_and_retail_scenario_terrain_are_identical', 'sandbox_map_gpu_depth_agrees_with_sprite_picking'
 )
 $font = @('cjk_font_rasterizes_distinct_characters')
 $scale = @('full_world_transform_reuses_storage_and_external_id_slots')

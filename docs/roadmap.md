@@ -2,6 +2,11 @@
 
 > **规则与回放格式** · **Rules V42 / State Hash V55 / Replay V55 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 9 日。
 
+## S3-0g 盟苏基础遭遇战
+
+- `skirmish-pack` 扩充为盟苏双阵营基础建造和步坦生产树。使用原生 INI 接入蓝图放置、战争迷雾、电力、雷达、矿厂附带矿车和中立油井。侧栏按主建筑、防御、步兵、载具组织生产。 [原版数值核对与手测范围](reference/skirmish-pack-yr-parity.md)
+- 内容包沿用 Rules V42、State Hash V55、Replay V55、`.vrules` V2 和 VAMAP V2。`yr-sandbox` 继续承担原语回归与黄金录像，规模场景继续承担 32 玩家与 20,000 实体的确定性验收。
+
 ## 通用向量运动器收口
 
 - 各模式 `Speed` 与向量 `MinSpeed` 在编译期按每 64 点对应每逻辑帧 1 格换算。`GroundContact` 明确选择触地策略；未声明时的兼容默认值在编译期确定。`Flight` 未配置 `Lifetime` 时不超时，`Ballistic` 缺省 3600 帧；显式配置必须为正整数。 [移动器配置](manual/03-movement-and-map.md#locomotor-scales)

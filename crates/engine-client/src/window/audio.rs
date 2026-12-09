@@ -326,4 +326,42 @@ mod tests {
         let player = AudioPlayer::new(&scenario, &source, &config);
         assert_eq!(player.decoded_count(), expected);
     }
+
+    #[test]
+    #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
+    fn skirmish_pack_audio_decodes_without_opening_a_device() {
+        let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
+        let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
+        let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+        let sources = engine_schema::RuleSources::read(&pack.join("rules.ini")).unwrap();
+        let compiled =
+            engine_schema::compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+        let text = std::fs::read_to_string(pack.join("audio.ini")).unwrap();
+        let config = AudioConfig::compile("audio.ini", &text, &compiled.symbols).unwrap();
+        let expected: usize = config.sounds.iter().map(|sound| sound.variants.len()).sum();
+        assert!(expected > 0);
+        let player = AudioPlayer::new(&pack, &source, &config);
+        if player.decoded_count() != expected {
+            for sound in &config.sounds {
+                let mut isolated = config.clone();
+                isolated.sounds = vec![sound.clone()];
+                let actual = AudioPlayer::new(&pack, &source, &isolated).decoded_count();
+                if actual != sound.variants.len() {
+                    for variant in &sound.variants {
+                        isolated.sounds[0].variants = vec![variant.clone()];
+                        assert_eq!(
+                            AudioPlayer::new(&pack, &source, &isolated).decoded_count(),
+                            1,
+                            "unavailable variant: {variant}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            player.decoded_count(),
+            expected,
+            "every declared sound variant must decode"
+        );
+    }
 }
