@@ -136,10 +136,34 @@ impl Sidebar {
             else {
                 continue;
             };
-            if matches!(observed.value, ButtonValue::Known { visible: false, .. }) {
+            let queue = def.manager.and_then(|(manager, scope)| {
+                packet.queues.iter().find(|q| match (scope, q.key) {
+                    (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
+                    (
+                        Scope::Entity,
+                        QueueKey::Entity {
+                            entity,
+                            manager: id,
+                        },
+                    ) => Some(entity) == focus && id == manager.0,
+                    _ => false,
+                })
+            });
+            let existing = match def.action {
+                Action::RequestAbility(ability) if def.manager.is_some() => {
+                    queue.is_some_and(|queue| {
+                        queue.orders.iter().any(|order| order.ability == ability.0)
+                    }) || self.ready.iter().any(|(id, _, _)| *id == ability)
+                }
+                _ => false,
+            };
+            if !crate::sidebar::production_visible(
+                !matches!(observed.value, ButtonValue::Known { visible: false, .. }),
+                existing,
+            ) {
                 continue;
             }
-            buttons.push((def, observed.value));
+            buttons.push((def, observed.value, queue));
         }
         let rows = buttons.len().div_ceil(cols);
         *scroll_rows = (*scroll_rows).min(rows.saturating_sub(visible_rows.max(1)));
@@ -147,7 +171,7 @@ impl Sidebar {
             let index = scroll_rows
                 .saturating_mul(cols)
                 .saturating_add(usize::from(slot.index));
-            let Some((def, value)) = buttons.get(index) else {
+            let Some((def, value, queue)) = buttons.get(index).copied() else {
                 continue;
             };
             let button_rect = slot.rect;
@@ -176,19 +200,6 @@ impl Sidebar {
             let mut batch_limit = 1;
             // Right-click controls the live order independently of whether the
             // left-click action is currently a completed blueprint preview.
-            let queue = def.manager.and_then(|(manager, scope)| {
-                packet.queues.iter().find(|q| match (scope, q.key) {
-                    (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
-                    (
-                        Scope::Entity,
-                        QueueKey::Entity {
-                            entity,
-                            manager: id,
-                        },
-                    ) => Some(entity) == focus && id == manager.0,
-                    _ => false,
-                })
-            });
             let queue_caption =
                 queue.map(|queue| format!("{}/{}", queue.orders.len(), queue.capacity));
             let production_hit = match (def.action, queue) {

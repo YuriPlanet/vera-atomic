@@ -48,6 +48,14 @@ fn visible_rect(rect: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
     (area[0] < area[2] && area[1] < area[3]).then_some(area)
 }
 
+fn minimap_draw_clip(online: bool, content: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
+    if online {
+        visible_rect(content, clip)
+    } else {
+        Some(clip)
+    }
+}
+
 fn add_clipped(
     out: &mut Vec<SidebarDraw>,
     items: Vec<SidebarDraw>,
@@ -323,6 +331,7 @@ pub(super) fn canvas_draws(
             }
             Widget::Minimap(map) => {
                 let disabled = context.disabled.contains(&node.id);
+                let content = map.content_rect(placed.rect, scale);
                 if disabled && context.frame.radar_enabled {
                     if budget.take(1) == 1 {
                         out.push(SidebarDraw::Rect {
@@ -330,11 +339,14 @@ pub(super) fn canvas_draws(
                             color: [0.04, 0.04, 0.04, 1.0],
                         });
                     }
-                } else if let Some(minimap) = context.minimap.as_deref_mut() {
+                } else if let Some(clip) =
+                    minimap_draw_clip(context.frame.radar_enabled, content, placed.clip)
+                    && let Some(minimap) = context.minimap.as_deref_mut()
+                {
                     let items = minimap.draws_budgeted(
                         MinimapRects {
                             outer: placed.rect,
-                            content: placed.rect,
+                            content,
                             tactical: context.layout.tactical,
                         },
                         context.camera,
@@ -342,7 +354,7 @@ pub(super) fn canvas_draws(
                         budget,
                         context.visuals,
                     );
-                    add_clipped(&mut out, items, placed.clip, budget, false);
+                    add_clipped(&mut out, items, clip, budget, false);
                 }
                 if (disabled || !context.frame.radar_enabled)
                     && let Some(mask) = &map.mask
@@ -487,6 +499,20 @@ mod label_tests {
         assert!(show_button_label(LabelMode::Always, &[texture]));
         assert!(show_button_label(LabelMode::Fallback, &[fallback]));
         assert!(show_button_label(LabelMode::Fallback, &[]));
+    }
+
+    #[test]
+    fn minimap_empty_content_skips_online_work_but_keeps_offline_frame() {
+        let clip = [0.0, 0.0, 100.0, 100.0];
+        let empty = [20.0, 20.0, 20.0, 30.0];
+        let clipped_out = [100.0, 10.0, 120.0, 20.0];
+        assert_eq!(minimap_draw_clip(true, empty, clip), None);
+        assert_eq!(minimap_draw_clip(true, clipped_out, clip), None);
+        assert_eq!(minimap_draw_clip(false, empty, clip), Some(clip));
+        assert_eq!(
+            minimap_draw_clip(true, [90.0, 10.0, 110.0, 20.0], clip),
+            Some([90.0, 10.0, 100.0, 20.0])
+        );
     }
 
     #[test]

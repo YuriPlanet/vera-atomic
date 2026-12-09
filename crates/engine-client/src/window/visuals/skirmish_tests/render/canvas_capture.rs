@@ -27,7 +27,7 @@ fn retail_skirmish_pack_canvas_countries() {
         .expect("The Alamo map in multimd.mix");
     let layout_path = pack.join("ui-layout.ini");
     let input = std::fs::read_to_string(&layout_path).unwrap();
-    for (side, name) in [(0, "Allied"), (5, "Soviet")] {
+    for (side, name) in [(0, "Allied"), (8, "Soviet")] {
         let config = cncnet::parse(
             &format!("[Settings]\nSide={side}\nBases=Yes\nUnitCount=0\n"),
             "",
@@ -38,7 +38,7 @@ fn retail_skirmish_pack_canvas_countries() {
         let host = &mut session.host;
         let actual_side = host.houses()[PLAYER.0 as usize].side;
         assert_eq!(actual_side, side);
-        let prefix = if side == 5 { "Soviet" } else { "" };
+        let prefix = if side == 8 { "Soviet" } else { "" };
         let (mcv_name, ability_name, yard_name) = if side == 0 {
             ("AMCV", "Deploy", "GACNST")
         } else {
@@ -54,6 +54,10 @@ fn retail_skirmish_pack_canvas_countries() {
         until(host, 20, "MCV deploy", |host| {
             !collect(host, PLAYER, yard_name).is_empty()
         });
+        while host.sim().frame() < 90 {
+            host.step(&[]).unwrap();
+        }
+        assert_eq!(host.sim().frame(), 90);
         let yard = one(host, PLAYER, yard_name);
         let mut sidebar = WindowSidebar::load(&pack.join("sidebar.ini"), host).unwrap();
         sidebar.load_cameos(&art.cameo_source().unwrap());
@@ -95,6 +99,44 @@ fn retail_skirmish_pack_canvas_countries() {
         visuals
             .update(&frame, &frame.transient_fx.cues, &Vec::<Option<i64>>::new())
             .unwrap();
+        let mut display_sprites = visuals.sprites.clone();
+        sprite::apply_fog_fade_with_masks(
+            &mut display_sprites,
+            frame.fog.as_ref(),
+            visuals.shroud_mask().map(AsRef::as_ref),
+            visuals.fog_mask().map(AsRef::as_ref),
+        );
+        let fog_view = frame.fog.as_ref().expect("pack observer fog");
+        let style = visuals.config().unwrap().fog_visual();
+        let fog = geometry::FogRender {
+            view: fog_view.clone(),
+            shroud_color: style.shroud_color,
+            fog_opacity: style.fog_opacity,
+            shroud_mask: visuals.shroud_mask().cloned(),
+            fog_mask: visuals.fog_mask().cloned(),
+        };
+        let evidence = format!(
+            "map=XMP29U2.MAP side={side} frame={} observer={} anchor=({}, {}) camera_center={:?} zoom={} viewport={:?} fog_mode={:?} fog_min={:?} fog_size={}x{}\n",
+            frame.frame,
+            fog_view.observer,
+            anchor.x,
+            anchor.y,
+            camera.center,
+            camera.zoom,
+            SCREEN,
+            fog_view.mode,
+            fog_view.min,
+            fog_view.width,
+            fog_view.height,
+        );
+        print!("{evidence}");
+        if let Some(output) = artifact_dir("retail-skirmish-pack-canvas") {
+            std::fs::write(
+                output.join(format!("{}-metadata.txt", name.to_ascii_lowercase())),
+                evidence,
+            )
+            .unwrap();
+        }
         let draws = draw_for_frame(
             &mut state,
             FrameContext {
@@ -138,6 +180,40 @@ fn retail_skirmish_pack_canvas_countries() {
             panic!("offline radar texture missing")
         };
         assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image, .. } if std::sync::Arc::ptr_eq(image, offline_image))));
+        let radar = state
+            .config
+            .nodes
+            .iter()
+            .find(|node| node.name == format!("{name}Radar"))
+            .unwrap();
+        let crate::ui_canvas::Widget::Minimap(spec) = &radar.widget else {
+            panic!("missing minimap")
+        };
+        let layout = state.layout.as_ref().unwrap();
+        let radar_rect = layout.node(radar.id).unwrap().rect;
+        let content = spec.content_rect(radar_rect, layout.scale);
+        let expected = state
+            .assets
+            .draw(offline_spec, None, radar_rect, radar_rect, layout.scale);
+        let Some(SidebarDraw::Texture {
+            rect: expected_rect,
+            ..
+        }) = expected.first()
+        else {
+            panic!("offline mask geometry missing")
+        };
+        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image, rect, .. } if std::sync::Arc::ptr_eq(image, offline_image) && rect == expected_rect)));
+        assert!(!minimap.contains_map(
+            content,
+            [radar_rect[0] + 1.0, (radar_rect[1] + radar_rect[3]) * 0.5]
+        ));
+        assert!(minimap.contains_map(
+            content,
+            [
+                (content[0] + content[2]) * 0.5,
+                (content[1] + content[3]) * 0.5
+            ]
+        ));
         let mut online_frame = frame.clone();
         online_frame.radar_enabled = true;
         let online_draws = draw_for_frame(
@@ -270,6 +346,7 @@ fn retail_skirmish_pack_canvas_countries() {
             "Middle",
             "Top",
             "Footer",
+            "Tail",
             "ScrollUp",
             "ScrollDown",
         ]
@@ -323,11 +400,12 @@ fn retail_skirmish_pack_canvas_countries() {
             &camera,
             &index,
             &terrain,
-            (&frame, &[], &visuals.sprites),
+            (&frame, &[], &display_sprites),
             &selected,
             None,
             &[],
         );
+        geometry.set_fog(Some(fog.clone()));
         geometry.set_world_clip(state.layout.as_ref().unwrap().tactical);
         let without_hud =
             pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
@@ -499,11 +577,12 @@ fn retail_skirmish_pack_canvas_countries() {
                 &camera,
                 &index,
                 &terrain,
-                (&frame, &[], &visuals.sprites),
+                (&frame, &[], &display_sprites),
                 &selected,
                 None,
                 &[],
             );
+            geometry.set_fog(Some(fog));
             geometry.set_world_clip(state.layout.as_ref().unwrap().tactical);
             crate::sidebar_render::append_sidebar_with_font(
                 &mut geometry,
@@ -603,127 +682,4 @@ fn retail_skirmish_pack_canvas_countries() {
         assert!(state.eligible_now(host, &selected, orders.id, Some(&sidebar)));
         assert!(menu_draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, .. } | SidebarDraw::Text { text, .. } if text == "Unit Orders")));
     }
-}
-
-fn archive_has(source: &dyn ArchiveSource, archive: &str, name: &str) -> bool {
-    source
-        .read(archive, 1024 * 1024 * 1024)
-        .ok()
-        .flatten()
-        .and_then(|bytes| engine_assets::mix_archive::MixArchive::from_shared(bytes).ok())
-        .is_some_and(|mix| mix.read(name, 4 * 1024 * 1024).ok().flatten().is_some())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn capture(
-    output: &Path,
-    host: &SessionHost,
-    frame: &RenderFramePacket,
-    camera: &Camera,
-    index: &TerrainIndex,
-    terrain: &StaticGeometry,
-    visuals: &SceneVisuals,
-    selected: &BTreeSet<Handle>,
-    sidebar: &mut WindowSidebar,
-    minimap: &mut Minimap,
-    source: &dyn ArchiveSource,
-) {
-    std::fs::create_dir_all(output).unwrap();
-    let input = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/window/hud/ui-yr-classic.ini"
-    ));
-    let config = CanvasConfig::compile("ui-yr-classic.ini", input, host.symbols()).unwrap();
-    let assets = crate::window::hud::preload(&config, None, Some(source));
-    let mut state = CanvasState::new(config, assets).unwrap();
-    let mut evidence = String::new();
-    for (side, name) in [(0, "Allied"), (1, "Soviet"), (2, "Yuri")] {
-        let mut roles = Vec::new();
-        for role in ["Header", "Radar", "Row", "Tab0"] {
-            let key = format!("{name}{role}");
-            let spec = state.config.images.get(&key).expect("configured role");
-            let frames = state.assets.frame_count(spec);
-            let rendered = matches!(state.assets.draw(spec, None, [0.0, 0.0, 16.0, 16.0],
-                [0.0, 0.0, 16.0, 16.0], 1.0).first(), Some(SidebarDraw::Texture { image, .. })
-                if image.rgba().as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0));
-            roles.push(format!("{role}: frames={frames} real_texture={rendered}"));
-        }
-        let draws = draw_for_frame(
-            &mut state,
-            FrameContext {
-                host,
-                frame,
-                selection: selected,
-                camera,
-                sidebar: Some(&mut *sidebar),
-                minimap: Some(&mut *minimap),
-                visuals: Some(visuals),
-                cursor: [-1.0, -1.0],
-                fx: 100,
-                eva: 100,
-                side,
-                target: None,
-            },
-        )
-        .unwrap();
-        let texture_count = draws
-            .iter()
-            .filter(|draw| matches!(draw, SidebarDraw::Texture { .. }))
-            .count();
-        let cameo_count = draws
-            .iter()
-            .filter(|draw| matches!(draw, SidebarDraw::Cameo { .. }))
-            .count();
-        let mut geometry = geometry::build_with_sprites(
-            camera,
-            index,
-            terrain,
-            (frame, &[], &visuals.sprites),
-            selected,
-            None,
-            &[],
-        );
-        append_effects(&mut geometry, camera, index, visuals, frame.frame);
-        append_meters(
-            &mut geometry,
-            camera,
-            frame,
-            &visuals.sprites,
-            &meter_colors(visuals.config()),
-            (selected, None),
-        );
-        geometry.set_world_clip(state.layout.as_ref().unwrap().tactical);
-        crate::sidebar_render::append_sidebar_with_font(
-            &mut geometry,
-            camera,
-            &draws,
-            sidebar.font_path(),
-        );
-        let capture = pollster::block_on(profile_offscreen(camera, terrain, &geometry, 1)).unwrap();
-        assert!(capture.draw_calls.terrain > 0 && capture.draw_calls.opaque_sprites > 0);
-        let file = format!("{}.ppm", name.to_ascii_lowercase());
-        write_ppm(&output.join(&file), &capture.rgba);
-        let line = format!(
-            "{name}: frame={} image={file} textures={texture_count} cameos={cameo_count}; {}",
-            frame.frame,
-            roles.join(", ")
-        );
-        println!("{line}");
-        evidence.push_str(&line);
-        evidence.push('\n');
-        if side == 2 {
-            let yuri_shell = archive_has(source, "sidec02md.mix", "side1.shp");
-            let common_shell = archive_has(source, "sidec02.mix", "side1.shp");
-            let origin = format!(
-                "Yuri source: sidec02md.mix/radary.shp={}, sidec02md.mix/radaryuri.pal={}, sidec02md.mix/side1.shp={yuri_shell}, sidec02.mix/side1.shp={common_shell}; shared Soviet shell fallback={}",
-                archive_has(source, "sidec02md.mix", "radary.shp"),
-                archive_has(source, "sidec02md.mix", "radaryuri.pal"),
-                !yuri_shell && common_shell
-            );
-            println!("{origin}");
-            evidence.push_str(&origin);
-            evidence.push('\n');
-        }
-    }
-    std::fs::write(output.join("assets.txt"), evidence).unwrap();
 }

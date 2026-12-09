@@ -29,6 +29,11 @@ pub struct UiPanelId(pub u32);
 
 pub type Cameo = crate::sprite::SpriteFrame;
 
+/// Existing production remains operable when its admission visibility changes.
+pub(crate) fn production_visible(rule_visible: bool, existing_production: bool) -> bool {
+    rule_visible || existing_production
+}
+
 pub struct Sidebar {
     config: SidebarConfig,
     active: usize,

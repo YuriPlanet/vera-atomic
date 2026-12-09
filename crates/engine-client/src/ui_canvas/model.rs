@@ -184,6 +184,16 @@ pub struct CounterBar {
 pub struct Minimap {
     pub disabled_when: Option<NamedId<ConditionId>>,
     pub mask: Option<ImageSpec>,
+    pub content_insets: [u32; 4],
+}
+impl Minimap {
+    /// Inset the screen-space frame by authored logical pixels, clamped to its bounds.
+    pub fn content_rect(&self, rect: [f32; 4], scale: f32) -> [f32; 4] {
+        let [left, top, right, bottom] = self.content_insets.map(|value| value as f32 * scale);
+        let x = (rect[0] + left).min(rect[2]);
+        let y = (rect[1] + top).min(rect[3]);
+        [x, y, (rect[2] - right).max(x), (rect[3] - bottom).max(y)]
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Overlay {

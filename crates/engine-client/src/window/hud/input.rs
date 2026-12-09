@@ -224,7 +224,7 @@ impl App {
         if matches!(node.widget, Widget::Minimap(_)) && !self.frame.radar_enabled {
             return true;
         }
-        if matches!(node.widget, Widget::Minimap(_))
+        if let Widget::Minimap(map) = &node.widget
             && button == MouseButton::Left
             && !self
                 .minimap
@@ -232,9 +232,11 @@ impl App {
                 .zip(
                     self.canvas
                         .presented_layout()
-                        .and_then(|layout| layout.node(id)),
+                        .and_then(|layout| layout.node(id).map(|placed| (layout, placed))),
                 )
-                .is_some_and(|(minimap, placed)| minimap.contains_map(placed.rect, self.cursor))
+                .is_some_and(|(minimap, (layout, placed))| {
+                    minimap.contains_map(map.content_rect(placed.rect, layout.scale), self.cursor)
+                })
         {
             return true;
         }

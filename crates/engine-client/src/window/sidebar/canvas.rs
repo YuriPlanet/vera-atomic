@@ -206,7 +206,17 @@ impl WindowSidebar {
         else {
             return Vec::new();
         };
-        if !view.visible || !self.sidebar.panel_contains_button(presented.panel, button) {
+        let existing_production = matches!(
+            action,
+            SidebarAction::ProductionHold { .. } | SidebarAction::ProductionCancel { .. }
+        ) || (matches!(action, SidebarAction::PreviewBlueprint { .. })
+            && self
+                .sidebar
+                .canvas_button_output(presented.panel, button)
+                .is_some());
+        if !crate::sidebar::production_visible(view.visible, existing_production)
+            || !self.sidebar.panel_contains_button(presented.panel, button)
+        {
             return Vec::new();
         }
         let ability = self.sidebar.canvas_button_ability(presented.panel, button);
@@ -215,7 +225,7 @@ impl WindowSidebar {
             SidebarAction::RequestAbility {
                 caster,
                 ability: requested,
-            } if view.enabled && ability == Some(requested) => {
+            } if view.visible && view.enabled && ability == Some(requested) => {
                 let Some(caster) = EntityId::from_wire(caster.0) else {
                     return Vec::new();
                 };

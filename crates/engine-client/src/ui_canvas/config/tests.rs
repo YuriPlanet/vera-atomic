@@ -76,6 +76,26 @@ fn compiles_shared_layout_tree_and_explicit_widget_fields() {
 }
 
 #[test]
+fn minimap_content_insets_compile_and_validate() {
+    let symbols = rules().symbols;
+    let authored = UI.replace("Mask=Art\n", "Mask=Art\nContentInsets=16,1,12,1\n");
+    let config = CanvasConfig::compile("ui.ini", &authored, &symbols).unwrap();
+    let map = config.nodes.iter().find(|node| node.name == "Map").unwrap();
+    assert!(matches!(&map.widget, Widget::Minimap(map) if map.content_insets == [16, 1, 12, 1]));
+    let default = CanvasConfig::compile("ui.ini", UI, &symbols).unwrap();
+    let map = default
+        .nodes
+        .iter()
+        .find(|node| node.name == "Map")
+        .unwrap();
+    assert!(matches!(&map.widget, Widget::Minimap(map) if map.content_insets == [0; 4]));
+    for value in ["1,2,3", "-1,0,0,0", "4097,0,0,0"] {
+        let invalid = UI.replace("Mask=Art\n", &format!("Mask=Art\nContentInsets={value}\n"));
+        assert!(CanvasConfig::compile("ui.ini", &invalid, &symbols).is_err());
+    }
+}
+
+#[test]
 fn side_indices_are_sparse_u32_keys_with_strict_diagnostics() {
     let symbols = rules().symbols;
     let ui = UI

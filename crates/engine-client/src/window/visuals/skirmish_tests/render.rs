@@ -24,6 +24,7 @@ use std::{
 };
 
 mod canvas_capture;
+mod classic_canvas_capture;
 
 fn write_ppm(path: &Path, rgba: &[u8]) {
     let [width, height] = SCREEN;
@@ -533,7 +534,7 @@ fn retail_classic_skirmish_effect_image() {
     if let Some(directory) = output.as_ref() {
         let canvas_dir = directory.join("canvas");
         std::fs::create_dir_all(&canvas_dir).unwrap();
-        canvas_capture::capture(
+        classic_canvas_capture::capture(
             &canvas_dir,
             &host,
             &frame,

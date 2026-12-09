@@ -46,6 +46,7 @@ fn submit_target(
 mod batch;
 mod canvas;
 mod casters;
+mod production_visibility;
 mod targeting;
 
 #[test]

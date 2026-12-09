@@ -3,6 +3,32 @@
 
 use super::*;
 use crate::ui_canvas::{Geometry, Layout, PanelRef};
+
+#[test]
+fn minimap_content_insets_keep_frame_and_click_area_separate() {
+    use crate::ui_canvas::{Minimap, layout::contains};
+    let frame = [100.0, 50.0, 268.0, 160.0];
+    let mut map = Minimap {
+        disabled_when: None,
+        mask: None,
+        content_insets: [0; 4],
+    };
+    assert_eq!(map.content_rect(frame, 1.0), frame);
+    map.content_insets = [16, 1, 12, 1];
+    let content = map.content_rect(frame, 1.0);
+    assert_eq!(content, [116.0, 51.0, 256.0, 159.0]);
+    assert!(!contains(content, [115.0, 80.0]));
+    assert!(contains(content, [116.0, 80.0]));
+    assert!(!contains(content, [256.0, 80.0]));
+    assert_eq!(
+        map.content_rect([0.0, 0.0, 336.0, 220.0], 2.0),
+        [32.0, 2.0, 312.0, 218.0]
+    );
+    map.content_insets = [500; 4];
+    let empty = map.content_rect(frame, 1.0);
+    assert_eq!(empty, [268.0, 160.0, 268.0, 160.0]);
+    assert!(!contains(empty, [268.0, 160.0]));
+}
 use std::collections::BTreeMap;
 
 fn node(id: u32, dock: Dock, width: Length, height: Length) -> Node {
