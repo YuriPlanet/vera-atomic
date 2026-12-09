@@ -146,7 +146,7 @@ Effect=Eff_DealDamage(Self,50),Eff_SignalAfter(Self,Morph,1)\n\
 #[test]
 fn moving_transform_checks_footprint_and_replaces_at_center() {
     let ini = "[Counter:Morph]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=25\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=16\n\
 [Entity:Old]\nLocomotor=Track\nEvents=MorphEvent\n\
 [Entity:New]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:Block]\n\
 [Event:MorphEvent]\nEvent=OnCounterChanged(Morph)\nEffect=Eff_TransformEntity(Self,New)\n";
@@ -216,8 +216,8 @@ fn moving_transform_checks_footprint_and_replaces_at_center() {
 fn transform_rejects_incompatible_material_and_rolls_back_the_whole_bucket() {
     let input = "[Counter:Morph]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Marker]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Both]\nMode=Ground\nSpeed=50\nSurfaces=Ground|Water\n\
-[Locomotor:Zero]\nMode=Ground\nSpeed=50\nSpeedByLand=Clear(0)\n\
+[Locomotor:Both]\nMode=Ground\nSpeed=32\nSurfaces=Ground|Water\n\
+[Locomotor:Zero]\nMode=Ground\nSpeed=32\nSpeedByLand=Clear(0)\n\
 [Entity:Old]\nLocomotor=Both\nCounters=Morph,Marker\nEvents=Change\n\
 [Entity:Building]\n[Entity:NoSpeed]\nLocomotor=Zero\n\
 [Entity:Wide]\nFootprint=Offset(0,0),Offset(1,0)\n\
@@ -327,7 +327,7 @@ Vitality.MaxHP=20
 Locomotor=Track
 [Locomotor:Track]
 Mode=Ground
-Speed=100
+Speed=64
 [Entity:Turret]
 Vitality.MaxHP=10
 Attachment.Offset=Offset3(1,0,1)

@@ -8,7 +8,7 @@ use engine_schema::RuleKind;
 use engine_sim::Command;
 use winit::keyboard::KeyCode;
 
-const BASE: &str = "[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=50\n";
+const BASE: &str = "[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n";
 const HOUSE_COLORS: &str = concat!(
     "[House:0]\nColors=d1f2ff,afe9ff,8cdafe,6dcafa,4fbaf1,36a8e5,2496d5,1883c3,",
     "1271ae,0f6199,0d5184,0c4170,0a355c,082a4a,071f38,051528",
@@ -61,7 +61,7 @@ fn included_rules_reload_and_keep_the_old_world_after_an_error() {
     };
     let (mut reload, active) = sandbox();
     reload.paths.rules = Some(root);
-    write_speed("50");
+    write_speed("32");
     reload.accepted = reload.paths.read().unwrap();
     let old_hash = active.host.sim().state_hash();
 
@@ -72,7 +72,7 @@ fn included_rules_reload_and_keep_the_old_world_after_an_error() {
     assert!(error.to_string().contains("units.ini:3"));
     assert_eq!(active.host.sim().state_hash(), old_hash);
 
-    write_speed("25");
+    write_speed("16");
     let replacement = prepare(&reload, &active, reload.paths.read().unwrap())
         .unwrap()
         .world

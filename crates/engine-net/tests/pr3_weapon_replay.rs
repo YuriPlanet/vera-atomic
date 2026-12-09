@@ -14,7 +14,7 @@ fn charged_weapon_cancel_and_reused_target_replay_each_frame() {
 [Tag:Enabled]\n\
 [Counter:Wallet]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
 [Entity:Shooter]\nLocomotor=Track\nAbilities=Shot\nCounters=Wallet,Switch\nTags=Enabled\nEvents=Disable\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Entity:Replacement]\n\

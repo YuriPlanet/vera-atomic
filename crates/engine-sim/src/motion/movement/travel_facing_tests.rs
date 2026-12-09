@@ -8,7 +8,7 @@ use std::sync::Arc;
 fn reserved_cell_offset_steers_toward_actual_travel_before_advancing() {
     let compiled = engine_schema::compile_ini(
         "travel-facing.ini",
-        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=10\nTurnRate=16\nMoveWhileTurningAngle=0\n[Entity:Tank]\nLocomotor=T\n",
+        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=6.4\nTurnRate=16\nMoveWhileTurningAngle=0\n[Entity:Tank]\nLocomotor=T\n",
     ).unwrap();
     let terrain = engine_map::TerrainCell {
         land_type: 0,

@@ -14,7 +14,7 @@ fn run(setting: &str, coefficient: u32, workers: usize) -> (Vec<u64>, usize, usi
         "\
 [Pathfinding]\n{setting}\nCornerMode=Strict\nDiagonalStepCost=2000\nBlockedNeighborPenalty=0\n\
 [SurfaceSpan:Remote]\nSurfaceId=7\nFrom=31,39\nTo=31,39\nHeight=1\nLandType=Clear\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
 [Entity:Mover]\nLocomotor=Ground\nThreatAvoidanceCoefficient={coefficient}\n\
 [Entity:Wall]\n\
 [Entity:Tower]\nOccupiesCell=no\nThreat.Strength=1\nThreat.Range=0\n"

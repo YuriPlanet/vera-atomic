@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn fused_or_exhausted_contact_is_not_consumed_before_dispatch() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-        [Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=64\n\
         [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
         [Entity:Victim]\nTags=Target\n\
         [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
@@ -98,7 +98,7 @@ fn fused_or_exhausted_contact_is_not_consumed_before_dispatch() {
 
 #[test]
 fn contact_charges_attachment_validation_after_cheap_rejections() {
-    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
 [Entity:Mover]\nLocomotor=Track\nEvents=Touch\n\
 [Entity:Victim]\nTags=Target\n[Entity:Other]\n\
 [Entity:Child]\nAttachment.Offset=Offset3(0,0,0)\nEvents=Attach\n\
@@ -208,7 +208,7 @@ fn contact_charges_attachment_validation_after_cheap_rejections() {
 
 #[test]
 fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
-    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+    let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
 [Entity:Mover]\nLocomotor=Track\nEvents=Touch\n\
 [Entity:Victim]\nTags=Target\n[Entity:Child]\nOccupiesCell=no\nAttachment.Offset=Offset3(0,0,0)\nEvents=Attach\n\
 [SearchArea:FindHost]\nRadius=1\nIndexTag=Mover\n\
@@ -312,7 +312,7 @@ fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
 #[test]
 fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
 [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
 [Entity:Victim]\nTags=Target\n[Entity:Child]\nOccupiesCell=no\nAttachment.Offset=Offset3(0,0,0)\nEvents=Attach\n\
 [SearchArea:FindHost]\nRadius=2\nIndexTag=Mover\n\
@@ -412,8 +412,8 @@ fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
 #[test]
 fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
-[Locomotor:Infantry]\nMode=Ground\nSpeed=100\nSubCellSlots=5\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Infantry]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
 [Entity:Tank]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
 [Entity:Victim]\nLocomotor=Infantry\nTags=Crushable\n\
 [Entity:Immune]\nLocomotor=Infantry\n\
@@ -514,8 +514,8 @@ fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
 #[test]
 fn contact_stops_after_first_root_lifts_mover_off_ground() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
-[Locomotor:Infantry]\nMode=Ground\nSpeed=100\nSubCellSlots=5\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Infantry]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=0.25\nLifetime=30\n\
 [Entity:Tank]\nLocomotor=Track\nEvents=Lift\n\
 [Entity:Victim]\nLocomotor=Infantry\nTags=Crushable\n\

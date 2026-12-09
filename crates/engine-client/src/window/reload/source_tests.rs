@@ -25,7 +25,7 @@ impl ArchiveSource for MemorySource {
 
 fn candidate(visuals: &str) -> ConfigFiles {
     ConfigFiles {
-        rules: rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=50\n"),
+        rules: rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
         visuals: Some(IniFile {
             name: "visuals.ini".into(),
             text: visuals.into(),

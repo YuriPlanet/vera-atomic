@@ -109,8 +109,8 @@ pub fn rasterize_shadow(
         let z = x * slope.x + y * slope.y;
         let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let mut point = project([x, y, z], &identity, 1.0, (1.0, 0.0));
-        // Flat, ground-relative depth. It must not inherit the body voxel depth.
-        point.depth = point.y;
+        // Keep ground shadows above coplanar terrain without inheriting body depth.
+        point.depth = point.y + if airborne { 0.0 } else { 1.0 };
         point
     };
     let corners: [Point; 8] = std::array::from_fn(|i| {

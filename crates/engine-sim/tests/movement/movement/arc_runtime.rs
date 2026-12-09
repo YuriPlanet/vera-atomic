@@ -12,7 +12,7 @@ const STRICT_S: &[(i32, i32)] = &[(0, 1), (1, 1), (2, 1), (2, 2), (3, 2), (4, 2)
 fn setup(open: Option<&[(i32, i32)]>, arc: &str) -> (Sim, EntityId) {
     let ini = format!(
         "[Pathfinding]\nCornerMode=Strict\nPathSmoothing=Octile\n\
-         [Locomotor:T]\nMode=Ground\nSpeed=12.5\nTurnRate=16\n\
+         [Locomotor:T]\nMode=Ground\nSpeed=8\nTurnRate=16\n\
          MoveWhileTurningAngle=0\nCornerArc={arc}\nCornerArcRadius=0.38\n[Entity:Tank]\nLocomotor=T\n"
     );
     let map = StaticMap::from_cells(
@@ -176,7 +176,7 @@ fn stop_retarget_and_despawn_release_the_old_curve_cells() {
 
 #[test]
 fn curved_ground_orders_match_every_frame_with_one_four_and_eight_workers() {
-    let ini = "[Pathfinding]\nTurnCost=16\n[Locomotor:T]\nMode=Ground\nSpeed=50\n\
+    let ini = "[Pathfinding]\nTurnCost=16\n[Locomotor:T]\nMode=Ground\nSpeed=32\n\
 CornerArc=TwoCellArc\nTurnRate=16\nCornerSpeedFactor=0.85\nAcceleration=0.25\n\
 Deceleration=0.25\nSlowdownDistance=1\n[Entity:Tank]\nLocomotor=T\n";
     let rules = compile_ini("parallel-drive.ini", ini).unwrap().rules;

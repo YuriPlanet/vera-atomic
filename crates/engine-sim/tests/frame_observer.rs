@@ -27,7 +27,7 @@ impl FrameObserver for Observer {
 }
 
 fn setup() -> (Sim, engine_schema::Symbols) {
-    let ini = "[FogOfWar]\nEnabled=yes\n[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
+    let ini = "[FogOfWar]\nEnabled=yes\n[Locomotor:Track]\nMode=Ground\nSpeed=32\n\
 [Entity:Tank]\nLocomotor=Track\nVision.Radius=2\nAbilities=Fire\nVitality.MaxHP=100\n\
 [SearchArea:Range]\nRadius=4\n\
 [Ability:Fire]\nSearchArea=Range\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,1)\n";
@@ -210,7 +210,7 @@ impl FrameObserver for FogObserver {
 
 #[test]
 fn fog_probes_are_paired_and_removed_after_the_observed_step() {
-    let ini = "[FogOfWar]\nEnabled=yes\n[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
+    let ini = "[FogOfWar]\nEnabled=yes\n[Locomotor:Track]\nMode=Ground\nSpeed=32\n\
 [Entity:Scout]\nLocomotor=Track\nVision.Radius=2\nEvents=Reveal\n\
 [Event:Reveal]\nEvent=OnSpawn\nEffect=Eff_RevealArea(Self,1,2)\n";
     let compiled = compile_ini("probe.ini", ini).unwrap();

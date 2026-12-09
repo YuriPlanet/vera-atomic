@@ -34,7 +34,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || locomotive.downhill_speed_factor <= 0
             || locomotive
                 .speed
-                .is_some_and(|speed| !(1..=(1_i64 << 32)).contains(&speed))
+                .is_some_and(|speed| !valid_compiled_locomotor_speed(locomotive.mode, speed))
             || locomotive
                 .speed_by_land
                 .iter()

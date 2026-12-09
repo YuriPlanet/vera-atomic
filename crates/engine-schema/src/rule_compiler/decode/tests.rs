@@ -89,6 +89,19 @@ fn forged_ground_motion_fields_are_rejected() {
 }
 
 #[test]
+fn locomotor_speed_bounds_depend_on_mode() {
+    let ground = crate::compile_ini("ground", "[Locomotor:G]\nMode=Ground\nSpeed=100\n").unwrap();
+    let mut rules = (*ground.rules).clone();
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_ok());
+    rules.locomotors[0].speed = Some((25_i64 << 28) + 1);
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
+    let flight = crate::compile_ini("flight", "[Locomotor:F]\nMode=Flight\nSpeed=100\n").unwrap();
+    let mut rules = (*flight.rules).clone();
+    rules.locomotors[0].speed = Some((1_i64 << 32) + 1);
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
+}
+
+#[test]
 fn forged_structural_values_are_rejected_after_reference_checks() {
     let compiled = crate::compile_ini(
         "test.ini",

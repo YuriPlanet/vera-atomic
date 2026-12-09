@@ -366,7 +366,7 @@ fn moving_target_crosses_chunk_boundary_and_enters_range() {
             "Vitality.MaxHP=100\nTags=Ground",
             "Vitality.MaxHP=100\nLocomotor=Run\nTags=Ground",
         )
-        + "\n[Locomotor:Run]\nMode=Ground\nSpeed=100\n";
+        + "\n[Locomotor:Run]\nMode=Ground\nSpeed=64\n";
     let c = compile_ini("movement.ini", &input).unwrap();
     let mut sim = Sim::try_new_on_map(
         c.rules,

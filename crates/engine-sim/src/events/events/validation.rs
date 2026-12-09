@@ -164,7 +164,7 @@ pub(crate) fn compute_unsupported(
                     rules.locomotors.get(id.0 as usize).is_some_and(|l| {
                         if movement::is_ground_mode(l.mode) {
                             has_map
-                                && valid_speed(l.speed)
+                                && valid_speed(l.mode, l.speed)
                                 && valid_ground_motion(l)
                                 && l.speed_by_land.iter().all(|speed| *speed >= 0)
                                 && valid_ground_surfaces(l.surfaces)

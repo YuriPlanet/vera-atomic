@@ -15,7 +15,7 @@ fn compile(
 
 #[test]
 fn speed_and_min_speed_convert_after_fixed_parsing() {
-    for mode in ["Ground", "Teleport", "Flight", "Ballistic"] {
+    for mode in ["Teleport", "Flight", "Ballistic"] {
         let rules = compile(mode, "Speed=25").unwrap().rules;
         assert_eq!(rules.locomotors[0].speed, Some(1_i64 << 30), "{mode}");
         assert_eq!(
@@ -46,6 +46,28 @@ fn speed_and_min_speed_convert_after_fixed_parsing() {
             Some(1_i64 << 32)
         );
     }
+    let ground = |speed: &str| compile("Ground", &format!("Speed={speed}"));
+    for (value, expected) in [
+        ("6", 3_i64 << 27),
+        ("64", 1_i64 << 32),
+        ("100", 25_i64 << 28),
+        ("0.000000014901161194", 1),
+    ] {
+        assert_eq!(
+            ground(value).unwrap().rules.locomotors[0].speed,
+            Some(expected)
+        );
+    }
+    for value in ["0", "-1", "100.01", "0.00000001", "0.000000014901161193"] {
+        assert!(ground(value).is_err(), "{value}");
+    }
+    assert!(compile("Ground", "MinSpeed=1").is_err());
+    let fast = compile("Ground", "Speed=100\nSpeedByLand=Road(2)").unwrap();
+    let bytes =
+        engine_schema::vrules::export_runtime_rules(&fast, engine_schema::vrules::StripMode::All)
+            .unwrap();
+    let loaded = engine_schema::vrules::read_runtime_rules(&bytes).unwrap();
+    assert_eq!(loaded.rules, fast.rules);
     for mode in ["Flight", "Ballistic"] {
         let rules = compile(mode, "Speed=50\nMinSpeed=25").unwrap().rules;
         assert_eq!(

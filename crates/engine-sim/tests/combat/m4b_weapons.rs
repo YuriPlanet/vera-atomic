@@ -272,7 +272,7 @@ fn destroying_shooter_discards_burst_before_its_slot_is_reused() {
 fn burst_reacquires_when_original_target_moves_out_of_range() {
     let input = GUN.replace(
         "[Entity:Victim]\nVitality.MaxHP=100",
-        "[Locomotor:Motor]\nMode=Ground\nSpeed=100\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
+        "[Locomotor:Motor]\nMode=Ground\nSpeed=64\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
     );
     let compiled = compile_ini("burst-reacquire.ini", &input).unwrap();
     let symbols = compiled.symbols;

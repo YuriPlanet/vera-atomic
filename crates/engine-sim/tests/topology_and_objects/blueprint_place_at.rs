@@ -337,7 +337,7 @@ fn mixed_surface_footprint_commits_only_after_full_validation() {
     let ini = INI.replace(
         "Footprint=Offset(0,0),Offset(1,0)",
         "Footprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water",
-    ) + "\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water\n[Entity:WaterBlock]\nFootprint.Surfaces=Water\n[Locomotor:Boat]\nMode=Ground\nSpeed=100\nSurfaces=Water\n[Entity:Boat]\nLocomotor=Boat\n";
+    ) + "\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water\n[Entity:WaterBlock]\nFootprint.Surfaces=Water\n[Locomotor:Boat]\nMode=Ground\nSpeed=64\nSurfaces=Water\n[Entity:Boat]\nLocomotor=Boat\n";
     let compiled = compile_ini("mixed-footprint.ini", &ini).unwrap();
     let plan = compiled.symbols.template("Plan").unwrap();
     let wide = compiled.symbols.template("Wide").unwrap();
@@ -484,7 +484,7 @@ fn footprint_surface_policy_rejects_unsupported_input() {
     }
     let no_map = compile_ini("no-map.ini", "[Entity:E]\nFootprint.Surfaces=Water\n").unwrap();
     assert!(Sim::try_new(no_map.rules, 1).is_err());
-    let ini = "[Locomotor:L]\nMode=Ground\nSpeed=100\n[Entity:E]\nLocomotor=L\nFootprint.Surfaces=Water\n";
+    let ini = "[Locomotor:L]\nMode=Ground\nSpeed=64\n[Entity:E]\nLocomotor=L\nFootprint.Surfaces=Water\n";
     let compiled = compile_ini("moving-footprint.ini", ini).unwrap();
     assert!(
         Sim::try_new_on_map(

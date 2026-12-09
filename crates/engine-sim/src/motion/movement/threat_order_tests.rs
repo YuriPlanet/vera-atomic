@@ -14,7 +14,7 @@ fn setup_rules(
     coefficient: u32,
 ) -> (Sim, engine_schema::TemplateId, EntityId, EntityId) {
     let ini = format!(
-        "[Locomotor:Ground]\nMode=Ground\nSpeed=25\n[Entity:Unit]\nLocomotor=Ground\nThreatAvoidanceCoefficient={coefficient}\nThreat.Strength={strength}\nThreat.Range=3\n"
+        "[Locomotor:Ground]\nMode=Ground\nSpeed=16\n[Entity:Unit]\nLocomotor=Ground\nThreatAvoidanceCoefficient={coefficient}\nThreat.Strength={strength}\nThreat.Range=3\n"
     );
     let compiled = engine_schema::compile_ini("threat-orders.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();

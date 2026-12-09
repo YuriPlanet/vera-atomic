@@ -16,7 +16,7 @@ fn node(surface: u16, x: i32, y: i32) -> SurfaceNode {
 fn setup() -> (Sim, Vec<engine_schema::TemplateId>) {
     let ini = "[Pathfinding]\nOrthogonalStepCost=10\nDiagonalStepCost=14\nCornerMode=Strict\nEnemyOccupiedCost=20\nPassageRules=Rule(Mover,Crush,Enemy,Any,Prospective(60))\nBlockedNeighborPenalty=0\n\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=2,2\nHeight=2\nLandType=Clear\n\
-[Tag:Crush]\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+[Tag:Crush]\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
 [Entity:Mover]\nLocomotor=Track\nEvents=Touch\n\
 [Status:Frozen]\nModifiers=MoveSpeed(0)\n[Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Frozen)\n[Entity:Frozen]\nLocomotor=Track\nEvents=Freeze\n[Entity:Mobile]\nLocomotor=Track\n[Entity:Crushable]\nTags=Crush\n[Entity:Wall]\n\
 [Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";

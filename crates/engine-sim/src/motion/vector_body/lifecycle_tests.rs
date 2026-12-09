@@ -13,7 +13,7 @@ const RULES: &str = "\
 [Counter:Launch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
 [Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
+[Locomotor:Walk]\nMode=Ground\nSpeed=32\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=0.25\nLifetime=30\nBlockedByTerrain=yes\n\
 [Locomotor:Fly]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=6\nLiftRate=0.5\n\
 [Locomotor:Fall]\nMode=Flight\nSpeed=50\nMinSpeed=0\nGravity=0.5\n\

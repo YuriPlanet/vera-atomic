@@ -9,7 +9,7 @@ use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
 
 const BASE: &str = "\
-[Locomotor:Track]\nMode=Ground\nSpeed=50\nTurnRate=16\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=32\nTurnRate=16\n\
 MoveWhileTurningAngle=45\nCornerSpeedFactor=0.75\nCarryOverResidual=true\n\
 [Entity:Unit]\nLocomotor=Track\n\
 [Entity:Wall]\n";
@@ -142,7 +142,7 @@ fn corridor() -> StaticMap {
 #[test]
 fn residual_crosses_a_free_corner_but_never_an_occupied_cell() {
     let ini = format!("[Pathfinding]\nCornerMode=Strict\n{BASE}")
-        .replace("Speed=50", "Speed=75")
+        .replace("Speed=32", "Speed=48")
         .replace("TurnRate=16", "TurnRate=128")
         .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
         .replace("CornerSpeedFactor=0.75", "CornerSpeedFactor=1.0");
@@ -285,7 +285,7 @@ fn side_yield_is_allied_and_near_full_target_completes() {
         }
     }
 
-    let slow = ini.replace("Speed=50", "Speed=12.5");
+    let slow = ini.replace("Speed=32", "Speed=8");
     let (mut sim, symbols) = fixture(&slow, map(9, 5, &[], &[]));
     let template = symbols.template("Unit").unwrap();
     sim.step(&[spawn(template, 0, 1, 2)]).unwrap();
@@ -310,9 +310,9 @@ fn side_yield_is_allied_and_near_full_target_completes() {
 #[test]
 fn centroid_formation_preserves_mixed_surface_compatibility() {
     let ini = "\
-[Locomotor:Land]\nMode=Ground\nSpeed=50\nSurfaces=Ground\n\
-[Locomotor:Water]\nMode=Ground\nSpeed=50\nSurfaces=Water\n\
-[Locomotor:Both]\nMode=Ground\nSpeed=50\nSurfaces=Ground|Water\n\
+[Locomotor:Land]\nMode=Ground\nSpeed=32\nSurfaces=Ground\n\
+[Locomotor:Water]\nMode=Ground\nSpeed=32\nSurfaces=Water\n\
+[Locomotor:Both]\nMode=Ground\nSpeed=32\nSurfaces=Ground|Water\n\
 [Entity:Land]\nLocomotor=Land\n\
 [Entity:Water]\nLocomotor=Water\n\
 [Entity:Both]\nLocomotor=Both\n";
@@ -447,7 +447,7 @@ fn residual_uses_next_segment_terrain_and_applies_modifier_once() {
     ] {
         let ini = "\
 [Pathfinding]\nCornerMode=Strict\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=100\nTurnRate=128\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\nTurnRate=128\n\
 MoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\n\
 SpeedByLand=Rough(0.125)\n\
 [Status:Slow]\nModifiers=MoveSpeed(0.5)\n\
@@ -531,7 +531,7 @@ fn disconnected_target_projecting_to_current_cell_finishes_without_retry() {
 #[test]
 fn remote_surface_preserves_flat_detour_and_residual_timing() {
     let ini = format!("[Pathfinding]\nCornerMode=Strict\n{BASE}")
-        .replace("Speed=50", "Speed=75")
+        .replace("Speed=32", "Speed=48")
         .replace("TurnRate=16", "TurnRate=128")
         .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
         .replace("CornerSpeedFactor=0.75", "CornerSpeedFactor=1.0");

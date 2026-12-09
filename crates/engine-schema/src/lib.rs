@@ -17,7 +17,7 @@ pub use rule_compiler::{
     PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef,
     StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef,
     TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal, ValueExprDef,
-    VectorMotionDef, WarheadDef, slope_speed_resolves,
+    VectorMotionDef, WarheadDef, slope_speed_resolves, valid_compiled_locomotor_speed,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,

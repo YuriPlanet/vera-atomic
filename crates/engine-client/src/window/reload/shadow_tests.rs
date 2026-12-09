@@ -59,7 +59,7 @@ fn paused_visual_reload_retains_air_shadow_ground_anchor() {
     let staged = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=50\n"),
+                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
                 visuals: file(visual("1,0")),
                 ..Default::default()
             },
@@ -138,7 +138,7 @@ fn terrain_shadow_f5_stages_same_topology_and_preserves_old_on_error() {
         reload
             .prepare(
                 ConfigFiles {
-                    rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=50\n"),
+                    rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
                     visuals: file(text),
                     ..Default::default()
                 },

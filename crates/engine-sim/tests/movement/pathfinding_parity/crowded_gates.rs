@@ -182,7 +182,7 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
     ] {
         let ini = format!(
             "[Pathfinding]\nCornerMode=Strict\nMovingAllyCost=1\nJammedAllyCost=1\nBlockedNeighborPenalty=0\n\
-             [Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
+             [Locomotor:Walk]\nMode=Ground\nSpeed=32\n\
              [Locomotor:Warp]\nMode=Teleport\n{speed}\
              [Status:Scale]\nModifiers=MoveSpeed({factor})\n\
              [Entity:Runner]\nLocomotor=Walk\n\

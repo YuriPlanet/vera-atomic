@@ -50,7 +50,7 @@ fn recording_snapshot_does_not_interrupt_simulation() {
 
 fn scene() -> SessionHost {
     let ini = "\
-[Locomotor:T]\nMode=Ground\nSpeed=100\n\
+[Locomotor:T]\nMode=Ground\nSpeed=64\n\
 [Entity:Shooter]\nLocomotor=T\nAbilities=Shot\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=5\n\

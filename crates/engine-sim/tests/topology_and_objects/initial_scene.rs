@@ -61,7 +61,7 @@ fn position(c: CellCoord) -> Position {
 const LAYER_RULES: &str = "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=4,2\nHeight=2\nLandType=Clear\n\
 [Counter:Contacts]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
 [Entity:Unit]\nLocomotor=Ground\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Contacts,1),Eff_DestroyEntity(Self)\n";
@@ -206,7 +206,7 @@ fn contacts_are_filtered_by_surface_with_positive_control() {
 fn shared_leases_are_independent_per_surface_and_release_exact_slot() {
     let rules = LAYER_RULES.replace(
         "[Locomotor:Ground]\nMode=Ground\nSpeed=100",
-        "[Locomotor:Ground]\nMode=Ground\nSpeed=100\nSubCellSlots=3",
+        "[Locomotor:Ground]\nMode=Ground\nSpeed=64\nSubCellSlots=3",
     );
     let compiled = compile_ini("layered-subcells.ini", &rules).unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();

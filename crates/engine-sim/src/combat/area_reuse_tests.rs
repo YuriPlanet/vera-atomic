@@ -104,7 +104,7 @@ fn impact_splash_uses_landing_cell_after_original_target_is_replaced() {
 #[test]
 fn area_damage_hits_a_unit_with_two_leases_once() {
     let ini = "[Counter:Fire]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=32\n\
 [Entity:Controller]\nCounters=Fire\nEvents=Pulse\n\
 [Entity:Runner]\nLocomotor=Track\nVitality.MaxHP=200\n\
 [SearchArea:BlastArea]\nRadius=8\nLayer=Ground\nSurfaceId=0\nIndexTag=Runner\nSampleFootprints=yes\n\

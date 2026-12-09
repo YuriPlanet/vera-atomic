@@ -210,7 +210,7 @@ fn installed_path_goal_later_occupied_by_ally_respects_goal_policy() {
 #[test]
 fn diagonal_contact_respects_terrain_and_occupied_corner_modes() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=25\nTurnRate=128\nMoveWhileTurningAngle=180\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=16\nTurnRate=128\nMoveWhileTurningAngle=180\n\
 [Entity:Unit]\nLocomotor=Track\nEvents=Touch\n\
 [Entity:Victim]\nTags=Crushable\n\
 [Entity:Wall]\nFootprint=Rect(1,1)\n\
@@ -318,7 +318,7 @@ fn single_blocked_structural_goal_uses_the_reachable_wall_side() {
 #[test]
 fn mixed_formation_keeps_contact_capable_members_authored_target() {
     let ini = format!(
-        "{UNIT}\n[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Locomotor:Crusher]\nMode=Ground\nSpeed=25\n[Entity:Crusher]\nLocomotor=Crusher\nEvents=Touch\n[Entity:Victim]\nTags=Crushable\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
+        "{UNIT}\n[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Locomotor:Crusher]\nMode=Ground\nSpeed=16\n[Entity:Crusher]\nLocomotor=Crusher\nEvents=Touch\n[Entity:Victim]\nTags=Crushable\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
     );
     let map = StaticMap::from_cells(
         (0..7)

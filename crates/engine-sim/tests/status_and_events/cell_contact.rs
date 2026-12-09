@@ -13,7 +13,7 @@ use std::sync::Arc;
 const INI: &str = "\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Entered]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
 [Entity:Unit]\nLocomotor=Ground\nEvents=Entered\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Entered]\nEvent=OnCellEntered\nEffect=Eff_AddCounter(OwnerHouse,Entered,1)\n\
@@ -599,7 +599,7 @@ fn container_exit_emits_contact_as_a_derived_event() {
 #[test]
 fn destroyed_receiver_slot_reuse_does_not_keep_stale_membership() {
     let ini = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Move]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Move]\nMode=Ground\nSpeed=64\n\
 [Entity:Unit]\nLocomotor=Move\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Credits,7),Eff_DestroyEntity(Self)\n";
