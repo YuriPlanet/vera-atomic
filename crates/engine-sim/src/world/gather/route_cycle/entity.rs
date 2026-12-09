@@ -125,9 +125,19 @@ impl crate::Sim {
             let same_house = task.returning;
             self.choose_endpoint(&mut task, filter, cost, &mut work, same_house);
         }
-        let at_destination = task
-            .destination
-            .is_some_and(|cell| self.route_at_destination(task.owner, cell));
+        let at_destination = if let Some(cell) = task.destination {
+            match self.route_at_destination(task.owner, cell, &mut work) {
+                Ok(value) => value,
+                Err(()) => {
+                    *budget -= before - work;
+                    gather.diagnostic = Some(self.frame);
+                    gather.put(task, self.frame.saturating_add(1));
+                    return;
+                }
+            }
+        } else {
+            false
+        };
         if let (Some(endpoint), Some(destination), Some(signal)) =
             (task.depot, task.destination, signal)
         {

@@ -3,7 +3,7 @@
 
 //! Waypoint guidance over a shared vector body.
 use super::*;
-use crate::vector_body::{VectorControl, VectorUpdate};
+use crate::vector_body::{GroundContactPolicy, VectorControl, VectorUpdate};
 
 impl Sim {
     pub(crate) fn advance_held_air_timeout(
@@ -41,6 +41,7 @@ impl Sim {
         old: SpatialPose,
         selected: engine_schema::LocomotorId,
         preserve_velocity: bool,
+        work: (&mut usize, &mut bool),
     ) -> Option<VectorControl> {
         if body.timed_out || self.air_event_pending(entity, 3) || self.air_event_pending(entity, 1)
         {
@@ -59,8 +60,18 @@ impl Sim {
             return None;
         };
         let mut params = VectorParams::from_locomotor(profile);
-        let ground = self
-            .terrain_z(old.position)
+        let landable_by = (body.ground_contact == GroundContactPolicy::LandToGrid
+            && params.preferred_height == 0)
+            .then_some(entity);
+        let support = match self.support_height_below(old, work.0, landable_by) {
+            Ok(value) => value,
+            Err(()) => {
+                *work.1 = true;
+                return None;
+            }
+        };
+        let ground = support
+            .or_else(|| self.terrain_z(old.position))
             .unwrap_or(SimFixed::from_bits(0))
             .to_bits();
         params.preferred_height = params.preferred_height.saturating_add(ground);
@@ -83,16 +94,32 @@ impl Sim {
             (params.min_speed > 0 && profile.vector_motion.as_ref().unwrap().circling_radius > 0)
                 .then_some(waypoints.holding)
         });
-        let mut target = goal
-            .and_then(|cell| self.ground_pose_at_cell(cell))
-            .map(|pose| Vector3 {
+        let mut target = if let Some(pose) = goal.and_then(|cell| self.ground_pose_at_cell(cell)) {
+            let base = if self.map.as_ref().is_some_and(|map| map.has_topology()) {
+                let at_goal = SpatialPose {
+                    position: pose.position,
+                    ..old
+                };
+                match self.support_height_below(at_goal, work.0, landable_by) {
+                    Ok(value) => value.unwrap_or(pose.z),
+                    Err(()) => {
+                        *work.1 = true;
+                        return None;
+                    }
+                }
+            } else {
+                pose.z
+            };
+            Some(Vector3 {
                 x: pose.position.x.to_bits(),
                 y: pose.position.y.to_bits(),
-                z: pose
-                    .z
+                z: base
                     .to_bits()
                     .saturating_add(profile.vector_motion.as_ref().unwrap().preferred_height),
-            });
+            })
+        } else {
+            None
+        };
         if target.is_none() && params.min_speed == 0 && !preserve_velocity {
             vector.velocity.x = 0;
             vector.velocity.y = 0;

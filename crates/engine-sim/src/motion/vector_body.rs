@@ -136,6 +136,8 @@ pub(crate) struct VectorUpdate {
     pub pose: SpatialPose,
     pub reached: bool,
     pub hit: Option<(SpatialPose, Option<SlotHandle>, CellCoord)>,
+    pub support: Option<engine_map::SurfaceNode>,
+    pub desired_altitude: Option<i64>,
     pub spawn: bool,
     pub deferred: bool,
     pub boundary: bool,
@@ -247,22 +249,23 @@ impl Body {
         sim: &Sim,
         proposed: SpatialPose,
         profile: &engine_schema::VectorMotionDef,
-        ignored: &[SlotHandle],
+        context: (&[SlotHandle], Option<(SlotHandle, bool)>),
         budget: &mut usize,
         exhausted: &mut bool,
     ) -> SweepResult {
-        let result = vector_collision::sweep(
+        let result = vector_collision::sweep_with_support(
             sim,
             self.origin,
             proposed,
             &profile.blocked_by_tags,
             profile.blocked_by_terrain,
-            ignored,
+            context,
             budget,
         );
         match result {
             SweepResult::Exhausted => *exhausted = true,
             SweepResult::Hit { pose, .. } => self.set_position(pose),
+            SweepResult::Support { pose, .. } => self.set_position(pose),
             SweepResult::Clear => {}
         }
         result

@@ -471,7 +471,12 @@ fn blocked_and_timeout_notifications_precede_rearming_after_repeated_fuses() {
         sim.frame += 1;
         advance_body(&mut sim, &mut 0, &mut true);
     }
-    assert!(sim.air_event_pending(handle, 1), "pose={:?} timeout={}", sim.spatial_pose(unit), sim.air_event_pending(handle, 2));
+    assert!(
+        sim.air_event_pending(handle, 1),
+        "pose={:?} timeout={}",
+        sim.spatial_pose(unit),
+        sim.air_event_pending(handle, 2)
+    );
     assert!(sim.air_event_pending(handle, 2));
     sim.drain::<false>(
         Event::counter(SlotTarget::Entity(handle), switch, 0),

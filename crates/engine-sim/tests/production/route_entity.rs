@@ -169,6 +169,68 @@ fn hover_and_fixed_wing_share_the_entity_endpoint_route() {
     }
 }
 
+#[test]
+fn hovering_entity_route_services_endpoints_above_a_deck() {
+    let rules = with_flight(
+        INPUT,
+        "Mode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n",
+    )
+    .to_string()
+        + "\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=19,4\nHeight=2\nLandType=Clear\n";
+    let compiled = compile_ini("flight-route-deck.ini", &rules).unwrap();
+    let terrain = TerrainCell {
+        ramp: 0,
+        height: 0,
+        edges: 15,
+        land_type: 0,
+        blocked: false,
+    };
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..5)
+                .flat_map(|y| (0..20).map(move |x| (CellCoord { x, y }, terrain)))
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    let spawn = |name, x| Command::Spawn {
+        template: compiled.symbols.template(name).unwrap(),
+        house: HouseId(0),
+        position: position(x, 2),
+    };
+    sim.step(&[
+        spawn("Carrier", 2),
+        spawn("Source", 6),
+        spawn("Destination", 14),
+    ])
+    .unwrap();
+    let delivered = compiled.symbols.counter("Delivered").unwrap();
+    for _ in 0..200 {
+        if sim
+            .counter(ScopeTarget::House(HouseId(0)), delivered)
+            .unwrap()
+            >= 2
+        {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert!(
+        sim.counter(ScopeTarget::House(HouseId(0)), delivered)
+            .unwrap()
+            >= 2
+    );
+}
+
 fn check_flight_routes(input: &str) {
     for (kind, flight) in [
         (

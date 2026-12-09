@@ -290,12 +290,17 @@ impl Sim {
         true
     }
 
-    pub(crate) fn route_at_destination(&self, entity: SlotHandle, target: CellCoord) -> bool {
+    pub(crate) fn route_at_destination(
+        &self,
+        entity: SlotHandle,
+        target: CellCoord,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         let Some(pose) = self.spatial_pose_slot(entity) else {
-            return false;
+            return Ok(false);
         };
         if pose.position.cell_floor() != target {
-            return false;
+            return Ok(false);
         }
         if let Some(flight) = self
             .entities
@@ -304,12 +309,12 @@ impl Sim {
             .filter(|body| body.waypoints().is_some())
         {
             if flight.blocked || flight.halted {
-                return false;
+                return Ok(false);
             }
             let profile_id = match self.status_locomotor(entity) {
                 Ok(Some(id)) => id,
                 Ok(None) => flight.profile,
-                Err(()) => return false,
+                Err(()) => return Ok(false),
             };
             let Some(profile) = self
                 .rules
@@ -318,15 +323,23 @@ impl Sim {
                 .filter(|locomotor| air_flight::valid_controlled_profile(locomotor))
                 .and_then(|l| l.vector_motion.as_ref())
             else {
-                return false;
+                return Ok(false);
             };
-            let Some(ground) = self.terrain_z(pose.position) else {
-                return false;
+            let landable_by = (profile.ground_contact
+                == engine_schema::GroundContactPolicy::LandToGrid
+                && profile.preferred_height == 0)
+                .then_some(entity);
+            let Some(ground) = self
+                .support_height_below(pose, budget, landable_by)?
+                .or_else(|| self.terrain_z(pose.position))
+            else {
+                return Ok(false);
             };
             let expected = ground.to_bits().saturating_add(profile.preferred_height);
-            return (i128::from(pose.z.to_bits()) - i128::from(expected)).abs()
-                <= i128::from(profile.lift_rate.max(1));
+            return Ok((i128::from(pose.z.to_bits()) - i128::from(expected)).abs()
+                <= i128::from(profile.lift_rate.max(1)));
         }
-        self.entities.vector_bodies.get(entity.slot).is_none() && !self.movement.in_transit(entity)
+        Ok(self.entities.vector_bodies.get(entity.slot).is_none()
+            && !self.movement.in_transit(entity))
     }
 }

@@ -4,6 +4,9 @@
 //! Temporary vector movement of live ground entities. Identity and components stay mounted.
 use super::*;
 use engine_schema::LocomotorId;
+mod landing;
+#[cfg(test)]
+mod landing_tests;
 mod override_transition;
 mod step;
 
@@ -51,7 +54,6 @@ impl Sim {
         explicit: Option<LocomotorId>,
     ) -> Result<LocomotorId, DiagnosticKind> {
         if !self.is_alive_slot(entity)
-            || self.entities.surfaces[entity.slot as usize] != 0
             || !self.can_relocate_topology(entity)
             || self.entities.vector_events.get(entity.slot).is_some()
         {
@@ -181,54 +183,6 @@ impl Sim {
         body.explicit = explicit;
         body.ground_facing = facing;
         self.take_off_with_body(entity, body);
-    }
-
-    fn landing_cell(
-        &self,
-        entity: SlotHandle,
-        center: CellCoord,
-    ) -> Option<(CellCoord, Option<crate::movement::CellLease>)> {
-        let map = self.map.as_deref()?;
-        let locomotor = self
-            .effective_ground_locomotor(entity)
-            .ok()?
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        let mask = locomotor.map_or(1, |l| l.surfaces.0);
-        for radius in 0_i32..=LANDING_RADIUS {
-            for dy in -radius..=radius {
-                for dx in -radius..=radius {
-                    if dx.abs().max(dy.abs()) != radius {
-                        continue;
-                    }
-                    let Some(x) = center.x.checked_add(dx) else {
-                        continue;
-                    };
-                    let Some(y) = center.y.checked_add(dy) else {
-                        continue;
-                    };
-                    let cell = CellCoord { x, y };
-                    if map.cell(cell).is_some_and(|c| {
-                        c.allows_surface(mask)
-                            && locomotor.is_none_or(|l| {
-                                l.speed_by_land
-                                    .get(c.land_type as usize)
-                                    .is_some_and(|speed| *speed > 0)
-                            })
-                    }) {
-                        if self.nonexclusive_entity(entity) {
-                            return Some((cell, None));
-                        }
-                        if let Some(lease) =
-                            self.movement
-                                .select_lease(cell, self.ground_access(entity), None, None)
-                        {
-                            return Some((cell, Some(lease)));
-                        }
-                    }
-                }
-            }
-        }
-        None
     }
 
     pub(crate) fn queue_airborne_event(

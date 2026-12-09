@@ -9,4 +9,6 @@ mod suite {
     mod projectile_combinations;
     mod projectile_firepower;
     mod vector_flight_composition;
+    #[path = "../fixtures/vector-surface-bridge.rs"]
+    mod vector_surface_bridge;
 }

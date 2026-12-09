@@ -12,6 +12,7 @@ impl Sim {
         entity: SlotHandle,
         body: &mut VectorBody,
         old: SpatialPose,
+        work: (&mut usize, &mut bool),
     ) -> Option<VectorControl> {
         let controller = self.vector_controller(entity, body).ok()?;
         let selected = controller.vector();
@@ -64,6 +65,7 @@ impl Sim {
                 old,
                 selected,
                 switching_to_waypoints,
+                work,
             );
         }
         if !matches!(body.guidance, VectorGuidance::Inertial) {
@@ -89,6 +91,9 @@ impl Sim {
         })
     }
     fn vector_terrain_contact(&self, update: &VectorUpdate) -> bool {
+        if update.support.is_some() {
+            return true;
+        }
         let Some((pose, target, cell)) = update.hit else {
             return false;
         };
@@ -122,9 +127,17 @@ impl Sim {
             return;
         }
         let ground = update
-            .hit
-            .and_then(|(_, _, cell)| self.map.as_ref()?.cell(cell))
+            .support
+            .and_then(|node| self.map.as_ref()?.surface_cell(node))
             .map(|terrain| crate::world::entity_view::terrain_height(terrain, update.pose.position))
+            .or_else(|| {
+                update
+                    .hit
+                    .and_then(|(_, _, cell)| self.map.as_ref()?.cell(cell))
+                    .map(|terrain| {
+                        crate::world::entity_view::terrain_height(terrain, update.pose.position)
+                    })
+            })
             .or_else(|| self.terrain_z(update.pose.position));
         if let Some(z) = ground
             && (hit_ground || update.pose.z < z)
@@ -195,13 +208,24 @@ impl Sim {
             return;
         }
         if hit_ground {
-            update.body.landing_cell = update.hit.map(|(_, _, cell)| cell);
+            update.body.landing_cell = update
+                .support
+                .map(|node| node.cell)
+                .or_else(|| update.hit.map(|(_, _, cell)| cell));
         }
         let ground = update
-            .body
-            .landing_cell
-            .and_then(|cell| self.map.as_ref()?.cell(cell))
+            .support
+            .and_then(|node| self.map.as_ref()?.surface_cell(node))
             .map(|terrain| crate::world::entity_view::terrain_height(terrain, update.pose.position))
+            .or_else(|| {
+                update
+                    .body
+                    .landing_cell
+                    .and_then(|cell| self.map.as_ref()?.cell(cell))
+                    .map(|terrain| {
+                        crate::world::entity_view::terrain_height(terrain, update.pose.position)
+                    })
+            })
             .or_else(|| self.terrain_z(update.pose.position));
         let contact = if update.body.ground_contact == GroundContactPolicy::HoverClamp {
             hit_ground || ground.is_some_and(|z| update.pose.z < z)
@@ -236,11 +260,12 @@ impl Sim {
                     if profile.min_speed == 0 {
                         update.reached
                     } else {
-                        let ground = self
-                            .terrain_z(update.old.position)
-                            .unwrap_or(SimFixed::from_bits(0))
-                            .to_bits();
-                        let preferred = ground.saturating_add(profile.preferred_height);
+                        let preferred = update.desired_altitude.unwrap_or_else(|| {
+                            self.terrain_z(update.old.position)
+                                .unwrap_or(SimFixed::from_bits(0))
+                                .to_bits()
+                                .saturating_add(profile.preferred_height)
+                        });
                         update.pose.position.cell_floor() == cell
                             && (i128::from(update.pose.z.to_bits()) - i128::from(preferred)).abs()
                                 <= i128::from(profile.lift_rate.max(1))
@@ -262,6 +287,9 @@ impl Sim {
             if timeout {
                 self.queue_airborne_event(entity, 2, None);
             }
+            if reached_waypoint {
+                self.queue_airborne_event(entity, 3, Some(update.pose.position.cell_floor()));
+            }
             return;
         }
         if contact {
@@ -269,35 +297,39 @@ impl Sim {
                 .body
                 .landing_cell
                 .expect("contact has a landing cell");
-            let template = self.entities.templates[entity.slot as usize];
-            let base_is_flight = self.template_air_profile(template).is_some();
-            let ground_override = self
-                .status_locomotor(entity)
-                .ok()
-                .flatten()
-                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                .is_some_and(|profile| movement::is_ground_mode(profile.mode));
-            let landing = if base_is_flight && !ground_override {
-                self.air_landing_cell(entity, center)
+            let ceiling = self
+                .map
+                .as_ref()
+                .is_some_and(|map| map.has_topology())
+                .then(|| {
+                    if update.support.is_some() {
+                        update.pose.z
+                    } else {
+                        ground
+                            .filter(|&z| z <= update.old.z)
+                            .unwrap_or(update.pose.z)
+                    }
+                });
+            let landing = if let Some(node) = update.support {
+                self.landing_on_node(entity, node, ceiling)
             } else {
-                self.landing_cell(entity, center)
+                self.landing_cell(entity, center, ceiling)
             };
-            if let Some((cell, lease)) = landing {
-                let mut pose = self.ground_pose_at_cell(cell).expect("valid landing cell");
-                if let Some(lease) = lease {
+            if let Some(landing) = landing {
+                let pose = landing.pose;
+                let cell = landing.node.cell;
+                if let Some(lease) = landing.lease {
                     let access = self.ground_access(entity);
-                    pose.position =
-                        movement::slot_center(lease, access.slots).expect("valid landing lease");
-                    pose.z = self
-                        .terrain_z(pose.position)
-                        .expect("valid landing terrain");
                     assert!(
                         self.movement.spawn_with_lease(entity, access, lease),
                         "preflighted landing lease"
                     );
                 } else {
-                    self.movement
-                        .spawn_with_occupancy(entity, pose.position, false);
+                    self.movement.spawn_nonexclusive_surface(
+                        entity,
+                        pose.position,
+                        landing.node.surface,
+                    );
                 }
                 self.movement.set_facing(entity, update.body.ground_facing);
                 self.commit_spatial_pose(entity, pose);
@@ -305,6 +337,16 @@ impl Sim {
                 self.entities.vector_bodies.remove(entity.slot);
                 self.queue_airborne_event(entity, 0, Some(cell));
                 if timeout && controlled {
+                    self.queue_airborne_event(entity, 2, None);
+                }
+                return;
+            }
+            if update.support.is_some() {
+                update.body.landing_cell = None;
+                if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+                    *body = update.body;
+                }
+                if timeout {
                     self.queue_airborne_event(entity, 2, None);
                 }
                 return;

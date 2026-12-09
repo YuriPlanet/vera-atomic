@@ -188,40 +188,4 @@ impl Sim {
         body.ground_facing = vector_motion::vector_facing(facing, 0);
         self.entities.vector_bodies.insert(entity.slot, body);
     }
-    pub(crate) fn air_landing_cell(
-        &self,
-        entity: SlotHandle,
-        center: CellCoord,
-    ) -> Option<(CellCoord, Option<movement::CellLease>)> {
-        let map = self.map.as_deref()?;
-        for radius in 0_i32..=4 {
-            for dy in -radius..=radius {
-                for dx in -radius..=radius {
-                    if dx.abs().max(dy.abs()) != radius {
-                        continue;
-                    }
-                    let Some((x, y)) = center.x.checked_add(dx).zip(center.y.checked_add(dy))
-                    else {
-                        continue;
-                    };
-                    let cell = CellCoord { x, y };
-                    if map
-                        .cell(cell)
-                        .is_some_and(|c| movement::terrain_allows(None, c))
-                    {
-                        if self.nonexclusive_entity(entity) {
-                            return Some((cell, None));
-                        }
-                        if let Some(lease) =
-                            self.movement
-                                .select_lease(cell, self.ground_access(entity), None, None)
-                        {
-                            return Some((cell, Some(lease)));
-                        }
-                    }
-                }
-            }
-        }
-        None
-    }
 }
