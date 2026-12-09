@@ -308,7 +308,7 @@ fn plaintext_library_preset_pack_and_runtime_pack_match_every_frame() {
     let runtime = read_runtime_rules(&runtime_bytes).unwrap();
     assert_eq!(plain.rules.fingerprint(), binary.rules.fingerprint());
     assert_eq!(plain.rules.fingerprint(), runtime.rules.fingerprint());
-    assert_eq!(&plain.rules.to_bytes()[..4], &[0x56, 0x41, 0, 40]);
+    assert_eq!(&plain.rules.to_bytes()[..4], &[0x56, 0x41, 0, 41]);
     assert_eq!(plain.rules.to_bytes(), binary.rules.to_bytes());
     assert_eq!(plain.rules.to_bytes(), runtime.rules.to_bytes());
     for rules in [&plain.rules, &binary.rules, &runtime.rules] {

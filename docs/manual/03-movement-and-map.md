@@ -1,6 +1,6 @@
 # 03 · 移动器、寻路参数、子格、桥梁与向量飞行
 
-> 适用于 Rules V40 / State Hash V53 / Replay V53。具体示例的静态编译与运行范围以仓库测试为准。
+> 适用于 Rules V41 / State Hash V54 / Replay V54。具体示例的静态编译与运行范围以仓库测试为准。
 
 VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
 
@@ -10,7 +10,7 @@ VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomot
 
 <a id="locomotor-scales"></a>
 
-`Speed` 和 `MinSpeed` 使用红警速度刻度，`100` 对应每个逻辑帧 1 格。非向量模式的 `TurnRate` 使用 `ROT` 刻度，`1` 对应每帧 1/256 圈。三个字段均支持小数。旧 Atomic INI 与预设中，`Speed`、`MinSpeed` 乘以 100，地面与瞬移 `TurnRate` 除以 256。旧 `PresetPack` 含待编译的字段，请迁移预设 INI 后重新导出。已编译的 `RuntimeRules` 保留运行时定点刻度。飞行和弹道的 `TurnRate`、以格为单位的 `SlowdownDistance` 和 `CornerArcRadius` 沿用原刻度。
+地面 `Speed` 每点对应每逻辑帧 1/64 格，因此 `Speed=6` 的基准速度为 0.09375 格/帧。瞬移、飞行与弹道仍以每 100 点对应 1 格/帧，飞行与弹道的 `MinSpeed` 使用同样的刻度。非向量模式的 `TurnRate` 使用 `ROT` 刻度，`1` 对应每帧 1/256 圈。各字段均支持小数。将 Rules V40 的地面速度写法乘以 0.64 可保留原基准速度。若旧 `PresetPack` 含这些数值，修改预设 INI 后重新导出。飞行和弹道转向、减速距离与弧线半径的单位保持原样。
 
 编译后的 `Speed` 至少为一个 Q32.32 最小单位，低于该精度时会报错。地面和瞬移的 `TurnRate` 乘以 256 后向下取整。
 
@@ -37,7 +37,7 @@ DownhillSpeedFactor=1.2
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `Mode` | `Ground` / `Teleport` | 必填 | `Ground` 使用格网寻路；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
-| `Speed` | `(0, 100]` | `100` | 基准速度，`100` 对应 1 格/帧 |
+| `Speed` | `(0, 100]` | 运行时缺省 1 格/帧 | 地面编译为数值除以 64，瞬移除以 100。地面实际单帧推进上限为 1 格 |
 | `Surfaces` | `Ground \| Water \| Air` 组合 | 地面 `Ground`；飞行/弹道 `Air` | 允许通行的地面/水体表面掩码 |
 | `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`0` 表示禁入，地材倍率下的速度最多为 1 格/帧 |
 | `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32 | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
@@ -56,7 +56,7 @@ DownhillSpeedFactor=1.2
 
 ## 2. 全局寻路配置 `[Pathfinding]`
 
-单例节 `[Pathfinding]` 支持按 INI 层逐键覆盖。
+单例节 `[Pathfinding]` 支持按 INI 层逐键覆盖。拥堵权重以 `OrthogonalStepCost` 为单位加在原步价上。默认正交一步穿过正常移动、堵住或静止的友军时，总代价分别是普通正交步的 1、4、8 倍。
 
 | 键 | 缺省值 | 范围与语义 |
 | :--- | :--- | :--- |
@@ -65,7 +65,7 @@ DownhillSpeedFactor=1.2
 | `Heuristic` | `Euclidean` | `Euclidean` 用整数欧氏距离偏向目标，低对角步价下偏重路径几何。`Octile` 按配置的正交与斜向步价估计 |
 | `DirectionTiebreak` | `yes` | 以固定的八方向次序解决同分展开 |
 | `TurnCost` | `0` | `u32`。从上一步改变格网方向时加价，`0` 关闭 |
-| `PathSmoothing` | `Octile` | `Octile` 输出相邻网格步。`DirectRay` 可用通过地形和占位验证的任意角度直线 |
+| `PathSmoothing` | `Octile` | `Octile` 在工作预算内折叠直向和斜向直角，再尝试直连可缩短的非单调绕弯。`DirectRay` 可用通过地形和占位验证的任意角度直线 |
 | `GroupFormation` | `Gather` | `Gather` 向点击位置聚拢，`PreserveOffset` 保留原始编队偏移优先级 |
 | `GatherRaySteps` | `6` | `u16`。沿成员相对方位从目标探测格数，之后在目标周边尝试紧凑候选 |
 | `CloseEnoughRadius` | `3` | `u16`。普通 Move 近目标时，若反复被静止友军挡住，可在后排停稳。`0` 使用一格范围 |
@@ -74,12 +74,12 @@ DownhillSpeedFactor=1.2
 | `UnreachableGoal` | `Stop` | `Stop`（目标不可达时清空目的地） \| `Project`（在工作预算内投影到最近可达格） |
 | `CornerMode` | `Loose` | 对角穿缝检查：`Loose`（不查侧格，贴原版） \| `TerrainOnly`（查两侧地形） \| `Strict`（查两侧地形与动态占位） |
 | `PathDelay` | `8` | `u16` 逻辑帧数，受阻后自动重寻路冷却（`0` 允许下一次调度即重算） |
-| `MovingAllyCost` | `1` | 正整数（按 `OrthogonalStepCost` 倍数计），前瞻未堵的移动友军 |
-| `JammedAllyCost` | `4` | 正整数倍数，前瞻发现堵链或中度重规划等级下的移动友军 |
-| `RouteAroundAllyCost` | `1000` | 正整数倍数，最高重规划等级或无法让开的友军 |
-| `IdleAllyCost` | `8` | 正整数倍数，可让格的静止友军 |
+| `MovingAllyCost` | `0` | 非负附加权重，前瞻未堵的移动友军 |
+| `JammedAllyCost` | `3` | 正附加权重，前瞻发现堵链或中度重规划等级下的移动友军 |
+| `RouteAroundAllyCost` | `999` | 正附加权重，最高重规划等级或无法让开的友军 |
+| `IdleAllyCost` | `7` | 正附加权重，可让格的静止友军 |
 | `EnemyOccupiedCost` | `20` | 正整数倍数，可作为绕路代价的非友军占格 |
-| `BlockedNeighborPenalty` | `4` | 非负整数倍数，邻居存在硬阻地面单位时的追加惩罚 |
+| `BlockedNeighborPenalty` | `0` | 非负附加权重，邻居存在硬阻地面单位时的追加惩罚 |
 | `JamLookaheadHops` | `10` | `u16`，友军拥堵链前瞻跳数（`0` 保守按拥堵处理） |
 | `ReplanUrgencySteps` | `0,1,2` | 3 个严格递增阈值（首项须为 `0`），把重规划次数映射为 urgency `0 / 1 / 2` |
 | `PassageRules` | 规则列表 | 见第 4 节通用动态通行规则表 |
@@ -94,6 +94,21 @@ DownhillSpeedFactor=1.2
 1. 用默认参数启动 `yr-sandbox`，在寻路区分别测试 `HTNK` 的 `CellArc`（半径 0.38 格）和 `HeavyTank` 的 `TwoCellArc`。先沿较长空地给出直行命令，再点 L 形障碍另一侧。按 `F4` 看入出弧与格内占位，也可在离目标一格处下达移动命令，观察区内起步和精确停车。
 2. 框选数辆地面载具，依次移动到同一个空地点、障碍格和狭窄通道另一侧。观察成员是否各自取得有效落点，以及通道内等待时原命令是否继续执行。
 3. 在弯中停止，再点一侧相邻格。用 `F4` 对照车辆当前位置与目标，观察离开格心的车是否先对准实际行驶方向。再让第二辆车通过刚刚腾出的格。对照场景可使用 `pathfinding-low-strict.ini` 在 `Strict` 下检查侧格限制。默认窗口按每个仿真帧显示车身 `facing`，另开 `-SubframeInterpolation` 可观察渲染侧插值。
+
+### 场景坡面
+
+Atomic `scene.ini` 可用 `[TerrainCell:名称]` 为底图中的现有格指定 `Ramp` 和可选基准 `Height`。坡码 0 表示平地，1 至 20 表示坡面或半层平台。坡边连续性取决于相邻格的边高匹配，覆写逻辑坡码时请选用对应几何的地图素材。下列片段由连续爬坡及回放测试直接加载。 [完整场景原稿](../../crates/engine-client/tests/fixtures/terrain-ramp/scene.ini)
+
+```ini
+[TerrainCell:Slope]
+Cell=1,0
+Ramp=1
+Height=0
+
+[TerrainCell:Top]
+Cell=2,0
+Height=1
+```
 
 ---
 

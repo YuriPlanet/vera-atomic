@@ -1,6 +1,17 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V40 / State Hash V53 / Replay V53**（S3-0d） · 更新于 2026 年 12 月 8 日。
+> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54**（S3-0e） · 更新于 2026 年 12 月 9 日。
+
+## S3-0e 地面寻路与驾驶
+
+- CnCNet `GameSpeed=2` 以 30 TPS 推进客户端墙钟。地面 `Speed=6` 的基准速度为 0.09375 格/逻辑帧，平地巡航约为 2.81 格/秒。VXL 阴影与 SHP 地面遮罩使用同样的深度偏置。
+- 路线平滑受统一预算限制。斜向直角可折成两条正交步，局部绕远可在逐步验证后直连。编队正常移动的同盟友军不附加默认步价，静止、拥堵和重规划分别使用 INI 的明确权重。靠后的车辆可申领先前车辆在本帧已离开的格。
+- 进行中的格内弧线可接收新目标并完成当前曲线。正常转向和短时堵塞按 `Deceleration` 消耗上一帧的速度比例。遭遇战示例以 INI 为主战坦克配置即时响应，为重型车保留加减速，并为步兵配置三个子槽。
+- 纯 INI 纵队的五辆车各行驶 12 格，末车含命令帧在第 52 帧抵达。旧双格租约在相同固定格速与槽位顺序下的理论最短用时为 60 帧。步坦混编和 S 弯中改令各有独立回归。
+- 地面在连续坡面上逐步采样定点高度，静态地形槽仍为 8 字节。格内与双格弧线都验证了坡面高度。客户端用当前位置处的坡面法线驱动车身、炮塔和投影阴影。向量飞行的碰撞扫描仍按格内平面判定，最终地面落位采样坡面。纯 INI 覆盖、坡码快照和录像一起验证。
+- 两套 500 帧 Replay V54 黄金录像末帧为 `5e7561e1379b87b3`（`movement-lifecycle`）与 `5889444c9ad07462`（`combat`）。
+- Windows 与 Linux 的混战、迷雾用例各跑 32 玩家 × 20,000 实体 × 500 帧。1、4、8 worker、观察开关、串行对照与 `RuntimeRules` 的 52 组哈希流均按场景逐帧一致，末帧为 `ab2660133a974444` 和 `d1089b368afa85c9`。两套 500 帧黄金在双平台与三种 worker 配置上的 12 份录像逐字节相同。 [规模产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48235821216)
+- 只读参考 `vera-mod-base` 的 `src/sim/pathfinding/path_smooth.rs`、`src/sim/movement/track_speed.rs` 与 `src/sim/movement/locomotor_owner.rs` 确认路线压缩、驾驶速度和占位边界。`src/util/lepton.rs` 和 `src/map/corner_heights.rs` 提供坡度采样与角高参考。`src/app/presentation/instances/units.rs`、`src/render/vxl_shadow.rs` 和 `src/render/draw_state.rs` 提供姿态与地面遮罩的表现参考。Atomic 使用解析定点几何计算地表高度，以同一坡面梯度驱动车体和阴影。 [驾驶与坡度配置](manual/03-movement-and-map.md) · [实机检查](manual/01-quickstart.md#cncnet-自选图手测)
 
 ## S3-0d 地面载具位移与朝向
 

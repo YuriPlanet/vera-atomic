@@ -11,7 +11,7 @@ const INPUT: &str = include_str!("../fixtures/route-entity.ini");
 
 fn with_flight(input: &str, flight: &str) -> Box<str> {
     let normalized = input.replace("\r\n", "\n");
-    let ground = "Mode=Ground\nSpeed=100";
+    let ground = "Mode=Ground\nSpeed=64";
     assert_eq!(normalized.matches(ground).count(), 1);
     normalized
         .replacen(ground, flight.trim_end_matches('\n'), 1)

@@ -267,8 +267,8 @@ fn nonexclusive_move_accepts_the_occupied_cell_as_its_destination() {
 #[test]
 fn water_crate_uses_data_driven_water_surface() {
     let ini = INI.replace(
-        "Mode=Ground\nSpeed=100",
-        "Mode=Ground\nSpeed=100\nSurfaces=Water",
+        "Mode=Ground\nSpeed=64",
+        "Mode=Ground\nSpeed=64\nSurfaces=Water",
     );
     let compiled = compile_ini("water-contact.ini", &ini).unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();

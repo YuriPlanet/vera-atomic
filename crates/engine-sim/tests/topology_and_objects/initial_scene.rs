@@ -206,7 +206,7 @@ fn contacts_are_filtered_by_surface_with_positive_control() {
 #[test]
 fn shared_leases_are_independent_per_surface_and_release_exact_slot() {
     let rules = LAYER_RULES.replace(
-        "[Locomotor:Ground]\nMode=Ground\nSpeed=100",
+        "[Locomotor:Ground]\nMode=Ground\nSpeed=64",
         "[Locomotor:Ground]\nMode=Ground\nSpeed=64\nSubCellSlots=3",
     );
     let compiled = compile_ini("layered-subcells.ini", &rules).unwrap();

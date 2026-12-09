@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-const MAGIC: &[u8; 8] = b"VAMAP\0\x01\0";
+const MAGIC: &[u8; 8] = b"VAMAP\0\x02\0";
 const LIMIT: usize = 64 * 1024 * 1024;
 
 fn invalid(message: &str) -> io::Error {
@@ -359,6 +359,10 @@ mod tests {
         ));
         write_map(&path, &map).unwrap();
         let bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[..8], b"VAMAP\0\x02\0");
+        let mut previous_version = bytes.clone();
+        previous_version[6] = 1;
+        assert!(decode_map(&previous_version).is_err());
         let decoded = decode_map(&bytes).unwrap();
         assert!(!decoded.retains_outside_playable());
         assert_eq!(decoded.fingerprint(), map.fingerprint());

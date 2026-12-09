@@ -1,6 +1,6 @@
 # 01 · 上手、沙盒与规则分层
 
-> **适用格式** · Rules V40 / State Hash V53 / Replay V53 · 面向纯 INI 配置。
+> **适用格式** · Rules V41 / State Hash V54 / Replay V54 · 面向纯 INI 配置。
 
 VERA Atomic 是一个**纯局内 RTS 引擎**：Mod 作者无需编写 Rust、C++ 或任何脚本代码，所有单位、武器、技能、生产、寻路、界面与音画表现均通过纯 INI 声明与组合；局外大厅、选图和联机房间由外部 CnCNet 客户端承担。
 
@@ -35,6 +35,8 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 3. 框选多车，分别点空地和建筑旁集结，观察绕行、队形及是否重叠占格。
 4. 让单位开火，部署基地车并从侧栏建造一辆灰熊坦克。按 `F4` 核对路径、弧线、目标格和局部占格。
 5. 发现异常时立即按 `F9`，记录 HUD 显示的现场包位置，并随反馈提供该目录及触发步骤。 [现场包与无头复现](../reference/cncnet-and-testing.md#bug-bundle)
+
+S3-0e 的两分钟复测使用正版地图 `(2) The Alamo` 和 `GameSpeed=2`。记录窗口标题的构建短哈希与地图战区。用五辆坦克排纵队通过窄道，再让步兵与坦克混编经过同一路段。行进中为一辆车重下相邻格指令，随后让车辆上下坡并观察折角、车体姿态和阴影。需要定位时用 `F4` 查看预约格和路径，发现异常时按 `F9` 保存现场包。
 
 ### 常用参数与录像校验
 
@@ -96,6 +98,8 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 | `F` 本地控制台 | `SandboxConsole (111,81)` | 触发局部测试效果 |
 
 仓库同时在 [yr-sandbox 目录](../../crates/engine-client/scenarios/yr-sandbox/) 预置了可点击观察的手测专题：
+
+- **步坦混合行军** 使用 `mixed-formation-demo-scene.ini` 与 `mixed-formation-demo-rules.ini`。先把三名步兵从 `(82,56)`、`(82,57)`、`(82,58)` 调到 `(85,56)` 共用三个子格，再与 `(82,54)` 的坦克编队，向 `(89,54)` 下达移动命令。场景加载和抵达行为由沙盒测试覆盖。
 
 - **可选生产 AI**：`--ai crates/engine-client/scenarios/yr-sandbox/ai-production.ini`（观察 House 0 自动造兵与资金条件）。
 - **寻路两档与角点对照**（`OrthogonalStepCost=1000`，低对角 `1004` vs 几何 `1414`，`Loose` vs `Strict`）：`pathfinding-scene.ini` / `pathfinding-obstacle-scene.ini` 搭配 `pathfinding-low.ini`、`pathfinding-geometric.ini`、`pathfinding-low-strict.ini`、`pathfinding-geometric-strict.ini`。

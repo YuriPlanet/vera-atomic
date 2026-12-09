@@ -59,7 +59,7 @@ fn houses() -> Vec<HouseSetup> {
 fn ground_mode_moves_and_flight_spawns_in_air() {
     for mode in ["Ground"] {
         let input =
-            format!("[Locomotor:Motor]\nMode={mode}\nSpeed=50\n[Entity:Unit]\nLocomotor=Motor\n");
+            format!("[Locomotor:Motor]\nMode={mode}\nSpeed=32\n[Entity:Unit]\nLocomotor=Motor\n");
         let compiled = compile_ini("ground.ini", &input).unwrap();
         let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map(&[])).unwrap();
         sim.step(&[Command::Spawn {
