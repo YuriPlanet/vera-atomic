@@ -67,6 +67,7 @@ fn queued_and_direct_installments_compete_and_retry_in_phase_order() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

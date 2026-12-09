@@ -323,6 +323,7 @@ mod tests {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -392,6 +393,7 @@ mod tests {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -460,6 +462,7 @@ mod tests {
         let map = StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,

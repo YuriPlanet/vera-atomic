@@ -25,6 +25,7 @@ fn synthetic_map(altered: bool) -> StaticMap {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         blocked,
                         height: 0,
@@ -155,7 +156,7 @@ fn v38_scene_round_trip_and_changed_initial_health_diverges() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[7], 53);
+    assert_eq!(bytes[7], 54);
     let mut saved = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(saved.world.as_ref().unwrap().scene, scene);
@@ -280,6 +281,7 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
     let origin = CellCoord { x: 0, y: 0 };
     let opposite = CellCoord { x: 511, y: 511 };
     let ground = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -334,7 +336,7 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
 fn threat_avoidance_order_replay_round_trips_and_detects_changed_coefficient() {
     let compiled = compile_ini(
         "threat-replay.ini",
-        "[Locomotor:Drive]\nMode=Ground\nSpeed=25\n[Entity:Unit]\nLocomotor=Drive\n",
+        "[Locomotor:Drive]\nMode=Ground\nSpeed=16\n[Entity:Unit]\nLocomotor=Drive\n",
     )
     .unwrap();
     let map = Arc::new(synthetic_map(false));
@@ -382,7 +384,7 @@ fn threat_avoidance_order_replay_round_trips_and_detects_changed_coefficient() {
     });
     let path = recording_path();
     replay.write_file(&path).unwrap();
-    assert_eq!(fs::read(&path).unwrap()[7], 53);
+    assert_eq!(fs::read(&path).unwrap()[7], 54);
     let mut saved = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(
@@ -409,7 +411,7 @@ fn layered_move_and_surface_events_round_trip_with_each_frame_hash() {
 [SurfaceSpan:Gate]\nSurfaceId=7\nFrom=1,0\nTo=1,0\nHeight=0\nLandType=Clear\n\
 [SurfaceSpan:Arrival]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=0\nLandType=Clear\n\
 [SurfaceLink:Tunnel]\nFrom=0,0,0\nTo=2,0,7\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=64\n\
 [Entity:Mover]\nLocomotor=Drive\n\
 [Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Close,Open\n\
 [Counter:Changes]\nScope=House\nMin=0\nMax=2\nInitial=0\n\

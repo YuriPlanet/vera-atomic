@@ -151,7 +151,7 @@ impl Sim {
         };
         let pose = SpatialPose {
             position: straight::center(node.cell),
-            z: engine_math::terrain_level_z(terrain.height),
+            z: crate::world::entity_view::terrain_height(terrain, straight::center(node.cell)),
             layer: Layer::Ground,
             surface_id: node.surface.0,
         };
@@ -164,7 +164,12 @@ impl Sim {
         ))
     }
 
-    fn contact_event(&self, mover: SlotHandle, target: SlotHandle, cell: CellCoord) -> Event {
+    pub(super) fn contact_event(
+        &self,
+        mover: SlotHandle,
+        target: SlotHandle,
+        cell: CellCoord,
+    ) -> Event {
         Event {
             bucket: Some(Bucket::Contact),
             subject: SlotTarget::Entity(mover),
@@ -221,7 +226,7 @@ impl Sim {
             .then_some(targets))
     }
 
-    fn contact_step_valid(
+    pub(super) fn contact_step_valid(
         &self,
         mover: SlotHandle,
         placement: CellLease,

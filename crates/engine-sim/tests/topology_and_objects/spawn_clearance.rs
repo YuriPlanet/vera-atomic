@@ -32,6 +32,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -62,7 +63,7 @@ fn scene_spawn(template: TemplateId, at: CellCoord) -> InitialEntitySpawn {
         health_override: None,
     }
 }
-const RULES: &str = "[Locomotor:Narrow]\nMode=Ground\nSpeed=100\nSurfaces=Water\n[Locomotor:Wide]\nMode=Ground\nSpeed=100\nSurfaces=Water\nNavClearance=2\n[Entity:Narrow]\nLocomotor=Narrow\n[Entity:Wide]\nLocomotor=Wide\n[Entity:Ghost]\nLocomotor=Wide\nOccupiesCell=no\n";
+const RULES: &str = "[Locomotor:Narrow]\nMode=Ground\nSpeed=64\nSurfaces=Water\n[Locomotor:Wide]\nMode=Ground\nSpeed=64\nSurfaces=Water\nNavClearance=2\n[Entity:Narrow]\nLocomotor=Narrow\n[Entity:Wide]\nLocomotor=Wide\n[Entity:Ghost]\nLocomotor=Wide\nOccupiesCell=no\n";
 #[test]
 fn direct_and_initial_spawn_obey_wide_clearance_and_default_narrow() {
     let c = compile_ini("spawn-clearance.ini", RULES).unwrap();

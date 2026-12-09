@@ -10,6 +10,7 @@ fn augmentation_can_reassign_across_multiple_land_types() {
             (
                 CellCoord { x, y: 0 },
                 engine_map::TerrainCell {
+                    ramp: 0,
                     land_type: x as u8,
                     height: 0,
                     blocked: false,
@@ -43,6 +44,7 @@ fn augmentation_preserves_each_actors_clearance() {
                 (
                     CellCoord { x, y },
                     engine_map::TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: y == 1 && x >= 2,

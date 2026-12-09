@@ -29,6 +29,7 @@ fn test_map() -> StaticMap {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: i16::from(elevated.contains(&(x, y))),
                             blocked: false,

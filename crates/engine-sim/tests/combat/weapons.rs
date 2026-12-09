@@ -102,6 +102,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -307,6 +308,7 @@ fn crowded_acquisition_stops_at_the_work_budget_without_partial_choice() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -366,7 +368,7 @@ fn moving_target_crosses_chunk_boundary_and_enters_range() {
             "Vitality.MaxHP=100\nTags=Ground",
             "Vitality.MaxHP=100\nLocomotor=Run\nTags=Ground",
         )
-        + "\n[Locomotor:Run]\nMode=Ground\nSpeed=100\n";
+        + "\n[Locomotor:Run]\nMode=Ground\nSpeed=64\n";
     let c = compile_ini("movement.ini", &input).unwrap();
     let mut sim = Sim::try_new_on_map(
         c.rules,
@@ -533,6 +535,7 @@ fn frame_budget_rotates_the_first_shooter_without_starving_later_slots() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

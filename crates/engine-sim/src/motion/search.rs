@@ -370,6 +370,7 @@ mod tests {
 
     fn flat(radius: i32) -> StaticMap {
         let ground = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,
@@ -507,6 +508,7 @@ mod tests {
     #[test]
     fn searches_a_thin_map_in_single_cell_rings_to_the_far_edge() {
         let ground = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,

@@ -41,14 +41,18 @@ fn legal_run(
     direction: Direction,
     count: usize,
     remaining: &mut usize,
-    legal: &mut impl FnMut(CellCoord, CellCoord) -> bool,
-) -> bool {
-    (0..count).all(|_| {
+    legal: &mut impl FnMut(CellCoord, CellCoord) -> Option<u64>,
+) -> Option<u64> {
+    let mut extra = 0_u64;
+    for _ in 0..count {
         let next = advance(*from, direction);
-        let open = spend(remaining) && legal(*from, next);
+        if !spend(remaining) {
+            return None;
+        }
+        extra = extra.saturating_add(legal(*from, next)?);
         *from = next;
-        open
-    })
+    }
+    Some(extra)
 }
 
 fn run_end(
@@ -73,29 +77,33 @@ fn finish(path: &mut VecDeque<CellCoord>, mut read: usize, mut write: usize) {
     path.truncate(write);
 }
 
-/// Replace equal suffix/prefix lengths around an orthogonal bend. Shrinking the
+/// Replace equal suffix/prefix lengths around a 90-degree bend. Shrinking the
 /// candidate also shifts its origin along the first leg, so a failed long
 /// diagonal does not rule out a shorter fold.
 fn smooth_corners(
     start: CellCoord,
     path: &mut VecDeque<CellCoord>,
     remaining: &mut usize,
-    legal: &mut impl FnMut(CellCoord, CellCoord) -> bool,
+    costs: (u32, u32, u32),
+    legal: &mut impl FnMut(CellCoord, CellCoord) -> Option<u64>,
 ) {
     let (mut read, mut write, mut anchor) = (0, 0, start);
     while read + 1 < path.len() && spend(remaining) {
         let first = direction(anchor, path[read]);
         let middle = run_end(path, read, first, remaining);
         let mut paired = 0;
-        let mut diagonal = (0, 0);
+        let mut replacement = (0, 0);
+        let mut replacement_steps = 0;
         if middle < path.len() {
             let second = direction(path[middle - 1], path[middle]);
-            if first.0.abs() + first.1.abs() == 1
-                && second.0.abs() + second.1.abs() == 1
-                && first.0 * second.0 + first.1 * second.1 == 0
+            if first.0 * second.0 + first.1 * second.1 == 0
+                && first.0.abs() + first.1.abs() == second.0.abs() + second.1.abs()
+                && first != (0, 0)
             {
                 let end = run_end(path, middle, second, remaining);
-                diagonal = (first.0 + second.0, first.1 + second.1);
+                let sum = (first.0 + second.0, first.1 + second.1);
+                replacement = (sum.0.signum(), sum.1.signum());
+                replacement_steps = sum.0.abs().max(sum.1.abs()) as usize;
                 for pairs in (1..=(middle - read).min(end - middle)).rev() {
                     if *remaining == 0 {
                         break;
@@ -106,7 +114,49 @@ fn smooth_corners(
                     } else {
                         path[begin - 1]
                     };
-                    if legal_run(&mut from, diagonal, pairs, remaining, legal) {
+                    let before = if begin > read {
+                        Some(first)
+                    } else if write > 1 {
+                        Some(direction(path[write - 2], anchor))
+                    } else if write == 1 {
+                        Some(direction(start, anchor))
+                    } else {
+                        None
+                    };
+                    let last = middle + pairs - 1;
+                    let after =
+                        (last + 1 < path.len()).then(|| direction(path[last], path[last + 1]));
+                    let old_turns = 1
+                        + usize::from(before.is_some_and(|v| v != first))
+                        + usize::from(after.is_some_and(|v| v != second));
+                    let new_turns = usize::from(before.is_some_and(|v| v != replacement))
+                        + usize::from(after.is_some_and(|v| v != replacement));
+                    let step_cost = |d: Direction| {
+                        u64::from(if d.0 != 0 && d.1 != 0 {
+                            costs.1
+                        } else {
+                            costs.0
+                        })
+                    };
+                    let old_cost = (pairs as u64)
+                        .saturating_mul(step_cost(first).saturating_add(step_cost(second)))
+                        .saturating_add((old_turns as u64).saturating_mul(u64::from(costs.2)));
+                    let new_cost = (pairs as u64)
+                        .saturating_mul(replacement_steps as u64)
+                        .saturating_mul(step_cost(replacement))
+                        .saturating_add((new_turns as u64).saturating_mul(u64::from(costs.2)));
+                    if new_cost > old_cost {
+                        continue;
+                    }
+                    if legal_run(
+                        &mut from,
+                        replacement,
+                        pairs * replacement_steps,
+                        remaining,
+                        legal,
+                    )
+                    .is_some_and(|extra| new_cost.saturating_add(extra) <= old_cost)
+                    {
                         paired = pairs;
                         break;
                     }
@@ -119,8 +169,8 @@ fn smooth_corners(
             read += 1;
             write += 1;
         }
-        for _ in 0..paired {
-            anchor = advance(anchor, diagonal);
+        for _ in 0..paired * replacement_steps {
+            anchor = advance(anchor, replacement);
             path[write] = anchor;
             write += 1;
         }
@@ -154,12 +204,188 @@ fn monotone_end(
     end
 }
 
+fn distance_squared(a: CellCoord, b: CellCoord) -> u128 {
+    let x = i128::from(a.x) - i128::from(b.x);
+    let y = i128::from(a.y) - i128::from(b.y);
+    (x * x + y * y) as u128
+}
+
+/// Try reconnecting a detour only after it has moved away and returned to an
+/// earlier target distance. All scans and candidate crossings share one budget.
+fn reconnect_detours(
+    start: CellCoord,
+    path: &mut VecDeque<CellCoord>,
+    remaining: &mut usize,
+    costs: (u32, u32, u32),
+    legal: &mut impl FnMut(CellCoord, CellCoord) -> Option<u64>,
+) {
+    // Reserve half for the normal monotone finishing pass. In particular, a
+    // long route with no detour must not consume all of its opportunity to
+    // group straight segments.
+    let allowance = *remaining / 2;
+    *remaining -= allowance;
+    let mut budget = allowance;
+    reconnect_detours_bounded(start, path, &mut budget, costs, legal);
+    *remaining += budget;
+}
+
+fn reconnect_detours_bounded(
+    start: CellCoord,
+    path: &mut VecDeque<CellCoord>,
+    remaining: &mut usize,
+    costs: (u32, u32, u32),
+    legal: &mut impl FnMut(CellCoord, CellCoord) -> Option<u64>,
+) {
+    const REJOIN_LOOKAHEAD: usize = 32;
+    let Some(&target) = path.back() else { return };
+    let (mut read, mut write, mut anchor) = (0, 0, start);
+    while read + 1 < path.len() && *remaining > 0 {
+        let mut nearest = distance_squared(anchor, target);
+        let mut moved_away = false;
+        let mut end = read;
+        let mut candidate = None;
+        let mut first_rejoin = None;
+        while end < path.len() && spend(remaining) {
+            let distance = distance_squared(path[end], target);
+            if distance > nearest {
+                moved_away = true;
+            } else {
+                if moved_away {
+                    candidate = Some(end);
+                    first_rejoin.get_or_insert(end);
+                }
+                nearest = distance;
+            }
+            end += 1;
+            if first_rejoin.is_some_and(|first| end - first >= REJOIN_LOOKAHEAD) {
+                break;
+            }
+        }
+        // If the remaining tail never moved away and reapproached, no later
+        // anchor can discover such a detour in this suffix.
+        if candidate.is_none() {
+            break;
+        }
+        let mut replacement = None;
+        if let Some(end) = candidate {
+            for last in (read + 1..=end).rev() {
+                if !spend(remaining) {
+                    break;
+                }
+                let goal = path[last];
+                let dx = goal.x.abs_diff(anchor.x) as usize;
+                let dy = goal.y.abs_diff(anchor.y) as usize;
+                let diagonal_count = dx.min(dy);
+                let cardinal_count = dx.abs_diff(dy);
+                // A diagonal costs at most two cardinal steps. This bound
+                // proves the replacement base cost cannot exceed the input.
+                if diagonal_count
+                    .saturating_mul(2)
+                    .saturating_add(cardinal_count)
+                    > last - read + 1
+                {
+                    continue;
+                }
+                let diagonal = direction(anchor, goal);
+                let cardinal = if dx > dy {
+                    (diagonal.0, 0)
+                } else {
+                    (0, diagonal.1)
+                };
+                let legs = [(diagonal, diagonal_count), (cardinal, cardinal_count)];
+                let before = if write > 1 {
+                    Some(direction(path[write - 2], anchor))
+                } else if write == 1 {
+                    Some(direction(start, anchor))
+                } else {
+                    None
+                };
+                let after = (last + 1 < path.len()).then(|| direction(path[last], path[last + 1]));
+                let (mut previous, mut point, mut old_turns) = (before, anchor, 0_usize);
+                let mut old_steps = 0_u64;
+                let mut complete = true;
+                for &cell in path.iter().take(last + 1).skip(read) {
+                    if !spend(remaining) {
+                        complete = false;
+                        break;
+                    }
+                    let next = direction(point, cell);
+                    old_steps =
+                        old_steps.saturating_add(u64::from(if next.0 != 0 && next.1 != 0 {
+                            costs.1
+                        } else {
+                            costs.0
+                        }));
+                    old_turns += usize::from(previous.is_some_and(|heading| heading != next));
+                    previous = Some(next);
+                    point = cell;
+                }
+                if !complete {
+                    break;
+                }
+                old_turns += usize::from(after.is_some_and(|heading| previous != Some(heading)));
+                let old_cost =
+                    old_steps.saturating_add((old_turns as u64).saturating_mul(u64::from(costs.2)));
+                for order in [[legs[0], legs[1]], [legs[1], legs[0]]] {
+                    let mut previous = before;
+                    let mut new_turns = 0;
+                    for (heading, count) in order {
+                        if count > 0 {
+                            new_turns += usize::from(previous.is_some_and(|v| v != heading));
+                            previous = Some(heading);
+                        }
+                    }
+                    new_turns +=
+                        usize::from(after.is_some_and(|heading| previous != Some(heading)));
+                    let new_cost = (diagonal_count as u64)
+                        .saturating_mul(u64::from(costs.1))
+                        .saturating_add((cardinal_count as u64).saturating_mul(u64::from(costs.0)))
+                        .saturating_add((new_turns as u64).saturating_mul(u64::from(costs.2)));
+                    if new_cost > old_cost {
+                        continue;
+                    }
+                    let mut from = anchor;
+                    let extra = order.into_iter().try_fold(0_u64, |sum, (heading, count)| {
+                        legal_run(&mut from, heading, count, remaining, legal)
+                            .map(|extra| sum.saturating_add(extra))
+                    });
+                    if extra.is_some_and(|extra| new_cost.saturating_add(extra) <= old_cost) {
+                        replacement = Some((last, order));
+                        break;
+                    }
+                }
+                if replacement.is_some() || *remaining == 0 {
+                    break;
+                }
+            }
+        }
+        if let Some((last, order)) = replacement {
+            for (heading, count) in order {
+                for _ in 0..count {
+                    anchor = advance(anchor, heading);
+                    path[write] = anchor;
+                    write += 1;
+                }
+            }
+            read = last + 1;
+        } else {
+            anchor = path[read];
+            path[write] = anchor;
+            write += 1;
+            read += 1;
+        }
+    }
+    finish(path, read, write);
+}
+
 fn optimize_straight_segments(
     start: CellCoord,
     path: &mut VecDeque<CellCoord>,
     remaining: &mut usize,
-    legal: &mut impl FnMut(CellCoord, CellCoord) -> bool,
+    costs: (u32, u32, u32),
+    legal: &mut impl FnMut(CellCoord, CellCoord) -> Option<u64>,
 ) {
+    reconnect_detours(start, path, remaining, costs, legal);
     let (mut read, mut write, mut anchor) = (0, 0, start);
     while read + 1 < path.len() && *remaining > 0 {
         let end = monotone_end(anchor, path, read, remaining);
@@ -176,14 +402,66 @@ fn optimize_straight_segments(
             (diagonal, dx.min(dy) as usize),
             (cardinal, dx.abs_diff(dy) as usize),
         ];
+        let before = if write > 1 {
+            Some(direction(path[write - 2], anchor))
+        } else if write == 1 {
+            Some(direction(start, anchor))
+        } else {
+            None
+        };
+        let after = (end < path.len()).then(|| direction(goal, path[end]));
+        let step_cost = |d: Direction| {
+            u64::from(if d.0 != 0 && d.1 != 0 {
+                costs.1
+            } else {
+                costs.0
+            })
+        };
+        let (mut previous, mut point, mut original_cost, mut complete) =
+            (before, anchor, 0_u64, true);
+        for &cell in path.iter().take(end).skip(read) {
+            if !spend(remaining) {
+                complete = false;
+                break;
+            }
+            let next = direction(point, cell);
+            original_cost = original_cost.saturating_add(step_cost(next));
+            if previous.is_some_and(|heading| heading != next) {
+                original_cost = original_cost.saturating_add(u64::from(costs.2));
+            }
+            previous = Some(next);
+            point = cell;
+        }
+        if after.is_some_and(|heading| previous != Some(heading)) {
+            original_cost = original_cost.saturating_add(u64::from(costs.2));
+        }
         let mut optimized = false;
-        if dx != 0 && dy != 0 {
+        if complete && dx != 0 && dy != 0 {
             for order in [[legs[0], legs[1]], [legs[1], legs[0]]] {
+                let (mut previous, mut new_cost) = (before, 0_u64);
+                for (heading, count) in order {
+                    if count == 0 {
+                        continue;
+                    }
+                    new_cost =
+                        new_cost.saturating_add(step_cost(heading).saturating_mul(count as u64));
+                    if previous.is_some_and(|old| old != heading) {
+                        new_cost = new_cost.saturating_add(u64::from(costs.2));
+                    }
+                    previous = Some(heading);
+                }
+                if after.is_some_and(|heading| previous != Some(heading)) {
+                    new_cost = new_cost.saturating_add(u64::from(costs.2));
+                }
+                if new_cost > original_cost {
+                    continue;
+                }
                 let mut from = anchor;
-                if order
-                    .into_iter()
-                    .all(|(heading, count)| legal_run(&mut from, heading, count, remaining, legal))
-                {
+                let extra = order.into_iter().try_fold(0_u64, |sum, (heading, count)| {
+                    legal_run(&mut from, heading, count, remaining, legal)
+                        .map(|extra| sum.saturating_add(extra))
+                });
+                if extra.is_some_and(|extra| new_cost.saturating_add(extra) <= original_cost) {
                     for (heading, count) in order {
                         for _ in 0..count {
                             anchor = advance(anchor, heading);
@@ -212,7 +490,7 @@ fn shortcut_rays(
     start: CellCoord,
     path: &mut VecDeque<CellCoord>,
     remaining: &mut usize,
-    legal: &mut impl FnMut(CellCoord, CellCoord) -> bool,
+    legal: &mut impl FnMut(CellCoord, CellCoord) -> Option<u64>,
 ) {
     let (mut read, mut write, mut anchor) = (0, 0, start);
     while read + 1 < path.len() && *remaining > 0 {
@@ -228,7 +506,7 @@ fn shortcut_rays(
                 straight::center(anchor),
                 straight::center(path[candidate]),
                 remaining,
-                &mut *legal,
+                |from, to| legal(from, to) == Some(0),
             ) {
                 best = candidate;
                 break;
@@ -246,97 +524,19 @@ pub(crate) fn smooth_path(
     start: CellCoord,
     mode: PathSmoothing,
     remaining: &mut usize,
-    mut legal: impl FnMut(CellCoord, CellCoord) -> bool,
+    costs: (u32, u32, u32),
+    mut legal: impl FnMut(CellCoord, CellCoord) -> Option<u64>,
     path: &mut VecDeque<CellCoord>,
 ) {
     match mode {
         PathSmoothing::Octile => {
-            smooth_corners(start, path, remaining, &mut legal);
-            optimize_straight_segments(start, path, remaining, &mut legal);
+            smooth_corners(start, path, remaining, costs, &mut legal);
+            optimize_straight_segments(start, path, remaining, costs, &mut legal);
         }
         PathSmoothing::DirectRay => shortcut_rays(start, path, remaining, &mut legal),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const fn cell(x: i32, y: i32) -> CellCoord {
-        CellCoord { x, y }
-    }
-
-    #[test]
-    fn folds_a_shorter_prefix_when_the_full_fold_is_blocked() {
-        let mut path = VecDeque::from([
-            cell(1, 0),
-            cell(2, 0),
-            cell(3, 0),
-            cell(3, 1),
-            cell(3, 2),
-            cell(3, 3),
-        ]);
-        smooth_corners(cell(0, 0), &mut path, &mut 100, &mut |_, to| {
-            to != cell(2, 2)
-        });
-        assert_eq!(
-            path,
-            VecDeque::from([cell(1, 0), cell(2, 1), cell(3, 2), cell(3, 3)])
-        );
-    }
-
-    #[test]
-    fn octile_groups_diagonal_and_cardinal_steps() {
-        let mut path = VecDeque::from([
-            cell(1, 1),
-            cell(2, 1),
-            cell(3, 2),
-            cell(4, 2),
-            cell(5, 3),
-            cell(6, 3),
-        ]);
-        smooth_path(
-            cell(0, 0),
-            PathSmoothing::Octile,
-            &mut 100,
-            |_, _| true,
-            &mut path,
-        );
-        assert_eq!(
-            path,
-            VecDeque::from([
-                cell(1, 1),
-                cell(2, 2),
-                cell(3, 3),
-                cell(4, 3),
-                cell(5, 3),
-                cell(6, 3),
-            ])
-        );
-    }
-
-    #[test]
-    fn direct_ray_takes_longest_clear_prefix() {
-        let mut path = VecDeque::from([cell(0, 1), cell(1, 1), cell(2, 1), cell(3, 1)]);
-        smooth_path(
-            cell(0, 0),
-            PathSmoothing::DirectRay,
-            &mut 100,
-            |from, to| (from, to) != (cell(1, 0), cell(2, 1)),
-            &mut path,
-        );
-        assert_eq!(path, VecDeque::from([cell(2, 1), cell(3, 1)]));
-    }
-
-    #[test]
-    fn exhausted_budget_keeps_unprocessed_suffix() {
-        let mut path: VecDeque<_> = (1..512).map(|x| cell(x, 0)).collect();
-        let original = path.clone();
-        for mode in [PathSmoothing::Octile, PathSmoothing::DirectRay] {
-            let mut budget = 24;
-            smooth_path(cell(0, 0), mode, &mut budget, |_, _| true, &mut path);
-            assert_eq!(budget, 0);
-            assert_eq!(path, original);
-        }
-    }
-}
+#[path = "smooth_tests.rs"]
+mod tests;

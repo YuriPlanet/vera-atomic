@@ -15,6 +15,7 @@ fn unreachable_mine_is_retried_and_alternate_is_reached() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: x == 3,
@@ -74,6 +75,7 @@ fn nearby_spread_cell_is_preferred_to_far_authored_seed() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -151,6 +153,7 @@ fn resource_ring_resumes_across_work_slices() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -202,6 +205,7 @@ fn stalled_nearest_depot_rotates_to_reachable_owned_depot() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: x == 5,
@@ -278,6 +282,7 @@ fn search_continues_past_two_unreachable_resource_cells() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: x == 1,

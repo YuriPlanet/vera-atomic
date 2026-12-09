@@ -264,6 +264,8 @@ impl Debris {
                 false,
                 VoxelOverrides {
                     orientation,
+                    ground_gradient: None,
+                    body_rock: None,
                     firer: None,
                     scale_percent: (entry.scale_percent != 100).then_some(entry.scale_percent),
                 },

@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-const MAGIC: &[u8; 8] = b"VAMAP\0\x01\0";
+const MAGIC: &[u8; 8] = b"VAMAP\0\x02\0";
 const LIMIT: usize = 64 * 1024 * 1024;
 
 fn invalid(message: &str) -> io::Error {
@@ -39,7 +39,7 @@ fn put_node(out: &mut Vec<u8>, n: SurfaceNode) {
 }
 fn put_terrain(out: &mut Vec<u8>, c: TerrainCell) {
     out.extend_from_slice(&c.height.to_le_bytes());
-    out.extend_from_slice(&[u8::from(c.blocked), c.edges, c.land_type]);
+    out.extend_from_slice(&[u8::from(c.blocked), c.edges, c.land_type, c.ramp]);
 }
 
 /// Write all simulation-relevant static map fields without requiring retail assets.
@@ -121,6 +121,7 @@ fn terrain(r: &mut Cursor<&[u8]>) -> io::Result<TerrainCell> {
         blocked,
         edges: u8_value(r)?,
         land_type: u8_value(r)?,
+        ramp: u8_value(r)?,
     })
 }
 
@@ -142,8 +143,8 @@ fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
     let surface_count = u32_value(&mut r)? as usize;
     let link_count = u32_value(&mut r)? as usize;
     let expected = count
-        .checked_mul(14)
-        .and_then(|n| n.checked_add(surface_count.checked_mul(15)?))
+        .checked_mul(15)
+        .and_then(|n| n.checked_add(surface_count.checked_mul(16)?))
         .and_then(|n| n.checked_add(link_count.checked_mul(21)?))
         .ok_or_else(|| invalid("map snapshot size overflow"))?;
     if expected != bytes.len().saturating_sub(r.position() as usize)
@@ -226,6 +227,7 @@ mod tests {
 
     fn sample_map() -> StaticMap {
         let terrain = TerrainCell {
+            ramp: 3,
             height: 2,
             blocked: false,
             edges: 15,
@@ -285,6 +287,17 @@ mod tests {
         write_map(&dir.join("map.vamap"), &map).unwrap();
         let decoded = decode_map(&fs::read(dir.join("map.vamap")).unwrap()).unwrap();
         assert_eq!(decoded.fingerprint(), map.fingerprint());
+        assert_eq!(decoded.cell(CellCoord { x: -1, y: 0 }).unwrap().ramp, 3);
+        assert_eq!(
+            decoded
+                .surface_cell(SurfaceNode {
+                    surface: SurfaceId(3),
+                    cell: CellCoord { x: -1, y: 0 }
+                })
+                .unwrap()
+                .ramp,
+            3
+        );
         assert!(decoded.retains_outside_playable());
         assert!(decoded.clipped_structure_only(CellCoord { x: 1, y: 0 }));
         assert_eq!(
@@ -329,6 +342,7 @@ mod tests {
     #[test]
     fn plain_map_and_malformed_snapshots() {
         let cell = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,
@@ -345,6 +359,10 @@ mod tests {
         ));
         write_map(&path, &map).unwrap();
         let bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[..8], b"VAMAP\0\x02\0");
+        let mut previous_version = bytes.clone();
+        previous_version[6] = 1;
+        assert!(decode_map(&previous_version).is_err());
         let decoded = decode_map(&bytes).unwrap();
         assert!(!decoded.retains_outside_playable());
         assert_eq!(decoded.fingerprint(), map.fingerprint());

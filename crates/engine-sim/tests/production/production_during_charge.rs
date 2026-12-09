@@ -135,6 +135,7 @@ fn setup_rules(ini: &str) -> Case {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

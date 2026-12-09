@@ -169,6 +169,17 @@ impl EventRules {
             || !self.templates[template.0 as usize].get(bucket).is_empty()
     }
 
+    pub(crate) fn contact_rule_indices(
+        &self,
+        template: TemplateId,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.global
+            .get(Bucket::Contact)
+            .iter()
+            .chain(self.templates[template.0 as usize].get(Bucket::Contact))
+            .copied()
+    }
+
     pub(crate) fn accepts_fire(&self, template: TemplateId) -> bool {
         self.listens(Bucket::Fire, template)
     }

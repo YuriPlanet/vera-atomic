@@ -47,6 +47,7 @@ fn simultaneous_hits_preserve_each_source_and_its_generation() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

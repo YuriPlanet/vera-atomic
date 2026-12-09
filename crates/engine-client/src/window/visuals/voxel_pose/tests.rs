@@ -9,7 +9,7 @@ use engine_render_proto::{
 };
 use std::sync::Arc;
 
-struct PoseSource;
+pub(super) struct PoseSource;
 impl ArchiveSource for PoseSource {
     fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
         let bytes = match name {
@@ -22,7 +22,7 @@ impl ArchiveSource for PoseSource {
     }
 }
 
-fn actor(handle: u64, template: u32, x: i64, y: i64, z: i64, house: u32) -> Entity {
+pub(super) fn actor(handle: u64, template: u32, x: i64, y: i64, z: i64, house: u32) -> Entity {
     Entity {
         handle: Handle(handle),
         x,
@@ -223,12 +223,208 @@ fn steady_turret_offset_tracks_interpolated_chassis_heading() {
             None,
             VoxelOverrides {
                 orientation: Some((8192, 0, 0)),
+                ground_gradient: None,
+                body_rock: None,
                 firer: None,
                 scale_percent: None,
             },
         )
         .unwrap();
     assert!(Arc::ptr_eq(&both.instances[1].frame, &expected.frame));
+}
+
+#[test]
+fn ground_vehicle_suspension_smooths_on_normal_tick_updates() {
+    use crate::{terrain::TerrainIndex, window::visuals::SceneVisuals};
+    use engine_render_proto::{
+        Cell, TerrainPacket,
+        terrain_art::{TerrainArt, TileImage},
+    };
+    let rules = engine_schema::compile_ini("rules", "[Entity:Tank]\n").unwrap();
+    let config = VisualConfig::compile(
+        "v",
+        "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\n",
+        &rules.rules,
+        &rules.symbols,
+    )
+    .unwrap();
+    let terrain = TerrainPacket {
+        cells: vec![
+            Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            },
+            Cell {
+                x: 1,
+                y: 0,
+                height: 0,
+                blocked: false,
+            },
+        ],
+    };
+    let tile = |ramp| TileImage {
+        ramp: Some(ramp),
+        width: 1,
+        height: 1,
+        offset_x: 0,
+        offset_y: 0,
+        rgba: vec![255; 4],
+        depth: vec![0],
+    };
+    let index = TerrainIndex::with_art(
+        &terrain,
+        &TerrainArt {
+            cells: vec![0, 1],
+            tiles: vec![tile(0), tile(1)],
+        },
+    )
+    .unwrap();
+    let mut visuals = SceneVisuals::load(config, &PoseSource, None).unwrap();
+    let mut tank = actor(
+        1,
+        rules.symbols.template("Tank").unwrap().0,
+        1_i64 << 31,
+        1_i64 << 31,
+        0,
+        0,
+    );
+    tank.layer = Layer::Ground;
+    let packet = |frame, entity| RenderFramePacket {
+        frame,
+        entities: vec![entity],
+        ..Default::default()
+    };
+    visuals
+        .update_with_terrain(&packet(1, tank), &[], &[], Some(&index), None)
+        .unwrap();
+    tank.x += 1_i64 << 32;
+    visuals
+        .update_with_terrain(&packet(2, tank), &[], &[], Some(&index), None)
+        .unwrap();
+    let first = Arc::clone(&visuals.sprites.instances.last().unwrap().frame);
+    visuals
+        .update_with_terrain(&packet(3, tank), &[], &[], Some(&index), None)
+        .unwrap();
+    let second = Arc::clone(&visuals.sprites.instances.last().unwrap().frame);
+    let (config, assets) = visuals.assets.as_mut().unwrap();
+    let target = crate::visuals::voxel::pose::ground_gradient(1, tank.x, tank.y).unwrap();
+    let final_pose = assets
+        .resolve_frame_with_voxel(
+            config,
+            &tank,
+            crate::visuals::VisualPose::Idle { elapsed_frames: 0 },
+            Some(1),
+            false,
+            VoxelOverrides {
+                ground_gradient: Some(target),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!Arc::ptr_eq(&first, &second));
+    assert!(
+        !Arc::ptr_eq(&second, &final_pose.frame),
+        "normal tick presentation should approach the slope over time"
+    );
+}
+
+#[test]
+fn effective_map_ramp_overrides_visual_art_ramp_for_ground_vehicle() {
+    use crate::{session::SessionHost, terrain::TerrainIndex, window::visuals::SceneVisuals};
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_render_proto::{
+        Cell, TerrainPacket,
+        terrain_art::{TerrainArt, TileImage},
+    };
+    use engine_sim::HouseSetup;
+    let rules = engine_schema::compile_ini("rules", "[Entity:Tank]\n").unwrap();
+    let config = VisualConfig::compile(
+        "v",
+        "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\n",
+        &rules.rules,
+        &rules.symbols,
+    )
+    .unwrap();
+    let template = rules.symbols.template("Tank").unwrap().0;
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+            land_type: 0,
+            ramp: 1,
+        },
+    )])
+    .unwrap();
+    let host = SessionHost::new(
+        map,
+        rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        vec![],
+    )
+    .unwrap();
+    let terrain = TerrainPacket {
+        cells: vec![Cell {
+            x: 0,
+            y: 0,
+            height: 0,
+            blocked: false,
+        }],
+    };
+    let art = TerrainArt {
+        cells: vec![0],
+        tiles: vec![TileImage {
+            ramp: Some(2),
+            width: 1,
+            height: 1,
+            offset_x: 0,
+            offset_y: 0,
+            rgba: vec![255; 4],
+            depth: vec![0],
+        }],
+    };
+    let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+    let mut visuals = SceneVisuals::load(config, &PoseSource, None).unwrap();
+    let mut tank = actor(1, template, 1_i64 << 31, 1_i64 << 31, 0, 0);
+    tank.layer = Layer::Ground;
+    let packet = RenderFramePacket {
+        frame: 1,
+        entities: vec![tank],
+        ..Default::default()
+    };
+    visuals
+        .update_with_terrain(&packet, &[], &[], Some(&index), Some(&host))
+        .unwrap();
+    let actual = Arc::clone(&visuals.sprites.instances.last().unwrap().frame);
+    let (config, assets) = visuals.assets.as_mut().unwrap();
+    let config = &*config;
+    let pose = crate::visuals::VisualPose::Idle { elapsed_frames: 0 };
+    let resolve = |assets: &mut crate::visuals::VisualAssets, ramp| {
+        assets
+            .resolve_frame_with_voxel(
+                config,
+                &tank,
+                pose,
+                Some(ramp),
+                false,
+                VoxelOverrides {
+                    ground_gradient: crate::visuals::voxel::pose::ground_gradient(
+                        ramp, tank.x, tank.y,
+                    ),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .frame
+    };
+    assert!(Arc::ptr_eq(&actual, &resolve(assets, 1)));
+    assert!(!Arc::ptr_eq(&actual, &resolve(assets, 2)));
 }
 
 #[test]
@@ -322,6 +518,7 @@ fn configured_tumbling_debris_settles_and_expires() {
                 (
                     CellCoord { x: c.x, y: c.y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

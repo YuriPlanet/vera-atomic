@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Layered loader and typed rule compilation.
-const RULES_FORMAT_VERSION: u8 = 40;
+const RULES_FORMAT_VERSION: u8 = 41;
 
 mod cell_placement;
 mod cell_query;
@@ -35,7 +35,7 @@ pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, Surfac
 pub use passage::{PassageDecision, PassageRelation, PassageRule, PassageVisibility};
 pub use pathfinding::{
     BlockedGoal, CornerMode, GroupFormation, Heuristic, PathSmoothing, PathfindingDef,
-    UnreachableGoal,
+    SearchClosure, UnreachableGoal,
 };
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;

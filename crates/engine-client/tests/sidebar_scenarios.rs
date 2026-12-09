@@ -65,6 +65,7 @@ fn scenario(layer: &str, house_scope: bool) {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -318,6 +319,7 @@ fn queue_scope_controls_sharing_between_two_scouts() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -419,6 +421,7 @@ fn synthetic_sidebar_offscreen() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

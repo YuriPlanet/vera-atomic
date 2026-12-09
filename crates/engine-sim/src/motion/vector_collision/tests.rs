@@ -29,6 +29,7 @@ fn setup() -> (Sim, SlotHandle, TagId) {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         height: if x == 5 { 1 } else { 0 },
                         blocked: false,
                         edges: 15,
@@ -122,6 +123,7 @@ fn footprint_columns_start_at_each_cells_terrain_height() {
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     height: if x == 3 { 4 } else { 0 },
                     blocked: false,
                     edges: 15,
@@ -261,6 +263,7 @@ fn projectile_budget_defers_whole_step_then_hits_actual_wall() {
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     height: 0,
                     blocked: false,
                     edges: 15,
@@ -349,6 +352,7 @@ fn equal_time_corner_contacts_choose_the_lowest_cell() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,
@@ -410,6 +414,7 @@ fn sweep_checks_later_subcell_occupants_and_discards_exhausted_step() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

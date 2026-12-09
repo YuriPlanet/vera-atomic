@@ -221,7 +221,7 @@ impl Sim {
         } else {
             let z = map
                 .cell(destination)
-                .map(|cell| engine_math::terrain_level_z(cell.height))
+                .map(|cell| crate::world::entity_view::terrain_height(cell, position))
                 .expect("ground movement stays on terrain");
             topology::attachment_positions_representable(
                 &self.rules,

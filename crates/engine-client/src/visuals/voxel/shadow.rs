@@ -16,8 +16,7 @@ pub struct ShadowSlope {
 }
 
 impl ShadowSlope {
-    /// Approximate the TMP cell with its mean corner gradients. Saddle and
-    /// unsupported ramps use the local flat plane.
+    /// Legacy airborne shadow plane; ground uses the shared analytic sample.
     pub fn from_ramp(ramp: Option<u8>) -> Self {
         const CORNERS: [[i8; 4]; 19] = [
             [0, 0, 0, 0],
@@ -48,7 +47,6 @@ impl ShadowSlope {
         };
         Self {
             x: f32::from(ne + se - nw - sw) * (13.0 / 64.0),
-            // Model +Y projects opposite to map +Y in the isometric camera.
             y: -f32::from(sw + se - nw - ne) * (13.0 / 64.0),
         }
     }
@@ -63,6 +61,19 @@ pub fn rasterize_shadow(
     facing: u16,
     slope: ShadowSlope,
     airborne: bool,
+) -> Result<VoxelFrame, VoxelError> {
+    rasterize_shadow_with_pose(vxl, hva, shadow_index, facing, slope, airborne, None)
+}
+
+/// Project a posed ground attachment with its pivot and body-relative offset.
+pub fn rasterize_shadow_with_pose(
+    vxl: &VxlFile,
+    hva: &HvaFile,
+    shadow_index: u32,
+    facing: u16,
+    slope: ShadowSlope,
+    airborne: bool,
+    voxel_pose: Option<super::pose::VoxelPose>,
 ) -> Result<VoxelFrame, VoxelError> {
     let count = vxl.limbs.len();
     if count == 0
@@ -100,17 +111,25 @@ pub fn rasterize_shadow(
     }
     let (cx, sy) = HEADING[usize::from(facing_index(facing))];
     let (cos, sin) = (cx as f32 / 32768.0, sy as f32 / 32768.0);
+    let prepared = voxel_pose.map(super::pose::PreparedPose::new);
     let factor = if airborne { 0.5 } else { 1.0 };
     let pose = |x: f32, y: f32, z: f32| {
-        let xx = matrix[0] * x + matrix[1] * y + matrix[2] * z + matrix[3] * scale;
-        let yy = matrix[4] * x + matrix[5] * y + matrix[6] * z + matrix[7] * scale;
-        let x = (cos * xx + sin * yy) * factor;
-        let y = (-sin * xx + cos * yy) * factor;
+        let (x, y) = if let Some(prepared) = &prepared {
+            let point = prepared.model_point([x, y, z], matrix, scale);
+            (point[0] * factor, point[1] * factor)
+        } else {
+            let xx = matrix[0] * x + matrix[1] * y + matrix[2] * z + matrix[3] * scale;
+            let yy = matrix[4] * x + matrix[5] * y + matrix[6] * z + matrix[7] * scale;
+            (
+                (cos * xx + sin * yy) * factor,
+                (-sin * xx + cos * yy) * factor,
+            )
+        };
         let z = x * slope.x + y * slope.y;
         let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let mut point = project([x, y, z], &identity, 1.0, (1.0, 0.0));
-        // Flat, ground-relative depth. It must not inherit the body voxel depth.
-        point.depth = point.y;
+        // Keep ground shadows above coplanar terrain without inheriting body depth.
+        point.depth = point.y + if airborne { 0.0 } else { 1.0 };
         point
     };
     let corners: [Point; 8] = std::array::from_fn(|i| {
@@ -168,7 +187,14 @@ pub fn rasterize_shadow(
     let dy = (limb.bounds[4] - limb.bounds[1]) / f32::from(limb.size_y);
     let dz = (limb.bounds[5] - limb.bounds[2]) / f32::from(limb.size_z);
     let mut occupied = vec![false; usize::from(limb.size_x) * usize::from(limb.size_y)];
-    let flat_hva = matrix[2] == 0.0 && matrix[6] == 0.0;
+    let flat_hva = matrix[2] == 0.0
+        && matrix[6] == 0.0
+        && voxel_pose.is_none_or(|pose| {
+            pose.pitch == 0
+                && pose.roll == 0
+                && pose.ground_gradient == [0, 0]
+                && pose.body_rock == [0, 0]
+        });
     for voxel in &limb.voxels {
         if voxel.x >= limb.size_x || voxel.y >= limb.size_y || voxel.z >= limb.size_z {
             return Err(VoxelError::InvalidGeometry);

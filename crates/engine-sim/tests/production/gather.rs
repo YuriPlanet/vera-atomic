@@ -17,7 +17,7 @@ const RULES: &str = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Crystal]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Tag:DepotReady]\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
 [Entity:Worker]\nLocomotor=Ground\nCounters=OreCargo,GemCargo\nEvents=MineOre,MineGem,Deliver\n\
 RouteCycle.Resources=Ore,Gem\nRouteCycle.Counters=OreCargo,GemCargo\nRouteCycle.DepotFilter=OwnDepot\nRouteCycle.Signal=Deliver\nRouteCycle.Period=1\nRouteCycle.AutoStart=yes\n\
 [Entity:Depot]\nTags=DepotReady\nFootprint=Rect(2,2)\n\
@@ -43,6 +43,7 @@ fn setup(input: &str) -> (Sim, Symbols) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -405,6 +406,7 @@ fn adjacent_delivery_rechecks_depot_after_prior_signal_destroys_it() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -511,6 +513,7 @@ fn oversized_depot_filter_is_rejected_at_initialization() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

@@ -12,7 +12,7 @@ const STRICT_S: &[(i32, i32)] = &[(0, 1), (1, 1), (2, 1), (2, 2), (3, 2), (4, 2)
 fn setup(open: Option<&[(i32, i32)]>, arc: &str) -> (Sim, EntityId) {
     let ini = format!(
         "[Pathfinding]\nCornerMode=Strict\nPathSmoothing=Octile\n\
-         [Locomotor:T]\nMode=Ground\nSpeed=12.5\nTurnRate=16\n\
+         [Locomotor:T]\nMode=Ground\nSpeed=8\nTurnRate=16\n\
          MoveWhileTurningAngle=0\nCornerArc={arc}\nCornerArcRadius=0.38\n[Entity:Tank]\nLocomotor=T\n"
     );
     let map = StaticMap::from_cells(
@@ -22,6 +22,7 @@ fn setup(open: Option<&[(i32, i32)]>, arc: &str) -> (Sim, EntityId) {
                     (
                         coord(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             edges: 15,
@@ -66,6 +67,127 @@ fn mixed_delta(a: Position, b: Position) -> bool {
 #[test]
 fn two_cell_driver_keeps_moving_and_steering_through_a_wall_side_s_bend() {
     s_bend("TwoCellArc");
+}
+
+#[test]
+fn redirected_cell_arc_finishes_before_replanning_for_a_new_destination() {
+    for target in [coord(2, 0), coord(0, 1)] {
+        let (mut sim, unit) = setup(None, "CellArc");
+        move_to(&mut sim, unit, coord(4, 3));
+        let previous_arc = loop {
+            if let Some(arc) = sim.debug_movement(unit).unwrap().arc
+                && arc.progress > (1_u64 << 30)
+                && arc.progress < 3 * (1_u64 << 30)
+            {
+                break arc;
+            }
+            assert!(!sim.movement_status(unit).unwrap().ready);
+            sim.step(&[]).unwrap();
+        };
+        assert_ne!(sim.position(unit).unwrap().cell_floor(), target);
+        let previous_position = sim.position(unit).unwrap();
+        move_to(&mut sim, unit, target);
+        let redirected = sim
+            .debug_movement(unit)
+            .unwrap()
+            .arc
+            .expect("redirect must keep the active curve");
+        assert_eq!(
+            (redirected.start, redirected.control, redirected.end),
+            (previous_arc.start, previous_arc.control, previous_arc.end)
+        );
+        assert!(redirected.progress > previous_arc.progress);
+        assert_ne!(sim.position(unit), Some(previous_position));
+        let mut previous_facing = sim.facing(unit).unwrap();
+        for _ in 0..150 {
+            if sim.movement_status(unit).unwrap().ready {
+                break;
+            }
+            let active_arc = sim.debug_movement(unit).unwrap().arc.is_some();
+            let previous = sim.position(unit).unwrap();
+            sim.step(&[]).unwrap();
+            if active_arc && sim.debug_movement(unit).unwrap().arc.is_some() {
+                assert_ne!(sim.position(unit), Some(previous));
+                let facing = sim.facing(unit).unwrap();
+                assert!((facing.wrapping_sub(previous_facing) as i16).unsigned_abs() < 8192);
+            }
+            previous_facing = sim.facing(unit).unwrap();
+        }
+        assert_eq!(sim.position(unit), Some(position(target.x, target.y)));
+        assert!(sim.movement_status(unit).unwrap().ready);
+    }
+}
+
+#[test]
+fn ini_search_chains_two_diagonal_corners_without_stopping() {
+    let ini = "[Pathfinding]\nCornerMode=Loose\nCloseEnoughRadius=0\n\
+               [Locomotor:Tank]\nMode=Ground\nSpeed=32\nTurnRate=128\n\
+               CornerArc=CellArc\nCornerArcRadius=0.38\nMoveWhileTurningAngle=0\n\
+               [Entity:Tank]\nLocomotor=Tank\n";
+    let compiled = compile_ini("arc-chain-scene.ini", ini).unwrap();
+    let open = [(1, 4), (2, 4), (3, 4), (3, 3), (3, 2)];
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..7)
+                .flat_map(|y| {
+                    (0..7).map(move |x| {
+                        (
+                            coord(x, y),
+                            TerrainCell {
+                                ramp: 0,
+                                land_type: 0,
+                                height: 0,
+                                blocked: !open.contains(&(x, y)),
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: compiled.symbols.template("Tank").unwrap(),
+        house: HouseId(0),
+        position: position(1, 4),
+    }])
+    .unwrap();
+    let id = sim.entities().next().unwrap();
+    move_to(&mut sim, id, coord(3, 2));
+    let mut previous = sim.position(id).unwrap();
+    let mut curves = Vec::new();
+    let mut started = false;
+    for _ in 0..80 {
+        let state = sim.debug_movement(id).unwrap();
+        if let Some(arc) = state.arc {
+            let control = arc.control.cell_floor();
+            if curves.last() != Some(&control) {
+                curves.push(control);
+            }
+            started = true;
+        }
+        if sim.movement_status(id).unwrap().ready {
+            break;
+        }
+        sim.step(&[]).unwrap();
+        let current = sim.position(id).unwrap();
+        if started && !sim.movement_status(id).unwrap().ready {
+            assert_ne!(current, previous, "curve chain stalled");
+        }
+        previous = current;
+    }
+    assert_eq!(curves, [coord(2, 4), coord(3, 3)]);
+    assert_eq!(sim.position(id), Some(position(3, 2)));
 }
 
 #[test]
@@ -176,11 +298,12 @@ fn stop_retarget_and_despawn_release_the_old_curve_cells() {
 
 #[test]
 fn curved_ground_orders_match_every_frame_with_one_four_and_eight_workers() {
-    let ini = "[Pathfinding]\nTurnCost=16\n[Locomotor:T]\nMode=Ground\nSpeed=50\n\
+    let ini = "[Pathfinding]\nTurnCost=16\n[Locomotor:T]\nMode=Ground\nSpeed=32\n\
 CornerArc=TwoCellArc\nTurnRate=16\nCornerSpeedFactor=0.85\nAcceleration=0.25\n\
 Deceleration=0.25\nSlowdownDistance=1\n[Entity:Tank]\nLocomotor=T\n";
     let rules = compile_ini("parallel-drive.ini", ini).unwrap().rules;
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

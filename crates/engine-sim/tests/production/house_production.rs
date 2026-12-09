@@ -34,6 +34,7 @@ fn setup(mode: &str, concurrency: &str) -> Case {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -168,6 +169,7 @@ fn production_admission_observes_each_factory_condition_without_mutating_state()
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -384,6 +386,7 @@ fn parallel_orders_use_their_own_factory_speed_and_resume_independently() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

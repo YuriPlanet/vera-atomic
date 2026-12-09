@@ -463,6 +463,7 @@ mod outside_tests {
         let map = StaticMap::from_cells(vec![(
             CellCoord { x: 10, y: 10 },
             TerrainCell {
+                ramp: 0,
                 height: 0,
                 blocked: false,
                 edges: 15,
@@ -501,6 +502,7 @@ mod outside_tests {
         );
         let plan = crate::app::session::RetailPlan::new(&loaded, &scene).unwrap();
         let terrain = |blocked| TerrainCell {
+            ramp: 0,
             height: 0,
             blocked,
             edges: 15,

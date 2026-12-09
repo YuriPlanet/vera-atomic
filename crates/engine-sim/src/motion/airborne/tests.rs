@@ -4,7 +4,7 @@
 use super::*;
 
 const RULES: &str = "\
-[Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
+[Locomotor:Walk]\nMode=Ground\nSpeed=32\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=1\nLifetime=30\n\
 [Counter:Land]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Blocked]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
@@ -43,6 +43,7 @@ fn setup_at(
             cells.push((
                 CellCoord { x, y },
                 engine_map::TerrainCell {
+                    ramp: 0,
                     land_type: if water && x >= 2 { 3 } else { 0 },
                     height: if cliff_x == Some(x) { 10 } else { 0 },
                     blocked: false,
@@ -315,8 +316,8 @@ fn unreachable_landing_remains_airborne_and_emits_once() {
 fn landing_checks_surface_permission_and_zero_land_speed() {
     let amphibious = RULES
         .replace(
-            "Mode=Ground\nSpeed=50",
-            "Mode=Ground\nSpeed=50\nSurfaces=Ground|Water",
+            "Mode=Ground\nSpeed=32",
+            "Mode=Ground\nSpeed=32\nSurfaces=Ground|Water",
         )
         .replace("1,0,2,0,Throw", "2,0,2,0,Throw");
     for (ini, should_land) in [

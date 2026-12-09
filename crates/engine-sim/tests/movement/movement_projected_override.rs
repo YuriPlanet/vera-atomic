@@ -32,14 +32,14 @@ fn in_transit_patrol_keeps_reserved_step_then_reaches_original_goal() {
 fn verify_profile_change(teleport: bool, patrol: bool) {
     let ini = "[Pathfinding]\nUnreachableGoal=Project\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Land]\nMode=Ground\nSpeed=25\n\
-[Locomotor:Amphibious]\nMode=Ground\nSpeed=25\nSurfaces=Ground|Water\n\
+[Locomotor:Land]\nMode=Ground\nSpeed=16\n\
+[Locomotor:Amphibious]\nMode=Ground\nSpeed=16\nSurfaces=Ground|Water\n\
 [Status:Amphibious]\nOverrideLocomotor=Amphibious\n\
 [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,Amphibious)\n\
 [Entity:Unit]\nLocomotor=Land\nCounters=Switch\nEvents=Switch\n";
     let ini = if teleport {
         ini.replace(
-            "[Locomotor:Amphibious]\nMode=Ground\nSpeed=25\nSurfaces=Ground|Water",
+            "[Locomotor:Amphibious]\nMode=Ground\nSpeed=16\nSurfaces=Ground|Water",
             "[Locomotor:Amphibious]\nMode=Teleport\nSpeed=25\nSurfaces=Ground",
         )
     } else {
@@ -53,6 +53,7 @@ fn verify_profile_change(teleport: bool, patrol: bool) {
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: if (2..=3).contains(&x) { 3 } else { 0 },
                     height: 0,
                     blocked: false,

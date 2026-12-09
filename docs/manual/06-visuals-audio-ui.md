@@ -43,6 +43,7 @@ Remap=House
 | `[Layer:模板:部件]` | 配置附加视觉层、`Facing=Body \| Turret`、`Order`（主图前后）、`Pickable=yes \| no` 与 `Recoil` 炮管后坐。建筑动画可为同一槽配置多个状态候选。 |
 | `[Sequence:名]` | 步兵/SHP 帧布局 `Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`。配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`。主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画。 |
 | 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=1..4`（重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
+| 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。`TurretReturnDelayFrames` 为逻辑帧数（`u16`），`TurretReturnRate` 为每帧朝向量（`0..=32768`，一圈为 65536）。四项缺省为 `0`，摇晃强度与炮塔归位速度分别决定是否开启。 |
 | 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡点光斑 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
 

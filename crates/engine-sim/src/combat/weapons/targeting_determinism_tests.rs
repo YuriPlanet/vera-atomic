@@ -68,6 +68,7 @@ TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

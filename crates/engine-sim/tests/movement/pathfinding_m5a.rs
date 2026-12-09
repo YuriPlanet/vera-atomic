@@ -15,7 +15,7 @@ mod contact;
 mod nonexclusive;
 
 const UNIT: &str = "\
-[Locomotor:Track]\nMode=Ground\nSpeed=25\nTurnRate=128\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=16\nTurnRate=128\n\
 MoveWhileTurningAngle=180\n\
 [Entity:Unit]\nLocomotor=Track\n";
 
@@ -38,6 +38,7 @@ fn setup(settings: &str, blocked: &[(i32, i32)], start: CellCoord) -> (Sim, Enti
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: blocked.contains(&(x, y)),
@@ -297,8 +298,8 @@ fn multi_unit_adjacent_targets_only_reachable_side_of_sealed_wall() {
 #[test]
 fn mixed_surface_formation_retains_each_actors_authored_goal_policy() {
     let ini = "\
-[Locomotor:Land]\nMode=Ground\nSpeed=25\nSurfaces=Ground\n\
-[Locomotor:Sea]\nMode=Ground\nSpeed=25\nSurfaces=Water\n\
+[Locomotor:Land]\nMode=Ground\nSpeed=16\nSurfaces=Ground\n\
+[Locomotor:Sea]\nMode=Ground\nSpeed=16\nSurfaces=Water\n\
 [Entity:Unit]\nLocomotor=Land\n\
 [Entity:Boat]\nLocomotor=Sea\n";
     let map = StaticMap::from_cells(
@@ -308,6 +309,7 @@ fn mixed_surface_formation_retains_each_actors_authored_goal_policy() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: if x >= 5 { 3 } else { 0 },
                             height: 0,
                             blocked: false,
@@ -382,6 +384,7 @@ fn blocked_formation_uses_reachable_side_of_structural_wall() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -450,6 +453,7 @@ fn large_structural_wall_checks_near_side_before_budget_is_exhausted() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -620,6 +624,7 @@ fn smoothed_detour_preserves_configured_slope_speed() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: if (x, y) == (3, 5) { 1 } else { 0 },
                             blocked: blocked.contains(&(x, y)),
@@ -633,7 +638,7 @@ fn smoothed_detour_preserves_configured_slope_speed() {
     .unwrap();
     let mut observations = Vec::new();
     for factor in ["1", "0.25"] {
-        let ini = UNIT.replace("Speed=25", &format!("Speed=25\nUphillSpeedFactor={factor}"));
+        let ini = UNIT.replace("Speed=16", &format!("Speed=16\nUphillSpeedFactor={factor}"));
         let (mut sim, id) = setup_map("CornerMode=Strict", &ini, map.clone(), cell(1, 3));
         issue(&mut sim, id, cell(9, 3));
         let mut smooth = sim.movement_work().smooth_checks;
@@ -714,6 +719,7 @@ fn three_slot_blocked_straight_retry(delay: u16) -> (Vec<usize>, usize) {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: y != 1,

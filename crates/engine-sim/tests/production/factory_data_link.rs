@@ -41,6 +41,7 @@ fn map() -> Arc<StaticMap> {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

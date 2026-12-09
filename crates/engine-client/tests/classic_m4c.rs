@@ -59,6 +59,7 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -218,6 +219,7 @@ fn classic_superweapon_admission_uses_each_houses_power() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

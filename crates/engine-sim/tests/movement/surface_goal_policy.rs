@@ -8,11 +8,12 @@ use std::sync::Arc;
 
 fn run(policy: &str, wall: bool) -> CellCoord {
     let ini = format!(
-        "[Pathfinding]\n{policy}\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Ground\n"
+        "[Pathfinding]\n{policy}\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Ground\n"
     );
     let compiled = compile_ini("surface-goal.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let terrain = |x, y| TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -88,6 +89,7 @@ fn unrelated_bridge_preserves_single_teleport() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -143,7 +145,7 @@ fn unrelated_bridge_preserves_single_teleport() {
 
 #[test]
 fn directional_link_failure_projects_only_after_exact_search() {
-    let ini = "[Pathfinding]\nUnreachableGoal=Project\n[SurfaceSpan:Bridge]\nSurfaceId=7\nFrom=1,0\nTo=4,0\nHeight=0\nLandType=Clear\n[SurfaceLink:Up]\nFrom=1,0,0\nTo=1,0,7\nEntryDirections=W\n[SurfaceLink:Down]\nFrom=4,0,7\nTo=4,0,0\n[Locomotor:Ground]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Ground\n";
+    let ini = "[Pathfinding]\nUnreachableGoal=Project\n[SurfaceSpan:Bridge]\nSurfaceId=7\nFrom=1,0\nTo=4,0\nHeight=0\nLandType=Clear\n[SurfaceLink:Up]\nFrom=1,0,0\nTo=1,0,7\nEntryDirections=W\n[SurfaceLink:Down]\nFrom=4,0,7\nTo=4,0,0\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("directional-projection.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(
@@ -153,6 +155,7 @@ fn directional_link_failure_projects_only_after_exact_search() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             edges: 15,
                             land_type: 0,
@@ -206,7 +209,7 @@ fn directional_link_failure_projects_only_after_exact_search() {
 
 #[test]
 fn unrelated_bridge_projects_around_permanent_structural_seal() {
-    let ini = "[Pathfinding]\nUnreachableGoal=Project\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Ground\n[Entity:Wall]\nFootprint=Rect(1,1)\n";
+    let ini = "[Pathfinding]\nUnreachableGoal=Project\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Ground\n[Entity:Wall]\nFootprint=Rect(1,1)\n";
     let compiled = compile_ini("surface-structural.ini", ini).unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let wall = compiled.symbols.template("Wall").unwrap();
@@ -218,6 +221,7 @@ fn unrelated_bridge_projects_around_permanent_structural_seal() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -283,7 +287,7 @@ fn unrelated_bridge_projects_around_permanent_structural_seal() {
 
 #[test]
 fn unrelated_bridge_does_not_project_for_temporary_unit_seal() {
-    let ini = "[Pathfinding]\nUnreachableGoal=Project\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=100\n[Status:Stop]\nModifiers=MoveSpeed(0)\n[Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Stop)\n[Entity:Unit]\nLocomotor=Ground\n[Entity:Blocker]\nLocomotor=Ground\nEvents=Freeze\n";
+    let ini = "[Pathfinding]\nUnreachableGoal=Project\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Status:Stop]\nModifiers=MoveSpeed(0)\n[Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Stop)\n[Entity:Unit]\nLocomotor=Ground\n[Entity:Blocker]\nLocomotor=Ground\nEvents=Freeze\n";
     let compiled = compile_ini("surface-temporary-seal.ini", ini).unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let blocker = compiled.symbols.template("Blocker").unwrap();
@@ -295,6 +299,7 @@ fn unrelated_bridge_does_not_project_for_temporary_unit_seal() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -360,7 +365,7 @@ fn unrelated_bridge_does_not_project_for_temporary_unit_seal() {
 
 #[test]
 fn unrelated_bridge_keeps_ground_direct_probe() {
-    let ini = "[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Ground\n";
+    let ini = "[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("surface-direct.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(
@@ -371,6 +376,7 @@ fn unrelated_bridge_keeps_ground_direct_probe() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -431,7 +437,7 @@ fn unrelated_bridge_keeps_ground_direct_probe() {
 fn ordinary_upper_move_to_closed_surface_obeys_blocked_goal() {
     for (policy, expected_x) in [("Adjacent", 1), ("Fail", 0)] {
         let ini = format!(
-            "[Pathfinding]\nBlockedGoal={policy}\n[SurfaceSpan:Open]\nSurfaceId=7\nFrom=0,1\nTo=1,1\nHeight=0\nLandType=Clear\n[SurfaceSpan:Closed]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=0\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Ground\n[Entity:Controller]\nOccupiesCell=no\nEvents=Close\n[Event:Close]\nEvent=OnSpawn\nEffect=Eff_SetSurfaceSpan(Closed,false,Reject)\n"
+            "[Pathfinding]\nBlockedGoal={policy}\n[SurfaceSpan:Open]\nSurfaceId=7\nFrom=0,1\nTo=1,1\nHeight=0\nLandType=Clear\n[SurfaceSpan:Closed]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=0\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Ground\n[Entity:Controller]\nOccupiesCell=no\nEvents=Close\n[Event:Close]\nEvent=OnSpawn\nEffect=Eff_SetSurfaceSpan(Closed,false,Reject)\n"
         );
         let compiled = compile_ini("surface-closed-goal.ini", &ini).unwrap();
         let unit = compiled.symbols.template("Unit").unwrap();
@@ -444,6 +450,7 @@ fn ordinary_upper_move_to_closed_surface_obeys_blocked_goal() {
                             (
                                 CellCoord { x, y },
                                 TerrainCell {
+                                    ramp: 0,
                                     height: 0,
                                     edges: 15,
                                     land_type: 0,
@@ -513,7 +520,7 @@ fn ordinary_upper_move_to_closed_surface_obeys_blocked_goal() {
 fn layered_projection_budget_terminates_and_later_move_progresses() {
     use engine_sim::MovementDiagnosticKind;
 
-    let ini = "[Pathfinding]\nBlockedGoal=Adjacent\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Ground\n";
+    let ini = "[Pathfinding]\nBlockedGoal=Adjacent\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=1,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("surface-projection-budget.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(
@@ -524,6 +531,7 @@ fn layered_projection_budget_terminates_and_later_move_progresses() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -612,8 +620,8 @@ fn layered_projection_budget_terminates_and_later_move_progresses() {
 #[test]
 fn incompatible_surface_start_keeps_order_until_override_is_removed() {
     let ini = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:G]\nMode=Ground\nSpeed=50\n\
-[Locomotor:W]\nMode=Ground\nSpeed=50\nSurfaces=Water\n\
+[Locomotor:G]\nMode=Ground\nSpeed=32\n\
+[Locomotor:W]\nMode=Ground\nSpeed=32\nSurfaces=Water\n\
 [Status:Water]\nOverrideLocomotor=W\n\
 [Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Water)\n\
 [Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Water)\n\
@@ -624,6 +632,7 @@ fn incompatible_surface_start_keeps_order_until_override_is_removed() {
         let template = compiled.symbols.template("Unit").unwrap();
         let switch = compiled.symbols.counter("Switch").unwrap();
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             edges: 15,
             land_type: 0,

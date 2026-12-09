@@ -203,7 +203,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 40];
+    let mut expected = vec![0x56, 0x41, 0, 41];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -234,7 +234,7 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
     expected.extend_from_slice(&[0; 24 * 4]); // remaining tables and elevation model
-    expected.extend_from_slice(&[0, 0, 0, 1]);
+    expected.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
     expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
@@ -243,11 +243,16 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 8, 4] {
+    for value in [0_u32, 3, 999] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
+    expected.extend_from_slice(&25_u16.to_le_bytes()); // route-around budget percentage
+    for value in [7_u32, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
     expected.extend_from_slice(&[0, 1, 2]);
+    expected.extend_from_slice(&[2, 1, 1]); // scatter depth, shared slots, pre-contact
     expected.extend_from_slice(&[0; 8]); // empty surface spans and links
     expected.extend_from_slice(&[0, 0, 1, 0]); // default fog configuration
     assert_eq!(c.rules.to_bytes(), expected);
@@ -261,16 +266,16 @@ fn ground_track_speed_is_bounded_fixed_and_encoded() {
         )
     };
     assert_eq!(
-        compile("50").unwrap().rules.locomotors[0].speed,
+        compile("32").unwrap().rules.locomotors[0].speed,
         Some(1 << 31)
     );
     assert_eq!(
-        compile("100").unwrap().rules.locomotors[0].speed,
+        compile("64").unwrap().rules.locomotors[0].speed,
         Some(1 << 32)
     );
     assert_ne!(
-        compile("50").unwrap().rules.fingerprint(),
-        compile("100").unwrap().rules.fingerprint()
+        compile("32").unwrap().rules.fingerprint(),
+        compile("64").unwrap().rules.fingerprint()
     );
     for value in ["0", "-0.5", "100.01", "0.000000000000000001"] {
         assert!(compile(value).is_err(), "{value}");
@@ -396,7 +401,7 @@ fn presentation_panels_and_button_panel_are_not_rule_fields() {
 #[test]
 fn ground_track_omitted_speed_remains_one() {
     let default = compile("[Locomotor:L]\nMode=Ground\n").unwrap();
-    let explicit = compile("[Locomotor:L]\nMode=Ground\nSpeed=100\n").unwrap();
+    let explicit = compile("[Locomotor:L]\nMode=Ground\nSpeed=64\n").unwrap();
     assert_eq!(default.rules.locomotors[0].speed, Some(1i64 << 32));
     assert_eq!(default.rules.to_bytes(), explicit.rules.to_bytes());
 }

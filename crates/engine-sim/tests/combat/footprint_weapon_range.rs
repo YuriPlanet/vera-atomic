@@ -16,7 +16,7 @@ fn center(x: i32, y: i32) -> Position {
 
 fn setup(range: u32, shooter_x: i32, shooter_y: i32) -> (Sim, EntityId, EntityId) {
     let ini = format!(
-        "[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
+        "[Locomotor:Track]\nMode=Ground\nSpeed=32\n\
 [Entity:Shooter]\nLocomotor=Track\nVitality.MaxHP=100\nAbilities=Fire\n\
 [Entity:Building]\nFootprint=Rect(2,2)\nVitality.MaxHP=200\n\
 [SearchArea:Range]\nRadius={range}\n\
@@ -33,6 +33,7 @@ fn setup(range: u32, shooter_x: i32, shooter_y: i32) -> (Sim, EntityId, EntityId
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -122,6 +123,7 @@ fn unused_footprint_and_dense_unarmed_decorations_do_not_exhaust_weapon_budget()
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

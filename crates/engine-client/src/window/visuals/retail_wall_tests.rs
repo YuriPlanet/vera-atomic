@@ -29,7 +29,7 @@ const RULES: &str = "\
 [Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n\
 [Entity:Wall]\nVitality.MaxHP=300\nFootprint=Rect(1,1)\n\
 [Entity:Scout]\nLocomotor=Track\nAbilities=Break\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
 [Ability:Break]\nTriggerMode=Active\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_DealDamage(Target,200)\n\
 [TileResource:Ore]\nCapacity=10\nInterval=10\n[TileResource:Gem]\nCapacity=10\nInterval=10\n";
@@ -69,6 +69,7 @@ fn imported() -> LoadedMap {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

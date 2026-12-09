@@ -29,6 +29,7 @@ fn fog_detector_budget_defers_fire_without_clearing_the_order() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -135,6 +136,7 @@ fn setup(rules: &str, allied: bool) -> (Sim, Vec<EntityId>) {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -345,6 +347,7 @@ fn many_zero_charge_bursts_fire_on_the_first_frame() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

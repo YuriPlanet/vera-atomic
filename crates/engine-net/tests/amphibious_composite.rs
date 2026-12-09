@@ -35,6 +35,7 @@ fn composite_ini_replays_every_frame_with_observable_results() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type,
                                 height: if (x, y) == (34, 25) { 3 } else { 0 },
                                 blocked: false,
@@ -192,6 +193,6 @@ fn composite_ini_replays_every_frame_with_observable_results() {
         (acc ^ hash).wrapping_mul(0x100000001b3)
     });
     println!("600-frame composite digest {digest:016x}");
-    // The complete 600-frame digest uses the V53 state-hash domain.
-    assert_eq!(digest, 0x641f_34ea_d2c7_f33e);
+    // The complete 600-frame digest uses the V54 state-hash domain.
+    assert_eq!(digest, 0xdb66_64de_6290_15ba);
 }

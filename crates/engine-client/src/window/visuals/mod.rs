@@ -31,6 +31,7 @@ mod emitters;
 mod extended;
 mod fog_memory;
 mod gauges;
+mod ground_pose;
 mod illumination;
 mod infantry;
 mod markers;
@@ -53,6 +54,7 @@ mod shadow;
 mod skirmish_tests;
 mod state_tints;
 mod subframe;
+mod vehicle_motion;
 mod voxel_pose;
 #[cfg(test)]
 pub use effects::append_effects;
@@ -74,6 +76,7 @@ pub struct SceneVisuals {
     pub authored_sprites: usize,
     animation: animation::Animation,
     voxel_tracker: voxel_pose::VoxelTracker,
+    ground_poses: ground_pose::GroundPoses,
     animation_pool: animation_pool::Pool,
     building: building::Slots,
     cloak: cloak::CloakFades,
@@ -186,6 +189,7 @@ impl SceneVisuals {
     pub fn copy_transients(&mut self, previous: &Self) {
         self.animation.copy_transients(&previous.animation);
         self.voxel_tracker.clone_from(&previous.voxel_tracker);
+        self.ground_poses.clone_from(&previous.ground_poses);
         if self
             .config()
             .zip(previous.config())

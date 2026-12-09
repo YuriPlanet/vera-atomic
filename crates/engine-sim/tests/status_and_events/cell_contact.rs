@@ -13,7 +13,7 @@ use std::sync::Arc;
 const INI: &str = "\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Entered]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
 [Entity:Unit]\nLocomotor=Ground\nEvents=Entered\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Entered]\nEvent=OnCellEntered\nEffect=Eff_AddCounter(OwnerHouse,Entered,1)\n\
@@ -31,6 +31,7 @@ fn map(width: i32, land: u8) -> Arc<StaticMap> {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -266,8 +267,8 @@ fn nonexclusive_move_accepts_the_occupied_cell_as_its_destination() {
 #[test]
 fn water_crate_uses_data_driven_water_surface() {
     let ini = INI.replace(
-        "Mode=Ground\nSpeed=100",
-        "Mode=Ground\nSpeed=100\nSurfaces=Water",
+        "Mode=Ground\nSpeed=64",
+        "Mode=Ground\nSpeed=64\nSurfaces=Water",
     );
     let compiled = compile_ini("water-contact.ini", &ini).unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
@@ -599,7 +600,7 @@ fn container_exit_emits_contact_as_a_derived_event() {
 #[test]
 fn destroyed_receiver_slot_reuse_does_not_keep_stale_membership() {
     let ini = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Move]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Move]\nMode=Ground\nSpeed=64\n\
 [Entity:Unit]\nLocomotor=Move\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Credits,7),Eff_DestroyEntity(Self)\n";

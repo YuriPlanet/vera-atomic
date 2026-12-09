@@ -11,7 +11,7 @@ const RULES: &str = "[Tag:Permit]\n[Pathfinding]\nOutsidePlayableTag=Permit\nUnr
 [Counter:PermitSwitch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Event:RemovePermit]\nEvent=OnCounterChanged(PermitSwitch)\nCondition=Cond_CounterGT(Self,PermitSwitch,0)\nEffect=Eff_SetTag(Self,Permit,false)\n\
 [Event:RestorePermit]\nEvent=OnCounterChanged(PermitSwitch)\nCondition=Cond_CounterLT(Self,PermitSwitch,1)\nEffect=Eff_SetTag(Self,Permit,true)\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=25\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=16\n\
 [Entity:Scout]\nLocomotor=Drive\nTags=Permit\nCounters=PermitSwitch\nEvents=RemovePermit,RestorePermit\n\
 [Entity:Unit]\nLocomotor=Drive\n";
 
@@ -26,6 +26,7 @@ fn position(c: CellCoord) -> Position {
 }
 fn terrain(blocked: bool) -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         height: 0,
         blocked,
         edges: 15,

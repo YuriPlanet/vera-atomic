@@ -28,6 +28,7 @@ fn headless_verifies_bundle_without_original_assets_and_rejects_wrong_map() {
     ));
     fs::create_dir(&dir).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

@@ -3,7 +3,7 @@
 
 use engine_sim::{Command, EntityId};
 
-use super::common::{cell, order, setup, spawn};
+use super::common::{cell, order, setup, setup_contact, spawn};
 
 fn positions_are_unique(sim: &engine_sim::Sim, group: &[EntityId]) {
     let mut occupied = Vec::new();
@@ -145,7 +145,7 @@ fn retiring_a_mover_during_its_half_cell_step_releases_the_destination_slot() {
 
 #[test]
 fn tank_crosses_one_cell_and_retires_every_crushable_subcell_occupant() {
-    let (mut sim, symbols) = setup(true);
+    let (mut sim, symbols) = setup_contact();
     let tank = spawn(&mut sim, &symbols, "Tank", 0, cell(1, 2)).unwrap();
     let mut victims = Vec::new();
     for _ in 0..5 {
@@ -171,7 +171,7 @@ fn tank_crosses_one_cell_and_retires_every_crushable_subcell_occupant() {
 #[test]
 fn mixed_immunity_or_same_house_prevents_a_tank_crossing_the_cell() {
     for allied in [false, true] {
-        let (mut sim, symbols) = setup(true);
+        let (mut sim, symbols) = setup_contact();
         let tank = spawn(&mut sim, &symbols, "Tank", 0, cell(1, 2)).unwrap();
         let house = if allied { 0 } else { 2 };
         let mut group = Vec::new();

@@ -35,6 +35,7 @@ $gpu = @(
     'materials_evict_idle_frames_but_keep_the_whole_current_draw',
     'terrain_and_sprite_apply_independent_intensity_and_tint',
     'authored_tile_shadow_darkens_receiving_terrain_on_gpu',
+    'ground_shadow_darken_survives_terrain_depth_and_respects_hull_depth',
     'projected_voxel_ground_slope_and_air_masks_darken_offscreen',
     'voxel_diffuse_and_highlight_pixels_render_offscreen',
     'projectile_velocity_pose_changes_drawn_pixels_offscreen',

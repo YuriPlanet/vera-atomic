@@ -108,7 +108,7 @@ impl Sim {
             return MotionAction::Blocked(None);
         };
         pose.position = position;
-        pose.z = engine_math::terrain_level_z(terrain.height);
+        pose.z = crate::world::entity_view::terrain_height(terrain, position);
         pose.surface_id = to.surface.0;
         let facing = self.movement.anchors[entity.slot as usize]
             .as_ref()
@@ -198,7 +198,7 @@ impl Sim {
         }
         let mut pose = self.spatial_pose_slot(entity).expect("live movement actor");
         pose.position = position;
-        pose.z = engine_math::terrain_level_z(terrain.height);
+        pose.z = crate::world::entity_view::terrain_height(terrain, position);
         pose.surface_id = to.surface.0;
         self.commit_spatial_pose(entity, pose);
         self.movement.anchors[index]

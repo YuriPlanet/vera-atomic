@@ -17,11 +17,12 @@ fn position(x: i32, y: i32) -> Position {
 }
 fn setup(span: &str, corridor: bool) -> (Sim, engine_schema::TemplateId) {
     let ini = format!(
-        "[Pathfinding]\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n{span}\n[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=Track\n"
+        "[Pathfinding]\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n{span}\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Track\n"
     );
     let compiled = engine_schema::compile_ini("yield-surface.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

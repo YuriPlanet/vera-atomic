@@ -13,6 +13,7 @@ fn map() -> StaticMap {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -297,6 +298,7 @@ fn empty_square_charges_at_most_twenty_five_chunks() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

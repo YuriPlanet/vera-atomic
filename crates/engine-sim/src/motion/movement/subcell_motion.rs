@@ -44,6 +44,133 @@ pub(super) fn needs_portal(
             }))
 }
 
+pub(super) struct DirectStep {
+    pub position: Position,
+    pub arrived: bool,
+    pub transit: Option<engine_map::SurfaceNode>,
+}
+
+#[derive(Default)]
+pub(super) struct DirectProbe {
+    pub step: Option<DirectStep>,
+    pub passage_work: usize,
+}
+
+pub(super) struct DirectTravel {
+    pub entity: SlotHandle,
+    pub from: CellCoord,
+    pub to: CellCoord,
+    pub current: Position,
+    pub target: Position,
+    pub speed: i64,
+    pub locomotor: engine_schema::LocomotorId,
+    pub surface: engine_map::SurfaceId,
+}
+
+/// Use a direct shared-slot segment only when every crossed cell and edge is
+/// currently admissible and the frame ends in one of the two leased cells.
+pub(super) fn loose_step(sim: &Sim, travel: DirectTravel) -> DirectProbe {
+    if sim.rules.pathfinding.corner_mode != engine_schema::CornerMode::Loose
+        || travel.surface.0 != 0
+        || travel.from.x == travel.to.x
+        || travel.from.y == travel.to.y
+    {
+        return DirectProbe::default();
+    }
+    let (position, arrived) = straight::step(travel.current, travel.target, travel.speed);
+    let destination = position.cell_floor();
+    if destination != travel.from && destination != travel.to {
+        return DirectProbe::default();
+    }
+    let Some(map) = sim.map.as_ref() else {
+        return DirectProbe::default();
+    };
+    let locomotor = &sim.rules.locomotors[travel.locomotor.0 as usize];
+    let mut passage_remaining = sim.movement.passage_budget;
+    let initial_passage = passage_remaining;
+    let mut crossed_side = None;
+    let direct = straight::trace(travel.current, travel.target, &mut 2, |from, to| {
+        let from_node = engine_map::SurfaceNode {
+            surface: travel.surface,
+            cell: from,
+        };
+        let to_node = engine_map::SurfaceNode {
+            surface: travel.surface,
+            cell: to,
+        };
+        let side = to != travel.from && to != travel.to;
+        if !sim.path_cross_playable(travel.entity, from_node, to_node)
+            || !straight::open_cross_configured(
+                map,
+                from,
+                to,
+                locomotor.surfaces.0,
+                &locomotor.speed_by_land,
+                (locomotor.nav_clearance, engine_schema::CornerMode::Loose),
+                |_| false,
+            )
+            || (side
+                && (sim
+                    .movement
+                    .reservations
+                    .occupied_node(&sim.movement.occupancy, to_node)
+                    || !sim.nonexclusive.entries(to_node).is_empty()))
+            || (!sim.rules.pathfinding.passage_rules.is_empty()
+                && !matches!(
+                    sim.passage_cross_blocked(
+                        travel.entity,
+                        from_node,
+                        to_node,
+                        &mut passage_remaining
+                    ),
+                    Ok(false)
+                ))
+        {
+            return false;
+        }
+        if side {
+            crossed_side = Some(to_node);
+        }
+        true
+    });
+    let mut crossed = false;
+    let complete = direct
+        && straight::trace(travel.current, position, &mut 2, |_, to| {
+            crossed |= crossed_side.is_some_and(|side| side.cell == to);
+            true
+        });
+    DirectProbe {
+        step: complete.then_some(DirectStep {
+            position,
+            arrived,
+            transit: crossed.then_some(crossed_side).flatten(),
+        }),
+        passage_work: initial_passage - passage_remaining,
+    }
+}
+
+/// Charge all work, including failed probes and probes later rejected by
+/// attachment checks. The caller stages any transit lease only after admission.
+pub(super) fn charge_direct(
+    movement: &mut Movement,
+    probe: Option<DirectProbe>,
+) -> Option<DirectStep> {
+    let probe = probe?;
+    movement.passage_budget -= probe.passage_work;
+    movement.work.passage_checks += probe.passage_work;
+    probe.step
+}
+
+pub(super) fn stage_direct(movement: &mut Movement, direct: Option<DirectStep>) {
+    if let Some(direct) = direct
+        && let Some(transit) = direct.transit
+    {
+        movement
+            .reservations
+            .set_node(&movement.occupancy, transit, true);
+    }
+}
+
 /// A diagonal lease covers exactly the two diagonal cells. Route through their
 /// common corner, so different slot offsets cannot enter an unreserved side.
 pub(super) fn step(
@@ -83,6 +210,10 @@ pub(super) fn step(
     let (position, arrived) = straight::step(corner, target, left);
     (position, arrived, used + distance(corner, position))
 }
+
+#[cfg(test)]
+#[path = "subcell_direct_tests.rs"]
+mod direct_tests;
 
 #[cfg(test)]
 mod tests {

@@ -84,6 +84,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: if (x, y) == (4, 3) { 2 } else { 0 },
                                 blocked: false,
@@ -104,6 +105,7 @@ fn buildings_and_blueprints_cannot_occupy_water() {
     let plan = compiled.symbols.template("Plan").unwrap();
     let building = compiled.symbols.template("Block").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -337,7 +339,7 @@ fn mixed_surface_footprint_commits_only_after_full_validation() {
     let ini = INI.replace(
         "Footprint=Offset(0,0),Offset(1,0)",
         "Footprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water",
-    ) + "\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water\n[Entity:WaterBlock]\nFootprint.Surfaces=Water\n[Locomotor:Boat]\nMode=Ground\nSpeed=100\nSurfaces=Water\n[Entity:Boat]\nLocomotor=Boat\n";
+    ) + "\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water\n[Entity:WaterBlock]\nFootprint.Surfaces=Water\n[Locomotor:Boat]\nMode=Ground\nSpeed=64\nSurfaces=Water\n[Entity:Boat]\nLocomotor=Boat\n";
     let compiled = compile_ini("mixed-footprint.ini", &ini).unwrap();
     let plan = compiled.symbols.template("Plan").unwrap();
     let wide = compiled.symbols.template("Wide").unwrap();
@@ -348,6 +350,7 @@ fn mixed_surface_footprint_commits_only_after_full_validation() {
     let credits = compiled.symbols.counter("Credits").unwrap();
     let placed = compiled.symbols.counter("Placed").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -484,7 +487,8 @@ fn footprint_surface_policy_rejects_unsupported_input() {
     }
     let no_map = compile_ini("no-map.ini", "[Entity:E]\nFootprint.Surfaces=Water\n").unwrap();
     assert!(Sim::try_new(no_map.rules, 1).is_err());
-    let ini = "[Locomotor:L]\nMode=Ground\nSpeed=100\n[Entity:E]\nLocomotor=L\nFootprint.Surfaces=Water\n";
+    let ini =
+        "[Locomotor:L]\nMode=Ground\nSpeed=64\n[Entity:E]\nLocomotor=L\nFootprint.Surfaces=Water\n";
     let compiled = compile_ini("moving-footprint.ini", ini).unwrap();
     assert!(
         Sim::try_new_on_map(
@@ -508,6 +512,7 @@ fn mixed_surface_transform_checks_the_entire_destination() {
     let ability = compiled.symbols.ability("Morph").unwrap();
     let credits = compiled.symbols.counter("Credits").unwrap();
     let land = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

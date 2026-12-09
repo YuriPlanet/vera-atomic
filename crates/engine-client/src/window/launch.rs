@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 fn spawn_rate(speed: u8) -> u32 {
     match speed {
-        0 => 60,
-        1 => 30,
-        2 => 20,
+        0 | 1 => 60,
+        2 => 30,
+        3 => 20,
         _ => 15,
     }
 }
@@ -596,7 +596,7 @@ mod tests {
     fn cncnet_speed_and_audio_levels_are_client_only() {
         assert_eq!(
             (0..=6).map(spawn_rate).collect::<Vec<_>>(),
-            [60, 30, 20, 15, 15, 15, 15]
+            [60, 60, 30, 20, 15, 15, 15]
         );
         assert_eq!([0.0, 0.5, 1.0].map(percent), [0, 50, 100]);
     }

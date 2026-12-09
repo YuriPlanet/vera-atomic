@@ -22,6 +22,7 @@ fn in_flight_shot_replays_after_source_despawn_and_diverges_at_edited_frame() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

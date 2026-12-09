@@ -16,6 +16,7 @@ fn node(x: i32, y: i32, surface: u16) -> SurfaceNode {
 }
 fn terrain(land_type: u8) -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

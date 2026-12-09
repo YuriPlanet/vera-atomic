@@ -20,6 +20,7 @@ fn map(heights: &[(i32, i32, i16)]) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height,
                                 blocked: false,
@@ -58,7 +59,7 @@ fn houses() -> Vec<HouseSetup> {
 fn ground_mode_moves_and_flight_spawns_in_air() {
     for mode in ["Ground"] {
         let input =
-            format!("[Locomotor:Motor]\nMode={mode}\nSpeed=50\n[Entity:Unit]\nLocomotor=Motor\n");
+            format!("[Locomotor:Motor]\nMode={mode}\nSpeed=32\n[Entity:Unit]\nLocomotor=Motor\n");
         let compiled = compile_ini("ground.ini", &input).unwrap();
         let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map(&[])).unwrap();
         sim.step(&[Command::Spawn {
@@ -92,6 +93,7 @@ fn ground_mode_moves_and_flight_spawns_in_air() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: x == 2,
@@ -272,7 +274,7 @@ fn destroying_shooter_discards_burst_before_its_slot_is_reused() {
 fn burst_reacquires_when_original_target_moves_out_of_range() {
     let input = GUN.replace(
         "[Entity:Victim]\nVitality.MaxHP=100",
-        "[Locomotor:Motor]\nMode=Ground\nSpeed=100\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
+        "[Locomotor:Motor]\nMode=Ground\nSpeed=64\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
     );
     let compiled = compile_ini("burst-reacquire.ini", &input).unwrap();
     let symbols = compiled.symbols;
@@ -460,6 +462,7 @@ fn range_modifier_and_elevation_are_multiplied_before_the_range_cap() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: i16::from(x == 49),
                                 blocked: false,

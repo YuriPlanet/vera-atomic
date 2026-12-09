@@ -17,6 +17,7 @@ use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Positi
 const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) mod retail;
+mod terrain;
 
 #[derive(Clone, Debug)]
 struct Spawn {
@@ -34,6 +35,7 @@ pub struct SceneFile {
     source: String,
     houses: Vec<HouseSetup>,
     spawns: Vec<Spawn>,
+    terrain: Vec<terrain::TerrainOverride>,
     retail: Option<retail::RetailConfig>,
 }
 
@@ -56,9 +58,14 @@ impl SceneFile {
         if text.len() > MAX_SCENE_BYTES {
             return Err(invalid(source, "", 0, "scene exceeds byte limit"));
         }
-        let sections = ini::sections(source, text, MAX_ENTITIES + MAX_PLAYERS as usize + 1)?;
+        let sections = ini::sections(
+            source,
+            text,
+            MAX_ENTITIES + MAX_PLAYERS as usize + 512 * 512 + 1,
+        )?;
         let mut houses = BTreeMap::new();
         let mut spawns = Vec::new();
+        let mut terrain = Vec::new();
         let mut retail = None;
         let mut retail_mappings = Vec::new();
         for Section {
@@ -81,6 +88,14 @@ impl SceneFile {
             {
                 retail_mappings.push((section, line, fields));
                 continue;
+            } else if let Some(name) = section.strip_prefix("TerrainCell:") {
+                terrain.push(terrain::TerrainOverride::parse(
+                    source,
+                    &section,
+                    name,
+                    line,
+                    &mut fields,
+                )?);
             } else if let Some(name) = section.strip_prefix("House:") {
                 let id = number(name, source, &section, line, "House ID")?;
                 if id >= MAX_PLAYERS || name != id.to_string() {
@@ -152,7 +167,7 @@ impl SceneFile {
                     source,
                     &section,
                     line,
-                    "expected Retail, House or Spawn section",
+                    "expected Retail, TerrainCell, House or Spawn section",
                 ));
             }
             if let Some((key, (at, _))) = fields.into_iter().next() {
@@ -171,6 +186,17 @@ impl SceneFile {
                 0,
                 "House IDs must be contiguous from 0",
             ));
+        }
+        let mut terrain_cells = BTreeSet::new();
+        for item in &terrain {
+            if !terrain_cells.insert(item.cell) {
+                return Err(invalid(
+                    source,
+                    &item.section,
+                    item.line,
+                    "duplicate terrain cell",
+                ));
+            }
         }
         if let Some(spawn) = spawns
             .iter()
@@ -221,12 +247,43 @@ impl SceneFile {
             source: source.to_owned(),
             houses: houses.into_values().collect(),
             spawns,
+            terrain,
             retail,
         })
     }
 
     pub(crate) fn retail(&self) -> Option<&retail::RetailConfig> {
         self.retail.as_ref()
+    }
+
+    pub(crate) fn apply_terrain(
+        &self,
+        map: std::sync::Arc<StaticMap>,
+    ) -> io::Result<std::sync::Arc<StaticMap>> {
+        if self.terrain.is_empty() {
+            return Ok(map);
+        }
+        for item in &self.terrain {
+            if map.cell(item.cell).is_none() {
+                return Err(invalid(
+                    &self.source,
+                    &item.section,
+                    item.line,
+                    "terrain override cell is absent",
+                ));
+            }
+        }
+        let overrides: Vec<_> = self
+            .terrain
+            .iter()
+            .map(|item| (item.cell, item.height, item.ramp))
+            .collect();
+        Ok(std::sync::Arc::new(
+            (*map)
+                .clone()
+                .with_terrain_overrides(&overrides)
+                .map_err(io::Error::other)?,
+        ))
     }
 
     pub fn assemble(
@@ -310,6 +367,7 @@ mod tests {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: x == 3,

@@ -36,6 +36,7 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -242,6 +243,7 @@ Tags=FactoryEligible
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

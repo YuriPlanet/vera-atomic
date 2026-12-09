@@ -24,6 +24,7 @@ const EXTRA_RULES: &str = include_str!("../../fixtures/pathfinding_parity/zone-r
 
 fn terrain(land_type: u8, blocked: bool) -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         land_type,
         height: 0,
         blocked,

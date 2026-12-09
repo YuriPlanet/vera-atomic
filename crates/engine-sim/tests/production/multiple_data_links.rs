@@ -34,6 +34,7 @@ fn multiple_links_combine_and_detach_independently() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -115,6 +116,7 @@ fn source_tag_changes_activate_and_deactivate_the_existing_link() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

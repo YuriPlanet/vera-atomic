@@ -23,6 +23,7 @@ fn entity_fee_credit_wakes_only_the_factory_without_restarting_house_scan() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

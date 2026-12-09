@@ -22,6 +22,7 @@ fn automatic_fire_replays_and_alliance_change_diverges_at_the_changed_frame() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

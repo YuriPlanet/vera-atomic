@@ -9,6 +9,51 @@ use engine_render_proto::{
 };
 
 #[test]
+fn vehicle_motion_ini_is_opt_in_bounded_and_primary_voxel_only() {
+    let c = rules();
+    let base = "[Visual:Tank]\nKind=VXL\nImage=tank.vxl\nHVA=tank.hva\nPalette=unit.pal\n";
+    let compile = |text: &str| VisualConfig::compile("visuals", text, &c.rules, &c.symbols);
+    let template = c.symbols.template("Tank").unwrap().0;
+    assert!(
+        compile(base)
+            .unwrap()
+            .definition(template)
+            .unwrap()
+            .vehicle_motion
+            .is_none()
+    );
+    let configured = compile(&format!("{base}HullRockScale=0.5\nHullRockDamping=0\nTurretReturnDelayFrames=12\nTurretReturnRate=2048\n")).unwrap();
+    let motion = configured
+        .definition(template)
+        .unwrap()
+        .vehicle_motion
+        .unwrap();
+    assert_eq!(
+        (
+            motion.rock_scale,
+            motion.rock_damping,
+            motion.return_delay,
+            motion.return_rate
+        ),
+        (0.5, 0.0, 12, 2048)
+    );
+    for invalid in [
+        "HullRockScale=-0.1",
+        "HullRockScale=NaN",
+        "HullRockDamping=1.1",
+        "TurretReturnRate=32769",
+        "TurretReturnDelayFrames=-1",
+    ] {
+        assert!(compile(&format!("{base}{invalid}\n")).is_err(), "{invalid}");
+    }
+    assert!(
+        compile("[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nHullRockScale=0.5\n")
+            .is_err()
+    );
+    assert!(compile(&format!("{base}[Layer:Tank:Turret]\nKind=VXL\nImage=tank.vxl\nHVA=tank.hva\nPalette=unit.pal\nTurretReturnRate=100\n")).is_err());
+}
+
+#[test]
 fn scene_lighting_is_strict_atomic_visual_ini() {
     let c = rules();
     let compile = |text| VisualConfig::compile("visuals.ini", text, &c.rules, &c.symbols);

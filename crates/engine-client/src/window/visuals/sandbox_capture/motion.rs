@@ -56,7 +56,8 @@ pub(super) fn assert_moving_amcv_shadow(root: &Path, dir: &Path) {
             .iter()
             .find(|e| e.handle == Handle(amcv.to_wire()))
             .unwrap();
-        if tick % 6 != 0 || actor.facing == 0 {
+        let position = host.sim().position(amcv).unwrap();
+        if tick % 6 != 0 || actor.facing == 0 || position == initial {
             continue;
         }
         let shadow = visuals

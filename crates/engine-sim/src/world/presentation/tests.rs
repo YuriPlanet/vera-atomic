@@ -25,6 +25,7 @@ fn topology_sim() -> (Sim, engine_schema::TemplateId, engine_schema::TemplateId)
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

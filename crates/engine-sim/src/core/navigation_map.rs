@@ -138,6 +138,7 @@ pub(super) fn assemble(
                         cell,
                     },
                     terrain: TerrainCell {
+                        ramp: 0,
                         height: span.height,
                         blocked: false,
                         edges: 15,
@@ -214,6 +215,7 @@ mod tests {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

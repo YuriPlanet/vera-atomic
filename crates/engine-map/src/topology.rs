@@ -108,7 +108,8 @@ impl StaticMap {
                     "surface lies outside existing base terrain",
                 ));
             }
-            if item.terrain.land_type > 8 || item.terrain.edges & !15 != 0 {
+            if item.terrain.land_type > 8 || item.terrain.edges & !15 != 0 || item.terrain.ramp > 20
+            {
                 return Err(problem(Some(item.node.cell), "invalid surface terrain"));
             }
         }
@@ -358,6 +359,7 @@ impl StaticMap {
                     u8::from(item.terrain.blocked),
                     item.terrain.edges,
                     item.terrain.land_type,
+                    item.terrain.ramp,
                 ])
             {
                 byte(v);

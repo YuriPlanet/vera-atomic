@@ -26,6 +26,7 @@ struct Shot {
     expires: u64,
     target: Option<Handle>,
     aim: [i64; 2],
+    facing: u16,
     origin: [i64; 2],
     last_seen: Option<u64>,
 }
@@ -54,6 +55,7 @@ pub(super) struct Animation {
     deaths: Vec<Death>,
     targets: Vec<(Handle, [i64; 2])>,
     aims: BTreeMap<Handle, [i64; 2]>,
+    vehicle_motion: super::vehicle_motion::VehicleMotion,
 }
 
 pub(super) struct Animated {
@@ -62,6 +64,7 @@ pub(super) struct Animated {
     pub previous_turret_facing: Option<u16>,
     pub firing_since: Option<u64>,
     pub moving_since: Option<u64>,
+    pub rock: Option<([i16; 2], [i16; 2])>,
 }
 
 impl Animated {
@@ -110,6 +113,7 @@ impl Animation {
     pub fn copy_transients(&mut self, previous: &Self) {
         self.shots.clone_from(&previous.shots);
         self.observed.clone_from(&previous.observed);
+        self.vehicle_motion.clone_from(&previous.vehicle_motion);
         self.deaths.clone_from(&previous.deaths);
     }
 
@@ -163,6 +167,7 @@ impl Animation {
                 source_pose,
                 target,
                 aim,
+                facing,
                 ..
             } => {
                 let layers = config.layers(source_template);
@@ -180,7 +185,13 @@ impl Animation {
                     .fire_duration(source_template)
                     .unwrap_or(0)
                     .max(recoil)
-                    .max(aiming);
+                    .max(aiming)
+                    .max(u64::from(config.definition(source_template).is_some_and(
+                        |def| {
+                            def.vehicle_motion
+                                .is_some_and(|motion| motion.rock_scale != 0.0)
+                        },
+                    )));
                 if elapsed < duration {
                     if self.shots.len() >= engine_sim::MAX_ENTITIES
                         && !self.shots.contains_key(&source)
@@ -197,6 +208,7 @@ impl Animation {
                             expires: cue.frame.saturating_add(duration),
                             target: target.filter(|_| aiming != 0),
                             aim: [x, y],
+                            facing,
                             origin: [source_pose.position.x, source_pose.position.y],
                             last_seen: None,
                         },
@@ -346,6 +358,21 @@ impl Animation {
                 *shot
             });
         let mut moving_since = None;
+        let fired = shot
+            .filter(|shot| shot.frame == now)
+            .map(|shot| (shot.frame, shot.sequence));
+        let aim = self
+            .aims
+            .get(&handle)
+            .and_then(|&point| heading(xy, point))
+            .or_else(|| {
+                shot.filter(|shot| shot.frame == now).map(|shot| {
+                    heading(xy, self.target(shot.target).unwrap_or(shot.aim)).unwrap_or(shot.facing)
+                })
+            });
+        let motion = self
+            .vehicle_motion
+            .sample(&entity, now, def.vehicle_motion, aim, fired);
         if track {
             let move_heading = continuous.and_then(|old| {
                 if old.frame == now {
@@ -356,7 +383,9 @@ impl Animation {
             });
             moving_since =
                 move_heading.map(|_| continuous.and_then(|old| old.moving_since).unwrap_or(now));
-            if turret && entity.turret_facing.is_none() {
+            if turret && let Some(turret) = motion.turret {
+                entity.turret_facing = Some(turret);
+            } else if turret && entity.turret_facing.is_none() {
                 let desired = self
                     .aims
                     .get(&handle)
@@ -399,6 +428,7 @@ impl Animation {
             previous_turret_facing: adjacent.and_then(|old| old.entity.turret_facing),
             firing_since: shot.map(|shot| shot.frame),
             moving_since,
+            rock: motion.rock,
         }
     }
 
@@ -448,6 +478,7 @@ impl Animation {
     }
 
     pub fn finish(&mut self, now: u64) {
+        self.vehicle_motion.finish(now);
         self.observed.retain(|_, previous| previous.frame == now);
         self.shots.retain(|_, shot| shot.last_seen == Some(now));
     }

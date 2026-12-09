@@ -66,6 +66,7 @@ fn invalid_orders_are_atomic_and_nonfatal() {
 #[test]
 fn path_budget_is_fifo_and_group_destinations_are_distinct() {
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -80,7 +81,7 @@ fn path_budget_is_fifo_and_group_destinations_are_distinct() {
         .unwrap(),
     );
     let mut sim = Sim::try_new_on_map(
-        compile_ini("fifo-preserve.ini", "[Pathfinding]\nGroupFormation=PreserveOffset\nCloseEnoughRadius=0\n[Locomotor:T]\nMode=Ground\nSpeed=50\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules,
+        compile_ini("fifo-preserve.ini", "[Pathfinding]\nGroupFormation=PreserveOffset\nCloseEnoughRadius=0\n[Locomotor:T]\nMode=Ground\nSpeed=32\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules,
         vec![HouseSetup {
             side: 0,
             alliance: 0,
@@ -134,7 +135,7 @@ fn path_budget_is_fifo_and_group_destinations_are_distinct() {
 fn congestion_replans_around_stationary_occupant() {
     let rules = compile_ini(
         "move.ini",
-        "[Locomotor:T]\nMode=Ground\nSpeed=100\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
+        "[Locomotor:T]\nMode=Ground\nSpeed=64\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
     )
     .unwrap();
     let tank = rules.symbols.template("Tank").unwrap();
@@ -247,6 +248,7 @@ fn queued_capacity_is_atomic_for_the_entire_selection() {
 #[test]
 fn unreachable_order_does_not_discard_later_order() {
     let open = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -262,7 +264,7 @@ fn unreachable_order_does_not_discard_later_order() {
         .unwrap(),
     );
     let ini = "[Pathfinding]\nUnreachableGoal=Project\n\
-[Locomotor:T]\nMode=Ground\nSpeed=50\n\
+[Locomotor:T]\nMode=Ground\nSpeed=32\n\
 [Entity:Tank]\nLocomotor=T\n";
     let mut sim = Sim::try_new_on_map(
         compile_ini("move-project.ini", ini).unwrap().rules,
@@ -324,6 +326,7 @@ fn unreachable_order_does_not_discard_later_order() {
 #[test]
 fn congestion_exhaustion_preserves_next_order() {
     let open = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -333,7 +336,7 @@ fn congestion_exhaustion_preserves_next_order() {
         Arc::new(StaticMap::from_cells((0..3).map(|x| (coord(x, 0), open)).collect()).unwrap());
     let r = compile_ini(
         "m.ini",
-        "[Locomotor:T]\nMode=Ground\nSpeed=100\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
+        "[Locomotor:T]\nMode=Ground\nSpeed=64\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n",
     )
     .unwrap();
     let mut sim = Sim::try_new_on_map(

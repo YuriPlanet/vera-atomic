@@ -41,6 +41,7 @@ fn fixture(mode: &str, houses: usize) -> Sim {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -328,6 +329,7 @@ fn fog_precedes_cloak_detection_for_enemy_targets() {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -411,6 +413,7 @@ fn container_and_attachment_spatial_transitions_update_sight() {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

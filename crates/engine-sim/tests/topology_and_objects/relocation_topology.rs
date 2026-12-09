@@ -31,6 +31,7 @@ IndexTag=Caster";
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,
@@ -62,7 +63,7 @@ IndexTag=Caster";
 }
 
 const IMPULSE_CAST: &str = "\
-[Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
+[Locomotor:Walk]\nMode=Ground\nSpeed=32\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=1\nLifetime=30\n\
 [Tag:VictimTag]\n\
 [Entity:Caster]\nAbilities=Cast\n\
@@ -81,6 +82,7 @@ fn cast_map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

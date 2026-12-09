@@ -66,6 +66,7 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

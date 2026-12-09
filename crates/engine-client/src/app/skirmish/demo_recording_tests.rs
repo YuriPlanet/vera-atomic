@@ -19,6 +19,7 @@ fn synthetic_map(altered: bool) -> StaticMap {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         blocked,
                         height: 0,

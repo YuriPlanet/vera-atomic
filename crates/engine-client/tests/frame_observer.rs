@@ -50,7 +50,7 @@ fn recording_snapshot_does_not_interrupt_simulation() {
 
 fn scene() -> SessionHost {
     let ini = "\
-[Locomotor:T]\nMode=Ground\nSpeed=100\n\
+[Locomotor:T]\nMode=Ground\nSpeed=64\n\
 [Entity:Shooter]\nLocomotor=T\nAbilities=Shot\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=5\n\
@@ -66,6 +66,7 @@ fn scene() -> SessionHost {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -265,6 +266,7 @@ fn due_ability_backlog_reports_oldest_wait_and_processed_lateness() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

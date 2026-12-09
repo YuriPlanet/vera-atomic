@@ -41,6 +41,7 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

@@ -15,9 +15,10 @@ pub use rule_compiler::{
     ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic, LocomotorDef,
     OccupiedSurfacePolicy, PassageDecision, PassageRelation, PassageRule, PassageVisibility,
     PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef,
-    StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef,
-    TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal, ValueExprDef,
-    VectorMotionDef, WarheadDef, slope_speed_resolves,
+    SearchClosure, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef,
+    TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal,
+    ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
+    valid_compiled_locomotor_speed,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
@@ -251,7 +252,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 40]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 41]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

@@ -349,7 +349,7 @@ fn retail_anytown_complete_match_with_gpu_profile() {
     let log_dir = artifact_dir("retail-anytown-skirmish");
     let (loaded, art) =
         retail::load_retail_map_with_art(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
-    assert_eq!(loaded.map.fingerprint(), 0x742af7f722e21092);
+    assert_eq!(loaded.map.fingerprint(), 0x1af9ed74bfc7dbce);
     let Match {
         host,
         replay,

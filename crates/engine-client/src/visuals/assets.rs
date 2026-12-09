@@ -71,6 +71,10 @@ pub struct ResolvedVisual {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VoxelOverrides {
     pub orientation: Option<(u16, i16, i16)>,
+    /// Presentation-only model-axis ground gradients scaled by 8192.
+    pub ground_gradient: Option<[i16; 2]>,
+    /// Body-relative presentation pitch and roll in 1/65536 turns.
+    pub body_rock: Option<[i16; 2]>,
     pub firer: Option<(u32, u32)>,
     pub scale_percent: Option<u16>,
 }

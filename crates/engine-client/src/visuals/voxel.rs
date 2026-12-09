@@ -14,7 +14,7 @@ use engine_assets::{
     vxl_file::{VxlDecodeLimits, VxlFile},
 };
 pub use lighting::LightingMode;
-pub use shadow::{ShadowSlope, rasterize_shadow};
+pub use shadow::{ShadowSlope, rasterize_shadow, rasterize_shadow_with_pose};
 use std::{error::Error, fmt};
 
 /// Apply these limits during parsing, before constructing a `VxlFile`.

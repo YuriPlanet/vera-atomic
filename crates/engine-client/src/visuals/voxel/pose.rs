@@ -6,6 +6,20 @@ use std::f32::consts::TAU;
 #[cfg(test)]
 mod tests;
 
+/// Sample the map's analytic gradient in model axes, scaled by 8192.
+pub fn ground_gradient(ramp: u8, x: i64, y: i64) -> Option<[i16; 2]> {
+    const ONE: i64 = 1_i64 << 32;
+    let sample = engine_map::sample_ramp(
+        0,
+        ramp,
+        x.rem_euclid(ONE),
+        y.rem_euclid(ONE),
+        engine_math::TERRAIN_LEVEL_Q32,
+    )?;
+    let convert = |v: i64| ((i128::from(v) * 8192) >> 32) as i16;
+    Some([convert(sample.gradient_x), -convert(sample.gradient_y)])
+}
+
 /// Fixed-resolution cache identity. Spatial values use model units; angles use
 /// 1/65536 turns, rounded to 1/256 turn before entering a frame cache.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -17,6 +31,9 @@ pub struct VoxelPose {
     pub turret_offset: [i16; 3],
     pub barrel_pivot: [i16; 3],
     pub scale_pivot: [i16; 3],
+    /// World-plane gradients in model axes, scaled by 8192.
+    pub ground_gradient: [i16; 2],
+    pub body_rock: [i16; 2],
     /// Scale in percent, positive and bounded by the visual compiler.
     pub scale_percent: u16,
 }
@@ -31,6 +48,8 @@ impl VoxelPose {
             turret_offset: [0; 3],
             barrel_pivot: [0; 3],
             scale_pivot: [0; 3],
+            ground_gradient: [0; 2],
+            body_rock: [0; 2],
             scale_percent: 100,
         }
     }
@@ -127,6 +146,8 @@ pub(super) struct PreparedPose {
     roll: (f32, f32),
     yaw: (f32, f32),
     body: (f32, f32),
+    rock_pitch: (f32, f32),
+    rock_roll: (f32, f32),
 }
 
 impl PreparedPose {
@@ -138,6 +159,8 @@ impl PreparedPose {
             roll: rotation(i32::from(pose.roll)),
             yaw: rotation(i32::from(pose.yaw)),
             body: rotation(i32::from(pose.body_yaw)),
+            rock_pitch: rotation(i32::from(pose.body_rock[0])),
+            rock_roll: rotation(i32::from(pose.body_rock[1])),
         }
     }
 
@@ -165,7 +188,7 @@ impl PreparedPose {
         p[2] = sin_pitch * x + cos_pitch * z + pivot[2];
         let (sin, cos) = self.yaw;
         let (body_sin, body_cos) = self.body;
-        [
+        let [mut x, mut y, mut z] = [
             cos * p[0]
                 + sin * p[1]
                 + body_cos * f32::from(pose.turret_offset[0])
@@ -173,6 +196,28 @@ impl PreparedPose {
             -sin * p[0] + cos * p[1] - body_sin * f32::from(pose.turret_offset[0])
                 + body_cos * f32::from(pose.turret_offset[1]),
             p[2] + f32::from(pose.turret_offset[2]),
+        ];
+        if pose.body_rock != [0, 0] {
+            let local_x = body_cos * x - body_sin * y;
+            let local_y = body_sin * x + body_cos * y;
+            let (sr, cr) = self.rock_roll;
+            let (sp, cp) = self.rock_pitch;
+            let rolled_y = cr * local_y - sr * z;
+            let rolled_z = sr * local_y + cr * z;
+            let pitched_x = cp * local_x - sp * rolled_z;
+            z = sp * local_x + cp * rolled_z;
+            x = body_cos * pitched_x + body_sin * rolled_y;
+            y = -body_sin * pitched_x + body_cos * rolled_y;
+        }
+        let gx = f32::from(pose.ground_gradient[0]) / 8192.0;
+        let gy = f32::from(pose.ground_gradient[1]) / 8192.0;
+        let length = (1.0 + gx * gx + gy * gy).sqrt();
+        let (nx, ny, nz) = (-gx / length, -gy / length, 1.0 / length);
+        let tangent = (nx * x + ny * y) / (1.0 + nz);
+        [
+            x - nx * tangent + nx * z,
+            y - ny * tangent + ny * z,
+            z * nz - nx * x - ny * y,
         ]
     }
 }

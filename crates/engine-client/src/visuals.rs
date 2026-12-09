@@ -7,6 +7,8 @@ mod assets;
 mod building_depth;
 mod config;
 #[cfg(feature = "window")]
+pub(crate) use config::VehicleMotionConfig;
+#[cfg(feature = "window")]
 pub(crate) use config::animations::{Mode as AnimationMode, Trigger as AnimationTrigger};
 #[cfg(feature = "window")]
 pub(crate) use config::building::Playback;

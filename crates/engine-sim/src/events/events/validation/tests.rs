@@ -16,17 +16,22 @@ fn ground_and_teleport_surfaces_require_ground_or_water() {
 
 #[test]
 fn validates_stored_speed_boundaries() {
+    let mode = Some(engine_schema::LocomotorMode::Ground);
     for value in [
         None,
         Some(0),
         Some(-1),
         Some(i64::MIN),
-        Some((1i64 << 32) + 1),
+        Some((25_i64 << 28) + 1),
     ] {
-        assert!(!valid_speed(value));
+        assert!(!valid_speed(mode, value));
     }
-    assert!(valid_speed(Some(1)));
-    assert!(valid_speed(Some(1i64 << 32)));
+    assert!(valid_speed(mode, Some(1)));
+    assert!(valid_speed(mode, Some(25_i64 << 28)));
+    assert!(!valid_speed(
+        Some(engine_schema::LocomotorMode::Teleport),
+        Some((1_i64 << 32) + 1)
+    ));
 }
 
 #[test]
@@ -46,7 +51,7 @@ fn typed_ground_slope_rejects_unrepresentable_speed_and_keeps_unit_default() {
     assert!(valid_ground_motion(&locomotor));
     locomotor.speed = None;
     assert!(valid_ground_motion(&locomotor));
-    assert!(!valid_speed(locomotor.speed));
+    assert!(!valid_speed(locomotor.mode, locomotor.speed));
 }
 
 #[test]

@@ -22,6 +22,7 @@ mod parse;
 mod resources;
 pub(crate) mod state_tint;
 mod terrain_shadow;
+mod vehicle_motion;
 mod voxel_pose;
 pub use connectivity::Connectivity;
 use effects::Triggered;
@@ -32,6 +33,7 @@ pub use fog::FogVisual;
 pub use illumination::Illumination;
 pub use infantry::InfantrySequence;
 pub(crate) use terrain_shadow::TerrainShadowDef;
+pub(crate) use vehicle_motion::VehicleMotionConfig;
 pub use voxel_pose::VoxelPoseConfig;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -303,6 +305,7 @@ pub struct VisualDef {
     pub(crate) action_tags: Vec<(u8, engine_schema::TagId)>,
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
+    pub(crate) vehicle_motion: Option<VehicleMotionConfig>,
     /// Maximum viewport displacement in pixels when this projectile arrives.
     pub impact_shake: u8,
     pub cloak_fade: Option<CloakFade>,

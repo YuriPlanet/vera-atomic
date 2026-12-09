@@ -89,12 +89,6 @@ impl Route {
             Self::Surface(path) => path.front().copied(),
         }
     }
-    pub(super) fn get(&self, index: usize) -> Option<&CellCoord> {
-        match self {
-            Self::Flat(path) => path.get(index),
-            Self::Surface(path) => path.get(index).map(|step| &step.node.cell),
-        }
-    }
     pub(super) fn clear(&mut self) {
         match self {
             Self::Flat(path) => path.clear(),

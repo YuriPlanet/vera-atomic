@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 const BASE: &str = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=1000\n\
-[Locomotor:Wheel]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Wheel]\nMode=Ground\nSpeed=64\n\
 [Entity:Collector]\nVitality.MaxHP=100\nLocomotor=Wheel\n\
 [Entity:Attacker]\nAbilities=Fire\n\
 [SearchArea:GunRange]\nRadius=8\n\
@@ -27,6 +27,7 @@ fn setup() -> (Sim, Symbols) {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -166,6 +167,7 @@ fn stock_tree01_takes_damage_without_igniting() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

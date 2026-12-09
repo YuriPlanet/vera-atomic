@@ -9,7 +9,7 @@ use engine_schema::{AbilityId, TemplateId, compile_ini};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 
 // Isolate the yield lifecycle from low-cost diagonal bypasses.
-const INI: &str = "[Pathfinding]\nCloseEnoughRadius=0\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
+const INI: &str = "[Pathfinding]\nCloseEnoughRadius=0\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\n[Locomotor:Track]\nMode=Ground\nSpeed=32\n\
     [Status:Locked]\nModifiers=MoveSpeed(0)\n\
     [Entity:Unit]\nLocomotor=Track\n\
     [Entity:LockedUnit]\nLocomotor=Track\nStatuses=Locked\n\
@@ -34,6 +34,7 @@ fn scenario() -> (Sim, [TemplateId; 6], AbilityId) {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -141,6 +142,7 @@ fn repeated_idle_ally_blockage_near_a_free_goal_settles() {
                 (
                     CellCoord { x, y: 1 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -178,6 +180,7 @@ fn yield_map(block_south_edge: bool) -> StaticMap {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: y != 1 && x != 2,
@@ -370,6 +373,7 @@ fn a_single_row_factory_exit_can_clear_into_the_cell_beyond_it() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -409,6 +413,7 @@ fn a_mobile_factory_cannot_yield_to_its_own_order() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

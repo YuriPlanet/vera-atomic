@@ -22,6 +22,13 @@ pub(super) struct Projection {
     pub(super) overrides: super::VoxelOverrides,
 }
 
+struct ShadowProjection {
+    airborne: bool,
+    ramp: Option<u8>,
+    ground_gradient: Option<[i16; 2]>,
+    voxel_pose: Option<voxel::pose::VoxelPose>,
+}
+
 impl VisualAssets {
     /// Resolve a positive resource amount to its authored SHP stage.
     pub fn resolve_resource(
@@ -270,17 +277,37 @@ impl VisualAssets {
             }
             bytes
         });
+        let ground_gradient = entity
+            .filter(|entity| entity.layer == engine_render_proto::Layer::Ground)
+            .filter(|_| matches!(def.kind, VisualKind::Vxl { .. }))
+            .and_then(|entity| {
+                overrides.ground_gradient.or_else(|| {
+                    ramp.and_then(|ramp| voxel::pose::ground_gradient(ramp, entity.x, entity.y))
+                })
+            });
+        let body_rock = entity
+            .filter(|entity| entity.layer == engine_render_proto::Layer::Ground)
+            .filter(|_| matches!(def.kind, VisualKind::Vxl { .. }))
+            .and(overrides.body_rock);
         let voxel_pose = def
             .voxel_pose
             .or_else(|| {
-                (overrides.orientation.is_some() || overrides.scale_percent.is_some())
-                    .then(Default::default)
+                (overrides.orientation.is_some()
+                    || overrides.scale_percent.is_some()
+                    || body_rock.is_some_and(|rock| rock != [0, 0])
+                    || ground_gradient.is_some_and(|gradient| gradient != [0, 0]))
+                .then(Default::default)
             })
             .map(|settings| {
-                let (yaw, pitch, roll) =
-                    overrides
-                        .orientation
-                        .unwrap_or((facing.wrapping_add(128) & 0xff00, 0, 0));
+                let (yaw, pitch, roll) = overrides.orientation.unwrap_or((
+                    if def.voxel_pose.is_none() && overrides.scale_percent.is_none() {
+                        heading
+                    } else {
+                        facing.wrapping_add(128) & 0xff00
+                    },
+                    0,
+                    0,
+                ));
                 voxel::pose::VoxelPose {
                     yaw,
                     pitch: i32::from(pitch)
@@ -291,6 +318,8 @@ impl VisualAssets {
                     turret_offset: settings.turret_offset,
                     barrel_pivot: settings.barrel_pivot,
                     scale_pivot: settings.scale_pivot,
+                    ground_gradient: ground_gradient.unwrap_or([0, 0]),
+                    body_rock: body_rock.unwrap_or([0, 0]),
                     scale_percent: overrides.scale_percent.unwrap_or(settings.scale_percent),
                 }
             });
@@ -329,9 +358,19 @@ impl VisualAssets {
                         paired
                     }
                 }
-                VisualKind::Vxl { .. } => {
-                    self.resolve_voxel_shadow(def, material_id, key.heading, airborne, ramp)?
-                }
+                VisualKind::Vxl { .. } => self.resolve_voxel_shadow(
+                    def,
+                    material_id,
+                    key.heading,
+                    ShadowProjection {
+                        airborne,
+                        ramp,
+                        ground_gradient,
+                        voxel_pose: entity
+                            .filter(|e| e.layer == engine_render_proto::Layer::Ground)
+                            .and(key.voxel_pose),
+                    },
+                )?,
             })
         } else {
             None
@@ -396,15 +435,22 @@ impl VisualAssets {
         def: &VisualDef,
         material: u32,
         heading: u16,
-        airborne: bool,
-        ramp: Option<u8>,
+        projection: ShadowProjection,
     ) -> Result<Arc<SpriteFrame>, VisualError> {
+        let ShadowProjection {
+            airborne,
+            ramp,
+            ground_gradient,
+            voxel_pose,
+        } = projection;
         let key = CacheKey::VoxelShadow {
             material,
             heading,
             section: def.shadow_index,
             airborne,
             ramp,
+            ground_gradient,
+            voxel_pose,
             offset: def.shadow_offset,
         };
         if let Some(frame) = self.cache.get(&key) {
@@ -419,13 +465,20 @@ impl VisualAssets {
             .hvas
             .get(material.hva.as_deref().unwrap_or_default())
             .ok_or_else(|| error(&def.image, "HVA was not loaded"))?;
-        let image = voxel::rasterize_shadow(
+        let image = voxel::rasterize_shadow_with_pose(
             vxl,
             hva,
             def.shadow_index,
             heading,
-            voxel::ShadowSlope::from_ramp(ramp),
+            ground_gradient.map_or_else(
+                || voxel::ShadowSlope::from_ramp(ramp),
+                |[x, y]| voxel::ShadowSlope {
+                    x: f32::from(x) / 8192.0,
+                    y: f32::from(y) / 8192.0,
+                },
+            ),
             airborne,
+            voxel_pose,
         )
         .map_err(|e| error(&def.image, e.to_string()))?;
         if image.width as usize * image.height as usize > self.limits.max_frame_pixels {

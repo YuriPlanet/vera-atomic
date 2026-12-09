@@ -26,6 +26,7 @@ fn run(initial: i64, adjustment: i64, names: (&str, &str)) -> (Vec<u32>, i64) {
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,
@@ -104,6 +105,7 @@ fn an_exhausted_admission_guard_rejects_the_whole_spawn_bucket() {
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,

@@ -132,6 +132,19 @@ pub enum LocomotorMode {
     Ballistic,
     Teleport,
 }
+pub(crate) const GROUND_SPEED_SCALE: i64 = 64;
+pub(crate) const VECTOR_SPEED_SCALE: i64 = 100;
+pub(crate) const MAX_AUTHORED_SPEED: i64 = VECTOR_SPEED_SCALE << 32;
+
+/// Validate a compiled Q32.32 speed against the mode's authoring range.
+pub fn valid_compiled_locomotor_speed(mode: Option<LocomotorMode>, speed: i64) -> bool {
+    let scale = if mode == Some(LocomotorMode::Ground) {
+        GROUND_SPEED_SCALE
+    } else {
+        VECTOR_SPEED_SCALE
+    };
+    (1..=MAX_AUTHORED_SPEED / scale).contains(&speed)
+}
 /// Axes used to initialize a vector controller toward its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InitialAim {

@@ -34,6 +34,7 @@ fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type,
                             height: 0,
                             blocked: false,

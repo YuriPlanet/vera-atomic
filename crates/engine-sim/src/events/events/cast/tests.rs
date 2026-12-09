@@ -21,6 +21,7 @@ fn placement_budget_exhaustion_is_an_error_and_does_not_charge() {
                     (
                         CellCoord { x, y: 0 },
                         engine_map::TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -130,6 +131,7 @@ Op={op}
                 engine_map::StaticMap::from_cells(vec![(
                     CellCoord { x: 0, y: 0 },
                     engine_map::TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -260,6 +262,7 @@ Effects=Eff_SetTag(Self,Mark,true),Eff_SetTag(TargetGroup,Mark,true)
                     (
                         CellCoord { x, y: 0 },
                         engine_map::TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -374,6 +377,7 @@ Effects=Eff_Heal(Self,1)";
         engine_map::StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             engine_map::TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,

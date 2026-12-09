@@ -415,6 +415,7 @@ impl ScenarioSession {
         compiled: Compilation,
         scene: &crate::app::scenario::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
+        let map = scene.apply_terrain(map)?;
         let config = scene
             .retail()
             .ok_or_else(|| io::Error::other("scene has no [Retail] mapping"))?;

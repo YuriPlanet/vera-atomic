@@ -280,15 +280,21 @@ impl Sim {
         if self.movement.units.get(entity.slot).is_none() {
             self.movement.units.insert(entity.slot, Unit::default());
         }
+        let actual = self.entities.positions[entity.slot as usize].cell_floor();
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         if !append {
-            unit.arc = None;
+            let finish_arc = matches!(kind, OrderKind::Move | OrderKind::AttackMove)
+                && points.first().is_some_and(|&target| target != actual)
+                && unit.arc.is_some_and(|arc| !motion_wide_arc::is_wide(arc));
+            if !finish_arc {
+                unit.arc = None;
+            }
             unit.straight = false;
             unit.projected_goal = None;
             if let Some(request) = unit.request.take() {
                 self.movement.requests.remove(&request);
             }
-            if unit.reserved.is_some() {
+            if unit.reserved.is_some() || finish_arc {
                 unit.path.truncate(1);
             } else {
                 unit.path.clear();

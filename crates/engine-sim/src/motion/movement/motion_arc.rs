@@ -122,7 +122,9 @@ impl Sim {
                 .map
                 .as_ref()
                 .and_then(|map| map.cell(cell))
-                .map(|terrain| engine_math::terrain_level_z(terrain.height))
+                .map(|terrain| {
+                    crate::world::entity_view::terrain_height(terrain, advanced.position)
+                })
                 .unwrap_or(self.entities.heights[i]),
             layer: self.entities.layers[i],
             surface_id: self.entities.surfaces[i],

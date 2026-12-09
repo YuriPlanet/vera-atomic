@@ -22,6 +22,7 @@ fn retail_reload_reuses_atomic_rules_and_honors_authored_change() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

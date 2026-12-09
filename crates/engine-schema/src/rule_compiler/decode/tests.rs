@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Every explicit V40 discriminant must decode and re-encode without drift.
+//! Every explicit V41 discriminant must decode and re-encode without drift.
 use super::super::encode::Encode;
 use super::*;
 
@@ -33,6 +33,7 @@ fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8]
 fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<CornerArc>(3, |_, _| {});
     check_variants::<super::super::Heuristic>(2, |_, _| {});
+    check_variants::<super::super::SearchClosure>(2, |_, _| {});
     check_variants::<super::super::PathSmoothing>(2, |_, _| {});
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
     check_variants::<AreaShape>(5, |_, _| {});
@@ -86,6 +87,19 @@ fn forged_ground_motion_fields_are_rejected() {
     forged.locomotors[0].mode = Some(LocomotorMode::Teleport);
     forged.locomotors[0].slowdown_distance = 1;
     assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+}
+
+#[test]
+fn locomotor_speed_bounds_depend_on_mode() {
+    let ground = crate::compile_ini("ground", "[Locomotor:G]\nMode=Ground\nSpeed=100\n").unwrap();
+    let mut rules = (*ground.rules).clone();
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_ok());
+    rules.locomotors[0].speed = Some((25_i64 << 28) + 1);
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
+    let flight = crate::compile_ini("flight", "[Locomotor:F]\nMode=Flight\nSpeed=100\n").unwrap();
+    let mut rules = (*flight.rules).clone();
+    rules.locomotors[0].speed = Some((1_i64 << 32) + 1);
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
 }
 
 #[test]

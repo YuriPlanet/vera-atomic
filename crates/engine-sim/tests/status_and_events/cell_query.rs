@@ -25,6 +25,7 @@ fn setup(input: &str) -> (Sim, Symbols) {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         height: 0,
                         blocked: (x, y) == (1, 0),
                         land_type: if (x, y) == (0, 0) { 3 } else { 0 },
@@ -255,6 +256,7 @@ fn same_seed_replays_and_sequence_children_are_rejected() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         height: 0,
                         blocked: false,
                         land_type: 0,

@@ -8,7 +8,7 @@ use engine_sim::{AbilityTarget, Command, EntityId, HouseId, HouseSetup, Position
 use std::sync::Arc;
 
 const RULES: &str = "\
-[Locomotor:Track]\nMode=Ground\nSpeed=50\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=32\n\
 [Entity:Tank]\nLocomotor=Track\nAbilities=Fire\nVitality.MaxHP=1000\n\
 [Entity:Unarmed]\nLocomotor=Track\nVitality.MaxHP=1000\n\
 [SearchArea:Range]\nRadius=2\n\
@@ -40,6 +40,7 @@ fn setup_with_isolated_cell(rules: &str, isolated: Option<CellCoord>) -> (Sim, S
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -458,7 +459,7 @@ fn guard_chases_around_an_unreachable_neighbor() {
 #[test]
 fn force_chase_keeps_its_reachable_destination_in_a_branched_corridor() {
     let rules = RULES
-        .replace("Speed=50", "Speed=100")
+        .replace("Speed=32", "Speed=64")
         .replace("Radius=2", "Radius=1.5");
     let compiled = compile_ini("branched-corridor.ini", &rules).unwrap();
     let cells = [
@@ -483,6 +484,7 @@ fn force_chase_keeps_its_reachable_destination_in_a_branched_corridor() {
                     (
                         coord,
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

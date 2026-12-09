@@ -17,6 +17,7 @@ fn map(cliff: Option<i32>) -> Arc<StaticMap> {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: if cliff == Some(x) { 3 } else { 0 },
                             blocked: false,
                             edges: 15,

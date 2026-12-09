@@ -89,41 +89,24 @@ fn overlay_names(rules: &Sections) -> Vec<String> {
     }
     names
 }
-// VERA20K src/map/corner_heights.rs at 2b49b6823e1c627791533f2c183bc63c14ee5458,
-// GPL-3.0-only; see NOTICE.md. Corners are NW, NE, SE, SW.
-const RAMP: [[i32; 4]; 19] = [
-    [0, 0, 0, 0],
-    [0, 15, 15, 0],
-    [0, 0, 15, 15],
-    [15, 0, 0, 15],
-    [15, 15, 0, 0],
-    [0, 0, 15, 0],
-    [0, 0, 0, 15],
-    [15, 0, 0, 0],
-    [0, 15, 0, 0],
-    [0, 15, 15, 15],
-    [15, 0, 15, 15],
-    [15, 15, 0, 15],
-    [15, 15, 15, 0],
-    [0, 15, 30, 15],
-    [15, 0, 15, 30],
-    [30, 15, 0, 15],
-    [15, 30, 15, 0],
-    [0, 15, 0, 15],
-    [15, 0, 15, 0],
-];
 fn matching_edge(a: (i16, u8), b: (i16, u8), direction: usize) -> bool {
-    let (Some(ac), Some(bc)) = (RAMP.get(usize::from(a.1)), RAMP.get(usize::from(b.1))) else {
-        return false;
-    };
-    let (ai, bi) = match direction {
-        0 => ([1, 2], [0, 3]),
-        1 => ([3, 2], [0, 1]),
-        2 => ([0, 3], [1, 2]),
-        3 => ([0, 1], [3, 2]),
+    let one = 1_i64 << 32;
+    let points = match direction {
+        0 => [((one, 0), (0, 0)), ((one, one), (0, one))],
+        1 => [((0, one), (0, 0)), ((one, one), (one, 0))],
+        2 => [((0, 0), (one, 0)), ((0, one), (one, one))],
+        3 => [((0, 0), (0, one)), ((one, 0), (one, one))],
         _ => return false,
     };
-    (0..2).all(|i| i32::from(a.0) * 15 + ac[ai[i]] == i32::from(b.0) * 15 + bc[bi[i]])
+    points.into_iter().all(|((ax, ay), (bx, by))| {
+        match (
+            crate::sample_ramp(a.0, a.1, ax, ay, one),
+            crate::sample_ramp(b.0, b.1, bx, by, one),
+        ) {
+            (Some(a), Some(b)) => a.height == b.height,
+            _ => false,
+        }
+    })
 }
 fn playfield(h: &native::MapHeader, source: &str) -> Result<[i32; 5], MapError> {
     let w = h.size[2];
@@ -470,7 +453,7 @@ fn project(
                 land(h.terrain_type).is_none_or(|land| {
                     matches!(land, "rock" | "wall" | "tunnel")
                         || (land != "water" && !passable.get(land).copied().unwrap_or(false))
-                }) || usize::from(h.ramp_type) >= RAMP.len()
+                }) || h.ramp_type > 20
             }
         };
         if let Some(entries) = terrain.get(&cell.coord) {
@@ -547,6 +530,8 @@ fn project(
                 cell.coord,
                 (
                     TerrainCell {
+                        ramp: subheader
+                            .map_or(0, |h| if h.ramp_type <= 20 { h.ramp_type } else { 0 }),
                         height: i16::from(cell.height as i8),
                         blocked,
                         edges: 0,
@@ -637,6 +622,8 @@ mod tests {
         assert!(matching_edge((1, 0), (0, 1), 2));
         assert!(!matching_edge((0, 0), (1, 0), 0));
         assert!(!matching_edge((0, 0), (0, 255), 0));
+        assert!(matching_edge((0, 19), (0, 20), 0));
+        assert!(!matching_edge((0, 19), (0, 0), 0));
     }
     #[test]
     fn negative_local_origin_is_clipped_before_margins() {

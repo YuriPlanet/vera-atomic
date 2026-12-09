@@ -630,8 +630,17 @@ impl Sim {
             self.movement.requests.insert(request);
         }
         crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::GroundMotion, stats);
-        let discovery_work = self.plan_motion();
         let mut contact_budget = contact::CONTACT_WORK_PER_FRAME;
+        let yield_available = super::yielding::MAX_YIELD_WORK.saturating_sub(
+            self.movement.work.yield_candidate_checks + self.movement.work.yield_modifier_checks,
+        );
+        let mut forecast_budget = (contact_budget / 2).min(yield_available / 2);
+        let before_forecast = forecast_budget;
+        self.movement.work.yield_modifier_checks += before_forecast;
+        self.pre_scatter_contacts(&mut forecast_budget);
+        self.movement.work.yield_modifier_checks -= forecast_budget;
+        contact_budget -= before_forecast - forecast_budget;
+        let discovery_work = self.plan_motion();
         let mut deltas = std::mem::take(&mut self.movement.deltas);
         crate::frame_observer::detail::<OBSERVE>(
             observer,
@@ -653,14 +662,28 @@ impl Sim {
                 via_link,
             } = action
             {
-                self.dispatch_contact_node::<TRACE>(
-                    entity,
-                    targets,
-                    (node, via_link),
-                    &mut contact_budget,
-                    frame_derived,
-                    frame_fused,
+                let yield_available = super::yielding::MAX_YIELD_WORK.saturating_sub(
+                    self.movement.work.yield_candidate_checks
+                        + self.movement.work.yield_modifier_checks,
                 );
+                let allowance = forecast_budget.min(contact_budget / 2).min(yield_available);
+                let mut remaining = allowance;
+                self.movement.work.yield_modifier_checks += allowance;
+                let pending = self.pre_scatter_contact_pending(entity, node, &mut remaining);
+                self.movement.work.yield_modifier_checks -= remaining;
+                let spent = allowance - remaining;
+                forecast_budget -= spent;
+                contact_budget -= spent;
+                if !pending {
+                    self.dispatch_contact_node::<TRACE>(
+                        entity,
+                        targets,
+                        (node, via_link),
+                        &mut contact_budget,
+                        frame_derived,
+                        frame_fused,
+                    );
+                }
             }
             if let MotionAction::Blocked(Some(YieldRequest {
                 from,

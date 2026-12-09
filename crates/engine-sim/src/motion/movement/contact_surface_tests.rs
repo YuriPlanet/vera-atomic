@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn contact_candidates_and_dispatch_isolate_stacked_surfaces() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-        [Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=64\n\
         [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
         [Entity:Victim]\nTags=Target\n\
         [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
@@ -15,6 +15,7 @@ fn contact_candidates_and_dispatch_isolate_stacked_surfaces() {
     let victim_type = compiled.symbols.template("Victim").unwrap();
     let hits = compiled.symbols.counter("Hits").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -112,7 +113,7 @@ fn contact_candidates_and_dispatch_isolate_stacked_surfaces() {
 #[test]
 fn occupied_link_target_rechecks_heading_before_dispatch() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Target,Enemy,Any,Prospective(1))\n[Tag:Target]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-        [Locomotor:Track]\nMode=Ground\nSpeed=100\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=64\n\
         [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
         [Entity:Victim]\nTags=Target\n\
         [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
@@ -121,6 +122,7 @@ fn occupied_link_target_rechecks_heading_before_dispatch() {
     let victim_type = compiled.symbols.template("Victim").unwrap();
     let hits = compiled.symbols.counter("Hits").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

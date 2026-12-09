@@ -19,7 +19,7 @@ fn trace(coefficient: u32, workers: usize, topology: bool) -> (Vec<u64>, bool, b
     };
     let ini = format!(
         "\
-{surface}[Locomotor:Ground]\nMode=Ground\nSpeed=100\n\
+{surface}[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
 [Entity:Mover]\nLocomotor=Ground\nThreatAvoidanceCoefficient={coefficient}\n\
 [Entity:Tower]\nOccupiesCell=no\nThreat.Strength=100\nThreat.Range=0\n"
     );
@@ -34,6 +34,7 @@ fn trace(coefficient: u32, workers: usize, topology: bool) -> (Vec<u64>, bool, b
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 land_type: 0,
                                 blocked: false,
@@ -141,7 +142,7 @@ fn ini_threat_changes_route_and_is_worker_count_deterministic() {
 fn interleaved_batches(coefficient: u32, workers: usize) -> (Vec<u64>, usize, usize) {
     let ini = format!(
         "\
-[Locomotor:Ground]\nMode=Ground\nSpeed=25\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=16\n\
 [Locomotor:Warp]\nMode=Teleport\n\
 [Entity:Walker]\nLocomotor=Ground\nThreatAvoidanceCoefficient={coefficient}\n\
 [Entity:Warper]\nLocomotor=Warp\n\
@@ -159,6 +160,7 @@ fn interleaved_batches(coefficient: u32, workers: usize) -> (Vec<u64>, usize, us
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 land_type: 0,
                                 blocked: false,

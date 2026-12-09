@@ -30,6 +30,12 @@ pub enum Heuristic {
     Octile,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SearchClosure {
+    #[default]
+    WriteOnce,
+    Exact,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PathSmoothing {
     #[default]
     Octile,
@@ -58,12 +64,14 @@ parse_policy!(BlockedGoal { "Adjacent" => BlockedGoal::Adjacent, "Fail" => Block
 parse_policy!(UnreachableGoal { "Stop" => UnreachableGoal::Stop, "Project" => UnreachableGoal::Project });
 parse_policy!(CornerMode { "Loose" => CornerMode::Loose, "TerrainOnly" => CornerMode::TerrainOnly, "Strict" => CornerMode::Strict });
 parse_policy!(Heuristic { "Euclidean" => Heuristic::Euclidean, "Octile" => Heuristic::Octile });
+parse_policy!(SearchClosure { "WriteOnce" => SearchClosure::WriteOnce, "Exact" => SearchClosure::Exact });
 parse_policy!(PathSmoothing { "Octile" => PathSmoothing::Octile, "DirectRay" => PathSmoothing::DirectRay });
 parse_policy!(GroupFormation { "Gather" => GroupFormation::Gather, "PreserveOffset" => GroupFormation::PreserveOffset });
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PathfindingDef {
     pub heuristic: Heuristic,
+    pub search_closure: SearchClosure,
     pub path_smoothing: PathSmoothing,
     pub group_formation: GroupFormation,
     pub direction_tiebreak: bool,
@@ -90,18 +98,27 @@ pub struct PathfindingDef {
     pub moving_ally_cost: u32,
     pub jammed_ally_cost: u32,
     pub route_around_ally_cost: u32,
+    /// Percentage of the search budget reserved for the highest-cost detour.
+    pub route_around_search_budget: u16,
     pub idle_ally_cost: u32,
     /// Added once for a qualifying hard-blocked ground-unit neighbor.
     pub blocked_neighbor_penalty: u32,
     pub jam_lookahead_hops: u16,
     /// Replan-count thresholds for urgency levels 0, 1, and 2.
     pub replan_urgency_steps: [u8; 3],
+    /// Maximum number of adjacent idle blockers to consider beyond the first.
+    pub scatter_chain_depth: u8,
+    /// Dispatch a yield to each eligible occupant sharing the blocking cell.
+    pub scatter_all_subcells: bool,
+    /// Allow a qualifying prospective contact to trigger an early sidestep.
+    pub pre_scatter_on_contact: bool,
 }
 
 impl Default for PathfindingDef {
     fn default() -> Self {
         Self {
             heuristic: Heuristic::Euclidean,
+            search_closure: SearchClosure::WriteOnce,
             path_smoothing: PathSmoothing::Octile,
             group_formation: GroupFormation::Gather,
             direction_tiebreak: true,
@@ -120,13 +137,17 @@ impl Default for PathfindingDef {
             corner_mode: CornerMode::Loose,
             path_delay: 8,
             enemy_occupied_cost: 20,
-            moving_ally_cost: 1,
-            jammed_ally_cost: 4,
-            route_around_ally_cost: 1000,
-            idle_ally_cost: 8,
-            blocked_neighbor_penalty: 4,
+            moving_ally_cost: 0,
+            jammed_ally_cost: 3,
+            route_around_ally_cost: 999,
+            route_around_search_budget: 25,
+            idle_ally_cost: 7,
+            blocked_neighbor_penalty: 0,
             jam_lookahead_hops: 10,
             replan_urgency_steps: [0, 1, 2],
+            scatter_chain_depth: 2,
+            scatter_all_subcells: true,
+            pre_scatter_on_contact: true,
         }
     }
 }
@@ -140,12 +161,11 @@ fn valid_step_ratio(orthogonal: u32, diagonal: u32) -> bool {
 }
 
 impl PathfindingDef {
-    fn positive_costs(&self) -> [(&'static str, u32); 7] {
+    fn positive_costs(&self) -> [(&'static str, u32); 6] {
         [
             ("OrthogonalStepCost", self.orthogonal_step_cost),
             ("DiagonalStepCost", self.diagonal_step_cost),
             ("EnemyOccupiedCost", self.enemy_occupied_cost),
-            ("MovingAllyCost", self.moving_ally_cost),
             ("JammedAllyCost", self.jammed_ally_cost),
             ("RouteAroundAllyCost", self.route_around_ally_cost),
             ("IdleAllyCost", self.idle_ally_cost),
@@ -167,11 +187,24 @@ impl PathfindingDef {
         if !valid_urgency_steps(self.replan_urgency_steps) {
             return Some("ReplanUrgencySteps");
         }
+        if self.route_around_search_budget > 100 {
+            return Some("RouteAroundSearchBudget");
+        }
         None
     }
 }
 
 struct UrgencySteps([u8; 3]);
+struct ScatterDepth(u8);
+
+impl Parse for ScatterDepth {
+    fn parse(text: &str, _: &mut Index) -> Result<Self, String> {
+        text.trim()
+            .parse::<u8>()
+            .map(Self)
+            .map_err(|_| "ScatterChainDepth must be between 0 and 255".to_string())
+    }
+}
 
 impl Parse for UrgencySteps {
     fn parse(text: &str, _: &mut Index) -> Result<Self, String> {
@@ -195,6 +228,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
     let defaults = PathfindingDef::default();
     let result = PathfindingDef {
         heuristic: reader.optional("Heuristic").unwrap_or(defaults.heuristic),
+        search_closure: reader
+            .optional("SearchClosure")
+            .unwrap_or(defaults.search_closure),
         path_smoothing: reader
             .optional("PathSmoothing")
             .unwrap_or(defaults.path_smoothing),
@@ -248,6 +284,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
         route_around_ally_cost: reader
             .optional("RouteAroundAllyCost")
             .unwrap_or(defaults.route_around_ally_cost),
+        route_around_search_budget: reader
+            .optional("RouteAroundSearchBudget")
+            .unwrap_or(defaults.route_around_search_budget),
         idle_ally_cost: reader
             .optional("IdleAllyCost")
             .unwrap_or(defaults.idle_ally_cost),
@@ -260,6 +299,15 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
         replan_urgency_steps: reader
             .optional::<UrgencySteps>("ReplanUrgencySteps")
             .map_or(defaults.replan_urgency_steps, |steps| steps.0),
+        scatter_chain_depth: reader
+            .optional::<ScatterDepth>("ScatterChainDepth")
+            .map_or(defaults.scatter_chain_depth, |depth| depth.0),
+        scatter_all_subcells: reader
+            .optional("ScatterAllSubCells")
+            .unwrap_or(defaults.scatter_all_subcells),
+        pre_scatter_on_contact: reader
+            .optional("PreScatterOnContact")
+            .unwrap_or(defaults.pre_scatter_on_contact),
     };
     for (key, value) in result.positive_costs() {
         if value == 0
@@ -267,6 +315,11 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
         {
             reader.report(field, format!("{key} must be positive"));
         }
+    }
+    if result.route_around_search_budget > 100
+        && let Some(field) = reader.section.fields.get("RouteAroundSearchBudget")
+    {
+        reader.report(field, "RouteAroundSearchBudget must be between 0 and 100");
     }
     if !valid_step_ratio(result.orthogonal_step_cost, result.diagonal_step_cost) {
         for key in ["OrthogonalStepCost", "DiagonalStepCost"] {

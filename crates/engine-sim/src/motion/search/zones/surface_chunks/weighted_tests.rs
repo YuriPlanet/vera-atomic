@@ -6,6 +6,7 @@ use engine_map::{SurfaceCell, SurfaceLink, TerrainCell};
 
 fn ground() -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         height: 0,
         land_type: 0,
         blocked: false,

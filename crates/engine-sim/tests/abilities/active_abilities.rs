@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 const SOURCE: &str =
     include_str!("../../../engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini");
-const ENTITIES: &str = "\n[Locomotor:Track]\nMode=Ground\nSpeed=50\n[Entity:Vehicle]\nLocomotor=Track\nTags=VehicleTypes\n[Entity:Immune]\nTags=VehicleTypes,ChronoImmune\n[Entity:Building]\nTags=VehicleTypes,BuildingTypes\n[Entity:Blocker]\n";
+const ENTITIES: &str = "\n[Locomotor:Track]\nMode=Ground\nSpeed=32\n[Entity:Vehicle]\nLocomotor=Track\nTags=VehicleTypes\n[Entity:Immune]\nTags=VehicleTypes,ChronoImmune\n[Entity:Building]\nTags=VehicleTypes,BuildingTypes\n[Entity:Blocker]\n";
 fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
 }
@@ -31,6 +31,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

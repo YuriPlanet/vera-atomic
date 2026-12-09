@@ -11,7 +11,7 @@ L2 联机在单机主线完成后接入。 [联机路线图](../roadmap.md#cncne
 大厅、房间列表、地图选择与战役菜单由外部 CnCNet 客户端负责。`engine-client/src/app/cncnet/` 解析启动器文件，再用 Atomic 规则与地图初始化仿真。
 
 - L1 接受一个本地人类玩家及可以作为敌方靶子的电脑槽位。网络、战役、观察者和读档请求会得到显式诊断。
-- `spawn.ini` 的 `[Settings] Scenario` 默认为同目录的 `spawnmap.ini`。地图 `[Basic] MaxPlayer` 或 `MaxPlayers` 约束可用起点，缺省为八个。`RA2MD.INI` 提供窗口尺寸和三路音量。`GameSpeed=0/1/2/3..6` 对应客户端 60/30/20/15 TPS，显式 `--tps` 优先。
+- `spawn.ini` 的 `[Settings] Scenario` 默认为同目录的 `spawnmap.ini`。地图 `[Basic] MaxPlayer` 或 `MaxPlayers` 约束可用起点，缺省为八个。`RA2MD.INI` 提供窗口尺寸和三路音量。`GameSpeed=0..1/2/3/4..6` 对应客户端 60/30/20/15 TPS，显式 `--tps` 优先。遇敌逻辑和录像仍以相同的逻辑步推进。
 - `VERA_ASSET_ROOT` 指向本机正版 YR 素材目录。需要商业素材的验收复用现有安装。
 
 ### CnCNet 客户端配置文件设置
@@ -81,14 +81,14 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 ### `F9` 现场包和无头复现
 
-窗口会话从开局在内存记录。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。Replay V53 的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
+窗口会话从开局在内存记录。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。Replay V54 的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
 
 | 文件 | 内容 |
 | :--- | :--- |
 | `screenshot.png` | 当前局内画面。大窗口截图会等比缩小，截图失败时 HUD 和 `state.json` 会记录原因，仍可复验录像。 |
-| `session.vareplay` | 截至现场帧的 Replay V53 |
+| `session.vareplay` | 截至现场帧的 Replay V54 |
 | `runtime.vrules` | 当前已编译规则 |
-| `map.vamap` | 无头复验所需的投影地图 |
+| `map.vamap` | 无头复验所需的 VAMAP V2 投影地图，保存有效坡码与高度 |
 | `spawn.ini`、`spawnmap.ini` | CnCNet 模式下启动时读到的原始字节 |
 | `state.json` | 构建哈希、帧号、状态哈希、规则与地图指纹、镜头与选中单位的移动和占格读数 |
 
@@ -98,7 +98,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify --bundle '<现场包目录>'
 ```
 
-该命令读取目录中的 `runtime.vrules`、`session.vareplay` 和投影地图，独立校验每一帧的状态哈希。原始 `spawnmap.ini` 可用于检查当时的 CnCNet 地图输入。复验使用与现场编码兼容的构建，构建 git 哈希见 `state.json`。
+该命令读取目录中的 `runtime.vrules`、`session.vareplay` 和投影地图，独立校验每一帧的状态哈希。原始 `spawnmap.ini` 可用于检查当时的 CnCNet 地图输入。复验使用与现场编码兼容的构建，构建 git 哈希见 `state.json`。S3-0d 的 Replay V53 与 VAMAP V1 现场包可用其录制构建复验。
 
 ### 统一环境变量
 

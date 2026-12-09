@@ -18,6 +18,7 @@ fn real_impact(lethal: bool) -> Vec<Cue> {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,
@@ -115,6 +116,7 @@ fn committed_impact_flares_merge_using_target_and_projectile_handles() {
             (
                 CellCoord { x: 0, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     height: 0,
                     blocked: false,
                     edges: 15,
@@ -124,6 +126,7 @@ fn committed_impact_flares_merge_using_target_and_projectile_handles() {
             (
                 CellCoord { x: 4, y: 4 },
                 TerrainCell {
+                    ramp: 0,
                     height: 0,
                     blocked: false,
                     edges: 15,
@@ -362,6 +365,7 @@ fn authored_impact_and_configured_effects_survive_fallback_deduplication() {
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 1, y: 1 },
         TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,

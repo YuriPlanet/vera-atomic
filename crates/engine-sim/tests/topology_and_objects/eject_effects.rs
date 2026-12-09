@@ -39,6 +39,7 @@ fn produce_with_locomotor(
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -219,7 +220,7 @@ fn explicit_rally_replaces_authored_offset_for_both_queue_scopes() {
 fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
     let rules = "\
         [Tag:Buff]\n[Entity:Factory]\nAbilities=Build\nBlueprint=yes\nFootprint=Offset(0,0),Offset(-64,-64)\n\
-        [Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Child]\nLocomotor=Track\n\
+        [Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Child]\nLocomotor=Track\n\
         [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(64,64)\nRallyOffset=Offset(-64,-64)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity=Child\n\
         EjectEffect=Eff_PlaceBlueprint(Source),Eff_SetTag(Child,Buff,true),Eff_MoveTo(Child,RallyPoint)\n";
@@ -233,6 +234,7 @@ fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
             (
                 CellCoord { x, y },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,

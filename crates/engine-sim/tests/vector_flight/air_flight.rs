@@ -74,6 +74,7 @@ fn setup_with_fall(
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -312,6 +313,7 @@ fn air_templates_reject_ground_blueprints_and_multicell_footprints() {
             StaticMap::from_cells(vec![(
                 cell(0, 0),
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,

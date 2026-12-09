@@ -18,6 +18,7 @@ fn setup() -> (Sim, Symbols) {
     )
     .unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

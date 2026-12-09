@@ -33,6 +33,7 @@ fn session() -> (SessionHost, [EntityId; 2]) {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

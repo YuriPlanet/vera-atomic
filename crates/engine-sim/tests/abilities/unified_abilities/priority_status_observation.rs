@@ -147,6 +147,7 @@ fn area_priority_adds_template_and_tag_weights_then_uses_distance() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -215,6 +216,7 @@ fn priority_weight_budget_failure_commits_no_partial_results() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -276,6 +278,7 @@ fn equal_priority_and_distance_choose_lowest_handle() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

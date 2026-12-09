@@ -18,8 +18,8 @@ fn position(x: i32) -> Position {
 fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
     let ini = "\
 [Tag:Picked]\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=50\nSpeedByLand=Road(0)\n\
-[Locomotor:Amphibious]\nMode=Ground\nSpeed=50\nSurfaces=Ground|Water\n\
+[Locomotor:Ground]\nMode=Ground\nSpeed=32\nSpeedByLand=Road(0)\n\
+[Locomotor:Amphibious]\nMode=Ground\nSpeed=32\nSurfaces=Ground|Water\n\
 [Entity:Caster]\nAbilities=Cast\n\
 [Entity:Amphibian]\nLocomotor=Amphibious\nTags=Picked\n\
 [Entity:GroundUnit]\nLocomotor=Ground\nTags=Picked\n\
@@ -40,6 +40,7 @@ fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type,
                             height: 0,
                             blocked: false,

@@ -7,13 +7,11 @@ use super::super::error;
 use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
-    CornerArc, InitialAim, LocomotorDef, LocomotorMode, MAX_COLLISION_TAGS, SubCellSlots,
-    VectorMotionDef, slope_speed_resolves,
+    CornerArc, GROUND_SPEED_SCALE, InitialAim, LocomotorDef, LocomotorMode, MAX_AUTHORED_SPEED,
+    MAX_COLLISION_TAGS, SubCellSlots, VECTOR_SPEED_SCALE, VectorMotionDef, slope_speed_resolves,
 };
 use crate::TagId;
 
-const SPEED_SCALE: i64 = 100;
-const MAX_SPEED_RAW: i64 = SPEED_SCALE << 32;
 const MAX_GROUND_TURN_RAW: i64 = 128_i64 << 32;
 const GROUND_TURN_SCALE: i128 = 256;
 
@@ -69,7 +67,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let section = reader.section;
     let mode = reader.optional("Mode");
     let speed_raw = reader.optional::<Fixed>("Speed").map(|v| v.0);
-    let speed = speed_raw.map(|value| value / SPEED_SCALE);
+    let speed_scale = if mode == Some(LocomotorMode::Ground) {
+        GROUND_SPEED_SCALE
+    } else {
+        VECTOR_SPEED_SCALE
+    };
+    let speed = speed_raw.map(|value| value / speed_scale);
     let legacy = reader.optional::<LegacyTrajectory>("Trajectory");
     let height = reader.optional::<Fixed>("Height").map(|v| v.0);
     let flight_time = reader.optional::<u32>("FlightTime").unwrap_or(0);
@@ -155,7 +158,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         }
     }
     let min_speed_raw = reader.optional::<Fixed>("MinSpeed").map_or(0, |v| v.0);
-    let min_speed = min_speed_raw / SPEED_SCALE;
+    let min_speed = min_speed_raw / VECTOR_SPEED_SCALE;
     let acceleration = reader.optional::<Fixed>("Acceleration").map_or(0, |v| v.0);
     let deceleration = reader.optional::<Fixed>("Deceleration").map_or(0, |v| v.0);
     let slowdown_distance = reader
@@ -235,15 +238,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if vector_mode && section.fields.contains_key("SpeedByLand") {
         invalid.push("SpeedByLand requires a ground locomotor");
     }
-    if speed_raw.is_some_and(|v| !(1..=MAX_SPEED_RAW).contains(&v) || v / SPEED_SCALE == 0) {
+    if speed_raw.is_some_and(|v| !(1..=MAX_AUTHORED_SPEED).contains(&v) || v / speed_scale == 0) {
         invalid.push("Speed must be greater than 0, at most 100, and resolve to a positive speed");
-    }
-    if matches!(mode, Some(LocomotorMode::Ground))
-        && speed_by_land.iter().any(|factor| {
-            i128::from(speed.unwrap_or(1_i64 << 32)) * i128::from(*factor) > (1_i128 << 64)
-        })
-    {
-        invalid.push("Speed multiplied by SpeedByLand must not exceed 1 cell per frame");
     }
     if !(0..=(180_i64 << 32)).contains(&angle) {
         invalid.push("MoveWhileTurningAngle must be between 0 and 180 degrees");
@@ -265,7 +261,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if !(0..=MAX_GROUND_TURN_RAW).contains(&ground_turn_raw) {
         invalid.push("ground TurnRate must be between 0 and 128");
     }
-    if !(0..=MAX_SPEED_RAW).contains(&min_speed_raw) {
+    if !(0..=MAX_AUTHORED_SPEED).contains(&min_speed_raw) {
         invalid.push("MinSpeed must be between 0 and 100");
     }
     if acceleration < 0
@@ -297,7 +293,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("Vertical and Raise do not use FlightTime or TurnRate");
     }
-    if min_speed_raw > speed_raw.unwrap_or(MAX_SPEED_RAW) {
+    if min_speed_raw > speed_raw.unwrap_or(MAX_AUTHORED_SPEED) {
         invalid.push("MinSpeed must not exceed Speed");
     }
     if !(0..=(64_i64 << 32)).contains(&scatter)

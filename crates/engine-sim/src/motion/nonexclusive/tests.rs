@@ -21,6 +21,7 @@ fn batch_contacts_use_all_new_cells_and_charge_before_publishing() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -109,6 +110,7 @@ fn nonexclusive_arrival_contacts_every_actual_subcell_in_slot_order() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -180,6 +182,7 @@ fn contact_queries_and_batch_use_surface_node_identity() {
 [Event:Touch]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Score,1)\n";
     let compiled = compile_ini("contact-layers.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

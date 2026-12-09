@@ -1,12 +1,14 @@
 # VERA Atomic 文档总索引
 
-> 规则与回放格式 · **Rules V40 / State Hash V53 / Replay V53** · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> 规则与回放格式 · **Rules V41 / State Hash V54 / Replay V54 / VAMAP V2** · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档按**「Mod 创作者 INI 说明书」**、**「引擎开发与架构参考」**与**「路线图与历史归档」**三层组织；所有配置字段均经源码静态校验，验收记录严格区分**静态编译**、**无头回放 / 规模采样**与**用户窗口手感**三类证据边界。
 
 `scripts/play.ps1` 默认以 Release 启动 `yr-sandbox`，用于原语回归与单点实验。真人遭遇战手测通过 CnCNet 自选图，按两分钟清单验收，异常用 `F9` 导出现场包。 [双轨启动与五步清单](manual/01-quickstart.md#cncnet-自选图手测)
 
 S3-0c 的移动器 INI 采用红警速度和地面 `ROT` 刻度，旧版 Atomic INI 与预设可按同一公式迁移。 [移动器刻度与迁移](manual/03-movement-and-map.md#locomotor-scales)
+
+S3-0e 将搜索闭合策略与拥堵让格参数开放给地图和规则包作者。路线图记录同机等格速的 20,000 实体对照、地面车辆和子格移动回归。 [寻路配置](manual/03-movement-and-map.md) · [S3-0e 验收](roadmap.md#s3-0e-地面寻路与驾驶)
 
 ---
 

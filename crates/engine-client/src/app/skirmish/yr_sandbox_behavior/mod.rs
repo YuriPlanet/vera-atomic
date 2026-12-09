@@ -23,6 +23,7 @@ const PLAYER: HouseId = HouseId(0);
 
 mod ai_tests;
 mod fog_demo_tests;
+mod mixed_formation_demo_tests;
 mod passage_demo_tests;
 mod pathfinding_tests;
 mod retail_tests;

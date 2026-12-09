@@ -159,7 +159,7 @@ impl Sim {
                         cell,
                     })
                 })
-                .map(|terrain| engine_math::terrain_level_z(terrain.height))
+                .map(|terrain| crate::world::entity_view::terrain_height(terrain, position))
                 .expect("validated relocation terrain");
             self.commit_spatial_pose(entity, pose);
             if let Some(lease) = lease {

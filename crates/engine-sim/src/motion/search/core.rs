@@ -91,6 +91,7 @@ pub(super) struct Edge<S> {
 pub(super) trait Graph {
     type State: Copy + Ord;
     fn stamp(&self) -> u32;
+    fn search_closure(&self) -> engine_schema::SearchClosure;
     fn popped(&mut self) {}
     fn visit(&mut self, state: Self::State) -> &mut Visit<Self::State>;
     fn goal(&self, state: Self::State) -> bool;
@@ -113,6 +114,7 @@ pub(super) fn run<G: Graph>(
     mut emit: impl FnMut(G::State, bool),
 ) -> Result<(), SearchFailure> {
     let stamp = graph.stamp();
+    let write_once = graph.search_closure() == engine_schema::SearchClosure::WriteOnce;
     *graph.visit(start) = Visit {
         stamp,
         cost: 0,
@@ -143,7 +145,7 @@ pub(super) fn run<G: Graph>(
         for edge in edges.drain(..) {
             let next_cost = cost.saturating_add(edge.cost);
             let next_visit = graph.visit(edge.state);
-            if next_visit.stamp == stamp && next_cost >= next_visit.cost {
+            if next_visit.stamp == stamp && (write_once || next_cost >= next_visit.cost) {
                 continue;
             }
             *next_visit = Visit {
@@ -166,3 +168,7 @@ pub(super) fn run<G: Graph>(
     }
     Err(SearchFailure::NoPath)
 }
+
+#[cfg(test)]
+#[path = "core_tests.rs"]
+mod tests;
