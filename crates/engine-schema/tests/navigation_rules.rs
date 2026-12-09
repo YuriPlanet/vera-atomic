@@ -13,7 +13,7 @@ fn hash(bytes: &[u8]) -> u64 {
 fn default_navigation_has_exact_v41_bytes() {
     let mut expected = vec![0x56, 0x41, 0, 41];
     expected.extend_from_slice(&[0; 28 * 4]);
-    expected.extend_from_slice(&[0, 0, 0, 1]);
+    expected.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
     expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
@@ -22,11 +22,16 @@ fn default_navigation_has_exact_v41_bytes() {
     expected.extend_from_slice(&[1, 0, 0, 0]);
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [0_u32, 3, 999, 7, 0] {
+    for value in [0_u32, 3, 999] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
+    expected.extend_from_slice(&25_u16.to_le_bytes()); // route-around budget percentage
+    for value in [7_u32, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
     expected.extend_from_slice(&[0, 1, 2]);
+    expected.extend_from_slice(&[2, 1, 1]); // scatter depth, shared slots, pre-contact
     expected.extend_from_slice(&[0; 8]); // B surface span and link tables
     expected.extend_from_slice(&[0, 0, 1, 0]); // default fog configuration
     for text in ["", "[Pathfinding]\nPassageRules=\n"] {
@@ -305,7 +310,7 @@ fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
     let rules = compile_ini("surfaces", "[SurfaceSpan:Bridge]\nSurfaceId=7\nFrom=1,2\nTo=3,4\nHeight=6\nLandType=Road\n[SurfaceLink:Entry]\nFrom=0,2,0\nTo=1,2,7\nEntryDirections=E,SE\n").unwrap().rules;
     let mut bytes = vec![0x56, 0x41, 0, 41];
     bytes.extend_from_slice(&[0; 28 * 4]);
-    bytes.extend_from_slice(&[0, 0, 0, 1]);
+    bytes.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend_from_slice(&6_u16.to_le_bytes());
     bytes.extend_from_slice(&3_u16.to_le_bytes());
@@ -314,11 +319,16 @@ fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
     bytes.extend_from_slice(&[1, 0, 0, 0]);
     bytes.extend_from_slice(&8_u16.to_le_bytes());
     bytes.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [0_u32, 3, 999, 7, 0] {
+    for value in [0_u32, 3, 999] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&25_u16.to_le_bytes()); // route-around budget percentage
+    for value in [7_u32, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&10_u16.to_le_bytes());
     bytes.extend_from_slice(&[0, 1, 2]);
+    bytes.extend_from_slice(&[2, 1, 1]); // scatter depth, shared slots, pre-contact
     bytes.extend_from_slice(&1_u32.to_le_bytes()); // one surface span
     bytes.extend_from_slice(&7_u16.to_le_bytes());
     for value in [1_i32, 2, 3, 4] {

@@ -1,17 +1,21 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54**（S3-0e） · 更新于 2026 年 12 月 9 日。
+> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54 / VAMAP V2**（S3-0e） · 更新于 2026 年 12 月 9 日。
 
 ## S3-0e 地面寻路与驾驶
 
 - CnCNet `GameSpeed=2` 以 30 TPS 推进客户端墙钟。地面 `Speed=6` 的基准速度为 0.09375 格/逻辑帧，平地巡航约为 2.81 格/秒。VXL 阴影与 SHP 地面遮罩使用同样的深度偏置。
 - 路线平滑受统一预算限制。斜向直角可折成两条正交步，局部绕远可在逐步验证后直连。编队正常移动的同盟友军不附加默认步价，静止、拥堵和重规划分别使用 INI 的明确权重。靠后的车辆可申领先前车辆在本帧已离开的格。
+- `WriteOnce` 默认在首次发现时确定来路，`Exact` 保留松弛。多格建筑封闭峡谷时，两种策略都可在高层结构连通性检查后拒绝目标，格级 A* 展开为零。移除建筑后恢复可达。最高拥堵等级的 `WriteOnce` 绕行额度由 `RouteAroundSearchBudget` 配置。
 - 进行中的格内弧线可接收新目标并完成当前曲线。正常转向和短时堵塞按 `Deceleration` 消耗上一帧的速度比例。遭遇战示例以 INI 为主战坦克配置即时响应，为重型车保留加减速，并为步兵配置三个子槽。
+- 双拐与连续 S 弯验证同表面弧线可在当帧剩余路程内接续。宽松角模式的共享子格直连检查侧格并保持已租用的帧末位置。闲置友军可按配置连锁让格，显式移除、冲量及可判定致死的接触可提前触发避让。车身微晃和炮塔归位仅由客户端采样，测试对照了仿真哈希。
 - 纯 INI 纵队的五辆车各行驶 12 格，末车含命令帧在第 52 帧抵达。旧双格租约在相同固定格速与槽位顺序下的理论最短用时为 60 帧。步坦混编和 S 弯中改令各有独立回归。
 - 地面在连续坡面上逐步采样定点高度，静态地形槽仍为 8 字节。格内与双格弧线都验证了坡面高度。客户端用当前位置处的坡面法线驱动车身、炮塔和投影阴影。向量飞行的碰撞扫描仍按格内平面判定，最终地面落位采样坡面。纯 INI 覆盖、坡码快照和录像一起验证。
-- 两套 500 帧 Replay V54 黄金录像末帧为 `5e7561e1379b87b3`（`movement-lifecycle`）与 `5889444c9ad07462`（`combat`）。
-- Windows 与 Linux 的混战、迷雾用例各跑 32 玩家 × 20,000 实体 × 500 帧。1、4、8 worker、观察开关、串行对照与 `RuntimeRules` 的 52 组哈希流均按场景逐帧一致，末帧为 `ab2660133a974444` 和 `d1089b368afa85c9`。两套 500 帧黄金在双平台与三种 worker 配置上的 12 份录像逐字节相同。 [规模产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48235821216)
+- 两套 500 帧 Replay V54 黄金录像末帧为 `6168e97dc47f9265`（`movement-lifecycle`）与 `b7255a96c1fe1f12`（`combat`）。
+- 规模门禁在 Windows 与 Linux 各跑 32 玩家 × 20,000 实体 × 500 帧的混战与迷雾。按场景逐帧比较 1、4、8 worker、观察开关、串行对照与 `RuntimeRules` 的 52 组哈希流，固定末帧为 `1e66db45e4c2c028` 和 `5c43a5a1016e5e8d`。同时逐字节校验双平台、三种 worker 配置的 12 份黄金录像。 [双平台规模验收](https://github.com/YuriPlanet/vera-atomic/pull/110)
+- 0.78125 格/帧的等速混战对照中，S3-0d 展开约 750 万节点。S3-0e 初版展开约 4,154 万节点，其中 96.1% 来自未产出路径的最高紧迫度预算耗尽请求。只启用 `WriteOnce` 约为 3,612 万节点，步进 P95 仍约为 36 ms。八分之一的绕行额度未通过持续堵路回归，默认四分之一通过。终版原生同一混战用例展开约 512 万节点、检查约 4,214 万次格代价、4,064 次穿门。 [等速 A/B 和双平台结果](https://github.com/YuriPlanet/vera-atomic/pull/110)
 - 只读参考 `vera-mod-base` 的 `src/sim/pathfinding/path_smooth.rs`、`src/sim/movement/track_speed.rs` 与 `src/sim/movement/locomotor_owner.rs` 确认路线压缩、驾驶速度和占位边界。`src/util/lepton.rs` 和 `src/map/corner_heights.rs` 提供坡度采样与角高参考。`src/app/presentation/instances/units.rs`、`src/render/vxl_shadow.rs` 和 `src/render/draw_state.rs` 提供姿态与地面遮罩的表现参考。Atomic 使用解析定点几何计算地表高度，以同一坡面梯度驱动车体和阴影。 [驾驶与坡度配置](manual/03-movement-and-map.md) · [实机检查](manual/01-quickstart.md#cncnet-自选图手测)
+- 追加部分只读核对 `vera-mod-base` 的 `src/sim/pathfinding/core.rs` 首访记录、`src/sim/movement/track_process.rs` 与 `src/sim/movement/track_host.rs` 的弯道预算，以及 `src/sim/movement/scatter.rs` 和 `src/sim/movement/scatter_cell.rs` 的让道行为。车身与炮塔表现核对 `src/app/presentation/render_pose.rs`、`src/render/vxl_raster.rs` 和 `src/sim/movement/turret.rs`，Atomic 用客户端配置实现摇摆与空闲归位。 [地面寻路参数](manual/03-movement-and-map.md#2-全局寻路配置-pathfinding) · [车身表现参数](manual/06-visuals-audio-ui.md)
 
 ## S3-0d 地面载具位移与朝向
 

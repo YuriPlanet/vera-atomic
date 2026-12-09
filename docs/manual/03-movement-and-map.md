@@ -63,6 +63,7 @@ DownhillSpeedFactor=1.2
 | `OrthogonalStepCost` | `1000` | 正整数，正交移动一步的基准权重 |
 | `DiagonalStepCost` | `1004` | `[Orthogonal, 2×Orthogonal]`。默认 `1004` 保持低对角惩罚（贴原版斜切）；填 `1414` 按真实几何距离选路 |
 | `Heuristic` | `Euclidean` | `Euclidean` 用整数欧氏距离偏向目标，低对角步价下偏重路径几何。`Octile` 按配置的正交与斜向步价估计 |
+| `SearchClosure` | `WriteOnce` | 初次发现一个搜索状态时锁定步价和来路。`Exact` 允许用较低步价重新访问同一状态，需要按步价寻找最短路时可与 `Heuristic=Octile` 搭配 |
 | `DirectionTiebreak` | `yes` | 以固定的八方向次序解决同分展开 |
 | `TurnCost` | `0` | `u32`。从上一步改变格网方向时加价，`0` 关闭 |
 | `PathSmoothing` | `Octile` | `Octile` 在工作预算内折叠直向和斜向直角，再尝试直连可缩短的非单调绕弯。`DirectRay` 可用通过地形和占位验证的任意角度直线 |
@@ -77,11 +78,15 @@ DownhillSpeedFactor=1.2
 | `MovingAllyCost` | `0` | 非负附加权重，前瞻未堵的移动友军 |
 | `JammedAllyCost` | `3` | 正附加权重，前瞻发现堵链或中度重规划等级下的移动友军 |
 | `RouteAroundAllyCost` | `999` | 正附加权重，最高重规划等级或无法让开的友军 |
+| `RouteAroundSearchBudget` | `25` | `0..=100`。普通排他式地面 `WriteOnce` 搜索遇到最高档友军加价时，优先绕行可使用的请求预算百分比。耗尽后用余量按普通拥堵代价重试。`0` 或 `100` 使用一次完整预算的优先绕行 |
 | `IdleAllyCost` | `7` | 正附加权重，可让格的静止友军 |
 | `EnemyOccupiedCost` | `20` | 正整数倍数，可作为绕路代价的非友军占格 |
 | `BlockedNeighborPenalty` | `0` | 非负附加权重，邻居存在硬阻地面单位时的追加惩罚 |
 | `JamLookaheadHops` | `10` | `u16`，友军拥堵链前瞻跳数（`0` 保守按拥堵处理） |
 | `ReplanUrgencySteps` | `0,1,2` | 3 个严格递增阈值（首项须为 `0`），把重规划次数映射为 urgency `0 / 1 / 2` |
+| `ScatterChainDepth` | `2` | `u8`，闲置友军连锁让格的最大深度。`0` 关闭连锁 |
+| `ScatterAllSubCells` | `true` | 整格移动者可请求同格所有符合条件的共享子格友军让道 |
+| `PreScatterOnContact` | `true` | 启用基于通行规则和可预判接触效果的接触前躲避 |
 | `PassageRules` | 规则列表 | 见第 4 节通用动态通行规则表 |
 | `OutsidePlayableTag` | `Tag` 名 | 持有该标签的实体可进入地图可玩边界外的已著地形 |
 | `FollowingTrailMultiplier` | `0` | `u32`；`>1` 时在 worker 私有表中放大前方同层友军已规划步边代价 |

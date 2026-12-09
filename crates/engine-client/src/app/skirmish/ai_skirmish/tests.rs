@@ -706,7 +706,7 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.last().unwrap()
     );
     // Includes opposing scouts; this digest uses the V54 state-hash domain.
-    assert_eq!(digest, 0x4107_88a8_27df_a3f0);
+    assert_eq!(digest, 0xaf25_0673_5503_4592);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(
