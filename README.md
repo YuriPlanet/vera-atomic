@@ -6,6 +6,8 @@ VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**�
 
 > **规则与回放格式** · **Rules V42 / State Hash V55 / Replay V55 / .vrules V2 / VAMAP V2** · [S3-0g 盟苏基础遭遇战](docs/roadmap.md#s3-0g-盟苏基础遭遇战) · [移动器刻度](docs/manual/03-movement-and-map.md#locomotor-scales) · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
 
+旧版 Atomic 产物用生成时的构建复验，新内容按当前原生 INI、接口和格式开发。 [当前版本合同](AGENTS.md#仿真与确定性)
+
 ---
 
 ## 当前能力一览
