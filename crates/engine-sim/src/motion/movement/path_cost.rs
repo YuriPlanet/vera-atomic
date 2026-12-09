@@ -46,6 +46,63 @@ impl Sim {
             == self.house_setup[self.entities.owners[b.slot as usize].0 as usize].alliance
     }
 
+    /// Check whether a smoothing candidate contains only advancing, unjammed allies.
+    pub(super) fn smoothing_occupancy_allowed(
+        &self,
+        context: &PathCostContext<'_>,
+        node: engine_map::SurfaceNode,
+        remaining: &mut usize,
+        checks: &mut usize,
+    ) -> Result<bool, SearchFailure> {
+        for &target in self.nonexclusive.entries(node) {
+            if target != context.mover && context.excluded.binary_search(&target).is_err() {
+                spend(remaining, checks)?;
+                return Ok(false);
+            }
+        }
+        for target in self.movement.occupants_node(node).into_iter().flatten() {
+            if target == context.mover || context.excluded.binary_search(&target).is_ok() {
+                continue;
+            }
+            spend(remaining, checks)?;
+            if !self.rules.pathfinding.passage_rules.is_empty()
+                || !self.is_alive_slot(target)
+                || !self.allied(context.mover, target)
+                || !self.can_relocate_topology(target)
+            {
+                return Ok(false);
+            }
+            let Some(id) = self.effective_ground_locomotor(target).ok().flatten() else {
+                return Ok(false);
+            };
+            let locomotor = &self.rules.locomotors[id.0 as usize];
+            let unit = self.movement.units.get(target.slot);
+            let moving = self.movement.active.contains(target.slot as usize)
+                && unit.is_some_and(|unit| {
+                    !unit.surface_paused
+                        && (!unit.combat_paused || unit.reserved.is_some())
+                        && (unit.reserved.is_some()
+                            || !unit.path.is_empty()
+                            || unit.request.is_some())
+                });
+            let before = *remaining;
+            let factor = self.combined_modifier_bounded(
+                target,
+                engine_schema::ModifierKind::MoveSpeed,
+                remaining,
+            );
+            *checks += before - *remaining;
+            let factor = factor.map_err(|_| SearchFailure::Budget)?;
+            if !moving
+                || !can_advance(locomotor, unit, moving, factor)
+                || self.moving_ally_jammed(context.mover, target, remaining, checks)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn moving_ally_jammed(
         &self,
         mover: SlotHandle,
@@ -59,7 +116,10 @@ impl Sim {
             let Some(unit) = self.movement.units.get(current.slot) else {
                 return Ok(true);
             };
-            if !self.movement.active.contains(current.slot as usize) || unit.surface_paused {
+            if !self.movement.active.contains(current.slot as usize)
+                || unit.surface_paused
+                || (unit.combat_paused && unit.reserved.is_none())
+            {
                 return Ok(true);
             }
             let position = self.entities.positions[current.slot as usize];

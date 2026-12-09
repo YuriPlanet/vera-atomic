@@ -110,6 +110,11 @@ impl Finishing<'_, '_> {
             start,
             mode,
             &mut work_budget,
+            (
+                self.sim.rules.pathfinding.orthogonal_step_cost,
+                self.sim.rules.pathfinding.diagonal_step_cost,
+                self.sim.rules.pathfinding.turn_cost,
+            ),
             |from, to| {
                 let (from, to) = (
                     SurfaceNode {
@@ -130,7 +135,7 @@ impl Finishing<'_, '_> {
                         &|node| self.sim.surface_enabled(node),
                     )
                 {
-                    return false;
+                    return None;
                 }
                 if from.cell.x != to.cell.x
                     && from.cell.y != to.cell.y
@@ -155,35 +160,33 @@ impl Finishing<'_, '_> {
                                 self.checks,
                             ),
                             Ok(Some(_))
-                        ) || (!self.job.nonexclusive
-                            && self
-                                .sim
-                                .movement
-                                .occupants_node(SurfaceNode { cell, surface })
-                                .into_iter()
-                                .flatten()
-                                .any(|actor| actor != self.job.entity))
-                        {
-                            return false;
+                        ) || !matches!(
+                            self.sim.smoothing_occupancy_allowed(
+                                self.context,
+                                SurfaceNode { cell, surface },
+                                self.remaining,
+                                self.checks,
+                            ),
+                            Ok(true)
+                        ) {
+                            return None;
                         }
                     }
                 }
-                if !self.job.nonexclusive
-                    && self
-                        .sim
-                        .movement
-                        .occupants_node(to)
-                        .into_iter()
-                        .flatten()
-                        .any(|actor| actor != self.job.entity)
-                {
-                    return false;
+                if !matches!(
+                    self.sim.smoothing_occupancy_allowed(
+                        self.context,
+                        to,
+                        self.remaining,
+                        self.checks,
+                    ),
+                    Ok(true)
+                ) {
+                    return None;
                 }
                 let index = map.node_index(to).expect("crossing destination").as_usize();
                 let value = if let Some(value) = self.cache.get(index) {
-                    let Some(left) = self.remaining.checked_sub(1) else {
-                        return false;
-                    };
+                    let left = self.remaining.checked_sub(1)?;
                     *self.remaining = left;
                     *self.checks += 1;
                     *self.hits += 1;
@@ -193,15 +196,38 @@ impl Finishing<'_, '_> {
                         self.sim
                             .path_cell_cost_node(self.context, to, self.remaining, self.checks)
                     else {
-                        return false;
+                        return None;
                     };
                     self.cache.insert(index, value);
                     value
                 };
-                threat::add(
-                    value,
-                    threat::cost(self.sim, self.snapshot, self.job, to.cell),
-                ) == Some((0, 0))
+                if threat::cost(self.sim, self.snapshot, self.job, to.cell) != 0 {
+                    return None;
+                }
+                let (base, penalty) = value?;
+                if penalty != 0 {
+                    return None;
+                }
+                if base == 0 {
+                    return Some(0);
+                }
+                let moving_cost = u64::from(self.sim.rules.pathfinding.moving_ally_cost)
+                    .saturating_mul(u64::from(self.sim.rules.pathfinding.orthogonal_step_cost));
+                let occupied = self
+                    .sim
+                    .movement
+                    .occupants_node(to)
+                    .into_iter()
+                    .flatten()
+                    .any(|actor| {
+                        actor != self.job.entity
+                            && self.context.excluded.binary_search(&actor).is_err()
+                    });
+                (self.context.urgency == 0
+                    && occupied
+                    && self.sim.rules.pathfinding.passage_rules.is_empty()
+                    && base == moving_cost)
+                    .then_some(base)
             },
             path,
         );
@@ -209,3 +235,7 @@ impl Finishing<'_, '_> {
         cap - work_budget
     }
 }
+
+#[cfg(test)]
+#[path = "smoothing_tests.rs"]
+mod tests;
