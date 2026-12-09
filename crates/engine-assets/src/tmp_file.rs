@@ -102,18 +102,19 @@ impl TmpFile {
             })
             .collect()
     }
-    /// Pristine GetSubtileDimensions heights without decoding image planes.
-    /// Native 0x547150 returns header height + stored Y - extra Y when bit 0
-    /// is set; sparse slots use header height. Consumers apply subtile modulo
-    /// to this type-owned table. No canvas union or extra bottom participates.
+    /// Read pristine subtile heights without decoding image planes.
+    /// When flag bit 0 is set, height is header height + stored Y - extra Y;
+    /// otherwise, including sparse slots, it is the header height. Consumers
+    /// apply subtile modulo to this table; canvas union and extra bottom are
+    /// excluded.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn draw_heights_from_bytes(data: &[u8]) -> Result<Vec<i32>, AssetError> {
         Self::pristine_header_fields_from_bytes(data)
             .map(|rows| rows.into_iter().map(|row| row.0).collect())
     }
 
-    /// Native547150 dimensions and5471F0 damaged-data gate share the pristine
-    /// subimage table. Read both without decoding color/depth planes.
+    /// Read each pristine subimage height and flag bit 2 from the offset table
+    /// without decoding color or depth planes. An empty slot has flag false.
     pub fn pristine_header_fields_from_bytes(data: &[u8]) -> Result<Vec<(i32, bool)>, AssetError> {
         let invalid = || AssetError::InvalidTmpFile {
             reason: "Invalid TMP header/offset table for native draw dimensions".to_owned(),
@@ -355,16 +356,10 @@ impl TmpFile {
             rgba.push(color.b);
             // Inside the diamond, palette index 0 is a valid color — render opaque.
             // Outside the diamond, index 0 means transparent background. Every
-            // other index is opaque: no palette entry is a colour key
-            // (ConvertClass 0x0048E740 -> 0x004BBB00 and LightConvertClass
-            // 0x00556090 convert every entry by its colour).
+            // other index is opaque: no palette entry is a color key.
             //
-            // The index-0 decision must NOT consult the palette's alpha: retail
-            // palettes carry no alpha at all — in gamemd, transparency is the
-            // BLITTER skipping index 0, never a palette property. The loaders
-            // match the retail bytes (index 0 opaque), so gating this on
-            // `color.a == 0` silently turned every out-of-diamond corner into
-            // an opaque palette-0 (blue) triangle on every tile of every map.
+            // Decide index-0 transparency from tile geometry, not palette
+            // alpha: palette entries are opaque and carry no source alpha.
             if idx == 0 {
                 let inside = is_inside_diamond(
                     (i as u32) % tile.pixel_width,

@@ -75,14 +75,14 @@ pub struct VxlVoxel {
 pub struct VxlLimb {
     /// Limb name from the section header (null-terminated, up to 16 chars).
     pub name: String,
-    /// Literal scale factor. Native 5F823E applies limb zero's value across
-    /// the whole HVA animation, including other sections' translations.
+    /// Literal scale factor. Limb zero's value applies across the whole HVA
+    /// animation, including other sections' translations.
     pub scale: f32,
     /// Axis-aligned bounding box: [min_x, min_y, min_z, max_x, max_y, max_z].
     pub bounds: [f32; 6],
     /// Tailer matrix (3×4, row-major, 12 floats), retained as source data.
-    /// Ordinary native 706ED0 bypasses it when no HVA is present; legacy
-    /// preview/shadow preparation has its separately documented behavior.
+    /// Ordinary drawing bypasses it when no HVA is present; preview and
+    /// shadow preparation have their separately documented behavior.
     pub transform: [f32; 12],
     /// Grid width in voxels.
     pub size_x: u8,

@@ -6,12 +6,8 @@ use super::*;
 
 /// PIN — index 0 is transparent by BLITTER contract, not palette content.
 ///
-/// Retail palettes carry no alpha; the loaders preserve that (index 0
-/// opaque in the `Palette`). gamemd's transparent SHP blitters skip
-/// index-0 pixels unconditionally, so frame conversion must key on the
-/// INDEX. When this keyed on `color.a` instead, every sprite in the game
-/// grew an opaque palette-0 (blue) box the moment palette loading went
-/// byte-faithful — invisible to the whole suite until a live run.
+/// Palettes carry no alpha and every `Palette` entry is opaque. Transparent
+/// SHP conversion keys on source index 0 regardless of the palette color.
 #[test]
 fn frame_to_rgba_bakes_index_zero_transparent_even_when_palette_has_no_alpha() {
     let shp = ShpFile::from_bytes(&make_test_shp_raw()).expect("parse");
@@ -223,10 +219,8 @@ fn gsi_02_13_frame_to_rgba_uses_native_shifted_palette_channels() {
     assert_eq!(rgba[15], 0); // A (transparent)
 }
 
-/// BlitTransXlat<unsigned short>::BlitForward `0x004912B0` and
-/// RLEBlitTransXlat<unsigned short>::Blit `0x004960A0` skip only source
-/// index 0 and write the converter entry for every other index; no entry
-/// is keyed. A raw 63,0,63 palette entry draws as its colour.
+/// Transparent frame conversion keys only source index 0, not the palette
+/// color. A raw 63,0,63 entry at a nonzero index draws opaque.
 #[test]
 fn a_raw_magenta_palette_entry_draws_opaque() {
     let shp = ShpFile::from_bytes(&make_test_shp_raw()).expect("parse");

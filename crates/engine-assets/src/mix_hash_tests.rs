@@ -12,8 +12,7 @@ fn test_crc32_known_value() {
 
 #[test]
 fn crc_engine_matches_native_execution() {
-    // 0x004A1DE0 executed under the Unicorn runner (tools/native_oracle.py)
-    // for the two section names the options/RMG readers hash.
+    // Padded CRC-32 vectors for two mixed-case byte strings; no case folding.
     assert_eq!(crc_engine(b"Network"), 0x70CA_A741);
     assert_eq!(crc_engine(b"RandomMap"), 0x1597_B573);
 }

@@ -4,8 +4,8 @@
 
 //! Flat unit lighting pages, adapted from VERA20K's native execution vectors.
 //!
-//! From VERA20K commit `2b49b6823e1c627791533f2c183bc63c14ee5458`, using
-//! `tools/voxel_oracle/lighting.json` at https://github.com/YuriPlanet/vera20k.
+//! From VERA20K commit `2b49b6823e1c627791533f2c183bc63c14ee5458` at
+//! https://github.com/YuriPlanet/vera20k.
 //! To rebuild, sort `cases` by `(step, mode)` and concatenate the decoded
 //! hexadecimal `pages` of each case. The 16,384 bytes map normal indices to
 //! lighting pages across 32 flat facings and modes 2 and 4. Unwritten normal

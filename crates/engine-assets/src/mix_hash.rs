@@ -67,9 +67,8 @@ pub fn mix_hash(name: &str) -> i32 {
     crc_engine(&upper) as i32
 }
 
-/// `CRCEngine::operator()` @ `0x004A1DE0` over raw bytes: CRC-32 of the
-/// Westwood-padded data, no case folding. INI section lookups hash names
-/// with it; MIX IDs are this over the uppercased filename.
+/// Compute CRC-32 over padded raw bytes without case folding. MIX IDs use
+/// this operation on the ASCII-uppercased filename; padding is described below.
 pub fn crc_engine(data: &[u8]) -> u32 {
     crc32(&westwood_pad(data))
 }

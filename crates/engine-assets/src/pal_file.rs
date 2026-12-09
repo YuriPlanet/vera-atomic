@@ -2,26 +2,15 @@
 // Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Parser for RA2 .pal palette files, and the one owner of gamemd's palette
-//! conversion.
+//! Parser and component conversion for RA2 .pal palette files.
 //!
 //! A .pal file is exactly 768 bytes: 256 entries of 3 bytes each (R, G, B).
 //! Color values are in the VGA 6-bit range (0–63).
 //!
 //! ## One conversion
-//! Every gamemd palette load stores each component as `raw << 2` (63 becomes
-//! 252) and nothing else: Init_Game `0x0052BA60` (ANIM, PALETTE, UNITSNO,
-//! CAMEO, MOUSEPAL, GRFXTXT, TEMPERAT), Init_Theater `0x005349C0` (the
-//! theater palette and UNIT%s.PAL), Read_Theater_TileSets_INI (ISO%s.PAL, loop
-//! at `0x005454DB`), the startup splash `0x005312A0` (GLSMD.PAL) and
-//! ConvertClass__BuildFromPaletteFile `0x0072ADE0`, which loads the shell,
-//! loading-screen, sidebar and score palettes.
-//! `tools/sidebar_oracle/palette.json` executes that last loop for every byte
-//! value. The draw tables built from the
-//! result, ConvertClass (`0x0048E740`, rows `0x004BBB00`) and
-//! LightConvertClass::UpdateColors (`0x00556090`), convert each entry by its
-//! colour and key none. [`Palette::from_bytes`] is that conversion for every
-//! caller, in-game and UI alike.
+//! [`Palette::from_bytes`] converts each component as `raw << 2` (63 becomes
+//! 252), without replicating low bits. All 256 entries retain their converted
+//! RGB values and are opaque; no color value acts as a transparency key.
 //!
 //! ## House Color Remapping
 //! Palette indices 16–31 (16 entries) are reserved for "house colors" — the player's
@@ -30,12 +19,9 @@
 //!
 //! ## Index 0
 //! Palettes carry no transparency: every entry is opaque. The ordinary SHP
-//! draw skips index 0 by index, never by palette content: BlitTransXlat
-//! `0x004912B0` and RLEBlitTransXlat `0x004960A0`, which
-//! ConvertClass::Select_Blitter `0x00490B90` and Select_RLE_Blitter
-//! `0x00490E50` pick for flags such as 0 and 0x400 (`ShpFile::frame_to_rgba`).
-//! Other blitters differ: BlitPlainXlat `0x004924C0`, picked by flag 0x20 for
-//! an uncompressed frame, draws index 0.
+//! conversion in [`crate::shp_file::ShpFile::frame_to_rgba`] treats source
+//! index 0 as transparent, regardless of its palette color. Other draw modes
+//! can instead render index 0; transparency is a property of the operation.
 //!
 //! ## Dependency rules
 //! - Part of assets/ — no dependencies on game modules.
@@ -84,7 +70,7 @@ impl Color {
     }
 }
 
-/// A 256-color palette in gamemd's converted 8-bit form.
+/// A 256-color palette with converted 8-bit components.
 ///
 /// Every entry is opaque (see the module notes on index 0). Indices 16–31 are
 /// house colors that can be remapped per player.
@@ -94,8 +80,7 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Convert a .pal file the way every gamemd palette load does (module
-    /// notes): each 6-bit component becomes `raw << 2`.
+    /// Convert each 6-bit .pal component to 8-bit form as `raw << 2`.
     ///
     /// Input must be exactly 768 bytes (256 colors * 3 bytes RGB).
     pub fn from_bytes(data: &[u8]) -> Result<Self, AssetError> {
@@ -112,7 +97,7 @@ impl Palette {
     }
 
     /// A palette of 8-bit colours a caller computed itself instead of reading a
-    /// file, such as Init_Theater's ramp for a missing theater palette.
+    /// file, such as a fallback ramp for a missing theater palette.
     pub fn from_rgb(mut rgb: impl FnMut(u8) -> [u8; 3]) -> Self {
         Self {
             colors: std::array::from_fn(|index| {
