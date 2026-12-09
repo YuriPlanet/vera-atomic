@@ -179,6 +179,9 @@ where
     fn stamp(&self) -> u32 {
         self.stamp
     }
+    fn search_closure(&self) -> engine_schema::SearchClosure {
+        self.config.search_closure
+    }
     fn visit(&mut self, state: State) -> &mut Visit<State> {
         let index = self
             .map

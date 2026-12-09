@@ -202,6 +202,7 @@ impl Sim {
         neighbor_only: bool,
         remaining: &mut usize,
         checks: &mut usize,
+        premium: Option<&std::cell::Cell<bool>>,
     ) -> Result<Option<u64>, SearchFailure> {
         spend(remaining, checks)?;
         let mut authored_occupants = None;
@@ -298,6 +299,7 @@ impl Sim {
             }
         }
         let mut cost = 0;
+        let mut ordinary_cost = 0;
         let mut has_enemy = false;
         let mut visited = false;
         for target in occupants.into_iter().flatten() {
@@ -318,7 +320,7 @@ impl Sim {
                 has_enemy = true;
                 continue;
             }
-            let Some(target_cost) = self.allied_occupancy_cost(
+            let Some((target_cost, ordinary_target_cost)) = self.allied_occupancy_cost(
                 context,
                 node,
                 target,
@@ -330,6 +332,7 @@ impl Sim {
                 return Ok(None);
             };
             cost = cost.max(target_cost);
+            ordinary_cost = ordinary_cost.max(ordinary_target_cost);
         }
         if has_enemy {
             // A movable hostile may vacate, but admission still requires a lease.
@@ -366,6 +369,13 @@ impl Sim {
                 }
             }
             cost = cost.max(u64::from(self.rules.pathfinding.enemy_occupied_cost));
+            ordinary_cost =
+                ordinary_cost.max(u64::from(self.rules.pathfinding.enemy_occupied_cost));
+        }
+        if cost > ordinary_cost
+            && let Some(premium) = premium
+        {
+            premium.set(true);
         }
         Ok(Some(cost.saturating_add(authored_cost)))
     }
@@ -378,7 +388,7 @@ impl Sim {
         neighbor_only: bool,
         remaining: &mut usize,
         checks: &mut usize,
-    ) -> Result<Option<u64>, SearchFailure> {
+    ) -> Result<Option<(u64, u64)>, SearchFailure> {
         if !self.is_alive_slot(target) {
             return Ok(None);
         }
@@ -407,7 +417,7 @@ impl Sim {
         }
         if moving {
             if neighbor_only {
-                return Ok(Some(0));
+                return Ok(Some((0, 0)));
             }
             let cost = match context.urgency {
                 0 if self.moving_ally_jammed(context.mover, target, remaining, checks)? => {
@@ -417,7 +427,12 @@ impl Sim {
                 1 => config.jammed_ally_cost,
                 _ => config.route_around_ally_cost,
             };
-            return Ok(Some(u64::from(cost)));
+            let ordinary = if context.urgency >= 2 {
+                config.jammed_ally_cost
+            } else {
+                cost
+            };
+            return Ok(Some((u64::from(cost), u64::from(ordinary))));
         }
         let cost = if context.urgency >= 2 {
             config.idle_ally_cost.max(config.route_around_ally_cost)
@@ -427,7 +442,7 @@ impl Sim {
         Ok(
             ((node.surface.0 != 0 || !self.movement.occupancy.is_footprint(node.cell))
                 && self.can_relocate_topology(target))
-            .then_some(u64::from(cost)),
+            .then_some((u64::from(cost), u64::from(config.idle_ally_cost))),
         )
     }
 
@@ -482,7 +497,7 @@ impl Sim {
             return Ok(false);
         }
         Ok(self
-            .occupancy_cost_node(context, node, true, remaining, checks)?
+            .occupancy_cost_node(context, node, true, remaining, checks, None)?
             .is_none())
     }
 
@@ -511,6 +526,17 @@ impl Sim {
         remaining: &mut usize,
         checks: &mut usize,
     ) -> Result<Option<(u64, u64)>, SearchFailure> {
+        self.path_cell_cost_node_with_premium(context, node, remaining, checks, None)
+    }
+
+    pub(super) fn path_cell_cost_node_with_premium(
+        &self,
+        context: &PathCostContext<'_>,
+        node: engine_map::SurfaceNode,
+        remaining: &mut usize,
+        checks: &mut usize,
+        premium: Option<&std::cell::Cell<bool>>,
+    ) -> Result<Option<(u64, u64)>, SearchFailure> {
         if self
             .map
             .as_ref()
@@ -520,7 +546,9 @@ impl Sim {
             return Ok(None);
         }
         let cell = node.cell;
-        let Some(cost) = self.occupancy_cost_node(context, node, false, remaining, checks)? else {
+        let Some(cost) =
+            self.occupancy_cost_node(context, node, false, remaining, checks, premium)?
+        else {
             return Ok(None);
         };
         let mut blocked = 0_u64;
@@ -572,7 +600,7 @@ impl Sim {
                 }
                 if has_mobile
                     && self
-                        .occupancy_cost_node(context, neighbor_node, true, remaining, checks)?
+                        .occupancy_cost_node(context, neighbor_node, true, remaining, checks, None)?
                         .is_none()
                 {
                     blocked = 1;

@@ -33,6 +33,7 @@ fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8]
 fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<CornerArc>(3, |_, _| {});
     check_variants::<super::super::Heuristic>(2, |_, _| {});
+    check_variants::<super::super::SearchClosure>(2, |_, _| {});
     check_variants::<super::super::PathSmoothing>(2, |_, _| {});
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
     check_variants::<AreaShape>(5, |_, _| {});

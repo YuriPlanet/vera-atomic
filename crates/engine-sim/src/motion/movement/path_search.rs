@@ -68,10 +68,11 @@ fn cached_cost(
     context: &path_cost::PathCostContext<'_>,
     cell: CellCoord,
     remaining: &mut usize,
-    checks: &mut usize,
-    hits: &std::cell::Cell<usize>,
+    stats: (&mut usize, &std::cell::Cell<usize>),
     cache: &mut PathCostCache,
+    premium: Option<&std::cell::Cell<bool>>,
 ) -> Result<Option<(u64, u64)>, SearchFailure> {
+    let (checks, hits) = stats;
     let Some(index) = sim
         .map
         .as_ref()
@@ -79,7 +80,16 @@ fn cached_cost(
         .and_then(|bounds| bounds.index(cell))
         .map(|index| index.as_usize())
     else {
-        return sim.path_cell_cost(context, cell, remaining, checks);
+        return sim.path_cell_cost_node_with_premium(
+            context,
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            },
+            remaining,
+            checks,
+            premium,
+        );
     };
     if let Some(value) = cache.get(index) {
         *remaining = remaining.checked_sub(1).ok_or(SearchFailure::Budget)?;
@@ -87,18 +97,28 @@ fn cached_cost(
         hits.set(hits.get() + 1);
         return Ok(value);
     }
-    let value = sim.path_cell_cost(context, cell, remaining, checks)?;
+    let value = sim.path_cell_cost_node_with_premium(
+        context,
+        engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        },
+        remaining,
+        checks,
+        premium,
+    )?;
     cache.insert(index, value);
     Ok(value)
 }
 
-pub(super) fn solve(
+fn solve_with_budget(
     sim: &Sim,
     task: &PathTask,
     search: &mut SearchWorkspace,
     snapshot: Option<&crate::threat::ThreatSnapshot>,
+    job: PathJob,
+    reserve: Option<&std::cell::Cell<usize>>,
 ) -> PathResult {
-    let job = task.job;
     if let Some(probe) = job.probe.filter(|probe| probe.clear) {
         return PathResult {
             job,
@@ -413,8 +433,16 @@ pub(super) fn solve(
                 }
                 let mut left = budget.get();
                 let mut count = checks.get();
-                let cost = cached_cost(sim, &context, to, &mut left, &mut count, &hits, &mut cache)
-                    .map(|value| threat::add(value, threat::cost(sim, snapshot, job, to)));
+                let cost = cached_cost(
+                    sim,
+                    &context,
+                    to,
+                    &mut left,
+                    (&mut count, &hits),
+                    &mut cache,
+                    None,
+                )
+                .map(|value| threat::add(value, threat::cost(sim, snapshot, job, to)));
                 budget.set(left);
                 checks.set(count);
                 matches!(cost, Ok(Some((0, 0))))
@@ -433,6 +461,7 @@ pub(super) fn solve(
         Ok(())
     } else if job.projected.is_ok() {
         let checks = std::cell::Cell::new(cost_checks);
+        let premium = std::cell::Cell::new(false);
         let mut weight = |cell, side, budget: &mut usize| {
             if side {
                 let mut count = checks.get();
@@ -450,9 +479,33 @@ pub(super) fn solve(
                 return result;
             }
             let mut count = checks.get();
-            let cost = cached_cost(sim, &context, cell, budget, &mut count, &hits, &mut cache)
-                .map(|value| threat::add(value, threat::cost(sim, snapshot, job, cell)));
+            premium.set(false);
+            let cost = cached_cost(
+                sim,
+                &context,
+                cell,
+                budget,
+                (&mut count, &hits),
+                &mut cache,
+                reserve.map(|_| &premium),
+            )
+            .map(|value| threat::add(value, threat::cost(sim, snapshot, job, cell)));
             checks.set(count);
+            if matches!(cost, Ok(Some(_)))
+                && premium.get()
+                && (cell != job.target || sim.rules.pathfinding.target_cell_cost)
+                && let Some(reserve) = reserve
+                && reserve.get() == 0
+            {
+                let percentage = usize::from(sim.rules.pathfinding.route_around_search_budget);
+                let preferred =
+                    (job.remaining / 100) * percentage + ((job.remaining % 100) * percentage) / 100;
+                let allowance = job.remaining - preferred;
+                if *budget >= allowance {
+                    *budget -= allowance;
+                    reserve.set(allowance);
+                }
+            }
             if matches!(cost, Ok(None)) {
                 dynamic_blocked.set(true);
             }
@@ -507,7 +560,12 @@ pub(super) fn solve(
     if result.is_err() {
         route.clear();
     }
-    let astar_pops = (astar_budget - remaining).saturating_sub(cost_checks - astar_cost_checks);
+    let reserved = reserve.map_or(0, std::cell::Cell::get);
+    let astar_pops =
+        (astar_budget - remaining - reserved).saturating_sub(cost_checks - astar_cost_checks);
+    if result != Err(SearchFailure::Budget) {
+        remaining += reserved;
+    }
     let mut cache_hits = hits.get();
     let smooth_checks = if result.is_ok() && !direct {
         smoothing::Finishing {
@@ -549,7 +607,9 @@ pub(super) fn solve(
 }
 
 mod commit;
+mod congestion;
 mod direct;
+pub(super) use congestion::solve;
 pub(super) use direct::probe_direct;
 use direct::{DirectBudget, direct_blocked, direct_geometry};
 mod corridor;
@@ -558,3 +618,7 @@ mod static_surface;
 pub(super) use static_surface::static_surface_reachable;
 mod threat;
 mod trail;
+
+#[cfg(test)]
+#[path = "path_search/budget_tests.rs"]
+mod budget_tests;

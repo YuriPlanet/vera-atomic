@@ -65,6 +65,7 @@ fn malformed_and_out_of_range_values_report_the_authored_line() {
     let zero = compile_ini("zero.ini", "[Pathfinding]\nMovingAllyCost=0\n").unwrap();
     assert_eq!(zero.rules.pathfinding.moving_ally_cost, 0);
     for field in [
+        "SearchClosure=Unknown",
         "BlockedNeighborPenalty=-1",
         "BlockedNeighborPenalty=4294967296",
         "JamLookaheadHops=65536",
@@ -139,6 +140,7 @@ fn every_pathfinding_field_is_in_current_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
     assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 41]);
     for field in [
+        "SearchClosure=Exact",
         "OrthogonalStepCost=999",
         "DiagonalStepCost=1414",
         "TargetCellCost=no",
