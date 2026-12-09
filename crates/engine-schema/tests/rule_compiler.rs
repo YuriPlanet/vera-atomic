@@ -81,7 +81,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 8, 4] {
+    for value in [0_u32, 3, 999, 7, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
@@ -113,7 +113,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     expected.extend_from_slice(&[1, 0, 0, 0]); // target cost and three policies
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 8, 4] {
+    for value in [0_u32, 3, 999, 7, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());

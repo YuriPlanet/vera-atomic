@@ -198,85 +198,101 @@ fn moving_teleporter_uses_modifier_even_when_speed_product_rounds_to_zero() {
 #[test]
 fn ini_ally_costs_scale_in_all_urgency_stages() {
     for step in [10_u32, 1000] {
-        let ini = format!(
-            "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nMovingAllyCost=1\nJammedAllyCost=4\nIdleAllyCost=8\nRouteAroundAllyCost=1000\nBlockedNeighborPenalty=0\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Track\n"
-        );
-        let compiled = engine_schema::compile_ini("ally-cost.ini", &ini).unwrap();
-        let template = compiled.symbols.template("Unit").unwrap();
-        let ground = engine_map::TerrainCell {
-            land_type: 0,
-            height: 0,
-            blocked: false,
-            edges: 15,
-        };
-        let map = std::sync::Arc::new(
-            StaticMap::from_cells(
-                (0..3)
-                    .flat_map(|y| (0..4).map(move |x| (CellCoord { x, y }, ground)))
-                    .collect(),
+        for (weights, idle, moving, jammed, route) in [
+            ("", 7_u64, 0_u64, 3_u64, 999_u64),
+            (
+                "MovingAllyCost=1\nJammedAllyCost=4\nIdleAllyCost=8\nRouteAroundAllyCost=1000\n",
+                8,
+                1,
+                4,
+                1000,
+            ),
+        ] {
+            let ini = format!(
+                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\n{weights}BlockedNeighborPenalty=0\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Track\n"
+            );
+            let compiled = engine_schema::compile_ini("ally-cost.ini", &ini).unwrap();
+            let template = compiled.symbols.template("Unit").unwrap();
+            let ground = engine_map::TerrainCell {
+                land_type: 0,
+                height: 0,
+                blocked: false,
+                edges: 15,
+            };
+            let map = std::sync::Arc::new(
+                StaticMap::from_cells(
+                    (0..3)
+                        .flat_map(|y| (0..4).map(move |x| (CellCoord { x, y }, ground)))
+                        .collect(),
+                )
+                .unwrap(),
+            );
+            let mut sim = Sim::try_new_on_map(
+                compiled.rules,
+                vec![HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                }],
+                map,
             )
-            .unwrap(),
-        );
-        let mut sim = Sim::try_new_on_map(
-            compiled.rules,
-            vec![HouseSetup {
-                side: 0,
-                alliance: 0,
-            }],
-            map,
-        )
-        .unwrap();
-        let point = |x| Position::at_cell_center(CellCoord { x, y: 0 });
-        sim.step(&[
-            Command::Spawn {
-                template,
-                house: HouseId(0),
-                position: point(0),
-            },
-            Command::Spawn {
-                template,
-                house: HouseId(0),
-                position: point(1),
-            },
-        ])
-        .unwrap();
-        let ids: Vec<_> = sim.entities().collect();
-        let mover = sim.registry.get(ids[0]).unwrap();
-        let ally = sim.registry.get(ids[1]).unwrap();
-        let evaluate = |sim: &Sim, urgency| {
-            let locomotor = &sim.rules.locomotors
-                [sim.effective_ground_locomotor(mover).unwrap().unwrap().0 as usize];
-            let profile = SearchProfile {
-                surfaces: locomotor.surfaces.0,
-                speed_by_land: &locomotor.speed_by_land,
-                corner_mode: sim.rules.pathfinding.corner_mode,
-                nav_clearance: locomotor.nav_clearance,
+            .unwrap();
+            let point = |x| Position::at_cell_center(CellCoord { x, y: 0 });
+            sim.step(&[
+                Command::Spawn {
+                    template,
+                    house: HouseId(0),
+                    position: point(0),
+                },
+                Command::Spawn {
+                    template,
+                    house: HouseId(0),
+                    position: point(1),
+                },
+            ])
+            .unwrap();
+            let ids: Vec<_> = sim.entities().collect();
+            let mover = sim.registry.get(ids[0]).unwrap();
+            let ally = sim.registry.get(ids[1]).unwrap();
+            let evaluate = |sim: &Sim, urgency| {
+                let locomotor = &sim.rules.locomotors
+                    [sim.effective_ground_locomotor(mover).unwrap().unwrap().0 as usize];
+                let profile = SearchProfile {
+                    surfaces: locomotor.surfaces.0,
+                    speed_by_land: &locomotor.speed_by_land,
+                    corner_mode: sim.rules.pathfinding.corner_mode,
+                    nav_clearance: locomotor.nav_clearance,
+                };
+                let context = PathCostContext {
+                    mover,
+                    excluded: &[],
+                    profile: &profile,
+                    nonexclusive: false,
+                    urgency,
+                    access: sim.ground_access(mover),
+                };
+                sim.path_cell_cost(&context, CellCoord { x: 1, y: 0 }, &mut 1000, &mut 0)
+                    .unwrap()
             };
-            let context = PathCostContext {
-                mover,
-                excluded: &[],
-                profile: &profile,
-                nonexclusive: false,
-                urgency,
-                access: sim.ground_access(mover),
-            };
-            sim.path_cell_cost(&context, CellCoord { x: 1, y: 0 }, &mut 1000, &mut 0)
+            assert_eq!(evaluate(&sim, 0), Some((idle * u64::from(step), 0)));
+            sim.install_movement_order(
+                ally,
+                vec![CellCoord { x: 3, y: 0 }],
+                false,
+                OrderKind::Move,
+            );
+            sim.movement
+                .units
+                .get_mut(ally.slot)
                 .unwrap()
-        };
-        assert_eq!(evaluate(&sim, 0), Some((8 * u64::from(step), 0)));
-        sim.install_movement_order(ally, vec![CellCoord { x: 3, y: 0 }], false, OrderKind::Move);
-        sim.movement
-            .units
-            .get_mut(ally.slot)
-            .unwrap()
-            .path
-            .set_single_node(engine_map::SurfaceNode {
-                surface: engine_map::SurfaceId(0),
-                cell: CellCoord { x: 2, y: 0 },
-            });
-        assert_eq!(evaluate(&sim, 0), Some((u64::from(step), 0)));
-        assert_eq!(evaluate(&sim, 1), Some((4 * u64::from(step), 0)));
-        assert_eq!(evaluate(&sim, 2), Some((1000 * u64::from(step), 0)));
+                .path
+                .set_single_node(engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(0),
+                    cell: CellCoord { x: 2, y: 0 },
+                });
+            assert_eq!(evaluate(&sim, 0), Some((moving * u64::from(step), 0)));
+            assert_eq!(evaluate(&sim, 1), Some((jammed * u64::from(step), 0)));
+            assert_eq!(evaluate(&sim, 2), Some((route * u64::from(step), 0)));
+        }
     }
 }
 #[test]

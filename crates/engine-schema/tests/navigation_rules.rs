@@ -22,7 +22,7 @@ fn default_navigation_has_exact_v40_bytes() {
     expected.extend_from_slice(&[1, 0, 0, 0]);
     expected.extend_from_slice(&8_u16.to_le_bytes());
     expected.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 8, 4] {
+    for value in [0_u32, 3, 999, 7, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
@@ -314,7 +314,7 @@ fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
     bytes.extend_from_slice(&[1, 0, 0, 0]);
     bytes.extend_from_slice(&8_u16.to_le_bytes());
     bytes.extend_from_slice(&20_u32.to_le_bytes());
-    for value in [1_u32, 4, 1000, 8, 4] {
+    for value in [0_u32, 3, 999, 7, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&10_u16.to_le_bytes());

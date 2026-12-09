@@ -23,11 +23,11 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
         corner_mode: CornerMode::Loose,
         path_delay: 8,
         enemy_occupied_cost: 20,
-        moving_ally_cost: 1,
-        jammed_ally_cost: 4,
-        route_around_ally_cost: 1000,
-        idle_ally_cost: 8,
-        blocked_neighbor_penalty: 4,
+        moving_ally_cost: 0,
+        jammed_ally_cost: 3,
+        route_around_ally_cost: 999,
+        idle_ally_cost: 7,
+        blocked_neighbor_penalty: 0,
         jam_lookahead_hops: 10,
         replan_urgency_steps: [0, 1, 2],
         ..PathfindingDef::default()
@@ -46,12 +46,7 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
 
 #[test]
 fn malformed_and_out_of_range_values_report_the_authored_line() {
-    for key in [
-        "MovingAllyCost",
-        "JammedAllyCost",
-        "RouteAroundAllyCost",
-        "IdleAllyCost",
-    ] {
+    for key in ["JammedAllyCost", "RouteAroundAllyCost", "IdleAllyCost"] {
         for value in ["0", "-1", "4294967296", "no"] {
             let text = format!("[Pathfinding]\n{key}={value}\n");
             let errors = compile_ini("invalid.ini", &text).unwrap_err();
@@ -63,6 +58,12 @@ fn malformed_and_out_of_range_values_report_the_authored_line() {
             );
         }
     }
+    for value in ["-1", "4294967296", "no"] {
+        let text = format!("[Pathfinding]\nMovingAllyCost={value}\n");
+        assert!(compile_ini("invalid.ini", &text).is_err(), "{text}");
+    }
+    let zero = compile_ini("zero.ini", "[Pathfinding]\nMovingAllyCost=0\n").unwrap();
+    assert_eq!(zero.rules.pathfinding.moving_ally_cost, 0);
     for field in [
         "BlockedNeighborPenalty=-1",
         "BlockedNeighborPenalty=4294967296",
@@ -148,7 +149,7 @@ fn every_pathfinding_field_is_in_current_encoding() {
         "EnemyOccupiedCost=21",
         "MovingAllyCost=2",
         "JammedAllyCost=5",
-        "RouteAroundAllyCost=999",
+        "RouteAroundAllyCost=998",
         "IdleAllyCost=21",
         "BlockedNeighborPenalty=5",
         "JamLookaheadHops=11",

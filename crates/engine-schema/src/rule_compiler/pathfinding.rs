@@ -120,11 +120,11 @@ impl Default for PathfindingDef {
             corner_mode: CornerMode::Loose,
             path_delay: 8,
             enemy_occupied_cost: 20,
-            moving_ally_cost: 1,
-            jammed_ally_cost: 4,
-            route_around_ally_cost: 1000,
-            idle_ally_cost: 8,
-            blocked_neighbor_penalty: 4,
+            moving_ally_cost: 0,
+            jammed_ally_cost: 3,
+            route_around_ally_cost: 999,
+            idle_ally_cost: 7,
+            blocked_neighbor_penalty: 0,
             jam_lookahead_hops: 10,
             replan_urgency_steps: [0, 1, 2],
         }
@@ -140,12 +140,11 @@ fn valid_step_ratio(orthogonal: u32, diagonal: u32) -> bool {
 }
 
 impl PathfindingDef {
-    fn positive_costs(&self) -> [(&'static str, u32); 7] {
+    fn positive_costs(&self) -> [(&'static str, u32); 6] {
         [
             ("OrthogonalStepCost", self.orthogonal_step_cost),
             ("DiagonalStepCost", self.diagonal_step_cost),
             ("EnemyOccupiedCost", self.enemy_occupied_cost),
-            ("MovingAllyCost", self.moving_ally_cost),
             ("JammedAllyCost", self.jammed_ally_cost),
             ("RouteAroundAllyCost", self.route_around_ally_cost),
             ("IdleAllyCost", self.idle_ally_cost),
