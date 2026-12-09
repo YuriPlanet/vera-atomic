@@ -70,6 +70,7 @@ impl Sidebar {
         )
     }
 
+    #[cfg(feature = "window")]
     pub(crate) fn panel_has_visible_entries(
         &self,
         panel: UiPanelId,
@@ -79,6 +80,7 @@ impl Sidebar {
         self.panel_has_visible_entries_with_ready(panel, packet, focus, &self.ready)
     }
 
+    #[cfg(feature = "window")]
     pub(crate) fn panel_has_visible_entries_with_ready(
         &self,
         panel: UiPanelId,

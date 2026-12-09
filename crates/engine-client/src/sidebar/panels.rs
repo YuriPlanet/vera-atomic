@@ -70,6 +70,7 @@ impl Sidebar {
     pub fn has_panel(&self, id: UiPanelId) -> bool {
         self.panel_index(id).is_some()
     }
+    #[cfg(feature = "window")]
     pub(crate) fn panel_has_buttons(&self, id: UiPanelId) -> bool {
         self.panel_index(id).is_some_and(|index| {
             self.config
