@@ -198,11 +198,33 @@ impl Sim {
             let Some(before) = self.entities.statuses.locomotor_before.remove(entity.slot) else {
                 continue;
             };
-            if self.ground_locomotor_for_override(entity, before)
-                != self
-                    .ground_locomotor_for_override(entity, self.entities.statuses.locomotor(entity))
-            {
-                self.ground_locomotor_changed(entity);
+            let after = self.entities.statuses.locomotor(entity);
+            let previous = before.unwrap_or_else(|()| {
+                self.entities
+                    .statuses
+                    .locomotor_conflict_before
+                    .get(entity.slot)
+                    .copied()
+                    .unwrap_or(None)
+            });
+            if !self.reconcile_locomotor_override(entity, before, after, previous) {
+                self.entities.statuses.mark_locomotor_dirty(entity, before);
+                continue;
+            }
+            match (before, after) {
+                (Ok(previous), Err(())) => {
+                    self.entities
+                        .statuses
+                        .locomotor_conflict_before
+                        .insert(entity.slot, previous);
+                }
+                (_, Ok(_)) => {
+                    self.entities
+                        .statuses
+                        .locomotor_conflict_before
+                        .remove(entity.slot);
+                }
+                _ => {}
             }
         }
     }

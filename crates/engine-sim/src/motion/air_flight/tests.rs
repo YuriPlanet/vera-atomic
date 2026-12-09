@@ -158,6 +158,8 @@ fn reached_waypoint_advances_when_landing_is_blocked_without_reach_event() {
         pose,
         reached: true,
         hit: None,
+        support: None,
+        desired_altitude: None,
         spawn: false,
         deferred: false,
         boundary: false,

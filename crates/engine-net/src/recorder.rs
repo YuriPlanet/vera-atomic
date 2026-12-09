@@ -21,7 +21,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Check the existing V54 encoding limits without advancing the simulation.
+    /// Check the current replay encoding limits without advancing the simulation.
     pub fn can_record(&self, commands: &[Command]) -> io::Result<bool> {
         Ok(self.input.frames.len() < recording::MAX_FRAMES
             && self.bytes + recording::frame_bytes(commands)? <= recording::MAX_BYTES)

@@ -88,6 +88,89 @@ fn setup() -> (Sim, Symbols, EntityId, EntityId, EntityId) {
 }
 
 #[test]
+fn waypoint_arrives_at_elevated_base_height_with_unrelated_topology() {
+    let ini = "\
+[Counter:Arrivals]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Locomotor:Air]\nMode=Flight\nSpeed=32\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n\
+[Event:Arrive]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Arrivals,1)\n\
+[Entity:Plane]\nLocomotor=Air\nCounters=Arrivals\nEvents=Arrive\n";
+    for topology in [false, true] {
+        let rules = if topology {
+            format!(
+                "{ini}\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=0,2\nTo=0,2\nHeight=3\nLandType=Clear\n"
+            )
+        } else {
+            ini.to_owned()
+        };
+        let compiled = compile_ini("elevated-flight-waypoint.ini", &rules).unwrap();
+        let plane = compiled.symbols.template("Plane").unwrap();
+        let arrivals = compiled.symbols.counter("Arrivals").unwrap();
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..3)
+                    .flat_map(|y| {
+                        (0..4).map(move |x| {
+                            (
+                                cell(x, y),
+                                TerrainCell {
+                                    ramp: 0,
+                                    land_type: 0,
+                                    height: i16::from(x == 1 && y == 0) * 2,
+                                    blocked: false,
+                                    edges: 15,
+                                },
+                            )
+                        })
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap();
+        sim.step(&[Command::Spawn {
+            template: plane,
+            house: HouseId(0),
+            position: pos(0, 0),
+        }])
+        .unwrap();
+        let id = sim.entities().next().unwrap();
+        sim.step(&[Command::Move {
+            house: HouseId(0),
+            entities: vec![id],
+            target: cell(1, 0),
+            append: false,
+        }])
+        .unwrap();
+        for _ in 0..40 {
+            if sim.counter(ScopeTarget::Entity(id), arrivals) == Some(1) {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        let pose = sim.spatial_pose(id).unwrap();
+        assert_eq!(
+            sim.counter(ScopeTarget::Entity(id), arrivals),
+            Some(1),
+            "topology={topology}"
+        );
+        assert_eq!(pose.position.cell_floor(), cell(1, 0));
+        assert_eq!(
+            pose.z.to_bits(),
+            SimFixed::from_int(2).to_bits() + engine_math::TERRAIN_LEVEL_Q32 * 2,
+            "arrival must use destination height, topology={topology}"
+        );
+    }
+}
+
+#[test]
 fn mixed_player_orders_validate_all_owners_before_splitting_layers() {
     let (mut sim, _, plane, tank, foreign) = setup();
     sim.step(&[Command::Move {

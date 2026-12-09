@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Ground-contact and inertial guidance policies for vector bodies.
+use super::override_transition::VectorController;
 use super::*;
 use crate::vector_body::{VectorControl, VectorUpdate, WaypointGuidance};
 
@@ -11,51 +12,39 @@ impl Sim {
         entity: SlotHandle,
         body: &mut VectorBody,
         old: SpatialPose,
+        work: (&mut usize, &mut bool),
     ) -> Option<VectorControl> {
+        let controller = self.vector_controller(entity, body).ok()?;
+        let selected = controller.vector();
         if body.halted {
+            if matches!(body.guidance, VectorGuidance::Waypoints(_)) {
+                self.advance_held_air_timeout(entity, body, selected);
+            }
             return None;
         }
-        let template = self.entities.templates[entity.slot as usize];
-        let native_flight = self.template_air_profile(template).is_some();
-        let selected_override = if body.explicit {
-            None
-        } else {
-            match self.status_locomotor(entity) {
-                Ok(selected) => selected,
-                Err(()) => {
-                    if matches!(body.guidance, VectorGuidance::Waypoints(_)) {
-                        self.record_air_profile_problem(entity);
-                    }
-                    return None;
-                }
-            }
-        };
-        let override_profile = selected_override.and_then(|id| {
-            self.rules
-                .locomotors
-                .get(id.0 as usize)
-                .map(|profile| (id, profile))
-        });
-        if native_flight
-            && override_profile
-                .is_some_and(|(_, profile)| !crate::air_flight::valid_controlled_profile(profile))
+        if let VectorController::GroundDescent { ground, .. } = controller {
+            return self.prepare_ground_descent(entity, body, old, ground);
+        }
+        let selected_profile = self.rules.locomotors.get(selected.0 as usize)?;
+        if !body.explicit
+            && selected_profile.mode == Some(engine_schema::LocomotorMode::Flight)
+            && !crate::air_flight::valid_controlled_profile(selected_profile)
         {
             self.record_air_profile_problem(entity);
             return None;
         }
-        let selected = override_profile
-            .filter(|(_, profile)| vector_motion::valid_locomotor(profile))
-            .map_or(body.profile, |(id, _)| id);
-        let flight_override = override_profile
-            .is_some_and(|(_, profile)| crate::air_flight::valid_controlled_profile(profile));
+        let flight_override = self
+            .rules
+            .locomotors
+            .get(selected.0 as usize)
+            .is_some_and(crate::air_flight::valid_controlled_profile);
         let switching_to_waypoints = !body.explicit
             && !body.timed_out
-            && (native_flight || flight_override)
+            && flight_override
             && matches!(body.guidance, VectorGuidance::Inertial);
         if switching_to_waypoints {
             body.guidance = VectorGuidance::Waypoints(WaypointGuidance::new(old));
         } else if !body.explicit
-            && !native_flight
             && !flight_override
             && matches!(body.guidance, VectorGuidance::Waypoints(_))
         {
@@ -68,14 +57,7 @@ impl Sim {
                 .get(selected.0 as usize)
                 .and_then(|profile| profile.vector_motion.as_ref())
             {
-                body.ground_contact = if profile.min_speed == 0
-                    && profile.lift_rate > 0
-                    && profile.preferred_height > 0
-                {
-                    GroundContactPolicy::HoverClamp
-                } else {
-                    GroundContactPolicy::LandToGrid
-                };
+                body.ground_contact = profile.ground_contact.into();
             }
             return self.prepare_waypoint_vector(
                 entity,
@@ -83,13 +65,14 @@ impl Sim {
                 old,
                 selected,
                 switching_to_waypoints,
+                work,
             );
         }
-        body.ground_contact = GroundContactPolicy::LandToGrid;
         if !matches!(body.guidance, VectorGuidance::Inertial) {
             return None;
         }
         let profile = self.rules.locomotors.get(selected.0 as usize)?;
+        body.ground_contact = profile.vector_motion.as_ref()?.ground_contact.into();
         let mut params = VectorParams::from_locomotor(profile);
         let base = self.terrain_z(old.position).map_or(0, SimFixed::to_bits);
         params.preferred_height = params.preferred_height.saturating_add(base);
@@ -108,6 +91,9 @@ impl Sim {
         })
     }
     fn vector_terrain_contact(&self, update: &VectorUpdate) -> bool {
+        if update.support.is_some() {
+            return true;
+        }
         let Some((pose, target, cell)) = update.hit else {
             return false;
         };
@@ -141,9 +127,17 @@ impl Sim {
             return;
         }
         let ground = update
-            .hit
-            .and_then(|(_, _, cell)| self.map.as_ref()?.cell(cell))
+            .support
+            .and_then(|node| self.map.as_ref()?.surface_cell(node))
             .map(|terrain| crate::world::entity_view::terrain_height(terrain, update.pose.position))
+            .or_else(|| {
+                update
+                    .hit
+                    .and_then(|(_, _, cell)| self.map.as_ref()?.cell(cell))
+                    .map(|terrain| {
+                        crate::world::entity_view::terrain_height(terrain, update.pose.position)
+                    })
+            })
             .or_else(|| self.terrain_z(update.pose.position));
         if let Some(z) = ground
             && (hit_ground || update.pose.z < z)
@@ -157,14 +151,45 @@ impl Sim {
         if update.boundary {
             self.record_air_boundary(entity);
         }
+        let controlled = matches!(update.body.guidance, VectorGuidance::Waypoints(_));
+        let controller = self
+            .vector_controller(entity, &update.body)
+            .unwrap_or(VectorController::Vector(update.body.profile));
+        let selected = controller.vector();
+        let ground_descent = matches!(controller, VectorController::GroundDescent { .. });
+        let timeout = !update.body.timed_out
+            && !ground_descent
+            && self
+                .rules
+                .locomotors
+                .get(selected.0 as usize)
+                .and_then(|profile| profile.vector_motion.as_ref())
+                .and_then(|profile| profile.lifetime)
+                .is_some_and(|lifetime| update.body.age >= lifetime);
+        update.body.timed_out |= timeout;
         if update.boundary_hold {
+            if controlled
+                && self.rules.locomotors[selected.0 as usize]
+                    .vector_motion
+                    .as_ref()
+                    .is_some_and(|v| v.lifetime.is_some())
+            {
+                if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+                    *body = update.body;
+                }
+                if timeout {
+                    self.queue_airborne_event(entity, 2, None);
+                }
+            }
             return;
         }
-        let controlled = matches!(update.body.guidance, VectorGuidance::Waypoints(_));
         let hit_ground = self.vector_terrain_contact(&update);
 
         let collision = update.hit.filter(|_| !hit_ground);
         if let Some((_, target, cell)) = collision {
+            if !controlled && timeout {
+                update.body.timed_out = false;
+            }
             update.body.motion.velocity = Vector3::default();
             update.body.halted = true;
             if let VectorGuidance::Waypoints(ref mut waypoints) = update.body.guidance {
@@ -177,16 +202,30 @@ impl Sim {
                 *body = update.body;
             }
             self.queue_airborne_hit(entity, 3, Some(cell), target);
+            if timeout && controlled {
+                self.queue_airborne_event(entity, 2, None);
+            }
             return;
         }
         if hit_ground {
-            update.body.landing_cell = update.hit.map(|(_, _, cell)| cell);
+            update.body.landing_cell = update
+                .support
+                .map(|node| node.cell)
+                .or_else(|| update.hit.map(|(_, _, cell)| cell));
         }
         let ground = update
-            .body
-            .landing_cell
-            .and_then(|cell| self.map.as_ref()?.cell(cell))
+            .support
+            .and_then(|node| self.map.as_ref()?.surface_cell(node))
             .map(|terrain| crate::world::entity_view::terrain_height(terrain, update.pose.position))
+            .or_else(|| {
+                update
+                    .body
+                    .landing_cell
+                    .and_then(|cell| self.map.as_ref()?.cell(cell))
+                    .map(|terrain| {
+                        crate::world::entity_view::terrain_height(terrain, update.pose.position)
+                    })
+            })
             .or_else(|| self.terrain_z(update.pose.position));
         let contact = if update.body.ground_contact == GroundContactPolicy::HoverClamp {
             hit_ground || ground.is_some_and(|z| update.pose.z < z)
@@ -201,29 +240,6 @@ impl Sim {
         if contact && update.body.landing_cell.is_none() {
             update.body.landing_cell = Some(update.pose.position.cell_floor());
         }
-        let selected = if update.body.explicit {
-            update.body.profile
-        } else {
-            self.status_locomotor(entity)
-                .ok()
-                .flatten()
-                .filter(|id| {
-                    self.rules
-                        .locomotors
-                        .get(id.0 as usize)
-                        .is_some_and(vector_motion::valid_locomotor)
-                })
-                .unwrap_or(update.body.profile)
-        };
-        let timeout = !controlled
-            && !update.body.timed_out
-            && self
-                .rules
-                .locomotors
-                .get(selected.0 as usize)
-                .and_then(|profile| profile.vector_motion.as_ref())
-                .is_some_and(|profile| profile.lifetime > 0 && update.body.age >= profile.lifetime);
-        update.body.timed_out |= timeout;
         if controlled {
             update.body.ground_facing =
                 vector_motion::vector_facing(update.body.motion.facing, update.body.ground_facing);
@@ -244,11 +260,12 @@ impl Sim {
                     if profile.min_speed == 0 {
                         update.reached
                     } else {
-                        let ground = self
-                            .terrain_z(update.old.position)
-                            .unwrap_or(SimFixed::from_bits(0))
-                            .to_bits();
-                        let preferred = ground.saturating_add(profile.preferred_height);
+                        let preferred = update.desired_altitude.unwrap_or_else(|| {
+                            self.terrain_z(update.old.position)
+                                .unwrap_or(SimFixed::from_bits(0))
+                                .to_bits()
+                                .saturating_add(profile.preferred_height)
+                        });
                         update.pose.position.cell_floor() == cell
                             && (i128::from(update.pose.z.to_bits()) - i128::from(preferred)).abs()
                                 <= i128::from(profile.lift_rate.max(1))
@@ -267,6 +284,12 @@ impl Sim {
             if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
                 *body = update.body;
             }
+            if timeout {
+                self.queue_airborne_event(entity, 2, None);
+            }
+            if reached_waypoint {
+                self.queue_airborne_event(entity, 3, Some(update.pose.position.cell_floor()));
+            }
             return;
         }
         if contact {
@@ -274,35 +297,58 @@ impl Sim {
                 .body
                 .landing_cell
                 .expect("contact has a landing cell");
-            let template = self.entities.templates[entity.slot as usize];
-            let base_is_flight = self.template_air_profile(template).is_some();
-            let landing = if base_is_flight {
-                self.air_landing_cell(entity, center)
+            let ceiling = self
+                .map
+                .as_ref()
+                .is_some_and(|map| map.has_topology())
+                .then(|| {
+                    if update.support.is_some() {
+                        update.pose.z
+                    } else {
+                        ground
+                            .filter(|&z| z <= update.old.z)
+                            .unwrap_or(update.pose.z)
+                    }
+                });
+            let landing = if let Some(node) = update.support {
+                self.landing_on_node(entity, node, ceiling)
             } else {
-                self.landing_cell(entity, center)
+                self.landing_cell(entity, center, ceiling)
             };
-            if let Some((cell, lease)) = landing {
-                let mut pose = self.ground_pose_at_cell(cell).expect("valid landing cell");
-                if let Some(lease) = lease {
+            if let Some(landing) = landing {
+                let pose = landing.pose;
+                let cell = landing.node.cell;
+                if let Some(lease) = landing.lease {
                     let access = self.ground_access(entity);
-                    pose.position =
-                        movement::slot_center(lease, access.slots).expect("valid landing lease");
-                    pose.z = self
-                        .terrain_z(pose.position)
-                        .expect("valid landing terrain");
                     assert!(
                         self.movement.spawn_with_lease(entity, access, lease),
                         "preflighted landing lease"
                     );
                 } else {
-                    self.movement
-                        .spawn_with_occupancy(entity, pose.position, false);
+                    self.movement.spawn_nonexclusive_surface(
+                        entity,
+                        pose.position,
+                        landing.node.surface,
+                    );
                 }
                 self.movement.set_facing(entity, update.body.ground_facing);
                 self.commit_spatial_pose(entity, pose);
                 self.note_cell_contact(entity, cell);
                 self.entities.vector_bodies.remove(entity.slot);
                 self.queue_airborne_event(entity, 0, Some(cell));
+                if timeout && controlled {
+                    self.queue_airborne_event(entity, 2, None);
+                }
+                return;
+            }
+            if update.support.is_some() {
+                update.body.landing_cell = None;
+                if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+                    *body = update.body;
+                }
+                if timeout {
+                    self.queue_airborne_event(entity, 2, None);
+                }
                 return;
             }
             if let Some(z) = ground {

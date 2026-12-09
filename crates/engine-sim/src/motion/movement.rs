@@ -128,6 +128,7 @@ pub enum MovementDiagnosticKind {
     CombatBudget,
     AirBoundary,
     AirProfile,
+    ConflictingLocomotorOverrides,
     ContactBudget,
 }
 impl MovementDiagnosticKind {

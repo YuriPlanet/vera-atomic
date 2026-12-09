@@ -1,6 +1,14 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54 / VAMAP V2** · 更新于 2026 年 12 月 9 日。
+> **规则与回放格式** · **Rules V42 / State Hash V55 / Replay V55 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 9 日。
+
+## 通用向量运动器收口
+
+- 各模式 `Speed` 与向量 `MinSpeed` 在编译期按每 64 点对应每逻辑帧 1 格换算。`GroundContact` 明确选择触地策略；未声明时的兼容默认值在编译期确定。`Flight` 未配置 `Lifetime` 时不超时，`Ballistic` 缺省 3600 帧；显式配置必须为正整数。 [移动器配置](manual/03-movement-and-map.md#locomotor-scales)
+- 状态覆写协调地面与空中起降，显式冲量先完成落地，再按仍生效的状态起飞。固定翼保留起飞朝向和最小水平速度；无基础移动器的实体可从临时飞行安全落地，无地图入口拒绝 `Flight` 覆写。挂起的运动事件根先于运动器重新启动，沿用既有帧预算和熔断语义。 [INI 原稿](../crates/engine-sim/tests/fixtures/vector-override.ini) · [跨层回归](../crates/engine-sim/tests/vector_override_transitions.rs)
+- 桥面冲量和状态飞行使用当前表面高度及占位，落地时按高度和租约判断可用表面；上层关闭或被占可落到底层，底层不可落时派发一次阻塞事件，不会从下方拉到桥面。惯性或返回地面的运动器继续尝试，受控航点飞行无可用抬升时等待规则介入。回归覆盖桥面移动、叠层落点与逐帧哈希。 [桥面 INI 原稿](../crates/engine-sim/tests/fixtures/vector-surface-bridge.ini)
+- Rules、State Hash 和 Replay 分别升至 V42、V55、V55，`.vrules` 容器升至 V2，VAMAP 保持 V2。旧版本录像和运行规则包需使用录制或导出时的构建复验。
+- 提交 `af0ba2b3` 的 Windows 与 Linux 规模产物分别运行混战和迷雾场景，每场景为 32 玩家、20,000 实体、500 帧；两平台的 worker、观察开关、串行对照和 `RuntimeRules` 共 52 条哈希流按场景逐帧一致，末帧为 `248b23db65a6e79b` 和 `ce88205ea41e161b`。两套 500 帧黄金在 1、4、8 worker 和两平台共 12 份录像逐字节一致，末帧为 `0439742eb0e25a5e` 和 `4212046075e80d52`。这是该提交的规模与确定性验收，不代表性能对照或最终提交 CI 结果。 [双平台规模产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48273755418)
 
 ## S3-0f 地面寻路收尾
 

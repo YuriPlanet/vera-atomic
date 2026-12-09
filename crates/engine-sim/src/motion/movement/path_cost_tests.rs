@@ -186,7 +186,7 @@ fn ini_enemy_and_prospective_costs_scale_and_only_contact_destroys() {
 fn moving_teleporter_uses_modifier_even_when_speed_product_rounds_to_zero() {
     let rules = engine_schema::compile_ini(
         "teleporter.ini",
-        "[Locomotor:Warp]\nMode=Teleport\nSpeed=0.00000003\n[Entity:Warp]\nLocomotor=Warp\n",
+        "[Locomotor:Warp]\nMode=Teleport\nSpeed=0.00000002\n[Entity:Warp]\nLocomotor=Warp\n",
     )
     .unwrap();
     let id = rules.rules.templates()[0].locomotor.unwrap();

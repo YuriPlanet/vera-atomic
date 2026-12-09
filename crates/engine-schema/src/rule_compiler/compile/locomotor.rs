@@ -7,8 +7,8 @@ use super::super::error;
 use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
-    CornerArc, GROUND_SPEED_SCALE, InitialAim, LocomotorDef, LocomotorMode, MAX_AUTHORED_SPEED,
-    MAX_COLLISION_TAGS, SubCellSlots, VECTOR_SPEED_SCALE, VectorMotionDef, slope_speed_resolves,
+    CornerArc, GroundContactPolicy, InitialAim, LOCOMOTOR_SPEED_SCALE, LocomotorDef, LocomotorMode,
+    MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS, SubCellSlots, VectorMotionDef, slope_speed_resolves,
 };
 use crate::TagId;
 
@@ -67,17 +67,16 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let section = reader.section;
     let mode = reader.optional("Mode");
     let speed_raw = reader.optional::<Fixed>("Speed").map(|v| v.0);
-    let speed_scale = if mode == Some(LocomotorMode::Ground) {
-        GROUND_SPEED_SCALE
-    } else {
-        VECTOR_SPEED_SCALE
-    };
+    let speed_scale = LOCOMOTOR_SPEED_SCALE;
     let speed = speed_raw.map(|value| value / speed_scale);
     let legacy = reader.optional::<LegacyTrajectory>("Trajectory");
     let height = reader.optional::<Fixed>("Height").map(|v| v.0);
     let flight_time = reader.optional::<u32>("FlightTime").unwrap_or(0);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
-    let lifetime = reader.optional::<u32>("Lifetime").unwrap_or(3600);
+    let lifetime = reader
+        .optional::<u32>("Lifetime")
+        .or_else(|| (mode == Some(LocomotorMode::Ballistic)).then_some(3600));
+    let ground_contact = reader.optional::<GroundContactPolicy>("GroundContact");
     let (ground_turn_raw, vector_turn) =
         if mode == Some(LocomotorMode::Ballistic) || mode == Some(LocomotorMode::Flight) {
             (
@@ -158,7 +157,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         }
     }
     let min_speed_raw = reader.optional::<Fixed>("MinSpeed").map_or(0, |v| v.0);
-    let min_speed = min_speed_raw / VECTOR_SPEED_SCALE;
+    let min_speed = min_speed_raw / LOCOMOTOR_SPEED_SCALE;
     let acceleration = reader.optional::<Fixed>("Acceleration").map_or(0, |v| v.0);
     let deceleration = reader.optional::<Fixed>("Deceleration").map_or(0, |v| v.0);
     let slowdown_distance = reader
@@ -293,25 +292,24 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("Vertical and Raise do not use FlightTime or TurnRate");
     }
-    if min_speed_raw > speed_raw.unwrap_or(MAX_AUTHORED_SPEED) {
+    if min_speed_raw > speed_raw.unwrap_or(LOCOMOTOR_SPEED_SCALE << 32) {
         invalid.push("MinSpeed must not exceed Speed");
     }
-    if !(0..=(64_i64 << 32)).contains(&scatter)
-        || lifetime == 0
-        || lifetime > 65535
-        || flight_time > 65535
-    {
-        invalid.push("invalid Scatter, Lifetime or FlightTime");
+    if lifetime.is_some_and(|n| !(1..=65535).contains(&n)) {
+        invalid.push("Lifetime must be between 1 and 65535; omit it for no timeout on Flight");
+    }
+    if !(0..=(64_i64 << 32)).contains(&scatter) || flight_time > 65535 {
+        invalid.push("invalid Scatter or FlightTime");
     }
     if ballistic_aim.unwrap_or(legacy == Some(LegacyTrajectory::Arc))
-        && (flight_time == 0 || flight_time > lifetime)
+        && (flight_time == 0 || lifetime.is_some_and(|n| flight_time > n))
     {
         invalid.push("BallisticAim requires positive FlightTime no greater than Lifetime");
     }
     if legacy == Some(LegacyTrajectory::Arc)
         && (height.is_none_or(|v| v <= 0)
             || flight_time == 0
-            || flight_time > lifetime
+            || lifetime.is_some_and(|n| flight_time > n)
             || speed.is_some()
             || vector_turn != 0)
     {
@@ -334,6 +332,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "FlightTime",
             "Scatter",
             "Lifetime",
+            "GroundContact",
             "MinSpeed",
             "Drag",
             "Gravity",
@@ -407,6 +406,17 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         homing_altitude: homing_altitude.unwrap_or(if climbing { legacy_height } else { 0 }),
         scatter,
         lifetime,
+        ground_contact: ground_contact.unwrap_or(
+            if mode == Some(LocomotorMode::Flight)
+                && min_speed == 0
+                && lift_rate.unwrap_or(0) > 0
+                && preferred_height.unwrap_or(0) > 0
+            {
+                GroundContactPolicy::HoverClamp
+            } else {
+                GroundContactPolicy::LandToGrid
+            },
+        ),
     });
     LocomotorDef {
         sub_cell_slots,

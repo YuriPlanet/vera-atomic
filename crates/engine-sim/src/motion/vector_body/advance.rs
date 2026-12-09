@@ -59,7 +59,7 @@ impl Sim {
                     Some(self.prepare_point_guidance(entity, &mut body, old))
                 }
                 VectorGuidance::Inertial | VectorGuidance::Waypoints(_) => {
-                    self.prepare_ground_vector(entity, &mut body, old)
+                    self.prepare_ground_vector(entity, &mut body, old, (budget, exhausted))
                 }
             };
             let Some(control) = control else { continue };
@@ -87,6 +87,13 @@ impl Sim {
                 pose,
                 reached: integrated.reached(),
                 hit: None,
+                support: None,
+                desired_altitude: control.target.map(|target| target.z).or_else(|| {
+                    control
+                        .params
+                        .as_ref()
+                        .map(|params| params.preferred_height)
+                }),
                 spawn: control.spawn,
                 deferred: false,
                 boundary: false,
@@ -106,11 +113,31 @@ impl Sim {
                     continue;
                 };
                 let ignored = [entity, control.ignore.unwrap_or(entity)];
-                match integrated.sweep(self, update.pose, profile, &ignored, budget, exhausted) {
+                let support_entity = (phase == MotionPhase::Body
+                    && body.ground_contact != GroundContactPolicy::Impact
+                    && self.map.as_ref().is_some_and(|map| map.has_topology()))
+                .then_some((
+                    entity,
+                    body.ground_contact == GroundContactPolicy::LandToGrid,
+                ));
+                match integrated.sweep(
+                    self,
+                    update.pose,
+                    profile,
+                    (&ignored, support_entity),
+                    budget,
+                    exhausted,
+                ) {
                     SweepResult::Clear => {}
                     SweepResult::Hit { pose, target, cell } => {
                         update.pose = pose;
                         update.hit = Some((pose, target, cell));
+                    }
+                    SweepResult::Support { pose, node } => {
+                        update.reached =
+                            support_preserves_arrival(update.reached, update.pose, pose);
+                        update.pose = pose;
+                        update.support = Some(node);
                     }
                     SweepResult::Exhausted => {
                         if update.boundary {
@@ -175,5 +202,37 @@ impl Sim {
         scratch.updates.clear();
         self.vector_scratch = scratch;
         self.drain_vector_events::<TRACE>(phase, frame_derived, fused);
+    }
+}
+
+fn support_preserves_arrival(reached: bool, proposal: SpatialPose, contact: SpatialPose) -> bool {
+    reached && proposal.position == contact.position && proposal.z == contact.z
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_waypoint_is_not_consumed_but_exact_contact_is() {
+        let proposal = SpatialPose {
+            position: Position {
+                x: SimFixed::from_int(2),
+                y: SimFixed::from_int(1),
+            },
+            z: SimFixed::from_int(2),
+            layer: Layer::Air,
+            surface_id: 0,
+        };
+        let earlier = SpatialPose {
+            position: Position {
+                x: SimFixed::from_int(1),
+                ..proposal.position
+            },
+            ..proposal
+        };
+        assert!(!support_preserves_arrival(true, proposal, earlier));
+        assert!(support_preserves_arrival(true, proposal, proposal));
+        assert!(!support_preserves_arrival(false, proposal, proposal));
     }
 }

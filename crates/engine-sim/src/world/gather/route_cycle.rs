@@ -527,7 +527,13 @@ impl Sim {
                 }
             }
             let position_valid = if source == TaskSource::Entity {
-                self.route_at_destination(entity, destination)
+                match self.route_at_destination(entity, destination, &mut budget) {
+                    Ok(value) => value,
+                    Err(()) => {
+                        self.gather.diagnostic = Some(self.frame);
+                        continue;
+                    }
+                }
             } else {
                 self.spatial_pose_slot(entity).is_some_and(|pose| {
                     pose.layer == crate::Layer::Ground

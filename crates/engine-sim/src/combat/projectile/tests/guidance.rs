@@ -24,7 +24,7 @@ fn arc_height_and_time_are_ini_driven() {
 #[test]
 fn guided_turns_toward_moving_target_with_limit() {
     let (mut sim, source, target, shot) =
-        setup_with("Trajectory=Guided\nSpeed=50\nTurnRate=0.25\nLifetime=200");
+        setup_with("Trajectory=Guided\nSpeed=32\nTurnRate=0.25\nLifetime=200");
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
         .unwrap();
@@ -52,9 +52,9 @@ fn guided_turns_toward_moving_target_with_limit() {
 #[test]
 fn diagonal_flights_keep_euclidean_speed_and_reach_the_target() {
     for profile in [
-        "Trajectory=Linear\nSpeed=100",
-        "Trajectory=Guided\nSpeed=100\nTurnRate=1",
-        "Trajectory=Raise\nHeight=2\nSpeed=100",
+        "Trajectory=Linear\nSpeed=64",
+        "Trajectory=Guided\nSpeed=64\nTurnRate=1",
+        "Trajectory=Raise\nHeight=2\nSpeed=64",
     ] {
         let (mut sim, source, target, shot) = setup_with(profile);
         set_position(
@@ -86,7 +86,7 @@ fn diagonal_flights_keep_euclidean_speed_and_reach_the_target() {
 
 #[test]
 fn guided_flight_with_minimum_turn_rate_lands_on_a_forward_target() {
-    let profile = "Trajectory=Guided\nSpeed=100\nTurnRate=0.0000000003";
+    let profile = "Trajectory=Guided\nSpeed=64\nTurnRate=0.0000000003";
     let (mut sim, source, target, shot) = setup_with(profile);
     set_position(
         &mut sim,
@@ -109,7 +109,7 @@ fn guided_flight_with_minimum_turn_rate_lands_on_a_forward_target() {
 #[test]
 fn vertical_approaches_then_descends_while_raise_lifts_before_cruise() {
     for (profile, first_x) in [("Vertical", 1), ("Raise", 0)] {
-        let config = format!("Trajectory={profile}\nHeight=2\nSpeed=100");
+        let config = format!("Trajectory={profile}\nHeight=2\nSpeed=64");
         let (mut sim, source, target, shot) = setup_with(&config);
         let projectile = sim
             .launch_projectile(source, target, shot, 1_i64 << 32)
@@ -131,8 +131,8 @@ fn vertical_approaches_then_descends_while_raise_lifts_before_cruise() {
 
 #[test]
 fn seeded_scatter_is_reproducible_and_changes_aim() {
-    let (mut a, source, target, shot) = setup_with("Speed=50\nScatter=1");
-    let (mut b, source_b, target_b, shot_b) = setup_with("Speed=50\nScatter=1");
+    let (mut a, source, target, shot) = setup_with("Speed=32\nScatter=1");
+    let (mut b, source_b, target_b, shot_b) = setup_with("Speed=32\nScatter=1");
     let first = a
         .launch_projectile(source, target, shot, 1_i64 << 32)
         .unwrap();
@@ -173,7 +173,7 @@ fn seeded_scatter_is_reproducible_and_changes_aim() {
 
 #[test]
 fn lifetime_expires_without_emitting_impact() {
-    let (mut sim, source, target, shot) = setup_with("Speed=50\nLifetime=2");
+    let (mut sim, source, target, shot) = setup_with("Speed=32\nLifetime=2");
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
         .unwrap();
@@ -187,7 +187,7 @@ fn lifetime_expires_without_emitting_impact() {
 fn reach_and_timeout_are_exclusive_even_when_the_projectile_survives() {
     let ini = format!(
         "[Counter:ReachCount]\nScope=Global\nMin=0\nMax=5\nInitial=0\n[Counter:TimeoutCount]\nScope=Global\nMin=0\nMax=5\nInitial=0\n{}",
-        INI.replace("Speed=50", "Speed=50\nLifetime=5")
+        INI.replace("Speed=32", "Speed=32\nLifetime=5")
             .replace(
                 "Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)",
                 "Eff_AddCounter(Global,ReachCount,1)"
@@ -216,7 +216,7 @@ fn reach_and_timeout_are_exclusive_even_when_the_projectile_survives() {
 fn off_axis_launch_passes_beside_target_and_times_out() {
     let ini = format!(
         "[Counter:TimeoutCount]\nScope=Global\nMin=0\nMax=5\nInitial=0\n{}",
-        INI.replace("Speed=50", "Speed=50\nLifetime=2\nInitialAim=no\nLaunchVelocity=Vector3(2,1,0)")
+        INI.replace("Speed=32", "Speed=32\nLifetime=2\nInitialAim=no\nLaunchVelocity=Vector3(2,1,0)")
             .replace("Event=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)", "Event=OnMotionTimeout\nEffect=Eff_AddCounter(Global,TimeoutCount,1),Eff_DestroyEntity(Self)")
     );
     let compiled = compile_ini("miss.ini", &ini).unwrap();
@@ -244,7 +244,7 @@ fn off_axis_launch_passes_beside_target_and_times_out() {
 
 #[test]
 fn vertical_diagonal_horizontal_step_respects_euclidean_speed() {
-    let (mut sim, source, target, shot) = setup_with("Trajectory=Vertical\nHeight=2\nSpeed=100");
+    let (mut sim, source, target, shot) = setup_with("Trajectory=Vertical\nHeight=2\nSpeed=64");
     set_position(
         &mut sim,
         target,

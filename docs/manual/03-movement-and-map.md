@@ -1,6 +1,6 @@
 # 03 · 移动器、寻路参数、子格、桥梁与向量飞行
 
-> 适用于 Rules V41 / State Hash V54 / Replay V54。具体示例的静态编译与运行范围以仓库测试为准。
+> 适用于 Rules V42 / State Hash V55 / Replay V55 / `.vrules` V2。具体示例的静态编译与运行范围以仓库测试为准。
 
 VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
 
@@ -10,7 +10,9 @@ VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomot
 
 <a id="locomotor-scales"></a>
 
-地面 `Speed` 每点对应每逻辑帧 1/64 格，因此 `Speed=6` 的基准速度为 0.09375 格/帧。瞬移、飞行与弹道仍以每 100 点对应 1 格/帧，飞行与弹道的 `MinSpeed` 使用同样的刻度。非向量模式的 `TurnRate` 使用 `ROT` 刻度，`1` 对应每帧 1/256 圈。各字段均支持小数。将 Rules V40 的地面速度写法乘以 0.64 可保留原基准速度。若旧 `PresetPack` 含这些数值，修改预设 INI 后重新导出。飞行和弹道转向、减速距离与弧线半径的单位保持原样。
+各模式 `Speed` 每点对应每逻辑帧 1/64 格，飞行与弹道的 `MinSpeed` 使用相同刻度。因此 `Speed=6` 为 0.09375 格/帧，`Speed=64` 为 1 格/帧。地面实际单帧推进上限仍为 1 格。非向量模式的 `TurnRate` 使用 `ROT` 刻度，`1` 对应每帧 1/256 圈。各字段均支持小数。
+
+从 Rules V41 迁移时，地面 `Speed` 数值保持不变；瞬移、飞行与弹道的显式 `Speed` 和 `MinSpeed` 乘以 0.64 可保留基准速度。从采用每 100 点对应 1 格/帧的 Rules V40 迁移时，地面速度也乘以 0.64。若旧 `PresetPack` 含这些数值，修改预设 INI 后重新导出。飞行和弹道转向、减速距离与弧线半径的单位保持原样。
 
 编译后的 `Speed` 至少为一个 Q32.32 最小单位，低于该精度时会报错。地面和瞬移的 `TurnRate` 乘以 256 后向下取整。
 
@@ -37,7 +39,7 @@ DownhillSpeedFactor=1.2
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `Mode` | `Ground` / `Teleport` | 必填 | `Ground` 使用格网寻路；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
-| `Speed` | `(0, 100]` | 运行时缺省 1 格/帧 | 地面编译为数值除以 64，瞬移除以 100。地面实际单帧推进上限为 1 格 |
+| `Speed` | `(0, 100]` | 运行时缺省 1 格/帧 | 编译为数值除以 64。地面实际单帧推进上限为 1 格 |
 | `Surfaces` | `Ground \| Water \| Air` 组合 | 地面 `Ground`；飞行/弹道 `Air` | 允许通行的地面/水体表面掩码 |
 | `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`0` 表示禁入，地材倍率下的速度最多为 1 格/帧 |
 | `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32 | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
@@ -146,6 +148,8 @@ To=83,54,0
   - `Destroy`：按统一销毁事务清理桥面残留单位与租赁；
   - 修改后只增量重算受影响的 **8×8 局部连通块**，不重建全图。
 
+向量冲量与 `Flight` 覆写从实体当前表面的实际高度离地，并释放该表面的占位。受控飞行的目标高度相对于当前位置下方启用的支撑面计算；在桥面上起飞和移动不会以底层地面作为桥面高度。下降时按高度穿过表面，选择可用且能取得租约的落点；上层关闭或被占时可继续落到底层。实体位于桥面下方时不会被向上拉到桥面。桥面与底层均被占用时，实体停在接触高度并保留空中状态；惯性运动或返回地面的运动器会继续尝试落地。 [运行时纯 INI 原稿](../../crates/engine-sim/tests/fixtures/vector-surface-bridge.ini)
+
 ---
 
 ## 4. 威胁规避与泛对象通行规则 `PassageRules`
@@ -200,42 +204,56 @@ Effect=Eff_DestroyEntity(Target)
 
 `Mode=Flight`（受控飞行器）与 `Mode=Ballistic`（抛射体）共用三维向量运动核与共享碰撞预算：
 
-```ini
-[Locomotor:ArcShell]
-Mode=Ballistic
-Trajectory=Arc
-Height=2
-FlightTime=12
-Scatter=0.25
+以下片段摘自运行时回归的纯 INI 原稿：`Flight` 缺省 `Lifetime` 表示不超时，`TimedFlight` 显式配置 15 帧，`Fall` 缺省 3600 帧。 [完整原稿](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [静态编译与默认值用例](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
 
-[Locomotor:HoverGunship]
+```ini
+[Locomotor:Flight]
 Mode=Flight
-Speed=35
-MinSpeed=0
-TurnRate=0.25
-PreferredHeight=2
-LiftRate=0.2
-CirclingRadius=4
+Speed=32
+PreferredHeight=3
+LiftRate=0.5
+GroundContact=HoverClamp
+
+[Locomotor:Fall]
+Mode=Ballistic
+Speed=32
+Gravity=0.25
+MaxFallSpeed=0.5
+GroundContact=LandToGrid
+
+[Locomotor:TimedFlight]
+Mode=Flight
+Speed=32
+PreferredHeight=3
+LiftRate=0.5
+GroundContact=HoverClamp
+Lifetime=15
 ```
 
 ### 完整向量运动字段表
 
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `Speed` / `MinSpeed` | `(0, 100]` / `[0, 100]`（且 `<= Speed`） | `100` / `0` | 推进速度和下限，`100` 对应 1 格/帧 |
+| `Speed` / `MinSpeed` | `(0, 100]` / `[0, 100]`（且 `<= Speed`） | 运行时 1 格/帧 / `0` | 推进速度和下限，`64` 对应 1 格/帧 |
 | `TurnRate` | `[0, 1]` | `0` | 归一化切向步长，`0` 表示立即转向 |
 | `Acceleration` / `Drag` / `Gravity` | `>=0` / `0..1` / `>=0` | `0` / `0` / `0` | 加速、阻尼比例、向下重力（每帧每格） |
 | `MaxFallSpeed` | `>=0` | 最大定点 | 垂直下落上限 |
-| `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度；同时设 `MinSpeed=0, LiftRate>0, PreferredHeight>0` 为贴地悬停模式 |
+| `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度 |
+| `GroundContact` | `LandToGrid` / `HoverClamp` | 编译期推导，见下文 | 受控飞行或冲量实体触地时落入格网或夹在接触高度；仅 `Flight` / `Ballistic` 可声明。武器抛射体沿用撞击行为 |
 | `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
-| `BallisticAim` / `FlightTime` | `yes\|no` / `0..65535` | `no` / `0` | 反解到达目标的弹道初速度（启用时须 `0 < FlightTime <= Lifetime`） |
+| `BallisticAim` / `FlightTime` | `yes\|no` / `0..65535` | `no` / `0` | 反解到达目标的弹道初速度；启用时 `FlightTime` 必须大于 0，配置了 `Lifetime` 时还须不超过它 |
 | `InitialAim` / `LaunchVelocity` | `Full\|Horizontal\|None` / `Vector3(x,y,z)` | `Full` / `(0,0,0)` | 发射初速方向与叠加速度向量 |
-| `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `3600` | 水平落点散布半径、最大寿命（受控 `Flight` 须保持默认寿命） |
+| `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `Flight` 无超时、`Ballistic` 为 `3600` | 水平落点散布半径、运动持续帧数；显式 `Lifetime=0` 报错，到期派发 `OnMotionTimeout` |
 | `BlockedByTerrain` / `BlockedByTags` | `yes\|no` / 最多 8 个 Tag | `no` / 空 | 扫掠沿途地形或实体柱体（依被撞实体 `Collider.Height` 判定）；撞击提前终止派发 `OnReachTarget` |
 | `Trajectory` / `Height` | `Linear\|Arc\|Guided\|Vertical\|Raise` / `0..1024` | 无 | 传统弹道简写语法，编译期自动展开为上述向量参数 |
 
 ### 冲量与状态覆盖移动器
+
+省略 `GroundContact` 时，编译器仅对 `Mode=Flight` 且 `MinSpeed=0`、`LiftRate>0`、`PreferredHeight>0` 的配置选择 `HoverClamp`，其余选择 `LandToGrid`。显式填写覆盖这一兼容默认值；运行时读取已编译策略。静态编译用例同时覆盖显式值、缺省值与预设绑定。 [原稿](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
+
 - **冲击与抛飞**：`Eff_ApplyImpulse(目标, 原点, x, y, z, 径向量[, 移动器])`。向实体施加三维世界偏移与径向冲量（正推开、负拉近）。
-- **状态覆写移动器**：`[Status:名称]` 配 `OverrideLocomotor=移动器名` 与可选 `OverridePriority=<整数>`（默认 `0`，高优先级胜出；同最高优先级指向不同移动器报冲突）。地面实体未显式指定移动器受到冲量且挂载可控 `Flight` 覆写时可动态切换空中导引，撤销覆写且安全落地后派发 `OnLanded`，落点全阻时停留空中并派发 `OnLandingBlocked`。
+- **状态覆写移动器**：`[Status:名称]` 配 `OverrideLocomotor=移动器名` 与可选 `OverridePriority=<整数>`（默认 `0`，高优先级胜出；同最高优先级指向不同移动器时暂停推进并报冲突）。地面实体获得 `Flight` 覆写后可自动离地，无须另加冲量；覆写结束后安全降落。原生飞行实体可通过 `Ballistic` 或 `Ground` 覆写下降，`Ground` 落地后可按地面移动器行驶；覆写移除时恢复飞行。没有基础移动器的实体结束临时飞行后也可落地。无地图仿真不接受 `Flight` 状态覆写。 [运行时回归原稿](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [测试](../../crates/engine-sim/tests/vector_override_transitions.rs)
+- **起飞与冲量的先后**：显式冲量进行中获得 `Flight` 覆写时，先完成冲量落地；若状态仍有效，再起飞。固定翼起飞保持起飞朝向并建立配置的最低水平速度；`LiftRate=0` 本身不提供向上的抬升速度。
+- **落地与事件预算**：落地成功派发 `OnLanded`；找不到可用落点时派发一次 `OnLandingBlocked`，本次受阻期间不会每帧重复派发。惯性或返回地面的运动器继续尝试，落点恢复后可落地；受控航点飞行若没有可用抬升则等待配置提供抬升或规则介入。待处理的运动事件根须先于新运动器重新启动；根尚未执行但本帧已熔断时保留到后续帧，已开始执行的根若耗尽派生预算则遵循整桶丢弃规则，不重复执行。 [事件预算回归](../../crates/engine-sim/src/motion/airborne/tests/overrides.rs)
 - **绝对高度标尺**：逻辑 `z` 单位为世界格，**每 1 级地图地形高度 = `13/32` 世界格**（客户端按每格 60×30 像素、每级高 15 像素投影）。

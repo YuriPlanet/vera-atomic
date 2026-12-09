@@ -9,7 +9,7 @@ mod step;
 mod tests;
 
 use course::course_target;
-use vector_body::{GroundContactPolicy, MotionPhase, VectorBody, VectorGuidance, WaypointGuidance};
+use vector_body::{MotionPhase, VectorBody, VectorGuidance, WaypointGuidance};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 const NO_PATROL: u8 = u8::MAX;
 const ONE: i64 = 1_i64 << 32;
@@ -23,7 +23,6 @@ pub(crate) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) 
                 && v.scatter == 0
                 && v.homing_delay == 0
                 && v.homing_altitude == 0
-                && v.lifetime == 3600
         })
 }
 
@@ -184,49 +183,9 @@ impl Sim {
             motion,
             MotionPhase::Body,
             VectorGuidance::Waypoints(WaypointGuidance::new(pose)),
-            if def.min_speed == 0 && def.lift_rate > 0 && def.preferred_height > 0 {
-                GroundContactPolicy::HoverClamp
-            } else {
-                GroundContactPolicy::LandToGrid
-            },
+            def.ground_contact.into(),
         );
         body.ground_facing = vector_motion::vector_facing(facing, 0);
         self.entities.vector_bodies.insert(entity.slot, body);
-    }
-    pub(crate) fn air_landing_cell(
-        &self,
-        entity: SlotHandle,
-        center: CellCoord,
-    ) -> Option<(CellCoord, Option<movement::CellLease>)> {
-        let map = self.map.as_deref()?;
-        for radius in 0_i32..=4 {
-            for dy in -radius..=radius {
-                for dx in -radius..=radius {
-                    if dx.abs().max(dy.abs()) != radius {
-                        continue;
-                    }
-                    let Some((x, y)) = center.x.checked_add(dx).zip(center.y.checked_add(dy))
-                    else {
-                        continue;
-                    };
-                    let cell = CellCoord { x, y };
-                    if map
-                        .cell(cell)
-                        .is_some_and(|c| movement::terrain_allows(None, c))
-                    {
-                        if self.nonexclusive_entity(entity) {
-                            return Some((cell, None));
-                        }
-                        if let Some(lease) =
-                            self.movement
-                                .select_lease(cell, self.ground_access(entity), None, None)
-                        {
-                            return Some((cell, Some(lease)));
-                        }
-                    }
-                }
-            }
-        }
-        None
     }
 }

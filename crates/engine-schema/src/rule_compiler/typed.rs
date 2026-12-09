@@ -132,18 +132,18 @@ pub enum LocomotorMode {
     Ballistic,
     Teleport,
 }
-pub(crate) const GROUND_SPEED_SCALE: i64 = 64;
-pub(crate) const VECTOR_SPEED_SCALE: i64 = 100;
-pub(crate) const MAX_AUTHORED_SPEED: i64 = VECTOR_SPEED_SCALE << 32;
+pub(crate) const LOCOMOTOR_SPEED_SCALE: i64 = 64;
+pub(crate) const MAX_AUTHORED_SPEED: i64 = 100_i64 << 32;
 
-/// Validate a compiled Q32.32 speed against the mode's authoring range.
-pub fn valid_compiled_locomotor_speed(mode: Option<LocomotorMode>, speed: i64) -> bool {
-    let scale = if mode == Some(LocomotorMode::Ground) {
-        GROUND_SPEED_SCALE
-    } else {
-        VECTOR_SPEED_SCALE
-    };
-    (1..=MAX_AUTHORED_SPEED / scale).contains(&speed)
+/// Validate a compiled Q32.32 speed against the shared 1/64-cell authoring scale.
+pub fn valid_compiled_locomotor_speed(speed: i64) -> bool {
+    (1..=MAX_AUTHORED_SPEED / LOCOMOTOR_SPEED_SCALE).contains(&speed)
+}
+/// Ground contact behavior for vector locomotors.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GroundContactPolicy {
+    LandToGrid,
+    HoverClamp,
 }
 /// Axes used to initialize a vector controller toward its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,7 +175,8 @@ pub struct VectorMotionDef {
     pub homing_delay: u32,
     pub homing_altitude: i64,
     pub scatter: i64,
-    pub lifetime: u32,
+    pub lifetime: Option<u32>,
+    pub ground_contact: GroundContactPolicy,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EventOp {

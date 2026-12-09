@@ -22,7 +22,7 @@ fn ini_profiles_compile_into_typed_and_fingerprinted_rules() {
     assert_eq!(profiles[0].scatter, 1_i64 << 30);
     assert!(profiles[1].homing);
     assert_eq!(profiles[1].turn_rate, 1_i64 << 29);
-    assert_eq!(profiles[1].lifetime, 30);
+    assert_eq!(profiles[1].lifetime, Some(30));
     assert_eq!(profiles[2].homing_altitude, 5_i64 << 32);
     assert_eq!(profiles[3].homing_altitude, 3_i64 << 32);
     assert_eq!(profiles[2].initial_aim, InitialAim::Horizontal);

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Definitions with hand-written V41 layouts.
+//! Definitions with hand-written V42 layouts.
 use super::super::terrain::{LandType, LandTypeMask, SurfaceMask};
 use super::*;
 

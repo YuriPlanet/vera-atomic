@@ -5,6 +5,7 @@
 use super::*;
 use engine_schema::TagId;
 use std::cmp::Ordering;
+mod support;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SweepResult {
@@ -13,6 +14,10 @@ pub(crate) enum SweepResult {
         pose: SpatialPose,
         target: Option<SlotHandle>,
         cell: CellCoord,
+    },
+    Support {
+        pose: SpatialPose,
+        node: engine_map::SurfaceNode,
     },
     Exhausted,
 }
@@ -110,6 +115,8 @@ struct Sweep<'a> {
     ignored: &'a [SlotHandle],
     budget: &'a mut usize,
     best: Option<Hit>,
+    support_entity: Option<(SlotHandle, bool)>,
+    best_support: Option<support::SupportHit>,
 }
 impl Sweep<'_> {
     fn charge(&mut self) -> Result<(), ()> {
@@ -127,6 +134,59 @@ impl Sweep<'_> {
         let Some(ground) = map.cell(cell) else {
             return Ok(());
         };
+        if let Some((entity, requires_lease)) = self.support_entity {
+            for candidate in map.additional_surface_cells_at(cell) {
+                *self.budget = self.budget.checked_sub(1).ok_or(())?;
+                if !self.sim.surface_enabled(candidate.node) {
+                    continue;
+                }
+                if requires_lease
+                    && self
+                        .sim
+                        .landing_on_node(entity, candidate.node, None)
+                        .is_none()
+                {
+                    continue;
+                }
+                let Some(hit) = support::crossing(
+                    self.from,
+                    self.to,
+                    candidate.node,
+                    candidate.terrain,
+                    start,
+                    end,
+                    self.budget,
+                )
+                .map_err(|_| ())?
+                else {
+                    continue;
+                };
+                if requires_lease
+                    && self
+                        .sim
+                        .landing_on_node(entity, candidate.node, Some(hit.pose.z))
+                        .is_none()
+                {
+                    continue;
+                }
+                let replace = match self.best_support {
+                    None => true,
+                    Some(old) => match old.at.cmp_fraction(start).map_err(|_| ())? {
+                        Ordering::Less => false,
+                        Ordering::Equal => {
+                            hit.at.cmp_fraction(start).map_err(|_| ())? == Ordering::Equal
+                                && hit.node < old.node
+                        }
+                        Ordering::Greater => {
+                            (hit.at.local(), hit.node) < (old.at.local(), old.node)
+                        }
+                    },
+                };
+                if replace {
+                    self.best_support = Some(hit);
+                }
+            }
+        }
         let dz = i128::from(self.to.z.to_bits()) - i128::from(self.from.z.to_bits());
         if self.terrain {
             let height = engine_math::terrain_level_z(ground.height).to_bits();
@@ -219,6 +279,7 @@ impl Sweep<'_> {
 }
 
 /// The whole step is discarded if the work budget or exact arithmetic is exhausted.
+#[cfg(test)]
 pub(crate) fn sweep(
     sim: &Sim,
     from: SpatialPose,
@@ -228,7 +289,28 @@ pub(crate) fn sweep(
     ignored: &[SlotHandle],
     budget: &mut usize,
 ) -> SweepResult {
-    if blocked_tags.is_empty() && !blocked_by_terrain {
+    sweep_with_support(
+        sim,
+        from,
+        to,
+        blocked_tags,
+        blocked_by_terrain,
+        (ignored, None),
+        budget,
+    )
+}
+
+pub(crate) fn sweep_with_support(
+    sim: &Sim,
+    from: SpatialPose,
+    to: SpatialPose,
+    blocked_tags: &[TagId],
+    blocked_by_terrain: bool,
+    context: (&[SlotHandle], Option<(SlotHandle, bool)>),
+    budget: &mut usize,
+) -> SweepResult {
+    let (ignored, support_entity) = context;
+    if blocked_tags.is_empty() && !blocked_by_terrain && support_entity.is_none() {
         return SweepResult::Clear;
     }
     let mut scan = Sweep {
@@ -240,6 +322,8 @@ pub(crate) fn sweep(
         ignored,
         budget,
         best: None,
+        support_entity,
+        best_support: None,
     };
     let dx = i128::from(to.position.x.to_bits()) - i128::from(from.position.x.to_bits());
     let dy = i128::from(to.position.y.to_bits()) - i128::from(from.position.y.to_bits());
@@ -292,6 +376,13 @@ pub(crate) fn sweep(
         if scan.best.is_some_and(|hit| entry.cmp(hit.at).is_gt()) {
             break;
         }
+        if let Some(hit) = scan.best_support {
+            match hit.at.cmp_fraction(entry) {
+                Ok(Ordering::Less) => break,
+                Ok(_) => {}
+                Err(_) => return SweepResult::Exhausted,
+            }
+        }
         let crossing = |axis: i128, origin: i64, coord: i32, pending: bool| -> Fraction {
             if !pending {
                 return Fraction::ONE;
@@ -314,6 +405,13 @@ pub(crate) fn sweep(
         }
         if scan.best.is_some_and(|hit| hit.at.cmp(leave).is_lt()) {
             break;
+        }
+        if let Some(hit) = scan.best_support {
+            match hit.at.cmp_fraction(leave) {
+                Ok(Ordering::Less) => break,
+                Ok(_) => {}
+                Err(_) => return SweepResult::Exhausted,
+            }
         }
         if cell == end_cell {
             break;
@@ -350,6 +448,23 @@ pub(crate) fn sweep(
         }
         cell = CellCoord { x: nx, y: ny };
         entry = leave;
+    }
+    if let Some(support) = scan.best_support {
+        let before_collision = match scan.best {
+            None => true,
+            Some(hit) => match support.at.cmp_fraction(hit.at) {
+                Ok(order) => {
+                    order == Ordering::Less || (order == Ordering::Equal && hit.target.is_none())
+                }
+                Err(_) => return SweepResult::Exhausted,
+            },
+        };
+        if before_collision {
+            return SweepResult::Support {
+                pose: support.pose,
+                node: support.node,
+            };
+        }
     }
     match scan.best {
         None => SweepResult::Clear,

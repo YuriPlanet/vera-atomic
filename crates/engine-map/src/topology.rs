@@ -53,6 +53,8 @@ pub(crate) struct Topology {
     layers: Vec<Layer>,
     chunks: Vec<[u32; 64]>,
     cells: Vec<SurfaceCell>,
+    // A derived permutation; canonical surface order and map hashes stay unchanged.
+    cells_by_position: Vec<u32>,
     links: Vec<SurfaceLink>,
     diagonal_links: bool,
     clearance: Vec<u8>,
@@ -142,6 +144,11 @@ impl StaticMap {
                     (base_len + index + 1) as u32;
             }
         }
+        topology.cells_by_position = (0..cells.len()).map(|index| index as u32).collect();
+        topology.cells_by_position.sort_unstable_by_key(|&index| {
+            let node = cells[index as usize].node;
+            (node.cell.y, node.cell.x, node.surface)
+        });
         topology.cells = cells;
         self.topology = topology;
         for link in &links {
@@ -258,6 +265,26 @@ impl StaticMap {
 
     pub fn surface_ids(&self) -> impl Iterator<Item = SurfaceId> + '_ {
         std::iter::once(SurfaceId(0)).chain(self.topology.layers.iter().map(|layer| layer.id))
+    }
+
+    /// Additional cells at one position, ordered by surface ID. Ground zero is
+    /// queried through `cell`; empty positions do not scan unrelated layers.
+    pub fn additional_surface_cells_at(
+        &self,
+        cell: CellCoord,
+    ) -> impl Iterator<Item = SurfaceCell> + '_ {
+        let key = (cell.y, cell.x);
+        let cells = &self.topology.cells;
+        let indices = &self.topology.cells_by_position;
+        let position = |index: u32| {
+            let coord = cells[index as usize].node.cell;
+            (coord.y, coord.x)
+        };
+        let first = indices.partition_point(|&index| position(index) < key);
+        let last = indices.partition_point(|&index| position(index) <= key);
+        indices[first..last]
+            .iter()
+            .map(|&index| cells[index as usize])
     }
 
     pub fn surface_links(&self, from: SurfaceNode) -> &[SurfaceLink] {
@@ -388,3 +415,7 @@ impl StaticMap {
         hash
     }
 }
+
+#[cfg(test)]
+#[path = "topology/cell_index_tests.rs"]
+mod cell_index_tests;

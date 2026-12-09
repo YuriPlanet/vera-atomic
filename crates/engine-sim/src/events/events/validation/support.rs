@@ -191,7 +191,7 @@ pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bo
         && locomotor.downhill_speed_factor > 0
         // Invalid or missing Speed is diagnosed separately by the caller.
         && locomotor.speed.is_none_or(|speed| {
-            !valid_speed(locomotor.mode, Some(speed))
+            !valid_speed(Some(speed))
                 || [locomotor.uphill_speed_factor, locomotor.downhill_speed_factor]
                     .into_iter()
                     .all(|factor| {
@@ -204,6 +204,6 @@ pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bo
                     })
         })
 }
-pub(super) fn valid_speed(mode: Option<engine_schema::LocomotorMode>, speed: Option<i64>) -> bool {
-    speed.is_some_and(|value| engine_schema::valid_compiled_locomotor_speed(mode, value))
+pub(super) fn valid_speed(speed: Option<i64>) -> bool {
+    speed.is_some_and(engine_schema::valid_compiled_locomotor_speed)
 }
