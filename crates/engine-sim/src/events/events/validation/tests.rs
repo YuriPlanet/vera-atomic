@@ -149,3 +149,54 @@ fn ini_ground_and_vector_override_profiles_use_runtime_validation() {
         .is_err()
     );
 }
+
+#[test]
+fn flight_override_requires_map_but_ballistic_override_does_not() {
+    use std::sync::Arc;
+
+    let ini = "[Locomotor:Air]\nMode=Flight\n\
+[Status:AirStatus]\nOverrideLocomotor=Air\n\
+[Entity:Unit]\nStatuses=AirStatus\n";
+    let compiled = engine_schema::compile_ini("flight-override.ini", ini).unwrap();
+    let status = engine_schema::StatusId(
+        compiled
+            .symbols
+            .iter()
+            .find(|s| s.kind == engine_schema::RuleKind::Status && s.name == "AirStatus")
+            .unwrap()
+            .id,
+    );
+    let error = crate::Sim::try_new(compiled.rules.clone(), 1)
+        .err()
+        .expect("flight override requires a map");
+    assert_eq!(
+        error.unsupported_operations,
+        [crate::RuntimeUnsupported::Status(status)]
+    );
+    assert!(error.details.iter().any(|detail| {
+        detail.subject == crate::RuntimeUnsupported::Status(status)
+            && detail.reason
+                == crate::RuntimeUnsupportedReason::Field(
+                    "OverrideLocomotor (unsupported or invalid movement parameters)",
+                )
+    }));
+    let map = Arc::new(engine_map::StaticMap::from_cells(Vec::new()).unwrap());
+    assert!(
+        crate::Sim::try_new_on_map(
+            compiled.rules,
+            vec![crate::HouseSetup {
+                side: 0,
+                alliance: 0
+            }],
+            map,
+        )
+        .is_ok()
+    );
+
+    let ballistic = engine_schema::compile_ini(
+        "ballistic-override.ini",
+        &ini.replace("Mode=Flight", "Mode=Ballistic"),
+    )
+    .unwrap();
+    assert!(crate::Sim::try_new(ballistic.rules, 1).is_ok());
+}

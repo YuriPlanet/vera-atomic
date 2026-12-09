@@ -354,3 +354,143 @@ fn conflicting_ground_overrides_pause_then_resume_without_losing_occupancy() {
     }
     assert!(sim.position(unit).unwrap().x > paused.x);
 }
+
+#[test]
+fn status_takeoff_waits_for_a_deferred_landed_root() {
+    let ini = RULES.replace(
+        "Events=Kick,Landed,Blocked",
+        "Counters=Switch\nEvents=Kick,Landed,Blocked,Takeoff",
+    ) + "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+         [Locomotor:Fly]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=0.5\n\
+         [Status:Fly]\nOverrideLocomotor=Fly\n\
+         [Event:Takeoff]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,Fly)\n";
+    let switch = engine_schema::compile_ini("deferred.ini", &ini)
+        .unwrap()
+        .symbols
+        .counter("Switch")
+        .unwrap();
+    let (mut sim, source, unit, landed, _) = setup(&ini, false);
+    let handle = sim.registry.get(unit).unwrap();
+    kick(&mut sim, source, unit);
+    for _ in 0..5 {
+        sim.frame += 1;
+        advance_body(&mut sim, &mut 0, &mut true);
+    }
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Ground);
+    assert!(sim.air_event_pending(handle, 0));
+    sim.drain::<false>(
+        Event::counter(SlotTarget::Entity(handle), switch, 0),
+        &[],
+        &mut 0,
+        &mut false,
+    );
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Ground);
+    assert!(sim.air_event_pending(handle, 0));
+    advance_body(&mut sim, &mut 0, &mut false);
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(1));
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Air);
+}
+
+#[test]
+fn pending_timeout_survives_repeated_fuses_before_new_profile_rearms() {
+    let ini = RULES
+        .replace("Gravity=1\nLifetime=30", "Gravity=0\nLifetime=2")
+        .replace("1,0,2,0,Throw", "0,0,1,0")
+        .replace(
+            "Events=Kick,Landed,Blocked",
+            "Statuses=Armed\nCounters=Switch,Timeouts\nEvents=Kick,Landed,Blocked,Switch,Timeout",
+        )
+        + "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+           [Counter:Timeouts]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+           [Status:Armed]\nOverrideLocomotor=Throw\n\
+           [Locomotor:Fly]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=0.5\nLifetime=2\n\
+           [Status:Fly]\nOverrideLocomotor=Fly\n\
+           [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Fly)\n\
+           [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_AddCounter(Self,Timeouts,1)\n";
+    let compiled = engine_schema::compile_ini("deferred-timeout.ini", &ini).unwrap();
+    let switch = compiled.symbols.counter("Switch").unwrap();
+    let timeouts = compiled.symbols.counter("Timeouts").unwrap();
+    let (mut sim, source, unit, _, _) = setup(&ini, false);
+    let handle = sim.registry.get(unit).unwrap();
+    kick(&mut sim, source, unit);
+    for _ in 0..2 {
+        sim.frame += 1;
+        advance_body(&mut sim, &mut 0, &mut true);
+    }
+    assert!(sim.air_event_pending(handle, 2));
+    sim.drain::<false>(
+        Event::counter(SlotTarget::Entity(handle), switch, 0),
+        &[],
+        &mut 0,
+        &mut false,
+    );
+    let paused = sim.spatial_pose(unit).unwrap();
+    for _ in 0..4 {
+        sim.frame += 1;
+        advance_body(&mut sim, &mut 0, &mut true);
+        assert_eq!(sim.spatial_pose(unit), Some(paused));
+        assert!(sim.air_event_pending(handle, 2));
+        assert_eq!(sim.counter(ScopeTarget::Entity(unit), timeouts), Some(0));
+    }
+    advance_body(&mut sim, &mut 0, &mut false);
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), timeouts), Some(1));
+    for _ in 0..5 {
+        sim.step(&[]).unwrap();
+        if sim.counter(ScopeTarget::Entity(unit), timeouts) == Some(2) {
+            break;
+        }
+    }
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), timeouts), Some(2));
+}
+
+#[test]
+fn blocked_and_timeout_notifications_precede_rearming_after_repeated_fuses() {
+    let ini = RULES
+        .replace("Lifetime=30", "Lifetime=3")
+        .replace("1,0,2,0,Throw", "4,0,2,0")
+        .replace(
+            "Events=Kick,Landed,Blocked",
+            "Statuses=Armed\nCounters=Switch\nEvents=Kick,Landed,Blocked,Switch,Timeout",
+        )
+        + "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+           [Status:Armed]\nOverrideLocomotor=Throw\n\
+           [Locomotor:Fly]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=0.5\n\
+           [Status:Fly]\nOverrideLocomotor=Fly\n\
+           [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Fly)\n\
+           [Event:Timeout]\nEvent=OnMotionTimeout\nCondition=Cond_CounterGT(Self,Blocked,0)\nEffect=Eff_AddCounter(Self,Land,3)\n";
+    let switch = engine_schema::compile_ini("deferred-blocked.ini", &ini)
+        .unwrap()
+        .symbols
+        .counter("Switch")
+        .unwrap();
+    let (mut sim, source, unit, landed, blocked) = setup(&ini, true);
+    let handle = sim.registry.get(unit).unwrap();
+    kick(&mut sim, source, unit);
+    for _ in 0..3 {
+        sim.frame += 1;
+        advance_body(&mut sim, &mut 0, &mut true);
+    }
+    assert!(sim.air_event_pending(handle, 1), "pose={:?} timeout={}", sim.spatial_pose(unit), sim.air_event_pending(handle, 2));
+    assert!(sim.air_event_pending(handle, 2));
+    sim.drain::<false>(
+        Event::counter(SlotTarget::Entity(handle), switch, 0),
+        &[],
+        &mut 0,
+        &mut false,
+    );
+    for _ in 0..3 {
+        sim.frame += 1;
+        advance_body(&mut sim, &mut 0, &mut true);
+        assert!(sim.air_event_pending(handle, 1));
+        assert!(sim.air_event_pending(handle, 2));
+    }
+    advance_body(&mut sim, &mut 0, &mut false);
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(1));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(3));
+    for _ in 0..5 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(1));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(3));
+}

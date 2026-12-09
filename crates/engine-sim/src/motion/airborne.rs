@@ -4,6 +4,7 @@
 //! Temporary vector movement of live ground entities. Identity and components stay mounted.
 use super::*;
 use engine_schema::LocomotorId;
+mod override_transition;
 mod step;
 
 use vector_body::{GroundContactPolicy, MotionPhase, VectorBody, VectorGuidance};
@@ -137,7 +138,16 @@ impl Sim {
                 y: clamp(i128::from(state.motion.velocity.y).saturating_add(impulse.1)),
                 z: clamp(i128::from(state.motion.velocity.z).saturating_add(impulse.2)),
             };
-            state.profile = profile;
+            let preserve_flight = !explicit
+                && !state.explicit
+                && self
+                    .rules
+                    .locomotors
+                    .get(state.profile.0 as usize)
+                    .is_some_and(|def| def.mode == Some(engine_schema::LocomotorMode::Flight));
+            if !preserve_flight {
+                state.profile = profile;
+            }
             state.explicit = explicit;
             state.blocked = false;
             state.landing_cell = None;
@@ -146,7 +156,7 @@ impl Sim {
             state.age = 0;
             return;
         }
-        let Some(mut pose) = self.spatial_pose_slot(entity) else {
+        let Some(pose) = self.spatial_pose_slot(entity) else {
             return;
         };
         let delta = Vector3 {
@@ -155,8 +165,6 @@ impl Sim {
             z: clamp(impulse.2),
         };
         let facing = self.movement.facing(entity);
-        self.cancel_gather(&[entity]);
-        self.movement.despawn(entity);
         let motion = VectorKinematics {
             velocity: delta,
             facing: vector_motion::direction(Vector3::default(), delta),
@@ -172,10 +180,7 @@ impl Sim {
         );
         body.explicit = explicit;
         body.ground_facing = facing;
-        self.entities.vector_bodies.insert(entity.slot, body);
-        pose.layer = Layer::Air;
-        pose.surface_id = 0;
-        self.commit_spatial_pose(entity, pose);
+        self.take_off_with_body(entity, body);
     }
 
     fn landing_cell(
@@ -184,8 +189,10 @@ impl Sim {
         center: CellCoord,
     ) -> Option<(CellCoord, Option<crate::movement::CellLease>)> {
         let map = self.map.as_deref()?;
-        let locomotor = self.effective_ground_locomotor(entity).ok()??;
-        let locomotor = self.rules.locomotors.get(locomotor.0 as usize);
+        let locomotor = self
+            .effective_ground_locomotor(entity)
+            .ok()?
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize));
         let mask = locomotor.map_or(1, |l| l.surfaces.0);
         for radius in 0_i32..=LANDING_RADIUS {
             for dy in -radius..=radius {

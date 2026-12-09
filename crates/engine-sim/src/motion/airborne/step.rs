@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Ground-contact and inertial guidance policies for vector bodies.
+use super::override_transition::VectorController;
 use super::*;
 use crate::vector_body::{VectorControl, VectorUpdate, WaypointGuidance};
 
@@ -12,53 +13,37 @@ impl Sim {
         body: &mut VectorBody,
         old: SpatialPose,
     ) -> Option<VectorControl> {
-        let template = self.entities.templates[entity.slot as usize];
-        let native_flight = self.template_air_profile(template).is_some();
-        let selected_override = if body.explicit {
-            None
-        } else {
-            match self.status_locomotor(entity) {
-                Ok(selected) => selected,
-                Err(()) => {
-                    if matches!(body.guidance, VectorGuidance::Waypoints(_)) {
-                        self.record_air_profile_problem(entity);
-                    }
-                    return None;
-                }
-            }
-        };
-        let override_profile = selected_override.and_then(|id| {
-            self.rules
-                .locomotors
-                .get(id.0 as usize)
-                .map(|profile| (id, profile))
-        });
-        if native_flight
-            && override_profile
-                .is_some_and(|(_, profile)| !crate::air_flight::valid_controlled_profile(profile))
-        {
-            self.record_air_profile_problem(entity);
-            return None;
-        }
-        let selected = override_profile
-            .filter(|(_, profile)| vector_motion::valid_locomotor(profile))
-            .map_or(body.profile, |(id, _)| id);
+        let controller = self.vector_controller(entity, body).ok()?;
+        let selected = controller.vector();
         if body.halted {
             if matches!(body.guidance, VectorGuidance::Waypoints(_)) {
                 self.advance_held_air_timeout(entity, body, selected);
             }
             return None;
         }
-        let flight_override = override_profile
-            .is_some_and(|(_, profile)| crate::air_flight::valid_controlled_profile(profile));
+        if let VectorController::GroundDescent { ground, .. } = controller {
+            return self.prepare_ground_descent(entity, body, old, ground);
+        }
+        let selected_profile = self.rules.locomotors.get(selected.0 as usize)?;
+        if !body.explicit
+            && selected_profile.mode == Some(engine_schema::LocomotorMode::Flight)
+            && !crate::air_flight::valid_controlled_profile(selected_profile)
+        {
+            self.record_air_profile_problem(entity);
+            return None;
+        }
+        let flight_override = self
+            .rules
+            .locomotors
+            .get(selected.0 as usize)
+            .is_some_and(crate::air_flight::valid_controlled_profile);
         let switching_to_waypoints = !body.explicit
             && !body.timed_out
-            && (native_flight || flight_override)
+            && flight_override
             && matches!(body.guidance, VectorGuidance::Inertial);
         if switching_to_waypoints {
             body.guidance = VectorGuidance::Waypoints(WaypointGuidance::new(old));
         } else if !body.explicit
-            && !native_flight
             && !flight_override
             && matches!(body.guidance, VectorGuidance::Waypoints(_))
         {
@@ -154,21 +139,13 @@ impl Sim {
             self.record_air_boundary(entity);
         }
         let controlled = matches!(update.body.guidance, VectorGuidance::Waypoints(_));
-        let selected = if update.body.explicit {
-            update.body.profile
-        } else {
-            self.status_locomotor(entity)
-                .ok()
-                .flatten()
-                .filter(|id| {
-                    self.rules
-                        .locomotors
-                        .get(id.0 as usize)
-                        .is_some_and(vector_motion::valid_locomotor)
-                })
-                .unwrap_or(update.body.profile)
-        };
+        let controller = self
+            .vector_controller(entity, &update.body)
+            .unwrap_or(VectorController::Vector(update.body.profile));
+        let selected = controller.vector();
+        let ground_descent = matches!(controller, VectorController::GroundDescent { .. });
         let timeout = !update.body.timed_out
+            && !ground_descent
             && self
                 .rules
                 .locomotors
@@ -197,6 +174,9 @@ impl Sim {
 
         let collision = update.hit.filter(|_| !hit_ground);
         if let Some((_, target, cell)) = collision {
+            if !controlled && timeout {
+                update.body.timed_out = false;
+            }
             update.body.motion.velocity = Vector3::default();
             update.body.halted = true;
             if let VectorGuidance::Waypoints(ref mut waypoints) = update.body.guidance {
@@ -291,7 +271,13 @@ impl Sim {
                 .expect("contact has a landing cell");
             let template = self.entities.templates[entity.slot as usize];
             let base_is_flight = self.template_air_profile(template).is_some();
-            let landing = if base_is_flight {
+            let ground_override = self
+                .status_locomotor(entity)
+                .ok()
+                .flatten()
+                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                .is_some_and(|profile| movement::is_ground_mode(profile.mode));
+            let landing = if base_is_flight && !ground_override {
                 self.air_landing_cell(entity, center)
             } else {
                 self.landing_cell(entity, center)

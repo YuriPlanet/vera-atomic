@@ -199,14 +199,10 @@ impl Sim {
         if !matches!(update.body.guidance, VectorGuidance::Waypoints(_)) {
             return false;
         }
-        let selected = if update.body.explicit {
-            update.body.profile
-        } else {
-            self.status_locomotor(update.entity)
-                .ok()
-                .flatten()
-                .unwrap_or(update.body.profile)
-        };
+        let selected = self
+            .vector_controller(update.entity, &update.body)
+            .map(|controller| controller.vector())
+            .unwrap_or(update.body.profile);
         let Some(profile) = self
             .rules
             .locomotors

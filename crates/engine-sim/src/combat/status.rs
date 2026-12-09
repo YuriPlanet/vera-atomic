@@ -30,6 +30,8 @@ pub(crate) struct Statuses {
     locomotor_overrides: DenseSparseSet<Vec<StatusId>>,
     locomotor_effective: DenseSparseSet<Result<engine_schema::LocomotorId, ()>>,
     locomotor_before: DenseSparseSet<Result<Option<engine_schema::LocomotorId>, ()>>,
+    // Last unambiguous override, present only while the active result conflicts.
+    locomotor_conflict_before: DenseSparseSet<Option<engine_schema::LocomotorId>>,
     locomotor_dirty: Vec<SlotHandle>,
     validation: queue::Queue,
     ready: Vec<(SlotHandle, StatusId)>,
@@ -156,6 +158,7 @@ impl Statuses {
         self.locomotor_overrides.remove(entity.slot);
         self.locomotor_effective.remove(entity.slot);
         self.locomotor_before.remove(entity.slot);
+        self.locomotor_conflict_before.remove(entity.slot);
         self.timers.remove_entity(entity);
         self.expirations.remove_entity(entity);
     }
@@ -177,6 +180,10 @@ impl Statuses {
             .get(entity.slot)
             .copied()
             .map_or(Ok(None), |result| result.map(Some))
+    }
+
+    pub(crate) fn locomotor_reconciliation_pending(&self, entity: SlotHandle) -> bool {
+        self.locomotor_before.get(entity.slot).is_some()
     }
 
     fn mark_locomotor_dirty(
@@ -306,6 +313,33 @@ impl Statuses {
         }
     }
     pub(crate) fn hash(&self, h: &mut hash::Fnv) {
+        h.u64(self.locomotor_dirty.len() as u64);
+        for entity in &self.locomotor_dirty {
+            h.u32(entity.slot);
+            h.u32(entity.generation);
+            match self.locomotor_before.get(entity.slot).copied() {
+                None => h.u8(0),
+                Some(Err(())) => h.u8(1),
+                Some(Ok(None)) => h.u8(2),
+                Some(Ok(Some(id))) => {
+                    h.u8(3);
+                    h.u32(id.0);
+                }
+            }
+        }
+        let mut conflict_slots = self.locomotor_conflict_before.slots.clone();
+        conflict_slots.sort_unstable();
+        h.u64(conflict_slots.len() as u64);
+        for slot in conflict_slots {
+            h.u32(slot);
+            match self.locomotor_conflict_before.get(slot).copied().flatten() {
+                None => h.u8(0),
+                Some(id) => {
+                    h.u8(1);
+                    h.u32(id.0);
+                }
+            }
+        }
         self.timers.hash(h);
         self.validation.hash(h);
         self.expirations.hash(h);

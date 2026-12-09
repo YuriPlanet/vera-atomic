@@ -175,7 +175,9 @@ pub(crate) fn compute_unsupported(
                                     engine_schema::LocomotorMode::Ballistic
                                         | engine_schema::LocomotorMode::Flight
                                 )
-                            ) && vector_motion::valid_locomotor(l)
+                            ) && (has_map
+                                || l.mode == Some(engine_schema::LocomotorMode::Ballistic))
+                                && vector_motion::valid_locomotor(l)
                         }
                     })
                 }),

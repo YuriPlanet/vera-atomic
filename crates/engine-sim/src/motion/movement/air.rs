@@ -22,6 +22,13 @@ impl Sim {
             kind: MovementDiagnosticKind::AirProfile,
         });
     }
+    pub(crate) fn record_locomotor_conflict(&mut self, entity: SlotHandle) {
+        self.movement.diagnostics.push(MovementDiagnostic {
+            frame: self.frame,
+            entity: self.registry.id(entity),
+            kind: MovementDiagnosticKind::ConflictingLocomotorOverrides,
+        });
+    }
     pub(crate) fn preflight_air_movement(
         &self,
         entity: SlotHandle,
