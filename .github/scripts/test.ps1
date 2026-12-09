@@ -50,7 +50,7 @@ $retail = @(
     'retail_shroud_and_fog_masks_decode_through_visual_assets',
     'sandbox_fixed_camera_visual_states',
     'sandbox_shadow_sources_resolve_without_copying_assets',
-    'retail_anytown_complete_match_with_gpu_profile', 'retail_classic_skirmish_effect_image',
+    'retail_anytown_complete_match_with_gpu_profile', 'retail_classic_skirmish_effect_image', 'retail_skirmish_pack_canvas_countries',
     'anytown_mineral_sources_have_one_body_and_one_shadow', 'retail_units_render_in_anytown',
     'classic_retail_resources_and_cameo_assets_decode_headlessly',
     'oil_demo_visual_assets_decode_from_the_supplied_installation',

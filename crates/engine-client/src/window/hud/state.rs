@@ -116,7 +116,7 @@ impl CanvasState {
         for node in &config.nodes {
             if let Widget::Button(button) = &node.widget
                 && let Action::CommandAction(name) = &button.action
-                && crate::window::controls::action_named(name).is_none()
+                && crate::window::controls::command_named(name).is_none()
                 && LocalAction::parse(name).is_none()
             {
                 return Err(format!("unknown canvas command {name} at {}", node.name));

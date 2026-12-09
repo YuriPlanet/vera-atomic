@@ -9,7 +9,7 @@ use crate::window::{
 use crate::{
     Camera,
     session::SessionHost,
-    sidebar::SidebarDraw,
+    sidebar::{SidebarDraw, power_meter::ratio as supply_demand_ratio},
     ui_canvas::{
         BarValue, CanvasConfig, NodeId, Orientation, SliderTarget, TextAlign, TextValue, Widget,
         assets::CanvasAssets,
@@ -157,6 +157,16 @@ fn show_button_label(mode: crate::ui_canvas::LabelMode, draws: &[SidebarDraw]) -
             .any(|draw| matches!(draw, SidebarDraw::Texture { .. }))
 }
 
+fn fallback_button_color(disabled: bool, active: bool) -> [f32; 4] {
+    if disabled {
+        [0.15, 0.15, 0.15, 1.0]
+    } else if active {
+        [0.30, 0.42, 0.32, 1.0]
+    } else {
+        [0.24, 0.31, 0.27, 1.0]
+    }
+}
+
 pub(super) fn canvas_draws(
     mut context: DrawContext<'_>,
     assets: &mut CanvasAssets,
@@ -183,9 +193,10 @@ pub(super) fn canvas_draws(
             )),
             Widget::Button(button) => {
                 let disabled = context.disabled.contains(&node.id);
+                let active = context.pressed == Some(node.id) || context.active.contains(&node.id);
                 let frame = if disabled {
                     button.disabled_frame
-                } else if context.pressed == Some(node.id) || context.active.contains(&node.id) {
+                } else if active {
                     button.pressed_frame
                 } else if context.hover == Some(node.id) {
                     button.hover_frame
@@ -203,11 +214,7 @@ pub(super) fn canvas_draws(
                 if image.is_empty() && budget.take(1) == 1 {
                     out.push(SidebarDraw::Rect {
                         rect: area,
-                        color: if disabled {
-                            [0.15, 0.15, 0.15, 1.0]
-                        } else {
-                            [0.24, 0.31, 0.27, 1.0]
-                        },
+                        color: fallback_button_color(disabled, active),
                     });
                 } else {
                     out.extend(image);
@@ -247,13 +254,7 @@ pub(super) fn canvas_draws(
                 let ratio = match &bar.value {
                     BarValue::SupplyDemand { supply, demand } => counter(context.host, supply.id)
                         .zip(counter(context.host, demand.id))
-                        .map(|(s, d)| {
-                            if d > 0 {
-                                s.max(0) as f32 / d as f32
-                            } else {
-                                1.0
-                            }
-                        }),
+                        .map(|(s, d)| supply_demand_ratio(s, d)),
                     BarValue::CounterMax { counter: id, max } => {
                         counter(context.host, id.id).map(|v| v.max(0) as f32 / *max as f32)
                     }
@@ -321,22 +322,13 @@ pub(super) fn canvas_draws(
                 }
             }
             Widget::Minimap(map) => {
-                if context.disabled.contains(&node.id) && context.frame.radar_enabled {
+                let disabled = context.disabled.contains(&node.id);
+                if disabled && context.frame.radar_enabled {
                     if budget.take(1) == 1 {
                         out.push(SidebarDraw::Rect {
                             rect: area,
                             color: [0.04, 0.04, 0.04, 1.0],
                         });
-                    }
-                    if let Some(mask) = &map.mask {
-                        out.extend(assets.draw_budgeted(
-                            mask,
-                            None,
-                            placed.rect,
-                            placed.clip,
-                            scale,
-                            budget,
-                        ));
                     }
                 } else if let Some(minimap) = context.minimap.as_deref_mut() {
                     let items = minimap.draws_budgeted(
@@ -351,6 +343,18 @@ pub(super) fn canvas_draws(
                         context.visuals,
                     );
                     add_clipped(&mut out, items, placed.clip, budget, false);
+                }
+                if (disabled || !context.frame.radar_enabled)
+                    && let Some(mask) = &map.mask
+                {
+                    out.extend(assets.draw_budgeted(
+                        mask,
+                        None,
+                        placed.rect,
+                        placed.clip,
+                        scale,
+                        budget,
+                    ));
                 }
             }
             Widget::Overlay(_) if budget.take(1) == 1 => out.push(SidebarDraw::Rect {
@@ -483,5 +487,28 @@ mod label_tests {
         assert!(show_button_label(LabelMode::Always, &[texture]));
         assert!(show_button_label(LabelMode::Fallback, &[fallback]));
         assert!(show_button_label(LabelMode::Fallback, &[]));
+    }
+
+    #[test]
+    fn fallback_button_distinguishes_active_and_prioritizes_disabled() {
+        assert_ne!(
+            fallback_button_color(false, false),
+            fallback_button_color(false, true)
+        );
+        assert_eq!(
+            fallback_button_color(true, false),
+            fallback_button_color(true, true)
+        );
+    }
+
+    #[test]
+    fn power_bar_ratio_handles_idle_and_zero_demand() {
+        assert_eq!(supply_demand_ratio(0, 0), 0.0);
+        assert_eq!(supply_demand_ratio(10, 0), 1.0);
+        assert_eq!(supply_demand_ratio(0, 10), 0.0);
+        assert_eq!(supply_demand_ratio(5, 10), 0.5);
+        assert_eq!(supply_demand_ratio(-1, 0), 0.0);
+        assert_eq!(supply_demand_ratio(10, -1), 1.0);
+        assert_eq!(supply_demand_ratio(20, 10), 1.0);
     }
 }

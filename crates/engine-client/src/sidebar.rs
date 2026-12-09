@@ -7,7 +7,7 @@ mod config;
 pub mod hud_layout;
 mod layout;
 mod panels;
-mod power_meter;
+pub(crate) mod power_meter;
 mod strings;
 
 pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};

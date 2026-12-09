@@ -274,7 +274,7 @@ pub struct CanvasConfig {
     pub nodes: Vec<Node>,
     pub images: BTreeMap<String, ImageSpec>,
     pub layouts: BTreeMap<String, Layout>,
-    pub side_layouts: [Option<String>; 3],
+    pub side_layouts: BTreeMap<u32, String>,
     pub default_layout: Option<String>,
     pub scale_mode: ScaleMode,
     /// Fixed mode scale: 100 is 1x.
@@ -285,8 +285,7 @@ impl CanvasConfig {
     pub fn layout_for_side(&self, side: u32) -> Option<&Layout> {
         let name = self
             .side_layouts
-            .get(side as usize)
-            .and_then(Option::as_ref)
+            .get(&side)
             .or(self.default_layout.as_ref())?;
         self.layouts.get(name)
     }

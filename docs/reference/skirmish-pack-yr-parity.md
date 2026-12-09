@@ -73,8 +73,16 @@
 
 ## 局内表现与验收范围
 
-- 侧栏只读参考 `vera-mod-base/src/ui/sidebar/mod.rs` 的四种生产类别、`src/render/sidebar_cameo_atlas.rs` 的图标取名，以及 `src/app/presentation/sidebar_render.rs` 和 `src/app/input/dispatch/sidebar.rs` 的可用性及命令入口。Atomic 使用四个生产页和一个辅助 Orders 页，生产按钮显示就绪后再进入建筑放置。25 个生产图标均使用原版 `Cameo`。
+- 侧栏使用四个常驻生产页，生产按钮显示就绪后再进入建筑放置。25 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
 - 基地车重造由战车厂完成，原版还要求对应维修厂。建筑可在合法地格放置，原版 `Adjacent` 范围尚未接入。待放置蓝图在产出位置已有视野，落位后才启用电力、科技与防御武器。本包自修每次花费 2、恢复 8 HP。工程师需先移到目标锚点附近，再显式选目标占领或维修。采矿车使用统一地面卸货，IFV 使用基础武装。`MatchAsset` 清空时判该方战败，墙及油井不计入存活资产。胜方自动结算及电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供这两项逻辑。
 - 两种基地车部署播放有零售来源的建造厂展开。其他建筑落地使用已绑定的建筑主体及附层，方向性机枪动画、建筑展开、阵营 EVA 和体素碎片的完整表现仍有差异。双方工程师共用原版盟军工程师语音；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
 - 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
+
+### `vera20k` 侧栏调用链复核
+
+- 在 `vera20k` 主分支 `41076a0f` 与 `vera-mod-base` `2b49b6823` 核对本地阵营到布局的选择路径。`sidebar_layout_spec` 先选阵营主题和构件尺寸，再应用 `veraui.ini` 与玩家列数。一个阵营可以选择自己的边缘、命令栏位置与额外生产网格。 [主题与布局选择](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_render.rs#L244) · [阵营布局示例](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/docs/examples/veraui.ini)
+- `sidebar_chrome` 解析阵营档案中的雷达、页签和框体纹理。`sidebar_build` 组装生产槽背景、图标、表盘和电力条，输入分派独立处理页签、生产和滚动。上游实验六页还要求选项打开、匹配的美术与横向页签。本遭遇战包的验收范围为四个基础生产分类。 [阵营素材查找](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/render/sidebar_chrome.rs#L133) · [侧栏绘制](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L48) · [侧栏输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/sidebar.rs#L872)
+- `vera20k` 的底部 `CommandBar` 有独立的横向轨道、端盖、槽面和收放按钮。零售遭遇战 `ButtonList` 的顺序为编队一、编队二、同类选择、部署、警戒、规划模式。本包以原生画布接入开合和前五项。编队按钮沿用同一组成员，左键按当前成员和选择赋组、召回或居中，右键清除。规划模式仍是上游与 Atomic 的差异。 [默认槽位](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_command_bar.rs#L325) · [收放与输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/command_bar_input.rs#L170) · [编队命令](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/control_groups.rs#L86)
+- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军或苏联主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，设置与 Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/06-visuals-audio-ui.md#3-纯-ini-局内画布-ui-layoutini-与侧栏-sidebarini)
+- 同图截图核对采用零售 `(2) The Alamo`、苏军和 `1160 × 620`，分别采集基地车部署后的命令栏展开与收起画面。参考图来自 VERA20k 0.4.1 的第 90 帧，Atomic 图来自零售素材离屏测试的部署完成帧。截图检查限定于 HUD，战场镜头与迷雾随渲染和取样条件变化。 [零售截图测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_capture.rs)

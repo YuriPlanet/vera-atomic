@@ -47,7 +47,7 @@ fn config(nodes: Vec<Node>, roots: Vec<NodeId>) -> CanvasConfig {
                 base_size: [800, 600],
             },
         )]),
-        side_layouts: [None, None, None],
+        side_layouts: BTreeMap::new(),
         default_layout: Some("Default".into()),
         scale_mode: ScaleMode::Fixed,
         fixed_scale_percent: 100,

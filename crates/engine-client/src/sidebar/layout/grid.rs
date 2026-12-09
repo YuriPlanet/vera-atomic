@@ -189,6 +189,8 @@ impl Sidebar {
                     _ => false,
                 })
             });
+            let queue_caption =
+                queue.map(|queue| format!("{}/{}", queue.orders.len(), queue.capacity));
             let production_hit = match (def.action, queue) {
                 (Action::RequestAbility(ability), Some(queue)) => queue
                     .orders
@@ -267,7 +269,7 @@ impl Sidebar {
                                 batch_limit = usize::from(queue.capacity)
                                     .saturating_sub(queue.orders.len())
                                     .min(5);
-                                status = format!("{}/{}", queue.orders.len(), queue.capacity);
+                                status.clear();
                                 if let Some(order) =
                                     queue.orders.iter().find(|order| order.ability == ability.0)
                                 {
@@ -281,18 +283,14 @@ impl Sidebar {
                                         });
                                         enabled = true;
                                     }
-                                    status = format!(
-                                        "{} {}/{}",
-                                        if order.held {
-                                            self.text("UI:ONHOLD", "ON HOLD")
-                                        } else if order.waiting_for_funds {
-                                            self.text("UI:NOFUNDS", "NO FUNDS")
-                                        } else {
-                                            production_phase(self, order.phase)
-                                        },
-                                        queue.orders.len(),
-                                        queue.capacity
-                                    );
+                                    status = if order.held {
+                                        self.text("UI:ONHOLD", "ON HOLD")
+                                    } else if order.waiting_for_funds {
+                                        self.text("UI:NOFUNDS", "NO FUNDS")
+                                    } else {
+                                        production_phase(self, order.phase)
+                                    }
+                                    .to_owned();
                                     ratio = order.progress.and_then(progress);
                                 }
                             } else {
@@ -408,6 +406,7 @@ impl Sidebar {
                     waiting_for_funds,
                     ready: operation_ready,
                     enabled,
+                    overlay_draws: Vec::new(),
                 });
                 let icon_width = if cameo.is_some() {
                     (row_height - 8.0).max(0.0).min(cell_width / 2.0)
@@ -438,16 +437,26 @@ impl Sidebar {
                         image: std::sync::Arc::clone(image),
                     });
                 }
+                let combined_status =
+                    if ready.is_none() && matches!(def.action, Action::RequestAbility(_)) {
+                        match queue_caption.as_deref() {
+                            Some(count) if status.is_empty() => count.to_owned(),
+                            Some(count) => format!("{status} {count}"),
+                            None => status.clone(),
+                        }
+                    } else {
+                        status.clone()
+                    };
                 let mut details = vec![def.label.clone()];
                 if let Some((name, amount)) = &def.cost {
                     details.push(format!("{}: {}", name, amount));
                 } else {
                     details.push("COST: NONE".to_owned());
                 }
-                details.push(if status.is_empty() {
+                details.push(if combined_status.is_empty() {
                     if enabled { "AVAILABLE" } else { "UNAVAILABLE" }.to_owned()
                 } else {
-                    status.clone()
+                    combined_status.clone()
                 });
                 details.push(format!(
                     "UI CONDITIONS: {}",
@@ -490,28 +499,59 @@ impl Sidebar {
                         &mut out.draws,
                         visible,
                         [x + 4.0 + icon_width, top + 16.0],
-                        &status,
+                        &combined_status,
                         if enabled {
                             foreground
                         } else {
                             [0.68, 0.68, 0.68, 1.0]
                         },
                     );
-                    if let Some(ratio) = ratio {
-                        let bar = [
-                            x + 3.0,
-                            top + row_height - 7.0,
-                            x + cell_width - 3.0,
-                            top + row_height - 3.0,
-                        ];
-                        rect(&mut out.draws, visible, bar, [0.12, 0.12, 0.12, 1.0]);
-                        rect(
-                            &mut out.draws,
-                            visible,
-                            [bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * ratio, bar[3]],
-                            [0.2, 0.75, 0.3, 1.0],
-                        );
+                } else {
+                    let overlay = &mut out.grid_visuals.last_mut().unwrap().overlay_draws;
+                    if !enabled && !operation_ready {
+                        rect(overlay, visible, button_rect, [0.0, 0.0, 0.0, 0.55]);
                     }
+                    if !status.is_empty() {
+                        rect(
+                            overlay,
+                            visible,
+                            [x, top, x + cell_width, top + 12.0],
+                            [0.0, 0.0, 0.0, 0.7],
+                        );
+                        text(overlay, visible, [x + 2.0, top + 2.0], &status, foreground);
+                    }
+                    if let Some(count) = queue_caption
+                        .as_deref()
+                        .filter(|_| production_hit.is_some())
+                    {
+                        rect(
+                            overlay,
+                            visible,
+                            [x, top + 12.0, x + cell_width, top + 24.0],
+                            [0.0, 0.0, 0.0, 0.7],
+                        );
+                        text(overlay, visible, [x + 2.0, top + 14.0], count, foreground);
+                    }
+                }
+                if let Some(ratio) = ratio {
+                    let draws = if full_cameo {
+                        &mut out.grid_visuals.last_mut().unwrap().overlay_draws
+                    } else {
+                        &mut out.draws
+                    };
+                    let bar = [
+                        x + 3.0,
+                        top + row_height - 7.0,
+                        x + cell_width - 3.0,
+                        top + row_height - 3.0,
+                    ];
+                    rect(draws, visible, bar, [0.12, 0.12, 0.12, 1.0]);
+                    rect(
+                        draws,
+                        visible,
+                        [bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * ratio, bar[3]],
+                        [0.2, 0.75, 0.3, 1.0],
+                    );
                 }
             }
         }

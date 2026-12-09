@@ -37,6 +37,7 @@ SettingsFile=RA2MD.INI
 - `[House:<颜色索引>]` 可在 `visuals.ini` 定义启动器 `Color` 与 `HouseColors` 使用的阵营色。`RA2MD.INI` 的 `SoundVolume`、`VoiceVolume` 和 `ScoreVolume` 控制音效、EVA 与音乐。`audio.ini` 通过 `[Audio] StartupMusic` 指定开局曲目。
 - `[Retail]` 和 `RetailWall`、`RetailCrate`、`RetailTerrain`、`RetailStructure`、`RetailOwner` 映射沿用 `scene.ini` 的写法。`-SPAWN` 分配专用中立 House，未显式映射归属的建筑进入该 House。仅已映射的零售对象参与导入。
 - 包内 `visuals.ini`、`audio.ini`、`sidebar.ini`、`ui-layout.ini`、`strings.ini` 和 `hotkeys.ini` 按存在情况加载，分别接受客户端 CLI 覆盖。视觉配置 `SelectedProfile=Auto` 按地图战区选用同名 `AssetProfile`，可用 `FallbackProfile` 指定回落配置。`Palette=unit{ext}.pal` 使用选中 profile 的 `Extension` 展开单位色板文件名。
+- 单独传 `--sidebar` 时使用能列出自定义面板的内置画布。自定义布局可同时显式传 `--ui-layout`，包内两份配置则自动配套加载。
 
 示例包使用原生 INI 声明单位、部署、建造、开局队伍与零售对象映射。 [skirmish-pack](../../crates/engine-client/scenarios/skirmish-pack/)
 

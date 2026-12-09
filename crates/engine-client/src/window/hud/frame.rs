@@ -125,6 +125,7 @@ pub(crate) fn draw_for_frame(
                                     &mut budget,
                                 ));
                             }
+                            draws.extend_from_slice(&visual.overlay_draws);
                         }
                     }
                     if budget.remaining() > 0
@@ -184,25 +185,13 @@ pub(crate) fn draw_for_frame(
                     );
                     extras.insert(node.id, draws);
                 }
-                Widget::Button(button) => {
-                    if let crate::ui_canvas::Action::CommandAction(name) = &button.action {
-                        use crate::sidebar::TacticalTab;
-                        use crate::window::controls::Action;
-                        let tab = match crate::window::controls::action_named(name) {
-                            Some(Action::Structure) => Some(TacticalTab::Structure),
-                            Some(Action::Defense) => Some(TacticalTab::Defense),
-                            Some(Action::Infantry) => Some(TacticalTab::Infantry),
-                            Some(Action::Unit) => Some(TacticalTab::Unit),
-                            _ => None,
-                        };
-                        if tab.is_some()
-                            && panels.iter().any(|panel| {
-                                panel.id == sidebar.active_panel() && panel.tactical_tab == tab
-                            })
-                        {
-                            active.insert(node.id);
-                        }
-                    }
+                Widget::Button(button)
+                    if panels
+                        .iter()
+                        .find(|panel| panel.id == sidebar.active_panel())
+                        .is_some_and(|panel| panel_action_active(&button.action, panel)) =>
+                {
+                    active.insert(node.id);
                 }
                 _ => {}
             }
@@ -294,6 +283,28 @@ pub(crate) fn draw_for_frame(
     Ok(draws)
 }
 
+fn panel_action_active(
+    action: &crate::ui_canvas::Action,
+    panel: &crate::sidebar::PanelInfo,
+) -> bool {
+    use crate::sidebar::TacticalTab;
+    use crate::window::controls::Action;
+    match action {
+        crate::ui_canvas::Action::SwitchPanel(name) => panel.name == *name,
+        crate::ui_canvas::Action::CommandAction(name) => {
+            let tab = match crate::window::controls::action_named(name) {
+                Some(Action::Structure) => Some(TacticalTab::Structure),
+                Some(Action::Defense) => Some(TacticalTab::Defense),
+                Some(Action::Infantry) => Some(TacticalTab::Infantry),
+                Some(Action::Unit) => Some(TacticalTab::Unit),
+                _ => None,
+            };
+            tab.is_some() && panel.tactical_tab == tab
+        }
+        _ => false,
+    }
+}
+
 fn row_rect(grid: [f32; 4], row: u16, pitch: u32, scale: f32) -> [f32; 4] {
     let top = grid[1] + f32::from(row) * pitch as f32 * scale;
     [grid[0], top, grid[2], top + pitch as f32 * scale]
@@ -333,7 +344,33 @@ pub(super) fn tab_rects(
 
 #[cfg(test)]
 mod tests {
-    use super::row_rect;
+    use super::{panel_action_active, row_rect};
+    use crate::sidebar::{PanelContext, PanelInfo, TacticalTab, UiPanelId};
+    use crate::ui_canvas::Action;
+
+    #[test]
+    fn panel_switch_and_tactical_buttons_reflect_active_panel() {
+        let orders = PanelInfo {
+            id: UiPanelId(4),
+            name: "Orders".into(),
+            label: "Orders".into(),
+            context: PanelContext::House,
+            tactical_tab: None,
+        };
+        let build = PanelInfo {
+            id: UiPanelId(0),
+            name: "Construction".into(),
+            label: "Build".into(),
+            context: PanelContext::House,
+            tactical_tab: Some(TacticalTab::Structure),
+        };
+        let order_action = Action::SwitchPanel("Orders".into());
+        let build_action = Action::CommandAction("Structure".into());
+        assert!(panel_action_active(&order_action, &orders));
+        assert!(!panel_action_active(&order_action, &build));
+        assert!(panel_action_active(&build_action, &build));
+        assert!(!panel_action_active(&build_action, &orders));
+    }
     #[test]
     fn row_chrome_uses_full_grid_canvas_and_pitch() {
         let grid = [600.0, 100.0, 768.0, 400.0];

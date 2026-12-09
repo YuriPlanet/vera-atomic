@@ -58,6 +58,19 @@ fn same_grid_press(
     capture.hit.is_some() && capture.hit == current && capture.slot == slot
 }
 
+fn switched_modal_to_close(
+    canvas: &super::CanvasState,
+    node: crate::ui_canvas::NodeId,
+    switched: bool,
+) -> Option<crate::ui_canvas::NodeId> {
+    if !switched {
+        return None;
+    }
+    let overlay = canvas.containing_overlay(node)?;
+    matches!(canvas.config.node(overlay)?.widget, Widget::Overlay(ref value) if value.modal)
+        .then_some(overlay)
+}
+
 fn conflicts_with_cast(
     active: bool,
     hit: crate::sidebar::SidebarHit,
@@ -292,10 +305,15 @@ impl App {
             Widget::Button(button) if capture.button == MouseButton::Left => match button.action {
                 Action::ToggleOverlay(id) => self.canvas_toggle(id),
                 Action::SwitchPanel(panel) => {
-                    if let Some(sidebar) = &mut self.sidebar
-                        && let Some(id) = sidebar.panel_id(&panel)
+                    let switched = self.sidebar.as_mut().is_some_and(|sidebar| {
+                        sidebar
+                            .panel_id(&panel)
+                            .is_some_and(|id| sidebar.set_active_panel(id))
+                    });
+                    if let Some(overlay) =
+                        switched_modal_to_close(&self.canvas, capture.node, switched)
                     {
-                        sidebar.set_active_panel(id);
+                        self.canvas_toggle(overlay);
                     }
                 }
                 Action::ScrollSlotGrid { grid, delta } => {
@@ -326,6 +344,14 @@ impl App {
                     }
                 }
             },
+            Widget::Button(button) if capture.button == MouseButton::Right => {
+                if let Action::CommandAction(name) = button.action
+                    && let Some(crate::window::controls::WindowKey::Group(group)) =
+                        crate::window::controls::command_named(&name)
+                {
+                    self.group_button(group, true);
+                }
+            }
             Widget::SlotGrid(_) => {
                 let previous_preview = self.sidebar.as_ref().and_then(|sidebar| sidebar.preview);
                 let commands = if let Some(sidebar) = &mut self.sidebar {
@@ -469,8 +495,12 @@ impl App {
                     self.overlay_action(action, event_loop);
                 }
             }
-        } else if let Some(action) = crate::window::controls::action_named(name) {
-            self.key(crate::window::controls::WindowKey::Action(action));
+        } else if let Some(command) = crate::window::controls::command_named(name) {
+            if let crate::window::controls::WindowKey::Group(group) = command {
+                self.group_button(group, false);
+            } else {
+                self.key(command);
+            }
         }
     }
 
@@ -516,11 +546,51 @@ impl App {
 mod tests {
     use super::{
         blocked_world, captured_release, click_distance, conflicts_with_cast, slider_value,
+        switched_modal_to_close,
     };
     use winit::event::{
         ElementState::{Pressed, Released},
         MouseButton::{Left, Right},
     };
+
+    #[test]
+    fn panel_switch_closes_only_its_modal_after_success() {
+        use crate::ui_canvas::{CanvasConfig, assets::CanvasAssets};
+        use crate::window::hud::CanvasState;
+        let rules = engine_schema::compile_ini("empty.ini", "").unwrap();
+        let source = "[UiLayouts]\nDefault=Main\n[UiLayout:Main]\nRoots=Modal,NonModal,Direct\n\
+[UiWidget:Modal]\nType=Overlay\nModal=yes\nChildren=ModalButton\nW=100\nH=100\n\
+[UiWidget:NonModal]\nType=Overlay\nModal=no\nChildren=NonModalButton\nW=100\nH=100\n\
+[UiWidget:ModalButton]\nType=Button\nAction=SwitchPanel(Orders)\nW=30\nH=30\n\
+[UiWidget:NonModalButton]\nType=Button\nAction=SwitchPanel(Orders)\nW=30\nH=30\n\
+[UiWidget:Direct]\nType=Button\nAction=SwitchPanel(Orders)\nW=30\nH=30\n";
+        let config = CanvasConfig::compile("ui.ini", source, &rules.symbols).unwrap();
+        let id = |name: &str| {
+            config
+                .nodes
+                .iter()
+                .find(|node| node.name == name)
+                .unwrap()
+                .id
+        };
+        let modal = id("Modal");
+        let modal_button = id("ModalButton");
+        let nonmodal_button = id("NonModalButton");
+        let direct = id("Direct");
+        let nonmodal = id("NonModal");
+        let layout =
+            crate::ui_canvas::layout::CanvasLayout::resolve(&config, [800, 600], 0).unwrap();
+        let mut state = CanvasState::new(config, CanvasAssets::default()).unwrap();
+        state.layout = Some(std::sync::Arc::new(layout));
+        state.open.extend([modal, nonmodal]);
+        assert_eq!(
+            switched_modal_to_close(&state, modal_button, true),
+            Some(modal)
+        );
+        assert_eq!(switched_modal_to_close(&state, modal_button, false), None);
+        assert_eq!(switched_modal_to_close(&state, nonmodal_button, true), None);
+        assert_eq!(switched_modal_to_close(&state, direct, true), None);
+    }
     #[test]
     fn tactical_bounds_and_controls_block_world_presses() {
         let tactical = [10.0, 20.0, 500.0, 400.0];

@@ -13,6 +13,25 @@ pub(super) enum GroupAction {
     Recall,
     Add,
     Center,
+    Clear,
+}
+
+pub(super) fn group_button_action(
+    group: &mut BTreeSet<Handle>,
+    selection: &BTreeSet<Handle>,
+    valid: impl Fn(Handle) -> bool,
+    right: bool,
+) -> GroupAction {
+    group.retain(|&entity| valid(entity));
+    if right {
+        GroupAction::Clear
+    } else if group.is_empty() {
+        GroupAction::Assign
+    } else if group.iter().all(|member| selection.contains(member)) {
+        GroupAction::Center
+    } else {
+        GroupAction::Recall
+    }
 }
 
 pub(super) fn group_action(
@@ -63,6 +82,10 @@ impl ControlGroups {
         let Some(group) = self.groups.get_mut(index) else {
             return;
         };
+        if action == GroupAction::Clear {
+            group.clear();
+            return;
+        }
         if action == GroupAction::Assign {
             *group = selected.iter().copied().filter(|&id| valid(id)).collect();
             return;

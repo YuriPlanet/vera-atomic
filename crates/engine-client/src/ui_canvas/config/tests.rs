@@ -76,6 +76,40 @@ fn compiles_shared_layout_tree_and_explicit_widget_fields() {
 }
 
 #[test]
+fn side_indices_are_sparse_u32_keys_with_strict_diagnostics() {
+    let symbols = rules().symbols;
+    let ui = UI
+        .replace(
+            "Side1=Other",
+            "Side1=Other\nSide5=Other\nSide4294967295=Other",
+        )
+        .replace(
+            "[UiLayout:Other]\nRoots=Side,Field",
+            "[UiLayout:Other]\nWidth=900\nRoots=Side,Field",
+        );
+    let config = CanvasConfig::compile("ui.ini", &ui, &symbols).unwrap();
+    for side in [1, 5, u32::MAX] {
+        assert_eq!(config.layout_for_side(side), config.layouts.get("Other"));
+    }
+    for side in [0, 2, 3, 6] {
+        assert_eq!(config.layout_for_side(side), config.layouts.get("Main"));
+    }
+    for key in ["Side", "Side-1", "Side+1", "Side1x", "Side4294967296"] {
+        let invalid = UI.replace("Side1=Other", &format!("{key}=Other"));
+        let error = CanvasConfig::compile("ui.ini", &invalid, &symbols).unwrap_err();
+        assert_eq!((error.section.as_str(), error.line), ("UiLayouts", 3));
+        assert!(error.message.contains(&format!("unknown field {key}")));
+    }
+    let missing = UI.replace("Side1=Other", "Side5=Missing");
+    let error = CanvasConfig::compile("ui.ini", &missing, &symbols).unwrap_err();
+    assert_eq!((error.section.as_str(), error.line), ("UiLayouts", 3));
+    assert!(error.message.contains("unknown layout Missing"));
+    let duplicate = UI.replace("Side1=Other", "Side1=Other\nSide01=Main");
+    let error = CanvasConfig::compile("ui.ini", &duplicate, &symbols).unwrap_err();
+    assert!(error.message.contains("duplicate side index 1"));
+}
+
+#[test]
 fn after_grid_reserve_is_explicit_and_requires_a_target() {
     let symbols = rules().symbols;
     let custom = UI.replace("AfterGrid=Grid\n", "AfterGrid=Grid\nAfterGridReserve=25\n");

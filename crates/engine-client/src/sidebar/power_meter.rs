@@ -5,6 +5,12 @@
 use engine_render_proto::ui::CounterValue;
 use engine_schema::CounterId;
 
+pub(crate) fn ratio(value: i64, other: i64) -> f32 {
+    let value = value.max(0);
+    let other = other.max(0);
+    (value as f64 / value.max(other).max(1) as f64) as f32
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PowerMeterConfig {
     pub supply: CounterId,
@@ -32,12 +38,11 @@ impl PowerMeterConfig {
         if supply < 0 || demand < 0 {
             return None;
         }
-        let scale = supply.max(demand).max(1) as f64;
         Some(PowerReading {
             supply,
             demand,
-            supply_ratio: (supply as f64 / scale) as f32,
-            demand_ratio: (demand as f64 / scale) as f32,
+            supply_ratio: ratio(supply, demand),
+            demand_ratio: ratio(demand, supply),
             low: supply < demand,
         })
     }
