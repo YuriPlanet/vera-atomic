@@ -13,8 +13,12 @@ pub(super) fn typed_enqueue_reason(
         operation: Effect::EnqueueAbility(_, ability),
         ..
     } = problem
-        && let Err(field) =
-            abilities::validate_automatic_cast_fields(rules, ability, has_map, false)
+        && let Err(field) = abilities::validate_automatic_cast_fields(
+            rules,
+            ability,
+            has_map,
+            crate::abilities_domain::validation::ValidationContext::QueueLane,
+        )
         && (field != "CastStep.Input requires automatic target"
             || rules
                 .abilities

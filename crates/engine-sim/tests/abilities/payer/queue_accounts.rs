@@ -53,7 +53,7 @@ fn shared_parallel_queue_wakes_only_credited_payer_and_preserves_hold() {
     assert_eq!(queue.len(), 2);
     assert_eq!(queue[0].payer, Some(ScopeTarget::Entity(ids[0])));
     assert_eq!(queue[1].payer, Some(ScopeTarget::Entity(ids[1])));
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation: first,
         held: true,
@@ -106,7 +106,7 @@ fn shared_parallel_queue_wakes_only_credited_payer_and_preserves_hold() {
             .held
     );
     assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), money), Some(40));
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation: first,
         held: false,

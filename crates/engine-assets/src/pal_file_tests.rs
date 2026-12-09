@@ -16,12 +16,8 @@ fn gsi_02_13_palette_uses_native_component_shift() {
     assert_eq!(pal.color(1), Color::rgb(252, 124, 4));
 }
 
-/// Every gamemd palette load stores `raw << 2` and nothing else: Init_Game
-/// `0x0052BA60` (ANIM, PALETTE, UNITSNO, CAMEO, MOUSEPAL, GRFXTXT),
-/// Init_Theater `0x005349C0`, Read_Theater_TileSets_INI (`0x005454DB`) and
-/// ConvertClass__BuildFromPaletteFile `0x0072ADE0`. ConvertClass
-/// (`0x0048E740` -> `0x004BBB00`) then packs all 256 entries. No entry is
-/// keyed: a raw 63,0,63 entry, index 0 included, stays its colour.
+/// Every component is shifted left by two bits. All 256 entries remain
+/// opaque: a raw 63,0,63 entry, including index 0, keeps its color.
 #[test]
 fn every_entry_decodes_opaque_including_raw_magenta() {
     let mut data: Vec<u8> = vec![0u8; PAL_FILE_SIZE];

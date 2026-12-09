@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::abilities_domain::validation::ValidationContext;
 
 pub(crate) fn ability_supported(rules: &Rules, ability: AbilityId, has_map: bool) -> bool {
     validate_ability(rules, ability, has_map).is_ok()
@@ -19,21 +20,21 @@ pub(crate) fn validate_ability(
         .abilities
         .get(ability.0 as usize)
         .ok_or("Abilities reference")?;
-    abilities::validate_cast_fields(rules, ability, has_map)?;
-    validate_queue_fields_after_cast(rules, ability, false)
+    abilities::validate_cast_fields(rules, ability, has_map, ValidationContext::QueueLane)?;
+    validate_queue_fields_after_cast(rules, ability, ValidationContext::QueueLane)
 }
 
-/// Queue-specific checks after the caller has validated its trigger binding.
+/// Queue-specific checks; callers must first validate the same cast and trigger binding.
 pub(crate) fn validate_queue_fields_after_cast(
     rules: &Rules,
     ability: AbilityId,
-    weapon: bool,
+    context: ValidationContext,
 ) -> Result<(), &'static str> {
     let def = rules
         .abilities
         .get(ability.0 as usize)
         .ok_or("Abilities reference")?;
-    validate_ability_birth_for(rules, ability, weapon)?;
+    validate_ability_birth_for(rules, ability, context)?;
     let manager = def
         .queue_manager
         .and_then(|id| rules.queue_managers.get(id.0 as usize))
@@ -65,29 +66,20 @@ pub(crate) fn validate_queue_fields_after_cast(
             "QueueManager.Capacity",
         ),
         (
-            if child.is_some() && !weapon {
+            if child.is_some() && !context.has_trigger_binding() {
                 (1..=256).contains(&manager.exit_offsets.len())
             } else {
                 manager.exit_offsets.len() <= 256
             },
             "QueueManager.ExitOffsets",
         ),
-        (def.charge_time.is_none_or(|n| n >= 0), "ChargeTime"),
-        (def.cooldown.is_none_or(|n| n >= 0), "Cooldown"),
     ];
     if let Some((_, field)) = basic.into_iter().find(|(supported, _)| !*supported) {
         return Err(field);
     }
-    if def.cost.is_some_and(|cost| {
-        cost.amount <= 0
-            || rules
-                .counters()
-                .get(cost.counter.0 as usize)
-                .is_none_or(|counter| !matches!(counter.scope, Scope::House | Scope::Entity))
-    }) {
-        return Err("Cost (paid production requires a positive House or Entity counter debit)");
-    }
-    let conditions_ok = if !weapon && def.trigger_mode.is_some_and(TriggerMode::allows_auto) {
+    let conditions_ok = if !context.has_trigger_binding()
+        && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+    {
         auto_production::start_conditions_supported(rules, ability)
     } else {
         conditions::supported_list(rules, &def.start_conditions, &|condition| {
@@ -100,17 +92,19 @@ pub(crate) fn validate_queue_fields_after_cast(
     Ok(())
 }
 
+/// Birth checks require the same ability to have passed cast validation first.
 pub(crate) fn validate_ability_birth(
     rules: &Rules,
     ability: AbilityId,
 ) -> Result<(), &'static str> {
-    validate_ability_birth_for(rules, ability, false)
+    validate_ability_birth_for(rules, ability, ValidationContext::Direct)
 }
 
+/// Birth checks require the same ability to have passed cast validation first.
 pub(crate) fn validate_ability_birth_for(
     rules: &Rules,
     ability: AbilityId,
-    trigger_binding: bool,
+    context: ValidationContext,
 ) -> Result<(), &'static str> {
     let def = rules
         .abilities
@@ -135,11 +129,11 @@ pub(crate) fn validate_ability_birth_for(
         })
     }) {
         return Err(
-            "ProduceEntity.Locomotor (production supports ground, flight and ballistic children)",
+            "ProduceEntity.Locomotor (production supports ground, teleport, flight and ballistic children)",
         );
     }
     if def.queue_manager.is_none()
-        && !trigger_binding
+        && !context.has_trigger_binding()
         && def
             .cast_steps
             .last()
@@ -147,14 +141,6 @@ pub(crate) fn validate_ability_birth_for(
             .is_none_or(|step| step.input.is_none())
     {
         return Err("ProduceEntity requires a target in its final CastStep");
-    }
-    if def.data_links.len() > 16
-        || def
-            .data_links
-            .iter()
-            .any(|&id| !data_link::supported(rules, id))
-    {
-        return Err("DataLink or its Condition/ApplyToChild");
     }
     Ok(())
 }

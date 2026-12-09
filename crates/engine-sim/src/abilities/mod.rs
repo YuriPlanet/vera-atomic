@@ -10,3 +10,4 @@ pub(crate) mod operation_charge;
 pub(crate) mod operation_store;
 pub(crate) mod payer_index;
 pub(crate) mod production;
+pub(crate) mod validation;

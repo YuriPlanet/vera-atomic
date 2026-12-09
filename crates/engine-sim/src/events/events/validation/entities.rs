@@ -127,7 +127,11 @@ pub(super) fn problem(
             .abilities
             .get(ability.0 as usize)
             .is_some_and(|def| def.queue_manager.is_some())
-            && let Err(field) = production::validate_queue_fields_after_cast(rules, ability, true)
+            && let Err(field) = production::validate_queue_fields_after_cast(
+                rules,
+                ability,
+                crate::abilities_domain::validation::ValidationContext::Weapon,
+            )
         {
             return Some(Ability(ability, field));
         }
@@ -135,7 +139,11 @@ pub(super) fn problem(
             .abilities
             .get(ability.0 as usize)
             .is_some_and(|def| def.queue_manager.is_none())
-            && let Err(field) = production::validate_ability_birth_for(rules, ability, true)
+            && let Err(field) = production::validate_ability_birth_for(
+                rules,
+                ability,
+                crate::abilities_domain::validation::ValidationContext::Weapon,
+            )
         {
             return Some(Ability(ability, field));
         }
@@ -222,8 +230,12 @@ pub(super) fn problem(
         if def.queue_manager.is_some() {
             if def.search_area.is_none()
                 && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
-                && let Err(field) =
-                    abilities::validate_automatic_cast_fields(rules, ability, has_map, false)
+                && let Err(field) = abilities::validate_automatic_cast_fields(
+                    rules,
+                    ability,
+                    has_map,
+                    crate::abilities_domain::validation::ValidationContext::QueueLane,
+                )
             {
                 return Some(Ability(ability, field));
             }

@@ -399,7 +399,7 @@ fn battlefield_with_rules(
         }
         if frame == HOLD_FRAME || frame == RELEASE_FRAME {
             for (house, row) in rows.iter().enumerate() {
-                commands.push(Command::SetProductionHold {
+                commands.push(Command::SetOperationHold {
                     house: HouseId(house as u32),
                     operation: OperationId::EntityProduction {
                         entity: row.factory.unwrap(),

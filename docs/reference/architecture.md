@@ -78,4 +78,5 @@ flowchart TB
 - **地图与地形**：地图导入同时产出 `StaticMap` 与 `TerrainVisuals`（或无头合成 `NEWURBAN` 头信息表）。窗口加载时构建地形图集，CPU 拾取与 `Depth32Float` 渲染共用逐像素深度与投影；无素材窗口降级已退役，详见 [01 · 上手与沙盒](../manual/01-quickstart.md)。
 - **跨线程快照**：`SessionHost` 经仿真单遍只读访问构造 `RenderFramePacket` 与 `UiBindingPacket`，关闭观察时零分配且不改变 `state_hash`。客户端侧栏与画布绘制、裁剪、命中共用量化后物理像素边界。
 - **技能与武器边界**：实体以有序 `Abilities` 列表挂载技能；`SearchArea`、选择条件与连发参数归 `Ability`。武器目标选择继续使用只读空间查询，技能和生产通过共享操作账本处理充能、费用、连发和冷却；范围伤害通过 `SearchArea`、数值表达式及伤害效果组合。
+- **操作暂停接口**：仿真命令 `SetOperationHold` 用 `house`、`operation` 和 `held` 指定操作暂停状态；Replay V55 使用命令标签 `17`，按同一顺序编码这三个字段。
 - **确定性寻路与空间索引**：地面静态连通域、8×8 动态局部块修补、`SurfaceId` 表面与 4×4 惰性威胁图均由 `engine-sim` 按有界工作预算维护，4 worker 只读并行计算后按实体槽位顺序仲裁提交。

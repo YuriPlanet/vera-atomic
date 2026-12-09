@@ -377,7 +377,7 @@ impl Sim {
             Command::RequestAbility { caster, .. }
             | Command::SelectAbilityTarget { caster, .. } => Some(ScopeTarget::Entity(caster)),
             Command::CancelOperation { operation, house }
-            | Command::SetProductionHold {
+            | Command::SetOperationHold {
                 operation, house, ..
             } => Some(match operation {
                 OperationId::EntityProduction { entity, .. }

@@ -115,7 +115,7 @@ impl Sim {
                         &rules,
                         engine_schema::AbilityId(index as u32),
                         map.is_some(),
-                        false,
+                        crate::abilities_domain::validation::ValidationContext::QueueLane,
                     )
                     .is_ok()
             })

@@ -260,9 +260,9 @@ impl MixArchive {
     }
 
     /// Look up a file by name. Returns the raw bytes if found.
-    /// Retail provenance: MIX filename resolution — `MixFileSystem__Resolve_First` @ `0x005B4430`.
-    /// Retail provenance: Padded filename CRC — `CRCEngine__AddData` @ `0x004A1DE0`.
-    /// Header layout affects parsing only; active YR resolves every archive with one CRC ID.
+    /// Names are ASCII-uppercased and padded to a four-byte boundary before
+    /// computing their CRC-32 ID. Header layout affects parsing only; lookup
+    /// uses the same CRC ID for every supported header layout.
     pub fn get_by_name(&self, name: &str) -> Option<&[u8]> {
         self.get_by_id(mix_hash(name))
     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::abilities_domain::validation::ValidationContext;
 
 /// Structural capability validation; the shared effect executor must also
 /// validate every referenced effect and selector before simulation starts.
@@ -10,7 +11,7 @@ pub(crate) fn validate_active_ability(
     id: AbilityId,
     has_map: bool,
 ) -> Result<(), &'static str> {
-    validate_cast_fields(rules, id, has_map)?;
+    validate_cast_fields(rules, id, has_map, ValidationContext::Direct)?;
     if !rules.abilities[id.0 as usize]
         .trigger_mode
         .is_some_and(TriggerMode::allows_active)
@@ -26,8 +27,9 @@ pub(crate) fn validate_cast_fields(
     rules: &Rules,
     id: AbilityId,
     has_map: bool,
+    context: ValidationContext,
 ) -> Result<(), &'static str> {
-    validate_cast_fields_for(rules, id, has_map, false)
+    validate_cast_fields_for(rules, id, has_map, context)
 }
 
 pub(crate) fn validate_weapon_cast_fields(
@@ -35,8 +37,8 @@ pub(crate) fn validate_weapon_cast_fields(
     id: AbilityId,
     has_map: bool,
 ) -> Result<(), &'static str> {
-    validate_automatic_cast_fields(rules, id, has_map, true)?;
-    validate_cast_fields_for(rules, id, has_map, true)
+    validate_automatic_cast_fields(rules, id, has_map, ValidationContext::Weapon)?;
+    validate_cast_fields_for(rules, id, has_map, ValidationContext::Weapon)
 }
 
 /// A ground trigger cannot supply an entity unless the stage searches for one.
@@ -54,7 +56,7 @@ fn validate_cast_fields_for(
     rules: &Rules,
     id: AbilityId,
     has_map: bool,
-    trigger_binding: bool,
+    context: ValidationContext,
 ) -> Result<(), &'static str> {
     if !has_map {
         return Err("active ability without a map");
@@ -75,7 +77,7 @@ fn validate_cast_fields_for(
             "CastSteps count",
         ),
         (
-            trigger_binding
+            context.has_trigger_binding()
                 || ability.search_area.is_some()
                 || !ability.cast_steps.is_empty()
                 || ability.target_filter.is_none(),
@@ -93,7 +95,7 @@ fn validate_cast_fields_for(
     if let Some((_, field)) = basic.into_iter().find(|(supported, _)| !*supported) {
         return Err(field);
     }
-    if !trigger_binding
+    if !context.has_trigger_binding()
         && !conditions::supported_list(rules, &ability.start_conditions, &|condition| {
             admission_condition_available(rules, condition)
         })
@@ -149,7 +151,7 @@ fn validate_cast_fields_for(
             return Err("CastStep.AutoSearchOrigin requires AutoSearchArea");
         }
     }
-    if !trigger_binding
+    if !context.has_trigger_binding()
         && ability.search_area.is_none()
         && ability.target_filter.is_some()
         && !ability
@@ -167,7 +169,7 @@ pub(crate) fn validate_automatic_cast_fields(
     rules: &Rules,
     id: AbilityId,
     has_map: bool,
-    trigger_binding: bool,
+    context: ValidationContext,
 ) -> Result<(), &'static str> {
     if !has_map {
         return Err("automatic cast requires a map");
@@ -197,7 +199,8 @@ pub(crate) fn validate_automatic_cast_fields(
         {
             return Err("CastStep.AutoSearchArea for its Input");
         }
-        if step.input.is_some() && step.auto_search_area.is_none() && !trigger_binding {
+        if step.input.is_some() && step.auto_search_area.is_none() && !context.has_trigger_binding()
+        {
             return Err("CastStep.Input requires automatic target");
         }
         previous |= step.input.is_some();

@@ -285,7 +285,7 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 u32_to(out, house.0);
                 handles_to(out, entities)?;
             }
-            Command::SetProductionHold {
+            Command::SetOperationHold {
                 house,
                 operation,
                 held,
@@ -362,7 +362,7 @@ fn validate_references(command: &Command) -> io::Result<()> {
         } => bad_house(house) || factories.iter().any(bad_handle),
         Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
         Command::CancelOperation { house, operation }
-        | Command::SetProductionHold {
+        | Command::SetOperationHold {
             house, operation, ..
         } => {
             bad_house(house)
@@ -584,7 +584,7 @@ impl Input<'_> {
                 house: self.house()?,
                 entities: self.list(MAX_ENTITIES, Self::handle)?,
             }),
-            17 => Ok(Command::SetProductionHold {
+            17 => Ok(Command::SetOperationHold {
                 house: self.house()?,
                 operation: self.operation()?,
                 held: self.bool()?,

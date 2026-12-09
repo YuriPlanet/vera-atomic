@@ -213,11 +213,9 @@ impl ShpFile {
         Ok(ShpHeaders::parse(data)?.canvas)
     }
 
-    /// `SHPStruct::GetFrameBounds @ 69E7E0` sign-extends the frame header's
-    /// four rectangle words. An invalid index returns the default rectangle:
-    /// CRT initializer `69E070` (table slot `814A40`) zeros `B077A0..B077AC`,
-    /// which the invalid-frame branch `69E829..69E852` copies to its result.
-    /// This validates the complete header table, leaving pixel data undecoded.
+    /// Sign-extend the frame header's four rectangle words. An invalid index
+    /// returns a zero rectangle. This validates the complete header table
+    /// without decoding pixel data.
     pub fn frame_bounds_from_bytes(data: &[u8], index: usize) -> Result<[i32; 4], AssetError> {
         let headers = ShpHeaders::parse(data)?;
         Ok(headers.frames.get(index).map_or([0; 4], |header| {
@@ -225,9 +223,8 @@ impl ShpFile {
         }))
     }
 
-    /// `SHPStruct::GetColor @ 0x0069E860` returns the frame header's raw RGB
-    /// bytes without translating through a palette. An invalid frame index
-    /// returns `(0,0,0)`, matching its initialized default result.
+    /// Return the frame header's raw RGB bytes without palette translation.
+    /// An invalid frame index returns `(0,0,0)`.
     pub fn frame_radar_color_from_bytes(data: &[u8], index: usize) -> Result<[u8; 3], AssetError> {
         let headers = ShpHeaders::parse(data)?;
         Ok(headers.frames.get(index).map_or([0; 3], frame_radar_color))
@@ -277,9 +274,9 @@ impl ShpFile {
         Ok(Self::frame_at(data, index, headers.frame(index)?)?.pixels)
     }
 
-    /// `ShapeFile::GetFrameData @ 69E740`: encoded bytes from this frame's
-    /// file offset onward, without RLE decoding or truncation at the next
-    /// frame. The optional depth surface in CC_Draw_Shape uses this view.
+    /// Return encoded bytes from this frame's file offset onward, without RLE
+    /// decoding or truncation at the next frame. An optional depth surface can
+    /// use this view.
     pub fn encoded_frame_data(data: &[u8], index: usize) -> Result<&[u8], AssetError> {
         let headers = ShpHeaders::parse(data)?;
         Self::frame_data_at(data, index, headers.frame(index)?)
@@ -363,18 +360,10 @@ impl ShpFile {
 
     /// Convert a frame's palette-indexed pixels to RGBA using the given palette.
     ///
-    /// Returns a Vec of width * height * 4 bytes (RGBA): the draw of
-    /// BlitTransXlat<unsigned short>::BlitForward `0x004912B0` and
-    /// RLEBlitTransXlat<unsigned short>::Blit `0x004960A0`, which skip source
-    /// index 0 and write the converter entry of every other index, whatever
-    /// colour it holds. CC_Draw_Shape `0x004AED70` gets them from
-    /// ConvertClass::Select_Blitter `0x00490B90` (uncompressed frames) and
-    /// Select_RLE_Blitter `0x00490E50` (compressed frames) when the flags set
-    /// no darken (1), lucent (6), remap (0x10), Z (0x3000, 0x4000), alpha
-    /// (0x800) or write-alpha (0x40, 0x100, 0x8000) bit, as flags 0 and 0x400
-    /// do. Other draws differ: flag 0x20 on an uncompressed frame picks
-    /// BlitPlainXlat `0x004924C0`, which draws index 0 as well, and the
-    /// darken, lucent and remap blitters draw differently.
+    /// Returns width * height * 4 bytes (RGBA). Source index 0 is transparent;
+    /// every other index uses its palette entry, irrespective of its color.
+    /// This describes the ordinary transparent draw, not other draw modes
+    /// that may render index 0 or apply darkening, translucency or remapping.
     pub fn frame_to_rgba(
         &self,
         frame_index: usize,

@@ -4,6 +4,64 @@
 use super::*;
 
 #[test]
+fn operation_hold_v55_wire_bytes_are_stable() {
+    let entity = EntityId::from_wire((3_u64 << 32) | 1).unwrap();
+    let cases: [(OperationId, bool, &[u8]); 3] = [
+        (
+            OperationId::EntityProduction {
+                entity,
+                order: ProductionOrderId(9),
+            },
+            true,
+            &[
+                1, 0, 0, 0, 17, 4, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1,
+            ],
+        ),
+        (
+            OperationId::EntityCast {
+                entity,
+                cast: CastId(7),
+            },
+            false,
+            &[
+                1, 0, 0, 0, 17, 4, 0, 0, 0, 1, 1, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        ),
+        (
+            OperationId::HouseProduction {
+                manager: QueueManagerId(1),
+                order: ProductionOrderId(3),
+            },
+            false,
+            &[
+                1, 0, 0, 0, 17, 4, 0, 0, 0, 2, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        ),
+    ];
+    for (operation, held, expected) in cases {
+        let command = Command::SetOperationHold {
+            house: HouseId(4),
+            operation,
+            held,
+        };
+        let mut encoded = Vec::new();
+        commands_to(&mut encoded, std::slice::from_ref(&command)).unwrap();
+        assert_eq!(encoded, expected);
+        assert_eq!(
+            Input(expected).list(MAX_COMMANDS, Input::command).unwrap(),
+            [command]
+        );
+        for end in 0..expected.len() {
+            assert!(
+                Input(&expected[..end])
+                    .list(MAX_COMMANDS, Input::command)
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
 fn surface_spawn_and_move_keep_distinct_codes_and_reject_truncation() {
     let entity = EntityId::from_wire((3_u64 << 32) | 1).unwrap();
     let cases = [
@@ -92,7 +150,7 @@ fn tactical_autonomy_commands_have_fixed_codes_and_reject_truncation() {
         ),
         (
             17,
-            Command::SetProductionHold {
+            Command::SetOperationHold {
                 house,
                 operation: OperationId::EntityProduction {
                     entity,
@@ -103,7 +161,7 @@ fn tactical_autonomy_commands_have_fixed_codes_and_reject_truncation() {
         ),
         (
             17,
-            Command::SetProductionHold {
+            Command::SetOperationHold {
                 house,
                 operation: OperationId::HouseProduction {
                     manager: QueueManagerId(1),

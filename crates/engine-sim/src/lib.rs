@@ -207,7 +207,7 @@ pub enum Command {
         house: HouseId,
         entities: Vec<EntityId>,
     },
-    SetProductionHold {
+    SetOperationHold {
         house: HouseId,
         operation: OperationId,
         held: bool,

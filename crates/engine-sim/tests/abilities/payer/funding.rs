@@ -86,7 +86,7 @@ fn credit_wakes_funding_but_does_not_release_manual_hold() {
                         );
                     }
                 }
-                sim.step(&[Command::SetProductionHold {
+                sim.step(&[Command::SetOperationHold {
                     house: HouseId(0),
                     operation,
                     held: true,
@@ -108,7 +108,7 @@ fn credit_wakes_funding_but_does_not_release_manual_hold() {
                 );
                 assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), done), Some(0));
                 assert!(!sim.entities().any(|id| sim.template(id) == Some(unit)));
-                sim.step(&[Command::SetProductionHold {
+                sim.step(&[Command::SetOperationHold {
                     house: HouseId(0),
                     operation,
                     held: false,

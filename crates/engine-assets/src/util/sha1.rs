@@ -2,9 +2,7 @@
 // Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! No-dependency SHA-1, the digest of gamemd's `SHAEngine`
-//! (`SHAPipe::Result` `0x0069E9E0`, init words `67452301..C3D2E1F0`), which
-//! `CCINIClass::GetCRC` (`0x00476D80`) runs over an INI's `SaveToPipe` bytes.
+//! No-dependency SHA-1 digest over an input byte sequence.
 
 /// SHA-1 of `bytes`.
 pub fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {

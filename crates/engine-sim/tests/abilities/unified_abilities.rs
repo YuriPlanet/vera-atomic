@@ -128,7 +128,7 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
         entity: labs[0],
         cast,
     };
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation: cast_operation,
         held: true,
@@ -144,28 +144,28 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
             .unwrap()
     };
     assert!(view(&sim).orders[0].held);
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation,
         held: false,
     }])
     .unwrap();
     assert!(!view(&sim).orders[0].held);
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation,
         held: true,
     }])
     .unwrap();
     assert!(view(&sim).orders[0].held);
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation: cast_operation,
         held: false,
     }])
     .unwrap();
     assert!(!view(&sim).orders[0].held);
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation,
         held: true,
@@ -264,7 +264,7 @@ fn house_research_queue_holds_refunds_and_completes_without_a_product() {
     sim.step(std::slice::from_ref(&request)).unwrap();
     let order = sim.house_production_queue(HouseId(0), manager)[0].id;
     let operation = OperationId::HouseProduction { manager, order };
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation,
         held: true,

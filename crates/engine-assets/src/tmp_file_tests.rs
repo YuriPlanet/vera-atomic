@@ -185,10 +185,8 @@ fn native_draw_height_reader_rejects_corrupt_headers_and_cell_offsets() {
 /// PIN — out-of-diamond corners are transparent by GEOMETRY, not palette alpha.
 ///
 /// The rectangular tile buffer is index-0 filler outside the isometric
-/// diamond. gamemd never draws it (the blitter skips index 0); when this
-/// conversion gated the corner test on `color.a == 0`, a byte-faithful
-/// (no-alpha) palette turned every corner into an opaque palette-0 (blue)
-/// triangle on every tile of every map.
+/// diamond. Conversion makes those filler pixels transparent independently
+/// of palette alpha; index 0 inside the diamond remains a valid color.
 #[test]
 fn tile_corners_bake_transparent_even_when_palette_has_no_alpha() {
     let tmp = TmpFile::from_bytes(&make_test_tmp()).expect("parse");
@@ -207,10 +205,8 @@ fn tile_corners_bake_transparent_even_when_palette_has_no_alpha() {
     assert_eq!(rgba[2 * 4 + 3], 255, "diamond pixel stays opaque");
 }
 
-/// Tile pixels inside the diamond draw through the converter entry of
-/// their index; ConvertClass (`0x0048E740` -> `0x004BBB00`) and
-/// LightConvertClass::UpdateColors (`0x00556090`) key no colour. Retail
-/// ISOTEM.PAL stores raw 63,0,63 at index 10.
+/// Tile pixels inside the diamond use the color of their palette index;
+/// a raw 63,0,63 entry at a nonzero index remains opaque.
 #[test]
 fn a_raw_magenta_palette_entry_inside_the_diamond_draws_opaque() {
     let tmp = TmpFile::from_bytes(&make_test_tmp()).expect("parse");

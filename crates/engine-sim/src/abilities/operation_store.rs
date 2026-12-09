@@ -61,6 +61,20 @@ pub(crate) struct OperationRecord {
 }
 
 impl OperationRecord {
+    pub(crate) fn set_held_and_rate(&mut self, frame: u64, held: bool, rate: i64) {
+        self.held = held;
+        if let Some(clock) = &mut self.clock {
+            clock.change_rate(
+                frame,
+                if held || self.waiting_for_funds {
+                    0
+                } else {
+                    rate
+                },
+            );
+        }
+    }
+
     pub(crate) fn upfront_cost(cost: Option<AbilityCost>, mode: CostMode) -> Option<AbilityCost> {
         cost.filter(|_| mode == CostMode::Prepay)
     }

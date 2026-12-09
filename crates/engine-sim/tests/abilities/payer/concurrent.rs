@@ -66,7 +66,7 @@ fn independent_pay_on_cast_sessions_wake_without_clearing_hold() {
                 .unwrap()
                 .waiting_for_funds
         );
-        sim.step(&[Command::SetProductionHold {
+        sim.step(&[Command::SetOperationHold {
             house: HouseId(0),
             operation: first_op,
             held: true,
@@ -88,7 +88,7 @@ fn independent_pay_on_cast_sessions_wake_without_clearing_hold() {
         assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), second), Some(1));
         assert_eq!(sim.counter(account, money), Some(30));
         assert!(sim.observe_ability(HouseId(0), actor, a).unwrap().suspended);
-        sim.step(&[Command::SetProductionHold {
+        sim.step(&[Command::SetOperationHold {
             house: HouseId(0),
             operation: first_op,
             held: false,

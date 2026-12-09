@@ -116,7 +116,7 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
             cast,
         },
     };
-    host.step(&[Command::SetProductionHold {
+    host.step(&[Command::SetOperationHold {
         house: LOCAL_HOUSE,
         operation: OperationId::EntityCast {
             entity: units[1],
