@@ -84,9 +84,17 @@ fn smooth_around_ally(
             };
             let access = sim.ground_access(ally);
             assert!(sim.movement.occupancy.occupy_lease(ally, access, lease));
-            sim.movement.units.get_mut(ally.slot).unwrap().reserved = Some(lease);
+            sim.movement
+                .units
+                .get_mut(ally.slot)
+                .unwrap()
+                .set_reserved(Some(lease));
         }
-        sim.movement.units.get_mut(ally.slot).unwrap().combat_paused = paused;
+        sim.movement
+            .units
+            .get_mut(ally.slot)
+            .unwrap()
+            .set_combat_paused(paused);
     }
     let loco = sim.effective_ground_locomotor(mover).unwrap().unwrap().0 as usize;
     let def = &sim.rules.locomotors[loco];

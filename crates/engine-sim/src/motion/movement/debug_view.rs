@@ -77,7 +77,7 @@ impl Sim {
                     })
                     .collect()
             }),
-            arc: unit.and_then(|u| u.arc).map(|arc| DebugArc {
+            arc: unit.and_then(|u| u.arc()).map(|arc| DebugArc {
                 start: arc.curve.start,
                 control: arc.curve.control,
                 end: arc.curve.end,
@@ -96,7 +96,7 @@ impl Sim {
                     })
             }),
             occupied: anchor.and_then(|a| a.placement).map(Into::into),
-            reserved: unit.and_then(|u| u.reserved).map(Into::into),
+            reserved: unit.and_then(|u| u.reserved()).map(Into::into),
             order: order.map(|o| match o.kind {
                 OrderKind::Move => "Move",
                 OrderKind::Patrol => "Patrol",
@@ -123,7 +123,7 @@ impl Sim {
     /// Read committed occupancy on a particular surface.
     pub fn debug_node_occupied(&self, node: engine_map::SurfaceNode) -> bool {
         self.movement.occupancy.snapshot_node(node).is_occupied()
-            || (node.surface.0 == 0 && self.movement.occupancy.is_footprint(node.cell))
+            || self.movement.occupancy.is_footprint_node(node)
     }
 
     /// Committed movement leases, including reservations owned by other entities.
@@ -132,7 +132,7 @@ impl Sim {
             self.movement
                 .units
                 .get(entity.slot)
-                .and_then(|unit| unit.reserved)
+                .and_then(|unit| unit.reserved())
                 .map(Into::into)
         })
     }

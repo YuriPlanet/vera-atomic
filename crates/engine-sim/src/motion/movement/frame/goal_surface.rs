@@ -19,7 +19,7 @@ impl Sim {
             || target.surface.0 != 0
             || start.cell == target.cell
             || unit.replans != 0
-            || unit.reserved.is_some()
+            || unit.reserved().is_some()
             || !unit
                 .orders
                 .front()

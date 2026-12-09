@@ -17,7 +17,7 @@ impl Sim {
             .movement
             .units
             .get(entity.slot)
-            .and_then(|unit| unit.arc)
+            .and_then(|unit| unit.arc())
         else {
             return false;
         };
@@ -121,9 +121,15 @@ impl Sim {
             z: self
                 .map
                 .as_ref()
-                .and_then(|map| map.cell(cell))
-                .map(|terrain| {
-                    crate::world::entity_view::terrain_height(terrain, advanced.position)
+                .and_then(|map| {
+                    step_core::terrain_height(
+                        map,
+                        engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell,
+                        },
+                        advanced.position,
+                    )
                 })
                 .unwrap_or(self.entities.heights[i]),
             layer: self.entities.layers[i],

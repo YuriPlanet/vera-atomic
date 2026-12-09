@@ -168,12 +168,15 @@ impl Sim {
                 .map
                 .as_ref()
                 .and_then(|map| {
-                    map.surface_cell(engine_map::SurfaceNode {
-                        surface: engine_map::SurfaceId(pose.surface_id),
-                        cell: destination_cell,
-                    })
+                    step_core::terrain_height(
+                        map,
+                        engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(pose.surface_id),
+                            cell: destination_cell,
+                        },
+                        *position,
+                    )
                 })
-                .map(|cell| crate::world::entity_view::terrain_height(cell, *position))
                 .expect("ground movement stays on terrain");
             pose.position = *position;
             self.commit_spatial_pose(entity, pose);
@@ -237,7 +240,7 @@ impl Sim {
             MotionAction::CancelPendingYield => unreachable!(),
             MotionAction::ReleaseInvalidReservation { from, actual } => {
                 let current = anchor.placement.expect("active ground lease");
-                let next = unit.reserved.expect("reserved ground lease");
+                let next = unit.reserved().expect("reserved ground lease");
                 let (retained, released) = if actual == from {
                     (current, next)
                 } else {
@@ -247,11 +250,9 @@ impl Sim {
                     movement.occupancy.release_lease(entity, released);
                 }
                 anchor.placement = Some(retained);
-                unit.reserved = None;
-                unit.retreat = false;
-                unit.straight = false;
+                unit.release_invalid_reservation();
                 unit.path.clear();
-                unit.surface_paused = true;
+                unit.set_surface_paused(true);
                 unit.replans = unit.replans.saturating_add(1);
                 if unit
                     .orders
@@ -268,10 +269,10 @@ impl Sim {
                     return;
                 }
                 unit.path.pop_front();
-                unit.straight = false;
+                unit.set_straight(false);
             }
             MotionAction::ResumeSurface => {
-                unit.surface_paused = false;
+                unit.set_surface_paused(false);
                 if unit.orders.is_empty() && unit.chase_destination.is_none() {
                     movement.active.set(i, false);
                     return;
@@ -281,7 +282,7 @@ impl Sim {
                 {
                     unit.path
                         .set_single_node(anchor.placement.expect("ground lease").node());
-                    unit.straight = true;
+                    unit.set_straight(true);
                 } else if unit.request.is_none() {
                     let request = (self.frame, entity);
                     unit.request = Some(request);
@@ -290,8 +291,7 @@ impl Sim {
                 return;
             }
             MotionAction::StraightBlocked => {
-                unit.arc = None;
-                unit.straight = false;
+                unit.clear_arc_and_straight();
                 unit.path.clear();
                 unit.replans = unit.replans.saturating_add(1);
                 // Replan from the actual position in the retained cell. A
@@ -330,11 +330,13 @@ impl Sim {
                 anchor.facing = facing;
                 if arrived {
                     unit.path.pop_front();
-                    unit.straight = matches!(unit.path, route::Route::Flat(_))
-                        && unit
-                            .path
-                            .front()
-                            .is_some_and(|next| kinematics::is_straight(to, *next));
+                    unit.set_straight(
+                        matches!(unit.path, route::Route::Flat(_))
+                            && unit
+                                .path
+                                .front()
+                                .is_some_and(|next| kinematics::is_straight(to, *next)),
+                    );
                 }
             }
             MotionAction::Turn(facing) => {
@@ -342,19 +344,15 @@ impl Sim {
                 return;
             }
             MotionAction::BeginRetreat => {
-                unit.retreat = true;
+                unit.begin_retreat();
                 return;
             }
             MotionAction::Retreat { arrived, .. } => {
                 if arrived {
-                    let to = unit
-                        .reserved
-                        .take()
-                        .expect("retreat retains destination reservation");
+                    let to = unit.finish_retreat();
                     if exclusive {
                         movement.occupancy.release_lease(entity, to);
                     }
-                    unit.retreat = false;
                     unit.path.clear();
                     unit.replans = unit.replans.saturating_add(1);
                     if unit.orders.is_empty() && unit.chase_destination.is_none() {
@@ -430,7 +428,7 @@ impl Sim {
                         unit.orders.pop_front();
                         unit.projected_goal = None;
                         unit.combat_target = None;
-                        unit.combat_paused = false;
+                        unit.set_combat_paused(false);
                         unit.chase_destination = None;
                         unit.chase_candidate_target = None;
                         unit.chase_attempt = 0;
@@ -478,7 +476,7 @@ impl Sim {
                     if exclusive {
                         assert!(movement.occupancy.occupy_lease(entity, access, lease));
                     }
-                    unit.reserved = Some(lease);
+                    unit.set_reserved(Some(lease));
                 }
                 anchor.facing = facing;
                 if position.cell_floor() == to && anchor.placement.expect("ground lease") != lease {
@@ -487,7 +485,7 @@ impl Sim {
                             .occupancy
                             .release_lease(entity, anchor.placement.expect("ground lease"));
                     }
-                    unit.reserved = None;
+                    unit.set_reserved(None);
                     unit.entry_heading = crate::search::heading_index(
                         anchor.placement.expect("ground lease").cell,
                         lease.cell,
@@ -497,13 +495,14 @@ impl Sim {
                 }
                 if arrived {
                     if let Some(progress) = begin_arc {
-                        unit.arc = Some(progress);
+                        unit.set_arc(Some(progress));
                     } else {
                         unit.path.pop_front();
-                        unit.straight = unit
-                            .path
-                            .front()
-                            .is_some_and(|next| kinematics::is_straight(to, *next));
+                        unit.set_straight(
+                            unit.path
+                                .front()
+                                .is_some_and(|next| kinematics::is_straight(to, *next)),
+                        );
                     }
                     unit.retries = 0;
                     unit.replans = 0;
@@ -517,11 +516,10 @@ impl Sim {
             } => {
                 anchor.facing = facing;
                 if arrived {
-                    unit.arc = None;
+                    unit.clear_arc_and_straight();
                     unit.path.pop_front();
-                    unit.straight = false;
                 } else {
-                    unit.arc = Some(progress);
+                    unit.set_arc(Some(progress));
                 }
             }
         }
@@ -604,7 +602,7 @@ impl Sim {
             movement.requests.insert(request);
         }
         unit.combat_target = None;
-        unit.combat_paused = false;
+        unit.set_combat_paused(false);
         unit.chase_destination = None;
         unit.chase_candidate_target = None;
         unit.chase_attempt = 0;

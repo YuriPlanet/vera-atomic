@@ -53,7 +53,11 @@ fn promoted_cell_offset_steers_toward_actual_travel_before_advancing() {
     }])
     .unwrap();
     // Exercise the neighboring-cell Travel path rather than direct-ray motion.
-    sim.movement.units.get_mut(slot.slot).unwrap().straight = false;
+    sim.movement
+        .units
+        .get_mut(slot.slot)
+        .unwrap()
+        .set_straight(false);
     for _ in 0..10 {
         let state = sim.debug_movement(id).unwrap();
         if sim.position(id).unwrap().cell_floor() == to

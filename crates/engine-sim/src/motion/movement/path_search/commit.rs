@@ -232,12 +232,14 @@ impl Sim {
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         unit.request = None;
         unit.path = route;
-        unit.straight = direct
-            || (matches!(&unit.path, super::super::route::Route::Flat(_))
-                && unit.path.front().is_some_and(|next| {
-                    (i64::from(next.x) - i64::from(start.x)).abs() > 1
-                        || (i64::from(next.y) - i64::from(start.y)).abs() > 1
-                }));
+        unit.set_straight(
+            direct
+                || (matches!(&unit.path, super::super::route::Route::Flat(_))
+                    && unit.path.front().is_some_and(|next| {
+                        (i64::from(next.x) - i64::from(start.x)).abs() > 1
+                            || (i64::from(next.y) - i64::from(start.y)).abs() > 1
+                    })),
+        );
         match path {
             Ok(()) => {
                 unit.projected_goal = (target != requested).then_some(ProjectedGoal {
@@ -294,7 +296,7 @@ impl Sim {
                     unit.orders.pop_front();
                     unit.projected_goal = None;
                     unit.combat_target = None;
-                    unit.combat_paused = false;
+                    unit.set_combat_paused(false);
                     unit.chase_destination = None;
                     unit.chase_candidate_target = None;
                     unit.chase_attempt = 0;

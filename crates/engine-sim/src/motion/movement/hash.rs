@@ -20,11 +20,11 @@ impl Movement {
                 continue;
             };
             h.u8(1);
-            hash_lease_option(h, unit.reserved);
+            hash_lease_option(h, unit.reserved());
             h.i64(unit.speed_fraction);
             h.u8(unit.entry_heading.unwrap_or(8));
-            h.u8(unit.straight as u8);
-            if let Some(progress) = unit.arc {
+            h.u8(unit.straight() as u8);
+            if let Some(progress) = unit.arc() {
                 h.u8(1);
                 for position in [
                     progress.curve.start,
@@ -47,8 +47,8 @@ impl Movement {
             } else {
                 h.u8(0);
             }
-            h.u8(unit.retreat as u8);
-            h.u8(unit.surface_paused as u8);
+            h.u8(unit.retreat() as u8);
+            h.u8(unit.surface_paused() as u8);
             h.u32(u32::from(unit.retries));
             h.u8(unit.replans);
             h.u64(unit.arrivals);
@@ -73,7 +73,7 @@ impl Movement {
                 }
                 h.u8(unit.chase_attempt);
             }
-            h.u8(unit.combat_paused as u8);
+            h.u8(unit.combat_paused() as u8);
             h.u8(unit.force_movement as u8);
             match unit.guard_retry_at {
                 Some(frame) => {

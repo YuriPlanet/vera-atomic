@@ -168,15 +168,11 @@ pub(super) fn corner_candidate(
         return None;
     }
     let from = incoming_cell(unit, placement.cell, to)?;
-    let next = unit
-        .path
-        .steps()
-        .nth(1)
-        .filter(|next| !next.via_link && next.node.surface == placement.surface)?;
-    corner_arc::candidate(
-        from,
-        to,
-        next.node.cell,
+    arc_chain::candidate(
+        unit,
+        1,
+        placement.surface,
+        (from, to),
         position,
         locomotor.corner_arc_radius,
     )

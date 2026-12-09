@@ -4,7 +4,7 @@
 
 VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**，服务喜欢红色警戒的 Mod 创作者。Mod 作者通过高级 INI 标签和预设组合玩法，引擎开发者维护 `@Preset` / `PresetCompat`。引擎保留经典格网微操、二进制原版素材解码和外部 CnCNet 薄协议。原版 INI 与旧地图规则由外部离线批处理工具迁移，现有外围读取在迁出前冻结。 [迁移路线图](docs/roadmap.md#offline-migration)
 
-> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54 / VAMAP V2**（S3-0e） · [移动器刻度](docs/manual/03-movement-and-map.md#locomotor-scales) · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
+> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54 / VAMAP V2** · [S3-0f 地面寻路收口](docs/roadmap.md#s3-0f-地面寻路收尾) · [移动器刻度](docs/manual/03-movement-and-map.md#locomotor-scales) · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
 
 ---
 

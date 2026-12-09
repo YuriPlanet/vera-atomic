@@ -26,7 +26,7 @@ fn can_advance(
 ) -> bool {
     if moving
         && locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
-        && unit.is_some_and(|unit| unit.reserved.is_none())
+        && unit.is_some_and(|unit| unit.reserved().is_none())
     {
         factor > 0
     } else {
@@ -79,9 +79,9 @@ impl Sim {
             let unit = self.movement.units.get(target.slot);
             let moving = self.movement.active.contains(target.slot as usize)
                 && unit.is_some_and(|unit| {
-                    !unit.surface_paused
-                        && (!unit.combat_paused || unit.reserved.is_some())
-                        && (unit.reserved.is_some()
+                    !unit.surface_paused()
+                        && (!unit.combat_paused() || unit.reserved().is_some())
+                        && (unit.reserved().is_some()
                             || !unit.path.is_empty()
                             || unit.request.is_some())
                 });
@@ -117,8 +117,8 @@ impl Sim {
                 return Ok(true);
             };
             if !self.movement.active.contains(current.slot as usize)
-                || unit.surface_paused
-                || (unit.combat_paused && unit.reserved.is_none())
+                || unit.surface_paused()
+                || (unit.combat_paused() && unit.reserved().is_none())
             {
                 return Ok(true);
             }
@@ -357,8 +357,8 @@ impl Sim {
                 let unit = self.movement.units.get(target.slot);
                 let moving = self.movement.active.contains(target.slot as usize)
                     && unit.is_some_and(|unit| {
-                        !unit.surface_paused
-                            && (unit.reserved.is_some()
+                        !unit.surface_paused()
+                            && (unit.reserved().is_some()
                                 || !unit.path.is_empty()
                                 || unit.request.is_some())
                     });
@@ -400,8 +400,10 @@ impl Sim {
         let unit = self.movement.units.get(target.slot);
         let moving = self.movement.active.contains(target.slot as usize)
             && unit.is_some_and(|unit| {
-                !unit.surface_paused
-                    && (unit.reserved.is_some() || !unit.path.is_empty() || unit.request.is_some())
+                !unit.surface_paused()
+                    && (unit.reserved().is_some()
+                        || !unit.path.is_empty()
+                        || unit.request.is_some())
             });
         let before = *remaining;
         let factor = self.combined_modifier_bounded(
@@ -440,7 +442,7 @@ impl Sim {
             config.idle_ally_cost
         };
         Ok(
-            ((node.surface.0 != 0 || !self.movement.occupancy.is_footprint(node.cell))
+            (!self.movement.occupancy.is_footprint_node(node)
                 && self.can_relocate_topology(target))
             .then_some((u64::from(cost), u64::from(config.idle_ally_cost))),
         )

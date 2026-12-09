@@ -248,14 +248,9 @@ impl Occupancy {
         })
     }
     pub(super) fn node_index(&self, node: engine_map::SurfaceNode) -> Option<usize> {
-        if node.surface.0 == 0 {
+        crate::motion::node_index(node, self.map.as_deref(), || {
             self.bounds?.index(node.cell).map(|index| index.as_usize())
-        } else {
-            self.map
-                .as_deref()?
-                .node_index(node)
-                .map(|index| index.as_usize())
-        }
+        })
     }
     pub(super) fn snapshot_node(&self, node: engine_map::SurfaceNode) -> CellSnapshot {
         let Some(index) = self.node_index(node) else {
@@ -450,6 +445,11 @@ impl Occupancy {
                 let index = index.as_usize();
                 self.footprint_words[index / 64] & (1_u64 << (index % 64)) != 0
             })
+    }
+
+    #[inline]
+    pub(super) fn is_footprint_node(&self, node: SurfaceNode) -> bool {
+        node.surface.0 == 0 && self.is_footprint(node.cell)
     }
     pub(super) fn is_structural(&self, cell: CellCoord) -> bool {
         self.bounds

@@ -1,6 +1,12 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54 / VAMAP V2**（S3-0e） · 更新于 2026 年 12 月 9 日。
+> **规则与回放格式** · **Rules V41 / State Hash V54 / Replay V54 / VAMAP V2** · 更新于 2026 年 12 月 9 日。
+
+## S3-0f 地面寻路收尾
+
+- `DrivePhase` 收拢行进方式、预占租约与回退，暂停原因独立表示。主推进与帧尾余量共用步进几何、弧线候选、坡面高度和租约交接，保持各阶段的预算、准入与提交顺序。地面层仍直接索引格数组。
+- `skirmish-pack` 用原生 INI 为 AMCV、HTNK、GTNK 启用敌方 GI 的接触碾压。示例包集成测试覆盖 AMCV 在相邻格转向时敌军 GI 提前侧移，三个车种对无路可退的敌军 GI 派发接触并销毁目标，以及同 House 和跨 House 同盟的 GI 存活。预散给出先移动的机会，能否避开接触取决于帧内时序和可用余量。 [示例包规则](../crates/engine-client/scenarios/skirmish-pack/rules.ini) · [集成回归](../crates/engine-sim/tests/skirmish_pack_crush.rs)
+- 本批沿用 Rules V41、State Hash V54、Replay V54 和 VAMAP V2。黄金录像末帧固定为 `6168e97dc47f9265`、`b7255a96c1fe1f12`，规模混战和迷雾的固定末帧为 `1e66db45e4c2c028`、`5c43a5a1016e5e8d`。地面寻路结构验收到此收口，接续 S3-1 地形与渲染专题。
 
 ## S3-0e 地面寻路与驾驶
 

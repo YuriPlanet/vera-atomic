@@ -213,7 +213,7 @@ impl Sim {
         unit.entry_heading =
             crate::search::heading_index(from.cell, to.cell).or(unit.entry_heading);
         unit.path.pop_front();
-        unit.straight = false;
+        unit.set_straight(false);
         unit.retries = 0;
         unit.replans = 0;
         self.movement.moved_this_frame.set(index, true);

@@ -18,7 +18,7 @@ pub(super) fn can_yield(unit: &Unit) -> bool {
     unit.orders.is_empty()
         && unit.path.is_empty()
         && unit.request.is_none()
-        && unit.reserved.is_none()
+        && unit.reserved().is_none()
 }
 
 impl Sim {
@@ -123,9 +123,9 @@ impl Sim {
             || unit.chase_destination.is_some()
             || unit.combat_target.is_some()
             || unit.projected_goal.is_some()
-            || unit.reserved.is_some()
+            || unit.reserved().is_some()
             || unit.request.is_some()
-            || unit.retreat
+            || unit.retreat()
         {
             return false;
         }
@@ -152,7 +152,7 @@ impl Sim {
         }
         // A corner-side obstruction cannot stand in for the next route cell.
         if (distance == 1 && blocked.cell != target)
-            || (!unit.straight
+            || (!unit.straight()
                 && unit
                     .path
                     .front_step()
@@ -177,7 +177,7 @@ impl Sim {
         if !self.yield_step_open(map, entity, placement.node(), blocked, locomotor, true) {
             return false;
         }
-        if blocked.surface.0 == 0 && self.movement.occupancy.is_footprint(blocked.cell) {
+        if self.movement.occupancy.is_footprint_node(blocked) {
             return false;
         }
         let stationary_ally = |owner: SlotHandle| {
@@ -597,7 +597,7 @@ impl Sim {
             forward_yield_used: false,
             near_yield_used: false,
         });
-        unit.reserved = Some(lease);
+        unit.set_reserved(Some(lease));
         self.movement.active.set(i, true);
         self.movement.work.yields_awarded += 1;
         if used_forward {
@@ -629,11 +629,10 @@ impl Movement {
             return false;
         }
         let destination = unit
-            .reserved
-            .take()
+            .take_reserved()
             .expect("pending yield has a reservation");
         unit.path.clear();
-        unit.straight = false;
+        unit.set_straight(false);
         unit.projected_goal = None;
         unit.orders.pop_front();
         debug_assert!(unit.orders.is_empty() && unit.request.is_none());

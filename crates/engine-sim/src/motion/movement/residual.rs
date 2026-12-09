@@ -140,8 +140,8 @@ impl Sim {
         let Some(unit) = self.movement.units.get(entity.slot) else {
             return;
         };
-        if unit.combat_paused
-            || unit.retreat
+        if unit.combat_paused()
+            || unit.retreat()
             || unit.request.is_some()
             || unit.orders.front().is_some_and(|order| {
                 matches!(
@@ -238,13 +238,14 @@ impl Sim {
                 .as_ref()
                 .is_some_and(|anchor| anchor.nonexclusive)
         {
-            unit.path
-                .steps()
-                .nth(path_skip + 2)
-                .filter(|step| !step.via_link && step.node.surface == first_lease.surface)
-                .and_then(|step| {
-                    corner_arc::candidate(from, to, step.node.cell, at, locomotor.corner_arc_radius)
-                })
+            arc_chain::candidate(
+                unit,
+                path_skip + 2,
+                first_lease.surface,
+                (from, to),
+                at,
+                locomotor.corner_arc_radius,
+            )
         } else {
             None
         };
@@ -287,35 +288,33 @@ impl Sim {
         if !allows(from) {
             return;
         }
-        let direct = if shared {
-            Some(subcell_motion::loose_step(
-                self,
-                subcell_motion::DirectTravel {
-                    entity,
-                    from,
-                    to,
-                    current: at,
-                    target,
-                    speed: next_speed,
-                    locomotor: id,
-                    surface: first_lease.surface,
-                },
-            ))
-        } else {
-            None
-        };
-        let direct = subcell_motion::charge_direct(&mut self.movement, direct);
-        let (position, reached) = if let Some(direct) = &direct {
-            (direct.position, direct.arrived)
-        } else if subcell_motion::needs_portal(at, target, from, to, shared) {
-            let (position, reached, _) = subcell_motion::step(at, from, to, target, next_speed);
-            (position, reached)
-        } else {
-            straight::step(at, target, next_speed)
-        };
+        let geometry = step_core::prepare_geometry(
+            self,
+            subcell_motion::DirectTravel {
+                entity,
+                from,
+                to,
+                current: at,
+                target,
+                speed: next_speed,
+                locomotor: id,
+                surface: first_lease.surface,
+            },
+            shared,
+        );
+        let geometry = step_core::finish_geometry(&mut self.movement, geometry);
+        let position = geometry.position;
+        let reached = geometry.arrived;
         let destination = position.cell_floor();
         if self.entities.attachment_children.get(entity.slot).is_some() {
-            let Some(terrain) = map.cell(destination) else {
+            let Some(height) = step_core::terrain_height(
+                map,
+                engine_map::SurfaceNode {
+                    surface: ground,
+                    cell: destination,
+                },
+                position,
+            ) else {
                 return;
             };
             if !topology::attachment_positions_representable(
@@ -324,7 +323,7 @@ impl Sim {
                 entity,
                 SpatialPose {
                     position,
-                    z: crate::world::entity_view::terrain_height(terrain, position),
+                    z: height,
                     layer: self.entities.layers[entity.slot as usize],
                     surface_id: self.entities.surfaces[entity.slot as usize],
                 },
@@ -333,7 +332,9 @@ impl Sim {
                 return;
             }
         }
-        if !straight_segment && direct.is_none() && !self.rules.pathfinding.passage_rules.is_empty()
+        if !straight_segment
+            && geometry.direct.is_none()
+            && !self.rules.pathfinding.passage_rules.is_empty()
         {
             let from_node = engine_map::SurfaceNode {
                 surface: first_lease.surface,
@@ -489,24 +490,24 @@ impl Sim {
             if destination != from && destination != to {
                 return;
             }
-            subcell_motion::stage_direct(&mut self.movement, direct);
-            handoff::stage_leases(
+            step_core::stage_travel(
                 &mut self.movement,
-                entity,
-                access,
-                (first_lease, next_lease),
-                (true, destination == to),
-                shared,
-            );
-            MotionAction::Travel {
-                to,
-                lease: next_lease,
-                position,
-                facing: next_facing,
-                reserve: true,
-                arrived: reached,
-                begin_arc: arc.filter(|_| reached),
-            }
+                geometry.direct,
+                step_core::TravelCommit {
+                    entity,
+                    access,
+                    source: first_lease,
+                    destination: next_lease,
+                    target: to,
+                    reserve: true,
+                    crossed: destination == to,
+                    shared,
+                    position,
+                    facing: next_facing,
+                    arrived: reached,
+                    arc,
+                },
+            )
         };
         self.movement.deltas.push(MotionDelta { entity, action });
         if matches!(

@@ -56,6 +56,7 @@ pub(super) struct DirectProbe {
     pub passage_work: usize,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct DirectTravel {
     pub entity: SlotHandle,
     pub from: CellCoord,

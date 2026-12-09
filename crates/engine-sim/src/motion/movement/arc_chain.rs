@@ -5,6 +5,23 @@
 
 use super::*;
 
+/// Resolve the next ordinary same-surface edge into an analytic corner.
+pub(super) fn candidate(
+    unit: &Unit,
+    path_index: usize,
+    surface: engine_map::SurfaceId,
+    (from, turn): (CellCoord, CellCoord),
+    position: Position,
+    radius: i64,
+) -> Option<corner_arc::ArcProgress> {
+    let next = unit
+        .path
+        .steps()
+        .nth(path_index)
+        .filter(|step| !step.via_link && step.node.surface == surface)?;
+    corner_arc::candidate(from, turn, next.node.cell, position, radius)
+}
+
 /// A residual step may only continue on the same surface through an ordinary
 /// adjacent path edge. Surface links require their own admission transaction.
 pub(super) fn next_step(unit: &Unit, path_skip: usize, lease: CellLease) -> Option<CellCoord> {
@@ -72,7 +89,7 @@ mod tests {
             sim.movement.requests.remove(&request);
         }
         unit.path = route::Route::Flat(points[1..].iter().copied().collect());
-        unit.straight = false;
+        unit.set_straight(false);
         sim.movement.set_facing(entity, 0);
         let mut previous = sim.position(id).unwrap();
         let mut previous_facing = 0_u16;
@@ -248,7 +265,7 @@ mod tests {
             sim.movement.requests.remove(&request);
         }
         unit.path = route::Route::Flat(VecDeque::from([turn, blocked, goal]));
-        unit.straight = false;
+        unit.set_straight(false);
         sim.movement.set_facing(entity, 0);
         for _ in 0..20 {
             sim.step(&[]).unwrap();

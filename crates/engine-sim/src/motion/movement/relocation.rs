@@ -35,10 +35,8 @@ impl Sim {
             unit.entry_heading = None;
         }
         unit.path.clear();
-        unit.arc = None;
+        unit.clear_relocated_route();
         unit.projected_goal = None;
-        unit.straight = false;
-        unit.reserved = None;
         unit.request = None;
         self.movement.forget_contact(entity);
         self.movement.units.insert(entity.slot, unit);

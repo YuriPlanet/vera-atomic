@@ -151,7 +151,7 @@ impl Admission<'_> {
 /// Where adjacent bends share a leg, the half-cell control curves meet on
 /// that leg with a common tangent. Isolated turns can use both full legs.
 fn candidate(unit: &Unit, from: SurfaceNode, current: Position) -> Option<corner_arc::ArcProgress> {
-    if current.cell_floor() != from.cell || unit.straight || unit.retreat {
+    if current.cell_floor() != from.cell || unit.straight() || unit.retreat() {
         return None;
     }
     let mut steps = unit.path.steps();
@@ -208,7 +208,7 @@ impl Sim {
         let i = entity.slot as usize;
         let locomotor = &self.rules.locomotors[locomotor_id.0 as usize];
         let unit = self.movement.units.get(entity.slot)?;
-        let active = unit.arc.filter(|&progress| is_wide(progress));
+        let active = unit.arc().filter(|&progress| is_wide(progress));
         let cancel = active.map(|_| MotionAction::StraightBlocked);
         if speed == 0 {
             return None;
@@ -223,12 +223,12 @@ impl Sim {
             return cancel;
         }
         let current = self.entities.positions[i];
-        let mut progress = match unit.arc {
+        let mut progress = match unit.arc() {
             Some(arc) if is_wide(arc) => arc,
             Some(_) => return None,
             None => candidate(unit, placement.node(), current)?,
         };
-        let reserved = unit.reserved;
+        let reserved = unit.reserved();
         if active.is_some()
             && (progress.curve.position(progress.t) != current
                 || unit.path.front() != Some(&progress.cell))
@@ -437,7 +437,7 @@ impl Sim {
             ..previous
         };
         let unit = self.movement.units.get_mut(entity.slot).expect("arc unit");
-        let reserved = unit.reserved.take();
+        let reserved = unit.take_reserved();
         if current != previous {
             if reserved != Some(current) {
                 assert!(
@@ -454,7 +454,7 @@ impl Sim {
         }
         anchor.facing = step.facing;
         let arrived = step.progress.t == END;
-        unit.arc = (!arrived).then_some(step.progress);
+        unit.set_arc((!arrived).then_some(step.progress));
         let mut last = previous.cell;
         for cell in step.crossed.into_iter().flatten() {
             unit.entry_heading = crate::search::heading_index(last, cell).or(unit.entry_heading);
@@ -464,11 +464,11 @@ impl Sim {
             for _ in 0..step.consumed {
                 unit.path.pop_front();
             }
-            unit.straight = unit.path.front().is_some_and(|&cell| {
+            unit.set_straight(unit.path.front().is_some_and(|&cell| {
                 cell == current.cell
                     || (matches!(unit.path, route::Route::Flat(_))
                         && kinematics::is_straight(current.cell, cell))
-            });
+            }));
             unit.replans = 0;
             unit.retries = 0;
         }

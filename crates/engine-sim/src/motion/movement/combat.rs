@@ -42,7 +42,7 @@ impl Sim {
         let guard = unit
             .and_then(|unit| unit.orders.front())
             .is_some_and(|order| order.kind == OrderKind::Guard);
-        if !guard && unit.is_some_and(|unit| !unit.orders.is_empty() || unit.reserved.is_some()) {
+        if !guard && unit.is_some_and(|unit| !unit.orders.is_empty() || unit.reserved().is_some()) {
             return;
         }
         let Some(post) = unit
@@ -188,8 +188,8 @@ impl Sim {
             return;
         };
         let recenter = (unit.chase_destination.is_some()
-            && unit.reserved.is_none()
-            && (unit.straight || unit.path.front().copied() == anchor))
+            && unit.reserved().is_none()
+            && (unit.straight() || unit.path.front().copied() == anchor))
             .then_some(anchor)
             .flatten()
             .filter(|&cell| position != straight::center(cell));
@@ -197,11 +197,11 @@ impl Sim {
             self.movement.requests.remove(&request);
         }
         unit.orders.clear();
-        unit.arc = None;
+        unit.clear_arc_and_straight();
         unit.speed_fraction = 0;
         unit.projected_goal = None;
         unit.combat_target = None;
-        unit.combat_paused = false;
+        unit.set_combat_paused(false);
         unit.force_movement = false;
         unit.guard_retry_at = None;
         unit.chase_destination = None;
@@ -209,9 +209,8 @@ impl Sim {
         unit.chase_attempt = 0;
         unit.retries = 0;
         unit.replans = 0;
-        unit.straight = false;
         if let Some(cell) = unit.reserved_cell().or(recenter) {
-            if unit.reserved.is_some() {
+            if unit.reserved().is_some() {
                 unit.path.truncate(1);
             } else {
                 unit.path.set_single_node(
@@ -221,7 +220,7 @@ impl Sim {
                         .expect("ground lease")
                         .node(),
                 );
-                unit.straight = true;
+                unit.set_straight(true);
             }
             unit.orders.push_back(Order {
                 threat_avoidance: None,
