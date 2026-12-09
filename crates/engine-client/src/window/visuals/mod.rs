@@ -54,6 +54,7 @@ mod shadow;
 mod skirmish_tests;
 mod state_tints;
 mod subframe;
+mod vehicle_motion;
 mod voxel_pose;
 #[cfg(test)]
 pub use effects::append_effects;

@@ -620,8 +620,28 @@ impl Sim {
                         } else {
                             target
                         };
+                        let direct = if shared {
+                            Some(subcell_motion::loose_step(
+                                self,
+                                subcell_motion::DirectTravel {
+                                    entity,
+                                    from,
+                                    to,
+                                    current: self.entities.positions[i],
+                                    target,
+                                    speed,
+                                    locomotor: locomotor_id,
+                                    surface: placement.surface,
+                                },
+                            ))
+                        } else {
+                            None
+                        };
                         let movement = &mut self.movement;
-                        let (position, arrived) = if subcell_motion::needs_portal(
+                        let direct = subcell_motion::charge_direct(movement, direct);
+                        let (position, arrived) = if let Some(direct) = &direct {
+                            (direct.position, direct.arrived)
+                        } else if subcell_motion::needs_portal(
                             self.entities.positions[i],
                             target,
                             from,
@@ -688,6 +708,7 @@ impl Sim {
                         if !attachments_fit {
                             MotionAction::Blocked(None)
                         } else {
+                            subcell_motion::stage_direct(movement, direct);
                             handoff::stage_leases(
                                 movement,
                                 entity,

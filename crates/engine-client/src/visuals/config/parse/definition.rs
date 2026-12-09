@@ -336,6 +336,13 @@ pub(super) fn compile(
             "BodyTurnPerTick must be 0..=32768",
         ));
     }
+    let vehicle_motion = super::super::vehicle_motion::compile(
+        fields,
+        source,
+        section,
+        line,
+        vxl && layer_name.is_none(),
+    )?;
     let impact_shake: u8 = number(fields, source, section, "ImpactShake", 0)?;
     if impact_shake > 4 || (impact_shake != 0 && layer_name.is_some()) {
         return Err(error(
@@ -481,6 +488,7 @@ pub(super) fn compile(
         infantry: animation.infantry,
         action_tags,
         body_turn_per_tick,
+        vehicle_motion,
         impact_shake,
         cloak_fade,
         state_tint,

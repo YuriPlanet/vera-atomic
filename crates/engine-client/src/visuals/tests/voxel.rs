@@ -120,6 +120,38 @@ fn explicit_voxel_orientation_still_overrides_layout_heading() {
 }
 
 #[test]
+fn body_rock_override_does_not_affect_airborne_voxels() {
+    use crate::visuals::VoxelOverrides;
+    let compiled = rules();
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
+    let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxel_bytes()),
+        ("body.hva".into(), voxel_hva()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    tank.layer = engine_render_proto::Layer::Air;
+    let idle = VisualPose::Idle { elapsed_frames: 0 };
+    let plain = assets.resolve_frame(&config, &tank, idle).unwrap();
+    let ignored = assets
+        .resolve_frame_with_voxel(
+            &config,
+            &tank,
+            idle,
+            None,
+            false,
+            VoxelOverrides {
+                body_rock: Some([1024, 512]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(Arc::ptr_eq(&plain.frame, &ignored.frame));
+}
+
+#[test]
 fn ground_gradient_tilts_body_and_attached_turret_and_their_shadows() {
     use crate::visuals::VoxelOverrides;
     let compiled = rules();
@@ -301,6 +333,7 @@ fn firer_palette_cache_uses_resolved_palette_and_remap_and_falls_back() {
                 VoxelOverrides {
                     orientation: None,
                     ground_gradient: None,
+                    body_rock: None,
                     firer,
                     scale_percent: None,
                 },

@@ -119,6 +119,7 @@ pub(super) fn compile(
         infantry: None,
         action_tags: Vec::new(),
         body_turn_per_tick: 0,
+        vehicle_motion: None,
         impact_shake: 0,
         cloak_fade: None,
         state_tint: None,

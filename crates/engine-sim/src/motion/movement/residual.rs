@@ -287,7 +287,27 @@ impl Sim {
         if !allows(from) {
             return;
         }
-        let (position, reached) = if subcell_motion::needs_portal(at, target, from, to, shared) {
+        let direct = if shared {
+            Some(subcell_motion::loose_step(
+                self,
+                subcell_motion::DirectTravel {
+                    entity,
+                    from,
+                    to,
+                    current: at,
+                    target,
+                    speed: next_speed,
+                    locomotor: id,
+                    surface: first_lease.surface,
+                },
+            ))
+        } else {
+            None
+        };
+        let direct = subcell_motion::charge_direct(&mut self.movement, direct);
+        let (position, reached) = if let Some(direct) = &direct {
+            (direct.position, direct.arrived)
+        } else if subcell_motion::needs_portal(at, target, from, to, shared) {
             let (position, reached, _) = subcell_motion::step(at, from, to, target, next_speed);
             (position, reached)
         } else {
@@ -313,7 +333,8 @@ impl Sim {
                 return;
             }
         }
-        if !straight_segment && !self.rules.pathfinding.passage_rules.is_empty() {
+        if !straight_segment && direct.is_none() && !self.rules.pathfinding.passage_rules.is_empty()
+        {
             let from_node = engine_map::SurfaceNode {
                 surface: first_lease.surface,
                 cell: from,
@@ -468,6 +489,7 @@ impl Sim {
             if destination != from && destination != to {
                 return;
             }
+            subcell_motion::stage_direct(&mut self.movement, direct);
             handoff::stage_leases(
                 &mut self.movement,
                 entity,

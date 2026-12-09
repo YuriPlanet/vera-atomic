@@ -82,8 +82,10 @@ pub(super) fn interpolate(previous: [i16; 2], current: [i16; 2], alpha: f32) -> 
 pub(super) fn with_ground(
     mut overrides: VoxelOverrides,
     slope: Option<[i16; 2]>,
+    rock: Option<[i16; 2]>,
 ) -> VoxelOverrides {
     overrides.ground_gradient = slope;
+    overrides.body_rock = rock;
     overrides
 }
 

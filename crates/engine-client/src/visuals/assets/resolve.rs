@@ -285,11 +285,16 @@ impl VisualAssets {
                     ramp.and_then(|ramp| voxel::pose::ground_gradient(ramp, entity.x, entity.y))
                 })
             });
+        let body_rock = entity
+            .filter(|entity| entity.layer == engine_render_proto::Layer::Ground)
+            .filter(|_| matches!(def.kind, VisualKind::Vxl { .. }))
+            .and(overrides.body_rock);
         let voxel_pose = def
             .voxel_pose
             .or_else(|| {
                 (overrides.orientation.is_some()
                     || overrides.scale_percent.is_some()
+                    || body_rock.is_some_and(|rock| rock != [0, 0])
                     || ground_gradient.is_some_and(|gradient| gradient != [0, 0]))
                 .then(Default::default)
             })
@@ -314,6 +319,7 @@ impl VisualAssets {
                     barrel_pivot: settings.barrel_pivot,
                     scale_pivot: settings.scale_pivot,
                     ground_gradient: ground_gradient.unwrap_or([0, 0]),
+                    body_rock: body_rock.unwrap_or([0, 0]),
                     scale_percent: overrides.scale_percent.unwrap_or(settings.scale_percent),
                 }
             });

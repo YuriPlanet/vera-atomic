@@ -17,6 +17,7 @@ pub(super) struct Sample {
     pub previous: u16,
     pub previous_body: Option<u16>,
     pub ground_pose: Option<([i16; 2], [i16; 2])>,
+    pub rock: Option<([i16; 2], [i16; 2])>,
     pub pose: VisualPose,
     pub layer: Option<usize>,
     pub turret: bool,
@@ -100,6 +101,9 @@ impl SceneVisuals {
                 })
                 .unwrap_or_default();
             overrides.ground_gradient = sample.ground_pose.map(|(previous, current)| {
+                super::ground_pose::interpolate(previous, current, alpha)
+            });
+            overrides.body_rock = sample.rock.map(|(previous, current)| {
                 super::ground_pose::interpolate(previous, current, alpha)
             });
             if sample.turret {

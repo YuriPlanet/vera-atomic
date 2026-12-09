@@ -189,8 +189,12 @@ pub fn rasterize_shadow_with_pose(
     let mut occupied = vec![false; usize::from(limb.size_x) * usize::from(limb.size_y)];
     let flat_hva = matrix[2] == 0.0
         && matrix[6] == 0.0
-        && voxel_pose
-            .is_none_or(|pose| pose.pitch == 0 && pose.roll == 0 && pose.ground_gradient == [0, 0]);
+        && voxel_pose.is_none_or(|pose| {
+            pose.pitch == 0
+                && pose.roll == 0
+                && pose.ground_gradient == [0, 0]
+                && pose.body_rock == [0, 0]
+        });
     for voxel in &limb.voxels {
         if voxel.x >= limb.size_x || voxel.y >= limb.size_y || voxel.z >= limb.size_z {
             return Err(VoxelError::InvalidGeometry);

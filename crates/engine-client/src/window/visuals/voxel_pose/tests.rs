@@ -224,6 +224,7 @@ fn steady_turret_offset_tracks_interpolated_chassis_heading() {
             VoxelOverrides {
                 orientation: Some((8192, 0, 0)),
                 ground_gradient: None,
+                body_rock: None,
                 firer: None,
                 scale_percent: None,
             },

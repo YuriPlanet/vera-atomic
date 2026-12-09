@@ -171,6 +171,7 @@ impl SceneVisuals {
                     .then(|| self.ground_poses.observe(entity, now, ramp))
                     .flatten();
                 let ground_slope = ground_pose.map(|(_, current)| current);
+                let body_rock = sprite.rock.map(|(_, current)| current);
                 if !config.emitters(entity.template_id).is_empty() {
                     self.emitters.record_pose(entity);
                 }
@@ -211,7 +212,7 @@ impl SceneVisuals {
                             index,
                             pose,
                             ramp,
-                            ground_pose::with_ground(Default::default(), ground_slope),
+                            ground_pose::with_ground(Default::default(), ground_slope, body_rock),
                         )?,
                         pose,
                         Some(index),
@@ -228,6 +229,7 @@ impl SceneVisuals {
                                 self.voxel_tracker
                                     .overrides(def, entity, entity.facing, None, 1.0),
                                 ground_slope,
+                                body_rock,
                             ),
                         )?,
                         pose,
@@ -269,7 +271,7 @@ impl SceneVisuals {
                         index,
                         layer_pose,
                         ramp,
-                        ground_pose::with_ground(Default::default(), ground_slope),
+                        ground_pose::with_ground(Default::default(), ground_slope, body_rock),
                     )?;
                     let shadow_index = shadow::append(
                         &mut self.sprites,
@@ -309,6 +311,11 @@ impl SceneVisuals {
                     .or_else(|| {
                         ground_pose
                             .filter(|(previous, current)| previous != current)
+                            .or_else(|| {
+                                sprite
+                                    .rock
+                                    .filter(|(previous, current)| previous != current)
+                            })
                             .map(|_| {
                                 if layer.turret_facing {
                                     entity.turret_facing.unwrap_or(entity.facing)
@@ -324,6 +331,7 @@ impl SceneVisuals {
                                 previous,
                                 previous_body: sprite.previous_body_facing,
                                 ground_pose,
+                                rock: sprite.rock,
                                 pose: layer_pose,
                                 layer: Some(index),
                                 turret: layer.turret_facing,
@@ -338,6 +346,7 @@ impl SceneVisuals {
                             previous,
                             previous_body: sprite.previous_body_facing,
                             ground_pose,
+                            rock: sprite.rock,
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
@@ -386,6 +395,11 @@ impl SceneVisuals {
                     .or_else(|| {
                         ground_pose
                             .filter(|(previous, current)| previous != current)
+                            .or_else(|| {
+                                sprite
+                                    .rock
+                                    .filter(|(previous, current)| previous != current)
+                            })
                             .map(|_| entity.facing)
                     })
                 {
@@ -396,6 +410,7 @@ impl SceneVisuals {
                             previous,
                             previous_body: sprite.previous_body_facing,
                             ground_pose,
+                            rock: sprite.rock,
                             pose,
                             layer: body_layer,
                             turret: false,
@@ -410,6 +425,7 @@ impl SceneVisuals {
                         previous,
                         previous_body: sprite.previous_body_facing,
                         ground_pose,
+                        rock: sprite.rock,
                         pose,
                         layer: body_layer,
                         turret: false,
@@ -469,7 +485,7 @@ impl SceneVisuals {
                         index,
                         layer_pose,
                         ramp,
-                        ground_pose::with_ground(Default::default(), ground_slope),
+                        ground_pose::with_ground(Default::default(), ground_slope, body_rock),
                     )?;
                     let shadow_index = shadow::append(
                         &mut self.sprites,
@@ -509,6 +525,11 @@ impl SceneVisuals {
                     .or_else(|| {
                         ground_pose
                             .filter(|(previous, current)| previous != current)
+                            .or_else(|| {
+                                sprite
+                                    .rock
+                                    .filter(|(previous, current)| previous != current)
+                            })
                             .map(|_| {
                                 if layer.turret_facing {
                                     entity.turret_facing.unwrap_or(entity.facing)
@@ -524,6 +545,7 @@ impl SceneVisuals {
                                 previous,
                                 previous_body: sprite.previous_body_facing,
                                 ground_pose,
+                                rock: sprite.rock,
                                 pose: layer_pose,
                                 layer: Some(index),
                                 turret: layer.turret_facing,
@@ -538,6 +560,7 @@ impl SceneVisuals {
                             previous,
                             previous_body: sprite.previous_body_facing,
                             ground_pose,
+                            rock: sprite.rock,
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
