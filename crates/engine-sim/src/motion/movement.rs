@@ -25,6 +25,7 @@ mod occupancy;
 mod orders;
 mod path_cost;
 mod path_search;
+mod playable;
 mod relocation;
 mod residual;
 mod route;
@@ -480,76 +481,6 @@ impl Movement {
 }
 
 impl Sim {
-    /// Test authored terrain and the mover's current permission for outside cells.
-    pub(crate) fn path_cell_playable(
-        &self,
-        mover: SlotHandle,
-        node: engine_map::SurfaceNode,
-    ) -> bool {
-        let Some(map) = self.map.as_deref() else {
-            return false;
-        };
-        if map.surface_cell(node).is_none() {
-            return false;
-        }
-        if !map.has_outside_playable_cells() {
-            return true;
-        }
-        match map.is_playable(node.cell) {
-            Some(true) => true,
-            Some(false) => self
-                .rules
-                .pathfinding
-                .outside_playable_tag
-                .is_some_and(|tag| self.has_tag_slot(SlotTarget::Entity(mover), tag)),
-            None => false,
-        }
-    }
-
-    fn path_cross_playable(
-        &self,
-        mover: SlotHandle,
-        from: engine_map::SurfaceNode,
-        to: engine_map::SurfaceNode,
-    ) -> bool {
-        let Some(map) = self.map.as_deref() else {
-            return false;
-        };
-        if !map.has_outside_playable_cells() {
-            return true;
-        }
-        if !self.path_cell_playable(mover, to) {
-            return false;
-        }
-        if self.rules.pathfinding.corner_mode != engine_schema::CornerMode::Loose
-            && from.surface == to.surface
-            && (i64::from(from.cell.x) - i64::from(to.cell.x)).abs() == 1
-            && (i64::from(from.cell.y) - i64::from(to.cell.y)).abs() == 1
-        {
-            return [
-                CellCoord {
-                    x: from.cell.x,
-                    y: to.cell.y,
-                },
-                CellCoord {
-                    x: to.cell.x,
-                    y: from.cell.y,
-                },
-            ]
-            .into_iter()
-            .all(|cell| {
-                self.path_cell_playable(
-                    mover,
-                    engine_map::SurfaceNode {
-                        surface: to.surface,
-                        cell,
-                    },
-                )
-            });
-        }
-        true
-    }
-
     /// Configure parallel path-search workers without changing logical state.
     pub fn set_pathfinding_workers(&mut self, workers: usize) -> bool {
         if !(1..=8).contains(&workers) {
@@ -676,57 +607,4 @@ impl Movement {
 }
 
 #[cfg(test)]
-mod storage_tests {
-    use super::*;
-
-    #[test]
-    fn idle_entities_do_not_allocate_queues_and_reuse_clears_state() {
-        let mut movement = Movement::new(None);
-        let position = Position {
-            x: SimFixed::from_bits(0),
-            y: SimFixed::from_bits(0),
-        };
-        for slot in 0..MAX_ENTITIES as u32 {
-            movement.spawn(
-                SlotHandle {
-                    slot,
-                    generation: 0,
-                },
-                position,
-            );
-        }
-        assert_eq!(movement.anchors.len(), MAX_ENTITIES);
-        assert!(movement.units.values.is_empty());
-        let old = SlotHandle {
-            slot: 7,
-            generation: 0,
-        };
-        movement.units.insert(
-            old.slot,
-            Unit {
-                arrivals: 3,
-                ..Unit::default()
-            },
-        );
-        movement.moved_this_frame.set(7, true);
-        movement.despawn(old);
-        assert!(movement.moved_this_frame.contains(7));
-        movement.register_entity_slot(7);
-        assert!(!movement.moved_this_frame.contains(7));
-        movement.spawn(
-            SlotHandle {
-                slot: 7,
-                generation: 1,
-            },
-            position,
-        );
-        assert!(movement.units.get(7).is_none());
-        assert_eq!(
-            movement.facing(SlotHandle {
-                slot: 7,
-                generation: 1
-            }),
-            0
-        );
-    }
-}
+mod storage_tests;

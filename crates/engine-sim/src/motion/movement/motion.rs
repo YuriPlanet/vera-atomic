@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod planning;
+
 impl Sim {
     pub(super) fn plan_motion(&mut self) -> usize {
         self.plan_motion_with_contact_limit(contact::CONTACT_WORK_PER_FRAME)
@@ -46,74 +48,8 @@ impl Sim {
                     }
                 };
                 self.movement.reservations.set_nonexclusive(nonexclusive);
-                // Passage reads the shared, committed movement-phase prestate;
-                // earlier planned moves do not change that view. Lease changes
-                // are then arbitrated in slot order after admission succeeds.
-                let next = if self.rules.pathfinding.passage_rules.is_empty() {
-                    None
-                } else {
-                    self.movement.units.get(i as u32).and_then(|unit| {
-                        if unit.surface_paused()
-                            || unit.request.is_some()
-                            || unit.arc().is_some_and(motion_wide_arc::is_wide)
-                            || (unit.combat_paused() && unit.reserved().is_none())
-                        {
-                            return None;
-                        }
-                        if unit.retreat() {
-                            return Some((placement.node(), false));
-                        }
-                        let step = unit.path.front_step()?;
-                        let teleport = !step.via_link
-                            && unit.reserved().is_none()
-                            && self
-                                .effective_ground_locomotor(entity)
-                                .ok()
-                                .flatten()
-                                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                                .is_some_and(|locomotor| {
-                                    locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
-                                });
-                        if unit.straight() && !step.via_link && !teleport {
-                            return None;
-                        }
-                        Some((step.node, step.via_link || teleport))
-                    })
-                };
-                if let Some((next, destination_only)) = next {
-                    let actual = engine_map::SurfaceNode {
-                        surface: placement.surface,
-                        cell: self.entities.positions[i].cell_floor(),
-                    };
-                    if next != actual {
-                        match self.passage_plan_blocked(
-                            entity,
-                            next,
-                            (!destination_only).then_some(actual),
-                        ) {
-                            Ok(false) => {}
-                            blocked => {
-                                contact_exhausted |= blocked.is_err();
-                                if self
-                                    .movement
-                                    .units
-                                    .get(i as u32)
-                                    .and_then(|unit| unit.reserved())
-                                    .is_some()
-                                {
-                                    self.release_invalid_ground_reservation(
-                                        entity, placement, shared,
-                                    );
-                                } else {
-                                    self.movement.deltas.push(MotionDelta {
-                                        entity,
-                                        action: MotionAction::StraightBlocked,
-                                    });
-                                }
-                                continue;
-                            }
-                        }
-                    }
+                if !self.plan_passage_admission(entity, placement, shared, &mut contact_exhausted) {
+                    continue;
                 }
                 let unit = self.movement.units.get(i as u32).expect("active unit");
                 // Finish an already reserved cell before pausing between cells.
@@ -635,8 +571,7 @@ impl Sim {
                             },
                             shared,
                         );
-                        let movement = &mut self.movement;
-                        let geometry = step_core::finish_geometry(movement, geometry);
+                        let geometry = step_core::finish_geometry(&mut self.movement, geometry);
                         let position = geometry.position;
                         let arrived = geometry.arrived;
                         residual_spent = geometry.spent;
@@ -648,49 +583,23 @@ impl Sim {
                             && self.entities.positions[i].cell_floor() == from
                             && position.cell_floor() != from
                         {
-                            movement.deltas.push(MotionDelta {
+                            self.movement.deltas.push(MotionDelta {
                                 entity,
                                 action: MotionAction::BeginRetreat,
                             });
                             continue;
                         }
-                        let attachments_fit =
-                            if self.entities.attachment_children.get(entity.slot).is_none() {
-                                true
-                            } else {
-                                let z = self
-                                    .map
-                                    .as_ref()
-                                    .and_then(|map| {
-                                        step_core::terrain_height(
-                                            map,
-                                            engine_map::SurfaceNode {
-                                                surface: placement.surface,
-                                                cell: position.cell_floor(),
-                                            },
-                                            position,
-                                        )
-                                    })
-                                    .expect("ground movement stays on terrain");
-                                let pose = SpatialPose {
-                                    position,
-                                    z,
-                                    layer: self.entities.layers[i],
-                                    surface_id: self.entities.surfaces[i],
-                                };
-                                topology::attachment_positions_representable(
-                                    &self.rules,
-                                    &self.entities,
-                                    entity,
-                                    pose,
-                                    facing,
-                                )
-                            };
+                        let attachments_fit = self.attachment_fits_motion(
+                            entity,
+                            placement.surface,
+                            position,
+                            facing,
+                        );
                         if !attachments_fit {
                             MotionAction::Blocked(None)
                         } else {
                             step_core::stage_travel(
-                                movement,
+                                &mut self.movement,
                                 geometry.direct,
                                 step_core::TravelCommit {
                                     entity,
@@ -712,51 +621,14 @@ impl Sim {
                 } else {
                     MotionAction::Ready
                 };
-                handoff::restore_stationary_speed(
-                    &mut self.movement,
+                self.finish_motion_plan(
                     entity,
+                    placement,
                     previous_fraction,
                     action,
+                    (residual_speed, residual_prop_speed, residual_spent),
+                    &mut contact_exhausted,
                 );
-                self.movement.deltas.push(MotionDelta { entity, action });
-                let initial_facing = self.movement.anchors[i].as_ref().unwrap().facing;
-                let remaining_turn = match action {
-                    MotionAction::Travel { facing, .. } | MotionAction::Straight { facing, .. } => {
-                        self.effective_ground_locomotor(entity)
-                            .ok()
-                            .flatten()
-                            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                            .map_or(0, |locomotor| {
-                                kinematics::remaining_turn(
-                                    locomotor.turn_rate,
-                                    initial_facing,
-                                    facing,
-                                )
-                            })
-                    }
-                    _ => 0,
-                };
-                if placement.surface.0 == 0
-                    && matches!(
-                        self.movement.units.get(entity.slot).unwrap().path,
-                        route::Route::Flat(_)
-                    )
-                {
-                    self.plan_residual(
-                        entity,
-                        action,
-                        self.entities.positions[i],
-                        residual_speed,
-                        residual_prop_speed,
-                        (
-                            residual_spent,
-                            &mut contact_exhausted,
-                            0,
-                            1_i64 << 32,
-                            remaining_turn,
-                        ),
-                    );
-                }
             }
         }
         if contact_exhausted {

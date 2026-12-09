@@ -442,7 +442,7 @@ impl Sim {
             config.idle_ally_cost
         };
         Ok(
-            ((node.surface.0 != 0 || !self.movement.occupancy.is_footprint(node.cell))
+            (!self.movement.occupancy.is_footprint_node(node)
                 && self.can_relocate_topology(target))
             .then_some((u64::from(cost), u64::from(config.idle_ally_cost))),
         )

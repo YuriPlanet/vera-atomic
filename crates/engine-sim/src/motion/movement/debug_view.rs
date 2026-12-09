@@ -123,7 +123,7 @@ impl Sim {
     /// Read committed occupancy on a particular surface.
     pub fn debug_node_occupied(&self, node: engine_map::SurfaceNode) -> bool {
         self.movement.occupancy.snapshot_node(node).is_occupied()
-            || (node.surface.0 == 0 && self.movement.occupancy.is_footprint(node.cell))
+            || self.movement.occupancy.is_footprint_node(node)
     }
 
     /// Committed movement leases, including reservations owned by other entities.

@@ -24,14 +24,7 @@ impl Nonexclusive {
     }
 
     fn index(&self, node: engine_map::SurfaceNode) -> Option<usize> {
-        if node.surface.0 == 0 {
-            self.cells.index(node.cell)
-        } else {
-            self.map
-                .as_deref()?
-                .node_index(node)
-                .map(|index| index.as_usize())
-        }
+        super::node_index(node, self.map.as_deref(), || self.cells.index(node.cell))
     }
 
     fn insert(&mut self, node: engine_map::SurfaceNode, entity: SlotHandle) {

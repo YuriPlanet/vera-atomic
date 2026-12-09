@@ -13,3 +13,17 @@ pub(crate) mod search;
 pub(crate) mod vector_body;
 pub(crate) mod vector_collision;
 pub(crate) mod vector_motion;
+
+/// Use the caller's direct ground-cell index, or resolve an upper surface.
+#[inline]
+fn node_index(
+    node: engine_map::SurfaceNode,
+    map: Option<&engine_map::StaticMap>,
+    ground: impl FnOnce() -> Option<usize>,
+) -> Option<usize> {
+    if node.surface.0 == 0 {
+        ground()
+    } else {
+        map?.node_index(node).map(|index| index.as_usize())
+    }
+}

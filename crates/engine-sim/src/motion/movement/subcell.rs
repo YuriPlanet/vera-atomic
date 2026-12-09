@@ -379,7 +379,7 @@ impl Sim {
         for entity in &mut occupants {
             if !entity.is_some_and(|handle| {
                 self.is_alive_slot(handle)
-                    && ((node.surface.0 == 0 && self.movement.occupancy.is_footprint(cell))
+                    && (self.movement.occupancy.is_footprint_node(node)
                         || self.spatial_pose_slot(handle).is_some_and(|pose| {
                             pose.layer == Layer::Ground
                                 && pose.surface_id == node.surface.0

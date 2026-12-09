@@ -177,7 +177,7 @@ impl Sim {
         if !self.yield_step_open(map, entity, placement.node(), blocked, locomotor, true) {
             return false;
         }
-        if blocked.surface.0 == 0 && self.movement.occupancy.is_footprint(blocked.cell) {
+        if self.movement.occupancy.is_footprint_node(blocked) {
             return false;
         }
         let stationary_ally = |owner: SlotHandle| {
