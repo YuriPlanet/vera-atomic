@@ -401,6 +401,7 @@ fn house_counter_condition_holds_and_resumes_the_same_frame() {
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,
@@ -557,6 +558,7 @@ fn short_paired_bib_is_omitted_for_tag_selected_deploy_and_long_body_frames() {
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,

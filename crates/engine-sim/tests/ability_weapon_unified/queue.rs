@@ -44,6 +44,7 @@ fn queue_case(steps: bool, enqueue: bool, disabled: bool) -> (Sim, engine_schema
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -240,6 +241,7 @@ fn queued_weapon_trigger_obeys_target_filter_and_disabled_attack_speed() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

@@ -24,6 +24,7 @@ fn overlay_and_bundle_are_read_only_and_replayable() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -207,6 +208,7 @@ fn layered_path_uses_navigation_surface_height_and_reports_nodes() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

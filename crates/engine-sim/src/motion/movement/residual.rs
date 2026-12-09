@@ -304,7 +304,7 @@ impl Sim {
                 entity,
                 SpatialPose {
                     position,
-                    z: engine_math::terrain_level_z(terrain.height),
+                    z: crate::world::entity_view::terrain_height(terrain, position),
                     layer: self.entities.layers[entity.slot as usize],
                     surface_id: self.entities.surfaces[entity.slot as usize],
                 },

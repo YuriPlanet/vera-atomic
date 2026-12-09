@@ -33,6 +33,7 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -177,6 +178,7 @@ fn ready_factory_stops_spending_shared_budget_before_other_abilities() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

@@ -30,6 +30,7 @@ const RULES: &str = "\
 fn retained() -> (SandboxReload, ScenarioSession) {
     let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
     let tile = |blocked| TerrainCell {
+        ramp: 0,
         height: 0,
         blocked,
         edges: 15,
@@ -254,6 +255,7 @@ fn outside_terrain_and_objects_are_clipped_from_window_packets() {
 fn outside_anchor_footprint_change_inside_playfield_requires_reopen() {
     let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
     let tile = |blocked| TerrainCell {
+        ramp: 0,
         height: 0,
         blocked,
         edges: 15,

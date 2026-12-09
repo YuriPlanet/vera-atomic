@@ -143,7 +143,7 @@ impl Sim {
         let ground = update
             .hit
             .and_then(|(_, _, cell)| self.map.as_ref()?.cell(cell))
-            .map(|terrain| engine_math::terrain_level_z(terrain.height))
+            .map(|terrain| crate::world::entity_view::terrain_height(terrain, update.pose.position))
             .or_else(|| self.terrain_z(update.pose.position));
         if let Some(z) = ground
             && (hit_ground || update.pose.z < z)
@@ -186,7 +186,7 @@ impl Sim {
             .body
             .landing_cell
             .and_then(|cell| self.map.as_ref()?.cell(cell))
-            .map(|terrain| engine_math::terrain_level_z(terrain.height))
+            .map(|terrain| crate::world::entity_view::terrain_height(terrain, update.pose.position))
             .or_else(|| self.terrain_z(update.pose.position));
         let contact = if update.body.ground_contact == GroundContactPolicy::HoverClamp {
             hit_ground || ground.is_some_and(|z| update.pose.z < z)

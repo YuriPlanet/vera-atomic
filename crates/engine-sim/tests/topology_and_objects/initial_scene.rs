@@ -38,6 +38,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -507,6 +508,7 @@ fn resource_quota_counts_retained_and_replacement_entries() {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

@@ -146,6 +146,7 @@ mod tests {
             format!("{base}\n[Pathfinding]\nPassageRules=Rule(Any,Gate,Self,Any,Prospective(2))\n");
         let rules = compile_ini("gate-authored.ini", &authored).unwrap();
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,
@@ -215,6 +216,7 @@ mod tests {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

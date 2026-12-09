@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 fn terrain(land_type: u8) -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         land_type,
         height: 0,
         blocked: false,

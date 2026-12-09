@@ -27,6 +27,7 @@ fn projectile_reach_event_sphere_uses_actual_airburst_height() {
     let victim = compiled.symbols.template("Victim").unwrap();
     let shell = compiled.symbols.template("Shot").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -100,6 +101,7 @@ fn sphere_early_collision_uses_actual_impact_not_original_target() {
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,BlastArea,BlastLeaf),Eff_DestroyEntity(Self)\n";
     let compiled = compile_ini("sphere-early-impact.ini", input).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

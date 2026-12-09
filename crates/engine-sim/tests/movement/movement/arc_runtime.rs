@@ -22,6 +22,7 @@ fn setup(open: Option<&[(i32, i32)]>, arc: &str) -> (Sim, EntityId) {
                     (
                         coord(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             edges: 15,
@@ -230,6 +231,7 @@ CornerArc=TwoCellArc\nTurnRate=16\nCornerSpeedFactor=0.85\nAcceleration=0.25\n\
 Deceleration=0.25\nSlowdownDistance=1\n[Entity:Tank]\nLocomotor=T\n";
     let rules = compile_ini("parallel-drive.ini", ini).unwrap().rules;
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

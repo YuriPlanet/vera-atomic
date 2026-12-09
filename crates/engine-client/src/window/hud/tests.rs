@@ -46,6 +46,7 @@ fn setup() -> (SessionHost, CanvasState, Vec<EntityId>) {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -234,6 +235,7 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,

@@ -30,6 +30,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -171,6 +172,7 @@ fn selection_frame_saturation_does_not_starve_earlier_paid_shot() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

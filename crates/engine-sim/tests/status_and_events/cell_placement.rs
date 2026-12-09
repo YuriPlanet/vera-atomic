@@ -32,6 +32,7 @@ fn setup(ini: &str, blocked: bool) -> (Sim, Symbols) {
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     height: 0,
                     blocked,
                     edges: 15,
@@ -207,6 +208,7 @@ fn relocation_and_placement_reserve_distinct_destinations_before_commit() {
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     height: 0,
                     blocked: false,
                     edges: 15,

@@ -49,6 +49,7 @@ fn fixture(text: &str) -> (VisualConfig, VisualAssets, CellBounds, u32, u32) {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -721,6 +722,7 @@ fn session_host_committed_weapon_and_arrival_start_authored_animations() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,

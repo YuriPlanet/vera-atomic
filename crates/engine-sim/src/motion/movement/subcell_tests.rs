@@ -11,6 +11,7 @@ use std::sync::Arc;
 fn reservations_are_independent_per_surface_and_rollback_exact_node() {
     let cell = CellCoord { x: 0, y: 0 };
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,
@@ -84,6 +85,7 @@ fn scratch_promotes_a_released_whole_cell_to_one_shared_authority() {
     let map = StaticMap::from_cells(vec![(
         cell,
         TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,
@@ -156,6 +158,7 @@ fn moving_subcell_reservation_is_released_on_despawn() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

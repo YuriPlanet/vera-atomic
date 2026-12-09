@@ -15,6 +15,7 @@ fn canvas_grids_share_panel_observation_and_keep_independent_scroll() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -444,6 +445,7 @@ fn completed_blueprint_remains_clickable_after_factory_power_is_lost() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -564,6 +566,7 @@ fn presented_shift_production_uses_live_capacity_for_default_entity_and_house_sc
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

@@ -23,6 +23,7 @@ fn visibility_budget_exhaustion_retries_are_bounded_and_later_move_arrives() {
     let hidden = compiled.symbols.template("Hidden").unwrap();
     let sensor = compiled.symbols.template("Sensor").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,

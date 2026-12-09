@@ -143,15 +143,34 @@ impl SceneVisuals {
                 y: entity.y,
                 z: entity.z,
             });
-            let ramp = terrain.and_then(|terrain| {
-                terrain.ramp(position[0].floor() as i32, position[1].floor() as i32)
-            });
+            let x = entity.x.div_euclid(1_i64 << 32) as i32;
+            let y = entity.y.div_euclid(1_i64 << 32) as i32;
+            let ramp = if entity.layer == engine_render_proto::Layer::Ground {
+                if let Some(host) = host {
+                    host.map()
+                        .surface_cell(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(entity.surface_id),
+                            cell: CellCoord { x, y },
+                        })
+                        .map(|cell| cell.ramp)
+                } else if entity.surface_id == 0 {
+                    terrain.and_then(|terrain| terrain.ramp(x, y))
+                } else {
+                    None
+                }
+            } else {
+                terrain.and_then(|terrain| terrain.ramp(x, y))
+            };
             if let Some((config, assets)) = &mut self.assets
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
             {
                 let sprite = self.animation.sample(config, *entity, now);
                 let entity = &sprite.entity;
+                let ground_pose = matches!(def.kind, crate::visuals::VisualKind::Vxl { .. })
+                    .then(|| self.ground_poses.observe(entity, now, ramp))
+                    .flatten();
+                let ground_slope = ground_pose.map(|(_, current)| current);
                 if !config.emitters(entity.template_id).is_empty() {
                     self.emitters.record_pose(entity);
                 }
@@ -186,7 +205,14 @@ impl SceneVisuals {
                 {
                     let pose = selection.poses[index].expect("selected replacement");
                     (
-                        assets.resolve_layer_on_ramp(config, entity, index, pose, ramp)?,
+                        assets.resolve_layer_with_voxel(
+                            config,
+                            entity,
+                            index,
+                            pose,
+                            ramp,
+                            ground_pose::with_ground(Default::default(), ground_slope),
+                        )?,
                         pose,
                         Some(index),
                     )
@@ -198,8 +224,11 @@ impl SceneVisuals {
                             pose,
                             ramp,
                             alternate,
-                            self.voxel_tracker
-                                .overrides(def, entity, entity.facing, None, 1.0),
+                            ground_pose::with_ground(
+                                self.voxel_tracker
+                                    .overrides(def, entity, entity.facing, None, 1.0),
+                                ground_slope,
+                            ),
                         )?,
                         pose,
                         None,
@@ -234,8 +263,14 @@ impl SceneVisuals {
                             |selection| selection.poses[index].expect("selected layer pose"),
                         )
                     };
-                    let resolved =
-                        assets.resolve_layer_on_ramp(config, entity, index, layer_pose, ramp)?;
+                    let resolved = assets.resolve_layer_with_voxel(
+                        config,
+                        entity,
+                        index,
+                        layer_pose,
+                        ramp,
+                        ground_pose::with_ground(Default::default(), ground_slope),
+                    )?;
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,
@@ -270,6 +305,17 @@ impl SceneVisuals {
                                 .previous_body_facing
                                 .is_some_and(|old| old != entity.facing))
                         .then_some(entity.turret_facing.unwrap_or(entity.facing))
+                    })
+                    .or_else(|| {
+                        ground_pose
+                            .filter(|(previous, current)| previous != current)
+                            .map(|_| {
+                                if layer.turret_facing {
+                                    entity.turret_facing.unwrap_or(entity.facing)
+                                } else {
+                                    entity.facing
+                                }
+                            })
                     }) {
                         if let Some(shadow_index) = shadow_index {
                             self.body_samples.push(subframe::Sample {
@@ -277,6 +323,7 @@ impl SceneVisuals {
                                 entity: *entity,
                                 previous,
                                 previous_body: sprite.previous_body_facing,
+                                ground_pose,
                                 pose: layer_pose,
                                 layer: Some(index),
                                 turret: layer.turret_facing,
@@ -290,6 +337,7 @@ impl SceneVisuals {
                             entity: *entity,
                             previous,
                             previous_body: sprite.previous_body_facing,
+                            ground_pose,
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
@@ -335,6 +383,11 @@ impl SceneVisuals {
                             .flatten()
                             .map(|_| entity.facing)
                     })
+                    .or_else(|| {
+                        ground_pose
+                            .filter(|(previous, current)| previous != current)
+                            .map(|_| entity.facing)
+                    })
                 {
                     if let Some(index) = shadow_index {
                         self.body_samples.push(subframe::Sample {
@@ -342,6 +395,7 @@ impl SceneVisuals {
                             entity: *entity,
                             previous,
                             previous_body: sprite.previous_body_facing,
+                            ground_pose,
                             pose,
                             layer: body_layer,
                             turret: false,
@@ -355,6 +409,7 @@ impl SceneVisuals {
                         entity: *entity,
                         previous,
                         previous_body: sprite.previous_body_facing,
+                        ground_pose,
                         pose,
                         layer: body_layer,
                         turret: false,
@@ -408,8 +463,14 @@ impl SceneVisuals {
                             |selection| selection.poses[index].expect("selected layer pose"),
                         )
                     };
-                    let resolved =
-                        assets.resolve_layer_on_ramp(config, entity, index, layer_pose, ramp)?;
+                    let resolved = assets.resolve_layer_with_voxel(
+                        config,
+                        entity,
+                        index,
+                        layer_pose,
+                        ramp,
+                        ground_pose::with_ground(Default::default(), ground_slope),
+                    )?;
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,
@@ -444,6 +505,17 @@ impl SceneVisuals {
                                 .previous_body_facing
                                 .is_some_and(|old| old != entity.facing))
                         .then_some(entity.turret_facing.unwrap_or(entity.facing))
+                    })
+                    .or_else(|| {
+                        ground_pose
+                            .filter(|(previous, current)| previous != current)
+                            .map(|_| {
+                                if layer.turret_facing {
+                                    entity.turret_facing.unwrap_or(entity.facing)
+                                } else {
+                                    entity.facing
+                                }
+                            })
                     }) {
                         if let Some(shadow_index) = shadow_index {
                             self.body_samples.push(subframe::Sample {
@@ -451,6 +523,7 @@ impl SceneVisuals {
                                 entity: *entity,
                                 previous,
                                 previous_body: sprite.previous_body_facing,
+                                ground_pose,
                                 pose: layer_pose,
                                 layer: Some(index),
                                 turret: layer.turret_facing,
@@ -464,6 +537,7 @@ impl SceneVisuals {
                             entity: *entity,
                             previous,
                             previous_body: sprite.previous_body_facing,
+                            ground_pose,
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
@@ -514,6 +588,7 @@ impl SceneVisuals {
             }
         }
         self.building.finish();
+        self.ground_poses.retain_frame(now);
         self.animation.finish(now);
         let muzzles: BTreeMap<_, _> =
             self.assets

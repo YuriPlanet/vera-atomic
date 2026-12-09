@@ -230,6 +230,7 @@ fn paused_path_requests_do_not_starve_later_units() {
     let compiled = compile_ini("path-fairness.ini", input).unwrap();
     let counter = compiled.symbols.counter("Switch").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -286,6 +287,7 @@ fn surface_override_pauses_reserved_ground_step_and_resumes() {
     let compiled = compile_ini("surface-pause.ini", input).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -356,6 +358,7 @@ fn authored_surfaces_control_spawn_and_crossing() {
 [Entity:Both]\nLocomotor=Both\n";
     let compiled = compile_ini("surfaces.ini", input).unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -436,6 +439,7 @@ fn road_multiplier_changes_runtime_speed() {
                 (
                     coord(x, y),
                     engine_map::TerrainCell {
+                        ramp: 0,
                         land_type: if y == 0 { 0 } else { 1 },
                         height: 0,
                         blocked: false,
@@ -508,6 +512,7 @@ fn incompatible_override_releases_the_unoccupied_reservation_on_both_sides() {
     let compiled = compile_ini("invalid-reservation.ini", input).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -638,6 +643,7 @@ fn same_profile_status_replacement_does_not_pause_or_reset_a_water_step() {
     let compiled = compile_ini("equivalent-override.ini", input).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let ground = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -717,6 +723,7 @@ fn inactive_replacement_cannot_keep_the_removed_profile() {
     let compiled = compile_ini("inactive-override.ini", input).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let ground = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

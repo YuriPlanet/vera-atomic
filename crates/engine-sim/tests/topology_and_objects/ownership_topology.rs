@@ -26,6 +26,7 @@ fn map() -> Arc<StaticMap> {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -229,6 +230,7 @@ fn transform_rejects_incompatible_material_and_rolls_back_the_whole_bucket() {
         let morph = compiled.symbols.counter("Morph").unwrap();
         let marker = compiled.symbols.counter("Marker").unwrap();
         let ground = TerrainCell {
+            ramp: 0,
             land_type: land,
             height: 0,
             blocked: false,
@@ -366,6 +368,7 @@ Op=Eff_DealDamage(Target,6)";
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

@@ -35,6 +35,7 @@ fn check_earlier_entity_service(input: &str) {
         + "[SearchArea:FillArea]\nRadius=2\nIndexTag=Carrier\nMaxTargets=2\n[Effect:FillActor]\nOp=Eff_SetCounter(Target,Cargo,1)\n";
     let compiled = compile_ini("route-revalidate-cargo.ini", &ini).unwrap();
     let ground = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -94,6 +95,7 @@ fn position(x: i32, y: i32) -> Position {
 fn entity_source_and_destination_reuse_one_route_with_source_binding() {
     let compiled = compile_ini("route-entity.ini", INPUT).unwrap();
     let ground = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -181,6 +183,7 @@ fn check_flight_routes(input: &str) {
         let ini = with_flight(input, flight);
         let compiled = compile_ini("flight-route.ini", &ini).unwrap();
         let ground = TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,
@@ -248,6 +251,7 @@ fn automatic_resource_search_skips_water_and_zero_speed_road() {
     )
     .unwrap();
     let ground = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -324,6 +328,7 @@ fn depot_search_skips_approaches_forbidden_by_the_active_locomotor() {
         include_str!("../fixtures/route-ground-terrain.ini").replacen("Initial=0", "Initial=1", 1);
     let compiled = compile_ini("depot-ground-terrain.ini", &input).unwrap();
     let ground = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

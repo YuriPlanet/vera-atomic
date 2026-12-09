@@ -22,6 +22,7 @@ fn manual_forced_and_automatic_uses_share_cooldown_and_cost_per_ability() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -155,6 +156,7 @@ fn burst_case(mode: &str, payment: &str, charge: u32) -> (Sim, engine_schema::Sy
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

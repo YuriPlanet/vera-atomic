@@ -129,6 +129,7 @@ mod spawn_tests {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 3,
                                 blocked: false,
@@ -170,6 +171,7 @@ mod spawn_tests {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -275,6 +277,7 @@ mod spawn_tests {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -344,6 +347,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 1, y: 2 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -353,6 +357,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 3, y: 4 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -393,6 +398,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 1, y: 2 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -402,6 +408,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 3, y: 4 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -411,6 +418,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 5, y: 6 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -464,6 +472,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 1, y: 2 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -473,6 +482,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 3, y: 4 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,
@@ -482,6 +492,7 @@ mod spawn_tests {
             (
                 CellCoord { x: 5, y: 6 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: true,
@@ -516,6 +527,7 @@ mod spawn_tests {
         let map = StaticMap::from_cells(vec![(
             CellCoord { x: 1, y: 2 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,

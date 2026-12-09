@@ -146,6 +146,7 @@ fn inspector_resolves_live_values_and_a_real_shield_order() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             blocked: false,
                             height: 0,

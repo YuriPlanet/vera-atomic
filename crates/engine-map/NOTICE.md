@@ -1,6 +1,6 @@
 # Provenance
 
-The read-only Base64, LZO1X and LCW decoders in `src/base64.rs`, `src/lzo.rs`, and `src/lcw.rs` are modified from VERA20K, commit `2b49b6823e1c627791533f2c183bc63c14ee5458`, copyright its upstream authors, including Halvor Nikolai Rusten. They are distributed under GPL version 3 with the upstream section 7 provenance and trademark terms. The upstream license and legal terms are preserved in `../engine-assets/LICENSE-GPL` and `../engine-assets/LEGAL.md`. This is an unofficial extraction, not an official VERA20K build. Encoding routines were omitted. The ramp corner-height table in `src/retail.rs` is also adapted from `src/map/corner_heights.rs` at the same commit. No game data is included.
+The read-only Base64, LZO1X and LCW decoders in `src/base64.rs`, `src/lzo.rs`, and `src/lcw.rs` are modified from VERA20K, commit `2b49b6823e1c627791533f2c183bc63c14ee5458`, copyright its upstream authors, including Halvor Nikolai Rusten. They are distributed under GPL version 3 with the upstream section 7 provenance and trademark terms. The upstream license and legal terms are preserved in `../engine-assets/LICENSE-GPL` and `../engine-assets/LEGAL.md`. This is an unofficial extraction, not an official VERA20K build. Encoding routines were omitted. No game data is included.
 
 ## Local Anytown verification
 

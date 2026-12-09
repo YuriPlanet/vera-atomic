@@ -52,3 +52,22 @@ fn chain_rotates_barrel_around_its_pivot_and_offsets_with_body() {
     assert!((turned[0] - 1.0).abs() < 0.0001);
     assert!((turned[1] + 2.0).abs() < 0.0001);
 }
+
+#[test]
+fn ground_plane_tilts_body_and_offset_turret_in_world_axes() {
+    let identity = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
+    for (yaw, offset) in [(0, [0, 0, 0]), (16384, [4, 2, 0])] {
+        let mut pose = VoxelPose::flat(yaw);
+        pose.body_yaw = 8192;
+        pose.turret_offset = offset;
+        pose.ground_gradient = [4096, -2048];
+        let prepared = PreparedPose::new(pose);
+        for p in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]] {
+            let [x, y, z] = prepared.model_point(p, &identity, 1.0);
+            assert!(
+                (z - (0.5 * x - 0.25 * y)).abs() < 0.0001,
+                "{yaw}: {x} {y} {z}"
+            );
+        }
+    }
+}

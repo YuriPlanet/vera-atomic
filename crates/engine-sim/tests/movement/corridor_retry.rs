@@ -31,6 +31,7 @@ fn run(setting: &str, coefficient: u32, workers: usize) -> (Vec<u64>, usize, usi
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 land_type: 0,
                                 blocked: false,

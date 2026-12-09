@@ -15,6 +15,7 @@ const ONE_OCTANT: u16 = 8192;
 pub(super) struct Traversal {
     progress: corner_arc::ArcProgress,
     position: Position,
+    height: SimFixed,
     facing: u16,
     crossed: [Option<CellCoord>; 4],
     consumed: u8,
@@ -368,6 +369,11 @@ impl Sim {
         self.movement.passage_budget = budget;
         let mut pose = self.spatial_pose_slot(entity)?;
         pose.position = position;
+        let terrain = map.surface_cell(SurfaceNode {
+            surface: placement.surface,
+            cell: position.cell_floor(),
+        })?;
+        pose.z = crate::world::entity_view::terrain_height(terrain, position);
         if self.entities.attachment_children.get(entity.slot).is_some()
             && !topology::attachment_positions_representable(
                 &self.rules,
@@ -414,6 +420,7 @@ impl Sim {
         Some(MotionAction::WideArc(Traversal {
             progress,
             position,
+            height: pose.z,
             facing: advance.facing,
             crossed,
             consumed,
@@ -469,6 +476,7 @@ impl Sim {
         self.movement.forget_contact(entity);
         let mut pose = self.spatial_pose_slot(entity).expect("arc pose");
         pose.position = step.position;
+        pose.z = step.height;
         self.commit_spatial_pose(entity, pose);
         for cell in step.crossed.into_iter().flatten() {
             self.note_cell_entry(entity, cell);

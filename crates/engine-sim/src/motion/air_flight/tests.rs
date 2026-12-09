@@ -22,6 +22,7 @@ fn controlled_flight_integrates_and_starts_orders_from_committed_pose() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -100,6 +101,7 @@ fn reached_waypoint_advances_when_landing_is_blocked_without_reach_event() {
     let map = StaticMap::from_cells(vec![(
         cell,
         TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,

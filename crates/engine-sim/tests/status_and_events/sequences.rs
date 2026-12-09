@@ -306,6 +306,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
                             (
                                 CellCoord { x, y },
                                 TerrainCell {
+                                    ramp: 0,
                                     land_type: 0,
                                     height: 0,
                                     blocked: false,

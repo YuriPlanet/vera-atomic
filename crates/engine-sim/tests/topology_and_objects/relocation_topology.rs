@@ -31,6 +31,7 @@ IndexTag=Caster";
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,
@@ -81,6 +82,7 @@ fn cast_map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

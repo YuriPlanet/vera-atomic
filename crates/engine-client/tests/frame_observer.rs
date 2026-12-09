@@ -66,6 +66,7 @@ fn scene() -> SessionHost {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -265,6 +266,7 @@ fn due_ability_backlog_reports_oldest_wait_and_processed_lateness() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

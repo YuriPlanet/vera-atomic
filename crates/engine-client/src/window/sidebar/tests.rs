@@ -87,6 +87,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -299,6 +300,7 @@ fn entity_queue_fallback_keeps_factory_identity_for_pause_and_resume() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -350,6 +352,7 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

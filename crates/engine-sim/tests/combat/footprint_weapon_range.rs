@@ -33,6 +33,7 @@ fn setup(range: u32, shooter_x: i32, shooter_y: i32) -> (Sim, EntityId, EntityId
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -122,6 +123,7 @@ fn unused_footprint_and_dense_unarmed_decorations_do_not_exhaust_weapon_budget()
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

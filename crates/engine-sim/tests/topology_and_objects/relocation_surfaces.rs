@@ -40,6 +40,7 @@ fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type,
                             height: 0,
                             blocked: false,

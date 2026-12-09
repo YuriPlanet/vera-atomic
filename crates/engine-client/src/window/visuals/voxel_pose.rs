@@ -15,6 +15,8 @@ use engine_render_proto::{
 };
 use std::collections::HashMap;
 #[cfg(test)]
+mod surface_tests;
+#[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +211,7 @@ impl VoxelTracker {
         };
         VoxelOverrides {
             orientation,
+            ground_gradient: None,
             scale_percent: None,
             firer: self
                 .firer(entity.handle)

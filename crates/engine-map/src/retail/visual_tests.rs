@@ -145,6 +145,7 @@ fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
         (
             c(12, 14),
             TerrainCell {
+                ramp: 3,
                 land_type: 0,
                 height: 0,
                 blocked: false,
@@ -154,6 +155,7 @@ fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
         (
             c(13, 14),
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: true,
@@ -163,6 +165,7 @@ fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
         (
             c(14, 14),
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,

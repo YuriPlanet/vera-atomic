@@ -27,6 +27,7 @@ fn unrepresentable_attachment_turn_keeps_pose_and_facing() {
     let child_template = compiled.symbols.template("Child").unwrap();
     let x = i32::MAX;
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

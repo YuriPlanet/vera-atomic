@@ -16,6 +16,7 @@ pub(super) struct Sample {
     pub entity: Entity,
     pub previous: u16,
     pub previous_body: Option<u16>,
+    pub ground_pose: Option<([i16; 2], [i16; 2])>,
     pub pose: VisualPose,
     pub layer: Option<usize>,
     pub turret: bool,
@@ -92,12 +93,15 @@ impl SceneVisuals {
             } else {
                 entity.facing
             };
-            let overrides = def
+            let mut overrides = def
                 .map(|def| {
                     self.voxel_tracker
                         .overrides(def, &entity, facing, Some(sample.previous), alpha)
                 })
                 .unwrap_or_default();
+            overrides.ground_gradient = sample.ground_pose.map(|(previous, current)| {
+                super::ground_pose::interpolate(previous, current, alpha)
+            });
             if sample.turret {
                 if let Some(previous_body) = sample.previous_body {
                     entity.facing = short_arc(previous_body, entity.facing, alpha);

@@ -29,6 +29,7 @@ fn duel(rules: &str) -> SessionHost {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -115,6 +116,7 @@ fn named_conditions_are_house_scoped_read_only_and_bounded() {
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,
@@ -272,6 +274,7 @@ fn placement_falls_back_when_ore_is_empty_and_another_blueprint_cannot_fit() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

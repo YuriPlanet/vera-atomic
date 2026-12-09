@@ -164,19 +164,17 @@ impl Sim {
             let destination_cell = position.cell_floor();
             let entered_cell =
                 pose.position.cell_floor() != destination_cell && pose.layer == Layer::Ground;
-            if pose.position.cell_floor() != destination_cell {
-                pose.z = self
-                    .map
-                    .as_ref()
-                    .and_then(|map| {
-                        map.surface_cell(engine_map::SurfaceNode {
-                            surface: engine_map::SurfaceId(pose.surface_id),
-                            cell: destination_cell,
-                        })
+            pose.z = self
+                .map
+                .as_ref()
+                .and_then(|map| {
+                    map.surface_cell(engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(pose.surface_id),
+                        cell: destination_cell,
                     })
-                    .map(|cell| engine_math::terrain_level_z(cell.height))
-                    .expect("ground movement stays on terrain");
-            }
+                })
+                .map(|cell| crate::world::entity_view::terrain_height(cell, *position))
+                .expect("ground movement stays on terrain");
             pose.position = *position;
             self.commit_spatial_pose(entity, pose);
             if entered_cell {

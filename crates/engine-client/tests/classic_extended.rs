@@ -27,6 +27,7 @@ fn setup() -> (Sim, Symbols) {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -166,6 +167,7 @@ fn stock_tree01_takes_damage_without_igniting() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

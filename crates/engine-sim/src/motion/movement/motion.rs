@@ -658,22 +658,19 @@ impl Sim {
                             if self.entities.attachment_children.get(entity.slot).is_none() {
                                 true
                             } else {
-                                let z = if self.entities.positions[i].cell_floor()
-                                    != position.cell_floor()
-                                {
-                                    self.map
-                                        .as_ref()
-                                        .and_then(|map| {
-                                            map.surface_cell(engine_map::SurfaceNode {
-                                                surface: placement.surface,
-                                                cell: position.cell_floor(),
-                                            })
+                                let z = self
+                                    .map
+                                    .as_ref()
+                                    .and_then(|map| {
+                                        map.surface_cell(engine_map::SurfaceNode {
+                                            surface: placement.surface,
+                                            cell: position.cell_floor(),
                                         })
-                                        .map(|cell| engine_math::terrain_level_z(cell.height))
-                                        .expect("ground movement stays on terrain")
-                                } else {
-                                    self.entities.heights[i]
-                                };
+                                    })
+                                    .map(|cell| {
+                                        crate::world::entity_view::terrain_height(cell, position)
+                                    })
+                                    .expect("ground movement stays on terrain");
                                 let pose = SpatialPose {
                                     position,
                                     z,

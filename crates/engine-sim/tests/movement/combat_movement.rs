@@ -40,6 +40,7 @@ fn setup_with_isolated_cell(rules: &str, isolated: Option<CellCoord>) -> (Sim, S
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -483,6 +484,7 @@ fn force_chase_keeps_its_reachable_destination_in_a_branched_corridor() {
                     (
                         coord,
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

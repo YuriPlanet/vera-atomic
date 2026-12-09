@@ -3,6 +3,22 @@
 
 use super::*;
 
+/// Sample the validated surface at the entity's exact position.
+pub(crate) fn terrain_height(terrain: engine_map::TerrainCell, position: Position) -> SimFixed {
+    let local = |bits: i64| bits.rem_euclid(1_i64 << 32);
+    SimFixed::from_bits(
+        engine_map::sample_ramp(
+            terrain.height,
+            terrain.ramp,
+            local(position.x.to_bits()),
+            local(position.y.to_bits()),
+            engine_math::TERRAIN_LEVEL_Q32,
+        )
+        .expect("validated ramp and fixed-point position")
+        .height,
+    )
+}
+
 /// Already committed target intent, exposed only for presentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderAimTarget {
@@ -188,7 +204,7 @@ impl Sim {
     }
     pub(crate) fn terrain_z(&self, position: Position) -> Option<SimFixed> {
         let cell = self.map.as_ref()?.cell(position.cell_floor())?;
-        Some(engine_math::terrain_level_z(cell.height))
+        Some(terrain_height(cell, position))
     }
     pub(crate) fn ground_pose_at_cell(&self, cell: CellCoord) -> Option<SpatialPose> {
         let position = Position::at_cell_center(cell);

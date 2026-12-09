@@ -19,6 +19,7 @@ fn setup_rules(
     let compiled = engine_schema::compile_ini("threat-orders.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

@@ -15,6 +15,7 @@ fn fused_or_exhausted_contact_is_not_consumed_before_dispatch() {
     let victim_type = compiled.symbols.template("Victim").unwrap();
     let hits = compiled.symbols.counter("Hits").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -108,6 +109,7 @@ fn contact_charges_attachment_validation_after_cheap_rejections() {
 [Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
     let compiled = engine_schema::compile_ini("attachment-contact.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -217,6 +219,7 @@ fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
 [Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
     let compiled = engine_schema::compile_ini("contact-discovery.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -321,6 +324,7 @@ fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
 [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
     let compiled = engine_schema::compile_ini("partial-contact.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -420,6 +424,7 @@ fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
 [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
     let compiled = engine_schema::compile_ini("contact-group.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -522,6 +527,7 @@ fn contact_stops_after_first_root_lifts_mover_off_ground() {
 [Event:Lift]\nEvent=OnContact\nEffect=Eff_ApplyImpulse(Self,Self,0,0,2,0,Throw)\n";
     let compiled = engine_schema::compile_ini("contact-liftoff.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

@@ -29,6 +29,7 @@ fn map() -> Arc<StaticMap> {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -553,6 +554,7 @@ fn full_world_transform_reuses_storage_and_external_id_slots() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

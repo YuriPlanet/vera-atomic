@@ -124,6 +124,7 @@ fn middle_projectile_sequence_settles_before_later_root_without_advancing_earlie
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

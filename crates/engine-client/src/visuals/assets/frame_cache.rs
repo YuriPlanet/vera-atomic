@@ -18,6 +18,8 @@ pub(super) enum CacheKey {
         section: u32,
         airborne: bool,
         ramp: Option<u8>,
+        ground_gradient: Option<[i16; 2]>,
+        voxel_pose: Option<crate::visuals::voxel::pose::VoxelPose>,
         offset: [i32; 2],
     },
 }

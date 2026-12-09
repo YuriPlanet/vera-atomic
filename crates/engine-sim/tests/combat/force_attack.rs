@@ -20,6 +20,7 @@ fn setup(rules: &str) -> (Sim, Symbols) {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -492,6 +493,7 @@ fn zero_ground_damage_does_not_exhaust_area_budget_before_fallback() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

@@ -151,7 +151,7 @@ impl Sim {
         };
         let pose = SpatialPose {
             position: straight::center(node.cell),
-            z: engine_math::terrain_level_z(terrain.height),
+            z: crate::world::entity_view::terrain_height(terrain, straight::center(node.cell)),
             layer: Layer::Ground,
             surface_id: node.surface.0,
         };

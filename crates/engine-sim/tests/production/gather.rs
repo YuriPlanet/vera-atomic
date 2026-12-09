@@ -43,6 +43,7 @@ fn setup(input: &str) -> (Sim, Symbols) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -405,6 +406,7 @@ fn adjacent_delivery_rechecks_depot_after_prior_signal_destroys_it() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -511,6 +513,7 @@ fn oversized_depot_filter_is_rejected_at_initialization() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

@@ -30,6 +30,7 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: x as i16 - 2,
                         blocked: false,

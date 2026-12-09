@@ -40,6 +40,7 @@ fn setup() -> (Sim, engine_schema::Symbols) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -222,6 +223,7 @@ fn fog_probes_are_paired_and_removed_after_the_observed_step() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

@@ -49,6 +49,7 @@ TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n";
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -187,6 +188,7 @@ fn deep_admission_near_frame_limit_matches_all_worker_counts() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

@@ -23,6 +23,7 @@ fn setup(ini: &str) -> (Sim, engine_schema::Symbols) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -163,6 +164,7 @@ fn equal_authored_speeds_do_not_apply_mode_specific_uphill_penalties() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: if x >= 2 { 1 } else { 0 },
                                 blocked: false,

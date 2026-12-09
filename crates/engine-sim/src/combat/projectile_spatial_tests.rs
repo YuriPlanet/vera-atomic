@@ -22,6 +22,7 @@ fn ordinary_flights_cost_no_vitality_visits_when_crossing_chunks() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,

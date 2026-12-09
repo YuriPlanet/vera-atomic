@@ -120,6 +120,59 @@ fn explicit_voxel_orientation_still_overrides_layout_heading() {
 }
 
 #[test]
+fn ground_gradient_tilts_body_and_attached_turret_and_their_shadows() {
+    use crate::visuals::VoxelOverrides;
+    let compiled = rules();
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\n[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFacing=Turret\nTurretOffset3D=4,0,0\nShadow=yes\n";
+    let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxel_bytes()),
+        ("body.hva".into(), voxel_hva()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    tank.turret_facing = Some(16384);
+    let idle = VisualPose::Idle { elapsed_frames: 0 };
+    let slope = VoxelOverrides {
+        ground_gradient: Some([3328, 0]),
+        ..Default::default()
+    };
+    let flat = assets.resolve_frame(&config, &tank, idle).unwrap();
+    let tilted = assets
+        .resolve_frame_with_voxel(&config, &tank, idle, Some(1), false, slope)
+        .unwrap();
+    assert_ne!(flat.frame, tilted.frame);
+    assert_ne!(flat.shadow.unwrap(), tilted.shadow.unwrap());
+    let turret_flat = assets.resolve_layer(&config, &tank, 0, idle).unwrap();
+    let turret_tilt = assets
+        .resolve_layer_with_voxel(&config, &tank, 0, idle, Some(1), slope)
+        .unwrap();
+    assert_ne!(turret_flat.frame, turret_tilt.frame);
+    assert_ne!(
+        turret_flat.shadow.as_ref().unwrap(),
+        turret_tilt.shadow.as_ref().unwrap()
+    );
+    let centered = VisualConfig::compile(
+        "v",
+        &ini.replace("TurretOffset3D=4,0,0", "TurretOffset3D=0,0,0"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let centered_shadow = assets
+        .resolve_layer_with_voxel(&centered, &tank, 0, idle, Some(1), slope)
+        .unwrap()
+        .shadow
+        .unwrap();
+    let shifted_shadow = turret_tilt.shadow.unwrap();
+    assert_ne!(
+        (centered_shadow.offset_x, centered_shadow.offset_y),
+        (shifted_shadow.offset_x, shifted_shadow.offset_y)
+    );
+}
+
+#[test]
 fn voxel_lighting_ini_requires_vxl_vpl_and_known_mode() {
     let compiled = rules();
     let base = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
@@ -247,6 +300,7 @@ fn firer_palette_cache_uses_resolved_palette_and_remap_and_falls_back() {
                 false,
                 VoxelOverrides {
                     orientation: None,
+                    ground_gradient: None,
                     firer,
                     scale_percent: None,
                 },

@@ -14,6 +14,7 @@ fn authored_passage_cost_scales_and_block_remains_hard() {
             let mover_type = compiled.symbols.template("Mover").unwrap();
             let target_type = compiled.symbols.template("Target").unwrap();
             let terrain = engine_map::TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,
@@ -95,6 +96,7 @@ fn ini_enemy_and_prospective_costs_scale_and_only_contact_destroys() {
             let mover_type = compiled.symbols.template("Mover").unwrap();
             let target_type = compiled.symbols.template(name).unwrap();
             let terrain = engine_map::TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,
@@ -214,6 +216,7 @@ fn ini_ally_costs_scale_in_all_urgency_stages() {
             let compiled = engine_schema::compile_ini("ally-cost.ini", &ini).unwrap();
             let template = compiled.symbols.template("Unit").unwrap();
             let ground = engine_map::TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,
@@ -305,6 +308,7 @@ fn ini_blocked_neighbor_penalty_scales_by_orthogonal_step() {
         let mover_type = compiled.symbols.template("Mover").unwrap();
         let blocker_type = compiled.symbols.template("Stopped").unwrap();
         let ground = engine_map::TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,

@@ -38,6 +38,7 @@ fn setup(settings: &str, blocked: &[(i32, i32)], start: CellCoord) -> (Sim, Enti
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: blocked.contains(&(x, y)),
@@ -308,6 +309,7 @@ fn mixed_surface_formation_retains_each_actors_authored_goal_policy() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: if x >= 5 { 3 } else { 0 },
                             height: 0,
                             blocked: false,
@@ -382,6 +384,7 @@ fn blocked_formation_uses_reachable_side_of_structural_wall() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -450,6 +453,7 @@ fn large_structural_wall_checks_near_side_before_budget_is_exhausted() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -620,6 +624,7 @@ fn smoothed_detour_preserves_configured_slope_speed() {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: if (x, y) == (3, 5) { 1 } else { 0 },
                             blocked: blocked.contains(&(x, y)),
@@ -714,6 +719,7 @@ fn three_slot_blocked_straight_retry(delay: u16) -> (Vec<usize>, usize) {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: y != 1,

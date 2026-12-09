@@ -41,6 +41,7 @@ fn seeded_weighted_cell_contact_round_trips() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

@@ -11,6 +11,7 @@ fn promoted_cell_offset_steers_toward_actual_travel_before_advancing() {
         "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=6.4\nTurnRate=16\nMoveWhileTurningAngle=0\n[Entity:Tank]\nLocomotor=T\n",
     ).unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

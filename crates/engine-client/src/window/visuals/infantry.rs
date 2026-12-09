@@ -168,6 +168,7 @@ mod tests {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -477,6 +478,7 @@ mod tests {
         let map = StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 height: 0,
                 blocked: false,
                 edges: 15,

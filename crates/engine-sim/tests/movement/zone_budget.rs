@@ -22,6 +22,7 @@ fn position(cell: CellCoord) -> Position {
 
 fn ground() -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

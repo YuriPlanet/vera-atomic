@@ -13,6 +13,7 @@ fn run(arc: &str, target: (i32, i32), wall: Option<(i32, i32)>) -> Vec<engine_si
     );
     let rules = compile_ini("turn.ini", &ini).unwrap().rules;
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -126,6 +127,7 @@ fn fast_cell_arc_limits_each_curved_turn_to_less_than_forty_five_degrees() {
     let ini = "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\nTurnRate=128\n[Entity:Tank]\nLocomotor=T\n";
     let rules = compile_ini("fast-turn.ini", ini).unwrap().rules;
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

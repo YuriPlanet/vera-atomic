@@ -23,6 +23,7 @@ fn map(width: i32, height: i32) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -112,6 +113,7 @@ fn area_damage_hits_a_unit_with_two_leases_once() {
 [Event:Pulse]\nEvent=OnCounterChanged(Fire)\nEffect=Eff_SearchArea(Self,BlastArea,BlastLeaf)\n";
     let compiled = compile_ini("area-reserved.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

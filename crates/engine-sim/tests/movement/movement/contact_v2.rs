@@ -16,6 +16,7 @@ fn world(width: i32, height: i32, blocked: &[(i32, i32)]) -> Arc<StaticMap> {
                         (
                             coord(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: blocked.contains(&(x, y)),

@@ -31,6 +31,7 @@ fn map(width: i32, height: i32, blocked: &[(i32, i32)], water: &[(i32, i32)]) ->
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: if water.contains(&(x, y)) { 3 } else { 0 },
                             height: 0,
                             blocked: blocked.contains(&(x, y)),
@@ -464,6 +465,7 @@ SpeedByLand=Rough(0.125)\n\
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: if rough && (x, y) == (1, 2) { 2 } else { 0 },
                                 height: 0,
                                 blocked: !traversable.contains(&(x, y)),

@@ -57,6 +57,7 @@ fn prepared_surface_move_ignores_occupants_on_other_surfaces() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -241,6 +242,7 @@ fn surface_abilities_charge_and_cool_down_only_for_merged_state_changes() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 land_type: 0,
                                 blocked: false,

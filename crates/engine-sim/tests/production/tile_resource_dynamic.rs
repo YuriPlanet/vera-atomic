@@ -21,6 +21,7 @@ fn world() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -289,6 +290,7 @@ fn full_resource_quota_rejects_whole_bucket_and_reuses_depleted_slot() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -377,6 +379,7 @@ Blocked=No\nOccupancy=Any\nResourceFilter=Empty\nMaxCandidates=9\nMaxTargets=1\n
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

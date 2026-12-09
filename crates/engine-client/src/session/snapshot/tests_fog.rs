@@ -28,6 +28,7 @@ fn setup(enabled: bool) -> SessionHost {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -329,6 +330,7 @@ fn cloak_capable_enemy_death_is_not_inferred_from_stale_observation() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

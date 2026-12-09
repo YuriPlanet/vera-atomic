@@ -35,6 +35,7 @@ fn setup_sample(ini: &str) -> (Sim, engine_schema::Symbols) {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

@@ -13,6 +13,7 @@ fn occupied_diagonal_sides_never_count_as_a_near_goal_arrival() {
     )
     .unwrap();
     let ground = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -80,6 +81,7 @@ fn occupied_diagonal_sides_never_count_as_a_near_goal_arrival() {
 fn near_goal_awards_at_most_one_lateral_yield_per_order() {
     let compiled = engine_schema::compile_ini("s3-near-yield.ini", "[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\n").unwrap();
     let ground = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

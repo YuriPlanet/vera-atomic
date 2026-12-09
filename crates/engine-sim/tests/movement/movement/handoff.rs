@@ -13,6 +13,7 @@ fn five_vehicles_follow_in_the_same_frame_a_cell_is_released() {
 [Locomotor:Drive]\nMode=Ground\nSpeed=16\nTurnRate=128\n[Entity:Tank]\nLocomotor=Drive\n";
     let compiled = compile_ini("convoy.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -123,6 +124,7 @@ fn turning_decays_the_previous_ini_speed_once_per_frame() {
         );
         let compiled = compile_ini("turn-decay.ini", &ini).unwrap();
         let terrain = TerrainCell {
+            ramp: 0,
             land_type: 0,
             height: 0,
             blocked: false,
@@ -200,6 +202,7 @@ fn a_new_blocker_decays_speed_without_a_prior_acceleration_step() {
 [Entity:Tank]\nLocomotor=Drive\n[Entity:Wall]\n";
     let compiled = compile_ini("block-decay.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

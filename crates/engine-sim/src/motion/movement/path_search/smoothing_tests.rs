@@ -20,6 +20,7 @@ fn smooth_around_ally(
     let compiled = engine_schema::compile_ini("smoothing-ally.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

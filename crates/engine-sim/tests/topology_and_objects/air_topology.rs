@@ -59,6 +59,7 @@ fn active_flight_cannot_enter_or_host_container_or_attachment() {
                             (
                                 CellCoord { x, y },
                                 TerrainCell {
+                                    ramp: 0,
                                     land_type: 0,
                                     height: 0,
                                     blocked: false,

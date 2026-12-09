@@ -15,6 +15,7 @@ fn contact_candidates_and_dispatch_isolate_stacked_surfaces() {
     let victim_type = compiled.symbols.template("Victim").unwrap();
     let hits = compiled.symbols.counter("Hits").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -121,6 +122,7 @@ fn occupied_link_target_rechecks_heading_before_dispatch() {
     let victim_type = compiled.symbols.template("Victim").unwrap();
     let hits = compiled.symbols.counter("Hits").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

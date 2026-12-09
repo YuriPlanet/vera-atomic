@@ -22,6 +22,7 @@ fn setup(span: &str, corridor: bool) -> (Sim, engine_schema::TemplateId) {
     let compiled = engine_schema::compile_ini("yield-surface.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let terrain = engine_map::TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,

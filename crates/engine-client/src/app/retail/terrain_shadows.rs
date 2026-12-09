@@ -219,6 +219,7 @@ mod tests {
         shp.push(7);
         let coords = [CellCoord { x: 0, y: 0 }, CellCoord { x: 1, y: 0 }];
         let cell = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 0,

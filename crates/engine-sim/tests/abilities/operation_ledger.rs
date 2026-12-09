@@ -48,6 +48,7 @@ Effects=Eff_AddCounter(OwnerHouse,Result,1)\n"
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -170,6 +171,7 @@ fn transformed_factory_new_lane_survives_old_generation_receipt() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

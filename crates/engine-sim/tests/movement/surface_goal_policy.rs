@@ -13,6 +13,7 @@ fn run(policy: &str, wall: bool) -> CellCoord {
     let compiled = compile_ini("surface-goal.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let terrain = |x, y| TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -88,6 +89,7 @@ fn unrelated_bridge_preserves_single_teleport() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -153,6 +155,7 @@ fn directional_link_failure_projects_only_after_exact_search() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             edges: 15,
                             land_type: 0,
@@ -218,6 +221,7 @@ fn unrelated_bridge_projects_around_permanent_structural_seal() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -295,6 +299,7 @@ fn unrelated_bridge_does_not_project_for_temporary_unit_seal() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -371,6 +376,7 @@ fn unrelated_bridge_keeps_ground_direct_probe() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -444,6 +450,7 @@ fn ordinary_upper_move_to_closed_surface_obeys_blocked_goal() {
                             (
                                 CellCoord { x, y },
                                 TerrainCell {
+                                    ramp: 0,
                                     height: 0,
                                     edges: 15,
                                     land_type: 0,
@@ -524,6 +531,7 @@ fn layered_projection_budget_terminates_and_later_move_progresses() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -624,6 +632,7 @@ fn incompatible_surface_start_keeps_order_until_override_is_removed() {
         let template = compiled.symbols.template("Unit").unwrap();
         let switch = compiled.symbols.counter("Switch").unwrap();
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             edges: 15,
             land_type: 0,

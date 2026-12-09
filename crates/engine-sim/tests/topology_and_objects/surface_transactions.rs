@@ -27,6 +27,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -174,6 +175,7 @@ fn ini_break_routes_via_second_surface_then_repair_restores_first() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: x == 8,
                                 edges: 15,

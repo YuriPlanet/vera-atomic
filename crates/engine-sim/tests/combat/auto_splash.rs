@@ -40,6 +40,7 @@ fn map_rect(width: i32, height: i32) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -277,6 +278,7 @@ fn area_target_cap_limits_hits_and_can_reach_the_remainder() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -379,6 +381,7 @@ fn automatic_splash_shares_the_frame_probe_budget() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

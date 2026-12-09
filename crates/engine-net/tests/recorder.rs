@@ -98,6 +98,7 @@ fn recorded_receipt_matches_plain_step_and_replay() {
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,

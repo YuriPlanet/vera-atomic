@@ -18,6 +18,7 @@ fn scenario() -> Sim {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -101,6 +102,7 @@ fn dispersed_deck_units_follow_the_gather_policy() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -228,6 +230,7 @@ fn remote_surface_keeps_large_ground_formation_within_budget_and_deterministic()
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -345,6 +348,7 @@ fn nonexclusive_same_cell_formation_scales_to_twenty_thousand() {
     let compiled = compile_ini("nonexclusive-layered-formation.ini", ini).unwrap();
     let template = compiled.symbols.template("Ghost").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -419,6 +423,7 @@ fn large_deck_and_explicit_mixed_formation_stay_bounded_and_move() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 edges: 15,
                                 land_type: 0,
@@ -536,6 +541,7 @@ fn disconnected_deck_members_get_reachable_adjacent_cells() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             edges: 15,
                             land_type: 0,

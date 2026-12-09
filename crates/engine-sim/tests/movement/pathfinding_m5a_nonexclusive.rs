@@ -17,6 +17,7 @@ fn shared_members_use_no_ground_lease_and_do_not_consume_exclusive_destination()
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: x == 5,

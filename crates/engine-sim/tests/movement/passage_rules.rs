@@ -30,6 +30,7 @@ fn gate_scenario(behavior: &str) -> (Sim, Vec<engine_sim::EntityId>, engine_sche
     let compiled = compile_ini("allied-gate.ini", &ini).unwrap();
     let touches = compiled.symbols.counter("Touches").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -115,6 +116,7 @@ fn block_on_nonexclusive_object_projects_to_reachable_surface_cell() {
     let ini = "[Pathfinding]\nUnreachableGoal=Project\nPassageRules=Rule(Any,Blocker,Self,Any,Block)\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=5,0\nTo=5,0\nHeight=2\nLandType=Clear\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Track\n[Entity:Blocker]\nOccupiesCell=no\n";
     let compiled = compile_ini("project-past-block.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -171,6 +173,7 @@ fn block_rules_observe_only_occupants_on_the_destination_surface() {
     let ini = "[Tag:Blocked]\n[Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=2\nLandType=Clear\n[Locomotor:Warp]\nMode=Teleport\n[Entity:Mover]\nOccupiesCell=no\nLocomotor=Warp\n[Entity:Gate]\nTags=Blocked\n";
     let compiled = compile_ini("block-surface.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -241,6 +244,7 @@ fn newly_matching_block_stops_nonexclusive_teleport_and_ground_motion() {
             let compiled = compile_ini("entry-block.ini", &ini).unwrap();
             let switch = compiled.symbols.counter("Switch").unwrap();
             let terrain = TerrainCell {
+                ramp: 0,
                 height: 0,
                 edges: 15,
                 land_type: 0,
@@ -321,6 +325,7 @@ fn mixed_outside_permissions_assign_only_reachable_legal_cells_atomically() {
     let ini = "[Tag:Explorer]\n[Pathfinding]\nOutsidePlayableTag=Explorer\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Scout]\nTags=Explorer\nLocomotor=Track\n[Entity:Ordinary]\nLocomotor=Track\n";
     let compiled = compile_ini("outside-formation.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -403,6 +408,7 @@ fn prospective_enemy_wall_is_removed_by_authored_contact_effect() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Wall,Enemy,Any,Prospective(3))\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Track\nEvents=Break\n[Entity:Wall]\nBlueprint=yes\nFootprint=Rect(1,1)\n[Event:Break]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
     let compiled = compile_ini("prospective-wall.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,
@@ -466,6 +472,7 @@ fn hidden_hostile_authored_cost_selects_a_real_detour() {
     let ini = "[Tag:Cloaked]\n[Tag:Detector]\n[Pathfinding]\nOrthogonalStepCost=1000\nDiagonalStepCost=2000\nBlockedNeighborPenalty=0\nEnemyOccupiedCost=1\nPassageRules=Rule(Any,Enemy,Enemy,Hidden,Cost(1000))\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Track\n[Entity:Enemy]\nLocomotor=Track\nTags=Cloaked\nVisibility.HiddenTag=Cloaked\nVisibility.DetectorTag=Detector\n[Entity:Sensor]\nTags=Detector\nVisibility.DetectorArea=Detection\n[SearchArea:Detection]\nRadius=8\n";
     let compiled = compile_ini("hidden-cost.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         edges: 15,
         land_type: 0,

@@ -25,6 +25,7 @@ fn setup() -> (Sim, Vec<engine_schema::TemplateId>) {
         .map(|name| compiled.symbols.template(name).unwrap())
         .to_vec();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

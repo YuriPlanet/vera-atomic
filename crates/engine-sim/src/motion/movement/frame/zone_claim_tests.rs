@@ -21,6 +21,7 @@ fn projected_destinations_are_distinct_before_either_unit_arrives() {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: x == 5,
                             edges: 15,
@@ -100,6 +101,7 @@ fn projection_respects_same_house_move_target_without_leaking_other_houses() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: x == 3,
                                 edges: 15,

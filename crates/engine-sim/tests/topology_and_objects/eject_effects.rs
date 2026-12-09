@@ -39,6 +39,7 @@ fn produce_with_locomotor(
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         height: 0,
                         blocked: false,
@@ -233,6 +234,7 @@ fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
             (
                 CellCoord { x, y },
                 TerrainCell {
+                    ramp: 0,
                     land_type: 0,
                     height: 0,
                     blocked: false,

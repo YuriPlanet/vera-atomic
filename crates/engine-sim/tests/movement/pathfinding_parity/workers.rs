@@ -36,6 +36,7 @@ fn trace(workers: usize) -> Trace {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             // A single clear island sits behind water: the
                             // ground profile accepts the raw target but its
                             // static zone differs from the starting zone.

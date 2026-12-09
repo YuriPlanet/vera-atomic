@@ -38,6 +38,7 @@ fn setup(rules: &str) -> (Sim, TemplateId, TemplateId, TemplateId) {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

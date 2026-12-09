@@ -43,6 +43,7 @@ fn setup_with(fog: bool, cloak: bool) -> (Sim, Symbols, [EntityId; 4]) {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

@@ -32,6 +32,7 @@ fn trace(multiplier: u32, workers: usize, mode: u8) -> (Vec<Vec<CellCoord>>, Vec
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 land_type: 0,
                                 blocked: false,

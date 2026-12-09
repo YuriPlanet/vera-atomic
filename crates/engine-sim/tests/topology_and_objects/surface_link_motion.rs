@@ -21,6 +21,7 @@ fn houses() -> Vec<HouseSetup> {
 }
 fn terrain(height: i16, blocked: bool) -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         height,
         blocked,
         edges: 15,

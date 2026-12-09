@@ -49,6 +49,7 @@ fn presented_shift_batch_respects_upfront_cost_mode_and_counter_minimum() {
                             (
                                 CellCoord { x, y },
                                 TerrainCell {
+                                    ramp: 0,
                                     land_type: 0,
                                     height: 0,
                                     blocked: false,
@@ -181,6 +182,7 @@ fn direct_button_uses_the_selected_house_or_entity_wallet() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

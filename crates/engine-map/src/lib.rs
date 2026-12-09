@@ -6,7 +6,9 @@
 
 use std::fmt;
 
+mod ramp;
 mod topology;
+pub use ramp::{RampSample, sample_ramp};
 pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -60,6 +62,8 @@ impl CellBounds {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerrainCell {
     pub height: i16,
+    /// Analytic ramp shape: 0 is flat and 1..=20 are supported slopes.
+    pub ramp: u8,
     pub blocked: bool,
     pub edges: u8,
     /// Stable material code: Clear, Road, Rough, Water, Beach, Rock, Cliff, Ice, Paving.
@@ -113,8 +117,10 @@ struct Slot {
     edges: u8,
     flags: u8,
     land_type: u8,
-    _reserved: [u8; 3],
+    ramp: u8,
+    _reserved: [u8; 2],
 }
+const _: () = assert!(std::mem::size_of::<Slot>() == 8);
 impl Slot {
     fn from_cell(cell: TerrainCell) -> Self {
         Self {
@@ -122,11 +128,13 @@ impl Slot {
             edges: cell.edges,
             flags: 1 | (u8::from(cell.blocked) << 1),
             land_type: cell.land_type,
-            _reserved: [0; 3],
+            ramp: cell.ramp,
+            _reserved: [0; 2],
         }
     }
     fn cell(self) -> Option<TerrainCell> {
         (self.flags & 1 != 0).then_some(TerrainCell {
+            ramp: self.ramp,
             height: self.height,
             blocked: self.flags & 2 != 0,
             edges: self.edges,
@@ -153,6 +161,41 @@ fn locate(c: CellCoord) -> ((i32, i32), usize) {
     )
 }
 impl StaticMap {
+    /// Override only height and ramp on existing base cells, retaining map metadata.
+    pub fn with_terrain_overrides(
+        mut self,
+        overrides: &[(CellCoord, Option<i16>, u8)],
+    ) -> Result<Self, MapError> {
+        for &(coord, height, ramp) in overrides {
+            if ramp > 20 {
+                return Err(MapError::new(
+                    "cells",
+                    "terrain",
+                    Some(coord),
+                    "invalid ramp",
+                ));
+            }
+            let Some(mut terrain) = self.cell(coord) else {
+                return Err(MapError::new(
+                    "cells",
+                    "terrain",
+                    Some(coord),
+                    "terrain override cell is absent",
+                ));
+            };
+            terrain.ramp = ramp;
+            if let Some(height) = height {
+                terrain.height = height;
+            }
+            let (key, index) = locate(coord);
+            let chunk = self.chunk_index(key).expect("existing terrain chunk");
+            let slot = &mut self.chunks[chunk].as_mut().expect("existing terrain chunk")[index];
+            slot.height = terrain.height;
+            slot.ramp = terrain.ramp;
+        }
+        Ok(self)
+    }
+
     pub fn from_cells(cells: Vec<(CellCoord, TerrainCell)>) -> Result<Self, MapError> {
         let mut map = Self::default();
         if let Some((first, _)) = cells.first() {
@@ -185,6 +228,14 @@ impl StaticMap {
             map.chunks = vec![None; chunk_width * map.chunk_height];
         }
         for (coord, cell) in cells {
+            if cell.ramp > 20 {
+                return Err(MapError::new(
+                    "cells",
+                    "terrain",
+                    Some(coord),
+                    "invalid ramp",
+                ));
+            }
             if cell.land_type > 8 {
                 return Err(MapError::new(
                     "cells",
@@ -418,7 +469,12 @@ impl StaticMap {
                 .into_iter()
                 .chain(coord.y.to_le_bytes())
                 .chain(cell.height.to_le_bytes())
-                .chain([u8::from(cell.blocked), cell.edges, cell.land_type])
+                .chain([
+                    u8::from(cell.blocked),
+                    cell.edges,
+                    cell.land_type,
+                    cell.ramp,
+                ])
             {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
             }
@@ -471,6 +527,7 @@ mod corner_tests {
     fn loose_diagonal_preserves_endpoints_and_directional_edges() {
         let c = |x, y| CellCoord { x, y };
         let ground = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,
@@ -514,6 +571,7 @@ mod merge_navigation_tests {
         let inside = CellCoord { x: 0, y: 0 };
         let outside = CellCoord { x: 1, y: 0 };
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,
@@ -553,6 +611,7 @@ mod outside_presence_tests {
     #[test]
     fn outside_presence_distinguishes_import_mode_and_interior_holes() {
         let t = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,

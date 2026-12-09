@@ -35,6 +35,7 @@ fn composite_ini_replays_every_frame_with_observable_results() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type,
                                 height: if (x, y) == (34, 25) { 3 } else { 0 },
                                 blocked: false,

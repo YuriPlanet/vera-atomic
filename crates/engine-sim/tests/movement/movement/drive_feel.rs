@@ -278,6 +278,7 @@ fn cell_arc_dwell_is_bounded_for_rotated_and_mirrored_turns() {
                                             (
                                                 coord(x, y),
                                                 TerrainCell {
+                                                    ramp: 0,
                                                     land_type: 0,
                                                     height: 0,
                                                     edges: 15,
@@ -458,6 +459,7 @@ fn configured_radius_applies_to_cardinal_and_diagonal_ninety_degree_turns() {
                                 (
                                     coord(x, y),
                                     TerrainCell {
+                                        ramp: 0,
                                         land_type: 0,
                                         height: 0,
                                         edges: 15,
@@ -532,6 +534,7 @@ fn tiny_cardinal_radius_turns_complete_without_losing_the_lease() {
                         (
                             coord(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 edges: 15,

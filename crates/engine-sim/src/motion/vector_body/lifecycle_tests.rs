@@ -81,6 +81,7 @@ fn fixture_with_water(ini: &str, water: bool) -> Fixture {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: if water && x >= 5 { 3 } else { 0 },
                                 height: 2,
                                 blocked: false,

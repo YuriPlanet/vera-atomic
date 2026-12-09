@@ -24,6 +24,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -166,6 +167,7 @@ fn land_filter_preserves_explicit_stock_and_limits_growth_and_spread() {
                 (
                     cell(x, y),
                     TerrainCell {
+                        ramp: 0,
                         land_type,
                         height: 0,
                         blocked: false,
@@ -202,6 +204,7 @@ fn explicit_stock_on_disallowed_land_remains_collectable() {
     let collector = compiled.symbols.template("Collector").unwrap();
     let cargo = compiled.symbols.counter("Cargo").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 1,
         height: 0,
         blocked: false,
@@ -240,6 +243,7 @@ fn default_excludes_road_water_paving_but_authored_water_can_grow_and_spread() {
             (
                 cell(x as i32, 0),
                 TerrainCell {
+                    ramp: 0,
                     land_type,
                     height: 0,
                     blocked: false,
@@ -340,6 +344,7 @@ fn resource_deadline_budget_retries_in_original_order() {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,

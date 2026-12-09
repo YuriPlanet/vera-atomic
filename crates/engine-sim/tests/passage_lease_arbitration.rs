@@ -25,6 +25,7 @@ fn blocked_leader_keeps_lease_before_follower_arbitrates_and_both_recover() {
     let compiled = compile_ini("passage-lease.ini", ini).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,
@@ -137,6 +138,7 @@ fn residual_gate_scenario(speed: &str, crosses: bool) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: !passable.contains(&(x, y)),
                                 edges: 15,
@@ -247,6 +249,7 @@ fn blocked_first_segment_never_executes_its_residual_segment() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: !passable.contains(&(x, y)),
                                 edges: 15,
@@ -335,6 +338,7 @@ fn same_frame_nonexclusive_arrivals_use_shared_phase_prestate() {
 [Entity:Unit]\nLocomotor=Fast\n[Entity:Gate]\nOccupiesCell=no\nLocomotor=Fast\nTags=Blocked\n";
     let compiled = compile_ini("passage-phase.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,
@@ -427,6 +431,7 @@ fn switching_a_live_straight_route_to_teleport_respects_new_block() {
     let compiled = compile_ini("straight-warp-block.ini", ini).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         height: 0,
         blocked: false,
         edges: 15,
@@ -522,6 +527,7 @@ fn strict_diagonal_replans_when_a_side_gate_becomes_blocked() {
         let compiled = compile_ini("passage-diagonal.ini", ini).unwrap();
         let switch = compiled.symbols.counter("Switch").unwrap();
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,
@@ -638,6 +644,7 @@ fn strict_corner_side_does_not_block_teleport_or_explicit_link() {
         );
         let compiled = compile_ini("passage-discrete.ini", &ini).unwrap();
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 15,

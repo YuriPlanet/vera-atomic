@@ -34,6 +34,7 @@ fn trace(coefficient: u32, workers: usize, topology: bool) -> (Vec<u64>, bool, b
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 land_type: 0,
                                 blocked: false,
@@ -159,6 +160,7 @@ fn interleaved_batches(coefficient: u32, workers: usize) -> (Vec<u64>, usize, us
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 land_type: 0,
                                 blocked: false,

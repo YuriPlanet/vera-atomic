@@ -28,7 +28,10 @@ fn validates_stored_speed_boundaries() {
     }
     assert!(valid_speed(mode, Some(1)));
     assert!(valid_speed(mode, Some(25_i64 << 28)));
-    assert!(!valid_speed(Some(engine_schema::LocomotorMode::Teleport), Some((1_i64 << 32) + 1)));
+    assert!(!valid_speed(
+        Some(engine_schema::LocomotorMode::Teleport),
+        Some((1_i64 << 32) + 1)
+    ));
 }
 
 #[test]

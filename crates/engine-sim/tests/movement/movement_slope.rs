@@ -27,6 +27,7 @@ fn terrain(heights: &[i16], open: &[(i32, i32)], width: i32, height: i32) -> Sta
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: heights[(y * width + x) as usize],
                             blocked: !open.contains(&(x, y)),

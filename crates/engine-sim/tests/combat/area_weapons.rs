@@ -16,6 +16,7 @@ fn setup(input: &str) -> (Sim, Symbols) {
                 (
                     CellCoord { x, y: 2 },
                     TerrainCell {
+                        ramp: 0,
                         land_type: 0,
                         blocked: false,
                         edges: 15,

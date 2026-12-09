@@ -26,6 +26,8 @@ mod ground_v2;
 mod handoff;
 #[path = "movement/orders.rs"]
 mod orders;
+#[path = "movement/ramp_motion.rs"]
+mod ramp_motion;
 #[path = "movement/scopes.rs"]
 mod scopes;
 
@@ -47,6 +49,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             coord(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: false,
@@ -279,6 +282,7 @@ fn player_limit_rejects_before_allocation_and_entity_capacity_reuses_slot() {
 #[test]
 fn negative_cell_centers_and_effective_map_change_hash() {
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

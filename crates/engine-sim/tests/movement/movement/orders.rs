@@ -66,6 +66,7 @@ fn invalid_orders_are_atomic_and_nonfatal() {
 #[test]
 fn path_budget_is_fifo_and_group_destinations_are_distinct() {
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -247,6 +248,7 @@ fn queued_capacity_is_atomic_for_the_entire_selection() {
 #[test]
 fn unreachable_order_does_not_discard_later_order() {
     let open = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -324,6 +326,7 @@ fn unreachable_order_does_not_discard_later_order() {
 #[test]
 fn congestion_exhaustion_preserves_next_order() {
     let open = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

@@ -60,12 +60,12 @@ impl Sim {
                     surface: engine_map::SurfaceId(surface_id),
                     cell: position.cell_floor(),
                 };
-                engine_math::terrain_level_z(
+                crate::world::entity_view::terrain_height(
                     self.map
                         .as_deref()
                         .and_then(|map| map.surface_cell(node))
-                        .ok_or(StepError::InvalidPosition)?
-                        .height,
+                        .ok_or(StepError::InvalidPosition)?,
+                    position,
                 )
             },
             layer: Layer::Ground,

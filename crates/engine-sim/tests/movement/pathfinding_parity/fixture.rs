@@ -166,6 +166,7 @@ impl Fixture {
                         .insert(
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type,
                                 height: level,
                                 blocked: false,
@@ -183,6 +184,7 @@ impl Fixture {
                     (
                         cell,
                         terrain.get(&cell).copied().unwrap_or(TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

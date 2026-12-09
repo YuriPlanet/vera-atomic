@@ -88,6 +88,7 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,

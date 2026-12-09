@@ -17,6 +17,7 @@ fn world(speed: &str) -> (Sim, engine_schema::Symbols) {
     );
     let compiled = compile_ini("corner-precision.ini", &input).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -123,6 +124,7 @@ fn one_raw_unit_cannot_escape_diagonal_ownership_but_axis_motion_advances() {
 [Entity:Block]\n";
     let compiled = compile_ini("one-raw-corner.ini", input).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

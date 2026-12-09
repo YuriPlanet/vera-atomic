@@ -209,6 +209,7 @@ impl ScenarioSession {
         scene: Option<&crate::app::scenario::scene::SceneFile>,
     ) -> Result<Self, Box<dyn Error>> {
         if let Some(scene) = scene {
+            let map = scene.apply_terrain(map)?;
             let (houses, setup) = scene.assemble(&map, &compiled.symbols, &compiled.rules)?;
             return Ok(Self {
                 host: SessionHost::new_shared(map, compiled, houses, setup)?,

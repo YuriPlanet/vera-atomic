@@ -17,6 +17,7 @@ fn an_earlier_delivery_lifting_the_next_worker_discards_its_queued_delivery() {
            [Effect:LiftWorkers]\nOp=Eff_ApplyImpulse(Target,Self,0,0,2,0,Throw)\n";
     let compiled = compile_ini("delivery-lift.ini", &rules).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,

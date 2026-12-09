@@ -20,6 +20,7 @@ fn map(heights: &[(i32, i32, i16)]) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height,
                                 blocked: false,
@@ -92,6 +93,7 @@ fn ground_mode_moves_and_flight_spawns_in_air() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: x == 2,
@@ -460,6 +462,7 @@ fn range_modifier_and_elevation_are_multiplied_before_the_range_cap() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: i16::from(x == 49),
                                 blocked: false,

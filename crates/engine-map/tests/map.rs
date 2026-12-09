@@ -9,11 +9,46 @@ fn c(x: i32, y: i32) -> CellCoord {
 }
 fn tile(height: i16, blocked: bool, edges: u8) -> TerrainCell {
     TerrainCell {
+        ramp: 0,
         height,
         blocked,
         edges,
         land_type: 0,
     }
+}
+
+#[test]
+fn ramp_changes_map_identity_and_overrides_preserve_other_fields() {
+    let coord = CellCoord { x: -2, y: 3 };
+    let original = tile(2, false, 15);
+    let map = StaticMap::from_cells_with_playability(vec![(coord, original, false)]).unwrap();
+    let changed = map
+        .clone()
+        .with_terrain_overrides(&[(coord, None, 1)])
+        .unwrap();
+    let mut expected = original;
+    expected.ramp = 1;
+    assert_eq!(changed.cell(coord), Some(expected));
+    assert_eq!(changed.is_playable(coord), Some(false));
+    assert_ne!(map.fingerprint(), changed.fingerprint());
+    assert!(
+        map.clone()
+            .with_terrain_overrides(&[(coord, None, 21)])
+            .is_err()
+    );
+    assert!(
+        map.with_terrain_overrides(&[(CellCoord { x: 0, y: 0 }, None, 1)])
+            .is_err()
+    );
+    let blocked = tile(0, true, 15);
+    let marked = StaticMap::from_cells_with_playability(vec![(coord, blocked, false)])
+        .unwrap()
+        .with_clipped_structure_only(&[coord]);
+    let changed = marked
+        .with_terrain_overrides(&[(coord, Some(1), 2)])
+        .unwrap();
+    assert!(changed.clipped_structure_only(coord));
+    assert_eq!(changed.is_playable(coord), Some(false));
 }
 
 #[test]

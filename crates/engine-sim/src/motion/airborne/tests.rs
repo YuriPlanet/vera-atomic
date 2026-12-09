@@ -43,6 +43,7 @@ fn setup_at(
             cells.push((
                 CellCoord { x, y },
                 engine_map::TerrainCell {
+                    ramp: 0,
                     land_type: if water && x >= 2 { 3 } else { 0 },
                     height: if cliff_x == Some(x) { 10 } else { 0 },
                     blocked: false,

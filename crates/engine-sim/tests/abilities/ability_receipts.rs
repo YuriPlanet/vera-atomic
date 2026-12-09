@@ -27,6 +27,7 @@ fn receipt_is_exact_and_observation_follows_the_live_order() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 0,
                             blocked: false,
@@ -147,6 +148,7 @@ fn direct_receipt_survives_cancellation_in_the_same_frame() {
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                ramp: 0,
                 land_type: 0,
                 height: 0,
                 blocked: false,

@@ -51,6 +51,7 @@ fn flat_map() -> StaticMap {
                     (
                         cell(x, y),
                         TerrainCell {
+                            ramp: 0,
                             land_type: 0,
                             height: 4,
                             blocked: false,

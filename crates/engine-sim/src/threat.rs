@@ -169,6 +169,7 @@ mod tests {
 
     fn bounds() -> CellBounds {
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 0,
@@ -303,6 +304,7 @@ mod tests {
     fn max_houses_and_sources_are_bounded_and_deterministic() {
         let alliances: Vec<_> = (0..MAX_PLAYERS).collect();
         let terrain = TerrainCell {
+            ramp: 0,
             height: 0,
             blocked: false,
             edges: 0,

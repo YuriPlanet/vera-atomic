@@ -22,6 +22,7 @@ fn fog_visibility_budget_defers_pursuit_without_losing_attack_order() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            ramp: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -109,6 +110,7 @@ fn attack_move_requires_a_searching_ability_even_when_other_abilities_are_mounte
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                ramp: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -186,6 +188,7 @@ fn pursuit_candidates_and_retry_cache_use_effective_terrain_capability() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type,
                                 height: 0,
                                 blocked: (x, y) == (4, 1),
@@ -271,6 +274,7 @@ fn unreachable_chase_destination_retries_after_reaching_its_projected_cell() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                ramp: 0,
                                 land_type: 0,
                                 height: 0,
                                 blocked: x == 3,

@@ -15,6 +15,7 @@ fn cell(x: i32, y: i32) -> CellCoord {
 fn fixture(ini: &str, height: i32) -> (Sim, engine_schema::Symbols) {
     let compiled = compile_ini("congestion.ini", ini).unwrap();
     let ground = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -195,6 +196,7 @@ fn repeated_search_budget_failure_reports_and_preserves_the_next_queued_order() 
 [Entity:Mover]\nLocomotor=Track\n";
     let compiled = compile_ini("budget.ini", ini).unwrap();
     let terrain = TerrainCell {
+        ramp: 0,
         land_type: 0,
         height: 0,
         blocked: false,
@@ -305,6 +307,7 @@ fn near_goal_side_exit_uses_the_blockers_surface_profile() {
                         (
                             cell(x, y),
                             TerrainCell {
+                                ramp: 0,
                                 land_type: if y == 1 { 0 } else { 3 },
                                 height: 0,
                                 blocked: y != 1 && x != 4,

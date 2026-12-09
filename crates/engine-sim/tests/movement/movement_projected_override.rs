@@ -53,6 +53,7 @@ fn verify_profile_change(teleport: bool, patrol: bool) {
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    ramp: 0,
                     land_type: if (2..=3).contains(&x) { 3 } else { 0 },
                     height: 0,
                     blocked: false,
