@@ -51,6 +51,7 @@ const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
 mod actions;
 mod canvas;
 mod casters;
+mod panel_availability;
 mod target;
 use casters::{entity_factory_focus, house_casters};
 pub use target::WaitingTarget;
@@ -66,6 +67,7 @@ pub struct WindowSidebar {
     cache: Option<SidebarCache>,
     canvas_grids: BTreeMap<crate::ui_canvas::NodeId, canvas::GridState>,
     canvas_snapshot: Option<canvas::CanvasSnapshot>,
+    presented_panels: Option<panel_availability::PresentedPanels>,
 }
 
 struct SidebarCache {
@@ -77,6 +79,60 @@ struct SidebarCache {
 }
 
 impl WindowSidebar {
+    fn ready_blueprints(
+        &self,
+        host: &SessionHost,
+        frame: &RenderFramePacket,
+    ) -> Vec<(AbilityId, Handle, Option<AbilityId>)> {
+        let mut pending_by_template = BTreeMap::<u32, Vec<Handle>>::new();
+        for entity in &frame.entities {
+            if entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending {
+                pending_by_template
+                    .entry(entity.template_id)
+                    .or_default()
+                    .push(entity.handle);
+            }
+        }
+        for entities in pending_by_template.values_mut() {
+            entities.sort_unstable();
+        }
+        let mut ready = Vec::new();
+        let mut placement_budget = MAX_TACTICAL_CONDITION_WORK;
+        for (ability, template) in self.sidebar.production_outputs() {
+            let Some((button, placement)) = self.sidebar.placement_for(template as usize) else {
+                continue;
+            };
+            for &entity in pending_by_template.get(&template).into_iter().flatten() {
+                let Some(id) = EntityId::from_wire(entity.0) else {
+                    continue;
+                };
+                let allowed = host
+                    .sim()
+                    .observe_ui_button(
+                        LOCAL_HOUSE,
+                        UiButtonContext::Entity(id),
+                        button,
+                        &mut placement_budget,
+                    )
+                    .is_ok_and(|view| view.visible && view.enabled);
+                let idle = placement.is_none_or(|placement| {
+                    host.sim()
+                        .observe_ability(LOCAL_HOUSE, id, placement)
+                        .is_ok_and(|view| {
+                            view.phase == UiAbilityPhase::Idle
+                                && view.upfront_affordable
+                                && !view.busy
+                                && !view.suspended
+                        })
+                });
+                if allowed && idle {
+                    ready.push((ability, entity, placement));
+                    break;
+                }
+            }
+        }
+        ready
+    }
     pub fn hud_layout(&self, screen: [u32; 2]) -> crate::sidebar::hud_layout::HudLayout {
         crate::sidebar::hud_layout::HudLayout::new(
             screen,
@@ -149,6 +205,7 @@ impl WindowSidebar {
             cache: None,
             canvas_grids: BTreeMap::new(),
             canvas_snapshot: None,
+            presented_panels: None,
         })
     }
 
@@ -244,53 +301,7 @@ impl WindowSidebar {
             host.sim().is_blueprint_pending(id) == Some(true)
                 && host.sim().owner(id) == Some(LOCAL_HOUSE)
         });
-        let mut pending_by_template = BTreeMap::<u32, Vec<Handle>>::new();
-        for entity in &frame.entities {
-            if entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending {
-                pending_by_template
-                    .entry(entity.template_id)
-                    .or_default()
-                    .push(entity.handle);
-            }
-        }
-        for entities in pending_by_template.values_mut() {
-            entities.sort_unstable();
-        }
-        let mut ready = Vec::new();
-        let mut placement_budget = MAX_TACTICAL_CONDITION_WORK;
-        for (ability, template) in self.sidebar.production_outputs() {
-            let Some((button, placement)) = self.sidebar.placement_for(template as usize) else {
-                continue;
-            };
-            for &entity in pending_by_template.get(&template).into_iter().flatten() {
-                let Some(id) = EntityId::from_wire(entity.0) else {
-                    continue;
-                };
-                let allowed = host
-                    .sim()
-                    .observe_ui_button(
-                        LOCAL_HOUSE,
-                        UiButtonContext::Entity(id),
-                        button,
-                        &mut placement_budget,
-                    )
-                    .is_ok_and(|view| view.visible && view.enabled);
-                let idle = placement.is_none_or(|placement| {
-                    host.sim()
-                        .observe_ability(LOCAL_HOUSE, id, placement)
-                        .is_ok_and(|view| {
-                            view.phase == UiAbilityPhase::Idle
-                                && view.upfront_affordable
-                                && !view.busy
-                                && !view.suspended
-                        })
-                });
-                if allowed && idle {
-                    ready.push((ability, entity, placement));
-                    break;
-                }
-            }
-        }
+        let ready = self.ready_blueprints(host, frame);
         self.sidebar.set_ready_blueprints(ready);
         let candidates = house_casters(host, frame, &self.sidebar.house_abilities());
         let mut selected = Vec::new();

@@ -266,8 +266,9 @@ impl App {
             self.canvas.presented_disabled(capture.node),
             unavailable,
             self.frame.radar_enabled,
-        ) || !self.canvas.eligible_now(
+        ) || !self.canvas.eligible_now_with_frame(
             &self.session.host,
+            &self.frame,
             &self.selected,
             capture.node,
             self.sidebar.as_ref(),
@@ -278,10 +279,14 @@ impl App {
         }
         if let (Some(minimap), Some(rect)) = (
             &self.minimap,
-            self.canvas
-                .presented_layout()
-                .and_then(|layout| layout.node(capture.node).map(|node| node.rect)),
-        ) {
+            self.canvas.presented_layout().and_then(|layout| {
+                layout
+                    .node(capture.node)
+                    .map(|node| map.content_rect(node.rect, layout.scale))
+            }),
+        ) && rect[0] < rect[2]
+            && rect[1] < rect[3]
+        {
             self.center_tactical(minimap.world_at(rect, cursor));
         }
     }

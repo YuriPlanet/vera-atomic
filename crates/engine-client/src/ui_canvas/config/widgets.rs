@@ -364,12 +364,22 @@ pub(super) fn parse(
                 image: images::image_ref(fields, "ImageRef", images_map, source, section)?,
             })
         }
-        "Minimap" => Widget::Minimap(Minimap {
-            disabled_when: field(fields, "DisabledWhen")
-                .map(|(line, raw)| condition(&raw, optional, symbols, source, section, line))
-                .transpose()?,
-            mask: images::image_ref(fields, "Mask", images_map, source, section)?,
-        }),
+        "Minimap" => {
+            let content_insets = field(fields, "ContentInsets")
+                .map(|(line, raw)| tuple(&raw, source, section, line, "ContentInsets"))
+                .transpose()?
+                .unwrap_or([0u32; 4]);
+            if content_insets.iter().any(|&value| value > 4096) {
+                return Err(fail(source, section, at, "ContentInsets exceeds limit"));
+            }
+            Widget::Minimap(Minimap {
+                disabled_when: field(fields, "DisabledWhen")
+                    .map(|(line, raw)| condition(&raw, optional, symbols, source, section, line))
+                    .transpose()?,
+                mask: images::image_ref(fields, "Mask", images_map, source, section)?,
+                content_insets,
+            })
+        }
         "Overlay" => Widget::Overlay(Overlay {
             modal: boolean(fields, source, section, "Modal", false)?,
             close_on_escape: boolean(fields, source, section, "Escape", true)?,

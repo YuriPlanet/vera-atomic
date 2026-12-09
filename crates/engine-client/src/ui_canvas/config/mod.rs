@@ -135,13 +135,52 @@ impl CanvasConfig {
                         "invalid FixedScale",
                     ));
                 }
-                let side_layouts: [Option<(usize, String)>; 3] =
-                    std::array::from_fn(|i| field(&mut fields, &format!("Side{i}")));
+                let integer_min_viewport = field(&mut fields, "IntegerMinViewport")
+                    .map(|(line, raw)| {
+                        let size: [u32; 2] =
+                            tuple(&raw, source, &section.name, line, "IntegerMinViewport")?;
+                        if scale_mode != ScaleMode::Integer
+                            || size.iter().any(|&v| !(1..=65_535).contains(&v))
+                        {
+                            return Err(fail(
+                                source,
+                                &section.name,
+                                line,
+                                "invalid IntegerMinViewport",
+                            ));
+                        }
+                        Ok(size)
+                    })
+                    .transpose()?;
                 let default_layout = field(&mut fields, "Default");
-                finish(fields, source, &section.name)?;
+                let mut side_layouts = BTreeMap::new();
+                for (key, (line, layout)) in fields {
+                    let side = key.strip_prefix("Side").and_then(|suffix| {
+                        (!suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
+                            .then(|| suffix.parse::<u32>().ok())
+                            .flatten()
+                    });
+                    let Some(side) = side else {
+                        return Err(fail(
+                            source,
+                            &section.name,
+                            line,
+                            format!("unknown field {key}"),
+                        ));
+                    };
+                    if side_layouts.insert(side, (line, layout)).is_some() {
+                        return Err(fail(
+                            source,
+                            &section.name,
+                            line,
+                            format!("duplicate side index {side}"),
+                        ));
+                    }
+                }
                 selection = Some((
                     scale_mode,
                     fixed_scale_percent,
+                    integer_min_viewport,
                     side_layouts,
                     default_layout,
                 ));
@@ -301,9 +340,9 @@ impl CanvasConfig {
                 ));
             }
         }
-        let (scale_mode, fixed_scale_percent, side_layouts, default_layout) =
+        let (scale_mode, fixed_scale_percent, integer_min_viewport, side_layouts, default_layout) =
             selection.ok_or_else(|| fail(source, "UiLayouts", 0, "missing UiLayouts"))?;
-        for (line, layout) in side_layouts.iter().flatten().chain(default_layout.iter()) {
+        for (line, layout) in side_layouts.values().chain(default_layout.iter()) {
             if !layouts.contains_key(layout) {
                 return Err(fail(
                     source,
@@ -313,10 +352,13 @@ impl CanvasConfig {
                 ));
             }
         }
-        if default_layout.is_none() && side_layouts.iter().all(Option::is_none) {
+        if default_layout.is_none() && side_layouts.is_empty() {
             return Err(fail(source, "UiLayouts", 0, "no layout selected"));
         }
-        let side_layouts = side_layouts.map(|item| item.map(|(_, name)| name));
+        let side_layouts = side_layouts
+            .into_iter()
+            .map(|(side, (_, name))| (side, name))
+            .collect();
         let default_layout = default_layout.map(|(_, name)| name);
         let result = CanvasConfig {
             source: source.to_owned(),
@@ -328,6 +370,7 @@ impl CanvasConfig {
             default_layout,
             scale_mode,
             fixed_scale_percent,
+            integer_min_viewport,
         };
         validate::run(
             &result,

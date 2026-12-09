@@ -1,9 +1,14 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::groups::{GroupAction, group_action, group_matches_selection};
+use super::groups::{GroupAction, group_action, group_button_action, group_matches_selection};
 use super::*;
 use std::time::{Duration, Instant};
+
+fn valid_group_member(sim: &engine_sim::Sim, handle: Handle) -> bool {
+    EntityId::from_wire(handle.0)
+        .is_some_and(|id| sim.owner(id) == Some(LOCAL_HOUSE) && sim.position(id).is_some())
+}
 
 impl super::super::App {
     fn on_tactical_screen(&self, camera: &Camera, entity: &engine_render_proto::Entity) -> bool {
@@ -91,18 +96,75 @@ impl super::super::App {
         }
     }
 
+    fn apply_group_action(&mut self, group: usize, action: GroupAction, button: bool) {
+        self.controls.last_type = None;
+        let previous_selection = self.selected.clone();
+        let sim = self.session.host.sim();
+        let rules = self.session.host.rules();
+        if !matches!(action, GroupAction::Assign | GroupAction::Clear) {
+            self.tactical_mode = None;
+        }
+        if !(button && action == GroupAction::Center) {
+            self.groups.apply(
+                group,
+                action,
+                &mut self.selected,
+                |handle| valid_group_member(sim, handle),
+                |handle| {
+                    EntityId::from_wire(handle.0)
+                        .and_then(|id| sim.template(id))
+                        .and_then(|id| rules.templates().get(id.0 as usize))
+                        .is_some_and(|def| def.locomotor.is_some())
+                },
+            );
+        }
+        if self.selected != previous_selection && !self.selected.is_empty() {
+            self.queue_selection_voice();
+        }
+        if action == GroupAction::Center {
+            let (sum, count) = self
+                .frame
+                .entities
+                .iter()
+                .filter(|entity| {
+                    if button {
+                        self.groups.groups[group].contains(&entity.handle)
+                    } else {
+                        self.selected.contains(&entity.handle)
+                    }
+                })
+                .fold(([0.0, 0.0], 0_u32), |(sum, n), entity| {
+                    let p = crate::project_entity(entity);
+                    ([sum[0] + p[0], sum[1] + p[1]], n + 1)
+                });
+            if count != 0 {
+                self.center_tactical([sum[0] / count as f32, sum[1] / count as f32]);
+            }
+        }
+    }
+
+    pub(crate) fn group_button(&mut self, group: usize, right: bool) {
+        let sim = self.session.host.sim();
+        let Some(members) = self.groups.groups.get_mut(group) else {
+            return;
+        };
+        let action = group_button_action(
+            members,
+            &self.selected,
+            |handle| valid_group_member(sim, handle),
+            right,
+        );
+        self.apply_group_action(group, action, true);
+    }
+
     pub(crate) fn key(&mut self, code: WindowKey) {
         if let WindowKey::Group(group) = code {
             self.controls.last_type = None;
-            let previous_selection = self.selected.clone();
             let sim = self.session.host.sim();
-            let rules = self.session.host.rules();
             let now = Instant::now();
             let same_selection =
                 group_matches_selection(&mut self.groups.groups[group], &self.selected, |handle| {
-                    EntityId::from_wire(handle.0).is_some_and(|id| {
-                        sim.owner(id) == Some(LOCAL_HOUSE) && sim.position(id).is_some()
-                    })
+                    valid_group_member(sim, handle)
                 });
             let repeat = self.last_group.is_some_and(|(last, at)| {
                 last == group && now.duration_since(at) < Duration::from_millis(800)
@@ -113,42 +175,7 @@ impl super::super::App {
             if action == GroupAction::Recall {
                 self.last_group = Some((group, now));
             }
-            if action != GroupAction::Assign {
-                self.tactical_mode = None;
-            }
-            self.groups.apply(
-                group,
-                action,
-                &mut self.selected,
-                |handle| {
-                    EntityId::from_wire(handle.0).is_some_and(|id| {
-                        sim.owner(id) == Some(LOCAL_HOUSE) && sim.position(id).is_some()
-                    })
-                },
-                |handle| {
-                    EntityId::from_wire(handle.0)
-                        .and_then(|id| sim.template(id))
-                        .and_then(|id| rules.templates().get(id.0 as usize))
-                        .is_some_and(|def| def.locomotor.is_some())
-                },
-            );
-            if self.selected != previous_selection && !self.selected.is_empty() {
-                self.queue_selection_voice();
-            }
-            if action == GroupAction::Center {
-                let (sum, count) = self
-                    .frame
-                    .entities
-                    .iter()
-                    .filter(|entity| self.selected.contains(&entity.handle))
-                    .fold(([0.0, 0.0], 0_u32), |(sum, n), entity| {
-                        let p = crate::project_entity(entity);
-                        ([sum[0] + p[0], sum[1] + p[1]], n + 1)
-                    });
-                if count != 0 {
-                    self.center_tactical([sum[0] / count as f32, sum[1] / count as f32]);
-                }
-            }
+            self.apply_group_action(group, action, false);
             return;
         }
         if !command_key_allowed(code, self.control, self.shift, self.alt) {
@@ -261,6 +288,18 @@ impl super::super::App {
                 };
                 if let Some(sidebar) = &mut self.sidebar
                     && sidebar.preview.is_none()
+                    && sidebar
+                        .panel_info()
+                        .iter()
+                        .find(|panel| panel.tactical_tab == Some(tab))
+                        .is_some_and(|panel| {
+                            sidebar.panel_selectable_now(
+                                panel,
+                                &self.session.host,
+                                &self.frame,
+                                &self.selected,
+                            )
+                        })
                 {
                     sidebar.select_tactical_tab(tab);
                 }

@@ -50,13 +50,13 @@ $retail = @(
     'retail_shroud_and_fog_masks_decode_through_visual_assets',
     'sandbox_fixed_camera_visual_states',
     'sandbox_shadow_sources_resolve_without_copying_assets',
-    'retail_anytown_complete_match_with_gpu_profile', 'retail_classic_skirmish_effect_image',
+    'retail_anytown_complete_match_with_gpu_profile', 'retail_classic_skirmish_effect_image', 'retail_skirmish_pack_canvas_countries',
     'anytown_mineral_sources_have_one_body_and_one_shadow', 'retail_units_render_in_anytown',
     'classic_retail_resources_and_cameo_assets_decode_headlessly',
     'oil_demo_visual_assets_decode_from_the_supplied_installation',
     'actual_anytown_preserves_mapped_deposits_and_scenery', 'retail_anytown_raw_records',
     'retail_anytown_art_and_anchors', 'retail_anytown_ramp_overlap_matches_picking',
-    'owned_retail_audio_decodes_without_opening_a_device', 'sandbox_declared_audio_decodes_without_opening_a_device', 'retail_samples_decode_from_the_retail_asset_stack', 'synthetic_and_retail_scenario_terrain_are_identical', 'sandbox_map_gpu_depth_agrees_with_sprite_picking'
+    'owned_retail_audio_decodes_without_opening_a_device', 'sandbox_declared_audio_decodes_without_opening_a_device', 'skirmish_pack_audio_decodes_without_opening_a_device', 'skirmish_pack_loads_retail_visuals_when_assets_available', 'retail_samples_decode_from_the_retail_asset_stack', 'synthetic_and_retail_scenario_terrain_are_identical', 'sandbox_map_gpu_depth_agrees_with_sprite_picking'
 )
 $font = @('cjk_font_rasterizes_distinct_characters')
 $scale = @('full_world_transform_reuses_storage_and_external_id_slots')

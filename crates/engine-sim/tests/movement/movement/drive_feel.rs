@@ -3,7 +3,7 @@
 
 use super::{coord, map, position};
 use engine_map::{StaticMap, TerrainCell};
-use engine_schema::{IniLayer, compile_layers};
+use engine_schema::{IniLayer, RuleSources, compile_layers};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Sim};
 use std::sync::Arc;
 
@@ -30,11 +30,11 @@ fn setup_with_overlay(
     terrain: Arc<StaticMap>,
     start: (i32, i32),
 ) -> (Sim, EntityId, engine_schema::LocomotorDef) {
-    let compiled = compile_layers(&[
-        IniLayer {
-            name: "skirmish-pack.ini",
-            text: include_str!("../../../../engine-client/scenarios/skirmish-pack/rules.ini"),
-        },
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine-client/scenarios/skirmish-pack/rules.ini");
+    let sources = RuleSources::read(&path).unwrap();
+    let mut layers: Vec<_> = sources.layers().collect();
+    layers.extend([
         IniLayer {
             name: "drive-feel-profile.ini",
             // Preserve the original 0.06-cell/frame physical profile under
@@ -45,8 +45,8 @@ fn setup_with_overlay(
             name: "drive-feel-overlay.ini",
             text: overlay,
         },
-    ])
-    .unwrap();
+    ]);
+    let compiled = compile_layers(&layers).unwrap();
     let template = compiled.symbols.template("HTNK").unwrap();
     let locomotor_id = compiled.rules.entities[template.0 as usize]
         .locomotor

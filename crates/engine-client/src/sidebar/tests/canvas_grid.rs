@@ -224,3 +224,123 @@ fn skinned_cameo_fills_slot_and_missing_art_keeps_vector_fallback() {
             .any(|draw| matches!(draw, SidebarDraw::Cameo { .. }))
     );
 }
+
+#[test]
+fn full_cameo_preserves_observed_production_status() {
+    use crate::sidebar::{Cameo, SidebarDraw};
+    use engine_render_proto::ui::{ButtonValue, ProductionOrder, ProductionPhase, Progress};
+    use std::sync::Arc;
+
+    let c = compiled(HOUSE);
+    let ui = HOUSE_UI.replace("Label=Build", "Label=Build\nCameo=test.shp");
+    let config = SidebarConfig::compile("ui", &ui, &c.rules, &c.symbols).unwrap();
+    let mut sidebar = Sidebar::new(config);
+    sidebar.cameos.insert(
+        "test.shp".into(),
+        Arc::new(Cameo::new(
+            60,
+            48,
+            0,
+            0,
+            vec![255; 60 * 48 * 4],
+            vec![0.0; 60 * 48],
+        )),
+    );
+    let request = sidebar.ui_request(HouseId(0), &[], None).unwrap();
+    let build = c.symbols.ability("BuildPlan").unwrap();
+    let caster = Handle((1_u64 << 32) | 7);
+    let candidates = [(caster, build.0)];
+    let mut packet = packet(&c, &request, vec![]);
+    packet.queues.push(ProductionQueue {
+        key: QueueKey::House {
+            manager: request.house_managers[0].0,
+        },
+        capacity: 2,
+        orders: vec![ProductionOrder {
+            id: 9,
+            ability: build.0,
+            held: false,
+            waiting_for_funds: false,
+            progress: Some(Progress {
+                whole: 15,
+                fraction_q32: 0,
+                total: 30,
+            }),
+            phase: ProductionPhase::Charging,
+            assigned: Some(true),
+        }],
+    });
+    let slots = [PlacedSlot {
+        index: 0,
+        rect: [20.0, 30.0, 80.0, 78.0],
+        clip: [20.0, 30.0, 80.0, 78.0],
+    }];
+    let mut scroll = 0;
+    let mut view = GridView {
+        panel: sidebar.active_panel(),
+        observer: HouseId(0),
+        focus: None,
+        button_context: request.button_context,
+        bounds: [0.0, 0.0, 100.0, 100.0],
+        viewport: [800, 600],
+        slots: &slots,
+        columns: 1,
+        visible_rows: 1,
+        scroll_rows: &mut scroll,
+        house_abilities: &candidates,
+        pending_blueprints: &[],
+        background: false,
+    };
+    let has_text = |draws: &[SidebarDraw], expected: &str| {
+        draws
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == expected))
+    };
+    let order = packet.queues[0].orders.pop().unwrap();
+    let idle = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(idle.grid_visuals[0].overlay_draws.is_empty());
+    assert!(has_text(&idle.tooltip([25.0, 35.0]), "0/2"));
+    view.background = true;
+    let idle_card = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(has_text(&idle_card.draws, "0/2"));
+    view.background = false;
+    packet.queues[0].orders.push(ProductionOrder {
+        ability: u32::MAX,
+        ..order
+    });
+    let other = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(other.grid_visuals[0].overlay_draws.is_empty());
+    packet.queues[0].orders[0] = order;
+    let running = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(
+        running
+            .draws
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Cameo { rect, .. } if *rect == slots[0].rect))
+    );
+    let visual = &running.grid_visuals[0];
+    assert_eq!(visual.progress, Some(0.5));
+    assert!(has_text(&visual.overlay_draws, "BUILDING"));
+    assert!(has_text(&visual.overlay_draws, "1/2"));
+    assert!(visual.overlay_draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && rect[2] - rect[0] == 27.0)));
+
+    packet.queues[0].orders[0].held = true;
+    let held = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(held.grid_visuals[0].held);
+    assert!(has_text(&held.grid_visuals[0].overlay_draws, "ON HOLD"));
+    assert!(has_text(&held.grid_visuals[0].overlay_draws, "1/2"));
+
+    packet.queues[0].orders[0].held = false;
+    packet.buttons[0].value = ButtonValue::Known {
+        visible: true,
+        enabled: false,
+    };
+    let disabled = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(!disabled.grid_visuals[0].enabled);
+    assert!(disabled.grid_visuals[0].overlay_draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *rect == slots[0].rect && *color == [0.0, 0.0, 0.0, 0.55])));
+
+    sidebar.set_ready_blueprints(vec![(build, Handle((2_u64 << 32) | 8), None)]);
+    let ready = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(ready.grid_visuals[0].ready);
+    assert!(has_text(&ready.grid_visuals[0].overlay_draws, "READY"));
+}

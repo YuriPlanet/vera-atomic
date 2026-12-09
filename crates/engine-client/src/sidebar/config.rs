@@ -43,6 +43,7 @@ pub(super) struct Panel {
     pub context: PanelContext,
     pub label: String,
     pub tactical_tab: Option<TacticalTab>,
+    pub require_items: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -343,6 +344,34 @@ impl SidebarConfig {
                     Ok(tab)
                 })
                 .transpose()?;
+            let require_items = match fields.remove("RequireItems") {
+                None => false,
+                Some((_, value))
+                    if value.eq_ignore_ascii_case("yes")
+                        || value.eq_ignore_ascii_case("true")
+                        || value == "1" =>
+                {
+                    true
+                }
+                Some((_, value))
+                    if value.eq_ignore_ascii_case("no")
+                        || value.eq_ignore_ascii_case("false")
+                        || value == "0" =>
+                {
+                    false
+                }
+                Some((at, _)) => {
+                    return Err(err(source, &section, at, "RequireItems must be yes or no"));
+                }
+            };
+            if require_items && (context != PanelContext::House || tactical_tab.is_none()) {
+                return Err(err(
+                    source,
+                    &section,
+                    line,
+                    "RequireItems requires House context and TacticalTab",
+                ));
+            }
             let label = label(&mut fields, source, &section, line, strings)?;
             no_fields(fields, source, &section)?;
             panel_names.insert(local.to_owned(), panels.len());
@@ -352,6 +381,7 @@ impl SidebarConfig {
                 context,
                 label,
                 tactical_tab,
+                require_items,
             });
         }
         let mut buttons = Vec::new();

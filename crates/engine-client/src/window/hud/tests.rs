@@ -99,6 +99,67 @@ fn id(state: &CanvasState, name: &str) -> NodeId {
         .id
 }
 
+#[test]
+fn group_commands_are_validated_from_ini() {
+    let rules = compile_ini("canvas-state-rules.ini", RULES).unwrap();
+    for (name, valid) in [
+        ("Group1", true),
+        ("Group2", true),
+        ("Group0", true),
+        ("Group10", false),
+    ] {
+        let text = format!(
+            "[UiLayouts]\nDefault=Main\n[UiLayout:Main]\nRoots=Group\n[UiWidget:Group]\nType=Button\nAction=CommandAction({name})\nW=30\nH=30\n"
+        );
+        let config = CanvasConfig::compile("group.ini", &text, &rules.symbols).unwrap();
+        assert_eq!(
+            CanvasState::new(config, CanvasAssets::default()).is_ok(),
+            valid,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn skirmish_pack_group_buttons_compile_and_are_hittable() {
+    use crate::ui_canvas::{Action, Widget, layout::CanvasLayout};
+    use engine_schema::{RuleSources, compile_layers};
+    use std::path::PathBuf;
+
+    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let rules = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let source = std::fs::read_to_string(pack.join("ui-layout.ini")).unwrap();
+    let config = CanvasConfig::compile("ui-layout.ini", &source, &rules.symbols).unwrap();
+    CanvasState::new(config.clone(), CanvasAssets::default()).unwrap();
+    for side in [0, 5] {
+        let layout = CanvasLayout::resolve_filtered(&config, [1160, 620], side, |id| {
+            !matches!(&config.node(id).unwrap().widget, Widget::Overlay(overlay) if !overlay.initially_open)
+        }).unwrap();
+        for name in ["Group1", "Group2"] {
+            let matches: Vec<_> = layout.nodes.iter().filter(|placed| {
+                let [left, top, right, bottom] = placed.rect;
+                let [clip_left, clip_top, clip_right, clip_bottom] = placed.clip;
+                right.min(clip_right) > left.max(clip_left)
+                    && bottom.min(clip_bottom) > top.max(clip_top)
+                    && matches!(&config.node(placed.id).unwrap().widget,
+                        Widget::Button(button) if button.action == Action::CommandAction(name.into()))
+            }).collect();
+            assert_eq!(matches.len(), 1, "side {side} must have one visible {name}");
+            let placed = matches[0];
+            let rect = placed.rect;
+            let center = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+            assert_eq!(
+                layout.hit(center, |id| matches!(
+                    config.node(id).unwrap().widget,
+                    Widget::Button(_)
+                )),
+                Some(placed.id)
+            );
+        }
+    }
+}
+
 fn visible(state: &CanvasState, id: NodeId) -> bool {
     state
         .layout
@@ -503,6 +564,51 @@ fn dropped_candidate_keeps_last_presented_hit_until_commit_or_invalidation() {
     );
     state.invalidate_presented();
     assert_eq!(state.presented_hit([10.0, 10.0]), None);
+}
+
+#[test]
+fn minimap_mask_follows_radar_availability() {
+    use crate::{
+        Camera,
+        sidebar::SidebarDraw,
+        window::hud::{FrameContext, draw_for_frame},
+        window::minimap::Minimap,
+    };
+    let (host, _, _) = setup();
+    let ini = "[UiLayouts]\nDefault=Main\n[UiLayout:Main]\nRoots=Map\nWidth=800\nHeight=600\n[UiImage:Offline]\nFallbackColor=255,0,255,255\n[UiWidget:Map]\nType=Minimap\nMask=Offline\nW=100\nH=100\n";
+    let config = CanvasConfig::compile("radar-mask.ini", ini, host.symbols()).unwrap();
+    let mut state = CanvasState::new(config, CanvasAssets::default()).unwrap();
+    let mut frame = host.snapshot();
+    let selection = BTreeSet::new();
+    let camera = Camera {
+        center: [0.0, 0.0],
+        size: [800.0, 600.0],
+        zoom: 1.0,
+    };
+    let mut minimap = Minimap::new(host.terrain());
+    for online in [false, true, false] {
+        frame.radar_enabled = online;
+        let draws = draw_for_frame(
+            &mut state,
+            FrameContext {
+                host: &host,
+                frame: &frame,
+                selection: &selection,
+                camera: &camera,
+                sidebar: None,
+                minimap: Some(&mut minimap),
+                visuals: None,
+                cursor: [-1.0, -1.0],
+                fx: 100,
+                eva: 100,
+                side: 0,
+                target: None,
+            },
+        )
+        .unwrap();
+        let has_mask = draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { color, .. } if *color == [1.0, 0.0, 1.0, 1.0]));
+        assert_eq!(has_mask, !online);
+    }
 }
 
 #[test]

@@ -746,12 +746,32 @@ fn closer_triangle_wins_independently_of_submission_order() {
 #[test]
 fn invalid_names_transforms_frames_and_dimensions_fail_before_allocation() {
     let (mut vxl, mut hva, palette) = sample();
+    let body = rasterize(&vxl, &hva, &palette, 0, 0).unwrap();
+    let shadow = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap();
     hva.section_names[0] = "other".into();
+    assert_eq!(rasterize(&vxl, &hva, &palette, 0, 0).unwrap(), body);
+    assert_eq!(
+        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap(),
+        shadow
+    );
+    let (mut another, _, _) = sample();
+    let mut limb = another.limbs.pop().unwrap();
+    limb.name = "turret".into();
+    vxl.limbs.push(limb);
+    vxl.limb_count = 2;
+    hva.section_count = 2;
+    hva.section_names.push("turret".into());
+    hva.transforms.insert(1, hva.transforms[0]);
+    hva.transforms.push(hva.transforms[2]);
     assert_eq!(
         rasterize(&vxl, &hva, &palette, 0, 0),
         Err(VoxelError::SectionMismatch)
     );
-    hva.section_names[0] = "body".into();
+    assert_eq!(
+        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false),
+        Err(VoxelError::SectionMismatch)
+    );
+    let (mut vxl, mut hva, palette) = sample();
     assert_eq!(
         rasterize(&vxl, &hva, &palette, 2, 0),
         Err(VoxelError::InvalidFrame)

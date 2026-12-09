@@ -171,20 +171,24 @@ Sound=TankFire
 
 窗口通过 `--ui-layout` 加载声明式画布（内置两套开箱预设：[现代矢量预设](../../crates/engine-client/src/window/hud/ui-modern-default.ini) 与 [YR 经典美术预设](../../crates/engine-client/src/window/hud/ui-yr-classic.ini)）：
 
-- **布局入口 `[UiLayouts]`**：`Default`、`Side0` / `Side1` / `Side2`（按阵营切布局）、`ScaleMode=Fit|Integer|Fixed`、`FixedScale`（百分比）。
+- **布局入口 `[UiLayouts]`**：`Side<N>` 以非负 32 位整数索引选择本地玩家布局，未配置的索引用 `Default`。CnCNet 传入国家编号，示例包以 `Side5` 至 `Side8` 选择苏联布局。`ScaleMode=Fit|Integer|Fixed` 与 `FixedScale`（百分比）控制缩放。整数模式可配置 `IntegerMinViewport=宽,高`，较小窗口使用适配该尺寸的倍率，其他窗口保持整数缩放。
 - **节点树**：`[UiLayout:名]`（`Roots`、`Width`、`Height`）组合 `[UiRegion]`、`[UiContainer]`、`[UiWidget]`；`Type=Tactical` 为战术地图视口。
 - **几何与流式排版**：`X`、`Y`、`W`、`H`（可填 `Fill`）、`Dock`、`Anchor`、`Flow`、`FlowColumns`、`Gap`、`Padding`、`Clip`、`Floating`、`Z`、`AfterGrid` / `AfterGridReserve`。
 - **交互控件与图像**：
   - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。
-  - `CounterText`（`Value=MatchTime|Counter(名)`、`Format` 含 `{value}`）、`CounterBar`、`PanelTabs`、`Minimap`（`DisabledWhen=Condition(名)`）、`Overlay`、`Slider`（`Target=FxVolume|EvaVolume`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`）。
+  - `CounterText`（`Value=MatchTime|Counter(名)`、`Format` 含 `{value}`）、`CounterBar`、`PanelTabs`、`Minimap`、`Overlay`、`Slider`（`Target=FxVolume|EvaVolume`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`）。
+  - `Minimap` 支持 `DisabledWhen=Condition(名)`。禁用或离线时，`Mask` 在组件外框绘制。可选 `ContentInsets=左,上,右,下` 按逻辑像素缩进在线小地图的绘制和拖动范围，默认四边为 `0`。缩进耗尽内容区时，小地图没有可拖动区域。
   - `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileY|NineSlice`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
 
 只读参考 `vera-mod-base: src/app/presentation/sidebar_render.rs`、`src/ui/sidebar/sidebar_view.rs`、`src/app/presentation/layout_parts.rs`、`src/app/presentation/sidebar_gadgets.rs`、`src/ui/sidebar/frame.rs` 和 `src/render/batch.rs`：侧栏坐标用于绘制与命中，实例 alpha 控制不透明度；页签、滚动、网格与交互由表现层组织。Atomic 自动回归检查分组、具名网格、页签切换、缺失名称诊断和重载后的选中面板。
+
+离线雷达只读参考 `vera-mod-base: src/render/sidebar_chrome.rs`、`src/render/radar/anim.rs` 和 `src/app/presentation/render/build_instances.rs`：普通雷达离线使用阵营素材第 0 帧，在线使用第 32 帧。Atomic 的验收范围是切换时显示或移除离线图像，及无素材回退；不包含开关动画的逐帧还原。
 
 ### 侧栏 `sidebar.ini`（`--sidebar`）
 - `[Sidebar]`：`Width`、`TabHeight`、`Columns`、`Gap`、`RowHeight`、`Font`（也可用 `VERA_UI_FONT` 环境变量覆盖）。
 - `[PowerMeter]`：`SupplyCounter`、`DemandCounter`；`[Resource:名]`：`Counter`、`Label`/`LabelKey`。
 - `[Panel:名]`：`Context=House|Entity`、`TacticalTab=Structure|Defense|Infantry|Unit`。画布的具名网格和 `SwitchPanel(名)` 引用这里的名称；面板分组由客户端维护，规则中的 `[UiButton:名]` 仍提供排序和显隐/启用条件。
+- 带 `TacticalTab` 的 House 生产面板可选 `RequireItems=yes`。没有可见项目、关联订单或待放蓝图时，该页签禁用。配置画布按钮的 `DisabledFrame` 可为此状态指定贴图帧。
 - `[Button:名]`：`Panel`、`RuleButton`、`Ability`、`Action=RequestAbility|PreviewBlueprint`、`TacticalAction=Deploy|Repair|Sell`、`Cameo`（读取 `cameo.pal` 60×48 图标）、`TimerStatus`、`Label`/`LabelKey`。左键排队/恢复，**`Shift+左键`** 批量排队（最多 5 次），**右键**暂停进行中订单、**再右键**取消退款。
 
 ---

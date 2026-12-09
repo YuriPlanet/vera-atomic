@@ -109,6 +109,8 @@ pub struct GridVisual {
     pub waiting_for_funds: bool,
     pub ready: bool,
     pub enabled: bool,
+    /// Overlay primitives derived from the same observation, drawn after the clock.
+    pub overlay_draws: Vec<SidebarDraw>,
 }
 
 #[derive(Clone, Copy)]

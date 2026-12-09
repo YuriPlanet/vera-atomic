@@ -23,8 +23,8 @@ pub use groups::ControlGroups;
 #[cfg(test)]
 use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
-pub(super) use hotkeys::action_named;
 pub(super) use hotkeys::{Action, WindowKey};
+pub(super) use hotkeys::{action_named, command_named};
 pub use overlay::{
     append_context_cursor, append_formation_preview, append_order_flash, append_rally_points,
     append_shortcuts,

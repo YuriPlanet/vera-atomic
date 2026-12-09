@@ -191,6 +191,51 @@ fn groups_prune_stale_and_foreign_handles_on_recall() {
     groups.apply(0, GroupAction::Recall, &mut selected, |_| true, |_| true);
     assert_eq!(selected, BTreeSet::from([Handle(2)]));
 }
+
+#[test]
+fn group_buttons_assign_recall_center_and_clear_valid_members() {
+    use super::groups::group_button_action;
+    let mut groups = ControlGroups::default();
+    let mut selected = BTreeSet::from([Handle(1), Handle(2), Handle(3)]);
+    let valid = |id| id != Handle(3);
+    let action = group_button_action(&mut groups.groups[0], &selected, valid, false);
+    assert_eq!(action, GroupAction::Assign);
+    groups.apply(0, action, &mut selected, valid, |_| true);
+    assert_eq!(groups.groups[0], BTreeSet::from([Handle(1), Handle(2)]));
+    assert_eq!(
+        group_button_action(&mut groups.groups[0], &selected, valid, false),
+        GroupAction::Center
+    );
+    selected = BTreeSet::from([Handle(1)]);
+    let action = group_button_action(&mut groups.groups[0], &selected, valid, false);
+    assert_eq!(action, GroupAction::Recall);
+    groups.apply(0, action, &mut selected, valid, |_| true);
+    assert_eq!(selected, BTreeSet::from([Handle(1), Handle(2)]));
+    let action = group_button_action(&mut groups.groups[0], &selected, valid, true);
+    assert_eq!(action, GroupAction::Clear);
+    groups.apply(0, action, &mut selected, valid, |_| true);
+    assert!(groups.groups[0].is_empty());
+    assert_eq!(selected, BTreeSet::from([Handle(1), Handle(2)]));
+    groups.groups[0].insert(Handle(3));
+    assert_eq!(
+        group_button_action(&mut groups.groups[0], &selected, valid, false),
+        GroupAction::Assign
+    );
+}
+
+#[test]
+fn group_command_names_use_digit_key_indices_and_reject_invalid_slots() {
+    for digit in 0..=9 {
+        let expected = if digit == 0 { 9 } else { digit - 1 };
+        assert_eq!(
+            command_named(&format!("Group{digit}")),
+            Some(WindowKey::Group(expected))
+        );
+    }
+    for bad in ["Group", "Group10", "Group01", "Group-1", "Groupé", "Other1"] {
+        assert_eq!(command_named(bad), None, "{bad}");
+    }
+}
 #[test]
 fn empty_targeted_group_never_emits_a_command() {
     assert!(

@@ -309,7 +309,25 @@ mod tests {
         let mut resources = Vec::new();
         sim.visit_tile_resources(|r| resources.push(r.amount));
         assert_eq!(resources.len(), 2);
-        assert_eq!(sim.entities().count(), 9);
+        for name in ["AMCV", "GTNK", "GI"] {
+            let template = session.host.symbols().template(name).unwrap();
+            for house in [HouseId(0), HouseId(1)] {
+                assert!(
+                    sim.entities()
+                        .any(|entity| sim.template(entity) == Some(template)
+                            && sim.owner(entity) == Some(house)),
+                    "{name} for {house:?}"
+                );
+            }
+        }
+        for name in ["MapGAWALL", "TREE01"] {
+            let template = session.host.symbols().template(name).unwrap();
+            assert!(
+                sim.entities()
+                    .any(|entity| sim.template(entity) == Some(template)),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -350,7 +368,7 @@ mod tests {
         let session = ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
         assert_eq!(session.waypoints()[0], (1, 1));
         let sim = session.host.sim();
-        let template = session.host.symbols().template("HTNK").unwrap();
+        let template = session.host.symbols().template("GTNK").unwrap();
         let unit = sim
             .entities()
             .find(|&entity| sim.template(entity) == Some(template))
@@ -383,7 +401,7 @@ mod tests {
         );
         let session = ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
         let sim = session.host.sim();
-        let template = session.host.symbols().template("HTNK").unwrap();
+        let template = session.host.symbols().template("GTNK").unwrap();
         let unit = sim
             .entities()
             .find(|&entity| sim.template(entity) == Some(template))

@@ -1,0 +1,90 @@
+# 盟军与苏联遭遇战包数值核对
+
+`skirmish-pack` 是以 Atomic 原生 INI 编写的盟苏基础遭遇战包。建造与生产使用技能及队列，经济、电力、占领、战争迷雾和雷达使用已有规则。通过 CnCNet `-SPAWN` 启动，`0..4` 使用盟军、`5..8` 使用苏联，其他编号使用盟军开局。 [规则入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini) · [开局与地图绑定](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini)
+
+只读核对 Steam 安装内 YR 1.001 的 `expandmd01.mix` 中 `rulesmd.ini`、`soundmd.ini`，以及 `ra2md.mix/localmd.mix` 中 `artmd.ini`、`evamd.ini`。对照 `vera-mod-base` `2b49b6823` 的国家选择、规则换算和资产投影。遭遇战包运行时读取本包 INI；零售档案用于解析二进制资产和地图的既有外围适配。
+
+## 单位、建筑与工时
+
+费用、血量、护甲和视野来自注册段，建筑尺寸来自 `artmd.ini` 的 `Foundation`。灰熊沿用包内 `GTNK` 名称，对照原版 `[MTNK] Image=GTNK`；`GI` 对照 `[E1] Image=GI`，苏联工程师对照 `[SENGINEER] Image=ENGINEER`。Atomic 的 `Speed` 每点为每帧 1/64 格，地面 `TurnRate` 每点为每帧 1/256 圈。步兵原版注册段未填 `ROT`。 [移动器刻度](../manual/03-movement-and-map.md#locomotor-scales)
+
+工时以 15 TPS 的逻辑时钟取整。原版基础系数为 `[General] BuildSpeed=.7` × 900 帧/分钟 ÷ 1000，应用显式类型倍率与围墙倍率 3。对照 `vera-mod-base/src/sim/production/factory.rs` 的 `type_base_build_time` 和 `time_to_build`；Atomic 队列按完整逻辑帧计时。
+
+| 单位（Atomic / YR） | 费用 | 血量 | 护甲 | 视野 | Speed / ROT | 基础工时（帧） |
+| --- | ---: | ---: | --- | ---: | --- | ---: |
+| GI / E1 | 200 | 125 | None | 5 | 4 / — | 126 |
+| E2 | 100 | 125 | Flak | 5 | 4 / — | 63 |
+| ENGINEER / ENGINEER、SENGINEER | 500 | 75 | None | 4 | 4 / — | 315 |
+| GTNK / MTNK | 700 | 300 | Heavy | 8 | 7 / 5 | 661 |
+| HTNK | 900 | 400 | Heavy | 8 | 6 / 5 | 737 |
+| FV | 600 | 200 | Light | 8 | 10 / 5 | 378 |
+| HTK | 500 | 180 | Heavy | 8 | 8 / 5 | 315 |
+| CMIN、HARV | 1400 | 1000 | Medium | 4 | 4 / 5 | 882 |
+| AMCV、SMCV | 3000 | 1000 | Heavy | 6 | 4 / 5 | 1890 |
+
+| 建筑 | 费用 | 血量 | 护甲 | 视野 | 电力 | 占地 | 基础工时（帧） |
+| --- | ---: | ---: | --- | ---: | ---: | --- | ---: |
+| GACNST、NACNST | 3000 | 1000 | Concrete | 8 | 0 | 4×4 | 基地车部署 |
+| GAPOWR | 800 | 750 | Wood | 4 | +200 | 2×2 | 504 |
+| NAPOWR | 600 | 750 | Wood | 4 | +150 | 3×2 | 378 |
+| GAREFN、NAREFN | 2000 | 1000 | Wood | 6 | −50 | 4×3 | 1260 |
+| GAPILE | 500 | 500 | Steel | 5 | −10 | 3×2 | 315 |
+| NAHAND | 500 | 500 | Steel | 6 | −10 | 2×2 | 315 |
+| GAWEAP、NAWEAP | 2000 | 1000 | Wood | 4 | −25 | 5×3 | 1260 |
+| GAAIRC | 1000 | 600 | Steel | 5 | −50 | 3×2 | 630 |
+| NARADR | 1000 | 1000 | Wood | 10 | −50 | 2×2 | 630 |
+| GAPILL、NALASR | 500 | 400 | Steel | 7 | 0 | 1×1 | 315 |
+| GAWALL、NAWALL | 100 | 300 | Concrete | 1 | 0 | 1×1 | 189 |
+| CAOILD | — | 1000 | Steel | 6 | 0 | 2×2 | 地图放置 |
+
+矿车容量分别为 20 和 40，普通矿每份 25、宝石每份 50。矿厂放置后免费出对应矿车。中立油井首次占领奖励 1000，之后每 100 逻辑帧收入 20。参考 `src/sim/miner/miner_system.rs` 的采矿阶段和 `src/sim/credit_income.rs` 的占领收入。Atomic 使用地面 `RouteCycle` 往返，矿格每 2 帧脉冲采集，到站结算。两类矿各用独立载荷计数器，出生自动采普通矿，宝石由玩家指定。地图矿格统一以 12 份导入，矿车耗尽当前格便返场，因此零售地图的单次载荷最多 12。当前也未模拟矿格再生和扩散。原版首刀 19 帧与卸货等待 15 帧由采集循环近似。
+
+低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
+
+## 武器与弹头
+
+| 原版武器 | 使用者 | 伤害 | ROF（帧） | 射程（格） | 弹头 | 原版弹体 / Speed |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| M60 | GI | 15 | 20 | 4 | SA | InvisibleLow / 100 |
+| Para | GI 部署 | 25 | 15 | 5 | SSA | InvisibleLow / 100 |
+| M1Carbine | E2 | 15 | 25 | 4 | SA | InvisibleLow / 100 |
+| 105mm | GTNK | 65 | 60 | 5 | AP | Cannon / 40 |
+| 120mm | HTNK | 90 | 65 | 5.75 | AP | Cannon / 40 |
+| HoverMissile | FV | 25×2 | 50 | 6 | HE | AAHeatSeeker2 / 40 |
+| FlakTrackGun | HTK 对地 | 25 | 25 | 5 | FlakTWH | FlakTProj / 50 |
+| FlakTrackAAGun | HTK 对空 | 35 | 25 | 10 | FlakWH | FlakProj / 100 |
+| Vulcan2 | GAPILL | 50 | 26 | 5.5 | SA | InvisibleLow / 100 |
+| Vulcan | NALASR | 50 | 26 | 5.5 | SA | InvisibleLow / 100 |
+| 20mmRapid | HARV | 30 | 20 | 5.5 | HARVWH | InvisibleLow / 100 |
+
+`Verses` 各列均为百分比，顺序为 None、Flak、Plate、Light、Medium、Heavy、Wood、Steel、Concrete、Special1、Special2。
+
+| 弹头 | None | Flak | Plate | Light | Medium | Heavy | Wood | Steel | Concrete | Special1 | Special2 | 半径（格） | 外沿倍率 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SA | 100 | 80 | 80 | 50 | 25 | 25 | 75 | 50 | 25 | 100 | 100 | — | — |
+| SSA | 100 | 100 | 100 | 60 | 40 | 40 | 75 | 50 | 25 | 100 | 100 | — | — |
+| HARVWH | 100 | 80 | 70 | 50 | 20 | 20 | 20 | 15 | 10 | 400 | 100 | — | — |
+| AP | 25 | 25 | 15 | 75 | 100 | 100 | 65 | 45 | 60 | 60 | 100 | 0.3 | 0.5 |
+| HE | 100 | 100 | 100 | 70 | 70 | 35 | 75 | 40 | 20 | 80 | 100 | 0.5 | 0.5 |
+| FlakTWH | 150 | 125 | 100 | 60 | 10 | 10 | 30 | 20 | 10 | 100 | 100 | 1 | 1 |
+| FlakWH | 150 | 80 | 50 | 100 | 100 | 20 | 0 | 0 | 0 | 100 | 100 | 1 | 0.1 |
+
+炮弹按原版 `ReadSpeed` 换算初速度，使用 Atomic 固定矢量运动和范围衰减。导弹使用制导运动，M60 和 Vulcan 等即击武器使用固定 ROF。FV 双发使用固定 4 帧间隔。此包的弹道、落点、范围采样、部署切换和损毁表现遵循 Atomic 原语。GI 部署通过形态变换继承血量比例。
+
+## 局内表现与验收范围
+
+- 侧栏使用四个常驻生产页，生产按钮显示就绪后再进入建筑放置。25 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)
+- SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
+- 基地车重造由战车厂完成，原版还要求对应维修厂。建筑可在合法地格放置，原版 `Adjacent` 范围尚未接入。待放置蓝图在产出位置已有视野，落位后才启用电力、科技与防御武器。本包自修每次花费 2、恢复 8 HP。工程师需先移到目标锚点附近，再显式选目标占领或维修。采矿车使用统一地面卸货，IFV 使用基础武装。`MatchAsset` 清空时判该方战败，墙及油井不计入存活资产。胜方自动结算及电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供这两项逻辑。
+- 两种基地车部署播放有零售来源的建造厂展开。其他建筑落地使用已绑定的建筑主体及附层，方向性机枪动画、建筑展开、阵营 EVA 和体素碎片的完整表现仍有差异。双方工程师共用原版盟军工程师语音；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
+- 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
+
+### `vera20k` 侧栏调用链复核
+
+- 在 `vera20k` 主分支 `41076a0f` 与 `vera-mod-base` `2b49b6823` 核对本地阵营到布局的选择路径。`sidebar_layout_spec` 先选阵营主题和构件尺寸，再应用 `veraui.ini` 与玩家列数。一个阵营可以选择自己的边缘、命令栏位置与额外生产网格。 [主题与布局选择](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_render.rs#L244) · [阵营布局示例](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/docs/examples/veraui.ini)
+- `sidebar_chrome` 解析阵营档案中的雷达、页签和框体纹理。`sidebar_build` 组装生产槽背景、图标、表盘和电力条，输入分派独立处理页签、生产和滚动。上游实验六页还要求选项打开、匹配的美术与横向页签。本遭遇战包的验收范围为四个基础生产分类。 [阵营素材查找](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/render/sidebar_chrome.rs#L133) · [侧栏绘制](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L48) · [侧栏输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/sidebar.rs#L872)
+- `vera20k` 的底部 `CommandBar` 有独立的横向轨道、端盖、槽面和收放按钮。零售遭遇战 `ButtonList` 的顺序为编队一、编队二、同类选择、部署、警戒、规划模式。本包以原生画布接入开合和前五项。编队按钮沿用同一组成员，左键按当前成员和选择赋组、召回或居中，右键清除。规划模式仍是上游与 Atomic 的差异。 [默认槽位](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_command_bar.rs#L325) · [收放与输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/command_bar_input.rs#L170) · [编队命令](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/control_groups.rs#L86)
+- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军或苏联主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，设置与 Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/06-visuals-audio-ui.md#3-纯-ini-局内画布-ui-layoutini-与侧栏-sidebarini)
+- 生产项的科技前置条件决定入栏时机。失去前置后，已接单项目仍可暂停、取消或完成，已完成蓝图仍可放置。新下单按当前前置重新检查，资金不足的已接单项目保留进度。离线雷达徽记使用完整外框，在线地图的绘制与拖动使用同一个缩进后的内容区。 [生产项目成员规则](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/sim/production/construction_options_tests.rs) · [生产视图](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
+- 生产槽按可用窗口高度排满整行。整数缩放下，`640 × 480`、`1160 × 620` 和 `1920 × 1080` 分别可见 `4`、`7` 和 `16` 行。空生产页签保持原位并禁用；当项目出现或仍关联订单、待放蓝图时可切换进入。 [窗口布局源码](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/mod.rs) · [生产页签来源](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
+- 同图截图核对采用零售 `(2) The Alamo`、苏军俄罗斯、`1160 × 620` 和逻辑第 90 帧，分别采集基地车部署后命令栏的展开与收起画面。Atomic 离屏图使用观察者的迷雾。两套程序的启动条件、镜头和局内状态各有差异，像素统计使用固定的 HUD 区域。 [零售截图测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_capture.rs)

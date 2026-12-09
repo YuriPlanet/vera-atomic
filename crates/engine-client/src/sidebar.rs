@@ -7,7 +7,7 @@ mod config;
 pub mod hud_layout;
 mod layout;
 mod panels;
-mod power_meter;
+pub(crate) mod power_meter;
 mod strings;
 
 pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};
@@ -28,6 +28,11 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct UiPanelId(pub u32);
 
 pub type Cameo = crate::sprite::SpriteFrame;
+
+/// Existing production remains operable when its admission visibility changes.
+pub(crate) fn production_visible(rule_visible: bool, existing_production: bool) -> bool {
+    rule_visible || existing_production
+}
 
 pub struct Sidebar {
     config: SidebarConfig,

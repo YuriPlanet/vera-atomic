@@ -1,0 +1,608 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! End-to-end checks of the shipped INI, without test-authored gameplay rules.
+use std::{path::Path, sync::Arc};
+
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_math::SimFixed;
+use engine_schema::{RuleKind, RuleSources, Symbols, TileResourceId, compile_layers};
+use engine_sim::{
+    AbilityTarget, Command, EntityId, FogCell, HouseId, HouseSetup, InitialScene,
+    InitialTileResource, Position, ScopeTarget, Sim,
+};
+
+struct Scenario {
+    sim: Sim,
+    symbols: Symbols,
+}
+
+fn cell(x: i32, y: i32) -> CellCoord {
+    CellCoord { x, y }
+}
+
+fn center(at: CellCoord) -> Position {
+    Position {
+        x: SimFixed::from_bits((i64::from(at.x) << 32) + (1_i64 << 31)),
+        y: SimFixed::from_bits((i64::from(at.y) << 32) + (1_i64 << 31)),
+    }
+}
+
+impl Scenario {
+    fn new(side: u32) -> Self {
+        Self::new_with_resource(side, "OreField")
+    }
+
+    fn new_with_resource(side: u32, resource_name: &str) -> Self {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../engine-client/scenarios/skirmish-pack/rules.ini");
+        let sources = RuleSources::read(&path).unwrap();
+        let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+        let terrain = TerrainCell {
+            ramp: 0,
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        };
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..64)
+                    .flat_map(|y| (0..64).map(move |x| (cell(x, y), terrain)))
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let ore = TileResourceId(
+            compiled
+                .symbols
+                .iter()
+                .find(|symbol| {
+                    symbol.kind == RuleKind::TileResource && symbol.name == resource_name
+                })
+                .unwrap()
+                .id,
+        );
+        let scene = InitialScene {
+            resources: (20..24)
+                .map(|x| InitialTileResource {
+                    cell: cell(x, 9),
+                    resource: ore,
+                    amount: 12,
+                })
+                .collect(),
+            ..InitialScene::default()
+        };
+        let sim = Sim::try_start_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup { side, alliance: 0 },
+                HouseSetup {
+                    side: 1 - side,
+                    alliance: 1,
+                },
+            ],
+            map,
+            &scene,
+            &[],
+        )
+        .unwrap();
+        Self {
+            sim,
+            symbols: compiled.symbols,
+        }
+    }
+
+    fn spawn(&mut self, name: &str, house: u32, at: CellCoord) -> EntityId {
+        let before: Vec<_> = self.sim.entities().collect();
+        self.sim
+            .step(&[Command::Spawn {
+                template: self.symbols.template(name).unwrap(),
+                house: HouseId(house),
+                position: center(at),
+            }])
+            .unwrap();
+        self.sim.entities().find(|id| !before.contains(id)).unwrap()
+    }
+
+    fn find(&self, name: &str, house: u32) -> Option<EntityId> {
+        let template = self.symbols.template(name).unwrap();
+        self.sim.entities().find(|&id| {
+            self.sim.template(id) == Some(template) && self.sim.owner(id) == Some(HouseId(house))
+        })
+    }
+
+    fn request(&mut self, caster: EntityId, name: &str) {
+        self.sim
+            .step(&[Command::RequestAbility {
+                house: HouseId(0),
+                caster,
+                ability: self.symbols.ability(name).unwrap(),
+            }])
+            .unwrap();
+    }
+
+    fn target(&mut self, caster: EntityId, target: AbilityTarget) {
+        let cast = self
+            .sim
+            .cast_sessions(caster)
+            .first()
+            .expect("targeting cast")
+            .id;
+        self.sim
+            .step(&[Command::SelectAbilityTarget {
+                house: HouseId(0),
+                caster,
+                cast,
+                target,
+            }])
+            .unwrap();
+    }
+
+    fn wait_for(&mut self, name: &str, frames: usize) -> EntityId {
+        for _ in 0..frames {
+            if let Some(entity) = self.find(name, 0) {
+                return entity;
+            }
+            self.sim.step(&[]).unwrap();
+        }
+        panic!(
+            "{name} not produced; ability={:?} production={:?} sim={:?}",
+            self.sim.ability_diagnostics(),
+            self.sim.production_diagnostics(),
+            self.sim.diagnostics()
+        );
+    }
+
+    fn build(&mut self, yard: EntityId, name: &str, at: CellCoord) -> EntityId {
+        assert!(self.find(name, 0).is_none());
+        self.request(yard, &format!("Build{name}"));
+        let blueprint = self.wait_for(name, 2500);
+        self.request(blueprint, "PlaceBuilding");
+        self.target(blueprint, AbilityTarget::Cell(at));
+        assert_eq!(
+            self.sim.position(blueprint).unwrap().cell_floor(),
+            at,
+            "{name}"
+        );
+        blueprint
+    }
+
+    fn money(&self, house: u32) -> i64 {
+        self.sim
+            .counter(
+                ScopeTarget::House(HouseId(house)),
+                self.symbols.counter("Money").unwrap(),
+            )
+            .unwrap()
+    }
+}
+
+#[test]
+fn deploying_gi_preserves_its_cell_and_neighboring_infantry_subcell() {
+    let mut s = Scenario::new(0);
+    let at = cell(8, 8);
+    let first = s.spawn("GI", 0, at);
+    let neighbor = s.spawn("GI", 0, at);
+    let first_slot = s.sim.ground_subcell(first).unwrap();
+    let neighbor_slot = s.sim.ground_subcell(neighbor).unwrap();
+    let neighbor_position = s.sim.position(neighbor).unwrap();
+    let neighbor_health = s.sim.health(neighbor);
+    assert_eq!(first_slot.0, at);
+    assert_eq!(neighbor_slot.0, at);
+    assert_ne!(first_slot.1, neighbor_slot.1);
+
+    s.request(first, "GIDeploy");
+    assert!(!s.sim.is_alive(first), "GI deployment did not transform");
+    let deployed = s.find("GI_Deployed", 0).expect("deployed GI");
+    let deployed_slot = s
+        .sim
+        .ground_subcell(deployed)
+        .expect("deployed GI occupies a subcell");
+    assert_eq!(deployed_slot.0, at);
+    assert_ne!(deployed_slot.1, neighbor_slot.1);
+    assert!(s.sim.is_alive(neighbor));
+    assert_eq!(s.sim.ground_subcell(neighbor), Some(neighbor_slot));
+    assert_eq!(s.sim.position(neighbor), Some(neighbor_position));
+    assert_eq!(s.sim.health(neighbor), neighbor_health);
+
+    let third = s.spawn("GI", 0, at);
+    let third_slot = s.sim.ground_subcell(third).unwrap();
+    assert_eq!(third_slot.0, at);
+    assert_ne!(third_slot.1, deployed_slot.1);
+    assert_ne!(third_slot.1, neighbor_slot.1);
+
+    s.request(deployed, "GIUndeploy");
+    assert!(
+        !s.sim.is_alive(deployed),
+        "GI undeployment did not transform"
+    );
+    let restored = s
+        .sim
+        .entities()
+        .find(|&id| id != neighbor && id != third && s.sim.template(id) == s.symbols.template("GI"))
+        .expect("restored GI");
+    let restored_slot = s.sim.ground_subcell(restored).unwrap();
+    assert_eq!(restored_slot.0, at);
+    assert_ne!(restored_slot.1, neighbor_slot.1);
+    assert_ne!(restored_slot.1, third_slot.1);
+    assert_eq!(s.sim.ground_subcell(neighbor), Some(neighbor_slot));
+    assert_eq!(s.sim.ground_subcell(third), Some(third_slot));
+}
+
+#[test]
+fn both_sides_deploy_and_produce_from_their_actual_factories() {
+    for (
+        side,
+        mcv,
+        deploy,
+        yard,
+        power,
+        refinery,
+        miner,
+        cargo,
+        barracks,
+        infantry,
+        factory,
+        tank,
+        radar,
+    ) in [
+        (
+            0,
+            "AMCV",
+            "Deploy",
+            "GACNST",
+            "GAPOWR",
+            "GAREFN",
+            "CMIN",
+            "ChronoOre",
+            "GAPILE",
+            "GI",
+            "GAWEAP",
+            "GTNK",
+            "GAAIRC",
+        ),
+        (
+            1,
+            "SMCV",
+            "DeploySoviet",
+            "NACNST",
+            "NAPOWR",
+            "NAREFN",
+            "HARV",
+            "WarOre",
+            "NAHAND",
+            "E2",
+            "NAWEAP",
+            "HTNK",
+            "NARADR",
+        ),
+    ] {
+        let mut s = Scenario::new(side);
+        let money = s.symbols.counter("Money").unwrap();
+        s.sim
+            .step(&[Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: money,
+                delta: 50_000,
+            }])
+            .unwrap();
+        let mcv = s.spawn(mcv, 0, cell(4, 4));
+        s.request(mcv, deploy);
+        assert!(!s.sim.is_alive(mcv));
+        let yard = s.wait_for(yard, 5);
+        let plant = s.build(yard, power, cell(12, 4));
+        assert_eq!(s.money(0), if side == 0 { 49_200 } else { 49_400 });
+        s.build(yard, refinery, cell(17, 4));
+        let worker = s.wait_for(miner, 50);
+        let before_income = s.money(0);
+        let cargo = s.symbols.counter(cargo).unwrap();
+        let mut gathered = false;
+        for _ in 0..3000 {
+            s.sim.step(&[]).unwrap();
+            gathered |= s.sim.counter(ScopeTarget::Entity(worker), cargo).unwrap() > 0;
+            if gathered && s.money(0) > before_income {
+                break;
+            }
+        }
+        assert!(gathered, "{miner} never gathered the scene's ore");
+        assert!(
+            s.money(0) > before_income,
+            "{miner} never delivered ore for credits"
+        );
+        assert_eq!(s.money(1), 0);
+        let barracks = s.build(yard, barracks, cell(24, 4));
+        s.request(barracks, &format!("Train{infantry}"));
+        let soldier = s.wait_for(infantry, 2500);
+        if infantry == "GI" {
+            s.request(soldier, "GIDeploy");
+            assert!(!s.sim.is_alive(soldier));
+            let deployed = s.wait_for("GI_Deployed", 5);
+            s.request(deployed, "GIUndeploy");
+            assert!(!s.sim.is_alive(deployed));
+            s.wait_for("GI", 5);
+        }
+        s.request(barracks, "TrainENGINEER");
+        let engineer = s.wait_for("ENGINEER", 2500);
+        let engineer_cell = s.sim.position(engineer).unwrap().cell_floor();
+        s.sim
+            .step(&[Command::Spawn {
+                template: s.symbols.template("NeutralMarker").unwrap(),
+                house: HouseId(1),
+                position: center(cell(50, 50)),
+            }])
+            .unwrap();
+        let oil = s.spawn("CAOILD", 1, cell(engineer_cell.x + 2, engineer_cell.y));
+        let before_capture = s.money(0);
+        s.request(engineer, "CaptureBuilding");
+        s.target(engineer, AbilityTarget::Entity(oil));
+        assert!(!s.sim.is_alive(engineer));
+        assert_eq!(s.sim.owner(oil), Some(HouseId(0)));
+        assert_eq!(s.money(0), before_capture + 1000);
+        for _ in 0..110 {
+            s.sim.step(&[]).unwrap();
+        }
+        assert!(
+            s.money(0) >= before_capture + 1020,
+            "captured oil did not pay periodic income"
+        );
+        assert_eq!(s.money(1), 0);
+        let factory = s.build(yard, factory, cell(30, 4));
+        s.request(factory, &format!("Train{tank}"));
+        s.wait_for(tank, 2500);
+        assert!(!s.sim.radar_enabled(HouseId(0)));
+        s.build(yard, radar, cell(38, 4));
+        assert!(
+            s.sim.radar_enabled(HouseId(0)),
+            "{radar} should operate with sufficient power"
+        );
+        let before_sale = s.money(0);
+        s.request(plant, "SellBuilding");
+        assert!(!s.sim.is_alive(plant));
+        assert!(s.money(0) >= before_sale + if side == 0 { 400 } else { 300 });
+        assert!(
+            !s.sim.radar_enabled(HouseId(0)),
+            "{radar} should lose power"
+        );
+        assert_eq!(s.money(1), 0);
+    }
+}
+
+#[test]
+fn both_tanks_explore_and_fire_using_pack_sight_and_weapons() {
+    for (side, tank, target) in [(0, "GTNK", "HTNK"), (1, "HTNK", "GTNK")] {
+        let mut s = Scenario::new(side);
+        let attacker = s.spawn(tank, 0, cell(5, 25));
+        let enemy = s.spawn(target, 1, cell(25, 25));
+        let hp = s.sim.health(enemy).unwrap().0;
+        assert_eq!(
+            s.sim.fog_at(HouseId(0), cell(25, 25)),
+            Some(FogCell::Unexplored)
+        );
+        s.sim
+            .step(&[Command::Move {
+                house: HouseId(0),
+                entities: vec![attacker],
+                target: cell(22, 25),
+                append: false,
+            }])
+            .unwrap();
+        let mut seen = false;
+        let mut damaged = false;
+        for _ in 0..1000 {
+            s.sim.step(&[]).unwrap();
+            seen |= s.sim.fog_at(HouseId(0), cell(25, 25)) == Some(FogCell::Visible);
+            damaged |= s.sim.health(enemy).is_none_or(|(current, _)| current < hp);
+            if seen && damaged {
+                break;
+            }
+        }
+        assert!(seen, "{tank} never explored the enemy cell");
+        assert!(damaged, "{tank} never damaged the visible enemy");
+    }
+}
+
+#[test]
+fn defenses_require_placement_and_sentry_requires_power() {
+    for (side, mcv, deploy, yard, power, barracks, defense) in [
+        (0, "AMCV", "Deploy", "GACNST", "GAPOWR", "GAPILE", "GAPILL"),
+        (
+            1,
+            "SMCV",
+            "DeploySoviet",
+            "NACNST",
+            "NAPOWR",
+            "NAHAND",
+            "NALASR",
+        ),
+    ] {
+        let mut s = Scenario::new(side);
+        let money = s.symbols.counter("Money").unwrap();
+        s.sim
+            .step(&[Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: money,
+                delta: 20_000,
+            }])
+            .unwrap();
+        let mcv = s.spawn(mcv, 0, cell(4, 4));
+        s.request(mcv, deploy);
+        let yard = s.wait_for(yard, 5);
+        let plant = s.build(yard, power, cell(12, 4));
+        s.build(yard, barracks, cell(16, 4));
+        s.request(yard, &format!("Build{defense}"));
+        let blueprint = s.wait_for(defense, 2500);
+        let enemy = s.spawn("AMCV", 1, cell(10, 8));
+        let initial = s.sim.health(enemy).unwrap().0;
+        for _ in 0..80 {
+            s.sim.step(&[]).unwrap();
+        }
+        assert_eq!(
+            s.sim.health(enemy).unwrap().0,
+            initial,
+            "unplaced {defense} fired"
+        );
+        s.request(blueprint, "PlaceBuilding");
+        s.target(blueprint, AbilityTarget::Cell(cell(12, 9)));
+        for _ in 0..80 {
+            s.sim.step(&[]).unwrap();
+        }
+        let powered = s.sim.health(enemy).unwrap().0;
+        assert!(powered < initial, "powered {defense} failed to fire");
+        s.request(plant, "SellBuilding");
+        let low_start = s.sim.health(enemy).unwrap().0;
+        for _ in 0..100 {
+            s.sim.step(&[]).unwrap();
+        }
+        let low_end = s.sim.health(enemy).unwrap().0;
+        if side == 0 {
+            assert!(low_end < low_start, "unpowered pillbox should still fire");
+        } else {
+            assert_eq!(low_end, low_start, "unpowered sentry fired");
+            s.build(yard, power, cell(12, 4));
+            for _ in 0..80 {
+                s.sim.step(&[]).unwrap();
+            }
+            assert!(
+                s.sim.health(enemy).unwrap().0 < low_end,
+                "sentry did not resume after power returned"
+            );
+        }
+    }
+}
+
+#[test]
+fn low_power_slows_and_restoring_power_resumes_real_infantry_production() {
+    for (side, mcv, deploy, yard, power, barracks, infantry) in [
+        (0, "AMCV", "Deploy", "GACNST", "GAPOWR", "GAPILE", "GI"),
+        (
+            1,
+            "SMCV",
+            "DeploySoviet",
+            "NACNST",
+            "NAPOWR",
+            "NAHAND",
+            "E2",
+        ),
+    ] {
+        let mut durations = Vec::new();
+        for low_power in [false, true] {
+            let mut s = Scenario::new(side);
+            let money = s.symbols.counter("Money").unwrap();
+            s.sim
+                .step(&[Command::AddCounter {
+                    target: ScopeTarget::House(HouseId(0)),
+                    counter: money,
+                    delta: 20_000,
+                }])
+                .unwrap();
+            let mcv = s.spawn(mcv, 0, cell(4, 4));
+            s.request(mcv, deploy);
+            let yard = s.wait_for(yard, 5);
+            let plant = s.build(yard, power, cell(12, 4));
+            let barracks = s.build(yard, barracks, cell(16, 4));
+            if low_power {
+                s.request(plant, "SellBuilding");
+                for _ in 0..16 {
+                    s.sim.step(&[]).unwrap();
+                }
+            }
+            let start = s.sim.frame();
+            s.request(barracks, &format!("Train{infantry}"));
+            let soldier = s.wait_for(infantry, 1000);
+            durations.push(s.sim.frame() - start);
+            if low_power {
+                s.sim.step(&[Command::Despawn { entity: soldier }]).unwrap();
+                s.build(yard, power, cell(12, 4));
+                for _ in 0..16 {
+                    s.sim.step(&[]).unwrap();
+                }
+                let start = s.sim.frame();
+                s.request(barracks, &format!("Train{infantry}"));
+                s.wait_for(infantry, 1000);
+                let restored = s.sim.frame() - start;
+                assert!(
+                    restored < durations[1],
+                    "{infantry} did not speed up after restoring power: {durations:?}, restored={restored}"
+                );
+            }
+        }
+        assert!(
+            durations[1] > durations[0],
+            "{infantry} low power did not slow production: {durations:?}"
+        );
+    }
+}
+
+#[test]
+fn manual_gem_order_delivers_value_for_both_refinery_miners() {
+    for (side, mcv, deploy, yard, power, refinery, miner, cargo) in [
+        (
+            0,
+            "AMCV",
+            "Deploy",
+            "GACNST",
+            "GAPOWR",
+            "GAREFN",
+            "CMIN",
+            "ChronoGem",
+        ),
+        (
+            1,
+            "SMCV",
+            "DeploySoviet",
+            "NACNST",
+            "NAPOWR",
+            "NAREFN",
+            "HARV",
+            "WarGem",
+        ),
+    ] {
+        let mut s = Scenario::new_with_resource(side, "GemField");
+        let money = s.symbols.counter("Money").unwrap();
+        s.sim
+            .step(&[Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: money,
+                delta: 20_000,
+            }])
+            .unwrap();
+        let mcv = s.spawn(mcv, 0, cell(4, 4));
+        s.request(mcv, deploy);
+        let yard = s.wait_for(yard, 5);
+        s.build(yard, power, cell(12, 4));
+        s.build(yard, refinery, cell(17, 4));
+        let worker = s.wait_for(miner, 50);
+        let gem = TileResourceId(
+            s.symbols
+                .iter()
+                .find(|entry| entry.kind == RuleKind::TileResource && entry.name == "GemField")
+                .unwrap()
+                .id,
+        );
+        let before = s.money(0);
+        s.sim
+            .step(&[Command::Gather {
+                house: HouseId(0),
+                entities: vec![worker],
+                resource: gem,
+                target: Some(cell(20, 9)),
+            }])
+            .unwrap();
+        assert_eq!(s.sim.gather_resource(worker), Some(gem));
+        let cargo = s.symbols.counter(cargo).unwrap();
+        let mut gathered = false;
+        for _ in 0..3000 {
+            s.sim.step(&[]).unwrap();
+            gathered |= s.sim.counter(ScopeTarget::Entity(worker), cargo).unwrap() > 0;
+            if gathered && s.money(0) > before {
+                break;
+            }
+        }
+        assert!(
+            gathered && s.money(0) > before,
+            "{miner} did not gather and deliver gems"
+        );
+        assert_eq!(s.money(1), 0);
+    }
+}

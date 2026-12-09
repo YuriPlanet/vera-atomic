@@ -6,13 +6,18 @@ use std::sync::Arc;
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
-use engine_schema::{EventId, EventKind, RuleKind, compile_ini};
+use engine_schema::{Compilation, EventId, EventKind, RuleKind, RuleSources, compile_layers};
 use engine_sim::{
     Command, EntityId, HouseId, HouseSetup, Position, RuleTraceEvent, ScopeTarget, Sim,
     TraceRuleOutcome,
 };
 
-const RULES: &str = include_str!("../../engine-client/scenarios/skirmish-pack/rules.ini");
+fn pack() -> Compilation {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine-client/scenarios/skirmish-pack/rules.ini");
+    let sources = RuleSources::read(&path).unwrap();
+    compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap()
+}
 
 fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
@@ -26,7 +31,7 @@ fn center(x: i32, y: i32) -> Position {
 }
 
 fn encounter(crusher: &str, victim_house: HouseId, turning: bool) -> (Sim, EntityId, EntityId) {
-    let compiled = compile_ini("skirmish-pack/rules.ini", RULES).unwrap();
+    let compiled = pack();
     let map = StaticMap::from_cells(
         (0..5)
             .flat_map(|y| {
@@ -40,7 +45,7 @@ fn encounter(crusher: &str, victim_house: HouseId, turning: bool) -> (Sim, Entit
                             blocked: if turning {
                                 y != 2 && (x, y) != (3, 1)
                             } else {
-                                y != 2
+                                y != 2 || x > 4
                             },
                             // The side pocket has only a north/south entrance.
                             edges: if turning && (x, y) == (3, 1) { 10 } else { 15 },
@@ -89,7 +94,7 @@ fn encounter(crusher: &str, victim_house: HouseId, turning: bool) -> (Sim, Entit
     sim.step(&[Command::Move {
         house: HouseId(0),
         entities: vec![vehicle],
-        target: if turning { cell(0, 2) } else { cell(7, 2) },
+        target: if turning { cell(0, 2) } else { cell(4, 2) },
         append: false,
     }])
     .unwrap();
@@ -108,9 +113,7 @@ fn encounter(crusher: &str, victim_house: HouseId, turning: bool) -> (Sim, Entit
 
 #[test]
 fn sample_pack_tanks_prescatter_and_crush_only_enemies() {
-    let symbols = compile_ini("skirmish-pack/rules.ini", RULES)
-        .unwrap()
-        .symbols;
+    let symbols = pack().symbols;
     let crush = EventId(
         symbols
             .iter()
@@ -181,7 +184,11 @@ fn sample_pack_tanks_prescatter_and_crush_only_enemies() {
         }
         assert!(
             crushed_at_contact,
-            "{crusher}: blocked enemy was not crushed at contact"
+            "{crusher}: blocked enemy was not crushed at contact; vehicle={:?} infantry={:?} motion={:?} diagnostics={:?}",
+            sim.position(vehicle),
+            sim.position(infantry),
+            sim.movement_status(vehicle),
+            sim.movement_diagnostics()
         );
 
         for house in [HouseId(0), HouseId(2)] {

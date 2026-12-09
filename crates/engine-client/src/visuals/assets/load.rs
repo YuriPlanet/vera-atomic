@@ -482,11 +482,8 @@ impl VisualAssets {
                         return Err(error(&def.image, "ShadowIndex exceeds VXL section count"));
                     }
                     if vxl.limbs.len() != animation.section_names.len()
-                        || vxl
-                            .limbs
-                            .iter()
-                            .zip(&animation.section_names)
-                            .any(|(limb, section)| !limb.name.eq_ignore_ascii_case(section))
+                        || (0..vxl.limbs.len())
+                            .any(|index| !voxel::section_name_matches(vxl, animation, index))
                     {
                         return Err(error(hva, "HVA sections do not match VXL limbs"));
                     }

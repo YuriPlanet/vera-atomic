@@ -184,6 +184,16 @@ pub struct CounterBar {
 pub struct Minimap {
     pub disabled_when: Option<NamedId<ConditionId>>,
     pub mask: Option<ImageSpec>,
+    pub content_insets: [u32; 4],
+}
+impl Minimap {
+    /// Inset the screen-space frame by authored logical pixels, clamped to its bounds.
+    pub fn content_rect(&self, rect: [f32; 4], scale: f32) -> [f32; 4] {
+        let [left, top, right, bottom] = self.content_insets.map(|value| value as f32 * scale);
+        let x = (rect[0] + left).min(rect[2]);
+        let y = (rect[1] + top).min(rect[3]);
+        [x, y, (rect[2] - right).max(x), (rect[3] - bottom).max(y)]
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Overlay {
@@ -274,19 +284,20 @@ pub struct CanvasConfig {
     pub nodes: Vec<Node>,
     pub images: BTreeMap<String, ImageSpec>,
     pub layouts: BTreeMap<String, Layout>,
-    pub side_layouts: [Option<String>; 3],
+    pub side_layouts: BTreeMap<u32, String>,
     pub default_layout: Option<String>,
     pub scale_mode: ScaleMode,
     /// Fixed mode scale: 100 is 1x.
     pub fixed_scale_percent: u16,
+    /// Optional minimum viewport used to downscale integer mode below 1x.
+    pub integer_min_viewport: Option<[u32; 2]>,
 }
 
 impl CanvasConfig {
     pub fn layout_for_side(&self, side: u32) -> Option<&Layout> {
         let name = self
             .side_layouts
-            .get(side as usize)
-            .and_then(Option::as_ref)
+            .get(&side)
             .or(self.default_layout.as_ref())?;
         self.layouts.get(name)
     }

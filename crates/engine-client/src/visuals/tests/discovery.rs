@@ -6,10 +6,48 @@ use super::{
     voxel::{voxel_bytes, voxel_hva},
 };
 use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
-use engine_schema::compile_ini;
+use engine_schema::{Compilation, RuleSources, compile_ini, compile_layers};
 use std::{collections::BTreeMap, sync::Arc};
 
+fn skirmish_pack() -> Compilation {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/rules.ini");
+    let sources = RuleSources::read(&path).unwrap();
+    compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap()
+}
+
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
+const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
+    "AMCV",
+    "SMCV",
+    "CMIN",
+    "HARV",
+    "GI",
+    "GI_Deployed",
+    "E2",
+    "ENGINEER",
+    "GTNK",
+    "HTNK",
+    "FV",
+    "HTK",
+    "GACNST",
+    "NACNST",
+    "GAPOWR",
+    "NAPOWR",
+    "GAREFN",
+    "NAREFN",
+    "GAPILE",
+    "NAHAND",
+    "GAWEAP",
+    "NAWEAP",
+    "GAAIRC",
+    "NARADR",
+    "GAPILL",
+    "NALASR",
+    "GAWALL",
+    "NAWALL",
+    "CAOILD",
+];
 
 #[test]
 fn automatic_profiles_choose_theater_and_expand_unit_palette() {
@@ -68,14 +106,10 @@ fn automatic_profiles_choose_theater_and_expand_unit_palette() {
 
 #[test]
 fn skirmish_pack_visuals_compile_for_all_theaters() {
-    let compiled = compile_ini(
-        "rules.ini",
-        include_str!("../../../scenarios/skirmish-pack/rules.ini"),
-    )
-    .unwrap();
+    let compiled = skirmish_pack();
     let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
-        VisualConfig::compile_for_theater(
+        let config = VisualConfig::compile_for_theater(
             "visuals.ini",
             text,
             &compiled.rules,
@@ -83,16 +117,16 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(theater),
         )
         .unwrap();
+        for name in SKIRMISH_UNITS_AND_BUILDINGS {
+            let template = compiled.symbols.template(name).unwrap();
+            assert!(config.definition(template.0).is_some(), "{theater} {name}");
+        }
     }
 }
 
 #[test]
 fn spawn_colors_follow_dense_house_order() {
-    let compiled = compile_ini(
-        "rules.ini",
-        include_str!("../../../scenarios/skirmish-pack/rules.ini"),
-    )
-    .unwrap();
+    let compiled = skirmish_pack();
     let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
     let mut config = VisualConfig::compile_for_theater(
         "visuals.ini",
@@ -125,15 +159,10 @@ fn spawn_colors_follow_dense_house_order() {
 }
 
 #[test]
+#[ignore = "requires installed retail YR assets in VERA_ASSET_ROOT"]
 fn skirmish_pack_loads_retail_visuals_when_assets_available() {
-    let Some(root) = std::env::var_os("VERA_ASSET_ROOT") else {
-        return;
-    };
-    let compiled = compile_ini(
-        "rules.ini",
-        include_str!("../../../scenarios/skirmish-pack/rules.ini"),
-    )
-    .unwrap();
+    let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
+    let compiled = skirmish_pack();
     let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
     let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
@@ -147,7 +176,7 @@ fn skirmish_pack_loads_retail_visuals_when_assets_available() {
         .unwrap();
         let mut assets = VisualAssets::load(&config, &source, AssetLimits::default())
             .unwrap_or_else(|error| panic!("{theater}: {error}"));
-        for name in ["AMCV", "HTNK", "GTNK", "GI"] {
+        for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let unit = entity(compiled.symbols.template(name).unwrap().0, false);
             let visual = assets
                 .resolve_frame(&config, &unit, VisualPose::Idle { elapsed_frames: 0 })
@@ -162,18 +191,20 @@ fn skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .any(|pixel| pixel[3] != 0),
                 "{theater} {name} body"
             );
-            let shadow = visual
-                .shadow
-                .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
-            assert!(
-                shadow
-                    .rgba()
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel[3] != 0),
-                "{theater} {name} shadow empty"
-            );
+            if ["AMCV", "HTNK", "GTNK", "GI", "HTK"].contains(name) {
+                let shadow = visual
+                    .shadow
+                    .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
+                assert!(
+                    shadow
+                        .rgba()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[3] != 0),
+                    "{theater} {name} shadow empty"
+                );
+            }
         }
     }
 }

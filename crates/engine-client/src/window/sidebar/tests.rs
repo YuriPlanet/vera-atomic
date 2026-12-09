@@ -46,6 +46,7 @@ fn submit_target(
 mod batch;
 mod canvas;
 mod casters;
+mod production_visibility;
 mod targeting;
 
 #[test]
@@ -136,6 +137,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         cache: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
+        presented_panels: None,
     };
     let entity = host
         .sim()

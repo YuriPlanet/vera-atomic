@@ -6,6 +6,26 @@ use crate::sidebar::UiPanelId;
 use crate::ui_canvas::layout::PlacedSlot;
 use engine_sim::{EntityId, HouseId, UiButtonContext};
 
+fn button_queue<'a>(
+    def: &crate::sidebar::config::Button,
+    packet: &'a UiBindingPacket,
+    focus: Option<Handle>,
+) -> Option<&'a engine_render_proto::ui::ProductionQueue> {
+    def.manager.and_then(|(manager, scope)| {
+        packet.queues.iter().find(|q| match (scope, q.key) {
+            (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
+            (
+                Scope::Entity,
+                QueueKey::Entity {
+                    entity,
+                    manager: id,
+                },
+            ) => Some(entity) == focus && id == manager.0,
+            _ => false,
+        })
+    })
+}
+
 /// Read-only inputs for one independently scrolled canvas grid.
 pub struct GridView<'a> {
     pub panel: UiPanelId,
@@ -25,6 +45,73 @@ pub struct GridView<'a> {
 }
 
 impl Sidebar {
+    fn button_visible(
+        &self,
+        def: &crate::sidebar::config::Button,
+        value: ButtonValue,
+        queue: Option<&engine_render_proto::ui::ProductionQueue>,
+        ready: &[(
+            engine_schema::AbilityId,
+            Handle,
+            Option<engine_schema::AbilityId>,
+        )],
+    ) -> bool {
+        let existing = match def.action {
+            Action::RequestAbility(ability) if def.manager.is_some() => {
+                queue.is_some_and(|queue| {
+                    queue.orders.iter().any(|order| order.ability == ability.0)
+                }) || ready.iter().any(|(id, _, _)| *id == ability)
+            }
+            _ => false,
+        };
+        crate::sidebar::production_visible(
+            !matches!(value, ButtonValue::Known { visible: false, .. }),
+            existing,
+        )
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn panel_has_visible_entries(
+        &self,
+        panel: UiPanelId,
+        packet: &UiBindingPacket,
+        focus: Option<Handle>,
+    ) -> bool {
+        self.panel_has_visible_entries_with_ready(panel, packet, focus, &self.ready)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn panel_has_visible_entries_with_ready(
+        &self,
+        panel: UiPanelId,
+        packet: &UiBindingPacket,
+        focus: Option<Handle>,
+        ready: &[(
+            engine_schema::AbilityId,
+            Handle,
+            Option<engine_schema::AbilityId>,
+        )],
+    ) -> bool {
+        let Some(index) = self.panel_index(panel) else {
+            return false;
+        };
+        packet.buttons.iter().any(|observed| {
+            matches!(observed.value, ButtonValue::Known { .. })
+                && self
+                    .config
+                    .buttons
+                    .iter()
+                    .find(|button| button.panel == index && button.rule_button.0 == observed.id)
+                    .is_some_and(|def| {
+                        self.button_visible(
+                            def,
+                            observed.value,
+                            button_queue(def, packet, focus),
+                            ready,
+                        )
+                    })
+        })
+    }
     pub fn layout_grid(
         &self,
         packet: &UiBindingPacket,
@@ -136,10 +223,11 @@ impl Sidebar {
             else {
                 continue;
             };
-            if matches!(observed.value, ButtonValue::Known { visible: false, .. }) {
+            let queue = button_queue(def, packet, focus);
+            if !self.button_visible(def, observed.value, queue, &self.ready) {
                 continue;
             }
-            buttons.push((def, observed.value));
+            buttons.push((def, observed.value, queue));
         }
         let rows = buttons.len().div_ceil(cols);
         *scroll_rows = (*scroll_rows).min(rows.saturating_sub(visible_rows.max(1)));
@@ -147,7 +235,7 @@ impl Sidebar {
             let index = scroll_rows
                 .saturating_mul(cols)
                 .saturating_add(usize::from(slot.index));
-            let Some((def, value)) = buttons.get(index) else {
+            let Some((def, value, queue)) = buttons.get(index).copied() else {
                 continue;
             };
             let button_rect = slot.rect;
@@ -176,19 +264,8 @@ impl Sidebar {
             let mut batch_limit = 1;
             // Right-click controls the live order independently of whether the
             // left-click action is currently a completed blueprint preview.
-            let queue = def.manager.and_then(|(manager, scope)| {
-                packet.queues.iter().find(|q| match (scope, q.key) {
-                    (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
-                    (
-                        Scope::Entity,
-                        QueueKey::Entity {
-                            entity,
-                            manager: id,
-                        },
-                    ) => Some(entity) == focus && id == manager.0,
-                    _ => false,
-                })
-            });
+            let queue_caption =
+                queue.map(|queue| format!("{}/{}", queue.orders.len(), queue.capacity));
             let production_hit = match (def.action, queue) {
                 (Action::RequestAbility(ability), Some(queue)) => queue
                     .orders
@@ -267,7 +344,7 @@ impl Sidebar {
                                 batch_limit = usize::from(queue.capacity)
                                     .saturating_sub(queue.orders.len())
                                     .min(5);
-                                status = format!("{}/{}", queue.orders.len(), queue.capacity);
+                                status.clear();
                                 if let Some(order) =
                                     queue.orders.iter().find(|order| order.ability == ability.0)
                                 {
@@ -281,18 +358,14 @@ impl Sidebar {
                                         });
                                         enabled = true;
                                     }
-                                    status = format!(
-                                        "{} {}/{}",
-                                        if order.held {
-                                            self.text("UI:ONHOLD", "ON HOLD")
-                                        } else if order.waiting_for_funds {
-                                            self.text("UI:NOFUNDS", "NO FUNDS")
-                                        } else {
-                                            production_phase(self, order.phase)
-                                        },
-                                        queue.orders.len(),
-                                        queue.capacity
-                                    );
+                                    status = if order.held {
+                                        self.text("UI:ONHOLD", "ON HOLD")
+                                    } else if order.waiting_for_funds {
+                                        self.text("UI:NOFUNDS", "NO FUNDS")
+                                    } else {
+                                        production_phase(self, order.phase)
+                                    }
+                                    .to_owned();
                                     ratio = order.progress.and_then(progress);
                                 }
                             } else {
@@ -408,6 +481,7 @@ impl Sidebar {
                     waiting_for_funds,
                     ready: operation_ready,
                     enabled,
+                    overlay_draws: Vec::new(),
                 });
                 let icon_width = if cameo.is_some() {
                     (row_height - 8.0).max(0.0).min(cell_width / 2.0)
@@ -438,16 +512,26 @@ impl Sidebar {
                         image: std::sync::Arc::clone(image),
                     });
                 }
+                let combined_status =
+                    if ready.is_none() && matches!(def.action, Action::RequestAbility(_)) {
+                        match queue_caption.as_deref() {
+                            Some(count) if status.is_empty() => count.to_owned(),
+                            Some(count) => format!("{status} {count}"),
+                            None => status.clone(),
+                        }
+                    } else {
+                        status.clone()
+                    };
                 let mut details = vec![def.label.clone()];
                 if let Some((name, amount)) = &def.cost {
                     details.push(format!("{}: {}", name, amount));
                 } else {
                     details.push("COST: NONE".to_owned());
                 }
-                details.push(if status.is_empty() {
+                details.push(if combined_status.is_empty() {
                     if enabled { "AVAILABLE" } else { "UNAVAILABLE" }.to_owned()
                 } else {
-                    status.clone()
+                    combined_status.clone()
                 });
                 details.push(format!(
                     "UI CONDITIONS: {}",
@@ -490,28 +574,59 @@ impl Sidebar {
                         &mut out.draws,
                         visible,
                         [x + 4.0 + icon_width, top + 16.0],
-                        &status,
+                        &combined_status,
                         if enabled {
                             foreground
                         } else {
                             [0.68, 0.68, 0.68, 1.0]
                         },
                     );
-                    if let Some(ratio) = ratio {
-                        let bar = [
-                            x + 3.0,
-                            top + row_height - 7.0,
-                            x + cell_width - 3.0,
-                            top + row_height - 3.0,
-                        ];
-                        rect(&mut out.draws, visible, bar, [0.12, 0.12, 0.12, 1.0]);
-                        rect(
-                            &mut out.draws,
-                            visible,
-                            [bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * ratio, bar[3]],
-                            [0.2, 0.75, 0.3, 1.0],
-                        );
+                } else {
+                    let overlay = &mut out.grid_visuals.last_mut().unwrap().overlay_draws;
+                    if !enabled && !operation_ready {
+                        rect(overlay, visible, button_rect, [0.0, 0.0, 0.0, 0.55]);
                     }
+                    if !status.is_empty() {
+                        rect(
+                            overlay,
+                            visible,
+                            [x, top, x + cell_width, top + 12.0],
+                            [0.0, 0.0, 0.0, 0.7],
+                        );
+                        text(overlay, visible, [x + 2.0, top + 2.0], &status, foreground);
+                    }
+                    if let Some(count) = queue_caption
+                        .as_deref()
+                        .filter(|_| production_hit.is_some())
+                    {
+                        rect(
+                            overlay,
+                            visible,
+                            [x, top + 12.0, x + cell_width, top + 24.0],
+                            [0.0, 0.0, 0.0, 0.7],
+                        );
+                        text(overlay, visible, [x + 2.0, top + 14.0], count, foreground);
+                    }
+                }
+                if let Some(ratio) = ratio {
+                    let draws = if full_cameo {
+                        &mut out.grid_visuals.last_mut().unwrap().overlay_draws
+                    } else {
+                        &mut out.draws
+                    };
+                    let bar = [
+                        x + 3.0,
+                        top + row_height - 7.0,
+                        x + cell_width - 3.0,
+                        top + row_height - 3.0,
+                    ];
+                    rect(draws, visible, bar, [0.12, 0.12, 0.12, 1.0]);
+                    rect(
+                        draws,
+                        visible,
+                        [bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * ratio, bar[3]],
+                        [0.2, 0.75, 0.3, 1.0],
+                    );
                 }
             }
         }

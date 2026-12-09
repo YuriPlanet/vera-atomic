@@ -65,6 +65,25 @@ pub(crate) enum WindowKey {
     Right,
 }
 
+/// Resolve a clickable command using the same group indices as digit keys.
+pub(crate) fn command_named(name: &str) -> Option<WindowKey> {
+    if let Some(action) = action_named(name) {
+        return Some(WindowKey::Action(action));
+    }
+    let (prefix, digit) = name.split_at_checked(5)?;
+    if !prefix.eq_ignore_ascii_case("Group") || digit.len() != 1 {
+        return None;
+    }
+    let value = digit.as_bytes()[0];
+    value.is_ascii_digit().then(|| {
+        WindowKey::Group(if value == b'0' {
+            9
+        } else {
+            usize::from(value - b'1')
+        })
+    })
+}
+
 pub struct Hotkeys {
     bindings: [Option<char>; ACTIONS.len()],
     edge_scroll: bool,

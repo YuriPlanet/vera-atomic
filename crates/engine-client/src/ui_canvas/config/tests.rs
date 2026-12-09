@@ -76,6 +76,91 @@ fn compiles_shared_layout_tree_and_explicit_widget_fields() {
 }
 
 #[test]
+fn minimap_content_insets_compile_and_validate() {
+    let symbols = rules().symbols;
+    let authored = UI.replace("Mask=Art\n", "Mask=Art\nContentInsets=16,1,12,1\n");
+    let config = CanvasConfig::compile("ui.ini", &authored, &symbols).unwrap();
+    let map = config.nodes.iter().find(|node| node.name == "Map").unwrap();
+    assert!(matches!(&map.widget, Widget::Minimap(map) if map.content_insets == [16, 1, 12, 1]));
+    let default = CanvasConfig::compile("ui.ini", UI, &symbols).unwrap();
+    let map = default
+        .nodes
+        .iter()
+        .find(|node| node.name == "Map")
+        .unwrap();
+    assert!(matches!(&map.widget, Widget::Minimap(map) if map.content_insets == [0; 4]));
+    for value in ["1,2,3", "-1,0,0,0", "4097,0,0,0"] {
+        let invalid = UI.replace("Mask=Art\n", &format!("Mask=Art\nContentInsets={value}\n"));
+        assert!(CanvasConfig::compile("ui.ini", &invalid, &symbols).is_err());
+    }
+}
+
+#[test]
+fn integer_min_viewport_requires_integer_mode_and_valid_dimensions() {
+    let symbols = rules().symbols;
+    let input = UI.replace(
+        "ScaleMode=Fixed",
+        "ScaleMode=Integer\nIntegerMinViewport=420,360",
+    );
+    let config = CanvasConfig::compile("ui.ini", &input, &symbols).unwrap();
+    assert_eq!(config.integer_min_viewport, Some([420, 360]));
+    let default = CanvasConfig::compile("ui.ini", UI, &symbols).unwrap();
+    assert_eq!(default.integer_min_viewport, None);
+    for value in ["0,360", "420,0", "65536,360", "420", "-1,360"] {
+        let invalid = input.replace(
+            "IntegerMinViewport=420,360",
+            &format!("IntegerMinViewport={value}"),
+        );
+        assert!(
+            CanvasConfig::compile("ui.ini", &invalid, &symbols).is_err(),
+            "{value}"
+        );
+    }
+    assert!(
+        CanvasConfig::compile(
+            "ui.ini",
+            &input.replace("ScaleMode=Integer", "ScaleMode=Fit"),
+            &symbols
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn side_indices_are_sparse_u32_keys_with_strict_diagnostics() {
+    let symbols = rules().symbols;
+    let ui = UI
+        .replace(
+            "Side1=Other",
+            "Side1=Other\nSide5=Other\nSide4294967295=Other",
+        )
+        .replace(
+            "[UiLayout:Other]\nRoots=Side,Field",
+            "[UiLayout:Other]\nWidth=900\nRoots=Side,Field",
+        );
+    let config = CanvasConfig::compile("ui.ini", &ui, &symbols).unwrap();
+    for side in [1, 5, u32::MAX] {
+        assert_eq!(config.layout_for_side(side), config.layouts.get("Other"));
+    }
+    for side in [0, 2, 3, 6] {
+        assert_eq!(config.layout_for_side(side), config.layouts.get("Main"));
+    }
+    for key in ["Side", "Side-1", "Side+1", "Side1x", "Side4294967296"] {
+        let invalid = UI.replace("Side1=Other", &format!("{key}=Other"));
+        let error = CanvasConfig::compile("ui.ini", &invalid, &symbols).unwrap_err();
+        assert_eq!((error.section.as_str(), error.line), ("UiLayouts", 3));
+        assert!(error.message.contains(&format!("unknown field {key}")));
+    }
+    let missing = UI.replace("Side1=Other", "Side5=Missing");
+    let error = CanvasConfig::compile("ui.ini", &missing, &symbols).unwrap_err();
+    assert_eq!((error.section.as_str(), error.line), ("UiLayouts", 3));
+    assert!(error.message.contains("unknown layout Missing"));
+    let duplicate = UI.replace("Side1=Other", "Side1=Other\nSide01=Main");
+    let error = CanvasConfig::compile("ui.ini", &duplicate, &symbols).unwrap_err();
+    assert!(error.message.contains("duplicate side index 1"));
+}
+
+#[test]
 fn after_grid_reserve_is_explicit_and_requires_a_target() {
     let symbols = rules().symbols;
     let custom = UI.replace("AfterGrid=Grid\n", "AfterGrid=Grid\nAfterGridReserve=25\n");

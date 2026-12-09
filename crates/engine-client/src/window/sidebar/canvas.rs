@@ -23,9 +23,9 @@ pub(super) struct GridObservation {
 }
 
 pub(super) struct CanvasSnapshot {
-    frame: u64,
-    selection: BTreeSet<Handle>,
-    preview: Option<EntityId>,
+    pub(super) frame: u64,
+    pub(super) selection: BTreeSet<Handle>,
+    pub(super) preview: Option<EntityId>,
     pub(super) observations: BTreeMap<UiPanelId, Option<GridObservation>>,
 }
 
@@ -122,6 +122,21 @@ impl WindowSidebar {
     /// Commit only after the corresponding frame was actually presented.
     pub fn commit_canvas_presented(&mut self, selection: &BTreeSet<Handle>) {
         let selection = Arc::new(selection.clone());
+        let selectable = self
+            .sidebar
+            .panel_info()
+            .into_iter()
+            .map(|panel| {
+                let available = self.canvas_snapshot.as_ref().is_some_and(|snapshot| {
+                    self.panel_selectable(&panel, snapshot.frame, &selection)
+                });
+                (panel.id, available)
+            })
+            .collect();
+        self.presented_panels = Some(super::panel_availability::PresentedPanels {
+            selection: Arc::clone(&selection),
+            selectable,
+        });
         for state in self.canvas_grids.values_mut() {
             state.presented =
                 state
@@ -139,6 +154,7 @@ impl WindowSidebar {
     }
 
     pub fn invalidate_canvas_presented(&mut self) {
+        self.presented_panels = None;
         for state in self.canvas_grids.values_mut() {
             state.presented = None;
         }
@@ -147,6 +163,7 @@ impl WindowSidebar {
     /// A new canvas configuration may reuse node IDs for different panels.
     pub fn reset_canvas_configuration(&mut self) {
         self.canvas_snapshot = None;
+        self.presented_panels = None;
         self.canvas_grids.clear();
     }
 
@@ -206,7 +223,17 @@ impl WindowSidebar {
         else {
             return Vec::new();
         };
-        if !view.visible || !self.sidebar.panel_contains_button(presented.panel, button) {
+        let existing_production = matches!(
+            action,
+            SidebarAction::ProductionHold { .. } | SidebarAction::ProductionCancel { .. }
+        ) || (matches!(action, SidebarAction::PreviewBlueprint { .. })
+            && self
+                .sidebar
+                .canvas_button_output(presented.panel, button)
+                .is_some());
+        if !crate::sidebar::production_visible(view.visible, existing_production)
+            || !self.sidebar.panel_contains_button(presented.panel, button)
+        {
             return Vec::new();
         }
         let ability = self.sidebar.canvas_button_ability(presented.panel, button);
@@ -215,7 +242,7 @@ impl WindowSidebar {
             SidebarAction::RequestAbility {
                 caster,
                 ability: requested,
-            } if view.enabled && ability == Some(requested) => {
+            } if view.visible && view.enabled && ability == Some(requested) => {
                 let Some(caster) = EntityId::from_wire(caster.0) else {
                     return Vec::new();
                 };
@@ -431,7 +458,7 @@ impl WindowSidebar {
         true
     }
 
-    fn observe_canvas_panel(
+    pub(super) fn observe_canvas_panel(
         &self,
         panel: UiPanelId,
         host: &SessionHost,
@@ -596,6 +623,29 @@ impl WindowSidebar {
                 background: grid.row_chrome.is_none(),
             };
             state.layout = self.sidebar.layout_grid(&observation.packet, &mut view);
+        }
+        // Observe each gated panel at most once per frame, sharing the same
+        // bounded packet used by its grid when it is active.
+        for panel in self
+            .sidebar
+            .panel_info()
+            .into_iter()
+            .filter(|panel| panel.require_items)
+        {
+            if snapshot.observations.contains_key(&panel.id) {
+                continue;
+            }
+            if !self.sidebar.panel_has_buttons(panel.id) {
+                snapshot.observations.insert(panel.id, None);
+                continue;
+            }
+            if budget.take(1) == 0 {
+                break;
+            }
+            snapshot.observations.insert(
+                panel.id,
+                self.observe_canvas_panel(panel.id, host, frame, selection)?,
+            );
         }
         self.canvas_snapshot = Some(snapshot);
         Ok(())
