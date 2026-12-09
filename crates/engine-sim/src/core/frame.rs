@@ -220,7 +220,7 @@ impl Sim {
                     self.cancel_operation::<TRACE>(house, operation);
                     None
                 }
-                Command::SetProductionHold {
+                Command::SetOperationHold {
                     house,
                     operation,
                     held,

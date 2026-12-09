@@ -107,17 +107,7 @@ impl Sim {
         });
         let order = lane.orders[position];
         let record = self.operation_store.record_mut(order);
-        record.held = held;
-        if let Some(clock) = &mut record.clock {
-            clock.change_rate(
-                self.frame,
-                if held || record.waiting_for_funds {
-                    0
-                } else {
-                    rate
-                },
-            );
-        }
+        record.set_held_and_rate(self.frame, held, rate);
         let queue = record.queue.expect("queued operation");
         self.reschedule_next(lane);
         if queue.casting {

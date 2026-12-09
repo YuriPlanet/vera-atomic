@@ -330,7 +330,7 @@ fn entity_queue_fallback_keeps_factory_identity_for_pause_and_resume() {
         .unwrap();
     let hold = sidebar.right_click(button(&sidebar, "Build")).unwrap();
     assert!(
-        matches!(&hold, Command::SetProductionHold { operation: OperationId::EntityProduction { entity, .. }, held: true, .. } if *entity == caster)
+        matches!(&hold, Command::SetOperationHold { operation: OperationId::EntityProduction { entity, .. }, held: true, .. } if *entity == caster)
     );
     host.step(&[hold]).unwrap();
     sidebar
@@ -338,7 +338,7 @@ fn entity_queue_fallback_keeps_factory_identity_for_pause_and_resume() {
         .unwrap();
     let resume = sidebar.click(button(&sidebar, "Build"), host).unwrap();
     assert!(
-        matches!(resume, Command::SetProductionHold { operation: OperationId::EntityProduction { entity, .. }, held: false, .. } if entity == caster)
+        matches!(resume, Command::SetOperationHold { operation: OperationId::EntityProduction { entity, .. }, held: false, .. } if entity == caster)
     );
 }
 

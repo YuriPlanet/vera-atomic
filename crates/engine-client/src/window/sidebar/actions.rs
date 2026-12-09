@@ -55,18 +55,16 @@ impl WindowSidebar {
         host: &SessionHost,
     ) -> Option<Command> {
         match command {
-            SidebarAction::ProductionHold { key, order, held } => {
-                Some(Command::SetProductionHold {
-                    house: LOCAL_HOUSE,
-                    operation: production_operation(key, order)?,
-                    held,
-                })
-            }
+            SidebarAction::ProductionHold { key, order, held } => Some(Command::SetOperationHold {
+                house: LOCAL_HOUSE,
+                operation: production_operation(key, order)?,
+                held,
+            }),
             SidebarAction::ProductionCancel { key, order } => Some(Command::CancelOperation {
                 house: LOCAL_HOUSE,
                 operation: production_operation(key, order)?,
             }),
-            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetProductionHold {
+            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetOperationHold {
                 house: LOCAL_HOUSE,
                 operation: OperationId::EntityCast {
                     entity: EntityId::from_wire(caster.0)?,
@@ -133,18 +131,16 @@ impl WindowSidebar {
     #[cfg(test)]
     pub fn right_click(&self, point: [f32; 2]) -> Option<Command> {
         match self.sidebar.right_click(self.layout.as_ref()?, point) {
-            SidebarAction::ProductionHold { key, order, held } => {
-                Some(Command::SetProductionHold {
-                    house: LOCAL_HOUSE,
-                    operation: production_operation(key, order)?,
-                    held,
-                })
-            }
+            SidebarAction::ProductionHold { key, order, held } => Some(Command::SetOperationHold {
+                house: LOCAL_HOUSE,
+                operation: production_operation(key, order)?,
+                held,
+            }),
             SidebarAction::ProductionCancel { key, order } => Some(Command::CancelOperation {
                 house: LOCAL_HOUSE,
                 operation: production_operation(key, order)?,
             }),
-            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetProductionHold {
+            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetOperationHold {
                 house: LOCAL_HOUSE,
                 operation: OperationId::EntityCast {
                     entity: EntityId::from_wire(caster.0)?,

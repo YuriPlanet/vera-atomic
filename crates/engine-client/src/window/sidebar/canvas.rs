@@ -263,7 +263,7 @@ impl WindowSidebar {
                         .observe_production_operation(LOCAL_HOUSE, operation)
                         .is_some_and(|view| Some(view.ability) == ability && view.held != held)
                 })
-                .map(|operation| Command::SetProductionHold {
+                .map(|operation| Command::SetOperationHold {
                     house: LOCAL_HOUSE,
                     operation,
                     held,
@@ -292,7 +292,7 @@ impl WindowSidebar {
                                 && view.suspended != held
                         })
                 })
-                .map(|entity| Command::SetProductionHold {
+                .map(|entity| Command::SetOperationHold {
                     house: LOCAL_HOUSE,
                     operation: OperationId::EntityCast {
                         entity,

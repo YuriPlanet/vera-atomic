@@ -376,7 +376,7 @@ pub(in crate::events_domain::events) fn effect_supported(
                         rules,
                         ability,
                         context.has_map,
-                        false,
+                        crate::abilities_domain::validation::ValidationContext::QueueLane,
                     )
                     .is_ok())
         }

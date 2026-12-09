@@ -15,6 +15,7 @@ mod suite {
     mod production_parallel;
     mod production_reward;
     mod route_entity;
+    mod teleport_production;
     mod tile_resource_dynamic;
     mod tile_resources;
 }

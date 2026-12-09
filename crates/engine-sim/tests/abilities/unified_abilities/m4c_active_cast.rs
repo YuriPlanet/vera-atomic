@@ -119,7 +119,7 @@ fn active_start_condition_and_hold_preserve_house_isolation() {
         entity: entities[0],
         cast,
     };
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation,
         held: true,
@@ -130,7 +130,7 @@ fn active_start_condition_and_hold_preserve_house_isolation() {
     }
     assert!(sim.cast_sessions(entities[0]).into_iter().next().is_some());
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), result), Some(0));
-    sim.step(&[Command::SetProductionHold {
+    sim.step(&[Command::SetOperationHold {
         house: HouseId(0),
         operation,
         held: false,

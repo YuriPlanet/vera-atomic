@@ -155,7 +155,7 @@ fn automatic_casts_reject_manual_targets_but_accept_hold_and_cancel() {
             "{entry}"
         );
         assert!(!sim.has_tag(ScopeTarget::Entity(ids[1]), symbols.tag("Chosen").unwrap()));
-        sim.step(&[Command::SetProductionHold {
+        sim.step(&[Command::SetOperationHold {
             house: HouseId(0),
             operation,
             held: true,

@@ -62,9 +62,8 @@ impl Sim {
         if !queued || record.trigger.weapon().is_some() {
             let record = self.operation_store.record_mut(operation);
             if !queued {
-                record.held = held;
-            }
-            if let Some(clock) = record.clock.as_mut() {
+                record.set_held_and_rate(self.frame, held, rate);
+            } else if let Some(clock) = record.clock.as_mut() {
                 clock.change_rate(self.frame, rate);
             }
             if held {

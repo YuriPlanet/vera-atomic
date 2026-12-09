@@ -84,7 +84,7 @@ pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
     }
     let production = match command {
         Command::SetRallyPoint { .. } => true,
-        Command::SetProductionHold { operation, .. } => {
+        Command::SetOperationHold { operation, .. } => {
             !matches!(operation, OperationId::EntityCast { .. })
         }
         Command::RequestAbility { ability, .. } => host

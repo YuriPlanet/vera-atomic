@@ -286,7 +286,7 @@ fn manual_hold_survives_funding_and_resumes_only_on_command() {
             }
         };
         s.sim
-            .step(&[Command::SetProductionHold {
+            .step(&[Command::SetOperationHold {
                 house: HouseId(0),
                 operation,
                 held: true,
@@ -304,7 +304,7 @@ fn manual_hold_survives_funding_and_resumes_only_on_command() {
         );
         assert_eq!(units(&s), 0);
         s.sim
-            .step(&[Command::SetProductionHold {
+            .step(&[Command::SetOperationHold {
                 house: HouseId(0),
                 operation,
                 held: false,
@@ -329,7 +329,7 @@ fn held_house_order_keeps_payment_across_factory_loss_and_can_refund() {
         order,
     };
     s.sim
-        .step(&[Command::SetProductionHold {
+        .step(&[Command::SetOperationHold {
             house: HouseId(0),
             operation,
             held: true,
@@ -374,7 +374,7 @@ fn held_completed_order_does_not_retry_blocked_exit_until_resumed() {
         order,
     };
     s.sim
-        .step(&[Command::SetProductionHold {
+        .step(&[Command::SetOperationHold {
             house: HouseId(0),
             operation,
             held: true,
@@ -392,7 +392,7 @@ fn held_completed_order_does_not_retry_blocked_exit_until_resumed() {
         assert_eq!(units(&s), 0);
     }
     s.sim
-        .step(&[Command::SetProductionHold {
+        .step(&[Command::SetOperationHold {
             house: HouseId(0),
             operation,
             held: false,
@@ -407,7 +407,7 @@ fn hold_rejects_wrong_queue_scope_without_changing_order() {
     s.sim.step(&[request(&s)]).unwrap();
     let order = s.sim.production_queue(s.factory)[0].id;
     s.sim
-        .step(&[Command::SetProductionHold {
+        .step(&[Command::SetOperationHold {
             house: HouseId(0),
             operation: OperationId::HouseProduction {
                 manager: s.manager,
