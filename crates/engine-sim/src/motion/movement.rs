@@ -6,6 +6,7 @@ mod combat;
 mod contact;
 mod debug_view;
 pub use debug_view::{DebugArc, DebugLease, DebugMovement, DebugPathStep};
+mod arc_chain;
 mod corner_arc;
 mod formation;
 mod frame;

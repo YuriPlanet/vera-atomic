@@ -119,6 +119,78 @@ fn redirected_cell_arc_finishes_before_replanning_for_a_new_destination() {
 }
 
 #[test]
+fn ini_search_chains_two_diagonal_corners_without_stopping() {
+    let ini = "[Pathfinding]\nCornerMode=Loose\nCloseEnoughRadius=0\n\
+               [Locomotor:Tank]\nMode=Ground\nSpeed=32\nTurnRate=128\n\
+               CornerArc=CellArc\nCornerArcRadius=0.38\nMoveWhileTurningAngle=0\n\
+               [Entity:Tank]\nLocomotor=Tank\n";
+    let compiled = compile_ini("arc-chain-scene.ini", ini).unwrap();
+    let open = [(1, 4), (2, 4), (3, 4), (3, 3), (3, 2)];
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..7)
+                .flat_map(|y| {
+                    (0..7).map(move |x| {
+                        (
+                            coord(x, y),
+                            TerrainCell {
+                                ramp: 0,
+                                land_type: 0,
+                                height: 0,
+                                blocked: !open.contains(&(x, y)),
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: compiled.symbols.template("Tank").unwrap(),
+        house: HouseId(0),
+        position: position(1, 4),
+    }])
+    .unwrap();
+    let id = sim.entities().next().unwrap();
+    move_to(&mut sim, id, coord(3, 2));
+    let mut previous = sim.position(id).unwrap();
+    let mut curves = Vec::new();
+    let mut started = false;
+    for _ in 0..80 {
+        let state = sim.debug_movement(id).unwrap();
+        if let Some(arc) = state.arc {
+            let control = arc.control.cell_floor();
+            if curves.last() != Some(&control) {
+                curves.push(control);
+            }
+            started = true;
+        }
+        if sim.movement_status(id).unwrap().ready {
+            break;
+        }
+        sim.step(&[]).unwrap();
+        let current = sim.position(id).unwrap();
+        if started && !sim.movement_status(id).unwrap().ready {
+            assert_ne!(current, previous, "curve chain stalled");
+        }
+        previous = current;
+    }
+    assert_eq!(curves, [coord(2, 4), coord(3, 3)]);
+    assert_eq!(sim.position(id), Some(position(3, 2)));
+}
+
+#[test]
 fn cell_arc_driver_keeps_moving_and_steering_through_a_wall_side_s_bend() {
     s_bend("CellArc");
 }

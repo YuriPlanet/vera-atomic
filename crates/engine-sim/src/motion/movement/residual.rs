@@ -152,7 +152,7 @@ impl Sim {
         {
             return;
         }
-        let Some(to) = unit.path.get(path_skip + 1).copied() else {
+        let Some(to) = arc_chain::next_step(unit, path_skip, first_lease) else {
             return;
         };
         let ground = engine_map::SurfaceId(0);
