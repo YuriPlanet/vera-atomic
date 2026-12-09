@@ -140,8 +140,8 @@ impl Sim {
         let Some(unit) = self.movement.units.get(entity.slot) else {
             return;
         };
-        if unit.combat_paused
-            || unit.retreat
+        if unit.combat_paused()
+            || unit.retreat()
             || unit.request.is_some()
             || unit.orders.front().is_some_and(|order| {
                 matches!(

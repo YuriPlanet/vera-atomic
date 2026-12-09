@@ -212,7 +212,7 @@ fn loose_travel_stages_the_crossed_side_until_the_frame_finishes() {
             sim.movement.requests.remove(&request);
         }
         unit.path = route::Route::Flat(VecDeque::from([target]));
-        unit.straight = false;
+        unit.set_straight(false);
         sim.movement.set_facing(entity, facing);
     }
     let expected = straight::step(travel.current, travel.target, 1_i64 << 32).0;
@@ -233,5 +233,5 @@ fn loose_travel_stages_the_crossed_side_until_the_frame_finishes() {
             .cell,
         travel.to
     );
-    assert!(state.reserved.is_none());
+    assert!(state.reserved().is_none());
 }

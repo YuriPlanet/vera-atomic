@@ -77,7 +77,7 @@ impl Sim {
                     })
                     .collect()
             }),
-            arc: unit.and_then(|u| u.arc).map(|arc| DebugArc {
+            arc: unit.and_then(|u| u.arc()).map(|arc| DebugArc {
                 start: arc.curve.start,
                 control: arc.curve.control,
                 end: arc.curve.end,
@@ -96,7 +96,7 @@ impl Sim {
                     })
             }),
             occupied: anchor.and_then(|a| a.placement).map(Into::into),
-            reserved: unit.and_then(|u| u.reserved).map(Into::into),
+            reserved: unit.and_then(|u| u.reserved()).map(Into::into),
             order: order.map(|o| match o.kind {
                 OrderKind::Move => "Move",
                 OrderKind::Patrol => "Patrol",
@@ -132,7 +132,7 @@ impl Sim {
             self.movement
                 .units
                 .get(entity.slot)
-                .and_then(|unit| unit.reserved)
+                .and_then(|unit| unit.reserved())
                 .map(Into::into)
         })
     }

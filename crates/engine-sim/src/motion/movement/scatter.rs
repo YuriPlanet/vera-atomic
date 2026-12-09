@@ -278,10 +278,10 @@ impl Sim {
                 else {
                     continue;
                 };
-                if unit.retreat
-                    || unit.combat_paused
-                    || unit.surface_paused
-                    || unit.arc.is_some()
+                if unit.retreat()
+                    || unit.combat_paused()
+                    || unit.surface_paused()
+                    || unit.arc().is_some()
                     || step.via_link
                     || placement.surface.0 != 0
                     || step.node.surface != placement.surface

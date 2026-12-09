@@ -285,16 +285,17 @@ impl Sim {
         if !append {
             let finish_arc = matches!(kind, OrderKind::Move | OrderKind::AttackMove)
                 && points.first().is_some_and(|&target| target != actual)
-                && unit.arc.is_some_and(|arc| !motion_wide_arc::is_wide(arc));
+                && unit.arc().is_some_and(|arc| !motion_wide_arc::is_wide(arc));
             if !finish_arc {
-                unit.arc = None;
+                unit.clear_arc_and_straight();
+            } else {
+                unit.set_straight(false);
             }
-            unit.straight = false;
             unit.projected_goal = None;
             if let Some(request) = unit.request.take() {
                 self.movement.requests.remove(&request);
             }
-            if unit.reserved.is_some() || finish_arc {
+            if unit.reserved().is_some() || finish_arc {
                 unit.path.truncate(1);
             } else {
                 unit.path.clear();
@@ -304,7 +305,7 @@ impl Sim {
             unit.chase_destination = None;
             unit.chase_candidate_target = None;
             unit.chase_attempt = 0;
-            unit.combat_paused = false;
+            unit.set_combat_paused(false);
             unit.force_movement = false;
             unit.guard_retry_at = None;
             unit.retries = 0;

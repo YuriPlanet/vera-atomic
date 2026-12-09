@@ -119,7 +119,7 @@ fn remote_ini_surface_does_not_make_idle_ground_yield_panic() {
         "requester must actually trigger an idle ally yield"
     );
     let unit = sim.movement.units.get(blocker.slot).unwrap();
-    let reserved = unit.reserved.unwrap();
+    let reserved = unit.reserved().unwrap();
     assert_eq!(reserved.surface, SurfaceId(0));
     assert_eq!(unit.path.front_step().unwrap().node, reserved.node());
     for _ in 0..20 {
@@ -209,7 +209,7 @@ fn stacked_blockers_yield_only_on_requesters_surface() {
     assert!(!sim.movement.active.contains(ground.slot as usize));
     assert_eq!(sim.position(ids[0]), Some(position(1, 1)));
     let unit = sim.movement.units.get(deck_blocker.slot).unwrap();
-    let lease = unit.reserved.unwrap();
+    let lease = unit.reserved().unwrap();
     assert_eq!(lease.surface, SurfaceId(7));
     assert_eq!(unit.path.front_step().unwrap().node, lease.node());
 }

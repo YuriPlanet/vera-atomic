@@ -86,7 +86,7 @@ impl Sim {
                 let released = if actual == from { reserved } else { from };
                 if shared {
                     let lease = if actual == from {
-                        unit.reserved.unwrap()
+                        unit.reserved().unwrap()
                     } else {
                         placement
                     };

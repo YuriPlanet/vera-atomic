@@ -53,19 +53,19 @@ impl Sim {
                     None
                 } else {
                     self.movement.units.get(i as u32).and_then(|unit| {
-                        if unit.surface_paused
+                        if unit.surface_paused()
                             || unit.request.is_some()
-                            || unit.arc.is_some_and(motion_wide_arc::is_wide)
-                            || (unit.combat_paused && unit.reserved.is_none())
+                            || unit.arc().is_some_and(motion_wide_arc::is_wide)
+                            || (unit.combat_paused() && unit.reserved().is_none())
                         {
                             return None;
                         }
-                        if unit.retreat {
+                        if unit.retreat() {
                             return Some((placement.node(), false));
                         }
                         let step = unit.path.front_step()?;
                         let teleport = !step.via_link
-                            && unit.reserved.is_none()
+                            && unit.reserved().is_none()
                             && self
                                 .effective_ground_locomotor(entity)
                                 .ok()
@@ -74,7 +74,7 @@ impl Sim {
                                 .is_some_and(|locomotor| {
                                     locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
                                 });
-                        if unit.straight && !step.via_link && !teleport {
+                        if unit.straight() && !step.via_link && !teleport {
                             return None;
                         }
                         Some((step.node, step.via_link || teleport))
@@ -98,7 +98,7 @@ impl Sim {
                                     .movement
                                     .units
                                     .get(i as u32)
-                                    .and_then(|unit| unit.reserved)
+                                    .and_then(|unit| unit.reserved())
                                     .is_some()
                                 {
                                     self.release_invalid_ground_reservation(
@@ -117,10 +117,10 @@ impl Sim {
                 }
                 let unit = self.movement.units.get(i as u32).expect("active unit");
                 // Finish an already reserved cell before pausing between cells.
-                if unit.combat_paused && unit.reserved.is_none() {
+                if unit.combat_paused() && unit.reserved().is_none() {
                     continue;
                 }
-                if unit.surface_paused {
+                if unit.surface_paused() {
                     let actual = engine_map::SurfaceNode {
                         surface: placement.surface,
                         cell: self.entities.positions[i].cell_floor(),
@@ -160,7 +160,7 @@ impl Sim {
                     let locomotor_id = locomotor;
                     let locomotor = &self.rules.locomotors[locomotor.0 as usize];
                     if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
-                        && unit.reserved.is_none()
+                        && unit.reserved().is_none()
                     {
                         self.plan_teleport_motion(motion_teleport::TeleportMotion {
                             entity,
@@ -228,7 +228,7 @@ impl Sim {
                         && locomotor.downhill_speed_factor == 1_i64 << 32
                     {
                         1_i64 << 32
-                    } else if unit.straight {
+                    } else if unit.straight() {
                         let mut factor = 1_i64 << 32;
                         straight::trace(
                             self.entities.positions[i],
@@ -252,7 +252,7 @@ impl Sim {
                         speed = 1;
                     }
                     if (locomotor.corner_arc == engine_schema::CornerArc::TwoCellArc
-                        || unit.arc.is_some_and(motion_wide_arc::is_wide))
+                        || unit.arc().is_some_and(motion_wide_arc::is_wide))
                         && let Some(action) =
                             self.plan_wide_arc(entity, placement, locomotor_id, speed)
                     {
@@ -284,7 +284,8 @@ impl Sim {
                     let unit = self.movement.units.get(entity.slot).expect("active unit");
                     let locomotor = &self.rules.locomotors[locomotor_id.0 as usize];
                     let map = self.map.as_ref().expect("moving entity has map");
-                    if unit.straight && placement.surface.0 != 0 && step.node == placement.node() {
+                    if unit.straight() && placement.surface.0 != 0 && step.node == placement.node()
+                    {
                         if !self.ground_node_compatible(entity, placement.node()) {
                             continue;
                         }
@@ -305,14 +306,14 @@ impl Sim {
                                     && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
                             })
                     };
-                    let in_cell = unit.reserved.is_none() && placement.node() == step.node;
+                    let in_cell = unit.reserved().is_none() && placement.node() == step.node;
                     let invalid_transition = !in_cell
                         && handoff::invalid_transition(
                             self,
                             entity,
                             placement,
                             step.node,
-                            unit.straight,
+                            unit.straight(),
                             locomotor,
                         );
                     let from_allowed = if placement.surface.0 == 0 {
@@ -334,7 +335,7 @@ impl Sim {
                             let released = if actual == from { reserved } else { from };
                             if shared {
                                 let lease = if actual == from {
-                                    unit.reserved.unwrap()
+                                    unit.reserved().unwrap()
                                 } else {
                                     placement
                                 };
@@ -374,7 +375,7 @@ impl Sim {
                         );
                         continue;
                     }
-                    if unit.straight {
+                    if unit.straight() {
                         let delta_start = self.movement.deltas.len();
                         self.plan_straight_motion(
                             motion_straight::StraightMotion {
@@ -400,7 +401,7 @@ impl Sim {
                         );
                         continue;
                     }
-                    if unit.retreat {
+                    if unit.retreat() {
                         if speed == 0 {
                             continue;
                         }
@@ -431,7 +432,7 @@ impl Sim {
                             if shared {
                                 self.movement.reservations.release_lease(
                                     &self.movement.occupancy,
-                                    unit.reserved.unwrap(),
+                                    unit.reserved().unwrap(),
                                     entity,
                                 );
                             } else {
@@ -457,7 +458,7 @@ impl Sim {
                         if shared {
                             self.movement.reservations.release_lease(
                                 &self.movement.occupancy,
-                                unit.reserved.expect("yield reservation"),
+                                unit.reserved().expect("yield reservation"),
                                 entity,
                             );
                         } else {
@@ -527,7 +528,7 @@ impl Sim {
                     };
                     residual_speed = speed;
                     residual_prop_speed = prop_speed;
-                    let reserve = unit.reserved.is_none() && !in_cell;
+                    let reserve = unit.reserved().is_none() && !in_cell;
                     let side_blocked = (self.rules.pathfinding.corner_mode
                         == engine_schema::CornerMode::Strict
                         && to.x != from.x
@@ -550,7 +551,7 @@ impl Sim {
                     let lease = if in_cell {
                         Some(placement)
                     } else if !reserve {
-                        unit.reserved
+                        unit.reserved()
                     } else if shared {
                         self.movement.reservations.select_lease_node(
                             &self.movement.occupancy,

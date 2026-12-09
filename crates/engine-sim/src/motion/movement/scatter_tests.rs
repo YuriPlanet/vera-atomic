@@ -199,7 +199,7 @@ fn all_shared_occupants_receive_independent_reserved_exits() {
             .iter()
             .filter_map(|actor| sim.movement.units.get(actor.slot))
         {
-            let lease = unit.reserved.unwrap();
+            let lease = unit.reserved().unwrap();
             assert!(!exits.contains(&lease));
             exits.push(lease);
         }
@@ -271,7 +271,7 @@ fn contact_scene(effect: &str, enabled: bool) -> (Sim, Vec<SlotHandle>) {
         surface: engine_map::SurfaceId(0),
         cell: cell(3, 1),
     });
-    unit.straight = true;
+    unit.set_straight(true);
     sim.movement.requests.remove(&request);
     (sim, entities)
 }

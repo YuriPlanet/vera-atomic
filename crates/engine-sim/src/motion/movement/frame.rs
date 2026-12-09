@@ -106,7 +106,7 @@ impl Sim {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
-                unit.surface_paused = true;
+                unit.set_surface_paused(true);
                 self.movement.active.set(entity.slot as usize, false);
                 continue;
             };
@@ -143,7 +143,7 @@ impl Sim {
             let locomotor_index = locomotor.0 as usize;
             let locomotor = &self.rules.locomotors[locomotor_index];
             let surface_target = unit.orders.front().and_then(|order| order.surface);
-            let recenter = unit.reserved.is_none()
+            let recenter = unit.reserved().is_none()
                 && self.entities.positions[entity.slot as usize] != home_position
                 && (requested == start
                     || (unit.replans == 0
@@ -151,7 +151,7 @@ impl Sim {
             // Preserve teleport operations that stay on the current surface.
             if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
                 && surface_target.is_none_or(|surface| surface == placement.surface)
-                && unit.reserved.is_none()
+                && unit.reserved().is_none()
             {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
@@ -161,9 +161,9 @@ impl Sim {
                         surface: placement.surface,
                         cell: requested,
                     });
-                    unit.straight = false;
+                    unit.set_straight(false);
                 } else {
-                    unit.surface_paused = true;
+                    unit.set_surface_paused(true);
                     self.movement.active.set(entity.slot as usize, false);
                 }
                 continue;
@@ -172,7 +172,7 @@ impl Sim {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
-                unit.surface_paused = true;
+                unit.set_surface_paused(true);
                 self.movement.active.set(entity.slot as usize, false);
                 continue;
             }
@@ -197,7 +197,7 @@ impl Sim {
                     let unit = self.movement.units.get_mut(entity.slot).unwrap();
                     unit.request = None;
                     unit.path.set_single_node(start_node);
-                    unit.straight = true;
+                    unit.set_straight(true);
                     continue;
                 }
                 let urgency = self
@@ -324,7 +324,7 @@ impl Sim {
                     surface: placement.surface,
                     cell: start,
                 });
-                unit.straight = true;
+                unit.set_straight(true);
                 continue;
             }
             let profile = SearchProfile {
@@ -442,7 +442,7 @@ impl Sim {
             let unit = self.movement.units.get(entity.slot).unwrap();
             let direct_candidate = !needs_projection
                 && unit.replans == 0
-                && unit.reserved.is_none()
+                && unit.reserved().is_none()
                 && start != requested
                 && unit
                     .orders
@@ -591,7 +591,7 @@ impl Sim {
             let can_try_direct = projected.is_ok()
                 && probe.is_none()
                 && unit.replans == 0
-                && unit.reserved.is_none()
+                && unit.reserved().is_none()
                 && start != target
                 && unit
                     .orders

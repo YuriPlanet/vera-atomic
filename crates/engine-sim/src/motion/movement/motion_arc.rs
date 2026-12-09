@@ -17,7 +17,7 @@ impl Sim {
             .movement
             .units
             .get(entity.slot)
-            .and_then(|unit| unit.arc)
+            .and_then(|unit| unit.arc())
         else {
             return false;
         };

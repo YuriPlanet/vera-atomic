@@ -283,7 +283,7 @@ impl Movement {
         let reserved = self
             .units
             .get(entity.slot)
-            .and_then(|unit| unit.reserved)
+            .and_then(|unit| unit.reserved())
             .filter(|lease| self.occupancy.lease_for_node(lease.node(), entity) == Some(*lease));
         [current, reserved]
     }

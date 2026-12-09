@@ -72,7 +72,7 @@ mod tests {
             sim.movement.requests.remove(&request);
         }
         unit.path = route::Route::Flat(points[1..].iter().copied().collect());
-        unit.straight = false;
+        unit.set_straight(false);
         sim.movement.set_facing(entity, 0);
         let mut previous = sim.position(id).unwrap();
         let mut previous_facing = 0_u16;
@@ -248,7 +248,7 @@ mod tests {
             sim.movement.requests.remove(&request);
         }
         unit.path = route::Route::Flat(VecDeque::from([turn, blocked, goal]));
-        unit.straight = false;
+        unit.set_straight(false);
         sim.movement.set_facing(entity, 0);
         for _ in 0..20 {
             sim.step(&[]).unwrap();

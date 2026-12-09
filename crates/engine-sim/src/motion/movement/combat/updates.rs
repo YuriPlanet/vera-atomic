@@ -165,7 +165,7 @@ impl Sim {
             return;
         }
         unit.guard_retry_at = None;
-        if unit.request.is_none() && unit.path.is_empty() && unit.reserved.is_none() {
+        if unit.request.is_none() && unit.path.is_empty() && unit.reserved().is_none() {
             let request = (self.frame, entity);
             unit.request = Some(request);
             self.movement.requests.insert(request);
@@ -323,7 +323,7 @@ impl Sim {
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
-        unit.combat_paused = paused;
+        unit.set_combat_paused(paused);
         if paused && let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
         }
@@ -385,14 +385,13 @@ impl Sim {
             return;
         }
         unit.chase_destination = destination;
-        unit.arc = None;
+        unit.clear_arc_and_straight();
         unit.projected_goal = None;
         unit.guard_retry_at = None;
         if let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
         }
-        unit.straight = false;
-        if unit.reserved.is_some() {
+        if unit.reserved().is_some() {
             unit.path.truncate(1);
         } else {
             unit.path.clear();
@@ -400,7 +399,7 @@ impl Sim {
         unit.retries = 0;
         unit.replans = 0;
         self.movement.active.set(entity.slot as usize, true);
-        if unit.path.is_empty() && !unit.combat_paused {
+        if unit.path.is_empty() && !unit.combat_paused() {
             let request = (self.frame, entity);
             unit.request = Some(request);
             self.movement.requests.insert(request);

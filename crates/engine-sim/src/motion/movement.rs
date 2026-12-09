@@ -5,6 +5,7 @@ mod air;
 mod combat;
 mod contact;
 mod debug_view;
+mod drive_phase;
 pub use debug_view::{DebugArc, DebugLease, DebugMovement, DebugPathStep};
 mod arc_chain;
 mod corner_arc;
@@ -182,31 +183,26 @@ struct ProjectedGoal {
 #[derive(Clone, Default)]
 struct Unit {
     path: route::Route,
-    arc: Option<corner_arc::ArcProgress>,
+    drive: drive_phase::DriveState,
     speed_fraction: i64,
     entry_heading: Option<u8>,
-    straight: bool,
     projected_goal: Option<ProjectedGoal>,
     orders: VecDeque<Order>,
     request: Option<(u64, SlotHandle)>,
     retries: u16,
     replans: u8,
-    reserved: Option<CellLease>,
-    retreat: bool,
-    surface_paused: bool,
     arrivals: u64,
     cycles: u64,
     combat_target: Option<SlotHandle>,
     chase_destination: Option<CellCoord>,
     chase_candidate_target: Option<(CellCoord, bool)>,
     chase_attempt: u8,
-    combat_paused: bool,
     force_movement: bool,
     guard_retry_at: Option<u64>,
 }
 impl Unit {
     fn reserved_cell(&self) -> Option<CellCoord> {
-        self.reserved.map(|lease| lease.cell)
+        self.reserved().map(|lease| lease.cell)
     }
     fn effective_path_goal(&self, requested: CellCoord) -> CellCoord {
         self.projected_goal
@@ -376,7 +372,7 @@ impl Movement {
     pub(crate) fn in_transit(&self, entity: SlotHandle) -> bool {
         self.units
             .get(entity.slot)
-            .is_some_and(|unit| unit.reserved.is_some())
+            .is_some_and(|unit| unit.reserved().is_some())
     }
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.any(cell)
@@ -453,7 +449,7 @@ impl Movement {
             self.release_lease(entity, lease);
         }
         if let Some(unit) = self.units.remove(entity.slot) {
-            if exclusive && let Some(lease) = unit.reserved {
+            if exclusive && let Some(lease) = unit.reserved() {
                 self.release_lease(entity, lease);
             }
             if let Some(request) = unit.request {
@@ -590,7 +586,7 @@ impl Sim {
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
-        let had_arc = unit.arc.take().is_some();
+        let had_arc = unit.take_arc().is_some();
         let projected = unit.projected_goal.take().is_some() || had_arc;
         if unit.orders.is_empty() && unit.chase_destination.is_none() {
             return;
@@ -608,14 +604,14 @@ impl Sim {
             .units
             .get_mut(entity.slot)
             .expect("checked unit");
-        if projected && unit.reserved.is_some() {
+        if projected && unit.reserved().is_some() {
             // Finish or release the already occupied transition before replanning.
             unit.path.truncate(1);
         }
         if compatible {
-            if projected && unit.reserved.is_none() {
+            if projected && unit.reserved().is_none() {
                 unit.path.clear();
-                unit.straight = false;
+                unit.set_straight(false);
                 if unit.request.is_none() {
                     let request = (self.frame, entity);
                     unit.request = Some(request);
@@ -623,18 +619,18 @@ impl Sim {
                 }
                 self.movement.active.set(entity.slot as usize, true);
             }
-            if unit.surface_paused {
+            if unit.surface_paused() {
                 self.movement.active.set(entity.slot as usize, true);
             }
-        } else if unit.reserved.is_some() {
+        } else if unit.reserved().is_some() {
             self.movement.active.set(entity.slot as usize, true);
         } else {
             if let Some(request) = unit.request.take() {
                 self.movement.requests.remove(&request);
             }
             unit.path.clear();
-            unit.straight = false;
-            unit.surface_paused = true;
+            unit.set_straight(false);
+            unit.set_surface_paused(true);
             self.movement.active.set(entity.slot as usize, false);
         }
     }
