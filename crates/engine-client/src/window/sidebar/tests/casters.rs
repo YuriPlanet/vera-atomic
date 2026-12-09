@@ -106,6 +106,7 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
         cache: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
+        presented_panels: None,
     };
     assert!(!sidebar.has_active_tool());
     assert!(controller.active());

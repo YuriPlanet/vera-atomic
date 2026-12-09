@@ -288,6 +288,18 @@ impl super::super::App {
                 };
                 if let Some(sidebar) = &mut self.sidebar
                     && sidebar.preview.is_none()
+                    && sidebar
+                        .panel_info()
+                        .iter()
+                        .find(|panel| panel.tactical_tab == Some(tab))
+                        .is_some_and(|panel| {
+                            sidebar.panel_selectable_now(
+                                panel,
+                                &self.session.host,
+                                &self.frame,
+                                &self.selected,
+                            )
+                        })
                 {
                     sidebar.select_tactical_tab(tab);
                 }

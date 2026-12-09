@@ -69,6 +69,24 @@ pub(crate) fn draw_for_frame(
             let Some(node) = state.config.node(placed.id) else {
                 continue;
             };
+            let Widget::Button(button) = &node.widget else {
+                continue;
+            };
+            if let Some(panel) = panels
+                .iter()
+                .find(|panel| panel.require_items && panel_action_active(&button.action, panel))
+            {
+                if sidebar.panel_selectable(panel, ctx.host.sim().frame(), ctx.selection) {
+                    state.disabled.remove(&node.id);
+                } else {
+                    state.disabled.insert(node.id);
+                }
+            }
+        }
+        for placed in &layout.nodes {
+            let Some(node) = state.config.node(placed.id) else {
+                continue;
+            };
             budget.enter(node.id);
             match &node.widget {
                 Widget::SlotGrid(grid) => {
@@ -155,9 +173,13 @@ pub(crate) fn draw_for_frame(
                             break;
                         }
                         let selected = panel.id == sidebar.active_panel();
+                        let selectable =
+                            sidebar.panel_selectable(panel, ctx.host.sim().frame(), ctx.selection);
                         draws.push(SidebarDraw::Rect {
                             rect,
-                            color: if selected {
+                            color: if !selectable {
+                                [0.10, 0.10, 0.10, 1.0]
+                            } else if selected {
                                 [0.30, 0.42, 0.32, 1.0]
                             } else {
                                 [0.12, 0.17, 0.14, 1.0]
@@ -167,7 +189,11 @@ pub(crate) fn draw_for_frame(
                         draws.push(SidebarDraw::ClippedText {
                             origin: [rect[0] + 2.0, rect[1] + 2.0],
                             text,
-                            color: [1.0, 1.0, 0.9, 1.0],
+                            color: if selectable {
+                                [1.0, 1.0, 0.9, 1.0]
+                            } else {
+                                [0.55, 0.55, 0.55, 1.0]
+                            },
                             scale: layout.scale,
                             clip: rect,
                         });
@@ -283,7 +309,7 @@ pub(crate) fn draw_for_frame(
     Ok(draws)
 }
 
-fn panel_action_active(
+pub(super) fn panel_action_active(
     action: &crate::ui_canvas::Action,
     panel: &crate::sidebar::PanelInfo,
 ) -> bool {
@@ -356,6 +382,7 @@ mod tests {
             label: "Orders".into(),
             context: PanelContext::House,
             tactical_tab: None,
+            require_items: false,
         };
         let build = PanelInfo {
             id: UiPanelId(0),
@@ -363,6 +390,7 @@ mod tests {
             label: "Build".into(),
             context: PanelContext::House,
             tactical_tab: Some(TacticalTab::Structure),
+            require_items: false,
         };
         let order_action = Action::SwitchPanel("Orders".into());
         let build_action = Action::CommandAction("Structure".into());

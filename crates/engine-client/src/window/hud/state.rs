@@ -245,9 +245,27 @@ impl CanvasState {
     }
 
     /// Recheck only the requested node and its authored ancestors against the current world.
+    #[cfg(test)]
     pub fn eligible_now(
         &self,
         host: &SessionHost,
+        selection: &BTreeSet<Handle>,
+        target: NodeId,
+        sidebar: Option<&WindowSidebar>,
+    ) -> bool {
+        self.eligible_now_with_frame(
+            host,
+            &host.snapshot_for(LOCAL_HOUSE, None),
+            selection,
+            target,
+            sidebar,
+        )
+    }
+
+    pub fn eligible_now_with_frame(
+        &self,
+        host: &SessionHost,
+        frame: &engine_render_proto::RenderFramePacket,
         selection: &BTreeSet<Handle>,
         target: NodeId,
         sidebar: Option<&WindowSidebar>,
@@ -300,6 +318,15 @@ impl CanvasState {
             return false;
         };
         if let Widget::Button(button) = &node.widget {
+            if sidebar.is_some_and(|sidebar| {
+                sidebar.panel_info().iter().any(|panel| {
+                    panel.require_items
+                        && super::frame::panel_action_active(&button.action, panel)
+                        && !sidebar.panel_selectable_now(panel, host, frame, selection)
+                })
+            }) {
+                return false;
+            }
             match &button.action {
                 Action::RequestAbility(ability) => {
                     let Some(ability) = ability.id else {

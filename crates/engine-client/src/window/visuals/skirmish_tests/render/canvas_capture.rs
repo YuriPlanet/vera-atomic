@@ -155,6 +155,93 @@ fn retail_skirmish_pack_canvas_countries() {
             },
         )
         .unwrap();
+        let grid = state
+            .config
+            .nodes
+            .iter()
+            .find(|node| node.name == format!("{name}Slots"))
+            .unwrap();
+        let layout = state.layout.as_ref().unwrap();
+        let placed = layout.node(grid.id).unwrap();
+        assert_eq!(placed.grid.unwrap().full_rows, 7, "{name} full rows");
+        assert_eq!(placed.slots.len(), 14, "{name} seven two-column rows");
+        for slot in &placed.slots {
+            assert_eq!(
+                slot.clip, slot.rect,
+                "{name} slot {} must be fully visible",
+                slot.index
+            );
+            let point = [
+                (slot.rect[0] + slot.rect[2]) * 0.5,
+                (slot.rect[1] + slot.rect[3]) * 0.5,
+            ];
+            assert_eq!(layout.hit_slot(grid.id, point), Some(slot.index));
+        }
+        let plate = state
+            .config
+            .nodes
+            .iter()
+            .find(|node| node.name == "ReadoutPlate")
+            .unwrap();
+        let plate_rect = layout.node(plate.id).unwrap().rect;
+        assert!(
+            draws
+                .iter()
+                .any(|draw| matches!(draw, SidebarDraw::Rect { rect, .. } if *rect == plate_rect)),
+            "{name} readout plate"
+        );
+        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, .. } if text.starts_with("$ "))), "{name} funds text");
+        let scale = layout.scale;
+        if side == 8 {
+            state.commit_presented(false);
+            for suffix in ["Tab2Btn", "Tab3Btn"] {
+                let node = state
+                    .config
+                    .nodes
+                    .iter()
+                    .find(|node| node.name == format!("Soviet{suffix}"))
+                    .unwrap();
+                let crate::ui_canvas::Widget::Button(button) = &node.widget else {
+                    panic!("missing tab")
+                };
+                assert_eq!(button.disabled_frame, Some(2));
+                assert!(
+                    state.disabled.contains(&node.id),
+                    "{suffix} must be disabled"
+                );
+                assert!(state.presented_disabled(node.id));
+                assert!(!state.eligible_now(host, &selected, node.id, Some(&sidebar)));
+                let placed = state.layout.as_ref().unwrap().node(node.id).unwrap();
+                let spec = button.image.as_ref().unwrap();
+                assert!(
+                    state.assets.frame_count(spec) > 2,
+                    "{suffix} disabled texture frame missing"
+                );
+                let expected = state
+                    .assets
+                    .draw(spec, Some(2), placed.rect, placed.clip, scale);
+                let Some(SidebarDraw::Texture { image, .. }) = expected.first() else {
+                    panic!("{suffix} disabled texture missing")
+                };
+                assert!(image.rgba().as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+                assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image: actual, .. } if std::sync::Arc::ptr_eq(actual, image))), "{suffix} disabled frame not drawn");
+                let normal = state
+                    .assets
+                    .draw(spec, Some(0), placed.rect, placed.clip, scale);
+                let Some(SidebarDraw::Texture {
+                    image: normal_image,
+                    ..
+                }) = normal.first()
+                else {
+                    panic!("{suffix} normal texture missing")
+                };
+                assert_ne!(
+                    image.rgba(),
+                    normal_image.rgba(),
+                    "{suffix} disabled frame must be visually distinct"
+                );
+            }
+        }
         assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::Cameo { rect, clip, .. } if rect[2] > clip[0] && rect[3] > clip[1] && rect[0] < clip[2] && rect[1] < clip[3])), "{name} must show a production cameo after deploying the MCV");
         assert!(
             !frame.radar_enabled,
@@ -357,9 +444,19 @@ fn retail_skirmish_pack_canvas_countries() {
         .map(|role| format!("{prefix}Command{role}"));
         for key in themed.into_iter().chain(command) {
             let spec = state.config.images.get(&key).expect("configured image");
+            let disabled_frame = state.config.nodes.iter().find_map(|node| {
+                if node.name == format!("{key}Btn")
+                    && state.disabled.contains(&node.id)
+                    && let crate::ui_canvas::Widget::Button(button) = &node.widget
+                {
+                    button.disabled_frame
+                } else {
+                    None
+                }
+            });
             let expected = state.assets.draw(
                 spec,
-                None,
+                disabled_frame,
                 [0.0, 0.0, 16.0, 16.0],
                 [0.0, 0.0, 16.0, 16.0],
                 1.0,

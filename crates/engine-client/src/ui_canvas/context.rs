@@ -137,7 +137,8 @@ mod tests {
                         name: panel.clone(),
                         label: String::new(),
                         context: crate::sidebar::PanelContext::House,
-                        tactical_tab: None
+                        tactical_tab: None,
+                        require_items: false,
                     }])
                 )
                 .is_ok()

@@ -266,8 +266,9 @@ impl App {
             self.canvas.presented_disabled(capture.node),
             unavailable,
             self.frame.radar_enabled,
-        ) || !self.canvas.eligible_now(
+        ) || !self.canvas.eligible_now_with_frame(
             &self.session.host,
+            &self.frame,
             &self.selected,
             capture.node,
             self.sidebar.as_ref(),

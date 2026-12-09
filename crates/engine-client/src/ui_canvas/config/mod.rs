@@ -135,6 +135,23 @@ impl CanvasConfig {
                         "invalid FixedScale",
                     ));
                 }
+                let integer_min_viewport = field(&mut fields, "IntegerMinViewport")
+                    .map(|(line, raw)| {
+                        let size: [u32; 2] =
+                            tuple(&raw, source, &section.name, line, "IntegerMinViewport")?;
+                        if scale_mode != ScaleMode::Integer
+                            || size.iter().any(|&v| !(1..=65_535).contains(&v))
+                        {
+                            return Err(fail(
+                                source,
+                                &section.name,
+                                line,
+                                "invalid IntegerMinViewport",
+                            ));
+                        }
+                        Ok(size)
+                    })
+                    .transpose()?;
                 let default_layout = field(&mut fields, "Default");
                 let mut side_layouts = BTreeMap::new();
                 for (key, (line, layout)) in fields {
@@ -163,6 +180,7 @@ impl CanvasConfig {
                 selection = Some((
                     scale_mode,
                     fixed_scale_percent,
+                    integer_min_viewport,
                     side_layouts,
                     default_layout,
                 ));
@@ -322,7 +340,7 @@ impl CanvasConfig {
                 ));
             }
         }
-        let (scale_mode, fixed_scale_percent, side_layouts, default_layout) =
+        let (scale_mode, fixed_scale_percent, integer_min_viewport, side_layouts, default_layout) =
             selection.ok_or_else(|| fail(source, "UiLayouts", 0, "missing UiLayouts"))?;
         for (line, layout) in side_layouts.values().chain(default_layout.iter()) {
             if !layouts.contains_key(layout) {
@@ -352,6 +370,7 @@ impl CanvasConfig {
             default_layout,
             scale_mode,
             fixed_scale_percent,
+            integer_min_viewport,
         };
         validate::run(
             &result,

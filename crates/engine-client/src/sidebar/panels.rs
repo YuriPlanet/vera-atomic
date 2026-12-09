@@ -14,6 +14,7 @@ pub struct PanelInfo {
     pub label: String,
     pub context: PanelContext,
     pub tactical_tab: Option<TacticalTab>,
+    pub require_items: bool,
 }
 
 impl Sidebar {
@@ -69,6 +70,14 @@ impl Sidebar {
     pub fn has_panel(&self, id: UiPanelId) -> bool {
         self.panel_index(id).is_some()
     }
+    pub(crate) fn panel_has_buttons(&self, id: UiPanelId) -> bool {
+        self.panel_index(id).is_some_and(|index| {
+            self.config
+                .buttons
+                .iter()
+                .any(|button| button.panel == index)
+        })
+    }
     pub fn panel_info(&self) -> Vec<PanelInfo> {
         self.config
             .panels
@@ -79,6 +88,7 @@ impl Sidebar {
                 label: panel.label.clone(),
                 context: panel.context,
                 tactical_tab: panel.tactical_tab,
+                require_items: panel.require_items,
             })
             .collect()
     }

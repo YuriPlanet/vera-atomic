@@ -159,8 +159,9 @@ impl App {
                     .is_some_and(|node| matches!(node.widget, Widget::Slider(_)));
                 if hit == Some(capture.node)
                     && !self.canvas.presented_disabled(capture.node)
-                    && self.canvas.eligible_now(
+                    && self.canvas.eligible_now_with_frame(
                         &self.session.host,
+                        &self.frame,
                         &self.selected,
                         capture.node,
                         self.sidebar.as_ref(),
@@ -260,7 +261,16 @@ impl App {
                 &panels,
             )
             .into_iter()
-            .find(|(_, rect)| contains(*rect, self.cursor))
+            .find(|(panel, rect)| {
+                contains(*rect, self.cursor)
+                    && sidebar.panel_presented_selectable(panel, &self.selected)
+                    && sidebar.panel_selectable_now(
+                        panel,
+                        &self.session.host,
+                        &self.frame,
+                        &self.selected,
+                    )
+            })
             .map(|(panel, _)| panel.id)
         } else {
             None
@@ -418,8 +428,17 @@ impl App {
                         &panels,
                     )
                     .iter()
-                    .any(|(info, rect)| info.id == panel && contains(*rect, self.cursor))
-                    {
+                    .any(|(info, rect)| {
+                        info.id == panel
+                            && contains(*rect, self.cursor)
+                            && sidebar.panel_presented_selectable(info, &self.selected)
+                            && sidebar.panel_selectable_now(
+                                info,
+                                &self.session.host,
+                                &self.frame,
+                                &self.selected,
+                            )
+                    }) {
                         sidebar.set_active_panel(panel);
                     }
                 }
@@ -449,15 +468,29 @@ impl App {
                 LocalAction::PreviousPanel | LocalAction::NextPanel => {
                     if let Some(sidebar) = &mut self.sidebar {
                         let panels = sidebar.panel_info();
+                        let selectable = sidebar.panel_selectables_now(
+                            &panels,
+                            &self.session.host,
+                            &self.frame,
+                            &self.selected,
+                        );
                         if let Some(index) =
                             panels.iter().position(|p| p.id == sidebar.active_panel())
                         {
-                            let next = if action == LocalAction::PreviousPanel {
-                                (index + panels.len() - 1) % panels.len()
-                            } else {
-                                (index + 1) % panels.len()
-                            };
-                            sidebar.set_active_panel(panels[next].id);
+                            let next = (1..=panels.len())
+                                .map(|step| {
+                                    if action == LocalAction::PreviousPanel {
+                                        (index + panels.len() - step) % panels.len()
+                                    } else {
+                                        (index + step) % panels.len()
+                                    }
+                                })
+                                .find(|&next| {
+                                    selectable.get(&panels[next].id).copied().unwrap_or(false)
+                                });
+                            if let Some(next) = next {
+                                sidebar.set_active_panel(panels[next].id);
+                            }
                         }
                     }
                 }
@@ -512,8 +545,9 @@ impl App {
         _event_loop: &ActiveEventLoop,
     ) {
         if self.canvas.presented_disabled(id)
-            || !self.canvas.eligible_now(
+            || !self.canvas.eligible_now_with_frame(
                 &self.session.host,
+                &self.frame,
                 &self.selected,
                 id,
                 self.sidebar.as_ref(),

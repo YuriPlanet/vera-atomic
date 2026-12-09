@@ -93,6 +93,7 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
         cache: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
+        presented_panels: None,
     };
     let ids: Vec<_> = host.sim().entities().collect();
     let owned = ids[0];
@@ -292,6 +293,7 @@ Tags=FactoryEligible
         cache: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
+        presented_panels: None,
     };
     let frame = host.snapshot();
     let mut handles: Vec<_> = frame.entities.iter().map(|e| e.handle).collect();

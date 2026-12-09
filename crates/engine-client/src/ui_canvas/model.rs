@@ -289,6 +289,8 @@ pub struct CanvasConfig {
     pub scale_mode: ScaleMode,
     /// Fixed mode scale: 100 is 1x.
     pub fixed_scale_percent: u16,
+    /// Optional minimum viewport used to downscale integer mode below 1x.
+    pub integer_min_viewport: Option<[u32; 2]>,
 }
 
 impl CanvasConfig {

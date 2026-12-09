@@ -105,6 +105,68 @@ fn has(host: &SessionHost, visuals: &[GridVisual], name: &str) -> bool {
     visuals.iter().any(|visual| visual.button.0 == button)
 }
 
+fn assert_tabs(host: &SessionHost, sidebar: &mut WindowSidebar, expected: [bool; 4]) {
+    use crate::{
+        Camera,
+        ui_canvas::assets::CanvasAssets,
+        window::hud::{CanvasState, FrameContext, draw_for_frame},
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/ui-layout.ini");
+    let input = std::fs::read_to_string(path).unwrap();
+    let config = CanvasConfig::compile("ui-layout.ini", &input, host.symbols()).unwrap();
+    let mut state = CanvasState::new(config, CanvasAssets::default()).unwrap();
+    let selection = BTreeSet::new();
+    let frame = host.snapshot();
+    let camera = Camera {
+        center: [0.0, 0.0],
+        size: [800.0, 600.0],
+        zoom: 1.0,
+    };
+    draw_for_frame(
+        &mut state,
+        FrameContext {
+            host,
+            frame: &frame,
+            selection: &selection,
+            camera: &camera,
+            sidebar: Some(sidebar),
+            minimap: None,
+            visuals: None,
+            cursor: [-1.0, -1.0],
+            fx: 100,
+            eva: 100,
+            side: host.houses()[0].side,
+            target: None,
+        },
+    )
+    .unwrap();
+    state.commit_presented(false);
+    let name = if host.houses()[0].side == 5 {
+        "Soviet"
+    } else {
+        "Allied"
+    };
+    for (index, available) in expected.into_iter().enumerate() {
+        let id = state
+            .config
+            .nodes
+            .iter()
+            .find(|node| node.name == format!("{name}Tab{index}Btn"))
+            .unwrap()
+            .id;
+        assert_eq!(
+            !state.presented_disabled(id),
+            available,
+            "{name} tab {index} draw state"
+        );
+        assert_eq!(
+            state.eligible_now(host, &selection, id, Some(sidebar)),
+            available,
+            "{name} tab {index} click state"
+        );
+    }
+}
+
 #[test]
 fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
     let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
@@ -176,6 +238,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
                 "side {side}: no factory, {tab:?}"
             );
         }
+        assert_tabs(&host, &mut sidebar, [false, false, false, false]);
         spawn(&mut host, yard, 0, 3, 3);
         let enemy = spawn(&mut host, power, 1, 20, 20);
         let placed = host.symbols().counter("Placed").unwrap();
@@ -192,6 +255,27 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             "opponent cannot unlock production"
         );
         assert!(grid(&host, &mut sidebar, TacticalTab::Infantry).is_empty());
+        assert_tabs(&host, &mut sidebar, [true, false, false, false]);
+        let construction = sidebar
+            .panel_info()
+            .into_iter()
+            .find(|panel| panel.tactical_tab == Some(TacticalTab::Structure))
+            .unwrap();
+        let orders = sidebar
+            .panel_info()
+            .into_iter()
+            .find(|panel| panel.name == "Orders")
+            .unwrap();
+        assert!(
+            sidebar.panel_presented_selectable(&orders, &BTreeSet::from([Handle(1)])),
+            "ungated panels do not depend on selection"
+        );
+        host.step(&[]).unwrap();
+        let current = host.snapshot_for(LOCAL_HOUSE, None);
+        assert!(
+            sidebar.panel_selectable_now(&construction, &host, &current, &BTreeSet::new()),
+            "unchanged live entries remain selectable after a tick"
+        );
         let caster = host
             .sim()
             .entities()
@@ -259,7 +343,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             }
         ));
         place(&mut host, refinery, 14, 10);
-        place(&mut host, barracks, 10, 16);
+        let barracks_entity = place(&mut host, barracks, 10, 16);
         assert!(has(
             &host,
             &grid(&host, &mut sidebar, TacticalTab::Structure),
@@ -274,6 +358,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             &grid(&host, &mut sidebar, TacticalTab::Infantry),
             infantry_button
         ));
+        assert_tabs(&host, &mut sidebar, [true, true, true, false]);
         let items = grid(&host, &mut sidebar, TacticalTab::Structure);
         let power_id = host
             .symbols()
@@ -390,6 +475,91 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         let placement = production_click(&host, &mut sidebar, ready, false);
         assert!(
             matches!(placement.as_slice(), [Command::RequestAbility { ability, .. }] if Some(*ability) == host.symbols().ability("PlaceBuilding"))
+        );
+        let defense = if side == 0 {
+            "BuildGAPILL"
+        } else {
+            "BuildNALASR"
+        };
+        let defense_product = if side == 0 { "GAPILL" } else { "NALASR" };
+        let defense_id = host
+            .symbols()
+            .iter()
+            .find(|s| s.kind == RuleKind::UiButton && s.name == defense)
+            .unwrap()
+            .id;
+        let defense_ability = host.symbols().ability(defense).unwrap();
+        host.step(&[Command::RequestAbility {
+            house: LOCAL_HOUSE,
+            caster,
+            ability: defense_ability,
+        }])
+        .unwrap();
+        host.step(&[Command::Despawn {
+            entity: barracks_entity,
+        }])
+        .unwrap();
+        let items = grid(&host, &mut sidebar, TacticalTab::Defense);
+        let _active = items
+            .iter()
+            .find(|v| v.button.0 == defense_id)
+            .expect("existing order keeps empty defense page selectable");
+        assert_tabs(&host, &mut sidebar, [true, true, false, false]);
+        let items = grid(&host, &mut sidebar, TacticalTab::Defense);
+        let active = items.iter().find(|v| v.button.0 == defense_id).unwrap();
+        let hold = production_click(&host, &mut sidebar, active, true);
+        host.step(&hold).unwrap();
+        let items = grid(&host, &mut sidebar, TacticalTab::Defense);
+        let active = items.iter().find(|v| v.button.0 == defense_id).unwrap();
+        let cancel = production_click(&host, &mut sidebar, active, true);
+        host.step(&cancel).unwrap();
+        let defense_panel = sidebar
+            .panel_info()
+            .into_iter()
+            .find(|panel| panel.tactical_tab == Some(TacticalTab::Defense))
+            .unwrap();
+        let current = host.snapshot_for(LOCAL_HOUSE, None);
+        assert!(
+            !sidebar.panel_selectable_now(&defense_panel, &host, &current, &BTreeSet::new()),
+            "a stale presented page cannot switch after losing its last item"
+        );
+        assert!(grid(&host, &mut sidebar, TacticalTab::Defense).is_empty());
+        let active_panel = sidebar.active_panel();
+        assert_tabs(&host, &mut sidebar, [true, false, false, false]);
+        assert_eq!(
+            sidebar.active_panel(),
+            active_panel,
+            "an emptied selected page is not silently switched"
+        );
+        let barracks_entity = place(&mut host, barracks, 10, 16);
+        host.step(&[Command::RequestAbility {
+            house: LOCAL_HOUSE,
+            caster,
+            ability: defense_ability,
+        }])
+        .unwrap();
+        host.step(&[Command::Despawn {
+            entity: barracks_entity,
+        }])
+        .unwrap();
+        for _ in 0..400 {
+            if host.sim().entities().any(|id| {
+                host.sim().owner(id) == Some(LOCAL_HOUSE)
+                    && host.sim().template(id) == host.symbols().template(defense_product)
+                    && host.sim().is_blueprint_pending(id) == Some(true)
+            }) {
+                break;
+            }
+            host.step(&[]).unwrap();
+        }
+        let items = grid(&host, &mut sidebar, TacticalTab::Defense);
+        assert!(items.iter().any(|v| v.button.0 == defense_id && v.ready));
+        assert_tabs(&host, &mut sidebar, [true, true, false, false]);
+        host.step(&[]).unwrap();
+        let current = host.snapshot_for(LOCAL_HOUSE, None);
+        assert!(
+            sidebar.panel_selectable_now(&defense_panel, &host, &current, &BTreeSet::new()),
+            "fresh checks include ready blueprints"
         );
     }
 }

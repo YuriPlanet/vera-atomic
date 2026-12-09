@@ -6,6 +6,20 @@ use crate::sidebar::{Sidebar, SidebarConfig, TacticalAbility, TacticalTab};
 use engine_sim::HouseId;
 
 #[test]
+fn item_gates_are_limited_to_house_tactical_panels() {
+    let c = compiled(HOUSE);
+    let source = "[Sidebar]\nWidth=240\n[Panel:Production]\nContext=House\nTacticalTab=Structure\nRequireItems=yes\nLabel=Production\n";
+    assert!(SidebarConfig::compile("panels.ini", source, &c.rules, &c.symbols).is_ok());
+    for invalid in [
+        source.replace("Context=House", "Context=Entity"),
+        source.replace("TacticalTab=Structure\n", ""),
+        source.replace("RequireItems=yes", "RequireItems=maybe"),
+    ] {
+        assert!(SidebarConfig::compile("panels.ini", &invalid, &c.rules, &c.symbols).is_err());
+    }
+}
+
+#[test]
 fn font_path_is_relative_to_the_sidebar_file() {
     let c = compiled(HOUSE);
     let ui = HOUSE_UI.replace("[Sidebar]", "[Sidebar]\nFont=fonts/ui.ttf");

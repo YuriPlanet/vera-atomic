@@ -235,8 +235,9 @@ impl ApplicationHandler for App {
                 };
                 if let Some(id) = self.canvas.presented_hit(self.cursor) {
                     if !self.canvas.presented_disabled(id)
-                        && self.canvas.eligible_now(
+                        && self.canvas.eligible_now_with_frame(
                             &self.session.host,
+                            &self.frame,
                             &self.selected,
                             id,
                             self.sidebar.as_ref(),

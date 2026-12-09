@@ -77,6 +77,7 @@ fn config(nodes: Vec<Node>, roots: Vec<NodeId>) -> CanvasConfig {
         default_layout: Some("Default".into()),
         scale_mode: ScaleMode::Fixed,
         fixed_scale_percent: 100,
+        integer_min_viewport: None,
     }
 }
 
@@ -462,6 +463,16 @@ fn flow_wraps_inside_padding_and_scale_modes_handle_small_viewports() {
     c.scale_mode = ScaleMode::Integer;
     assert_eq!(CanvasLayout::resolve(&c, [400, 300], 0).unwrap().scale, 1.0);
     assert!(CanvasLayout::resolve(&c, [0, 300], 0).is_none());
+    c.integer_min_viewport = Some([420, 360]);
+    assert!(
+        (CanvasLayout::resolve(&c, [320, 200], 0).unwrap().scale - 200.0 / 360.0).abs() < 0.0001
+    );
+    assert!((CanvasLayout::resolve(&c, [210, 480], 0).unwrap().scale - 0.5).abs() < 0.0001);
+    assert_eq!(CanvasLayout::resolve(&c, [640, 480], 0).unwrap().scale, 1.0);
+    assert_eq!(
+        CanvasLayout::resolve(&c, [1600, 1200], 0).unwrap().scale,
+        2.0
+    );
 }
 
 #[test]

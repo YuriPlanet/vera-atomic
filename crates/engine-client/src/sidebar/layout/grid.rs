@@ -6,6 +6,26 @@ use crate::sidebar::UiPanelId;
 use crate::ui_canvas::layout::PlacedSlot;
 use engine_sim::{EntityId, HouseId, UiButtonContext};
 
+fn button_queue<'a>(
+    def: &crate::sidebar::config::Button,
+    packet: &'a UiBindingPacket,
+    focus: Option<Handle>,
+) -> Option<&'a engine_render_proto::ui::ProductionQueue> {
+    def.manager.and_then(|(manager, scope)| {
+        packet.queues.iter().find(|q| match (scope, q.key) {
+            (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
+            (
+                Scope::Entity,
+                QueueKey::Entity {
+                    entity,
+                    manager: id,
+                },
+            ) => Some(entity) == focus && id == manager.0,
+            _ => false,
+        })
+    })
+}
+
 /// Read-only inputs for one independently scrolled canvas grid.
 pub struct GridView<'a> {
     pub panel: UiPanelId,
@@ -25,6 +45,71 @@ pub struct GridView<'a> {
 }
 
 impl Sidebar {
+    fn button_visible(
+        &self,
+        def: &crate::sidebar::config::Button,
+        value: ButtonValue,
+        queue: Option<&engine_render_proto::ui::ProductionQueue>,
+        ready: &[(
+            engine_schema::AbilityId,
+            Handle,
+            Option<engine_schema::AbilityId>,
+        )],
+    ) -> bool {
+        let existing = match def.action {
+            Action::RequestAbility(ability) if def.manager.is_some() => {
+                queue.is_some_and(|queue| {
+                    queue.orders.iter().any(|order| order.ability == ability.0)
+                }) || ready.iter().any(|(id, _, _)| *id == ability)
+            }
+            _ => false,
+        };
+        crate::sidebar::production_visible(
+            !matches!(value, ButtonValue::Known { visible: false, .. }),
+            existing,
+        )
+    }
+
+    pub(crate) fn panel_has_visible_entries(
+        &self,
+        panel: UiPanelId,
+        packet: &UiBindingPacket,
+        focus: Option<Handle>,
+    ) -> bool {
+        self.panel_has_visible_entries_with_ready(panel, packet, focus, &self.ready)
+    }
+
+    pub(crate) fn panel_has_visible_entries_with_ready(
+        &self,
+        panel: UiPanelId,
+        packet: &UiBindingPacket,
+        focus: Option<Handle>,
+        ready: &[(
+            engine_schema::AbilityId,
+            Handle,
+            Option<engine_schema::AbilityId>,
+        )],
+    ) -> bool {
+        let Some(index) = self.panel_index(panel) else {
+            return false;
+        };
+        packet.buttons.iter().any(|observed| {
+            matches!(observed.value, ButtonValue::Known { .. })
+                && self
+                    .config
+                    .buttons
+                    .iter()
+                    .find(|button| button.panel == index && button.rule_button.0 == observed.id)
+                    .is_some_and(|def| {
+                        self.button_visible(
+                            def,
+                            observed.value,
+                            button_queue(def, packet, focus),
+                            ready,
+                        )
+                    })
+        })
+    }
     pub fn layout_grid(
         &self,
         packet: &UiBindingPacket,
@@ -136,31 +221,8 @@ impl Sidebar {
             else {
                 continue;
             };
-            let queue = def.manager.and_then(|(manager, scope)| {
-                packet.queues.iter().find(|q| match (scope, q.key) {
-                    (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
-                    (
-                        Scope::Entity,
-                        QueueKey::Entity {
-                            entity,
-                            manager: id,
-                        },
-                    ) => Some(entity) == focus && id == manager.0,
-                    _ => false,
-                })
-            });
-            let existing = match def.action {
-                Action::RequestAbility(ability) if def.manager.is_some() => {
-                    queue.is_some_and(|queue| {
-                        queue.orders.iter().any(|order| order.ability == ability.0)
-                    }) || self.ready.iter().any(|(id, _, _)| *id == ability)
-                }
-                _ => false,
-            };
-            if !crate::sidebar::production_visible(
-                !matches!(observed.value, ButtonValue::Known { visible: false, .. }),
-                existing,
-            ) {
+            let queue = button_queue(def, packet, focus);
+            if !self.button_visible(def, observed.value, queue, &self.ready) {
                 continue;
             }
             buttons.push((def, observed.value, queue));

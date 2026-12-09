@@ -96,6 +96,37 @@ fn minimap_content_insets_compile_and_validate() {
 }
 
 #[test]
+fn integer_min_viewport_requires_integer_mode_and_valid_dimensions() {
+    let symbols = rules().symbols;
+    let input = UI.replace(
+        "ScaleMode=Fixed",
+        "ScaleMode=Integer\nIntegerMinViewport=420,360",
+    );
+    let config = CanvasConfig::compile("ui.ini", &input, &symbols).unwrap();
+    assert_eq!(config.integer_min_viewport, Some([420, 360]));
+    let default = CanvasConfig::compile("ui.ini", UI, &symbols).unwrap();
+    assert_eq!(default.integer_min_viewport, None);
+    for value in ["0,360", "420,0", "65536,360", "420", "-1,360"] {
+        let invalid = input.replace(
+            "IntegerMinViewport=420,360",
+            &format!("IntegerMinViewport={value}"),
+        );
+        assert!(
+            CanvasConfig::compile("ui.ini", &invalid, &symbols).is_err(),
+            "{value}"
+        );
+    }
+    assert!(
+        CanvasConfig::compile(
+            "ui.ini",
+            &input.replace("ScaleMode=Integer", "ScaleMode=Fit"),
+            &symbols
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn side_indices_are_sparse_u32_keys_with_strict_diagnostics() {
     let symbols = rules().symbols;
     let ui = UI

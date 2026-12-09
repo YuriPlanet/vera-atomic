@@ -74,7 +74,14 @@ impl CanvasLayout {
         let fit = (viewport[0] as f32 / layout.base_size[0] as f32)
             .min(viewport[1] as f32 / layout.base_size[1] as f32);
         let scale = match config.scale_mode {
-            ScaleMode::Integer => fit.floor().max(1.0),
+            ScaleMode::Integer => {
+                let downscale = config.integer_min_viewport.map(|size| {
+                    (viewport[0] as f32 / size[0] as f32).min(viewport[1] as f32 / size[1] as f32)
+                });
+                downscale
+                    .filter(|&scale| scale < 1.0)
+                    .unwrap_or_else(|| fit.floor().max(1.0))
+            }
             ScaleMode::Fit => fit,
             ScaleMode::Fixed => f32::from(config.fixed_scale_percent) / 100.0,
         };
