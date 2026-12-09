@@ -5,6 +5,23 @@
 
 use super::*;
 
+/// Resolve the next ordinary same-surface edge into an analytic corner.
+pub(super) fn candidate(
+    unit: &Unit,
+    path_index: usize,
+    surface: engine_map::SurfaceId,
+    (from, turn): (CellCoord, CellCoord),
+    position: Position,
+    radius: i64,
+) -> Option<corner_arc::ArcProgress> {
+    let next = unit
+        .path
+        .steps()
+        .nth(path_index)
+        .filter(|step| !step.via_link && step.node.surface == surface)?;
+    corner_arc::candidate(from, turn, next.node.cell, position, radius)
+}
+
 /// A residual step may only continue on the same surface through an ordinary
 /// adjacent path edge. Surface links require their own admission transaction.
 pub(super) fn next_step(unit: &Unit, path_skip: usize, lease: CellLease) -> Option<CellCoord> {

@@ -621,46 +621,25 @@ impl Sim {
                         } else {
                             target
                         };
-                        let direct = if shared {
-                            Some(subcell_motion::loose_step(
-                                self,
-                                subcell_motion::DirectTravel {
-                                    entity,
-                                    from,
-                                    to,
-                                    current: self.entities.positions[i],
-                                    target,
-                                    speed,
-                                    locomotor: locomotor_id,
-                                    surface: placement.surface,
-                                },
-                            ))
-                        } else {
-                            None
-                        };
-                        let movement = &mut self.movement;
-                        let direct = subcell_motion::charge_direct(movement, direct);
-                        let (position, arrived) = if let Some(direct) = &direct {
-                            (direct.position, direct.arrived)
-                        } else if subcell_motion::needs_portal(
-                            self.entities.positions[i],
-                            target,
-                            from,
-                            to,
-                            shared,
-                        ) {
-                            let (position, arrived, spent) = subcell_motion::step(
-                                self.entities.positions[i],
+                        let geometry = step_core::prepare_geometry(
+                            self,
+                            subcell_motion::DirectTravel {
+                                entity,
                                 from,
                                 to,
+                                current: self.entities.positions[i],
                                 target,
                                 speed,
-                            );
-                            residual_spent = Some(spent);
-                            (position, arrived)
-                        } else {
-                            straight::step(self.entities.positions[i], target, speed)
-                        };
+                                locomotor: locomotor_id,
+                                surface: placement.surface,
+                            },
+                            shared,
+                        );
+                        let movement = &mut self.movement;
+                        let geometry = step_core::finish_geometry(movement, geometry);
+                        let position = geometry.position;
+                        let arrived = geometry.arrived;
+                        residual_spent = geometry.spent;
                         if position.cell_floor() != from && position.cell_floor() != to {
                             continue;
                         }
@@ -683,13 +662,14 @@ impl Sim {
                                     .map
                                     .as_ref()
                                     .and_then(|map| {
-                                        map.surface_cell(engine_map::SurfaceNode {
-                                            surface: placement.surface,
-                                            cell: position.cell_floor(),
-                                        })
-                                    })
-                                    .map(|cell| {
-                                        crate::world::entity_view::terrain_height(cell, position)
+                                        step_core::terrain_height(
+                                            map,
+                                            engine_map::SurfaceNode {
+                                                surface: placement.surface,
+                                                cell: position.cell_floor(),
+                                            },
+                                            position,
+                                        )
                                     })
                                     .expect("ground movement stays on terrain");
                                 let pose = SpatialPose {
@@ -709,24 +689,24 @@ impl Sim {
                         if !attachments_fit {
                             MotionAction::Blocked(None)
                         } else {
-                            subcell_motion::stage_direct(movement, direct);
-                            handoff::stage_leases(
+                            step_core::stage_travel(
                                 movement,
-                                entity,
-                                access,
-                                (placement, lease),
-                                (reserve, !in_cell && position.cell_floor() == to),
-                                shared,
-                            );
-                            MotionAction::Travel {
-                                to,
-                                lease,
-                                position,
-                                facing,
-                                reserve,
-                                arrived,
-                                begin_arc: arc.filter(|_| arrived),
-                            }
+                                geometry.direct,
+                                step_core::TravelCommit {
+                                    entity,
+                                    access,
+                                    source: placement,
+                                    destination: lease,
+                                    target: to,
+                                    reserve,
+                                    crossed: !in_cell && position.cell_floor() == to,
+                                    shared,
+                                    position,
+                                    facing,
+                                    arrived,
+                                    arc,
+                                },
+                            )
                         }
                     }
                 } else {

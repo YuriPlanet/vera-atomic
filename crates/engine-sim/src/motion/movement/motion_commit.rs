@@ -168,12 +168,15 @@ impl Sim {
                 .map
                 .as_ref()
                 .and_then(|map| {
-                    map.surface_cell(engine_map::SurfaceNode {
-                        surface: engine_map::SurfaceId(pose.surface_id),
-                        cell: destination_cell,
-                    })
+                    step_core::terrain_height(
+                        map,
+                        engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(pose.surface_id),
+                            cell: destination_cell,
+                        },
+                        *position,
+                    )
                 })
-                .map(|cell| crate::world::entity_view::terrain_height(cell, *position))
                 .expect("ground movement stays on terrain");
             pose.position = *position;
             self.commit_spatial_pose(entity, pose);
