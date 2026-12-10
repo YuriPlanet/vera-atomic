@@ -20,6 +20,8 @@ use std::{collections::BTreeSet, fmt::Write as _, io::Write as _};
 
 #[path = "fog_scale_capture.rs"]
 mod fog;
+#[path = "fx_scale_capture.rs"]
+mod fx_scale;
 #[path = "terrain_scale_capture.rs"]
 mod terrain_scale;
 

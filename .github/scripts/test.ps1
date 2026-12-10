@@ -24,6 +24,7 @@ $gpu = @(
     'transient_light_changes_terrain_pixels_and_expiry_restores_them',
     'trail_pixels_fade_and_obey_world_clip',
     'twenty_thousand_water_and_smudges_gpu_ab',
+    'twenty_thousand_beam_impact_and_trail_gpu_abba',
     'configured_overlay_obeys_world_depth_on_gpu',
     'unexplored_overlay_anchor_cannot_leak_into_visible_neighbor_on_gpu',
     'fog_placeholder_entity_uses_world_pipeline',

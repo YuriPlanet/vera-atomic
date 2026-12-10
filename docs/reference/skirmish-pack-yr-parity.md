@@ -1,5 +1,20 @@
 # 盟军与苏联遭遇战包数值核对
 
+## S3-1b 防御与表现对照
+
+下表列出本包直接使用的零售规则与 Atomic 表现选择。施工层与武器效果使用本包的原生配置，不在运行时读取零售规则、音效或美术 INI。原版素材的帧数与名称从本机持有的二进制资产只读核对；实际画面、构建与开火结果以对应自动化验收为准。
+
+| 对象 | YR 规则或素材 | Atomic 包中的行为及边界 |
+| --- | --- | --- |
+| 光棱塔 `ATESLA` | `Image=GAPRIS`、600 生命、钢甲、1500 费用、−75 电力；`PrismShot` 伤害 120、射程 8、ROF 45、`InvisibleHigh`、`PrismWarhead` | 建造技能走基地队列，需电厂和空指；放置后只有电力充足才自动攻击。伤害和 11 类护甲倍率照原值，直接效果对应无形弹体；光束使用固定颜色的纯表现，暂不实现原版阵营色与塔间支援。 |
+| 磁暴线圈 `TESLA` | `Image=NATSLA`、600 生命、钢甲、1500 费用、−75 电力；`CoilBolt` 伤害 200、射程 7、ROF 80、`Invisible`、`Electric` | 建造技能需电厂与雷达；放置后仅在有电时攻击。伤害与护甲倍率照原值，电弧为表现层；磁暴步兵充能和加强射击未实现。 |
+| 两种防御的启动动画 | GAPRIS / NATSLA 的 `SpecialAnim` 是开火前摇，零售 `DelayedFireDelay=28` | 现有武器开火 cue 在实际发射时提交，当前配置不伪装为原版前摇；供电中的常态附件使用真实零售 SHP。 |
+| 飞弹与防空弹 | `AAHeatSeeker2` 使用 `DRAGON`；地面 `FlakTProj` 使用 `120MM`，对空 `FlakProj` 为 `Image=none` / `Inviso=yes` | IFV 保留导弹素材并启用线性拖尾；地面弹保留 `120MM`，防空弹视觉为透明，着弹动画仍按配置播放。瞬态光照和可见主炮、导弹命中的轻微镜头震动是 Atomic 可配置表现选择。 |
+| 建筑碎片 | 常见建筑的 `DebrisAnims=DBRIS*` 指向 SHP；零售 `VoxelAnims` 另注册 `PIECE`，本机 `piece.vxl` 与 `piece.hva` 可读 | 使用 `PIECE` 作为多建筑共用的纯表现碎片近似，不表示原版建筑必定生成这种体素碎片，也不继承该零售体素对象的伤害。 |
+| 基地建筑施工与苏军吊臂 | 14 种非围墙建筑的 `*MK` 在温带资源中可读，普通主体帧位于成对阴影帧之前；`NACNST_C` 是闲置吊臂，`NACNST_B` 是生产动画 | `BlueprintPlaced` 或基地车替换触发一次施工层；施工完成显示正常主体。苏军基地厂闲置吊臂与受损变体独立配置，生产动作不作为常驻动画。缺失特定战区版本时回退已核对的温带 MK。 |
+
+原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。原版动画的整数帧节拍、28 帧前摇、棱镜转发网络及磁暴充能均不属于本批声称的行为。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)
+
 `skirmish-pack` 是以 Atomic 原生 INI 编写的盟苏基础遭遇战包。建造与生产使用技能及队列，经济、电力、占领、战争迷雾和雷达使用已有规则。通过 CnCNet `-SPAWN` 启动，`0..4` 使用盟军、`5..8` 使用苏联，其他编号使用盟军开局。 [规则入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini) · [开局与地图绑定](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini)
 
 只读核对 Steam 安装内 YR 1.001 的 `expandmd01.mix` 中 `rulesmd.ini`、`soundmd.ini`，以及 `ra2md.mix/localmd.mix` 中 `artmd.ini`、`evamd.ini`。对照 `vera-mod-base` `2b49b6823` 的国家选择、规则换算和资产投影。遭遇战包运行时读取本包 INI；零售档案用于解析二进制资产和地图的既有外围适配。

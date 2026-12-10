@@ -403,6 +403,103 @@ fn both_tanks_explore_and_fire_using_pack_sight_and_weapons() {
 }
 
 #[test]
+fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
+    use engine_sim::PresentationEvent;
+
+    for (side, yard, plant, refinery, radar, defense, weapon) in [
+        (
+            0,
+            "GACNST",
+            "GAPOWR",
+            "GAREFN",
+            "GAAIRC",
+            "ATESLA",
+            "PrismDefenseFire",
+        ),
+        (
+            1,
+            "NACNST",
+            "NAPOWR",
+            "NAREFN",
+            "NARADR",
+            "TESLA",
+            "TeslaDefenseFire",
+        ),
+    ] {
+        let mut s = Scenario::new(side);
+        let money = s.symbols.counter("Money").unwrap();
+        s.sim
+            .step(&[Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: money,
+                delta: 20_000,
+            }])
+            .unwrap();
+        let factory = s.spawn(yard, 0, cell(4, 4));
+        s.build(factory, plant, cell(12, 4));
+        s.build(factory, refinery, cell(17, 4));
+        s.build(factory, radar, cell(23, 4));
+        let gun = s.build(factory, defense, cell(14, 12));
+        assert_eq!(
+            s.sim.counter(
+                ScopeTarget::Entity(gun),
+                s.symbols.counter("PowerUse").unwrap()
+            ),
+            Some(75)
+        );
+        let supply = s.symbols.counter("PowerSupply").unwrap();
+        let available = s
+            .sim
+            .counter(ScopeTarget::House(HouseId(0)), supply)
+            .unwrap();
+        s.sim
+            .step(&[Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: supply,
+                delta: -available,
+            }])
+            .unwrap();
+        // Keep the target away from the refinery's active ore-hauling route.
+        let target = s.spawn("GI", 1, cell(14, 18));
+        let hp = s.sim.health(target).unwrap().0;
+        s.sim.set_presentation_enabled(true);
+        for _ in 0..100 {
+            s.sim.step(&[]).unwrap();
+            assert!(!s.sim.presentation_events().iter().any(|event| matches!(event, PresentationEvent::WeaponFired { source, .. } if *source == gun)), "{defense} fired without power");
+        }
+        assert_eq!(
+            s.sim.health(target).unwrap().0,
+            hp,
+            "{defense} damaged without power"
+        );
+        s.sim
+            .step(&[Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: supply,
+                delta: 500,
+            }])
+            .unwrap();
+        let expected = s.symbols.ability(weapon).unwrap();
+        let mut fired = s.sim.presentation_events().iter().any(|event| matches!(event, PresentationEvent::WeaponFired { source, ability, .. } if *source == gun && *ability == expected));
+        for _ in 0..120 {
+            if fired {
+                break;
+            }
+            s.sim.step(&[]).unwrap();
+            fired |= s.sim.presentation_events().iter().any(|event| matches!(event, PresentationEvent::WeaponFired { source, ability, .. } if *source == gun && *ability == expected));
+            if fired {
+                break;
+            }
+        }
+        assert!(fired, "{defense} did not produce the configured weapon cue");
+        assert!(
+            s.sim.health(target).is_none_or(|(current, _)| current < hp),
+            "{defense} hit had no observable damage"
+        );
+    }
+}
+
+#[test]
 fn defenses_require_placement_and_sentry_requires_power() {
     for (side, mcv, deploy, yard, power, barracks, defense) in [
         (0, "AMCV", "Deploy", "GACNST", "GAPOWR", "GAPILE", "GAPILL"),
