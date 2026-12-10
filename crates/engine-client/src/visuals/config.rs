@@ -379,7 +379,7 @@ pub struct VisualConfig {
     pub(crate) alternate_defs: Vec<Option<VisualDef>>,
     pub(crate) terrain_shadows: BTreeMap<u32, TerrainShadowDef>,
     pub(crate) defs: Vec<Option<VisualDef>>,
-    lighting: crate::lighting::Lighting,
+    lighting: Option<crate::lighting::Lighting>,
     illumination: Vec<Option<Illumination>>,
     extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,
@@ -388,6 +388,7 @@ pub struct VisualConfig {
     pub(crate) smudge_art: Vec<VisualDef>,
     pub(crate) smudge_catalog: BTreeMap<String, std::ops::Range<usize>>,
     pub(crate) smudge_bindings: Vec<Option<String>>,
+    pub(crate) map_overlays: BTreeMap<String, VisualDef>,
     pub(crate) meter_colors: Vec<Option<[f32; 3]>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }
@@ -444,6 +445,10 @@ impl VisualConfig {
             .unwrap_or(false)
     }
     pub fn lighting(&self) -> crate::lighting::Lighting {
+        self.lighting.unwrap_or_default()
+    }
+    #[cfg(feature = "window")]
+    pub(crate) fn explicit_lighting(&self) -> Option<crate::lighting::Lighting> {
         self.lighting
     }
     #[cfg(feature = "window")]

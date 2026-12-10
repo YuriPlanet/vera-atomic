@@ -13,6 +13,7 @@ use std::collections::{HashMap, VecDeque};
 
 pub(in crate::window) struct SceneLighting {
     profile: Lighting,
+    map_profile: Lighting,
     sources: Option<Vec<(Handle, PointLight)>>,
     grid: LightGrid,
     frame: Option<u64>,
@@ -39,7 +40,9 @@ impl SceneLighting {
         geometry: &mut crate::geometry::StaticGeometry,
         terrain: &engine_render_proto::TerrainPacket,
     ) -> Vec<std::ops::Range<usize>> {
-        let profile = config.map_or_default(VisualConfig::lighting);
+        let profile = config
+            .and_then(VisualConfig::explicit_lighting)
+            .unwrap_or(self.map_profile);
         let changed = self.profile != profile;
         self.profile = profile;
         if changed {
@@ -63,9 +66,30 @@ impl SceneLighting {
             Vec::new()
         }
     }
+    #[cfg(test)]
     pub fn new(profile: Lighting) -> Self {
+        Self::with_map(profile, Lighting::default())
+    }
+
+    pub fn from_map(
+        config: Option<&VisualConfig>,
+        map: Option<engine_map::retail::MapLighting>,
+    ) -> Self {
+        let map_profile = map.map_or_default(|profile| Lighting {
+            ambient: profile.ambient,
+            rgb: profile.rgb,
+            ground: profile.ground,
+            level: profile.level,
+        });
+        let profile = config
+            .and_then(VisualConfig::explicit_lighting)
+            .unwrap_or(map_profile);
+        Self::with_map(profile, map_profile)
+    }
+    pub fn with_map(profile: Lighting, map_profile: Lighting) -> Self {
         Self {
             profile,
+            map_profile,
             sources: None,
             grid: LightGrid::default(),
             frame: None,

@@ -44,6 +44,7 @@ pub(in crate::app::session) fn fixture() -> LoadedMap {
         entity_selected: entity_selected.then_some(OverlayEntityKind::Wall),
     };
     LoadedMap {
+        lighting: None,
         map,
         header: MapHeader {
             theater: "TEMPERATE".into(),

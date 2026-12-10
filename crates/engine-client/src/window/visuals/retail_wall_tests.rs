@@ -94,6 +94,7 @@ fn imported() -> LoadedMap {
         })
         .collect();
     LoadedMap {
+        lighting: None,
         map,
         header: MapHeader {
             theater: "TEMPERATE".into(),

@@ -677,6 +677,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
     )
     .unwrap();
     let imported = LoadedMap {
+        lighting: None,
         map,
         header: MapHeader {
             theater: "TEMPERATE".into(),

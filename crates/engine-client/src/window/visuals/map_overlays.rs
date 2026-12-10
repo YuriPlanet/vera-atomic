@@ -1,0 +1,327 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Imported static map overlays, without authority over the simulation.
+use crate::{
+    sprite::{SpriteInstance, SpriteScene},
+    terrain::TerrainIndex,
+    visuals::{VisualAssets, VisualConfig, VisualError},
+};
+use engine_map::retail::OverlayRecord;
+use engine_render_proto::Handle;
+
+pub(super) fn build(
+    records: &[OverlayRecord],
+    assets: Option<&mut (VisualConfig, VisualAssets)>,
+    terrain: &TerrainIndex,
+) -> Result<Vec<SpriteInstance>, VisualError> {
+    let Some((config, assets)) = assets else {
+        return Ok(Vec::new());
+    };
+    let mut sprites = Vec::new();
+    for record in records {
+        if record.tiberium || record.entity_selected.is_some() {
+            continue;
+        }
+        let Some(name) = record.name.as_deref() else {
+            continue;
+        };
+        let Some(visual) = assets.resolve_map_overlay(config, name, record.data.unwrap_or(0))?
+        else {
+            continue;
+        };
+        let cell = record.cell;
+        let position = [
+            cell.x as f32 + 0.5,
+            cell.y as f32 + 0.5,
+            f32::from(terrain.height(cell.x, cell.y)) * (13.0 / 32.0),
+        ];
+        sprites.push(SpriteInstance {
+            entity: Handle(u64::MAX),
+            frame: visual.frame,
+            position,
+            opacity: visual.opacity,
+            tint: [1.0; 3],
+            lighting: [1.0; 4],
+            primary: false,
+            pickable: false,
+            pick_through: true,
+        });
+    }
+    Ok(sprites)
+}
+
+pub(super) fn append(
+    cached: Option<&[SpriteInstance]>,
+    fog: Option<&engine_render_proto::fog::FogView>,
+    scene: &mut SpriteScene,
+) {
+    if let Some(cached) = cached {
+        scene.instances.extend(
+            cached
+                .iter()
+                .filter(|item| {
+                    fog.is_none_or(|fog| {
+                        fog.get(
+                            item.position[0].floor() as i32,
+                            item.position[1].floor() as i32,
+                        ) != engine_render_proto::fog::FogCell::Unexplored
+                    })
+                })
+                .cloned(),
+        );
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::window::visuals::SceneVisuals;
+    use engine_assets::{ArchiveSource, AssetError, SharedBytes};
+    use engine_map::{
+        CellCoord,
+        retail::{OverlayEntityKind, OverlayRecord},
+    };
+    use engine_render_proto::{Cell, RenderFramePacket, TerrainPacket};
+    use std::sync::Arc;
+
+    struct Source;
+    impl ArchiveSource for Source {
+        fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
+            if name == "overlay.pal" {
+                let mut palette = vec![0; 768];
+                palette[3] = 63;
+                palette[7] = 63;
+                return Ok(Some(Arc::<[u8]>::from(palette).into()));
+            }
+            if name != "overlay.shp" {
+                return Ok(None);
+            }
+            let mut bytes = Vec::new();
+            for word in [0_u16, 1, 1, 2] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            for offset in [56_u32, 57] {
+                for word in [0_u16, 0, 1, 1] {
+                    bytes.extend_from_slice(&word.to_le_bytes());
+                }
+                bytes.extend_from_slice(&[0; 12]);
+                bytes.extend_from_slice(&offset.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[1, 2]);
+            Ok(Some(Arc::<[u8]>::from(bytes).into()))
+        }
+    }
+    fn record(data: u8) -> OverlayRecord {
+        OverlayRecord {
+            cell: CellCoord { x: 0, y: 0 },
+            id: 241,
+            name: Some("Fence".into()),
+            data: Some(data),
+            wall: true,
+            tiberium: false,
+            crate_type: false,
+            entity_selected: None,
+        }
+    }
+
+    #[test]
+    fn configured_overlay_uses_data_frame_without_creating_entities() {
+        let rules = engine_schema::compile_ini("r", "[Entity:Marker]\n").unwrap();
+        assert!(
+            VisualConfig::compile(
+                "v",
+                "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nShadow=yes\n",
+                &rules.rules,
+                &rules.symbols
+            )
+            .is_err()
+        );
+        let config = VisualConfig::compile("v", "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nFrames=2\nDepthMode=Vertical\n", &rules.rules, &rules.symbols).unwrap();
+        let mut visuals = SceneVisuals::load(config, &Source, None).unwrap();
+        let mut selected = record(0);
+        selected.entity_selected = Some(OverlayEntityKind::Wall);
+        let mut resource = record(0);
+        resource.tiberium = true;
+        let mut crate_record = record(1);
+        crate_record.crate_type = true;
+        visuals.set_map_overlays(Arc::from(vec![
+            record(1),
+            record(9),
+            selected,
+            resource,
+            crate_record,
+        ]));
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 2,
+                blocked: false,
+            }],
+        };
+        let index = TerrainIndex::new(&terrain);
+        visuals
+            .update_with_terrain(&RenderFramePacket::default(), &[], &[], Some(&index), None)
+            .unwrap();
+        assert_eq!(visuals.sprites.instances.len(), 2);
+        let sprite = &visuals.sprites.instances[0];
+        assert_eq!(sprite.position, [0.5, 0.5, 26.0 / 32.0]);
+        assert_eq!(&sprite.frame.rgba()[..3], &[0, 252, 0]);
+        assert_eq!(
+            &visuals.sprites.instances[1].frame.rgba()[..3],
+            &[0, 252, 0]
+        );
+        assert!(!sprite.pickable && sprite.pick_through && !sprite.primary);
+        let mut reloaded =
+            SceneVisuals::load(visuals.config().unwrap().clone(), &Source, None).unwrap();
+        reloaded.copy_map_overlays(&visuals);
+        reloaded
+            .update_with_terrain(&RenderFramePacket::default(), &[], &[], Some(&index), None)
+            .unwrap();
+        assert_eq!(reloaded.sprites.instances.len(), 2);
+        assert_eq!(
+            reloaded.sprites.instances[0].frame.rgba(),
+            sprite.frame.rgba()
+        );
+    }
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn configured_overlay_obeys_world_depth_on_gpu() {
+        use crate::{
+            Camera,
+            geometry::{self, CacheStats, StaticGeometry},
+            gpu::render_offscreen,
+            sprite::SpriteFrame,
+        };
+        let rules = engine_schema::compile_ini("r", "[Entity:Marker]\n").unwrap();
+        let config = VisualConfig::compile("v", "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nFrames=2\nDepthMode=Vertical\n", &rules.rules, &rules.symbols).unwrap();
+        let mut visuals = SceneVisuals::load(config, &Source, None).unwrap();
+        visuals.set_map_overlays(Arc::from(vec![record(1)]));
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let index = TerrainIndex::new(&terrain);
+        let frame = RenderFramePacket::default();
+        visuals
+            .update_with_terrain(&frame, &[], &[], Some(&index), None)
+            .unwrap();
+        let geometry = StaticGeometry::new(&terrain, &CacheStats::default());
+        let camera = Camera {
+            center: crate::project_cell(0, 0, 0),
+            zoom: 1.0,
+            size: [40.0; 2],
+        };
+        let render = |scene: &SpriteScene| {
+            let geo = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &geometry,
+                (&frame, &[], scene),
+                &Default::default(),
+                None,
+                &[],
+            );
+            pollster::block_on(render_offscreen(&camera, &geometry, &geo)).unwrap()
+        };
+        let green = render(&visuals.sprites);
+        let pixel = |pixels: &[u8]| -> [u8; 4] {
+            pixels[(20 * 40 + 20) * 4..(20 * 40 + 20) * 4 + 4]
+                .try_into()
+                .unwrap()
+        };
+        assert_eq!(pixel(&green), [0, 252, 0, 255]);
+        let mut scene = visuals.sprites.clone();
+        let mut nearer = scene.instances[0].clone();
+        nearer.frame = Arc::new(SpriteFrame::new(
+            1,
+            1,
+            0,
+            0,
+            vec![255, 0, 0, 255],
+            vec![20.0],
+        ));
+        scene.instances.push(nearer);
+        assert_eq!(pixel(&render(&scene)), [255, 0, 0, 255]);
+    }
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn unexplored_overlay_anchor_cannot_leak_into_visible_neighbor_on_gpu() {
+        use crate::{
+            Camera,
+            geometry::{self, CacheStats, FogRender, StaticGeometry},
+            gpu::render_offscreen,
+        };
+        use engine_render_proto::fog::{FogMode, FogView};
+        let rules = engine_schema::compile_ini("r", "[Entity:Marker]\n").unwrap();
+        let config = VisualConfig::compile("v", "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nFrames=2\nAnchor=-30,-15\nDepthBias=100\n", &rules.rules, &rules.symbols).unwrap();
+        let mut visuals = SceneVisuals::load(config, &Source, None).unwrap();
+        visuals.set_map_overlays(Arc::from(vec![record(1)]));
+        let terrain = TerrainPacket {
+            cells: vec![
+                Cell {
+                    x: 0,
+                    y: 0,
+                    height: 0,
+                    blocked: false,
+                },
+                Cell {
+                    x: 1,
+                    y: 0,
+                    height: 0,
+                    blocked: false,
+                },
+            ],
+        };
+        let index = TerrainIndex::new(&terrain);
+        let geometry = StaticGeometry::new(&terrain, &CacheStats::default());
+        let camera = Camera {
+            center: crate::project_cell(1, 0, 0),
+            zoom: 1.0,
+            size: [40.0; 2],
+        };
+        let mut run = |anchor| {
+            let fog = FogView {
+                observer: 0,
+                allied_houses: 1,
+                mode: FogMode::ShroudAndFog,
+                min: [0, 0],
+                width: 2,
+                height: 1,
+                cells: vec![anchor, 2].into(),
+            };
+            let frame = RenderFramePacket {
+                fog: Some(fog.clone()),
+                ..Default::default()
+            };
+            visuals
+                .update_with_terrain(&frame, &[], &[], Some(&index), None)
+                .unwrap();
+            let count = visuals.sprites.instances.len();
+            let mut geo = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &geometry,
+                (&frame, &[], &visuals.sprites),
+                &Default::default(),
+                None,
+                &[],
+            );
+            geo.set_fog(Some(FogRender::new(fog, [0; 3], 0.5)));
+            let pixels = pollster::block_on(render_offscreen(&camera, &geometry, &geo)).unwrap();
+            (
+                count,
+                <[u8; 4]>::try_from(&pixels[(20 * 40 + 20) * 4..(20 * 40 + 20) * 4 + 4]).unwrap(),
+            )
+        };
+        let visible = run(2);
+        assert_eq!(visible, (1, [0, 252, 0, 255]));
+        let hidden = run(0);
+        assert_eq!(hidden.0, 0);
+        assert_ne!(hidden.1, visible.1);
+    }
+}

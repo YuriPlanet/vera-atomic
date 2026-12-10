@@ -103,7 +103,7 @@ impl VisualConfig {
             alternate_defs: vec![None; rules.templates().len()],
             terrain_shadows,
             defs: vec![None; rules.templates().len()],
-            lighting: crate::lighting::Lighting::default(),
+            lighting: None,
             illumination: vec![None; rules.templates().len()],
             extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
@@ -112,6 +112,7 @@ impl VisualConfig {
             smudge_art: Vec::new(),
             smudge_catalog: BTreeMap::new(),
             smudge_bindings: vec![None; rules.templates().len()],
+            map_overlays: BTreeMap::new(),
             meter_colors: vec![None; rules.ui_slots.len()],
             houses: [None; 32],
         };
@@ -126,7 +127,7 @@ impl VisualConfig {
                     fields, source, section, line,
                 )?);
             } else if section == "Lighting" {
-                result.lighting = super::lighting::compile(fields, source, section)?;
+                result.lighting = Some(super::lighting::compile(fields, source, section)?);
             } else if let Some(name) = section.strip_prefix("Meter:") {
                 let id = symbols
                     .iter()
@@ -155,6 +156,27 @@ impl VisualConfig {
                 }
                 let sequence = clips(fields, source, section, line, false)?;
                 sequences.insert(name.to_owned(), sequence);
+            } else if let Some(name) = section.strip_prefix("MapOverlayVisual:") {
+                if name.is_empty() || name.contains(':') {
+                    return Err(error(source, section, line, "invalid map overlay name"));
+                }
+                let mut visual = super::resources::compile(fields, source, section, line, name)?;
+                if visual.shadow {
+                    return Err(error(
+                        source,
+                        section,
+                        line,
+                        "MapOverlayVisual does not support Shadow",
+                    ));
+                }
+                visual.optional = true;
+                if result
+                    .map_overlays
+                    .insert(name.to_ascii_lowercase(), visual)
+                    .is_some()
+                {
+                    return Err(error(source, section, line, "duplicate map overlay visual"));
+                }
             } else if let Some(name) = section.strip_prefix("SmudgeVisual:") {
                 if name.is_empty() || name.contains(':') {
                     return Err(error(source, section, line, "invalid smudge visual name"));

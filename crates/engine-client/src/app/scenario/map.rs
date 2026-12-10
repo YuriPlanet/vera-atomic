@@ -472,6 +472,7 @@ mod outside_tests {
         )])
         .unwrap();
         let loaded = LoadedMap {
+            lighting: None,
             map,
             header: MapHeader {
                 theater: "TEMPERATE".into(),

@@ -89,3 +89,39 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     assert_eq!(state.dirty.len(), 1);
     assert!(!state.update(&frame, Some(&config)));
 }
+
+#[test]
+fn map_lighting_is_restored_after_explicit_override_is_removed() {
+    let rules = engine_schema::compile_ini("rules", "[Entity:Marker]\n").unwrap();
+    let base = VisualConfig::compile("visuals", "", &rules.rules, &rules.symbols).unwrap();
+    let override_config = VisualConfig::compile(
+        "visuals",
+        "[Lighting]\nAmbient=.3\nRed=.6\n",
+        &rules.rules,
+        &rules.symbols,
+    )
+    .unwrap();
+    let map = Lighting {
+        ambient: 0.7,
+        rgb: [0.9, 0.8, 0.7],
+        ground: 0.05,
+        level: 0.008,
+    };
+    let frame = RenderFramePacket::default();
+    let terrain = TerrainPacket {
+        cells: vec![Cell {
+            x: 0,
+            y: 0,
+            height: 2,
+            blocked: false,
+        }],
+    };
+    let mut geometry =
+        crate::geometry::StaticGeometry::new(&terrain, &crate::geometry::CacheStats::default());
+    let mut state = SceneLighting::with_map(map, map);
+    state.reconfigure(Some(&override_config), &frame, &mut geometry, &terrain);
+    assert_eq!(state.profile, override_config.lighting());
+    state.reconfigure(Some(&base), &frame, &mut geometry, &terrain);
+    assert_eq!(state.profile, map);
+    assert!((state.profile.sample([0.5, 0.5], 2, &[]).intensity - 0.666).abs() < 0.00001);
+}

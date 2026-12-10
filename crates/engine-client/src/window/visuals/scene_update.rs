@@ -61,6 +61,20 @@ impl SceneVisuals {
         }
 
         self.sprites.instances.clear();
+        if self.map_overlay_cache.is_none()
+            && let Some(terrain) = terrain
+        {
+            self.map_overlay_cache = Some(map_overlays::build(
+                &self.map_overlays,
+                self.assets.as_mut(),
+                terrain,
+            )?);
+        }
+        map_overlays::append(
+            self.map_overlay_cache.as_deref(),
+            frame.fog.as_ref(),
+            &mut self.sprites,
+        );
         self.body_samples.clear();
         self.air_shadow_samples.clear();
         self.marker_samples.clear();

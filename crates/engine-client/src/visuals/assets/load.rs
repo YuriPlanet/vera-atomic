@@ -201,6 +201,7 @@ impl VisualAssets {
                 .collect(),
             material_by_resource: vec![None; config.resources.len()],
             material_by_smudge: vec![None; config.smudge_art.len()],
+            material_by_map_overlay: vec![None; config.map_overlays.len()],
             material_by_animation: vec![None; config.animations.clips.len()],
             cache: super::frame_cache::FrameCache::new(
                 limits.max_cached_frames,
@@ -257,15 +258,24 @@ impl VisualAssets {
             .iter()
             .enumerate()
             .map(|(id, def)| (id, Some(usize::MAX - 3), def));
+        let map_overlays = config
+            .map_overlays
+            .values()
+            .enumerate()
+            .map(|(id, def)| (id, Some(usize::MAX - 4), def));
         for (template, layer, authored) in primary
             .chain(alternates)
             .chain(layers)
             .chain(resources)
             .chain(animations)
             .chain(smudges)
+            .chain(map_overlays)
         {
             if layer.is_some_and(|index| {
-                index != usize::MAX && index != usize::MAX - 2 && index != usize::MAX - 3
+                index != usize::MAX
+                    && index != usize::MAX - 2
+                    && index != usize::MAX - 3
+                    && index != usize::MAX - 4
             }) && out.material_by_template[template].is_none()
             {
                 continue;
@@ -288,7 +298,10 @@ impl VisualAssets {
                 }
             }
             let def = &resolved;
-            if (layer.is_none() || layer == Some(usize::MAX - 3) || def.voxel_parts.generated)
+            if (layer.is_none()
+                || layer == Some(usize::MAX - 3)
+                || layer == Some(usize::MAX - 4)
+                || def.voxel_parts.generated)
                 && def.optional
                 && (!read_optional_asset(
                     source,
@@ -584,6 +597,8 @@ impl VisualAssets {
             };
             if layer == Some(usize::MAX) {
                 out.material_by_resource[template] = Some(binding);
+            } else if layer == Some(usize::MAX - 4) {
+                out.material_by_map_overlay[template] = Some(binding);
             } else if layer == Some(usize::MAX - 3) {
                 out.material_by_smudge[template] = Some(binding);
             } else if layer == Some(usize::MAX - 2) {
