@@ -11,6 +11,8 @@ use crate::{
 use engine_assets::{ArchiveSource, SharedBytes};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod lat;
+
 fn err(source: &str, section: &str, msg: impl Into<String>) -> MapError {
     MapError::new(source, section, None, msg)
 }
@@ -336,11 +338,19 @@ fn project_map_inner(
     for (section, entries) in map_ini {
         rules.entry(section).or_default().extend(entries);
     }
-    project(parsed, theater, sources, &rules, clear, entry_name, options)
+    project(
+        parsed,
+        (theater, &theater_sections),
+        sources,
+        &rules,
+        clear,
+        entry_name,
+        options,
+    )
 }
 fn project(
     parsed: NativeMap,
-    theater: Theater,
+    (theater, theater_sections): (Theater, &Sections),
     source: &impl ArchiveSource,
     rules: &Sections,
     clear: usize,
@@ -588,6 +598,14 @@ fn project(
             visual_cells.push(visual);
         }
     }
+    lat::apply(
+        &mut visual_cells,
+        &parsed.cells,
+        theater_sections,
+        &theater,
+        source,
+        &mut cache,
+    );
     Ok(LoadedMap {
         map: if options.retain_outside_playable {
             StaticMap::from_cells_with_playability(out)?
