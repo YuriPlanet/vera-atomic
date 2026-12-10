@@ -150,11 +150,22 @@ pub enum TextAlign {
     Center,
     Right,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextVAlign {
+    Top,
+    Center,
+    Bottom,
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CounterText {
     pub value: TextValue,
+    pub compare: Option<NamedId<CounterId>>,
     pub align: TextAlign,
     pub format: String,
+    pub color: Option<[u8; 4]>,
+    pub below_color: Option<[u8; 4]>,
+    pub scale_percent: u16,
+    pub valign: TextVAlign,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Orientation {
@@ -222,6 +233,7 @@ pub struct PanelTabs {
 /// Displays the active sidebar's configured resources and local status.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SidebarReadout {
+    pub hints_only: bool,
     pub money: Option<NamedId<CounterId>>,
     pub supply: Option<NamedId<CounterId>>,
     pub demand: Option<NamedId<CounterId>>,

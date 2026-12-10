@@ -6,12 +6,14 @@ use super::{Sidebar, SidebarDraw};
 use engine_render_proto::ui::UiBindingPacket;
 
 impl Sidebar {
+    #[allow(clippy::too_many_arguments)]
     pub fn canvas_readout(
         &self,
         packet: Option<&UiBindingPacket>,
         rect: [f32; 4],
         clip: [f32; 4],
         scale: f32,
+        hints_only: bool,
         hints: &[(&str, &str)],
         budget: &mut crate::ui_canvas::budget::HudBudget,
     ) -> Vec<SidebarDraw> {
@@ -50,9 +52,13 @@ impl Sidebar {
         } else {
             1 + ((available - content_height) / (12.0 * scale)).floor() as usize
         };
-        let power_rows = usize::from(self.config.power_meter.is_some() && rows > 0);
+        let power_rows = usize::from(!hints_only && self.config.power_meter.is_some() && rows > 0);
         let hint_rows = hints.len().min(rows.saturating_sub(power_rows));
-        let resource_rows = rows.saturating_sub(power_rows + hint_rows);
+        let resource_rows = if hints_only {
+            0
+        } else {
+            rows.saturating_sub(power_rows + hint_rows)
+        };
         let resource_bottom = rect[1] + resource_rows as f32 * 12.0 * scale;
         for resource in &self.config.resources {
             let value = packet.and_then(|packet| {

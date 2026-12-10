@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use engine_client::ui_canvas::{CanvasConfig, ScaleMode, Widget, layout::CanvasLayout};
+use engine_client::ui_canvas::{Action, CanvasConfig, ScaleMode, Widget, layout::CanvasLayout};
 use engine_schema::{RuleSources, compile_layers};
 use std::path::PathBuf;
 
@@ -31,6 +31,13 @@ fn skirmish_pack_layout_uses_available_height() {
             ([1920, 1080], 16),
         ] {
             let layout = CanvasLayout::resolve(&config, viewport, side).unwrap();
+            let sidebar = layout.node(node(&format!("{theme}Side"))).unwrap();
+            assert_eq!(
+                sidebar.rect[2] - sidebar.rect[0],
+                168.0,
+                "{theme} {viewport:?}"
+            );
+            assert_eq!(sidebar.rect[2], viewport[0] as f32);
             let grid = layout.node(node(&format!("{theme}Slots"))).unwrap();
             assert_eq!(layout.scale, 1.0, "{theme} {viewport:?}");
             assert_eq!(
@@ -44,6 +51,31 @@ fn skirmish_pack_layout_uses_available_height() {
             assert_eq!(tail.rect[1], footer.rect[3]);
             assert_eq!(tail.rect[3], viewport[1] as f32);
             assert_eq!(tail.rect[3], tail.clip[3]);
+            for name in ["Prev", "Next"] {
+                let id = node(&format!("{theme}{name}"));
+                let control = layout.node(id).unwrap();
+                let Widget::Button(button) = &config.node(id).unwrap().widget else {
+                    panic!("{name} must be a button")
+                };
+                assert!(
+                    matches!(button.action, Action::ScrollSlotGrid { grid, delta } if grid == node(&format!("{theme}Slots")) && delta == if name == "Prev" { -1 } else { 1 })
+                );
+                assert_eq!(control.rect[2] - control.rect[0], 44.0);
+                assert_eq!(control.rect[3] - control.rect[1], 26.0);
+                assert_eq!(control.rect, control.clip, "{theme} {viewport:?} {name}");
+                let point = [
+                    (control.rect[0] + control.rect[2]) * 0.5,
+                    (control.rect[1] + control.rect[3]) * 0.5,
+                ];
+                assert_eq!(
+                    layout.hit(point, |other| matches!(
+                        config.node(other).unwrap().widget,
+                        Widget::Button(_) | Widget::Slider(_)
+                    )),
+                    Some(id),
+                    "{theme} {viewport:?} {name}"
+                );
+            }
             let settings = layout.node(node("SettingsOverlay")).unwrap();
             assert!(settings.rect[0] >= 0.0 && settings.rect[1] >= 0.0);
             assert!(
@@ -54,9 +86,12 @@ fn skirmish_pack_layout_uses_available_height() {
                 assert_eq!(control.rect, control.clip, "{theme} {viewport:?} {name}");
             }
             let plate = layout.node(node("ReadoutPlate")).unwrap();
-            let readout = layout.node(node("Readout")).unwrap();
-            assert!(readout.rect[0] >= plate.rect[0] && readout.rect[1] >= plate.rect[1]);
-            assert!(readout.rect[2] <= plate.rect[2] && readout.rect[3] <= plate.rect[3]);
+            let power = layout.node(node("PowerSummary")).unwrap();
+            assert!(power.rect[0] >= plate.rect[0] && power.rect[1] >= plate.rect[1]);
+            assert!(power.rect[2] <= plate.rect[2] && power.rect[3] <= plate.rect[3]);
+            let hints = layout.node(node("Readout")).unwrap();
+            assert!(hints.rect[0] >= layout.tactical[0] && hints.rect[1] >= layout.tactical[1]);
+            assert!(hints.rect[2] <= layout.tactical[2] && hints.rect[3] <= layout.tactical[3]);
             let radar_id = node(&format!("{theme}Radar"));
             let radar = layout.node(radar_id).unwrap();
             let Widget::Minimap(spec) = &config.node(radar_id).unwrap().widget else {
@@ -123,7 +158,63 @@ fn skirmish_pack_layout_uses_available_height() {
                 .unwrap();
         assert!((compact.scale - 420.0 / 520.0).abs() < 0.0001);
         let prefix = if side == 0 { "" } else { "Soviet" };
-        for name in ["Deploy", "Guard"] {
+        let rail_id = node(&format!("{prefix}CommandRailArt"));
+        let rail = compact.node(rail_id).unwrap();
+        let Widget::Image(image) = &config.node(rail_id).unwrap().widget else {
+            panic!("{theme} command rail must be an image");
+        };
+        assert!(matches!(
+            image.mode,
+            engine_client::ui_canvas::ImageMode::NineSlice
+        ));
+        assert!(
+            rail.rect[2] - rail.rect[0] + 1.0
+                >= (image.insets[0] + image.insets[2]) as f32 * compact.scale,
+            "{theme} small viewport must not shrink the protected rail"
+        );
+        let strip = node(&format!("{prefix}CommandStrip"));
+        let open = node(&format!("{prefix}CommandOpen"));
+        let cap = node(&format!("{prefix}CommandRightCap"));
+        let closed = CanvasLayout::resolve_filtered(&config, [420, 360], side, |id| {
+            id != settings_id && id != strip
+        })
+        .unwrap();
+        let open_rect = closed.node(open).unwrap().rect;
+        let cap_rect = closed.node(cap).unwrap().rect;
+        assert_eq!(open_rect[2], cap_rect[0], "{theme} closed end cap");
+        assert_eq!(
+            closed.node(cap).unwrap().clip,
+            cap_rect,
+            "{theme} end cap clipping"
+        );
+        let point = [
+            (open_rect[0] + open_rect[2]) * 0.5,
+            (open_rect[1] + open_rect[3]) * 0.5,
+        ];
+        let accepts = |id| {
+            matches!(
+                config.node(id).unwrap().widget,
+                Widget::Button(_) | Widget::Slider(_) | Widget::Overlay(_)
+            )
+        };
+        assert_eq!(
+            closed.hit(point, accepts),
+            Some(open),
+            "{theme} closed reopen"
+        );
+        assert_ne!(
+            compact.hit(point, accepts),
+            Some(open),
+            "{theme} expanded reopen is covered"
+        );
+        for name in [
+            "CommandToggle",
+            "Group1",
+            "Group2",
+            "SelectType",
+            "Deploy",
+            "Guard",
+        ] {
             let id = node(&format!("{prefix}{name}"));
             let control = compact.node(id).unwrap();
             assert_eq!(control.rect, control.clip, "{theme} {name}");

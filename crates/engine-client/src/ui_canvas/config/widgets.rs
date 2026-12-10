@@ -310,10 +310,53 @@ pub(super) fn parse(
             if format.len() > 256 || !format.contains("{value}") {
                 return Err(fail(source, section, at, "Format must contain {value}"));
             }
+            let compare = field(fields, "Compare")
+                .map(|(line, raw)| {
+                    let name = raw
+                        .strip_prefix("Counter(")
+                        .and_then(|s| s.strip_suffix(')'))
+                        .unwrap_or(&raw);
+                    counter(name, optional, symbols, source, section, line)
+                })
+                .transpose()?;
+            if format.contains("{other}") && compare.is_none() {
+                return Err(fail(source, section, at, "Format {other} requires Compare"));
+            }
+            let color = field(fields, "Color")
+                .map(|(line, raw)| tuple(&raw, source, section, line, "Color"))
+                .transpose()?;
+            let below_color = field(fields, "BelowColor")
+                .map(|(line, raw)| tuple(&raw, source, section, line, "BelowColor"))
+                .transpose()?;
+            if below_color.is_some()
+                && (compare.is_none() || !matches!(text_value, TextValue::Counter(_)))
+            {
+                return Err(fail(
+                    source,
+                    section,
+                    at,
+                    "BelowColor requires two counters",
+                ));
+            }
+            let scale_percent = integer(fields, source, section, "TextScale", 100u16)?;
+            if !(25..=400).contains(&scale_percent) {
+                return Err(fail(source, section, at, "TextScale must be 25..=400"));
+            }
+            let valign = match value(fields, "VAlign", "Top").as_str() {
+                "Top" => TextVAlign::Top,
+                "Center" => TextVAlign::Center,
+                "Bottom" => TextVAlign::Bottom,
+                _ => return Err(fail(source, section, at, "invalid VAlign")),
+            };
             Widget::CounterText(CounterText {
                 value: text_value,
+                compare,
                 align,
                 format,
+                color,
+                below_color,
+                scale_percent,
+                valign,
             })
         }
         "CounterBar" => {
@@ -405,12 +448,14 @@ pub(super) fn parse(
             })
         }
         "SidebarReadout" => {
+            let hints_only = boolean(fields, source, section, "HintsOnly", false)?;
             let mut optional_counter = |key| -> Result<Option<NamedId<CounterId>>, IniError> {
                 field(fields, key)
                     .map(|(line, name)| counter(&name, optional, symbols, source, section, line))
                     .transpose()
             };
             Widget::SidebarReadout(SidebarReadout {
+                hints_only,
                 money: optional_counter("FallbackMoney")?,
                 supply: optional_counter("FallbackSupply")?,
                 demand: optional_counter("FallbackDemand")?,

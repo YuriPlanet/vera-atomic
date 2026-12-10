@@ -43,6 +43,9 @@ impl CanvasConfig {
                     if let TextValue::Counter(id) = &text.value {
                         counter(id.id, "Value")?;
                     }
+                    if let Some(id) = &text.compare {
+                        counter(id.id, "Compare")?;
+                    }
                 }
                 Widget::CounterBar(bar) => match &bar.value {
                     BarValue::SupplyDemand { supply, demand } => {
