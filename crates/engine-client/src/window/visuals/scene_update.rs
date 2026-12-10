@@ -140,6 +140,7 @@ impl SceneVisuals {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    depth_offset: 0.0,
                 });
             }
             self.sprites.instances.push(SpriteInstance {
@@ -155,6 +156,7 @@ impl SceneVisuals {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                depth_offset: 0.0,
             });
         }
         self.animation.index_targets(frame);
@@ -198,6 +200,7 @@ impl SceneVisuals {
             {
                 let sprite = self.animation.sample(config, *entity, now);
                 let entity = &sprite.entity;
+                let depth_offset = depth_bias::for_entity(entity, def, host, terrain);
                 let ground_pose = matches!(def.kind, crate::visuals::VisualKind::Vxl { .. })
                     .then(|| self.ground_poses.observe(entity, now, ramp))
                     .flatten();
@@ -396,6 +399,7 @@ impl SceneVisuals {
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
+                        depth_offset,
                     });
                 }
                 let shadow_index = shadow::append(
@@ -475,6 +479,7 @@ impl SceneVisuals {
                     primary: true,
                     pickable: def.pickable,
                     pick_through: def.pick_through,
+                    depth_offset,
                 });
                 if def.is_fog_memory_building() {
                     let body = self.sprites.instances.last().expect("building body");
@@ -610,6 +615,7 @@ impl SceneVisuals {
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
+                        depth_offset,
                     });
                 }
                 self.authored_sprites += 1;
@@ -638,6 +644,7 @@ impl SceneVisuals {
                     primary: true,
                     pickable: policy.is_none_or(|def| def.pickable),
                     pick_through: policy.is_some_and(|def| def.pick_through),
+                    depth_offset: 0.0,
                 });
             }
         }
@@ -711,6 +718,16 @@ impl SceneVisuals {
                     host,
                 },
             )?;
+        }
+        if let (Some((config, _)), Some(terrain)) = (&self.assets, terrain) {
+            depth_support::apply(
+                &mut self.depth_support,
+                &mut self.sprites,
+                frame,
+                config,
+                terrain,
+                None,
+            );
         }
         Ok(dropped)
     }

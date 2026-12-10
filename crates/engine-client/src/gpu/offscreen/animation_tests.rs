@@ -30,6 +30,7 @@ fn animation_opacity_sort_and_depth_are_independent() {
         primary: true,
         pickable: true,
         pick_through: false,
+        depth_offset: 0.0,
         frame: Arc::new(
             SpriteFrame::new(
                 1,

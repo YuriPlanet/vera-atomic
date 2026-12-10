@@ -25,6 +25,66 @@ struct Mask {
     height: u32,
     alpha: Vec<u8>,
     depth: Vec<u8>,
+    #[cfg(all(feature = "app", feature = "window"))]
+    blocks_per_row: usize,
+    #[cfg(all(feature = "app", feature = "window"))]
+    row_min_depth: Vec<u16>,
+}
+#[cfg(all(feature = "app", feature = "window"))]
+const DEPTH_BLOCK: usize = 8;
+
+impl Mask {
+    fn new(tile: &engine_render_proto::terrain_art::TileImage) -> Self {
+        let alpha: Vec<_> = tile
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[3])
+            .collect();
+        #[cfg(all(feature = "app", feature = "window"))]
+        let (blocks_per_row, row_min_depth) = {
+            let width = tile.width as usize;
+            let blocks_per_row = width.div_ceil(DEPTH_BLOCK);
+            let mut row_min_depth = vec![u16::MAX; blocks_per_row * tile.height as usize];
+            for (pixel, (&a, &depth)) in alpha.iter().zip(&tile.depth).enumerate() {
+                if a != 0 {
+                    let block = (pixel / width) * blocks_per_row + (pixel % width) / DEPTH_BLOCK;
+                    row_min_depth[block] = row_min_depth[block].min(u16::from(depth));
+                }
+            }
+            (blocks_per_row, row_min_depth)
+        };
+        Self {
+            width: tile.width,
+            height: tile.height,
+            alpha,
+            depth: tile.depth.clone(),
+            #[cfg(all(feature = "app", feature = "window"))]
+            blocks_per_row,
+            #[cfg(all(feature = "app", feature = "window"))]
+            row_min_depth,
+        }
+    }
+
+    #[cfg(all(feature = "app", feature = "window"))]
+    fn min_depth(&self, row: usize, mut start: usize, end: usize) -> Option<u16> {
+        let mut result = u16::MAX;
+        while start < end {
+            if start.is_multiple_of(DEPTH_BLOCK) && end - start >= DEPTH_BLOCK {
+                result =
+                    result.min(self.row_min_depth[row * self.blocks_per_row + start / DEPTH_BLOCK]);
+                start += DEPTH_BLOCK;
+            } else {
+                let pixel = row * self.width as usize + start;
+                if self.alpha[pixel] != 0 {
+                    result = result.min(u16::from(self.depth[pixel]));
+                }
+                start += 1;
+            }
+        }
+        (result != u16::MAX).then_some(result)
+    }
 }
 struct Artwork {
     masks: Vec<Mask>,
@@ -107,22 +167,7 @@ impl TerrainIndex {
             chunks,
             cells: terrain.cells.clone(),
             artwork: art.map(|art| Artwork {
-                masks: art
-                    .tiles
-                    .iter()
-                    .map(|tile| Mask {
-                        width: tile.width,
-                        height: tile.height,
-                        alpha: tile
-                            .rgba
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .map(|pixel| pixel[3])
-                            .collect(),
-                        depth: tile.depth.clone(),
-                    })
-                    .collect(),
+                masks: art.tiles.iter().map(Mask::new).collect(),
                 tiles: art.cells.clone(),
                 bounds,
             }),
@@ -161,6 +206,44 @@ impl TerrainIndex {
         }
         let index = self.heights.get(&(x, y))?.index;
         self.pixel_depth(index, projected)
+    }
+
+    /// Nearest opaque TMP depth over a projected horizontal interval on one cell.
+    #[cfg(all(feature = "app", feature = "window"))]
+    pub(crate) fn depth_on_cell_row(
+        &self,
+        x: i32,
+        y: i32,
+        screen_y: f32,
+        min_x: f32,
+        max_x: f32,
+    ) -> Option<f32> {
+        let index = self.heights.get(&(x, y))?.index;
+        let art = self.artwork.as_ref()?;
+        let (min, max) = art.bounds[index];
+        if screen_y < min[1] || screen_y >= max[1] || max_x < min[0] || min_x >= max[0] {
+            return None;
+        }
+        let mask = &art.masks[art.tiles[index] as usize];
+        let row = (screen_y - min[1]).floor() as usize;
+        let start = ((min_x - min[0]).floor() as i32).clamp(0, mask.width as i32) as usize;
+        let end = ((max_x - min[0]).floor() as i32)
+            .saturating_add(1)
+            .clamp(0, mask.width as i32) as usize;
+        let depth = mask.min_depth(row, start, end)?;
+        Some(crate::terrain_art::base_depth(&self.cells[index]) + HALF_HEIGHT - f32::from(depth))
+    }
+
+    #[cfg(all(feature = "app", feature = "window"))]
+    pub(crate) fn artwork_bounds_on_cell(&self, x: i32, y: i32) -> Option<([f32; 2], [f32; 2])> {
+        let index = self.heights.get(&(x, y))?.index;
+        Some(*self.artwork.as_ref()?.bounds.get(index)?)
+    }
+
+    #[cfg(all(feature = "app", feature = "window"))]
+    pub(crate) fn artwork_tile_on_cell(&self, x: i32, y: i32) -> Option<u32> {
+        let index = self.heights.get(&(x, y))?.index;
+        self.artwork.as_ref()?.tiles.get(index).copied()
     }
 
     fn pixel_depth(&self, index: usize, point: [f32; 2]) -> Option<f32> {
@@ -291,6 +374,48 @@ mod tests {
         for (x, delta) in [14.0, 0.0, -14.0].into_iter().enumerate() {
             let point = camera.screen([min[0] + x as f32 + 0.5, min[1] + 0.5]);
             assert_eq!(index.visible_depth(&camera, point), Some(base + delta));
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "app", feature = "window"))]
+    fn terrain_row_interval_max_matches_opaque_pixel_depths() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let alpha: Vec<_> = (0..20).map(|x| if x % 4 == 0 { 0 } else { 255 }).collect();
+        let mut image = tile(20, 1, 0, 0, &alpha);
+        image.depth = (0..20).map(|x| ((x * 13) % 30) as u8).collect();
+        let art = TerrainArt {
+            palette: None,
+            tiles: vec![image],
+            cells: vec![0],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let min = crate::terrain_art::rect(&terrain.cells[0], &art.tiles[0]).0;
+        for first in 0..20 {
+            for last in first..20 {
+                let y = min[1] + 0.5;
+                let expected = (first..=last)
+                    .filter_map(|x| index.depth_on_cell(0, 0, [min[0] + x as f32 + 0.5, y]))
+                    .max_by(f32::total_cmp);
+                assert_eq!(
+                    index.depth_on_cell_row(
+                        0,
+                        0,
+                        y,
+                        min[0] + first as f32 + 0.5,
+                        min[0] + last as f32 + 0.5
+                    ),
+                    expected,
+                    "{first}..={last}"
+                );
+            }
         }
     }
 

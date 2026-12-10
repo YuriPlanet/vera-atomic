@@ -70,6 +70,7 @@ fn scene() -> (Camera, sprite::SpriteScene) {
         primary,
         pickable: true,
         pick_through: false,
+        depth_offset: 0.0,
     };
     (
         Camera {

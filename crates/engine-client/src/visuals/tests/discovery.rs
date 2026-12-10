@@ -121,6 +121,12 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
         }
+        for name in ["GrizzlyShell", "RhinoShell", "IFVMissile"] {
+            let template = compiled.symbols.template(name).unwrap();
+            let visual = config.definition(template.0).unwrap();
+            assert_eq!(visual.impact_shake, 1, "{theater} {name}");
+            assert!(visual.flash.is_none(), "{theater} {name}");
+        }
     }
 }
 

@@ -244,8 +244,8 @@ fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
     assert_eq!(profile.sprite_counts.opaque, 18_000);
     assert_eq!(profile.sprite_counts.transparent, 2_000);
     assert_eq!(profile.sprite_counts.omitted, 0);
-    assert_eq!(profile.world_upload_bytes, COUNT * 72);
-    assert_eq!(changed.world_upload_bytes, COUNT * 72);
+    assert_eq!(profile.world_upload_bytes, COUNT * 84);
+    assert_eq!(changed.world_upload_bytes, COUNT * 84);
     assert!(
         profile.draw_calls.terrain > 0
             && profile.draw_calls.opaque_sprites > 0

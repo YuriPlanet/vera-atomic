@@ -294,6 +294,10 @@ pub struct VisualDef {
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
     pub(crate) depth_mode: ShpDepthMode,
+    pub(crate) writes_depth: bool,
+    pub(crate) slope_depth_bias: i32,
+    pub(crate) cliff_depth_bias: i32,
+    pub(crate) cliff_depth_height: i16,
     pub(crate) body_half: bool,
     pub(crate) depth_bias: i32,
     pub shadow: bool,

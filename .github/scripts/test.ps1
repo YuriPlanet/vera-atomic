@@ -13,6 +13,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $gpu = @(
+    'mobile_parts_and_static_occluder_match_gpu_picking',
+    'twenty_thousand_cold_slope_support_cpu',
     'smudge_respects_observer_fog_pixels',
     'smudge_ground_batch_shows_stage_and_stays_below_units',
     'smudge_follows_ramp_depth_and_later_terrain_covers_it',
@@ -60,6 +62,9 @@ $gpu = @(
     'translucent_mask_darkens_the_icon_without_replacing_its_color'
 )
 $retail = @(
+    'retail_pack_resources_do_not_cover_moving_units_or_steal_picks',
+    'retail_slope_voxels_keep_every_opaque_body_pixel',
+    'retail_voxel_is_occluded_by_high_cliff_and_building',
     'alamo_overlay_inventory',
     'retail_smudge_body_frames_draw_in_each_theater',
     'retail_anytown_overlay_inventory',

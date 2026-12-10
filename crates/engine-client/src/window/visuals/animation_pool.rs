@@ -358,6 +358,7 @@ impl Pool {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    depth_offset: 0.0,
                 });
             }
             let height = if clip.mode == AnimationMode::Tiled {
@@ -390,6 +391,7 @@ impl Pool {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    depth_offset: 0.0,
                 });
             }
         }

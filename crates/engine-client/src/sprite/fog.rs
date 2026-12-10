@@ -149,6 +149,7 @@ mod tests {
             primary: true,
             pickable: true,
             pick_through: false,
+            depth_offset: 0.0,
         };
         let fog = FogView {
             observer: 0,
@@ -204,6 +205,7 @@ mod tests {
             primary: true,
             pickable: true,
             pick_through: false,
+            depth_offset: 0.0,
         };
         let mut frames = vec![Arc::<[u8]>::from(vec![127; 4]); 36];
         frames[2] = Arc::from(vec![0; 4]);

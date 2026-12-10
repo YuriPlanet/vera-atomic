@@ -204,6 +204,7 @@ impl Smudges {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    depth_offset: 0.0,
                 });
             }
         }

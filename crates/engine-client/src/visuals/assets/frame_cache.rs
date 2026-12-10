@@ -88,6 +88,15 @@ impl FrameCache {
         else {
             return;
         };
+        #[cfg(all(feature = "app", feature = "window"))]
+        let Some(bytes) = frame
+            .support_rows
+            .capacity()
+            .checked_mul(size_of::<Option<(u32, u32, f32)>>())
+            .and_then(|rows| bytes.checked_add(rows))
+        else {
+            return;
+        };
         if self.max_frames == 0 || bytes > self.max_bytes {
             return;
         }
@@ -124,6 +133,7 @@ mod tests {
     #[test]
     fn frame_and_shadow_share_lru_and_byte_budget() {
         let frame = CacheKey::Frame(FrameKey {
+            writes_depth: true,
             material: 0,
             frame: 0,
             heading: 0,

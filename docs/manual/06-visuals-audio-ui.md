@@ -75,6 +75,13 @@ Remap=House
 - `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
+### 移动精灵与地形遮挡
+
+- VXL 内部仍用体素深度光栅化。世界深度默认用 `DepthMode=Vertical` 的底部扫描线，每向上三行递减一个深度单位。同一移动实体的主件和附着件以主件真实底边为共同参考。SHP 的 `DepthMode=Vertical` 使用同一规则。`DepthBias` 在 VXL 和 SHP 上均可设置。
+- 地形、建筑和静态覆盖物写入硬件深度。具移动定义的精灵只测深度，按实体世界 Y 和同实体的层序绘制，附件继承主体的深度写入行为。CPU 拾取沿用相同顺序与深度。
+- 地面移动型主视觉可用 `SlopeDepthBias`、`CliffDepthBias` 和 `CliffDepthHeight` 微调坡面与崖脚的测试深度。默认分别为 `1`、`1` 和 `4`。崖脚检测沿东南方向检查第一、第二格的高度差。
+- `[ResourceVisual:*]` 的 `DepthBias` 缺省为 `12`；遭遇战包对 `OreField` 与 `GemField` 显式设为 `0`，避免矿石挡住同格移动单位。素材包作者可按各自图片的锚点和深度选择其值。
+
 ### 战争迷雾、建筑残影与雷达
 
 规则 INI 的 `[FogOfWar]` 控制启用、视野地形模式、盟友共享和房主雷达权限。`visuals.ini` 的同名节负责画面。启用迷雾后，视线内的地格呈正常亮度，探索过的雾格保持地形轮廓，未探索地格使用黑幕色。`Mode=ShroudOnly` 的战术地图保留已探索地格的亮度。更换表现样式时，规则始终按观察方格网判断敌方实时视野。 [视野与雷达规则](02-entities-and-world.md#5-战争迷雾和雷达条件)

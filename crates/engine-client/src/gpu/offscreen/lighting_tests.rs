@@ -63,6 +63,7 @@ fn terrain_and_sprite_apply_independent_intensity_and_tint() {
         primary: true,
         pickable: true,
         pick_through: false,
+        depth_offset: 0.0,
     };
     let mut scene = SpriteScene {
         instances: vec![sprite],
@@ -135,5 +136,11 @@ fn empty_world_clears_to_opaque_black() {
         size: [8.0, 8.0],
     };
     let pixels = pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap();
-    assert!(pixels.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 255]));
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel == &[0, 0, 0, 255])
+    );
 }

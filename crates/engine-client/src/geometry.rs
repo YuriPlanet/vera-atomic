@@ -626,11 +626,14 @@ pub fn build_with_sprites<'a>(
         drag,
         patrol,
     );
+    let depth_references = crate::sprite::depth::References::new(sprites);
     for instance in &sprites.instances {
-        let base = geometry.depth_at(instance.position);
+        let base = geometry.depth_at(instance.position) + instance.depth_offset;
         let range = instance.frame.depth_range();
-        geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0]);
-        geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1]);
+        let correction =
+            crate::sprite::depth::correction_range(instance, depth_references.bottom(instance));
+        geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0] + correction[0]);
+        geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1] + correction[1]);
         if instance.primary && selected.contains(&instance.entity) {
             let p = crate::project(
                 instance.position[0],

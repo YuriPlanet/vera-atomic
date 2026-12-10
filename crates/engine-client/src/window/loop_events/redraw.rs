@@ -105,6 +105,13 @@ impl App {
                 .interpolate_markers(&mut display_sprites, &display_frame);
             self.visuals
                 .reanchor_air_shadows(&mut display_sprites, &self.terrain_index);
+            self.visuals.update_interpolated_depth(
+                &mut display_sprites,
+                &self.frame,
+                &display_frame,
+                &self.terrain_index,
+                &self.session.host,
+            );
         }
         if self.lighting.update_transient(
             &self.frame,

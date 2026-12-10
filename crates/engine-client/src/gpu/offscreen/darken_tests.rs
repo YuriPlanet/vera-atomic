@@ -31,6 +31,7 @@ fn darken_multiplies_masked_destination_and_respects_depth() {
         primary: false,
         pickable: false,
         pick_through: true,
+        depth_offset: 0.0,
     };
     let body = SpriteFrame::new(
         8,
@@ -50,9 +51,15 @@ fn darken_multiplies_masked_destination_and_respects_depth() {
             .collect();
         SpriteFrame::new(8, 1, 0, 0, rgba, vec![1.0; 8]).with_darken()
     };
+    let mut underlay = instance(
+        4,
+        SpriteFrame::new(2, 1, 7, 0, vec![255; 8], vec![0.0; 2]).with_sort_adjust(-1),
+    );
+    underlay.opacity = 0.4;
     let scene = SpriteScene {
         instances: vec![
             instance(1, body),
+            underlay,
             instance(2, mask([255, 255, 0, 255, 255, 0, 0, 128], [255, 23, 99])),
             instance(3, mask([0, 0, 0, 0, 255, 0, 255, 0], [4, 250, 11])),
         ],
@@ -114,6 +121,15 @@ fn darken_multiplies_masked_destination_and_respects_depth() {
             p(17)[0] < p(18)[0] && p(17)[0] > 0,
             "partial mask reduces target"
         );
-        assert_eq!(p(17)[3], 102, "darken preserves destination alpha");
+        assert!(
+            (162..=164).contains(&p(17)[3]),
+            "darken preserves destination alpha"
+        );
+        assert_eq!(p(17)[3], p(18)[3], "darken does not change alpha");
+        assert_eq!(
+            p(19),
+            [0, 0, 0, 102],
+            "clear retains custom alpha and black RGB"
+        );
     }
 }

@@ -8,7 +8,7 @@ use std::fmt;
 
 mod ramp;
 mod topology;
-pub use ramp::{RampSample, sample_ramp};
+pub use ramp::{RampSample, matching_edge, sample_ramp};
 pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

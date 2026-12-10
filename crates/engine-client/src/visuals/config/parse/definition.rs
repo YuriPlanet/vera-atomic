@@ -498,6 +498,51 @@ pub(super) fn compile(
     } else {
         (true, false)
     };
+    let writes_depth = primary.map_or_else(
+        || {
+            rules.templates()[index].locomotor.is_none()
+                || matches!(depth_mode, ShpDepthMode::Building(_))
+        },
+        |def| def.writes_depth,
+    );
+    let depth_parameter = |fields: &mut Fields, key: &str, default: i32, min: i32, max: i32| {
+        let Some((at, value)) = fields.remove(key) else {
+            return Ok(default);
+        };
+        let value = value
+            .parse::<i32>()
+            .map_err(|_| error(source, section, at, format!("invalid {key}")))?;
+        if !(min..=max).contains(&value) {
+            return Err(error(
+                source,
+                section,
+                at,
+                format!("{key} must be between {min} and {max}"),
+            ));
+        }
+        Ok(value)
+    };
+    let slope_depth_bias = depth_parameter(
+        fields,
+        "SlopeDepthBias",
+        primary.map_or(1, |p| p.slope_depth_bias),
+        -256,
+        256,
+    )?;
+    let cliff_depth_bias = depth_parameter(
+        fields,
+        "CliffDepthBias",
+        primary.map_or(1, |p| p.cliff_depth_bias),
+        -256,
+        256,
+    )?;
+    let cliff_depth_height = depth_parameter(
+        fields,
+        "CliffDepthHeight",
+        primary.map_or(4, |p| i32::from(p.cliff_depth_height)),
+        1,
+        i32::from(i16::MAX),
+    )? as i16;
     let visual = VisualDef {
         y_sort: 0,
         template_id: template.0,
@@ -516,6 +561,10 @@ pub(super) fn compile(
         voxel_pose,
         anchor,
         depth_mode,
+        writes_depth,
+        slope_depth_bias,
+        cliff_depth_bias,
+        cliff_depth_height,
         body_half,
         depth_bias,
         shadow,

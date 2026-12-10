@@ -45,7 +45,7 @@ fn twenty_thousand_beam_impact_and_trail_gpu_abba() {
     use std::time::Instant;
     let rules = compile_ini(
         "fx-scale",
-        "[Entity:Unit]\nAbilities=Gun\n[Entity:Rocket]\n[Ability:Gun]\n",
+        "[Locomotor:Move]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nAbilities=Gun\nLocomotor=Move\n[Entity:Rocket]\nLocomotor=Move\n[Ability:Gun]\n",
     )
     .unwrap();
     let unit = rules.symbols.template("Unit").unwrap().0;

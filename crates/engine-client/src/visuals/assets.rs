@@ -112,6 +112,7 @@ impl MaterialBinding {
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct FrameKey {
+    writes_depth: bool,
     material: u32,
     frame: u32,
     heading: u16,

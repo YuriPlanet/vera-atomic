@@ -336,7 +336,6 @@ fn malformed_definitions_are_not_silently_accepted() {
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthMode=Unknown\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=8193\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=nan\n",
-        "[Visual:Tank]\nKind=VXL\nImage=x\nHVA=x\nPalette=y\nDepthMode=Flat\n",
         "[Visual:Tank]\nKind=VXL\nImage=x\nHVA=x\nPalette=y\nDepthMode=Ground\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nFireFLH.Nope=1,2,3\n",
         "[House:32]\nColors=000000\n",
@@ -447,4 +446,36 @@ fn primary_pick_policy_is_data_driven_and_defaults_to_selection() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn ini_depth_write_follows_mobility_and_flat_voxel_family() {
+    let compiled = engine_schema::compile_ini(
+        "rules.ini",
+        "[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Move]\nLocomotor=Drive\n[Entity:Tree]\n",
+    )
+    .unwrap();
+    let ini = "[Visual:Move]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nDepthMode=Flat\nDepthBias=7\nSlopeDepthBias=2\nCliffDepthBias=3\nCliffDepthHeight=5\n[Layer:Move:Turret]\nKind=VXL\nImage=turret.vxl\nHVA=turret.hva\nPalette=unit.pal\n[Visual:Tree]\nKind=SHP\nImage=tree.shp\nPalette=unit.pal\n";
+    let compile =
+        |text: &str| VisualConfig::compile("visuals.ini", text, &compiled.rules, &compiled.symbols);
+    let config = compile(ini).unwrap();
+    let moving = compiled.symbols.template("Move").unwrap().0;
+    let tree = compiled.symbols.template("Tree").unwrap().0;
+    let def = config.definition(moving).unwrap();
+    assert!(!def.writes_depth);
+    assert_eq!(
+        (
+            def.slope_depth_bias,
+            def.cliff_depth_bias,
+            def.cliff_depth_height
+        ),
+        (2, 3, 5)
+    );
+    assert_eq!(def.depth_bias, 7);
+    let part = &config.layers(moving)[0].visual;
+    assert_eq!(part.depth_mode, super::super::config::ShpDepthMode::Flat);
+    assert!(!part.writes_depth);
+    assert!(config.definition(tree).unwrap().writes_depth);
+    assert!(compile(&ini.replace("DepthMode=Flat", "DepthMode=Flat\nDepthWrite=yes")).is_err());
+    assert!(compile(&ini.replace("CliffDepthHeight=5", "CliffDepthHeight=0")).is_err());
 }

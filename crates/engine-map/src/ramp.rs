@@ -11,6 +11,29 @@
 
 const ONE: i64 = 1_i64 << 32;
 
+/// Whether both endpoints of the shared E, S, W or N edge have equal height.
+/// Invalid ramp IDs or direction indices never match.
+#[must_use]
+pub fn matching_edge(a: (i16, u8), b: (i16, u8), direction: usize) -> bool {
+    let one = ONE;
+    let points = match direction {
+        0 => [((one, 0), (0, 0)), ((one, one), (0, one))],
+        1 => [((0, one), (0, 0)), ((one, one), (one, 0))],
+        2 => [((0, 0), (one, 0)), ((0, one), (one, one))],
+        3 => [((0, 0), (0, one)), ((one, 0), (one, one))],
+        _ => return false,
+    };
+    points.into_iter().all(|((ax, ay), (bx, by))| {
+        match (
+            sample_ramp(a.0, a.1, ax, ay, one),
+            sample_ramp(b.0, b.1, bx, by, one),
+        ) {
+            (Some(a), Some(b)) => a.height == b.height,
+            _ => false,
+        }
+    })
+}
+
 /// Absolute world height and signed world-height change per map cell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RampSample {

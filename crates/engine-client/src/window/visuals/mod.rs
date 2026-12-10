@@ -29,6 +29,8 @@ mod building_tests;
 mod cloak;
 mod connectivity;
 mod cue_effects;
+mod depth_bias;
+mod depth_support;
 mod effects;
 mod emitters;
 mod extended;
@@ -85,6 +87,7 @@ pub struct SceneVisuals {
     animation: animation::Animation,
     voxel_tracker: voxel_pose::VoxelTracker,
     ground_poses: ground_pose::GroundPoses,
+    depth_support: depth_support::Cache,
     animation_pool: animation_pool::Pool,
     building: building::Slots,
     cloak: cloak::CloakFades,
@@ -314,6 +317,12 @@ pub fn append_target_indicator(geometry: &mut Geometry, frame: &RenderFramePacke
     geometry.append_overlay(&vertices);
 }
 
+#[cfg(test)]
+mod retail_depth_tests;
+#[cfg(test)]
+mod retail_occlusion_tests;
+#[cfg(test)]
+mod retail_resource_depth_tests;
 #[cfg(test)]
 mod retail_tests;
 

@@ -13,7 +13,6 @@ pub(super) fn depth_bias(
     source: &str,
     section: &str,
     parent: Option<&super::VisualDef>,
-    vxl: bool,
 ) -> Result<i32, IniError> {
     let absolute = fields.remove("DepthBias");
     let relative = fields.remove("DepthOffset");
@@ -30,14 +29,7 @@ pub(super) fn depth_bias(
         (Some(value), None) => ("DepthBias", value),
         (None, Some(value)) => ("DepthOffset", value),
     };
-    if vxl {
-        return Err(diagnostic(
-            source,
-            section,
-            at,
-            format!("{key} requires SHP"),
-        ));
-    }
+
     let value = text.parse::<i32>().map_err(|_| {
         diagnostic(
             source,

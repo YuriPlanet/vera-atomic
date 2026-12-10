@@ -46,6 +46,7 @@ pub(super) fn build(
             primary: false,
             pickable: false,
             pick_through: true,
+            depth_offset: 0.0,
         });
     }
     Ok(sprites)

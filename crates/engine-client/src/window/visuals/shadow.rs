@@ -54,6 +54,7 @@ pub(super) fn append(
         primary: false,
         pickable: false,
         pick_through: true,
+        depth_offset: 0.0,
     });
     Some(index)
 }
@@ -256,6 +257,7 @@ mod tests {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    depth_offset: 0.0,
                 }],
             };
             let packet = RenderFramePacket::default();

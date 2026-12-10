@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 #[cfg(all(test, feature = "app"))]
 mod cameo_tests;
 #[cfg(test)]
+mod depth_tests;
+#[cfg(test)]
 mod lighting_tests;
 
 /// Actual draw calls in the prepared geometry and sprite batches.

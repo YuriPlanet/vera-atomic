@@ -63,6 +63,7 @@ fn sprite(value: u8) -> SpriteInstance {
         primary: true,
         pickable: true,
         pick_through: false,
+        depth_offset: 0.0,
     }
 }
 fn resource() -> ResourceCell {
