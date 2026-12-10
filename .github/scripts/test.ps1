@@ -14,6 +14,12 @@ $ErrorActionPreference = 'Stop'
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $gpu = @(
     'smudge_respects_observer_fog_pixels',
+    'smudge_ground_batch_shows_stage_and_stays_below_units',
+    'smudge_follows_ramp_depth_and_later_terrain_covers_it',
+    'water_palette_rotation_preserves_land_and_terrain_batch',
+    'twenty_thousand_water_and_smudges_gpu_ab',
+    'configured_overlay_obeys_world_depth_on_gpu',
+    'unexplored_overlay_anchor_cannot_leak_into_visible_neighbor_on_gpu',
     'fog_placeholder_entity_uses_world_pipeline',
     'fog_edge_images_and_unexplored_pixels',
     'twenty_thousand_visible_entities_with_fog_gpu_profile',
@@ -46,6 +52,9 @@ $gpu = @(
     'translucent_mask_darkens_the_icon_without_replacing_its_color'
 )
 $retail = @(
+    'alamo_overlay_inventory',
+    'retail_smudge_body_frames_draw_in_each_theater',
+    'retail_anytown_overlay_inventory',
     'fog_demo_retail_ghost_pixels_and_reobserve',
     'retail_shroud_and_fog_masks_decode_through_visual_assets',
     'sandbox_fixed_camera_visual_states',

@@ -47,9 +47,20 @@ Remap=House
 | 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡点光斑 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
 
+### 地表动画与痕迹
+
+- `[TerrainAnimation]` 的 `WaterCycleStart` 和 `WaterCycleEnd` 是包含端点的 `0..=255` 色板索引，`WaterCycleTicks` 是正整数，每一步以标称 15 Hz 的客户端时钟计数。省略该节时水面静止。只有带 Water TMP 索引的瓦片参与轮转，保持同一地形绘制批次。
+- `[SmudgeVisual:名称]` 的 `Images` 按从浅到深列出 1 至 16 个 SHP 文件，每个文件使用第 0 帧。用 `Palette` 指定色板，`Anchor=x,y` 指定画布锚点，文件名可用 `{ext}`。在 `[Visual:模板]` 用 `Smudge.Art=名称` 共享图库，用 `Smudge.Trigger` 与 `Smudge.Ticks` 指定事件与寿命，`Smudge.Width`、`Smudge.Height` 各取 `1..=8` 格。相同图库的同格后续事件推进阶段，最后一阶段封顶。未绑定或缺少所需素材时沿用纯色痕迹。
+- 遭遇战包实际编译原稿开启 `240..=246` 色位循环，并绑定 AP、HE、FlakTWH 弹体到达及建筑、载具销毁的 SHP 痕迹。局部贴地深度和迷雾仍按地图格处理。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
+
+### 地图覆盖物
+
+`[MapOverlayVisual:名称]` 将已有地图覆盖物的名称绑定到表现资产：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode`、`DepthBias` 沿用资源素材定义。静态覆盖物以地图数据字节选择零基帧，超出声明范围的帧不绘制。已由资源账本或实体负责的记录不重复绘制。无绑定或可选素材缺失时不绘制该覆盖物。表现不会修改占格或实体状态。[遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
+
+表现对照了 `vera-mod-base` 的 `src/map/lighting.rs`、`src/render/overlay_atlas.rs`、`src/app/presentation/instances/overlays.rs`：普通灯光的默认值、按高度变化和 RGB 分离，普通覆盖物的逐格数据帧与世界深度。Atomic 使用自己的连续浮点表现计算；未声明复刻零售整数舍入、桥梁特殊绘制、矿石贴图选择或动态照明效果。静态测试覆盖地图指纹不变、帧选择及动态实体去重；可选 GPU 测试验证前景遮挡，可选零售测试验证 Alamo 的 CAFNCP 数据帧与素材可读取。
 ### 地图光照与对象阴影
 
-- Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。省略该节时环境为中性，局部光源和对象附加亮度仍可单独配置。环境光以 `visuals.ini` 为唯一来源，旧 `.map` 中的同名节不参与计算。
+- Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。该节存在时完整覆盖地图光照；省略时使用既有零售地图导入的 `[Lighting]` 表现参数，地图也缺少该节时保持中性白光。地图参数夹限在 `-2..=2`；地图节存在但键缺失时，`Ambient` 与 RGB 默认 `1`，`Ground` 默认 `.05`，`Level` 默认 `.008`。局部光源和对象附加亮度仍可单独配置。这些参数不进入仿真或录像哈希。
 - `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)

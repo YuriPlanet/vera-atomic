@@ -84,6 +84,7 @@ pub async fn render_offscreen(
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: None,
             cycle: None,
+            cycle_step: false,
         },
     )
     .await?
@@ -108,6 +109,7 @@ pub(crate) async fn render_offscreen_cycle(
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: None,
             cycle,
+            cycle_step: false,
         },
     )
     .await?
@@ -137,6 +139,35 @@ pub async fn profile_offscreen(
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: None,
             cycle: None,
+            cycle_step: false,
+        },
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) async fn profile_offscreen_cycle(
+    camera: &Camera,
+    terrain: &StaticGeometry,
+    geometry: &Geometry<'_>,
+    samples: usize,
+    enabled: bool,
+) -> Result<OffscreenProfile, Box<dyn Error>> {
+    if !(1..=10_000).contains(&samples) {
+        return Err("offscreen samples must be in 1..=10000".into());
+    }
+    render_profile(
+        camera,
+        terrain,
+        geometry,
+        samples,
+        true,
+        1.0,
+        ProfileStyle {
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            alternate_fog: None,
+            cycle: enabled.then_some((240, 246, 0)),
+            cycle_step: enabled,
         },
     )
     .await
@@ -165,6 +196,7 @@ pub(crate) async fn profile_offscreen_fog_changes(
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: Some(alternate),
             cycle: None,
+            cycle_step: false,
         },
     )
     .await
@@ -174,6 +206,7 @@ struct ProfileStyle<'a> {
     format: wgpu::TextureFormat,
     alternate_fog: Option<&'a crate::geometry::FogRender>,
     cycle: Option<(u8, u8, u32)>,
+    cycle_step: bool,
 }
 
 async fn render_profile(
@@ -344,6 +377,15 @@ async fn render_profile(
     let mut fog_update_times = Vec::with_capacity(samples);
     for frame in 0..samples + usize::from(warm) {
         let started = Instant::now();
+        if style.cycle_step
+            && let (Some(textured), Some((start, end, phase))) = (&textured, style.cycle)
+        {
+            let span = u32::from(end) - u32::from(start) + 1;
+            textured.set_cycle(
+                &queue,
+                Some((start, end, phase.wrapping_add(frame as u32) % span)),
+            );
+        }
         #[cfg(test)]
         let mut segment = OffscreenSegments::default();
         #[cfg(test)]

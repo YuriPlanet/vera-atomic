@@ -18,6 +18,8 @@ use crate::{
 use draw::scissor;
 use draw::{DrawResources, draw_geometry};
 #[cfg(test)]
+pub(crate) use offscreen::profile_offscreen_cycle;
+#[cfg(test)]
 pub(crate) use offscreen::profile_offscreen_fog_changes;
 #[cfg(feature = "app")]
 pub(crate) use offscreen::render_offscreen_cycle;

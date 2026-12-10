@@ -20,6 +20,8 @@ use std::{collections::BTreeSet, fmt::Write as _, io::Write as _};
 
 #[path = "fog_scale_capture.rs"]
 mod fog;
+#[path = "terrain_scale_capture.rs"]
+mod terrain_scale;
 
 #[test]
 #[ignore = "requires a GPU adapter; measures a 20,000-entity on-screen scene"]

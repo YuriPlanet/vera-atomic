@@ -1,8 +1,21 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V42 / State Hash V55 / Replay V55 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 9 日。
+> **规则与回放格式** · **Rules V42 / State Hash V55 / Replay V55 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 10 日。
 
 阶段迁移按当前格式集中收口。复验旧版规则包、地图快照或回放时使用其生成时的构建。 [当前版本合同](../AGENTS.md#仿真与确定性)
+
+## S3-1a 地表与地图视觉
+
+- 只读核对 `vera-mod-base` 的 `2b49b6823`。`src/map/lat.rs` 按 Rough、Sand、Green、Pave 顺序选过渡瓦片，使用 N/E/S/W 邻格掩码、战区豁免和两遍坡角修整。Atomic 在构建静态地图后独立修正视觉索引，验收逐格比较高度、坡码、阻挡和地面类型。
+- `src/render/palette_textures.rs` 与 `src/render/terrain_draw.rs` 提供地形色板与批次绘制参考。`src/render/pixel_fx_sparkles.rs` 是独立的水面像素闪光。Atomic 的 `240..=246` 色位循环采用原生表现配置，验收对比动画与静态像素、地形批次数和客户端耗时。
+- `src/render/smudge.rs` 在本格地表绘制后处理弹坑或焦痕的覆盖范围。`src/map/lighting.rs` 提供零售场景基础环境色与高度项。`src/render/overlay_atlas.rs` 及 `src/app/presentation/instances/overlays.rs` 提供覆盖物素材、地面深度和遮挡参考。验收分别检查贴坡与实体遮挡、发光与地表色温，以及只读覆盖物映射。
+- 正版素材离屏回归验证六个战区的两阶段弹坑和焦痕。`The Alamo` 验证 `CAFNCP` 与地图环境光，`Anytown` 验证 `CAFNCB`、`CAFNCW` 和 `CAKRMW` 的实际使用帧。另有像素回归覆盖水色循环、未探索锚点和地表遮挡。
+- Intel Arc 140T / Vulkan、1920×1080 的同机离屏 A/B 每组取 60 帧。20,000 个实体全部入镜，地形保持 1 个绘制调用，128 处同材质痕迹增加 1 个透明绘制调用。25% 水面的关闭与开启 P95 分别为 16.99–18.12 和 17.37–18.59 ms。全水压力场景分别为 16.48–16.58 和 18.39–20.27 ms。测量覆盖绘制提交与 GPU 完成等待，使用调试构建的合成场景。
+
+## S3-0h 遭遇战功能待排期
+
+- 建造邻接与蓝图视野，`OnPostHeal`、并行防御队列与持续开关维修。
+- 多格混仓续挖、矿石再生与超时空返厂，工程师右键趋近施法，胜方结算与基础遭遇战 AI。 [基础遭遇战现状](reference/skirmish-pack-yr-parity.md#局内表现与验收范围)
 
 ## S3-0g 盟苏基础遭遇战
 

@@ -93,6 +93,7 @@ fn water_palette_rotation_preserves_land_and_terrain_batch() {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 alternate_fog: None,
                 cycle: Some((240, 246, phase)),
+                cycle_step: false,
             },
         ))
         .unwrap()
@@ -146,6 +147,7 @@ fn water_palette_rotation_preserves_land_and_terrain_batch() {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 alternate_fog: None,
                 cycle: Some((240, 246, phase)),
+                cycle_step: false,
             },
         ))
         .unwrap()
