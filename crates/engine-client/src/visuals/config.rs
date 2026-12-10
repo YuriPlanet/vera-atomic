@@ -20,6 +20,7 @@ pub(crate) mod infantry;
 mod lighting;
 mod parse;
 mod resources;
+mod smudge;
 pub(crate) mod state_tint;
 mod terrain_animation;
 mod terrain_shadow;
@@ -384,6 +385,9 @@ pub struct VisualConfig {
     pub(crate) layers: Vec<Vec<VisualLayer>>,
     stateful_layers: Vec<bool>,
     pub(crate) resources: Vec<Option<VisualDef>>,
+    pub(crate) smudge_art: Vec<VisualDef>,
+    pub(crate) smudge_catalog: BTreeMap<String, std::ops::Range<usize>>,
+    pub(crate) smudge_bindings: Vec<Option<String>>,
     pub(crate) meter_colors: Vec<Option<[f32; 3]>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }
@@ -593,6 +597,16 @@ impl VisualConfig {
     pub fn smudge(&self, cue: &CueKind) -> Option<SmudgeStyle> {
         let (trigger, template) = effects::cue_owner(cue);
         self.definition(template)?.smudge?.matching(trigger)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn smudge_template(&self, cue: &CueKind) -> u32 {
+        effects::cue_owner(cue).1
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn smudge_art_name(&self, template: u32) -> Option<&str> {
+        self.smudge_bindings.get(template as usize)?.as_deref()
     }
 
     /// Resolve a configured visual-only FLH from the committed shot pose.

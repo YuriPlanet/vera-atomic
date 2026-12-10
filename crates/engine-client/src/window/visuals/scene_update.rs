@@ -646,6 +646,16 @@ impl SceneVisuals {
             )?;
         }
         dropped += self.apply_cue_effects(cues, now);
+        if let (Some((config, assets)), Some(terrain)) = (&mut self.assets, terrain) {
+            self.smudges.append_art(
+                config,
+                assets,
+                &mut self.sprites,
+                terrain,
+                now,
+                frame.fog.as_ref(),
+            )?;
+        }
         dropped += self.emitters.update(
             emitters::Observation {
                 frame,

@@ -138,6 +138,7 @@ pub struct VisualAssets {
     material_by_alternate: Vec<Option<MaterialBinding>>,
     material_by_layer: Vec<Vec<Option<MaterialBinding>>>,
     material_by_resource: Vec<Option<MaterialBinding>>,
+    material_by_smudge: Vec<Option<MaterialBinding>>,
     material_by_animation: Vec<Option<MaterialBinding>>,
     cache: frame_cache::FrameCache,
     blank: Option<Arc<SpriteFrame>>,

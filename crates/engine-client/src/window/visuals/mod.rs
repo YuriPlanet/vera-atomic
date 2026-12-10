@@ -52,6 +52,7 @@ mod scene_update;
 mod shadow;
 #[cfg(test)]
 mod skirmish_tests;
+mod smudge_art;
 mod state_tints;
 mod subframe;
 mod vehicle_motion;
@@ -204,7 +205,10 @@ impl SceneVisuals {
         self.debris.copy_transients(&previous.debris);
         self.effects.clone_from(&previous.effects);
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
-        self.smudges.copy_from(&previous.smudges);
+        self.smudges.copy_from(
+            &previous.smudges,
+            self.assets.as_ref().map(|(config, _)| config),
+        );
     }
 
     pub fn observe_cloak(&mut self, frame: &RenderFramePacket, host: &crate::session::SessionHost) {

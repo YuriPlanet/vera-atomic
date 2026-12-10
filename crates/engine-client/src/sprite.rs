@@ -41,6 +41,8 @@ pub(crate) enum SpriteBlend {
     Color,
     Darken,
     TerrainDarken,
+    #[cfg(feature = "window")]
+    TerrainColor,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,11 +108,20 @@ impl SpriteFrame {
 
     #[cfg(feature = "window")]
     pub(crate) fn terrain_darken(&self) -> bool {
-        self.blend == SpriteBlend::TerrainDarken
+        matches!(
+            self.blend,
+            SpriteBlend::TerrainDarken | SpriteBlend::TerrainColor
+        )
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn with_terrain_color(mut self) -> Self {
+        self.blend = SpriteBlend::TerrainColor;
+        self
     }
 
     pub(crate) fn darken(&self) -> bool {
-        self.blend != SpriteBlend::Color
+        matches!(self.blend, SpriteBlend::Darken | SpriteBlend::TerrainDarken)
     }
 
     pub fn rgba(&self) -> &[u8] {
