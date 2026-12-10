@@ -98,6 +98,17 @@ fn terrain_and_sprite_apply_independent_intensity_and_tint() {
             &dark[i..i + 4]
         );
         assert_eq!(dark[i + 3], baseline[i + 3]);
+        assert_eq!(
+            &baseline[i..i + 3],
+            &[160, 160, 160],
+            "identity must preserve exact source pixels"
+        );
+        for (actual, expected) in dark[i..i + 3].iter().zip([80_i16, 40, 20]) {
+            assert!(
+                (i16::from(*actual) - expected).abs() <= 1,
+                "encoded light expected {expected}, got {actual}"
+            );
+        }
     }
     let lamp = PointLight {
         position: [0.5, 0.5],
@@ -109,4 +120,20 @@ fn terrain_and_sprite_apply_independent_intensity_and_tint() {
     let bright = render(&terrain, &scene);
     let i = (40 * 80 + 50) * 4;
     assert!(bright[i] > dark[i]);
+}
+
+#[test]
+#[ignore = "requires a working hardware or software GPU adapter"]
+fn empty_world_clears_to_opaque_black() {
+    let packet = TerrainPacket::default();
+    let terrain = StaticGeometry::new(&packet, &CacheStats::default());
+    let scene = SpriteScene::default();
+    let geometry = geometry::Geometry::empty(&scene);
+    let camera = Camera {
+        center: [0.0, 0.0],
+        zoom: 1.0,
+        size: [8.0, 8.0],
+    };
+    let pixels = pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap();
+    assert!(pixels.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 255]));
 }

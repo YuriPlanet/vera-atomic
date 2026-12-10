@@ -23,6 +23,8 @@ mod animation_pool;
 mod building;
 #[cfg(test)]
 mod building_tests;
+#[cfg(test)]
+mod building_event_tests;
 mod cloak;
 mod connectivity;
 mod cue_effects;

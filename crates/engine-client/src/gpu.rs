@@ -5,6 +5,7 @@
 mod buffer_limit;
 mod draw;
 mod fog;
+mod light;
 mod offscreen;
 #[cfg(test)]
 mod scissor_tests;
@@ -414,12 +415,7 @@ impl Gpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.035,
-                            g: 0.045,
-                            b: 0.055,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

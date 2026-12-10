@@ -437,10 +437,14 @@ fn fog_edge_images_and_unexplored_pixels() {
             pixel(baseline, 1.95),
             "missing direction must use procedural edge"
         );
-        assert!(
-            pixel(&render(neighbor, 3), 1.95) > pixel(baseline, 1.95),
-            "present transparent frame must remain authored"
-        );
+        let transparent = render(neighbor, 3);
+        for x in [1.85, 1.95] {
+            assert_eq!(
+                pixel(&transparent, x),
+                pixel(baseline, x),
+                "transparent FE samples must fall back to the procedural edge"
+            );
+        }
     }
 }
 

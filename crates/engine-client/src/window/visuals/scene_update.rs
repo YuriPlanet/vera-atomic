@@ -44,6 +44,8 @@ impl SceneVisuals {
         self.building.begin();
         self.building
             .observe(self.assets.as_ref().map(|(config, _)| config), frame);
+        self.building
+            .observe_cues(self.assets.as_ref().map(|(config, _)| config), frame, cues);
         let mut dropped = 0;
         if let Some((config, _)) = &self.assets {
             for cue in cues {

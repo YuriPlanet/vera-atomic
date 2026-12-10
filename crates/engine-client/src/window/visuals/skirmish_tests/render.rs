@@ -25,6 +25,7 @@ use std::{
 
 mod canvas_capture;
 mod canvas_capture_ink;
+mod canvas_world;
 mod classic_canvas_capture;
 
 fn write_ppm(path: &Path, rgba: &[u8]) {

@@ -108,7 +108,11 @@ fn mask_edge(
     let v = ((fx + fy) * 0.5).clamp(0.0, 0.999_999);
     let index =
         (v * mask.height as f32) as usize * mask.width as usize + (u * mask.width as f32) as usize;
-    Some(match bytes.get(index).copied()? {
+    let byte = bytes.get(index).copied()?;
+    if byte == 254 || (threshold == 2 && byte > 127) {
+        return None;
+    }
+    Some(match byte {
         value @ 0..=127 => 1.0 - f32::from(value) / 127.0,
         _ => 0.0,
     })
@@ -255,7 +259,10 @@ mod tests {
                 instances: vec![near],
             };
             apply_fog_fade_with_masks(&mut authored_clear, Some(&fog), Some(&clear), Some(&clear));
-            assert_eq!(authored_clear.instances[0].opacity, 1.0);
+            assert_eq!(
+                authored_clear.instances[0].opacity,
+                fallback.instances[0].opacity
+            );
         }
     }
 }

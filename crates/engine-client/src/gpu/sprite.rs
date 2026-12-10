@@ -59,7 +59,7 @@ struct InstanceInput {
 fn sample_sprite(v: Output) -> Fragment {
     var o: Fragment;
     o.color = textureSample(picture, picture_sampler, v.uv);
-    o.color = vec4<f32>(o.color.rgb * v.tint * v.lighting.rgb * v.lighting.a, o.color.a);
+    o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
     if (v.fog_kind > 1.5) { o.color = fog_ground(o.color, v.fog_pos); }
     else if (v.fog_kind > 0.0) { o.color = fog_sprite(o.color, v.fog_pos); }
     o.color.a *= v.opacity;
@@ -240,7 +240,12 @@ impl Sprites {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sprite shader"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{shader_source}{}", super::fog::SHADER).into(),
+                format!(
+                    "{shader_source}{}{}",
+                    super::fog::SHADER,
+                    super::light::SHADER
+                )
+                .into(),
             ),
         });
         let overlay_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3];

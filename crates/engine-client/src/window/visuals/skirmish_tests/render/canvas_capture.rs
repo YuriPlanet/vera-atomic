@@ -76,8 +76,6 @@ fn retail_skirmish_pack_canvas_countries() {
         let selected = BTreeSet::new();
         let anchor = host.sim().position(yard).unwrap().cell_floor();
         let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
-        let terrain =
-            StaticGeometry::with_art(host.terrain(), &art.terrain, &CacheStats::default()).unwrap();
         let camera = Camera {
             center: project_cell(anchor.x, anchor.y, index.height(anchor.x, anchor.y)),
             size: SCREEN.map(|x| x as f32),
@@ -87,25 +85,8 @@ fn retail_skirmish_pack_canvas_countries() {
         minimap.set_rules(host.rules());
         minimap.set_terrain_art(host.terrain(), &art.terrain, &art.radar);
         let visual_ini = std::fs::read_to_string(pack.join("visuals.ini")).unwrap();
-        let visual_config = VisualConfig::compile(
-            "skirmish-pack/visuals.ini",
-            &visual_ini,
-            host.rules(),
-            host.symbols(),
-        )
-        .unwrap();
-        let mut visuals =
-            SceneVisuals::load(visual_config, art.source(), host.map().bounds()).unwrap();
-        visuals
-            .update(&frame, &frame.transient_fx.cues, &Vec::<Option<i64>>::new())
-            .unwrap();
-        let mut display_sprites = visuals.sprites.clone();
-        sprite::apply_fog_fade_with_masks(
-            &mut display_sprites,
-            frame.fog.as_ref(),
-            visuals.shroud_mask().map(AsRef::as_ref),
-            visuals.fog_mask().map(AsRef::as_ref),
-        );
+        let (terrain, visuals, display_sprites) =
+            super::canvas_world::prepare(host, &frame, &art, &index, &visual_ini);
         let fog_view = frame.fog.as_ref().expect("pack observer fog");
         let style = visuals.config().unwrap().fog_visual();
         let fog = geometry::FogRender {

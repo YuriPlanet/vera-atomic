@@ -57,6 +57,13 @@ impl App {
             self.fail(event_loop, error);
             return;
         }
+        if let (Some(bounds), Some(camera), Some(layout)) = (
+            self.camera_bounds,
+            self.camera.as_mut(),
+            self.canvas.layout.as_ref(),
+        ) {
+            bounds.clamp(camera, layout.tactical);
+        }
         let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
         let now = Instant::now();
         self.shake.advance(now);

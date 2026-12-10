@@ -481,6 +481,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         scene,
         count,
     });
+    let camera_bounds = camera_bounds::PlayableView::from_map(session.host.map());
     let mut app = App {
         window_size,
         session,
@@ -511,6 +512,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         cache_stats,
         gpu: None,
         camera: None,
+        camera_bounds,
         display_camera: None,
         selected: BTreeSet::new(),
         cursor: [0.0, 0.0],

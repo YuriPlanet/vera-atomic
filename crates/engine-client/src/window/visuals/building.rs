@@ -9,8 +9,11 @@ use crate::{
     session::SessionHost,
     visuals::{Playback, VisualConfig, VisualLayer, VisualPose},
 };
-use engine_render_proto::{Entity, Handle, RenderFramePacket};
-use std::collections::BTreeMap;
+use engine_render_proto::{
+    Entity, Handle, RenderFramePacket,
+    fx::{Cue, CueKind},
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct Clock {
@@ -25,6 +28,8 @@ pub(super) struct Slots {
     clocks: BTreeMap<(Handle, u32, usize), Clock>,
     epoch: u64,
     replacements: replacements::Observations,
+    event_frame: Option<(u64, Option<u32>)>,
+    event_starts: BTreeSet<(Handle, u32)>,
 }
 
 pub(super) struct Selection {
@@ -106,6 +111,7 @@ impl Slots {
         let mut result = Self {
             epoch: previous.epoch,
             replacements: previous.replacements.clone(),
+            event_frame: previous.event_frame,
             ..Self::default()
         };
         result.replacements.bind(new);
@@ -144,6 +150,48 @@ impl Slots {
         self.clocks.retain(|_, clock| clock.epoch == self.epoch);
     }
 
+    pub fn observe_cues(
+        &mut self,
+        config: Option<&VisualConfig>,
+        frame: &RenderFramePacket,
+        cues: &[Cue],
+    ) {
+        self.event_starts.clear();
+        let current = (frame.frame, frame.observer);
+        let valid = frame
+            .fog
+            .as_ref()
+            .is_none_or(|fog| frame.observer == Some(fog.observer));
+        let fresh = self
+            .event_frame
+            .is_none_or(|(last, observer)| observer == frame.observer && frame.frame > last);
+        let reset = !valid
+            || self
+                .event_frame
+                .is_some_and(|(last, observer)| observer != frame.observer || frame.frame < last);
+        if reset && let Some(config) = config {
+            self.clocks.retain(|&(_, template, index), _| {
+                config
+                    .layers(template)
+                    .get(index)
+                    .is_none_or(|layer| !layer.state.on_blueprint_placed)
+            });
+        }
+        self.event_frame = valid.then_some(current);
+        if !valid || !fresh {
+            return;
+        }
+        for cue in cues {
+            if cue.frame == frame.frame
+                && let CueKind::BlueprintPlaced {
+                    entity, template, ..
+                } = cue.kind
+            {
+                self.event_starts.insert((entity, template));
+            }
+        }
+    }
+
     pub fn select(
         &mut self,
         layers: &[VisualLayer],
@@ -170,6 +218,10 @@ impl Slots {
                         .state
                         .replaces
                         .is_some_and(|source| self.replacements.starts(source.0, entity))
+                    && !(layer.state.on_blueprint_placed
+                        && self
+                            .event_starts
+                            .contains(&(entity.handle, entity.template_id)))
                 {
                     continue;
                 }
@@ -210,6 +262,9 @@ impl Slots {
         }
         let replacement = replacement.map(|(_, index)| index);
         if let Some(index) = replacement {
+            if layers[index].state.playback == Playback::OnceThenHide {
+                active.fill(false);
+            }
             active[index] = true;
         }
         let poses = layers

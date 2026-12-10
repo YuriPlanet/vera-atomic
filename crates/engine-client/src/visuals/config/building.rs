@@ -104,6 +104,7 @@ pub(crate) struct LayerState {
     pub priority: i32,
     pub replace_body: bool,
     pub replaces: Option<TemplateId>,
+    pub on_blueprint_placed: bool,
     pub tag: Option<TagId>,
     pub not_tag: Option<TagId>,
     pub health_at_most: Option<u8>,
@@ -403,6 +404,18 @@ pub(super) fn compile(
                 .ok_or_else(|| diagnostic(source, section, at, "unknown When.Replaces template"))
         })
         .transpose()?;
+    let on_blueprint_placed = match fields.remove("When.Event") {
+        None => false,
+        Some((_, value)) if value == "BlueprintPlaced" => true,
+        Some((at, _)) => {
+            return Err(diagnostic(
+                source,
+                section,
+                at,
+                "When.Event must be BlueprintPlaced",
+            ));
+        }
+    };
     let playback = match fields.remove("Playback") {
         None => Playback::Loop,
         Some((_, value)) if value == "Loop" => Playback::Loop,
@@ -418,12 +431,20 @@ pub(super) fn compile(
             ));
         }
     };
-    if (playback == Playback::OnceThenHide) != replaces.is_some() {
+    if replaces.is_some() && on_blueprint_placed {
         return Err(diagnostic(
             source,
             section,
             line,
-            "OnceThenHide requires When.Replaces and When.Replaces requires OnceThenHide",
+            "When.Event and When.Replaces are mutually exclusive",
+        ));
+    }
+    if (playback == Playback::OnceThenHide) != (replaces.is_some() || on_blueprint_placed) {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "OnceThenHide requires When.Replaces or When.Event; either requires OnceThenHide",
         ));
     }
     Ok(LayerState {
@@ -431,6 +452,7 @@ pub(super) fn compile(
         priority,
         replace_body,
         replaces,
+        on_blueprint_placed,
         tag,
         not_tag,
         health_at_most,
