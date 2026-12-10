@@ -51,8 +51,8 @@ impl SceneVisuals {
             config.muzzle_facing(&cue.kind, facing)
         });
         let mut dropped = 0;
-        if !suppress_fallback
-            && !self.animation_pool.replaces(cue)
+        let beam_style = config.and_then(|config| config.beam(&cue.kind));
+        if (beam_style.is_some() || (!suppress_fallback && !self.animation_pool.replaces(cue)))
             && let Some(effect) = self.effect(cue, muzzle)
             && effect.opacity(now) > 0.0
         {
@@ -62,26 +62,36 @@ impl SceneVisuals {
                 dropped += 1;
             }
         }
+        if let (
+            Some(style),
+            CueKind::WeaponFired {
+                aim, source_pose, ..
+            },
+        ) = (beam_style, cue.kind)
+            && style.kind == crate::visuals::BeamKind::Radiation
+            && style.ground_radius > 0
+            && age < u64::from(style.ground_ticks)
+            && self.in_map(aim.position)
+            && self.in_map(muzzle.unwrap_or(source_pose.position))
+            && self.in_map(source_pose.position)
+        {
+            if self.effects.len() + self.debris.count() < MAX_ACTIVE_EFFECTS {
+                self.effects.push(Effect {
+                    shape: Shape::GroundTint {
+                        cell: ((aim.position.x >> 32) as i32, (aim.position.y >> 32) as i32),
+                        style,
+                    },
+                    color: [1.0; 3],
+                    frame: cue.frame,
+                    duration: u64::from(style.ground_ticks),
+                });
+            } else {
+                dropped += 1;
+            }
+        }
         if let Some(config) = config
             && let Some(point) = cue_point(cue.kind).filter(|&point| self.in_map(point))
         {
-            if let Some(style) = config.light(&cue.kind)
-                && age < u64::from(style.ticks)
-            {
-                if self.effects.len() + self.debris.count() < MAX_ACTIVE_EFFECTS {
-                    self.effects.push(Effect {
-                        shape: Shape::Light {
-                            center: world(point),
-                            radius: f32::from(style.radius) * crate::HALF_WIDTH / 256.0,
-                        },
-                        color: style.color.map(|channel| f32::from(channel) / 255.0),
-                        frame: cue.frame,
-                        duration: u64::from(style.ticks),
-                    });
-                } else {
-                    dropped += 1;
-                }
-            }
             if let Some(style) = config.debris(&cue.kind)
                 && age < u64::from(style.ticks)
             {
@@ -140,6 +150,19 @@ impl SceneVisuals {
                     return None;
                 }
                 let muzzle = muzzle.unwrap_or(source_pose.position);
+                if let Some(style) = config.and_then(|config| config.beam(&cue.kind)) {
+                    return (self.in_map(muzzle) && self.in_map(aim.position)).then(|| Effect {
+                        shape: Shape::StyledBeam {
+                            from: world(muzzle),
+                            to: world(aim.position),
+                            style,
+                            seed: cue.frame ^ u64::from(cue.sequence).rotate_left(32),
+                        },
+                        color: [1.0; 3],
+                        frame: cue.frame,
+                        duration: u64::from(style.ticks),
+                    });
+                }
                 if config.is_some_and(|config| config.is_beam(&cue.kind))
                     && self.in_map(aim.position)
                 {
@@ -166,6 +189,7 @@ impl SceneVisuals {
                 flare(pose?.position, 15.0, [1.0, 0.38, 0.1], DEATH_TICKS)
             }
             CueKind::UnitProduced { .. }
+            | CueKind::EntityTransformed { .. }
             | CueKind::BlueprintPlaced { .. }
             | CueKind::ProjectileLaunched { .. } => None,
         }
@@ -181,7 +205,7 @@ impl SceneVisuals {
     }
 }
 
-fn cue_point(cue: CueKind) -> Option<Point> {
+pub(super) fn cue_point(cue: CueKind) -> Option<Point> {
     use CueKind::*;
     match cue {
         WeaponFired {
@@ -191,6 +215,7 @@ fn cue_point(cue: CueKind) -> Option<Point> {
         | ProjectileArrived { pose, .. }
         | UnitProduced { pose, .. }
         | BlueprintPlaced { pose, .. } => Some(pose.position),
+        EntityTransformed { .. } => None,
         EntityDestroyed { pose, .. } | DamageApplied { pose, .. } => pose.map(|pose| pose.position),
     }
 }

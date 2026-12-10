@@ -58,6 +58,14 @@ pub enum PresentationEvent {
         template: TemplateId,
         pose: SpatialPose,
     },
+    EntityTransformed {
+        old_entity: EntityId,
+        old_template: TemplateId,
+        old_pose: SpatialPose,
+        new_entity: EntityId,
+        new_template: TemplateId,
+        new_pose: SpatialPose,
+    },
 }
 
 #[derive(Default)]

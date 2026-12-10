@@ -189,8 +189,8 @@ fn configured_shp_depth_is_in_the_cached_sprite_frame() {
     let vertical = assets.resolve_frame(&config, &tank, pose).unwrap();
     let flat = assets.resolve_frame(&config, &plan, pose).unwrap();
     assert!(!Arc::ptr_eq(&vertical.frame, &flat.frame));
-    assert_eq!(vertical.frame.depth[1], 1.5);
-    assert_eq!(vertical.frame.depth[2], 0.5);
+    assert_eq!(vertical.frame.depth[1], -1.0);
+    assert_eq!(vertical.frame.depth[2], -1.0);
     assert_eq!(flat.frame.depth[1], 30.0);
     assert_eq!(flat.frame.depth[2], 30.0);
     assert!(flat.frame.depth[0].is_infinite() && flat.frame.depth[0].is_sign_negative());
@@ -317,8 +317,8 @@ fn sprite_cache_reuses_frames_and_remaps_only_house_colors() {
     assert_eq!(&second.frame.rgba[4..8], &[0, 255, 0, 255]);
     assert_eq!(&second.frame.rgba[12..16], &first.frame.rgba[12..16]);
     assert!(first.frame.depth[0].is_infinite() && first.frame.depth[0].is_sign_negative());
-    assert_eq!(first.frame.depth[1], 1.5);
-    assert_eq!(first.frame.depth[2], 0.5);
+    assert_eq!(first.frame.depth[1], -1.0);
+    assert_eq!(first.frame.depth[2], -1.0);
 }
 
 #[test]

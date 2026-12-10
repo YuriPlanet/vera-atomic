@@ -138,7 +138,7 @@ fn opaque_ore_crate_and_unit_share_depth_and_selection_order() {
         "[Entity:Unit]\n[Entity:Box]\n[TileResource:Ore]\nCapacity=10\nInterval=10\n",
     )
     .unwrap();
-    let text = "[Visual:Unit]\nKind=SHP\nImage=unit.shp\nPalette=solid.pal\nAnchor=15,15\n[Visual:Box]\nKind=SHP\nImage=box.shp\nPalette=solid.pal\nAnchor=15,15\nDepthBias=-1\nPickable=no\nPickThrough=yes\n[ResourceVisual:Ore]\nImage=ore.shp\nPalette=solid.pal\nAnchor=15,15\nFrames=1\n";
+    let text = "[Visual:Unit]\nKind=SHP\nImage=unit.shp\nPalette=solid.pal\nAnchor=15,15\n[Visual:Box]\nKind=SHP\nImage=box.shp\nPalette=solid.pal\nAnchor=15,15\nDepthBias=-1\nPickable=no\nPickThrough=yes\n[ResourceVisual:Ore]\nImage=ore.shp\nPalette=solid.pal\nAnchor=15,15\nFrames=1\nDepthBias=-10\n";
     let config =
         VisualConfig::compile("visual.ini", text, &compiled.rules, &compiled.symbols).unwrap();
     let mut visuals = SceneVisuals::load(config, &Solid, None).unwrap();

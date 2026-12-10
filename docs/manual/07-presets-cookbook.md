@@ -1,6 +1,6 @@
 # 07 · 预设与纯 INI 机制配方
 
-> 适用于 Rules V42 / State Hash V55 / Replay V55 / `.vrules` V2。
+> 适用于 Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2。
 
 引擎内置少量基础示范预设；Mod 作者也可用纯 INI 定义和调用自己的预设。预设在编译时展开成普通原子规则，不要求玩家编写源码。
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Explicit V42 variant discriminants.
+//! Explicit V43 variant discriminants.
 use super::*;
 
 impl Decode for AreaShape {
@@ -259,11 +259,16 @@ impl Decode for EffectOp {
             )),
             59 => Ok(Self::DefeatHouse(Decode::decode(r)?)),
             60 => Ok(Self::VictoryHouse(Decode::decode(r)?)),
-            54 => Ok(Self::TransformEntity(
-                Decode::decode(r)?,
-                Decode::decode(r)?,
-                Decode::decode(r)?,
-            )),
+            54 => {
+                let actor = Decode::decode(r)?;
+                let template = Decode::decode(r)?;
+                let inherit = Decode::decode(r)?;
+                let offset: (i32, i32) = Decode::decode(r)?;
+                if !valid_transform_offset(offset) {
+                    return Err("invalid transform offset");
+                }
+                Ok(Self::TransformEntity(actor, template, inherit, offset))
+            }
             55 => Ok(Self::RecordOwner(Decode::decode(r)?)),
             56 => Ok(Self::TransferOwner(Decode::decode(r)?, Decode::decode(r)?)),
             57 => Ok(Self::RestoreOwner(Decode::decode(r)?)),

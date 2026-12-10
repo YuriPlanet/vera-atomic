@@ -78,8 +78,12 @@ pub struct Geometry {
 pub enum ImageMode {
     Image,
     TileX,
+    /// Horizontal tiling ending before the right inset.
+    TileXInset,
     TileY,
     NineSlice,
+    /// Preserve the left inset at native scale and stretch the remaining source.
+    SplitStretchX,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImageSpec {
@@ -88,7 +92,9 @@ pub struct ImageSpec {
     pub palette: Option<String>,
     pub frame: u32,
     pub mode: ImageMode,
-    /// Left, top, right, bottom in source pixels.
+    /// NineSlice uses source insets; SplitStretchX uses left as the source
+    /// split and right as the unpainted destination margin. TileXInset uses
+    /// only that right destination margin. Units are logical pixels.
     pub insets: [u32; 4],
     pub fallback_color: Option<[u8; 4]>,
     /// Optional per-channel color and alpha multiplier.
@@ -190,6 +196,17 @@ pub struct CounterBar {
     pub segments: u16,
     pub tile_height: u32,
     pub image: Option<ImageSpec>,
+    /// Optional slot grid whose last complete row bounds the meter's bottom.
+    pub end_at_grid: Option<NodeId>,
+    /// Optional empty, surplus, reserve and demand segment artwork and scale.
+    pub segment_style: Option<SegmentStyle>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SegmentStyle {
+    pub frames: [u32; 4],
+    pub art_height: u32,
+    pub scale_max: u32,
+    pub reserve: u32,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Minimap {

@@ -243,6 +243,7 @@ mod tests {
                 primary: true,
                 pickable: true,
                 pick_through: false,
+                depth_offset: 0.0,
             }],
         };
         let (shown, drawn, snapped) = interpolate_for_display(&previous, &current, &sprites, 0.0);
@@ -361,6 +362,7 @@ mod tests {
                     primary: true,
                     pickable: true,
                     pick_through: false,
+                    depth_offset: 0.0,
                 })
                 .collect(),
         };
@@ -396,6 +398,7 @@ mod tests {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                depth_offset: 0.0,
             }],
         };
         let (_, sprites, _) = interpolate_for_display(&old, &now, &scene, 0.5);
@@ -435,6 +438,7 @@ mod tests {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                depth_offset: 0.0,
             }],
         };
         let (interpolated, sprites, _) = interpolate_for_display(&old, &now, &scene, 0.5);

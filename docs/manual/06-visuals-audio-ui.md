@@ -45,7 +45,17 @@ Remap=House
 | 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=1..4`（重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
 | 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。`TurretReturnDelayFrames` 为逻辑帧数（`u16`），`TurretReturnRate` 为每帧朝向量（`0..=32768`，一圈为 65536）。四项缺省为 `0`，摇晃强度与炮塔归位速度分别决定是否开启。 |
 | 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
-| `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡点光斑 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
+| `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡战斗光 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`/`Intensity`（百分比，0–200，默认 25），与地形和实体共享光照网格；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
+
+`[Visual:名]` 可选 `Flash.Trigger`、`Flash.Color`（RGB 十六进制）、`Flash.Ticks`（1–120）和 `Flash.Strength`（1–100 百分比），在可见事件位置触发战术视野闪光，底色随时间衰减。可选 `Flash.PulseColor` 启用一次额外的高光脉冲：`Flash.PulseAt` 为起始帧（默认 0）、`Flash.PulseTicks` 为脉冲帧数（默认 1）、`Flash.PulseStrength` 为百分比（默认 100），起始帧与帧数之和不得超过 `Flash.Ticks`。例如暖色底光配 `Flash.PulseColor=FFFFFF` 会在首帧先闪白；蓝色底光配 `Flash.PulseAt=2` 可在第三帧闪亮。可选 `Trail.Color`、`Trail.Ticks`（1–120）、`Trail.Width`（1–16）和 `Trail.Spacing`（1–1024 leptons）为该实体的运动轨迹配置渐淡线条。两组键均缺省关闭；轨迹与战斗光受观察者视野约束。这些是客户端表现配置，不改变仿真。
+
+### 程序光束与地表染色
+
+`[BeamVisual:名称]` 声明 `Kind=Electric|Laser|Radiation`。在主视觉 `[Visual:模板]` 用 `FireEffect.<Ability>=名称` 绑定已装配技能。光束沿 `FireFLH` 与开火事件目标投影，同一技能只接受一种光束绑定。`Ticks` 为 1–600 个逻辑帧，`Width` 为 1–16 个原始投影像素，`Segments` 为 1–32 段，`Amplitude` 为 0–512 个投影像素。
+
+- `Electric` 用 `Strands` 设置 1–8 股，缺省 3 股。`Color` 和 `CoreColor` 分别控制外股和光芯。
+- `Laser` 用 `InnerColor` 和 `OuterColor` 设置双芯与外晕。可用 `OuterSpread` 设置外晕每通道的亮色波动范围。分段折点按表现事件确定，光束随寿命收窄和淡出。
+- `Radiation` 用 `Color` 和 `CoreColor` 设置波束颜色。可选 `GroundRadius`（1–8 格）、`GroundTicks`（1–3600 帧）、`GroundColor` 与 `GroundOpacity`（1–100%）在目标附近逐格染色，颜色按距离和寿命衰减，受坡面和观察者迷雾遮罩约束。省略半径时只有波束。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 
 ### 地表动画与痕迹
 
@@ -64,6 +74,13 @@ Remap=House
 - `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
+
+### 移动精灵与地形遮挡
+
+- VXL 内部仍用体素深度光栅化。世界深度默认用 `DepthMode=Vertical` 的底部扫描线，每向上三行递减一个深度单位。同一移动实体的主件和附着件以主件真实底边为共同参考。SHP 的 `DepthMode=Vertical` 使用同一规则。`DepthBias` 在 VXL 和 SHP 上均可设置。
+- 地形、建筑和静态覆盖物写入硬件深度。具移动定义的精灵只测深度，按实体世界 Y 和同实体的层序绘制，附件继承主体的深度写入行为。CPU 拾取沿用相同顺序与深度。
+- 地面移动型主视觉可用 `SlopeDepthBias`、`CliffDepthBias` 和 `CliffDepthHeight` 微调坡面与崖脚的测试深度。默认分别为 `1`、`1` 和 `4`。崖脚检测沿东南方向检查第一、第二格的高度差。
+- `[ResourceVisual:*]` 的 `DepthBias` 缺省为 `12`；遭遇战包对 `OreField` 与 `GemField` 显式设为 `0`，避免矿石挡住同格移动单位。素材包作者可按各自图片的锚点和深度选择其值。
 
 ### 战争迷雾、建筑残影与雷达
 
@@ -113,7 +130,7 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
 - `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、健康百分比和所属阵营的计数器比较。
 - `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，或用 `Playback=Reverse` 表达变卖。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
-- `Playback=OnceThenHide` 与 `When.Replaces=<模板名>` 配对使用。同一观察方的连续快照中，恰有一个源对象消失、一个新对象出现，且两者同阵营、同格、同移动层和同表面时，播放一次。`yr-sandbox` 以 `When.Replaces=AMCV` 播放 `GACNSTMK` 并替换建造厂主体，播完回到常态主体。切换观察方或建筑重新进入视野时显示常态主体。
+- `Playback=OnceThenHide` 选择 `When.Replaces=<模板名>` 或 `When.Event=BlueprintPlaced` 作为起播条件。前者需收到观察者有权获知的已提交变形事件，并按旧模板和新句柄匹配，可用于带格偏移的展开。后者用成功落地的实体句柄匹配。播放期间暂隐常驻附件，播完回到常态主体。切换观察方或建筑重新进入视野时显示常态主体。 [遭遇战包施工配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 - **沙盒手测**。在 `yr-sandbox` 选中建造车并按 `D` 部署，再在沙盒侧栏点击 `Toggle Low Power`。建造场上方应显示小标记，再点一次应消失。示例读取所属阵营的供需计数器。屋顶门、地面门、地基帧同步和替换动画另用合成素材验收。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 ### 独立 SHP 动画与持续发射器
@@ -189,6 +206,7 @@ Sound=TankFire
   - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。
   - `CounterText` 用 `Value=MatchTime|Counter(名)` 和包含 `{value}` 的 `Format`。可选 `Compare=Counter(名)` 提供 `{other}`，两个计数器都可读且主值小于比较值时使用 `BelowColor`。`Color` 和 `BelowColor` 接受 RGBA，`TextScale` 使用百分比，`VAlign=Top|Center|Bottom` 控制竖向对齐。
   - `CounterBar`、`PanelTabs`、`Minimap`、`Overlay`、`Slider`（`Target=FxVolume|EvaVolume`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`）。`SidebarReadout` 设置 `HintsOnly=yes` 时只显示放置、选目标和操作反馈。
+  - 竖直供需 `CounterBar` 可用 `EndAtGrid` 将轨道末端对齐指定生产网格。`TrackFrame`、`SupplyFrame`、`ReserveFrame` 与 `DemandFrame` 用同一 SHP 显示空槽、绿、黄、红四段。`ArtHeight` 是每段的原生贴图高度，`TileHeight` 是步进，轨道只绘制完整步进。 [遭遇战包 HUD 配置原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)
   - `Minimap` 支持 `DisabledWhen=Condition(名)`。禁用或离线时，`Mask` 在组件外框绘制。可选 `ContentInsets=左,上,右,下` 按逻辑像素缩进在线小地图的绘制和拖动范围，默认四边为 `0`。缩进耗尽内容区时，小地图没有可拖动区域。
   - `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileY|NineSlice`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
 

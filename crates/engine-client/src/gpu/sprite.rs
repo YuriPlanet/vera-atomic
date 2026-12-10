@@ -17,14 +17,14 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(2) var depth_picture: texture_2d<f32>;
 struct OverlayInput { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32>, @location(5) lighting: vec4<f32>, @location(6) fog_pos: vec3<f32> };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32 };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32, @location(7) @interpolate(flat) vertical: vec3<f32> };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_overlay(v: OverlayInput) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
     o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity; o.tint = v.tint; o.lighting = v.lighting;
-    o.fog_pos = v.fog_pos.xy; o.fog_kind = v.fog_pos.z;
+    o.fog_pos = v.fog_pos.xy; o.fog_kind = v.fog_pos.z; o.vertical = vec3<f32>(0.0);
     return o;
 }
 struct InstanceInput {
@@ -34,6 +34,7 @@ struct InstanceInput {
     @location(3) depth_opacity: vec2<f32>,
     @location(4) tint: vec3<f32>,
     @location(5) lighting: vec4<f32>,
+    @location(6) vertical: vec3<f32>,
 };
 @vertex fn vs_instance(v: InstanceInput, @builtin(vertex_index) index: u32) -> Output {
     let corners = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
@@ -53,20 +54,27 @@ struct InstanceInput {
     } else {
         o.fog_pos = v.fog.xy;
     }
-    o.fog_kind = v.fog.z;
+    o.fog_kind = v.fog.z; o.vertical = v.vertical;
     return o;
 }
 fn sample_sprite(v: Output) -> Fragment {
     var o: Fragment;
     o.color = textureSample(picture, picture_sampler, v.uv);
-    o.color = vec4<f32>(o.color.rgb * v.tint * v.lighting.rgb * v.lighting.a, o.color.a);
+    o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
     if (v.fog_kind > 1.5) { o.color = fog_ground(o.color, v.fog_pos); }
     else if (v.fog_kind > 0.0) { o.color = fog_sprite(o.color, v.fog_pos); }
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
     let dims = textureDimensions(depth_picture);
     let at = clamp(vec2<i32>(v.uv * vec2<f32>(dims)), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
-    let local = textureLoad(depth_picture, at, 0).r;
+    var local = textureLoad(depth_picture, at, 0).r;
+    if (v.vertical.z > 0.5) {
+        let row = v.vertical.x + f32(at.y);
+        let own_bottom = v.vertical.x + f32(dims.y) - 1.0;
+        let shared_bottom = v.vertical.y;
+        local += (shared_bottom - floor((shared_bottom - row) / 3.0))
+               - (own_bottom - floor((own_bottom - row) / 3.0));
+    }
     o.depth = clamp(1.0 - (v.depth + local - camera.size.z) * camera.size.w, 0.0, 1.0);
     return o;
 }
@@ -108,17 +116,20 @@ struct WorldInstance {
     depth_opacity: [f32; 2],
     tint: [f32; 3],
     lighting: [f32; 4],
+    vertical: [f32; 3],
 }
 
 struct Batch {
     material: usize,
     range: std::ops::Range<u32>,
     transparent: bool,
+    writes_depth: bool,
 }
 
 pub(super) struct Sprites {
     layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
+    opaque_mobile: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
     darken: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
@@ -240,12 +251,17 @@ impl Sprites {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sprite shader"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{shader_source}{}", super::fog::SHADER).into(),
+                format!(
+                    "{shader_source}{}{}",
+                    super::fog::SHADER,
+                    super::light::SHADER
+                )
+                .into(),
             ),
         });
         let overlay_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3];
-        let world_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x3, 3 => Float32x2, 4 => Float32x3, 5 => Float32x4];
-        let pipeline = |write, compare, darken, overlay| {
+        let world_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x3, 3 => Float32x2, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3];
+        let pipeline = |write, compare, darken, overlay, replace| {
             let vertex_layout = if overlay {
                 wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<OverlayVertex>() as u64,
@@ -290,7 +306,7 @@ impl Sprites {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(blend),
+                        blend: if replace { None } else { Some(blend) },
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -316,10 +332,11 @@ impl Sprites {
         });
         Self {
             layout,
-            opaque: pipeline(true, wgpu::CompareFunction::LessEqual, false, false),
-            transparent: pipeline(false, wgpu::CompareFunction::LessEqual, false, false),
-            darken: pipeline(false, wgpu::CompareFunction::LessEqual, true, false),
-            overlay: pipeline(false, wgpu::CompareFunction::Always, false, true),
+            opaque: pipeline(true, wgpu::CompareFunction::LessEqual, false, false, false),
+            opaque_mobile: pipeline(false, wgpu::CompareFunction::LessEqual, false, false, true),
+            transparent: pipeline(false, wgpu::CompareFunction::LessEqual, false, false, false),
+            darken: pipeline(false, wgpu::CompareFunction::LessEqual, true, false, false),
+            overlay: pipeline(false, wgpu::CompareFunction::Always, false, true, false),
             sampler,
             materials: Materials::default(),
             overlay_cache: Materials::default(),
@@ -410,6 +427,7 @@ impl Sprites {
         self.world_instances.clear();
         self.world_instances.reserve(instance_count);
         let mut instances = Vec::with_capacity(instance_count);
+        let references = crate::sprite::depth::References::new(scene);
         let layout = &self.layout;
         let sampler = &self.sampler;
         let mut material_failure = false;
@@ -443,27 +461,26 @@ impl Sprites {
                 }
             };
             let transparent = item.transparent();
-            instances.push((index, item, key, transparent));
+            let writes = !transparent && item.frame.writes_depth();
+            let sort_key = if writes {
+                item.frame.sort_adjust()
+            } else {
+                references.sort_key(item, mode)
+            };
+            instances.push((index, item, key, transparent, writes, sort_key));
         }
         if !material_failure {
             self.warned_world_material = false;
         }
-        instances.sort_by(|(ia, a, _, ta), (ib, b, _, tb)| {
+        instances.sort_by(|(ia, a, _, _, wa, sa), (ib, b, _, _, wb, sb)| {
             b.frame
                 .terrain_darken()
                 .cmp(&a.frame.terrain_darken())
-                .then(ta.cmp(tb))
-                .then_with(|| {
-                    if *ta {
-                        (mode.at(a.position) + a.frame.sort_adjust())
-                            .total_cmp(&(mode.at(b.position) + b.frame.sort_adjust()))
-                    } else {
-                        a.frame.sort_adjust().total_cmp(&b.frame.sort_adjust())
-                    }
-                })
+                .then(wb.cmp(wa))
+                .then_with(|| sa.total_cmp(sb))
                 .then(ia.cmp(ib))
         });
-        for (_, item, key, transparent) in instances {
+        for (_, item, key, transparent, writes_depth, _) in instances {
             let position = crate::project(item.position[0], item.position[1], item.position[2]);
             let min = [
                 position[0] + item.frame.offset_x as f32,
@@ -483,12 +500,27 @@ impl Sprites {
                 rect: [min[0], min[1], max[0], max[1]],
                 anchor: position,
                 fog: [item.position[0], item.position[1], kind],
-                depth_opacity: [mode.at(item.position), item.opacity.clamp(0.0, 1.0)],
+                depth_opacity: [
+                    mode.at(item.position) + item.depth_offset,
+                    item.opacity.clamp(0.0, 1.0),
+                ],
                 tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
                 lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
+                vertical: [
+                    item.frame.offset_y as f32,
+                    references.bottom(item),
+                    if item.frame.vertical_depth() {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                ],
             });
             if let Some(last) = self.batches.last_mut().filter(|last| {
-                last.material == key && last.transparent == transparent && last.range.end == start
+                last.material == key
+                    && last.transparent == transparent
+                    && last.writes_depth == writes_depth
+                    && last.range.end == start
             }) {
                 last.range.end = self.world_instances.len() as u32;
             } else {
@@ -496,6 +528,7 @@ impl Sprites {
                     material: key,
                     range: start..self.world_instances.len() as u32,
                     transparent,
+                    writes_depth,
                 });
             }
         }
@@ -631,7 +664,9 @@ impl Sprites {
             let _keep_frame_alive = &material.frame;
             pass.set_pipeline(if material.frame.darken() {
                 &self.darken
-            } else if batch.transparent {
+            } else if !batch.writes_depth && !batch.transparent {
+                &self.opaque_mobile
+            } else if !batch.writes_depth {
                 &self.transparent
             } else {
                 &self.opaque

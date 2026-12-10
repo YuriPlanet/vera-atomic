@@ -465,7 +465,7 @@ impl Sim {
                 self.commit_owner_change(entity, house);
                 self.clear_saved_owner(entity);
             }
-            Write::Transform(template, inherit) => {
+            Write::Transform(template, inherit, _) => {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
                 };
@@ -498,6 +498,13 @@ impl Sim {
                 } else {
                     None
                 };
+                let presentation_source = self.presentation.as_ref().map(|_| {
+                    (
+                        self.registry.id(entity).expect("live transform identity"),
+                        self.entities.templates[entity.slot as usize],
+                        self.spatial_pose_slot(entity).expect("live transform pose"),
+                    )
+                });
                 self.despawn_entity_with_refund::<TRACE>(entity, false);
                 let child = self
                     .register_spawn(template, house, pose)
@@ -505,6 +512,16 @@ impl Sim {
                 self.spawn_topology_as_with_lease(child, template, pose.position, false, lease);
                 if let Some(hp) = hp {
                     self.entities.health.insert(child.slot, hp);
+                }
+                if let Some((old_entity, old_template, old_pose)) = presentation_source {
+                    self.record_presentation(crate::PresentationEvent::EntityTransformed {
+                        old_entity,
+                        old_template,
+                        old_pose,
+                        new_entity: self.registry.id(child).expect("new transform identity"),
+                        new_template: template,
+                        new_pose: pose,
+                    });
                 }
                 queue.push(Event {
                     bucket: Some(Bucket::Spawn),

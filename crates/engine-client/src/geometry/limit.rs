@@ -13,9 +13,11 @@ impl<'a> Geometry<'a> {
             index.min(self.commands.len())
         });
         let dynamic_len = |command: &Draw| match command {
-            Draw::Dynamic(r) | Draw::Effect(r) | Draw::SurfaceEffect(r) => {
-                (r.end - r.start) as usize
-            }
+            Draw::Dynamic(r)
+            | Draw::Effect(r)
+            | Draw::SurfaceEffect(r)
+            | Draw::WorldEffect(r)
+            | Draw::WorldSurfaceEffect(r) => (r.end - r.start) as usize,
             _ => 0,
         };
         let hud_need = self.commands[boundary..]
@@ -39,9 +41,11 @@ impl<'a> Geometry<'a> {
                 &mut hud_left
             };
             let range = match command {
-                Draw::Dynamic(range) | Draw::Effect(range) | Draw::SurfaceEffect(range) => {
-                    Some(range)
-                }
+                Draw::Dynamic(range)
+                | Draw::Effect(range)
+                | Draw::SurfaceEffect(range)
+                | Draw::WorldEffect(range)
+                | Draw::WorldSurfaceEffect(range) => Some(range),
                 _ => None,
             };
             if let Some(range) = range {
@@ -64,6 +68,8 @@ impl<'a> Geometry<'a> {
                     Draw::Dynamic(_) => Draw::Dynamic(range),
                     Draw::Effect(_) => Draw::Effect(range),
                     Draw::SurfaceEffect(_) => Draw::SurfaceEffect(range),
+                    Draw::WorldEffect(_) => Draw::WorldEffect(range),
+                    Draw::WorldSurfaceEffect(_) => Draw::WorldSurfaceEffect(range),
                     _ => unreachable!(),
                 });
             } else {
@@ -73,6 +79,15 @@ impl<'a> Geometry<'a> {
         if boundary == self.commands.len() {
             mapped_boundary = commands.len();
         }
+        let world_effect_vertices = commands
+            .iter()
+            .map(|command| match command {
+                Draw::WorldEffect(range) | Draw::WorldSurfaceEffect(range) => {
+                    (range.end - range.start) as usize
+                }
+                _ => 0,
+            })
+            .sum();
         (
             Self {
                 vertices,
@@ -84,6 +99,7 @@ impl<'a> Geometry<'a> {
                 world_clip: self.world_clip.map(|(rect, _)| (rect, mapped_boundary)),
                 fog: self.fog.clone(),
                 fog_markers,
+                world_effect_vertices,
             },
             truncated,
         )

@@ -47,8 +47,10 @@ pub(super) fn parse(
     let mode = match value(fields, "Mode", "Image").as_str() {
         "Image" => ImageMode::Image,
         "TileX" => ImageMode::TileX,
+        "TileXInset" => ImageMode::TileXInset,
         "TileY" => ImageMode::TileY,
         "NineSlice" => ImageMode::NineSlice,
+        "SplitStretchX" => ImageMode::SplitStretchX,
         _ => return Err(fail(source, section, at, "invalid Mode")),
     };
     let insets = if let Some((line, value)) = field(fields, "Insets") {

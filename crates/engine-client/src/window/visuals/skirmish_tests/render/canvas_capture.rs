@@ -45,6 +45,7 @@ fn retail_skirmish_pack_canvas_countries() {
             ("SMCV", "DeploySoviet", "NACNST")
         };
         let mcv = one(host, PLAYER, mcv_name);
+        let mcv_start = host.sim().position(mcv).unwrap().cell_floor();
         host.step(&[Command::RequestAbility {
             house: PLAYER,
             caster: mcv,
@@ -75,11 +76,14 @@ fn retail_skirmish_pack_canvas_countries() {
         let frame = host.snapshot_for(PLAYER, None);
         let selected = BTreeSet::new();
         let anchor = host.sim().position(yard).unwrap().cell_floor();
+        assert_eq!((anchor.x, anchor.y), (mcv_start.x - 1, mcv_start.y - 1));
         let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
-        let terrain =
-            StaticGeometry::with_art(host.terrain(), &art.terrain, &CacheStats::default()).unwrap();
         let camera = Camera {
-            center: project_cell(anchor.x, anchor.y, index.height(anchor.x, anchor.y)),
+            center: project_cell(
+                mcv_start.x,
+                mcv_start.y,
+                index.height(mcv_start.x, mcv_start.y),
+            ),
             size: SCREEN.map(|x| x as f32),
             zoom: 1.0,
         };
@@ -87,25 +91,8 @@ fn retail_skirmish_pack_canvas_countries() {
         minimap.set_rules(host.rules());
         minimap.set_terrain_art(host.terrain(), &art.terrain, &art.radar);
         let visual_ini = std::fs::read_to_string(pack.join("visuals.ini")).unwrap();
-        let visual_config = VisualConfig::compile(
-            "skirmish-pack/visuals.ini",
-            &visual_ini,
-            host.rules(),
-            host.symbols(),
-        )
-        .unwrap();
-        let mut visuals =
-            SceneVisuals::load(visual_config, art.source(), host.map().bounds()).unwrap();
-        visuals
-            .update(&frame, &frame.transient_fx.cues, &Vec::<Option<i64>>::new())
-            .unwrap();
-        let mut display_sprites = visuals.sprites.clone();
-        sprite::apply_fog_fade_with_masks(
-            &mut display_sprites,
-            frame.fog.as_ref(),
-            visuals.shroud_mask().map(AsRef::as_ref),
-            visuals.fog_mask().map(AsRef::as_ref),
-        );
+        let (terrain, visuals, display_sprites) =
+            super::canvas_world::prepare(host, &frame, &art, &index, &visual_ini);
         let fog_view = frame.fog.as_ref().expect("pack observer fog");
         let style = visuals.config().unwrap().fog_visual();
         let fog = geometry::FogRender {
@@ -116,11 +103,13 @@ fn retail_skirmish_pack_canvas_countries() {
             fog_mask: visuals.fog_mask().cloned(),
         };
         let evidence = format!(
-            "map=XMP29U2.MAP side={side} frame={} observer={} anchor=({}, {}) camera_center={:?} zoom={} viewport={:?} fog_mode={:?} fog_min={:?} fog_size={}x{}\n",
+            "map=XMP29U2.MAP side={side} frame={} observer={} anchor=({}, {}) mcv_start=({}, {}) camera_center={:?} zoom={} viewport={:?} fog_mode={:?} fog_min={:?} fog_size={}x{}\n",
             frame.frame,
             fog_view.observer,
             anchor.x,
             anchor.y,
+            mcv_start.x,
+            mcv_start.y,
             camera.center,
             camera.zoom,
             SCREEN,
@@ -177,20 +166,14 @@ fn retail_skirmish_pack_canvas_countries() {
             ];
             assert_eq!(layout.hit_slot(grid.id, point), Some(slot.index));
         }
-        let plate = state
-            .config
-            .nodes
-            .iter()
-            .find(|node| node.name == "ReadoutPlate")
-            .unwrap();
-        let plate_rect = layout.node(plate.id).unwrap().rect;
         assert!(
-            draws
+            !state
+                .config
+                .nodes
                 .iter()
-                .any(|draw| matches!(draw, SidebarDraw::Rect { rect, .. } if *rect == plate_rect)),
-            "{name} readout plate"
+                .any(|node| node.name == "ReadoutPlate" || node.name == "PowerSummary")
         );
-        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, .. } if text.starts_with("$ "))), "{name} funds text");
+        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, color, .. } if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) && color[0] == 1.0 && color[1] > 0.8 && color[2] == 0.0)), "{name} gold funds text");
         let scale = layout.scale;
         if side == 8 {
             state.commit_presented(false);
@@ -459,13 +442,25 @@ fn retail_skirmish_pack_canvas_countries() {
                     None
                 }
             });
-            let expected = state.assets.draw(
-                spec,
-                disabled_frame,
-                [0.0, 0.0, 16.0, 16.0],
-                [0.0, 0.0, 16.0, 16.0],
-                1.0,
-            );
+            let probe = if key == format!("{prefix}CommandRail")
+                || key == format!("{prefix}CommandTiles")
+            {
+                let node_name = if key.ends_with("Rail") {
+                    format!("{prefix}CommandRailArt")
+                } else {
+                    format!("{prefix}CommandTileArt")
+                };
+                let node = state
+                    .config
+                    .nodes
+                    .iter()
+                    .find(|node| node.name == node_name)
+                    .unwrap();
+                state.layout.as_ref().unwrap().node(node.id).unwrap().rect
+            } else {
+                [0.0, 0.0, 16.0, 16.0]
+            };
+            let expected = state.assets.draw(spec, disabled_frame, probe, probe, 1.0);
             let Some(SidebarDraw::Texture { image, .. }) = expected.first() else {
                 panic!("{key} did not load retail texture");
             };
@@ -530,7 +525,8 @@ fn retail_skirmish_pack_canvas_countries() {
             &fog,
             &draws,
             &sidebar,
-            &state,
+            &mut state,
+            name,
             &capture.rgba,
         );
         for (key, region) in regions {

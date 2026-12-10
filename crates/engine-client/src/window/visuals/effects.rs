@@ -17,10 +17,6 @@ const MAX_SMUDGES: usize = 512;
 
 #[derive(Clone)]
 pub(super) enum Shape {
-    Light {
-        center: [f32; 3],
-        radius: f32,
-    },
     Flare {
         center: [f32; 3],
         radius: f32,
@@ -28,6 +24,16 @@ pub(super) enum Shape {
     Beam {
         from: [f32; 3],
         to: [f32; 3],
+    },
+    StyledBeam {
+        from: [f32; 3],
+        to: [f32; 3],
+        style: crate::visuals::BeamStyle,
+        seed: u64,
+    },
+    GroundTint {
+        cell: (i32, i32),
+        style: crate::visuals::BeamStyle,
     },
     Particle {
         origin: [f32; 3],
@@ -198,6 +204,7 @@ impl Smudges {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    depth_offset: 0.0,
                 });
             }
         }
@@ -235,19 +242,11 @@ pub fn append_effects_interpolated(
             draw_smudge(geometry, camera, terrain, cell, smudge, frame);
         }
     }
+    let mut ground_cells = 0;
     for effect in &visuals.effects {
         let [r, g, b] = effect.color;
         let color = [r, g, b, effect.opacity(frame)];
         match effect.shape {
-            Shape::Light {
-                center: [x, y, z],
-                radius,
-            } => {
-                let depth = geometry.depth_at([x, y, z]) + 0.25 * (15.0 / (13.0 / 32.0));
-                let vertices =
-                    light_vertices(project(x, y, z + 0.25), radius, [r, g, b, color[3] * 0.25]);
-                geometry.append_effect(&vertices, depth);
-            }
             Shape::Flare {
                 center: [x, y, z],
                 radius,
@@ -255,7 +254,30 @@ pub fn append_effects_interpolated(
                 let depth = geometry.depth_at([x, y, z]) + 0.25 * (15.0 / (13.0 / 32.0));
                 draw_diamond(geometry, project(x, y, z + 0.25), radius, color, depth);
             }
-            Shape::Beam { from, to } => draw_beam(geometry, from, to, color),
+            Shape::Beam { from, to } => super::beam::legacy(geometry, camera, from, to, color),
+            Shape::StyledBeam {
+                from,
+                to,
+                style,
+                seed,
+            } => super::beam::draw_in_view(
+                geometry,
+                camera,
+                (from, to),
+                style,
+                seed,
+                frame.saturating_sub(effect.frame),
+                color[3],
+            ),
+            Shape::GroundTint { cell, style } => super::beam::ground(
+                geometry,
+                camera,
+                terrain,
+                cell,
+                style,
+                color[3],
+                &mut ground_cells,
+            ),
             Shape::Particle { origin, velocity } => {
                 let position =
                     particle_position(origin, velocity, frame.saturating_sub(effect.frame), alpha);
@@ -339,28 +361,6 @@ fn draw_smudge(
     }
 }
 
-fn light_vertices([x, y]: [f32; 2], radius: f32, color: [f32; 4]) -> [Vertex; 12] {
-    let rim = [
-        [x - radius, y],
-        [x, y - radius * 0.5],
-        [x + radius, y],
-        [x, y + radius * 0.5],
-    ];
-    std::array::from_fn(|index| {
-        let corner = index / 3;
-        let (position, color) = match index % 3 {
-            0 => ([x, y], color),
-            1 => (rim[corner], [color[0], color[1], color[2], 0.0]),
-            _ => (rim[(corner + 1) % 4], [color[0], color[1], color[2], 0.0]),
-        };
-        Vertex {
-            position,
-            color,
-            depth: 0.0,
-        }
-    })
-}
-
 fn draw_diamond(
     geometry: &mut Geometry<'_>,
     [x, y]: [f32; 2],
@@ -381,39 +381,6 @@ fn draw_diamond(
     );
 }
 
-fn draw_beam(geometry: &mut Geometry<'_>, from: [f32; 3], to: [f32; 3], color: [f32; 4]) {
-    let [ax, ay] = project(from[0], from[1], from[2]);
-    let [bx, by] = project(to[0], to[1], to[2]);
-    let [dx, dy] = [bx - ax, by - ay];
-    let length = dx.hypot(dy);
-    if length < 0.1 {
-        return;
-    }
-    let [nx, ny] = [-dy / length, dx / length];
-    let segments = ((length / 20.0).ceil() as u32).clamp(1, 16);
-    for i in 0..segments {
-        let start = i as f32 / segments as f32;
-        let end = (i + 1) as f32 / segments as f32;
-        let middle = (start + end) * 0.5;
-        let [x0, y0] = [ax + dx * start, ay + dy * start];
-        let [x1, y1] = [ax + dx * end, ay + dy * end];
-        let depth = geometry.depth_at(std::array::from_fn(|axis| {
-            from[axis] + (to[axis] - from[axis]) * middle
-        }));
-        append_quad(
-            geometry,
-            [
-                [x0 - nx, y0 - ny],
-                [x0 + nx, y0 + ny],
-                [x1 + nx, y1 + ny],
-                [x1 - nx, y1 - ny],
-            ],
-            color,
-            depth,
-        );
-    }
-}
-
 pub(super) fn append_quad(
     geometry: &mut Geometry<'_>,
     corners: [[f32; 2]; 4],
@@ -430,7 +397,6 @@ pub(super) fn append_quad(
 
 #[cfg(test)]
 mod light_tests {
-    use super::light_vertices;
 
     #[test]
     fn smudge_repeated_hits_accumulate_once_and_expire() {
@@ -579,28 +545,5 @@ mod light_tests {
             [1.5, 1.0, 5.0]
         );
         assert_eq!(super::particle_position(origin, speed, 0, 0.0), origin);
-    }
-
-    #[test]
-    fn light_fades_from_center_to_the_configured_isometric_radius() {
-        let vertices = light_vertices([10.0, 20.0], 30.0, [1.0, 0.5, 0.25, 0.25]);
-        assert_eq!(vertices.len(), 12);
-        assert!(
-            vertices
-                .iter()
-                .step_by(3)
-                .all(|v| v.position == [10.0, 20.0] && v.color[3] == 0.25)
-        );
-        assert!(
-            vertices
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| i % 3 != 0)
-                .all(|(_, v)| v.color[3] == 0.0)
-        );
-        assert_eq!(vertices[1].position, [-20.0, 20.0]);
-        assert_eq!(vertices[2].position, [10.0, 5.0]);
-        assert_eq!(vertices[5].position, [40.0, 20.0]);
-        assert_eq!(vertices[8].position, [10.0, 35.0]);
     }
 }

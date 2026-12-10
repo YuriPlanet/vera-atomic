@@ -20,12 +20,17 @@ use engine_render_proto::{
 
 mod animation;
 mod animation_pool;
+mod beam;
 mod building;
+#[cfg(test)]
+mod building_event_tests;
 #[cfg(test)]
 mod building_tests;
 mod cloak;
 mod connectivity;
 mod cue_effects;
+mod depth_bias;
+mod depth_support;
 mod effects;
 mod emitters;
 mod extended;
@@ -33,6 +38,7 @@ mod fog_memory;
 mod gauges;
 mod ground_pose;
 mod illumination;
+mod impact;
 mod infantry;
 mod map_overlays;
 mod markers;
@@ -81,6 +87,7 @@ pub struct SceneVisuals {
     animation: animation::Animation,
     voxel_tracker: voxel_pose::VoxelTracker,
     ground_poses: ground_pose::GroundPoses,
+    depth_support: depth_support::Cache,
     animation_pool: animation_pool::Pool,
     building: building::Slots,
     cloak: cloak::CloakFades,
@@ -92,6 +99,8 @@ pub struct SceneVisuals {
     infantry_water: Option<infantry::WaterIndex>,
     marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
+    last_effect_observation: Option<(Option<u32>, u64)>,
+    impact: impact::Impacts,
     emitters: emitters::Emitters,
     smudges: Smudges,
 }
@@ -130,6 +139,27 @@ pub fn selectable_sprites(sprites: &SpriteScene) -> BTreeSet<Handle> {
 }
 
 impl SceneVisuals {
+    pub(super) fn impact_lights(
+        &self,
+        frame: &RenderFramePacket,
+    ) -> Vec<((u64, u32), crate::lighting::PointLight)> {
+        self.impact.lights(frame)
+    }
+
+    pub(super) fn append_impact_flash(
+        &self,
+        geometry: &mut Geometry<'_>,
+        camera: &Camera,
+        tactical: [f32; 4],
+        frame: &RenderFramePacket,
+    ) {
+        self.impact.append_flash(geometry, camera, tactical, frame);
+    }
+
+    pub(super) fn append_trails(&self, geometry: &mut Geometry<'_>, frame: u64) {
+        self.impact.append_trails(geometry, frame);
+    }
+
     pub fn new(bounds: Option<CellBounds>) -> Self {
         Self {
             bounds,
@@ -219,6 +249,7 @@ impl SceneVisuals {
         self.state_tints.clone_from(&previous.state_tints);
         self.debris.copy_transients(&previous.debris);
         self.effects.clone_from(&previous.effects);
+        self.last_effect_observation = previous.last_effect_observation;
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(
             &previous.smudges,
@@ -286,6 +317,12 @@ pub fn append_target_indicator(geometry: &mut Geometry, frame: &RenderFramePacke
     geometry.append_overlay(&vertices);
 }
 
+#[cfg(test)]
+mod retail_depth_tests;
+#[cfg(test)]
+mod retail_occlusion_tests;
+#[cfg(test)]
+mod retail_resource_depth_tests;
 #[cfg(test)]
 mod retail_tests;
 

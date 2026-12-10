@@ -24,7 +24,7 @@ pub(super) const MARKER_SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
 struct Input { @location(0) position: vec2<f32>, @location(1) color: vec4<f32>, @location(2) depth: f32, @location(3) fog_pos: vec3<f32> };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32>, @location(1) @interpolate(flat) fog_pos: vec3<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32>, @location(1) fog_pos: vec3<f32> };
 @vertex fn vs_main(v: Input) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
@@ -34,6 +34,11 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
 }
 @fragment fn fs_main(v: Output) -> @location(0) vec4<f32> {
     if (v.fog_pos.z == 0.0) { return v.color; }
+    if (v.fog_pos.z > 1.5) {
+        if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 0u) { discard; }
+        let coverage = fog_weight(v.fog_pos.xy);
+        return vec4<f32>(v.color.rgb * (1.0 - fog_uniform.color_opacity.a * coverage.y), v.color.a * (1.0 - coverage.x));
+    }
     var color = fog_sprite(v.color, v.fog_pos.xy);
     if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 2u) {
         let coverage = fog_weight(v.fog_pos.xy);
@@ -84,6 +89,8 @@ fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, 
     let uv = vec2<f32>((local.x - local.y) * 0.5 + 0.5, (local.x + local.y) * 0.5);
     let at = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - 1);
     let byte = textureLoad(frames, at, i32(frame), 0).r;
+    // FE is the transparent marker; fog blend also skips bytes above 127.
+    if (byte == 254u || (threshold == 2u && byte > 127u)) { return vec2<f32>(0.0, 0.0); }
     if (byte > 127u) { return vec2<f32>(0.0, 1.0); }
     return vec2<f32>(1.0 - f32(byte) / 127.0, 1.0);
 }

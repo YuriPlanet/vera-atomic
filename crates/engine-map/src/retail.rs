@@ -4,7 +4,7 @@
 
 //! Conservative ground-track projection of retail maps.
 use crate::{
-    CellCoord, MapError, StaticMap, TerrainCell,
+    CellCoord, MapError, StaticMap, TerrainCell, matching_edge,
     native::{self, NativeMap, Sections},
     theater::{Theater, TileFamily},
 };
@@ -92,25 +92,6 @@ fn overlay_names(rules: &Sections) -> Vec<String> {
         }
     }
     names
-}
-fn matching_edge(a: (i16, u8), b: (i16, u8), direction: usize) -> bool {
-    let one = 1_i64 << 32;
-    let points = match direction {
-        0 => [((one, 0), (0, 0)), ((one, one), (0, one))],
-        1 => [((0, one), (0, 0)), ((one, one), (one, 0))],
-        2 => [((0, 0), (one, 0)), ((0, one), (one, one))],
-        3 => [((0, 0), (0, one)), ((one, 0), (one, one))],
-        _ => return false,
-    };
-    points.into_iter().all(|((ax, ay), (bx, by))| {
-        match (
-            crate::sample_ramp(a.0, a.1, ax, ay, one),
-            crate::sample_ramp(b.0, b.1, bx, by, one),
-        ) {
-            (Some(a), Some(b)) => a.height == b.height,
-            _ => false,
-        }
-    })
 }
 fn playfield(h: &native::MapHeader, source: &str) -> Result<[i32; 5], MapError> {
     let w = h.size[2];

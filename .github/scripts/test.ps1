@@ -13,11 +13,20 @@ param(
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $gpu = @(
+    'mobile_parts_and_static_occluder_match_gpu_picking',
+    'twenty_thousand_cold_slope_support_cpu',
     'smudge_respects_observer_fog_pixels',
     'smudge_ground_batch_shows_stage_and_stays_below_units',
     'smudge_follows_ramp_depth_and_later_terrain_covers_it',
     'water_palette_rotation_preserves_land_and_terrain_batch',
+    'world_beam_is_clipped_per_fragment_by_shroud',
+    'radiation_ground_covers_low_and_high_ramp_points',
+    'styled_beam_modes_render_and_fade',
+    'world_effect_depth_interpolates_along_long_segment',
+    'transient_light_changes_terrain_pixels_and_expiry_restores_them',
+    'trail_pixels_fade_and_obey_world_clip',
     'twenty_thousand_water_and_smudges_gpu_ab',
+    'twenty_thousand_beam_impact_and_trail_gpu_abba',
     'configured_overlay_obeys_world_depth_on_gpu',
     'unexplored_overlay_anchor_cannot_leak_into_visible_neighbor_on_gpu',
     'fog_placeholder_entity_uses_world_pipeline',
@@ -40,6 +49,7 @@ $gpu = @(
     'flat_and_tiled_animations_draw_bounded_columns_offscreen',
     'materials_evict_idle_frames_but_keep_the_whole_current_draw',
     'terrain_and_sprite_apply_independent_intensity_and_tint',
+    'empty_world_clears_to_opaque_black',
     'authored_tile_shadow_darkens_receiving_terrain_on_gpu',
     'ground_shadow_darken_survives_terrain_depth_and_respects_hull_depth',
     'projected_voxel_ground_slope_and_air_masks_darken_offscreen',
@@ -52,6 +62,9 @@ $gpu = @(
     'translucent_mask_darkens_the_icon_without_replacing_its_color'
 )
 $retail = @(
+    'retail_pack_resources_do_not_cover_moving_units_or_steal_picks',
+    'retail_slope_voxels_keep_every_opaque_body_pixel',
+    'retail_voxel_is_occluded_by_high_cliff_and_building',
     'alamo_overlay_inventory',
     'retail_smudge_body_frames_draw_in_each_theater',
     'retail_anytown_overlay_inventory',

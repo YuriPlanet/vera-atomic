@@ -48,7 +48,7 @@ enum Field {
     TileSet(TileResourceId, CellCoord),
     Topology(u8, Option<SlotHandle>),
     Owner(u8, Option<HouseId>),
-    Transform(TemplateId, engine_schema::TransformInherit),
+    Transform(TemplateId, engine_schema::TransformInherit, (i32, i32)),
     Enqueue(AbilityId),
     Move(i32, i32),
     HouseOutcome,
@@ -82,7 +82,7 @@ enum Write {
     RecordOwner,
     TransferOwner(HouseId),
     RestoreOwner,
-    Transform(TemplateId, engine_schema::TransformInherit),
+    Transform(TemplateId, engine_schema::TransformInherit, (i32, i32)),
     Enqueue(AbilityId, Option<crate::production::ProductionCandidate>),
     Move(CellCoord),
     HouseOutcome(crate::HouseOutcome),
@@ -161,7 +161,9 @@ impl Write {
             Self::RecordOwner => Field::Owner(0, None),
             Self::TransferOwner(house) => Field::Owner(1, Some(house)),
             Self::RestoreOwner => Field::Owner(2, None),
-            Self::Transform(template, inherit) => Field::Transform(template, inherit),
+            Self::Transform(template, inherit, offset) => {
+                Field::Transform(template, inherit, offset)
+            }
             Self::Enqueue(ability, _) => Field::Enqueue(ability),
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,

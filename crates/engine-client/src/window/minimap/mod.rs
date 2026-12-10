@@ -294,7 +294,7 @@ impl Minimap {
                 CueKind::EntityDestroyed { pose, .. } | CueKind::DamageApplied { pose, .. } => {
                     pose.map(|pose| pose.position)
                 }
-                CueKind::ProjectileLaunched { .. } => None,
+                CueKind::ProjectileLaunched { .. } | CueKind::EntityTransformed { .. } => None,
             };
             if let Some(point) = point {
                 if !fog::point_visible(frame.fog.as_ref(), point) {

@@ -115,7 +115,14 @@ impl App {
             .filter_map(|cue| match cue.kind {
                 CueKind::ProjectileArrived { template, pose, .. } => {
                     let intensity = config.definition(template)?.impact_shake;
-                    if intensity == 0 {
+                    if intensity == 0
+                        || self.frame.fog.as_ref().is_some_and(|fog| {
+                            fog.get(
+                                (pose.position.x >> 32) as i32,
+                                (pose.position.y >> 32) as i32,
+                            ) != engine_render_proto::fog::FogCell::Visible
+                        })
+                    {
                         return None;
                     }
                     let [x, y] = camera.screen(project_point(pose.position));

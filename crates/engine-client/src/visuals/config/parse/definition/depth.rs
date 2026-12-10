@@ -28,14 +28,22 @@ pub(super) fn compile(
         is_layer,
     } = input;
     let depth_field = fields.remove("DepthMode");
-    if let Some((at, _)) = &depth_field
-        && vxl
-    {
-        return Err(error(source, section, *at, "DepthMode requires SHP"));
-    }
+    let default_mode = if vxl && primary.is_some_and(|def| def.depth_mode == ShpDepthMode::Flat) {
+        "Flat"
+    } else {
+        "Vertical"
+    };
     let (depth_line, depth_text) = depth_field
         .as_ref()
-        .map_or((line, "Vertical"), |(at, value)| (*at, value.as_str()));
+        .map_or((line, default_mode), |(at, value)| (*at, value.as_str()));
+    if vxl && !matches!(depth_text, "Vertical" | "Flat") {
+        return Err(error(
+            source,
+            section,
+            depth_line,
+            "VXL depth requires Vertical or Flat",
+        ));
+    }
     let point_move = fields.remove("ZShapePointMove");
     if let Some((at, _)) = &point_move
         && (depth_text != "Building" || is_layer)
@@ -131,7 +139,7 @@ pub(super) fn compile(
         }
     };
     let depth_bias =
-        crate::visuals::config::building::depth_bias(fields, source, section, primary, vxl)?;
+        crate::visuals::config::building::depth_bias(fields, source, section, primary)?;
     let depth_bias = if fields
         .get("Role")
         .is_some_and(|(_, value)| value == "ReplaceBody")

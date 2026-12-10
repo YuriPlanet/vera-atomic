@@ -142,7 +142,7 @@ impl Sim {
                         refunds.push((entity, *write));
                     }
                 }
-                Write::Transform(template, inherit) => {
+                Write::Transform(template, inherit, offset) => {
                     if self
                         .entities
                         .vector_bodies
@@ -165,10 +165,12 @@ impl Sim {
                             writes[entry.1].op,
                             Write::Transform(..) | Write::OperationDebit(..)
                         )
-                    }) || !self.can_transform_topology(entity, template)
-                    {
+                    }) {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     }
+                    let pose = self
+                        .transform_pose(entity, template, offset)
+                        .ok_or((write.rule, DiagnosticKind::InvalidTopology))?;
                     if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
                         let old = self.entities.templates[entity.slot as usize];
                         let old_hp = self.rules.templates()[old.0 as usize].max_hp;
@@ -180,9 +182,6 @@ impl Sim {
                             return Err((write.rule, DiagnosticKind::InvalidTopology));
                         }
                     }
-                    let pose = self
-                        .transform_pose(entity, template)
-                        .expect("preflighted transform");
                     let preferred = self.movement.entity_leases(entity)[0].map(|lease| lease.slot);
                     leases.release_entity(entity);
                     let house = self.owner_slot(entity).expect("live transform owner");

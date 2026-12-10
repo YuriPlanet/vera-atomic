@@ -10,6 +10,7 @@ use crate::{
 };
 mod audio;
 mod bug_report;
+mod camera_bounds;
 mod canvas_cast;
 mod controls;
 mod debug_overlay;
@@ -127,6 +128,7 @@ struct App {
     cache_stats: CacheStats,
     gpu: Option<Gpu>,
     camera: Option<Camera>,
+    camera_bounds: Option<camera_bounds::PlayableView>,
     display_camera: Option<Camera>,
     selected: BTreeSet<Handle>,
     cursor: [f32; 2],

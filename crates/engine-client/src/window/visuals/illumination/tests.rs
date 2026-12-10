@@ -6,6 +6,93 @@ use engine_render_proto::{Cell, Entity, TerrainPacket};
 use std::sync::Arc;
 
 #[test]
+fn transient_sources_relight_and_are_removed_without_touching_entity_sources() {
+    let frame = RenderFramePacket::default();
+    let mut state = SceneLighting::new(Lighting {
+        ambient: 0.4,
+        ..Lighting::default()
+    });
+    assert!(state.update(&frame, None));
+    let light = PointLight {
+        position: [0.5, 0.5],
+        visibility: 256.0,
+        intensity: 0.3,
+        tint: [0.0, 0.1, 0.2],
+    };
+    assert!(state.update_transient(&frame, None, vec![((0, 1), light)]));
+    let sample = state.grid.sample(state.profile, [0.5, 0.5], 0);
+    assert!((sample.intensity - 0.7).abs() < 0.00001);
+    assert!(sample.tint[2] > sample.tint[0]);
+    assert!(!state.update_transient(&frame, None, vec![((0, 1), light)]));
+    assert!(state.update_transient(&frame, None, vec![]));
+    assert_eq!(
+        state.grid.sample(state.profile, [0.5, 0.5], 0).intensity,
+        0.4
+    );
+    assert!(!state.dirty.is_empty());
+}
+
+#[test]
+#[ignore = "requires a working hardware or software GPU adapter"]
+fn transient_light_changes_terrain_pixels_and_expiry_restores_them() {
+    use crate::{
+        Camera,
+        geometry::{self, CacheStats, StaticGeometry},
+        gpu::render_offscreen,
+    };
+    use std::collections::BTreeSet;
+    let terrain = TerrainPacket {
+        cells: vec![Cell {
+            x: 0,
+            y: 0,
+            height: 0,
+            blocked: false,
+        }],
+    };
+    let index = TerrainIndex::new(&terrain);
+    let mut geometry = StaticGeometry::new(&terrain, &CacheStats::default());
+    let frame = RenderFramePacket::default();
+    let mut lighting = SceneLighting::new(Lighting {
+        ambient: 0.35,
+        ..Lighting::default()
+    });
+    lighting.update(&frame, None);
+    lighting.relight(&mut geometry, &terrain);
+    let camera = Camera {
+        center: crate::project_cell(0, 0, 0),
+        zoom: 1.0,
+        size: [80.0, 80.0],
+    };
+    let sprites = SpriteScene::default();
+    let render = |geometry: &StaticGeometry| {
+        let draws = geometry::build_with_sprites(
+            &camera,
+            &index,
+            geometry,
+            (&frame, &[], &sprites),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        pollster::block_on(render_offscreen(&camera, geometry, &draws)).unwrap()
+    };
+    let baseline = render(&geometry);
+    let light = PointLight {
+        position: [0.5, 0.5],
+        visibility: 512.0,
+        intensity: 0.5,
+        tint: [0.0, 0.0, 0.3],
+    };
+    assert!(lighting.update_transient(&frame, None, vec![((0, 1), light)]));
+    lighting.relight_changed(&mut geometry, &terrain);
+    let bright = render(&geometry);
+    assert_ne!(baseline, bright);
+    assert!(lighting.update_transient(&frame, None, vec![]));
+    lighting.relight_changed(&mut geometry, &terrain);
+    assert_eq!(baseline, render(&geometry));
+}
+
+#[test]
 fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     let rules = engine_schema::compile_ini("r", "[Entity:Lamp]\n").unwrap();
     let config = VisualConfig::compile("v", "[Illumination:Lamp]\nLightVisibility=256\nLightIntensity=.5\nExtraLight=100\nAirborneSteps=yes\n", &rules.rules, &rules.symbols).unwrap();
@@ -62,6 +149,7 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
             primary: true,
             pickable: true,
             pick_through: false,
+            depth_offset: 0.0,
         }],
     };
     scene.instances.push(scene.instances[0].clone());

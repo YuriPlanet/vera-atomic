@@ -338,7 +338,9 @@ impl Encode for EffectOp {
             Self::PlaceBlueprintAt(a, destination) => variant!(out, 58, a, destination),
             Self::DefeatHouse(a) => variant!(out, 59, a),
             Self::VictoryHouse(a) => variant!(out, 60, a),
-            Self::TransformEntity(a, template, inherit) => variant!(out, 54, a, template, inherit),
+            Self::TransformEntity(a, template, inherit, offset) => {
+                variant!(out, 54, a, template, inherit, offset)
+            }
             Self::RecordOwner(a) => variant!(out, 55, a),
             Self::TransferOwner(a, b) => variant!(out, 56, a, b),
             Self::RestoreOwner(a) => variant!(out, 57, a),

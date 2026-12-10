@@ -134,8 +134,12 @@ pub enum GridMaterial {
 pub enum Draw {
     Terrain(Range<u32>),
     SurfaceEffect(Range<u32>),
+    #[cfg(feature = "window")]
+    WorldSurfaceEffect(Range<u32>),
     Dynamic(Range<u32>),
     Effect(Range<u32>),
+    #[cfg(feature = "window")]
+    WorldEffect(Range<u32>),
     Texture(usize),
 }
 
@@ -157,7 +161,13 @@ pub struct Geometry<'a> {
     pub(crate) fog: Option<FogRender>,
     #[cfg(feature = "window")]
     pub(crate) fog_markers: Vec<[f32; 3]>,
+    #[cfg(feature = "window")]
+    pub(crate) world_effect_vertices: usize,
 }
+
+/// Shared per-frame upper bound for authored world effect geometry.
+#[cfg(feature = "window")]
+pub(crate) const MAX_WORLD_EFFECT_VERTICES: usize = 65_532;
 
 /// Presentation-only observer grid and visual parameters.
 #[derive(Clone)]
@@ -203,6 +213,8 @@ impl<'a> Geometry<'a> {
             fog: None,
             #[cfg(feature = "window")]
             fog_markers: Vec::new(),
+            #[cfg(feature = "window")]
+            world_effect_vertices: 0,
         }
     }
 
@@ -260,6 +272,49 @@ impl<'a> Geometry<'a> {
         );
     }
 
+    /// Append a world effect with per-vertex world coordinates for fog sampling.
+    #[cfg(feature = "window")]
+    pub(crate) fn world_effect_remaining(&self) -> usize {
+        MAX_WORLD_EFFECT_VERTICES.saturating_sub(self.world_effect_vertices)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn append_world_effect(&mut self, vertices: &[Vertex], fog: &[[f32; 2]]) {
+        if vertices.is_empty()
+            || vertices.len() > self.world_effect_remaining()
+            || vertices.len() != fog.len()
+            || vertices.iter().any(|v| !v.depth.is_finite())
+            || fog.iter().flatten().any(|v| !v.is_finite())
+        {
+            return;
+        }
+        let start = self.vertices.len();
+        self.append_depth_vertices(vertices.iter().copied(), Draw::WorldEffect);
+        self.world_effect_vertices += vertices.len();
+        self.fog_markers.resize(start, [0.0; 3]);
+        self.fog_markers
+            .extend(fog.iter().map(|p| [p[0], p[1], 2.0]));
+    }
+
+    /// Surface variant retains each vertex's sampled terrain depth.
+    #[cfg(feature = "window")]
+    pub(crate) fn append_world_surface_effect(&mut self, vertices: &[Vertex], fog: &[[f32; 2]]) {
+        if vertices.is_empty()
+            || vertices.len() > self.world_effect_remaining()
+            || vertices.len() != fog.len()
+            || vertices.iter().any(|v| !v.depth.is_finite())
+            || fog.iter().flatten().any(|v| !v.is_finite())
+        {
+            return;
+        }
+        let start = self.vertices.len();
+        self.append_depth_vertices(vertices.iter().copied(), Draw::WorldSurfaceEffect);
+        self.world_effect_vertices += vertices.len();
+        self.fog_markers.resize(start, [0.0; 3]);
+        self.fog_markers
+            .extend(fog.iter().map(|p| [p[0], p[1], 2.0]));
+    }
+
     /// Append a depth-tested surface effect whose vertices carry sampled depth.
     pub fn append_surface_effect(&mut self, vertices: &[Vertex]) {
         if !vertices.is_empty() && vertices.iter().all(|vertex| vertex.depth.is_finite()) {
@@ -288,6 +343,13 @@ fn push_draw(commands: &mut Vec<Draw>, draw: Draw) {
         | (Some(Draw::SurfaceEffect(a)), Draw::SurfaceEffect(b))
         | (Some(Draw::Dynamic(a)), Draw::Dynamic(b))
         | (Some(Draw::Effect(a)), Draw::Effect(b))
+            if a.end == b.start =>
+        {
+            a.end = b.end
+        }
+        #[cfg(feature = "window")]
+        (Some(Draw::WorldEffect(a)), Draw::WorldEffect(b))
+        | (Some(Draw::WorldSurfaceEffect(a)), Draw::WorldSurfaceEffect(b))
             if a.end == b.start =>
         {
             a.end = b.end
@@ -485,6 +547,8 @@ fn build_inner<'a>(
         fog: None,
         #[cfg(feature = "window")]
         fog_markers,
+        #[cfg(feature = "window")]
+        world_effect_vertices: 0,
         sprites,
         depth_range: terrain.depth_range,
         depth_mode: if terrain.texture.is_some() {
@@ -562,11 +626,14 @@ pub fn build_with_sprites<'a>(
         drag,
         patrol,
     );
+    let depth_references = crate::sprite::depth::References::new(sprites);
     for instance in &sprites.instances {
-        let base = geometry.depth_at(instance.position);
+        let base = geometry.depth_at(instance.position) + instance.depth_offset;
         let range = instance.frame.depth_range();
-        geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0]);
-        geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1]);
+        let correction =
+            crate::sprite::depth::correction_range(instance, depth_references.bottom(instance));
+        geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0] + correction[0]);
+        geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1] + correction[1]);
         if instance.primary && selected.contains(&instance.entity) {
             let p = crate::project(
                 instance.position[0],

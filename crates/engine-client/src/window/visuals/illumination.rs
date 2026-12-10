@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 pub(in crate::window) struct SceneLighting {
     profile: Lighting,
     map_profile: Lighting,
-    sources: Option<Vec<(Handle, PointLight)>>,
+    sources: Option<Vec<(SourceKey, PointLight)>>,
     grid: LightGrid,
     frame: Option<u64>,
     styles: Vec<Option<crate::visuals::Illumination>>,
@@ -22,6 +22,13 @@ pub(in crate::window) struct SceneLighting {
     dirty: Vec<[i32; 4]>,
     samples: HashMap<(i32, i32, i16), crate::lighting::LightSample>,
     sample_order: VecDeque<(i32, i32, i16)>,
+    transient: Vec<((u64, u32), PointLight)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum SourceKey {
+    Entity(Handle),
+    Cue(u64, u32),
 }
 
 #[cfg(test)]
@@ -98,6 +105,7 @@ impl SceneLighting {
             dirty: Vec::new(),
             samples: HashMap::new(),
             sample_order: VecDeque::new(),
+            transient: Vec::new(),
         }
     }
 
@@ -149,7 +157,7 @@ impl SceneLighting {
                         return None;
                     }
                     Some((
-                        entity.handle,
+                        SourceKey::Entity(entity.handle),
                         PointLight {
                             position: [
                                 (entity.x as f64 / 4294967296.0) as f32,
@@ -166,6 +174,11 @@ impl SceneLighting {
             Vec::new()
         };
         let mut sources = sources;
+        sources.extend(
+            self.transient
+                .iter()
+                .map(|&((frame, sequence), light)| (SourceKey::Cue(frame, sequence), light)),
+        );
         sources.sort_unstable_by_key(|(handle, _)| *handle);
         if self.sources.as_ref() == Some(&sources) {
             return false;
@@ -201,6 +214,19 @@ impl SceneLighting {
         self.sample_order.clear();
         self.sources = Some(sources);
         true
+    }
+
+    pub fn update_transient(
+        &mut self,
+        frame: &RenderFramePacket,
+        config: Option<&VisualConfig>,
+        lights: Vec<((u64, u32), PointLight)>,
+    ) -> bool {
+        if self.transient != lights {
+            self.transient = lights;
+            self.invalidate();
+        }
+        self.update(frame, config)
     }
 
     pub fn relight(

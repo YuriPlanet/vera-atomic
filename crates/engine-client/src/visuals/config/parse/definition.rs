@@ -424,6 +424,26 @@ pub(super) fn compile(
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
     let (fire_flh, fire_beam) = bindings::weapons(fields, source, section, rules, symbols, index)?;
+    let beams = super::super::beam::bindings(
+        fields,
+        source,
+        section,
+        rules,
+        symbols,
+        index,
+        layer_name.is_some(),
+    )?;
+    if beams.keys().any(|ability| fire_beam.contains(ability)) {
+        return Err(error(
+            source,
+            section,
+            line,
+            "FireEffect and FireBeam cannot bind the same ability",
+        ));
+    }
+    if layer_name.is_none() {
+        result.beam_bindings[index] = beams;
+    }
     let particle = effects::particles(fields, source, section, line)?;
     let smudge_art = fields.remove("Smudge.Art");
     let smudge = effects::smudge(fields, source, section, line)?;
@@ -440,13 +460,21 @@ pub(super) fn compile(
     }
     let state_tint = extended::state_tint(fields, source, section, line, symbols)?;
     let light = extended::light(fields, source, section, line)?;
+    let flash = super::super::impact::flash(fields, source, section, line)?;
+    let trail = super::super::impact::trail(fields, source, section)?;
     let debris = extended::debris(fields, source, section, line, symbols)?;
-    if layer_name.is_some() && (state_tint.is_some() || light.is_some() || debris.is_some()) {
+    if layer_name.is_some()
+        && (state_tint.is_some()
+            || light.is_some()
+            || flash.is_some()
+            || trail.is_some()
+            || debris.is_some())
+    {
         return Err(error(
             source,
             section,
             line,
-            "Tint, Light and Debris require the primary Visual",
+            "Tint, Light, Flash, Trail and Debris require the primary Visual",
         ));
     }
     let primary_flag = |fields: &mut Fields, key: &str, default: bool| -> Result<bool, IniError> {
@@ -470,6 +498,51 @@ pub(super) fn compile(
     } else {
         (true, false)
     };
+    let writes_depth = primary.map_or_else(
+        || {
+            rules.templates()[index].locomotor.is_none()
+                || matches!(depth_mode, ShpDepthMode::Building(_))
+        },
+        |def| def.writes_depth,
+    );
+    let depth_parameter = |fields: &mut Fields, key: &str, default: i32, min: i32, max: i32| {
+        let Some((at, value)) = fields.remove(key) else {
+            return Ok(default);
+        };
+        let value = value
+            .parse::<i32>()
+            .map_err(|_| error(source, section, at, format!("invalid {key}")))?;
+        if !(min..=max).contains(&value) {
+            return Err(error(
+                source,
+                section,
+                at,
+                format!("{key} must be between {min} and {max}"),
+            ));
+        }
+        Ok(value)
+    };
+    let slope_depth_bias = depth_parameter(
+        fields,
+        "SlopeDepthBias",
+        primary.map_or(1, |p| p.slope_depth_bias),
+        -256,
+        256,
+    )?;
+    let cliff_depth_bias = depth_parameter(
+        fields,
+        "CliffDepthBias",
+        primary.map_or(1, |p| p.cliff_depth_bias),
+        -256,
+        256,
+    )?;
+    let cliff_depth_height = depth_parameter(
+        fields,
+        "CliffDepthHeight",
+        primary.map_or(4, |p| i32::from(p.cliff_depth_height)),
+        1,
+        i32::from(i16::MAX),
+    )? as i16;
     let visual = VisualDef {
         y_sort: 0,
         template_id: template.0,
@@ -488,6 +561,10 @@ pub(super) fn compile(
         voxel_pose,
         anchor,
         depth_mode,
+        writes_depth,
+        slope_depth_bias,
+        cliff_depth_bias,
+        cliff_depth_height,
         body_half,
         depth_bias,
         shadow,
@@ -505,6 +582,8 @@ pub(super) fn compile(
         cloak_fade,
         state_tint,
         light,
+        flash,
+        trail,
         debris,
         moving: animation.moving,
         fire: animation.fire,

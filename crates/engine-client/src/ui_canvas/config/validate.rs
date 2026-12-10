@@ -163,6 +163,18 @@ pub(super) fn run(
                 ));
             }
         }
+        if let Widget::CounterBar(bar) = &node.widget
+            && bar
+                .end_at_grid
+                .is_some_and(|grid| !target_type(grid, false, config))
+        {
+            return Err(fail(
+                source,
+                section,
+                *line,
+                "EndAtGrid must reference SlotGrid",
+            ));
+        }
     }
     let mut marks = vec![0u8; config.nodes.len()];
     let mut longest = vec![0usize; config.nodes.len()];
@@ -220,6 +232,7 @@ pub(super) fn run(
                     Action::ScrollSlotGrid { grid, .. } => Some(*grid),
                     _ => None,
                 },
+                Widget::CounterBar(bar) => bar.end_at_grid,
                 _ => None,
             };
             if node

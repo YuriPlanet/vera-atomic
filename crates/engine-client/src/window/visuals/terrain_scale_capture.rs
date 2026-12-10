@@ -193,6 +193,37 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
     let before_repeat = profile(&a, false);
     let water_only = profile(&a, true);
     let smudges_only = profile(&b, false);
+    let mut lit_terrain = StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
+    let lighting = crate::lighting::Lighting {
+        rgb: [1.0, 0.8, 0.68],
+        ..Default::default()
+    };
+    lit_terrain.relight(&terrain, lighting, &crate::lighting::LightGrid::default());
+    let mut lit_sprites = baseline.sprites.clone();
+    for item in &mut lit_sprites.instances {
+        item.lighting = [1.0, 0.8, 0.68, 1.0];
+    }
+    let lit_geo = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &lit_terrain,
+        (&frame, &[], &lit_sprites),
+        &selected,
+        None,
+        &[],
+    );
+    let colored = pollster::block_on(crate::gpu::profile_offscreen_cycle(
+        &camera,
+        &lit_terrain,
+        &lit_geo,
+        SAMPLES,
+        false,
+    ))
+    .unwrap();
+    assert_ne!(
+        before.rgba, colored.rgba,
+        "colored lighting must affect the frame"
+    );
     assert_ne!(
         before.rgba, after.rgba,
         "enabled visual paths must affect pixels"
@@ -206,6 +237,7 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
         ("disabled-a2", 0, before_repeat),
         ("cycling-only", 0, water_only),
         ("smudges-only", MARKS, smudges_only),
+        ("colored-lighting", 0, colored),
     ] {
         assert_eq!(result.adapter_name, adapter);
         assert_eq!(result.backend, backend);

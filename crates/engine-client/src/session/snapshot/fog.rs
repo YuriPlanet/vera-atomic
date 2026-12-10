@@ -10,7 +10,7 @@ use engine_render_proto::{
     fx::{Cue, CueKind, Point, Pose},
 };
 use engine_sim::HouseId;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn invalid_view(host: &SessionHost, observer: HouseId) -> Option<FogView> {
     let bounds = host.map().playable_bounds()?;
@@ -88,12 +88,15 @@ pub(super) fn retain_cues(
     if cues.is_empty() {
         return;
     }
-    let current: BTreeSet<_> = entities.iter().map(|entity| entity.handle).collect();
-    let old: BTreeSet<_> = previous
+    let current: BTreeMap<_, _> = entities
+        .iter()
+        .map(|entity| (entity.handle, entity))
+        .collect();
+    let old: BTreeMap<_, _> = previous
         .into_iter()
         .flat_map(|frame| &frame.entities)
         .filter(|entity| allow_old(entity))
-        .map(|entity| entity.handle)
+        .map(|entity| (entity.handle, entity))
         .collect();
     let destroyed: BTreeSet<_> = cues
         .iter()
@@ -102,11 +105,11 @@ pub(super) fn retain_cues(
                 entity,
                 pose: Some(pose),
                 ..
-            } if old.contains(&entity) && pose_visible(view, pose) => Some(entity),
+            } if old.contains_key(&entity) && pose_visible(view, pose) => Some(entity),
             _ => None,
         })
         .collect();
-    let known = |id: Handle| current.contains(&id) || destroyed.contains(&id);
+    let known = |id: Handle| current.contains_key(&id) || destroyed.contains(&id);
     let target_known = |target: Option<Handle>| target.is_none_or(known);
     let launched: BTreeSet<_> = cues
         .iter()
@@ -165,7 +168,48 @@ pub(super) fn retain_cues(
             ..
         } => known(entity) && known(factory) && pose_visible(view, pose),
         CueKind::BlueprintPlaced { entity, pose, .. } => known(entity) && pose_visible(view, pose),
+        CueKind::EntityTransformed {
+            old_entity,
+            old_template,
+            old_pose,
+            new_entity,
+            new_template,
+            new_pose,
+        } => {
+            let target = current
+                .get(&new_entity)
+                .filter(|entity| entity.template_id == new_template);
+            let source = old_entity
+                .and_then(|id| old.get(&id))
+                .filter(|entity| entity.template_id == old_template);
+            target.is_some()
+                && source.is_some()
+                && old_pose.is_some_and(|old_pose| {
+                    previous.is_some_and(|frame| {
+                        if frame.observer != Some(view.observer)
+                            || frame.frame.checked_add(1) != Some(cue.frame)
+                        {
+                            return false;
+                        }
+                        frame.fog.as_ref().is_some_and(|old_view| {
+                            old_view.observer == view.observer && pose_visible(old_view, old_pose)
+                        }) && pose_visible(view, old_pose)
+                            && pose_visible(view, new_pose)
+                    })
+                })
+        }
     });
+    for cue in cues {
+        if let CueKind::EntityTransformed {
+            old_entity,
+            old_pose,
+            ..
+        } = &mut cue.kind
+        {
+            *old_entity = None;
+            *old_pose = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -311,6 +355,86 @@ mod tests {
         assert_eq!(
             cues.iter().map(|cue| cue.sequence).collect::<Vec<_>>(),
             [0, 3, 4]
+        );
+    }
+
+    #[test]
+    fn transform_requires_prior_source_proof_and_visible_enemy_endpoints() {
+        let view = FogView {
+            observer: 0,
+            allied_houses: 1,
+            mode: FogMode::ShroudAndFog,
+            min: [0, 0],
+            width: 3,
+            height: 1,
+            cells: vec![2, 2, 0].into(),
+        };
+        let mut enemy = entity(3);
+        enemy.house = 1;
+        enemy.template_id = 4;
+        let mut own = entity(4);
+        own.template_id = 4;
+        let mut target = entity(2);
+        target.house = 1;
+        target.template_id = 5;
+        let mut transferred = entity(5);
+        transferred.template_id = 5;
+        let old = RenderFramePacket {
+            observer: Some(0),
+            frame: 1,
+            fog: Some(view.clone()),
+            entities: vec![enemy, own],
+            ..Default::default()
+        };
+        let transform = |sequence, source, old_template, old_x, dest, new_x| {
+            cue(
+                sequence,
+                CueKind::EntityTransformed {
+                    old_entity: Some(Handle(source)),
+                    old_template,
+                    old_pose: Some(pose(old_x)),
+                    new_entity: Handle(dest),
+                    new_template: 5,
+                    new_pose: pose(new_x),
+                },
+            )
+        };
+        let mut cues = vec![
+            transform(0, 3, 4, 0, 2, 1),
+            transform(1, 3, 4, 2, 2, 1),
+            transform(2, 9, 4, 2, 5, 1),
+            transform(3, 4, 4, 2, 5, 1),
+            transform(4, 3, 4, 2, 5, 1),
+            transform(5, 3, 99, 0, 2, 1),
+            transform(6, 4, 4, 0, 5, 1),
+        ];
+        retain_cues(&mut cues, &[target, transferred], Some(&old), &view, |_| {
+            true
+        });
+        assert_eq!(
+            cues.iter().map(|cue| cue.sequence).collect::<Vec<_>>(),
+            [0, 6]
+        );
+        assert!(cues.iter().all(|cue| matches!(
+            cue.kind,
+            CueKind::EntityTransformed {
+                old_entity: None,
+                old_pose: None,
+                ..
+            }
+        )));
+        let mut wrong_observer = old.clone();
+        wrong_observer.observer = Some(1);
+        let mut cues = vec![transform(0, 3, 4, 0, 2, 1)];
+        retain_cues(&mut cues, &[target], Some(&wrong_observer), &view, |_| true);
+        assert!(cues.is_empty());
+        let mut hidden = vec![transform(0, 3, 4, 0, 2, 1)];
+        retain_cues(&mut hidden, &[target], Some(&old), &view, |entity| {
+            entity.house == 0
+        });
+        assert!(
+            hidden.is_empty(),
+            "hidden source template must not be exposed"
         );
     }
 }

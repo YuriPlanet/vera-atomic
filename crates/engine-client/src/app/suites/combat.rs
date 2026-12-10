@@ -477,6 +477,7 @@ mod tests {
                     PresentationEvent::ProjectileArrived { .. } => arrived = true,
                     PresentationEvent::DamageApplied { .. } => damaged = true,
                     PresentationEvent::EntityDestroyed { .. }
+                    | PresentationEvent::EntityTransformed { .. }
                     | PresentationEvent::UnitProduced { .. }
                     | PresentationEvent::BlueprintPlaced { .. } => {}
                 }

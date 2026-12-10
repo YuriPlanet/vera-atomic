@@ -7,6 +7,8 @@ use engine_render_proto::{Entity, Handle, Layer};
 use engine_schema::compile_ini;
 use std::{collections::BTreeMap, sync::Arc};
 
+#[cfg(feature = "window")]
+mod beam;
 mod building_depth;
 mod building_p2;
 mod config;

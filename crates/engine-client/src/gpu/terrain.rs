@@ -57,7 +57,7 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
         }
       }
     }
-    out.color = vec4<f32>(out.color.rgb * v.lighting.rgb * v.lighting.a, out.color.a);
+    out.color = vec4<f32>(world_light(out.color.rgb, v.lighting.rgb * v.lighting.a), out.color.a);
     if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(v.fog_owner))) == 0u) {
         out.color = vec4<f32>(fog_uniform.color_opacity.rgb, out.color.a);
     } else {
@@ -329,7 +329,9 @@ impl TexturedTerrain {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("textured terrain"),
-            source: wgpu::ShaderSource::Wgsl(format!("{SHADER}{}", super::fog::SHADER).into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{SHADER}{}{}", super::fog::SHADER, super::light::SHADER).into(),
+            ),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("textured terrain"),

@@ -316,6 +316,7 @@ fn topology_operations_have_explicit_encodings() {
         ActorSelector::Self_,
         TemplateId(258),
         TransformInherit::LIFE_RATIO,
+        (0, 0),
     )
     .encode(&mut bytes);
     EffectOp::RecordOwner(ActorSelector::Self_).encode(&mut bytes);
@@ -324,8 +325,8 @@ fn topology_operations_have_explicit_encodings() {
     assert_eq!(
         bytes,
         [
-            37, 38, 49, 0, 1, 50, 0, 51, 5, 6, 52, 5, 53, 0, 54, 0, 2, 1, 0, 0, 1, 0, 55, 0, 56, 1,
-            3, 57, 1
+            37, 38, 49, 0, 1, 50, 0, 51, 5, 6, 52, 5, 53, 0, 54, 0, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 55, 0, 56, 1, 3, 57, 1
         ]
     );
     bytes.clear();

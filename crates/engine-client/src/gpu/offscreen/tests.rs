@@ -185,6 +185,7 @@ fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
                 primary: true,
                 pickable: true,
                 pick_through: false,
+                depth_offset: 0.0,
             }],
         };
         let camera = Camera {
@@ -253,6 +254,7 @@ fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
                 primary: true,
                 pickable: true,
                 pick_through: false,
+                depth_offset: 0.0,
             }
         };
     let render = |scene: &SpriteScene| {
@@ -303,7 +305,7 @@ fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
     assert_eq!(profile.rgba, pixels);
     assert_eq!(profile.draw_calls.opaque_sprites, 1);
     assert_eq!(profile.draw_calls.transparent_sprites, 1);
-    assert_eq!(profile.world_upload_bytes, 2 * 72);
+    assert_eq!(profile.world_upload_bytes, 2 * 84);
     let at = |x: usize| &pixels[(10 * 20 + x) * 4..(10 * 20 + x) * 4 + 4];
     assert!(at(10)[0] > 50 && at(10)[2] > 50);
     assert_eq!(at(11), [255, 0, 0, 255]);
@@ -380,6 +382,7 @@ fn surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
                 primary: true,
                 pickable: true,
                 pick_through: false,
+                depth_offset: 0.0,
                 frame: Arc::new(SpriteFrame::new(
                     1,
                     1,

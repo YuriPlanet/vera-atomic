@@ -7,7 +7,7 @@ use engine_render_proto::{
     fx::{Cue, CueKind},
 };
 use engine_sim::{HouseId, UiObservationError};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::SessionHost;
 use crate::presentation::{AudioRule, audio_triggers};
@@ -81,13 +81,38 @@ impl SessionHost {
             }
             frame.transient_fx.audio_triggers.clear();
         } else if !frame.transient_fx.cues.is_empty()
-            && self
+            && (frame
+                .transient_fx
+                .cues
+                .iter()
+                .any(|cue| matches!(cue.kind, CueKind::EntityTransformed { .. }))
+                || self
+                    .rules
+                    .templates()
+                    .iter()
+                    .any(|def| def.visibility_hidden_tag.is_some()))
+        {
+            let previous = previous.filter(|old| {
+                old.observer == Some(observer.0) && old.frame.checked_add(1) == Some(frame.frame)
+            });
+            let allow_old = |entity: &Entity| {
+                self.rules
+                    .templates()
+                    .get(entity.template_id as usize)
+                    .is_some_and(|def| def.visibility_hidden_tag.is_none())
+            };
+            let transforms_only = !self
                 .rules
                 .templates()
                 .iter()
-                .any(|def| def.visibility_hidden_tag.is_some())
-        {
-            retain_observed_cues(&mut frame.transient_fx.cues, &frame.entities, previous);
+                .any(|def| def.visibility_hidden_tag.is_some());
+            retain_observed_cues(
+                &mut frame.transient_fx.cues,
+                &frame.entities,
+                previous,
+                transforms_only,
+                allow_old,
+            );
         }
     }
 
@@ -300,56 +325,182 @@ fn retain_observed_cues(
     cues: &mut Vec<Cue>,
     entities: &[Entity],
     previous: Option<&RenderFramePacket>,
+    transforms_only: bool,
+    allow_old: impl Fn(&Entity) -> bool,
 ) {
-    let visible: BTreeSet<_> = entities.iter().map(|entity| entity.handle).collect();
-    let previous: BTreeSet<_> = previous
+    let visible: BTreeMap<_, _> = entities
+        .iter()
+        .map(|entity| (entity.handle, entity))
+        .collect();
+    let previous_handles: BTreeMap<_, _> = previous
         .into_iter()
         .flat_map(|frame| &frame.entities)
-        .map(|entity| entity.handle)
+        .map(|entity| (entity.handle, entity))
         .collect();
     let launched: BTreeSet<_> = cues
         .iter()
         .filter_map(|cue| match cue.kind {
             CueKind::ProjectileLaunched {
                 projectile, source, ..
-            } if visible.contains(&source) => Some(projectile),
+            } if visible.contains_key(&source) => Some(projectile),
             _ => None,
         })
         .collect();
     let destroyed: BTreeSet<_> = cues
         .iter()
         .filter_map(|cue| match cue.kind {
-            CueKind::EntityDestroyed { entity, .. } if previous.contains(&entity) => Some(entity),
+            CueKind::EntityDestroyed { entity, .. } if previous_handles.contains_key(&entity) => {
+                Some(entity)
+            }
             _ => None,
         })
         .collect();
-    cues.retain(|cue| match cue.kind {
-        CueKind::WeaponFired { source, .. } | CueKind::ProjectileLaunched { source, .. } => {
-            visible.contains(&source)
+    cues.retain(|cue| {
+        if transforms_only && !matches!(cue.kind, CueKind::EntityTransformed { .. }) {
+            return true;
         }
-        CueKind::ProjectileArrived {
-            projectile, target, ..
-        } => {
-            previous.contains(&projectile)
-                || launched.contains(&projectile)
-                || target
-                    .is_some_and(|target| visible.contains(&target) || destroyed.contains(&target))
-        }
-        CueKind::EntityDestroyed { entity, .. } => {
-            destroyed.contains(&entity) || visible.contains(&entity)
-        }
-        CueKind::DamageApplied { entity, .. } => {
-            visible.contains(&entity) || destroyed.contains(&entity)
-        }
-        CueKind::UnitProduced { entity, .. } | CueKind::BlueprintPlaced { entity, .. } => {
-            visible.contains(&entity)
+        match cue.kind {
+            CueKind::WeaponFired { source, .. } | CueKind::ProjectileLaunched { source, .. } => {
+                visible.contains_key(&source)
+            }
+            CueKind::ProjectileArrived {
+                projectile, target, ..
+            } => {
+                previous_handles.contains_key(&projectile)
+                    || launched.contains(&projectile)
+                    || target.is_some_and(|target| {
+                        visible.contains_key(&target) || destroyed.contains(&target)
+                    })
+            }
+            CueKind::EntityDestroyed { entity, .. } => {
+                destroyed.contains(&entity) || visible.contains_key(&entity)
+            }
+            CueKind::DamageApplied { entity, .. } => {
+                visible.contains_key(&entity) || destroyed.contains(&entity)
+            }
+            CueKind::UnitProduced { entity, .. } | CueKind::BlueprintPlaced { entity, .. } => {
+                visible.contains_key(&entity)
+            }
+            CueKind::EntityTransformed {
+                old_entity,
+                old_template,
+                new_entity,
+                new_template,
+                ..
+            } => {
+                visible
+                    .get(&new_entity)
+                    .is_some_and(|entity| entity.template_id == new_template)
+                    && old_entity
+                        .and_then(|id| previous_handles.get(&id))
+                        .is_some_and(|entity| {
+                            entity.template_id == old_template && allow_old(entity)
+                        })
+            }
         }
     });
+    for (sequence, cue) in cues.iter_mut().enumerate() {
+        cue.sequence = sequence as u32;
+        if let CueKind::EntityTransformed {
+            old_entity,
+            old_pose,
+            ..
+        } = &mut cue.kind
+        {
+            *old_entity = None;
+            *old_pose = None;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_fog_transform_still_requires_authorized_previous_source() {
+        use engine_render_proto::fx::{Point, Pose};
+        let actor = |handle, house, template_id| Entity {
+            handle: Handle(handle),
+            x: 0,
+            y: 0,
+            z: 0,
+            layer: Layer::Ground,
+            surface_id: 0,
+            facing: 0,
+            house,
+            template_id,
+            blueprint_pending: false,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
+        };
+        let old = actor(1, 1, 4);
+        let target = actor(2, 0, 5);
+        let previous = RenderFramePacket {
+            observer: Some(0),
+            frame: 1,
+            entities: vec![old],
+            ..Default::default()
+        };
+        let pose = Pose {
+            position: Point { x: 0, y: 0, z: 0 },
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        let transform = Cue {
+            frame: 2,
+            sequence: 0,
+            kind: CueKind::EntityTransformed {
+                old_entity: Some(old.handle),
+                old_template: 4,
+                old_pose: Some(pose),
+                new_entity: target.handle,
+                new_template: 5,
+                new_pose: pose,
+            },
+        };
+        let mut cues = vec![transform];
+        retain_observed_cues(&mut cues, &[target], Some(&previous), true, |_| false);
+        assert!(
+            cues.is_empty(),
+            "target transferred to observer cannot authorize a hidden source"
+        );
+        let mut cues = vec![transform];
+        retain_observed_cues(&mut cues, &[target], None, true, |_| true);
+        assert!(
+            cues.is_empty(),
+            "a current target cannot prove an unseen former source"
+        );
+        let other = Cue {
+            frame: 2,
+            sequence: 1,
+            kind: CueKind::BlueprintPlaced {
+                entity: target.handle,
+                template: 5,
+                pose,
+            },
+        };
+        let mut cues = vec![transform, other];
+        retain_observed_cues(&mut cues, &[target], None, true, |_| true);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(
+            cues[0].sequence, 0,
+            "filtered frames must remain valid for the cue handoff"
+        );
+        assert!(matches!(cues[0].kind, CueKind::BlueprintPlaced { .. }));
+        let mut cues = vec![transform];
+        retain_observed_cues(&mut cues, &[target], Some(&previous), true, |_| true);
+        assert_eq!(cues.len(), 1);
+        assert!(matches!(
+            cues[0].kind,
+            CueKind::EntityTransformed {
+                old_entity: None,
+                old_pose: None,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn aim_intents_only_expose_visible_generations() {
@@ -454,10 +605,10 @@ mod tests {
                 },
             },
         ];
-        retain_observed_cues(&mut cues, &[], Some(&previous));
+        retain_observed_cues(&mut cues, &[], Some(&previous), false, |_| true);
         assert_eq!(
             cues.iter().map(|cue| cue.sequence).collect::<Vec<_>>(),
-            [2, 3]
+            [0, 1]
         );
     }
 

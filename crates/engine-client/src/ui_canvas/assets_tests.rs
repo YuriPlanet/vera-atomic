@@ -167,6 +167,44 @@ fn horizontal_tiles_keep_native_scale_and_clip_last_piece() {
 }
 
 #[test]
+fn split_stretch_keeps_left_pixels_and_stretches_only_the_right_half() {
+    let source = Source {
+        reads: Cell::new(0),
+    };
+    let mut cache = CanvasAssets::default();
+    let mut spec = spec(ImageMode::SplitStretchX);
+    spec.insets = [1, 0, 1, 0];
+    cache.preload_image(&source, &spec);
+    let wide = [0.0, 0.0, 6.0, 3.0];
+    let draws = cache.draw(&spec, None, wide, wide, 1.0);
+    assert!(
+        matches!(&draws[..], [SidebarDraw::Texture { rect: a, clip, .. }, SidebarDraw::Texture { rect: b, .. }] if *a == [0.0, 0.0, 1.0, 3.0] && *b == [1.0, 0.0, 5.0, 3.0] && *clip == [0.0, 0.0, 5.0, 3.0])
+    );
+    let small = [0.0, 0.0, 4.0, 3.0];
+    let draws = cache.draw(&spec, None, small, small, 1.0);
+    assert!(
+        matches!(&draws[..], [SidebarDraw::Texture { rect, clip, .. }] if *rect == [0.0, 0.0, 3.0, 3.0] && *clip == [0.0, 0.0, 3.0, 3.0])
+    );
+}
+
+#[test]
+fn inset_tiling_clips_its_last_piece_before_the_end_cap() {
+    let source = Source {
+        reads: Cell::new(0),
+    };
+    let mut cache = CanvasAssets::default();
+    let mut spec = spec(ImageMode::TileXInset);
+    spec.insets = [0, 0, 1, 0];
+    cache.preload_image(&source, &spec);
+    let area = [0.0, 0.0, 8.0, 3.0];
+    let draws = cache.draw(&spec, None, area, area, 1.0);
+    assert_eq!(draws.len(), 3);
+    assert!(
+        matches!(&draws[2], SidebarDraw::Texture { rect, clip, .. } if *rect == [6.0, 0.0, 9.0, 3.0] && *clip == [0.0, 0.0, 7.0, 3.0])
+    );
+}
+
+#[test]
 fn tint_preserves_transparency_and_caches_a_distinct_mask() {
     let source = Source {
         reads: Cell::new(0),

@@ -312,73 +312,92 @@ pub(super) fn canvas_draws(
                 );
             }
             Widget::CounterBar(bar) => {
-                let ratio = match &bar.value {
-                    BarValue::SupplyDemand { supply, demand } => counter(context.host, supply.id)
-                        .zip(counter(context.host, demand.id))
-                        .map(|(s, d)| supply_demand_ratio(s, d)),
-                    BarValue::CounterMax { counter: id, max } => {
-                        counter(context.host, id.id).map(|v| v.max(0) as f32 / *max as f32)
-                    }
-                }
-                .unwrap_or(0.0)
-                .clamp(0.0, 1.0);
-                if budget.take(1) == 1 {
-                    out.push(SidebarDraw::Rect {
-                        rect: area,
-                        color: [0.08, 0.10, 0.09, 1.0],
-                    });
-                }
-                let segments = usize::from(bar.segments.max(1));
-                let filled = if segments == 1 {
-                    usize::from(ratio > 0.0)
+                if bar.segment_style.is_some() {
+                    let values = match &bar.value {
+                        BarValue::SupplyDemand { supply, demand } => {
+                            counter(context.host, supply.id).zip(counter(context.host, demand.id))
+                        }
+                        _ => None,
+                    };
+                    out.extend(super::power_bar::draw(
+                        bar,
+                        placed,
+                        context.layout,
+                        assets,
+                        budget,
+                        values,
+                    ));
                 } else {
-                    (ratio * segments as f32).ceil() as usize
-                };
-                for index in 0..filled.min(segments) {
-                    if budget.remaining() == 0 {
-                        budget.take(1);
-                        break;
-                    }
-                    let mut fill = placed.rect;
-                    match bar.orientation {
-                        Orientation::Horizontal => {
-                            let pitch = (placed.rect[2] - placed.rect[0]) / segments as f32;
-                            fill[0] += pitch * index as f32;
-                            fill[2] = fill[0] + pitch * if segments == 1 { ratio } else { 1.0 };
+                    let ratio = match &bar.value {
+                        BarValue::SupplyDemand { supply, demand } => {
+                            counter(context.host, supply.id)
+                                .zip(counter(context.host, demand.id))
+                                .map(|(s, d)| supply_demand_ratio(s, d))
                         }
-                        Orientation::Vertical => {
-                            let natural = (bar.tile_height as f32 * scale).max(1.0);
-                            let pitch = if segments == 1 {
-                                placed.rect[3] - placed.rect[1]
-                            } else {
-                                natural.min((placed.rect[3] - placed.rect[1]) / segments as f32)
-                            };
-                            fill[3] -= pitch * index as f32;
-                            fill[1] = fill[3] - pitch * if segments == 1 { ratio } else { 1.0 };
+                        BarValue::CounterMax { counter: id, max } => {
+                            counter(context.host, id.id).map(|v| v.max(0) as f32 / *max as f32)
                         }
                     }
-                    if let Some(spec) = &bar.image {
-                        let image =
-                            assets.draw_budgeted(spec, None, fill, placed.clip, scale, budget);
-                        if image.is_empty() {
-                            if let Some(fill) = visible_rect(fill, placed.clip)
-                                && budget.take(1) == 1
-                            {
-                                out.push(SidebarDraw::Rect {
-                                    rect: fill,
-                                    color: [0.25, 0.8, 0.35, 1.0],
-                                });
-                            }
-                        } else {
-                            out.extend(image);
-                        }
-                    } else if let Some(fill) = visible_rect(fill, placed.clip)
-                        && budget.take(1) == 1
-                    {
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                    if budget.take(1) == 1 {
                         out.push(SidebarDraw::Rect {
-                            rect: fill,
-                            color: [0.25, 0.8, 0.35, 1.0],
+                            rect: area,
+                            color: [0.08, 0.10, 0.09, 1.0],
                         });
+                    }
+                    let segments = usize::from(bar.segments.max(1));
+                    let filled = if segments == 1 {
+                        usize::from(ratio > 0.0)
+                    } else {
+                        (ratio * segments as f32).ceil() as usize
+                    };
+                    for index in 0..filled.min(segments) {
+                        if budget.remaining() == 0 {
+                            budget.take(1);
+                            break;
+                        }
+                        let mut fill = placed.rect;
+                        match bar.orientation {
+                            Orientation::Horizontal => {
+                                let pitch = (placed.rect[2] - placed.rect[0]) / segments as f32;
+                                fill[0] += pitch * index as f32;
+                                fill[2] = fill[0] + pitch * if segments == 1 { ratio } else { 1.0 };
+                            }
+                            Orientation::Vertical => {
+                                let natural = (bar.tile_height as f32 * scale).max(1.0);
+                                let pitch = if segments == 1 {
+                                    placed.rect[3] - placed.rect[1]
+                                } else {
+                                    natural.min((placed.rect[3] - placed.rect[1]) / segments as f32)
+                                };
+                                fill[3] -= pitch * index as f32;
+                                fill[1] = fill[3] - pitch * if segments == 1 { ratio } else { 1.0 };
+                            }
+                        }
+                        if let Some(spec) = &bar.image {
+                            let image =
+                                assets.draw_budgeted(spec, None, fill, placed.clip, scale, budget);
+                            if image.is_empty() {
+                                if let Some(fill) = visible_rect(fill, placed.clip)
+                                    && budget.take(1) == 1
+                                {
+                                    out.push(SidebarDraw::Rect {
+                                        rect: fill,
+                                        color: [0.25, 0.8, 0.35, 1.0],
+                                    });
+                                }
+                            } else {
+                                out.extend(image);
+                            }
+                        } else if let Some(fill) = visible_rect(fill, placed.clip)
+                            && budget.take(1) == 1
+                        {
+                            out.push(SidebarDraw::Rect {
+                                rect: fill,
+                                color: [0.25, 0.8, 0.35, 1.0],
+                            });
+                        }
                     }
                 }
             }

@@ -348,16 +348,25 @@ impl CanvasAssets {
                     image,
                 }]
             }
-            ImageMode::TileX | ImageMode::TileY => self
+            ImageMode::TileX | ImageMode::TileXInset | ImageMode::TileY => self
                 .tile(
                     &key,
                     &image,
                     TilePlacement {
                         src: [0, 0, image.width, image.height],
-                        dst: rect,
+                        dst: if spec.mode == ImageMode::TileXInset {
+                            [
+                                rect[0],
+                                rect[1],
+                                (rect[2] - spec.insets[2] as f32 * pixel_scale).max(rect[0]),
+                                rect[3],
+                            ]
+                        } else {
+                            rect
+                        },
                         clip,
                         scale: pixel_scale,
-                        repeat: [spec.mode == ImageMode::TileX, spec.mode == ImageMode::TileY],
+                        repeat: [spec.mode != ImageMode::TileY, spec.mode == ImageMode::TileY],
                     },
                     budget,
                 )
@@ -387,6 +396,50 @@ impl CanvasAssets {
                         Vec::new()
                     }
                 }),
+            ImageMode::SplitStretchX => {
+                let split = spec.insets[0];
+                let end = (rect[2] - spec.insets[2] as f32 * pixel_scale).max(rect[0]);
+                let width = end - rect[0];
+                let native_width = image.width as f32 * pixel_scale;
+                let clip = intersect(clip, [rect[0], rect[1], end, rect[3]]);
+                if split == 0 || split >= image.width || width <= 0.0 {
+                    return Vec::new();
+                }
+                if width <= native_width {
+                    if budget.take(1) == 0 {
+                        return Vec::new();
+                    }
+                    return vec![SidebarDraw::Texture {
+                        rect: [
+                            rect[0],
+                            rect[1],
+                            rect[0] + native_width,
+                            rect[1] + image.height as f32 * pixel_scale,
+                        ],
+                        clip,
+                        image,
+                    }];
+                }
+                let Some(left) = self.slice(&key, &image, [0, 0, split, image.height]) else {
+                    return Vec::new();
+                };
+                let Some(right) = self.slice(&key, &image, [split, 0, image.width, image.height])
+                else {
+                    return Vec::new();
+                };
+                let middle = rect[0] + split as f32 * pixel_scale;
+                let bottom = rect[1] + image.height as f32 * pixel_scale;
+                let pieces = [
+                    ([rect[0], rect[1], middle, bottom], left),
+                    ([middle, rect[1], end, bottom], right),
+                ];
+                pieces
+                    .into_iter()
+                    .filter_map(|(rect, image)| {
+                        (budget.take(1) == 1).then_some(SidebarDraw::Texture { rect, clip, image })
+                    })
+                    .collect()
+            }
         }
     }
 

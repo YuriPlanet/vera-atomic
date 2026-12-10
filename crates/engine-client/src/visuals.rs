@@ -11,15 +11,18 @@ pub(crate) use config::VehicleMotionConfig;
 #[cfg(feature = "window")]
 pub(crate) use config::animations::{Mode as AnimationMode, Trigger as AnimationTrigger};
 #[cfg(feature = "window")]
+pub(crate) use config::beam::{BeamKind, BeamStyle};
+#[cfg(feature = "window")]
 pub(crate) use config::building::Playback;
 pub mod voxel;
 
 pub use crate::ini::IniError as VisualError;
 pub use assets::{AssetLimits, FogMask, ResolvedVisual, VisualAssets, VoxelOverrides};
 pub use config::{
-    CloakFade, DebrisStyle, EmitterMode, EmitterStyle, FogVisual, FrameLayout, Illumination,
-    LightStyle, OffsetFacing, ParticleStyle, Recoil, Remap, SmudgeStyle, StateTint,
-    TerrainAnimation, VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
+    CloakFade, DebrisStyle, EmitterMode, EmitterStyle, FlashPulse, FlashStyle, FogVisual,
+    FrameLayout, Illumination, LightStyle, OffsetFacing, ParticleStyle, Recoil, Remap, SmudgeStyle,
+    StateTint, TerrainAnimation, TrailStyle, VisualConfig, VisualDef, VisualKind, VisualLayer,
+    VisualPose,
 };
 
 #[cfg(test)]

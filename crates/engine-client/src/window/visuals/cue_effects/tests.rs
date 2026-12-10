@@ -431,10 +431,11 @@ fn authored_impact_and_configured_effects_survive_fallback_deduplication() {
     );
     assert_eq!(
         scene
-            .effects()
-            .iter()
-            .filter(|e| matches!(e.shape, Shape::Light { .. }))
-            .count(),
+            .impact_lights(&RenderFramePacket {
+                frame: 4,
+                ..Default::default()
+            })
+            .len(),
         1
     );
 }

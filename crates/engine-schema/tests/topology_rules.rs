@@ -37,7 +37,8 @@ fn typed_topology_fields_and_effects_are_preserved() {
             E::TransformEntity(
                 A::Self_,
                 TemplateId(0),
-                engine_schema::TransformInherit::LIFE_RATIO
+                engine_schema::TransformInherit::LIFE_RATIO,
+                (0, 0)
             ),
             E::RecordOwner(A::Self_),
             E::TransferOwner(A::Target, A::OwnerHouse),
@@ -62,7 +63,8 @@ fn typed_topology_fields_and_effects_are_preserved() {
         [E::TransformEntity(
             A::Self_,
             TemplateId(0),
-            engine_schema::TransformInherit::NONE
+            engine_schema::TransformInherit::NONE,
+            (0, 0)
         )]
     );
     let queue = compile("[QueueManager:Factory]\nRallyOffset=Offset(-64,64)\n").unwrap();
@@ -111,6 +113,11 @@ fn topology_configuration_rejects_invalid_boundaries() {
         "Eff_TransformEntity(Self,Missing)",
         "Eff_TransformEntity(Self,E,Inherit=Unknown)",
         "Eff_TransformEntity(Self,E,Inherit=HealthRatio,Inherit=HealthRatio)",
+        "Eff_TransformEntity(Self,E,Offset=1)",
+        "Eff_TransformEntity(Self,E,Offset=1,Inherit=HealthRatio)",
+        "Eff_TransformEntity(Self,E,Offset=512,0)",
+        "Eff_TransformEntity(Self,E,Offset=0,-512)",
+        "Eff_TransformEntity(Self,E,Offset=1,1,Offset=2,2)",
         "Eff_EnterContainer(Self,Unknown)",
     ] {
         assert!(
@@ -120,5 +127,30 @@ fn topology_configuration_rejects_invalid_boundaries() {
             .is_err(),
             "{op}"
         );
+    }
+}
+
+#[test]
+fn transform_offset_is_order_independent_and_survives_rules_pack() {
+    for options in [
+        "Inherit=HealthRatio,Offset=-1,1",
+        "Offset=-1,1,Inherit=HealthRatio",
+    ] {
+        let compiled = compile(&format!("[Entity:E]\n[Event:T]\nEvent=OnSpawn\nEffect=Eff_TransformEntity(Self,E,{options}),Eff_RecordOwner(Self)\n")).unwrap();
+        let expected = E::TransformEntity(
+            A::Self_,
+            TemplateId(0),
+            engine_schema::TransformInherit::LIFE_RATIO,
+            (-1, 1),
+        );
+        assert_eq!(compiled.rules.events[0].effects[0], expected);
+        let bytes = engine_schema::vrules::export_runtime_rules(
+            &compiled,
+            engine_schema::vrules::StripMode::All,
+        )
+        .unwrap();
+        let decoded = engine_schema::vrules::read_runtime_rules(&bytes).unwrap();
+        assert_eq!(decoded.rules.events[0].effects[0], expected);
+        assert_eq!(decoded.rules.events[0].effects[1], E::RecordOwner(A::Self_));
     }
 }

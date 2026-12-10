@@ -4,6 +4,7 @@
 //! Client-owned sprite images and world-space instances.
 use engine_render_proto::Handle;
 use std::sync::Arc;
+pub(crate) mod depth;
 mod fog;
 pub use fog::apply_fog_fade;
 #[cfg(feature = "app")]
@@ -48,6 +49,8 @@ pub(crate) enum SpriteBlend {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpriteFrame {
     sort_adjust: i32,
+    vertical_depth: bool,
+    writes_depth: bool,
     pub width: u32,
     pub height: u32,
     /// Image origin in pixels relative to the projected entity anchor.
@@ -57,6 +60,9 @@ pub struct SpriteFrame {
     /// Local camera depth in pixels. Larger values are closer to the viewer.
     pub(crate) depth: Vec<f32>,
     depth_range: [f32; 2],
+    /// Opaque horizontal bounds and minimum local depth, one per source row.
+    #[cfg(all(feature = "app", feature = "window"))]
+    pub(crate) support_rows: Vec<Option<(u32, u32, f32)>>,
     transparent: bool,
     blend: SpriteBlend,
 }
@@ -82,6 +88,8 @@ impl SpriteFrame {
         }
         Self {
             sort_adjust: 0,
+            vertical_depth: false,
+            writes_depth: true,
             width,
             height,
             offset_x,
@@ -89,6 +97,8 @@ impl SpriteFrame {
             rgba,
             depth,
             depth_range,
+            #[cfg(all(feature = "app", feature = "window"))]
+            support_rows: Vec::new(),
             transparent,
             blend: SpriteBlend::Color,
         }
@@ -128,6 +138,42 @@ impl SpriteFrame {
         &self.rgba
     }
 
+    pub(crate) fn with_world_depth(mut self, vertical: bool, writes: bool) -> Self {
+        self.vertical_depth = vertical;
+        self.writes_depth = writes;
+        #[cfg(all(feature = "app", feature = "window"))]
+        if !writes && self.valid() {
+            self.support_rows = vec![None; self.height as usize];
+            for (index, (&local, pixel)) in self
+                .depth
+                .iter()
+                .zip(self.rgba.as_chunks::<4>().0.iter())
+                .enumerate()
+            {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let row = index / self.width as usize;
+                let column = (index % self.width as usize) as u32;
+                match &mut self.support_rows[row] {
+                    Some((start, end, min)) => {
+                        *start = (*start).min(column);
+                        *end = (*end).max(column + 1);
+                        *min = f32::min(*min, local);
+                    }
+                    entry @ None => *entry = Some((column, column + 1, local)),
+                }
+            }
+        }
+        self
+    }
+
+    pub(crate) fn vertical_depth(&self) -> bool {
+        self.vertical_depth
+    }
+    pub(crate) fn writes_depth(&self) -> bool {
+        self.writes_depth
+    }
     pub(crate) fn with_sort_adjust(mut self, value: i32) -> Self {
         self.sort_adjust = value;
         self
@@ -178,6 +224,8 @@ pub struct SpriteInstance {
     pub pickable: bool,
     /// Ground decoration is ignored by entity picking.
     pub pick_through: bool,
+    /// Presentation-only depth adjustment for mobile artwork.
+    pub depth_offset: f32,
 }
 
 impl SpriteInstance {
@@ -202,6 +250,7 @@ pub fn pick(
 ) -> Option<Handle> {
     let point = camera.world(screen);
     let depth_mode = terrain.depth_mode();
+    let references = depth::References::new(scene);
     let ground = terrain
         .visible_depth(camera, screen)
         .unwrap_or(f32::NEG_INFINITY);
@@ -223,19 +272,24 @@ pub fn pick(
         if item.frame.rgba.get(pixel * 4 + 3).copied().unwrap_or(0) == 0 {
             return None;
         }
-        let depth = depth_mode.at(item.position) + item.frame.depth.get(pixel).copied()?;
+        let depth = depth_mode.at(item.position)
+            + item.depth_offset
+            + item.frame.depth.get(pixel).copied()?
+            + depth::correction(item, y as usize, references.bottom(item));
         if !depth.is_finite() {
             return None;
         }
         (depth >= ground).then_some((depth, index))
     };
-    // Opaque pixels write depth; ties follow original submission order.
+    // Static opaque pixels write depth; ties follow original submission order.
     let opaque = scene
         .instances
         .iter()
         .enumerate()
         .filter_map(candidate)
-        .filter(|(_, index)| !scene.instances[*index].transparent())
+        .filter(|(_, index)| {
+            !scene.instances[*index].transparent() && scene.instances[*index].frame.writes_depth()
+        })
         .max_by(|a, b| {
             if a.0 == b.0 {
                 scene.instances[a.1]
@@ -248,22 +302,22 @@ pub fn pick(
             }
         });
     let threshold = opaque.as_ref().map_or(ground, |item| item.0);
-    // Transparent pixels test against opaque depth without updating it, then
+    // Mobile and transparent pixels test against static depth without updating it, then
     // blend in anchor-depth and original-index order.
     let transparent = scene
         .instances
         .iter()
         .enumerate()
         .filter_map(candidate)
-        .filter(|(depth, index)| scene.instances[*index].transparent() && *depth >= threshold)
+        .filter(|(depth, index)| {
+            (scene.instances[*index].transparent() || !scene.instances[*index].frame.writes_depth())
+                && *depth >= threshold
+        })
         .max_by(|a, b| {
-            (depth_mode.at(scene.instances[a.1].position)
-                + scene.instances[a.1].frame.sort_adjust())
-            .total_cmp(
-                &(depth_mode.at(scene.instances[b.1].position)
-                    + scene.instances[b.1].frame.sort_adjust()),
-            )
-            .then(a.1.cmp(&b.1))
+            references
+                .sort_key(&scene.instances[a.1], depth_mode)
+                .total_cmp(&references.sort_key(&scene.instances[b.1], depth_mode))
+                .then(a.1.cmp(&b.1))
         });
     let (_, index) = transparent.or(opaque)?;
     let top = &scene.instances[index];
@@ -306,6 +360,7 @@ mod tests {
             primary: true,
             pickable: true,
             pick_through: false,
+            depth_offset: 0.0,
         }
     }
 
@@ -483,5 +538,65 @@ mod tests {
             DepthMode::Placeholder.at(high) - DepthMode::Placeholder.at(low),
             15.0
         );
+    }
+
+    #[test]
+    fn mobile_parts_keep_primary_sort_order_and_static_depth_occludes() {
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0; 2],
+        };
+        let terrain = TerrainIndex::new(&TerrainPacket::default());
+        let mobile = |id, sort| {
+            let mut sprite = item(id, [0.0; 3], 0, [255; 3], [0.0; 3], 1.0);
+            sprite.frame = Arc::new(
+                (*sprite.frame)
+                    .clone()
+                    .with_sort_adjust(sort)
+                    .with_world_depth(false, false),
+            );
+            sprite
+        };
+        let body = mobile(1, 0);
+        let other = mobile(2, 0);
+        let mut turret = mobile(1, -100);
+        turret.primary = false;
+        let scene = SpriteScene {
+            instances: vec![body, other, turret],
+        };
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [10.5, 10.5]),
+            Some(Handle(1))
+        );
+        let wall = item(3, [0.0; 3], 0, [255; 3], [2.0; 3], 1.0);
+        let mut occluded = scene;
+        occluded.instances.push(wall);
+        assert_eq!(
+            pick(&camera, &terrain, &occluded, [10.5, 10.5]),
+            Some(Handle(3))
+        );
+        for sprite in &mut occluded.instances[..3] {
+            sprite.depth_offset = 3.0;
+        }
+        assert_eq!(
+            pick(&camera, &terrain, &occluded, [10.5, 10.5]),
+            Some(Handle(1))
+        );
+    }
+
+    #[test]
+    #[cfg(all(feature = "app", feature = "window"))]
+    fn invalid_and_static_frames_do_not_allocate_support_rows() {
+        let invalid = SpriteFrame::new(1, u32::MAX, 0, 0, Vec::new(), Vec::new())
+            .with_world_depth(true, false);
+        assert!(!invalid.valid());
+        assert!(invalid.support_rows.is_empty());
+        let static_frame =
+            SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0]).with_world_depth(true, true);
+        assert!(static_frame.support_rows.is_empty());
+        let moving =
+            SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0]).with_world_depth(true, false);
+        assert_eq!(moving.support_rows, vec![Some((0, 1, 0.0))]);
     }
 }

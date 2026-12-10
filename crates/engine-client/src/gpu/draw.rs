@@ -10,6 +10,7 @@ pub(super) struct DrawResources<'a> {
     pub(super) marker_buffer: &'a wgpu::Buffer,
     pub(super) ground_pipeline: &'a wgpu::RenderPipeline,
     pub(super) effect_pipeline: &'a wgpu::RenderPipeline,
+    pub(super) fog_effect_pipeline: &'a wgpu::RenderPipeline,
     pub(super) camera: &'a wgpu::BindGroup,
     pub(super) terrain_buffer: &'a wgpu::Buffer,
     pub(super) terrain_fog_buffer: &'a wgpu::Buffer,
@@ -46,6 +47,7 @@ pub(super) fn draw_geometry(
         marker_buffer,
         ground_pipeline,
         effect_pipeline,
+        fog_effect_pipeline,
         camera,
         terrain_buffer,
         terrain_fog_buffer,
@@ -83,6 +85,16 @@ pub(super) fn draw_geometry(
                 pass.set_pipeline(effect_pipeline);
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
+            } else if let Draw::WorldSurfaceEffect(range) = command {
+                if geometry.fog.is_some() {
+                    pass.set_pipeline(fog_effect_pipeline);
+                    pass.set_vertex_buffer(1, marker_buffer.slice(..));
+                    pass.set_bind_group(2, fog, &[]);
+                } else {
+                    pass.set_pipeline(effect_pipeline);
+                }
+                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
+                pass.draw(range.clone(), 0..1);
             }
         }
         sprites.draw_terrain_shadows(pass, camera);
@@ -93,6 +105,7 @@ pub(super) fn draw_geometry(
             DynamicResources {
                 pipeline,
                 effect_pipeline,
+                fog_effect_pipeline,
                 camera,
                 dynamic_buffer,
                 sprites,
@@ -111,6 +124,7 @@ pub(super) fn draw_geometry(
         DynamicResources {
             pipeline,
             effect_pipeline,
+            fog_effect_pipeline,
             camera,
             dynamic_buffer,
             sprites,
@@ -123,6 +137,7 @@ pub(super) fn draw_geometry(
 struct DynamicResources<'a> {
     pipeline: &'a wgpu::RenderPipeline,
     effect_pipeline: &'a wgpu::RenderPipeline,
+    fog_effect_pipeline: &'a wgpu::RenderPipeline,
     camera: &'a wgpu::BindGroup,
     dynamic_buffer: &'a wgpu::Buffer,
     sprites: &'a sprite::Sprites,
@@ -137,6 +152,7 @@ fn draw_dynamic(
     let DynamicResources {
         pipeline,
         effect_pipeline,
+        fog_effect_pipeline,
         camera,
         dynamic_buffer,
         sprites,
@@ -145,7 +161,7 @@ fn draw_dynamic(
     } = resources;
     for command in commands {
         match command {
-            Draw::Terrain(_) | Draw::SurfaceEffect(_) => {}
+            Draw::Terrain(_) | Draw::SurfaceEffect(_) | Draw::WorldSurfaceEffect(_) => {}
             Draw::Dynamic(range) => {
                 if let Some((fog_pipeline, coordinates)) = world_fog {
                     pass.set_pipeline(fog_pipeline);
@@ -159,6 +175,17 @@ fn draw_dynamic(
             }
             Draw::Effect(range) => {
                 pass.set_pipeline(effect_pipeline);
+                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
+                pass.draw(range.clone(), 0..1);
+            }
+            Draw::WorldEffect(range) => {
+                if let Some((_, coordinates)) = world_fog {
+                    pass.set_pipeline(fog_effect_pipeline);
+                    pass.set_vertex_buffer(1, coordinates.slice(..));
+                    pass.set_bind_group(2, fog, &[]);
+                } else {
+                    pass.set_pipeline(effect_pipeline);
+                }
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }

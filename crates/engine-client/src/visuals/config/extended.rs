@@ -19,6 +19,7 @@ pub struct LightStyle {
     pub radius: u16,
     pub ticks: u16,
     pub color: [u8; 3],
+    pub intensity: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,6 +67,7 @@ pub(super) fn light(
         radius: effects::bounded(fields, source, section, "Light.Radius", 256, 1..=1024)?,
         ticks: effects::bounded(fields, source, section, "Light.Ticks", 8, 1..=600)?,
         color: effects::color(fields, source, section, "Light.Color", [255, 180, 80])?,
+        intensity: effects::bounded(fields, source, section, "Light.Intensity", 25, 0..=200)?,
     }))
 }
 

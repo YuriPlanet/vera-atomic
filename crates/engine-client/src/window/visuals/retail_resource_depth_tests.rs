@@ -1,0 +1,253 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Actual pack resource artwork against moving unit depth and picking.
+use crate::{
+    Camera,
+    app::{cncnet, retail},
+    geometry::{self, CacheStats, StaticGeometry},
+    sprite::{self, SpriteInstance, SpriteScene},
+    terrain::TerrainIndex,
+    visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose},
+};
+use engine_assets::ArchiveSource;
+use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket, terrain_art::TerrainArt};
+use std::{collections::BTreeSet, path::PathBuf};
+
+fn opaque_overlap(unit: &SpriteInstance, ground: &SpriteInstance, camera: &Camera) -> usize {
+    let up = camera.screen(crate::project(
+        unit.position[0],
+        unit.position[1],
+        unit.position[2],
+    ));
+    let gp = crate::project(ground.position[0], ground.position[1], ground.position[2]);
+    unit.frame
+        .rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(pixel, rgba)| {
+            if rgba[3] == 0 {
+                return false;
+            }
+            let x = up[0]
+                + unit.frame.offset_x as f32
+                + (*pixel % unit.frame.width as usize) as f32
+                + 0.5;
+            let y = up[1]
+                + unit.frame.offset_y as f32
+                + (*pixel / unit.frame.width as usize) as f32
+                + 0.5;
+            let world = camera.world([x, y]);
+            let gx = (world[0] - gp[0] - ground.frame.offset_x as f32).floor() as i32;
+            let gy = (world[1] - gp[1] - ground.frame.offset_y as f32).floor() as i32;
+            gx >= 0
+                && gy >= 0
+                && gx < ground.frame.width as i32
+                && gy < ground.frame.height as i32
+                && ground.frame.rgba()
+                    [(gy as usize * ground.frame.width as usize + gx as usize) * 4 + 3]
+                    != 0
+        })
+        .count()
+}
+
+#[test]
+#[ignore = "requires installed retail assets and a GPU adapter"]
+fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let source = retail::open_visual_sources(&root).unwrap();
+    let mix = source
+        .read("multimd.mix", 1024 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    let map = engine_assets::mix_archive::MixArchive::from_shared(mix)
+        .unwrap()
+        .read("xmp29u2.map", 16 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    let options = cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=0\n", "").unwrap();
+    let (_, session, art) =
+        cncnet::load_session_with_art_from_inputs(&root, options, &map, Some(&pack)).unwrap();
+    let host = &session.host;
+    let config = VisualConfig::compile(
+        "visuals.ini",
+        &std::fs::read_to_string(pack.join("visuals.ini")).unwrap(),
+        host.rules(),
+        host.symbols(),
+    )
+    .unwrap();
+    let mut assets = VisualAssets::load(&config, art.source(), AssetLimits::default()).unwrap();
+    let base_entity = *host.snapshot().entities.first().expect("a starting entity");
+    let empty = TerrainPacket::default();
+    let artwork = TerrainArt::default();
+    let index = TerrainIndex::with_art(&empty, &artwork).unwrap();
+    let cached = StaticGeometry::with_art(&empty, &artwork, &CacheStats::default()).unwrap();
+    assert!(
+        cached.texture().is_some(),
+        "GPU and CPU must both use artwork depth"
+    );
+    let camera = Camera {
+        center: [0.0; 2],
+        zoom: 1.0,
+        size: [256.0; 2],
+    };
+    let render = |sprites: &SpriteScene| {
+        let geometry = geometry::build_with_sprites(
+            &camera,
+            &index,
+            &cached,
+            (&RenderFramePacket::default(), &[], sprites),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geometry)).unwrap()
+    };
+    for name in ["HTNK", "AMCV"] {
+        let mut entity = base_entity;
+        entity.handle = Handle(1);
+        entity.template_id = host.symbols().template(name).unwrap().0;
+        let unit_frame = assets
+            .resolve_frame(&config, &entity, VisualPose::Idle { elapsed_frames: 0 })
+            .unwrap()
+            .frame;
+        let unit = SpriteInstance {
+            entity: entity.handle,
+            frame: unit_frame,
+            position: [0.0; 3],
+            opacity: 1.0,
+            tint: [1.0; 3],
+            lighting: [1.0; 4],
+            primary: true,
+            pickable: true,
+            pick_through: false,
+            depth_offset: 0.0,
+        };
+        for resource_name in ["OreField", "GemField"] {
+            let resource = host
+                .symbols()
+                .iter()
+                .find(|symbol| {
+                    symbol.kind == engine_schema::RuleKind::TileResource
+                        && symbol.name == resource_name
+                })
+                .unwrap()
+                .id;
+            for amount in 1..=12 {
+                let resource_frame = assets
+                    .resolve_resource(&config, resource, amount, 12)
+                    .unwrap()
+                    .unwrap()
+                    .frame;
+                let resource = SpriteInstance {
+                    entity: Handle(u64::MAX),
+                    frame: resource_frame,
+                    position: [0.5, 0.5, 0.01],
+                    opacity: 1.0,
+                    tint: [1.0; 3],
+                    lighting: [1.0; 4],
+                    primary: false,
+                    pickable: false,
+                    pick_through: true,
+                    depth_offset: 0.0,
+                };
+                // Keep the unit in the same resource cell, selecting a real
+                // overlapping footprint even for a sparse first-stage frame.
+                let mut unit = unit.clone();
+                let mut best = 0;
+                for ux in [0.1, 0.5, 0.9] {
+                    for uy in [0.1, 0.5, 0.9] {
+                        unit.position = [ux, uy, 0.0];
+                        let count = opaque_overlap(&unit, &resource, &camera);
+                        if count > best {
+                            best = count;
+                            entity.x = (f64::from(ux) * 4_294_967_296.0) as i64;
+                            entity.y = (f64::from(uy) * 4_294_967_296.0) as i64;
+                        }
+                    }
+                }
+                assert!(
+                    best > 0,
+                    "{name} {resource_name} amount={amount} has no overlap within one cell"
+                );
+                unit.position = [
+                    (entity.x as f64 / 4_294_967_296.0) as f32,
+                    (entity.y as f64 / 4_294_967_296.0) as f32,
+                    0.0,
+                ];
+                let anchor = camera.screen(crate::project(
+                    unit.position[0],
+                    unit.position[1],
+                    unit.position[2],
+                ));
+                let unit_only = render(&SpriteScene {
+                    instances: vec![unit.clone()],
+                });
+                let sprites = SpriteScene {
+                    instances: vec![resource, unit.clone()],
+                };
+                let combined = render(&sprites);
+                let mut opaque = 0;
+                let mut covered = 0;
+                let mut overlap = 0;
+                for (pixel, rgba) in unit.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
+                    if rgba[3] != 255 {
+                        continue;
+                    }
+                    let x = (anchor[0]
+                        + unit.frame.offset_x as f32
+                        + (pixel % unit.frame.width as usize) as f32)
+                        .floor() as i32;
+                    let y = (anchor[1]
+                        + unit.frame.offset_y as f32
+                        + (pixel / unit.frame.width as usize) as f32)
+                        .floor() as i32;
+                    if !(0..256).contains(&x) || !(0..256).contains(&y) {
+                        continue;
+                    }
+                    let at = (y as usize * 256 + x as usize) * 4;
+                    opaque += 1;
+                    let ground = &sprites.instances[0];
+                    let projected =
+                        crate::project(ground.position[0], ground.position[1], ground.position[2]);
+                    let point = camera.world([x as f32 + 0.5, y as f32 + 0.5]);
+                    let gx =
+                        (point[0] - projected[0] - ground.frame.offset_x as f32).floor() as i32;
+                    let gy =
+                        (point[1] - projected[1] - ground.frame.offset_y as f32).floor() as i32;
+                    if gx >= 0
+                        && gy >= 0
+                        && gx < ground.frame.width as i32
+                        && gy < ground.frame.height as i32
+                    {
+                        let index =
+                            (gy as usize * ground.frame.width as usize + gx as usize) * 4 + 3;
+                        overlap += usize::from(ground.frame.rgba()[index] != 0);
+                    }
+                    if combined[at..at + 3] != unit_only[at..at + 3] {
+                        covered += 1;
+                    }
+                    assert_eq!(
+                        sprite::pick(&camera, &index, &sprites, [x as f32 + 0.5, y as f32 + 0.5]),
+                        Some(unit.entity)
+                    );
+                }
+                assert!(opaque > 50);
+                assert!(
+                    overlap > 0,
+                    "{name} over {resource_name} amount={amount} must contain overlapping opaque pixels"
+                );
+                assert_eq!(
+                    covered, 0,
+                    "{name} over {resource_name} amount={amount}: {covered}/{opaque} body pixels hidden"
+                );
+                println!(
+                    "{name} {resource_name} amount={amount} opaque={opaque} overlap={overlap} covered={covered}"
+                );
+            }
+        }
+    }
+}

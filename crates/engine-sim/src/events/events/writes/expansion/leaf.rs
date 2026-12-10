@@ -241,8 +241,8 @@ impl Sim {
                 };
                 Some((actor, Write::TransferOwner(house)))
             }
-            Effect::TransformEntity(actor, template, inherit) => {
-                Some((actor, Write::Transform(template, inherit)))
+            Effect::TransformEntity(actor, template, inherit, offset) => {
+                Some((actor, Write::Transform(template, inherit, offset)))
             }
             _ => None,
         };

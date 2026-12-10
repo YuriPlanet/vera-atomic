@@ -66,6 +66,7 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
             primary: true,
             pickable: true,
             pick_through: false,
+            depth_offset: 0.0,
         }],
     };
     let frame = RenderFramePacket::default();
@@ -181,6 +182,7 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    depth_offset: 0.0,
                 })
                 .collect(),
         };
@@ -437,10 +439,14 @@ fn fog_edge_images_and_unexplored_pixels() {
             pixel(baseline, 1.95),
             "missing direction must use procedural edge"
         );
-        assert!(
-            pixel(&render(neighbor, 3), 1.95) > pixel(baseline, 1.95),
-            "present transparent frame must remain authored"
-        );
+        let transparent = render(neighbor, 3);
+        for x in [1.85, 1.95] {
+            assert_eq!(
+                pixel(&transparent, x),
+                pixel(baseline, x),
+                "transparent FE samples must fall back to the procedural edge"
+            );
+        }
     }
 }
 

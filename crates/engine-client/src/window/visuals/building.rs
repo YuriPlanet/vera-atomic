@@ -9,8 +9,11 @@ use crate::{
     session::SessionHost,
     visuals::{Playback, VisualConfig, VisualLayer, VisualPose},
 };
-use engine_render_proto::{Entity, Handle, RenderFramePacket};
-use std::collections::BTreeMap;
+use engine_render_proto::{
+    Entity, Handle, RenderFramePacket,
+    fx::{Cue, CueKind},
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct Clock {
@@ -25,6 +28,8 @@ pub(super) struct Slots {
     clocks: BTreeMap<(Handle, u32, usize), Clock>,
     epoch: u64,
     replacements: replacements::Observations,
+    event_frame: Option<(u64, Option<u32>)>,
+    event_starts: BTreeSet<(Handle, u32)>,
 }
 
 pub(super) struct Selection {
@@ -93,11 +98,6 @@ fn paused(layer: &VisualLayer, entity: &Entity, host: Option<&SessionHost>) -> b
 }
 
 impl Slots {
-    #[cfg(test)]
-    pub(super) fn clock_count(&self) -> usize {
-        self.clocks.len()
-    }
-
     pub fn compatible(
         previous: &Self,
         old: Option<&VisualConfig>,
@@ -106,9 +106,9 @@ impl Slots {
         let mut result = Self {
             epoch: previous.epoch,
             replacements: previous.replacements.clone(),
+            event_frame: previous.event_frame,
             ..Self::default()
         };
-        result.replacements.bind(new);
         if let (Some(old), Some(new)) = (old, new) {
             for (&(handle, template, index), &clock) in &previous.clocks {
                 let Some(layer) = old.layers(template).get(index) else {
@@ -144,6 +144,75 @@ impl Slots {
         self.clocks.retain(|_, clock| clock.epoch == self.epoch);
     }
 
+    pub fn observe_cues(
+        &mut self,
+        config: Option<&VisualConfig>,
+        frame: &RenderFramePacket,
+        cues: &[Cue],
+    ) {
+        self.event_starts.clear();
+        let current = (frame.frame, frame.observer);
+        let valid = frame
+            .fog
+            .as_ref()
+            .is_none_or(|fog| frame.observer == Some(fog.observer));
+        let fresh = self
+            .event_frame
+            .is_none_or(|(last, observer)| observer == frame.observer && frame.frame > last);
+        let reset = !valid
+            || self
+                .event_frame
+                .is_some_and(|(last, observer)| observer != frame.observer || frame.frame < last);
+        if reset && let Some(config) = config {
+            self.clocks.retain(|&(_, template, index), _| {
+                config
+                    .layers(template)
+                    .get(index)
+                    .is_none_or(|layer| !layer.state.on_blueprint_placed)
+            });
+        }
+        // Remember rejected snapshots too, so correcting fog on the same frame
+        // cannot replay a cue that was already observed with invalid visibility.
+        self.event_frame = Some(current);
+        if !valid || !fresh {
+            return;
+        }
+        let targets: BTreeSet<_> = if cues
+            .iter()
+            .any(|cue| matches!(cue.kind, CueKind::EntityTransformed { .. }))
+        {
+            frame
+                .entities
+                .iter()
+                .filter(|entity| !entity.blueprint_pending)
+                .map(|entity| (entity.handle, entity.template_id))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        for cue in cues {
+            if cue.frame == frame.frame {
+                match cue.kind {
+                    CueKind::BlueprintPlaced {
+                        entity, template, ..
+                    } => {
+                        self.event_starts.insert((entity, template));
+                    }
+                    CueKind::EntityTransformed {
+                        old_template,
+                        new_entity,
+                        new_template,
+                        ..
+                    } if targets.contains(&(new_entity, new_template)) => {
+                        self.replacements
+                            .record(old_template, new_entity, new_template);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     pub fn select(
         &mut self,
         layers: &[VisualLayer],
@@ -170,6 +239,10 @@ impl Slots {
                         .state
                         .replaces
                         .is_some_and(|source| self.replacements.starts(source.0, entity))
+                    && !(layer.state.on_blueprint_placed
+                        && self
+                            .event_starts
+                            .contains(&(entity.handle, entity.template_id)))
                 {
                     continue;
                 }
@@ -210,6 +283,9 @@ impl Slots {
         }
         let replacement = replacement.map(|(_, index)| index);
         if let Some(index) = replacement {
+            if layers[index].state.playback == Playback::OnceThenHide {
+                active.fill(false);
+            }
             active[index] = true;
         }
         let poses = layers

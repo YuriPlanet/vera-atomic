@@ -259,6 +259,15 @@ impl TransformInherit {
     }
 }
 
+/// Largest useful displacement within a map bounded to 512 cells per axis.
+pub const MAX_TRANSFORM_OFFSET: i32 = 511;
+
+/// Validate a signed cell offset from compiled or authored rules.
+pub fn valid_transform_offset(offset: (i32, i32)) -> bool {
+    (-MAX_TRANSFORM_OFFSET..=MAX_TRANSFORM_OFFSET).contains(&offset.0)
+        && (-MAX_TRANSFORM_OFFSET..=MAX_TRANSFORM_OFFSET).contains(&offset.1)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
     RevealArea {
@@ -340,7 +349,7 @@ pub enum EffectOp {
     PlaceBlueprintAt(ActorSelector, DestinationSelector),
     DefeatHouse(ActorSelector),
     VictoryHouse(ActorSelector),
-    TransformEntity(ActorSelector, TemplateId, TransformInherit),
+    TransformEntity(ActorSelector, TemplateId, TransformInherit, (i32, i32)),
     RecordOwner(ActorSelector),
     TransferOwner(ActorSelector, ActorSelector),
     RestoreOwner(ActorSelector),

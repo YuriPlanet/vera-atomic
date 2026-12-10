@@ -1,0 +1,74 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reuse the window's world preparation for retail offscreen evidence.
+use crate::{
+    app::retail::RetailArt,
+    geometry::{CacheStats, StaticGeometry},
+    session::SessionHost,
+    sprite::{self, SpriteScene},
+    terrain::TerrainIndex,
+    visuals::VisualConfig,
+    window::visuals::{SceneLighting, SceneVisuals},
+};
+use engine_render_proto::RenderFramePacket;
+
+pub(super) fn prepare(
+    host: &SessionHost,
+    frame: &RenderFramePacket,
+    art: &RetailArt,
+    index: &TerrainIndex,
+    text: &str,
+) -> (StaticGeometry, SceneVisuals, SpriteScene) {
+    let config = VisualConfig::compile_for_theater(
+        "skirmish-pack/visuals.ini",
+        text,
+        host.rules(),
+        host.symbols(),
+        Some(&art.theater),
+    )
+    .unwrap();
+    let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
+    visuals.set_map_overlays(art.map_overlays.clone());
+    visuals
+        .update_with_terrain(
+            frame,
+            &frame.transient_fx.cues,
+            &[],
+            Some(index),
+            Some(host),
+        )
+        .unwrap();
+    let mut terrain =
+        StaticGeometry::with_art(host.terrain(), &art.terrain, &CacheStats::default()).unwrap();
+    let mut lighting = SceneLighting::from_map(visuals.config(), art.lighting);
+    lighting.update(frame, visuals.config());
+    lighting.relight(&mut terrain, host.terrain());
+    assert!(
+        visuals.shroud_mask().is_some() && visuals.fog_mask().is_some(),
+        "real pack fog assets must resolve"
+    );
+    assert!(
+        terrain
+            .texture_vertices()
+            .iter()
+            .any(|vertex| vertex.lighting != [1.0; 4]),
+        "map lighting must reach terrain vertices"
+    );
+    let mut sprites = visuals.sprites.clone();
+    lighting.apply(index, &mut sprites);
+    assert!(
+        sprites
+            .instances
+            .iter()
+            .any(|sprite| sprite.lighting != [1.0; 4]),
+        "map lighting must reach world sprites"
+    );
+    sprite::apply_fog_fade_with_masks(
+        &mut sprites,
+        frame.fog.as_ref(),
+        visuals.shroud_mask().map(AsRef::as_ref),
+        visuals.fog_mask().map(AsRef::as_ref),
+    );
+    (terrain, visuals, sprites)
+}

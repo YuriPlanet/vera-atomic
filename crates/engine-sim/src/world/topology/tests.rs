@@ -313,11 +313,11 @@ fn transform_mid_cell_aligns_and_checks_destination_footprint_atomically() {
     .unwrap();
     assert_ne!(sim.spatial_pose_slot(unit).unwrap().position, pos(0, 0));
     let before = sim.state_hash();
-    assert!(sim.transform_pose(unit, ids[4]).is_none());
+    assert!(sim.transform_pose(unit, ids[4], (0, 0)).is_none());
     assert_eq!(sim.state_hash(), before);
     sim.despawn_entity::<false>(blocker);
     assert_eq!(
-        sim.transform_pose(unit, ids[4]).unwrap().position,
+        sim.transform_pose(unit, ids[4], (0, 0)).unwrap().position,
         pos(0, 0)
     );
 }

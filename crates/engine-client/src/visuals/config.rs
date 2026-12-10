@@ -8,6 +8,7 @@ use engine_render_proto::fx::{CueKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod animations;
+pub(crate) mod beam;
 pub(crate) mod building;
 mod connectivity;
 pub(crate) mod discovery;
@@ -16,6 +17,7 @@ mod emitter;
 mod extended;
 mod fog;
 mod illumination;
+mod impact;
 pub(crate) mod infantry;
 mod lighting;
 mod parse;
@@ -33,6 +35,7 @@ pub use emitter::{EmitterMode, EmitterStyle, OffsetFacing};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
 pub use fog::FogVisual;
 pub use illumination::Illumination;
+pub use impact::{FlashPulse, FlashStyle, TrailStyle};
 pub use infantry::InfantrySequence;
 pub use terrain_animation::TerrainAnimation;
 pub(crate) use terrain_shadow::TerrainShadowDef;
@@ -291,6 +294,10 @@ pub struct VisualDef {
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
     pub(crate) depth_mode: ShpDepthMode,
+    pub(crate) writes_depth: bool,
+    pub(crate) slope_depth_bias: i32,
+    pub(crate) cliff_depth_bias: i32,
+    pub(crate) cliff_depth_height: i16,
     pub(crate) body_half: bool,
     pub(crate) depth_bias: i32,
     pub shadow: bool,
@@ -314,6 +321,8 @@ pub struct VisualDef {
     pub cloak_fade: Option<CloakFade>,
     pub state_tint: Option<StateTint>,
     pub light: Option<LightStyle>,
+    pub flash: Option<FlashStyle>,
+    pub trail: Option<TrailStyle>,
     pub debris: Option<DebrisStyle>,
     pub(crate) moving: Option<FrameLayout>,
     pub fire: Option<FrameLayout>,
@@ -370,6 +379,8 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
+    pub(crate) beam_bindings: Vec<BTreeMap<u32, String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) fog_visual: FogVisual,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
@@ -394,6 +405,22 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    #[cfg(feature = "window")]
+    pub(crate) fn beam(&self, cue: &CueKind) -> Option<beam::BeamStyle> {
+        let CueKind::WeaponFired {
+            source_template,
+            ability,
+            ..
+        } = *cue
+        else {
+            return None;
+        };
+        let name = self
+            .beam_bindings
+            .get(source_template as usize)?
+            .get(&ability)?;
+        self.beam_styles.get(name).copied()
+    }
     pub fn terrain_animation(&self) -> Option<TerrainAnimation> {
         self.terrain_animation
     }
@@ -494,6 +521,19 @@ impl VisualConfig {
             .and_then(|effect| effect.light)
             .or_else(|| self.definition(template).and_then(|def| def.light))
             .filter(|style| style.matches(cue))
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn flash(&self, cue: &CueKind) -> Option<FlashStyle> {
+        let (_, template) = effects::cue_owner(cue);
+        self.definition(template)
+            .and_then(|def| def.flash)
+            .filter(|style| style.matches(cue))
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn has_trails(&self) -> bool {
+        self.defs.iter().flatten().any(|def| def.trail.is_some())
     }
     pub fn debris(&self, cue: &CueKind) -> Option<DebrisStyle> {
         let (_, template) = effects::cue_owner(cue);

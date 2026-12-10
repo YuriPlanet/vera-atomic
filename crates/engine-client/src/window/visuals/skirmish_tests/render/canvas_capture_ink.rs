@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Verify that the production render produces visible funds and power glyphs.
+//! Verify visible funds and the two noninteractive top chrome images.
 use super::*;
 use crate::window::hud::CanvasState;
 
@@ -16,11 +16,12 @@ pub(super) fn assert_counter_ink(
     fog: &geometry::FogRender,
     draws: &[SidebarDraw],
     sidebar: &WindowSidebar,
-    state: &CanvasState,
+    state: &mut CanvasState,
+    theme: &str,
     rendered: &[u8],
 ) {
     let layout = state.layout.as_ref().unwrap();
-    let targets = ["Funds", "PowerSummary"];
+    let targets = ["Funds"];
     let mut rectangles = Vec::new();
     for name in targets {
         let node = state
@@ -33,18 +34,45 @@ pub(super) fn assert_counter_ink(
         let crate::ui_canvas::Widget::CounterText(spec) = &node.widget else {
             panic!("{name} must be a counter");
         };
-        let prefix = spec.format.split("{value}").next().unwrap();
+        assert_eq!(spec.format, "{value}");
         let (index, _) = draws
             .iter()
             .enumerate()
             .find(|(_, draw)| {
                 matches!(draw,
                     SidebarDraw::ClippedText { text, origin, .. }
-                    if text.starts_with(prefix) && crate::ui_canvas::layout::contains(rect, *origin)
+                    if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) && crate::ui_canvas::layout::contains(rect, *origin)
                 )
             })
             .unwrap_or_else(|| panic!("{name} text missing"));
-        rectangles.push((name, rect, index));
+        rectangles.push((name.to_owned(), rect, index));
+    }
+    for suffix in ["Diplomacy", "Options"] {
+        let name = format!("{theme}{suffix}");
+        let node = state
+            .config
+            .nodes
+            .iter()
+            .find(|node| node.name == name)
+            .unwrap();
+        let placed = layout.node(node.id).unwrap();
+        let spec = state.config.images.get(&format!("{name}Art")).unwrap();
+        let expected = state
+            .assets
+            .draw(spec, None, placed.rect, placed.clip, layout.scale);
+        let Some(SidebarDraw::Texture { image, .. }) = expected.first() else {
+            panic!("{name} art missing")
+        };
+        assert!(
+            image
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0)
+        );
+        let index = draws.iter().position(|draw| matches!(draw, SidebarDraw::Texture { image: actual, .. } if std::sync::Arc::ptr_eq(actual, image))).unwrap_or_else(|| panic!("{name} art not drawn"));
+        rectangles.push((name, placed.rect, index));
     }
     let without_counters: Vec<_> = draws
         .iter()

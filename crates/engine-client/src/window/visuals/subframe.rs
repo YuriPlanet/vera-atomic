@@ -195,6 +195,7 @@ mod tests {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                depth_offset: 0.0,
             }],
         };
         let visuals = super::SceneVisuals {
