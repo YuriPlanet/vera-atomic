@@ -64,6 +64,7 @@ fn terrain_and_sprite_apply_independent_intensity_and_tint() {
         pickable: true,
         pick_through: false,
         depth_offset: 0.0,
+        ignore_fog: false,
     };
     let mut scene = SpriteScene {
         instances: vec![sprite],

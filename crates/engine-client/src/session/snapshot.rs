@@ -185,6 +185,9 @@ impl SessionHost {
             }) {
                 return;
             }
+            if view.blueprint_pending && observer.is_some_and(|house| house != view.owner) {
+                return;
+            }
             if observer.is_some_and(|house| {
                 self.sim
                     .visible_to(house, view.entity, &mut visibility_budget)

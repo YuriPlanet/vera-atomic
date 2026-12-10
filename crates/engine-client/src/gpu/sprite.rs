@@ -490,11 +490,7 @@ impl Sprites {
                 min[0] + item.frame.width as f32,
                 min[1] + item.frame.height as f32,
             ];
-            let kind = if item.entity.0 == u64::MAX || item.frame.darken() {
-                2.0
-            } else {
-                1.0
-            };
+            let kind = item.fog_kind();
             let start = self.world_instances.len() as u32;
             self.world_instances.push(WorldInstance {
                 rect: [min[0], min[1], max[0], max[1]],

@@ -48,7 +48,7 @@ use std::{
 };
 use support::scenario::SceneFile;
 use support::session::ScenarioSession;
-use visuals::{SceneVisuals, meter_colors, select_visible};
+use visuals::{SceneVisuals, meter_colors, select_visible_excluding};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 
 const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
@@ -264,11 +264,12 @@ impl App {
                 .terrain_index
                 .pick_cell(camera, self.cursor)
                 .map(|(x, y)| AbilityTarget::Cell(CellCoord { x, y })),
-            CastInput::Entity => select_visible(
+            CastInput::Entity => select_visible_excluding(
                 camera,
                 &self.terrain_index,
                 &self.display_frame.entities,
                 &self.display_sprites,
+                self.visuals.hidden_entities(),
                 self.cursor,
                 self.cursor,
             )

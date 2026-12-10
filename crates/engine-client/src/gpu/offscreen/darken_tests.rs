@@ -32,6 +32,7 @@ fn darken_multiplies_masked_destination_and_respects_depth() {
         pickable: false,
         pick_through: true,
         depth_offset: 0.0,
+        ignore_fog: false,
     };
     let body = SpriteFrame::new(
         8,

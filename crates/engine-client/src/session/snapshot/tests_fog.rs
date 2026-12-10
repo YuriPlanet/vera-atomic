@@ -407,3 +407,83 @@ fn cloak_capable_enemy_death_is_not_inferred_from_stale_observation() {
         );
     }
 }
+
+#[test]
+fn enemy_observer_does_not_receive_pending_blueprints() {
+    let rules =
+        "[Entity:Scout]\nVision.Radius=8\n[Entity:Yard]\nBlueprint=yes\nFootprint=Offset(0,0)\n";
+    let c = compile_ini("rules.ini", rules).unwrap();
+    let map = StaticMap::from_cells(
+        (0..6)
+            .flat_map(|x| {
+                (0..6).map(move |y| {
+                    (
+                        CellCoord { x, y },
+                        TerrainCell {
+                            ramp: 0,
+                            land_type: 0,
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )
+    .unwrap();
+    let scout = c.symbols.template("Scout").unwrap();
+    let yard = c.symbols.template("Yard").unwrap();
+    let host = SessionHost::new(
+        map,
+        c,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 0,
+                alliance: 1,
+            },
+        ],
+        vec![
+            Command::Spawn {
+                template: yard,
+                house: HouseId(0),
+                position: center(2, 2),
+            },
+            Command::Spawn {
+                template: scout,
+                house: HouseId(1),
+                position: center(2, 2),
+            },
+        ],
+    )
+    .unwrap();
+
+    let pending_id = host
+        .sim()
+        .entities()
+        .find(|&id| host.sim().is_blueprint_pending(id) == Some(true))
+        .expect("spawned pending blueprint");
+    let pending_handle = Handle(pending_id.to_wire());
+
+    let owner_frame = host.snapshot_for(HouseId(0), None);
+    assert!(
+        owner_frame
+            .entities
+            .iter()
+            .any(|entity| entity.handle == pending_handle && entity.blueprint_pending),
+        "owner keeps pending blueprint handle so sidebar READY detection still works"
+    );
+
+    let enemy_frame = host.snapshot_for(HouseId(1), None);
+    assert!(
+        enemy_frame
+            .entities
+            .iter()
+            .all(|entity| entity.handle != pending_handle),
+        "enemy observer must not receive another house's unplaced pending blueprint"
+    );
+}

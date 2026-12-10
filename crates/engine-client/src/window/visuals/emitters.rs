@@ -63,6 +63,9 @@ fn visible(
     entity: &Entity,
     alpha: &[Option<i64>],
 ) -> bool {
+    if entity.blueprint_pending && config.hides_pending_blueprint(entity.template_id) {
+        return false;
+    }
     if config.definition(entity.template_id).is_some()
         && assets.is_some_and(|assets| assets.has_template(entity.template_id))
     {

@@ -182,6 +182,7 @@ fn world_sprites_are_clipped_with_the_same_boundary() {
             pickable: false,
             pick_through: false,
             depth_offset: 0.0,
+            ignore_fog: false,
         }],
     };
     let mut geometry = Geometry::empty(&scene);

@@ -270,6 +270,7 @@ fn voxel_diffuse_and_highlight_pixels_render_offscreen() {
                 pickable: false,
                 pick_through: true,
                 depth_offset: 0.0,
+                ignore_fog: false,
             }],
         };
         let draw = geometry::build_with_sprites(
@@ -383,6 +384,7 @@ fn ground_shadow_darken_survives_terrain_depth_and_respects_hull_depth() {
         pickable: false,
         pick_through: true,
         depth_offset: 0.0,
+        ignore_fog: false,
     };
     for slope in [ShadowSlope::default(), ShadowSlope::from_ramp(Some(1))] {
         let shadow = rasterize_shadow(&vxl, &hva, 0, 0, slope, false).unwrap();
@@ -520,6 +522,7 @@ fn projected_voxel_ground_slope_and_air_masks_darken_offscreen() {
         pickable: false,
         pick_through: true,
         depth_offset: 0.0,
+        ignore_fog: false,
     };
     let mut outputs = Vec::new();
     for (slope, airborne) in [

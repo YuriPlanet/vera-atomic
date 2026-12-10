@@ -333,6 +333,7 @@ mod tests {
                         pickable: false,
                         pick_through: true,
                         depth_offset: 0.0,
+                        ignore_fog: false,
                     }]
                 } else {
                     Vec::new()
@@ -392,6 +393,7 @@ mod tests {
                 pickable: false,
                 pick_through: true,
                 depth_offset: 0.0,
+                ignore_fog: false,
             };
             let mut scene = SpriteScene {
                 instances: vec![instance(mark)],

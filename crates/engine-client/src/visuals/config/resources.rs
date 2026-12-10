@@ -141,5 +141,6 @@ pub(super) fn compile(
         fire_beam: BTreeSet::new(),
         particle: None,
         smudge: None,
+        hide_pending_blueprint: false,
     })
 }

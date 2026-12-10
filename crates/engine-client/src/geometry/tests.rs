@@ -460,6 +460,7 @@ fn mapped_sprite_skips_only_its_placeholder_and_effects_batch() {
             pickable: true,
             pick_through: false,
             depth_offset: 0.0,
+            ignore_fog: false,
         }],
     };
     let mut result = build_with_sprites(

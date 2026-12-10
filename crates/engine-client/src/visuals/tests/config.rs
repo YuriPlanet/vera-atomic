@@ -479,3 +479,28 @@ fn ini_depth_write_follows_mobility_and_flat_voxel_family() {
     assert!(compile(&ini.replace("DepthMode=Flat", "DepthMode=Flat\nDepthWrite=yes")).is_err());
     assert!(compile(&ini.replace("CliffDepthHeight=5", "CliffDepthHeight=0")).is_err());
 }
+
+#[test]
+fn pending_blueprint_defaults_to_show_and_validates_primary_only() {
+    let compiled = engine_schema::compile_ini("rules.ini", "[Entity:Building]\n").unwrap();
+    let template = compiled.symbols.template("Building").unwrap().0;
+    let base = "[Visual:Building]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n";
+    let compile =
+        |text: &str| VisualConfig::compile("visuals.ini", text, &compiled.rules, &compiled.symbols);
+    let default_cfg = compile(base).unwrap();
+    assert!(!default_cfg.hides_pending_blueprint(template));
+
+    let show_cfg = compile(&format!("{base}PendingBlueprint=Show\n")).unwrap();
+    assert!(!show_cfg.hides_pending_blueprint(template));
+
+    let hide_cfg = compile(&format!("{base}PendingBlueprint=Hide\n")).unwrap();
+    assert!(hide_cfg.hides_pending_blueprint(template));
+
+    assert!(compile(&format!("{base}PendingBlueprint=Auto\n")).is_err());
+    assert!(
+        compile(&format!(
+            "{base}[Layer:Building:Bib]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nPendingBlueprint=Hide\n"
+        ))
+        .is_err()
+    );
+}

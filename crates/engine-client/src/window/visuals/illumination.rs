@@ -248,51 +248,73 @@ impl SceneLighting {
     }
 
     pub fn apply(&mut self, terrain: &TerrainIndex, sprites: &mut SpriteScene) {
-        if self.profile == Lighting::default()
-            && self.sources.as_ref().is_none_or(Vec::is_empty)
-            && self.objects.is_empty()
-        {
+        if self.uses_default_uniform_lighting() {
             return;
         }
         for sprite in &mut sprites.instances {
-            if sprite.frame.darken() {
-                continue;
-            }
-            let [x, y, z] = sprite.position;
-            let cell = [x.floor(), y.floor()];
-            let elevation = terrain.height(cell[0] as i32, cell[1] as i32);
-            let key = (cell[0] as i32, cell[1] as i32, elevation);
-            let mut sample = if let Some(&sample) = self.samples.get(&key) {
-                sample
-            } else {
-                let sample =
-                    self.grid
-                        .sample(self.profile, [cell[0] + 0.5, cell[1] + 0.5], elevation);
-                if self.samples.len() >= engine_sim::MAX_ENTITIES
-                    && let Some(oldest) = self.sample_order.pop_front()
-                {
-                    self.samples.remove(&oldest);
-                }
-                self.samples.insert(key, sample);
-                self.sample_order.push_back(key);
-                sample
-            };
-            if let Some((style, layer)) = self.objects.get(&sprite.entity) {
-                let height = if style.airborne_steps && *layer == Layer::Air {
-                    Some(z - f32::from(elevation) * (13.0 / 32.0))
-                } else {
-                    None
-                };
-                sample = self
-                    .profile
-                    .object_sample(sample, style.extra_light, height);
-            }
-            sprite.lighting = [
-                sample.tint[0],
-                sample.tint[1],
-                sample.tint[2],
-                sample.intensity,
-            ];
+            self.shade_sprite_inner(terrain, sprite);
         }
+    }
+
+    pub fn shade_sprite(
+        &mut self,
+        terrain: &TerrainIndex,
+        sprite: &mut crate::sprite::SpriteInstance,
+    ) {
+        if self.uses_default_uniform_lighting() {
+            return;
+        }
+        self.shade_sprite_inner(terrain, sprite);
+    }
+
+    fn uses_default_uniform_lighting(&self) -> bool {
+        self.profile == Lighting::default()
+            && self.sources.as_ref().is_none_or(Vec::is_empty)
+            && self.objects.is_empty()
+    }
+
+    fn shade_sprite_inner(
+        &mut self,
+        terrain: &TerrainIndex,
+        sprite: &mut crate::sprite::SpriteInstance,
+    ) {
+        if sprite.frame.darken() {
+            return;
+        }
+        let [x, y, z] = sprite.position;
+        let cell = [x.floor(), y.floor()];
+        let elevation = terrain.height(cell[0] as i32, cell[1] as i32);
+        let key = (cell[0] as i32, cell[1] as i32, elevation);
+        let mut sample = if let Some(&sample) = self.samples.get(&key) {
+            sample
+        } else {
+            let sample = self
+                .grid
+                .sample(self.profile, [cell[0] + 0.5, cell[1] + 0.5], elevation);
+            if self.samples.len() >= engine_sim::MAX_ENTITIES
+                && let Some(oldest) = self.sample_order.pop_front()
+            {
+                self.samples.remove(&oldest);
+            }
+            self.samples.insert(key, sample);
+            self.sample_order.push_back(key);
+            sample
+        };
+        if let Some((style, layer)) = self.objects.get(&sprite.entity) {
+            let height = if style.airborne_steps && *layer == Layer::Air {
+                Some(z - f32::from(elevation) * (13.0 / 32.0))
+            } else {
+                None
+            };
+            sample = self
+                .profile
+                .object_sample(sample, style.extra_light, height);
+        }
+        sprite.lighting = [
+            sample.tint[0],
+            sample.tint[1],
+            sample.tint[2],
+            sample.intensity,
+        ];
     }
 }
