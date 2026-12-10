@@ -8,6 +8,7 @@ use engine_render_proto::fx::{CueKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod animations;
+pub(crate) mod beam;
 pub(crate) mod building;
 mod connectivity;
 pub(crate) mod discovery;
@@ -370,6 +371,8 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
+    pub(crate) beam_bindings: Vec<BTreeMap<u32, String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) fog_visual: FogVisual,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
@@ -394,6 +397,22 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    #[cfg(feature = "window")]
+    pub(crate) fn beam(&self, cue: &CueKind) -> Option<beam::BeamStyle> {
+        let CueKind::WeaponFired {
+            source_template,
+            ability,
+            ..
+        } = *cue
+        else {
+            return None;
+        };
+        let name = self
+            .beam_bindings
+            .get(source_template as usize)?
+            .get(&ability)?;
+        self.beam_styles.get(name).copied()
+    }
     pub fn terrain_animation(&self) -> Option<TerrainAnimation> {
         self.terrain_animation
     }

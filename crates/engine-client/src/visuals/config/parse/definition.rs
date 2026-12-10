@@ -424,6 +424,26 @@ pub(super) fn compile(
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
     let (fire_flh, fire_beam) = bindings::weapons(fields, source, section, rules, symbols, index)?;
+    let beams = super::super::beam::bindings(
+        fields,
+        source,
+        section,
+        rules,
+        symbols,
+        index,
+        layer_name.is_some(),
+    )?;
+    if beams.keys().any(|ability| fire_beam.contains(ability)) {
+        return Err(error(
+            source,
+            section,
+            line,
+            "FireEffect and FireBeam cannot bind the same ability",
+        ));
+    }
+    if layer_name.is_none() {
+        result.beam_bindings[index] = beams;
+    }
     let particle = effects::particles(fields, source, section, line)?;
     let smudge_art = fields.remove("Smudge.Art");
     let smudge = effects::smudge(fields, source, section, line)?;

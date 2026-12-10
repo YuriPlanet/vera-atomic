@@ -11,6 +11,8 @@ pub(crate) use config::VehicleMotionConfig;
 #[cfg(feature = "window")]
 pub(crate) use config::animations::{Mode as AnimationMode, Trigger as AnimationTrigger};
 #[cfg(feature = "window")]
+pub(crate) use config::beam::{BeamKind, BeamStyle};
+#[cfg(feature = "window")]
 pub(crate) use config::building::Playback;
 pub mod voxel;
 

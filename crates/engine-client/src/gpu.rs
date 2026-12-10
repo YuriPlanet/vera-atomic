@@ -58,6 +58,7 @@ pub struct Gpu {
     marker_pipeline: wgpu::RenderPipeline,
     ground_pipeline: wgpu::RenderPipeline,
     effect_pipeline: wgpu::RenderPipeline,
+    fog_effect_pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: u64,
     terrain_buffer: wgpu::Buffer,
@@ -229,6 +230,15 @@ impl Gpu {
             Some(&fog.layout),
             true,
         );
+        let fog_effect_pipeline = colored_pipeline(
+            &device,
+            &camera_layout,
+            config.format,
+            false,
+            wgpu::CompareFunction::LessEqual,
+            Some(&fog.layout),
+            true,
+        );
         let depth_view = depth_view(&device, config.width, config.height);
         let sprites = sprite::Sprites::new(&device, &camera_layout, &fog.layout, config.format);
         let capacity = 256;
@@ -256,6 +266,7 @@ impl Gpu {
             marker_pipeline,
             ground_pipeline,
             effect_pipeline,
+            fog_effect_pipeline,
             buffer,
             capacity,
             terrain_buffer,
@@ -440,6 +451,7 @@ impl Gpu {
                     marker_buffer: &self.marker_buffer,
                     ground_pipeline: &self.ground_pipeline,
                     effect_pipeline: &self.effect_pipeline,
+                    fog_effect_pipeline: &self.fog_effect_pipeline,
                     camera: &self.camera_bind_group,
                     terrain_buffer: &self.terrain_buffer,
                     terrain_fog_buffer: &self.terrain_fog_buffer,

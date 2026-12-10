@@ -289,6 +289,15 @@ async fn render_profile(
         Some(&fog.layout),
         true,
     );
+    let fog_effect_pipeline = colored_pipeline(
+        &device,
+        &camera_layout,
+        format,
+        false,
+        wgpu::CompareFunction::LessEqual,
+        Some(&fog.layout),
+        true,
+    );
     let marker_coordinates = marker_coordinates(geometry);
     let marker_buffer = vertex_buffer(
         &device,
@@ -465,6 +474,7 @@ async fn render_profile(
                     marker_buffer: &marker_buffer,
                     ground_pipeline: &ground_pipeline,
                     effect_pipeline: &effect_pipeline,
+                    fog_effect_pipeline: &fog_effect_pipeline,
                     camera: &camera_bind_group,
                     terrain_buffer: &static_buffer,
                     terrain_fog_buffer: &terrain_fog_buffer,
@@ -522,7 +532,10 @@ async fn render_profile(
     for command in &geometry.commands {
         match command {
             Draw::Terrain(_) => draw_calls.terrain += 1,
-            Draw::Effect(_) | Draw::SurfaceEffect(_) => draw_calls.effects += 1,
+            Draw::Effect(_)
+            | Draw::SurfaceEffect(_)
+            | Draw::WorldEffect(_)
+            | Draw::WorldSurfaceEffect(_) => draw_calls.effects += 1,
             Draw::Dynamic(_) => draw_calls.dynamic += 1,
             Draw::Texture(_) => draw_calls.textures += 1,
         }

@@ -36,7 +36,15 @@ impl SceneVisuals {
         if let Some((config, _)) = &self.assets {
             self.voxel_tracker.observe(config, frame, cues);
         }
-        self.effects.retain(|effect| effect.opacity(now) > 0.0);
+        let discontinuity = self
+            .last_effect_observation
+            .is_some_and(|(observer, previous)| observer != frame.observer || now < previous);
+        self.last_effect_observation = Some((frame.observer, now));
+        if discontinuity {
+            self.effects.clear();
+        } else {
+            self.effects.retain(|effect| effect.opacity(now) > 0.0);
+        }
         self.debris.retain_at(now);
         self.smudges.retain_at(now);
         self.animation

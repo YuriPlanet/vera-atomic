@@ -20,11 +20,12 @@ use engine_render_proto::{
 
 mod animation;
 mod animation_pool;
+mod beam;
 mod building;
 #[cfg(test)]
-mod building_tests;
-#[cfg(test)]
 mod building_event_tests;
+#[cfg(test)]
+mod building_tests;
 mod cloak;
 mod connectivity;
 mod cue_effects;
@@ -94,6 +95,7 @@ pub struct SceneVisuals {
     infantry_water: Option<infantry::WaterIndex>,
     marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
+    last_effect_observation: Option<(Option<u32>, u64)>,
     emitters: emitters::Emitters,
     smudges: Smudges,
 }
@@ -221,6 +223,7 @@ impl SceneVisuals {
         self.state_tints.clone_from(&previous.state_tints);
         self.debris.copy_transients(&previous.debris);
         self.effects.clone_from(&previous.effects);
+        self.last_effect_observation = previous.last_effect_observation;
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(
             &previous.smudges,

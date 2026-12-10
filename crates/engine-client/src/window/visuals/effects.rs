@@ -29,6 +29,16 @@ pub(super) enum Shape {
         from: [f32; 3],
         to: [f32; 3],
     },
+    StyledBeam {
+        from: [f32; 3],
+        to: [f32; 3],
+        style: crate::visuals::BeamStyle,
+        seed: u64,
+    },
+    GroundTint {
+        cell: (i32, i32),
+        style: crate::visuals::BeamStyle,
+    },
     Particle {
         origin: [f32; 3],
         velocity: [f32; 3],
@@ -235,6 +245,7 @@ pub fn append_effects_interpolated(
             draw_smudge(geometry, camera, terrain, cell, smudge, frame);
         }
     }
+    let mut ground_cells = 0;
     for effect in &visuals.effects {
         let [r, g, b] = effect.color;
         let color = [r, g, b, effect.opacity(frame)];
@@ -255,7 +266,30 @@ pub fn append_effects_interpolated(
                 let depth = geometry.depth_at([x, y, z]) + 0.25 * (15.0 / (13.0 / 32.0));
                 draw_diamond(geometry, project(x, y, z + 0.25), radius, color, depth);
             }
-            Shape::Beam { from, to } => draw_beam(geometry, from, to, color),
+            Shape::Beam { from, to } => super::beam::legacy(geometry, camera, from, to, color),
+            Shape::StyledBeam {
+                from,
+                to,
+                style,
+                seed,
+            } => super::beam::draw_in_view(
+                geometry,
+                camera,
+                (from, to),
+                style,
+                seed,
+                frame.saturating_sub(effect.frame),
+                color[3],
+            ),
+            Shape::GroundTint { cell, style } => super::beam::ground(
+                geometry,
+                camera,
+                terrain,
+                cell,
+                style,
+                color[3],
+                &mut ground_cells,
+            ),
             Shape::Particle { origin, velocity } => {
                 let position =
                     particle_position(origin, velocity, frame.saturating_sub(effect.frame), alpha);
@@ -379,39 +413,6 @@ fn draw_diamond(
         color,
         depth,
     );
-}
-
-fn draw_beam(geometry: &mut Geometry<'_>, from: [f32; 3], to: [f32; 3], color: [f32; 4]) {
-    let [ax, ay] = project(from[0], from[1], from[2]);
-    let [bx, by] = project(to[0], to[1], to[2]);
-    let [dx, dy] = [bx - ax, by - ay];
-    let length = dx.hypot(dy);
-    if length < 0.1 {
-        return;
-    }
-    let [nx, ny] = [-dy / length, dx / length];
-    let segments = ((length / 20.0).ceil() as u32).clamp(1, 16);
-    for i in 0..segments {
-        let start = i as f32 / segments as f32;
-        let end = (i + 1) as f32 / segments as f32;
-        let middle = (start + end) * 0.5;
-        let [x0, y0] = [ax + dx * start, ay + dy * start];
-        let [x1, y1] = [ax + dx * end, ay + dy * end];
-        let depth = geometry.depth_at(std::array::from_fn(|axis| {
-            from[axis] + (to[axis] - from[axis]) * middle
-        }));
-        append_quad(
-            geometry,
-            [
-                [x0 - nx, y0 - ny],
-                [x0 + nx, y0 + ny],
-                [x1 + nx, y1 + ny],
-                [x1 - nx, y1 - ny],
-            ],
-            color,
-            depth,
-        );
-    }
 }
 
 pub(super) fn append_quad(

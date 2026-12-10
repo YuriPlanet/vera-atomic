@@ -63,6 +63,10 @@ impl VisualConfig {
                 }
             }
         }
+        let (beam_sections, sections): (Vec<_>, Vec<_>) = sections
+            .into_iter()
+            .partition(|entry| entry.name.starts_with("BeamVisual:"));
+        let beam_styles = super::beam::compile(source, beam_sections)?;
         let (animation_sections, sections): (Vec<_>, Vec<_>) =
             sections.into_iter().partition(|entry| {
                 entry.name.starts_with("Animation:") || entry.name.starts_with("AnimationBinding:")
@@ -94,6 +98,8 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            beam_styles,
+            beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
             fog_visual: super::fog::FogVisual::default(),
             state_styles,
@@ -308,6 +314,18 @@ impl VisualConfig {
                     0,
                     format!("unknown Smudge.Art {name}"),
                 ));
+            }
+        }
+        for bindings in &result.beam_bindings {
+            for name in bindings.values() {
+                if !result.beam_styles.contains_key(name) {
+                    return Err(error(
+                        source,
+                        "BeamVisual",
+                        0,
+                        format!("unknown FireEffect style {name}"),
+                    ));
+                }
             }
         }
         let mut groups = BTreeMap::<String, u32>::new();
