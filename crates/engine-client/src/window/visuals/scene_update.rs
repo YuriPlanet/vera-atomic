@@ -42,9 +42,16 @@ impl SceneVisuals {
         self.last_effect_observation = Some((frame.observer, now));
         if discontinuity {
             self.effects.clear();
+            self.impact.reset();
         } else {
             self.effects.retain(|effect| effect.opacity(now) > 0.0);
         }
+        self.impact.update(
+            frame,
+            cues,
+            self.assets.as_ref().map(|(config, _)| config),
+            self.bounds,
+        );
         self.debris.retain_at(now);
         self.smudges.retain_at(now);
         self.animation

@@ -17,6 +17,7 @@ mod emitter;
 mod extended;
 mod fog;
 mod illumination;
+mod impact;
 pub(crate) mod infantry;
 mod lighting;
 mod parse;
@@ -34,6 +35,7 @@ pub use emitter::{EmitterMode, EmitterStyle, OffsetFacing};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
 pub use fog::FogVisual;
 pub use illumination::Illumination;
+pub use impact::{FlashPulse, FlashStyle, TrailStyle};
 pub use infantry::InfantrySequence;
 pub use terrain_animation::TerrainAnimation;
 pub(crate) use terrain_shadow::TerrainShadowDef;
@@ -315,6 +317,8 @@ pub struct VisualDef {
     pub cloak_fade: Option<CloakFade>,
     pub state_tint: Option<StateTint>,
     pub light: Option<LightStyle>,
+    pub flash: Option<FlashStyle>,
+    pub trail: Option<TrailStyle>,
     pub debris: Option<DebrisStyle>,
     pub(crate) moving: Option<FrameLayout>,
     pub fire: Option<FrameLayout>,
@@ -513,6 +517,19 @@ impl VisualConfig {
             .and_then(|effect| effect.light)
             .or_else(|| self.definition(template).and_then(|def| def.light))
             .filter(|style| style.matches(cue))
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn flash(&self, cue: &CueKind) -> Option<FlashStyle> {
+        let (_, template) = effects::cue_owner(cue);
+        self.definition(template)
+            .and_then(|def| def.flash)
+            .filter(|style| style.matches(cue))
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn has_trails(&self) -> bool {
+        self.defs.iter().flatten().any(|def| def.trail.is_some())
     }
     pub fn debris(&self, cue: &CueKind) -> Option<DebrisStyle> {
         let (_, template) = effects::cue_owner(cue);

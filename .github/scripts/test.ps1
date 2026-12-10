@@ -21,6 +21,8 @@ $gpu = @(
     'radiation_ground_covers_low_and_high_ramp_points',
     'styled_beam_modes_render_and_fade',
     'world_effect_depth_interpolates_along_long_segment',
+    'transient_light_changes_terrain_pixels_and_expiry_restores_them',
+    'trail_pixels_fade_and_obey_world_clip',
     'twenty_thousand_water_and_smudges_gpu_ab',
     'configured_overlay_obeys_world_depth_on_gpu',
     'unexplored_overlay_anchor_cannot_leak_into_visible_neighbor_on_gpu',

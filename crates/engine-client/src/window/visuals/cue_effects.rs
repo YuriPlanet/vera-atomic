@@ -92,23 +92,6 @@ impl SceneVisuals {
         if let Some(config) = config
             && let Some(point) = cue_point(cue.kind).filter(|&point| self.in_map(point))
         {
-            if let Some(style) = config.light(&cue.kind)
-                && age < u64::from(style.ticks)
-            {
-                if self.effects.len() + self.debris.count() < MAX_ACTIVE_EFFECTS {
-                    self.effects.push(Effect {
-                        shape: Shape::Light {
-                            center: world(point),
-                            radius: f32::from(style.radius) * crate::HALF_WIDTH / 256.0,
-                        },
-                        color: style.color.map(|channel| f32::from(channel) / 255.0),
-                        frame: cue.frame,
-                        duration: u64::from(style.ticks),
-                    });
-                } else {
-                    dropped += 1;
-                }
-            }
             if let Some(style) = config.debris(&cue.kind)
                 && age < u64::from(style.ticks)
             {
@@ -221,7 +204,7 @@ impl SceneVisuals {
     }
 }
 
-fn cue_point(cue: CueKind) -> Option<Point> {
+pub(super) fn cue_point(cue: CueKind) -> Option<Point> {
     use CueKind::*;
     match cue {
         WeaponFired {

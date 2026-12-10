@@ -17,6 +17,14 @@ struct Point {
     world: [f32; 3],
 }
 
+/// Invert a screen-space offset at the endpoint's height for fog sampling.
+pub(super) fn fog_corner(world: [f32; 3], corner: [f32; 2]) -> [f32; 2] {
+    let anchor = project(world[0], world[1], world[2]);
+    let dx = (corner[0] - anchor[0]) / HALF_WIDTH;
+    let dy = (corner[1] - anchor[1]) / HALF_HEIGHT;
+    [world[0] + (dx + dy) * 0.5, world[1] + (dy - dx) * 0.5]
+}
+
 /// Conservative projected bounds; bends cannot exceed twice amplitude.
 fn visible(camera: &Camera, from: [f32; 2], to: [f32; 2], padding: f32) -> bool {
     if !camera.zoom.is_finite()
@@ -198,13 +206,7 @@ fn line(geometry: &mut Geometry<'_>, points: &[Point], color: [f32; 4], width: f
         });
         let fog = indices.map(|i| {
             let point = if i < 2 { a } else { b };
-            let anchor = project(point.world[0], point.world[1], point.world[2]);
-            let dx = (corners[i][0] - anchor[0]) / HALF_WIDTH;
-            let dy = (corners[i][1] - anchor[1]) / HALF_HEIGHT;
-            [
-                point.world[0] + (dx + dy) * 0.5,
-                point.world[1] + (dy - dx) * 0.5,
-            ]
+            fog_corner(point.world, corners[i])
         });
         geometry.append_world_effect(&vertices, &fog);
     }

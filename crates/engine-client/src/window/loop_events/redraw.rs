@@ -43,6 +43,14 @@ fn redraw_alpha(
     }
 }
 
+fn placement_anchor(
+    terrain: &crate::terrain::TerrainIndex,
+    input_camera: Option<&crate::Camera>,
+    cursor: [f32; 2],
+) -> Option<(i32, i32)> {
+    input_camera.and_then(|camera| terrain.pick_cell(camera, cursor))
+}
+
 impl App {
     pub(super) fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         if self
@@ -98,7 +106,11 @@ impl App {
             self.visuals
                 .reanchor_air_shadows(&mut display_sprites, &self.terrain_index);
         }
-        if self.lighting.update(&self.frame, self.visuals.config()) {
+        if self.lighting.update_transient(
+            &self.frame,
+            self.visuals.config(),
+            self.visuals.impact_lights(&self.frame),
+        ) {
             let ranges = self
                 .lighting
                 .relight_changed(&mut self.terrain_geometry, self.session.host.terrain());
@@ -122,16 +134,18 @@ impl App {
         let over_world = self.cursor_inside
             && crate::ui_canvas::layout::contains(tactical, self.cursor)
             && self.canvas.hit(self.cursor).is_none();
-        let picked = world_camera
+        let picked = self
+            .camera
             .as_ref()
             .filter(|_| over_world)
             .and_then(|camera| self.pick_at(camera, &display_frame, &display_sprites));
-        let context = world_camera
+        let context = self
+            .camera
             .as_ref()
             .filter(|_| over_world)
             .map(|camera| self.context_cursor(camera, picked));
         let hovered = picked.map(|id| Handle(id.to_wire()));
-        let canvas_draws = if let Some(camera) = &world_camera {
+        let canvas_draws = if let Some(camera) = &self.camera {
             let side = self
                 .session
                 .host
@@ -202,6 +216,9 @@ impl App {
                 self.frame.frame,
                 alpha,
             );
+            self.visuals.append_trails(&mut draws, self.frame.frame);
+            self.visuals
+                .append_impact_flash(&mut draws, camera, tactical, &self.frame);
             append_meters(
                 &mut draws,
                 camera,
@@ -232,7 +249,8 @@ impl App {
                     append_target_indicator(&mut draws, &display_frame, entity);
                 }
                 if sidebar.preview.is_some() && over_world {
-                    let anchor = self.terrain_index.pick_cell(camera, self.cursor);
+                    let anchor =
+                        placement_anchor(&self.terrain_index, self.camera.as_ref(), self.cursor);
                     let cells = sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
                     append_footprint(&mut draws, &cells);
                 }
@@ -330,7 +348,7 @@ impl App {
                     if let Some(sidebar) = &mut self.sidebar {
                         sidebar.commit_canvas_presented(&self.selected);
                     }
-                    self.display_camera = Some(*camera);
+                    self.display_camera = self.camera;
                     self.display_frame = display_frame;
                     self.display_sprites = display_sprites;
                 }
@@ -350,7 +368,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::redraw_alpha;
+    use super::{placement_anchor, redraw_alpha};
     use engine_render_proto::{
         RenderFramePacket,
         fog::{FogCell, FogMode, FogView},
@@ -399,5 +417,46 @@ mod tests {
             redraw_alpha(true, &prev, &curr_mismatch, now, next, period),
             1.0
         );
+    }
+
+    #[test]
+    fn placement_uses_input_camera_while_the_world_is_shaken() {
+        use crate::{Camera, project_cell, terrain::TerrainIndex};
+        use engine_render_proto::{Cell, TerrainPacket};
+        let terrain = TerrainIndex::new(&TerrainPacket {
+            cells: vec![
+                Cell {
+                    x: 0,
+                    y: 0,
+                    height: 0,
+                    blocked: false,
+                },
+                Cell {
+                    x: 1,
+                    y: 0,
+                    height: 0,
+                    blocked: false,
+                },
+            ],
+        });
+        let input = Camera {
+            center: project_cell(0, 0, 0),
+            zoom: 1.0,
+            size: [100.0; 2],
+        };
+        let shaken = Camera {
+            center: project_cell(1, 0, 0),
+            ..input
+        };
+        let cursor = [50.0, 50.0];
+        assert_eq!(
+            placement_anchor(&terrain, Some(&input), cursor),
+            Some((0, 0))
+        );
+        assert_eq!(
+            placement_anchor(&terrain, Some(&shaken), cursor),
+            Some((1, 0))
+        );
+        assert_ne!(shaken.screen(project_cell(0, 0, 0)), cursor);
     }
 }

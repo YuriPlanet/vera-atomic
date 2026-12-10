@@ -124,6 +124,8 @@ pub(super) fn compile(
         cloak_fade: None,
         state_tint: None,
         light: None,
+        flash: None,
+        trail: None,
         debris: None,
         moving: None,
         fire: None,

@@ -460,13 +460,21 @@ pub(super) fn compile(
     }
     let state_tint = extended::state_tint(fields, source, section, line, symbols)?;
     let light = extended::light(fields, source, section, line)?;
+    let flash = super::super::impact::flash(fields, source, section, line)?;
+    let trail = super::super::impact::trail(fields, source, section)?;
     let debris = extended::debris(fields, source, section, line, symbols)?;
-    if layer_name.is_some() && (state_tint.is_some() || light.is_some() || debris.is_some()) {
+    if layer_name.is_some()
+        && (state_tint.is_some()
+            || light.is_some()
+            || flash.is_some()
+            || trail.is_some()
+            || debris.is_some())
+    {
         return Err(error(
             source,
             section,
             line,
-            "Tint, Light and Debris require the primary Visual",
+            "Tint, Light, Flash, Trail and Debris require the primary Visual",
         ));
     }
     let primary_flag = |fields: &mut Fields, key: &str, default: bool| -> Result<bool, IniError> {
@@ -525,6 +533,8 @@ pub(super) fn compile(
         cloak_fade,
         state_tint,
         light,
+        flash,
+        trail,
         debris,
         moving: animation.moving,
         fire: animation.fire,
