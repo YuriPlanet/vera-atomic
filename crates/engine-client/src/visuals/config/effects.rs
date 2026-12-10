@@ -24,6 +24,8 @@ pub struct SmudgeStyle {
     pub radius_leptons: u16,
     pub ticks: u16,
     pub color: [u8; 3],
+    pub width: u8,
+    pub height: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -181,6 +183,8 @@ pub(super) fn smudge(
         radius_leptons: bounded(fields, source, section, "Smudge.Radius", 36, 1..=125)?,
         ticks: bounded(fields, source, section, "Smudge.Ticks", 60, 1..=3600)?,
         color: color(fields, source, section, "Smudge.Color", [40, 32, 24])?,
+        width: bounded(fields, source, section, "Smudge.Width", 1, 1..=8)?,
+        height: bounded(fields, source, section, "Smudge.Height", 1, 1..=8)?,
     };
     Ok(Some(Triggered { trigger, style }))
 }

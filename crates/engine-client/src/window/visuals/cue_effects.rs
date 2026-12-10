@@ -105,7 +105,13 @@ impl SceneVisuals {
             }
             if let Some(style) = config.smudge(&cue.kind)
                 && age < u64::from(style.ticks)
-                && !self.smudges.insert(point, cue, style)
+                && !self.smudges.insert(
+                    point,
+                    cue,
+                    style,
+                    config.smudge_template(&cue.kind),
+                    config.smudge_art_name(config.smudge_template(&cue.kind)),
+                )
             {
                 dropped += 1;
             }

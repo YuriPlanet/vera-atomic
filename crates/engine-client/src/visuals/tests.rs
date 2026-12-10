@@ -17,6 +17,8 @@ mod infantry;
 mod missing;
 mod resource;
 mod shp;
+#[cfg(feature = "window")]
+mod smudge;
 mod voxel;
 
 struct Source(BTreeMap<String, Vec<u8>>);

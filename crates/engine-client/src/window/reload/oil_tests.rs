@@ -35,6 +35,7 @@ fn retail_reload_reuses_atomic_rules_and_honors_authored_change() {
     )
     .unwrap();
     let imported = LoadedMap {
+        lighting: None,
         map,
         header: MapHeader {
             theater: "TEMPERATE".into(),

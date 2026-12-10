@@ -34,6 +34,7 @@ mod gauges;
 mod ground_pose;
 mod illumination;
 mod infantry;
+mod map_overlays;
 mod markers;
 mod observe;
 #[cfg(test)]
@@ -52,6 +53,7 @@ mod scene_update;
 mod shadow;
 #[cfg(test)]
 mod skirmish_tests;
+mod smudge_art;
 mod state_tints;
 mod subframe;
 mod vehicle_motion;
@@ -72,6 +74,8 @@ pub struct SceneVisuals {
     assets: Option<(VisualConfig, VisualAssets)>,
     bounds: Option<CellBounds>,
     markers: markers::MarkerFrames,
+    map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
+    map_overlay_cache: Option<Vec<SpriteInstance>>,
     pub sprites: SpriteScene,
     pub authored_sprites: usize,
     animation: animation::Animation,
@@ -150,6 +154,13 @@ impl SceneVisuals {
         &self.effects
     }
 
+    pub fn set_map_overlays(
+        &mut self,
+        records: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
+    ) {
+        self.map_overlays = records;
+        self.map_overlay_cache = None;
+    }
     pub fn config(&self) -> Option<&VisualConfig> {
         self.assets.as_ref().map(|(config, _)| config)
     }
@@ -186,6 +197,11 @@ impl SceneVisuals {
             .collect()
     }
 
+    pub fn copy_map_overlays(&mut self, previous: &Self) {
+        self.map_overlays = previous.map_overlays.clone();
+        self.map_overlay_cache = None;
+    }
+
     pub fn copy_transients(&mut self, previous: &Self) {
         self.animation.copy_transients(&previous.animation);
         self.voxel_tracker.clone_from(&previous.voxel_tracker);
@@ -204,7 +220,10 @@ impl SceneVisuals {
         self.debris.copy_transients(&previous.debris);
         self.effects.clone_from(&previous.effects);
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
-        self.smudges.copy_from(&previous.smudges);
+        self.smudges.copy_from(
+            &previous.smudges,
+            self.assets.as_ref().map(|(config, _)| config),
+        );
     }
 
     pub fn observe_cloak(&mut self, frame: &RenderFramePacket, host: &crate::session::SessionHost) {

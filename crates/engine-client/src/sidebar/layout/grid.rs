@@ -178,6 +178,7 @@ impl Sidebar {
             cast_hits: Vec::new(),
             tooltip_viewport: Some(view.viewport),
             grid_visuals: Vec::new(),
+            scroll_max: 0,
         };
         self.draw_grid(
             &mut out,
@@ -230,7 +231,12 @@ impl Sidebar {
             buttons.push((def, observed.value, queue));
         }
         let rows = buttons.len().div_ceil(cols);
-        *scroll_rows = (*scroll_rows).min(rows.saturating_sub(visible_rows.max(1)));
+        out.scroll_max = if visible_rows == 0 {
+            0
+        } else {
+            rows.saturating_sub(visible_rows)
+        };
+        *scroll_rows = (*scroll_rows).min(out.scroll_max);
         for slot in slots {
             let index = scroll_rows
                 .saturating_mul(cols)

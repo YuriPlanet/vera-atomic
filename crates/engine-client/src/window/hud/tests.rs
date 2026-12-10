@@ -567,6 +567,62 @@ fn dropped_candidate_keeps_last_presented_hit_until_commit_or_invalidation() {
 }
 
 #[test]
+fn counter_text_ini_styles_scale_align_color_and_live_value() {
+    use crate::{
+        Camera,
+        sidebar::SidebarDraw,
+        window::hud::{FrameContext, draw_for_frame},
+    };
+    let (mut host, _, _) = setup();
+    let ini = "[UiLayouts]\nDefault=Main\nScaleMode=Fixed\n[UiLayout:Main]\nRoots=Amount\nWidth=800\nHeight=600\n[UiWidget:Amount]\nType=CounterText\nValue=Counter(Gate)\nAlign=Center\nVAlign=Center\nTextScale=125\nColor=0,128,255,255\nX=10\nY=20\nW=100\nH=20\n";
+    let config = CanvasConfig::compile("readout.ini", ini, host.symbols()).unwrap();
+    let mut state = CanvasState::new(config, CanvasAssets::default()).unwrap();
+    let camera = Camera {
+        center: [0.0, 0.0],
+        size: [800.0, 600.0],
+        zoom: 1.0,
+    };
+    let selection = BTreeSet::new();
+    for expected in ["0", "1"] {
+        let frame = host.snapshot();
+        let draws = draw_for_frame(
+            &mut state,
+            FrameContext {
+                host: &host,
+                frame: &frame,
+                selection: &selection,
+                camera: &camera,
+                sidebar: None,
+                minimap: None,
+                visuals: None,
+                cursor: [-1.0, -1.0],
+                fx: 100,
+                eva: 100,
+                side: 0,
+                target: None,
+            },
+        )
+        .unwrap();
+        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { origin, text, color, scale, clip } if text == expected && *origin == [56.25, 25.0] && *scale == 1.25 && *color == [0.0, 128.0 / 255.0, 1.0, 1.0] && *clip == [10.0,25.0,110.0,40.0])), "{draws:?}");
+        if expected == "0" {
+            host.step(&[Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: host.symbols().counter("Gate").unwrap(),
+                delta: 1,
+            }])
+            .unwrap();
+        }
+    }
+    for bad in [
+        ini.replace("TextScale=125", "TextScale=0"),
+        ini.replace("Color=0,128,255,255", "Color=0,128,256,255"),
+        ini.replace("VAlign=Center", "VAlign=Invalid"),
+    ] {
+        assert!(CanvasConfig::compile("bad-readout.ini", &bad, host.symbols()).is_err());
+    }
+}
+
+#[test]
 fn minimap_mask_follows_radar_availability() {
     use crate::{
         Camera,

@@ -11,6 +11,33 @@ use engine_sim::HouseId;
 use std::sync::Arc;
 
 #[test]
+fn hints_only_reserves_all_lines_without_resource_or_power_rows() {
+    let compiled = compiled(HOUSE);
+    let ui = format!("{HOUSE_UI}\n[PowerMeter]\nSupplyCounter=Funds\nDemandCounter=Funds\n");
+    let sidebar = Sidebar::new(
+        SidebarConfig::compile("sidebar.ini", &ui, &compiled.rules, &compiled.symbols).unwrap(),
+    );
+    let hints = [("A", "FIRST"), ("B", "SECOND"), ("C", "THIRD")];
+    let draws = sidebar.canvas_readout(
+        None,
+        [0.0, 0.0, 200.0, 36.0],
+        [0.0, 0.0, 200.0, 36.0],
+        1.0,
+        true,
+        &hints,
+        &mut Default::default(),
+    );
+    let labels: Vec<_> = draws
+        .iter()
+        .filter_map(|draw| match draw {
+            SidebarDraw::ClippedText { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["FIRST", "SECOND", "THIRD"]);
+}
+
+#[test]
 fn cameo_uses_read_only_shp_palette_and_missing_art_falls_back() {
     use engine_assets::{ArchiveSource, AssetError, SharedBytes};
     struct Assets(bool);

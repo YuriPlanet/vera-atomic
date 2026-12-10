@@ -47,6 +47,7 @@ fn retained() -> (SandboxReload, ScenarioSession) {
     .unwrap()
     .with_clipped_structure_only(&[CellCoord { x: 1, y: 0 }]);
     let imported = LoadedMap {
+        lighting: None,
         map,
         header: MapHeader {
             theater: "TEMPERATE".into(),
@@ -272,6 +273,7 @@ fn outside_anchor_footprint_change_inside_playfield_requires_reopen() {
     .unwrap()
     .with_clipped_structure_only(&[outside, inside]);
     let imported = LoadedMap {
+        lighting: None,
         map,
         header: MapHeader {
             theater: "TEMPERATE".into(),

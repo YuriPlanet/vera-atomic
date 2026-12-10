@@ -333,8 +333,10 @@ fn retail_anytown_art_and_anchors() {
         // Independently draw the real, cropped SHP frame at the same world
         // anchor in the texture path. This fixture is separate from live units.
         let sprite_art = TerrainArt {
+            palette: None,
             cells: vec![0],
             tiles: vec![TileImage {
+                indices: Vec::new(),
                 ramp: None,
                 width: u32::from(frame.frame_width),
                 height: u32::from(frame.frame_height),

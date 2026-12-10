@@ -132,6 +132,7 @@ pub struct SidebarLayout {
     cast_hits: Vec<([f32; 4], Handle, u64, bool)>,
     tooltip_viewport: Option<[u32; 2]>,
     pub grid_visuals: Vec<GridVisual>,
+    pub scroll_max: usize,
 }
 fn production_phase(sidebar: &Sidebar, phase: ProductionPhase) -> &str {
     let (key, fallback) = match phase {

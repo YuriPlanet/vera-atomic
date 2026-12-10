@@ -32,6 +32,7 @@ pub(super) struct CanvasSnapshot {
 #[derive(Default)]
 pub(super) struct GridState {
     pub(super) scroll_rows: usize,
+    scroll_max: Option<usize>,
     active_panel: Option<UiPanelId>,
     follows_active: bool,
     layout: Option<SidebarLayout>,
@@ -88,12 +89,14 @@ impl WindowSidebar {
             .insert(panel, observation);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn canvas_readout_draws(
         &self,
         frame: &RenderFramePacket,
         rect: [f32; 4],
         clip: [f32; 4],
         scale: f32,
+        hints_only: bool,
         budget: &mut crate::ui_canvas::budget::HudBudget,
         target: Option<WaitingTarget>,
     ) -> Vec<SidebarDraw> {
@@ -115,6 +118,7 @@ impl WindowSidebar {
             rect,
             clip,
             scale,
+            hints_only,
             hints,
             budget,
         )
@@ -424,6 +428,7 @@ impl WindowSidebar {
     pub(super) fn invalidate_canvas(&mut self) {
         for state in self.canvas_grids.values_mut() {
             state.layout = None;
+            state.scroll_max = None;
             if state.follows_active {
                 state.presented = None;
             }
@@ -566,6 +571,7 @@ impl WindowSidebar {
         });
         for state in self.canvas_grids.values_mut() {
             state.layout = None;
+            state.scroll_max = None;
         }
         let active = self.sidebar.active_panel();
         for placed in &canvas.nodes {
@@ -623,6 +629,7 @@ impl WindowSidebar {
                 background: grid.row_chrome.is_none(),
             };
             state.layout = self.sidebar.layout_grid(&observation.packet, &mut view);
+            state.scroll_max = state.layout.as_ref().map(|layout| layout.scroll_max);
         }
         // Observe each gated panel at most once per frame, sharing the same
         // bounded packet used by its grid when it is active.
@@ -736,14 +743,30 @@ impl WindowSidebar {
         };
         Self::batch_command(host, command, shift && !right, limit)
     }
+    pub fn canvas_grid_can_scroll(&self, id: NodeId, rows: i32) -> bool {
+        self.canvas_grids
+            .get(&id)
+            .and_then(|state| state.scroll_max.map(|max| (state, max)))
+            .is_some_and(|(state, max)| {
+                if rows < 0 {
+                    state.scroll_rows > 0
+                } else {
+                    rows > 0 && state.scroll_rows < max
+                }
+            })
+    }
     pub fn canvas_grid_scroll(&mut self, id: NodeId, rows: i32) {
+        if !self.canvas_grid_can_scroll(id, rows) {
+            return;
+        }
         if let Some(state) = self.canvas_grids.get_mut(&id) {
+            let max = state.scroll_max.unwrap_or(0);
             state.scroll_rows = if rows < 0 {
                 state
                     .scroll_rows
                     .saturating_sub(rows.unsigned_abs() as usize)
             } else {
-                state.scroll_rows.saturating_add(rows as usize)
+                state.scroll_rows.saturating_add(rows as usize).min(max)
             };
             state.layout = None;
         }

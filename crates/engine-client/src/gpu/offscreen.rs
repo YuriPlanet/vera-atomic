@@ -83,6 +83,33 @@ pub async fn render_offscreen(
         ProfileStyle {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: None,
+            cycle: None,
+            cycle_step: false,
+        },
+    )
+    .await?
+    .rgba)
+}
+
+#[cfg(feature = "app")]
+pub(crate) async fn render_offscreen_cycle(
+    camera: &Camera,
+    terrain: &StaticGeometry,
+    geometry: &Geometry<'_>,
+    cycle: Option<(u8, u8, u32)>,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    Ok(render_profile(
+        camera,
+        terrain,
+        geometry,
+        1,
+        false,
+        1.0,
+        ProfileStyle {
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            alternate_fog: None,
+            cycle,
+            cycle_step: false,
         },
     )
     .await?
@@ -111,6 +138,36 @@ pub async fn profile_offscreen(
         ProfileStyle {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: None,
+            cycle: None,
+            cycle_step: false,
+        },
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) async fn profile_offscreen_cycle(
+    camera: &Camera,
+    terrain: &StaticGeometry,
+    geometry: &Geometry<'_>,
+    samples: usize,
+    enabled: bool,
+) -> Result<OffscreenProfile, Box<dyn Error>> {
+    if !(1..=10_000).contains(&samples) {
+        return Err("offscreen samples must be in 1..=10000".into());
+    }
+    render_profile(
+        camera,
+        terrain,
+        geometry,
+        samples,
+        true,
+        1.0,
+        ProfileStyle {
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            alternate_fog: None,
+            cycle: enabled.then_some((240, 246, 0)),
+            cycle_step: enabled,
         },
     )
     .await
@@ -138,6 +195,8 @@ pub(crate) async fn profile_offscreen_fog_changes(
         ProfileStyle {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: Some(alternate),
+            cycle: None,
+            cycle_step: false,
         },
     )
     .await
@@ -146,6 +205,8 @@ pub(crate) async fn profile_offscreen_fog_changes(
 struct ProfileStyle<'a> {
     format: wgpu::TextureFormat,
     alternate_fog: Option<&'a crate::geometry::FogRender>,
+    cycle: Option<(u8, u8, u32)>,
+    cycle_step: bool,
 }
 
 async fn render_profile(
@@ -243,6 +304,9 @@ async fn render_profile(
         format,
         terrain,
     )?;
+    if let Some(textured) = &textured {
+        textured.set_cycle(&queue, style.cycle);
+    }
     let terrain_fog_buffer = fog_coordinate_buffer(&device, terrain);
     let mut sprites = sprite::Sprites::new(&device, &camera_layout, &fog.layout, format);
     sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
@@ -313,6 +377,15 @@ async fn render_profile(
     let mut fog_update_times = Vec::with_capacity(samples);
     for frame in 0..samples + usize::from(warm) {
         let started = Instant::now();
+        if style.cycle_step
+            && let (Some(textured), Some((start, end, phase))) = (&textured, style.cycle)
+        {
+            let span = u32::from(end) - u32::from(start) + 1;
+            textured.set_cycle(
+                &queue,
+                Some((start, end, phase.wrapping_add(frame as u32) % span)),
+            );
+        }
         #[cfg(test)]
         let mut segment = OffscreenSegments::default();
         #[cfg(test)]
@@ -537,3 +610,6 @@ mod darken_tests;
 
 #[cfg(test)]
 mod fog_tests;
+
+#[cfg(test)]
+mod water_tests;

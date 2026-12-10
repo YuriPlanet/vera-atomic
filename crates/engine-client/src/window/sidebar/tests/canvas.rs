@@ -285,7 +285,16 @@ fn canvas_grids_share_panel_observation_and_keep_independent_scroll() {
             .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == expected))
     };
     assert!(has_text(first, "Build") && has_text(second, "Build"));
+    assert!(!sidebar.canvas_grid_can_scroll(first, -1));
+    assert!(sidebar.canvas_grid_can_scroll(first, 1));
     sidebar.canvas_grid_scroll(first, 1);
+    sidebar.canvas_grid_scroll(first, 1);
+    assert!(
+        !sidebar.canvas_grid_can_scroll(first, 1),
+        "two inputs before redraw reach the end"
+    );
+    assert!(sidebar.canvas_grid_can_scroll(first, -1));
+    sidebar.canvas_grid_scroll(first, -1);
     sidebar
         .refresh_canvas_grids(
             host,

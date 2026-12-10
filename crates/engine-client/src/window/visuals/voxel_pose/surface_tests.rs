@@ -77,8 +77,10 @@ fn upper_surface_uses_its_own_ramp_for_body_and_shadow() {
         }],
     };
     let art = TerrainArt {
+        palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
+            indices: Vec::new(),
             ramp: Some(3),
             width: 1,
             height: 1,

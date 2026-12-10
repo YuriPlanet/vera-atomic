@@ -426,6 +426,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         (Some(_), None) => return Err("visual assets unavailable".into()),
         (None, _) => SceneVisuals::new(bounds),
     };
+    if let Some(art) = &art {
+        visuals.set_map_overlays(art.map_overlays.clone());
+    }
     let visual_alpha = visuals
         .config()
         .map_or_else(Vec::new, |config| config.marker_alphas());
@@ -446,8 +449,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             StaticGeometry::new(terrain, &cache_stats),
         )
     };
-    let mut lighting =
-        visuals::SceneLighting::new(visuals.config().map_or_default(|config| config.lighting()));
+    let mut lighting = visuals::SceneLighting::from_map(
+        visuals.config(),
+        art.as_ref().and_then(|art| art.lighting),
+    );
     lighting.update(&frame, visuals.config());
     lighting.relight(&mut terrain_geometry, terrain);
     visuals.update_with_terrain(

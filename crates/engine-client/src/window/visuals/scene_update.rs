@@ -61,6 +61,20 @@ impl SceneVisuals {
         }
 
         self.sprites.instances.clear();
+        if self.map_overlay_cache.is_none()
+            && let Some(terrain) = terrain
+        {
+            self.map_overlay_cache = Some(map_overlays::build(
+                &self.map_overlays,
+                self.assets.as_mut(),
+                terrain,
+            )?);
+        }
+        map_overlays::append(
+            self.map_overlay_cache.as_deref(),
+            frame.fog.as_ref(),
+            &mut self.sprites,
+        );
         self.body_samples.clear();
         self.air_shadow_samples.clear();
         self.marker_samples.clear();
@@ -646,6 +660,16 @@ impl SceneVisuals {
             )?;
         }
         dropped += self.apply_cue_effects(cues, now);
+        if let (Some((config, assets)), Some(terrain)) = (&mut self.assets, terrain) {
+            self.smudges.append_art(
+                config,
+                assets,
+                &mut self.sprites,
+                terrain,
+                now,
+                frame.fog.as_ref(),
+            )?;
+        }
         dropped += self.emitters.update(
             emitters::Observation {
                 frame,

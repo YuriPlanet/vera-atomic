@@ -30,6 +30,100 @@ struct ShadowProjection {
 }
 
 impl VisualAssets {
+    /// Resolve a presentation-only smudge stage; missing optional assets use the fallback.
+    #[cfg(feature = "window")]
+    pub(crate) fn resolve_smudge(
+        &mut self,
+        config: &VisualConfig,
+        template: u32,
+        depth: u32,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
+        let Some(name) = config
+            .smudge_bindings
+            .get(template as usize)
+            .and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        let Some(range) = config.smudge_catalog.get(name) else {
+            return Ok(None);
+        };
+        let index = range.start + (depth as usize).min(range.len() - 1);
+        let def = &config.smudge_art[index];
+        let Some(binding) = self.material_by_smudge.get(index).and_then(Option::as_ref) else {
+            return Ok(None);
+        };
+        if !binding.matches(def) {
+            return Err(error(
+                &def.image,
+                "visual configuration differs from loaded assets",
+            ));
+        }
+        let material = binding.id;
+        self.resolve_def(
+            config,
+            None,
+            VisualPose::Frame { index: 0 },
+            def,
+            Projection {
+                facing: 0,
+                material,
+                ramp: None,
+                overrides: super::VoxelOverrides::default(),
+            },
+        )
+        .map(Some)
+    }
+
+    /// Resolve a native map overlay's data-selected frame without creating an entity.
+    #[cfg(feature = "window")]
+    pub(crate) fn resolve_map_overlay(
+        &mut self,
+        config: &VisualConfig,
+        name: &str,
+        data: u8,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
+        let Some((index, (_, def))) = config
+            .map_overlays
+            .iter()
+            .enumerate()
+            .find(|(_, (key, _))| key.eq_ignore_ascii_case(name))
+        else {
+            return Ok(None);
+        };
+        let Some(binding) = self
+            .material_by_map_overlay
+            .get(index)
+            .and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        if !binding.matches(def) {
+            return Err(error(
+                &def.image,
+                "visual configuration differs from loaded assets",
+            ));
+        }
+        if u32::from(data) >= def.idle.frames {
+            return Ok(None);
+        }
+        let material = binding.id;
+        self.resolve_def(
+            config,
+            None,
+            VisualPose::Frame {
+                index: def.idle.start + u32::from(data),
+            },
+            def,
+            Projection {
+                facing: 0,
+                material,
+                ramp: None,
+                overrides: super::VoxelOverrides::default(),
+            },
+        )
+        .map(Some)
+    }
     /// Resolve a positive resource amount to its authored SHP stage.
     pub fn resolve_resource(
         &mut self,

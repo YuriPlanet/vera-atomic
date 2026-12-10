@@ -468,6 +468,7 @@ impl SandboxReload {
                     }
                     None => SceneVisuals::new(bounds),
                 };
+                next.copy_map_overlays(current.visuals);
                 if !reset {
                     next.copy_transients(current.visuals);
                 }

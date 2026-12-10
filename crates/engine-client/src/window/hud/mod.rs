@@ -15,4 +15,6 @@ pub(crate) use state::CanvasState;
 use state::{Capture, LocalAction, selected_caster};
 
 #[cfg(test)]
+mod readout_tests;
+#[cfg(test)]
 mod tests;

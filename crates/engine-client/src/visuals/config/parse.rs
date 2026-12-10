@@ -44,7 +44,7 @@ impl VisualConfig {
                 });
         let asset_profile = super::discovery::compile(source, discovery_sections, theater)?;
         for entry in &mut sections {
-            for key in ["Palette", "Image"] {
+            for key in ["Palette", "Image", "Images"] {
                 if let Some((line, value)) = entry.fields.get_mut(key)
                     && (value.contains("{ext}") || value.contains("{theater}"))
                 {
@@ -94,6 +94,7 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            terrain_animation: None,
             fog_visual: super::fog::FogVisual::default(),
             state_styles,
             animations,
@@ -102,12 +103,16 @@ impl VisualConfig {
             alternate_defs: vec![None; rules.templates().len()],
             terrain_shadows,
             defs: vec![None; rules.templates().len()],
-            lighting: crate::lighting::Lighting::default(),
+            lighting: None,
             illumination: vec![None; rules.templates().len()],
             extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
             stateful_layers: vec![false; rules.templates().len()],
             resources: vec![None; rules.tile_resources.len()],
+            smudge_art: Vec::new(),
+            smudge_catalog: BTreeMap::new(),
+            smudge_bindings: vec![None; rules.templates().len()],
+            map_overlays: BTreeMap::new(),
             meter_colors: vec![None; rules.ui_slots.len()],
             houses: [None; 32],
         };
@@ -117,8 +122,12 @@ impl VisualConfig {
             let fields = &mut entry.fields;
             if section == "FogOfWar" {
                 result.fog_visual = super::fog::compile(fields, source, section)?;
+            } else if section == "TerrainAnimation" {
+                result.terrain_animation = Some(super::terrain_animation::compile(
+                    fields, source, section, line,
+                )?);
             } else if section == "Lighting" {
-                result.lighting = super::lighting::compile(fields, source, section)?;
+                result.lighting = Some(super::lighting::compile(fields, source, section)?);
             } else if let Some(name) = section.strip_prefix("Meter:") {
                 let id = symbols
                     .iter()
@@ -147,6 +156,42 @@ impl VisualConfig {
                 }
                 let sequence = clips(fields, source, section, line, false)?;
                 sequences.insert(name.to_owned(), sequence);
+            } else if let Some(name) = section.strip_prefix("MapOverlayVisual:") {
+                if name.is_empty() || name.contains(':') {
+                    return Err(error(source, section, line, "invalid map overlay name"));
+                }
+                let mut visual = super::resources::compile(fields, source, section, line, name)?;
+                if visual.shadow {
+                    return Err(error(
+                        source,
+                        section,
+                        line,
+                        "MapOverlayVisual does not support Shadow",
+                    ));
+                }
+                visual.optional = true;
+                if result
+                    .map_overlays
+                    .insert(name.to_ascii_lowercase(), visual)
+                    .is_some()
+                {
+                    return Err(error(source, section, line, "duplicate map overlay visual"));
+                }
+            } else if let Some(name) = section.strip_prefix("SmudgeVisual:") {
+                if name.is_empty() || name.contains(':') {
+                    return Err(error(source, section, line, "invalid smudge visual name"));
+                }
+                let key = name.to_ascii_lowercase();
+                if result.smudge_catalog.contains_key(&key) {
+                    return Err(error(source, section, line, "duplicate SmudgeVisual"));
+                }
+                let start = result.smudge_art.len();
+                result
+                    .smudge_art
+                    .extend(super::smudge::compile(fields, source, section, line, name)?);
+                result
+                    .smudge_catalog
+                    .insert(key, start..result.smudge_art.len());
             } else if let Some(name) = section.strip_prefix("ResourceVisual:") {
                 let id = symbols
                     .iter()
@@ -247,6 +292,21 @@ impl VisualConfig {
                     &entry.name,
                     at,
                     format!("unknown field {key}"),
+                ));
+            }
+        }
+        for (template, binding) in result.smudge_bindings.iter().enumerate() {
+            if let Some(name) = binding
+                && !result.smudge_catalog.contains_key(name)
+            {
+                let section = result.defs[template]
+                    .as_ref()
+                    .map_or("Visual", |def| def.template_name.as_str());
+                return Err(error(
+                    source,
+                    section,
+                    0,
+                    format!("unknown Smudge.Art {name}"),
                 ));
             }
         }

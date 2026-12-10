@@ -10,6 +10,8 @@ use std::sync::{Arc, OnceLock};
 
 mod art;
 mod config;
+#[cfg(test)]
+mod overlay_tests;
 mod terrain_shadows;
 use config::{ART_ARCHIVES, CHILD_ARCHIVES, OUTER_ARCHIVES, PATCH_ARCHIVES};
 pub use terrain_shadows::TerrainShadows;
@@ -67,6 +69,8 @@ pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
 
 pub struct RetailArt {
     pub theater: String,
+    pub lighting: Option<engine_map::retail::MapLighting>,
+    pub map_overlays: Arc<[engine_map::retail::OverlayRecord]>,
     pub terrain: TerrainArt,
     pub radar: Vec<[[u8; 3]; 2]>,
     pub terrain_shadows: TerrainShadows,
@@ -296,10 +300,14 @@ fn attach_art(
     let (terrain, radar) = art::decode_terrain_with_radar(&imported, &sources)?;
     let terrain_shadows = TerrainShadows::from_cells(&imported.visuals.cells);
     let theater = imported.header.theater.clone();
+    let lighting = imported.lighting;
+    let map_overlays = Arc::from(imported.objects.overlays.as_slice());
     Ok((
         imported,
         RetailArt {
             theater,
+            lighting,
+            map_overlays,
             terrain,
             radar,
             terrain_shadows,

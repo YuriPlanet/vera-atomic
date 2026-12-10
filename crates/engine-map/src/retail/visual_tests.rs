@@ -64,6 +64,158 @@ impl ArchiveSource for Source {
 }
 
 #[test]
+fn lat_changes_only_visual_tiles_and_preserves_all_static_cells() {
+    let baseline = Source::new();
+    let transformed = Source::new();
+    let ini = format!(
+        "{}[TileSet0002]\nTilesInSet=16\nFileName=lat\n",
+        THEATER.replace("ClearTile=1", "ClearTile=1\nRoughTile=1\nRoughLAT=2")
+    );
+    let mut transformed = transformed;
+    transformed
+        .files
+        .insert("temperatmd.ini".into(), Arc::from(ini.into_bytes()));
+    for index in 1..=16 {
+        transformed.files.insert(
+            format!("lat{index:02}.tem"),
+            Arc::from(tmp(&[Some(0), None, Some(3)])),
+        );
+    }
+    let original = project_map("baseline", MAP.as_bytes(), &baseline).unwrap();
+    let result = project_map("lat", MAP.as_bytes(), &transformed).unwrap();
+    assert_eq!(
+        original.map.cells().collect::<Vec<_>>(),
+        result.map.cells().collect::<Vec<_>>()
+    );
+    assert_ne!(original.visuals.cells, result.visuals.cells);
+    assert_eq!(
+        original
+            .visuals
+            .cells
+            .iter()
+            .map(|cell| (cell.coord, cell.subtile, cell.ramp))
+            .collect::<Vec<_>>(),
+        result
+            .visuals
+            .cells
+            .iter()
+            .map(|cell| (cell.coord, cell.subtile, cell.ramp))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn lat_ignores_retained_outside_neighbors_and_reuses_projected_headers() {
+    fn source(lat: bool) -> Source {
+        let mut source = Source::new();
+        source.files.insert(
+            "second01.tem".into(),
+            Arc::from(tmp(&[Some(0), Some(0), Some(3)])),
+        );
+        if lat {
+            let ini = format!(
+                "{}[TileSet0002]\nTilesInSet=16\nFileName=lat\n",
+                THEATER.replace("ClearTile=1", "ClearTile=1\nRoughTile=1\nRoughLAT=2")
+            );
+            source
+                .files
+                .insert("temperatmd.ini".into(), Arc::from(ini.into_bytes()));
+            for index in 1..=16 {
+                source.files.insert(
+                    format!("lat{index:02}.tem"),
+                    Arc::from(tmp(&[Some(0), Some(0), Some(3)])),
+                );
+            }
+        }
+        source
+    }
+    // (12,14) is just outside this clipped playfield and neighbors (13,14).
+    let data = MAP
+        .replace("LocalSize=0,0,20,20", "LocalSize=0,3,20,17")
+        .replace(
+            "MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEADycAAAAAABEAAA==",
+            "MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEA/////wAAABEAAA==",
+        );
+    for fill in [false, true] {
+        let mut variants = Vec::new();
+        for retain in [false, true] {
+            let options = ProjectionOptions {
+                retain_outside_playable: retain,
+                ..ProjectionOptions::default()
+            };
+            let baseline_source = source(false);
+            let lat_source = source(true);
+            let project = |assets: &Source| {
+                if fill {
+                    project_scenario_map("fixture", data.as_bytes(), assets, &options)
+                } else {
+                    project_map_with_options("fixture", data.as_bytes(), assets, &options)
+                }
+            };
+            let baseline = project(&baseline_source).unwrap();
+            let transformed = project(&lat_source).unwrap();
+            assert_eq!(baseline.map.fingerprint(), transformed.map.fingerprint());
+            assert_eq!(
+                baseline.map.cells().collect::<Vec<_>>(),
+                transformed.map.cells().collect::<Vec<_>>()
+            );
+            let neighbor = CellCoord { x: 13, y: 14 };
+            assert_ne!(
+                baseline
+                    .visuals
+                    .cells
+                    .iter()
+                    .find(|c| c.coord == neighbor)
+                    .unwrap()
+                    .tile_index,
+                transformed
+                    .visuals
+                    .cells
+                    .iter()
+                    .find(|c| c.coord == neighbor)
+                    .unwrap()
+                    .tile_index
+            );
+            assert_eq!(
+                lat_source
+                    .reads
+                    .borrow()
+                    .iter()
+                    .filter(|name| name.as_str() == "second01.tem")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                transformed.map.is_playable(CellCoord { x: 12, y: 14 }),
+                retain.then_some(false)
+            );
+            variants.push(transformed.visuals.cells);
+        }
+        assert_eq!(variants[0], variants[1]);
+    }
+}
+
+#[test]
+fn lat_missing_transition_asset_keeps_original_visual() {
+    let baseline = Source::new();
+    let mut transformed = Source::new();
+    let ini = format!(
+        "{}[TileSet0002]\nTilesInSet=16\nFileName=missing\n",
+        THEATER.replace("ClearTile=1", "ClearTile=1\nRoughTile=1\nRoughLAT=2")
+    );
+    transformed
+        .files
+        .insert("temperatmd.ini".into(), Arc::from(ini.into_bytes()));
+    let original = project_map("baseline", MAP.as_bytes(), &baseline).unwrap();
+    let result = project_map("missing lat", MAP.as_bytes(), &transformed).unwrap();
+    assert_eq!(original.visuals.cells, result.visuals.cells);
+    assert_eq!(
+        original.map.cells().collect::<Vec<_>>(),
+        result.map.cells().collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn scenario_fill_preserves_explicit_ramp_and_legacy_projection() {
     let source = Source::new();
     let original = project_map("test", MAP.as_bytes(), &source).unwrap();

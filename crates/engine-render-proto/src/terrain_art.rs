@@ -5,6 +5,8 @@
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileImage {
+    /// Optional original palette index per pixel, used only for presentation.
+    pub indices: Vec<u8>,
     /// Source TMP ramp type, when available for this terrain artwork.
     pub ramp: Option<u8>,
     pub width: u32,
@@ -21,6 +23,8 @@ pub struct TileImage {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TerrainArt {
+    /// Theater palette in RGBA8, shared by indexed terrain tiles.
+    pub palette: Option<Vec<u8>>,
     pub tiles: Vec<TileImage>,
     /// Index into `tiles` for each corresponding TerrainPacket cell.
     pub cells: Vec<u32>,

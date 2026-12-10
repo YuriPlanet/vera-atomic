@@ -11,6 +11,10 @@ use crate::{
 use engine_assets::{ArchiveSource, SharedBytes};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod lat;
+mod lighting;
+pub use lighting::MapLighting;
+
 fn err(source: &str, section: &str, msg: impl Into<String>) -> MapError {
     MapError::new(source, section, None, msg)
 }
@@ -139,6 +143,8 @@ fn playable(c: CellCoord, [w, left, top, width, height]: [i32; 5]) -> bool {
 /// Result of the M1 GroundTrack projection. The retained header exposes source bounds.
 pub struct LoadedMap {
     pub map: StaticMap,
+    /// Presentation-only profile from the already parsed map.
+    pub lighting: Option<MapLighting>,
     pub header: native::MapHeader,
     pub visuals: TerrainVisuals,
     pub objects: RetailObjects,
@@ -331,16 +337,27 @@ fn project_map_inner(
             }
         }
     }
+    let lighting = lighting::parse(&map_ini);
     let rules_bytes = need(sources, "rulesmd.ini", 16 * 1024 * 1024)?;
     let mut rules = native::ini(&rules_bytes, "rulesmd.ini")?;
     for (section, entries) in map_ini {
         rules.entry(section).or_default().extend(entries);
     }
-    project(parsed, theater, sources, &rules, clear, entry_name, options)
+    let mut result = project(
+        parsed,
+        (theater, &theater_sections),
+        sources,
+        &rules,
+        clear,
+        entry_name,
+        options,
+    )?;
+    result.lighting = lighting;
+    Ok(result)
 }
 fn project(
     parsed: NativeMap,
-    theater: Theater,
+    (theater, theater_sections): (Theater, &Sections),
     source: &impl ArchiveSource,
     rules: &Sections,
     clear: usize,
@@ -588,7 +605,16 @@ fn project(
             visual_cells.push(visual);
         }
     }
+    lat::apply(
+        &mut visual_cells,
+        &parsed.cells,
+        theater_sections,
+        &theater,
+        source,
+        &mut cache,
+    );
     Ok(LoadedMap {
+        lighting: None,
         map: if options.retain_outside_playable {
             StaticMap::from_cells_with_playability(out)?
                 .with_clipped_structure_only(&structure_only)

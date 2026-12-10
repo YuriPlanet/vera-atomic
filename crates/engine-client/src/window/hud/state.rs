@@ -355,6 +355,10 @@ impl CanvasState {
                         });
                 }
                 Action::SwitchPanel(panel) => return panel_available(panel, sidebar),
+                Action::ScrollSlotGrid { grid, delta } => {
+                    return sidebar
+                        .is_some_and(|sidebar| sidebar.canvas_grid_can_scroll(*grid, *delta));
+                }
                 _ => {}
             }
         }
@@ -550,6 +554,8 @@ impl CanvasState {
                             })
                         }),
                         Action::SwitchPanel(panel) => !panel_available(panel, sidebar),
+                        Action::ScrollSlotGrid { grid, delta } => sidebar
+                            .is_none_or(|sidebar| !sidebar.canvas_grid_can_scroll(*grid, *delta)),
                         _ => false,
                     };
                     if unavailable {

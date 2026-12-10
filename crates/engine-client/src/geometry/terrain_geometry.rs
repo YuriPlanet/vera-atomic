@@ -132,6 +132,8 @@ impl StaticGeometry {
                 height: atlas.height,
                 rgba: atlas.rgba,
                 depth: atlas.depth,
+                indices: atlas.indices,
+                palette: atlas.palette,
             }),
             keys,
             bounds,

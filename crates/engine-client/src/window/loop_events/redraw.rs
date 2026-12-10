@@ -276,10 +276,19 @@ impl App {
                     self.selected.first().copied(),
                 );
             }
+            gpu.update_terrain_animation(
+                self.visuals
+                    .config()
+                    .and_then(|config| config.terrain_animation()),
+            );
             if self.bug_report_pending {
                 self.bug_report_pending = false;
-                let screenshot =
-                    crate::window::bug_report::capture(camera, &self.terrain_geometry, &mut draws);
+                let screenshot = crate::window::bug_report::capture(
+                    camera,
+                    &self.terrain_geometry,
+                    &mut draws,
+                    gpu.terrain_cycle(),
+                );
                 let report = crate::window::bug_report::write(
                     &self.session.host,
                     camera,

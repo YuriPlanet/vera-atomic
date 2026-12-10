@@ -26,8 +26,10 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
         }],
     };
     let art = TerrainArt {
+        palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
+            indices: Vec::new(),
             ramp: None,
             width: 60,
             height: 30,
@@ -251,9 +253,11 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
         ],
     };
     let cliff_art = TerrainArt {
+        palette: None,
         cells: vec![0, 1],
         tiles: vec![
             TileImage {
+                indices: Vec::new(),
                 ramp: None,
                 width: 90,
                 height: 45,
@@ -263,6 +267,7 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
                 depth: vec![15; 90 * 45],
             },
             TileImage {
+                indices: Vec::new(),
                 ramp: None,
                 width: 60,
                 height: 30,

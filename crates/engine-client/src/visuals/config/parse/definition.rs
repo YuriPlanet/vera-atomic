@@ -425,7 +425,19 @@ pub(super) fn compile(
         .transpose()?;
     let (fire_flh, fire_beam) = bindings::weapons(fields, source, section, rules, symbols, index)?;
     let particle = effects::particles(fields, source, section, line)?;
+    let smudge_art = fields.remove("Smudge.Art");
     let smudge = effects::smudge(fields, source, section, line)?;
+    if let Some((at, name)) = smudge_art {
+        if layer_name.is_some() || smudge.is_none() || name.is_empty() || name.contains(':') {
+            return Err(error(
+                source,
+                section,
+                at,
+                "Smudge.Art requires a primary Smudge and a nonempty art name",
+            ));
+        }
+        result.smudge_bindings[index] = Some(name.to_ascii_lowercase());
+    }
     let state_tint = extended::state_tint(fields, source, section, line, symbols)?;
     let light = extended::light(fields, source, section, line)?;
     let debris = extended::debris(fields, source, section, line, symbols)?;

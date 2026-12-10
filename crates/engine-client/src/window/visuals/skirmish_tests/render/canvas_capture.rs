@@ -444,8 +444,13 @@ fn retail_skirmish_pack_canvas_countries() {
         .map(|role| format!("{prefix}Command{role}"));
         for key in themed.into_iter().chain(command) {
             let spec = state.config.images.get(&key).expect("configured image");
+            let button_name = match key.strip_prefix(name) {
+                Some("ScrollUp") => format!("{name}Prev"),
+                Some("ScrollDown") => format!("{name}Next"),
+                _ => format!("{key}Btn"),
+            };
             let disabled_frame = state.config.nodes.iter().find_map(|node| {
-                if node.name == format!("{key}Btn")
+                if node.name == button_name
                     && state.disabled.contains(&node.id)
                     && let crate::ui_canvas::Widget::Button(button) = &node.widget
                 {
@@ -515,6 +520,19 @@ fn retail_skirmish_pack_canvas_countries() {
         let capture =
             pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
         assert!(capture.draw_calls.terrain > 0 && capture.draw_calls.textures > 0);
+        super::canvas_capture_ink::assert_counter_ink(
+            &camera,
+            &index,
+            &terrain,
+            &frame,
+            &display_sprites,
+            &selected,
+            &fog,
+            &draws,
+            &sidebar,
+            &state,
+            &capture.rgba,
+        );
         for (key, region) in regions {
             let [left, top, right, bottom] = region;
             let mut changed = 0;

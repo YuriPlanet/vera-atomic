@@ -11,6 +11,9 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var terrain: texture_2d<f32>;
 @group(1) @binding(1) var terrain_depth: texture_2d<f32>;
+@group(1) @binding(2) var terrain_indices: texture_2d<u32>;
+@group(1) @binding(3) var terrain_palette: texture_2d<f32>;
+@group(1) @binding(4) var<uniform> water_cycle: vec4<u32>;
 struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) lighting: vec4<f32>, @location(4) fog_pos: vec2<f32>, @location(5) fog_owner: vec2<f32> };
 struct Output {
     @builtin(position) position: vec4<f32>,
@@ -43,6 +46,17 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     let offset = vec2<i32>(round(v.anchor_uv * atlas_size - v.anchor_world));
     let texel = vec2<i32>(floor(world)) + offset;
     out.color = textureLoad(terrain, texel, 0);
+    if (water_cycle.w != 0u) {
+      let encoded = textureLoad(terrain_indices, texel, 0).r;
+      if (encoded != 0u) {
+        let index = encoded - 1u;
+        if (index >= water_cycle.x && index <= water_cycle.y) {
+            let span = water_cycle.y - water_cycle.x + 1u;
+            let rotated = water_cycle.x + (index - water_cycle.x + water_cycle.z) % span;
+            out.color = vec4<f32>(textureLoad(terrain_palette, vec2<i32>(i32(rotated), 0), 0).rgb, out.color.a);
+        }
+      }
+    }
     out.color = vec4<f32>(out.color.rgb * v.lighting.rgb * v.lighting.a, out.color.a);
     if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(v.fog_owner))) == 0u) {
         out.color = vec4<f32>(fog_uniform.color_opacity.rgb, out.color.a);
@@ -61,6 +75,9 @@ pub(super) struct TexturedTerrain {
     pub pipeline: wgpu::RenderPipeline,
     pub bind_group: wgpu::BindGroup,
     pub buffer: wgpu::Buffer,
+    cycle_buffer: wgpu::Buffer,
+    last_cycle: std::cell::Cell<Option<(u8, u8, u32)>>,
+    has_indices: bool,
 }
 
 impl TexturedTerrain {
@@ -88,6 +105,8 @@ impl TexturedTerrain {
             || atlas.height > limit
             || expected != atlas.rgba.len() as u64
             || u64::from(atlas.width) * u64::from(atlas.height) != atlas.depth.len() as u64
+            || (!atlas.indices.is_empty() && atlas.indices.len() != atlas.depth.len())
+            || atlas.palette.len() != 1024
             || terrain.texture_vertices().len() != terrain.terrain_vertex_count()
         {
             return Err("terrain atlas dimensions or geometry do not match the GPU limits".into());
@@ -144,6 +163,84 @@ impl TexturedTerrain {
             dimensions,
         );
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let has_indices = !atlas.indices.is_empty();
+        let index_dimensions = if has_indices {
+            dimensions
+        } else {
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            }
+        };
+        let indices = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain palette indices"),
+            size: index_dimensions,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let zero_index = [0_u16];
+        let index_data = if has_indices {
+            &atlas.indices[..]
+        } else {
+            &zero_index[..]
+        };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &indices,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(index_data),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(index_dimensions.width * 2),
+                rows_per_image: Some(index_dimensions.height),
+            },
+            index_dimensions,
+        );
+        let index_view = indices.create_view(&Default::default());
+        let palette_size = wgpu::Extent3d {
+            width: 256,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
+        let palette = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain palette"),
+            size: palette_size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &palette,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &atlas.palette,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1024),
+                rows_per_image: Some(1),
+            },
+            palette_size,
+        );
+        let palette_view = palette.create_view(&Default::default());
+        let cycle_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("terrain water cycle"),
+            contents: bytemuck::cast_slice(&[0_u32; 4]),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("terrain atlas layout"),
             entries: &[
@@ -167,6 +264,36 @@ impl TexturedTerrain {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -180,6 +307,18 @@ impl TexturedTerrain {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&index_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&palette_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: cycle_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -245,6 +384,26 @@ impl TexturedTerrain {
             pipeline,
             bind_group,
             buffer,
+            cycle_buffer,
+            last_cycle: std::cell::Cell::new(None),
+            has_indices,
         }))
+    }
+
+    pub(super) fn set_cycle(&self, queue: &wgpu::Queue, cycle: Option<(u8, u8, u32)>) {
+        let cycle = if self.has_indices { cycle } else { None };
+        if self.last_cycle.get() == cycle {
+            return;
+        }
+        let values = cycle.map_or([0; 4], |(start, end, phase)| {
+            [u32::from(start), u32::from(end), phase, 1]
+        });
+        queue.write_buffer(&self.cycle_buffer, 0, bytemuck::cast_slice(&values));
+        self.last_cycle.set(cycle);
+    }
+
+    #[cfg(feature = "app")]
+    pub(super) fn cycle(&self) -> Option<(u8, u8, u32)> {
+        self.last_cycle.get()
     }
 }

@@ -25,6 +25,7 @@ pub(crate) enum TileFamily {
 pub struct Theater {
     tiles: Vec<Option<(Arc<str>, usize)>>,
     families: Vec<TileFamily>,
+    sets: Vec<std::ops::Range<usize>>,
     extension: String,
     legacy: Vec<(i32, i32)>,
 }
@@ -59,6 +60,7 @@ impl Theater {
         Self::validate_extension(source, extension)?;
         let mut tiles = Vec::new();
         let mut families = Vec::new();
+        let mut sets = Vec::new();
         let mut family_sets = Vec::new();
         for (key, family) in [
             ("cliffset", TileFamily::Cliff),
@@ -118,6 +120,7 @@ impl Theater {
             if tiles.len().saturating_add(count) > 65535 {
                 return Err(MapError::new(source, &section, None, "too many tiles"));
             }
+            sets.push(tiles.len()..tiles.len() + count);
             let prefix = value(sections, &section, "filename").unwrap_or("");
             if prefix.len() > 63
                 || !prefix.bytes().all(|b| {
@@ -154,6 +157,7 @@ impl Theater {
         Ok(Self {
             tiles,
             families,
+            sets,
             legacy,
             extension: extension.to_owned(),
         })
@@ -185,6 +189,10 @@ impl Theater {
             .get(tile)
             .copied()
             .unwrap_or(TileFamily::Other)
+    }
+    /// The already-validated current tile range for a numbered TileSet.
+    pub(crate) fn tile_set(&self, ordinal: usize) -> Option<std::ops::Range<usize>> {
+        self.sets.get(ordinal).cloned()
     }
     /// The validated theater suffix shared by TMP filenames and ISO palettes.
     pub fn extension(&self) -> &str {

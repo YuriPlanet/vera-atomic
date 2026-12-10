@@ -72,6 +72,13 @@ pub(crate) fn draw_for_frame(
             let Widget::Button(button) = &node.widget else {
                 continue;
             };
+            if let crate::ui_canvas::Action::ScrollSlotGrid { grid, delta } = button.action {
+                if sidebar.canvas_grid_can_scroll(grid, delta) {
+                    state.disabled.remove(&node.id);
+                } else {
+                    state.disabled.insert(node.id);
+                }
+            }
             if let Some(panel) = panels
                 .iter()
                 .find(|panel| panel.require_items && panel_action_active(&button.action, panel))
@@ -200,12 +207,13 @@ pub(crate) fn draw_for_frame(
                     }
                     extras.insert(node.id, draws);
                 }
-                Widget::SidebarReadout(_) => {
+                Widget::SidebarReadout(readout) => {
                     let draws = sidebar.canvas_readout_draws(
                         ctx.frame,
                         placed.rect,
                         placed.clip,
                         layout.scale,
+                        readout.hints_only,
                         &mut budget,
                         ctx.target,
                     );

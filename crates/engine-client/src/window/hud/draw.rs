@@ -139,6 +139,29 @@ fn text(
     scale: f32,
     budget: &mut HudBudget,
 ) {
+    text_colored(
+        out,
+        rect,
+        clip,
+        value,
+        align,
+        scale,
+        [0.95, 0.95, 0.86, 1.0],
+        budget,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn text_colored(
+    out: &mut Vec<SidebarDraw>,
+    rect: [f32; 4],
+    clip: [f32; 4],
+    value: String,
+    align: TextAlign,
+    scale: f32,
+    color: [f32; 4],
+    budget: &mut HudBudget,
+) {
     let value = budget.text(&value);
     if value.is_empty() {
         return;
@@ -152,7 +175,7 @@ fn text(
     out.push(SidebarDraw::ClippedText {
         origin: [x, rect[1]],
         text: value,
-        color: [0.95, 0.95, 0.86, 1.0],
+        color,
         scale,
         clip: intersect(rect, clip),
     });
@@ -240,21 +263,51 @@ pub(super) fn canvas_draws(
                 }
             }
             Widget::CounterText(value) => {
+                let raw_value = match &value.value {
+                    TextValue::Counter(id) => counter(context.host, id.id),
+                    TextValue::MatchTime => None,
+                };
                 let value_text = match &value.value {
-                    TextValue::Counter(id) => counter(context.host, id.id)
-                        .map_or_else(|| "?".into(), |value| value.to_string()),
+                    TextValue::Counter(_) => {
+                        raw_value.map_or_else(|| "?".into(), |value| value.to_string())
+                    }
                     TextValue::MatchTime => {
                         let seconds = context.frame.frame / 15;
                         format!("{:02}:{:02}", seconds / 60, seconds % 60)
                     }
                 };
-                text(
+                let other = value
+                    .compare
+                    .as_ref()
+                    .and_then(|id| counter(context.host, id.id));
+                let content = value.format.replace("{value}", &value_text).replace(
+                    "{other}",
+                    &other.map_or_else(|| "?".to_owned(), |n| n.to_string()),
+                );
+                let font_scale = scale * f32::from(value.scale_percent) / 100.0;
+                let height = if content.is_ascii() { 8.0 } else { 11.0 } * font_scale;
+                let free = (placed.rect[3] - placed.rect[1] - height).max(0.0);
+                let mut rect = placed.rect;
+                rect[1] += match value.valign {
+                    crate::ui_canvas::TextVAlign::Top => 0.0,
+                    crate::ui_canvas::TextVAlign::Center => free * 0.5,
+                    crate::ui_canvas::TextVAlign::Bottom => free,
+                };
+                text_colored(
                     &mut out,
-                    placed.rect,
+                    rect,
                     placed.clip,
-                    value.format.replace("{value}", &value_text),
+                    content,
                     value.align,
-                    scale,
+                    font_scale,
+                    if raw_value.zip(other).is_some_and(|(a, b)| a < b) {
+                        value.below_color.or(value.color)
+                    } else {
+                        value.color
+                    }
+                    .map_or([0.95, 0.95, 0.86, 1.0], |c| {
+                        c.map(|channel| f32::from(channel) / 255.0)
+                    }),
                     budget,
                 );
             }
@@ -401,7 +454,9 @@ pub(super) fn canvas_draws(
                     });
                 }
             }
-            Widget::SidebarReadout(readout) if !context.extras.contains_key(&node.id) => {
+            Widget::SidebarReadout(readout)
+                if !readout.hints_only && !context.extras.contains_key(&node.id) =>
+            {
                 if let Some(money) = &readout.money {
                     let value = counter(context.host, money.id)
                         .map_or_else(|| "?".to_owned(), |v| v.to_string());

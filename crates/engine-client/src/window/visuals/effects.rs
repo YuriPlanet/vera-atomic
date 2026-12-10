@@ -66,38 +66,142 @@ impl Effect {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Smudge {
     frame: u64,
     style: SmudgeStyle,
+    template: u32,
+    art_name: Option<String>,
+    sequence: u32,
+    depth: u32,
+    image: Option<std::sync::Arc<crate::sprite::SpriteFrame>>,
 }
 
 #[derive(Default)]
-pub(super) struct Smudges(BTreeMap<(i32, i32), Smudge>);
+pub(super) struct Smudges(BTreeMap<(i32, i32), Smudge>, super::smudge_art::Materials);
 
 impl Smudges {
-    pub fn copy_from(&mut self, previous: &Self) {
+    pub fn copy_from(&mut self, previous: &Self, config: Option<&crate::visuals::VisualConfig>) {
         self.0.clone_from(&previous.0);
+        self.1.clear();
+        for smudge in self.0.values_mut() {
+            let name = config.and_then(|config| config.smudge_art_name(smudge.template));
+            if smudge.art_name.as_deref() != name {
+                smudge.depth = 0;
+                smudge.art_name = name.map(str::to_owned);
+            }
+            smudge.image = None;
+        }
     }
 
     pub fn retain_at(&mut self, now: u64) {
         self.0
             .retain(|_, smudge| now.saturating_sub(smudge.frame) < u64::from(smudge.style.ticks));
+        self.1.retain_live();
     }
 
-    pub fn insert(&mut self, point: Point, cue: &Cue, style: SmudgeStyle) -> bool {
+    pub fn insert(
+        &mut self,
+        point: Point,
+        cue: &Cue,
+        style: SmudgeStyle,
+        template: u32,
+        art_name: Option<&str>,
+    ) -> bool {
         let cell = ((point.x >> 32) as i32, (point.y >> 32) as i32);
         if self.0.len() >= MAX_SMUDGES && !self.0.contains_key(&cell) {
             return false;
         }
+        if self
+            .0
+            .get(&cell)
+            .is_some_and(|old| (cue.frame, cue.sequence) <= (old.frame, old.sequence))
+        {
+            return true;
+        }
+        let depth = self.0.get(&cell).map_or(0, |old| {
+            if (art_name.is_some() && old.art_name.as_deref() == art_name)
+                || (art_name.is_none() && old.art_name.is_none() && old.template == template)
+            {
+                old.depth.saturating_add(1)
+            } else {
+                0
+            }
+        });
         self.0.insert(
             cell,
             Smudge {
                 frame: cue.frame,
                 style,
+                template,
+                art_name: art_name.map(str::to_owned),
+                sequence: cue.sequence,
+                depth,
+                image: None,
             },
         );
         true
+    }
+
+    pub fn append_art(
+        &mut self,
+        config: &crate::visuals::VisualConfig,
+        assets: &mut crate::visuals::VisualAssets,
+        scene: &mut crate::sprite::SpriteScene,
+        terrain: &TerrainIndex,
+        now: u64,
+        fog: Option<&engine_render_proto::fog::FogView>,
+    ) -> Result<(), crate::visuals::VisualError> {
+        let mut pixels: usize = self
+            .0
+            .values()
+            .filter_map(|smudge| smudge.image.as_ref())
+            .map(|image| image.width as usize * image.height as usize)
+            .sum();
+        let mut work = 4_000_000usize;
+        for (&(x, y), smudge) in &mut self.0 {
+            if fog
+                .is_some_and(|view| view.get(x, y) == engine_render_proto::fog::FogCell::Unexplored)
+            {
+                continue;
+            }
+            if smudge.image.is_none()
+                && let Some(resolved) =
+                    assets.resolve_smudge(config, smudge.template, smudge.depth)?
+            {
+                let count = resolved.frame.width as usize * resolved.frame.height as usize;
+                let cost = count.saturating_mul(
+                    usize::from(smudge.style.width) * usize::from(smudge.style.height),
+                );
+                if pixels.saturating_add(count) <= 4_000_000 && cost <= work {
+                    smudge.image = Some(self.1.intern(super::smudge_art::on_surface(
+                        &resolved.frame,
+                        terrain,
+                        (x, y),
+                        (smudge.style.width, smudge.style.height),
+                    )));
+                    pixels += count;
+                    work -= cost;
+                }
+            }
+            if let Some(image) = &smudge.image {
+                let position = super::smudge_art::position(terrain, x, y);
+                scene.instances.push(crate::sprite::SpriteInstance {
+                    entity: engine_render_proto::Handle(u64::MAX),
+                    frame: std::sync::Arc::clone(image),
+                    position,
+                    opacity: (1.0
+                        - now.saturating_sub(smudge.frame) as f32 / f32::from(smudge.style.ticks))
+                    .max(0.0),
+                    tint: [1.0; 3],
+                    lighting: [1.0; 4],
+                    primary: false,
+                    pickable: false,
+                    pick_through: true,
+                });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -126,8 +230,10 @@ pub fn append_effects_interpolated(
     } else {
         1.0
     };
-    for (&cell, &smudge) in &visuals.smudges.0 {
-        draw_smudge(geometry, camera, terrain, cell, smudge, frame);
+    for (&cell, smudge) in &visuals.smudges.0 {
+        if smudge.image.is_none() {
+            draw_smudge(geometry, camera, terrain, cell, smudge, frame);
+        }
     }
     for effect in &visuals.effects {
         let [r, g, b] = effect.color;
@@ -179,7 +285,7 @@ fn draw_smudge(
     camera: &Camera,
     terrain: &TerrainIndex,
     (x, y): (i32, i32),
-    smudge: Smudge,
+    smudge: &Smudge,
     now: u64,
 ) {
     let light = if let Some(fog) = geometry.fog.as_ref() {
@@ -327,6 +433,43 @@ mod light_tests {
     use super::light_vertices;
 
     #[test]
+    fn smudge_repeated_hits_accumulate_once_and_expire() {
+        use super::*;
+        use engine_render_proto::{Handle, fx::CueKind};
+        let point = Point { x: 0, y: 0, z: 0 };
+        let style = SmudgeStyle {
+            radius_leptons: 40,
+            ticks: 5,
+            color: [1; 3],
+            width: 1,
+            height: 1,
+        };
+        let mut cue = Cue {
+            frame: 1,
+            sequence: 1,
+            kind: CueKind::DamageApplied {
+                entity: Handle(1),
+                template: 0,
+                pose: None,
+            },
+        };
+        let mut marks = Smudges::default();
+        assert!(marks.insert(point, &cue, style, 0, None));
+        assert!(marks.insert(point, &cue, style, 0, None));
+        assert_eq!(marks.0[&(0, 0)].depth, 0);
+        cue.sequence += 1;
+        assert!(marks.insert(point, &cue, style, 0, None));
+        assert_eq!(marks.0[&(0, 0)].depth, 1);
+        cue.frame = 2;
+        assert!(marks.insert(point, &cue, style, 1, None));
+        assert_eq!(marks.0[&(0, 0)].depth, 0);
+        marks.retain_at(6);
+        assert_eq!(marks.0.len(), 1);
+        marks.retain_at(7);
+        assert!(marks.0.is_empty());
+    }
+
+    #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
     fn smudge_respects_observer_fog_pixels() {
         use super::*;
@@ -363,7 +506,14 @@ mod light_tests {
                 radius_leptons: 120,
                 ticks: 60,
                 color: [255, 255, 255],
+                width: 1,
+                height: 1,
             },
+            template: 0,
+            art_name: None,
+            sequence: 0,
+            depth: 0,
+            image: None,
         };
         let render = |state: Option<u8>, mode: FogMode, show: bool| {
             let mut geometry = geometry::build_with_sprites(
@@ -391,7 +541,7 @@ mod light_tests {
                 )));
             }
             if show {
-                draw_smudge(&mut geometry, &camera, &index, (0, 0), smudge, 0);
+                draw_smudge(&mut geometry, &camera, &index, (0, 0), &smudge, 0);
             }
             pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap()
         };
