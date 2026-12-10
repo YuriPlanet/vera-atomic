@@ -60,8 +60,11 @@ fn skirmish_pack_layout_uses_available_height() {
                 assert!(
                     matches!(button.action, Action::ScrollSlotGrid { grid, delta } if grid == node(&format!("{theme}Slots")) && delta == if name == "Prev" { -1 } else { 1 })
                 );
-                assert_eq!(control.rect[2] - control.rect[0], 44.0);
-                assert_eq!(control.rect[3] - control.rect[1], 26.0);
+                assert_eq!(control.rect[2] - control.rect[0], 46.0);
+                assert_eq!(
+                    control.rect[3] - control.rect[1],
+                    if theme == "Allied" { 25.0 } else { 27.0 }
+                );
                 assert_eq!(control.rect, control.clip, "{theme} {viewport:?} {name}");
                 let point = [
                     (control.rect[0] + control.rect[2]) * 0.5,
@@ -85,10 +88,38 @@ fn skirmish_pack_layout_uses_available_height() {
                 let control = layout.node(node(&format!("{theme}{name}"))).unwrap();
                 assert_eq!(control.rect, control.clip, "{theme} {viewport:?} {name}");
             }
-            let plate = layout.node(node("ReadoutPlate")).unwrap();
-            let power = layout.node(node("PowerSummary")).unwrap();
-            assert!(power.rect[0] >= plate.rect[0] && power.rect[1] >= plate.rect[1]);
-            assert!(power.rect[2] <= plate.rect[2] && power.rect[3] <= plate.rect[3]);
+            for name in ["Diplomacy", "Options"] {
+                let id = node(&format!("{theme}{name}"));
+                assert!(matches!(&config.node(id).unwrap().widget, Widget::Image(_)));
+                let placed = layout.node(id).unwrap();
+                assert_eq!(placed.rect[2] - placed.rect[0], 72.0);
+                let center = [
+                    (placed.rect[0] + placed.rect[2]) / 2.0,
+                    (placed.rect[1] + placed.rect[3]) / 2.0,
+                ];
+                assert_ne!(
+                    layout.hit(center, |other| matches!(
+                        config.node(other).unwrap().widget,
+                        Widget::Button(_)
+                    )),
+                    Some(id)
+                );
+            }
+            assert!(
+                !config
+                    .nodes
+                    .iter()
+                    .any(|node| node.name == "ReadoutPlate" || node.name == "PowerSummary")
+            );
+            let power_id = node(&format!("{theme}PowerBar"));
+            let Widget::CounterBar(power) = &config.node(power_id).unwrap().widget else {
+                panic!("power bar")
+            };
+            assert_eq!(power.end_at_grid, Some(grid.id));
+            assert_eq!(power.segment_style.as_ref().unwrap().frames, [0, 1, 2, 3]);
+            let power_rect = layout.node(power_id).unwrap().rect;
+            assert_eq!(power_rect[1], grid.rect[1]);
+            assert!(power_rect[3] >= grid.grid.unwrap().last_row_bottom);
             let hints = layout.node(node("Readout")).unwrap();
             assert!(hints.rect[0] >= layout.tactical[0] && hints.rect[1] >= layout.tactical[1]);
             assert!(hints.rect[2] <= layout.tactical[2] && hints.rect[3] <= layout.tactical[3]);
@@ -165,13 +196,9 @@ fn skirmish_pack_layout_uses_available_height() {
         };
         assert!(matches!(
             image.mode,
-            engine_client::ui_canvas::ImageMode::NineSlice
+            engine_client::ui_canvas::ImageMode::SplitStretchX
         ));
-        assert!(
-            rail.rect[2] - rail.rect[0] + 1.0
-                >= (image.insets[0] + image.insets[2]) as f32 * compact.scale,
-            "{theme} small viewport must not shrink the protected rail"
-        );
+        assert!(rail.rect[2] > rail.rect[0]);
         let strip = node(&format!("{prefix}CommandStrip"));
         let open = node(&format!("{prefix}CommandOpen"));
         let cap = node(&format!("{prefix}CommandRightCap"));

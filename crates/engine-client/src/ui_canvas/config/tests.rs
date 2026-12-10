@@ -76,6 +76,31 @@ fn compiles_shared_layout_tree_and_explicit_widget_fields() {
 }
 
 #[test]
+fn vertical_segment_meter_requires_valid_frames_and_grid() {
+    let compiled = rules();
+    let authored = UI.replace("Counter=Money\nMax=100\nOrientation=Vertical\nSegments=8\nTileHeight=3", "Supply=Money\nDemand=Money\nOrientation=Vertical\nTileHeight=3\nImageRef=Art\nEndAtGrid=Grid\nTrackFrame=0\nSupplyFrame=1\nReserveFrame=2\nDemandFrame=3");
+    let config = CanvasConfig::compile("ui.ini", &authored, &compiled.symbols).unwrap();
+    let bar = config
+        .nodes
+        .iter()
+        .find(|node| node.name == "Power")
+        .unwrap();
+    let Widget::CounterBar(bar) = &bar.widget else {
+        panic!("meter")
+    };
+    assert_eq!(bar.segment_style.as_ref().unwrap().frames, [0, 1, 2, 3]);
+    assert_eq!(config.node(bar.end_at_grid.unwrap()).unwrap().name, "Grid");
+    for invalid in [
+        authored.replace("EndAtGrid=Grid", "EndAtGrid=Make"),
+        authored.replace("DemandFrame=3\n", ""),
+        authored.replace("Orientation=Vertical", "Orientation=Horizontal"),
+        authored.replace("TrackFrame=0", "TrackFrame=4096"),
+    ] {
+        assert!(CanvasConfig::compile("ui.ini", &invalid, &compiled.symbols).is_err());
+    }
+}
+
+#[test]
 fn minimap_content_insets_compile_and_validate() {
     let symbols = rules().symbols;
     let authored = UI.replace("Mask=Art\n", "Mask=Art\nContentInsets=16,1,12,1\n");

@@ -399,12 +399,88 @@ pub(super) fn parse(
             if !(1..=1024).contains(&segments) || !(1..=4096).contains(&tile_height) {
                 return Err(fail(source, section, at, "invalid segments or TileHeight"));
             }
+            let end_at_grid = field(fields, "EndAtGrid")
+                .map(|(line, name)| super::lookup(nodes, &name, source, section, line))
+                .transpose()?;
+            let frames = ["TrackFrame", "SupplyFrame", "ReserveFrame", "DemandFrame"].map(|key| {
+                field(fields, key)
+                    .map(|(line, value)| {
+                        value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|value| *value <= 4095)
+                            .ok_or_else(|| fail(source, section, line, format!("invalid {key}")))
+                    })
+                    .transpose()
+            });
+            let [track, supply_frame, reserve_frame, demand_frame] = frames;
+            let frames = [track?, supply_frame?, reserve_frame?, demand_frame?];
+            let segment_style = match frames {
+                [None, None, None, None] => None,
+                [Some(track), Some(supply), Some(reserve_frame), Some(demand)]
+                    if matches!(bar_value, BarValue::SupplyDemand { .. }) =>
+                {
+                    let art_height = integer(fields, source, section, "ArtHeight", tile_height)?;
+                    let scale_max = integer(fields, source, section, "ScaleMax", 1000u32)?;
+                    let reserve = integer(fields, source, section, "Reserve", 100u32)?;
+                    if art_height == 0 || art_height > tile_height || scale_max == 0 {
+                        return Err(fail(
+                            source,
+                            section,
+                            at,
+                            "invalid segment dimensions or scale",
+                        ));
+                    }
+                    Some(SegmentStyle {
+                        frames: [track, supply, reserve_frame, demand],
+                        art_height,
+                        scale_max,
+                        reserve,
+                    })
+                }
+                _ => {
+                    return Err(fail(
+                        source,
+                        section,
+                        at,
+                        "segment frames require all four frames and Supply/Demand",
+                    ));
+                }
+            };
+            if end_at_grid.is_some() && segment_style.is_none() {
+                return Err(fail(
+                    source,
+                    section,
+                    at,
+                    "EndAtGrid requires segment frames",
+                ));
+            }
+            if segment_style.is_some() && segments != 1 {
+                return Err(fail(
+                    source,
+                    section,
+                    at,
+                    "segment artwork uses TileHeight instead of Segments",
+                ));
+            }
+            let image = images::image_ref(fields, "ImageRef", images_map, source, section)?;
+            if segment_style.is_some() && (image.is_none() || orientation != Orientation::Vertical)
+            {
+                return Err(fail(
+                    source,
+                    section,
+                    at,
+                    "segment frames require a vertical bar and ImageRef",
+                ));
+            }
             Widget::CounterBar(CounterBar {
                 value: bar_value,
                 orientation,
                 segments,
                 tile_height,
-                image: images::image_ref(fields, "ImageRef", images_map, source, section)?,
+                image,
+                end_at_grid,
+                segment_style,
             })
         }
         "Minimap" => {

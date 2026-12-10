@@ -158,20 +158,8 @@ fn retail_skirmish_pack_canvas_countries() {
             ];
             assert_eq!(layout.hit_slot(grid.id, point), Some(slot.index));
         }
-        let plate = state
-            .config
-            .nodes
-            .iter()
-            .find(|node| node.name == "ReadoutPlate")
-            .unwrap();
-        let plate_rect = layout.node(plate.id).unwrap().rect;
-        assert!(
-            draws
-                .iter()
-                .any(|draw| matches!(draw, SidebarDraw::Rect { rect, .. } if *rect == plate_rect)),
-            "{name} readout plate"
-        );
-        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, .. } if text.starts_with("$ "))), "{name} funds text");
+        assert!(!state.config.nodes.iter().any(|node| node.name == "ReadoutPlate" || node.name == "PowerSummary"));
+        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, color, .. } if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) && color[0] == 1.0 && color[1] > 0.8 && color[2] == 0.0)), "{name} gold funds text");
         let scale = layout.scale;
         if side == 8 {
             state.commit_presented(false);
@@ -440,11 +428,18 @@ fn retail_skirmish_pack_canvas_countries() {
                     None
                 }
             });
+            let probe = if key == format!("{prefix}CommandRail") || key == format!("{prefix}CommandTiles") {
+                let node_name = if key.ends_with("Rail") { format!("{prefix}CommandRailArt") } else { format!("{prefix}CommandTileArt") };
+                let node = state.config.nodes.iter().find(|node| node.name == node_name).unwrap();
+                state.layout.as_ref().unwrap().node(node.id).unwrap().rect
+            } else {
+                [0.0, 0.0, 16.0, 16.0]
+            };
             let expected = state.assets.draw(
                 spec,
                 disabled_frame,
-                [0.0, 0.0, 16.0, 16.0],
-                [0.0, 0.0, 16.0, 16.0],
+                probe,
+                probe,
                 1.0,
             );
             let Some(SidebarDraw::Texture { image, .. }) = expected.first() else {
@@ -511,7 +506,8 @@ fn retail_skirmish_pack_canvas_countries() {
             &fog,
             &draws,
             &sidebar,
-            &state,
+            &mut state,
+            name,
             &capture.rgba,
         );
         for (key, region) in regions {
