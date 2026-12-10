@@ -18,8 +18,8 @@ pub use crate::ini::IniError as VisualError;
 pub use assets::{AssetLimits, FogMask, ResolvedVisual, VisualAssets, VoxelOverrides};
 pub use config::{
     CloakFade, DebrisStyle, EmitterMode, EmitterStyle, FogVisual, FrameLayout, Illumination,
-    LightStyle, OffsetFacing, ParticleStyle, Recoil, Remap, SmudgeStyle, StateTint, VisualConfig,
-    VisualDef, VisualKind, VisualLayer, VisualPose,
+    LightStyle, OffsetFacing, ParticleStyle, Recoil, Remap, SmudgeStyle, StateTint,
+    TerrainAnimation, VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
 };
 
 #[cfg(test)]

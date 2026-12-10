@@ -352,8 +352,10 @@ mod tests {
             }],
         };
         let art = TerrainArt {
+            palette: None,
             cells: vec![0],
             tiles: vec![TileImage {
+                indices: Vec::new(),
                 width: 60,
                 height: 30,
                 offset_x: 0,
@@ -442,6 +444,7 @@ mod tests {
         cliff.rgba[(15 * 60 + 30) * 4..(15 * 60 + 31) * 4].copy_from_slice(&[0, 200, 0, 255]);
         cliff.depth.fill(0);
         let art = TerrainArt {
+            palette: None,
             cells: vec![0, 1],
             tiles: vec![art.tiles[0].clone(), cliff],
         };

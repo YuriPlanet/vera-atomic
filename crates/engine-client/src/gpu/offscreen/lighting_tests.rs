@@ -26,8 +26,10 @@ fn terrain_and_sprite_apply_independent_intensity_and_tint() {
         }],
     };
     let art = TerrainArt {
+        palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
+            indices: Vec::new(),
             ramp: None,
             width: 60,
             height: 30,

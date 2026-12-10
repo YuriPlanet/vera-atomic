@@ -21,6 +21,7 @@ mod lighting;
 mod parse;
 mod resources;
 pub(crate) mod state_tint;
+mod terrain_animation;
 mod terrain_shadow;
 mod vehicle_motion;
 mod voxel_pose;
@@ -32,6 +33,7 @@ pub use extended::{DebrisStyle, LightStyle, StateTint};
 pub use fog::FogVisual;
 pub use illumination::Illumination;
 pub use infantry::InfantrySequence;
+pub use terrain_animation::TerrainAnimation;
 pub(crate) use terrain_shadow::TerrainShadowDef;
 pub(crate) use vehicle_motion::VehicleMotionConfig;
 pub use voxel_pose::VoxelPoseConfig;
@@ -367,6 +369,7 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) fog_visual: FogVisual,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
     pub(crate) animations: animations::Animations,
@@ -386,6 +389,9 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    pub fn terrain_animation(&self) -> Option<TerrainAnimation> {
+        self.terrain_animation
+    }
     pub fn fog_visual(&self) -> &FogVisual {
         &self.fog_visual
     }

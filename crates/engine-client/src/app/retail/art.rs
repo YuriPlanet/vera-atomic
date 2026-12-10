@@ -14,6 +14,14 @@ const MAX_TMP_PIXELS: usize = 4 * 1024 * 1024;
 const MAX_TERRAIN_PIXELS: usize = 4096 * 4096;
 type TerrainWithRadar = (TerrainArt, Vec<[[u8; 3]; 2]>);
 
+fn water_indices(terrain_type: u8, pixels: &[u8]) -> Vec<u8> {
+    if terrain_type == 9 {
+        pixels.to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
 fn at_cell(asset: &str, cell: CellCoord, reason: impl Into<String>) -> MapError {
     MapError {
         cell: Some(cell),
@@ -96,6 +104,7 @@ pub(super) fn decode_terrain_with_radar(
             indices.insert((cell.tile_index, cell.subtile), tiles.len() as u32);
             radar.push([image.radar_left, image.radar_right]);
             tiles.push(TileImage {
+                indices: water_indices(image.terrain_type, &image.pixels),
                 ramp: cell.ramp,
                 width: image.pixel_width,
                 height: image.pixel_height,
@@ -121,5 +130,29 @@ pub(super) fn decode_terrain_with_radar(
             Ok(indices[&(cell.tile_index, cell.subtile)])
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok((TerrainArt { cells, tiles }, radar))
+    let colors = palette
+        .colors()
+        .iter()
+        .flat_map(|c| [c.r, c.g, c.b, 255])
+        .collect();
+    Ok((
+        TerrainArt {
+            cells,
+            tiles,
+            palette: Some(colors),
+        },
+        radar,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::water_indices;
+
+    #[test]
+    fn only_water_headers_retain_cycling_indices() {
+        let identical_source = [240, 246];
+        assert_eq!(water_indices(9, &identical_source), identical_source);
+        assert!(water_indices(0, &identical_source).is_empty());
+    }
 }

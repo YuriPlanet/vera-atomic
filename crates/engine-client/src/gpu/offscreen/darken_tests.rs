@@ -79,6 +79,7 @@ fn darken_multiplies_masked_destination_and_respects_depth() {
             false,
             0.4,
             ProfileStyle {
+                cycle: None,
                 format,
                 alternate_fog: None,
             },

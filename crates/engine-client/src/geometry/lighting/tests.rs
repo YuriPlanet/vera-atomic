@@ -23,8 +23,10 @@ fn changed_regions_match_full_relight_without_touching_the_map() {
             .collect(),
     };
     let art = TerrainArt {
+        palette: None,
         cells: vec![0; terrain.cells.len()],
         tiles: vec![TileImage {
+            indices: Vec::new(),
             ramp: None,
             width: 1,
             height: 1,

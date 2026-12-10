@@ -46,6 +46,8 @@ pub struct TerrainTexture {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub depth: Vec<u8>,
+    pub indices: Vec<u16>,
+    pub palette: Vec<u8>,
 }
 
 fn vertex(world: [f32; 2], color: [f32; 4]) -> Vertex {

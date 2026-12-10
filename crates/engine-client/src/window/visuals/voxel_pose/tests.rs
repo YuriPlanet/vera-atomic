@@ -265,6 +265,7 @@ fn ground_vehicle_suspension_smooths_on_normal_tick_updates() {
         ],
     };
     let tile = |ramp| TileImage {
+        indices: Vec::new(),
         ramp: Some(ramp),
         width: 1,
         height: 1,
@@ -276,6 +277,7 @@ fn ground_vehicle_suspension_smooths_on_normal_tick_updates() {
     let index = TerrainIndex::with_art(
         &terrain,
         &TerrainArt {
+            palette: None,
             cells: vec![0, 1],
             tiles: vec![tile(0), tile(1)],
         },
@@ -378,8 +380,10 @@ fn effective_map_ramp_overrides_visual_art_ramp_for_ground_vehicle() {
         }],
     };
     let art = TerrainArt {
+        palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
+            indices: Vec::new(),
             ramp: Some(2),
             width: 1,
             height: 1,

@@ -118,8 +118,10 @@ mod tests {
             }],
         };
         let art = TerrainArt {
+            palette: None,
             cells: vec![0],
             tiles: vec![TileImage {
+                indices: Vec::new(),
                 ramp: None,
                 width: 1,
                 height: 1,

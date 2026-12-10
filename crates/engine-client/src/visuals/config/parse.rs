@@ -94,6 +94,7 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            terrain_animation: None,
             fog_visual: super::fog::FogVisual::default(),
             state_styles,
             animations,
@@ -117,6 +118,10 @@ impl VisualConfig {
             let fields = &mut entry.fields;
             if section == "FogOfWar" {
                 result.fog_visual = super::fog::compile(fields, source, section)?;
+            } else if section == "TerrainAnimation" {
+                result.terrain_animation = Some(super::terrain_animation::compile(
+                    fields, source, section, line,
+                )?);
             } else if section == "Lighting" {
                 result.lighting = super::lighting::compile(fields, source, section)?;
             } else if let Some(name) = section.strip_prefix("Meter:") {

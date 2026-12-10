@@ -252,6 +252,7 @@ mod tests {
     fn tile(width: u32, height: u32, offset_x: i32, offset_y: i32, alpha: &[u8]) -> TileImage {
         let rgba = alpha.iter().flat_map(|&a| [30, 60, 90, a]).collect();
         TileImage {
+            indices: Vec::new(),
             ramp: None,
             width,
             height,
@@ -275,6 +276,7 @@ mod tests {
         let mut image = tile(3, 1, 0, 0, &[255; 3]);
         image.depth = vec![1, 15, 29];
         let art = TerrainArt {
+            palette: None,
             tiles: vec![image],
             cells: vec![0],
         };
@@ -313,6 +315,7 @@ mod tests {
         let mut front = vec![255; 16];
         front[0] = 0;
         let art = TerrainArt {
+            palette: None,
             tiles: vec![tile(4, 4, 0, -10, &[255; 16]), tile(4, 4, 0, -10, &front)],
             cells: vec![0, 1],
         };
@@ -354,6 +357,7 @@ mod tests {
             ],
         };
         let art = TerrainArt {
+            palette: None,
             tiles: vec![tile(64, 32, 0, 0, &[255; 64 * 32])],
             cells: vec![0, 0],
         };
@@ -377,6 +381,7 @@ mod tests {
             }],
         };
         let overhang = TerrainArt {
+            palette: None,
             tiles: vec![tile(2, 2, 0, -150, &[255; 4])],
             cells: vec![0],
         };
@@ -403,6 +408,7 @@ mod tests {
             Err(crate::TerrainArtError::CellCount { .. })
         ));
         let missing = TerrainArt {
+            palette: None,
             tiles: vec![],
             cells: vec![0],
         };
@@ -411,6 +417,7 @@ mod tests {
             Err(crate::TerrainArtError::MissingImage { .. })
         ));
         let bad = TerrainArt {
+            palette: None,
             tiles: vec![tile(2, 2, 0, 0, &[255; 3])],
             cells: vec![0],
         };
@@ -438,6 +445,7 @@ mod tests {
             ],
         };
         let art = TerrainArt {
+            palette: None,
             tiles: vec![tile(2, 2, 0, 0, &[255; 4])],
             cells: vec![0, 0],
         };

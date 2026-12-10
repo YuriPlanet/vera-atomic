@@ -117,6 +117,7 @@ pub fn capture(
     camera: &Camera,
     terrain: &StaticGeometry,
     geometry: &mut Geometry<'_>,
+    cycle: Option<(u8, u8, u32)>,
 ) -> Result<Screenshot, String> {
     let bounded = capture_camera(camera)?;
     let clip = geometry.world_clip;
@@ -128,7 +129,9 @@ pub fn capture(
             end,
         ));
     }
-    let result = pollster::block_on(crate::gpu::render_offscreen(&bounded, terrain, geometry));
+    let result = pollster::block_on(crate::gpu::render_offscreen_cycle(
+        &bounded, terrain, geometry, cycle,
+    ));
     geometry.world_clip = clip;
     let rgba = result.map_err(|error| error.to_string())?;
     Ok(Screenshot {
