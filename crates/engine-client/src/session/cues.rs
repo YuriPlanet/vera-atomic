@@ -89,6 +89,21 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             pose: place.map(pose),
             warhead: warhead.map(|id| id.0),
         },
+        PresentationEvent::EntityTransformed {
+            old_entity,
+            old_template,
+            old_pose,
+            new_entity,
+            new_template,
+            new_pose,
+        } => CueKind::EntityTransformed {
+            old_entity: Some(handle(old_entity)),
+            old_template: old_template.0,
+            old_pose: Some(pose(old_pose)),
+            new_entity: handle(new_entity),
+            new_template: new_template.0,
+            new_pose: pose(new_pose),
+        },
         PresentationEvent::DamageApplied {
             entity,
             template,
@@ -253,6 +268,20 @@ mod tests {
         assert!(
             matches!(impact, CueKind::ProjectileArrived { target: None, projectile: Handle(id), .. } if id == projectile.to_wire())
         );
+        let transformed = cue_kind(PresentationEvent::EntityTransformed {
+            old_entity: source,
+            old_template: TemplateId(1),
+            old_pose: source_pose,
+            new_entity: target,
+            new_template: TemplateId(9),
+            new_pose: air,
+        });
+        assert!(matches!(transformed, CueKind::EntityTransformed {
+            old_entity: Some(Handle(old)), old_template: 1,
+            old_pose: Some(Pose { position: Point { x: -11, y: 12, z: 13 }, .. }),
+            new_entity: Handle(new), new_template: 9,
+            new_pose: Pose { position: Point { z: 15, .. }, layer: Layer::Air, .. },
+        } if old == source.to_wire() && new == target.to_wire()));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Every explicit V42 discriminant must decode and re-encode without drift.
+//! Every explicit V43 discriminant must decode and re-encode without drift.
 use super::super::encode::Encode;
 use super::*;
 
@@ -60,6 +60,19 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<ValueOp>(20, |_, _| {});
     check_variants::<SourceOp>(1, |_, _| {});
     check_variants::<CellResourceFilter>(4, |_, _| {});
+}
+
+#[test]
+fn transform_offset_outside_map_envelope_is_rejected() {
+    let mut bytes = Vec::new();
+    EffectOp::TransformEntity(
+        ActorSelector::Self_,
+        TemplateId(0),
+        TransformInherit::NONE,
+        (512, 0),
+    )
+    .encode(&mut bytes);
+    assert!(EffectOp::decode(&mut Decoder::new(&bytes)).is_err());
 }
 
 #[test]

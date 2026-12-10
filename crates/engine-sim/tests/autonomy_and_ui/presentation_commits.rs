@@ -188,10 +188,13 @@ fn absorbed_damage_transform_and_controlled_despawn_do_not_report_destruction() 
     assert_eq!(sim.health(old), Some((10, 10)));
     assert!(sim.presentation_events().is_empty());
     sim.step(&[increment]).unwrap();
-    assert!(sim.presentation_events().is_empty());
     let new = sim.entities().next().unwrap();
     assert_ne!(old, new);
     assert_eq!(sim.template(new), Some(replacement));
+    assert!(matches!(sim.presentation_events(), [
+        PresentationEvent::EntityTransformed { old_entity, old_template, old_pose, new_entity, new_template, new_pose }
+    ] if *old_entity == old && *old_template == subject && old_pose.position == position(0)
+        && *new_entity == new && *new_template == replacement && new_pose.position == position(0)));
     sim.step(&[Command::Despawn { entity: new }]).unwrap();
     assert!(sim.presentation_events().is_empty());
 }

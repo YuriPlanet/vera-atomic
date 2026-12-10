@@ -303,6 +303,7 @@ fn cue_surface(cue: &Cue) -> u16 {
         CueKind::EntityDestroyed { pose, .. } | CueKind::DamageApplied { pose, .. } => {
             pose.map_or(0, |pose| pose.surface_id)
         }
+        CueKind::EntityTransformed { new_pose, .. } => new_pose.surface_id,
     }
 }
 

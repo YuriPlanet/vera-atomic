@@ -50,6 +50,7 @@ pub(super) enum Trigger {
     DamageApplied,
     UnitProduced,
     BlueprintPlaced,
+    EntityTransformed,
 }
 
 pub(super) fn cue_owner(cue: &CueKind) -> (Trigger, u32) {
@@ -63,6 +64,9 @@ pub(super) fn cue_owner(cue: &CueKind) -> (Trigger, u32) {
         CueKind::DamageApplied { template, .. } => (Trigger::DamageApplied, template),
         CueKind::UnitProduced { template, .. } => (Trigger::UnitProduced, template),
         CueKind::BlueprintPlaced { template, .. } => (Trigger::BlueprintPlaced, template),
+        CueKind::EntityTransformed { new_template, .. } => {
+            (Trigger::EntityTransformed, new_template)
+        }
     }
 }
 

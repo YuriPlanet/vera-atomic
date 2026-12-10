@@ -98,11 +98,6 @@ fn paused(layer: &VisualLayer, entity: &Entity, host: Option<&SessionHost>) -> b
 }
 
 impl Slots {
-    #[cfg(test)]
-    pub(super) fn clock_count(&self) -> usize {
-        self.clocks.len()
-    }
-
     pub fn compatible(
         previous: &Self,
         old: Option<&VisualConfig>,
@@ -114,7 +109,6 @@ impl Slots {
             event_frame: previous.event_frame,
             ..Self::default()
         };
-        result.replacements.bind(new);
         if let (Some(old), Some(new)) = (old, new) {
             for (&(handle, template, index), &clock) in &previous.clocks {
                 let Some(layer) = old.layers(template).get(index) else {
@@ -177,17 +171,44 @@ impl Slots {
                     .is_none_or(|layer| !layer.state.on_blueprint_placed)
             });
         }
-        self.event_frame = valid.then_some(current);
+        // Remember rejected snapshots too, so correcting fog on the same frame
+        // cannot replay a cue that was already observed with invalid visibility.
+        self.event_frame = Some(current);
         if !valid || !fresh {
             return;
         }
+        let targets: BTreeSet<_> = if cues
+            .iter()
+            .any(|cue| matches!(cue.kind, CueKind::EntityTransformed { .. }))
+        {
+            frame
+                .entities
+                .iter()
+                .filter(|entity| !entity.blueprint_pending)
+                .map(|entity| (entity.handle, entity.template_id))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         for cue in cues {
-            if cue.frame == frame.frame
-                && let CueKind::BlueprintPlaced {
-                    entity, template, ..
-                } = cue.kind
-            {
-                self.event_starts.insert((entity, template));
+            if cue.frame == frame.frame {
+                match cue.kind {
+                    CueKind::BlueprintPlaced {
+                        entity, template, ..
+                    } => {
+                        self.event_starts.insert((entity, template));
+                    }
+                    CueKind::EntityTransformed {
+                        old_template,
+                        new_entity,
+                        new_template,
+                        ..
+                    } if targets.contains(&(new_entity, new_template)) => {
+                        self.replacements
+                            .record(old_template, new_entity, new_template);
+                    }
+                    _ => {}
+                }
             }
         }
     }

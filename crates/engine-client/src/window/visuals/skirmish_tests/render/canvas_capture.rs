@@ -45,6 +45,7 @@ fn retail_skirmish_pack_canvas_countries() {
             ("SMCV", "DeploySoviet", "NACNST")
         };
         let mcv = one(host, PLAYER, mcv_name);
+        let mcv_start = host.sim().position(mcv).unwrap().cell_floor();
         host.step(&[Command::RequestAbility {
             house: PLAYER,
             caster: mcv,
@@ -75,9 +76,14 @@ fn retail_skirmish_pack_canvas_countries() {
         let frame = host.snapshot_for(PLAYER, None);
         let selected = BTreeSet::new();
         let anchor = host.sim().position(yard).unwrap().cell_floor();
+        assert_eq!((anchor.x, anchor.y), (mcv_start.x - 1, mcv_start.y - 1));
         let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
         let camera = Camera {
-            center: project_cell(anchor.x, anchor.y, index.height(anchor.x, anchor.y)),
+            center: project_cell(
+                mcv_start.x,
+                mcv_start.y,
+                index.height(mcv_start.x, mcv_start.y),
+            ),
             size: SCREEN.map(|x| x as f32),
             zoom: 1.0,
         };
@@ -97,11 +103,13 @@ fn retail_skirmish_pack_canvas_countries() {
             fog_mask: visuals.fog_mask().cloned(),
         };
         let evidence = format!(
-            "map=XMP29U2.MAP side={side} frame={} observer={} anchor=({}, {}) camera_center={:?} zoom={} viewport={:?} fog_mode={:?} fog_min={:?} fog_size={}x{}\n",
+            "map=XMP29U2.MAP side={side} frame={} observer={} anchor=({}, {}) mcv_start=({}, {}) camera_center={:?} zoom={} viewport={:?} fog_mode={:?} fog_min={:?} fog_size={}x{}\n",
             frame.frame,
             fog_view.observer,
             anchor.x,
             anchor.y,
+            mcv_start.x,
+            mcv_start.y,
             camera.center,
             camera.zoom,
             SCREEN,
@@ -158,7 +166,13 @@ fn retail_skirmish_pack_canvas_countries() {
             ];
             assert_eq!(layout.hit_slot(grid.id, point), Some(slot.index));
         }
-        assert!(!state.config.nodes.iter().any(|node| node.name == "ReadoutPlate" || node.name == "PowerSummary"));
+        assert!(
+            !state
+                .config
+                .nodes
+                .iter()
+                .any(|node| node.name == "ReadoutPlate" || node.name == "PowerSummary")
+        );
         assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, color, .. } if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) && color[0] == 1.0 && color[1] > 0.8 && color[2] == 0.0)), "{name} gold funds text");
         let scale = layout.scale;
         if side == 8 {
@@ -428,20 +442,25 @@ fn retail_skirmish_pack_canvas_countries() {
                     None
                 }
             });
-            let probe = if key == format!("{prefix}CommandRail") || key == format!("{prefix}CommandTiles") {
-                let node_name = if key.ends_with("Rail") { format!("{prefix}CommandRailArt") } else { format!("{prefix}CommandTileArt") };
-                let node = state.config.nodes.iter().find(|node| node.name == node_name).unwrap();
+            let probe = if key == format!("{prefix}CommandRail")
+                || key == format!("{prefix}CommandTiles")
+            {
+                let node_name = if key.ends_with("Rail") {
+                    format!("{prefix}CommandRailArt")
+                } else {
+                    format!("{prefix}CommandTileArt")
+                };
+                let node = state
+                    .config
+                    .nodes
+                    .iter()
+                    .find(|node| node.name == node_name)
+                    .unwrap();
                 state.layout.as_ref().unwrap().node(node.id).unwrap().rect
             } else {
                 [0.0, 0.0, 16.0, 16.0]
             };
-            let expected = state.assets.draw(
-                spec,
-                disabled_frame,
-                probe,
-                probe,
-                1.0,
-            );
+            let expected = state.assets.draw(spec, disabled_frame, probe, probe, 1.0);
             let Some(SidebarDraw::Texture { image, .. }) = expected.first() else {
                 panic!("{key} did not load retail texture");
             };

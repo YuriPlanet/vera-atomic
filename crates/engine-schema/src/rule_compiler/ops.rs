@@ -240,21 +240,37 @@ impl Parse for EffectOp {
             }
             ("Eff_RestoreOwner", [a]) => Self::RestoreOwner(ActorSelector::parse(a, i)?),
             ("Eff_TransformEntity", [actor, template, options @ ..]) => {
-                let inherit = match options {
-                    [] => TransformInherit::NONE,
-                    [option]
-                        if option.split_once('=').is_some_and(|(key, value)| {
-                            key.trim() == "Inherit" && value.trim() == "HealthRatio"
-                        }) =>
-                    {
-                        TransformInherit::LIFE_RATIO
+                let mut inherit = TransformInherit::NONE;
+                let mut offset = (0, 0);
+                let (mut seen_inherit, mut seen_offset) = (false, false);
+                let mut options = options.iter();
+                while let Some(option) = options.next() {
+                    let (key, value) = option
+                        .split_once('=')
+                        .ok_or("expected TransformEntity option")?;
+                    match key.trim() {
+                        "Inherit" if !seen_inherit && value.trim() == "HealthRatio" => {
+                            inherit = TransformInherit::LIFE_RATIO;
+                            seen_inherit = true;
+                        }
+                        "Offset" if !seen_offset => {
+                            let y = options.next().ok_or("Offset requires two coordinates")?;
+                            offset = (i32::parse(value, i)?, i32::parse(y, i)?);
+                            if !valid_transform_offset(offset) {
+                                return Err(format!(
+                                    "Offset coordinates must be between -{MAX_TRANSFORM_OFFSET} and {MAX_TRANSFORM_OFFSET}"
+                                ));
+                            }
+                            seen_offset = true;
+                        }
+                        _ => return Err("invalid or duplicate TransformEntity option".into()),
                     }
-                    _ => return Err("expected optional Inherit=HealthRatio".into()),
-                };
+                }
                 Self::TransformEntity(
                     ActorSelector::parse(actor, i)?,
                     TemplateId::parse(template, i)?,
                     inherit,
+                    offset,
                 )
             }
             ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(

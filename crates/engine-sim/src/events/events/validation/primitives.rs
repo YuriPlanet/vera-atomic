@@ -228,8 +228,9 @@ pub(in crate::events_domain::events) fn effect_supported(
                         | ActorSelector::NewOwner
                 )
         }
-        Effect::TransformEntity(entity, template, inherit) => {
-            inherit.0 & !engine_schema::TransformInherit::LIFE_RATIO.0 == 0
+        Effect::TransformEntity(entity, template, inherit, offset) => {
+            engine_schema::valid_transform_offset(offset)
+                && inherit.0 & !engine_schema::TransformInherit::LIFE_RATIO.0 == 0
                 && context.has_map
                 && bound_entity(entity)
                 && rules

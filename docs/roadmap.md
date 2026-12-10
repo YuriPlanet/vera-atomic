@@ -1,8 +1,17 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V42 / State Hash V55 / Replay V55 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 10 日。
+> **规则与回放格式** · **Rules V43 / State Hash V56 / Replay V56 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 10 日。
 
 阶段迁移按当前格式集中收口。复验旧版规则包、地图快照或回放时使用其生成时的构建。 [当前版本合同](../AGENTS.md#仿真与确定性)
+
+## S3-1b 画面、HUD 与战斗特效
+
+- 以 `883f94b1` 的《The Alamo》第 90 逻辑帧作为像素对照基线。只读核对 `vera-mod-base` 的 `2b49b6823`。`src/render/palette_light.rs` 与同目录 shader 提供色板编码空间调色，`src/render/shroud_buffer.rs` 提供地图羽化、遮罩与合成顺序，`src/app/input/camera.rs` 以可玩区与战术视口限制镜头。
+- `src/sim/building_art.rs`、`src/app/presentation/building_anim.rs` 与 `src/sim/building_construction.rs` 提供建筑主体施工阶段和独立附件的衔接。`src/ui/sidebar/layout_spec.rs`、`src/app/presentation/sidebar_render.rs` 与 `src/render/sidebar_chrome.rs` 提供侧栏资产位置、按钮状态与滚动边界。
+- `src/render/electric_bolt.rs` 及 `src/app/presentation/electric_bolts.rs` 提供多股折线和寿命；`src/render/laser.rs` 及 `src/app/presentation/lasers.rs` 提供光芯、外晕和分段淡出；`src/render/radiation_beam.rs` 及 `src/app/presentation/radiation_beams.rs` 提供波束的分段与衰减。Atomic 的染色仅投射到客户端地表，不参与辐射伤害。
+- `src/render/terrain_ion_blast.rs` 提供战术区调色，`src/app/presentation/screen_shake.rs`、`src/app/presentation/combat_lights.rs`、`src/app/presentation/line_trails.rs` 提供相机偏移、短时光源、轨迹与退出清理。Atomic 接入规则已输出的表现事件，特效参数和绑定由原生 `visuals.ini` 声明。
+- 基地车展开在 `Eff_TransformEntity` 中声明 `Offset=-1,-1`，收车声明反向偏移。地面占格事务统一校验偏移后的格点和足迹。建筑源图保持原锚点，展开表现由成功提交的变形事件起播。规则、状态哈希与录像集中升为 V43、V56、V56，规则包和地图容器仍为 V2。 [实体变形](manual/02-entities-and-world.md)
+- Windows 无头本地验收录制并验证两套各 500 帧的 V56 黄金录像，1、4、8 worker 的录像字节一致，移动与战斗末帧分别为 `c8bc54df69e0bf9c` 与 `8acf42d86207ac8f`。V56 的 32 玩家、20,000 实体、500 帧混战和迷雾样本末帧分别为 `ceaef9667103b270` 与 `d5dab4769a006c21`。
 
 ## S3-1a 地表与地图视觉
 

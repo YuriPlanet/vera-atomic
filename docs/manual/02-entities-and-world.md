@@ -89,7 +89,7 @@ Initial=300
 | **离散容器 `Container`** | `Eff_EnterContainer(成员,宿主)` 释放地面占位并移出地图与帧快照；`Eff_ExitContainer(成员)` 预检宿主周边空格释放。成功进出分别派发 `OnEnterContainer` / `OnExitContainer`（`Self`/`Target` 为成员，`Source` 为宿主）。 |
 | **在图挂点 `Attachment`** | `Eff_AttachEntity(部件,宿主)` 释放独立占位但**保留地图空间索引与受击资格**，按宿主朝向旋转 `Attachment.Offset`；若移动会导致部件出图则宿主停止。`Eff_DetachEntity(部件)` 释放至邻近空格。当前限一层父子关系；宿主销毁会一并清理直接成员与挂点部件。 |
 | **蓝图落位 `Blueprint`** | `Eff_PlaceBlueprint(Self)` 或 `Eff_PlaceBlueprintAt(Self,TargetCell)` 在提交前原子校验整块 `Footprint` 与 `Footprint.Surfaces`，通过后落位并扣除相关费用。 |
-| **实体变形 `TransformEntity`** | `Eff_TransformEntity(角色,新模板[,Inherit=HealthRatio])` 在地面表面 0 上原位替换为新代际实体并重新校验足迹与出生；预检失败保持原实体与移动不变；变形会释放原实体未完成生产订单。 |
+| **实体变形 `TransformEntity`** | `Eff_TransformEntity(角色,新模板[,Inherit=HealthRatio][,Offset=dx,dy])` 在地面表面 0 上替换为新代际实体。`Offset` 为相对原格的有符号整数格偏移，省略时取 `0,0`。偏移后的格重新校验地形、足迹与占格，失败时保留原实体与移动。成功变形会释放原实体未完成生产订单。 |
 | **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。易主将待处理订单与技能退还给原付款方。 |
 
 > 拓扑操作共用每帧 **65,536** 单位工作预算与每桶最多 **4,096** 条限制；同桶冲突或超限触发 `TopologyWorkLimit` 并回滚整桶。

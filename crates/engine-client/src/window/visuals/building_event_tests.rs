@@ -169,6 +169,20 @@ fn event_only_clocks_reset_on_observer_rewind_and_mismatched_fog() {
             "case {case}"
         );
         slots.finish();
+        if case == 2 {
+            next.fog = None;
+            slots.begin();
+            slots.observe(Some(&config), &next);
+            slots.observe_cues(Some(&config), &next, &[placement(next.frame, 1, id)]);
+            assert_eq!(
+                slots
+                    .select(config.layers(id), &building, None, next.frame, None, None)
+                    .replacement,
+                None,
+                "correcting fog on the same snapshot must not replay a cue"
+            );
+            slots.finish();
+        }
     }
 }
 

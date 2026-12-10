@@ -167,6 +167,7 @@ fn mapped_audio_triggers(
     let mut result = Vec::new();
     for cue in cues {
         let (key, position) = match cue.kind {
+            CueKind::EntityTransformed { .. } => continue,
             CueKind::WeaponFired {
                 ability,
                 source_pose,

@@ -53,6 +53,16 @@ pub enum CueKind {
         pose: Option<Pose>,
         warhead: Option<u32>,
     },
+    /// A successful topology replacement. Observer snapshots redact the old
+    /// handle and pose after validating visibility; unrestricted captures retain them.
+    EntityTransformed {
+        old_entity: Option<Handle>,
+        old_template: u32,
+        old_pose: Option<Pose>,
+        new_entity: Handle,
+        new_template: u32,
+        new_pose: Pose,
+    },
     DamageApplied {
         entity: Handle,
         template: u32,

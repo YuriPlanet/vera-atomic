@@ -189,6 +189,7 @@ impl SceneVisuals {
                 flare(pose?.position, 15.0, [1.0, 0.38, 0.1], DEATH_TICKS)
             }
             CueKind::UnitProduced { .. }
+            | CueKind::EntityTransformed { .. }
             | CueKind::BlueprintPlaced { .. }
             | CueKind::ProjectileLaunched { .. } => None,
         }
@@ -214,6 +215,7 @@ pub(super) fn cue_point(cue: CueKind) -> Option<Point> {
         | ProjectileArrived { pose, .. }
         | UnitProduced { pose, .. }
         | BlueprintPlaced { pose, .. } => Some(pose.position),
+        EntityTransformed { .. } => None,
         EntityDestroyed { pose, .. } | DamageApplied { pose, .. } => pose.map(|pose| pose.position),
     }
 }

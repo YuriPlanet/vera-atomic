@@ -100,7 +100,9 @@ fn ordinary(effect: Effect) -> Effect {
         Effect::AttachEntity(a, b) => Effect::AttachEntity(actor(a), actor(b)),
         Effect::DetachEntity(a) => Effect::DetachEntity(actor(a)),
         Effect::PlaceBlueprint(a) => Effect::PlaceBlueprint(actor(a)),
-        Effect::TransformEntity(a, id, inherit) => Effect::TransformEntity(actor(a), id, inherit),
+        Effect::TransformEntity(a, id, inherit, offset) => {
+            Effect::TransformEntity(actor(a), id, inherit, offset)
+        }
         Effect::RecordOwner(a) => Effect::RecordOwner(actor(a)),
         Effect::TransferOwner(a, b) => Effect::TransferOwner(actor(a), actor(b)),
         Effect::RestoreOwner(a) => Effect::RestoreOwner(actor(a)),

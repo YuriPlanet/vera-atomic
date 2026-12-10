@@ -4,13 +4,14 @@
 use super::*;
 
 impl Sim {
-    /// A replacement claims a centered anchor in the current cell, even in transit.
+    /// A replacement claims a centered anchor at the configured cell offset.
     pub(crate) fn transform_pose(
         &self,
         entity: SlotHandle,
         template: TemplateId,
+        offset: (i32, i32),
     ) -> Option<SpatialPose> {
-        let pose = self.transform_geometry_pose(entity, template)?;
+        let pose = self.transform_geometry_pose(entity, template, offset)?;
         let mut leases = lease::LeaseTransaction::new(self, &[entity]);
         let house = self.owner_slot(entity)?;
         let placed = self.rules.templates()[template.0 as usize]
@@ -33,6 +34,7 @@ impl Sim {
         &self,
         entity: SlotHandle,
         template: TemplateId,
+        offset: (i32, i32),
     ) -> Option<SpatialPose> {
         let mut pose = self.spatial_pose_slot(entity)?;
         if pose.layer != Layer::Ground
@@ -51,7 +53,11 @@ impl Sim {
         if self.map.is_none() {
             return Some(pose);
         }
-        let cell = pose.position.cell_floor();
+        let source = pose.position.cell_floor();
+        let cell = CellCoord {
+            x: source.x.checked_add(offset.0)?,
+            y: source.y.checked_add(offset.1)?,
+        };
         pose.position = Position {
             x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
             y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
@@ -60,11 +66,19 @@ impl Sim {
         if !self.template_terrain_allows(template, cell) {
             return None;
         }
-        self.template_cells(template, cell)?;
+        let cells = self.template_cells(template, cell)?;
+        // A replacement has its own tags; the source entity's movement permission
+        // cannot authorize the new entity's footprint outside playable terrain.
+        if offset != (0, 0)
+            && self.map.as_ref().is_some_and(|map| {
+                cells
+                    .iter()
+                    .any(|&cell| map.is_playable(cell) != Some(true))
+            })
+        {
+            return None;
+        }
         Some(pose)
-    }
-    pub(crate) fn can_transform_topology(&self, entity: SlotHandle, template: TemplateId) -> bool {
-        self.transform_pose(entity, template).is_some()
     }
     pub(crate) fn spawn_topology_as_with_lease(
         &mut self,
