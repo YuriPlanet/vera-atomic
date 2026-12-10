@@ -335,6 +335,7 @@ pub struct VisualDef {
     pub fire_beam: BTreeSet<u32>,
     particle: Option<Triggered<ParticleStyle>>,
     smudge: Option<Triggered<SmudgeStyle>>,
+    pub(crate) hide_pending_blueprint: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -550,6 +551,10 @@ impl VisualConfig {
     }
     pub fn definition(&self, template: u32) -> Option<&VisualDef> {
         self.defs.get(template as usize)?.as_ref()
+    }
+    pub fn hides_pending_blueprint(&self, template: u32) -> bool {
+        self.definition(template)
+            .is_some_and(|def| def.hide_pending_blueprint)
     }
 
     #[cfg(feature = "window")]

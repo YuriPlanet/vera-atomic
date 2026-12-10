@@ -186,6 +186,7 @@ fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
                 pickable: true,
                 pick_through: false,
                 depth_offset: 0.0,
+                ignore_fog: false,
             }],
         };
         let camera = Camera {
@@ -255,6 +256,7 @@ fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
                 pickable: true,
                 pick_through: false,
                 depth_offset: 0.0,
+                ignore_fog: false,
             }
         };
     let render = |scene: &SpriteScene| {
@@ -383,6 +385,7 @@ fn surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
                 pickable: true,
                 pick_through: false,
                 depth_offset: 0.0,
+                ignore_fog: false,
                 frame: Arc::new(SpriteFrame::new(
                     1,
                     1,

@@ -34,7 +34,10 @@ fn apply(
         return;
     };
     for item in &mut scene.instances {
-        if item.entity.0 == u64::MAX || item.position[..2].iter().any(|v| !v.is_finite()) {
+        if item.ignore_fog
+            || item.entity.0 == u64::MAX
+            || item.position[..2].iter().any(|v| !v.is_finite())
+        {
             continue;
         }
         let x = item.position[0].floor() as i32;
@@ -150,6 +153,7 @@ mod tests {
             pickable: true,
             pick_through: false,
             depth_offset: 0.0,
+            ignore_fog: false,
         };
         let fog = FogView {
             observer: 0,
@@ -206,6 +210,7 @@ mod tests {
             pickable: true,
             pick_through: false,
             depth_offset: 0.0,
+            ignore_fog: false,
         };
         let mut frames = vec![Arc::<[u8]>::from(vec![127; 4]); 36];
         frames[2] = Arc::from(vec![0; 4]);

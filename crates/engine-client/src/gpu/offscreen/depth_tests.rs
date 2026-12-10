@@ -37,6 +37,7 @@ fn mobile_parts_and_static_occluder_match_gpu_picking() {
         pickable: true,
         pick_through: false,
         depth_offset: 0.0,
+        ignore_fog: false,
     };
     let mut scene = SpriteScene {
         instances: vec![

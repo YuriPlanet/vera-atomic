@@ -67,6 +67,7 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
             pickable: true,
             pick_through: false,
             depth_offset: 0.0,
+            ignore_fog: false,
         }],
     };
     let frame = RenderFramePacket::default();
@@ -183,6 +184,7 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
                     pickable: false,
                     pick_through: true,
                     depth_offset: 0.0,
+                    ignore_fog: false,
                 })
                 .collect(),
         };

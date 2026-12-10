@@ -682,6 +682,7 @@ fn world_effect_depth_interpolates_along_long_segment() {
         pickable: true,
         pick_through: false,
         depth_offset: 0.0,
+        ignore_fog: false,
         frame: Arc::new(SpriteFrame::new(
             130,
             70,

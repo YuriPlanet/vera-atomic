@@ -3,7 +3,8 @@
 
 //! Window-only RTS targeting modes and local control groups.
 use super::{
-    input::PendingInput, sidebar::LOCAL_HOUSE, support::session::Order, visuals::select_visible,
+    input::PendingInput, sidebar::LOCAL_HOUSE, support::session::Order,
+    visuals::select_visible_excluding,
 };
 use crate::Camera;
 use engine_map::CellCoord;
@@ -250,11 +251,12 @@ impl super::App {
         frame: &engine_render_proto::RenderFramePacket,
         sprites: &crate::sprite::SpriteScene,
     ) -> Option<EntityId> {
-        select_visible(
+        select_visible_excluding(
             camera,
             &self.terrain_index,
             &frame.entities,
             sprites,
+            self.visuals.hidden_entities(),
             self.cursor,
             self.cursor,
         )
@@ -512,11 +514,12 @@ impl super::App {
                     }
                 }
                 let found = if click {
-                    select_visible(
+                    select_visible_excluding(
                         &camera,
                         &self.terrain_index,
                         &self.display_frame.entities,
                         &self.display_sprites,
+                        self.visuals.hidden_entities(),
                         start,
                         self.cursor,
                     )
@@ -525,6 +528,7 @@ impl super::App {
                         &camera,
                         &self.display_frame.entities,
                         &self.display_sprites,
+                        self.visuals.hidden_entities(),
                         layout.tactical,
                         start,
                         self.cursor,
@@ -644,11 +648,12 @@ impl super::App {
             }
         };
         let entity = if mode == TargetMode::ForceAttack {
-            select_visible(
+            select_visible_excluding(
                 camera,
                 &self.terrain_index,
                 &self.display_frame.entities,
                 &self.display_sprites,
+                self.visuals.hidden_entities(),
                 self.cursor,
                 self.cursor,
             )

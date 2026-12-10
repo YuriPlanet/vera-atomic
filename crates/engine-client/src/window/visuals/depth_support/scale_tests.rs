@@ -90,6 +90,7 @@ fn twenty_thousand_cold_slope_support_cpu() {
                 pickable: true,
                 pick_through: false,
                 depth_offset: 1.0,
+                ignore_fog: false,
             });
         }
         let mut cache = Cache::default();

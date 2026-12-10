@@ -118,6 +118,7 @@ mod tests {
             pickable: true,
             pick_through: false,
             depth_offset: 0.0,
+            ignore_fog: false,
         };
         let scene = SpriteScene {
             instances: vec![make(10, 7, true, false), make(-9, 3, false, true)],

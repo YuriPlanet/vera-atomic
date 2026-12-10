@@ -10,7 +10,7 @@ use crate::window::{
     },
     hud, inspector, outcome,
     sidebar::LOCAL_HOUSE,
-    visuals::{append_effects_interpolated, append_meters, append_target_indicator},
+    visuals::{append_effects_interpolated, append_meters_excluding, append_target_indicator},
 };
 use crate::{
     geometry,
@@ -185,14 +185,53 @@ impl App {
         } else {
             Vec::new()
         };
+        let placement_preview = self
+            .sidebar
+            .as_ref()
+            .filter(|sidebar| sidebar.preview.is_some() && over_world)
+            .and_then(|sidebar| {
+                let preview = sidebar.preview?;
+                let anchor =
+                    placement_anchor(&self.terrain_index, self.camera.as_ref(), self.cursor)?;
+                let cells =
+                    sidebar.footprint(&self.session.host, &self.terrain_index, Some(anchor));
+                let valid = !cells.is_empty() && cells.iter().all(|cell| cell.valid);
+                Some((preview, anchor, valid, cells))
+            });
+        if let Some((preview, anchor, valid, _)) = &placement_preview {
+            match self.visuals.append_blueprint_preview(
+                &mut display_sprites,
+                &display_frame,
+                &self.terrain_index,
+                *preview,
+                *anchor,
+                *valid,
+            ) {
+                Ok(true) => {
+                    if let Some(sprite) = display_sprites.instances.last_mut() {
+                        self.lighting.shade_sprite(&self.terrain_index, sprite);
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    self.fail(event_loop, error);
+                    return;
+                }
+            }
+        }
         if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
             self.terrain_shadows
                 .append_visible(camera, &mut display_sprites);
-            let mut draws = geometry::build_with_sprites(
+            let mut draws = geometry::build_with_sprites_and_hidden(
                 camera,
                 &self.terrain_index,
                 &self.terrain_geometry,
-                (&display_frame, &self.visual_alpha, &display_sprites),
+                (
+                    &display_frame,
+                    &self.visual_alpha,
+                    &display_sprites,
+                    self.visuals.hidden_entities(),
+                ),
                 &self.selected,
                 self.world_pressed
                     .as_ref()
@@ -226,11 +265,12 @@ impl App {
             self.visuals.append_trails(&mut draws, self.frame.frame);
             self.visuals
                 .append_impact_flash(&mut draws, camera, tactical, &self.frame);
-            append_meters(
+            append_meters_excluding(
                 &mut draws,
                 camera,
                 &display_frame,
                 &display_sprites,
+                self.visuals.hidden_entities(),
                 &self.meter_colors,
                 (&self.selected, hovered),
             );
@@ -255,11 +295,8 @@ impl App {
                 if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                     append_target_indicator(&mut draws, &display_frame, entity);
                 }
-                if sidebar.preview.is_some() && over_world {
-                    let anchor =
-                        placement_anchor(&self.terrain_index, self.camera.as_ref(), self.cursor);
-                    let cells = sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
-                    append_footprint(&mut draws, &cells);
+                if let Some((_, _, _, cells)) = &placement_preview {
+                    append_footprint(&mut draws, cells);
                 }
             }
             if let Some(kind) = context {

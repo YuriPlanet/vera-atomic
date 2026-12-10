@@ -446,6 +446,9 @@ impl Minimap {
             }
         }
         for entity in &frame.entities {
+            if entity.blueprint_pending {
+                continue;
+            }
             if frame.fog.as_ref().is_some_and(|fog| {
                 fog.get((entity.x >> 32) as i32, (entity.y >> 32) as i32)
                     != engine_render_proto::fog::FogCell::Visible

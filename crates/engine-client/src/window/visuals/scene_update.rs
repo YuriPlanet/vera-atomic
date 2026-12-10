@@ -78,6 +78,7 @@ impl SceneVisuals {
         }
 
         self.sprites.instances.clear();
+        self.hidden_entities.clear();
         if self.map_overlay_cache.is_none()
             && let Some(terrain) = terrain
         {
@@ -141,6 +142,7 @@ impl SceneVisuals {
                     pickable: false,
                     pick_through: true,
                     depth_offset: 0.0,
+                    ignore_fog: false,
                 });
             }
             self.sprites.instances.push(SpriteInstance {
@@ -157,6 +159,7 @@ impl SceneVisuals {
                 pickable: false,
                 pick_through: true,
                 depth_offset: 0.0,
+                ignore_fog: false,
             });
         }
         self.animation.index_targets(frame);
@@ -171,6 +174,15 @@ impl SceneVisuals {
         }
         self.emitters.begin_observation();
         for (entity_index, entity) in frame.entities.iter().enumerate() {
+            if entity.blueprint_pending
+                && self
+                    .assets
+                    .as_ref()
+                    .is_some_and(|(config, _)| config.hides_pending_blueprint(entity.template_id))
+            {
+                self.hidden_entities.insert(entity.handle);
+                continue;
+            }
             let position = world(Point {
                 x: entity.x,
                 y: entity.y,
@@ -400,6 +412,7 @@ impl SceneVisuals {
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
                         depth_offset,
+                        ignore_fog: false,
                     });
                 }
                 let shadow_index = shadow::append(
@@ -480,6 +493,7 @@ impl SceneVisuals {
                     pickable: def.pickable,
                     pick_through: def.pick_through,
                     depth_offset,
+                    ignore_fog: false,
                 });
                 if def.is_fog_memory_building() {
                     let body = self.sprites.instances.last().expect("building body");
@@ -616,6 +630,7 @@ impl SceneVisuals {
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
                         depth_offset,
+                        ignore_fog: false,
                     });
                 }
                 self.authored_sprites += 1;
@@ -645,6 +660,7 @@ impl SceneVisuals {
                     pickable: policy.is_none_or(|def| def.pickable),
                     pick_through: policy.is_some_and(|def| def.pick_through),
                     depth_offset: 0.0,
+                    ignore_fog: false,
                 });
             }
         }

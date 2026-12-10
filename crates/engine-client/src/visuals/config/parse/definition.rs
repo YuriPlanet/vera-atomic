@@ -490,13 +490,27 @@ pub(super) fn compile(
             )),
         }
     };
-    let (pickable, pick_through) = if layer_name.is_none() {
+    let (pickable, pick_through, hide_pending_blueprint) = if layer_name.is_none() {
+        let hide_pending = match fields.remove("PendingBlueprint") {
+            None => false,
+            Some((_, value)) if value == "Show" => false,
+            Some((_, value)) if value == "Hide" => true,
+            Some((at, _)) => {
+                return Err(error(
+                    source,
+                    section,
+                    at,
+                    "PendingBlueprint must be Show or Hide",
+                ));
+            }
+        };
         (
             primary_flag(fields, "Pickable", true)?,
             primary_flag(fields, "PickThrough", false)?,
+            hide_pending,
         )
     } else {
-        (true, false)
+        (true, false, false)
     };
     let writes_depth = primary.map_or_else(
         || {
@@ -595,6 +609,7 @@ pub(super) fn compile(
         fire_beam,
         particle,
         smudge,
+        hide_pending_blueprint,
     };
     if let Some(layer_name) = layer_name {
         if visual.alpha.is_some() || !visual.fire_flh.is_empty() || !visual.fire_beam.is_empty() {

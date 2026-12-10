@@ -10,6 +10,46 @@ fn valid_group_member(sim: &engine_sim::Sim, handle: Handle) -> bool {
         .is_some_and(|id| sim.owner(id) == Some(LOCAL_HOUSE) && sim.position(id).is_some())
 }
 
+fn same_type_in_entities(
+    entities: &[engine_render_proto::Entity],
+    hidden: &BTreeSet<Handle>,
+    template: u32,
+    whole_map: bool,
+    sim: &engine_sim::Sim,
+    on_screen: impl Fn(&engine_render_proto::Entity) -> bool,
+) -> BTreeSet<Handle> {
+    entities
+        .iter()
+        .filter(|e| {
+            !hidden.contains(&e.handle)
+                && EntityId::from_wire(e.handle.0)
+                    .is_some_and(|id| sim.owner(id) == Some(LOCAL_HOUSE))
+                && e.template_id == template
+                && (whole_map || on_screen(e))
+        })
+        .map(|e| e.handle)
+        .collect()
+}
+
+fn home_focus_point(
+    entities: &[engine_render_proto::Entity],
+    hidden: &BTreeSet<Handle>,
+    sim: &engine_sim::Sim,
+    rules: &engine_schema::Rules,
+) -> Option<[f32; 2]> {
+    entities
+        .iter()
+        .filter(|e| e.house == LOCAL_HOUSE.0 && !e.blueprint_pending && !hidden.contains(&e.handle))
+        .filter(|e| {
+            EntityId::from_wire(e.handle.0)
+                .and_then(|id| sim.template(id))
+                .and_then(|id| rules.templates().get(id.0 as usize))
+                .is_some_and(|def| def.locomotor.is_none())
+        })
+        .min_by_key(|e| e.handle)
+        .map(crate::project_entity)
+}
+
 impl super::super::App {
     fn on_tactical_screen(&self, camera: &Camera, entity: &engine_render_proto::Entity) -> bool {
         let p = camera.screen(crate::project_entity(entity));
@@ -22,24 +62,24 @@ impl super::super::App {
             .frame
             .entities
             .iter()
-            .find(|e| e.handle == reference && e.house == LOCAL_HOUSE.0)
+            .find(|e| {
+                e.handle == reference
+                    && e.house == LOCAL_HOUSE.0
+                    && !self.visuals.hidden_entities().contains(&e.handle)
+            })
             .map(|e| e.template_id)
         else {
             return;
         };
         let previous_selection = self.selected.clone();
-        self.selected = self
-            .display_frame
-            .entities
-            .iter()
-            .filter(|e| {
-                EntityId::from_wire(e.handle.0)
-                    .is_some_and(|id| self.session.host.sim().owner(id) == Some(LOCAL_HOUSE))
-                    && e.template_id == template
-                    && (whole_map || self.on_tactical_screen(camera, e))
-            })
-            .map(|e| e.handle)
-            .collect();
+        self.selected = same_type_in_entities(
+            &self.display_frame.entities,
+            self.visuals.hidden_entities(),
+            template,
+            whole_map,
+            self.session.host.sim(),
+            |e| self.on_tactical_screen(camera, e),
+        );
         if self.selected != previous_selection && !self.selected.is_empty() {
             self.queue_selection_voice();
         }
@@ -196,18 +236,14 @@ impl super::super::App {
                     else {
                         return;
                     };
-                    let screen: BTreeSet<_> = self
-                        .display_frame
-                        .entities
-                        .iter()
-                        .filter(|e| {
-                            EntityId::from_wire(e.handle.0).is_some_and(|id| {
-                                self.session.host.sim().owner(id) == Some(LOCAL_HOUSE)
-                            }) && e.template_id == template
-                                && self.on_tactical_screen(&camera, e)
-                        })
-                        .map(|e| e.handle)
-                        .collect();
+                    let screen = same_type_in_entities(
+                        &self.display_frame.entities,
+                        self.visuals.hidden_entities(),
+                        template,
+                        false,
+                        self.session.host.sim(),
+                        |e| self.on_tactical_screen(&camera, e),
+                    );
                     let whole_map = self.controls.last_type == Some(template)
                         && !screen.is_empty()
                         && screen.is_subset(&self.selected);
@@ -216,22 +252,12 @@ impl super::super::App {
                 }
             }
             WindowKey::Action(Action::Home) => {
-                let sim = self.session.host.sim();
-                let rules = self.session.host.rules();
-                let base = self
-                    .frame
-                    .entities
-                    .iter()
-                    .filter(|e| e.house == LOCAL_HOUSE.0)
-                    .filter(|e| {
-                        EntityId::from_wire(e.handle.0)
-                            .and_then(|id| sim.template(id))
-                            .and_then(|id| rules.templates().get(id.0 as usize))
-                            .is_some_and(|def| def.locomotor.is_none())
-                    })
-                    .min_by_key(|e| e.handle)
-                    .map(crate::project_entity);
-                if let Some(base) = base {
+                if let Some(base) = home_focus_point(
+                    &self.frame.entities,
+                    self.visuals.hidden_entities(),
+                    self.session.host.sim(),
+                    self.session.host.rules(),
+                ) {
                     self.center_tactical(base);
                 }
             }
@@ -350,5 +376,114 @@ impl super::super::App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::SessionHost;
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_math::SimFixed;
+    use engine_render_proto::Entity;
+    use engine_schema::compile_ini;
+    use engine_sim::{Command, HouseSetup, Position};
+
+    #[test]
+    fn same_type_and_home_skip_hidden_and_pending_blueprints() {
+        let compiled = compile_ini(
+            "rules.ini",
+            "[Entity:Yard]\nBlueprint=yes\nFootprint=Offset(0,0)\n",
+        )
+        .unwrap();
+        let template = compiled.symbols.template("Yard").unwrap();
+        let map = StaticMap::from_cells(
+            (0..4)
+                .flat_map(|x| {
+                    (0..4).map(move |y| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                ramp: 0,
+                                land_type: 0,
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap();
+        let host = SessionHost::new(
+            map,
+            compiled.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            vec![
+                Command::Spawn {
+                    template,
+                    house: HouseId(0),
+                    position: Position {
+                        x: SimFixed::from_bits((1 << 32) + (1 << 31)),
+                        y: SimFixed::from_bits((1 << 32) + (1 << 31)),
+                    },
+                },
+                Command::Spawn {
+                    template,
+                    house: HouseId(0),
+                    position: Position {
+                        x: SimFixed::from_bits((2 << 32) + (1 << 31)),
+                        y: SimFixed::from_bits((2 << 32) + (1 << 31)),
+                    },
+                },
+            ],
+        )
+        .unwrap();
+        let ids: Vec<_> = host.sim().entities().collect();
+        assert_eq!(ids.len(), 2);
+        let placed_id = ids[1];
+        assert!(host.sim().is_blueprint_pending(ids[0]) == Some(true));
+        let mut frame = host.snapshot_for(HouseId(0), None);
+        let pending_handle = Handle(ids[0].to_wire());
+        let placed_handle = Handle(placed_id.to_wire());
+        for entity in &mut frame.entities {
+            if entity.handle == placed_handle {
+                entity.blueprint_pending = false;
+            }
+        }
+        let hidden = BTreeSet::from([pending_handle]);
+        let selected = same_type_in_entities(
+            &frame.entities,
+            &hidden,
+            template.0,
+            true,
+            host.sim(),
+            |_| true,
+        );
+        assert_eq!(selected, BTreeSet::from([placed_handle]));
+
+        let placed_entity = frame
+            .entities
+            .iter()
+            .find(|entity| entity.handle == placed_handle)
+            .copied()
+            .unwrap();
+        assert_eq!(
+            home_focus_point(&frame.entities, &hidden, host.sim(), host.rules()),
+            Some(crate::project_entity(&placed_entity))
+        );
+        let pending_only: Vec<Entity> = frame
+            .entities
+            .into_iter()
+            .filter(|entity| entity.handle == pending_handle)
+            .collect();
+        assert_eq!(
+            home_focus_point(&pending_only, &hidden, host.sim(), host.rules()),
+            None
+        );
     }
 }

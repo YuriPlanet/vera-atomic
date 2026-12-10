@@ -31,6 +31,7 @@ pub(super) fn select_drag(
     camera: &Camera,
     entities: &[Entity],
     sprites: &crate::sprite::SpriteScene,
+    hidden: &BTreeSet<Handle>,
     viewport: [f32; 4],
     start: [f32; 2],
     end: [f32; 2],
@@ -44,9 +45,10 @@ pub(super) fn select_drag(
         .iter()
         .filter_map(|entity| {
             let point = camera.screen(project_entity(entity));
-            (selectable
-                .as_ref()
-                .is_none_or(|allowed| allowed.contains(&entity.handle))
+            (!hidden.contains(&entity.handle)
+                && selectable
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.contains(&entity.handle))
                 && contains(viewport, point)
                 && point[0] >= start[0].min(end[0])
                 && point[0] <= start[0].max(end[0])
@@ -102,6 +104,7 @@ mod tests {
                 &camera,
                 &entities,
                 &crate::sprite::SpriteScene::default(),
+                &BTreeSet::new(),
                 tactical,
                 start,
                 end

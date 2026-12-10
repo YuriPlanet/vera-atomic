@@ -31,6 +31,7 @@ fn animation_opacity_sort_and_depth_are_independent() {
         pickable: true,
         pick_through: false,
         depth_offset: 0.0,
+        ignore_fog: false,
         frame: Arc::new(
             SpriteFrame::new(
                 1,

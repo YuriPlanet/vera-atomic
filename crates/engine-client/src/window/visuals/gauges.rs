@@ -18,11 +18,33 @@ pub fn meter_colors(config: Option<&crate::visuals::VisualConfig>) -> Vec<[f32; 
     config.map_or_else(Vec::new, |config| config.meter_colors())
 }
 
+#[cfg(test)]
 pub fn append_meters(
     geometry: &mut Geometry,
     camera: &Camera,
     frame: &RenderFramePacket,
     sprites: &SpriteScene,
+    colors: &[[f32; 3]],
+    (selected, hovered): (&BTreeSet<Handle>, Option<Handle>),
+) -> usize {
+    let empty = BTreeSet::new();
+    append_meters_excluding(
+        geometry,
+        camera,
+        frame,
+        sprites,
+        &empty,
+        colors,
+        (selected, hovered),
+    )
+}
+
+pub fn append_meters_excluding(
+    geometry: &mut Geometry,
+    camera: &Camera,
+    frame: &RenderFramePacket,
+    sprites: &SpriteScene,
+    hidden: &BTreeSet<Handle>,
     colors: &[[f32; 3]],
     (selected, hovered): (&BTreeSet<Handle>, Option<Handle>),
 ) -> usize {
@@ -39,6 +61,9 @@ pub fn append_meters(
         .collect();
     let mut drawn = 0;
     for entity in &frame.entities {
+        if hidden.contains(&entity.handle) {
+            continue;
+        }
         let health = entity.health.filter(|gauge| {
             gauge.maximum > 0
                 && (gauge.current < gauge.maximum

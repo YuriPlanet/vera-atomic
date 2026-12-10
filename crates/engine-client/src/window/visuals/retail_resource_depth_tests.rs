@@ -125,6 +125,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
             pickable: true,
             pick_through: false,
             depth_offset: 0.0,
+            ignore_fog: false,
         };
         for resource_name in ["OreField", "GemField"] {
             let resource = host
@@ -153,6 +154,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                     pickable: false,
                     pick_through: true,
                     depth_offset: 0.0,
+                    ignore_fog: false,
                 };
                 // Keep the unit in the same resource cell, selecting a real
                 // overlapping footprint even for a sparse first-stage frame.

@@ -17,6 +17,7 @@ fn sprite(handle: Handle) -> SpriteInstance {
         pickable: true,
         pick_through: false,
         depth_offset: 0.0,
+        ignore_fog: false,
     }
 }
 

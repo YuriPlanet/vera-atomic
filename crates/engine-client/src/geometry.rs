@@ -611,11 +611,40 @@ pub fn build_with_sprites<'a>(
     drag: Option<([f32; 2], [f32; 2])>,
     patrol: &[(i32, i32)],
 ) -> Geometry<'a> {
-    let (frame, alpha, sprites) = scene;
+    let empty = BTreeSet::new();
+    build_with_sprites_and_hidden(
+        camera,
+        index,
+        terrain,
+        (scene.0, scene.1, scene.2, &empty),
+        selected,
+        drag,
+        patrol,
+    )
+}
+
+/// Build the current frame with authored sprites while also suppressing
+/// fallback markers for hidden entities such as pending blueprints.
+pub fn build_with_sprites_and_hidden<'a>(
+    camera: &Camera,
+    index: &TerrainIndex,
+    terrain: &StaticGeometry,
+    scene: (
+        &RenderFramePacket,
+        &[Option<i64>],
+        &'a crate::sprite::SpriteScene,
+        &BTreeSet<Handle>,
+    ),
+    selected: &BTreeSet<Handle>,
+    drag: Option<([f32; 2], [f32; 2])>,
+    patrol: &[(i32, i32)],
+) -> Geometry<'a> {
+    let (frame, alpha, sprites, hidden) = scene;
     let sprite_handles: BTreeSet<_> = sprites
         .instances
         .iter()
         .map(|sprite| sprite.entity)
+        .chain(hidden.iter().copied())
         .collect();
     let mut geometry = build_inner(
         camera,

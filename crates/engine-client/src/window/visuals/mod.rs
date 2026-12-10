@@ -21,6 +21,9 @@ use engine_render_proto::{
 mod animation;
 mod animation_pool;
 mod beam;
+mod blueprint_preview;
+#[cfg(test)]
+mod blueprint_preview_tests;
 mod building;
 #[cfg(test)]
 mod building_event_tests;
@@ -69,7 +72,9 @@ pub use effects::append_effects;
 pub use effects::append_effects_interpolated;
 use effects::{Effect, Shape, Smudges};
 pub(crate) use fog_memory::RememberedBuilding;
-pub use gauges::{append_meters, meter_colors};
+#[cfg(test)]
+pub use gauges::append_meters;
+pub use gauges::{append_meters_excluding, meter_colors};
 pub(super) use illumination::SceneLighting;
 
 const MAX_ACTIVE_EFFECTS: usize = 2_048;
@@ -83,6 +88,7 @@ pub struct SceneVisuals {
     map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
     map_overlay_cache: Option<Vec<SpriteInstance>>,
     pub sprites: SpriteScene,
+    pub hidden_entities: BTreeSet<Handle>,
     pub authored_sprites: usize,
     animation: animation::Animation,
     voxel_tracker: voxel_pose::VoxelTracker,
@@ -109,11 +115,25 @@ fn world(point: Point) -> [f32; 3] {
     [point.x, point.y, point.z].map(|part| (part as f64 / Q32) as f32)
 }
 
+#[cfg(test)]
 pub fn select_visible(
     camera: &Camera,
     terrain: &TerrainIndex,
     entities: &[Entity],
     sprites: &SpriteScene,
+    start: [f32; 2],
+    end: [f32; 2],
+) -> BTreeSet<Handle> {
+    let empty = BTreeSet::new();
+    select_visible_excluding(camera, terrain, entities, sprites, &empty, start, end)
+}
+
+pub fn select_visible_excluding(
+    camera: &Camera,
+    terrain: &TerrainIndex,
+    entities: &[Entity],
+    sprites: &SpriteScene,
+    hidden: &BTreeSet<Handle>,
     start: [f32; 2],
     end: [f32; 2],
 ) -> BTreeSet<Handle> {
@@ -124,9 +144,15 @@ pub fn select_visible(
             let allowed = selectable_sprites(sprites);
             selected.retain(|handle| allowed.contains(handle));
         }
+        if !hidden.is_empty() {
+            selected.retain(|handle| !hidden.contains(handle));
+        }
         return selected;
     }
-    pick(camera, terrain, sprites, end).into_iter().collect()
+    pick(camera, terrain, sprites, end)
+        .into_iter()
+        .filter(|handle| !hidden.contains(handle))
+        .collect()
 }
 
 pub fn selectable_sprites(sprites: &SpriteScene) -> BTreeSet<Handle> {
@@ -139,6 +165,10 @@ pub fn selectable_sprites(sprites: &SpriteScene) -> BTreeSet<Handle> {
 }
 
 impl SceneVisuals {
+    pub fn hidden_entities(&self) -> &BTreeSet<Handle> {
+        &self.hidden_entities
+    }
+
     pub(super) fn impact_lights(
         &self,
         frame: &RenderFramePacket,
