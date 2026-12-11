@@ -15,7 +15,7 @@ Vitality.Armor=HeavyArmor
 Tags=SandboxTarget
 ```
 
-> 直接声明所需字段：引擎依据实际配置启用能力，无需填写 `Components=`。透明度由客户端 `visuals.ini` 的 `[Visual:名称]` 中 `Alpha` 指定；待落位蓝图默认半透明。
+> 直接声明所需字段：引擎依据实际配置启用能力，无需填写 `Components=`。透明度由客户端 `visuals.ini` 的 `[Visual:名称]` 中 `Alpha` 指定；待落位蓝图默认半透明（配置 `PendingBlueprint=Hide` 时隐身并由放置光标渲染跟随虚影，见 [06 · 视觉配置、音频与 UI](06-visuals-audio-ui.md)）。
 
 ### 完整字段表
 
@@ -25,12 +25,13 @@ Tags=SandboxTarget
 | `Tags` | `Tag` 列表 | 空 | 出生初始挂载标签（不允许重复） |
 | `Vitality.MaxHP` | 非负整数 | 无（无 `Vitality` 组件时不可受伤） | 最大生命值 |
 | `Vitality.Armor` | `Armor` 名 | 无 | 引用 `[Armor:名称]` |
+| `Vision.Radius` | 整数 `0..64` | `0` | 启用 `[FogOfWar]` 时每逻辑帧提供的迷雾实时视野半径（格） |
 | `Locomotor` | `Locomotor` 名 | 无 | 唯一移动器引用（见 [03 · 移动、寻路与桥梁](03-movement-and-map.md)） |
 | `SubCellSlots` | `1 \| 3 \| 5` | 继承移动器，最终缺省 `1` | 地面同格共享子槽数量，实体显式值优先 |
 | `OccupiesCell` | `yes \| no` | `yes` | `no` 表示非排他占格实体（工具箱、地雷等），不参与排他阻挡，通过 `OnCellContact` 交互 |
 | `Footprint` | `Rect(w,h)` / `Offset(x,y)` 列表 | 单格 `(0,0)` | 静态多格占地；`Offset` 坐标 `-64..64`，`Rect` 最大 `65` 且总格数 ≤ 256，必须含 `Offset(0,0)` |
 | `Footprint.Surfaces` | `Ground \| Water` 组合 | `Ground` | 多格或静态占位允许的地表 |
-| `Blueprint` | `yes \| no` | 否 | 设为 `yes` 时须同时提供 `Footprint`；出生为半透明待落位蓝图，经 `Eff_PlaceBlueprint` / `Eff_PlaceBlueprintAt` 确认落地 |
+| `Blueprint` | `yes \| no` | 否 | 设为 `yes` 时须同时提供 `Footprint`；出生为待落位蓝图（默认半透明，客户端可配 `PendingBlueprint=Hide` 配合光标虚影预览），经 `Eff_PlaceBlueprint` / `Eff_PlaceBlueprintAt` 确认落地 |
 | `Container.Capacity` | `1..256` | 无 | 声明离散离图容器容量（运兵车、可驻军建筑、机场等） |
 | `Attachment.Offset` | `Offset3(x,y,z)` | 无 | 在图挂点相对宿主的局部 Q32.32 偏移，每轴 `-64..64` |
 | `Collider.Height` | Q32.32 `0..1024` | `0` | 被 `BlockedByTags` 弹道/飞行扫掠检查时从占地格地面起算的碰撞柱体高度 |
@@ -89,7 +90,7 @@ Initial=300
 | **离散容器 `Container`** | `Eff_EnterContainer(成员,宿主)` 释放地面占位并移出地图与帧快照；`Eff_ExitContainer(成员)` 预检宿主周边空格释放。成功进出分别派发 `OnEnterContainer` / `OnExitContainer`（`Self`/`Target` 为成员，`Source` 为宿主）。 |
 | **在图挂点 `Attachment`** | `Eff_AttachEntity(部件,宿主)` 释放独立占位但**保留地图空间索引与受击资格**，按宿主朝向旋转 `Attachment.Offset`；若移动会导致部件出图则宿主停止。`Eff_DetachEntity(部件)` 释放至邻近空格。当前限一层父子关系；宿主销毁会一并清理直接成员与挂点部件。 |
 | **蓝图落位 `Blueprint`** | `Eff_PlaceBlueprint(Self)` 或 `Eff_PlaceBlueprintAt(Self,TargetCell)` 在提交前原子校验整块 `Footprint` 与 `Footprint.Surfaces`，通过后落位并扣除相关费用。 |
-| **实体变形 `TransformEntity`** | `Eff_TransformEntity(角色,新模板[,Inherit=HealthRatio][,Offset=dx,dy])` 在地面表面 0 上替换为新代际实体。`Offset` 为相对原格的有符号整数格偏移，省略时取 `0,0`。偏移后的格重新校验地形、足迹与占格，失败时保留原实体与移动。成功变形会释放原实体未完成生产订单。 |
+| **实体变形 `TransformEntity`** | `Eff_TransformEntity(角色,新模板[,Inherit=HealthRatio][,Offset=dx,dy])` 在地面表面 0 上替换为新代际实体。`Offset` 为相对原格的有符号整数格偏移（每轴 `-511..=511`），省略时取 `0,0`。偏移后的格重新校验地形、足迹与占格，失败时保留原实体与移动。成功变形会释放原实体未完成生产订单。 |
 | **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。易主将待处理订单与技能退还给原付款方。 |
 
 > 拓扑操作共用每帧 **65,536** 单位工作预算与每桶最多 **4,096** 条限制；同桶冲突或超限触发 `TopologyWorkLimit` 并回滚整桶。

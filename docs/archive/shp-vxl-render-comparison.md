@@ -96,7 +96,7 @@ Atomic 基线为 `84a00e5`，参考项目为 `2b49b6823`。参考的 `src/app/in
 | 视觉组成与动作 | 独立 `visuals.ini` 配置视觉和通用 `Layer`，支持炮塔朝向、后坐和 Idle / Move / Fire / InfDeath 帧布局。Anytown 显式配置车体、炮塔和炮管。当前渲染协议提供位置与朝向，VXL 栅格接收帧和朝向，未见坡面、俯仰或翻滚输入；这不排除 HVA 自身的动画变换。 | 从对象图像、步兵序列及相关 art 数据接入图像和动作，序列表还映射匍匐、游泳等状态；VXL 有坡面、飞行和火箭姿态及炮管俯仰路径。 | 这是当前源码路径的差异，同一素材不意味着自动得到同样的组合、动作或姿态；需核对输入配置和触发时机。见 `crates/engine-render-proto/src/lib.rs`、`crates/engine-client/src/visuals/config.rs`、`crates/engine-client/src/visuals/voxel.rs`、`crates/engine-client/src/window/visuals/mod.rs`、[历史 Anytown 视觉原稿](https://github.com/YuriPlanet/vera-atomic/blob/6f6d846/crates/engine-client/scenarios/anytown/visuals.ini)、`vera-mod-base: src/rules/object_image.rs`、`vera-mod-base: src/rules/infantry_sequence.rs`、`vera-mod-base: src/app/presentation/instances/shp.rs`、`vera-mod-base: src/render/vxl_raster.rs`。 |
 | 建筑与深度 | 使用 `buildngz.sha` 深度；深度蒙版以外采样零偏移，保留自定义图像轮廓。精灵 GPU 管线使用深度纹理和深度测试。 | 建筑 Z-shape 路径将主体裁至深度图范围；参考项目的 GPU 光栅也使用深度缓冲。 | 两边都有深度处理，不能说 Atomic 没有遮挡；超出深度图范围的建筑图像可能呈现不同。见 `crates/engine-client/src/visuals/building_depth.rs`、`crates/engine-client/src/gpu/sprite.rs`、`vera-mod-base: src/render/building_zshape.rs`、`vera-mod-base: src/render/voxel_gpu.rs`。 |
 | 透明排序 | 精灵先绘制不透明项，透明项按位置深度排序并只读深度。 | 绘制计划按 Display 顺序和材质的 `RenderZPolicy` 分派，提供不同 Z 策略。 | 透明物体的具体交叠须在实际场景验证。见 `crates/engine-client/src/gpu/sprite.rs`、`vera-mod-base: src/render/tactical_draw_plan.rs`、`vera-mod-base: src/app/presentation/render/draw_plan_lowering.rs`。 |
-| 调色与缓存 | 帧缓存键含 House remap；GPU 精灵材质缓存 RGBA 与浮点深度图。对象通常以白色 tint 开始，可选状态染色和短时屏幕光斑。 | VXL 单位图集保存 House 中立的调色索引，GPU 侧查调色板和 House remap；对象绘制可从所在格的光照网格取亮度。 | 阵营数量可能影响缓存复用方式，但内存和耗时需实测。Atomic 的状态染色和光斑不等于场景环境光，光斑也不真实照亮周围对象。见 `crates/engine-client/src/visuals/assets.rs`、`crates/engine-client/src/gpu/sprite.rs`、`crates/engine-client/src/window/visuals/mod.rs`、`docs/extended-effects.md`、`vera-mod-base: src/render/unit_atlas.rs`、`vera-mod-base: src/render/palette_textures.rs`、`vera-mod-base: src/app/presentation/lighting.rs`。 |
+| 调色与缓存 | 帧缓存键含 House remap；GPU 精灵材质缓存 RGBA 与浮点深度图。对象通常以白色 tint 开始，可选状态染色和短时屏幕光斑。 | VXL 单位图集保存 House 中立的调色索引，GPU 侧查调色板和 House remap；对象绘制可从所在格的光照网格取亮度。 | 阵营数量可能影响缓存复用方式，但内存和耗时需实测。Atomic 的状态染色和光斑不等于场景环境光，光斑也不真实照亮周围对象。见 `crates/engine-client/src/visuals/assets.rs`、`crates/engine-client/src/gpu/sprite.rs`、`crates/engine-client/src/window/visuals/mod.rs`（原 `docs/extended-effects.md` 已并入 [06 · 视觉、音频与 UI](../manual/06-visuals-audio-ui.md)）、`vera-mod-base: src/render/unit_atlas.rs`、`vera-mod-base: src/render/palette_textures.rs`、`vera-mod-base: src/app/presentation/lighting.rs`。 |
 
 Atomic 还有明确的资源预算：单个 VXL 解码最多 64 个 limb、65,536 个体素，光栅单轴最多 512 像素、单次像素工作预算 8,000,000；默认场景帧缓存上限为 8,192 帧和 128 MiB，包含阴影帧。超出相关预算会报错。此处只记录源码约束，未证明实际对局触及上限，也未比较参考项目的对应上限。见 `crates/engine-client/src/visuals/voxel.rs`、`crates/engine-client/src/visuals/assets.rs`、`crates/engine-client/src/visuals/assets/resolve.rs`。
 
@@ -122,7 +122,7 @@ Atomic 还有明确的资源预算：单个 VXL 解码最多 64 个 limb、65,53
 
 Atomic 的视觉配置解析 `[Visual:*]`、`[Layer:*]` 与 `[Sequence:*]`。SHP 可以引用具名 `Sequence`，也可以使用内联帧布局，但两者不能混用；VXL 使用内联 Idle / Move / Fire 布局，不能引用 SHP 的 `Sequence`。加载 VXL/HVA 时校验分节数量、名称顺序、矩阵及所配置帧范围。参考项目保留进程选择的 fixed art 输入，通过 art 数据、步兵序列与效果资产目录读取已接入的类型和 SHP 绑定，包括调度器动画的引用闭包；实际绑定与支持范围仍取决于具体入口和素材。见 `crates/engine-client/src/visuals/config/parse.rs`、`crates/engine-client/src/visuals/config/parse/animation.rs`、`crates/engine-client/src/visuals/config/parse/definition.rs`、`crates/engine-client/src/visuals/assets/load.rs`、`vera-mod-base: src/rules/process_owner.rs`、`vera-mod-base: src/rules/art_data.rs`、`vera-mod-base: src/rules/infantry_sequence.rs`、`vera-mod-base: src/rules/effect_asset_catalog.rs`。
 
-沙盒 F5 会校验启动参数指定的视觉等配置；只修改客户端配置时保留当前帧和录像，候选校验失败保留当前对局。参考项目的规则与 ART 是进程保留的源，其 Mod 文档要求修改后重启。本对照仅指配置重载，不保证替换 MIX 内素材后无需重启。见 `docs/anytown-skirmish.md`、`crates/engine-client/src/window/reload/mod.rs`、`vera-mod-base: src/app/process_assets.rs`、`vera-mod-base: docs/modding.md`。
+沙盒 F5 会校验启动参数指定的视觉等配置；只修改客户端配置时保留当前帧和录像，候选校验失败保留当前对局。参考项目的规则与 ART 是进程保留的源，其 Mod 文档要求修改后重启。本对照仅指配置重载，不保证替换 MIX 内素材后无需重启。见 [Anytown 历史档案](anytown-skirmish.md)（原 `docs/anytown-skirmish.md` 已迁入 `docs/archive/`）、`crates/engine-client/src/window/reload/mod.rs`、`vera-mod-base: src/app/process_assets.rs`、`vera-mod-base: docs/modding.md`。
 
 ### 帧选择与时间
 
@@ -146,7 +146,7 @@ Atomic 每个模板最多声明 8 个附加 Layer，不含主 Visual，超过上
 
 Atomic 一般 VXL 视觉依自己的内联布局选择 HVA 帧；参考项目单位绘制的车体和炮塔帧会结合各自计数及模型 HVA 帧数选择。Atomic 碎片是纯表现状态，按抛物线位置、水平旋转和寿命渐隐，最多 256 个，引用的主视觉必须为 VXL 且 `Remap=None`。参考项目的 voxel animation 类型与实例包含 bounce 姿态矩阵、投影阴影及已有事件和类型字段。参考实现的弹性浮点物理及动画附带玩法不作为 Atomic 的移植建议。见 `crates/engine-client/src/visuals/assets/resolve.rs`、`crates/engine-client/src/visuals/config/parse.rs`、`crates/engine-client/src/window/visuals/extended.rs`、`vera-mod-base: src/app/presentation/instances/units.rs`、`vera-mod-base: src/rules/voxel_anim_type.rs`、`vera-mod-base: src/sim/voxel_anim.rs`、`vera-mod-base: src/app/presentation/instances/voxel_anims.rs`。
 
-Atomic 的 `audio.ini` 可按表现 Cue 独立配置音效，当前并非按 AnimType 开始或结束自动绑定；参考项目有 AnimType `StartSound` / `StopSound` 接入。若将来补充音画同步，表现状态应保持不影响 `state_hash`，需要改变玩法的效果仍由仿真原语驱动。见 `docs/presentation-audio.md`、`vera-mod-base: src/rules/art_data.rs`、`vera-mod-base: src/sim/anim_class/ai.rs`、`vera-mod-base: src/sim/anim_class/lifecycle.rs`。
+Atomic 的 `audio.ini` 可按表现 Cue 独立配置音效，当前并非按 AnimType 开始或结束自动绑定；参考项目有 AnimType `StartSound` / `StopSound` 接入。若将来补充音画同步，表现状态应保持不影响 `state_hash`，需要改变玩法的效果仍由仿真原语驱动。见 [06 · 音频与 EVA 调度](../manual/06-visuals-audio-ui.md#2-音频与-eva-调度-audioini--audio)（原 `docs/presentation-audio.md` 已并入 `06` 章）、`vera-mod-base: src/rules/art_data.rs`、`vera-mod-base: src/sim/anim_class/ai.rs`、`vera-mod-base: src/sim/anim_class/lifecycle.rs`。
 
 ### 动画待验收优先级
 
@@ -238,7 +238,7 @@ Atomic 当前 `Effect::particle` 的水平发散角由提示帧、序号和粒�
 
 ### 光照
 
-Atomic 的 VXL 可选 VPL，根据法线和 32 个平面朝向选择光照页；没有 VPL 时直接使用体素调色索引。地形 GPU 路径采样色纹理，未见场景逐格光照输入；普通对象的精灵 tint 默认白色，另有可配置的状态染色。短时 `Light` 是渐淡的透明屏幕光斑，不计算周围对象的真实照明。见 `crates/engine-client/src/visuals/voxel.rs`、`crates/engine-client/src/visuals/voxel/lighting.rs`、`crates/engine-client/src/gpu/terrain.rs`、`crates/engine-client/src/gpu/sprite.rs`、`crates/engine-client/src/window/visuals/mod.rs`、`docs/extended-effects.md`。
+Atomic 的 VXL 可选 VPL，根据法线和 32 个平面朝向选择光照页；没有 VPL 时直接使用体素调色索引。地形 GPU 路径采样色纹理，未见场景逐格光照输入；普通对象的精灵 tint 默认白色，另有可配置的状态染色。短时 `Light` 是渐淡的透明屏幕光斑，不计算周围对象的真实照明。见 `crates/engine-client/src/visuals/voxel.rs`、`crates/engine-client/src/visuals/voxel/lighting.rs`、`crates/engine-client/src/gpu/terrain.rs`、`crates/engine-client/src/gpu/sprite.rs`、`crates/engine-client/src/window/visuals/mod.rs`（原 `docs/extended-effects.md` 已并入 [06 · 视觉、音频与 UI](../manual/06-visuals-audio-ui.md)）。
 
 参考项目读取地图 `[Lighting]` 的 Ambient、RGB、Ground、Level，以及建筑的 `LightVisibility`、`LightIntensity` 和 RGB Tint 等字段；仿真发布建筑光源变化，表现层更新受影响格。普通对象绘制可采样所在格光照强度及额外亮度，建筑和动画有各自取光分支，动画的 `UseNormalLight` 分支使用固定基准亮度；细节等级低于 2 时建筑点光源不进入该格更新的光源集合。这是格网与调色板光照路径，不应概括为实时三维阴影，也不表示每类对象、配置均已窗口验证。见 `vera-mod-base: src/map/lighting.rs`、`vera-mod-base: src/rules/building_light.rs`、`vera-mod-base: src/sim/light_sources.rs`、`vera-mod-base: src/app/presentation/lighting.rs`。
 

@@ -635,9 +635,14 @@ mod tests {
             paths.sidebar.as_deref(),
             Some(pack.join("sidebar.ini").as_path())
         );
+        assert_eq!(
+            paths.hotkeys.as_deref(),
+            Some(pack.join("hotkeys.ini").as_path())
+        );
         let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
         let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
         let files = paths.read().unwrap();
+        assert!(files.hotkeys().unwrap().edge_scroll());
         let mut sidebar = files
             .sidebar(&compiled.rules, &compiled.symbols, None)
             .unwrap()

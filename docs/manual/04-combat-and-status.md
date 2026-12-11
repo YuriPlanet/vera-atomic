@@ -1,6 +1,6 @@
 # 04 · 战斗、伤害管线、状态与 ECA 原语全表
 
-本手册对应稳定编码基线 **Rules V38 / State Hash V49 / Replay V49** 的战斗节与 ECA 原语（[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs)）。仓库测试分别覆盖静态编译和所列运行行为；跨平台与规模性能结果以实际验收记录为准。
+本手册对应当前编码基线 **Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2** 的战斗节与 ECA 原语（[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs)）。仓库测试分别覆盖静态编译和所列运行行为；跨平台与规模性能结果以实际验收记录为准。
 
 ---
 

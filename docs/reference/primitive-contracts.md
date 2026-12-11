@@ -63,10 +63,9 @@
 - **V33–V35**：步长权重、目标格与角点策略、`PathDelay`、`SurfaceSpan`/`SurfaceLink`/`NavClearance`/`Footprint.Surfaces`、`Eff_SetSurfaceSpan`、4×4 威胁系数、`PassageRules`、`OutsidePlayableTag`、`FollowingTrailMultiplier` 与 `CorridorRetry`（启用新增可选字段外的默认配置与 V34 指纹语义兼容）。完整历代版本日志见[版本与验收归档](../archive/release-history.md)。
 - **V36**：加入 `[FogOfWar]`、每模板 `Vision.Radius` 和带地格选择器的揭幕／重盖效果。State Hash 与 Replay 同批升至 V47。迷雾启用时，规范哈希覆盖逐格视野和限时来源。观察方截图、纹理和残影属于客户端表现数据。
 - **V37**：V1-1A 收缩 `Warhead` 溅射几何并清理碾压、表现字段、运动别名和旧配置入口；State Hash 与 Replay 同批升至 V48。
-- **V38**：武器索敌、选择条件与连发配置归入 `Ability`，实体只保留有序 `Abilities` 挂载；State Hash 与 Replay 同批升至 V49。跨平台规模与性能结果见[实际验收记录](../roadmap.md)。
-- **V39** 增加地面寻路几何、编队策略与驾驶参数。State Hash V50 加入定点曲线进度、速度比例与近距离让路状态，Replay 升至 V50。 [S3-0 验收范围](../roadmap.md#s3-0-地面寻路与驾驶)
-- **V40** 增加地面移动器的定点 `CornerArcRadius`。距离减速区按既有 `Deceleration` 逐帧制动，区内低速起步按 `Acceleration` 达到制动下限。State Hash 和 Replay 同步升至 V52。 [S3-0b 验收范围](../roadmap.md#s3-0b-载具行驶朝向与接地)
-- **S3-0d** 沿用 Rules V40。地面整格推进对准实际位移目标，State Hash 与 Replay 升至 V53。 [S3-0d 验收范围](../roadmap.md#s3-0d-地面载具位移与朝向)
-- **V41** 更新地面速度刻度、路径成本缺省值、换手和坡面采样语义。State Hash 与 Replay 同步升至 V54。应用场景快照使用 VAMAP V2 持久化坡码。 [S3-0e 验收范围](../roadmap.md#s3-0e-地面寻路与驾驶)
+- **V38**：武器索敌、选择条件与连发配置归入 `Ability`，实体只保留有序 `Abilities` 挂载；State Hash 与 Replay 同批升至 V49。跨平台规模与性能结果见[版本与验收归档](../archive/release-history.md)。
+- **V39**：增加地面寻路几何、编队策略与驾驶参数。State Hash V50 加入定点曲线进度、速度比例与近距离让路状态，Replay 升至 V50。[S3-0 归档](../archive/release-history.md#四s3-0-寻路与驾驶专题历史记录pr-107111)
+- **V40**：增加地面移动器的定点 `CornerArcRadius`（S3-0b/c），S3-0d 沿用 Rules V40 对准实际位移目标并升至 State Hash / Replay V53。[S3-0 归档](../archive/release-history.md#四s3-0-寻路与驾驶专题历史记录pr-107111)
+- **V41**：更新地面速度刻度、路径成本缺省值、换手和坡面采样语义（S3-0e/f），State Hash 与 Replay 同步升至 V54，并使用 VAMAP V2 持久化坡码。[S3-0 归档](../archive/release-history.md#四s3-0-寻路与驾驶专题历史记录pr-107111)
 - **V42** 将向量寿命和触地策略编码为显式规则字段，并统一移动器速度刻度。State Hash 与 Replay 升至 V55，`.vrules` 容器升至 V2，VAMAP 维持 V2。 [移动器配置](../manual/03-movement-and-map.md)
 - **V43** 为 `Eff_TransformEntity` 编码两个有符号格坐标偏移。变形在同一租约事务中检查偏移后的地形与足迹。State Hash 与 Replay 升至 V56。`.vrules` 容器和 VAMAP 均保持 V2。 [变形配置](../manual/02-entities-and-world.md)

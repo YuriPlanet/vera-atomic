@@ -6,12 +6,12 @@
 
 | 对象 | YR 规则或素材 | Atomic 包中的行为及边界 |
 | --- | --- | --- |
-| 光棱塔 `ATESLA` | `Image=GAPRIS`、600 生命、钢甲、1500 费用、−75 电力；`PrismShot` 伤害 120、射程 8、ROF 45、`InvisibleHigh`、`PrismWarhead` | 建造技能走基地队列，需电厂和空指；放置后只有电力充足才自动攻击。伤害和 11 类护甲倍率照原值，直接效果对应无形弹体；光束使用固定颜色的纯表现，暂不实现原版阵营色与塔间支援。 |
-| 磁暴线圈 `TESLA` | `Image=NATSLA`、600 生命、钢甲、1500 费用、−75 电力；`CoilBolt` 伤害 200、射程 7、ROF 80、`Invisible`、`Electric` | 建造技能需电厂与雷达；放置后仅在有电时攻击。伤害与护甲倍率照原值，电弧为表现层；磁暴步兵充能和加强射击未实现。 |
-| 两种防御的启动动画 | GAPRIS / NATSLA 的 `SpecialAnim` 是开火前摇，零售 `DelayedFireDelay=28` | 现有武器开火 cue 在实际发射时提交，当前配置不伪装为原版前摇；供电中的常态附件使用真实零售 SHP。 |
-| 飞弹与防空弹 | `AAHeatSeeker2` 使用 `DRAGON`；地面 `FlakTProj` 使用 `120MM`，对空 `FlakProj` 为 `Image=none` / `Inviso=yes` | IFV 保留导弹素材并启用线性拖尾；地面弹保留 `120MM`，防空弹视觉为透明，着弹动画仍按配置播放。瞬态光照和可见主炮、导弹命中的轻微镜头震动是 Atomic 可配置表现选择。 |
-| 建筑碎片 | 常见建筑的 `DebrisAnims=DBRIS*` 指向 SHP；零售 `VoxelAnims` 另注册 `PIECE`，本机 `piece.vxl` 与 `piece.hva` 可读 | 使用 `PIECE` 作为多建筑共用的纯表现碎片近似，不表示原版建筑必定生成这种体素碎片，也不继承该零售体素对象的伤害。 |
-| 基地建筑施工与苏军吊臂 | 14 种非围墙建筑的 `*MK` 在温带资源中可读，普通主体帧位于成对阴影帧之前；`NACNST_C` 是闲置吊臂，`NACNST_B` 是生产动画 | `BlueprintPlaced` 或基地车替换触发一次施工层；施工完成显示正常主体。苏军基地厂闲置吊臂与受损变体独立配置，生产动作不作为常驻动画。缺失特定战区版本时回退已核对的温带 MK。 |
+| 光棱塔 `ATESLA` | `Image=GAPRIS`、600 生命、钢甲、1500 费用、−75 电力；`PrismShot` 伤害 120、射程 8、ROF 45、`InvisibleHigh`、`PrismWarhead` | 建造技能走独立 `DefenseQueue`（可与主建筑 `BuildingQueue` 并行），需电厂和空指；放置后只有电力充足才自动攻击。开启 `Remap=House`、受创换帧与低电状态着色；伤害和 11 类护甲倍率照原值，直接效果对应无形弹体；光束使用固定颜色的纯表现，暂不实现原版阵营色与塔间支援。 |
+| 磁暴线圈 `TESLA` | `Image=NATSLA`、600 生命、钢甲、1500 费用、−75 电力；`CoilBolt` 伤害 200、射程 7、ROF 80、`Invisible`、`Electric` | 建造技能走独立 `DefenseQueue`，需电厂与雷达；放置后仅在有电时攻击。开启 `Remap=House`、受创换帧与低电状态着色；伤害与护甲倍率照原值，电弧为表现层；磁暴步兵充能和加强射击未实现。 |
+| 两种防御的启动动画 | GAPRIS / NATSLA 的 `SpecialAnim` 是开火前摇，零售 `DelayedFireDelay=28` | 现有武器开火 cue 在实际发射时提交，当前配置不伪装为原版前摇；供电中的常态附件使用真实零售 SHP，`Active` 层已补齐 `Pickable=yes`。 |
+| 飞弹与防空弹 | `AAHeatSeeker2` 使用 `DRAGON`；地面 `FlakTProj` 使用 `120MM`，对空 `FlakProj` 为 `Image=none` / `Inviso=yes` | IFV 保留导弹素材并启用线性拖尾；地面弹保留 `120MM`，防空弹视觉为透明，着弹动画仍按配置播放。瞬态光照和可见主炮、导弹命中的轻微镜头震动，以及 `FV`/`HTK`/`HARV` 的车体颠簸与炮塔回正是 Atomic 可配置表现选择。 |
+| 建筑碎片与残迹 | 常见建筑的 `DebrisAnims=DBRIS*` 指向 SHP；零售 `VoxelAnims` 另注册 `PIECE` | 使用 `PIECE` 作为多建筑共用的纯表现碎片近似；多格建筑启用 `Footprint=yes` + `DelayStep=2` 分格连环爆破并留存焦痕，不继承零售碎片实体伤害。 |
+| 基地建筑施工与苏军吊臂 | 14 种非围墙建筑的 `*MK` 在温带资源中可读，普通主体帧位于成对阴影帧之前；`NACNST_C` 是闲置吊臂，`NACNST_B` 是生产动画 | `PendingBlueprint=Hide` 配合光标预放置幽灵预览；`BlueprintPlaced` 或基地车替换触发一次施工层；施工完成显示正常主体。苏军基地厂闲置吊臂与受损变体独立配置（移除重复 `Activity` 层），生产动作不作为常驻动画。缺失特定战区版本时回退已核对的温带 MK。 |
 
 原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。原版动画的整数帧节拍、28 帧前摇、棱镜转发网络及磁暴充能均不属于本批声称的行为。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)
 
@@ -52,9 +52,16 @@
 | GAWALL、NAWALL | 100 | 300 | Concrete | 1 | 0 | 1×1 | 189 |
 | CAOILD | — | 1000 | Steel | 6 | 0 | 2×2 | 地图放置 |
 
-矿车容量分别为 20 和 40，普通矿每份 25、宝石每份 50。矿厂放置后免费出对应矿车。中立油井首次占领奖励 1000，之后每 100 逻辑帧收入 20。参考 `src/sim/miner/miner_system.rs` 的采矿阶段和 `src/sim/credit_income.rs` 的占领收入。Atomic 使用地面 `RouteCycle` 往返，矿格每 2 帧脉冲采集，到站结算。两类矿各用独立载荷计数器，出生自动采普通矿，宝石由玩家指定。地图矿格统一以 12 份导入，矿车耗尽当前格便返场，因此零售地图的单次载荷最多 12。当前也未模拟矿格再生和扩散。原版首刀 19 帧与卸货等待 15 帧由采集循环近似。
+矿车容量分别为 20 和 40，普通矿每份 25、宝石每份 50。矿厂放置后免费出对应矿车。中立油井首次占领奖励 1000，之后每 100 逻辑帧收入 20。参考 `src/sim/miner/miner_system.rs` 的采矿阶段和 `src/sim/credit_income.rs` 的占领收入。Atomic 使用地面 `RouteCycle` 往返，矿格每 2 帧脉冲采集，到站结算。两类矿各用独立载荷计数器，出生自动采普通矿，宝石由玩家指定。地图矿格统一以 12 份导入，矿车耗尽当前格便返场，因此零售地图的单次载荷最多 12。当前故意不启用 `TileResource` 的 `Growth`/`Spread`：引擎侧 `OreField` 将采集脉冲与再生扩散共用同一 `Interval` 周期（包内为平滑采集设为 `Interval=2`），在该周期下直接开启再生会触发矿石失控倍增；因此矿石再生需待引擎拆分采集节奏与生态再生周期后再行接入。原版首刀 19 帧与卸货等待 15 帧由采集循环近似。
 
 低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
+
+## 战斗规则、老兵晋升与局内玩法原语
+
+- **高地与斜坡手感**：启用 `[ElevationModel]`：海拔差 +1/+2 的伤害倍率为 1.15/1.25、射程倍率为 1.1/1.2，海拔差 -1/-2 的伤害倍率为 0.9/0.85；未列出的差值倍率为 1，履带与轮式战斗载具配置了上坡减速 `0.85`、下坡加速 `1.1`。
+- **载具受创与燃烧树木**：所有重型战斗载具与基地车/矿车挂载 `VehicleDamagedSpeed`（HP ≤ 50% 移速 ×0.75），8 种载具与 16 种非围墙建筑接入 50% 血量黑烟发射器（共 24 组）。`TREE01..TREE28` 编号范围内实际映射的 22 种地图树木受伤触发 90 帧 `TreeFire` 燃烧 DOT 与橘红脉冲着色；燃烧期间受伤不会刷新时长，到期后受伤可再次点燃。
+- **三阶老兵晋升与 FFA 胜负结算**：E2 步兵、已接入的战车与防御塔击杀其他阵营的 `Combatant` 和 `MatchAsset` 参战资产时，按武器致死事件累计 `CombatXP`（3 杀晋升老兵 `VeteranRank`，6 杀晋升精英 `EliteRank` 并获周期自愈与 `[StateTint:*]` 金色微光）。当前按 House 区分，组队盟友的溅射击杀仍计入，碾压不走此事件。GI 双形态暂不晋升：部署变形只继承生命比例，尚不能保留经验和老兵状态。`NeutralHouse` 以外持有 `MatchAsset` 的参战方通过 `LivingHouses` 统计，支持基地车或起始单位开局，在仅余一家时触发 `Victory`。
+- **并队列、集结点与科技排序**：建筑页区分 `BuildingQueue` 与 `DefenseQueue` 并行建造；兵营/战车厂配置默认集结点偏移与 `Eff_MoveTo(Child,RallyPoint)` 出厂；27 个生产按钮（`production.ini` 中 25 个及防御规则中 2 个）配置 `SortWeight` 分层排序；`GI`、`E2`、`ENGINEER` 接入 `DeathWarhead.*` 爆炸倒地动作。
 
 ## 武器与弹头
 
@@ -88,9 +95,10 @@
 
 ## 局内表现与验收范围
 
-- 侧栏使用四个常驻生产页，生产按钮显示就绪后再进入建筑放置。25 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)
+- 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。25 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部可点击的说明/选项按钮（`Diplomacy` -> `CommandAction(Help)`、`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分 EVA 完成语音（`ceva048`/`ceva062`）、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
+- 局内参考核对 `vera-mod-base` `2b49b6823`：`src/app/input/gadget_input.rs` → `src/app/input/dispatch/sidebar.rs` 对应外交及暂停菜单输入，`src/app/match_runtime/eva_producers.rs` → `src/app/match_runtime/sound_dispatch.rs` 对应本地建造完成与基地受击 EVA 派发。本包通过 Atomic 原生 INI 接线；本轮自动化覆盖双方画布的配置、离屏渲染及命中区域，EVA cue 绑定与正版音频解码，不等同真人按钮操作或音频设备播放验收。
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
-- 基地车重造由战车厂完成，原版还要求对应维修厂。建筑可在合法地格放置，原版 `Adjacent` 范围尚未接入。待放置蓝图在产出位置已有视野，落位后才启用电力、科技与防御武器。本包自修每次花费 2、恢复 8 HP。工程师需先移到目标锚点附近，再显式选目标占领或维修。采矿车使用统一地面卸货，IFV 使用基础武装。`MatchAsset` 清空时判该方战败，墙及油井不计入存活资产。胜方自动结算及电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供这两项逻辑。
+- 基地车重造由战车厂完成，原版还要求对应维修厂。建筑可在合法地格放置，原版 `Adjacent` 范围尚未接入。待放置蓝图在产出位置已有视野，落位后才启用电力、科技与防御武器。本包自修每次花费 2、恢复 8 HP。工程师需先移到目标锚点附近，再显式选目标占领或维修。采矿车使用统一地面卸货，IFV 使用基础武装。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
 - 两种基地车部署播放有零售来源的建造厂展开。其他建筑落地使用已绑定的建筑主体及附层，方向性机枪动画、建筑展开、阵营 EVA 和体素碎片的完整表现仍有差异。双方工程师共用原版盟军工程师语音；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
 - 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
 
@@ -99,7 +107,7 @@
 - 在 `vera20k` 主分支 `41076a0f` 与 `vera-mod-base` `2b49b6823` 核对本地阵营到布局的选择路径。`sidebar_layout_spec` 先选阵营主题和构件尺寸，再应用 `veraui.ini` 与玩家列数。一个阵营可以选择自己的边缘、命令栏位置与额外生产网格。 [主题与布局选择](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_render.rs#L244) · [阵营布局示例](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/docs/examples/veraui.ini)
 - `sidebar_chrome` 解析阵营档案中的雷达、页签和框体纹理。`sidebar_build` 组装生产槽背景、图标、表盘和电力条，输入分派独立处理页签、生产和滚动。上游实验六页还要求选项打开、匹配的美术与横向页签。本遭遇战包的验收范围为四个基础生产分类。 [阵营素材查找](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/render/sidebar_chrome.rs#L133) · [侧栏绘制](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L48) · [侧栏输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/sidebar.rs#L872)
 - `vera20k` 的底部 `CommandBar` 有独立的横向轨道、端盖、槽面和收放按钮。零售遭遇战 `ButtonList` 的顺序为编队一、编队二、同类选择、部署、警戒、规划模式。本包以原生画布接入开合和前五项。编队按钮沿用同一组成员，左键按当前成员和选择赋组、召回或居中，右键清除。规划模式仍是上游与 Atomic 的差异。 [默认槽位](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_command_bar.rs#L325) · [收放与输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/command_bar_input.rs#L170) · [编队命令](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/control_groups.rs#L86)
-- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军或苏联主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，设置与 Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/06-visuals-audio-ui.md#3-纯-ini-局内画布-ui-layoutini-与侧栏-sidebarini)
+- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军或苏联主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，顶栏两键分别打开 Atomic 帮助与设置；Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/06-visuals-audio-ui.md#3-纯-ini-局内画布-ui-layoutini-与侧栏-sidebarini)
 - 生产项的科技前置条件决定入栏时机。失去前置后，已接单项目仍可暂停、取消或完成，已完成蓝图仍可放置。新下单按当前前置重新检查，资金不足的已接单项目保留进度。离线雷达徽记使用完整外框，在线地图的绘制与拖动使用同一个缩进后的内容区。 [生产项目成员规则](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/sim/production/construction_options_tests.rs) · [生产视图](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
 - 生产槽按可用窗口高度排满整行。整数缩放下，`640 × 480`、`1160 × 620` 和 `1920 × 1080` 分别可见 `4`、`7` 和 `16` 行。空生产页签保持原位并禁用；当项目出现或仍关联订单、待放蓝图时可切换进入。 [窗口布局源码](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/mod.rs) · [生产页签来源](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
 - 根据 `src/ui/sidebar/layout_spec.rs` 与 `src/app/presentation/sidebar_build.rs` 核对右栏的 168 逻辑像素宽度及生产槽后的页脚顺序。Atomic 两个阵营的右栏在整数 1 倍时均占 168 屏幕像素，底栏连接到右栏外缘。资金和电力直接读取本地玩家计数器，放置与选目标提示显示在战术区左下。页脚左按钮翻到后续行，右按钮返回前序行，当前方向没有可滚动行时显示禁用并拒绝输入。 [右栏尺寸](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/layout_spec.rs) · [页脚绘制与按钮状态](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L234)

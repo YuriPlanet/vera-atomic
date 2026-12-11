@@ -88,21 +88,31 @@ fn skirmish_pack_layout_uses_available_height() {
                 let control = layout.node(node(&format!("{theme}{name}"))).unwrap();
                 assert_eq!(control.rect, control.clip, "{theme} {viewport:?} {name}");
             }
-            for name in ["Diplomacy", "Options"] {
+            for (name, expected_is_help) in [("Diplomacy", true), ("Options", false)] {
                 let id = node(&format!("{theme}{name}"));
-                assert!(matches!(&config.node(id).unwrap().widget, Widget::Image(_)));
+                let Widget::Button(button) = &config.node(id).unwrap().widget else {
+                    panic!("{theme}{name} must be a button");
+                };
+                if expected_is_help {
+                    assert!(matches!(&button.action, Action::CommandAction(cmd) if cmd == "Help"));
+                } else {
+                    assert!(
+                        matches!(button.action, Action::ToggleOverlay(target) if target == node("SettingsOverlay"))
+                    );
+                }
                 let placed = layout.node(id).unwrap();
                 assert_eq!(placed.rect[2] - placed.rect[0], 72.0);
                 let center = [
                     (placed.rect[0] + placed.rect[2]) / 2.0,
                     (placed.rect[1] + placed.rect[3]) / 2.0,
                 ];
-                assert_ne!(
+                assert_eq!(
                     layout.hit(center, |other| matches!(
                         config.node(other).unwrap().widget,
                         Widget::Button(_)
                     )),
-                    Some(id)
+                    Some(id),
+                    "{theme} {viewport:?} {name}"
                 );
             }
             assert!(

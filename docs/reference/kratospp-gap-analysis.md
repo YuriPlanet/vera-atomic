@@ -3,7 +3,7 @@
 > **文档性质**：本文为**后期规划与演进备忘**（非当前已实现规格），记录 VERA Atomic 与上游 `ra2diy/KratosPP` 的系统性对照结论、正交拆解边界及后期分批落地建议。
 >
 > **对照基线**：
-> - **VERA Atomic**：最初基于 PR #80 核对并按当前仓库结构同步路径（当前主干 **Rules V35 / State Hash V46 / Replay V46**），涉及 [typed.rs](../../crates/engine-schema/src/rule_compiler/typed.rs)、[status.rs](../../crates/engine-sim/src/combat/status.rs)、[contact.rs](../../crates/engine-sim/src/motion/movement/contact.rs)、[arbitration.rs](../../crates/engine-sim/src/events/events/writes/arbitration.rs)、[effects.rs](../../crates/engine-client/src/visuals/config/effects.rs)、[extended.rs](../../crates/engine-client/src/visuals/config/extended.rs)、[gauges.rs](../../crates/engine-client/src/window/visuals/gauges.rs)、[ui_canvas/model.rs](../../crates/engine-client/src/ui_canvas/model.rs) 与 [selection.rs](../../crates/engine-client/src/window/controls/selection.rs)。
+> - **VERA Atomic**：最初基于 PR #80 核对并同步仓库路径，现已随主干推进至 **Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2**（`M5-P` 表现层与 `S3-1a/1b` 特效已部分落地下文第 5 项），涉及 [typed.rs](../../crates/engine-schema/src/rule_compiler/typed.rs)、[status.rs](../../crates/engine-sim/src/combat/status.rs)、[contact.rs](../../crates/engine-sim/src/motion/movement/contact.rs)、[arbitration.rs](../../crates/engine-sim/src/events/events/writes/arbitration.rs)、[effects.rs](../../crates/engine-client/src/visuals/config/effects.rs)、[extended.rs](../../crates/engine-client/src/visuals/config/extended.rs)、[state_tint.rs](../../crates/engine-client/src/visuals/config/state_tint.rs)、[gauges.rs](../../crates/engine-client/src/window/visuals/gauges.rs)、[ui_canvas/model.rs](../../crates/engine-client/src/ui_canvas/model.rs) 与 [selection.rs](../../crates/engine-client/src/window/controls/selection.rs)。
 > - **KratosPP**：上游 `ra2diy/KratosPP` 主干（v0.2.4p2，含 PR #52 `DamageControl`、PR #55–#56 `Vector`）及 3 个开放设计切片（PR #59 技能系统与 `CommandSet` UI Self 切片、PR #58 碾压等级系统、PR #57 `Springy` 渲染缩放效果器）。
 >
 > **证据边界声明**：本文仅汇总架构对照结果与后期候选需求，尚未对文中候选条目实施任何源码改动或功能验收；后续各项落地时须严格遵循 [工程约束合同](../../AGENTS.md)，区分**静态编译**、**无头确定性回放**与**窗口手感 / 性能实测**三类证据边界。
@@ -36,7 +36,7 @@
 | `BroadcastAE` / `Interceptor` / `AutoWeapon` | `Status.Period` / `Pulse` + `Eff_SearchArea`（配合 `IndexTag` 交互标签分桶，已有 `PointDefense` 预设） |
 | `Teleport`（传送） | `Eff_Relocate` |
 | `Transform`（变形及血量比例继承） | `Eff_TransformEntity(..., Inherit=HealthRatio)` |
-| 基础 `Paintball`（单标签状态染色） | [extended.rs](../../crates/engine-client/src/visuals/config/extended.rs) 的 `Tint.Tag` |
+| 基础 `Paintball` / 多层状态染色 | [extended.rs](../../crates/engine-client/src/visuals/config/extended.rs) 的 `Tint.Tag` 及 [state_tint.rs](../../crates/engine-client/src/visuals/config/state_tint.rs) 的可组合 `[StateTint:*]`（支持标签/状态/房主计数器与脉冲，已于 `M5-P4` 交付） |
 | 基础护盾 / 闪避 / 锁血免死 | `OnPreTakeDamage` / `OnPreArmorDamage` / `OnPreFatalDamage` + `Order` + `Eff_SetDamage` + `Eff_PreventDeath` + `Cond_Chance` |
 
 ---
@@ -47,7 +47,7 @@
 | :--- | :--- | :--- | :--- |
 | **PR #59 [Open]**<br>技能系统与 `CommandSet` UI（Self 切片） | 按节名自动注册 `Skill`/`CommandButton`/`CommandSet`；实体绑定与 `Slot1..32` + `Combine`、子面板导航；**混编多选按类型分组 + `Tab` 切子组**；`xN` 叠层角标与 Tooltip | 逻辑层已领先（泛技能、多步选点、并发队列已齐备）。操控层有缺口：[selection.rs](../../crates/engine-client/src/window/controls/selection.rs) 尚无 `Tab` 切子组；[ui_canvas/model.rs](../../crates/engine-client/src/ui_canvas/model.rs) 的 `SwitchPanel` 无导航历史栈，缺实体上下文槽位合并与 Tooltip 卡片 | **纯客户端补齐（零升版）**：在 `engine-client` 补充混编选集子组索引与 `Tab` 切换、`PushPanel`/`PopPanel` 导航栈、实体上下文槽位合并、数量角标与悬停 Tooltip |
 | **PR #58 [Open]**<br>碾压等级系统 | 用数值比较 **`CrushLevel > CrushableLevel`** 替代布尔碾压（含老兵/精英/部署变体），支持 AE 动态加减等级，可选碾压伤害走伤害事件 | 当前用标签、`PassageRules` 和 `OnContact` 组合接触与效果；可配置 `Eff_DealDamage`，但通行规则尚无等级比较条件 | 数值等级比较尚未验证能否用现有通用原语表达；先评估筛选和事件组合，再判断底层缺口，避免预设专用等级字段 |
-| **PR #57 [Open]**<br>`Springy` 渲染缩放效果器 | 纯表现层按正弦波独立缩放 VXL / SHP / 依附动画的宽高，多条效果按轴相乘叠加，不改逻辑体积与射程 | [extended.rs](../../crates/engine-client/src/visuals/config/extended.rs) 仅有 `Tint` / `Light` / `Debris`，无渲染缩放波形通道 | **纯客户端补齐（零升版）**：在渲染实例管线新增数据驱动的 `ScaleWave` 变换，按实体状态标签或动画触发驱动 |
+| **PR #57 [Open]**<br>`Springy` 渲染缩放效果器 | 纯表现层按正弦波独立缩放 VXL / SHP / 依附动画的宽高，多条效果按轴相乘叠加，不改逻辑体积与射程 | `M5-P3/P4` 与 `S3-1b` 已补齐独立 SHP 动画、`Debris.Scale`、多层 `[StateTint:*]`、`Flash.*` 与 `Trail.*`，尚无周期性正弦 `ScaleWave` 渲染缩放波形通道 | **纯客户端补齐（零升版）**：在渲染实例管线按需追加数据驱动的 `ScaleWave` 变换，按实体状态标签或动画触发驱动 |
 | **PR #52 [Merged]**<br>`DamageControl` 伤害控制管线 | 三阶段优先级管线：闪避 → 比较改写（支持负伤转治疗）/ 固定加减 → 免死锁 1 HP；带弹头黑白名单、穿透开关、同帧触发上限 | 已有三阶段同步伤害钩子、`Order`、`Eff_SetDamage`、`Eff_PreventDeath` 与 `Cond_Chance`；但 [arbitration.rs](../../crates/engine-sim/src/events/events/writes/arbitration.rs) 拒绝 `Eff_SetDamage < 0`，且条件缺乏对当前伤害 `Warhead`/穿透标签的直接判定与同帧限流原子 | **`engine-sim` 微调 + `@Preset`**：补齐伤害上下文 `Warhead`/标签条件、同帧限流及负伤害转治疗语义后，通过 `@Preset` 提供简洁的 `DamageControl` 声明式封装 |
 | **PR #55–#56 [Merged]**<br>`Vector` 运动器升级 | 通用矢量运动（盘旋、螺旋、基于宿主实时高度的动态圆周、钻地/地下标签） | 已具备统一 `VectorBody`、`CirclingRadius` 盘旋与 `Eff_ApplyImpulse`；但 `Attachment` 尚未扩展为带集结点同步的完整替身（`Stand`），`AreaLayer::Subterranean` 尚无对应钻地运动器 | **中长期扩展**：先补宿主局部跟随与子机集结同步，后随地下层级规划补齐潜地运动语义 |
 
@@ -65,8 +65,9 @@
    - 引入可被修饰的动态 `CrushLevel` / `CrushableLevel`、在 `Status` 对称于 `OverrideLocomotor` 增加 `DisableWeapons` 与 `OverrideWeapon`、在效果器补充 `Eff_ForceAttack` 与 `Eff_Scatter`，以及伤害阶段 `Warhead` 上下文条件与同帧限流。
 4. **实体级操控 UX 与世界空间信息浮标**（`engine-client` **零规则升版**）
    - 混编选集 `Tab` 切子组、单位上下文面板与导航栈（`PushPanel` / `PopPanel`）、技能 `xN` 角标与 Tooltip、基于 [gauges.rs](../../crates/engine-client/src/window/visuals/gauges.rs) 扩展头顶 `DisplayInfo`（倒计时/叠层数字/伤害飘字）。
-5. **表现层视觉特效生产力**（`engine-client` **零规则升版**，建议与 `M5-P` 协同推进）
-   - `Springy` 渲染缩放波形、连续弹道 `Trail` 丝带/光束、多层 `Paintball` 叠加、按致死弹头/状态切换死亡动画、开火挂载原点选择与持续 `Spin`。
+5. **表现层视觉特效生产力**（`engine-client` **零规则升版**）
+   - `M5-P2`–`P4` 与 `S3-1b` **已交付**：多层可组合 `[StateTint:*]`、按致死弹头切换死亡动画（`DeathWarhead.*`）、建筑多格延时爆炸（`Footprint=yes`/`DelayStep`）、渐淡弹道/单位轨迹（`Trail.*`）、战术闪光与震屏（`Flash.*`/`ImpactShake`）、`Electric`/`Laser`/`Radiation` 光束与体素碎片。
+   - **仍待按需补充**：`Springy` 渲染缩放波形、开火挂载原点选择与持续 `Spin`。
 6. **面向 Mod 作者的高层 `@Preset` 成品配方库**（`engine-schema` 展开层，**零内核膨胀**）
    - 沉淀 `DamageControl`、`Vampire`、`Revenge`、`GiftBox`、`AttackBeacon`、`StackExplode`、`AutoDestroy`、`BroadcastStatus`、`CrushLevel` 等开箱 `@Preset`。
 
@@ -82,6 +83,6 @@
 
 ## 五、后期分批落地建议
 
-1. **批次 A · 纯客户端操控与扩展视效（零升版，配合 `M5-P`）**：`Tab` 切子组、面板导航栈、Tooltip、`DisplayInfo` 浮标、`Trail`、`Springy`、多层 `Paintball`、`Spin` 等。
+1. **批次 A · 纯客户端操控与剩余扩展视效（零升版）**：`Tab` 切子组、面板导航栈、Tooltip、`DisplayInfo` 浮标、`Springy`、`Spin` 等。
 2. **批次 B · `engine-sim` 元逻辑补强（单次集中升版）**：`Status` 叠层与复制、动态 `CrushLevel`、武器覆写/禁武、`ForceAttack`/`Scatter`、`Retarget`/`Bounce` 与伤害上下文条件。
 3. **批次 C · 零内核膨胀 `@Preset` 成品配方库**：整理高频标准 `@Preset` 与面向终端 Modder 的配方回归。

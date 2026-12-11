@@ -17,7 +17,7 @@ VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**�
 | **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 跨节展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`、`SearchClosure`、`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance`、`FogOfWar`、版本化数值编码（V43）与 `.vrules` 双载荷导出/加载 | 离线批处理迁移工具 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、`Sequence` 阶段屏障、三阶段同步伤害钩子、双模 `QueueManager`、`DataLink`（`Keep`/`Detach`/`Transfer`）、多段选点技能、采集 `RouteCycle`、3D `VectorBody` 与冲量、`SurfaceId` 桥隧、4×4 威胁、`PassageRules`、两段式地面寻路、编队聚拢、载具弧线与起停控制、32 玩家增量视野、可显式并行的只读寻路与自动索敌 | 单机规范态确定性快照（存读档 / 录像快进）与（延后）断线重连 |
 | **地图与资产** | 冻结中的零售 `.map` 外围导入、`ArchiveSource`（目录 / `.mix`）、MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 WAV/BAG/IDX 只读解码、`yrsandbox.map` 合成无头投影与零售一致校验 | 离线批处理迁出零售 INI 读取、`.vpak` 容器及内容指纹（延后） |
-| **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、观察方过滤和快照缓冲复用、15 TPS 与亚帧插值、SHP/VXL 深度渲染和世界精灵硬件实例化、原生素材发现与建筑状态槽、独立 SHP 动画和持续粒子、状态染色与体素残骸、GPU 黑幕与迷雾、建筑残影和雷达小地图、EVA、`UiCanvas`、F3/F5、CnCNet L1 `-SPAWN` 与 Atomic Pack、F4 路径叠层和 F9 现场包 | 单机红警味特效/光标/BGM 精磨、声明式强 AI、真人自选图手测与（延后）CnCNet L2 锁步联机 |
+| **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、观察方过滤与快照复用、15 TPS 与亚帧插值、SHP/VXL 深度渲染与坡脚遮挡、世界精灵实例化、水体循环与 SHP 痕迹、地图灯光与覆盖物、`Electric`/`Laser`/`Radiation` 光束、战术闪光/震屏/轨迹、原生像素 HUD 与待放蓝图光标预览、建筑残影与小地图、`audio.ini`/EVA/音乐、F3/F4/F5/F9 与 CnCNet `-SPAWN` | 多状态 SHP 光标、Pip 格、多曲目 BGM/空间音效、强 AI、真人自选图手测与（延后）CnCNet L2 锁步联机 |
 
 ---
 
@@ -37,7 +37,7 @@ VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**�
 
 - **[文档总索引](docs/README.md)** · **[总规格书与长期蓝图](docs/atomic-engine-spec.md)** · **[开发路线图](docs/roadmap.md)**
 - **[架构图纸与 8-Crate 拓扑](docs/reference/architecture.md)** · **[原语契约与数值编码](docs/reference/primitive-contracts.md)**
-- **[CnCNet 接入与五档测试指南](docs/reference/cncnet-and-testing.md)** · **[KratosPP 演进对照备忘](docs/reference/kratospp-gap-analysis.md)** · **[历史归档](docs/archive/release-history.md)**
+- **[CnCNet 接入与五档测试指南](docs/reference/cncnet-and-testing.md)** · **[遭遇战包数值与机制对照](docs/reference/skirmish-pack-yr-parity.md)** · **[KratosPP 演进对照备忘](docs/reference/kratospp-gap-analysis.md)** · **[历史归档](docs/archive/release-history.md)**
 
 ---
 

@@ -1,24 +1,11 @@
 # VERA Atomic 文档总索引
 
-> 规则与回放格式 · **Rules V43 / State Hash V56 / Replay V56 / .vrules V2 / VAMAP V2** · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> **规则与回放格式** · **Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
-文档按**「Mod 创作者 INI 说明书」**、**「引擎开发与架构参考」**与**「路线图与历史归档」**三层组织；所有配置字段均经源码静态校验，验收记录严格区分**静态编译**、**无头回放 / 规模采样**与**用户窗口手感**三类证据边界。
+文档以当前原生 INI、接口和格式为准；历史产物使用对应提交构建复验。[当前版本合同](../AGENTS.md#仿真与确定性)
 
-文档以当前原生 INI、接口和格式为准。旧版产物的复验使用对应构建。 [当前版本合同](../AGENTS.md#仿真与确定性)
-
-`scripts/play.ps1` 默认以 Release 启动 `yr-sandbox`，用于原语回归与单点实验。真人遭遇战手测通过 CnCNet 自选图，按两分钟清单验收，异常用 `F9` 导出现场包。 [双轨启动与五步清单](manual/01-quickstart.md#cncnet-自选图手测)
-
-移动器的各模式 `Speed` 和 `MinSpeed` 使用相同刻度，地面转向使用 `ROT` 刻度。旧版 Atomic INI 与预设需按各自原刻度迁移。 [移动器刻度与迁移](manual/03-movement-and-map.md#locomotor-scales)
-
-S3-0e 将搜索闭合策略与拥堵让格参数开放给地图和规则包作者。路线图记录同机等格速的 20,000 实体对照、地面车辆和子格移动回归。 [寻路配置](manual/03-movement-and-map.md) · [S3-0e 验收](roadmap.md#s3-0e-地面寻路与驾驶)
-
-S3-0f 归并地面行进状态和步进逻辑，并在遭遇战示例包中用既有 INI 原语接入敌军步兵预散与接触碾压。 [S3-0f 验收](roadmap.md#s3-0f-地面寻路收尾)
-
-S3-0g 的盟苏基础遭遇战包通过原生 INI 配置开局、建造、步坦生产、电力、采矿、油井和雷达。数值核对表记录原版注册、素材、单位换算及玩法差异。 [S3-0g 数值核对](reference/skirmish-pack-yr-parity.md)
-
-S3-1a 在客户端增加水体色板动画、SHP 地表痕迹、地图灯光与静态覆盖物，并在零售地图投影中修正视觉过渡瓦片。 [S3-1a 验收范围](roadmap.md#s3-1a-地表与地图视觉) · [表现配置](manual/06-visuals-audio-ui.md#地表动画与痕迹)
-
-S3-1b 核对战术区清屏、灯光、黑幕、建筑施工与侧栏素材，开放原生战斗特效绑定。 [S3-1b 参考与验收](roadmap.md#s3-1b-画面hud-与战斗特效)
+- `scripts/play.ps1` 默认以 Release 启动 `yr-sandbox`（原语回归与单点实验）；真人遭遇战手测通过 CnCNet `-SPAWN` 自选图按两分钟清单验收，异常用 `F9` 导出现场包。[双轨启动与手测](manual/01-quickstart.md#cncnet-自选图手测)
+- 近期进展（通用向量运动器 `/64` 刻度、`skirmish-pack` 盟苏遭遇战接入、S3-1a/1b 画面与战斗特效、PR #117 待放蓝图隐藏与光标虚影预览）见 [路线图](roadmap.md) 与 [遭遇战数值核对](reference/skirmish-pack-yr-parity.md)。
 
 ---
 
@@ -45,6 +32,7 @@ S3-1b 核对战术区清屏、灯光、黑幕、建筑施工与侧栏素材，�
 | [架构图纸](reference/architecture.md) | 模块数据流图、Cargo 依赖矩阵、仿真 7 域组织与 `app`/`window` 边界 |
 | [原语契约与内部运行机制](reference/primitive-contracts.md) | 编译与初始化门控、帧内阶段顺序、空间索引 ADR 契约、工作预算上限与编码契约 |
 | [CnCNet 接入与五档测试指南](reference/cncnet-and-testing.md) | CnCNet L1 `-SPAWN` 与 Atomic Pack、`ci`/`gpu`/`retail`/`scale`/`playtest`、黄金录像与现场包复现 |
+| [盟军与苏联遭遇战包数值核对](reference/skirmish-pack-yr-parity.md) | `skirmish-pack` 原版数值换算、局内表现接入状态与验收边界 |
 | [KratosPP 能力对照备忘](reference/kratospp-gap-analysis.md) | 后期扩展能力差距对照与纯 INI `@Preset` / 元逻辑演进方向 |
 
 ---

@@ -1,6 +1,6 @@
 # VERA Atomic 架构图纸
 
-> 当前编码为 **Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2**。各阶段双平台规模与回归范围见[路线图](../roadmap.md)。
+> 当前编码为 **Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2 / `VAMAP` V2**。各阶段双平台规模与回归范围见[路线图](../roadmap.md)。
 
 箭头表示已接通的数据流；后续接入点见[路线图](../roadmap.md)。
 
@@ -10,7 +10,7 @@ flowchart TB
         Layered["分层 INI · compile_layers"] --> Compiler["共享的 INI 编译器<br/>合并、展开预设、校验引用"]
         Prototype["单份 INI · compile_ini"] --> Compiler
         Compiler --> Rules["Rules<br/>强类型规则表"]
-        Rules --> Binary["版本化数值编码 V39"]
+        Rules --> Binary["版本化数值编码 V43"]
         Compiler --> Symbols["源位置与符号表"]
     end
 

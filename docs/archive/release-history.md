@@ -26,6 +26,14 @@
 | V33 / V45 / V44 | M5-2A（PR #89） | `19da8c73cf4307dc` | `2011f50a4630f897` | Ground 降至 Linux 3.473/8.542ms，混战末帧 `358b323a5a8e3ab4` |
 | V34 / V46 / V45 | M5-2B（PR #90） | `c54e55dd277b4da1` | `59d120e862f23042` | `SurfaceId` 桥梁与净空；9 档规模混战末帧 `0c4fa367e8d5bebb` |
 | V36 / V47 / V47 | M5-3A（PR #97） | `6ba369ade5fe84d4` | `f815a4a20cc9a373` | 32 House 增量视野、观察方过滤与雷达权限。 [PR #97](https://github.com/YuriPlanet/vera-atomic/pull/97) |
+| V37 / V48 / V48 | V1-1A（Schema 收缩） | `c7fb131ab41f6b10` | `0caa25d34d4ac1e7` | 收缩弹头溅射与历史 Schema 接口；混战 `95cc4d02a8692e59`、迷雾 `6a4ae670d6352334`（[47993175015](https://github.com/YuriPlanet/vera-atomic/actions/runs/47993175015)） |
+| V38 / V49 / V49 | V1-1B（V1 Schema 稳定基线） | `2cc7b492cff080bb` | `c25b211870db0686` | 武器合流至 `Ability` 与跨节预设；混战 `872f9be1e52ef423`、迷雾 `c1ee326cc98ad139`（[48007432409](https://github.com/YuriPlanet/vera-atomic/actions/runs/48007432409)） |
+| V39 / V50 / V50 | S3-0 / S3-T（寻路驾驶与 `-SPAWN`） | `d5f15ae277d67944` | `5478057131dd7636` | 混战 `dbeba71d3d672a2a`、迷雾 `dcbd10f02db45fd0`（[48036815990](https://github.com/YuriPlanet/vera-atomic/actions/runs/48036815990)） |
+| V40 / V52 / V52 | S3-0b / S3-0c（弧线、减速与统一刻度） | `69beef661dc20981` | `062cde97173382af` | 混战 `4ca42107f0fd9d86`、迷雾 `c6cfd1f1ba7a297e`（[48056725974](https://github.com/YuriPlanet/vera-atomic/actions/runs/48056725974)） |
+| V40 / V53 / V53 | S3-0d（地面载具位移与朝向） | `20423842fa511992` | `f9fbb745a182a432` | 混战 `534ee5880df66e9d`、迷雾 `41c3493acb1f9879`（[48063035052](https://github.com/YuriPlanet/vera-atomic/actions/runs/48063035052)） |
+| V41 / V54 / V54 | S3-0e / S3-0f（寻路平滑收口与接触碾压） | `6168e97dc47f9265` | `b7255a96c1fe1f12` | `VAMAP` V2；混战 `1e66db45e4c2c028`、迷雾 `5c43a5a1016e5e8d`（[PR #110](https://github.com/YuriPlanet/vera-atomic/pull/110)） |
+| V42 / V55 / V55 | 通用向量运动器收口 / S3-0g / S3-1a | `0439742eb0e25a5e` | `4212046075e80d52` | `.vrules` V2；混战 `248b23db65a6e79b`、迷雾 `ce88205ea41e161b`（[48273755418](https://github.com/YuriPlanet/vera-atomic/actions/runs/48273755418)）；含 PR #114/#115 |
+| V43 / V56 / V56 | S3-1b / PR #117（蓝图预览） | `c8bc54df69e0bf9c` | `8acf42d86207ac8f` | 当前主干；混战 `ceaef9667103b270`、迷雾 `d5dab4769a006c21` |
 
 ---
 
@@ -99,3 +107,13 @@
 - **单次空目录构建对照（Rust 1.99.0，2026-12-07）**：`cargo test -p engine-sim --tests --no-run --locked --timings -j 4`，115 个测试二进制基线耗时 61.224 s，聚合为 8 个领域测试二进制后耗时 31.585 s（仅单次采样，供参考）。
 - **模块整理（PR #85–#88）**：消灭 `engine-client/src/bin/support/`、收拢 `engine-sim/src/` 为 7 域、消除遗留别名与近 800 行文件。
 - **M1–M2 早期窗口与零售 Anytown 历史采样**：曾完成 1,000 实体框选巡逻（500/1,000 帧录像校验）及 Classic 1,194 帧、零售 Anytown 856 帧双 AI 无头对局复验；相关退役场景原稿保留于历史提交 `5521ec6` 及 [Anytown 历史档案](anytown-skirmish.md)。
+
+---
+
+## 四、S3-0 寻路与驾驶专题历史记录（PR #107–#111）
+
+- **S3-0（V39 / V50 / V50）**：交付两段式地面寻路与定点数驾驶弧线，Windows/Linux 1/4/8 线程 500 帧 32 玩家 × 20,000 实体混战/迷雾末帧为 `dbeba71d3d672a2a` / `dcbd10f02db45fd0`，黄金 `movement-lifecycle` / `combat` 末帧为 `d5f15ae277d67944` / `5478057131dd7636`（[S3-0 产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48036815990) · [V1-2 对照](https://github.com/YuriPlanet/vera-atomic/actions/runs/48020931329)）。
+- **S3-0b / S3-0c（V40 / V52 / V52）**：交付 `CellArc` `CornerArcRadius=0.38`、终点按 `Deceleration` 递减至 30% 下限及 `/100` 移动器编译期刻度换算，双平台混战/迷雾末帧为 `4ca42107f0fd9d86` / `c6cfd1f1ba7a297e`（[产物 48056725974](https://github.com/YuriPlanet/vera-atomic/actions/runs/48056725974)）。
+- **S3-0d（V40 / V53 / V53）**：地面整格推进改以当前位置指向实际位移目标为准，双平台混战/迷雾末帧为 `534ee5880df66e9d` / `41c3493acb1f9879`（[产物 48063035052](https://github.com/YuriPlanet/vera-atomic/actions/runs/48063035052)）。
+- **S3-0e / S3-0f（V41 / V54 / V54 / `VAMAP` V2）**：`WriteOnce` 与 `RouteAroundSearchBudget`、同表面弧线连续过渡、斜向共享子格与连锁让格、定点连续坡面采样，以及 `DrivePhase` 归并 + `skirmish-pack` 接触碾压接入；同速（0.78125 格/帧）混战节点展开由 ~4,154 万降至 ~512 万，双平台混战/迷雾末帧为 `1e66db45e4c2c028` / `5c43a5a1016e5e8d`（[PR #110](https://github.com/YuriPlanet/vera-atomic/pull/110)）。
+- **通用向量运动器收口（V42 / V55 / V55 / `.vrules` V2）**：全模式速度刻度统一为 `/64`、`GroundContact` / `Lifetime` 显式编码与多层表面起落事务；双平台混战/迷雾末帧为 `248b23db65a6e79b` / `ce88205ea41e161b`（[产物 48273755418](https://github.com/YuriPlanet/vera-atomic/actions/runs/48273755418)）。
