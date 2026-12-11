@@ -15,6 +15,10 @@ fn ini_closure_defaults_and_runtime_rules_roundtrip() {
             SearchClosure::WriteOnce,
         ),
         ("[Pathfinding]\nSearchClosure=Exact\n", SearchClosure::Exact),
+        (
+            "[Pathfinding]\nSearchClosure=ExpandOnce\n",
+            SearchClosure::ExpandOnce,
+        ),
     ] {
         let compiled = compile_ini("closure.ini", text).unwrap();
         assert_eq!(compiled.rules.pathfinding.search_closure, expected);

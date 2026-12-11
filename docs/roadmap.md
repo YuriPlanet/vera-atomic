@@ -1,6 +1,6 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V43 / State Hash V56 / Replay V56 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 10 日。
+> **规则与回放格式** · **Rules V44 / State Hash V57 / Replay V57 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 11 日。
 
 阶段迁移按当前格式集中收口。复验旧版规则包、地图快照或回放时使用其生成时的构建。[当前版本合同](../AGENTS.md#仿真与确定性)
 
@@ -19,9 +19,16 @@
 | **联机与生态（延后）** | 📋 延后规划 | CnCNet L2 锁步联机与断线重连（原 M5-5 联机部分）、32 玩家 × 20,000 实体 1,200 帧跨平台联机验收、`.vpak`/`.fingerprints`/LSP 与混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
-- **当前黄金与规模基线（Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2 / `VAMAP` V2）**：Windows 无头验收录制并校验两套 500 帧黄金录像（1/4/8 worker 逐字节一致），`movement-lifecycle` 末帧 `c8bc54df69e0bf9c`、`combat` 末帧 `8acf42d86207ac8f`；32 玩家 × 20,000 实体 500 帧混战与迷雾末帧分别为 `ceaef9667103b270` 与 `d5dab4769a006c21`。早期 **V37–V42 与 S3-0/T/0b–0f** 详细哈希及规模采样已归档至[历史版本与规模归档](archive/release-history.md)。 [五档测试指南](reference/cncnet-and-testing.md)
+- **当前 V57 黄金与规模基线**。Windows 本地录制并校验两套 500 帧黄金录像，1、4、8 个 worker 的文件逐字节一致。`movement-lifecycle` 末帧为 `415377d954994f1f`，`combat` 末帧为 `04cfb25a09eae7c7`。本地 32 玩家、20,000 实体、500 帧单 worker 规模样本中，混战末帧为 `5f825b6ad9cef674`，迷雾末帧为 `88664e94c791fc92`。V57 跨平台规模校验待运行。[五档测试指南](reference/cncnet-and-testing.md)
 
 ---
+
+## 遭遇战寻路与让格
+
+- 核对 `vera-mod-base` `2b49b6823` 的 `src/sim/pathfinding/core.rs`。参考实现的 `1.009` 比较只允许重新判断部分已登记候选，已登记节点的路径代价仍只写一次。遭遇战包选择 `SearchClosure=ExpandOnce`，允许节点在首次展开前接受更低代价，展开后闭合。保留 `WriteOnce` 与 `Exact`，并按原有完整优先键在堆与暂存候选间取最优节点。
+- 核对 `src/sim/movement/walk_admission.rs` 与 `src/sim/movement/walk_head.rs` 的子格目标与占用。Atomic 在宽松角模式按实际斜线校验经过的格。慢速单位停在空侧格时把占位迁到侧格，继续持有原定目的格的租约。严格角模式以及斜线侧格被占或不可通行时使用公共角点。
+- 核对 `src/sim/movement/scatter.rs` 的整格占用者筛选。Atomic 在有界探测中安排多层让格，按实际腾空顺序取得租约。同格共享占用者有合法出口时可成组让开。终点附近按阻挡者记录已尝试的让格请求，并保留近停和通行校验。
+- Windows 同机使用同一 Release 二进制复测 32 玩家、20,000 实体、500 帧单 worker 混战。两种闭合策略各运行两次。`WriteOnce` 取出 5,666,932 个搜索候选并检查 46,491,766 次格代价，步进 P95 为 16.40–17.09 ms。`ExpandOnce` 取出 5,670,037 个搜索候选并检查 38,626,486 次格代价，步进 P95 为 13.75–14.31 ms。
 
 ## S3-1b 画面、HUD 与战斗特效
 
@@ -51,7 +58,7 @@
 
 ## S3-0g 盟苏基础遭遇战
 
-- `skirmish-pack` 扩充为盟苏双阵营基础建造和步坦生产树，并在后续接入已有引擎机制与表现/音频/UI 项（并行防御队列、集结点、`SortWeight`、受损载具减速、高地与坡度倍率、可燃树木、3 级老兵、FFA 胜负结算、对称损伤烟雾/状态染色/`DeathWarhead`、EVA 区分与顶部可用按钮）。 [原版数值核对与手测范围](reference/skirmish-pack-yr-parity.md)
+- `skirmish-pack` 扩充为盟苏双阵营基础建造和步坦生产树，并在后续接入已有引擎机制与表现/音频/UI 项（并行防御队列、集结点、`SortWeight`、受损载具减速、3 级老兵、FFA 胜负结算、部分损伤烟雾与 HE 步兵死亡帧近似、EVA 区分与顶部设置按钮）。 [原版数值核对与手测范围](reference/skirmish-pack-yr-parity.md)
 - 早期 **S3-0 / S3-T / S3-0b–0f 与通用向量运动器收口**（Rules V39–V42）详见 [历史版本、回放哈希与规模归档](archive/release-history.md#四s3-0-寻路与驾驶专题历史记录pr-107111)。
 
 

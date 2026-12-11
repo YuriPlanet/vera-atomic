@@ -88,33 +88,44 @@ fn skirmish_pack_layout_uses_available_height() {
                 let control = layout.node(node(&format!("{theme}{name}"))).unwrap();
                 assert_eq!(control.rect, control.clip, "{theme} {viewport:?} {name}");
             }
-            for (name, expected_is_help) in [("Diplomacy", true), ("Options", false)] {
-                let id = node(&format!("{theme}{name}"));
-                let Widget::Button(button) = &config.node(id).unwrap().widget else {
-                    panic!("{theme}{name} must be a button");
-                };
-                if expected_is_help {
-                    assert!(matches!(&button.action, Action::CommandAction(cmd) if cmd == "Help"));
-                } else {
-                    assert!(
-                        matches!(button.action, Action::ToggleOverlay(target) if target == node("SettingsOverlay"))
-                    );
-                }
-                let placed = layout.node(id).unwrap();
-                assert_eq!(placed.rect[2] - placed.rect[0], 72.0);
-                let center = [
-                    (placed.rect[0] + placed.rect[2]) / 2.0,
-                    (placed.rect[1] + placed.rect[3]) / 2.0,
-                ];
-                assert_eq!(
-                    layout.hit(center, |other| matches!(
-                        config.node(other).unwrap().widget,
-                        Widget::Button(_)
-                    )),
-                    Some(id),
-                    "{theme} {viewport:?} {name}"
-                );
-            }
+            let diplomacy = node(&format!("{theme}Diplomacy"));
+            assert!(matches!(
+                config.node(diplomacy).unwrap().widget,
+                Widget::Image(_)
+            ));
+            let placed = layout.node(diplomacy).unwrap();
+            assert_eq!(placed.rect[2] - placed.rect[0], 72.0);
+            let center = [
+                (placed.rect[0] + placed.rect[2]) / 2.0,
+                (placed.rect[1] + placed.rect[3]) / 2.0,
+            ];
+            assert_eq!(
+                layout.hit(center, |other| matches!(
+                    config.node(other).unwrap().widget,
+                    Widget::Button(_)
+                )),
+                None
+            );
+            let id = node(&format!("{theme}Options"));
+            let Widget::Button(button) = &config.node(id).unwrap().widget else {
+                panic!("{theme}Options must be a button");
+            };
+            assert!(
+                matches!(button.action, Action::ToggleOverlay(target) if target == node("SettingsOverlay"))
+            );
+            let placed = layout.node(id).unwrap();
+            assert_eq!(placed.rect[2] - placed.rect[0], 72.0);
+            let center = [
+                (placed.rect[0] + placed.rect[2]) / 2.0,
+                (placed.rect[1] + placed.rect[3]) / 2.0,
+            ];
+            assert_eq!(
+                layout.hit(center, |other| matches!(
+                    config.node(other).unwrap().widget,
+                    Widget::Button(_)
+                )),
+                Some(id)
+            );
             assert!(
                 !config
                     .nodes

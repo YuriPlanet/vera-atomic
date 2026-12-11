@@ -13,10 +13,20 @@ fn scene(depth: u8, all: bool, wide: bool) -> (Sim, Vec<SlotHandle>) {
 }
 
 fn scene_with_rules(depth: u8, all: bool, wide: bool, extra: &str) -> (Sim, Vec<SlotHandle>) {
+    scene_with_speed(depth, all, wide, extra, 64)
+}
+
+fn scene_with_speed(
+    depth: u8,
+    all: bool,
+    wide: bool,
+    extra: &str,
+    speed: u32,
+) -> (Sim, Vec<SlotHandle>) {
     let ini = format!(
         "[Pathfinding]\nScatterChainDepth={depth}\nScatterAllSubCells={all}\n\
          {extra}\n\
-         [Locomotor:Whole]\nMode=Ground\nSpeed=64\n\
+         [Locomotor:Whole]\nMode=Ground\nSpeed={speed}\n\
          [Locomotor:Shared]\nMode=Ground\nSpeed=64\nSubCellSlots=3\n\
          [Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\n\
          [Entity:WholeAlly]\nLocomotor=Whole\n"
@@ -74,137 +84,8 @@ fn scene_with_rules(depth: u8, all: bool, wide: bool, extra: &str) -> (Sim, Vec<
     (sim, handles)
 }
 
-#[test]
-fn scatter_rejects_an_authored_blocked_destination() {
-    for all in [false, true] {
-        let (mut sim, entities) =
-            scene_with_rules(0, all, true, "PassageRules=Rule(Ally,Ally,Self,Any,Block)");
-        let template = sim.entities.templates[entities[1].slot as usize];
-        sim.step(&[Command::Spawn {
-            template,
-            house: HouseId(0),
-            position: Position::at_cell_center(cell(2, 1)),
-        }])
-        .unwrap();
-        let mut forbidden = Vec::new();
-        for x in 0..=2 {
-            for y in 0..=2 {
-                if (x, y) != (2, 1) {
-                    forbidden.push(cell(x, y));
-                }
-            }
-        }
-        forbidden.sort_unstable();
-        assert!(!sim.request_local_yield(entities[0], cell(1, 1), &forbidden));
-        assert!(
-            entities[1..]
-                .iter()
-                .all(|actor| !sim.movement.active.contains(actor.slot as usize))
-        );
-    }
-}
-
-#[test]
-fn chain_pushes_the_leaf_first_without_releasing_occupied_sources() {
-    for depth in [0, 2] {
-        let (mut sim, entities) = scene(depth, true, false);
-        let blocked = cell(1, 1);
-        let forbidden = [cell(0, 1), blocked];
-        let awarded = sim.request_local_yield(entities[0], blocked, &forbidden);
-        assert_eq!(awarded, depth > 0);
-        assert!(!sim.movement.active.contains(entities[1].slot as usize));
-        assert_eq!(
-            sim.movement.active.contains(entities[2].slot as usize),
-            depth > 0
-        );
-        assert!(
-            sim.actual_ground_occupants(blocked)
-                .contains(&Some(entities[1]))
-        );
-        assert!(
-            sim.actual_ground_occupants(cell(2, 1))
-                .contains(&Some(entities[2]))
-        );
-        if depth > 0 {
-            assert_eq!(
-                sim.movement
-                    .units
-                    .get(entities[2].slot)
-                    .unwrap()
-                    .reserved_cell(),
-                Some(cell(3, 1))
-            );
-        }
-    }
-}
-
-#[test]
-fn repeated_chain_dispatch_clears_a_two_row_corridor_without_overlap() {
-    let (mut sim, entities) = scene(2, true, false);
-    let root = cell(1, 1);
-    let forbidden = [cell(0, 1), root];
-    let mut cleared = false;
-    for _ in 0..24 {
-        sim.request_local_yield(entities[0], root, &forbidden);
-        sim.step(&[]).unwrap();
-        for &entity in &entities {
-            for lease in sim.movement.entity_leases(entity).into_iter().flatten() {
-                assert!(
-                    sim.movement
-                        .occupants_node(lease.node())
-                        .contains(&Some(entity))
-                );
-            }
-        }
-        if sim
-            .actual_ground_occupants(root)
-            .iter()
-            .all(Option::is_none)
-        {
-            cleared = true;
-            break;
-        }
-    }
-    assert!(cleared);
-}
-
-#[test]
-fn dead_end_chain_keeps_its_leases_unchanged() {
-    let (mut sim, entities) = scene(2, true, false);
-    let before: Vec<_> = entities
-        .iter()
-        .map(|&entity| sim.movement.entity_leases(entity))
-        .collect();
-    let blocked = cell(1, 1);
-    let forbidden = [cell(0, 1), blocked, cell(3, 1)];
-    assert!(!sim.request_local_yield(entities[0], blocked, &forbidden));
-    for (&entity, leases) in entities.iter().zip(before) {
-        assert_eq!(sim.movement.entity_leases(entity), leases);
-    }
-}
-
-#[test]
-fn all_shared_occupants_receive_independent_reserved_exits() {
-    for all in [false, true] {
-        let (mut sim, entities) = scene(2, all, true);
-        let blocked = cell(1, 1);
-        assert!(sim.request_local_yield(entities[0], blocked, &[cell(0, 1), blocked]));
-        let moving = entities[1..]
-            .iter()
-            .filter(|unit| sim.movement.active.contains(unit.slot as usize))
-            .count();
-        assert_eq!(moving, if all { 3 } else { 1 });
-        let mut exits = Vec::new();
-        for unit in entities[1..]
-            .iter()
-            .filter_map(|actor| sim.movement.units.get(actor.slot))
-        {
-            let lease = unit.reserved().unwrap();
-            assert!(!exits.contains(&lease));
-            exits.push(lease);
-        }
-    }
-}
+#[path = "scatter_chain_tests.rs"]
+mod chain;
 
 fn contact_scene(effect: &str, enabled: bool) -> (Sim, Vec<SlotHandle>) {
     let ini = format!(

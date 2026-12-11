@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded displacement of idle blockers using the ordinary yield transaction.
+use super::yielding::can_yield;
 use super::*;
 use engine_map::SurfaceNode;
 use engine_schema::{ActorSelector, Effect, EffectId, ValueInput};
@@ -25,6 +26,215 @@ impl EffectScan<'_> {
 mod tests;
 
 impl Sim {
+    fn yield_predecessor(&self, entity: SlotHandle) -> YieldPredecessor {
+        let unit = self
+            .movement
+            .units
+            .get(entity.slot)
+            .expect("dispatched yield");
+        YieldPredecessor {
+            entity,
+            revision: unit.order_revision,
+            position: self.entities.positions[entity.slot as usize],
+            facing: self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .map_or(0, |anchor| anchor.facing),
+            speed_fraction: unit.speed_fraction,
+            stalled: 0,
+        }
+    }
+    fn install_waiting_yield(&mut self, entity: SlotHandle, destination: SurfaceNode) {
+        if self.movement.units.get(entity.slot).is_none() {
+            self.movement.units.insert(entity.slot, Unit::default());
+        }
+        let unit = self.movement.units.get_mut(entity.slot).unwrap();
+        debug_assert!(can_yield(unit));
+        unit.orders.push_back(Order {
+            points: vec![destination.cell],
+            threat_avoidance: None,
+            surface: Some(destination.surface),
+            kind: OrderKind::YieldWaiting,
+            index: 0,
+            forward_yield_used: false,
+            near_yielded: Vec::new(),
+        });
+    }
+
+    /// Advance previously dispatched chains only after their destination lease
+    /// is actually available. Waiting units keep their source lease throughout.
+    pub(super) fn advance_waiting_yields(&mut self) {
+        let waits = std::mem::take(&mut self.movement.waiting_yields);
+        let mut remaining = Vec::with_capacity(waits.len());
+        for mut wait in waits {
+            if self.movement.work.yield_candidate_checks + self.movement.work.yield_modifier_checks
+                >= super::yielding::MAX_YIELD_WORK
+            {
+                self.movement.work.yield_modifier_budget_exhausted = true;
+                remaining.push(wait);
+                continue;
+            }
+            self.movement.work.yield_candidate_checks += 1;
+            let waiting = self.is_alive_slot(wait.entity)
+                && self
+                    .movement
+                    .units
+                    .get(wait.entity.slot)
+                    .is_some_and(|unit| {
+                        unit.orders
+                            .front()
+                            .is_some_and(|order| order.kind == OrderKind::YieldWaiting)
+                    });
+            if !waiting {
+                continue;
+            }
+            let requester_valid = self.is_alive_slot(wait.requester)
+                && self.movement.active.contains(wait.requester.slot as usize)
+                && self.movement.anchors[wait.requester.slot as usize]
+                    .as_ref()
+                    .and_then(|anchor| anchor.placement)
+                    .map(CellLease::node)
+                    == Some(wait.requester_source)
+                && self
+                    .movement
+                    .units
+                    .get(wait.requester.slot)
+                    .is_some_and(|unit| {
+                        if unit.order_revision != wait.requester_revision || unit.retreat() {
+                            return false;
+                        }
+                        if unit.arrivals != wait.requester_arrivals
+                            || unit.cycles != wait.requester_cycles
+                            || !unit.orders.front().is_some_and(|order| {
+                                order.kind == wait.requester_kind
+                                    && order.index == wait.requester_index
+                                    && order.points.get(order.index) == Some(&wait.requester_goal)
+                            })
+                        {
+                            return false;
+                        }
+                        if unit.request.is_some() {
+                            return true;
+                        }
+                        let Some(step) = unit.path.front_step() else {
+                            return false;
+                        };
+                        if step.via_link || step.node.surface != wait.requester_to.surface {
+                            return false;
+                        }
+                        let mut next = None;
+                        straight::trace(
+                            self.entities.positions[wait.requester.slot as usize],
+                            straight::center(step.node.cell),
+                            &mut 1,
+                            |_, to| {
+                                next = Some(to);
+                                false
+                            },
+                        );
+                        next == Some(wait.requester_to.cell)
+                    });
+            let source_valid = self.movement.anchors[wait.entity.slot as usize]
+                .as_ref()
+                .and_then(|anchor| anchor.placement)
+                .map(CellLease::node)
+                == Some(wait.source);
+            if !requester_valid || !source_valid {
+                self.movement.cancel_pending_yield(wait.entity);
+                continue;
+            }
+            if self
+                .movement
+                .units
+                .get(wait.requester.slot)
+                .is_some_and(|unit| unit.request.is_some())
+            {
+                remaining.push(wait);
+                continue;
+            }
+            let access = self.ground_access(wait.entity);
+            if self
+                .movement
+                .select_lease_node(wait.destination, access, Some(wait.entity), None)
+                .is_none()
+            {
+                let occupants = self.actual_ground_occupants_node(wait.destination);
+                let mut snapshot = self.movement.cell_snapshot_node(wait.destination);
+                let mut progressing = true;
+                for occupant in occupants.into_iter().flatten() {
+                    let Some(predecessor) = wait
+                        .predecessors
+                        .iter_mut()
+                        .flatten()
+                        .find(|predecessor| predecessor.entity == occupant)
+                    else {
+                        continue;
+                    };
+                    let Some(unit) = self.movement.units.get(occupant.slot) else {
+                        progressing = false;
+                        break;
+                    };
+                    let kind = unit.orders.front().map(|order| order.kind);
+                    let following = kind == Some(OrderKind::YieldWaiting);
+                    if unit.order_revision != predecessor.revision
+                        || !(following
+                            || (self.movement.active.contains(occupant.slot as usize)
+                                && matches!(
+                                    kind,
+                                    Some(OrderKind::YieldPending | OrderKind::Yielding)
+                                )))
+                    {
+                        progressing = false;
+                        break;
+                    }
+                    if !following {
+                        let position = self.entities.positions[occupant.slot as usize];
+                        let facing = self.movement.anchors[occupant.slot as usize]
+                            .as_ref()
+                            .map_or(0, |anchor| anchor.facing);
+                        if position == predecessor.position
+                            && facing == predecessor.facing
+                            && unit.speed_fraction == predecessor.speed_fraction
+                        {
+                            predecessor.stalled = predecessor.stalled.saturating_add(1);
+                        } else {
+                            predecessor.stalled = 0;
+                        }
+                        predecessor.position = position;
+                        predecessor.facing = facing;
+                        predecessor.speed_fraction = unit.speed_fraction;
+                        if predecessor.stalled >= RETRY_LIMIT {
+                            progressing = false;
+                            break;
+                        }
+                    }
+                    snapshot.exclude(occupant);
+                }
+                if progressing && snapshot.select(access, None).is_some() {
+                    remaining.push(wait);
+                } else {
+                    self.movement.cancel_pending_yield(wait.entity);
+                }
+                continue;
+            }
+            self.movement.cancel_pending_yield(wait.entity);
+            let awarded = self.try_yield_actor_to(
+                wait.requester,
+                wait.entity,
+                wait.source,
+                &[],
+                None,
+                None,
+                false,
+                Some(wait.destination.cell),
+            );
+            if !awarded && self.movement.work.yield_modifier_budget_exhausted {
+                self.install_waiting_yield(wait.entity, wait.destination);
+                remaining.push(wait);
+            }
+        }
+        self.movement.waiting_yields = remaining;
+    }
+
     /// Charge authored passage checks to the same frame budget as yielding.
     pub(super) fn scatter_passage_open(
         &mut self,
@@ -91,6 +301,7 @@ impl Sim {
         blocked: SurfaceNode,
         forbidden: &[CellCoord],
         direction: Option<(i64, i64)>,
+        excluded: &[SlotHandle],
     ) -> bool {
         if self.rules.pathfinding.scatter_chain_depth == 0 || blocked.surface.0 != 0 {
             return false;
@@ -100,14 +311,17 @@ impl Sim {
         let mut roots = self.actual_ground_occupants_node(blocked);
         roots.sort_unstable();
         for entity in roots.into_iter().flatten() {
-            if self.yield_actor_eligible(requester, entity, blocked, false) {
+            if !excluded.contains(&entity)
+                && self.yield_actor_eligible(requester, entity, blocked, false)
+            {
                 visited.set(entity.slot as usize, true);
-                pending.push((entity, blocked, 0_u8));
+                pending.push((entity, blocked, 0_u8, None));
             }
         }
         let mut cursor = 0;
         while cursor < pending.len() {
-            let (actor, from, depth) = pending[cursor];
+            let index = cursor;
+            let (actor, from, depth, _) = pending[cursor];
             cursor += 1;
             if depth >= self.rules.pathfinding.scatter_chain_depth {
                 continue;
@@ -146,23 +360,187 @@ impl Sim {
                 if forbidden.binary_search(&to.cell).is_ok()
                     || self.movement.occupancy.is_footprint(to.cell)
                     || !self.yield_step_open(&map, actor, from, to, &locomotor, true)
+                    || !self.scatter_passage_open(actor, from, to)
                 {
                     continue;
                 }
                 let mut occupants = self.actual_ground_occupants_node(to);
                 occupants.sort_unstable();
+                let access = self.ground_access(actor);
+                let mut snapshot = self.movement.cell_snapshot_node(to);
+                if snapshot.select(access, None).is_some() {
+                    continue;
+                }
+                let mut required = [None; 5];
+                let mut count = 0;
                 for other in occupants.into_iter().flatten() {
                     if visited.contains(other.slot as usize)
                         || !self.yield_actor_eligible(requester, other, to, false)
                     {
                         continue;
                     }
+                    snapshot.exclude(other);
+                    required[count] = Some(other);
+                    count += 1;
+                    if snapshot.select(access, None).is_some() {
+                        break;
+                    }
+                }
+                if snapshot.select(access, None).is_none()
+                    || (count > 1 && !self.rules.pathfinding.scatter_all_subcells)
+                {
+                    continue;
+                }
+                let single_slot = count == 1;
+                if single_slot {
+                    // Any individually removable occupant is a candidate. A
+                    // legal slot does not imply that its owner can move.
+                    for other in occupants.into_iter().flatten() {
+                        if required.contains(&Some(other))
+                            || visited.contains(other.slot as usize)
+                            || !self.yield_actor_eligible(requester, other, to, false)
+                        {
+                            continue;
+                        }
+                        let mut alternative = self.movement.cell_snapshot_node(to);
+                        alternative.exclude(other);
+                        if alternative.select(access, None).is_some() {
+                            required[count] = Some(other);
+                            count += 1;
+                        }
+                    }
+                }
+                for other in occupants.into_iter().flatten() {
+                    if !required.contains(&Some(other)) {
+                        continue;
+                    }
                     visited.set(other.slot as usize, true);
+                    let other_previous = self.movement.units.get(other.slot).cloned();
                     if self.try_yield_actor(requester, other, to, forbidden, direction, None, false)
                     {
+                        let mut predecessors = [None; 5];
+                        let mut previous: [Option<Unit>; 5] = std::array::from_fn(|_| None);
+                        predecessors[0] = Some(self.yield_predecessor(other));
+                        previous[0] = other_previous;
+                        if !single_slot {
+                            let mut count = 1;
+                            for companion in required
+                                .into_iter()
+                                .flatten()
+                                .filter(|&candidate| candidate != other)
+                            {
+                                let was_previous = self.movement.units.get(companion.slot).cloned();
+                                if !self.try_yield_actor(
+                                    requester, companion, to, forbidden, direction, None, false,
+                                ) {
+                                    // No unit has moved yet: roll back the entire
+                                    // unstarted group if any member has no exit.
+                                    for (predecessor, previous) in
+                                        predecessors.into_iter().zip(previous)
+                                    {
+                                        let Some(predecessor) = predecessor else {
+                                            continue;
+                                        };
+                                        if self.movement.cancel_pending_yield(predecessor.entity) {
+                                            self.movement.work.yields_awarded -= 1;
+                                            if let Some(unit) = previous {
+                                                *self
+                                                    .movement
+                                                    .units
+                                                    .get_mut(predecessor.entity.slot)
+                                                    .unwrap() = unit;
+                                            } else {
+                                                self.movement.units.remove(predecessor.entity.slot);
+                                            }
+                                        }
+                                    }
+                                    return false;
+                                }
+                                predecessors[count] = Some(self.yield_predecessor(companion));
+                                previous[count] = was_previous;
+                                count += 1;
+                            }
+                        }
+                        let Some(requester_source) = self.movement.anchors[requester.slot as usize]
+                            .as_ref()
+                            .and_then(|anchor| anchor.placement)
+                            .map(CellLease::node)
+                        else {
+                            return true;
+                        };
+                        let Some(requester_unit) = self.movement.units.get(requester.slot) else {
+                            return true;
+                        };
+                        let Some(requester_order) = requester_unit.orders.front() else {
+                            return true;
+                        };
+                        let Some(&requester_goal) =
+                            requester_order.points.get(requester_order.index)
+                        else {
+                            return true;
+                        };
+                        let (
+                            requester_revision,
+                            requester_kind,
+                            requester_index,
+                            requester_arrivals,
+                            requester_cycles,
+                        ) = (
+                            requester_unit.order_revision,
+                            requester_order.kind,
+                            requester_order.index,
+                            requester_unit.arrivals,
+                            requester_unit.cycles,
+                        );
+                        let requester_to = direction
+                            .and_then(|(dx, dy)| {
+                                Some(SurfaceNode {
+                                    cell: CellCoord {
+                                        x: requester_source
+                                            .cell
+                                            .x
+                                            .checked_add(i32::try_from(dx).ok()?)?,
+                                        y: requester_source
+                                            .cell
+                                            .y
+                                            .checked_add(i32::try_from(dy).ok()?)?,
+                                    },
+                                    ..requester_source
+                                })
+                            })
+                            .unwrap_or(blocked);
+                        let mut child = to;
+                        let mut parent = Some(index);
+                        while let Some(next) = parent {
+                            let (entity, source, _, previous) = pending[next];
+                            self.install_waiting_yield(entity, child);
+                            self.movement.waiting_yields.push(WaitingYield {
+                                entity,
+                                requester,
+                                source,
+                                destination: child,
+                                requester_source,
+                                requester_revision,
+                                requester_kind,
+                                requester_goal,
+                                requester_index,
+                                requester_arrivals,
+                                requester_cycles,
+                                requester_to,
+                                predecessors,
+                            });
+                            child = source;
+                            predecessors = [None; 5];
+                            predecessors[0] = Some(self.yield_predecessor(entity));
+                            parent = previous;
+                        }
                         return true;
                     }
-                    pending.push((other, to, depth + 1));
+                    // A grouped edge must be dispatched as a unit. Do not
+                    // pretend a single deeper branch clears the whole group.
+                    if single_slot {
+                        pending.push((other, to, depth + 1, Some(index)));
+                    }
                 }
             }
         }

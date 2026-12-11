@@ -13,6 +13,7 @@ impl Sim {
         stats: &crate::FrameStats,
     ) {
         crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::GroundMotion, stats);
+        self.advance_waiting_yields();
         let mut contact_budget = contact::CONTACT_WORK_PER_FRAME;
         let yield_available = super::super::yielding::MAX_YIELD_WORK.saturating_sub(
             self.movement.work.yield_candidate_checks + self.movement.work.yield_modifier_checks,

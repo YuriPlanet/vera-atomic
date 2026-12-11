@@ -33,7 +33,7 @@
 | V40 / V53 / V53 | S3-0d（地面载具位移与朝向） | `20423842fa511992` | `f9fbb745a182a432` | 混战 `534ee5880df66e9d`、迷雾 `41c3493acb1f9879`（[48063035052](https://github.com/YuriPlanet/vera-atomic/actions/runs/48063035052)） |
 | V41 / V54 / V54 | S3-0e / S3-0f（寻路平滑收口与接触碾压） | `6168e97dc47f9265` | `b7255a96c1fe1f12` | `VAMAP` V2；混战 `1e66db45e4c2c028`、迷雾 `5c43a5a1016e5e8d`（[PR #110](https://github.com/YuriPlanet/vera-atomic/pull/110)） |
 | V42 / V55 / V55 | 通用向量运动器收口 / S3-0g / S3-1a | `0439742eb0e25a5e` | `4212046075e80d52` | `.vrules` V2；混战 `248b23db65a6e79b`、迷雾 `ce88205ea41e161b`（[48273755418](https://github.com/YuriPlanet/vera-atomic/actions/runs/48273755418)）；含 PR #114/#115 |
-| V43 / V56 / V56 | S3-1b / PR #117（蓝图预览） | `c8bc54df69e0bf9c` | `8acf42d86207ac8f` | 当前主干；混战 `ceaef9667103b270`、迷雾 `d5dab4769a006c21` |
+| V43 / V56 / V56 | S3-1b / PR #117（蓝图预览） | `c8bc54df69e0bf9c` | `8acf42d86207ac8f` | 混战 `ceaef9667103b270`、迷雾 `d5dab4769a006c21` |
 
 ---
 

@@ -229,7 +229,7 @@ impl Sim {
                 kind: OrderKind::Stopping,
                 index: 0,
                 forward_yield_used: false,
-                near_yield_used: false,
+                near_yielded: Vec::new(),
             });
             self.movement.active.set(entity.slot as usize, true);
         } else {
@@ -286,7 +286,7 @@ impl Sim {
                 kind: OrderKind::ForceHold,
                 index: 0,
                 forward_yield_used: false,
-                near_yield_used: false,
+                near_yielded: Vec::new(),
             });
         }
         unit.force_movement = true;

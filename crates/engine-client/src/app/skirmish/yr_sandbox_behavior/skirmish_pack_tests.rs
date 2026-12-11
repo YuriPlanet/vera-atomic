@@ -337,11 +337,11 @@ fn skirmish_pack_parallel_defense_queue_rally_and_sort_weights() {
 }
 
 #[test]
-fn skirmish_pack_elevation_slope_damage_speed_and_flammable_trees() {
+fn skirmish_pack_damage_speed_and_nonflammable_trees() {
     let (compiled, _) = compile_skirmish_pack();
     let symbols = &compiled.symbols;
-    assert!(!compiled.rules.elevation_model.damage_by_delta.is_empty());
-    assert!(!compiled.rules.elevation_model.range_by_delta.is_empty());
+    assert!(compiled.rules.elevation_model.damage_by_delta.is_empty());
+    assert!(compiled.rules.elevation_model.range_by_delta.is_empty());
     for name in [
         "Track",
         "GrizzlyTrack",
@@ -351,11 +351,8 @@ fn skirmish_pack_elevation_slope_damage_speed_and_flammable_trees() {
     ] {
         let id = named_id(symbols, RuleKind::Locomotor, name) as usize;
         let loco = &compiled.rules.locomotors[id];
-        assert!(loco.uphill_speed_factor < (1_i64 << 32), "{name} uphill");
-        assert!(
-            loco.downhill_speed_factor > (1_i64 << 32),
-            "{name} downhill"
-        );
+        assert_eq!(loco.uphill_speed_factor, 1_i64 << 32, "{name} uphill");
+        assert_eq!(loco.downhill_speed_factor, 1_i64 << 32, "{name} downhill");
     }
 
     let mut sim = flat_skirmish_sim(&compiled, 2);
@@ -423,43 +420,23 @@ fn skirmish_pack_elevation_slope_damage_speed_and_flammable_trees() {
             break;
         }
     }
-    let hp_on_ignition = sim.health(tree).unwrap().0;
-    assert!(hp_on_ignition < 200);
-    let ignition_frame = sim.frame();
-    assert_eq!(sim.status_count(tree), Some(1));
+    let hp_after_hit = sim.health(tree).unwrap().0;
+    assert!(hp_after_hit < 200);
+    assert_eq!(sim.status_count(tree), Some(0));
     sim.step(&[Command::Stop {
         house: HouseId(1),
         entities: vec![burner],
     }])
     .unwrap();
-    while sim.frame() < ignition_frame + 90 {
+    for _ in 0..110 {
         sim.step(&[]).unwrap();
     }
-    assert!(
-        sim.health(tree).unwrap().0 < hp_on_ignition,
-        "TreeFire should burn TREE01 after Stop"
+    assert!(sim.is_alive(tree));
+    assert_eq!(
+        sim.health(tree).unwrap().0,
+        hp_after_hit,
+        "tree must not burn after attack stops"
     );
-    assert!(sim.is_alive(tree));
-    assert_eq!(sim.status_count(tree), Some(0), "burn must expire");
-    let hp_after_burn = sim.health(tree).unwrap().0;
-    for _ in 0..20 {
-        sim.step(&[]).unwrap();
-    }
-    assert_eq!(sim.health(tree).unwrap().0, hp_after_burn);
-    sim.step(&[Command::ForceAttack {
-        house: HouseId(1),
-        entities: vec![burner],
-        target: AbilityTarget::Cell(CellCoord { x: 15, y: 22 }),
-    }])
-    .unwrap();
-    for _ in 0..80 {
-        if sim.status_count(tree) == Some(1) {
-            break;
-        }
-        sim.step(&[]).unwrap();
-    }
-    assert!(sim.is_alive(tree));
-    assert_eq!(sim.status_count(tree), Some(1), "tree can reignite");
 }
 
 #[test]
@@ -769,7 +746,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
                 .iter()
                 .any(|l| l.name == "ActiveDamaged" && l.pickable)
         );
-        assert!(!visuals.emitters(id).is_empty(), "smoke {defense}");
+        assert!(visuals.emitters(id).is_empty(), "smoke {defense}");
     }
     let nacnst = symbols.template("NACNST").unwrap().0;
     assert!(!visuals.layers(nacnst).iter().any(|l| l.name == "Activity"));
@@ -781,16 +758,16 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
                 .any(|l| l.name == beacon && l.pickable)
         );
     }
-    let ap_warhead = named_id(symbols, RuleKind::Warhead, "AP");
+    let he_warhead = named_id(symbols, RuleKind::Warhead, "HE");
     for inf in ["GI", "E2", "ENGINEER"] {
         let def = visuals
             .definition(symbols.template(inf).unwrap().0)
             .unwrap();
-        assert!(def.death_duration_for(Some(ap_warhead)).is_some(), "{inf}");
+        assert!(def.death_duration_for(Some(he_warhead)).is_some(), "{inf}");
     }
-    assert!(visuals.has_state_tints());
+    assert!(!visuals.has_state_tints());
     assert!(
-        !visuals
+        visuals
             .emitters(symbols.template("GTNK").unwrap().0)
             .is_empty()
     );

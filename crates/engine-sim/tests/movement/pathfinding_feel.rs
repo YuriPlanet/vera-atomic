@@ -287,24 +287,85 @@ fn side_yield_is_allied_and_near_full_target_completes() {
     }
 
     let slow = ini.replace("Speed=32", "Speed=8");
-    let (mut sim, symbols) = fixture(&slow, map(9, 5, &[], &[]));
-    let template = symbols.template("Unit").unwrap();
-    sim.step(&[spawn(template, 0, 1, 2)]).unwrap();
-    let requester = sim.entities().next().unwrap();
-    sim.step(&[order(requester, cell(5, 2))]).unwrap();
-    let fill: Vec<_> = (1..=3)
-        .flat_map(|y| {
-            (4..=6).filter_map(move |x| ((x, y) != (4, 2)).then_some(spawn(template, 1, x, y)))
-        })
-        .collect();
-    sim.step(&fill).unwrap();
-    advance_until_ready(&mut sim, requester, 160);
-    assert_eq!(sim.position(requester).unwrap().cell_floor(), cell(4, 2));
-    let stable = sim.position(requester);
-    for _ in 0..20 {
-        sim.step(&[]).unwrap();
-        assert_eq!(sim.position(requester), stable);
+    for depth in [0, 2] {
+        let configured = slow.replacen(
+            "[Pathfinding]\n",
+            &format!("[Pathfinding]\nScatterChainDepth={depth}\n"),
+            1,
+        );
+        let (mut sim, symbols) = fixture(&configured, map(9, 5, &[], &[]));
+        let template = symbols.template("Unit").unwrap();
+        sim.step(&[spawn(template, 0, 1, 2)]).unwrap();
+        let requester = sim.entities().next().unwrap();
+        sim.step(&[order(requester, cell(5, 2))]).unwrap();
+        let fill: Vec<_> = (1..=3)
+            .flat_map(|y| {
+                (4..=6).filter_map(move |x| ((x, y) != (4, 2)).then_some(spawn(template, 1, x, y)))
+            })
+            .collect();
+        sim.step(&fill).unwrap();
+        let entities: Vec<_> = sim.entities().collect();
+        let target_blocker = *entities
+            .iter()
+            .find(|&&id| sim.position(id).unwrap().cell_floor() == cell(5, 2))
+            .unwrap();
+        let mut awards = 0;
+        for _ in 0..160 {
+            let mut leases = Vec::new();
+            for &entity in &entities {
+                let debug = sim.debug_movement(entity).unwrap();
+                for lease in [debug.occupied, debug.reserved].into_iter().flatten() {
+                    assert_eq!(lease.surface, 0);
+                    assert_eq!(lease.subcell, None);
+                    assert!(
+                        !leases.contains(&lease.cell),
+                        "overlapping lease at {:?}",
+                        lease.cell
+                    );
+                    leases.push(lease.cell);
+                }
+            }
+            awards += sim.movement_work().yields_awarded;
+            if sim.movement_status(requester).unwrap().ready {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        let expected = if depth == 0 { cell(4, 2) } else { cell(5, 2) };
+        assert_eq!(sim.position(requester).unwrap().cell_floor(), expected);
         assert!(sim.movement_status(requester).unwrap().ready);
+        let requester_lease = sim.debug_movement(requester).unwrap().occupied.unwrap();
+        assert_eq!(requester_lease.cell, expected);
+        if depth == 0 {
+            assert_eq!(
+                sim.position(target_blocker).unwrap().cell_floor(),
+                cell(5, 2)
+            );
+            assert_eq!(awards, 0);
+        } else {
+            assert_ne!(
+                sim.position(target_blocker).unwrap().cell_floor(),
+                cell(5, 2)
+            );
+            assert!(awards > 0);
+            assert!(
+                entities
+                    .iter()
+                    .copied()
+                    .filter(|&id| id != requester)
+                    .any(|id| {
+                        let at = sim.position(id).unwrap().cell_floor();
+                        !(4..=6).contains(&at.x) || !(1..=3).contains(&at.y)
+                    }),
+                "a blocking ally must leave the filled neighborhood"
+            );
+        }
+        let stable = sim.position(requester);
+        for _ in 0..20 {
+            sim.step(&[]).unwrap();
+            assert_eq!(sim.position(requester), stable);
+            assert!(sim.movement_status(requester).unwrap().ready);
+        }
     }
 }
 

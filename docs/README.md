@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> **规则与回放格式** · **Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> **规则与回放格式** · **Rules V44 / State Hash V57 / Replay V57 / `.vrules` V2 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档以当前原生 INI、接口和格式为准；历史产物使用对应提交构建复验。[当前版本合同](../AGENTS.md#仿真与确定性)
 

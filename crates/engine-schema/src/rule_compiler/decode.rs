@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bounded decoding of the canonical V43 rule stream.
+//! Bounded decoding of the canonical V44 rule stream.
 use super::*;
 use crate::{CounterId, TagId, TemplateId};
 
@@ -90,7 +90,7 @@ impl<T: Decode> Decode for Vec<T> {
         if count > 1_000_000 {
             return Err("rule sequence limit");
         }
-        // Reject impossible counts before reserving; UiSlotDef has an empty V43 record.
+        // Reject impossible counts before reserving; UiSlotDef has an empty V44 record.
         let minimum = count
             .checked_mul(T::MIN_SIZE)
             .ok_or("sequence length overflow")?;

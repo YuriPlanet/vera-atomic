@@ -424,66 +424,7 @@ impl Sim {
                     let current = self.entities.positions[i];
                     let target =
                         arc.map_or_else(|| straight::center(to), |progress| progress.curve.start);
-                    let desired_facing = if !shared && current != target {
-                        straight::facing(current, target)
-                    } else {
-                        match (to.x - from.x, to.y - from.y) {
-                            (1, 0) => 0,
-                            (1, 1) => 8192,
-                            (0, 1) => 16384,
-                            (-1, 1) => 24576,
-                            (-1, 0) => 32768,
-                            (-1, -1) => 40960,
-                            (0, -1) => 49152,
-                            (1, -1) => 57344,
-                            (0, 0) => self.movement.anchors[i].as_ref().unwrap().facing,
-                            _ => unreachable!("path moves to a neighboring cell"),
-                        }
-                    };
-                    let facing = self.movement.anchors[i].as_ref().unwrap().facing;
-                    let (facing, moving, _) = kinematics::turn_and_speed(
-                        facing,
-                        desired_facing,
-                        locomotor.turn_rate,
-                        locomotor.move_while_turning_angle,
-                        speed,
-                        locomotor.corner_speed_factor,
-                    );
-                    let Some(speed) = moving.filter(|speed| *speed > 0) else {
-                        handoff::restore_stationary_speed(
-                            &mut self.movement,
-                            entity,
-                            previous_fraction,
-                            MotionAction::Turn(facing),
-                        );
-                        self.movement.deltas.push(MotionDelta {
-                            entity,
-                            action: MotionAction::Turn(facing),
-                        });
-                        continue;
-                    };
-                    residual_speed = speed;
-                    residual_prop_speed = prop_speed;
                     let reserve = unit.reserved().is_none() && !in_cell;
-                    let side_blocked = (self.rules.pathfinding.corner_mode
-                        == engine_schema::CornerMode::Strict
-                        && to.x != from.x
-                        && to.y != from.y)
-                        .then_some([
-                            CellCoord { x: to.x, y: from.y },
-                            CellCoord { x: from.x, y: to.y },
-                        ])
-                        .into_iter()
-                        .flatten()
-                        .find(|&side| {
-                            self.movement.reservations.occupied_node(
-                                &self.movement.occupancy,
-                                engine_map::SurfaceNode {
-                                    surface: placement.surface,
-                                    cell: side,
-                                },
-                            )
-                        });
                     let lease = if in_cell {
                         Some(placement)
                     } else if !reserve {
@@ -509,6 +450,103 @@ impl Sim {
                     } else {
                         None
                     };
+                    let diagonal = from.x != to.x && from.y != to.y;
+                    let mut early_probe = if shared && diagonal {
+                        lease
+                            .and_then(|lease| slot_center(lease, access.slots))
+                            .map(|target| {
+                                subcell_motion::loose_step(
+                                    self,
+                                    subcell_motion::DirectTravel {
+                                        entity,
+                                        from,
+                                        to,
+                                        current,
+                                        target,
+                                        speed,
+                                        locomotor: locomotor_id,
+                                        surface: placement.surface,
+                                    },
+                                )
+                            })
+                    } else {
+                        None
+                    };
+                    let facing_target = if shared
+                        && self.rules.pathfinding.corner_mode == engine_schema::CornerMode::Loose
+                        && (!diagonal
+                            || early_probe
+                                .as_ref()
+                                .is_some_and(|probe| probe.step.is_some()))
+                    {
+                        lease.and_then(|lease| slot_center(lease, access.slots))
+                    } else if !shared {
+                        Some(target)
+                    } else {
+                        None
+                    };
+                    let desired_facing =
+                        if let Some(target) = facing_target.filter(|p| *p != current) {
+                            straight::facing(current, target)
+                        } else {
+                            match (to.x - from.x, to.y - from.y) {
+                                (1, 0) => 0,
+                                (1, 1) => 8192,
+                                (0, 1) => 16384,
+                                (-1, 1) => 24576,
+                                (-1, 0) => 32768,
+                                (-1, -1) => 40960,
+                                (0, -1) => 49152,
+                                (1, -1) => 57344,
+                                (0, 0) => self.movement.anchors[i].as_ref().unwrap().facing,
+                                _ => unreachable!("path moves to a neighboring cell"),
+                            }
+                        };
+                    let facing = self.movement.anchors[i].as_ref().unwrap().facing;
+                    let unturned_speed = speed;
+                    let (facing, moving, _) = kinematics::turn_and_speed(
+                        facing,
+                        desired_facing,
+                        locomotor.turn_rate,
+                        locomotor.move_while_turning_angle,
+                        speed,
+                        locomotor.corner_speed_factor,
+                    );
+                    let Some(speed) = moving.filter(|speed| *speed > 0) else {
+                        subcell_motion::charge_direct(&mut self.movement, early_probe.take());
+                        handoff::restore_stationary_speed(
+                            &mut self.movement,
+                            entity,
+                            previous_fraction,
+                            MotionAction::Turn(facing),
+                        );
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::Turn(facing),
+                        });
+                        continue;
+                    };
+                    residual_speed = speed;
+                    residual_prop_speed = prop_speed;
+                    let side_blocked = (self.rules.pathfinding.corner_mode
+                        == engine_schema::CornerMode::Strict
+                        && to.x != from.x
+                        && to.y != from.y)
+                        .then_some([
+                            CellCoord { x: to.x, y: from.y },
+                            CellCoord { x: from.x, y: to.y },
+                        ])
+                        .into_iter()
+                        .flatten()
+                        .find(|&side| {
+                            self.movement.reservations.occupied_node(
+                                &self.movement.occupancy,
+                                engine_map::SurfaceNode {
+                                    surface: placement.surface,
+                                    cell: side,
+                                },
+                            )
+                        });
                     if reserve && side_blocked.is_none() && lease.is_none() {
                         let before = contact_budget;
                         match self.contact_candidates_node(entity, step.node, &mut contact_budget) {
@@ -557,25 +595,36 @@ impl Sim {
                         } else {
                             target
                         };
-                        let geometry = step_core::prepare_geometry(
-                            self,
-                            subcell_motion::DirectTravel {
-                                entity,
-                                from,
-                                to,
-                                current: self.entities.positions[i],
-                                target,
-                                speed,
-                                locomotor: locomotor_id,
-                                surface: placement.surface,
-                            },
-                            shared,
-                        );
+                        let travel = subcell_motion::DirectTravel {
+                            entity,
+                            from,
+                            to,
+                            current: self.entities.positions[i],
+                            target,
+                            speed,
+                            locomotor: locomotor_id,
+                            surface: placement.surface,
+                        };
+                        let geometry = if let Some(mut probe) = early_probe {
+                            if speed != unturned_speed {
+                                subcell_motion::resize_probe(self, travel, &mut probe);
+                            }
+                            step_core::prepare_geometry_with_probe(travel, shared, Some(probe))
+                        } else {
+                            step_core::prepare_geometry(self, travel, shared)
+                        };
                         let geometry = step_core::finish_geometry(&mut self.movement, geometry);
                         let position = geometry.position;
                         let arrived = geometry.arrived;
                         residual_spent = geometry.spent;
-                        if position.cell_floor() != from && position.cell_floor() != to {
+                        if position.cell_floor() != from
+                            && position.cell_floor() != to
+                            && geometry
+                                .direct
+                                .as_ref()
+                                .and_then(|step| step.side_lease)
+                                .is_none()
+                        {
                             continue;
                         }
                         if !reserve

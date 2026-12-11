@@ -20,6 +20,7 @@ impl Movement {
                 continue;
             };
             h.u8(1);
+            h.u64(unit.order_revision);
             hash_lease_option(h, unit.reserved());
             h.i64(unit.speed_fraction);
             h.u8(unit.entry_heading.unwrap_or(8));
@@ -119,7 +120,11 @@ impl Movement {
                     None => h.u8(0),
                 }
                 h.u8(order.forward_yield_used as u8);
-                h.u8(order.near_yield_used as u8);
+                h.u64(order.near_yielded.len() as u64);
+                for target in &order.near_yielded {
+                    h.u32(target.slot);
+                    h.u32(target.generation);
+                }
                 h.u64(order.index as u64);
                 h.u64(order.points.len() as u64);
                 for &cell in &order.points {
@@ -142,6 +147,42 @@ impl Movement {
                         h.u64(index as u64);
                         h.u32(coefficient.get());
                     }
+                }
+            }
+        }
+        h.u64(self.waiting_yields.len() as u64);
+        for wait in &self.waiting_yields {
+            h.u32(wait.entity.slot);
+            h.u32(wait.entity.generation);
+            h.u32(wait.requester.slot);
+            h.u32(wait.requester.generation);
+            hash_cell(h, wait.source.cell);
+            h.u32(u32::from(wait.source.surface.0));
+            hash_cell(h, wait.destination.cell);
+            h.u32(u32::from(wait.destination.surface.0));
+            hash_cell(h, wait.requester_source.cell);
+            h.u32(u32::from(wait.requester_source.surface.0));
+            h.u64(wait.requester_revision);
+            h.u8(wait.requester_kind as u8);
+            hash_cell(h, wait.requester_goal);
+            h.u64(wait.requester_index as u64);
+            h.u64(wait.requester_arrivals);
+            h.u64(wait.requester_cycles);
+            hash_cell(h, wait.requester_to.cell);
+            h.u32(u32::from(wait.requester_to.surface.0));
+            for predecessor in wait.predecessors {
+                if let Some(predecessor) = predecessor {
+                    h.u8(1);
+                    h.u32(predecessor.entity.slot);
+                    h.u32(predecessor.entity.generation);
+                    h.u64(predecessor.revision);
+                    h.i64(predecessor.position.x.to_bits());
+                    h.i64(predecessor.position.y.to_bits());
+                    h.u32(u32::from(predecessor.facing));
+                    h.i64(predecessor.speed_fraction);
+                    h.u8(predecessor.stalled);
+                } else {
+                    h.u8(0);
                 }
             }
         }
