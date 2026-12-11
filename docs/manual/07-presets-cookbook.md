@@ -1,6 +1,6 @@
 # 07 · 预设与纯 INI 机制配方
 
-> 适用于 Rules V43 / State Hash V56 / Replay V56 / `.vrules` V2。
+> 适用于 Rules V44 / State Hash V57 / Replay V57 / `.vrules` V2。
 
 引擎内置少量基础示范预设；Mod 作者也可用纯 INI 定义和调用自己的预设。预设在编译时展开成普通原子规则，不要求玩家编写源码。
 
@@ -210,7 +210,7 @@ Effects=Eff_AddCounter(OwnerHouse,TechUnlocked,1)
 
 **静态编译和运行时验收。** 示例的完整原稿为 [预设库 library.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/library.ini) 和 [Mod 规则 rules.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/rules.ini)，均为仓库原创示例。库公开 `PulseShot`、`SteadyDrive`、`SpawnMeter` 及其参数签名，以及 `Drive.Speed`、`Meter.Limit` 两个兼容键；Mod 在技能、运动器和实体节使用它们。库内模板、绑定及生成的内部逻辑名称不属于公开签名。
 
-[自动回归](../../crates/engine-client/tests/vrules_equivalence.rs)分别从明文库直接挂载 Mod、从磁盘读取 `PresetPack` 再挂载同一 Mod，以及从磁盘直接加载 `RuntimeRules`。两种地图布置各运行 500 帧，逐帧比较完整 `RenderFramePacket` 和 `state_hash`，并比较 V38 规则字节及指纹；用例还断言实体预设的计数器与出生事件、运动器移动、技能开火和伤害表现实际发生。额外的 `--strip-all` 等价路径使用已知数值 ID 启动，验证无符号运行。
+[自动回归](../../crates/engine-client/tests/vrules_equivalence.rs)分别从明文库直接挂载 Mod、从磁盘读取 `PresetPack` 再挂载同一 Mod，以及从磁盘直接加载 `RuntimeRules`。两种地图布置各运行 500 帧，逐帧比较完整 `RenderFramePacket` 和 `state_hash`，并比较当前规则（Rules V44 / `.vrules` V2）字节及指纹；用例还断言实体预设的计数器与出生事件、运动器移动、技能开火和伤害表现实际发生。额外的 `--strip-all` 等价路径使用已知数值 ID 启动，验证无符号运行。
 
 测试同时检查包内不含库源路径、注释或私有模板名，完全剥离的包不含规则节名称；作者缺失、越界和类型错误的参数诊断指向 Mod 中对应行。库模板中表达式引用私有生成名称时，使用示例中的 `@Private(...)`；Mod 中需要供外部配置引用的规则节使用 `@PublicBinding=yes` 发布名称。默认 `RuntimeRules` 保留已发布绑定；完全剥离后不再提供这些名称，依赖名称组装场景的入口需要默认模式。另有回归验证内置护盾 `Ensure=yes` 自动生成的 `StatusBar_Blue` 在三路加载后仍可由 `[Meter:StatusBar_Blue]` 绑定并显示实际计数。
 

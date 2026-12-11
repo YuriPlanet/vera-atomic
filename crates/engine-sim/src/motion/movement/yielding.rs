@@ -13,6 +13,9 @@ mod tests;
 mod surface_tests;
 
 pub(super) const MAX_YIELD_WORK: usize = 65_536;
+// A cell has at most five occupants. Leave room for an entire dispatch.
+const MAX_NEAR_HISTORY: usize = 32;
+const MAX_NEAR_BEFORE_DISPATCH: usize = MAX_NEAR_HISTORY - 5;
 
 pub(super) fn can_yield(unit: &Unit) -> bool {
     unit.orders.is_empty()
@@ -211,7 +214,17 @@ impl Sim {
                 continue;
             };
             eligible = true;
-            if distance > 1 || order.near_yield_used {
+            if order.near_yielded.len() > MAX_NEAR_BEFORE_DISPATCH {
+                continue;
+            }
+            if distance == 1
+                && self.rules.pathfinding.scatter_chain_depth > 0
+                && !order.near_yielded.contains(&blocker)
+            {
+                // Give a previously untried blocker one bounded chain attempt.
+                return false;
+            }
+            if distance > 1 || order.near_yielded.contains(&blocker) {
                 continue;
             }
             let heading_x = i64::from(target.x) - i64::from(current.x);
@@ -273,6 +286,7 @@ impl Sim {
             forbidden,
             None,
             None,
+            (&[], &mut Vec::new()),
         )
     }
 
@@ -309,9 +323,13 @@ impl Sim {
             let goal = unit.effective_path_goal(order.points[order.index]);
             let dx = (i64::from(from.cell.x) - i64::from(goal.x)).abs();
             let dy = (i64::from(from.cell.y) - i64::from(goal.y)).abs();
-            (dx.max(dy) == 1).then_some(order.near_yield_used)
+            (dx.max(dy) == 1).then(|| order.near_yielded.clone())
         });
-        if near == Some(true) {
+        // Bound the per-order history even if other units repeatedly enter the goal.
+        if near
+            .as_ref()
+            .is_some_and(|history| history.len() > MAX_NEAR_BEFORE_DISPATCH)
+        {
             return false;
         }
         let forward = self.movement.units.get(requester.slot).and_then(|unit| {
@@ -335,16 +353,43 @@ impl Sim {
                 near.is_none() && !order.forward_yield_used && blocked.cell != goal && cell != goal;
             Some((cell, permitted))
         });
-        let awarded = self.request_yield(requester, blocked, forbidden, Some(direction), forward);
-        if near.is_some() && awarded {
-            self.movement
+        let mut attempted = Vec::new();
+        let awarded = self.request_yield(
+            requester,
+            blocked,
+            forbidden,
+            Some(direction),
+            forward,
+            (near.as_deref().unwrap_or(&[]), &mut attempted),
+        );
+        if near.is_some() {
+            if awarded || self.movement.work.yield_modifier_budget_exhausted {
+                attempted.retain(|actor| {
+                    self.movement.units.get(actor.slot).is_some_and(|unit| {
+                        unit.orders.front().is_some_and(|order| {
+                            matches!(
+                                order.kind,
+                                OrderKind::YieldPending | OrderKind::YieldWaiting
+                            )
+                        })
+                    })
+                });
+            }
+            let order = self
+                .movement
                 .units
                 .get_mut(requester.slot)
                 .expect("requester has a move")
                 .orders
                 .front_mut()
-                .expect("requester has an order")
-                .near_yield_used = true;
+                .expect("requester has an order");
+            for actor in attempted {
+                if order.near_yielded.len() < MAX_NEAR_HISTORY
+                    && !order.near_yielded.contains(&actor)
+                {
+                    order.near_yielded.push(actor);
+                }
+            }
         }
         awarded
     }
@@ -356,7 +401,9 @@ impl Sim {
         forbidden: &[CellCoord],
         direction: Option<(i64, i64)>,
         forward: Option<(CellCoord, bool)>,
+        history: (&[SlotHandle], &mut Vec<SlotHandle>),
     ) -> bool {
+        let (excluded, attempted) = history;
         self.movement.work.yield_requests += 1;
         let mut awarded = false;
         for entity in self
@@ -364,6 +411,12 @@ impl Sim {
             .into_iter()
             .flatten()
         {
+            if excluded.contains(&entity) {
+                continue;
+            }
+            if self.yield_actor_eligible(requester, entity, blocked, false) {
+                attempted.push(entity);
+            }
             if self.try_yield_actor(
                 requester, entity, blocked, forbidden, direction, forward, false,
             ) {
@@ -373,10 +426,16 @@ impl Sim {
                 }
             }
         }
-        if awarded {
+        if awarded && !self.rules.pathfinding.scatter_all_subcells {
             return true;
         }
-        self.scatter_chain(requester, blocked, forbidden, direction)
+        while self.scatter_chain(requester, blocked, forbidden, direction, excluded) {
+            awarded = true;
+            if !self.rules.pathfinding.scatter_all_subcells {
+                break;
+            }
+        }
+        awarded
     }
 
     pub(super) fn yield_actor_eligible(
@@ -422,6 +481,30 @@ impl Sim {
         direction: Option<(i64, i64)>,
         forward: Option<(CellCoord, bool)>,
         allow_enemy: bool,
+    ) -> bool {
+        self.try_yield_actor_to(
+            requester,
+            entity,
+            blocked,
+            forbidden,
+            direction,
+            forward,
+            allow_enemy,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_yield_actor_to(
+        &mut self,
+        requester: SlotHandle,
+        entity: SlotHandle,
+        blocked: SurfaceNode,
+        forbidden: &[CellCoord],
+        direction: Option<(i64, i64)>,
+        forward: Option<(CellCoord, bool)>,
+        allow_enemy: bool,
+        exact: Option<CellCoord>,
     ) -> bool {
         if !self.yield_actor_eligible(requester, entity, blocked, allow_enemy) {
             return false;
@@ -486,6 +569,9 @@ impl Sim {
                 continue;
             };
             let cell = CellCoord { x, y };
+            if exact.is_some_and(|destination| destination != cell) {
+                continue;
+            }
             if forward.is_some_and(|(forward, _)| cell == forward) {
                 continue;
             }
@@ -595,7 +681,7 @@ impl Sim {
             kind: OrderKind::YieldPending,
             index: 0,
             forward_yield_used: false,
-            near_yield_used: false,
+            near_yielded: Vec::new(),
         });
         unit.set_reserved(Some(lease));
         self.movement.active.set(i, true);
@@ -621,6 +707,14 @@ impl Movement {
         let Some(unit) = self.units.get_mut(entity.slot) else {
             return false;
         };
+        if unit
+            .orders
+            .front()
+            .is_some_and(|order| order.kind == OrderKind::YieldWaiting)
+        {
+            unit.orders.pop_front();
+            return true;
+        }
         if !unit
             .orders
             .front()

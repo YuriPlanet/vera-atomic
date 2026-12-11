@@ -636,3 +636,39 @@ fn shp_load_checks_reachable_shapes_and_keeps_legitimate_blank_frames() {
         "{error}"
     );
 }
+
+#[test]
+fn skirmish_pack_infantry_he_uses_retail_die2_only() {
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let sources = engine_schema::RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let compiled = engine_schema::compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let text = std::fs::read_to_string(pack.join("visuals.ini")).unwrap();
+    let config =
+        VisualConfig::compile("visuals.ini", &text, &compiled.rules, &compiled.symbols).unwrap();
+    let warhead = |name| {
+        compiled
+            .symbols
+            .iter()
+            .find(|item| item.kind == engine_schema::RuleKind::Warhead && item.name == name)
+            .unwrap()
+            .id
+    };
+    for name in ["GI", "GI_Deployed", "E2", "ENGINEER"] {
+        let visual = config
+            .definition(compiled.symbols.template(name).unwrap().0)
+            .unwrap();
+        let he = visual.death_layout(Some(warhead("HE"))).unwrap();
+        assert_eq!(
+            (he.start, he.frames, he.ticks_per_frame),
+            (149, 15, 2),
+            "{name}"
+        );
+        for kind in ["AP", "FlakTWH", "Electric", "PrismWarhead"] {
+            assert_eq!(
+                visual.death_layout(Some(warhead(kind))),
+                visual.death_layout(None),
+                "{name} {kind}"
+            );
+        }
+    }
+}

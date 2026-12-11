@@ -191,39 +191,41 @@ fn crowded_gate(start_x: i32, closure: &str, budget: u16) -> (Sim, PathTask) {
 
 #[test]
 fn expensive_ally_detour_uses_remaining_budget_for_an_available_route() {
-    let (sim, task) = crowded_gate(18, "WriteOnce", 25);
-    let original = solve_with_budget(
-        &sim,
-        &task,
-        &mut SearchWorkspace::default(),
-        None,
-        task.job,
-        None,
-    );
-    assert_eq!(original.result, Err(SearchFailure::Budget));
-    let reserve = std::cell::Cell::new(0);
-    let initial = solve_with_budget(
-        &sim,
-        &task,
-        &mut SearchWorkspace::default(),
-        None,
-        task.job,
-        Some(&reserve),
-    );
-    assert_eq!(initial.result, Err(SearchFailure::Budget));
-    assert!(reserve.get() > 0);
+    for closure in ["WriteOnce", "ExpandOnce"] {
+        let (sim, task) = crowded_gate(18, closure, 25);
+        let original = solve_with_budget(
+            &sim,
+            &task,
+            &mut SearchWorkspace::default(),
+            None,
+            task.job,
+            None,
+        );
+        assert_eq!(original.result, Err(SearchFailure::Budget));
+        let reserve = std::cell::Cell::new(0);
+        let initial = solve_with_budget(
+            &sim,
+            &task,
+            &mut SearchWorkspace::default(),
+            None,
+            task.job,
+            Some(&reserve),
+        );
+        assert_eq!(initial.result, Err(SearchFailure::Budget));
+        assert!(reserve.get() > 0);
 
-    let result = solve(&sim, &task, &mut SearchWorkspace::default(), None);
-    assert_eq!(result.result, Ok(()));
-    assert_eq!(result.route.iter().last(), Some(&task.job.target));
-    assert!(
-        result
-            .route
-            .iter()
-            .any(|&point| point == CellCoord { x: 20, y: 17 })
-    );
-    assert!(result.remaining < task.job.remaining);
-    assert_eq!(result.job.urgency, 2);
+        let result = solve(&sim, &task, &mut SearchWorkspace::default(), None);
+        assert_eq!(result.result, Ok(()));
+        assert_eq!(result.route.iter().last(), Some(&task.job.target));
+        assert!(
+            result
+                .route
+                .iter()
+                .any(|&point| point == CellCoord { x: 20, y: 17 })
+        );
+        assert!(result.remaining < task.job.remaining);
+        assert_eq!(result.job.urgency, 2);
+    }
 }
 
 #[test]
@@ -282,26 +284,28 @@ fn exact_search_never_switches_to_the_ordinary_ally_cost() {
 
 #[test]
 fn disabling_or_using_the_full_budget_retains_the_original_search() {
-    for percentage in [0, 100] {
-        let (sim, task) = crowded_gate(18, "WriteOnce", percentage);
-        let original = solve_with_budget(
-            &sim,
-            &task,
-            &mut SearchWorkspace::default(),
-            None,
-            task.job,
-            None,
-        );
-        let result = solve(&sim, &task, &mut SearchWorkspace::default(), None);
-        assert_eq!(result.result, original.result, "{percentage}");
-        assert_eq!(result.remaining, original.remaining, "{percentage}");
-        assert_eq!(result.cost_checks, original.cost_checks, "{percentage}");
-        assert_eq!(result.astar_pops, original.astar_pops, "{percentage}");
-        assert_eq!(
-            result.route.iter().collect::<Vec<_>>(),
-            original.route.iter().collect::<Vec<_>>(),
-            "{percentage}"
-        );
+    for closure in ["WriteOnce", "ExpandOnce"] {
+        for percentage in [0, 100] {
+            let (sim, task) = crowded_gate(18, closure, percentage);
+            let original = solve_with_budget(
+                &sim,
+                &task,
+                &mut SearchWorkspace::default(),
+                None,
+                task.job,
+                None,
+            );
+            let result = solve(&sim, &task, &mut SearchWorkspace::default(), None);
+            assert_eq!(result.result, original.result, "{percentage}");
+            assert_eq!(result.remaining, original.remaining, "{percentage}");
+            assert_eq!(result.cost_checks, original.cost_checks, "{percentage}");
+            assert_eq!(result.astar_pops, original.astar_pops, "{percentage}");
+            assert_eq!(
+                result.route.iter().collect::<Vec<_>>(),
+                original.route.iter().collect::<Vec<_>>(),
+                "{percentage}"
+            );
+        }
     }
 }
 

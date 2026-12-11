@@ -11,7 +11,7 @@ pub(in crate::motion::movement) fn solve(
     snapshot: Option<&crate::threat::ThreatSnapshot>,
 ) -> PathResult {
     let job = task.job;
-    if sim.rules.pathfinding.search_closure != engine_schema::SearchClosure::WriteOnce
+    if sim.rules.pathfinding.search_closure == engine_schema::SearchClosure::Exact
         || job.urgency != 2
         || job.projected.is_err()
         || job.direct

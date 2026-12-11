@@ -48,6 +48,7 @@ pub(super) struct DirectStep {
     pub position: Position,
     pub arrived: bool,
     pub transit: Option<engine_map::SurfaceNode>,
+    pub side_lease: Option<CellLease>,
 }
 
 #[derive(Default)]
@@ -69,18 +70,13 @@ pub(super) struct DirectTravel {
 }
 
 /// Use a direct shared-slot segment only when every crossed cell and edge is
-/// currently admissible and the frame ends in one of the two leased cells.
+/// currently admissible. A frame ending in a side cell takes a real lease.
 pub(super) fn loose_step(sim: &Sim, travel: DirectTravel) -> DirectProbe {
     if sim.rules.pathfinding.corner_mode != engine_schema::CornerMode::Loose
         || travel.surface.0 != 0
         || travel.from.x == travel.to.x
         || travel.from.y == travel.to.y
     {
-        return DirectProbe::default();
-    }
-    let (position, arrived) = straight::step(travel.current, travel.target, travel.speed);
-    let destination = position.cell_floor();
-    if destination != travel.from && destination != travel.to {
         return DirectProbe::default();
     }
     let Some(map) = sim.map.as_ref() else {
@@ -134,19 +130,57 @@ pub(super) fn loose_step(sim: &Sim, travel: DirectTravel) -> DirectProbe {
         }
         true
     });
-    let mut crossed = false;
-    let complete = direct
-        && straight::trace(travel.current, position, &mut 2, |_, to| {
-            crossed |= crossed_side.is_some_and(|side| side.cell == to);
-            true
-        });
     DirectProbe {
-        step: complete.then_some(DirectStep {
-            position,
-            arrived,
-            transit: crossed.then_some(crossed_side).flatten(),
-        }),
+        step: direct
+            .then(|| validated_step(sim, travel, crossed_side))
+            .flatten(),
         passage_work: initial_passage - passage_remaining,
+    }
+}
+
+/// Select the endpoint and its lease along an already validated ray.
+fn validated_step(
+    sim: &Sim,
+    travel: DirectTravel,
+    side: Option<engine_map::SurfaceNode>,
+) -> Option<DirectStep> {
+    let (position, arrived) = straight::step(travel.current, travel.target, travel.speed);
+    let destination = position.cell_floor();
+    let mut crossed = false;
+    let complete = straight::trace(travel.current, position, &mut 2, |_, to| {
+        crossed |= side.is_some_and(|side| side.cell == to);
+        true
+    });
+    let side_lease = if destination != travel.from && destination != travel.to {
+        side.filter(|side| side.cell == destination)
+            .and_then(|side| {
+                sim.movement.reservations.select_lease_node(
+                    &sim.movement.occupancy,
+                    side,
+                    sim.ground_access(travel.entity),
+                    travel.entity,
+                    None,
+                )
+            })
+    } else {
+        None
+    };
+    if !complete || (destination != travel.from && destination != travel.to && side_lease.is_none())
+    {
+        return None;
+    }
+    Some(DirectStep {
+        position,
+        arrived,
+        transit: crossed.then_some(side).flatten(),
+        side_lease,
+    })
+}
+
+/// Reuse the validated ray if turning reduced the distance for this frame.
+pub(super) fn resize_probe(sim: &Sim, travel: DirectTravel, probe: &mut DirectProbe) {
+    if let Some(step) = probe.step.as_ref() {
+        probe.step = validated_step(sim, travel, step.transit);
     }
 }
 
@@ -164,6 +198,7 @@ pub(super) fn charge_direct(
 
 pub(super) fn stage_direct(movement: &mut Movement, direct: Option<DirectStep>) {
     if let Some(direct) = direct
+        && direct.side_lease.is_none()
         && let Some(transit) = direct.transit
     {
         movement

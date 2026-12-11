@@ -121,11 +121,45 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
         }
-        for name in ["GrizzlyShell", "RhinoShell", "IFVMissile"] {
+        assert!(!config.has_state_tints(), "{theater}");
+        for name in ["HTNK", "NACNST", "GAWEAP", "NAWEAP"] {
+            assert_eq!(
+                config
+                    .emitters(compiled.symbols.template(name).unwrap().0)
+                    .len(),
+                1,
+                "{theater} {name}"
+            );
+        }
+        for name in ["GTNK", "FV", "HTK", "GAPOWR", "TESLA"] {
+            assert!(
+                config
+                    .emitters(compiled.symbols.template(name).unwrap().0)
+                    .is_empty(),
+                "{theater} {name}"
+            );
+        }
+        for name in [
+            "GrizzlyShell",
+            "RhinoShell",
+            "FlakGroundShell",
+            "FlakAirShell",
+            "IFVMissile",
+        ] {
             let template = compiled.symbols.template(name).unwrap();
             let visual = config.definition(template.0).unwrap();
-            assert_eq!(visual.impact_shake, 1, "{theater} {name}");
+            assert_eq!(visual.impact_shake, 0, "{theater} {name}");
+            assert!(visual.light.is_none(), "{theater} {name}");
             assert!(visual.flash.is_none(), "{theater} {name}");
+            assert_eq!(
+                visual.trail.is_some(),
+                name == "IFVMissile",
+                "{theater} {name}"
+            );
+            if let Some(trail) = visual.trail {
+                assert_eq!(trail.color, [216, 216, 255]);
+                assert_eq!(trail.width, 1);
+            }
         }
     }
 }

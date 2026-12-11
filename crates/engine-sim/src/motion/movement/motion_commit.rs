@@ -62,7 +62,12 @@ impl Sim {
                     .flatten()
                     .any(|other| {
                         other != entity
-                            && self.movement.active.contains(other.slot as usize)
+                            && (self.movement.active.contains(other.slot as usize)
+                                || self.movement.units.get(other.slot).is_some_and(|unit| {
+                                    unit.orders
+                                        .front()
+                                        .is_some_and(|order| order.kind == OrderKind::YieldWaiting)
+                                }))
                             && self.owner_slot(other).is_some_and(|owner| {
                                 self.house_setup[house.0 as usize].alliance
                                     == self.house_setup[owner.0 as usize].alliance
@@ -461,6 +466,7 @@ impl Sim {
             MotionAction::Travel {
                 to,
                 lease,
+                side_lease,
                 position,
                 facing,
                 reserve,
@@ -477,6 +483,16 @@ impl Sim {
                         assert!(movement.occupancy.occupy_lease(entity, access, lease));
                     }
                     unit.set_reserved(Some(lease));
+                }
+                if let Some(side) = side_lease {
+                    assert!(exclusive && position.cell_floor() == side.cell);
+                    assert!(movement.occupancy.occupy_lease(entity, access, side));
+                    assert!(
+                        movement
+                            .occupancy
+                            .release_lease(entity, anchor.placement.expect("ground lease"),)
+                    );
+                    anchor.placement = Some(side);
                 }
                 anchor.facing = facing;
                 if position.cell_floor() == to && anchor.placement.expect("ground lease") != lease {
@@ -591,7 +607,7 @@ impl Sim {
                 kind: OrderKind::ForceHold,
                 index: 0,
                 forward_yield_used: false,
-                near_yield_used: false,
+                near_yielded: Vec::new(),
             });
             movement.active.set(i, false);
         } else if unit.orders.is_empty() {

@@ -627,4 +627,41 @@ mod tests {
             .unwrap();
         assert_eq!(path, first);
     }
+
+    #[test]
+    fn expand_once_avoids_a_costly_cell_and_reuses_the_search_workspace() {
+        let map = flat(3);
+        for turn_cost in [0, 10] {
+            let ini = format!("[Pathfinding]\nSearchClosure=ExpandOnce\nTurnCost={turn_cost}\n");
+            let rules = engine_schema::compile_ini("expand-once.ini", &ini).unwrap();
+            let profile = SearchProfile {
+                surfaces: 1,
+                nav_clearance: 1,
+                corner_mode: engine_schema::CornerMode::Strict,
+                speed_by_land: &[1; 9],
+            };
+            let mut search = SearchWorkspace::default();
+            let mut first = None;
+            for _ in 0..2 {
+                let mut path = VecDeque::new();
+                let mut budget = 1000;
+                search
+                    .find_weighted_path_in(
+                        &map,
+                        (cell(-2, 0), cell(2, 0), None),
+                        (&profile, &rules.rules.pathfinding),
+                        |point, _, _| Ok(Some((if point == cell(0, 0) { 100_000 } else { 0 }, 0))),
+                        &mut budget,
+                        &mut path,
+                    )
+                    .unwrap();
+                assert_eq!(path.back(), Some(&cell(2, 0)));
+                assert!(!path.contains(&cell(0, 0)));
+                if let Some(previous) = &first {
+                    assert_eq!(&path, previous);
+                }
+                first = Some(path);
+            }
+        }
+    }
 }

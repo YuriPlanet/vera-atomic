@@ -487,7 +487,14 @@ impl Sim {
             {
                 return;
             }
-            if destination != from && destination != to {
+            if destination != from
+                && destination != to
+                && geometry
+                    .direct
+                    .as_ref()
+                    .and_then(|step| step.side_lease)
+                    .is_none()
+            {
                 return;
             }
             step_core::stage_travel(

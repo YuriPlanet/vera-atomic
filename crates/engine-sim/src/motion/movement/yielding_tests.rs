@@ -138,6 +138,20 @@ fn near_goal_scatters_shared_occupants_in_one_dispatch_per_order() {
         cell: goal,
     };
     let forbidden = [origin, goal];
+    sim.movement.work.yield_candidate_checks = MAX_YIELD_WORK;
+    assert!(!sim.request_directional_yield(handle, from, to, to, &forbidden));
+    assert!(
+        sim.movement
+            .units
+            .get(handle.slot)
+            .unwrap()
+            .orders
+            .front()
+            .unwrap()
+            .near_yielded
+            .is_empty()
+    );
+    sim.movement.work = MovementWork::default();
     assert!(sim.request_directional_yield(handle, from, to, to, &forbidden));
     assert!(!sim.request_directional_yield(handle, from, to, to, &forbidden));
     assert_eq!(sim.movement.work.yields_awarded, 2);
@@ -149,6 +163,28 @@ fn near_goal_scatters_shared_occupants_in_one_dispatch_per_order() {
             .orders
             .front()
             .unwrap()
-            .near_yield_used
+            .near_yielded
+            .len()
+            == 2
     );
+    // A later occupant is a distinct target, while the previous two must not
+    // be repeatedly kicked by this order even if their yields are cancelled.
+    let old: Vec<_> = sim
+        .actual_ground_occupants(goal)
+        .into_iter()
+        .flatten()
+        .collect();
+    for ally in old {
+        sim.movement.cancel_pending_yield(ally);
+    }
+    sim.movement.active.set(handle.slot as usize, false);
+    sim.step(&[Command::Spawn {
+        template: ally,
+        house: HouseId(0),
+        position: Position::at_cell_center(goal),
+    }])
+    .unwrap();
+    sim.movement.active.set(handle.slot as usize, true);
+    assert!(sim.request_directional_yield(handle, from, to, to, &forbidden));
+    assert_eq!(sim.movement.work.yields_awarded, 1);
 }

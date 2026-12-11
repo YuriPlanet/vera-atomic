@@ -34,6 +34,7 @@ pub enum SearchClosure {
     #[default]
     WriteOnce,
     Exact,
+    ExpandOnce,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PathSmoothing {
@@ -64,7 +65,7 @@ parse_policy!(BlockedGoal { "Adjacent" => BlockedGoal::Adjacent, "Fail" => Block
 parse_policy!(UnreachableGoal { "Stop" => UnreachableGoal::Stop, "Project" => UnreachableGoal::Project });
 parse_policy!(CornerMode { "Loose" => CornerMode::Loose, "TerrainOnly" => CornerMode::TerrainOnly, "Strict" => CornerMode::Strict });
 parse_policy!(Heuristic { "Euclidean" => Heuristic::Euclidean, "Octile" => Heuristic::Octile });
-parse_policy!(SearchClosure { "WriteOnce" => SearchClosure::WriteOnce, "Exact" => SearchClosure::Exact });
+parse_policy!(SearchClosure { "WriteOnce" => SearchClosure::WriteOnce, "Exact" => SearchClosure::Exact, "ExpandOnce" => SearchClosure::ExpandOnce });
 parse_policy!(PathSmoothing { "Octile" => PathSmoothing::Octile, "DirectRay" => PathSmoothing::DirectRay });
 parse_policy!(GroupFormation { "Gather" => GroupFormation::Gather, "PreserveOffset" => GroupFormation::PreserveOffset });
 

@@ -12,6 +12,7 @@ pub(super) struct Visit<S> {
     pub cost: u64,
     pub parent: Option<S>,
     pub via_link: bool,
+    pub expanded: bool,
 }
 
 impl<S> Default for Visit<S> {
@@ -21,6 +22,7 @@ impl<S> Default for Visit<S> {
             cost: 0,
             parent: None,
             via_link: false,
+            expanded: false,
         }
     }
 }
@@ -79,7 +81,28 @@ impl<S> DirectionalVisits<S> {
     }
 }
 
-pub(super) type Open<S> = BinaryHeap<Reverse<(u64, u64, u8, u64, S, u64)>>;
+type Node<S> = Reverse<(u64, u64, u8, u64, S, u64)>;
+pub(super) type Open<S> = BinaryHeap<Node<S>>;
+
+// Hold the best generated child outside the heap, preserving the complete
+// existing ordering key when choosing between it and the heap root.
+fn offer<S: Ord>(held: &mut Option<Node<S>>, open: &mut Open<S>, node: Node<S>) {
+    match held {
+        Some(best) if node > *best => open.push(std::mem::replace(best, node)),
+        Some(_) => open.push(node),
+        None => *held = Some(node),
+    }
+}
+
+fn next<S: Ord>(held: &mut Option<Node<S>>, open: &mut Open<S>) -> Option<Node<S>> {
+    match held.take() {
+        Some(best) => match open.peek_mut() {
+            Some(mut root) if *root >= best => Some(std::mem::replace(&mut *root, best)),
+            _ => Some(best),
+        },
+        None => open.pop(),
+    }
+}
 
 pub(super) struct Edge<S> {
     pub state: S,
@@ -114,24 +137,32 @@ pub(super) fn run<G: Graph>(
     mut emit: impl FnMut(G::State, bool),
 ) -> Result<(), SearchFailure> {
     let stamp = graph.stamp();
-    let write_once = graph.search_closure() == engine_schema::SearchClosure::WriteOnce;
+    let closure = graph.search_closure();
     *graph.visit(start) = Visit {
         stamp,
         cost: 0,
         parent: None,
         via_link: false,
+        expanded: false,
     };
     let h = graph.heuristic(start);
     open.push(Reverse((h, h, 0, 0, start, 0)));
     let mut sequence = 0_u64;
-    while !open.is_empty() {
+    let mut held = None;
+    while held.is_some() || !open.is_empty() {
         *remaining = remaining.checked_sub(1).ok_or(SearchFailure::Budget)?;
-        let Reverse((_, _, _, _, state, cost)) = open.pop().expect("nonempty heap");
+        let Reverse((_, _, _, _, state, cost)) = next(&mut held, open).expect("nonempty open set");
         graph.popped();
-        let visit = *graph.visit(state);
-        if visit.stamp != stamp || visit.cost != cost {
-            continue;
-        }
+        let visit = {
+            let visit = graph.visit(state);
+            if visit.stamp != stamp || visit.cost != cost {
+                continue;
+            }
+            if closure == engine_schema::SearchClosure::ExpandOnce {
+                visit.expanded = true;
+            }
+            *visit
+        };
         if graph.goal(state) {
             let mut cursor = state;
             while let Some(parent) = graph.visit(cursor).parent {
@@ -145,7 +176,11 @@ pub(super) fn run<G: Graph>(
         for edge in edges.drain(..) {
             let next_cost = cost.saturating_add(edge.cost);
             let next_visit = graph.visit(edge.state);
-            if next_visit.stamp == stamp && (write_once || next_cost >= next_visit.cost) {
+            if next_visit.stamp == stamp
+                && (closure == engine_schema::SearchClosure::WriteOnce
+                    || (closure == engine_schema::SearchClosure::ExpandOnce && next_visit.expanded)
+                    || next_cost >= next_visit.cost)
+            {
                 continue;
             }
             *next_visit = Visit {
@@ -153,17 +188,22 @@ pub(super) fn run<G: Graph>(
                 cost: next_cost,
                 parent: Some(state),
                 via_link: edge.via_link,
+                expanded: false,
             };
             let h = graph.heuristic(edge.state);
-            sequence += 1;
-            open.push(Reverse((
-                next_cost.saturating_add(h),
-                h,
-                edge.direction_bias,
-                sequence,
-                edge.state,
-                next_cost,
-            )));
+            sequence = sequence.checked_add(1).ok_or(SearchFailure::Budget)?;
+            offer(
+                &mut held,
+                open,
+                Reverse((
+                    next_cost.saturating_add(h),
+                    h,
+                    edge.direction_bias,
+                    sequence,
+                    edge.state,
+                    next_cost,
+                )),
+            );
         }
     }
     Err(SearchFailure::NoPath)

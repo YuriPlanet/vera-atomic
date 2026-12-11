@@ -10,8 +10,8 @@ fn hash(bytes: &[u8]) -> u64 {
 }
 
 #[test]
-fn default_navigation_has_exact_v43_bytes() {
-    let mut expected = vec![0x56, 0x41, 0, 43];
+fn default_navigation_has_exact_v44_bytes() {
+    let mut expected = vec![0x56, 0x41, 0, 44];
     expected.extend_from_slice(&[0; 28 * 4]);
     expected.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
     expected.extend_from_slice(&0_u32.to_le_bytes());
@@ -308,7 +308,7 @@ fn unrelated_navigation_settings_do_not_activate_dormant_threat_sources() {
 #[test]
 fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
     let rules = compile_ini("surfaces", "[SurfaceSpan:Bridge]\nSurfaceId=7\nFrom=1,2\nTo=3,4\nHeight=6\nLandType=Road\n[SurfaceLink:Entry]\nFrom=0,2,0\nTo=1,2,7\nEntryDirections=E,SE\n").unwrap().rules;
-    let mut bytes = vec![0x56, 0x41, 0, 43];
+    let mut bytes = vec![0x56, 0x41, 0, 44];
     bytes.extend_from_slice(&[0; 28 * 4]);
     bytes.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
     bytes.extend_from_slice(&0_u32.to_le_bytes());

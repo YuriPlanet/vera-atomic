@@ -153,7 +153,7 @@ struct Order {
     kind: OrderKind,
     index: usize,
     forward_yield_used: bool,
-    near_yield_used: bool,
+    near_yielded: Vec<SlotHandle>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -166,6 +166,7 @@ enum OrderKind {
     Guard = 5,
     Stopping = 6,
     ForceHold = 7,
+    YieldWaiting = 8,
 }
 #[derive(Default)]
 struct Anchor {
@@ -202,6 +203,7 @@ struct Unit {
     chase_attempt: u8,
     force_movement: bool,
     guard_retry_at: Option<u64>,
+    order_revision: u64,
 }
 impl Unit {
     fn reserved_cell(&self) -> Option<CellCoord> {
@@ -237,6 +239,34 @@ pub(crate) struct Movement {
     deltas: Vec<MotionDelta>,
     contact_seen: Vec<Option<(u64, u32)>>,
     contact_track: contact::ContactTrack,
+    waiting_yields: Vec<WaitingYield>,
+}
+
+#[derive(Clone, Copy)]
+struct WaitingYield {
+    entity: SlotHandle,
+    requester: SlotHandle,
+    source: engine_map::SurfaceNode,
+    destination: engine_map::SurfaceNode,
+    requester_source: engine_map::SurfaceNode,
+    requester_revision: u64,
+    requester_kind: OrderKind,
+    requester_goal: CellCoord,
+    requester_index: usize,
+    requester_arrivals: u64,
+    requester_cycles: u64,
+    requester_to: engine_map::SurfaceNode,
+    predecessors: [Option<YieldPredecessor>; 5],
+}
+
+#[derive(Clone, Copy)]
+struct YieldPredecessor {
+    entity: SlotHandle,
+    revision: u64,
+    position: Position,
+    facing: u16,
+    speed_fraction: i64,
+    stalled: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -290,6 +320,7 @@ enum MotionAction {
     Travel {
         to: CellCoord,
         lease: CellLease,
+        side_lease: Option<CellLease>,
         position: Position,
         facing: u16,
         reserve: bool,

@@ -46,7 +46,7 @@ fn assert_round_trip(name: &str, text: &str) {
         assert_eq!(
             original.rules.to_bytes(),
             loaded.rules.to_bytes(),
-            "{name}: V43 bytes"
+            "{name}: V44 bytes"
         );
         assert_eq!(
             original.rules.fingerprint(),
@@ -298,8 +298,8 @@ fn reseal(bytes: &mut [u8]) {
 fn resealed_old_rules_version_is_rejected() {
     let compiled = compile_ini("ground", "[Locomotor:G]\nMode=Ground\n").unwrap();
     let mut bytes = export_runtime_rules(&compiled, StripMode::All).unwrap();
-    assert_eq!(&bytes[64..68], &[0x56, 0x41, 0, 43]);
-    bytes[67] = 41;
+    assert_eq!(&bytes[64..68], &[0x56, 0x41, 0, 44]);
+    bytes[67] = 43;
     reseal(&mut bytes);
     assert!(read_runtime_rules(&bytes).is_err());
 }

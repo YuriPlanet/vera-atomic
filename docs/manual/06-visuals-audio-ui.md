@@ -39,12 +39,15 @@ Remap=House
 | 节 / 字段 | 说明 |
 | :--- | :--- |
 | `[House:0..31]` | `Colors`：16 个十六进制 RGB 色阶，用于单位重映射与小地图阵营代表色（省略使用内置 32 色表） |
-| `[Visual:模板]` | `Kind=VXL \| SHP`、`Image`、`Palette`（须匹配战区色盘，如 `NEWURBAN` 用 `unitubn.pal`）、`HVA`、`VPL`（VXL 必填 HVA，可选 VPL 法线表）、`Anchor=x,y`、`Remap=House \| None`、`Optional=yes`（主 SHP 缺失资产时允许跳过）、`Shadow=yes`（SHP 偶数帧后半段阴影）、`DepthMode=Vertical \| Flat \| Ground \| Building`（建筑结合 `BUILDNGZ.SHA` 与可选 `ZShapePointMove`） |
-| `[Layer:模板:部件]` | 配置附加视觉层、`Facing=Body \| Turret`、`Order`（主图前后）、`Pickable=yes \| no` 与 `Recoil` 炮管后坐。建筑动画可为同一槽配置多个状态候选。 |
+| `[Visual:模板]` / `[OptionalVisual:模板]` | `Kind=VXL \| SHP`、`Image`、`Palette`（可用 `{ext}` / `{theater}` 占位符匹配战区，如 `unit{ext}.pal`）、`HVA`、`VPL`（VXL 必填 HVA，可选 VPL 法线表）、`Anchor=x,y`、`Remap=House \| None`、`Alpha`（`0..1` 或 `0%..100%`）、`Optional=yes`（`[OptionalVisual:*]` 允许规则中缺少对应模板时跳过；`Optional=yes` 允许缺少素材时跳过）、`Shadow=yes`（SHP 偶数帧后半段阴影）、`DepthMode=Vertical \| Flat \| Ground \| Building`（建筑结合 `BUILDNGZ.SHA` 与可选 `ZShapePointMove`）、`Pickable=yes \| no`（默认 `yes`）、`PickThrough=yes \| no`（默认 `no`）、`PendingBlueprint=Show \| Hide`（默认 `Show`；设为 `Hide` 时隐藏待放蓝图实体并仅在放置模式下由客户端在光标处渲染 0.5 透明度、不可选中、绕过黑幕涂黑的半透明预览；合法原色、占地非法红染） |
+| `[Layer:模板:部件]` | 配置附加视觉层、`Facing=Body \| Turret`、`Order=Behind \| Above`、`Pickable=yes \| no`、`DepthOffset=±256`（相对主件 `DepthBias` 偏移，与直接指定 `DepthBias` 互斥）、`Blueprint=Show \| Hide`（默认 `Hide`）、`Recoil.Distance`（`1..=256`，默认 `24`）/`Recoil.Ticks`（`1..=256`，默认 `3`）。建筑动画可为同一槽配置多个状态候选（每模板最多 64 层，不接受 `Alpha`、`FireFLH`、`FireBeam`、`PendingBlueprint`、`InfDeath`、`Particle`、`Smudge`）。 |
+| `Connectivity.*` | 仅限单格接地主 SHP 视觉的围墙自动拼段：`Connectivity.Group`（组名，必填后两键才可用）、`Connectivity.DamageStages`（默认 `1`）、`Connectivity.Start`（默认 `0`）。 |
 | `[Sequence:名]` | 步兵/SHP 帧布局 `Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`。配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`。主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画。 |
-| 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=1..4`（重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
+| 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=0..=4`（默认 `0`，重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
 | 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。`TurretReturnDelayFrames` 为逻辑帧数（`u16`），`TurretReturnRate` 为每帧朝向量（`0..=32768`，一圈为 65536）。四项缺省为 `0`，摇晃强度与炮塔归位速度分别决定是否开启。 |
-| 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
+| 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunched`、`ProjectileArrived`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`——注意 `audio.ini` 的 `[Cue:*]` 对应写法为 `ProjectileLaunch` / `ProjectileArrival`；数量 1..16、寿命 1..600、速度 1..256） |
+| `[Meter:UiSlot名]` | 将 `[UiSlot:名]` 的世界空间血条/计量条颜色覆盖为 `Color=Blue \| Red \| Green \| Yellow \| White` |
+| `[ResourceVisual:资源]` | 瓦片矿石视觉：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode=Flat \| Ground \| Vertical`、`DepthBias`（默认 `12`）、`Shadow=yes \| no` |
 | `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡战斗光 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`/`Intensity`（百分比，0–200，默认 25），与地形和实体共享光照网格；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
 
 `[Visual:名]` 可选 `Flash.Trigger`、`Flash.Color`（RGB 十六进制）、`Flash.Ticks`（1–120）和 `Flash.Strength`（1–100 百分比），在可见事件位置触发战术视野闪光，底色随时间衰减。可选 `Flash.PulseColor` 启用一次额外的高光脉冲：`Flash.PulseAt` 为起始帧（默认 0）、`Flash.PulseTicks` 为脉冲帧数（默认 1）、`Flash.PulseStrength` 为百分比（默认 100），起始帧与帧数之和不得超过 `Flash.Ticks`。例如暖色底光配 `Flash.PulseColor=FFFFFF` 会在首帧先闪白；蓝色底光配 `Flash.PulseAt=2` 可在第三帧闪亮。可选 `Trail.Color`、`Trail.Ticks`（1–120）、`Trail.Width`（1–16）和 `Trail.Spacing`（1–1024 leptons）为该实体的运动轨迹配置渐淡线条。两组键均缺省关闭；轨迹与战斗光受观察者视野约束。这些是客户端表现配置，不改变仿真。
@@ -60,7 +63,7 @@ Remap=House
 ### 地表动画与痕迹
 
 - `[TerrainAnimation]` 的 `WaterCycleStart` 和 `WaterCycleEnd` 是包含端点的 `0..=255` 色板索引，`WaterCycleTicks` 是正整数，每一步以标称 15 Hz 的客户端时钟计数。省略该节时水面静止。只有带 Water TMP 索引的瓦片参与轮转，保持同一地形绘制批次。
-- `[SmudgeVisual:名称]` 的 `Images` 按从浅到深列出 1 至 16 个 SHP 文件，每个文件使用第 0 帧。用 `Palette` 指定色板，`Anchor=x,y` 指定画布锚点，文件名可用 `{ext}`。在 `[Visual:模板]` 用 `Smudge.Art=名称` 共享图库，用 `Smudge.Trigger` 与 `Smudge.Ticks` 指定事件与寿命，`Smudge.Width`、`Smudge.Height` 各取 `1..=8` 格。相同图库的同格后续事件推进阶段，最后一阶段封顶。未绑定或缺少所需素材时沿用纯色痕迹。
+- `[SmudgeVisual:名称]` 的 `Images` 按从浅到深列出 1 至 16 个 SHP 文件，每个文件使用第 0 帧。用 `Palette` 指定色板，`Anchor=x,y` 指定画布锚点，文件名可用 `{ext}` / `{theater}`。在 `[Visual:模板]` 用 `Smudge.Art=名称` 共享图库，用 `Smudge.Trigger` 与 `Smudge.Ticks` 指定事件与寿命，`Smudge.Width`、`Smudge.Height` 各取 `1..=8` 格；无可用图库时的纯色回退痕迹还可用 `Smudge.Radius`（`1..=125` leptons，默认 `36`）与 `Smudge.Color`（RGB 十六进制，默认 `282018`）。相同图库的同格后续事件推进阶段，最后一阶段封顶。未绑定或缺少所需素材时沿用纯色痕迹。
 - 遭遇战包实际编译原稿开启 `240..=246` 色位循环，并绑定 AP、HE、FlakTWH 弹体到达及建筑、载具销毁的 SHP 痕迹。局部贴地深度和迷雾仍按地图格处理。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 
 ### 地图覆盖物
@@ -79,7 +82,7 @@ Remap=House
 
 - VXL 内部仍用体素深度光栅化。世界深度默认用 `DepthMode=Vertical` 的底部扫描线，每向上三行递减一个深度单位。同一移动实体的主件和附着件以主件真实底边为共同参考。SHP 的 `DepthMode=Vertical` 使用同一规则。`DepthBias` 在 VXL 和 SHP 上均可设置。
 - 地形、建筑和静态覆盖物写入硬件深度。具移动定义的精灵只测深度，按实体世界 Y 和同实体的层序绘制，附件继承主体的深度写入行为。CPU 拾取沿用相同顺序与深度。
-- 地面移动型主视觉可用 `SlopeDepthBias`、`CliffDepthBias` 和 `CliffDepthHeight` 微调坡面与崖脚的测试深度。默认分别为 `1`、`1` 和 `4`。崖脚检测沿东南方向检查第一、第二格的高度差。
+- 地面移动型主视觉可用 `SlopeDepthBias`、`CliffDepthBias`（`-256..=256`，默认 `1`）和 `CliffDepthHeight`（`1..=32767`，默认 `4`）微调坡面与崖脚的测试深度（`[Layer:*]` 未单独覆写时继承主视觉）。崖脚检测沿东南方向检查第一、第二格的高度差。
 - `[ResourceVisual:*]` 的 `DepthBias` 缺省为 `12`；遭遇战包对 `OreField` 与 `GemField` 显式设为 `0`，避免矿石挡住同格移动单位。素材包作者可按各自图片的锚点和深度选择其值。
 
 ### 战争迷雾、建筑残影与雷达
@@ -120,7 +123,7 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
 
 ### 素材发现与步兵动作
 
-- 在 `[VisualAssets]` 用 `SelectedProfile` 选择本文件中的 `[AssetProfile:名称]`。按需声明 `Extension`、`Second` 和 `FallbackSecond`。SHP 视觉可用 `ImageDiscovery=Extension`、`Letters` 或 `Both` 依次尝试特化名、已配置的备用第二字符及原始 `Image`，第一个存在的素材负责加载和报错。省略 `ImageDiscovery` 时直接使用 `Image`。
+- 在 `[VisualAssets]` 用 `SelectedProfile=名称 | Auto` 选择 `[AssetProfile:名称]`（或由客户端按地图战区自动选择），可选 `FallbackProfile` 指定回退档案；`[AssetProfile:名称]` 按需声明 `Extension`、`Second` 和 `FallbackSecond`。SHP 视觉可用 `ImageDiscovery=Extension`、`Letters` 或 `Both` 依次尝试特化名、已配置的备用第二字符及原始 `Image`，第一个存在的素材负责加载和报错。省略 `ImageDiscovery` 时直接使用 `Image`。
 - VXL 主体声明 `Image`，可用 `VoxelParts=yes` 发现同主干名的 `TUR` 炮塔及 `BARL` 炮管。用 `Alternate.Tag` 绑定现有实体标签，选择 `WO` 替代体素。启用任一发现选项时，可省略与主体同名的 `HVA`。各部件使用成对的 VXL/HVA，自动炮塔和炮管使用独立的单帧布局。
 - `[Sequence:名称]` 支持 `Action.<动作>.Start`、`Frames`、`Stride` 和 `Ticks`，用于步兵的 42 种命名动作。`FacingCount` 可选 `8` 或 `32`，`FacingMap` 可显式给出 32 个方向对应的帧组。`Stride` 可小于 `Frames`，相邻方向可以重叠。`Stride=0` 使所有方向共用帧组。
 - 地面步兵按当前占用表面的水域类型选择游泳、涉水待机、涉水攻击和涉水死亡的动作。新动作缺省时保留适用的手写动作回退。`ActionTag.<动作>` 在主视觉上绑定现有实体标签，用于作者定义的其他动作切换。 [支持的动作名](../../crates/engine-client/src/visuals/config/infantry.rs)
@@ -182,9 +185,9 @@ Sound=TankFire
 ```
 
 - **素材来源**：支持配置所在目录相对路径 `.wav`，或已加载资产源（`.mix` / `audio.bag`+`audio.idx`）逻辑名；解码支持 8/16 位 PCM 与块式 IMA ADPCM（单声道/立体声）。
-- **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）。
-- **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，须覆盖音频实际时长），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=EVA`（独占语音通道）。
-- **事件映射**：`[Cue:<事件>:<对象>]`（`Weapon` 填 Ability 名，`ProjectileLaunch`/`ProjectileArrival`/`EntityDestroyed`/`DamageApplied`/`UnitProduced`/`BlueprintPlaced` 填实体模板名）；`[Event:Select|Move|Attack:<模板名>]`（支持不带模板名全局回退）及 `Building`、`Ready`、`Funds`、`LowPower`、`BaseUnderAttack`。
+- **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）、`StartupMusic=<Sound名>`（进入对局时启动背景音乐，引用的声音必须为 `Channel=Music`）。
+- **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，须覆盖音频实际时长），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=Effect|EVA|Music`（默认 `Effect`）。
+- **事件映射**：`[Cue:<事件>:<对象>]`（`Weapon` 填 Ability 名，`ProjectileLaunch`/`ProjectileArrival`/`EntityDestroyed`/`DamageApplied`/`UnitProduced`/`BlueprintPlaced` 填实体模板名）；`[Event:Select|Move|Attack:<模板名>]`（支持不带模板名全局回退）、`[Event:Cloak|Decloak:<模板名>]`（必填 `Tag=<标签名>` 触发隐形/显形语音），以及 `Building`、`Ready[:<模板名>]`、`Funds`、`LowPower`、`BaseUnderAttack`。
 - `[Event:MoveStart:<模板名>]` 的 `Sound` 指向一个 Effect 音效。在连续观察中，对象从静止开始水平位移时播放一次，持续移动期间保持静默，下次起步可以再次播放。`[Event:Move:<模板名>]` 仍用于接收移动命令的语音。
 - `[AnimationSound:动画名]` 在动画首次出现和结束时用 `Start`、`Stop` 触发已有的 `[Sound:名]`。两个字段可以只配置其一，声音沿用场景的并发和调度规则。
 
@@ -204,11 +207,10 @@ Sound=TankFire
 - **几何与流式排版**：`X`、`Y`、`W`、`H`（可填 `Fill`）、`Dock`、`Anchor`、`Flow`、`FlowColumns`、`Gap`、`Padding`、`Clip`、`Floating`、`Z`、`AfterGrid` / `AfterGridReserve`。
 - **交互控件与图像**：
   - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。
-  - `CounterText` 用 `Value=MatchTime|Counter(名)` 和包含 `{value}` 的 `Format`。可选 `Compare=Counter(名)` 提供 `{other}`，两个计数器都可读且主值小于比较值时使用 `BelowColor`。`Color` 和 `BelowColor` 接受 RGBA，`TextScale` 使用百分比，`VAlign=Top|Center|Bottom` 控制竖向对齐。
-  - `CounterBar`、`PanelTabs`、`Minimap`、`Overlay`、`Slider`（`Target=FxVolume|EvaVolume`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`）。`SidebarReadout` 设置 `HintsOnly=yes` 时只显示放置、选目标和操作反馈。
-  - 竖直供需 `CounterBar` 可用 `EndAtGrid` 将轨道末端对齐指定生产网格。`TrackFrame`、`SupplyFrame`、`ReserveFrame` 与 `DemandFrame` 用同一 SHP 显示空槽、绿、黄、红四段。`ArtHeight` 是每段的原生贴图高度，`TileHeight` 是步进，轨道只绘制完整步进。 [遭遇战包 HUD 配置原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)
+  - `CounterText` 用 `Value=MatchTime|Counter(名)` 和包含 `{value}` 的 `Format`、`Align=Left|Center|Right`、`VAlign=Top|Center|Bottom`、`TextScale`。可选 `Compare=Counter(名)` 提供 `{other}`，两个计数器都可读且主值小于比较值时使用 `BelowColor`（RGBA）。
+  - `CounterBar`（可选 `Orientation=Horizontal|Vertical`、`Segments`、`ScaleMax`、`Reserve`、`Supply`/`Demand` 或 `Counter`/`Max`、`EndAtGrid`、`TrackFrame`/`SupplyFrame`/`ReserveFrame`/`DemandFrame`/`ArtHeight`/`TileHeight`）、`PanelTabs`、`Minimap`、`Overlay`（支持 `Modal`、`Escape`、`InitiallyOpen`）、`Slider`（`Target=FxVolume|EvaVolume`、`Min`、`Max`、`Step`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`；`HintsOnly=yes` 只显示放置、选目标和操作反馈）。
   - `Minimap` 支持 `DisabledWhen=Condition(名)`。禁用或离线时，`Mask` 在组件外框绘制。可选 `ContentInsets=左,上,右,下` 按逻辑像素缩进在线小地图的绘制和拖动范围，默认四边为 `0`。缩进耗尽内容区时，小地图没有可拖动区域。
-  - `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileY|NineSlice`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
+  - `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileXInset|TileY|NineSlice|SplitStretchX`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
 
 只读参考 `vera-mod-base: src/app/presentation/sidebar_render.rs`、`src/ui/sidebar/sidebar_view.rs`、`src/app/presentation/layout_parts.rs`、`src/app/presentation/sidebar_gadgets.rs`、`src/ui/sidebar/frame.rs` 和 `src/render/batch.rs`：侧栏坐标用于绘制与命中，实例 alpha 控制不透明度；页签、滚动、网格与交互由表现层组织。Atomic 自动回归检查分组、具名网格、页签切换、缺失名称诊断和重载后的选中面板。
 

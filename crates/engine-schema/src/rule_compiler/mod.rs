@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Layered loader and typed rule compilation.
-const RULES_FORMAT_VERSION: u8 = 43;
+const RULES_FORMAT_VERSION: u8 = 44;
 
 mod cell_placement;
 mod cell_query;

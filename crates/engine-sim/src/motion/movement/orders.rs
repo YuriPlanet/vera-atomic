@@ -282,6 +282,9 @@ impl Sim {
         }
         let actual = self.entities.positions[entity.slot as usize].cell_floor();
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
+        if !append || unit.orders.is_empty() {
+            unit.order_revision = unit.order_revision.wrapping_add(1);
+        }
         if !append {
             let finish_arc = matches!(kind, OrderKind::Move | OrderKind::AttackMove)
                 && points.first().is_some_and(|&target| target != actual)
@@ -328,7 +331,7 @@ impl Sim {
             kind,
             index: 0,
             forward_yield_used: false,
-            near_yield_used: false,
+            near_yielded: Vec::new(),
         });
         let armed = self
             .weapons

@@ -10,7 +10,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn unsupported_versions_are_rejected_using_only_the_header() {
-    for version in (0..=55).chain([57, u8::MAX]) {
+    for version in (0..=56).chain([58, u8::MAX]) {
         let path = std::env::temp_dir().join(format!(
             "vera-format-rejected-{}-{}",
             std::process::id(),
@@ -23,7 +23,7 @@ fn unsupported_versions_are_rejected_using_only_the_header() {
         fs::remove_file(path).unwrap();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(error.to_string().contains(&format!("V{version}")));
-        assert!(error.to_string().contains("current format is V56"));
+        assert!(error.to_string().contains("current format is V57"));
     }
 }
 
@@ -112,7 +112,7 @@ fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
         NEXT_PATH.fetch_add(1, Ordering::Relaxed)
     ));
     replay.write_file(&path).unwrap();
-    assert_eq!(fs::read(&path).unwrap()[7], 56);
+    assert_eq!(fs::read(&path).unwrap()[7], 57);
     let mut loaded = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(

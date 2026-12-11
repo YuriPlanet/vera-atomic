@@ -106,6 +106,7 @@ impl Sim {
                 OrderKind::Guard => "Guard",
                 OrderKind::Stopping => "Stopping",
                 OrderKind::ForceHold => "ForceHold",
+                OrderKind::YieldWaiting => "YieldWaiting",
             }),
             velocity_q32: self.entities.vector_bodies.get(entity.slot).map(|body| {
                 let v = body.motion.velocity;

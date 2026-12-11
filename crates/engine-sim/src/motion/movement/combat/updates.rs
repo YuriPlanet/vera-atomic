@@ -371,7 +371,7 @@ impl Sim {
                 kind: OrderKind::ForceHold,
                 index: 0,
                 forward_yield_used: false,
-                near_yield_used: false,
+                near_yielded: Vec::new(),
             });
         }
         if unit.orders.is_empty() && destination.is_none() {

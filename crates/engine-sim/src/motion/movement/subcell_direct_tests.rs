@@ -14,10 +14,31 @@ fn setup_rules(
     occupant: bool,
     rules: &str,
 ) -> (Sim, SlotHandle, DirectTravel) {
+    setup_speed(strict, blocked_side, occupant, rules, 64)
+}
+
+fn setup_speed(
+    strict: bool,
+    blocked_side: bool,
+    occupant: bool,
+    rules: &str,
+    speed: u32,
+) -> (Sim, SlotHandle, DirectTravel) {
+    setup_speed_config(strict, blocked_side, occupant, rules, speed, "")
+}
+
+fn setup_speed_config(
+    strict: bool,
+    blocked_side: bool,
+    occupant: bool,
+    rules: &str,
+    speed: u32,
+    locomotor_extra: &str,
+) -> (Sim, SlotHandle, DirectTravel) {
     let corner = if strict { "Strict" } else { "Loose" };
     let ini = format!(
         "[Pathfinding]\nCornerMode={corner}\n{rules}\n\
-         [Locomotor:Walk]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
+         [Locomotor:Walk]\nMode=Ground\nSpeed={speed}\nSubCellSlots=5\n{locomotor_extra}\n\
          [Entity:Walker]\nLocomotor=Walk\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n"
     );
     let compiled = engine_schema::compile_ini("subcell-direct.ini", &ini).unwrap();
@@ -164,10 +185,13 @@ fn strict_or_blocked_side_falls_back_to_the_portal() {
         let (sim, _, travel) = setup(strict, wall, occupant);
         assert!(loose_step(&sim, travel).step.is_none());
     }
+    let (sim, _, mut travel) = setup(false, false, false);
+    travel.surface = engine_map::SurfaceId(1);
+    assert!(loose_step(&sim, travel).step.is_none());
 }
 
 #[test]
-fn direct_motion_never_ends_in_an_unleased_side_cell() {
+fn slow_direct_motion_selects_a_side_lease() {
     let (sim, _, mut travel) = setup(false, false, false);
     travel.speed = 1_i64 << 30;
     assert_eq!(
@@ -176,7 +200,325 @@ fn direct_motion_never_ends_in_an_unleased_side_cell() {
             .cell_floor(),
         CellCoord { x: 4, y: 3 }
     );
+    let direct = loose_step(&sim, travel)
+        .step
+        .expect("clear side has a lease");
+    assert_eq!(direct.side_lease.unwrap().cell, CellCoord { x: 4, y: 3 });
+}
+
+fn prepare_slow_travel(rules: &str) -> (Sim, SlotHandle, DirectTravel) {
+    let (mut sim, mover, travel) = setup_speed(false, false, false, rules, 16);
+    let walker = sim.entities.templates[mover.slot as usize];
+    // Occupy the first two target slots so the selected target is (4.75, 4.25).
+    for _ in 0..2 {
+        sim.step(&[Command::Spawn {
+            template: walker,
+            house: HouseId(0),
+            position: Position::at_cell_center(travel.to),
+        }])
+        .unwrap();
+    }
+    sim.entities.positions[mover.slot as usize] = travel.current;
+    sim.install_movement_order(mover, vec![travel.to], false, OrderKind::Move);
+    let unit = sim.movement.units.get_mut(mover.slot).unwrap();
+    if let Some(request) = unit.request.take() {
+        sim.movement.requests.remove(&request);
+    }
+    unit.path = route::Route::Flat(VecDeque::from([travel.to]));
+    unit.set_straight(false);
+    sim.movement.set_facing(mover, 8192);
+    (sim, mover, travel)
+}
+
+#[test]
+fn slow_direct_holds_side_and_target_until_crossing() {
+    let (mut sim, mover, travel) = prepare_slow_travel("");
+    let expected = straight::step(travel.current, travel.target, 1_i64 << 30).0;
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.entities.positions[mover.slot as usize], expected);
+    let side = expected.cell_floor();
+    assert_eq!(side, CellCoord { x: 4, y: 3 });
+    let leases = sim.movement.entity_leases(mover);
+    assert_eq!(leases[0].unwrap().cell, side);
+    assert_eq!(leases[1].unwrap().cell, travel.to);
+    assert_eq!(
+        sim.ground_subcell(sim.registry.id(mover).unwrap())
+            .unwrap()
+            .0,
+        side
+    );
+    assert!(
+        sim.movement
+            .select_lease(
+                side,
+                GroundAccess {
+                    house: HouseId(0),
+                    slots: engine_schema::SubCellSlots::One
+                },
+                None,
+                None,
+            )
+            .is_none()
+    );
+    for _ in 0..10 {
+        sim.step(&[]).unwrap();
+        if sim.entities.positions[mover.slot as usize] == travel.target {
+            break;
+        }
+    }
+    assert_eq!(sim.entities.positions[mover.slot as usize], travel.target);
+    assert_eq!(
+        sim.movement.entity_leases(mover)[0].unwrap().cell,
+        travel.to
+    );
+    assert!(sim.movement.entity_leases(mover)[1].is_none());
+    assert!(!sim.movement.cell_occupied(side));
+}
+
+#[test]
+fn ini_walker_moves_through_the_side_with_public_move_command() {
+    let (mut sim, mover, travel) = setup_speed(false, false, false, "", 16);
+    let walker = sim.entities.templates[mover.slot as usize];
+    for _ in 0..2 {
+        sim.step(&[Command::Spawn {
+            template: walker,
+            house: HouseId(0),
+            position: Position::at_cell_center(travel.to),
+        }])
+        .unwrap();
+    }
+    let entity = sim.registry.id(mover).unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![entity],
+        target: travel.to,
+        append: false,
+    }])
+    .unwrap();
+    let side = CellCoord { x: 4, y: 3 };
+    let mut saw_side = false;
+    for _ in 0..80 {
+        let current = sim.entities.positions[mover.slot as usize].cell_floor();
+        if current == side {
+            saw_side = true;
+            assert_eq!(sim.movement.entity_leases(mover)[0].unwrap().cell, side);
+        }
+        if current == travel.to && sim.movement.entity_leases(mover)[1].is_none() {
+            assert!(saw_side, "walker must cross the actual side cell");
+            return;
+        }
+        sim.step(&[]).unwrap();
+    }
+    panic!("walker did not arrive");
+}
+
+#[test]
+fn low_turn_rate_keeps_the_direct_heading_across_the_side() {
+    let (mut sim, mover, travel) = setup_speed_config(
+        false,
+        false,
+        false,
+        "",
+        16,
+        "TurnRate=1\nMoveWhileTurningAngle=0",
+    );
+    let walker = sim.entities.templates[mover.slot as usize];
+    for _ in 0..2 {
+        sim.step(&[Command::Spawn {
+            template: walker,
+            house: HouseId(0),
+            position: Position::at_cell_center(travel.to),
+        }])
+        .unwrap();
+    }
+    let entity = sim.registry.id(mover).unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![entity],
+        target: travel.to,
+        append: false,
+    }])
+    .unwrap();
+    let mut started = false;
+    let mut saw_side = false;
+    let mut heading = None;
+    for _ in 0..160 {
+        let before = sim.entities.positions[mover.slot as usize];
+        if before == travel.target {
+            break;
+        }
+        sim.step(&[]).unwrap();
+        let after = sim.entities.positions[mover.slot as usize];
+        if started {
+            assert_ne!(after, before, "the straight segment must not stop to turn");
+        }
+        if after != before {
+            started = true;
+            let facing = sim.facing(entity).unwrap();
+            if let Some(previous) = heading {
+                let difference = facing.wrapping_sub(previous) as i16 as i32;
+                assert!(
+                    difference.unsigned_abs() < 1024,
+                    "unexpected heading change"
+                );
+            }
+            heading = Some(facing);
+        }
+        saw_side |= after.cell_floor() == CellCoord { x: 4, y: 3 };
+    }
+    assert!(saw_side);
+    assert_eq!(sim.entities.positions[mover.slot as usize], travel.target);
+}
+
+#[test]
+fn stop_in_side_cell_finishes_the_reserved_step() {
+    let (mut sim, mover, travel) = prepare_slow_travel("");
+    sim.step(&[]).unwrap();
+    let side = sim.entities.positions[mover.slot as usize].cell_floor();
+    sim.step(&[Command::Stop {
+        house: HouseId(0),
+        entities: vec![sim.registry.id(mover).unwrap()],
+    }])
+    .unwrap();
+    for _ in 0..10 {
+        sim.step(&[]).unwrap();
+    }
+    let leases = sim.movement.entity_leases(mover);
+    assert_eq!(leases[0].unwrap().cell, travel.to);
+    assert!(leases[1].is_none());
+    assert!(!sim.movement.cell_occupied(side));
+    assert_eq!(sim.entities.positions[mover.slot as usize], travel.target);
+}
+
+#[test]
+fn replacement_order_keeps_a_lease_under_the_unit_during_replan() {
+    let (mut sim, mover, _) = prepare_slow_travel("");
+    sim.step(&[]).unwrap();
+    let entity = sim.registry.id(mover).unwrap();
+    let goal = CellCoord { x: 2, y: 3 };
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![entity],
+        target: goal,
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..100 {
+        let actual = sim.entities.positions[mover.slot as usize].cell_floor();
+        let leases = sim.movement.entity_leases(mover);
+        assert!(
+            leases
+                .into_iter()
+                .flatten()
+                .any(|lease| lease.cell == actual)
+        );
+        if actual == goal {
+            return;
+        }
+        sim.step(&[]).unwrap();
+    }
+    panic!("replacement move did not reach its goal");
+}
+
+#[test]
+fn invalidated_target_releases_its_lease_without_leaving_the_side() {
+    let (mut sim, mover, travel) =
+        prepare_slow_travel("PassageRules=Rule(Any,Gate,Self,Any,Block)");
+    sim.step(&[]).unwrap();
+    let position = sim.entities.positions[mover.slot as usize];
+    let side = position.cell_floor();
+    let gate = engine_schema::compile_ini(
+        "gate-symbol.ini",
+        "[Locomotor:Walk]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
+         [Entity:Walker]\nLocomotor=Walk\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n",
+    )
+    .unwrap()
+    .symbols
+    .template("Gate")
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: gate,
+        house: HouseId(0),
+        position: Position::at_cell_center(travel.to),
+    }])
+    .unwrap();
+    assert_eq!(sim.entities.positions[mover.slot as usize], position);
+    let leases = sim.movement.entity_leases(mover);
+    assert_eq!(leases[0].unwrap().cell, side);
+    assert!(leases[1].is_none());
+}
+
+#[test]
+fn direct_probe_respects_earlier_planner_reservations() {
+    let (mut sim, _, mut travel) = setup(false, false, false);
+    travel.speed = 1_i64 << 30;
+    let side = engine_map::SurfaceNode {
+        surface: travel.surface,
+        cell: CellCoord { x: 4, y: 3 },
+    };
+    sim.movement
+        .reservations
+        .set_node(&sim.movement.occupancy, side, true);
     assert!(loose_step(&sim, travel).step.is_none());
+}
+
+#[test]
+fn residual_step_can_end_in_a_real_side_lease() {
+    let (mut sim, mover, travel) = setup(false, false, false);
+    let walker = sim.entities.templates[mover.slot as usize];
+    for cell in [travel.from, travel.to, travel.to, travel.to, travel.to] {
+        sim.step(&[Command::Spawn {
+            template: walker,
+            house: HouseId(0),
+            position: Position::at_cell_center(cell),
+        }])
+        .unwrap();
+    }
+    let old = sim.movement.entity_leases(mover)[0].unwrap();
+    let source = CellLease {
+        slot: SubSlot::Shared(2),
+        ..old
+    };
+    let access = sim.ground_access(mover);
+    assert!(sim.movement.occupancy.release_lease(mover, old));
+    assert!(sim.movement.occupancy.occupy_lease(mover, access, source));
+    sim.movement.anchors[mover.slot as usize]
+        .as_mut()
+        .unwrap()
+        .placement = Some(source);
+    sim.entities.positions[mover.slot as usize] = Position {
+        x: SimFixed::from_bits((3_i64 << 32) + ((1_i64 << 32) * 40 / 100)),
+        y: SimFixed::from_bits((3_i64 << 32) + (1_i64 << 30)),
+    };
+    sim.install_movement_order(mover, vec![travel.to], false, OrderKind::Move);
+    let unit = sim.movement.units.get_mut(mover.slot).unwrap();
+    if let Some(request) = unit.request.take() {
+        sim.movement.requests.remove(&request);
+    }
+    unit.path = route::Route::Flat(VecDeque::from([travel.from, travel.to]));
+    unit.set_straight(false);
+    sim.movement.set_facing(mover, 0);
+    sim.step(&[]).unwrap();
+    let side = CellCoord { x: 4, y: 3 };
+    assert_eq!(
+        sim.entities.positions[mover.slot as usize].cell_floor(),
+        side
+    );
+    let leases = sim.movement.entity_leases(mover);
+    assert_eq!(leases[0].unwrap().cell, side);
+    assert_eq!(leases[1].unwrap().cell, travel.to);
+}
+
+#[test]
+fn occupant_in_the_other_side_does_not_block_the_traced_side() {
+    let (sim, _, mut travel) = setup(false, false, true);
+    std::mem::swap(&mut travel.current.x, &mut travel.current.y);
+    std::mem::swap(&mut travel.target.x, &mut travel.target.y);
+    travel.speed = 1_i64 << 30;
+    let direct = loose_step(&sim, travel)
+        .step
+        .expect("the traced side is empty");
+    assert_eq!(direct.side_lease.unwrap().cell, CellCoord { x: 3, y: 4 });
 }
 
 #[test]

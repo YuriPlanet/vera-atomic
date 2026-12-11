@@ -36,6 +36,14 @@ pub(super) fn prepare_geometry(
     shared: bool,
 ) -> PreparedGeometry {
     let probe = shared.then(|| subcell_motion::loose_step(sim, travel));
+    prepare_geometry_with_probe(travel, shared, probe)
+}
+
+pub(super) fn prepare_geometry_with_probe(
+    travel: subcell_motion::DirectTravel,
+    shared: bool,
+    probe: Option<subcell_motion::DirectProbe>,
+) -> PreparedGeometry {
     PreparedGeometry {
         travel,
         probe,
@@ -99,18 +107,28 @@ pub(super) fn stage_travel(
     direct: Option<subcell_motion::DirectStep>,
     travel: TravelCommit,
 ) -> MotionAction {
+    let side_lease = direct.as_ref().and_then(|step| step.side_lease);
     subcell_motion::stage_direct(movement, direct);
     handoff::stage_leases(
         movement,
         travel.entity,
         travel.access,
         (travel.source, travel.destination),
-        (travel.reserve, travel.crossed),
+        (travel.reserve, travel.crossed || side_lease.is_some()),
         travel.shared,
     );
+    if let Some(side) = side_lease {
+        assert!(movement.reservations.reserve_lease(
+            &movement.occupancy,
+            side,
+            travel.access,
+            travel.entity,
+        ));
+    }
     MotionAction::Travel {
         to: travel.target,
         lease: travel.destination,
+        side_lease,
         position: travel.position,
         facing: travel.facing,
         reserve: travel.reserve,
