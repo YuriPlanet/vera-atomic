@@ -95,6 +95,7 @@ pub(crate) struct VectorParams {
     pub gravity: i64,
     pub max_fall_speed: i64,
     pub turn_rate: i64,
+    pub rotation: Option<u16>,
     pub homing: bool,
     pub preferred_height: i64,
     pub lift_rate: i64,
@@ -118,8 +119,12 @@ impl VectorParams {
             drag: profile.drag,
             gravity: profile.gravity,
             max_fall_speed: profile.max_fall_speed,
-            turn_rate: profile.turn_rate,
-            homing: profile.homing,
+            turn_rate: turn_gain(profile.turn_rate),
+            rotation: match profile.turn_rate {
+                engine_schema::VectorTurn::Angle(a) => Some(a),
+                _ => None,
+            },
+            homing: profile.tracking.enabled(),
             preferred_height: profile.preferred_height,
             lift_rate: profile.lift_rate,
             homing_delay: profile.homing_delay,
@@ -217,6 +222,17 @@ fn magnitude(value: Vector3) -> i64 {
 
 /// Test a finite segment against a point with only fixed-point rounding slack.
 /// Each product fits u128 even when two i64 coordinates are at opposite ends.
+pub(crate) fn separating(from: Vector3, to: Vector3, old: Vector3, new: Vector3) -> bool {
+    let distance = |a: Vector3, b: Vector3| {
+        length([
+            i128::from(a.x) - i128::from(b.x),
+            i128::from(a.y) - i128::from(b.y),
+            i128::from(a.z) - i128::from(b.z),
+        ])
+    };
+    distance(to, new) > distance(from, old)
+}
+
 /// Closest approach in the target's translating frame. Scale both relative
 /// endpoints equally before dot products, keeping the time ratio in Q32.32.
 pub(crate) fn passes_within(
@@ -340,7 +356,15 @@ pub(crate) fn launch(
     }
 }
 
-pub(crate) fn steer(mut heading: Vector3, desired: Vector3, rate: i64) -> Vector3 {
+pub(crate) fn turn_gain(turn: engine_schema::VectorTurn) -> i64 {
+    match turn {
+        engine_schema::VectorTurn::Gain(v) => v,
+        engine_schema::VectorTurn::Angle(angle) => facing_vector(angle.min(16384)).y,
+    }
+}
+
+pub(crate) fn steer(mut heading: Vector3, desired: Vector3, params: &VectorParams) -> Vector3 {
+    let rate = params.turn_rate;
     let dot = i128::from(heading.x) * i128::from(desired.x)
         + i128::from(heading.y) * i128::from(desired.y)
         + i128::from(heading.z) * i128::from(desired.z);
@@ -349,7 +373,13 @@ pub(crate) fn steer(mut heading: Vector3, desired: Vector3, rate: i64) -> Vector
         i128::from(desired.y) - i128::from(heading.y),
         i128::from(desired.z) - i128::from(heading.z),
     ]);
-    if rate == 0 || heading == Vector3::default() || difference <= i128::from(rate) {
+    let (cos, sin, aligned) = if let Some(angle) = params.rotation {
+        let trig = facing_vector(angle);
+        (trig.x, trig.y, dot >= i128::from(ONE) * i128::from(trig.x))
+    } else {
+        (ONE, rate, rate == 0 || difference <= i128::from(rate))
+    };
+    if heading == Vector3::default() || desired == Vector3::default() || aligned {
         heading = desired;
     } else {
         // Project the desired direction onto the plane perpendicular to
@@ -385,7 +415,7 @@ pub(crate) fn steer(mut heading: Vector3, desired: Vector3, rate: i64) -> Vector
         let tangent = direction(Vector3::default(), tangent);
         heading = direction(
             Vector3::default(),
-            heading.saturating_add(scale(tangent, rate)),
+            scale(heading, cos).saturating_add(scale(tangent, sin)),
         );
     }
     heading
@@ -404,7 +434,7 @@ pub(crate) fn step(
     let active_homing = params.homing && state.homing_active;
     if active_homing && let Some(target) = target {
         let desired = direction(state.position, target);
-        state.facing = steer(state.facing, desired, params.turn_rate);
+        state.facing = steer(state.facing, desired, &params);
         let current = magnitude(state.velocity);
         let speed = if params.acceleration == 0 {
             if params.speed > 0 {

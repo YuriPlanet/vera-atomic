@@ -20,24 +20,41 @@ impl Sim {
         if !body.terminal {
             body.age = body.age.saturating_add(1);
         }
+        let locomotor = &self.rules.locomotors[body.profile.0 as usize];
         if !body.terminal
             && let VectorGuidance::TrackEntity(point) = &mut body.guidance
-            && let Some(target) = point
-                .target
-                .and_then(|target| self.spatial_pose_slot(target))
+            && let Some(handle) = point.target
         {
-            point.aim = Position {
-                x: SimFixed::from_bits(math::offset(target.position.x.to_bits(), point.scatter_x)),
-                y: SimFixed::from_bits(math::offset(target.position.y.to_bits(), point.scatter_y)),
-            };
-            point.aim_z = self.projectile_aim_z(target, point.aim);
+            if let Some(target) = self.spatial_pose_slot(handle) {
+                point.aim = Position {
+                    x: SimFixed::from_bits(math::offset(
+                        target.position.x.to_bits(),
+                        point.scatter_x,
+                    )),
+                    y: SimFixed::from_bits(math::offset(
+                        target.position.y.to_bits(),
+                        point.scatter_y,
+                    )),
+                };
+                point.aim_z = self.projectile_aim_z(target, point.aim);
+            } else if locomotor.vector_motion.as_ref().is_some_and(|v| {
+                matches!(
+                    v.tracking,
+                    engine_schema::Tracking::Intercept {
+                        expire_on_loss: true,
+                        ..
+                    }
+                )
+            }) {
+                // Never bind to the new occupant of a stale generation.
+                body.timed_out = true;
+            }
         }
         let point = body.point_guidance().expect("projectile point guidance");
         let target = Some(vector(point.aim, point.aim_z));
-        let params = if body.terminal {
+        let params = if body.terminal || body.timed_out {
             None
         } else {
-            let locomotor = &self.rules.locomotors[body.profile.0 as usize];
             let mut params = VectorParams::from_locomotor(locomotor);
             if params.homing_altitude > 0 {
                 params.homing_altitude = params
@@ -59,8 +76,59 @@ impl Sim {
             target,
             profile: body.profile,
             ignore: context.map(|launch| launch.source),
-            sweep: !body.terminal,
+            sweep: !(body.terminal || body.timed_out),
             spawn,
+        }
+    }
+
+    /// Sample both paths from the same step. Collision sweeps have priority;
+    /// a near miss bursts where the projectile is, never at an old aim point.
+    pub(crate) fn classify_intercept(&self, previous: VectorBody, update: &mut VectorUpdate) {
+        let VectorGuidance::TrackEntity(point) = update.body.guidance else {
+            return;
+        };
+        if update.body.terminal
+            || update.body.timed_out
+            || update.deferred
+            || update.hit.is_some()
+            || update.reached
+        {
+            return;
+        }
+        let Some(profile) = self.rules.locomotors[update.body.profile.0 as usize]
+            .vector_motion
+            .as_ref()
+        else {
+            return;
+        };
+        let engine_schema::Tracking::Intercept {
+            radius,
+            pass_radius,
+            delay,
+            ..
+        } = profile.tracking
+        else {
+            return;
+        };
+        if !point.target_was_air && update.body.age <= u32::from(delay) {
+            return;
+        }
+        let Some(old) = previous.point_guidance() else {
+            return;
+        };
+        let start = vector(update.old.position, update.old.z);
+        let end = vector(update.pose.position, update.pose.z);
+        let before = vector(old.aim, old.aim_z);
+        let now = vector(point.aim, point.aim_z);
+        let near = radius > 0 && vector_motion::passes_within(start, end, before, now, radius);
+        let passed = pass_radius > 0
+            && vector_motion::separating(start, end, before, now)
+            && vector_motion::passes_within(start, end, before, now, pass_radius);
+        if near || passed {
+            update.reached = true;
+            if !near {
+                update.hit = Some((update.pose, None, update.pose.position.cell_floor()));
+            }
         }
     }
 
@@ -89,7 +157,7 @@ impl Sim {
         let expired = !update.deferred
             && !body.terminal
             && !arrived
-            && lifetime.is_some_and(|n| body.age >= n);
+            && (body.timed_out || lifetime.is_some_and(|n| body.age >= n));
         if let Some((pose, target, cell)) = update.hit {
             if let Some(point) = body.point_guidance_mut() {
                 point.aim = pose.position;

@@ -241,7 +241,10 @@ impl Sim {
             return true;
         };
         if profile.min_speed > 0 {
-            let radius = super::course::boundary_margin(profile.min_speed, profile.turn_rate);
+            let radius = super::course::boundary_margin(
+                profile.min_speed,
+                vector_motion::turn_gain(profile.turn_rate),
+            );
             let span = (bounds.width().min(bounds.height()) as i128) * i128::from(ONE);
             if radius * 2 > span {
                 update.boundary = true;

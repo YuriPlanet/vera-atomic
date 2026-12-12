@@ -164,6 +164,9 @@ impl Sim {
             {
                 self.classify_ground_vector_contact(&mut update);
             }
+            if matches!(body.guidance, VectorGuidance::TrackEntity(_)) {
+                self.classify_intercept(stored, &mut update);
+            }
             scratch.updates.push(update);
         }
         // Rotated capture is two ascending runs. Rotate them back in linear time.

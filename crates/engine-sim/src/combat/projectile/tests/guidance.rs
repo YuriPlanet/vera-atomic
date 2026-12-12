@@ -272,3 +272,22 @@ fn vertical_diagonal_horizontal_step_respects_euclidean_speed() {
     assert!(!sim.is_alive_slot(projectile));
     assert_eq!(sim.entities.health.get(target.slot), Some(&60));
 }
+
+#[test]
+fn guided_intercept_is_a_single_hit_even_on_the_timeout_frame() {
+    let (mut sim, source, target, shot) = setup_with(
+        "Guided.Speed=32\nGuided.TurnRate=0.125\nAngularTurns=yes\nReachTolerance=0.5\nPassRadius=1\nExpireOnTargetLoss=yes\nLifetime=3",
+    );
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1_i64 << 32)
+        .unwrap();
+    for _ in 0..2 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(sim.is_alive_slot(projectile));
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(!sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
+}

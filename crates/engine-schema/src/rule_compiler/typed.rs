@@ -13,7 +13,9 @@ pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod entity;
 mod policy;
-pub use policy::{DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement};
+pub use policy::{
+    DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement, Tracking, VectorTurn,
+};
 mod invariants;
 pub use entity::{EntityDef, ResourceBatch, RouteCycleDef, RouteCycleSource, ServiceDef};
 
@@ -162,8 +164,8 @@ pub struct VectorMotionDef {
     pub drag: i64,
     pub gravity: i64,
     pub max_fall_speed: i64,
-    pub turn_rate: i64,
-    pub homing: bool,
+    pub turn_rate: VectorTurn,
+    pub tracking: Tracking,
     pub preferred_height: i64,
     pub lift_rate: i64,
     /// Axes used for target-directed velocity before adding LaunchVelocity.
@@ -209,7 +211,7 @@ impl VectorMotionDef {
         }
         if !(1..=one * 4).contains(&self.arc_time_scale)
             || !(0..=one).contains(&self.lead_factor)
-            || (self.lead_factor != 0 && self.homing)
+            || (self.lead_factor != 0 && self.tracking.enabled())
         {
             return false;
         }

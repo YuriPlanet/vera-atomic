@@ -354,7 +354,7 @@ impl Sim {
             } else {
                 heading
             };
-            control.vector.facing = vector_motion::steer(heading, desired, params.turn_rate);
+            control.vector.facing = vector_motion::steer(heading, desired, params);
             params.homing = true;
             params.homing_delay = 0;
         }

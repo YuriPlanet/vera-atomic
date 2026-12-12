@@ -132,7 +132,7 @@ fn vector_turn_rate_keeps_its_existing_fractional_unit() {
                 .as_ref()
                 .unwrap()
                 .turn_rate,
-            1_i64 << 29
+            engine_schema::VectorTurn::Gain(1_i64 << 29)
         );
         assert!(compile(mode, "TurnRate=1.01").is_err());
     }

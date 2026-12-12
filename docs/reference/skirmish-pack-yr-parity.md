@@ -105,7 +105,7 @@
 | M1Carbine | E2 | 15 | 25 | 4 | SA | InvisibleLow / 100 |
 | 105mm | GTNK | 65 | 60 | 5 | AP | Cannon / 40 |
 | 120mm | HTNK | 90 | 65 | 5.75 | AP | Cannon / 40 |
-| HoverMissile | FV | 25×2 | 50 | 6 | HE | AAHeatSeeker2 / 40 |
+| HoverMissile | FV | 25×2 | 50 | 地 6、空 10，最小 1 | HE | AAHeatSeeker2 / 40 |
 | FlakTrackGun | HTK 对地 | 25 | 25 | 5 | FlakTWH | FlakTProj / 50 |
 | FlakTrackAAGun | HTK 对空 | 35 | 25 | 10 | FlakWH | FlakProj / 100 |
 | Vulcan2 | GAPILL | 50 | 26 | 5.5 | SA | InvisibleLow / 100 |

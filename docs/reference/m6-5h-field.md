@@ -16,3 +16,11 @@
 ## 只读参考
 
 VERA `2b49b6823` 的 `src/sim/aircraft/{attack_mission,landing_base,airfield,enter_mission}.rs`、`src/sim/projectile/homing.rs`、`src/sim/tiberium/mod.rs`、`src/rules/overlay_types.rs`、`src/app/presentation/instances/{overlays,units}.rs` 与 `src/render/vxl_shadow.rs`。原版规则、美术和音效词典仅供离线核对。自动化夹具使用实战包与平坦合成地图，保留关键命令关系，隔离地形与其他交战事件。
+
+## 同输入差分
+
+保持旧录像的地图快照、初始资源和命令，换用本批编译的运行规则，在本机完成 17,690 帧。13556 帧发射，机头与初始弹道的水平朝向均为 18940。15386 帧改令后四架分别在 15560、15563、15563、15571 帧复位，高度与机场一致。目标机于 17281 帧损失，末弹在 17282 帧清除。状态不同后事件帧和代际分配会变化。此检查不验证重新导入的矿量、客户端连续帧或真人手感。
+
+对照 `src/sim/combat/projectile_delivery.rs`、`src/sim/projectile.rs` 与 `src/sim/combat/in_range.rs`，近炸按相对运动取 0.25 格容差、2 格掠过半径，对地延迟 2 帧，对空无延迟。FV 最小距离 1，实体射程地 6、空 10。按 ROT 60 和 100 限制每帧转角，不引入随机转速。目标代际失效按超时移除，避免伤及复用该槽的对象。51 和 25 帧分别为实战包按两倍交战航程向上取整的保护上限。它们是本包参数，并非零售固定寿命。
+
+部署开火参考 `src/sim/combat/combat_weapon.rs` 与 `src/sim/combat/combat_tests/fire_path_tests.rs`。以观察方可见的已提交瞄准点确定朝向，八方向各 6 帧，开火后保留上一次有效朝向。部署、收起使用变形事件的替换层时钟。

@@ -296,6 +296,10 @@ Lifetime=15               ; 正整数，逻辑帧
 | `ReentryDistance` / `ReentryAlignment` | `(0,64]` / `[0,1]` | `3` / `0.9` | 仅 `Course`。飞过目标后按转弯半径倍数选取再进场点，靠近该点且朝向点积高于门槛后重试 |
 | `LandingRadius` | 整数 `0..16` | `4` | 自由运动尝试普通落位时的最大搜索圈数。`0` 只试当前格。明确命中支承面的落位只试该节点，受阻沿用 `OnLandingBlocked` |
 | `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
+| AngularTurns | yes / no，向量模式 | no | 启用后 TurnRate 为每帧转数，范围 1/65536 至 1/2。缺省保留切向增益 |
+| ReachTolerance / PassRadius | 格，0–64 | 0 | 仅 Ballistic 追踪。相对运动线段进入容差即可命中。非零掠过半径不得小于容差，开始远离时在弹体当前位置引爆 |
+| GroundReachDelay | 0–65535 帧 | 0 | 地面目标的近炸延迟，不延迟直接接触。空中目标立即允许近炸 |
+| ExpireOnTargetLoss | yes / no | no | 追踪实体代际失效后走一次 OnMotionTimeout，固定地格没有代际目标。Lifetime 仍限制总飞行帧数 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
 | `FlightTime` | `1..65535` | 省略 | 仅 `InitialAim=Ballistic` 可指定帧数。省略时按距离和正重力求解 |
 | `ArcTimeScale` | 定点数，(0,4] | 1 | 自动弧线的飞行时间倍率，在向上取整前生效。与下项均要求 `InitialAim=Ballistic` 且省略固定帧数 |
