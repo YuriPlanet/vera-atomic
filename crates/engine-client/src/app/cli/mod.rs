@@ -44,7 +44,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             "vera-headless export rules --rules INPUT.ini [--presets PATH]... [--strip-all] OUTPUT.vrules"
         );
         println!("vera-headless export scale PROFILE OUTPUT.vrules");
-        println!("vera-headless export skirmish PACK_DIRECTORY OUTPUT.vrules");
+        println!("vera-headless export skirmish PACK_DIRECTORY OUTPUT.vrules [--presets PATH]...");
         println!(
             "RuntimeRules retains external names marked @PublicBinding=yes; --strip-all removes all names"
         );

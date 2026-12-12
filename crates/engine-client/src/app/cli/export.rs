@@ -11,10 +11,17 @@ pub(super) fn run(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
     if kind == "skirmish" {
         let dir = PathBuf::from(args.next().ok_or("missing pack directory")?);
         let output = PathBuf::from(args.next().ok_or("missing output path")?);
-        if args.next().is_some() {
-            return Err("unexpected trailing argument".into());
+        let mut paths = Vec::new();
+        while let Some(flag) = args.next() {
+            if flag != "--presets" {
+                return Err("expected --presets PATH after skirmish output".into());
+            }
+            paths.push(PathBuf::from(
+                args.next().ok_or("--presets requires a path")?,
+            ));
         }
-        let compiled = crate::app::cncnet::pack::compile_rules(&dir, "")?;
+        let presets = RuleLayerFile::read_presets(&paths)?;
+        let compiled = crate::app::cncnet::pack::compile_rules(&dir, "", &presets)?;
         std::fs::write(
             output,
             vrules::export_runtime_rules(&compiled, vrules::StripMode::Bindings)?,

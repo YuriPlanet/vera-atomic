@@ -62,7 +62,6 @@ impl RuleLayerFile {
     }
 
     pub fn read_with_presets(path: &Path, presets: &[std::path::PathBuf]) -> io::Result<Self> {
-        use engine_schema::vrules::{compile_preset_library, read_preset_pack};
         let input = if is_vrules(path) {
             if !presets.is_empty() {
                 return Err(io::Error::other(
@@ -76,6 +75,14 @@ impl RuleLayerFile {
         } else {
             RuleInput::Ini(RuleSources::read(path).map_err(rule_errors)?)
         };
+        Ok(Self {
+            input,
+            presets: Self::read_presets(presets)?,
+        })
+    }
+
+    pub(crate) fn read_presets(presets: &[std::path::PathBuf]) -> io::Result<Vec<PresetPack>> {
+        use engine_schema::vrules::{compile_preset_library, read_preset_pack};
         let mut packed = Vec::with_capacity(presets.len());
         for preset in presets {
             let pack = if is_vrules(preset) {
@@ -88,10 +95,7 @@ impl RuleLayerFile {
             };
             packed.push(pack);
         }
-        Ok(Self {
-            input,
-            presets: packed,
-        })
+        Ok(packed)
     }
 
     #[cfg(test)]

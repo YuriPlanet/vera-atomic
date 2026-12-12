@@ -228,6 +228,9 @@ pub(super) fn compile(layers: &[IniLayer<'_>]) -> Result<PresetPack, Vec<Diagnos
         .values()
         .filter(|section| section.kind == "PresetSection")
         .filter_map(|section| section.fields.get("Kind").zip(section.fields.get("Name")))
+        // A name supplied entirely by the caller survives anonymization.
+        // Classify once, outside the pairwise collision scan.
+        .map(|(kind, name)| (kind, name, variable_suffix(&name.value).is_some()))
         .collect();
     if templates.len() > 4096 {
         errors.push(Diagnostic {
@@ -237,9 +240,14 @@ pub(super) fn compile(layers: &[IniLayer<'_>]) -> Result<PresetPack, Vec<Diagnos
             message: "too many preset templates to check name collisions".into(),
         });
     } else {
-        for (index, (kind, name)) in templates.iter().enumerate() {
-            for (other_kind, other) in &templates[..index] {
-                if kind.value == other_kind.value && may_overlap(&name.value, &other.value) {
+        for (index, &(kind, name, rewritten)) in templates.iter().enumerate() {
+            for &(other_kind, other, other_rewritten) in &templates[..index] {
+                // If neither name changes, normal expansion checks the actual
+                // argument values (including Ensure) in both formats.
+                if kind.value == other_kind.value
+                    && (rewritten || other_rewritten)
+                    && may_overlap(&name.value, &other.value)
+                {
                     errors.push(Diagnostic { source: name.location.source.clone(), section: name.location.section.clone(), line: name.location.line,
                         message: "generated names may collide before anonymization; choose disjoint name patterns".into() });
                     break;
