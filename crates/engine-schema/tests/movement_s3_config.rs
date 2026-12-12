@@ -19,13 +19,8 @@ fn defaults_and_authored_values_round_trip() {
         )
     );
     assert_eq!(
-        (
-            p.direction_tiebreak,
-            p.turn_cost,
-            p.gather_ray_steps,
-            p.close_enough_radius
-        ),
-        (true, 0, 6, 3)
+        (p.turn_cost, p.gather_ray_steps, p.close_enough_radius),
+        (0, 6, 3)
     );
     let l = &defaults.rules.locomotors[0];
     assert_eq!(l.corner_arc_radius, 1 << 31);
@@ -38,7 +33,7 @@ fn defaults_and_authored_values_round_trip() {
         ),
         (CornerArc::None, 0, 0, 0)
     );
-    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nDirectionTiebreak=no\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=CellArc\nCornerArcRadius=0.25\nAcceleration=0.25\nDeceleration=0.5\nSlowdownDistance=2\n";
+    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=CellArc\nCornerArcRadius=0.25\nAcceleration=0.25\nDeceleration=0.5\nSlowdownDistance=2\n";
     let compiled = compile_ini("authored", ini).unwrap();
     let p = &compiled.rules.pathfinding;
     assert_eq!(
@@ -50,13 +45,8 @@ fn defaults_and_authored_values_round_trip() {
         )
     );
     assert_eq!(
-        (
-            p.direction_tiebreak,
-            p.turn_cost,
-            p.gather_ray_steps,
-            p.close_enough_radius
-        ),
-        (false, u32::MAX, u16::MAX, u16::MAX)
+        (p.turn_cost, p.gather_ray_steps, p.close_enough_radius),
+        (u32::MAX, u16::MAX, u16::MAX)
     );
     let l = &compiled.rules.locomotors[0];
     assert_eq!(l.corner_arc_radius, 1 << 30);
@@ -153,7 +143,6 @@ fn each_new_field_participates_in_simulation_fingerprint() {
         "Heuristic=Octile",
         "PathSmoothing=DirectRay",
         "GroupFormation=PreserveOffset",
-        "DirectionTiebreak=no",
         "TurnCost=16",
         "GatherRaySteps=0",
         "CloseEnoughRadius=0",

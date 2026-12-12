@@ -314,7 +314,6 @@ fn plaintext_library_preset_pack_and_runtime_pack_match_every_frame() {
     for rules in [&plain.rules, &binary.rules, &runtime.rules] {
         let path = &rules.pathfinding;
         assert_eq!(path.heuristic, engine_schema::Heuristic::Octile);
-        assert!(!path.direction_tiebreak);
         assert_eq!(path.turn_cost, 19);
         assert_eq!(path.path_smoothing, engine_schema::PathSmoothing::Octile);
         assert_eq!(

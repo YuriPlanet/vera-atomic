@@ -20,13 +20,11 @@ fn position(x: i32, y: i32) -> Position {
 
 #[test]
 fn multi_cell_building_closes_and_reopens_the_canyon_component() {
-    for closure in ["WriteOnce", "Exact"] {
-        let ini = format!(
-            "[Pathfinding]\nSearchClosure={closure}\nUnreachableGoal=Stop\nCornerMode=Strict\n\
+    {
+        let ini = "[Pathfinding]\nUnreachableGoal=Stop\nCornerMode=Strict\n\
              [Locomotor:Drive]\nMode=Ground\nSpeed=32\nTurnRate=128\n\
-             [Entity:Tank]\nLocomotor=Drive\n[Entity:Barrier]\nFootprint=Rect(2,3)\n"
-        );
-        let compiled = compile_ini("canyon.ini", &ini).unwrap();
+             [Entity:Tank]\nLocomotor=Drive\n[Entity:Barrier]\nFootprint=Rect(2,3)\n";
+        let compiled = compile_ini("canyon.ini", ini).unwrap();
         let tank = compiled.symbols.template("Tank").unwrap();
         let barrier = compiled.symbols.template("Barrier").unwrap();
         let map = StaticMap::from_cells(
@@ -85,11 +83,8 @@ fn multi_cell_building_closes_and_reopens_the_canyon_component() {
             rejected += sim.movement_work().zone_rejects;
             pops += sim.movement_work().search_pops;
         }
-        assert!(
-            rejected > 0,
-            "{closure}: structural seal must reject the route"
-        );
-        assert_eq!(pops, 0, "{closure}: structural seal entered fine A*");
+        assert!(rejected > 0, "structural seal must reject the route");
+        assert_eq!(pops, 0, "structural seal entered fine A*");
         assert!(sim.position(ids[0]).unwrap().cell_floor().x < 15);
 
         sim.step(&[Command::Despawn { entity: ids[1] }]).unwrap();
@@ -100,7 +95,7 @@ fn multi_cell_building_closes_and_reopens_the_canyon_component() {
             }
             sim.step(&[]).unwrap();
         }
-        assert_eq!(sim.position(ids[0]), Some(position(29, 4)), "{closure}");
+        assert_eq!(sim.position(ids[0]), Some(position(29, 4)));
 
         sim.step(&[Command::Spawn {
             template: barrier,
@@ -116,11 +111,8 @@ fn multi_cell_building_closes_and_reopens_the_canyon_component() {
             rejected += sim.movement_work().zone_rejects;
             pops += sim.movement_work().search_pops;
         }
-        assert!(
-            rejected > 0,
-            "{closure}: rebuilt seal must invalidate the component"
-        );
-        assert_eq!(pops, 0, "{closure}: rebuilt seal entered fine A*");
+        assert!(rejected > 0, "rebuilt seal must invalidate the component");
+        assert_eq!(pops, 0, "rebuilt seal entered fine A*");
         assert!(sim.position(ids[0]).unwrap().cell_floor().x > 16);
     }
 }

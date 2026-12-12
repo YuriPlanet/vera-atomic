@@ -99,13 +99,11 @@ fn setup(extra: &str, wall: bool) -> (Sim, PathTask) {
     )
 }
 
-fn crowded_gate(start_x: i32, closure: &str, budget: u16) -> (Sim, PathTask) {
-    let ini = format!(
-        "[Pathfinding]\nSearchClosure={closure}\nRouteAroundSearchBudget={budget}\nBlockedNeighborPenalty=0\nMovingAllyCost=0\n\
+fn crowded_gate(start_x: i32) -> (Sim, PathTask) {
+    let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\nMovingAllyCost=0\n\
          JammedAllyCost=3\nRouteAroundAllyCost=999\n\
-         [Locomotor:Drive]\nMode=Ground\nSpeed=32\n[Entity:Tank]\nLocomotor=Drive\n"
-    );
-    let compiled = compile_ini("budget-gate.ini", &ini).unwrap();
+         [Locomotor:Drive]\nMode=Ground\nSpeed=32\n[Entity:Tank]\nLocomotor=Drive\n";
+    let compiled = compile_ini("budget-gate.ini", ini).unwrap();
     let tank = compiled.symbols.template("Tank").unwrap();
     let terrain = TerrainCell {
         ramp: 0,
@@ -191,8 +189,8 @@ fn crowded_gate(start_x: i32, closure: &str, budget: u16) -> (Sim, PathTask) {
 
 #[test]
 fn expensive_ally_detour_uses_remaining_budget_for_an_available_route() {
-    for closure in ["WriteOnce", "ExpandOnce"] {
-        let (sim, task) = crowded_gate(18, closure, 25);
+    {
+        let (sim, task) = crowded_gate(18);
         let original = solve_with_budget(
             &sim,
             &task,
@@ -230,7 +228,7 @@ fn expensive_ally_detour_uses_remaining_budget_for_an_available_route() {
 
 #[test]
 fn late_ally_premium_preserves_the_original_full_search_budget() {
-    let (sim, mut task) = crowded_gate(1, "WriteOnce", 25);
+    let (sim, mut task) = crowded_gate(1);
     task.job.remaining = 256;
     let reserve = std::cell::Cell::new(0);
     let result = solve_with_budget(
@@ -258,55 +256,6 @@ fn late_ally_premium_preserves_the_original_full_search_budget() {
         result.route.iter().collect::<Vec<_>>(),
         original.route.iter().collect::<Vec<_>>()
     );
-}
-
-#[test]
-fn exact_search_never_switches_to_the_ordinary_ally_cost() {
-    let (sim, task) = crowded_gate(18, "Exact", 25);
-    let original = solve_with_budget(
-        &sim,
-        &task,
-        &mut SearchWorkspace::default(),
-        None,
-        task.job,
-        None,
-    );
-    let result = solve(&sim, &task, &mut SearchWorkspace::default(), None);
-    assert_eq!(result.result, original.result);
-    assert_eq!(result.remaining, original.remaining);
-    assert_eq!(result.cost_checks, original.cost_checks);
-    assert_eq!(result.astar_pops, original.astar_pops);
-    assert_eq!(
-        result.route.iter().collect::<Vec<_>>(),
-        original.route.iter().collect::<Vec<_>>()
-    );
-}
-
-#[test]
-fn disabling_or_using_the_full_budget_retains_the_original_search() {
-    for closure in ["WriteOnce", "ExpandOnce"] {
-        for percentage in [0, 100] {
-            let (sim, task) = crowded_gate(18, closure, percentage);
-            let original = solve_with_budget(
-                &sim,
-                &task,
-                &mut SearchWorkspace::default(),
-                None,
-                task.job,
-                None,
-            );
-            let result = solve(&sim, &task, &mut SearchWorkspace::default(), None);
-            assert_eq!(result.result, original.result, "{percentage}");
-            assert_eq!(result.remaining, original.remaining, "{percentage}");
-            assert_eq!(result.cost_checks, original.cost_checks, "{percentage}");
-            assert_eq!(result.astar_pops, original.astar_pops, "{percentage}");
-            assert_eq!(
-                result.route.iter().collect::<Vec<_>>(),
-                original.route.iter().collect::<Vec<_>>(),
-                "{percentage}"
-            );
-        }
-    }
 }
 
 #[test]

@@ -11,8 +11,7 @@ pub(in crate::motion::movement) fn solve(
     snapshot: Option<&crate::threat::ThreatSnapshot>,
 ) -> PathResult {
     let job = task.job;
-    if sim.rules.pathfinding.search_closure == engine_schema::SearchClosure::Exact
-        || job.urgency != 2
+    if job.urgency != 2
         || job.projected.is_err()
         || job.direct
         || job.probe.is_some()
@@ -21,7 +20,6 @@ pub(in crate::motion::movement) fn solve(
         || job.nonexclusive
         || sim.rules.locomotors[job.locomotor].mode != Some(engine_schema::LocomotorMode::Ground)
         || sim.rules.pathfinding.route_around_ally_cost <= sim.rules.pathfinding.jammed_ally_cost
-        || matches!(sim.rules.pathfinding.route_around_search_budget, 0 | 100)
     {
         return solve_with_budget(sim, task, search, snapshot, job, None);
     }

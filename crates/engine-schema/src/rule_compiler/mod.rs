@@ -35,7 +35,7 @@ pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, Surfac
 pub use passage::{PassageDecision, PassageRelation, PassageRule, PassageVisibility};
 pub use pathfinding::{
     BlockedGoal, CornerMode, GroupFormation, Heuristic, PathSmoothing, PathfindingDef,
-    SearchClosure, UnreachableGoal,
+    UnreachableGoal,
 };
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;

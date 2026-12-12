@@ -34,7 +34,6 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<InitialAim>(4, |_, _| {});
     check_variants::<CornerArc>(2, |_, _| {});
     check_variants::<super::super::Heuristic>(2, |_, _| {});
-    check_variants::<super::super::SearchClosure>(3, |_, _| {});
     check_variants::<super::super::PathSmoothing>(2, |_, _| {});
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
     check_variants::<AreaShape>(5, |_, _| {});

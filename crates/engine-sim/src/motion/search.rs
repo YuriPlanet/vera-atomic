@@ -104,13 +104,9 @@ fn grid_step_cost(
     (u64::from(step) * u64::from(multiplier)).saturating_add(turn)
 }
 
-fn direction_bias(config: &engine_schema::PathfindingDef, direction: usize) -> u8 {
-    // Sub-unit priority keeps the compass order independent of authored costs.
-    if config.direction_tiebreak {
-        [0, 4, 1, 5, 2, 6, 3, 7][direction]
-    } else {
-        0
-    }
+fn direction_bias(direction: usize) -> u8 {
+    // Rotate only the final tie key, independent of authored movement costs.
+    [0, 4, 1, 5, 2, 6, 3, 7][direction]
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -632,7 +628,7 @@ mod tests {
     fn expand_once_avoids_a_costly_cell_and_reuses_the_search_workspace() {
         let map = flat(3);
         for turn_cost in [0, 10] {
-            let ini = format!("[Pathfinding]\nSearchClosure=ExpandOnce\nTurnCost={turn_cost}\n");
+            let ini = format!("[Pathfinding]\nTurnCost={turn_cost}\n");
             let rules = engine_schema::compile_ini("expand-once.ini", &ini).unwrap();
             let profile = SearchProfile {
                 surfaces: 1,

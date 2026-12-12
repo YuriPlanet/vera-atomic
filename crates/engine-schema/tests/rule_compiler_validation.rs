@@ -234,7 +234,7 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
     expected.extend_from_slice(&[0; 24 * 4]); // remaining tables and elevation model
-    expected.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
+    expected.extend_from_slice(&[0, 0, 0]); // heuristic, smoothing, formation
     expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
@@ -246,7 +246,6 @@ fn encodes_actor_aware_operations_and_global_event() {
     for value in [0_u32, 3, 999] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
-    expected.extend_from_slice(&25_u16.to_le_bytes()); // route-around budget percentage
     for value in [7_u32, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }

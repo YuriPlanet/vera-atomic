@@ -15,9 +15,9 @@ pub use rule_compiler::{
     EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic,
     LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation,
     PassageRule, PassageVisibility, PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef,
-    RouteCycleSource, SearchAreaDef, SearchClosure, StatusDef, SurfaceLinkDef, SurfacePoint,
-    SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
-    UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
+    RouteCycleSource, SearchAreaDef, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef,
+    TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiSlotDef,
+    UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
     valid_compiled_locomotor_speed, valid_transform_offset,
 };
 pub use rule_compiler::{

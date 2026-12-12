@@ -140,7 +140,6 @@ fn every_pathfinding_field_is_in_current_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
     assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 45]);
     for field in [
-        "SearchClosure=Exact",
         "OrthogonalStepCost=999",
         "DiagonalStepCost=1414",
         "TargetCellCost=no",

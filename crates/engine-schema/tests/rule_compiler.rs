@@ -72,7 +72,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let mut expected = vec![0x56, 0x41, 0, 45];
     // Zero tags, followed by the empty tables and elevation model.
     expected.extend_from_slice(&[0; 28 * 4]);
-    expected.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
+    expected.extend_from_slice(&[0, 0, 0]); // heuristic, smoothing, formation
     expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
@@ -84,7 +84,6 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     for value in [0_u32, 3, 999] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
-    expected.extend_from_slice(&25_u16.to_le_bytes()); // route-around budget percentage
     for value in [7_u32, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
@@ -109,7 +108,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     expected.extend_from_slice(&258i64.to_le_bytes());
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&[0; 26 * 4]);
-    expected.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
+    expected.extend_from_slice(&[0, 0, 0]); // heuristic, smoothing, formation
     expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
@@ -121,7 +120,6 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     for value in [0_u32, 3, 999] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
-    expected.extend_from_slice(&25_u16.to_le_bytes()); // route-around budget percentage
     for value in [7_u32, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
