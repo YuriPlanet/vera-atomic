@@ -205,8 +205,7 @@ pub struct ServiceDef {
 impl QueueManagerDef {
     pub fn valid_service(&self) -> bool {
         self.service.is_none_or(|s| {
-            self.scope == Scope::Entity
-                && !self.exit_offsets.is_empty()
+            !self.exit_offsets.is_empty()
                 && self.rally_offset.is_none()
                 && (1..=(64_i64 << 32)).contains(&s.height)
                 && s.period > 0

@@ -48,7 +48,7 @@ pub fn stem(s: &str) -> &str {
 pub fn product(rules: &Doc, id: &str) -> Result<Option<String>> {
     let mut matches = rules.sections.iter().filter(|s| {
         s.name.starts_with("Ability:")
-            && ["Build.Product", "Train.Product"]
+            && ["Build.Product", "Train.Product", "ServiceTrain.Product"]
                 .iter()
                 .any(|k| s.get(k) == Some(id))
     });
@@ -68,10 +68,10 @@ fn transform(rules: &Doc, id: &str) -> Result<Option<(String, String)>> {
         .split(',')
         .map(str::trim)
     {
-        if let Some(to) = rules
-            .find(&format!("Ability:{name}"))
-            .and_then(|s| s.get("Transform.Into"))
-        {
+        if let Some(to) = rules.find(&format!("Ability:{name}")).and_then(|s| {
+            s.get("Transform.Into")
+                .or_else(|| s.get("RankTransform.Into"))
+        }) {
             return Ok(Some((name.into(), to.into())));
         }
     }
@@ -105,6 +105,8 @@ impl Index {
                 ("InfantryTypes", true)
             } else if listed("VehicleTypes") {
                 ("VehicleTypes", true)
+            } else if listed("AircraftTypes") {
+                ("AircraftTypes", false)
             } else if listed("OtherVehicles") {
                 ("VehicleTypes", false)
             } else if listed("Yards") || s.fields.iter().any(|(k, _)| k.ends_with(".Refund")) {
@@ -334,6 +336,22 @@ impl Pack {
                 return Err(format!("tag conflict {to}").into());
             }
             let mut entity = self.rules.section(&format!("Entity:{from}"))?.clone();
+            if from != source.id
+                && let Some(events) = entity.get("Events")
+            {
+                let names = events
+                    .split(',')
+                    .map(|v| {
+                        if v == format!("ValueOf{}", source.id) {
+                            format!("ValueOf{id}")
+                        } else {
+                            v.to_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                entity.set("Events", names);
+            }
             let actions = entity.require("Abilities")?.to_owned();
             for action in actions.split(',').map(str::trim) {
                 let visible = format!("Cond_HasTag(Self,{from})");
@@ -346,7 +364,12 @@ impl Pack {
                     continue;
                 }
                 let ability = self.rules.section(&format!("Ability:{action}"))?;
-                if let Some(target) = ability.get("Transform.Into") {
+                let binding = if ability.get("RankTransform.Into").is_some() {
+                    "RankTransform.Into"
+                } else {
+                    "Transform.Into"
+                };
+                if let Some(target) = ability.get(binding) {
                     let destination = source
                         .forms()
                         .zip(new.forms())
@@ -357,7 +380,7 @@ impl Pack {
                     self.copy_action(action, &name)?;
                     self.rules
                         .edit(&format!("Ability:{name}"))?
-                        .set("Transform.Into", destination);
+                        .set(binding, destination);
                     self.rules
                         .edit(&format!("UiButton:{name}"))?
                         .set("VisibleCondition", format!("Cond_HasTag(Self,{to})"));

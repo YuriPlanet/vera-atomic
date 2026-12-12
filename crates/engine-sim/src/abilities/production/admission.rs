@@ -33,7 +33,17 @@ impl Sim {
             .map_or(0, |lane| lane.orders.len());
         let mut capacity = usize::from(manager.capacity);
         if manager.service.is_some() {
-            capacity = capacity.min(self.service_vacancies(factory, manager_id).count());
+            let free = match key {
+                QueueKey::Entity(_, _) => self.service_vacancies(factory, manager_id).count(),
+                QueueKey::House(house, _) => self
+                    .production
+                    .house_factories
+                    .candidates(house, ability)
+                    .flat_map(|host| self.service_vacancies(host, manager_id))
+                    .take(capacity)
+                    .count(),
+            };
+            capacity = capacity.min(free);
         }
         Some((key, used, capacity))
     }

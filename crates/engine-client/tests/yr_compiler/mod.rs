@@ -162,13 +162,17 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
         counter: sy.counter("Money").unwrap(),
         delta: 10000,
     }));
+    m.step(&[
+        spawn(&sy, a, "GACNST", 0, 4),
+        spawn(&sy, b, "NACNST", 27, 4),
+    ]);
     for (h, name, x, y) in [
-        (a, "GAPOWR", 3, 3),
+        (a, "GAPOWR", 5, 3),
         (a, "GAPILE", 4, 9),
-        (a, "GAWEAP", 4, 16),
+        (a, "GAWEAP", 9, 11),
         (b, "NAPOWR", 24, 3),
         (b, "NAHAND", 24, 9),
-        (b, "NAWEAP", 22, 16),
+        (b, "NAWEAP", 22, 13),
     ] {
         m.step(&[spawn(&sy, h, name, x, y)]);
         let id = find(&m, name, h);
@@ -462,4 +466,43 @@ fn dual_vehicle_production_native_media_and_power_limits() {
     )
     .unwrap();
     expect(&mut cli(&src, &path), false);
+}
+
+#[test]
+fn service_countries_survive_both_outputs_and_reject_unsupported_remaps() {
+    let root = work("countries");
+    let src = root.0.join("src");
+    let path = src.join("rulesmd.ini");
+    fs::write(
+        &path,
+        "[ORCA]
+ForbiddenHouses=Alliance
+ROT=3
+[BEAG]
+RequiredHouses=Alliance
+Cost=1200
+",
+    )
+    .unwrap();
+    let [ini, bin] = build_pair(&root.0, &src);
+    let reference = read_pack_rules(&pack()).unwrap();
+    for name in ["TrainBEAG", "TrainORCA"] {
+        let idx = reference.symbols.ability(name).unwrap().0 as usize;
+        let conditions = &reference.rules.abilities[idx].start_conditions;
+        assert!(!conditions.is_empty());
+        for c in [&ini, &bin] {
+            assert_eq!(
+                &c.rules.abilities[c.symbols.ability(name).unwrap().0 as usize].start_conditions,
+                conditions
+            );
+        }
+    }
+    fs::write(
+        path,
+        "[BEAG]
+RequiredHouses=Americans
+",
+    )
+    .unwrap();
+    assert!(expect(&mut cli(&src, &root.0.join("bad")), false).contains("country restriction"));
 }

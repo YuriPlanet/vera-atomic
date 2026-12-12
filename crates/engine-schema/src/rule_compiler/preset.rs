@@ -243,7 +243,11 @@ fn apply(
                     vars.insert((*arg).into(), value);
                 }
                 Err(message) => {
-                    fail(errors, loc, message);
+                    fail(
+                        errors,
+                        loc,
+                        format!("default argument {arg} for preset {preset}: {message}"),
+                    );
                     return;
                 }
             }

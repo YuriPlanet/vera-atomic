@@ -189,3 +189,79 @@ fn skirmish_pack_delivery_transfers_only_the_configured_return_leg() {
         assert_eq!(sim.counter(target, counter), Some(0), "{mine}");
     }
 }
+
+#[test]
+fn skirmish_pack_country_gate_sortie_and_rearm() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    for (side, name, other) in [
+        (0, "ORCA", "BEAG"),
+        (1, "BEAG", "ORCA"),
+        (4, "ORCA", "BEAG"),
+    ] {
+        let mut sim = skirmish_with_side(&compiled, 2, side);
+        spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+        place_building(&mut sim, s, "GAPOWR", PLAYER, 10, 15);
+        let host = place_building(&mut sim, s, "GAAIRC", PLAYER, 15, 10);
+        assert_eq!(sim.is_blueprint_pending(host), Some(false));
+        let money = s.counter("Money").unwrap();
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: money,
+            delta: 15000,
+        }])
+        .unwrap();
+        let train = format!("Train{name}");
+        sim.step(&[
+            request(s, host, &format!("Train{other}")),
+            request(s, host, &train),
+        ])
+        .unwrap();
+        assert_eq!(
+            sim.observe_production_batch_capacity(PLAYER, host, s.ability(&train).unwrap())
+                .unwrap(),
+            3
+        );
+        for _ in 0..770 {
+            sim.step(&[]).unwrap();
+        }
+        let id = sim
+            .entities()
+            .find(|&id| sim.template(id) == s.template(name))
+            .expect("authorized client");
+        assert!(
+            !sim.entities()
+                .any(|id| sim.template(id) == s.template(other))
+        );
+        let pad = sim.spatial_pose(id).unwrap();
+        assert_eq!(pad.position, cell_pos(16, 10));
+        assert_eq!(pad.z.to_bits(), 2 << 32);
+        let payload = s.counter("Payload").unwrap();
+        let target = spawn_template(&mut sim, s, "SMCV", HouseId(1), 23, 10);
+        let before = sim.health(target).unwrap().0;
+        sim.step(&[Command::Attack {
+            house: PLAYER,
+            entities: vec![id],
+            target,
+        }])
+        .unwrap();
+        let mut spent = false;
+        let mut landed = false;
+        let mut aloft = false;
+        for _ in 0..420 {
+            sim.step(&[]).unwrap();
+            let pose = sim.spatial_pose(id).unwrap();
+            aloft |= pose.z > pad.z;
+            spent |= sim.counter(ScopeTarget::Entity(id), payload) == Some(0);
+            landed |= spent && pose == pad;
+        }
+        assert!(
+            aloft && spent && landed,
+            "{name} up={aloft} spent={spent} landed={landed} {:?} {:?}",
+            sim.spatial_pose(id),
+            sim.weapon_diagnostics()
+        );
+        assert!(sim.health(target).unwrap().0 < before);
+        assert_eq!(sim.counter(ScopeTarget::Entity(id), payload), Some(1));
+    }
+}

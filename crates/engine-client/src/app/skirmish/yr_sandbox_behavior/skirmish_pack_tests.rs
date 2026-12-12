@@ -175,6 +175,13 @@ fn compile_skirmish_pack() -> (engine_schema::Compilation, PathBuf) {
 }
 
 fn flat_skirmish_sim(compiled: &engine_schema::Compilation, houses: u32) -> engine_sim::Sim {
+    skirmish_with_side(compiled, houses, 0)
+}
+fn skirmish_with_side(
+    compiled: &engine_schema::Compilation,
+    houses: u32,
+    side: u32,
+) -> engine_sim::Sim {
     use engine_map::{StaticMap, TerrainCell};
     use std::sync::Arc;
 
@@ -195,7 +202,7 @@ fn flat_skirmish_sim(compiled: &engine_schema::Compilation, houses: u32) -> engi
         })
         .collect();
     let setup = (0..houses)
-        .map(|alliance| engine_sim::HouseSetup { side: 0, alliance })
+        .map(|alliance| engine_sim::HouseSetup { side, alliance })
         .collect();
     engine_sim::Sim::try_new_on_map(
         compiled.rules.clone(),

@@ -146,14 +146,13 @@ pub fn compile(
                 }
                 let provider = r.optional::<TagId>("Placement.ProviderTag");
                 let range = r.optional::<u16>("Placement.Range");
-                if provider.is_some() != range.is_some() {
-                    if let Some(f) = s
+                if provider.is_some() != range.is_some()
+                    && let Some(f) = s
                         .fields
                         .get("Placement.Range")
                         .or_else(|| s.fields.get("Placement.ProviderTag"))
-                    {
-                        r.report(f, "Placement requires Range and ProviderTag");
-                    }
+                {
+                    r.report(f, "Placement requires Range and ProviderTag");
                 }
                 let route_cycle = route::compile(&mut r);
                 let collision_height = r.optional::<Fixed>("Collider.Height").map_or(0, |v| v.0);
@@ -467,7 +466,7 @@ pub fn compile(
                     rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
                 };
                 if !queue.valid_service() {
-                    r.report(&s.fields["Service.Height"],"Service requires Entity scope, exits, no rally offset, height in (0,64] and positive period");
+                    r.report(&s.fields["Service.Height"],"Service requires exits, no rally offset, height in (0,64] and positive period");
                 }
                 tables.queue_managers.push(queue);
             }

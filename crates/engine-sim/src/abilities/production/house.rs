@@ -93,7 +93,7 @@ impl HouseFactories {
         self.members[slot] = None;
     }
 
-    fn candidates(
+    pub(super) fn candidates(
         &self,
         house: HouseId,
         ability: AbilityId,
@@ -123,6 +123,10 @@ impl HouseFactories {
             && sim.is_alive_slot(handle)
             && sim.owner_slot(handle) == Some(house)
             && sim.factory_executor_eligible(handle, ability)
+            && (sim.rules.queue_managers[manager.0 as usize]
+                .service
+                .is_none()
+                || sim.service_vacancies(handle, manager).next().is_some())
             && sim
                 .template_slot(handle)
                 .is_some_and(|id| rules_ability(&sim.rules, id, ability, manager))
