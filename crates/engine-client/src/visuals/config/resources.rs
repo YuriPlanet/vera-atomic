@@ -83,7 +83,15 @@ pub(super) fn compile(
         .transpose()?
         .unwrap_or([0, 0]);
     Ok(VisualDef {
-        y_sort: 0,
+        factory_exit: None,
+        dock_motion: None,
+        // Ground decals test terrain and structures, then yield to every
+        // mobile sprite, including those straddling a neighbouring cell.
+        y_sort: if depth_mode == ShpDepthMode::Ground {
+            i32::MIN
+        } else {
+            0
+        },
         template_id: 0,
         template_name: name.to_owned(),
         kind: VisualKind::Shp,
@@ -100,7 +108,7 @@ pub(super) fn compile(
         voxel_pose: None,
         anchor,
         depth_mode,
-        writes_depth: true,
+        writes_depth: depth_mode != ShpDepthMode::Ground,
         slope_depth_bias: 0,
         cliff_depth_bias: 0,
         cliff_depth_height: 4,

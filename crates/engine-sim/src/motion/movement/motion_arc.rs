@@ -97,14 +97,13 @@ impl Sim {
             min.cell_floor() == cell && max.cell_floor() == cell
         })?;
         let initial_facing = progress.curve.facing(progress.t);
-        let turn_limit = turn_budget.min(8191);
         let delta =
             |facing: u16| (facing.wrapping_sub(initial_facing) as i16 as i32).unsigned_abs();
-        if delta(advanced.facing) > u32::from(turn_limit) {
+        if delta(advanced.facing) > u32::from(turn_budget) {
             let (mut low, mut high) = (progress.t, advanced.t);
             while low + 1 < high {
                 let middle = low + (high - low) / 2;
-                if delta(progress.curve.facing(middle)) <= u32::from(turn_limit) {
+                if delta(progress.curve.facing(middle)) <= u32::from(turn_budget) {
                     low = middle;
                 } else {
                     high = middle;
@@ -125,7 +124,7 @@ impl Sim {
                     step_core::terrain_height(
                         map,
                         engine_map::SurfaceNode {
-                            surface: engine_map::SurfaceId(0),
+                            surface: engine_map::SurfaceId(self.entities.surfaces[i]),
                             cell,
                         },
                         advanced.position,

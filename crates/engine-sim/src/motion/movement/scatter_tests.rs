@@ -88,6 +88,9 @@ fn scene_with_speed(
 mod chain;
 
 fn contact_scene(effect: &str, enabled: bool) -> (Sim, Vec<SlotHandle>) {
+    contact_on_surface(effect, enabled, 0)
+}
+fn contact_on_surface(effect: &str, enabled: bool, surface_id: u16) -> (Sim, Vec<SlotHandle>) {
     let ini = format!(
         "[Pathfinding]\nPreScatterOnContact={enabled}\n\
          PassageRules=Rule(Mover,Victim,Enemy,Any,Prospective(1))\n\
@@ -95,7 +98,7 @@ fn contact_scene(effect: &str, enabled: bool) -> (Sim, Vec<SlotHandle>) {
          [Locomotor:Drive]\nMode=Ground\nSpeed=16\n\
          [Entity:Mover]\nLocomotor=Drive\nEvents=Touch\nCounters=Hits\n\
          [Entity:Victim]\nLocomotor=Drive\nVitality.MaxHP=100\n\
-         [Event:Touch]\nEvent=OnContact\nEffect={effect}\n"
+         [Event:Touch]\nEvent=OnContact\nEffect={effect}\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=3,2\nHeight=2\nLandType=Clear\n"
     );
     let compiled = engine_schema::compile_ini("pre-scatter.ini", &ini).unwrap();
     let terrain = engine_map::TerrainCell {
@@ -129,12 +132,14 @@ fn contact_scene(effect: &str, enabled: bool) -> (Sim, Vec<SlotHandle>) {
     )
     .unwrap();
     sim.step(&[
-        Command::Spawn {
+        Command::SpawnOnSurface {
+            surface_id,
             template: compiled.symbols.template("Mover").unwrap(),
             house: HouseId(0),
             position: Position::at_cell_center(cell(0, 1)),
         },
-        Command::Spawn {
+        Command::SpawnOnSurface {
+            surface_id,
             template: compiled.symbols.template("Victim").unwrap(),
             house: HouseId(1),
             position: Position::at_cell_center(cell(1, 1)),
@@ -149,10 +154,10 @@ fn contact_scene(effect: &str, enabled: bool) -> (Sim, Vec<SlotHandle>) {
     let unit = sim.movement.units.get_mut(entities[0].slot).unwrap();
     let request = unit.request.take().unwrap();
     unit.path.set_single_node(SurfaceNode {
-        surface: engine_map::SurfaceId(0),
-        cell: cell(3, 1),
+        surface: engine_map::SurfaceId(surface_id),
+        cell: cell(if surface_id == 0 { 3 } else { 1 }, 1),
     });
-    unit.set_straight(true);
+    unit.set_straight(surface_id == 0);
     sim.movement.requests.remove(&request);
     (sim, entities)
 }
@@ -165,6 +170,21 @@ fn only_authored_displacing_contact_causes_early_evasion() {
         ("Eff_AddCounter(Self,Hits,1)", true, false),
         ("Eff_DealDamage(Target,99)", true, false),
         ("Eff_DealDamage(Target,100)", true, true),
+        (
+            "Hit\n[Effect:Hit]\nOp=Eff_DealDamage(Target,100)",
+            true,
+            true,
+        ),
+        (
+            "Group\n[Effect:Group]\nSet=Hit\n[Effect:Hit]\nOp=Eff_DealDamage(Target,100)",
+            true,
+            true,
+        ),
+        (
+            "Group\n[Effect:Group]\nSequence=Hit\n[Effect:Hit]\nOp=Eff_DealDamage(Target,99)",
+            true,
+            false,
+        ),
         (
             "Hit\n[Effect:Hit]\nOp=Eff_DestroyEntity(Target)",
             true,
@@ -350,4 +370,18 @@ fn pre_scatter_checks_the_full_contact_preflight() {
             assert!(!sim.movement.active.contains(entity.slot as usize));
         }
     }
+}
+
+#[test]
+fn avoidance_predicts_contact_on_the_leased_deck() {
+    let (mut sim, entities) = contact_on_surface("Eff_DestroyEntity(Target)", true, 7);
+    sim.pre_scatter_contacts(&mut 65536);
+    assert!(sim.movement.active.contains(entities[1].slot as usize));
+    assert!(
+        sim.actual_ground_occupants_node(SurfaceNode {
+            surface: engine_map::SurfaceId(7),
+            cell: cell(1, 1)
+        })
+        .contains(&Some(entities[1]))
+    );
 }

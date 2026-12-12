@@ -144,6 +144,7 @@ pub(super) fn expand(config: &mut super::VisualConfig) {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssetProfile {
+    pub(super) resource_palette: Option<String>,
     extension: Option<String>,
     second: Option<char>,
     fallback_second: Option<char>,
@@ -227,6 +228,10 @@ pub(super) fn compile(
                 })
                 .transpose()?;
             let profile = AssetProfile {
+                resource_palette: entry
+                    .fields
+                    .remove("ResourcePalette")
+                    .map(|(_, value)| value),
                 extension,
                 second: letter(&mut entry.fields, "Second", source, section)?,
                 fallback_second: letter(&mut entry.fields, "FallbackSecond", source, section)?,

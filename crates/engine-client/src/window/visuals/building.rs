@@ -3,6 +3,10 @@
 
 //! Deterministic presentation-only selection and clocks for named visual slots.
 use super::observe;
+#[path = "delivery.rs"]
+mod delivery;
+#[path = "factory_exit.rs"]
+mod factory_exit;
 #[path = "building_replacements.rs"]
 mod replacements;
 use crate::{
@@ -30,7 +34,9 @@ pub(super) struct Slots {
     replacements: replacements::Observations,
     event_frame: Option<(u64, Option<u32>)>,
     event_starts: BTreeSet<(Handle, u32)>,
-    deliveries: BTreeMap<Handle, bool>,
+    deliveries: delivery::Services,
+    exits: factory_exit::Exits,
+    pub rate: Option<usize>,
 }
 
 pub(super) struct Selection {
@@ -130,19 +136,20 @@ impl Slots {
         &mut self,
         host: Option<&SessionHost>,
         frame: &RenderFramePacket,
-        enabled: bool,
+        config: Option<&VisualConfig>,
     ) {
-        self.deliveries.clear();
-        let Some(host) = host.filter(|_| enabled) else {
-            return;
-        };
-        for actor in &frame.entities {
-            if let Some(id) = engine_sim::EntityId::from_wire(actor.handle.0)
-                && let Some((depot, docked)) = host.sim().route_delivery(id)
-            {
-                *self.deliveries.entry(Handle(depot.to_wire())).or_default() |= docked;
-            }
-        }
+        self.deliveries.observe(host, frame, config);
+    }
+    pub fn exit_pose(&self, entity: &Entity, now: u64) -> Option<Entity> {
+        self.deliveries
+            .pose(entity)
+            .or_else(|| self.exits.pose(entity, now))
+    }
+    fn delay(&self, layer: &VisualLayer) -> u64 {
+        self.rate.zip(layer.state.ticks_by_rate).map_or(
+            u64::from(layer.visual.idle.ticks_per_frame),
+            |(index, delays)| u64::from(delays[index]),
+        )
     }
     pub fn begin(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -182,6 +189,13 @@ impl Slots {
             || self
                 .event_frame
                 .is_some_and(|(last, observer)| observer != frame.observer || frame.frame < last);
+        if reset || config.is_none() {
+            self.exits = Default::default();
+        }
+        if valid && let Some(config) = config {
+            self.exits
+                .observe(config, frame, if fresh { cues } else { &[] });
+        }
         if reset && let Some(config) = config {
             self.clocks.retain(|&(_, template, index), _| {
                 config
@@ -249,6 +263,13 @@ impl Slots {
             if entity.blueprint_pending && !layer.show_blueprint {
                 continue;
             }
+            if layer
+                .state
+                .unloading
+                .is_some_and(|expected| expected != self.exits.unloading(entity.handle))
+            {
+                continue;
+            }
             if let Some(expected) = layer.state.producing {
                 let busy = *producing.get_or_insert_with(|| {
                     host.zip(engine_sim::EntityId::from_wire(entity.handle.0))
@@ -259,7 +280,14 @@ impl Slots {
                 }
             }
             if layer.state.delivery.is_some()
-                && layer.state.delivery != self.deliveries.get(&entity.handle).copied()
+                && layer.state.delivery != self.deliveries.depots.get(&entity.handle).copied()
+            {
+                continue;
+            }
+            if layer
+                .state
+                .servicing
+                .is_some_and(|v| v != self.deliveries.servicing(entity.handle))
             {
                 continue;
             }
@@ -280,8 +308,7 @@ impl Slots {
                 {
                     continue;
                 }
-                let duration = u64::from(layer.visual.idle.frames)
-                    * u64::from(layer.visual.idle.ticks_per_frame);
+                let duration = u64::from(layer.visual.idle.frames) * self.delay(layer);
                 let pause = paused(layer, entity, host);
                 let clock = self.clocks.entry(key).or_insert(Clock {
                     elapsed: 0,
@@ -329,10 +356,20 @@ impl Slots {
                 if !active[index] {
                     return None;
                 }
+                let delay = self.delay(layer);
+                let layout = layer.visual.idle;
+                let scaled = |elapsed: u64| {
+                    (elapsed / delay).saturating_mul(u64::from(layout.ticks_per_frame))
+                };
                 let has_pause =
                     layer.state.pause_tag.is_some() || layer.state.pause_compare.is_some();
                 if layer.state.playback == Playback::Loop && !has_pause {
-                    return Some(layer.pose_with_motion(now, firing, moving));
+                    let time = if layer.state.ticks_by_rate.is_some() {
+                        scaled(now)
+                    } else {
+                        now
+                    };
+                    return Some(layer.pose_with_motion(time, firing, moving));
                 }
                 let pause = paused(layer, entity, host);
                 let clock = self
@@ -350,8 +387,11 @@ impl Slots {
                 clock.last = now;
                 clock.paused = pause;
                 clock.epoch = self.epoch;
-                let elapsed = clock.elapsed;
-                let layout = layer.visual.idle;
+                let elapsed = if layer.state.ticks_by_rate.is_some() {
+                    scaled(clock.elapsed)
+                } else {
+                    clock.elapsed
+                };
                 let end =
                     u64::from(layout.frames.saturating_sub(1)) * u64::from(layout.ticks_per_frame);
                 let elapsed = if layer.state.playback == Playback::Loop {

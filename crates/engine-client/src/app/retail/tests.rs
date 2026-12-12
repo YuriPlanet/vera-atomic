@@ -98,6 +98,21 @@ fn retail_anytown_art_and_anchors() {
     let art = super::art::decode_terrain(&imported, &sources).unwrap();
     assert_eq!(imported.map.fingerprint(), 0x1af9ed74bfc7dbce);
     assert_eq!(art.cells.len(), 10_286);
+    let mut materials = std::collections::BTreeMap::new();
+    for ((coord, _), index) in imported.map.cells().zip(&art.cells) {
+        let data = &imported.visuals.cells;
+        let cell = &data[data
+            .binary_search_by_key(&coord, |cell| cell.coord)
+            .unwrap()];
+        materials
+            .entry((cell.tile_index, cell.subtile))
+            .or_insert_with(std::collections::BTreeSet::new)
+            .insert(*index);
+    }
+    assert!(
+        materials.values().any(|images| images.len() >= 3),
+        "repeated TMPs should resolve to distinct variants"
+    );
     assert!(
         art.tiles
             .iter()

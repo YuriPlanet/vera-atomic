@@ -68,7 +68,6 @@ fn placement_budget_exhaustion_is_an_error_and_does_not_charge() {
                 target: None,
                 target_cell: Some(CellCoord { x: 1, y: 0 }),
                 captured: &[],
-                trigger: crate::operation_store::TriggerContext::Manual,
                 had_prior_weapon_effect: false,
                 pay_on_cast: Some((
                     crate::operation_store::PayerAccount::House(HouseId(0)),
@@ -176,7 +175,6 @@ Op={op}
                         target: None,
                         target_cell: None,
                         captured: &[],
-                        trigger: crate::operation_store::TriggerContext::Manual,
                         had_prior_weapon_effect: false,
                         pay_on_cast: Some((
                             crate::operation_store::PayerAccount::House(HouseId(0)),
@@ -219,7 +217,6 @@ Op={op}
                             target: None,
                             target_cell: None,
                             captured: &[],
-                            trigger: crate::operation_store::TriggerContext::Manual,
                             had_prior_weapon_effect: false,
                             pay_on_cast: Some((
                                 crate::operation_store::PayerAccount::House(HouseId(0)),
@@ -321,7 +318,6 @@ Effects=Eff_SetTag(Self,Mark,true),Eff_SetTag(TargetGroup,Mark,true)
                 target: None,
                 target_cell: None,
                 captured: &captured,
-                trigger: crate::operation_store::TriggerContext::Manual,
                 had_prior_weapon_effect: false,
                 pay_on_cast: None,
             },
@@ -420,7 +416,6 @@ Effects=Eff_Heal(Self,1)";
         target: None,
         target_cell: None,
         captured: &[],
-        trigger: crate::operation_store::TriggerContext::Manual,
         had_prior_weapon_effect: false,
         pay_on_cast: Some((
             crate::operation_store::PayerAccount::House(HouseId(0)),

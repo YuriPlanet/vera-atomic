@@ -47,7 +47,8 @@ pub(crate) fn validate_name(name: &str) -> Result<(), AssetError> {
     Ok(())
 }
 
-fn is_link(metadata: &Metadata) -> bool {
+/// Links and Windows reparse points are excluded from loose asset trees.
+pub fn is_link(metadata: &Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }

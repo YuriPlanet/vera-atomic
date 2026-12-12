@@ -418,7 +418,9 @@ impl ApplicationHandler for App {
             return;
         }
         let now = Instant::now();
-        if now >= self.next_tick && self.gpu.is_some() {
+        // Service overdue ticks before the next present. The frozen deadline
+        // and advance_deadline's stall reset bound this loop even on a slow GPU.
+        while now >= self.next_tick && self.gpu.is_some() {
             let result = self
                 .orders
                 .pop_front()

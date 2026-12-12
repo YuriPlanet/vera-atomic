@@ -1,0 +1,94 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Compiled policies. Execution does not infer placement from the trigger or guidance from speed.
+use super::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProductPlacement {
+    Target,
+    Exit,
+}
+
+impl AbilityDef {
+    pub fn uses_exits(&self) -> bool {
+        self.product_placement == ProductPlacement::Exit
+    }
+    pub fn valid_placement(&self, queues: &[QueueManagerDef]) -> bool {
+        !self.uses_exits()
+            || (self.produce_entity.is_some()
+                && self
+                    .queue_manager
+                    .and_then(|id| queues.get(id.0 as usize))
+                    .is_some_and(|q| !q.exit_offsets.is_empty()))
+    }
+}
+
+pub const DEFAULT_BRAKE_FLOOR: i64 = (1_i64 << 32) * 3 / 10;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FlightGuidance {
+    Direct,
+    Course,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlightPolicy {
+    pub guidance: FlightGuidance,
+    pub approach_tolerance: i64,
+    pub approach_alignment: i64,
+    pub reentry_distance: i64,
+    pub reentry_alignment: i64,
+}
+const ONE: i64 = 1_i64 << 32;
+impl Default for FlightPolicy {
+    fn default() -> Self {
+        Self {
+            guidance: FlightGuidance::Direct,
+            approach_tolerance: ONE / 4,
+            approach_alignment: ONE * 98 / 100,
+            reentry_distance: 3 * ONE,
+            reentry_alignment: ONE * 9 / 10,
+        }
+    }
+}
+impl FlightPolicy {
+    pub fn valid(self, mode: Option<LocomotorMode>) -> bool {
+        if mode != Some(LocomotorMode::Flight) || self.guidance == FlightGuidance::Direct {
+            return self == Self::default();
+        }
+        (0..=64 * ONE).contains(&self.approach_tolerance)
+            && (0..=ONE).contains(&self.approach_alignment)
+            && (1..=64 * ONE).contains(&self.reentry_distance)
+            && (0..=ONE).contains(&self.reentry_alignment)
+    }
+}
+
+impl LocomotorDef {
+    /// Static policy shared by the binary loader and the simulation's typed rule boundary.
+    /// Non-ground profiles must leave the unused drive parameters at their neutral values.
+    pub fn valid_ground_policy(&self) -> bool {
+        let ground = self.mode == Some(LocomotorMode::Ground);
+        let drive_only = self.corner_arc != CornerArc::None
+            || self.acceleration != 0
+            || self.deceleration != 0
+            || self.slowdown_distance != 0
+            || self.brake_floor != DEFAULT_BRAKE_FLOOR;
+        (ground || !drive_only)
+            && self.nav_clearance > 0
+            && (self.corner_arc != CornerArc::None || self.corner_arc_radius == ONE / 2)
+            && (1..=ONE / 2).contains(&self.corner_arc_radius)
+            && self.acceleration >= 0
+            && self.deceleration >= 0
+            && self.slowdown_distance >= 0
+            && (1..=ONE).contains(&self.brake_floor)
+            && self.turn_rate <= 32768
+            && self.move_while_turning_angle <= 32768
+            && (1..=ONE).contains(&self.corner_speed_factor)
+            && self.uphill_speed_factor > 0
+            && self.downhill_speed_factor > 0
+            && self
+                .speed_by_land
+                .iter()
+                .all(|v| (0..=16 * ONE).contains(v))
+    }
+}

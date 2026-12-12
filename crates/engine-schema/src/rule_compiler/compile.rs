@@ -275,6 +275,13 @@ pub fn compile(
                         .unwrap();
                     r.report(field, "Cost requires CostMode and vice versa");
                 }
+                let queue_manager = r.optional("QueueManager");
+                let produce_entity = r.optional("ProduceEntity");
+                if produce_entity.is_none()
+                    && let Some(field) = s.fields.get("ProductPlacement")
+                {
+                    r.report(field, "ProductPlacement requires ProduceEntity");
+                }
                 tables.abilities.push(AbilityDef {
                     trigger_mode: r.optional("TriggerMode"),
                     start_conditions: r.optional("StartCondition").unwrap_or_default(),
@@ -290,8 +297,18 @@ pub fn compile(
                         .zip(mode)
                         .map(|(cost, mode)| AbilityPayment { cost, mode }),
                     cast_steps: r.optional("CastSteps").unwrap_or_default(),
-                    queue_manager: r.optional("QueueManager"),
-                    produce_entity: r.optional("ProduceEntity"),
+                    queue_manager,
+                    produce_entity,
+                    charge_modifier: r.optional("ChargeModifier").unwrap_or(
+                        if queue_manager.is_some() {
+                            ModifierKind::BuildSpeed
+                        } else {
+                            ModifierKind::RechargeSpeed
+                        },
+                    ),
+                    product_placement: r
+                        .optional("ProductPlacement")
+                        .unwrap_or(ProductPlacement::Target),
                     eject_effect: r.optional("EjectEffect").unwrap_or_default(),
                     data_links: r.optional("DataLink").unwrap_or_default(),
                 });
@@ -501,9 +518,26 @@ pub fn compile(
     }
     for (ability, section) in tables
         .abilities
-        .iter()
+        .iter_mut()
         .zip(ordered.iter().filter(|s| s.kind == "Ability"))
     {
+        if !section.fields.contains_key("ProductPlacement")
+            && ability.produce_entity.is_some()
+            && ability
+                .queue_manager
+                .and_then(|id| tables.queue_managers.get(id.0 as usize))
+                .is_some_and(|q| !q.exit_offsets.is_empty())
+        {
+            ability.product_placement = ProductPlacement::Exit;
+        }
+        if !ability.valid_placement(&tables.queue_managers) {
+            errors.push(error(
+                &section.location.source,
+                &section.location.section,
+                section.location.line,
+                "ProductPlacement=Exit requires QueueManager.ExitOffsets",
+            ));
+        }
         let mut has_previous_selection = false;
         for &step_id in &ability.cast_steps {
             let Some(step) = tables.cast_steps.get(step_id.0 as usize) else {

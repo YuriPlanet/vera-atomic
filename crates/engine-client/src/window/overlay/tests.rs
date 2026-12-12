@@ -28,13 +28,13 @@ fn pause_continue_and_frame_locked_controls() {
 }
 
 #[test]
-fn presentation_speed_has_four_bounded_rates() {
+fn presentation_speed_has_six_bounded_rates() {
     let mut rate = 15;
     for expected in [20, 30, 60, 60] {
         rate = next_rate(rate, true);
         assert_eq!(rate, expected);
     }
-    for expected in [30, 20, 15, 15] {
+    for expected in [30, 20, 15, 12, 10, 10] {
         rate = next_rate(rate, false);
         assert_eq!(rate, expected);
     }

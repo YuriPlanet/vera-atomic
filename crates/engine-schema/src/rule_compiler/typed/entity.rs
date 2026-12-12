@@ -19,6 +19,31 @@ pub struct RouteCycleDef {
     pub signal: Option<EventId>,
     pub period: u64,
     pub auto_start: bool,
+    pub dock_offset: Option<(i32, i32)>,
+    pub load_ticks: u64,
+    pub unload_ticks: u64,
+    pub continue_radius: u16,
+    pub shared_capacity: Option<u32>,
+    pub mix_resources: bool,
+}
+
+impl RouteCycleDef {
+    pub fn valid_service(&self) -> bool {
+        if self
+            .dock_offset
+            .is_some_and(|(x, y)| x.unsigned_abs() > 64 || y.unsigned_abs() > 64)
+            || self.shared_capacity == Some(0)
+        {
+            return false;
+        }
+        matches!(self.source, RouteCycleSource::TileResources(_))
+            || (self.load_ticks == 0
+                && self.unload_ticks == 0
+                && self.continue_radius == 0
+                && !self.mix_resources
+                && self.shared_capacity.is_none()
+                && self.dock_offset.is_none())
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

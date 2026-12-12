@@ -68,6 +68,8 @@ Tags=SandboxTarget         ; 标签列表
 AutoNameTag=no  ; 布尔值，默认 yes
 ```
 
+`OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`。原地落位与指定位置落位遵守相同规则。
+
 ## 标签与计数器
 
 ### 标签

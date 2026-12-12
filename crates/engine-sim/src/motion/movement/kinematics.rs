@@ -4,7 +4,6 @@
 use super::*;
 
 pub(super) const FULL_SPEED: i64 = 1_i64 << 32;
-const BRAKE_FLOOR: i64 = FULL_SPEED * 3 / 10;
 
 /// Integrate acceleration outside the braking zone and decelerate to a floor
 /// inside it, once per frame.
@@ -22,19 +21,19 @@ pub(super) fn ground_speed_fraction(
         let slowdown = locomotor.slowdown_distance as u128;
         if distance < slowdown {
             return if locomotor.deceleration == 0 {
-                BRAKE_FLOOR
-            } else if previous < BRAKE_FLOOR {
+                locomotor.brake_floor
+            } else if previous < locomotor.brake_floor {
                 if locomotor.acceleration == 0 {
-                    BRAKE_FLOOR
+                    locomotor.brake_floor
                 } else {
                     previous
                         .saturating_add(locomotor.acceleration)
-                        .min(BRAKE_FLOOR)
+                        .min(locomotor.brake_floor)
                 }
             } else {
                 previous
                     .saturating_sub(locomotor.deceleration)
-                    .max(BRAKE_FLOOR)
+                    .max(locomotor.brake_floor)
             };
         }
     }
@@ -63,14 +62,11 @@ pub(super) fn slope_factor(
     from: CellCoord,
     to: CellCoord,
 ) -> i64 {
-    let (Some(from), Some(to)) = (map.cell(from), map.cell(to)) else {
-        return 1_i64 << 32;
+    let base = |cell| engine_map::SurfaceNode {
+        cell,
+        surface: engine_map::SurfaceId(0),
     };
-    match to.height.cmp(&from.height) {
-        std::cmp::Ordering::Greater => locomotor.uphill_speed_factor,
-        std::cmp::Ordering::Less => locomotor.downhill_speed_factor,
-        std::cmp::Ordering::Equal => 1_i64 << 32,
-    }
+    slope_factor_node(map, locomotor, base(from), base(to))
 }
 
 pub(super) fn slope_factor_node(
@@ -79,9 +75,6 @@ pub(super) fn slope_factor_node(
     from: engine_map::SurfaceNode,
     to: engine_map::SurfaceNode,
 ) -> i64 {
-    if from.surface.0 == 0 && to.surface.0 == 0 {
-        return slope_factor(map, locomotor, from.cell, to.cell);
-    }
     let (Some(from), Some(to)) = (map.surface_cell(from), map.surface_cell(to)) else {
         return 1_i64 << 32;
     };
@@ -105,9 +98,9 @@ pub(super) fn turn_and_speed(
     let turn = difference.clamp(-i32::from(turn_budget), i32::from(turn_budget));
     let facing = current.wrapping_add(turn as u16);
     let remaining = turn_budget - turn.unsigned_abs() as u16;
-    if difference == 0 || (threshold == 0 && facing == desired) {
+    if facing == desired {
         (facing, Some(speed), remaining)
-    } else if threshold > 0 && difference.unsigned_abs() <= u32::from(threshold) {
+    } else if difference.unsigned_abs() <= u32::from(threshold) {
         let speed = ((i128::from(speed) * i128::from(corner_factor)) >> 32) as i64;
         (facing, Some(speed), remaining)
     } else {

@@ -36,6 +36,154 @@ fn neighbor(cell: CellCoord, dx: i32, dy: i32) -> Option<CellCoord> {
 }
 
 impl Sim {
+    /// Use projected values during transfer arbitration and committed values
+    /// during route selection. Counter minima do not consume cargo space.
+    pub(crate) fn route_cargo_space(
+        &self,
+        target: SlotTarget,
+        counter: engine_schema::CounterId,
+        debited: Option<engine_schema::CounterId>,
+        factor: i128,
+        projected: impl Fn(engine_schema::CounterId) -> Option<i64>,
+    ) -> i128 {
+        let SlotTarget::Entity(actor) = target else {
+            return i128::MAX;
+        };
+        let Some(route) = self
+            .template_slot(actor)
+            .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
+        else {
+            return i128::MAX;
+        };
+        let Some(capacity) = route
+            .shared_capacity
+            .filter(|_| route.counters.contains(&counter))
+        else {
+            return i128::MAX;
+        };
+        let used: i128 = route
+            .counters
+            .iter()
+            .map(|&id| {
+                let min = self.rules.counters()[id.0 as usize].min;
+                let value = projected(id)
+                    .or_else(|| self.counter_slot(target, id))
+                    .unwrap_or(min);
+                i128::from(value) - i128::from(min)
+            })
+            .sum();
+        // A transfer inside one pool only consumes its net increase.
+        let net = factor - i128::from(debited.is_some_and(|id| route.counters.contains(&id)));
+        (i128::from(capacity) - used)
+            .max(0)
+            .checked_div(net)
+            .unwrap_or(i128::MAX)
+    }
+
+    // Vacate a single shared entrance even when the field is exhausted.
+    // A subsequent route order supersedes this short move.
+    pub(super) fn clear_route_dock(&mut self, task: &Task, current: CellCoord) {
+        let Some(anchor) = task.depot_anchor else {
+            return;
+        };
+        let exit = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+            .into_iter()
+            .filter_map(|(x, y)| neighbor(current, x, y))
+            .filter(|&cell| self.ground_route_cell_available(task.owner, cell))
+            .max_by_key(|&cell| distance(anchor, cell));
+        if let Some(cell) = exit {
+            self.issue_movement(task.house, &[task.owner], &[cell], false, false);
+        }
+    }
+
+    /// Resource selector for an explicit delivery to a friendly fixed dock.
+    pub fn delivery_resource(
+        &self,
+        worker: crate::EntityId,
+        depot: crate::EntityId,
+    ) -> Option<engine_schema::TileResourceId> {
+        let (id, _) =
+            self.delivery_target(self.registry.get(worker)?, self.registry.get(depot)?)?;
+        Some(id)
+    }
+
+    fn delivery_target(
+        &self,
+        worker: SlotHandle,
+        depot: SlotHandle,
+    ) -> Option<(engine_schema::TileResourceId, CellCoord)> {
+        let route = self.rules.templates()[self.template_slot(worker)?.0 as usize]
+            .route_cycle
+            .as_ref()?;
+        let (dx, dy) = route.dock_offset?;
+        let anchor = self.spatial_pose_slot(depot)?.position.cell_floor();
+        let destination = neighbor(anchor, dx, dy)?;
+        if !self.ground_route_cell_available(worker, destination) {
+            return None;
+        }
+        let engine_schema::RouteCycleSource::TileResources(ids) = &route.source else {
+            return None;
+        };
+        let &cost = self
+            .gather
+            .filter_costs
+            .get(route.depot_filter?.0 as usize)?;
+        let mut work = cost;
+        if !self
+            .valid_depot(worker, depot, route.depot_filter, cost, &mut work)
+            .ok()?
+        {
+            return None;
+        }
+        let index = route.counters.iter().position(|&id| {
+            self.counter_slot(SlotTarget::Entity(worker), id)
+                .is_some_and(|v| v > self.rules.counters()[id.0 as usize].min)
+        })?;
+        Some((*ids.get(index)?, destination))
+    }
+
+    pub(super) fn try_direct_delivery(
+        &mut self,
+        worker: SlotHandle,
+        house: crate::HouseId,
+        depot: SlotHandle,
+        anchor: CellCoord,
+        resource: engine_schema::TileResourceId,
+    ) -> bool {
+        if self
+            .spatial_pose_slot(depot)
+            .is_none_or(|p| p.position.cell_floor() != anchor)
+        {
+            return false;
+        }
+        let Some((id, destination)) = self.delivery_target(worker, depot) else {
+            return false;
+        };
+        if id != resource {
+            return false;
+        }
+        if self
+            .gather
+            .tasks
+            .get(worker.slot as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|task| task.owner == worker && task.returning && task.depot == Some(depot))
+        {
+            return true;
+        }
+        let template = self.template_slot(depot);
+        self.issue_stop(house, &[worker]);
+        self.start_route_cycle(worker, house, TaskSource::Resource(resource), None);
+        if let Some(task) = self.gather.tasks[worker.slot as usize].as_mut() {
+            task.returning = true;
+            task.depot = Some(depot);
+            task.depot_anchor = Some(anchor);
+            task.depot_template = template;
+            task.destination = Some(destination);
+        }
+        true
+    }
+
     fn ground_route_cell_available(&self, entity: SlotHandle, cell: CellCoord) -> bool {
         let Some(map) = self.map.as_ref() else {
             return false;
@@ -123,6 +271,10 @@ impl Sim {
         work: &mut usize,
         same_house: bool,
     ) {
+        let dock = self
+            .template_slot(task.owner)
+            .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
+            .and_then(|c| c.dock_offset);
         let len = self.entities.live.len();
         while task.cursor < len && *work > 0 {
             *work -= 1;
@@ -156,12 +308,18 @@ impl Sim {
                 continue;
             };
             let offsets = &self.rules.templates()[template.0 as usize].footprint;
-            let total = offsets.len().max(1) * 4;
+            let total = if dock.is_some() {
+                1
+            } else {
+                offsets.len().max(1) * 4
+            };
             while task.subcursor < total && *work > 0 {
                 *work -= 1;
                 let index = task.subcursor;
                 task.subcursor += 1;
-                let (x, y) = if offsets.is_empty() {
+                let (x, y) = if let Some(offset) = dock {
+                    offset
+                } else if offsets.is_empty() {
                     (0, 0)
                 } else {
                     offsets[index / 4]
@@ -169,7 +327,11 @@ impl Sim {
                 let Some(base) = neighbor(pose.position.cell_floor(), x, y) else {
                     continue;
                 };
-                let (dx, dy) = [(0, -1), (-1, 0), (1, 0), (0, 1)][index % 4];
+                let (dx, dy) = if dock.is_some() {
+                    (0, 0)
+                } else {
+                    [(0, -1), (-1, 0), (1, 0), (0, 1)][index % 4]
+                };
                 let Some(cell) = neighbor(base, dx, dy) else {
                     continue;
                 };
@@ -220,15 +382,20 @@ impl Sim {
             task.cursor = 0;
         }
     }
-    pub(super) fn choose_resource(&self, task: &mut Task, work: &mut usize) {
+    /// False means the entire bounded search was exhausted. A budget yield
+    /// retains the cursor and must not send a partially loaded worker home.
+    pub(super) fn choose_resource(
+        &self,
+        task: &mut Task,
+        work: &mut usize,
+        radius: Option<u16>,
+        alternatives: &[engine_schema::TileResourceId],
+    ) -> bool {
         let TaskSource::Resource(resource) = task.source else {
-            return;
+            return false;
         };
-        let Some(map) = self.map.as_ref() else {
-            return;
-        };
-        let Some(bounds) = map.bounds() else {
-            return;
+        let Some(bounds) = self.map.as_ref().and_then(|map| map.bounds()) else {
+            return false;
         };
         let min = bounds.min();
         let max = CellCoord {
@@ -245,6 +412,7 @@ impl Sim {
         .map(|cell| distance(task.search_origin, cell))
         .max()
         .unwrap_or(0);
+        let last_ring = radius.map_or(last_ring, |limit| last_ring.min(u64::from(limit)));
         // cursor is the Manhattan distance; subcursor walks that ring in (y, x)
         // order. Both survive budget yields, and the origin cannot drift mid-pass.
         while (task.cursor as u64) <= last_ring && *work > 0 {
@@ -284,21 +452,26 @@ impl Sim {
             if Some(cell) == task.excluded
                 || bounds.index(cell).is_none()
                 || !self.ground_route_cell_available(task.owner, cell)
-                || self
-                    .tile_resources
-                    .amount(cell, resource)
-                    .is_none_or(|amount| amount <= 0)
             {
                 continue;
             }
+            let Some(id) = std::iter::once(resource)
+                .chain(alternatives.iter().copied())
+                .find(|&id| self.tile_resources.amount(cell, id).is_some_and(|n| n > 0))
+            else {
+                continue;
+            };
+            task.source = TaskSource::Resource(id);
             task.mine = Some(cell);
-            return;
+            return true;
         }
         if (task.cursor as u64) > last_ring {
             task.cursor = 0;
             task.subcursor = 0;
             task.excluded = None;
             task.search_origin = task.last_cell;
+            return false;
         }
+        true
     }
 }

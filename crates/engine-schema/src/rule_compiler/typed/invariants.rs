@@ -6,6 +6,15 @@ use super::*;
 impl AbilityDef {
     /// The same domain applies after INI parsing, preset calculation and binary decoding.
     pub fn invalid_timing(&self) -> Option<(&'static str, &'static str)> {
+        if !matches!(
+            self.charge_modifier,
+            ModifierKind::BuildSpeed | ModifierKind::RechargeSpeed
+        ) {
+            return Some((
+                "ChargeModifier",
+                "ChargeModifier requires BuildSpeed or RechargeSpeed",
+            ));
+        }
         if !(1..=256).contains(&self.burst) {
             return Some(("Burst", "Burst must be between 1 and 256"));
         }
@@ -67,6 +76,8 @@ impl LocomotorDef {
                     .any(|pair| pair[0] >= pair[1])
                 || !(0..=(64_i64 << 32)).contains(&motion.circling_radius)
                 || (motion.circling_radius > 0 && self.mode != Some(LocomotorMode::Flight))
+                || motion.landing_radius > 16
+                || !motion.flight.valid(self.mode)
                 || motion.min_speed < 0
                 || motion.min_speed > self.speed.unwrap_or(1_i64 << 32)
                 || motion.acceleration < 0

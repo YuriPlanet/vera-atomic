@@ -27,6 +27,7 @@ struct Sources {
 #[derive(Clone)]
 pub struct RetailSources {
     base: Arc<Sources>,
+    pack: Option<Arc<DirectorySource>>,
     cameos: Arc<OnceLock<Arc<Vec<MixArchive>>>>,
 }
 
@@ -34,8 +35,20 @@ impl RetailSources {
     fn new(base: Sources) -> Self {
         Self {
             base: Arc::new(base),
+            pack: None,
             cameos: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Loose presentation assets take precedence after the map has been imported.
+    pub fn mount_pack(&mut self, root: &Path) -> Result<(), engine_assets::AssetError> {
+        let path = root.join("assets");
+        self.pack = if path.try_exists()? {
+            Some(Arc::new(DirectorySource::open(path)?))
+        } else {
+            None
+        };
+        Ok(())
     }
 
     pub fn cameo_source(&self) -> Result<CameoSources, MapError> {
@@ -59,6 +72,11 @@ impl ArchiveSource for RetailSources {
         name: &str,
         max: usize,
     ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
+        if let Some(pack) = &self.pack
+            && let Some(asset) = pack.read(name, max)?
+        {
+            return Ok(Some(asset));
+        }
         self.base.read(name, max)
     }
 }
@@ -74,7 +92,7 @@ pub struct RetailArt {
     pub terrain: TerrainArt,
     pub radar: Vec<[[u8; 3]; 2]>,
     pub terrain_shadows: TerrainShadows,
-    sources: RetailSources,
+    pub(super) sources: RetailSources,
 }
 
 impl RetailArt {

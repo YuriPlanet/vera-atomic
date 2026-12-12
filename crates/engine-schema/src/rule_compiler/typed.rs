@@ -12,6 +12,8 @@ use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod entity;
+mod policy;
+pub use policy::{DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement};
 mod invariants;
 pub use entity::{EntityDef, RouteCycleDef, RouteCycleSource};
 
@@ -184,6 +186,8 @@ pub struct VectorMotionDef {
     pub scatter: i64,
     pub lifetime: Option<u32>,
     pub ground_contact: GroundContactPolicy,
+    pub landing_radius: u8,
+    pub flight: FlightPolicy,
 }
 impl VectorMotionDef {
     pub fn valid_launch_offset(&self, mode: Option<LocomotorMode>) -> bool {
@@ -498,6 +502,8 @@ pub struct AbilityDef {
     pub cooldown: Option<i64>,
     pub effects: Vec<EffectOp>,
     pub charge_time: Option<i64>,
+    pub charge_modifier: ModifierKind,
+    pub product_placement: ProductPlacement,
     pub payment: Option<AbilityPayment>,
     pub cast_steps: Vec<CastStepId>,
     pub queue_manager: Option<QueueManagerId>,
@@ -518,6 +524,8 @@ impl Default for AbilityDef {
             cooldown: None,
             effects: Vec::new(),
             charge_time: None,
+            charge_modifier: ModifierKind::RechargeSpeed,
+            product_placement: ProductPlacement::Target,
             payment: None,
             cast_steps: Vec::new(),
             queue_manager: None,
@@ -616,6 +624,7 @@ pub struct LocomotorDef {
     pub acceleration: i64,
     pub deceleration: i64,
     pub slowdown_distance: i64,
+    pub brake_floor: i64,
     /// Q32.32 cells per frame.
     pub speed: Option<i64>,
     pub surfaces: SurfaceMask,
@@ -675,6 +684,7 @@ impl Default for LocomotorDef {
             acceleration: 0,
             deceleration: 0,
             slowdown_distance: 0,
+            brake_floor: DEFAULT_BRAKE_FLOOR,
             speed: None,
             surfaces: SurfaceMask::GROUND,
             nav_clearance: 1,

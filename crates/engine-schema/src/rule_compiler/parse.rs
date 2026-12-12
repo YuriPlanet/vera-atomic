@@ -319,6 +319,8 @@ impl Parse for TriggerMode {
 }
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
+enumeration!(FlightGuidance { "Direct" => Direct, "Course" => Course });
+enumeration!(ProductPlacement { "Exit" => Exit, "Target" => Target });
 enumeration!(GroundContactPolicy { "LandToGrid" => LandToGrid, "HoverClamp" => HoverClamp });
 enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom, "HighestPriority" => HighestPriority });

@@ -16,8 +16,8 @@ $optionalNormal = @{
     'engine-map' = @('engine-assets')
 }
 $clientFeatures = @{
-    app = @('ab_glyph', 'engine-assets', 'engine-map', 'engine-net', 'engine-schema', 'engine-sim')
-    window = @('bytemuck', 'cpal', 'png', 'pollster', 'serde_json', 'wgpu', 'winit')
+    app = @('ab_glyph', 'engine-assets', 'engine-map', 'engine-net', 'engine-schema', 'engine-sim', 'serde_json')
+    window = @('bytemuck', 'cpal', 'png', 'pollster', 'wgpu', 'winit')
 }
 $clientFeatureDependencies = $clientFeatures.app + $clientFeatures.window
 $development = @{}
@@ -80,6 +80,8 @@ foreach ($package in $members) {
             $actual = $package.features.$feature | Sort-Object
             if (($actual -join ',') -cne ($expected -join ',')) { throw "Unexpected engine-client feature dependencies: $feature" }
         }
+        $yrCompiler = $package.targets | Where-Object { $_.name -eq 'vera-yr' -and $_.kind -contains 'bin' }
+        if (($yrCompiler.'required-features' -join ',') -ne 'app') { throw 'vera-yr requires only app' }
         $headless = $package.targets | Where-Object { $_.name -eq 'vera-headless' -and $_.kind -contains 'bin' }
         $window = $package.targets | Where-Object { $_.name -eq 'vera-client' -and $_.kind -contains 'bin' }
         if (($headless.'required-features' -join ',') -ne 'app' -or (($window.'required-features' | Sort-Object) -join ',') -ne 'app,window') {

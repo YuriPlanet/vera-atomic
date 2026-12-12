@@ -39,15 +39,6 @@ pub(crate) fn validate_queue_fields_after_cast(
         .queue_manager
         .and_then(|id| rules.queue_managers.get(id.0 as usize))
         .ok_or("QueueManager reference")?;
-    let child = match def.produce_entity {
-        Some(id) => Some(
-            rules
-                .templates()
-                .get(id.0 as usize)
-                .ok_or("ProduceEntity reference")?,
-        ),
-        None => None,
-    };
     let basic = [
         (
             (1..=manager.capacity).contains(&manager.concurrency),
@@ -59,11 +50,7 @@ pub(crate) fn validate_queue_fields_after_cast(
         ),
         (manager.capacity <= 256, "QueueManager.Capacity"),
         (
-            if child.is_some() && !context.has_trigger_binding() {
-                (1..=256).contains(&manager.exit_offsets.len())
-            } else {
-                manager.exit_offsets.len() <= 256
-            },
+            manager.exit_offsets.len() <= 256,
             "QueueManager.ExitOffsets",
         ),
     ];
@@ -103,6 +90,9 @@ pub(crate) fn validate_ability_birth_for(
         .abilities
         .get(ability.0 as usize)
         .ok_or("Abilities reference")?;
+    if !def.valid_placement(&rules.queue_managers) {
+        return Err("ProductPlacement=Exit requires a product and queue exits");
+    }
     let Some(template) = def.produce_entity else {
         return if !def.eject_effect.is_empty() || !def.data_links.is_empty() {
             Err("EjectEffect or DataLink without ProduceEntity")
@@ -125,7 +115,7 @@ pub(crate) fn validate_ability_birth_for(
             "ProduceEntity.Locomotor (production supports ground, teleport, flight and ballistic children)",
         );
     }
-    if def.queue_manager.is_none()
+    if !def.uses_exits()
         && !context.has_trigger_binding()
         && def
             .cast_steps

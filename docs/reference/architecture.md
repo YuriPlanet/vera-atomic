@@ -73,7 +73,7 @@ flowchart TB
 | `engine-client`（`app` 特性） | `engine-assets`、`engine-map`、`engine-net`、`engine-schema`、`engine-sim`、`engine-render-proto`、`engine-math` |
 | `engine-client`（`window` 特性） | 在 `app` 之上追加 `wgpu`、`winit`、`pollster`、`bytemuck`、`cpal` |
 
-`vera-headless` 仅启用 `app` 特性，不链接图形与音频库；`vera-client` 同时启用 `app` 与 `window`。工作区统一采用 `GPL-3.0-only`。[依赖门禁](../../.github/scripts/check-workspace.ps1) · [许可证](../../LICENSE) · [资产说明](../../crates/engine-assets/NOTICE.md) · [地图来源说明](../../crates/engine-map/NOTICE.md)
+`vera-headless` 和离线编译器 [`vera-yr`](../manual/yr-compiler.md) 仅需 `app` 特性，不链接窗口或音频设备库。`vera-client` 同时启用 `app` 与 `window`。工作区统一采用 `GPL-3.0-only`。[依赖门禁](../../.github/scripts/check-workspace.ps1) · [许可证](../../LICENSE) · [资产说明](../../crates/engine-assets/NOTICE.md) · [地图来源说明](../../crates/engine-map/NOTICE.md)
 
 ## 运行数据流边界
 

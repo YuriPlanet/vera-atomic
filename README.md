@@ -2,7 +2,7 @@
 
 [INI 说明书](docs/manual/README.md) · [按键名查找](docs/manual/README.md#索引) · [文档目录](docs/README.md) · [路线图](docs/roadmap.md)
 
-VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单位、技能、生产、AI 和界面，使用本机的《尤里的复仇》二进制素材。在沙盒里可以直接试验一项机制，在外部 CnCNet 客户端中可以选图并启动遭遇战。
+VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单位、技能、生产、AI 和界面，使用本机的《尤里的复仇》二进制素材。在外部 CnCNet 客户端中选图并启动遭遇战。
 
 **Rust 2024** · Windows / Linux · [GPL-3.0-only](LICENSE) · 设计上限 32 个玩家槽、20,000 个同时存活的实体
 
@@ -10,9 +10,24 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 ## 开始使用
 
-### 在沙盒中试验
+直接编辑 `skirmish-pack` 即可修改日常对局。使用 YR 风格 INI 时，先用[离线编译前端](docs/manual/yr-compiler.md)生成 Atomic 包。[技能与生产](docs/manual/05-abilities-and-econ.md)可以独立选择工时倍率、产物出口与混采策略。[运动器](docs/manual/03-movement-and-map.md)可设置制动下限、航点引导和落位搜索范围。
+
+### 启动遭遇战
 
 窗口客户端需要本机正版 YR 素材。从源码运行需要 Rust 工具链和 PowerShell 7。在仓库根目录执行以下命令，首次启动会构建 Release 客户端。
+
+[盟苏遭遇战包](crates/engine-client/scenarios/skirmish-pack/) 包含可编辑的单位、经济、建造、作战和表现配置。按[启动器设置](docs/reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)配置 CnCNet 后，将客户端与示例包同步到目标目录。
+
+```powershell
+$env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
+./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
+```
+
+默认同步仓库里的明文包。要安装自己生成的包，给同步命令加上 `-Pack '<生成包目录>'`。在 CnCNet 中选择地图进入遭遇战。当前支持 `-SPAWN` 启动。局外大厅、选图和房间由外部客户端提供，锁步联机仍在[规划中](docs/roadmap.md#cncnet-l2)。
+
+### 在沙盒中试验
+
+`yr-sandbox` 用于隔离验证单项机制和自动回归。
 
 ```powershell
 $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
@@ -21,27 +36,18 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 
 进入局内后，尝试[修改初始资金](docs/manual/01-quickstart.md#在沙盒中修改初始资金)。按 `F3` 查看事件，`F4` 显示路径和占格，`F5` 重新加载配置，`F9` 保存问题现场。可用 `./scripts/play.ps1 -Record` 录制并在退出后校验对局。
 
-### 启动遭遇战
-
-[盟苏遭遇战包](crates/engine-client/scenarios/skirmish-pack/) 包含可编辑的单位、经济、建造、作战和表现配置。按[启动器设置](docs/reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)配置 CnCNet 后，将客户端与示例包同步到目标目录。
-
-```powershell
-./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
-```
-
-在 CnCNet 中选择地图进入遭遇战。当前支持 `-SPAWN` 启动。局外大厅、选图和房间由外部客户端提供，锁步联机仍在[规划中](docs/roadmap.md#cncnet-l2)。
-
 ## 修改 Mod
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
 | 修改现有单位或建筑 | [对象属性](docs/manual/02-entities-and-world.md#对象属性) · [移动与寻路](docs/manual/03-movement-and-map.md) |
 | 编写新的玩法 | [事件与效果](docs/manual/04-combat-and-status.md#事件条件与效果) · [生产与费用](docs/manual/05-abilities-and-econ.md#生产队列) |
+| 调整矿车和精炼厂 | [采矿和卸货](docs/manual/05-abilities-and-econ.md#采矿和卸货) · [遭遇战包行为对照](docs/reference/skirmish-pack-yr-parity.md) |
 | 复用红警风格的设置 | [YR-Core 规则库](docs/manual/07-presets-cookbook.md#yr-core) · [视觉预设](docs/manual/06-visuals-audio-ui.md#视觉预设) |
 | 调整界面与音效 | [阵营布局](docs/manual/interface.md#阵营布局) · [音效与 EVA](docs/manual/audio.md) |
 | 打包和分发 | [导出规则包](docs/manual/01-quickstart.md#导出规则包) · [Atomic Pack](docs/reference/cncnet-and-testing.md#atomic-pack) |
 
-规则入口使用 Atomic 原生 INI 或编译后的 `.vrules`。原版规则、美术和音频 INI 的[离线转换工具](docs/roadmap.md#m6-8a)仍在规划中。
+只想调整几项造价、速度或增加同类单位时，使用 [YR 风格 INI 编译器](docs/manual/yr-compiler.md)。[用 CnCNet 测试生成包](docs/manual/yr-compiler.md#在-cncnet-中测试)时给同步脚本加上 `-Pack`。`vera-yr` 将差异编译为独立明文包或保留公开绑定的 `runtime.vrules` 与配套配置。
 
 ## 开发和测试
 

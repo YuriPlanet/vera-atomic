@@ -271,7 +271,8 @@ fn turning_in_place_does_not_consume_slope_movement() {
 
 #[test]
 fn remaining_frame_time_uses_the_next_segments_height() {
-    let ini = "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=64\nTurnRate=128\nMoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nDownhillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
+    // Turn over two frames so the residual really is spent while steering.
+    let ini = "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=64\nTurnRate=32\nMoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nDownhillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
     let mut heights = vec![0; 20];
     heights[2 * 5 + 1] = 1;
     let open = [(1, 1), (1, 2), (2, 2), (3, 2)];
@@ -313,5 +314,22 @@ fn half_health_vehicle_modifier_multiplies_the_slope_speed() {
             "HP {}: {delta}",
             100 - damage
         );
+    }
+}
+
+#[test]
+fn brake_floor_is_a_fraction_of_the_authored_ground_speed() {
+    for (floor, bits) in [
+        ("0.125", 1_i64 << 28),
+        ("0.5", 1_i64 << 30),
+        ("1", 1_i64 << 31),
+    ] {
+        let ini = format!(
+            "[Locomotor:T]\nMode=Ground\nSpeed=32\nSlowdownDistance=3\nBrakeFloor={floor}\n[Entity:Unit]\nLocomotor=T\n"
+        );
+        let (mut sim, id) = setup(&ini, terrain(&[0, 0], &[(0, 0), (1, 0)], 2, 1), cell(0, 0));
+        let x = sim.position(id).unwrap().x.to_bits();
+        move_to(&mut sim, id, cell(1, 0));
+        assert_eq!(sim.position(id).unwrap().x.to_bits() - x, bits);
     }
 }

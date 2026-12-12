@@ -49,6 +49,10 @@ impl Gather {
             hash.u8(u8::from(task.prefer_other_depot));
             hash_cell(hash, Some(task.last_cell));
             hash.u64(task.progress_frame);
+            hash.u8(u8::from(task.service_since.is_some()));
+            if let Some(start) = task.service_since {
+                hash.u64(start);
+            }
             hash_cell(hash, Some(task.search_origin));
             hash.u64(task.cursor as u64);
             hash.u64(task.subcursor as u64);

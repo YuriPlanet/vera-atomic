@@ -6,8 +6,8 @@ license.workspace = true
 
 [features]
 default = ["app", "window"]
-app = ["dep:engine-assets", "dep:engine-map", "dep:engine-net", "dep:engine-schema", "dep:engine-sim", "dep:ab_glyph"]
-window = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck", "dep:cpal", "dep:png", "dep:serde_json"]
+app = ["dep:engine-assets", "dep:engine-map", "dep:engine-net", "dep:engine-schema", "dep:engine-sim", "dep:ab_glyph", "dep:serde_json"]
+window = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck", "dep:cpal", "dep:png"]
 
 [dependencies]
 engine-render-proto = { path = "../engine-render-proto" }
@@ -34,6 +34,11 @@ required-features = ["app", "window"]
 [[bin]]
 name = "vera-headless"
 path = "src/bin/vera-headless.rs"
+required-features = ["app"]
+
+[[bin]]
+name = "vera-yr"
+path = "src/bin/vera-yr/main.rs"
 required-features = ["app"]
 
 [[example]]

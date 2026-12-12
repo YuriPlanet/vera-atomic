@@ -13,8 +13,6 @@ mod step;
 use vector_body::{GroundContactPolicy, MotionPhase, VectorBody, VectorGuidance};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 
-const LANDING_RADIUS: i32 = 4;
-
 impl Sim {
     pub(crate) fn status_locomotor(&self, entity: SlotHandle) -> Result<Option<LocomotorId>, ()> {
         self.entities.statuses.locomotor(entity)

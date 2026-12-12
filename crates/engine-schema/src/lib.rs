@@ -23,11 +23,11 @@ pub use rule_compiler::{
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
     ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp,
-    EventId, EventOp, FilterId, GroundContactPolicy, InitialAim, LandType, LandTypeMask,
-    LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, Relation, SearchAreaId, SourceLost,
-    SourceOp, StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId,
-    TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput,
-    ValueOp, WarheadId,
+    EventId, EventOp, FilterId, FlightGuidance, FlightPolicy, GroundContactPolicy, InitialAim,
+    LandType, LandTypeMask, LocomotorId, LocomotorMode, ModifierKind, ProductPlacement,
+    QueueManagerId, Relation, SearchAreaId, SourceLost, SourceOp, StatusId, SubCellSlots,
+    SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId, TransformInherit, TriggerMode,
+    UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput, ValueOp, WarheadId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,

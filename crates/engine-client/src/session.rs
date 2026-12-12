@@ -15,6 +15,7 @@ use engine_sim::{
 };
 
 pub mod ai;
+pub mod audio_bank;
 #[cfg(feature = "window")]
 pub mod audio_output;
 mod cues;

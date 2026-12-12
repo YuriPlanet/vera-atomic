@@ -36,12 +36,25 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
         reader.errors.push(error(&s.location.source, &s.location.section, s.location.line,
             "RouteCycle requires either nonempty Resources matching Counters or SourceFilter and SourceSignal with one Counter, plus positive Period"));
     }
-    Some(RouteCycleDef {
+    let cycle = RouteCycleDef {
         source: source.unwrap_or_else(|| RouteCycleSource::TileResources(Vec::new())),
         counters,
         depot_filter,
         signal,
         period,
         auto_start,
-    })
+        dock_offset: reader.optional("RouteCycle.DockOffset"),
+        load_ticks: reader.optional("RouteCycle.LoadTicks").unwrap_or(0),
+        unload_ticks: reader.optional("RouteCycle.UnloadTicks").unwrap_or(0),
+        continue_radius: reader.optional("RouteCycle.ContinueRadius").unwrap_or(0),
+        shared_capacity: reader.optional("RouteCycle.SharedCapacity"),
+        mix_resources: reader.optional("RouteCycle.MixResources").unwrap_or(false),
+    };
+    if !cycle.valid_service() {
+        reader.errors.push(error(
+            &s.location.source, &s.location.section, s.location.line,
+            "RouteCycle service requires Resources, DockOffset axes in -64..=64 and a positive SharedCapacity if specified",
+        ));
+    }
+    Some(cycle)
 }

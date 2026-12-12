@@ -139,6 +139,15 @@ impl Sidebar {
             .any(|button| button.cameo.is_some())
     }
 
+    /// Names that would use the vector fallback after loading the icon set.
+    pub fn missing_cameos(&self) -> impl Iterator<Item = &str> {
+        self.config
+            .buttons
+            .iter()
+            .filter_map(|b| b.cameo.as_deref())
+            .filter(|name| !self.cameos.contains_key(*name))
+    }
+
     pub fn load_cameos(&mut self, source: &impl engine_assets::ArchiveSource) {
         use engine_assets::{pal_file::Palette, shp_file::ShpFile};
         self.cameos.clear();

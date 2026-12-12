@@ -2,9 +2,20 @@
 
 [说明书](README.md) · [按键名查找](README.md#索引) · [项目文档](../README.md)
 
-本页介绍如何在沙盒中修改规则、检查效果，以及如何将同一份规则用于遭遇战。所有配置都可以用文本编辑器修改。
+日常对局直接修改[盟苏遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/)，或用[离线编译器](yr-compiler.md)把 YR 风格的增量 INI 转为 Atomic 包。单独验证引擎原语时可以使用沙盒。
 
 ## 开始游戏
+
+### CnCNet 自选图手测
+
+从仓库根目录同步 Release 客户端和示例包，然后在同一环境启动你已有的 CnCNet 客户端。在 Skirmish 中自选地图，开启基地并加入敌方电脑槽位。首次配置启动入口按 [CnCNet 安装与配置](../reference/cncnet-and-testing.md#cncnet-客户端配置文件设置) 操作。
+
+```powershell
+$env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
+./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
+```
+
+要测试生成包，在上述同步命令后加 `-Pack '<生成包目录>'`。在局内按 `F9` 可以保存画面、指令录像和现场配置。复现问题时一并记录地图、战区和窗口标题中的构建编号。详见[两分钟手测与现场包](../reference/cncnet-and-testing.md#playtest)。
 
 ### 在沙盒中修改初始资金
 
@@ -21,17 +32,6 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 
 > [!IMPORTANT]
 > 修改玩法或 AI 会重新开始对局和录像。修改地图或 `scene.ini` 后需重启客户端。只修改美术、界面、音效、字符串或热键时，`F5` 会保留当前进度。
-
-### CnCNet 自选图手测
-
-从仓库根目录同步 Release 客户端和示例包，然后在同一环境启动你已有的 CnCNet 客户端。在 Skirmish 中自选地图，开启基地并加入敌方电脑槽位。首次配置启动入口按 [CnCNet 安装与配置](../reference/cncnet-and-testing.md#cncnet-客户端配置文件设置) 操作。
-
-```powershell
-$env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
-./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
-```
-
-在局内按 `F9` 可以保存画面、指令录像和现场配置。复现问题时一并记录地图、战区和窗口标题中的构建编号。详见[两分钟手测与现场包](../reference/cncnet-and-testing.md#playtest)。
 
 ## 配置文件
 
@@ -113,7 +113,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 | 侧栏和文本 | `--sidebar PATH`、`--ui-layout PATH`、`--strings PATH`、`--csf PATH` |
 | 操作 | `--hotkeys PATH`、`--right-click-orders` |
 | 录制 | `--record PATH`、`--frames N` |
-| 速度 | `--tps` 可选 15、20、30、60。`--subframe-interpolation` 在两帧之间插值，默认关闭，不改变重绘频率。 |
+| 速度 | `--tps` 可选 10、12、15、20、30、60。`--subframe-interpolation` 在两帧之间插值，默认关闭，不改变重绘频率。 |
 
 ### 导出规则包
 

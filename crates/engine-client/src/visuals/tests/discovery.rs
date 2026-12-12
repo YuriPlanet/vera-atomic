@@ -121,6 +121,25 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(theater),
         )
         .unwrap();
+        let palette = match theater {
+            "TEMPERATE" => "temperat.pal",
+            "NEWURBAN" => "urbann.pal",
+            "SNOW" => "snow.pal",
+            "URBAN" => "urban.pal",
+            "DESERT" => "desert.pal",
+            _ => "lunar.pal",
+        };
+        for def in ["OreField", "GemField"] {
+            let id = compiled
+                .symbols
+                .iter()
+                .find(|s| s.kind == engine_schema::RuleKind::TileResource && s.name == def)
+                .unwrap()
+                .id;
+            let visual = config.resource_definition(id).unwrap();
+            assert_eq!(visual.palette, palette);
+            assert!(!visual.writes_depth);
+        }
         assert_eq!(config.cursors.clips.len(), 26);
         assert_eq!(
             config.ability_cursor(compiled.symbols.ability("CaptureBuilding").unwrap()),
@@ -208,7 +227,8 @@ fn spawn_colors_follow_dense_house_order() {
     assert!(orange.r > orange.g && orange.g > orange.b);
     assert!(cyan.b > cyan.r * 2 && cyan.g > cyan.r * 2);
     assert!(purple.b > purple.r && purple.r > purple.g);
-    assert!(pink.r > pink.b && pink.b > pink.g * 2);
+    assert_eq!([pink.r, pink.g, pink.b], [154, 96, 142]);
+    assert_eq!([red.r, red.g, red.b], [154, 24, 24]);
     let local = *config.house_colors(1).unwrap();
     let ai = *config.house_colors(5).unwrap();
     config.apply_house_color_indices(&[1, 5]);
@@ -259,6 +279,17 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .any(|pixel| pixel[3] != 0),
                 "{theater} {name} body"
             );
+            if matches!(*name, "NAWEAP" | "GAWEAP" | "NAREFN" | "CAOILD") {
+                let frame = &visual.frame;
+                for (i, depth) in frame.depth().iter().enumerate() {
+                    if depth.is_finite() {
+                        assert!(
+                            *depth > (frame.offset_y + (i / frame.width as usize) as i32) as f32,
+                            "{theater} {name} buried pixel"
+                        );
+                    }
+                }
+            }
             if ["AMCV", "HTNK", "GTNK", "GI", "HTK", "NARADR"].contains(name) {
                 let shadow = visual
                     .shadow

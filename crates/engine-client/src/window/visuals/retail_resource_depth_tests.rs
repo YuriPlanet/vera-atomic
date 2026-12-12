@@ -156,12 +156,12 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                     depth_offset: 0.0,
                     ignore_fog: false,
                 };
-                // Keep the unit in the same resource cell, selecting a real
-                // overlapping footprint even for a sparse first-stage frame.
+                // Find real overlap even for sparse first-stage frames.
                 let mut unit = unit.clone();
                 let mut best = 0;
-                for ux in [0.1, 0.5, 0.9] {
-                    for uy in [0.1, 0.5, 0.9] {
+                // Include positions on the far side of either cell boundary.
+                for ux in [-0.1, 0.1, 0.5, 0.9] {
+                    for uy in [-0.1, 0.1, 0.5, 0.9] {
                         unit.position = [ux, uy, 0.0];
                         let count = opaque_overlap(&unit, &resource, &camera);
                         if count > best {
@@ -173,7 +173,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                 }
                 assert!(
                     best > 0,
-                    "{name} {resource_name} amount={amount} has no overlap within one cell"
+                    "{name} {resource_name} amount={amount} has no overlap around the resource cell"
                 );
                 unit.position = [
                     (entity.x as f64 / 4_294_967_296.0) as f32,

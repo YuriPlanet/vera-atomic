@@ -194,6 +194,7 @@ fn production_records_have_stable_encodings() {
     expected.extend_from_slice(&[0, 0]); // queue and entity
     expected.extend_from_slice(&[0; 4]); // eject effects
     expected.extend_from_slice(&[0; 4]); // data links
+    expected.extend_from_slice(&[6, 0]); // RechargeSpeed, Target
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {

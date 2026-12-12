@@ -73,7 +73,6 @@ pub(super) struct DirectTravel {
 /// currently admissible. A frame ending in a side cell takes a real lease.
 pub(super) fn loose_step(sim: &Sim, travel: DirectTravel) -> DirectProbe {
     if sim.rules.pathfinding.corner_mode != engine_schema::CornerMode::Loose
-        || travel.surface.0 != 0
         || travel.from.x == travel.to.x
         || travel.from.y == travel.to.y
     {
@@ -97,15 +96,7 @@ pub(super) fn loose_step(sim: &Sim, travel: DirectTravel) -> DirectProbe {
         };
         let side = to != travel.from && to != travel.to;
         if !sim.path_cross_playable(travel.entity, from_node, to_node)
-            || !straight::open_cross_configured(
-                map,
-                from,
-                to,
-                locomotor.surfaces.0,
-                &locomotor.speed_by_land,
-                (locomotor.nav_clearance, engine_schema::CornerMode::Loose),
-                |_| false,
-            )
+            || !handoff::edge_open(sim, map, from_node, to_node, locomotor)
             || (side
                 && (sim
                     .movement

@@ -4,6 +4,21 @@
 
 本文记录盟苏遭遇战的参考来源、数值换算和差异。单位注册名见[单位与工时](#单位建筑与工时)，阵营操作见[局内表现与验收范围](#局内表现与验收范围)。
 
+**M6-8a 规则策略**。`YRBuild` 明确按 `BuildSpeed` 计时并使用队列出口。采集路线显式开 `MixResources` 和共享限容。`YRDrive` 将制动下限设为 `0.3`，只在启用终点减速时生效。这些设置属于 Atomic 的预设选择。多人规模与真人对局验收分开记录。
+
+## 建筑、地表和节拍核对
+
+只读对照 `vera-mod-base` 的 `2b49b6823`、原版词典、`artmd.ini` 和 `rulesmd.ini`。以下路径相对参考仓库。素材从本机安装读取。
+
+| 可观察行为 | 对照路径 | Atomic 实现和验收边界 |
+| --- | --- | --- |
+| 建造场吊臂与常驻灯光 | `src/sim/world/building_anim.rs` → `src/app/presentation/instances/shp.rs` | 工作层每次进入生产状态播放一次并停在末帧，退出生产恢复闲置。灯光仍循环。连续排单没有空闲间隔时不会重新触发。 |
+| 兵营、战车厂出厂 | `src/sim/production/production_spawn.rs`、`src/app/presentation/instances/shp.rs` 的地面卸载分支 | 兵营首选相对格 (1,2)，战车厂 (5,1)。保留堵门备用格。客户端用可见出生事件衔接 6 帧或 10 帧，车厂仅在这段时间使用 `_2` 主体和 `_1` 门下层。受损时取第 1 帧。当前车厂无空中出厂产品，未启用顶棚出口。 |
+| 哨戒炮、油井、苏军精炼厂 | `src/app/presentation/instances/shp.rs` 的建筑绘制点、附属层与炮塔提交 | 炮塔在主体绘制点下移 10 像素，单独处理深度。油井补充抽油机及旗帜。按原图修正精炼厂和苏军车厂深度蒙版位置，主体与附属层在同高度地面上保留可见像素。斜坡、高台遮挡和出厂过渡仍需实机观察。 |
+| 矿石、宝石与阵营色 | `src/render/overlay_atlas.rs` → `src/map/theater.rs`、`src/rules/color_scheme.rs` → `src/rules/house_colors.rs` | 按战区指定资源色板，矿层测试场景深度并在移动实体之前绘制。八组 16 色队色按 HSV 明度和饱和度分级，保留地图照明。测试覆盖色板、队色和单位重叠处的绘制与拾取。 |
+| 同号地形变化 | `src/map/theater.rs` → `src/map/tile_variant_selector.rs` | 在地图装配时按连续字母后缀查找同尺寸 TMP，按模板原点和编号稳定选图，雷达与地形同索引。变体与必需图共享预算，优先保留必需图。图案不要求与原版随机序列逐格相同。 |
+| 动画与生产计时 | `src/rules/art_data.rs` → `src/sim/game_options.rs`、`src/sim/animation.rs`、`src/app/match_runtime/frame_pacer.rs`、`src/sim/production/factory.rs` | 建筑常驻及工作层按原图 Rate 和 Normalized 换算档位延迟。客户端 0、1 档统一以 60 TPS 为上限，短时落后时在重绘前补逻辑帧。下表为满电单工厂配置帧数，实际墙钟耗时受客户端负载影响。 |
+
 ## YR-Core 规则来源
 
 [宿主规则](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)给出每个模板的参数，[yr-core](../manual/07-presets-cookbook.md#yr-core)负责展开。原版词典中的部署、供电、工厂、仓储、周期收益、晋升和围墙概念仅用于核对职责。延续原包的 15 TPS 工时、低电分档、矿车地面返厂和 3 / 6 击杀晋升，未引入零售 INI 运行时读取。载具弧线及炮口位置见[运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
@@ -33,36 +48,42 @@
 
 费用、血量、护甲和视野来自注册段，建筑尺寸来自 `artmd.ini` 的 `Foundation`。灰熊沿用包内 `GTNK` 名称，对照原版 `[MTNK] Image=GTNK`；`GI` 对照 `[E1] Image=GI`，苏联工程师对照 `[SENGINEER] Image=ENGINEER`。Atomic 的 `Speed` 每点为每帧 1/64 格，地面 `TurnRate` 每点为每帧 1/256 圈。步兵原版注册段未填 `ROT`。 [移动器刻度](../manual/03-movement-and-map.md#locomotor-scales)
 
-工时以 15 TPS 的逻辑时钟取整。原版基础系数为 `[General] BuildSpeed=.7` × 900 帧/分钟 ÷ 1000，应用显式类型倍率与围墙倍率 3。对照 `vera-mod-base/src/sim/production/factory.rs` 的 `type_base_build_time` 和 `time_to_build`；Atomic 队列按完整逻辑帧计时。
+工时以 15 TPS 的逻辑时钟取整。原版基础系数为 `[General] BuildSpeed=.7` × 900 帧/分钟 ÷ 1000，应用显式类型倍率与围墙倍率 3。对照 `vera-mod-base/src/sim/production/factory.rs` 的 `type_base_build_time` 和 `time_to_build`；按 `build_step_rate` 将总帧数除以 54，向下取整后限制在 1 到 255，再乘 54 写入包内工时。Atomic 队列仍按完整逻辑帧计时。
 
 | 单位（Atomic / YR） | 费用 | 血量 | 护甲 | 视野 | Speed / ROT | 基础工时（帧） |
 | --- | ---: | ---: | --- | ---: | --- | ---: |
-| GI / E1 | 200 | 125 | None | 5 | 4 / — | 126 |
-| E2 | 100 | 125 | Flak | 5 | 4 / — | 63 |
-| ENGINEER / ENGINEER、SENGINEER | 500 | 75 | None | 4 | 4 / — | 315 |
-| GTNK / MTNK | 700 | 300 | Heavy | 8 | 7 / 5 | 661 |
-| HTNK | 900 | 400 | Heavy | 8 | 6 / 5 | 737 |
+| GI / E1 | 200 | 125 | None | 5 | 4 / — | 108 |
+| E2 | 100 | 125 | Flak | 5 | 4 / — | 54 |
+| ENGINEER / ENGINEER、SENGINEER | 500 | 75 | None | 4 | 4 / — | 270 |
+| GTNK / MTNK | 700 | 300 | Heavy | 8 | 7 / 5 | 648 |
+| HTNK | 900 | 400 | Heavy | 8 | 6 / 5 | 702 |
 | FV | 600 | 200 | Light | 8 | 10 / 5 | 378 |
-| HTK | 500 | 180 | Heavy | 8 | 8 / 5 | 315 |
-| CMIN、HARV | 1400 | 1000 | Medium | 4 | 4 / 5 | 882 |
+| HTK | 500 | 180 | Heavy | 8 | 8 / 5 | 270 |
+| CMIN、HARV | 1400 | 1000 | Medium | 4 | 4 / 5 | 864 |
 | AMCV、SMCV | 3000 | 1000 | Heavy | 6 | 4 / 5 | 1890 |
 
 | 建筑 | 费用 | 血量 | 护甲 | 视野 | 电力 | 占地 | 基础工时（帧） |
 | --- | ---: | ---: | --- | ---: | ---: | --- | ---: |
 | GACNST、NACNST | 3000 | 1000 | Concrete | 8 | 0 | 4×4 | 基地车部署 |
-| GAPOWR | 800 | 750 | Wood | 4 | +200 | 2×2 | 504 |
+| GAPOWR | 800 | 750 | Wood | 4 | +200 | 2×2 | 486 |
 | NAPOWR | 600 | 750 | Wood | 4 | +150 | 3×2 | 378 |
-| GAREFN、NAREFN | 2000 | 1000 | Wood | 6 | −50 | 4×3 | 1260 |
-| GAPILE | 500 | 500 | Steel | 5 | −10 | 3×2 | 315 |
-| NAHAND | 500 | 500 | Steel | 6 | −10 | 2×2 | 315 |
-| GAWEAP、NAWEAP | 2000 | 1000 | Wood | 4 | −25 | 5×3 | 1260 |
-| GAAIRC | 1000 | 600 | Steel | 5 | −50 | 3×2 | 630 |
-| NARADR | 1000 | 1000 | Wood | 10 | −50 | 2×2 | 630 |
-| GAPILL、NALASR | 500 | 400 | Steel | 7 | 0 | 1×1 | 315 |
-| GAWALL、NAWALL | 100 | 300 | Concrete | 1 | 0 | 1×1 | 189 |
+| GAREFN、NAREFN | 2000 | 1000 | Wood | 6 | −50 | 4×3 | 1242 |
+| GAPILE | 500 | 500 | Steel | 5 | −10 | 3×2 | 270 |
+| NAHAND | 500 | 500 | Steel | 6 | −10 | 2×2 | 270 |
+| GAWEAP、NAWEAP | 2000 | 1000 | Wood | 4 | −25 | 5×3 | 1242 |
+| GAAIRC | 1000 | 600 | Steel | 5 | −50 | 3×2 | 594 |
+| NARADR | 1000 | 1000 | Wood | 10 | −50 | 2×2 | 594 |
+| GAPILL、NALASR | 500 | 400 | Steel | 7 | 0 | 1×1 | 270 |
+| GAWALL、NAWALL | 100 | 300 | Concrete | 1 | 0 | 1×1 | 162 |
 | CAOILD | — | 1000 | Steel | 6 | 0 | 2×2 | 地图放置 |
 
-矿车容量分别为 20 和 40，普通矿每份 25、宝石每份 50。矿厂放置后免费出对应矿车。中立油井首次占领奖励 1000，之后每 100 逻辑帧收入 20。参考 `src/sim/miner/miner_system.rs` 的采矿阶段和 `src/sim/credit_income.rs` 的占领收入。Atomic 使用地面 `RouteCycle` 往返，矿格每 2 帧脉冲采集，到站结算。两类矿各用独立载荷计数器，出生自动采普通矿，宝石由玩家指定。地图矿格统一以 12 份导入，矿车耗尽当前格便返场，因此零售地图的单次载荷最多 12。当前故意不启用 `TileResource` 的 `Growth`/`Spread`：引擎侧 `OreField` 将采集脉冲与再生扩散共用同一 `Interval` 周期（包内为平滑采集设为 `Interval=2`），在该周期下直接开启再生会触发矿石失控倍增；因此矿石再生需待引擎拆分采集节奏与生态再生周期后再行接入。原版首刀 19 帧与卸货等待 15 帧由采集循环近似。
+盟军矿车容量 20，苏军矿车容量 40。普通矿每份 25，宝石每份 50，两种货物共用车容量。矿厂放置后免费出对应矿车。中立油井首次占领奖励 1000，之后每 100 逻辑帧收入 20。占领收入参考 `src/sim/credit_income.rs`。
+
+- **采集**。对照 `src/sim/miner/miner_system.rs` 的采集阶段，抵达目标矿格后每 19 逻辑帧采一份。路过矿格不采。地图每格初始最多 12 份。采完一格，半载车在曼哈顿距离 6 格内继续找矿，满载或找不到余矿便返厂。搜索从近到远，同格优先当前矿种。出生与交货后允许自动找宝石。此包未启用矿石再生与扩散。
+- **泊位**。对照 `src/sim/miner/miner_dock.rs`、`src/sim/miner/refinery_dock.rs` 和 `src/app/input/context_order_retail_entry_tests.rs`。两方都走地面，未实现超时空返程。选中有货的矿车，指向己方可接收矿厂会显示进入光标，可以提前交货。自动调度使用同一入口的占格与重试，未实现严格先到先服务。入口在矿厂锚点偏移 `(4,1)`，车头朝外，车身用 10 帧倒至 `(3,1)`，逻辑占格留在入口，卸货后向前驶出让出泊位。
+- **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。含倒车合计 29 帧。货物在结算时直接转为资金。
+- **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。没有模拟 200 份仓储或 Ares 经济模式。
+- **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比到第 1300 帧。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
 
 低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
 

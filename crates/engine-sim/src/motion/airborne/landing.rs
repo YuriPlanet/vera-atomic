@@ -79,9 +79,10 @@ impl Sim {
         &self,
         entity: SlotHandle,
         center: CellCoord,
+        limit: u8,
         ceiling: Option<SimFixed>,
     ) -> Option<Landing> {
-        for radius in 0_i32..=LANDING_RADIUS {
+        for radius in 0_i32..=i32::from(limit) {
             for dy in -radius..=radius {
                 for dx in -radius..=radius {
                     if dx.abs().max(dy.abs()) != radius {

@@ -217,6 +217,23 @@ impl super::super::App {
         if self.shift && picked.is_some() {
             return CursorKind::Select;
         }
+        if summary.movable
+            && let Some(depot) = picked.and_then(|h| EntityId::from_wire(h.0))
+            && self.session.host.sim().owner(depot) == Some(LOCAL_HOUSE)
+            && self
+                .selected
+                .iter()
+                .filter_map(|h| EntityId::from_wire(h.0))
+                .any(|worker| {
+                    self.session
+                        .host
+                        .sim()
+                        .delivery_resource(worker, depot)
+                        .is_some()
+                })
+        {
+            return CursorKind::Gather;
+        }
         let kind = classify_context(
             summary.selected,
             summary.hovered,

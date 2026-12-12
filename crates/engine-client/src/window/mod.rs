@@ -225,6 +225,7 @@ impl App {
         }
         self.note_tactical_event(&batch.cues);
         self.note_heavy_impacts(&batch.cues);
+        self.visuals.set_animation_rate(self.tps);
         let dropped = self.visuals.update_with_terrain(
             &self.frame,
             &batch.cues,

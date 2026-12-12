@@ -13,12 +13,12 @@ L2 联机在单机主线完成后接入。 [联机路线图](../roadmap.md#cncne
 大厅、房间列表、地图选择与战役菜单由外部 CnCNet 客户端负责。`engine-client/src/app/cncnet/` 解析启动器文件，再用 Atomic 规则与地图初始化仿真。
 
 - L1 接受一个本地人类玩家及可以作为敌方靶子的电脑槽位。网络、战役、观察者和读档请求会得到显式诊断。
-- `spawn.ini` 的 `[Settings] Scenario` 默认为同目录的 `spawnmap.ini`。地图 `[Basic] MaxPlayer` 或 `MaxPlayers` 约束可用起点，缺省为八个。`RA2MD.INI` 提供窗口尺寸和三路音量。`GameSpeed=0..1/2/3/4..6` 对应客户端 60/30/20/15 TPS，显式 `--tps` 优先。遇敌逻辑和录像仍以相同的逻辑步推进。
+- `spawn.ini` 的 `[Settings] Scenario` 默认为同目录的 `spawnmap.ini`。地图 `[Basic] MaxPlayer` 或 `MaxPlayers` 约束可用起点，缺省为八个。`RA2MD.INI` 提供窗口尺寸和三路音量。`GameSpeed=0..1/2/3/4/5/6` 对应客户端 60/30/20/15/12/10 TPS，显式 `--tps` 优先。遇敌逻辑和录像仍以相同的逻辑步推进。
 - `VERA_ASSET_ROOT` 指向本机正版 YR 素材目录。需要商业素材的验收复用现有安装。
 
 ### CnCNet 客户端配置文件设置
 
-先运行 `./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'`。脚本构建 Release，将可执行文件和示例包同步为 `vera-client.exe` 和 `atomic-pack/`。可传 `-Pack '<包目录>'` 部署自己的包。若目标已有 `atomic-pack/`，脚本会保留其备份并输出路径。
+先运行 `./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'`。脚本构建 Release，将可执行文件和示例包同步为 `vera-client.exe` 和 `atomic-pack/`。可传 `-Pack '<包目录>'` 部署自己的包。使用 YR 风格差异文件时，见[编译并启动遭遇战包](../manual/yr-compiler.md#在-cncnet-中测试)。若目标已有 `atomic-pack/`，脚本会保留其备份并输出路径。
 
 将官方 CnCNet YR 客户端目录的 `Resources/ClientDefinitions.ini` 中 `[Settings]` 改为以下启动配置。客户端从 Skirmish 生成 `spawn.ini` 和地图，并直接启动 `vera-client.exe -SPAWN`。
 

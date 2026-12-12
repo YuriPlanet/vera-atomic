@@ -577,3 +577,32 @@ fn loose_travel_stages_the_crossed_side_until_the_frame_finishes() {
     );
     assert!(state.reserved().is_none());
 }
+
+#[test]
+fn deck_corner_ignores_ground_blockers_but_respects_the_deck_lease() {
+    let (mut sim, _, mut travel) = setup_rules(
+        false,
+        false,
+        true,
+        "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=3,3\nTo=4,4\nHeight=2\nLandType=Clear",
+    );
+    travel.surface = engine_map::SurfaceId(7);
+    let template = sim.template_slot(travel.entity).unwrap();
+    sim.step(&[Command::SpawnOnSurface {
+        template,
+        house: HouseId(0),
+        surface_id: 7,
+        position: Position::at_cell_center(travel.from),
+    }])
+    .unwrap();
+    travel.entity = sim.registry.get(sim.entities().last().unwrap()).unwrap();
+    assert!(loose_step(&sim, travel).step.is_some());
+    sim.step(&[Command::SpawnOnSurface {
+        template,
+        house: HouseId(0),
+        surface_id: 7,
+        position: Position::at_cell_center(CellCoord { x: 4, y: 3 }),
+    }])
+    .unwrap();
+    assert!(loose_step(&sim, travel).step.is_none());
+}

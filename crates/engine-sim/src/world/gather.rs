@@ -47,6 +47,7 @@ struct Task {
     destination: Option<CellCoord>,
     issued: Option<CellCoord>,
     returning: bool,
+    service_since: Option<u64>,
     last_cell: CellCoord,
     progress_frame: u64,
     search_origin: CellCoord,

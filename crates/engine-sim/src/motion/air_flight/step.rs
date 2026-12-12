@@ -90,10 +90,9 @@ impl Sim {
         let mut vector = VectorState::from_pose(old, body.motion);
         let destination =
             (waypoints.head < waypoints.len).then(|| waypoints.points[waypoints.head as usize]);
-        let goal = destination.or_else(|| {
-            (params.min_speed > 0 && profile.vector_motion.as_ref().unwrap().circling_radius > 0)
-                .then_some(waypoints.holding)
-        });
+        let motion = profile.vector_motion.as_ref()?;
+        let goal =
+            destination.or_else(|| (motion.circling_radius > 0).then_some(waypoints.holding));
         let mut target = if let Some(pose) = goal.and_then(|cell| self.ground_pose_at_cell(cell)) {
             let base = if self.map.as_ref().is_some_and(|map| map.has_topology()) {
                 let at_goal = SpatialPose {
@@ -113,9 +112,7 @@ impl Sim {
             Some(Vector3 {
                 x: pose.position.x.to_bits(),
                 y: pose.position.y.to_bits(),
-                z: base
-                    .to_bits()
-                    .saturating_add(profile.vector_motion.as_ref().unwrap().preferred_height),
+                z: base.to_bits().saturating_add(motion.preferred_height),
             })
         } else {
             None
@@ -125,8 +122,11 @@ impl Sim {
             vector.velocity.y = 0;
         }
         if let Some(aim) = target {
-            if destination.is_some() && params.min_speed > 0 {
+            if destination.is_some()
+                && motion.flight.guidance == engine_schema::FlightGuidance::Course
+            {
                 target = Some(course_target(
+                    &motion.flight,
                     waypoints.holding,
                     aim,
                     vector,
@@ -137,11 +137,8 @@ impl Sim {
                         .and_then(|map| map.bounds())
                         .expect("validated air map"),
                 ));
-            } else if destination.is_none()
-                && params.min_speed > 0
-                && profile.vector_motion.as_ref().unwrap().circling_radius > 0
-            {
-                let radius = profile.vector_motion.as_ref().unwrap().circling_radius;
+            } else if destination.is_none() && motion.circling_radius > 0 {
+                let radius = motion.circling_radius;
                 let dx = i128::from(vector.position.x) - i128::from(aim.x);
                 let dy = i128::from(vector.position.y) - i128::from(aim.y);
                 if dx.abs().max(dy.abs()) <= i128::from(radius) {
@@ -170,19 +167,11 @@ impl Sim {
                     });
                 }
             }
-            params.homing = true;
-            params.homing_delay = 0;
-            params.homing_altitude_enabled = false;
         }
         if params.min_speed > 0
             && let Some(bounds) = self.map.as_ref().and_then(|map| map.bounds())
         {
-            let radius = if params.turn_rate > 0 {
-                (i128::from(params.min_speed) * i128::from(ONE) / i128::from(params.turn_rate))
-                    + i128::from(ONE)
-            } else {
-                i128::from(ONE)
-            };
+            let radius = super::course::boundary_margin(params.min_speed, params.turn_rate);
             let min_x = i128::from(bounds.min().x) * i128::from(ONE);
             let min_y = i128::from(bounds.min().y) * i128::from(ONE);
             let max_x = min_x + bounds.width() as i128 * i128::from(ONE);
@@ -205,10 +194,12 @@ impl Sim {
                     z: params.preferred_height,
                 });
                 params.speed = params.min_speed;
-                params.homing = true;
-                params.homing_delay = 0;
-                params.homing_altitude_enabled = false;
             }
+        }
+        if target.is_some() {
+            params.homing = true;
+            params.homing_delay = 0;
+            params.homing_altitude_enabled = false;
         }
         body.guidance = VectorGuidance::Waypoints(waypoints);
         Some(VectorControl {
@@ -244,12 +235,7 @@ impl Sim {
             return true;
         };
         if profile.min_speed > 0 {
-            let radius = if profile.turn_rate > 0 {
-                (i128::from(profile.min_speed) * i128::from(ONE) / i128::from(profile.turn_rate))
-                    + i128::from(ONE)
-            } else {
-                i128::from(ONE)
-            };
+            let radius = super::course::boundary_margin(profile.min_speed, profile.turn_rate);
             let span = (bounds.width().min(bounds.height()) as i128) * i128::from(ONE);
             if radius * 2 > span {
                 update.boundary = true;

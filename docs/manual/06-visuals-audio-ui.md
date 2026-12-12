@@ -141,7 +141,8 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 Image=ngradr_a.shp
 DepthOffset=1
 Idle.Frames=45                  ; 帧数
-Idle.Ticks=4                    ; 每帧持续的逻辑帧数
+Idle.Ticks=4                    ; 缺省帧间隔
+Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
 Pickable=yes
 Pause.OwnerCounter=PowerSupply  ; 供电计数器
 Pause.OwnerBelow=PowerDemand    ; 低于此计数器时暂停
@@ -154,7 +155,8 @@ Image=ngradr_a.shp
 DepthOffset=1
 Idle.Start=46                   ; 零基起帧
 Idle.Frames=45                  ; 帧数
-Idle.Ticks=4                    ; 每帧持续的逻辑帧数
+Idle.Ticks=4                    ; 缺省帧间隔
+Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
 Pickable=yes
 Pause.OwnerCounter=PowerSupply  ; 供电计数器
 Pause.OwnerBelow=PowerDemand    ; 低于此计数器时暂停
@@ -162,7 +164,12 @@ Shadow=yes                      ; 读取阴影帧
 When.HealthAtMost=50            ; 生命值百分比，含端点
 ```
 
-- `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已抵达的矿车。
+- 在主视觉上写 `FactoryExit=768,256,10`，新单位从工厂锚点相对偏移 (3,1) 格处起步，经过 10 个逻辑帧衔接到当前单位位置。前两项以 1/256 格计，范围为 −8192 到 8192。第三项为 1 到 255 帧。它只影响显示。YR-Core 工厂用 `Factory.DoorX`、`Factory.DoorY` 指定首选出生格，`Factory.RallyX`、`Factory.RallyY` 指定集结格，共用同一队列的建筑需保持一致。
+- `When.Unloading=yes` 在可见的出厂过渡期间显示附属层，取 `no` 时反选。需要主视觉声明 `FactoryExit`。配合 `Role=ReplaceBody` 使用可切换开门主体。
+- 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。
+- `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已经完成倒车的矿车。
+- 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格，车头朝外。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
+- 矿车图层用 `When.Servicing=yes` 配合 `Role=ReplaceBody` 显示卸矿车型。只在普通行驶时保留的图层可写 `When.Servicing=no`。给 `RouteCycle.UnloadTicks` 留出倒车和卸货两段时间，避免动画中断。
 
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
 - `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、健康百分比和所属阵营的计数器比较。
@@ -245,6 +252,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 地表动画与痕迹
 
+- 在 `[AssetProfile:名称]` 用 `ResourcePalette` 指定本战区的资源色板，在 `[ResourceVisual:资源]` 写 `Palette={resourcePalette}` 引用它。`DepthMode=Ground` 将资源贴地绘制，不向深度缓冲写入，移动单位从上方经过时仍可见。
 - `[TerrainAnimation]` 的 `WaterCycleStart` 和 `WaterCycleEnd` 是包含端点的 `0..=255` 色板索引，`WaterCycleTicks` 是正整数，每一步以标称 15 Hz 的客户端时钟计数。省略该节时水面静止。只有带 Water TMP 索引的瓦片参与轮转，保持同一地形绘制批次。
 - `[SmudgeVisual:名称]` 的 `Images` 按从浅到深列出 1 至 16 个 SHP 文件，每个文件使用第 0 帧。用 `Palette` 指定色板，`Anchor=x,y` 指定画布锚点，文件名可用 `{ext}` / `{theater}`。在 `[Visual:模板]` 用 `Smudge.Art=名称` 共享图库，用 `Smudge.Trigger` 与 `Smudge.Ticks` 指定事件与寿命，`Smudge.Width`、`Smudge.Height` 各取 `1..=8` 格；无可用图库时的纯色回退痕迹还可用 `Smudge.Radius`（`1..=125` leptons，默认 `36`）与 `Smudge.Color`（RGB 十六进制，默认 `282018`）。相同图库的同格后续事件推进阶段，最后一阶段封顶。未绑定或缺少所需素材时沿用纯色痕迹。
 - 遭遇战包实际编译原稿开启 `240..=246` 色位循环，并绑定 AP、HE、FlakTWH 弹体到达及建筑、载具销毁的 SHP 痕迹。局部贴地深度和迷雾仍按地图格处理。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)

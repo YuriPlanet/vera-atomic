@@ -45,6 +45,21 @@ impl VisualConfig {
                 });
         let asset_profile = super::discovery::compile(source, discovery_sections, theater)?;
         for entry in &mut sections {
+            if let Some((line, value)) = entry.fields.get_mut("Palette")
+                && value == "{resourcePalette}"
+            {
+                *value = asset_profile
+                    .as_ref()
+                    .and_then(|profile| profile.resource_palette.clone())
+                    .ok_or_else(|| {
+                        error(
+                            source,
+                            &entry.name,
+                            *line,
+                            "resource palette requires an AssetProfile ResourcePalette",
+                        )
+                    })?;
+            }
             for key in ["Palette", "Image", "Images"] {
                 if let Some((line, value)) = entry.fields.get_mut(key)
                     && (value.contains("{ext}") || value.contains("{theater}"))
@@ -415,8 +430,15 @@ impl VisualConfig {
                 )?;
             }
         }
+        result.delivery_layers = result
+            .defs
+            .iter()
+            .flatten()
+            .any(|d| d.dock_motion.is_some());
         for (flag, layers) in result.stateful_layers.iter_mut().zip(&result.layers) {
-            result.delivery_layers |= layers.iter().any(|l| l.state.delivery.is_some());
+            result.delivery_layers |= layers
+                .iter()
+                .any(|l| l.state.delivery.is_some() || l.state.servicing.is_some());
             *flag = layers.iter().any(|layer| layer.state != Default::default());
         }
         if result.asset_profile.is_none()

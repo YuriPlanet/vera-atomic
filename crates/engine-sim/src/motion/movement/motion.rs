@@ -658,7 +658,6 @@ impl Sim {
                 };
                 self.finish_motion_plan(
                     entity,
-                    placement,
                     previous_fraction,
                     action,
                     (residual_speed, residual_prop_speed, residual_spent),

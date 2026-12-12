@@ -49,12 +49,13 @@ DownhillSpeedFactor=1.2            ; 下坡倍率，默认 1
 | `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`0` 表示禁入，地材倍率下的速度最多为 1 格/帧 |
 | `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32 | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
 | `TurnRate` | `[0, 128]` | `128` | 每帧最大转角，`1` 对应 1/256 圈，`128` 可瞬转 |
-| `MoveWhileTurningAngle` | `0..180`（度） | `0` | 偏角不超过该值时允许边转向边推进 |
-| `CornerSpeedFactor` | `(0, 1]` | `1` | 偏角内边转边走时的速度倍率 |
+| `MoveWhileTurningAngle` | `0..180`（度） | `0` | 当帧可转正时直接推进，否则仅起始偏角不超过该值时边走边转 |
+| `CornerSpeedFactor` | `(0, 1]` | `1` | 转向后仍有偏角且同时推进时的速度倍率。当帧已对齐时按直行速度推进。格内弧与直线共享同一帧的转角预算，弧段也应用此倍率 |
 | `CornerArc` | `None` / `CellArc` | `None` | 独占格地面运动器可在拐点格内连续转弯，跨格余量自动结转，遇到阻挡、接触或预算不足时安全停止 |
 | `CornerArcRadius` | `(0,0.5]` 格 | `0.5` | 仅 `CellArc` 允许显式配置，直腿与斜腿使用相同世界距离 |
 | `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 地面移动在减速区外逐帧以 `Acceleration` 提升速度比例。区内有正 `Deceleration` 时逐帧制动，低于制动下限的起步则按 `Acceleration` 加速至下限。`Acceleration=0` 表示加速立即到位，`Deceleration=0` 表示进入区内立即取制动下限 |
-| `SlowdownDistance` | 非负 Q32.32 格 | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。制动下限为 30%，最后一步夹紧到终点 |
+| `SlowdownDistance` | 非负 Q32.32 格 | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。最后一步夹紧到终点 |
+| `BrakeFloor` | `(0,1]` | `0.3` | 地面制动速度下限占全速的比例。仅在减速区生效，仍叠加地形、坡度与状态倍率 |
 | `NavClearance` | `1..255` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |
 
 ## 寻路设置
@@ -290,6 +291,10 @@ Lifetime=15               ; 正整数，逻辑帧
 | `MaxFallSpeed` | `>=0` | 最大定点 | 垂直下落上限 |
 | `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度 |
 | `GroundContact` | `LandToGrid` / `HoverClamp` | 编译期推导，见下文 | 受控飞行或冲量实体触地时落入格网或夹在接触高度；仅 `Flight` / `Ballistic` 可声明。武器抛射体沿用撞击行为 |
+| `FlightGuidance` | `Direct` 或 `Course`，仅 `Flight` | `Direct` | 直追航点或沿进场线引导。`MinSpeed` 控制最低速度，正值不会自动开启进场线 |
+| `ApproachTolerance` / `ApproachAlignment` | `[0,64]` 格 / `[0,1]` | `0.25` / `0.98` | 仅 `Course`。横向偏差超过容差或朝向点积低于门槛时，若有正最低速度则减速到该速度 |
+| `ReentryDistance` / `ReentryAlignment` | `(0,64]` / `[0,1]` | `3` / `0.9` | 仅 `Course`。飞过目标后按转弯半径倍数选取再进场点，靠近该点且朝向点积高于门槛后重试 |
+| `LandingRadius` | 整数 `0..16` | `4` | 自由运动尝试普通落位时的最大搜索圈数。`0` 只试当前格。明确命中支承面的落位只试该节点，受阻沿用 `OnLandingBlocked` |
 | `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
 | `FlightTime` | `1..65535` | 省略 | 仅 `InitialAim=Ballistic` 可指定帧数。省略时按距离和正重力求解 |

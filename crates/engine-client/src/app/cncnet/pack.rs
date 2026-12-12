@@ -70,6 +70,35 @@ pub fn discover_pack(explicit: Option<&Path>) -> io::Result<Option<PathBuf>> {
 }
 
 impl Pack {
+    pub(crate) fn money_counter(&self) -> io::Result<engine_schema::CounterId> {
+        let id = self
+            .compiled
+            .symbols
+            .counter(&self.money)
+            .ok_or_else(|| io::Error::other("unknown MoneyCounter"))?;
+        if self.compiled.rules.counters()[id.0 as usize].scope != engine_schema::Scope::House {
+            return Err(io::Error::other(
+                "MoneyCounter must be House scoped and accept Credits",
+            ));
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn starting_template(&self, name: &str) -> io::Result<engine_schema::TemplateId> {
+        let template = self
+            .compiled
+            .symbols
+            .template(name)
+            .ok_or_else(|| io::Error::other(format!("unknown starting template {name}")))?;
+        let definition = &self.compiled.rules.templates()[template.0 as usize];
+        if !definition.footprint.is_empty() && definition.footprint.as_slice() != [(0, 0)] {
+            return Err(io::Error::other(
+                "starting unit must occupy at most one cell",
+            ));
+        }
+        Ok(template)
+    }
+
     pub(crate) fn read(dir: &Path, map_layer: &str, neutral: u32) -> io::Result<Self> {
         let path = dir.join("skirmish.ini");
         let text = crate::ini::read(&path, 4 * 1024 * 1024)?;

@@ -57,13 +57,8 @@ impl SceneVisuals {
         self.animation
             .begin(now, self.assets.as_ref().map(|(config, _)| config));
         self.building.begin();
-        self.building.index_deliveries(
-            host,
-            frame,
-            self.assets
-                .as_ref()
-                .is_some_and(|(config, _)| config.delivery_layers),
-        );
+        self.building
+            .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
         self.building
             .observe(self.assets.as_ref().map(|(config, _)| config), frame);
         self.building
@@ -191,6 +186,8 @@ impl SceneVisuals {
                 self.hidden_entities.insert(entity.handle);
                 continue;
             }
+            let exiting = self.building.exit_pose(entity, now);
+            let entity = exiting.as_ref().unwrap_or(entity);
             let position = world(Point {
                 x: entity.x,
                 y: entity.y,

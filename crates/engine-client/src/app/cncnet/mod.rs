@@ -567,7 +567,7 @@ pub fn load_session_with_art_from_inputs(
     ),
     Box<dyn std::error::Error>,
 > {
-    assemble_captured(
+    let (config, session, mut art) = assemble_captured(
         directory,
         std::env::var_os("VERA_ASSET_ROOT"),
         config,
@@ -580,7 +580,11 @@ pub fn load_session_with_art_from_inputs(
                 crate::app::retail::load_map_bytes_with_art(root, name, bytes)
             }
         },
-    )
+    )?;
+    if let Some(pack) = pack {
+        art.sources.mount_pack(pack)?;
+    }
+    Ok((config, session, art))
 }
 
 fn assemble_session<T>(
@@ -675,3 +679,15 @@ mod tests;
 pub mod map;
 pub(crate) mod pack;
 pub use pack::discover_pack;
+
+/// Read a standalone Atomic pack without map-specific overrides.
+pub fn read_pack_rules(directory: &std::path::Path) -> std::io::Result<engine_schema::Compilation> {
+    let pack = pack::Pack::read(directory, "", 0)?;
+    pack.money_counter()?;
+    for side in pack.sides.values() {
+        for name in side.base.iter().chain(&side.units) {
+            pack.starting_template(name)?;
+        }
+    }
+    Ok(pack.compiled)
+}

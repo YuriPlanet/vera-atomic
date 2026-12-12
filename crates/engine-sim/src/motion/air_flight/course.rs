@@ -4,9 +4,20 @@
 //! Fixed-wing inbound course guidance.
 use super::*;
 
+fn radius(speed: i64, turn: i64) -> i128 {
+    (i128::from(speed) * i128::from(ONE))
+        .checked_div(i128::from(turn))
+        .unwrap_or_default()
+}
+
+pub(super) fn boundary_margin(speed: i64, turn: i64) -> i128 {
+    radius(speed, turn) + i128::from(ONE)
+}
+
 // Follow an inbound line through the requested cell rather than orbiting an
 // unreachable point inside a fixed-wing unit's minimum turning circle.
 pub(super) fn course_target(
+    policy: &engine_schema::FlightPolicy,
     origin: CellCoord,
     destination: Vector3,
     current: VectorState,
@@ -43,21 +54,17 @@ pub(super) fn course_target(
     let lateral = (dx * i128::from(axis.y) - dy * i128::from(axis.x)) / i128::from(ONE);
     let alignment = i128::from(current.facing.x) * i128::from(axis.x)
         + i128::from(current.facing.y) * i128::from(axis.y);
-    let radius = if params.turn_rate > 0 {
-        (i128::from(params.min_speed) * i128::from(ONE) / i128::from(params.turn_rate))
-            .clamp(i128::from(ONE), i128::from(16 * ONE))
-    } else {
-        i128::from(ONE)
-    };
+    let radius =
+        radius(params.min_speed, params.turn_rate).clamp(i128::from(ONE), i128::from(16 * ONE));
     let goal_along = ((i128::from(destination.x) - i128::from(from.x)) * i128::from(axis.x)
         + (i128::from(destination.y) - i128::from(from.y)) * i128::from(axis.y))
         / i128::from(ONE);
     if along > goal_along + i128::from(ONE) {
         *retry = true;
     }
-    if lateral.abs() > i128::from(ONE / 4)
-        || alignment < i128::from(ONE) * i128::from(ONE) * 98 / 100
-    {
+    let off_course = lateral.abs() > i128::from(policy.approach_tolerance)
+        || alignment < i128::from(ONE) * i128::from(policy.approach_alignment);
+    if off_course && params.min_speed > 0 {
         params.speed = params.min_speed;
     }
     let clamp = |v: i128| v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
@@ -70,24 +77,31 @@ pub(super) fn course_target(
         let high_y = low_y + bounds.height() as i128 * i128::from(ONE);
         let margin_x = (radius + i128::from(ONE)).min((high_x - low_x) / 2);
         let margin_y = (radius + i128::from(ONE)).min((high_y - low_y) / 2);
+        let staging_distance = radius * i128::from(policy.reentry_distance) / i128::from(ONE);
         let stage = Vector3 {
             x: clamp(
-                (i128::from(destination.x) - 3 * radius * i128::from(axis.x) / i128::from(ONE))
-                    .clamp(low_x + margin_x, high_x - margin_x),
+                (i128::from(destination.x)
+                    - staging_distance * i128::from(axis.x) / i128::from(ONE))
+                .clamp(low_x + margin_x, high_x - margin_x),
             ),
             y: clamp(
-                (i128::from(destination.y) - 3 * radius * i128::from(axis.y) / i128::from(ONE))
-                    .clamp(low_y + margin_y, high_y - margin_y),
+                (i128::from(destination.y)
+                    - staging_distance * i128::from(axis.y) / i128::from(ONE))
+                .clamp(low_y + margin_y, high_y - margin_y),
             ),
             z: destination.z,
         };
         let distance = (i128::from(current.position.x) - i128::from(stage.x))
             .abs()
             .max((i128::from(current.position.y) - i128::from(stage.y)).abs());
-        if distance <= radius * 2 && alignment > i128::from(ONE) * i128::from(ONE) * 9 / 10 {
+        if distance <= radius * 2
+            && alignment > i128::from(ONE) * i128::from(policy.reentry_alignment)
+        {
             *retry = false;
         } else {
-            params.speed = params.min_speed;
+            if params.min_speed > 0 {
+                params.speed = params.min_speed;
+            }
             return stage;
         }
     }

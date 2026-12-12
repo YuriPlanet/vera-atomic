@@ -5,6 +5,11 @@ use super::*;
 
 type CounterKey = (SlotTarget, CounterId);
 
+enum Debit {
+    Counter(usize),
+    Tile(usize),
+}
+
 struct ProjectedCounter {
     key: CounterKey,
     before: i64,
@@ -106,43 +111,62 @@ impl Sim {
             (write.target, write.op.field(), preferred_event(write.event))
         });
         for write in transfers {
-            match write.op {
-                Write::Transfer(source, target, destination, factor, limit) => {
-                    let from = index(&ledger, (write.target, source));
-                    let to = index(&ledger, (target, destination));
-                    if from == to {
+            let (from, target, destination, factor, limit) = match write.op {
+                Write::Transfer(source, target, destination, factor, limit) => (
+                    Debit::Counter(index(&ledger, (write.target, source))),
+                    target,
+                    destination,
+                    factor,
+                    limit,
+                ),
+                Write::TileTransfer(resource, cell, destination, factor, limit) => (
+                    Debit::Tile(
+                        tile_ledger
+                            .binary_search_by_key(&(cell, resource), |entry| entry.key)
+                            .expect("ledger resource exists"),
+                    ),
+                    write.target,
+                    destination,
+                    factor,
+                    limit,
+                ),
+                _ => unreachable!("only transfer writes are retained"),
+            };
+            let to = index(&ledger, (target, destination));
+            let (available, debited) = match from {
+                Debit::Counter(i) => {
+                    if i == to {
                         continue;
                     }
-                    let source_min = self.rules.counters()[source.0 as usize].min;
-                    let destination_max = self.rules.counters()[destination.0 as usize].max;
-                    let available = i128::from(ledger[from].value) - i128::from(source_min);
-                    let space = i128::from(destination_max) - i128::from(ledger[to].value);
-                    let amount = available
-                        .min(space / i128::from(factor))
-                        .min(limit.map_or(i128::MAX, i128::from));
-                    debug_assert!(amount >= 0 && factor > 0);
-                    ledger[from].value = (i128::from(ledger[from].value) - amount) as i64;
-                    ledger[to].value =
-                        (i128::from(ledger[to].value) + amount * i128::from(factor)) as i64;
+                    let (owner, source) = ledger[i].key;
+                    (
+                        i128::from(ledger[i].value)
+                            - i128::from(self.rules.counters()[source.0 as usize].min),
+                        (owner == target).then_some(source),
+                    )
                 }
-                Write::TileTransfer(resource, cell, destination, factor, limit) => {
-                    let from = tile_ledger
-                        .binary_search_by_key(&(cell, resource), |entry| entry.key)
-                        .expect("ledger resource exists");
-                    let to = index(&ledger, (write.target, destination));
-                    let destination_max = self.rules.counters()[destination.0 as usize].max;
-                    let available = i128::from(tile_ledger[from].value);
-                    let space = i128::from(destination_max) - i128::from(ledger[to].value);
-                    let amount = available
-                        .min(space / i128::from(factor))
-                        .min(limit.map_or(i128::MAX, i128::from));
-                    debug_assert!(amount >= 0 && factor > 0);
-                    tile_ledger[from].value = (available - amount) as i64;
-                    ledger[to].value =
-                        (i128::from(ledger[to].value) + amount * i128::from(factor)) as i64;
-                }
-                _ => unreachable!("only transfer writes are retained"),
-            }
+                Debit::Tile(i) => (i128::from(tile_ledger[i].value), None),
+            };
+            let factor = i128::from(factor);
+            let shared = self.route_cargo_space(target, destination, debited, factor, |id| {
+                ledger
+                    .binary_search_by_key(&(target, id), |entry| entry.key)
+                    .ok()
+                    .map(|i| ledger[i].value)
+                    .or_else(|| self.damage.stage_counter(target, id))
+            });
+            let free = i128::from(self.rules.counters()[destination.0 as usize].max)
+                - i128::from(ledger[to].value);
+            let amount = available
+                .min(free / factor)
+                .min(shared)
+                .min(limit.map_or(i128::MAX, i128::from));
+            let debit = match from {
+                Debit::Counter(i) => &mut ledger[i].value,
+                Debit::Tile(i) => &mut tile_ledger[i].value,
+            };
+            *debit = (i128::from(*debit) - amount) as i64;
+            ledger[to].value = (i128::from(ledger[to].value) + amount * factor) as i64;
         }
         // Transfers use the shared pre-state; additions cannot be harvested
         // until a later event. Additions to a key are merged before clamping.

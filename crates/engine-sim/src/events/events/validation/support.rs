@@ -175,23 +175,7 @@ pub(super) fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
 }
 
 pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bool {
-    locomotor.nav_clearance > 0
-        && (1..=(1_i64 << 31)).contains(&locomotor.corner_arc_radius)
-        && locomotor.acceleration >= 0
-        && locomotor.deceleration >= 0
-        && locomotor.slowdown_distance >= 0
-        && (locomotor.mode == Some(engine_schema::LocomotorMode::Ground)
-            || (locomotor.corner_arc == engine_schema::CornerArc::None
-                && locomotor.corner_arc_radius == 1_i64 << 31
-                && locomotor.acceleration == 0
-                && locomotor.deceleration == 0
-                && locomotor.slowdown_distance == 0))
-
-        && locomotor.turn_rate <= 32768
-        && locomotor.move_while_turning_angle <= 32768
-        && (1..=(1_i64 << 32)).contains(&locomotor.corner_speed_factor)
-        && locomotor.uphill_speed_factor > 0
-        && locomotor.downhill_speed_factor > 0
+    locomotor.valid_ground_policy()
         // Invalid or missing Speed is diagnosed separately by the caller.
         && locomotor.speed.is_none_or(|speed| {
             !valid_speed(Some(speed))

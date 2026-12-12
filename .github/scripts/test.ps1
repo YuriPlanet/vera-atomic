@@ -40,7 +40,7 @@ try {
             $dependencies = & cargo tree --locked -p engine-client --no-default-features --features app --edges normal --prefix none
             if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
             if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit|cpal|alsa(?:-sys)?|rodio|symphonia(?:-[^ ]+)?) ') { throw 'Headless build includes interactive dependencies' }
-            Invoke-Native cargo @('build', '--locked', '-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-headless')
+            Invoke-Native cargo @('build', '--locked', '-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-headless', '--bin', 'vera-yr')
             $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
             $headless = Join-Path $targetDir ('debug/vera-headless' + $(if ($IsWindows) { '.exe' }))
             $temp = Join-Path ([IO.Path]::GetTempPath()) ('vera-test-' + [guid]::NewGuid().ToString('N'))
