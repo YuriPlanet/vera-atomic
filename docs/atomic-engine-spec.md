@@ -23,7 +23,9 @@
 
 **当前运行时边界**。规则使用 Atomic 原生 INI、编译期 `@Preset` / `PresetCompat` 或 `.vrules`（`PresetPack` 与 `RuntimeRules`）。`engine-schema` 统一解析、展开与校验，`engine-sim` 只接收强类型规则，`engine-client` 读取原生 `visuals.ini`、`audio.ini` 等配置。冻结已有零售外围读取，不新增原版规则、美术或音频 INI 运行时解析。保留二进制素材解码与 CnCNet 薄协议。
 
-**路线 A（规划）**。[M6-4](roadmap.md#m6-4) 从主仓永久保留的明文 `skirmish-pack` 抽取 `yr-core`，作为遭遇战包与独立作者前端共用的目标预设库。先验证明文、挂载库与运行包三路逐帧等价，再由 [M6-8a](roadmap.md#m6-8a) 离线转换 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 的盟苏子集，支持常用 Phobos 语法糖与独立 Atomic 补丁层。原版文件中不混写 Atomic 键。[M6-8](roadmap.md#offline-migration) 再扩展到 Ares/Phobos、AI、战区与旧地图内联规则并迁出冻结读取。
+**路线 A**。主仓永久保留明文 `skirmish-pack`。[M6-4](roadmap.md#m6-4) 的 [yr-core](manual/07-presets-cookbook.md#yr-core) 在编译期展开，运行时只消费强类型规则。明文、独立挂载预设库、直接加载运行包三路均核对规则字节、公开绑定和逐帧状态。整名由单个参数提供的模板在展开后按实参检查重名，涉及匿名改写的名称仍由打包器预先检查潜在碰撞。
+
+**后续规划**。[M6-8a](roadmap.md#m6-8a) 将以同一库为编译目标，离线转换 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 的盟苏子集，支持常用 Phobos 语法糖与独立 Atomic 补丁层。原版文件中不混写 Atomic 键。[M6-8](roadmap.md#offline-migration) 再扩展到 Ares/Phobos、AI、战区与旧地图内联规则并迁出冻结读取。
 
 - [M6-3a](roadmap.md#m6-3a) 规定队列与施法会话分阶段接管同一操作的时钟与费用。产物通过统一提交事务落位，省略冷却与显式零冷却的计费和连发语义相同。预设数值先按目标类型求值，再检查时序和组件约束。
 - [M6-3b](roadmap.md#m6-3b) 将同版本固定基线、跨 worker 与双平台比对分开校验。执行和比较共用[规模清单](../.github/scripts/scale-plan.ps1)，缺失结果即失败。自动化范围见[测试流程](reference/cncnet-and-testing.md#test-flow)。

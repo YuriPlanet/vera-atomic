@@ -48,6 +48,8 @@ $pack = '<Atomic Pack 目录>'
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export skirmish $pack (Join-Path $pack 'runtime.vrules')
 ```
 
+[M6-4 导出示例](../manual/07-presets-cookbook.md#yr-core)说明如何分别从完整明文和单独的宿主目录生成同一运行包。分发时把生成的 `skirmish.vrules` 命名为 `runtime.vrules`，与 `skirmish.ini` 和原生表现文件同放。保留明文调试时请移走该分发文件，避免优先读取旧运行包。
+
 ### 无头查验命令
 
 ```powershell
@@ -78,7 +80,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 **L1 · PR 自动检查**
 
-[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 `movement_manual` 编译手册原稿。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 `yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
+[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 `movement_manual` 编译手册原稿。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 750 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
 
 **L2 · 本机专项回归**
 

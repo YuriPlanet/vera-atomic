@@ -1,5 +1,11 @@
 # 盟军与苏联遭遇战包数值核对
 
+## M6-4 明文预设迁移
+
+[宿主规则](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)给出每个模板的参数，[yr-core](../manual/07-presets-cookbook.md#yr-core)负责展开。原版词典中的部署、供电、工厂、仓储、周期收益、晋升和围墙概念仅用于核对职责。延续原包的 15 TPS 工时、低电分档、矿车地面返厂和 3 / 6 击杀晋升，未引入零售 INI 运行时读取。载具弧线及炮口位置见[运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
+
+以 `a452e4bd` 的明文包为迁移前对照，本地比较默认公开绑定模式导出，迁移前、迁移后和挂载库三份运行包均为 24,962 字节，SHA-256 均为 `1364cfcf4a725e94b5655811bcbf5b646ac8094caa4ca94e7b69756d698266c1`。该摘要仅记录此次迁移，后续内容更新由[三路回归](../../crates/engine-client/tests/yr_core_equivalence.rs)按同一提交的独立输入验证。
+
 ## S3-1b 防御与表现对照
 
 下表列出本包直接使用的零售规则与 Atomic 表现选择。施工层与武器效果使用本包的原生配置，不在运行时读取零售规则、音效或美术 INI。原版素材的帧数与名称从本机持有的二进制资产只读核对；实际画面、构建与开火结果以对应自动化验收为准。
