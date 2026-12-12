@@ -26,6 +26,8 @@
 
 **瓦片采集路线**。瓦片脉冲看不到移动目标、连续停留时长和泊位有效性。定时装载、续采、交付与入口重选沿用 `RouteCycle` 的稀疏任务和有界搜索，适用于采集、装运和到站服务。任务计时起点进入状态哈希。共享容量在既有转账写集上仲裁。采集量、价格和结算仍由 INI 计数器与事件定义。可见的倒车偏移和卸货车型只属于客户端。详见[采集配置](manual/05-abilities-and-econ.md)。
 
+**[M6-5h 规则与验证](reference/m6-5h-audit.md)**。蓝图占格与揭雾共用落位生命周期。实体目标施法沿用原会话，治疗事件在同桶写入提交后派生。地面传送走原占格事务，驻留服务沿用队列出口、受控向量和实体计数器。预约、阶段与到期帧参与状态哈希。开发期按当前格式原地重录，版本保持不变。
+
 **[M6-8a 离线前端](manual/yr-compiler.md)**。`engine-client` 的独立 `vera-yr` 目标按基础包、YR 差异、Atomic 原生补丁的顺序生成文件，复用原生规则、开局和客户端配置校验。工具独占三份 YR 差异文件的语法和注册名映射。运行时不解析差异文件，仿真与格式版本不变。[M6-8](roadmap.md#offline-migration) 再扩展到 Ares、Phobos、AI、战区与旧地图内联规则。
 
 **表现素材**。只读核对 `vera-mod-base` 的 `2b49b6823`。在 `src/assets/asset_manager.rs` 中，`from_roots` 登记 Mod 散装文件并保留安装副本，`mod_asset_candidates` 经 `presentation_asset_candidates` 按来源选择候选。Atomic 在 CnCNet 导入地图后，使用 `RetailSources` 将包内 `assets/` 放在安装档案前，供单位、图标与声音使用。只验证散装素材优先级与安装源隔离，不挂载作者的 MIX 或改变地图投影。

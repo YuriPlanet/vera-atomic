@@ -56,11 +56,16 @@ pub(crate) fn validate_queue_fields_after_cast(
             || !product
                 .locomotor
                 .and_then(|id| rules.locomotors.get(id.0 as usize))
-                .is_some_and(crate::air_flight::valid_controlled_profile)
+                .is_some_and(|loco| {
+                    crate::air_flight::valid_controlled_profile(loco)
+                        && loco.vector_motion.as_ref().is_some_and(|motion| {
+                            motion.lift_rate > 0 && motion.preferred_height > s.height
+                        })
+                })
             || rules
                 .counters()
                 .get(s.resource.0 as usize)
-                .is_none_or(|c| c.scope != Scope::Entity)
+                .is_none_or(|c| c.scope != Scope::Entity || c.min >= c.max)
         {
             return Err(
                 "Service requires controlled flight, matching client tag and entity resource",

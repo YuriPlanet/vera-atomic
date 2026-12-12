@@ -18,6 +18,10 @@ fn skirmish_pack() -> Compilation {
 
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
 const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
+    "ORCA",
+    "BEAG",
+    "MaverickRound",
+    "Maverick2Round",
     "AMCV",
     "SMCV",
     "CMIN",

@@ -329,7 +329,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         let item = running.iter().find(|v| v.button.0 == id).unwrap();
         assert!(item.progress.is_some_and(|progress| progress > 0.0));
         assert!(!item.waiting_for_funds);
-        let power_entity = place(&mut host, power, 10, 10);
+        let power_entity = place(&mut host, power, 9, 6);
         let unlocked = grid(&host, &mut sidebar, TacticalTab::Structure);
         assert!(has(&host, &unlocked, refinery_button));
         assert!(!has(
@@ -341,8 +341,8 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
                 "BuildNAWEAP"
             }
         ));
-        place(&mut host, refinery, 14, 10);
-        let barracks_entity = place(&mut host, barracks, 10, 16);
+        place(&mut host, refinery, 13, 7);
+        let barracks_entity = place(&mut host, barracks, 6, 9);
         assert!(has(
             &host,
             &grid(&host, &mut sidebar, TacticalTab::Structure),
@@ -444,7 +444,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             &grid(&host, &mut sidebar, TacticalTab::Structure),
             refinery_button
         ));
-        let power_entity = place(&mut host, power, 10, 10);
+        let power_entity = place(&mut host, power, 9, 6);
         host.step(&[Command::RequestAbility {
             house: LOCAL_HOUSE,
             caster,
@@ -530,7 +530,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             active_panel,
             "an emptied selected page is not silently switched"
         );
-        let barracks_entity = place(&mut host, barracks, 10, 16);
+        let barracks_entity = place(&mut host, barracks, 6, 9);
         host.step(&[Command::RequestAbility {
             house: LOCAL_HOUSE,
             caster,

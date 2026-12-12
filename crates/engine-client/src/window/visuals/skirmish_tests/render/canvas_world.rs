@@ -70,5 +70,22 @@ pub(super) fn prepare(
         visuals.shroud_mask().map(AsRef::as_ref),
         visuals.fog_mask().map(AsRef::as_ref),
     );
+    if frame
+        .entities
+        .iter()
+        .any(|e| Some(e.template_id) == host.symbols().template("GACNST").map(|t| t.0))
+    {
+        pads::check(
+            host,
+            frame,
+            index,
+            &terrain,
+            visuals.config().unwrap().clone(),
+            art,
+        );
+    }
     (terrain, visuals, sprites)
 }
+
+// Keep the actual retail scene unchanged. Replace only the isolated render packet.
+mod pads;

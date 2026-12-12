@@ -247,7 +247,14 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     assert_eq!(balance(&m, a, "PowerSupply"), 0);
     m.until(750);
     m.until(1200);
-    find(&m, "MYTNK", b);
+    let clone = find(&m, "MYTNK", b);
+    assert_eq!(
+        m.sims[0].counter(
+            ScopeTarget::Entity(clone),
+            sy.counter("StandardPrice").unwrap()
+        ),
+        Some(1200)
+    );
     assert_eq!(balance(&m, b, "Money"), 8700);
     let production = fs::read_to_string(out.0.join("ini/rules/production.ini")).unwrap();
     assert!(production.contains("Build.Cost=1000\nBuild.Frames=594"));

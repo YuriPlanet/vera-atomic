@@ -341,3 +341,15 @@ fn double_click_requires_same_live_handle_and_short_interval() {
     assert!(!controls.double_click(Handle(2), now + std::time::Duration::from_millis(400)));
     assert!(!controls.double_click(Handle(2), now + std::time::Duration::from_millis(801)));
 }
+
+#[test]
+fn force_fire_never_orders_the_clicked_member_to_shoot_itself() {
+    let a = EntityId::from_wire(1).unwrap();
+    let b = EntityId::from_wire(2).unwrap();
+    let order =
+        |members| TargetMode::ForceAttack.command(HouseId(0), members, None, Some(a), false);
+    assert!(order(vec![a]).is_none());
+    assert!(
+        matches!(order(vec![a,b]),Some(Command::ForceAttack{entities,target:AbilityTarget::Entity(t),..})if t==a && entities==[b])
+    );
+}

@@ -178,7 +178,7 @@ impl super::super::App {
             let capable = match mode {
                 TargetMode::Guard | TargetMode::AttackMove => summary.ground_movable,
                 TargetMode::Rally => summary.factory,
-                TargetMode::ForceAttack => summary.armed,
+                TargetMode::ForceAttack => summary.force_fire,
             };
             let valid_target = match mode {
                 TargetMode::ForceAttack => {

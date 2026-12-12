@@ -210,7 +210,7 @@ fn production_records_have_stable_encodings() {
         bytes,
         [
             0, 1, 0, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64, 0,
-            0, 0, 0
+            0, 0, 0, 0
         ]
     );
 }
@@ -365,7 +365,9 @@ fn topology_operations_have_explicit_encodings() {
     .encode(&mut bytes);
     assert_eq!(
         bytes,
-        [0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
+        [
+            0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0
+        ]
     );
 }
 

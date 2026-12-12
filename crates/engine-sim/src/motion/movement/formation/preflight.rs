@@ -5,6 +5,65 @@
 use super::*;
 
 impl Sim {
+    /// Cast approaches require a reachable cell, not merely a free endpoint.
+    /// Probe in caller-sorted order with one budget for all alternatives.
+    pub(crate) fn approach_destination(
+        &mut self,
+        actor: SlotHandle,
+        start: CellCoord,
+        candidates: Vec<(u64, i32, i32)>,
+    ) -> Result<Option<CellCoord>, ()> {
+        use crate::search::{SearchFailure, SearchProfile, SearchWorkspace};
+        let Some(loco) = self
+            .effective_ground_locomotor(actor)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+        else {
+            return Ok(None);
+        };
+        let profile = SearchProfile {
+            surfaces: loco.surfaces.0,
+            corner_mode: self.rules.pathfinding.corner_mode,
+            speed_by_land: &loco.speed_by_land,
+            nav_clearance: loco.nav_clearance,
+        };
+        let surface = engine_map::SurfaceId(self.entities.surfaces[actor.slot as usize]);
+        let node = |cell| engine_map::SurfaceNode { cell, surface };
+        let mut budget = self.area_work_remaining;
+        let mut search = SearchWorkspace::default();
+        let mut checks = 0;
+        let mut scratch = std::collections::VecDeque::new();
+        let result = (|| {
+            for (_, x, y) in candidates {
+                let cell = CellCoord { x, y };
+                let mut claims = crate::topology::lease::LeaseTransaction::new(self, &[actor]);
+                if self
+                    .preflight_destination(actor, cell, &mut claims, &mut budget, false)?
+                    .is_none()
+                {
+                    continue;
+                }
+                match super::super::path_search::static_surface_reachable(
+                    self,
+                    &mut search,
+                    actor,
+                    (node(start), node(cell), None),
+                    &profile,
+                    (&mut budget, &mut checks, &mut scratch),
+                ) {
+                    Ok(true) => return Ok(Some(cell)),
+                    Ok(false) | Err(SearchFailure::NoPath) => {}
+                    Err(_) => return Err(()),
+                }
+            }
+            Ok(None)
+        })();
+        self.area_work_remaining = budget;
+        self.movement.work.path_cost_checks += checks;
+        result
+    }
+
     /// Resolve once against existing occupancy and cells claimed by this bucket.
     pub(crate) fn preflight_single_movement(
         &self,

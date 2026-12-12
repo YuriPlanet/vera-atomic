@@ -705,8 +705,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // The route layout and its service clock contribute to the replay digest.
-    assert_eq!(digest, 0x771a_f54d_7c91_fede);
+    // The current entity, operation and queue encodings contribute to this replay digest.
+    assert_eq!(digest, 0xb3cb_a35b_1fbf_c8b7);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

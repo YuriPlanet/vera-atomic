@@ -118,8 +118,6 @@ impl Sim {
             }
         } else {
             let mut candidates = Vec::new();
-            let mut budget = self.area_work_remaining;
-            let mut claims = crate::topology::lease::LeaseTransaction::new(self, &[actor]);
             for cell in cells {
                 for dy in -1..=1 {
                     for dx in -1..=1 {
@@ -136,22 +134,12 @@ impl Sim {
             }
             candidates.sort_unstable();
             candidates.dedup();
-            let mut goal = None;
-            for (_, x, y) in candidates {
-                let cell = CellCoord { x, y };
-                match self.preflight_destination(actor, cell, &mut claims, &mut budget, false) {
-                    Ok(Some(_)) => {
-                        goal = Some(cell);
-                        break;
-                    }
-                    Ok(None) => {}
-                    Err(()) => {
-                        self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
-                        break;
-                    }
-                }
-            }
-            self.area_work_remaining = budget;
+            let goal = self
+                .approach_destination(actor, position, candidates)
+                .unwrap_or_else(|()| {
+                    self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
+                    None
+                });
             let Some(goal) = goal else {
                 self.finish_session_cast(h, false, true);
                 return false;

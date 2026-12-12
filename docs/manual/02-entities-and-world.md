@@ -239,3 +239,9 @@ Vision.Radius=6          ; 整数，单位为格
 `Eff_RevealArea` 可永久探索或限时提供实时视野。`Eff_ShroudArea` 可按施法方与其他 House 的关系重盖探索。同一事件桶同时提交两种效果时，先重盖再揭幕。重盖影响探索记录，活动视野仍提供观测。临时来源到期后，已有的探索记录可继续保留地形轮廓。敌方超出实时视野时，实体、弹体、计量条和配套提示会从该观察方的实时快照中移除。 [区域视野原语](04-combat-and-status.md#效果列表)
 
 [← 入门与配置文件](01-quickstart.md) · [说明书目录](README.md) · [移动与寻路 →](03-movement-and-map.md)
+
+## 落位范围与可见性
+
+`Blueprint=yes` 可成对声明 `Placement.ProviderTag` 和 `Placement.Range`（1–32 格）。以目标足迹的外接矩形向四周扩展，环内至少有一格实际被己方存活、已落位且带所需标签的实体占据。省略这对字段就只做原有落位检查。待放蓝图不揭雾，也不充当提供者。部署变形和地图出生沿用各自的占格事务。
+
+[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini)将 `Adjacent` 加一后传给范围，提供者挂 `BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
