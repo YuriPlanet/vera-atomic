@@ -138,6 +138,7 @@ fn prepared_surface_move_ignores_occupants_on_other_surfaces() {
         &writes,
         &mut authorized,
         EventContext {
+            burst_index: 0,
             event,
             firepower: None,
         },
@@ -192,6 +193,7 @@ fn prepared_surface_move_ignores_occupants_on_other_surfaces() {
         &simultaneous,
         &mut authorized,
         EventContext {
+            burst_index: 0,
             event,
             firepower: None,
         },

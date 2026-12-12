@@ -39,6 +39,7 @@ pub(super) fn draw(
     assets: &mut CanvasAssets,
     budget: &mut HudBudget,
     values: Option<(i64, i64)>,
+    pulse: bool,
 ) -> Vec<SidebarDraw> {
     let (Some(style), Some(image)) = (&bar.segment_style, &bar.image) else {
         return Vec::new();
@@ -60,7 +61,11 @@ pub(super) fn draw(
     let counts = segment_counts(rows, values, style.scale_max, style.reserve);
     let mut out = Vec::new();
     let mut row = 0usize;
-    for (frame, count) in style.frames.into_iter().zip(counts) {
+    let mut frames = style.frames;
+    if pulse {
+        frames[3] = frames[2];
+    }
+    for (frame, count) in frames.into_iter().zip(counts) {
         for _ in 0..count {
             if budget.remaining() == 0 {
                 budget.take(1);
@@ -168,6 +173,7 @@ mod tests {
                 assets,
                 &mut HudBudget::default(),
                 Some(values),
+                false,
             )
         };
         let colored = render(&mut assets, (90, 30));

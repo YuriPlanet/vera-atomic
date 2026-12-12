@@ -152,6 +152,28 @@ fn integer_min_viewport_requires_integer_mode_and_valid_dimensions() {
 }
 
 #[test]
+fn faction_members_share_layout_unless_overridden() {
+    let symbols = rules().symbols;
+    let run = |mapping: &str| {
+        CanvasConfig::compile("ui.ini", &UI.replace("Side1=Other", mapping), &symbols)
+    };
+    let config = run("Side2=Main\nFaction.Other=1,2,3").unwrap();
+    for id in [1, 3] {
+        assert_eq!(config.side_layouts[&id], "Other");
+    }
+    assert_eq!(config.side_layouts[&2], "Main");
+    assert_eq!(config.layout_for_side(7), config.layouts.get("Main"));
+    for invalid in [
+        "Faction.Main=1,1",
+        "Faction.Main=1,",
+        "Faction.Main=1\nFaction.Other=1",
+        "Faction.Unknown=1\nSide1=Other",
+    ] {
+        assert!(run(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn side_indices_are_sparse_u32_keys_with_strict_diagnostics() {
     let symbols = rules().symbols;
     let ui = UI

@@ -1,10 +1,14 @@
 # 盟军与苏联遭遇战包数值核对
 
-## M6-4 明文预设迁移
+[文档目录](../README.md) · [YR-Core 用法](../manual/07-presets-cookbook.md#yr-core) · [画面与 HUD 验证](skirmish-pack-visual-audit.md)
+
+本文记录盟苏遭遇战的参考来源、数值换算和差异。单位注册名见[单位与工时](#单位建筑与工时)，阵营操作见[局内表现与验收范围](#局内表现与验收范围)。
+
+## YR-Core 规则来源
 
 [宿主规则](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)给出每个模板的参数，[yr-core](../manual/07-presets-cookbook.md#yr-core)负责展开。原版词典中的部署、供电、工厂、仓储、周期收益、晋升和围墙概念仅用于核对职责。延续原包的 15 TPS 工时、低电分档、矿车地面返厂和 3 / 6 击杀晋升，未引入零售 INI 运行时读取。载具弧线及炮口位置见[运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
 
-以 `a452e4bd` 的明文包为迁移前对照，本地比较默认公开绑定模式导出，迁移前、迁移后和挂载库三份运行包均为 24,962 字节，SHA-256 均为 `1364cfcf4a725e94b5655811bcbf5b646ac8094caa4ca94e7b69756d698266c1`。该摘要仅记录此次迁移，后续内容更新由[三路回归](../../crates/engine-client/tests/yr_core_equivalence.rs)按同一提交的独立输入验证。
+[三路回归](../../crates/engine-client/tests/yr_core_equivalence.rs)在同一提交上对照明文、挂载库和运行规则包。首次拆分的读数见[阶段记录](../archive/release-history.md#yr-core-规则库)。
 
 ## S3-1b 防御与表现对照
 
@@ -17,7 +21,7 @@
 | 两种防御的启动动画 | GAPRIS / NATSLA 的 `SpecialAnim` 是开火前摇，零售 `DelayedFireDelay=28` | 现有武器开火 cue 在实际发射时提交，当前配置不伪装为原版前摇；供电中的常态附件使用真实零售 SHP，`Active` 层已补齐 `Pickable=yes`。 |
 | 飞弹与防空弹 | `AAHeatSeeker2` 使用 `DRAGON`；地面 `FlakTProj` 使用 `120MM`，对空 `FlakProj` 为 `Image=none` / `Inviso=yes` | IFV 保留导弹素材和线性拖尾：零售 `DRAGON` 的 `LineTrailColor=216,216,255` 提供颜色依据，Atomic 使用一像素宽线段，间距、寿命与衰减仍是近似；地面弹保留 `120MM`，防空弹视觉为透明，着弹动画仍按配置播放。零售主炮的 `Bright=yes` 与本包已移除的着弹橙色点光不是同一机制。 |
 | 建筑碎片与残迹 | 常见建筑的 `DebrisAnims=DBRIS*` 指向 SHP；零售 `VoxelAnims` 另注册 `PIECE` | 使用 `PIECE` 作为多建筑共用的纯表现碎片近似；多格建筑启用 `Footprint=yes` + `DelayStep=2` 分格连环爆破并留存焦痕，不继承零售碎片实体伤害。 |
-| 基地建筑施工与苏军吊臂 | 14 种非围墙建筑的 `*MK` 在温带资源中可读，普通主体帧位于成对阴影帧之前；`NACNST_C` 是闲置吊臂，`NACNST_B` 是生产动画 | `PendingBlueprint=Hide` 配合光标预放置幽灵预览；`BlueprintPlaced` 或基地车替换触发一次施工层；施工完成显示正常主体。苏军基地厂闲置吊臂与受损变体独立配置（移除重复 `Activity` 层），生产动作不作为常驻动画。缺失特定战区版本时回退已核对的温带 MK。 |
+| 基地建筑施工与苏军吊臂 | 14 种非围墙建筑的 `*MK` 在温带资源中可读，普通主体帧位于成对阴影帧之前；`NACNST_C` 是闲置吊臂，`NACNST_B` 是生产动画 | `PendingBlueprint=Hide` 配合光标预放置幽灵预览；`BlueprintPlaced` 或基地车替换触发一次施工层；施工完成显示正常主体。苏军建造厂按 `When.Producing` 在闲置与工作吊臂之间切换，两者都有受损变体。缺失特定战区版本时回退已核对的温带 MK。 |
 
 原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。原版动画的整数帧节拍、28 帧前摇、棱镜转发网络及磁暴充能均不属于本批声称的行为。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)
 
@@ -88,7 +92,7 @@
 `Verses` 各列均为百分比，顺序为 None、Flak、Plate、Light、Medium、Heavy、Wood、Steel、Concrete、Special1、Special2。
 
 | 弹头 | None | Flak | Plate | Light | Medium | Heavy | Wood | Steel | Concrete | Special1 | Special2 | 半径（格） | 外沿倍率 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | SA | 100 | 80 | 80 | 50 | 25 | 25 | 75 | 50 | 25 | 100 | 100 | — | — |
 | SSA | 100 | 100 | 100 | 60 | 40 | 40 | 75 | 50 | 25 | 100 | 100 | — | — |
 | HARVWH | 100 | 80 | 70 | 50 | 20 | 20 | 20 | 15 | 10 | 400 | 100 | — | — |
@@ -99,7 +103,7 @@
 
 灰熊、犀牛的零售 `Cannon` 和防空履带车对地的 `FlakTProj` 都启用 `Arcing`。两种坦克的 `PrimaryFireFLH` 为 `150,0,100`，防空履带车的两套 FLH 为 `65,0,220`，IFV 基础导弹用 `Weapon1FLH=64,48,180`。Atomic 按 256 leptons/格换算并以瞄准方向旋转炮口偏移。原版 `Gravity=6` 换算为每帧每格 `0.0234375`；地面炮弹用距离求解定点弧线，沿用地形碰撞和范围衰减。坦克炮弹以本体 SHP 遮罩绘制地面阴影，对地防空炮沿用原版 `Shadow=no`。导弹使用制导运动，透明的对空防空弹保持直线，M60 和 Vulcan 等即击武器沿用固定 ROF。
 
-参考核对覆盖 `vera-mod-base` `2b49b6823` 的 `src/sim/combat/fire_coord.rs`、`src/sim/projectile/launch.rs` 与 `src/app/presentation/instances/projectiles.rs`。Atomic 直接解定点弧线，沿用统一地形碰撞。零售散布、分类阻挡、炮塔枢轴修正和 IFV 双发左右交替仍有差异。炮弹越过低地形、遇高崖撞击与落点伤害有纯 INI 回归。
+参考核对覆盖 `vera-mod-base` `2b49b6823` 的 `src/sim/combat/fire_coord.rs`、`src/sim/projectile/launch.rs` 与 `src/app/presentation/instances/projectiles.rs`。Atomic 的自动弧线支持飞行时间倍率、移动目标提前量和陡坎容差。HTK 两套发射点先沿车身移动 −80 lepton，再按瞄准方向叠加 FLH。FV 两发横向交替。散布与地形阻挡采用可调的近似。详见[实测与边界](skirmish-pack-visual-audit.md)。
 
 ## S3-2b 音乐和阵营播报
 
@@ -141,7 +145,7 @@
 - 在 `vera20k` 主分支 `41076a0f` 与 `vera-mod-base` `2b49b6823` 核对本地阵营到布局的选择路径。`sidebar_layout_spec` 先选阵营主题和构件尺寸，再应用 `veraui.ini` 与玩家列数。一个阵营可以选择自己的边缘、命令栏位置与额外生产网格。 [主题与布局选择](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_render.rs#L244) · [阵营布局示例](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/docs/examples/veraui.ini)
 - `sidebar_chrome` 解析阵营档案中的雷达、页签和框体纹理。`sidebar_build` 组装生产槽背景、图标、表盘和电力条，输入分派独立处理页签、生产和滚动。上游实验六页还要求选项打开、匹配的美术与横向页签。本遭遇战包的验收范围为四个基础生产分类。 [阵营素材查找](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/render/sidebar_chrome.rs#L133) · [侧栏绘制](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L48) · [侧栏输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/sidebar.rs#L872)
 - `vera20k` 的底部 `CommandBar` 有独立的横向轨道、端盖、槽面和收放按钮。零售遭遇战 `ButtonList` 的顺序为编队一、编队二、同类选择、部署、警戒、规划模式。本包以原生画布接入开合和前五项。编队按钮沿用同一组成员，左键按当前成员和选择赋组、召回或居中，右键清除。规划模式仍是上游与 Atomic 的差异。 [默认槽位](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_command_bar.rs#L325) · [收放与输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/command_bar_input.rs#L170) · [编队命令](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/control_groups.rs#L86)
-- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军或苏联主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，顶栏外交图标仅展示，设置按钮打开 Atomic 设置；Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/06-visuals-audio-ui.md#3-纯-ini-局内画布-ui-layoutini-与侧栏-sidebarini)
+- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军或苏联主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，顶栏外交图标仅展示，设置按钮打开 Atomic 设置；Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/interface.md#阵营布局)
 - 生产项的科技前置条件决定入栏时机。失去前置后，已接单项目仍可暂停、取消或完成，已完成蓝图仍可放置。新下单按当前前置重新检查，资金不足的已接单项目保留进度。离线雷达徽记使用完整外框，在线地图的绘制与拖动使用同一个缩进后的内容区。 [生产项目成员规则](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/sim/production/construction_options_tests.rs) · [生产视图](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
 - 生产槽按可用窗口高度排满整行。整数缩放下，`640 × 480`、`1160 × 620` 和 `1920 × 1080` 分别可见 `4`、`7` 和 `16` 行。空生产页签保持原位并禁用；当项目出现或仍关联订单、待放蓝图时可切换进入。 [窗口布局源码](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/mod.rs) · [生产页签来源](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
 - 根据 `src/ui/sidebar/layout_spec.rs` 与 `src/app/presentation/sidebar_build.rs` 核对右栏的 168 逻辑像素宽度及生产槽后的页脚顺序。Atomic 两个阵营的右栏在整数 1 倍时均占 168 屏幕像素，底栏连接到右栏外缘。资金和电力直接读取本地玩家计数器，放置与选目标提示显示在战术区左下。页脚左按钮翻到后续行，右按钮返回前序行，当前方向没有可滚动行时显示禁用并拒绝输入。 [右栏尺寸](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/layout_spec.rs) · [页脚绘制与按钮状态](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L234)

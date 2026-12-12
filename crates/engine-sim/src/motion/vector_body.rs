@@ -248,7 +248,7 @@ impl Body {
         &mut self,
         sim: &Sim,
         proposed: SpatialPose,
-        profile: &engine_schema::VectorMotionDef,
+        (profile, launch_z): (&engine_schema::VectorMotionDef, Option<SimFixed>),
         context: (&[SlotHandle], Option<(SlotHandle, bool)>),
         budget: &mut usize,
         exhausted: &mut bool,
@@ -258,7 +258,9 @@ impl Body {
             self.origin,
             proposed,
             &profile.blocked_by_tags,
-            profile.blocked_by_terrain,
+            profile
+                .blocked_by_terrain
+                .then_some((profile.terrain_step, launch_z)),
             context,
             budget,
         );

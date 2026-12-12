@@ -75,16 +75,35 @@ fn edge_frame(cell: vec2<i32>, threshold: u32) -> u32 {
     if (fog_state(cell + vec2<i32>(1, 0)) < threshold) { frame |= 2u; }
     if (fog_state(cell + vec2<i32>(0, 1)) < threshold) { frame |= 4u; }
     if (fog_state(cell + vec2<i32>(-1, 0)) < threshold) { frame |= 8u; }
-    if (frame != 0u) { return frame; }
-    if (fog_state(cell + vec2<i32>(-1, -1)) < threshold) { return 32u; }
-    if (fog_state(cell + vec2<i32>(1, -1)) < threshold) { return 33u; }
-    if (fog_state(cell + vec2<i32>(1, 1)) < threshold) { return 34u; }
-    if (fog_state(cell + vec2<i32>(-1, 1)) < threshold) { return 35u; }
-    return 255u;
+    // A cardinal edge subsumes the two corners touching it. Remaining
+    // corners select compound frames on the 47-frame diamond sheet.
+    let covered = frame | ((frame << 1u) & 15u) | (frame >> 3u);
+    if (covered == 15u) { return frame; }
+    var corners = 0u;
+    if ((covered & 1u)==0u && fog_state(cell+vec2<i32>(-1,-1)) < threshold) { corners |= 1u; }
+    if ((covered & 2u)==0u && fog_state(cell+vec2<i32>(1,-1)) < threshold) { corners |= 2u; }
+    if ((covered & 4u)==0u && fog_state(cell+vec2<i32>(1,1)) < threshold) { corners |= 4u; }
+    if ((covered & 8u)==0u && fog_state(cell+vec2<i32>(-1,1)) < threshold) { corners |= 8u; }
+    if (corners == 0u) { return select(frame,255u,frame==0u); }
+    if (frame == 0u) {
+        let corner_frames = array<u32,16>(255u,32u,33u,36u,34u,44u,37u,40u,35u,39u,45u,43u,38u,42u,41u,46u);
+        return corner_frames[corners];
+    }
+    let side = firstTrailingBit(frame);
+    if (countOneBits(corners)==2u) { return 28u+side; }
+    if (countOneBits(frame)==2u) {
+        // NE, ES, SW and WN with the far corner also hidden.
+        let bent_frames = array<u32,4>(18u,20u,23u,22u);
+        let first = frame & ((frame >> 1u) | ((frame & 1u) << 3u));
+        return bent_frames[firstTrailingBit(first)];
+    }
+    let opposite = 1u << ((side+2u)&3u);
+    let reverse_frames = array<u32,4>(16u,17u,19u,21u);
+    return select(24u+side,reverse_frames[side],corners==opposite);
 }
 fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, threshold: u32) -> vec2<f32> {
     let frame = edge_frame(cell, threshold);
-    if (frame >= textureNumLayers(frames)) { return vec2<f32>(0.0, 0.0); }
+    if (frame == 255u || frame >= textureNumLayers(frames)) { return vec2<f32>(0.0, 0.0); }
     let dims = vec2<f32>(textureDimensions(frames));
     let uv = vec2<f32>((local.x - local.y) * 0.5 + 0.5, (local.x + local.y) * 0.5);
     let at = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - 1);

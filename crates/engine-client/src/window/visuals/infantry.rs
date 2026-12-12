@@ -83,6 +83,60 @@ fn wet(host: Option<&SessionHost>, water: Option<&WaterIndex>, entity: &Entity) 
     water.is_some_and(|index| index.contains(entity.surface_id, cell))
 }
 
+/// Reactions use only successive visible observations. Losing sight resets the clock.
+pub(super) fn reaction(
+    seq: &crate::visuals::InfantrySequence,
+    now: u64,
+    hurt: Option<u64>,
+    idle_since: u64,
+    moving: Option<u64>,
+    firing: Option<u64>,
+) -> Option<VisualPose> {
+    let duration = |action| seq.layout(action).map_or(0, |l| l.duration());
+    let fire = firing
+        .and_then(|start| now.checked_sub(start))
+        .filter(|&elapsed| elapsed < duration(4));
+    if seq.prone_ticks > 0
+        && let Some(age) = hurt.and_then(|start| now.checked_sub(start))
+    {
+        let down = duration(5);
+        let stand = down + u64::from(seq.prone_ticks);
+        if age < stand
+            && let Some(elapsed) = fire
+        {
+            return seq.action_pose(8, elapsed);
+        }
+        if age < down {
+            return seq.action_pose(5, age);
+        }
+        if age < stand {
+            return if let Some(start) = moving {
+                seq.action_pose(6, (age - down).min(now.saturating_sub(start)))
+            } else {
+                seq.action_pose(2, age - down)
+            };
+        }
+        if age - stand < duration(7) && fire.is_none() {
+            return seq.action_pose(7, age - stand);
+        }
+    }
+    let delay = u64::from(seq.idle_interval);
+    if delay > 0 && moving.is_none() && fire.is_none() {
+        let elapsed = now.saturating_sub(idle_since);
+        let cycle = delay + duration(9).max(duration(10));
+        let action = if elapsed / cycle % 2 == 1 && seq.layout(10).is_some() {
+            10
+        } else {
+            9
+        };
+        let stage = (elapsed % cycle).checked_sub(delay)?;
+        if stage < duration(action) {
+            return seq.action_pose(usize::from(action), stage);
+        }
+    }
+    None
+}
+
 pub(super) fn pose(
     host: Option<&SessionHost>,
     water: Option<&WaterIndex>,

@@ -59,6 +59,7 @@ fn placement_budget_exhaustion_is_an_error_and_does_not_charge() {
     assert_eq!(
         sim.execute_cast_step::<false>(
             CastExecution {
+                burst_index: 0,
                 id: CastId(0),
                 caster,
                 house: HouseId(0),
@@ -166,6 +167,7 @@ Op={op}
             assert_eq!(
                 sim.execute_cast_step::<false>(
                     CastExecution {
+                        burst_index: 0,
                         id: CastId(0),
                         caster,
                         house: HouseId(0),
@@ -208,6 +210,7 @@ Op={op}
                 assert_eq!(
                     sim.execute_cast_step::<false>(
                         CastExecution {
+                            burst_index: 0,
                             id: CastId(1),
                             caster,
                             house: HouseId(0),
@@ -309,6 +312,7 @@ Effects=Eff_SetTag(Self,Mark,true),Eff_SetTag(TargetGroup,Mark,true)
     assert_eq!(
         sim.execute_cast_step::<false>(
             CastExecution {
+                burst_index: 0,
                 id: CastId(0),
                 caster,
                 house: HouseId(0),
@@ -407,6 +411,7 @@ Effects=Eff_Heal(Self,1)";
     let caster = sim.entities().next().unwrap();
     let handle = sim.registry.get(caster).unwrap();
     let request = || CastExecution {
+        burst_index: 0,
         id: CastId(0),
         caster: handle,
         house,
@@ -457,6 +462,7 @@ Effects=Eff_Heal(Self,1)";
     assert_eq!(
         sim.execute_cast_step::<false>(
             CastExecution {
+                burst_index: 0,
                 id: CastId(1),
                 ability: heal,
                 ..request()

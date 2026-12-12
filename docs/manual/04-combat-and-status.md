@@ -1,37 +1,61 @@
-# 04 · 战斗、伤害管线、状态与 ECA 原语全表
+# 战斗与事件
 
-本手册对应当前编码基线 **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3** 的战斗节与 ECA 原语（[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs)）。仓库测试分别覆盖静态编译和所列运行行为；跨平台与规模性能结果以实际验收记录为准。
+[说明书](README.md) · [按键名查找](README.md#索引) · [项目文档](../README.md)
 
----
+本页介绍护甲、目标选择、伤害计算和状态效果。技能的费用、冷却和选点方式请参阅[技能与生产](05-abilities-and-econ.md)。
 
-## 1. 护甲、弹头、高地与武器技能
+## 伤害与目标
 
-### 护甲继承 `[Armor:名称]` 与弹头 `[Warhead:名称]`
-
-```ini
-[Armor:BaseArmor]
-[Armor:SteelArmor]
-Parent=BaseArmor
-
-[Warhead:APShell]
-Verses=BaseArmor(100%),SteelArmor(45%)
-```
+### 护甲和弹头
 
 - `Armor.Parent` 最多支持 **256** 级继承；查找 `Verses` 时按最近匹配父链读取，未声明的护甲默认倍率 **`1`（100%）**。
 - 自动索敌会跳过明确只有单目标直击效果且对目标护甲 `Verses=0%` 的免疫候选。包含范围或其他效果的复合效果不会按单一弹头直接跳过。
 - 复合范围武器若需要限制主目标，可在 `SearchArea.TargetFilter` 中按显式标签筛选；标签需由规则作者维护，不会自动跟随护甲继承或 `Verses` 变化。
 
-### 高地修正 `[ElevationModel]`
+**在 `rules.ini` 中** · 静态编译
 
+<!-- ini:rules -->
 ```ini
-[ElevationModel]
-DamageByDelta=Delta(1,1.5),Delta(-1,0.5)
-RangeByDelta=Delta(1,1.25)
+[Armor:BaseArmor]
+
+[Armor:SteelArmor]
+Parent=BaseArmor                        ; 父级护甲名称
+
+[Warhead:APShell]
+Verses=BaseArmor(100%),SteelArmor(45%)  ; 护甲及对应的伤害倍率
 ```
 
-差值 = 射手高度级 − 目标高度级（`-1024..1024`，每表至多 256 项，倍率 `0..64`；未配置差值默认为 `1`）。最终射程裁剪至 64 格。
+### 高地修正
 
-### 搜索区域 `[SearchArea:名称]` 与筛选器 `[Filter:名称]`
+- 高度差等于攻击者所在高度级减去目标所在高度级。下例中，攻击者高出一级时伤害增加 50%，射程增加 25%。低一级时伤害减半，射程不变。
+- 未列出的高度差使用倍率 1。每项允许的高度差为 −1024 至 1024，倍率为 0 至 64。每张表最多 256 项，最终射程不超过 64 格。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
+```ini
+[ElevationModel]
+DamageByDelta=Delta(1,1.5),Delta(-1,0.5)  ; 高度差与伤害倍率
+RangeByDelta=Delta(1,1.25)                ; 高度差与射程倍率
+```
+
+### 搜索目标
+
+- `Radius` 决定搜索范围。默认只选择最近的一个目标。要同时影响多个目标，请增大 `MaxTargets`。
+- `TargetFilter` 可以限制所属关系和标签。下例只搜索半径 5 格内的敌方单位。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
+```ini
+[Filter:Enemies]
+AllowRelation=Enemy   ; 关系列表
+
+[SearchArea:Nearby]
+Radius=5              ; 数值，单位为格
+TargetFilter=Enemies  ; 筛选器名称
+MaxTargets=4          ; 整数，默认 1
+```
 
 | 节 / 字段 | 值域与说明 |
 | :--- | :--- |
@@ -44,30 +68,45 @@ RangeByDelta=Delta(1,1.25)
 
 `SearchArea.TargetFilter` 属于区域候选筛选；`Ability.TargetFilter` 还用于技能目标合法性校验，二者均配置时共同生效。`SelectCondition` 在候选选择时求值，可以引用 `Target`；`StartCondition` 是能力准入条件，手动准入不能依赖尚未绑定的目标。自动和强制攻击的目标检查会保留可用的候选目标。带 `SearchArea` 的能力也可配置 `QueueManager`。地格强制攻击不能直接提供实体目标，因此实体输入的 `CastStep` 须声明 `AutoSearchArea` 以自动选择实体。
 
+### 自动选择技能
+
 同一实体的同一 `Ability` 在主动、自动与强制攻击入口共用冷却。[纯 INI 运行时回归](../../crates/engine-sim/tests/ability_weapon_unified.rs)覆盖三入口连发逐发扣费、`Prepay` 后目标失效退款、手动首目标射程检查、首发无效果时的后备选择，以及队列缺少目标时不扣费的行为；这些均已通过本地回归。
 
 运行时验收原稿见 [自动技能优先与筛选 fixture](../../crates/engine-sim/tests/fixtures/auto-weapons.ini)、[连发与开火事件测试](../../crates/engine-sim/tests/combat/weapon_burst_order.rs) 和[队列武器付款矩阵](../../crates/engine-sim/tests/combat/weapon_costs.rs)；这些测试的存在不代表跨平台或规模性能已经验收。
 
-范围伤害由范围搜索、距离表达式和直接伤害组合。以下原稿来自运行时验收用例：玩家选择空地，以该格中心为原点，距离 1 格造成 30 点伤害、距离 2 格造成 20 点伤害。
+### 范围伤害
 
+- `Eff_SearchArea` 从指定位置搜索对象，对每个选中的目标执行一次效果。
+- `Distance(AreaCenter,Target)` 返回当前搜索中心到该目标的距离。下例中玩家选择一个地格，距离中心 1 格的目标受到 30 点伤害，距离 2 格的目标受到 20 点伤害。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
 ```ini
 [Entity:Caster]
-Abilities=Pulse
+Abilities=Pulse  ; 技能列表
+
 [Entity:Victim]
 Vitality.MaxHP=100
+
 [Warhead:Blast]
+
 [SearchArea:PulseArea]
-Radius=2
-MaxTargets=8
+Radius=2         ; 作用半径，单位为格
+MaxTargets=8     ; 最多影响的目标数
+
 [ValueExpr:Falloff]
 Expr=Mul(40,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))
+
 [Effect:Damage]
 Op=Eff_DealDamage(Target,Falloff,Warhead=Blast)
+
 [Ability:Pulse]
 TriggerMode=Active
-CastSteps=Pick
+CastSteps=Pick   ; 选点步骤列表
+
 [CastStep:Pick]
-Input=Cell
+Input=Cell       ; 由玩家选择一个地格
 Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 ```
 
@@ -77,26 +116,25 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 
 地面武器显式使用 `TargetCell` 选择区域时，即使范围内没有目标或最终伤害为零，也可以完成地面开火；直接单目标的零伤害仍按优先顺序尝试后续能力。普通主动技能的范围查询若没有有效结果或仅产生零伤害，不会扣除 `PayOnCast` 费用。
 
----
+## 伤害计算
 
-## 2. 同步伤害管线与定点数表达式 `[ValueExpr]`
+### 结算顺序
 
-### 八步伤害执行流
-
-1. 命中入参 = 伤害基数 × 攻击者 `WeaponDamage` 倍率 × 高地伤害倍率 → 存入 `DamageContext.Raw`；
-2. **`OnPreArmorDamage`**（按 `Order` 从小到大同步执行，可改写剩余伤害并扣减护盾计数器）；
-3. 乘以目标本体 `Armor` / `Warhead.Verses` 与目标 `DamageTaken` 倍率；
-4. **`OnPreTakeDamage`**（按 `Order` 执行，适合无护甲减伤、闪避、吸血预检）；
-5. 若剩余伤害 ≥ 目标当前生命，触发 **`OnPreFatalDamage`**（可执行 `Eff_PreventDeath()` 保留至少 1 HP）；
-6. 扣除目标生命；实际发生扣血时派发 **`OnPostTakeDamage`**；
-7. 若实际产生正生命损失且攻击者仍有效，向攻击者模板派发 **`OnPostDealDamage`**（`Self`/`Source` 为攻击者，`Target` 为受击者）；
+1. 命中入参 = 伤害基数 × 攻击者 `WeaponDamage` 倍率 × 高地伤害倍率 → 存入 `DamageContext.Raw`。
+2. **`OnPreArmorDamage`**（按 `Order` 从小到大同步执行，可改写剩余伤害并扣减护盾计数器）。
+3. 乘以目标本体 `Armor` / `Warhead.Verses` 与目标 `DamageTaken` 倍率。
+4. **`OnPreTakeDamage`**（按 `Order` 执行，适合无护甲减伤、闪避、吸血预检）。
+5. 若剩余伤害 ≥ 目标当前生命，触发 **`OnPreFatalDamage`**（可执行 `Eff_PreventDeath()` 保留至少 1 HP）。
+6. 扣除目标生命；实际发生扣血时派发 **`OnPostTakeDamage`**。
+7. 若实际产生正生命损失且攻击者仍有效，向攻击者模板派发 **`OnPostDealDamage`**（`Self`/`Source` 为攻击者，`Target` 为受击者）。
 8. 目标生命归零则触发 **`OnDeath`** 并回收代际槽位。
 
 > 独立恢复生命请用 `Eff_Heal(目标, 数量)`（或负值 `Eff_DealDamage`），两者均跳过火力/护甲倍率与伤害钩子。每组同步伤害内若发生写入冲突或预算耗尽，整组回滚。
 
-### `[ValueExpr:名称]`（支持直接内联写在数值参数中）
+### 数值表达式
 
-最多 16 层嵌套、64 条指令，采用有符号 Q32.32 定点运算（向零截断，溢出饱和）：
+- `[ValueExpr:名称]` 中的 `Expr` 定义可以反复使用的数值表达式，也可以把表达式直接写入接受它的参数。
+- 最多嵌套 16 层、包含 64 条指令。按 Q32.32 定点数计算，向零截断，溢出时取边界值。
 
 | 原语 | 含义 |
 | :--- | :--- |
@@ -110,9 +148,38 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 | `Min(a,b)` / `Max(a,b)` / `Clamp(v,min,max)` / `Floor(v)` | 极值、限幅与下取整 |
 | `IfGTE(a, b, 真值, 假值)` | 若 `a >= b` 取真值，否则取假值 |
 
----
+## 状态和地格效果
 
-## 3. 状态 `[Status:名称]`、可见性与地格效果 `[TileEffect:名称]`
+### 周期性效果
+
+- `Duration` 指定持续时间。`Period` 和 `Pulse` 一起使用，让状态定期触发事件。
+- 下例中的树木受伤后着火。每 10 帧触发一次 `TreeBurnTick`，每次扣除 5 点生命值。重复施加同一状态时，会保留原来的触发周期。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
+```ini
+[Entity:BurningTree]
+Vitality.MaxHP=100
+Events=IgniteTree   ; 事件列表
+
+[Status:TreeFire]
+Duration=90         ; 正整数，逻辑帧
+Period=10           ; 正整数，逻辑帧
+Pulse=TreeBurnTick  ; 周期事件名称
+
+[Event:IgniteTree]
+Event=OnPostTakeDamage
+Effect=Eff_ApplyStatus(Self,TreeFire)
+
+[Event:TreeBurnTick]
+Event=OnCustomSignal(TreeBurnTick)
+Effect=Eff_DealDamage(Self,5)
+```
+
+完整配置见[沙盒中的树木](../../crates/engine-client/scenarios/yr-sandbox/rules/economy.ini)。
+
+### 状态、隐形和地格效果的设置
 
 | 字段 | 说明 |
 | :--- | :--- |
@@ -120,11 +187,13 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 | **隐形与反隐** | `[Entity]` 配 `Visibility.HiddenTag=隐形标签` 进入隐身（所有自动索敌、区域与快照均遵循同盟共享可见性）；探测单位配 `Visibility.DetectorTag` + `Visibility.DetectorArea`（引用 `SearchArea`，支持 `Cylinder`/`Sphere`）实施反隐 |
 | **`[TileEffect:名称]`** | 必填 `Duration`（正帧）、`Interval`（正帧）、`Signal`（具名 `Event`）；通过 `Eff_ApplyTileEffect(位置, 名称)` 施加于地格（辐射/修理区/检查点），按周期向该格占用地面实体派发 `OnCustomSignal`（同格每类仅保留 1 份，最大同时保留 65,536 个格-类型组合，每帧最多处理 4,096 节点） |
 
----
+## 事件、条件与效果
 
-## 4. ECA 原语完整速查表（规则编排权威参考）
+### 事件与效果
 
-### 事件结构 `[Event:名称]` 与效果容器 `[Effect:名称]`
+- `Event` 指定何时触发。`Condition` 决定是否执行。`Effect` 可以填写一个或多个效果。要让单位响应这个事件，请把事件名加入它的 `Events` 列表。
+- 需要多个效果同时读取触发前的状态时使用 `Set`。后一个效果需要读取前一个效果的结果时使用 `Sequence`。
+
 - `[Event:名称]`：`Event=<EventOp>`（必填）、`Condition=<条件>`（可选）、`Effect=<效果列表>`（可选）、`Global=yes|no`（可选）、`Order=<i32>`（仅同步伤害事件可用）。
 - `[Effect:名称]` 恰选其一：`Op=<EffectOp>`、`Set=<同桶并行效果列表>`、`Sequence=<同帧分阶段串联效果列表>`（前阶段含其派生事件和命中全部结算后，才以新前态进入下一阶段）。
 
@@ -133,7 +202,7 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 - **地格与目的地选择器**：地格 `CellSelector` 支持 `Self` / `Source` / `Target` / `TargetCell`；移动目的地 `DestinationSelector` 支持 `RallyPoint` / `Target` / `TargetCell`。
 - **修饰器 `ModifierKind`**：`WeaponDamage`、`DamageTaken`、`MoveSpeed`、`BuildSpeed`、`RechargeSpeed`、`AttackSpeed`、`Range`。
 
-### `EventOp` 全部 25 个事件触发器
+### 事件列表
 
 | 分类 | 事件与参数 |
 | :--- | :--- |
@@ -143,12 +212,15 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 | 战斗与伤害 | `OnFire`、`OnPreArmorDamage`、`OnPreTakeDamage`、`OnPreFatalDamage`、`OnPostTakeDamage`、`OnPostDealDamage` |
 | 计时与阵营 | `OnPeriodicTick(正整数帧)`、`OnCustomSignal(事件名)`、`OnHouseDefeated`、`OnHouseTagLost(标签)` |
 
-### `ConditionOp` 全部条件原语
+### 条件列表
 
-- `[Condition:名称]` 恰选其一：`Op=<条件>`、`All=<条件列表>`、`Any=<条件列表>`、`Not=<单个条件>`。
-- 可用 `ConditionOp`：`Cond_Always`、`Cond_Chance(pct[,salt])`（0..100% 带可选盐可复现）、`Cond_EntityAlive(角色)`、`Cond_HasStatus(角色,状态)`、`Cond_SameOwner(A,B)`、`Cond_TriggeredTimesGTE(角色,事件,次数)`、`Cond_HasTag(角色,标签[,true|false])`、`Cond_OwnerHasEntityWithTag(标签)`、`Cond_CounterGT(角色,计数器,值)`、`Cond_CounterGTE(...)`、`Cond_CounterLT(...)`、`Cond_ValueGT(左值,右值)`、`Cond_ValueGTE(...)`、`Cond_ValueLT(...)`。
+- 在 `[Condition:名称]` 中，使用 `Op` 声明单个条件，`All` 要求所有条件满足，`Any` 要求至少满足一个条件，`Not` 对一个条件取反。每节只能选择一种写法。
+- 无条件或随机触发可用 `Cond_Always`、`Cond_Chance(pct[,salt])`。概率为 0 至 100%，可指定随机盐值。
+- 检查对象可用 `Cond_EntityAlive(角色)`、`Cond_HasStatus(角色,状态)`、`Cond_SameOwner(A,B)`、`Cond_TriggeredTimesGTE(角色,事件,次数)`。
+- 检查标签可用 `Cond_HasTag(角色,标签[,true|false])`、`Cond_OwnerHasEntityWithTag(标签)`。
+- 比较计数器可用 `Cond_CounterGT(角色,计数器,值)`、`Cond_CounterGTE`、`Cond_CounterLT`。比较表达式可用 `Cond_ValueGT(左值,右值)`、`Cond_ValueGTE`、`Cond_ValueLT`。
 
-### `EffectOp` 全部效果原语
+### 效果列表
 
 | 类别 | 效果与参数 |
 | :--- | :--- |
@@ -163,3 +235,5 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 | 计时器与胜负 | `Eff_SignalAfter(角色,事件,正延迟)`、`Eff_SignalAfterIf(角色,事件,正延迟,Condition)`、`Eff_ResetTimer(角色,事件,正延迟)`、`Eff_CancelTimer(角色,事件)`、`Eff_AddTimerDuration(角色,事件,正增量)`、`Eff_VictoryHouse(角色)`、`Eff_DefeatHouse(角色)` |
 
 > **安全熔断预算**：同步事件单链最大派生深度 **16**、每根最多 **256** 个事件、全帧最多 **4,096** 个事件、全帧效果工作预算 **65,536**；超限仅丢弃违规桶并记录带源位置行号的诊断。
+
+[← 移动与寻路](03-movement-and-map.md) · [说明书目录](README.md) · [技能、生产与经济 →](05-abilities-and-econ.md)

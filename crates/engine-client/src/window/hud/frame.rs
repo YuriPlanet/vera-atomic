@@ -44,6 +44,7 @@ pub(crate) fn draw_for_frame(
             ctx.sidebar.as_deref(),
         )
         .ok_or("canvas layout unavailable")?;
+    state.motion.begin(ctx.frame.frame, ctx.side);
     let layout = state.layout.as_ref().ok_or("canvas layout unavailable")?;
     let mut extras = BTreeMap::new();
     let mut budget = HudBudget::default();
@@ -71,6 +72,15 @@ pub(crate) fn draw_for_frame(
             let Widget::Button(button) = &node.widget else {
                 continue;
             };
+            if super::motion::pulse(ctx.frame.frame, node.pulse_ticks)
+                && panels.iter().any(|panel| {
+                    panel.id != sidebar.active_panel()
+                        && panel_action_active(&button.action, panel)
+                        && sidebar.panel_ready(panel.id)
+                })
+            {
+                active.insert(node.id);
+            }
             if let crate::ui_canvas::Action::ScrollSlotGrid { grid, delta } = button.action {
                 if sidebar.canvas_grid_can_scroll(grid, delta) {
                     state.disabled.remove(&node.id);
@@ -233,6 +243,7 @@ pub(crate) fn draw_for_frame(
     let pressed = state.capture.map(|capture| capture.node);
     let mut draws = canvas_draws(
         DrawContext {
+            motion: &mut state.motion,
             config: &state.config,
             layout,
             host: ctx.host,

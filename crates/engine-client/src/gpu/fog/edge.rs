@@ -7,6 +7,38 @@ use std::error::Error;
 #[cfg(feature = "app")]
 use std::sync::Arc;
 
+/// The stock diamond starts with an empty row, then four more texels per
+/// row to the equator. Continuous UVs can reach two texels outside each
+/// upper shoulder. Extend those edges only for fully opaque diamonds.
+/// Irregular, cropped and deliberately transparent masks are left intact.
+#[cfg(feature = "app")]
+fn diamond_upload(frame: &[u8], width: usize, height: usize) -> std::borrow::Cow<'_, [u8]> {
+    use std::borrow::Cow;
+    if height < 2 || !height.is_multiple_of(2) || width != 2 * height {
+        return Cow::Borrowed(frame);
+    }
+    let mid = width / 2;
+    for (y, row) in frame.chunks_exact(width).enumerate() {
+        let radius = 2 * y.min(height - y);
+        if row
+            .iter()
+            .enumerate()
+            .any(|(x, &v)| (v != 254) != (mid - radius..mid + radius).contains(&x))
+        {
+            return Cow::Borrowed(frame);
+        }
+    }
+    let mut pixels = frame.to_vec();
+    for y in 0..height / 2 {
+        let center = y * width + mid;
+        let left = center - 2 * y;
+        let right = center + 2 * y;
+        pixels[left - 2..left].copy_from_slice(&frame[left + width - 2..left + width]);
+        pixels[right..right + 2].copy_from_slice(&frame[right + width..right + width + 2]);
+    }
+    Cow::Owned(pixels)
+}
+
 pub(super) struct EdgeTexture {
     pub texture: wgpu::Texture,
     #[cfg(feature = "app")]
@@ -108,7 +140,7 @@ impl EdgeTexture {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                frame,
+                &diamond_upload(frame, size[0] as usize, size[1] as usize),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(size[0]),

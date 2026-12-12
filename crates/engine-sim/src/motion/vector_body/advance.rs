@@ -123,7 +123,7 @@ impl Sim {
                 match integrated.sweep(
                     self,
                     update.pose,
-                    profile,
+                    (profile, body.launcher.map(|l| l.origin_z)),
                     (&ignored, support_entity),
                     budget,
                     exhausted,

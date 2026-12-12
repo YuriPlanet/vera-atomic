@@ -40,7 +40,7 @@ fn skirmish_pack_hides_all_sixteen_pending_buildings() {
     let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
-    let text = std::fs::read_to_string(pack.join("visuals.ini")).unwrap();
+    let text = crate::visuals::VisualConfig::read(pack.join("visuals.ini")).unwrap();
     let config = VisualConfig::compile(
         "skirmish-pack/visuals.ini",
         &text,

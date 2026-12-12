@@ -255,7 +255,26 @@ impl Pool {
                 {
                     continue;
                 }
-                let clip = binding.clips[cue.sequence as usize % binding.clips.len()];
+                let choice = if binding.by_facing {
+                    let CueKind::WeaponFired {
+                        source_pose,
+                        aim,
+                        facing,
+                        ..
+                    } = cue.kind
+                    else {
+                        continue;
+                    };
+                    let from = source_pose.position;
+                    let to = aim.position;
+                    let yaw =
+                        super::animation::heading([from.x, from.y], [to.x, to.y]).unwrap_or(facing);
+                    // Map +X is screen SE. The configured ring starts at screen north.
+                    ((usize::from(yaw) + 4096) / 8192 + 3) & 7
+                } else {
+                    cue.sequence as usize % binding.clips.len()
+                };
+                let clip = binding.clips[choice];
                 let points: &[(i32, i32)] = if binding.footprint.is_empty() {
                     &[(0, 0)]
                 } else {

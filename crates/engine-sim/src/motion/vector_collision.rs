@@ -111,7 +111,8 @@ struct Sweep<'a> {
     from: SpatialPose,
     to: SpatialPose,
     tags: &'a [TagId],
-    terrain: bool,
+    terrain: Option<(u16, Option<SimFixed>)>,
+    previous_level: Option<i16>,
     ignored: &'a [SlotHandle],
     budget: &'a mut usize,
     best: Option<Hit>,
@@ -188,8 +189,20 @@ impl Sweep<'_> {
             }
         }
         let dz = i128::from(self.to.z.to_bits()) - i128::from(self.from.z.to_bits());
-        if self.terrain {
-            let height = engine_math::terrain_level_z(ground.height).to_bits();
+        if let Some((step, origin)) = self.terrain {
+            let floor = engine_math::terrain_level_z(ground.height).to_bits();
+            // Exact surface contact is the default. Cliff mode tolerates shallow ridges,
+            // but never tunnels deeper than the configured step through a plateau.
+            let cliff = step > 0
+                && self.previous_level.is_some_and(|last| {
+                    i32::from(ground.height) - i32::from(last) >= i32::from(step)
+                })
+                && origin.is_none_or(|z| floor > z.to_bits());
+            let height = if cliff {
+                floor
+            } else {
+                floor - i64::from(step) * engine_math::TERRAIN_LEVEL_Q32
+            };
             if let Some(at) =
                 vertical_interval(self.from.z.to_bits(), dz, i64::MIN, height, start, end)
             {
@@ -294,7 +307,7 @@ pub(crate) fn sweep(
         from,
         to,
         blocked_tags,
-        blocked_by_terrain,
+        blocked_by_terrain.then_some((0, None)),
         (ignored, None),
         budget,
     )
@@ -305,12 +318,12 @@ pub(crate) fn sweep_with_support(
     from: SpatialPose,
     to: SpatialPose,
     blocked_tags: &[TagId],
-    blocked_by_terrain: bool,
+    terrain: Option<(u16, Option<SimFixed>)>,
     context: (&[SlotHandle], Option<(SlotHandle, bool)>),
     budget: &mut usize,
 ) -> SweepResult {
     let (ignored, support_entity) = context;
-    if blocked_tags.is_empty() && !blocked_by_terrain && support_entity.is_none() {
+    if blocked_tags.is_empty() && terrain.is_none() && support_entity.is_none() {
         return SweepResult::Clear;
     }
     let mut scan = Sweep {
@@ -318,7 +331,8 @@ pub(crate) fn sweep_with_support(
         from,
         to,
         tags: blocked_tags,
-        terrain: blocked_by_terrain,
+        terrain,
+        previous_level: None,
         ignored,
         budget,
         best: None,
@@ -445,6 +459,9 @@ pub(crate) fn sweep_with_support(
                     return SweepResult::Exhausted;
                 }
             }
+        }
+        if matches!(scan.terrain, Some((1.., _))) {
+            scan.previous_level = map.cell(cell).map(|cell| cell.height);
         }
         cell = CellCoord { x: nx, y: ny };
         entry = leave;

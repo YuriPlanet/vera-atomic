@@ -339,7 +339,11 @@ fn full_cameo_preserves_observed_production_status() {
     assert!(!disabled.grid_visuals[0].enabled);
     assert!(disabled.grid_visuals[0].overlay_draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *rect == slots[0].rect && *color == [0.0, 0.0, 0.0, 0.55])));
 
+    #[cfg(feature = "window")]
+    assert!(!sidebar.panel_ready(sidebar.active_panel()));
     sidebar.set_ready_blueprints(vec![(build, Handle((2_u64 << 32) | 8), None)]);
+    #[cfg(feature = "window")]
+    assert!(sidebar.panel_ready(sidebar.active_panel()));
     let ready = sidebar.layout_grid(&packet, &mut view).unwrap();
     assert!(ready.grid_visuals[0].ready);
     assert!(has_text(&ready.grid_visuals[0].overlay_draws, "READY"));

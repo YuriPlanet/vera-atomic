@@ -1,8 +1,10 @@
-# VERA Atomic 架构图纸
+# 架构与数据流
 
-> 当前编码为 **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**。各阶段双平台规模与回归范围见[路线图](../roadmap.md)。
+[文档目录](../README.md) · [引擎规格](../atomic-engine-spec.md) · [运行契约](primitive-contracts.md) · [测试指南](cncnet-and-testing.md)
 
-箭头表示已接通的数据流；后续接入点见[路线图](../roadmap.md)。
+## 从配置到画面
+
+`engine-schema` 将 INI 编译为规则，`engine-sim` 持有对局状态。窗口和无头运行器共用场景装配。窗口还会加载视觉、音频和界面配置，并按观察方读取仿真快照。下图只画已接通的数据流，计划见[路线图](../roadmap.md)。
 
 ```mermaid
 flowchart TB
@@ -75,7 +77,7 @@ flowchart TB
 
 ## 运行数据流边界
 
-- **地图与地形**：地图导入同时产出 `StaticMap` 与 `TerrainVisuals`（或无头合成 `NEWURBAN` 头信息表）。窗口加载时构建地形图集，CPU 拾取与 `Depth32Float` 渲染共用逐像素深度与投影；无素材窗口降级已退役，详见 [01 · 上手与沙盒](../manual/01-quickstart.md)。
+- **地图与地形**：地图导入同时产出 `StaticMap` 与 `TerrainVisuals`（或无头合成 `NEWURBAN` 头信息表）。窗口加载时构建地形图集，CPU 拾取与 `Depth32Float` 渲染共用逐像素深度与投影；窗口需要正版 YR 素材，详见[入门配置](../manual/01-quickstart.md)。
 - **跨线程快照**：`SessionHost` 经仿真单遍只读访问构造 `RenderFramePacket` 与 `UiBindingPacket`，关闭观察时零分配且不改变 `state_hash`。客户端侧栏与画布绘制、裁剪、命中共用量化后物理像素边界。
 - **技能与武器边界**：实体以有序 `Abilities` 列表挂载技能；`SearchArea`、选择条件与连发参数归 `Ability`。武器目标选择继续使用只读空间查询，技能和生产通过共享操作账本处理充能、费用、连发和冷却；范围伤害通过 `SearchArea`、数值表达式及伤害效果组合。
 - **操作暂停接口**：仿真命令 `SetOperationHold` 用 `house`、`operation` 和 `held` 指定操作暂停状态；Replay V60 使用命令标签 `17`，按同一顺序编码这三个字段。

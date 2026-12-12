@@ -399,6 +399,10 @@ CornerSpeedFactor=0.95
 Mode=Ballistic
 InitialAim=Ballistic
 Gravity=0.03125
+TerrainStep=4
+ArcTimeScale=0.70
+LeadFactor=1
+LaunchPivot=-0.3125
 LaunchOffset=Vector3(0.5,-0.125,0.25)
 BlockedByTerrain=yes
 "#;
@@ -411,12 +415,13 @@ Cannon.Forward=128
 Cannon.Left=-32
 Cannon.Height=64
 Cannon.Gravity=8
+Cannon.Pivot=-80
 "#;
     let explicit = r#"
 [Locomotor:Scout]
 @Preset=YRDrive(Speed=5.5,TurnRate=6.5)
 [Locomotor:Arc]
-@Preset=YRCannon(Forward=128,Left=-32,Height=64,Gravity=8)
+@Preset=YRCannon(Forward=128,Left=-32,Height=64,Gravity=8,Pivot=-80)
 "#;
     let compile = |text: &str| {
         let mut all = layers.clone();

@@ -338,6 +338,7 @@ pub struct VisualDef {
     pub remap: Remap,
     pub alpha: Option<f32>,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
+    pub fire_pivot: i32,
     pub fire_flh: BTreeMap<u32, [i32; 3]>,
     pub fire_beam: BTreeSet<u32>,
     particle: Option<Triggered<ParticleStyle>>,
@@ -405,6 +406,7 @@ pub struct VisualConfig {
     illumination: Vec<Option<Illumination>>,
     extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,
+    pub(crate) delivery_layers: bool,
     stateful_layers: Vec<bool>,
     pub(crate) resources: Vec<Option<VisualDef>>,
     pub(crate) smudge_art: Vec<VisualDef>,
@@ -713,12 +715,17 @@ impl VisualConfig {
         else {
             return None;
         };
-        let &[forward, left, height] = self.definition(source_template)?.fire_flh.get(&ability)?;
+        let def = self.definition(source_template)?;
+        let &[forward, left, height] = def.fire_flh.get(&ability)?;
+        let body = f64::from(facing) * std::f64::consts::TAU / 65536.0;
+        let pivot = f64::from(def.fire_pivot);
         let angle = f64::from(facing_override.unwrap_or(facing)) * std::f64::consts::TAU / 65_536.0;
         let (sin, cos) = angle.sin_cos();
         let scale = (1_u64 << 24) as f64;
-        let dx = ((f64::from(forward) * cos + f64::from(left) * sin) * scale).round() as i64;
-        let dy = ((f64::from(forward) * sin - f64::from(left) * cos) * scale).round() as i64;
+        let dx = ((pivot * body.cos() + f64::from(forward) * cos + f64::from(left) * sin) * scale)
+            .round() as i64;
+        let dy = ((pivot * body.sin() + f64::from(forward) * sin - f64::from(left) * cos) * scale)
+            .round() as i64;
         let dz = i64::from(height) * (1_i64 << 24);
         Some(Point {
             x: source_pose.position.x.saturating_add(dx),

@@ -55,6 +55,9 @@ fn node(id: u32, dock: Dock, width: Length, height: Length) -> Node {
         children: Vec::new(),
         visible_when: None,
         timer_status: None,
+        transition_ticks: 0,
+        pulse_ticks: 0,
+        online_frame: None,
         optional: false,
         widget: Widget::Container,
     }

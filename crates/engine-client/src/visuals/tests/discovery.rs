@@ -107,7 +107,11 @@ fn automatic_profiles_choose_theater_and_expand_unit_palette() {
 #[test]
 fn skirmish_pack_visuals_compile_for_all_theaters() {
     let compiled = skirmish_pack();
-    let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
+    let text = &VisualConfig::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scenarios/skirmish-pack/visuals.ini"
+    ))
+    .unwrap();
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
         let config = VisualConfig::compile_for_theater(
             "visuals.ini",
@@ -130,7 +134,9 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
         }
         assert!(!config.has_state_tints(), "{theater}");
-        for name in ["HTNK", "NACNST", "GAWEAP", "NAWEAP"] {
+        for name in [
+            "HTNK", "NACNST", "GAWEAP", "NAWEAP", "GTNK", "FV", "HTK", "GAPOWR", "NARADR",
+        ] {
             assert_eq!(
                 config
                     .emitters(compiled.symbols.template(name).unwrap().0)
@@ -139,7 +145,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 "{theater} {name}"
             );
         }
-        for name in ["GTNK", "FV", "HTK", "GAPOWR", "TESLA"] {
+        for name in ["GI", "E2", "TESLA"] {
             assert!(
                 config
                     .emitters(compiled.symbols.template(name).unwrap().0)
@@ -175,7 +181,11 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
 #[test]
 fn spawn_colors_follow_dense_house_order() {
     let compiled = skirmish_pack();
-    let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
+    let text = &VisualConfig::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scenarios/skirmish-pack/visuals.ini"
+    ))
+    .unwrap();
     let mut config = VisualConfig::compile_for_theater(
         "visuals.ini",
         text,
@@ -211,7 +221,11 @@ fn spawn_colors_follow_dense_house_order() {
 fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
     let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
     let compiled = skirmish_pack();
-    let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
+    let text = &VisualConfig::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scenarios/skirmish-pack/visuals.ini"
+    ))
+    .unwrap();
     let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
         let config = VisualConfig::compile_for_theater(
@@ -245,7 +259,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .any(|pixel| pixel[3] != 0),
                 "{theater} {name} body"
             );
-            if ["AMCV", "HTNK", "GTNK", "GI", "HTK"].contains(name) {
+            if ["AMCV", "HTNK", "GTNK", "GI", "HTK", "NARADR"].contains(name) {
                 let shadow = visual
                     .shadow
                     .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
@@ -257,6 +271,26 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                         .iter()
                         .any(|pixel| pixel[3] != 0),
                     "{theater} {name} shadow empty"
+                );
+            }
+        }
+
+        let radar = entity(compiled.symbols.template("NARADR").unwrap().0, false);
+        for (name, start) in [("Activity", 0), ("ActivityDamaged", 46)] {
+            let layers = config.layers(compiled.symbols.template("NARADR").unwrap().0);
+            let index = layers.iter().position(|l| l.name == name).unwrap();
+            let idle = layers[index].visual.idle;
+            assert_eq!(
+                (idle.start, idle.frames, idle.ticks_per_frame),
+                (start, 45, 4)
+            );
+            for elapsed_frames in [0, 176, 180] {
+                let pose = VisualPose::Idle { elapsed_frames };
+                let resolved = assets.resolve_layer(&config, &radar, index, pose).unwrap();
+                let shadow = resolved.shadow.unwrap();
+                assert!(
+                    shadow.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
+                    "{theater} {name} {elapsed_frames}"
                 );
             }
         }
@@ -510,4 +544,91 @@ fn generated_parts_count_toward_the_layer_limit() {
             "{count} explicit layers"
         );
     }
+}
+
+#[test]
+fn skirmish_infantry_walk_uses_all_eight_authored_directions() {
+    let compiled = skirmish_pack();
+    let text = &VisualConfig::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scenarios/skirmish-pack/visuals.ini"
+    ))
+    .unwrap();
+    let config = VisualConfig::compile("v", text, &compiled.rules, &compiled.symbols).unwrap();
+    for name in ["GI", "E2", "ENGINEER"] {
+        let def = config
+            .definition(compiled.symbols.template(name).unwrap().0)
+            .unwrap();
+        let seq = def.infantry.as_ref().unwrap();
+        let walk = seq.layout(3).unwrap();
+        for (heading, group) in [5, 4, 3, 2, 1, 0, 7, 6].into_iter().enumerate() {
+            for tick in 0..=18 {
+                assert_eq!(
+                    seq.frame(walk, heading as u16 * 8192, tick),
+                    Some(8 + 6 * group + (tick / 3 % 6) as u32),
+                    "{name} {heading} {tick}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn yr_visual_library_is_independent_of_unit_names_and_rule_encoding() {
+    let compiled = compile_ini(
+        "sample",
+        "[Entity:Flight]\n[Entity:Worker]\n[Entity:Guard]\n",
+    )
+    .unwrap();
+    let original = compiled.rules.fingerprint();
+    let library = include_str!("../../../scenarios/skirmish-pack/yr-core/visuals.ini");
+    let host = r#"
+[Visual:Flight]
+@Preset=YRAircraft
+Image=beag.vxl
+HVA=beag.hva
+[Visual:Worker]
+@Preset=YRInfantry
+Image=engineer.shp
+Sequence=YREngineer
+[Visual:Guard]
+@Preset=YRInfantry
+Image=gi.shp
+Sequence=YRDeployed
+[Layer:Guard:Setup]
+@Preset=YRDeploy
+Image=gi.shp
+When.Replaces=Worker
+[Layer:Worker:Pack]
+@Preset=YRUndeploy
+Image=gi.shp
+When.Replaces=Guard
+"#;
+    let config = VisualConfig::compile(
+        "sample",
+        &format!("{PROFILE}{library}\n{host}"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let id = |n: &str| compiled.symbols.template(n).unwrap().0;
+    let flight = config.definition(id("Flight")).unwrap();
+    assert_eq!(flight.idle.facings, 32);
+    assert!(flight.shadow);
+    let seq = |n: &str| config.definition(id(n)).unwrap().infantry.as_ref().unwrap();
+    assert_eq!(
+        [5, 7, 8].map(|a| seq("Worker").layout(a).unwrap().start),
+        [212, 228, 164]
+    );
+    assert_eq!(seq("Guard").layout(4).unwrap().start, 315);
+    assert_eq!(config.layers(id("Guard"))[0].visual.idle.duration(), 15);
+    let reverse = config.layers(id("Worker"))[0]
+        .visual
+        .infantry
+        .as_ref()
+        .unwrap();
+    let ready = reverse.layout(0).unwrap();
+    assert_eq!(reverse.frame(ready, 0, 1), Some(287));
+    assert_eq!(reverse.frame(ready, 32768, 1), Some(279));
+    assert_eq!(compiled.rules.fingerprint(), original);
 }

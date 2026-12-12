@@ -79,6 +79,22 @@ impl Sidebar {
                 .any(|button| button.panel == index)
         })
     }
+    #[cfg(feature = "window")]
+    pub(crate) fn panel_ready(&self, id: UiPanelId) -> bool {
+        if self.ready.is_empty() {
+            return false;
+        }
+        let Some(index) = self.panel_index(id) else {
+            return false;
+        };
+        self.config
+            .buttons
+            .iter()
+            .filter(|b| b.panel == index && b.output.is_some())
+            .filter_map(|b| b.ability())
+            .any(|a| self.ready.iter().any(|(ability, _, _)| *ability == a))
+    }
+
     pub fn panel_info(&self) -> Vec<PanelInfo> {
         self.config
             .panels

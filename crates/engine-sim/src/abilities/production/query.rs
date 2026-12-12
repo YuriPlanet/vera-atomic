@@ -71,6 +71,22 @@ impl Sim {
         orders
     }
 
+    /// Only the factory actually serving a lane may present its active work.
+    pub fn production_active(&self, factory: EntityId) -> bool {
+        let Some(actor) = self.registry.get(factory) else {
+            return false;
+        };
+        self.actor_lanes(actor)
+            .into_iter()
+            .filter_map(|key| self.lane(key))
+            .any(|lane| {
+                lane.factory == actor
+                    && lane
+                        .orders
+                        .front()
+                        .is_some_and(|&order| !self.operation_store.record(order).held)
+            })
+    }
     pub fn production_queue_is_empty(&self, factory: EntityId) -> bool {
         let Some(factory) = self.registry.get(factory) else {
             return true;

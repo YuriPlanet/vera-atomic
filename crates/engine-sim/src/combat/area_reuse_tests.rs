@@ -469,6 +469,7 @@ fn scattered_ground_projectile_searches_from_its_actual_landing() {
             shot,
             1_i64 << 32,
             HouseId(0),
+            0,
         )
         .unwrap();
     let aim = sim

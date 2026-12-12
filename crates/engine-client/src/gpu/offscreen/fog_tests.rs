@@ -525,3 +525,94 @@ fn gpu_fog_placeholder_entity_uses_world_pipeline() {
         "authorized fallback entity remains visible under shroud"
     );
 }
+
+#[test]
+#[ignore = "requires a working hardware or software GPU adapter"]
+#[cfg(feature = "app")]
+fn gpu_fog_diamond_has_no_bright_seam_or_missing_diagonal() {
+    use crate::visuals::FogMask;
+    let packet = TerrainPacket {
+        cells: vec![Cell {
+            x: 1,
+            y: 1,
+            height: 0,
+            blocked: false,
+        }],
+    };
+    let art = TerrainArt {
+        palette: None,
+        cells: vec![0],
+        tiles: vec![TileImage {
+            indices: Vec::new(),
+            ramp: None,
+            width: 60,
+            height: 30,
+            offset_x: 0,
+            offset_y: 0,
+            rgba: [200, 200, 200, 255].repeat(1800),
+            depth: vec![15; 1800],
+        }],
+    };
+    let terrain = StaticGeometry::with_art(&packet, &art, &CacheStats::default()).unwrap();
+    let index = TerrainIndex::with_art(&packet, &art).unwrap();
+    let mut diamond = vec![254; 1800];
+    for y in 1..30 {
+        let half = 2 * y.min(30 - y);
+        let center = y * 60 + 30;
+        diamond[center - half..center + half].fill(0);
+    }
+    let mut frames = vec![Arc::<[u8]>::from(vec![127; 1800]); 47];
+    frames[2] = Arc::from(diamond);
+    frames[25] = Arc::from(vec![0; 1800]);
+    let mask = Arc::new(FogMask {
+        width: 60,
+        height: 30,
+        frames,
+    });
+    for (zoom, diagonal) in [(1., false), (1.25, false), (1., true)] {
+        let camera = Camera {
+            center: crate::project(1.5, 1.5, 0.0),
+            zoom,
+            size: [100.; 2],
+        };
+        let mut cells = vec![2; 9];
+        cells[5] = 0;
+        if diagonal {
+            cells[0] = 0;
+        }
+        let view = FogView {
+            observer: 0,
+            allied_houses: 1,
+            mode: FogMode::ShroudAndFog,
+            min: [0, 0],
+            width: 3,
+            height: 3,
+            cells: cells.into(),
+        };
+        let mut fog = FogRender::new(view, [0; 3], 0.5);
+        fog.shroud_mask = Some(mask.clone());
+        let scene = SpriteScene::default();
+        let mut geo = geometry::build_with_sprites(
+            &camera,
+            &index,
+            &terrain,
+            (&RenderFramePacket::default(), &[], &scene),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        geo.set_fog(Some(fog));
+        let pixels = pollster::block_on(render_offscreen(&camera, &terrain, &geo)).unwrap();
+        let mut leaks = 0;
+        for y in 0..100 {
+            for x in 0..100 {
+                if ((x as f32 - 49.5).abs() + 2. * (y as f32 - 49.5).abs()) < 30. * zoom
+                    && pixels[4 * (y * 100 + x)] > 0
+                {
+                    leaks += 1;
+                }
+            }
+        }
+        assert_eq!(leaks, 0, "zoom={zoom} diagonal={diagonal}");
+    }
+}

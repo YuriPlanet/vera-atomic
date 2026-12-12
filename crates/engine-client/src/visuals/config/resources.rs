@@ -137,6 +137,7 @@ pub(super) fn compile(
         inf_death_warheads: BTreeMap::new(),
         remap: Remap::None,
         alpha: None,
+        fire_pivot: 0,
         fire_flh: BTreeMap::new(),
         fire_beam: BTreeSet::new(),
         particle: None,

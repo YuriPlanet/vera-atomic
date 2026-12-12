@@ -39,6 +39,7 @@ pub(crate) struct Binding {
     pub trigger: Trigger,
     pub subject: u32,
     pub warhead: Option<u32>,
+    pub by_facing: bool,
     pub clips: Vec<usize>,
     pub follow: bool,
     pub footprint: Vec<(i32, i32)>,
@@ -333,6 +334,22 @@ pub(super) fn compile(
                 "AnimList requires 1..64 names",
             ));
         }
+        let by_facing = match section.fields.remove("Selection") {
+            None => false,
+            Some((_, s))
+                if s == "Facing" && trigger == Trigger::WeaponFired && clips.len() == 8 =>
+            {
+                true
+            }
+            Some((at, _)) => {
+                return Err(error(
+                    source,
+                    &section.name,
+                    at,
+                    "Selection=Facing requires WeaponFired and eight clockwise clips from north",
+                ));
+            }
+        };
         let follow = match section.fields.remove("Follow") {
             None => false,
             Some((line, value)) => {
@@ -409,6 +426,7 @@ pub(super) fn compile(
             trigger,
             subject,
             warhead,
+            by_facing,
             clips,
             follow,
             footprint,

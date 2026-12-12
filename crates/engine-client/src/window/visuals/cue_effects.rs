@@ -46,10 +46,7 @@ impl SceneVisuals {
             return 0;
         };
         let config = self.assets.as_ref().map(|(config, _)| config);
-        let muzzle = config.and_then(|config| {
-            let facing = self.animation.muzzle_facing(config, cue, now);
-            config.muzzle_facing(&cue.kind, facing)
-        });
+        let muzzle = config.and_then(|config| self.animation.muzzle(config, cue, now));
         let mut dropped = 0;
         let beam_style = config.and_then(|config| config.beam(&cue.kind));
         if (beam_style.is_some() || (!suppress_fallback && !self.animation_pool.replaces(cue)))

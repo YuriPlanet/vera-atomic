@@ -152,6 +152,7 @@ impl Sim {
         ability: AbilityId,
         plan: &AbilityBirthPlan,
         target: Option<SlotHandle>,
+        burst_index: u16,
     ) -> SlotHandle {
         let child = if plan.ballistic {
             match target {
@@ -161,6 +162,7 @@ impl Sim {
                     plan.template,
                     1_i64 << 32,
                     house,
+                    burst_index,
                 ),
                 None => self.launch_projectile_at_cell(
                     caster,
@@ -168,6 +170,7 @@ impl Sim {
                     plan.template,
                     1_i64 << 32,
                     house,
+                    burst_index,
                 ),
             }
             .expect("preflighted ballistic launch")

@@ -167,6 +167,7 @@ pub(crate) struct Abilities {
 
 /// Captured generation and cell offsets are stable for the entire session.
 pub(crate) struct CastExecution<'a> {
+    pub(crate) burst_index: u16,
     pub(crate) id: CastId,
     pub(crate) caster: SlotHandle,
     pub(crate) house: HouseId,

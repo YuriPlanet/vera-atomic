@@ -8,6 +8,7 @@ pub(crate) use assets::preload;
 mod draw;
 mod frame;
 mod input;
+mod motion;
 mod power_bar;
 mod state;
 use draw::{DrawContext, canvas_draws};

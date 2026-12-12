@@ -22,6 +22,7 @@ use engine_sim::ScopeTarget;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct DrawContext<'a> {
+    pub motion: &'a mut super::motion::Motion,
     pub config: &'a CanvasConfig,
     pub layout: &'a CanvasLayout,
     pub host: &'a SessionHost,
@@ -266,9 +267,14 @@ pub(super) fn canvas_draws(
                     TextValue::Counter(id) => counter(context.host, id.id),
                     TextValue::MatchTime => None,
                 };
+                let displayed = raw_value.map(|n| {
+                    context
+                        .motion
+                        .values(node.id, [n, 0], node.transition_ticks)[0]
+                });
                 let value_text = match &value.value {
                     TextValue::Counter(_) => {
-                        raw_value.map_or_else(|| "?".into(), |value| value.to_string())
+                        displayed.map_or_else(|| "?".into(), |value| value.to_string())
                     }
                     TextValue::MatchTime => {
                         let seconds = context.frame.frame / 15;
@@ -318,6 +324,13 @@ pub(super) fn canvas_draws(
                         }
                         _ => None,
                     };
+                    let deficit = values.is_some_and(|(s, d)| d > s);
+                    let values = values.map(|(s, d)| {
+                        let [s, d] = context
+                            .motion
+                            .values(node.id, [s, d], node.transition_ticks);
+                        (s, d)
+                    });
                     out.extend(super::power_bar::draw(
                         bar,
                         placed,
@@ -325,6 +338,7 @@ pub(super) fn canvas_draws(
                         assets,
                         budget,
                         values,
+                        deficit && super::motion::pulse(context.frame.frame, node.pulse_ticks),
                     ));
                 } else {
                     let ratio = match &bar.value {
@@ -427,12 +441,26 @@ pub(super) fn canvas_draws(
                     );
                     add_clipped(&mut out, items, clip, budget, false);
                 }
-                if (disabled || !context.frame.radar_enabled)
-                    && let Some(mask) = &map.mask
-                {
+                let online = !disabled && context.frame.radar_enabled;
+                if let Some(mask) = &map.mask {
+                    let transition = node.online_frame.and_then(|end| {
+                        if assets.frame_count(mask) <= usize::from(end) {
+                            return None;
+                        }
+                        context.motion.radar(
+                            node.id,
+                            mask.frame,
+                            end,
+                            node.transition_ticks,
+                            online,
+                        )
+                    });
+                    if online && transition.is_none() {
+                        continue;
+                    }
                     out.extend(assets.draw_budgeted(
                         mask,
-                        None,
+                        transition,
                         placed.rect,
                         placed.clip,
                         scale,

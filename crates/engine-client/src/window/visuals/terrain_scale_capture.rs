@@ -390,7 +390,7 @@ fn skirmish_pack_actual_combat_cues_use_smudge_bindings() {
     ] {
         let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
         let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
-        let text = std::fs::read_to_string(pack.join("visuals.ini")).unwrap();
+        let text = crate::visuals::VisualConfig::read(pack.join("visuals.ini")).unwrap();
         let config = VisualConfig::compile(
             "skirmish-pack/visuals.ini",
             &text,

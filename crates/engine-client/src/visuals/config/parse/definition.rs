@@ -364,7 +364,7 @@ pub(super) fn compile(
             is_layer: layer_name.is_some(),
         },
     )?;
-    let animation = if let Some((at, sequence)) = fields.remove("Sequence") {
+    let mut animation = if let Some((at, sequence)) = fields.remove("Sequence") {
         if vxl {
             return Err(error(source, section, at, "Sequence requires SHP"));
         }
@@ -387,12 +387,22 @@ pub(super) fn compile(
         clips(fields, source, section, line, vxl)?
     };
     if layer_name.is_some() {
+        let directional_transition = fields.contains_key("When.Replaces")
+            && animation
+                .infantry
+                .as_ref()
+                .is_some_and(|seq| seq.actions[1..].iter().all(Option::is_none));
+        if directional_transition {
+            animation.idle = animation.infantry.as_ref().unwrap().layout(0).unwrap();
+        }
         super::super::building::validate_clips(
             fields,
             source,
             section,
             line,
-            animation.moving.is_some() || animation.fire.is_some() || animation.infantry.is_some(),
+            animation.moving.is_some()
+                || animation.fire.is_some()
+                || (animation.infantry.is_some() && !directional_transition),
         )?;
     }
     let (action_tags, inf_death_warheads) = bindings::actions(
@@ -424,6 +434,15 @@ pub(super) fn compile(
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
     let (fire_flh, fire_beam) = bindings::weapons(fields, source, section, rules, symbols, index)?;
+    let fire_pivot: i32 = number(fields, source, section, "FirePivot", 0)?;
+    if fire_pivot != 0 && (fire_flh.is_empty() || fire_pivot.unsigned_abs() > 16384) {
+        return Err(error(
+            source,
+            section,
+            line,
+            "FirePivot needs FireFLH and a value in -16384..16384",
+        ));
+    }
     let beams = super::super::beam::bindings(
         fields,
         source,
@@ -605,6 +624,7 @@ pub(super) fn compile(
         inf_death_warheads,
         remap,
         alpha,
+        fire_pivot,
         fire_flh,
         fire_beam,
         particle,

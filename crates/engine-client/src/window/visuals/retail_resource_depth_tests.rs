@@ -74,7 +74,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
     let host = &session.host;
     let config = VisualConfig::compile(
         "visuals.ini",
-        &std::fs::read_to_string(pack.join("visuals.ini")).unwrap(),
+        &crate::visuals::VisualConfig::read(pack.join("visuals.ini")).unwrap(),
         host.rules(),
         host.symbols(),
     )
