@@ -2,7 +2,7 @@
 
 [INI 说明书](docs/manual/README.md) · [按键名查找](docs/manual/README.md#索引) · [文档目录](docs/README.md) · [路线图](docs/roadmap.md)
 
-VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单位、技能、生产、AI 和界面，使用本机的《尤里的复仇》二进制素材。在沙盒里可以直接试验一项机制，在外部 CnCNet 客户端中可以选图并启动遭遇战。
+VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单位、技能、生产、AI 和界面，使用本机的《尤里的复仇》二进制素材。在外部 CnCNet 客户端中选图并启动遭遇战。
 
 **Rust 2024** · Windows / Linux · [GPL-3.0-only](LICENSE) · 设计上限 32 个玩家槽、20,000 个同时存活的实体
 
@@ -10,11 +10,24 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 ## 开始使用
 
-日常对局使用 `skirmish-pack` 和[离线编译前端](docs/manual/yr-compiler.md)。[技能与生产](docs/manual/05-abilities-and-econ.md)可以独立选择工时倍率、产物出口与混采策略。[运动器](docs/manual/03-movement-and-map.md)可设置制动下限、航点引导和落位搜索范围。
+直接编辑 `skirmish-pack` 即可修改日常对局。使用 YR 风格 INI 时，先用[离线编译前端](docs/manual/yr-compiler.md)生成 Atomic 包。[技能与生产](docs/manual/05-abilities-and-econ.md)可以独立选择工时倍率、产物出口与混采策略。[运动器](docs/manual/03-movement-and-map.md)可设置制动下限、航点引导和落位搜索范围。
+
+### 启动遭遇战
+
+窗口客户端需要本机正版 YR 素材。从源码运行需要 Rust 工具链和 PowerShell 7。在仓库根目录执行以下命令，首次启动会构建 Release 客户端。
+
+[盟苏遭遇战包](crates/engine-client/scenarios/skirmish-pack/) 包含可编辑的单位、经济、建造、作战和表现配置。按[启动器设置](docs/reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)配置 CnCNet 后，将客户端与示例包同步到目标目录。
+
+```powershell
+$env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
+./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
+```
+
+默认同步仓库里的明文包。要安装自己生成的包，给同步命令加上 `-Pack '<生成包目录>'`。在 CnCNet 中选择地图进入遭遇战。当前支持 `-SPAWN` 启动。局外大厅、选图和房间由外部客户端提供，锁步联机仍在[规划中](docs/roadmap.md#cncnet-l2)。
 
 ### 在沙盒中试验
 
-窗口客户端需要本机正版 YR 素材。从源码运行需要 Rust 工具链和 PowerShell 7。在仓库根目录执行以下命令，首次启动会构建 Release 客户端。
+`yr-sandbox` 用于隔离验证单项机制和自动回归。
 
 ```powershell
 $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
@@ -22,16 +35,6 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 ```
 
 进入局内后，尝试[修改初始资金](docs/manual/01-quickstart.md#在沙盒中修改初始资金)。按 `F3` 查看事件，`F4` 显示路径和占格，`F5` 重新加载配置，`F9` 保存问题现场。可用 `./scripts/play.ps1 -Record` 录制并在退出后校验对局。
-
-### 启动遭遇战
-
-[盟苏遭遇战包](crates/engine-client/scenarios/skirmish-pack/) 包含可编辑的单位、经济、建造、作战和表现配置。按[启动器设置](docs/reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)配置 CnCNet 后，将客户端与示例包同步到目标目录。
-
-```powershell
-./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
-```
-
-在 CnCNet 中选择地图进入遭遇战。当前支持 `-SPAWN` 启动。局外大厅、选图和房间由外部客户端提供，锁步联机仍在[规划中](docs/roadmap.md#cncnet-l2)。
 
 ## 修改 Mod
 

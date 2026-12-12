@@ -84,6 +84,10 @@ fn forged_ground_motion_fields_are_rejected() {
     .unwrap();
     let base = (*compiled.rules).clone();
     let mut forged = base.clone();
+    forged.locomotors[0].corner_arc_radius = 1;
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+    forged.locomotors[0].corner_arc = CornerArc::CellArc;
+    assert!(decode_tables(&super::super::encode::encode(&forged)).is_ok());
     for radius in [0, -1, (1_i64 << 31) + 1] {
         forged.locomotors[0].corner_arc_radius = radius;
         assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());

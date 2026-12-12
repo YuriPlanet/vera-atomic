@@ -82,8 +82,14 @@ fn nav_clearance_is_checked_for_ground_and_vector_profiles() {
 
 #[test]
 fn typed_radius_is_checked_in_ground_and_non_ground_profiles() {
-    let ini = "[Locomotor:G]\nMode=Ground\nSpeed=100\n[Entity:Unit]\nLocomotor=G\n";
+    let ini =
+        "[Locomotor:G]\nMode=Ground\nSpeed=100\nCornerArc=CellArc\n[Entity:Unit]\nLocomotor=G\n";
     let compiled = engine_schema::compile_ini("ground-radius.ini", ini).unwrap();
+    let mut straight = compiled.rules.locomotors[0].clone();
+    straight.corner_arc = engine_schema::CornerArc::None;
+    assert!(valid_ground_motion(&straight));
+    straight.corner_arc_radius = 1;
+    assert!(!valid_ground_motion(&straight));
     for radius in [0, -1, (1_i64 << 31) + 1] {
         let mut ground = compiled.rules.locomotors[0].clone();
         ground.corner_arc_radius = radius;

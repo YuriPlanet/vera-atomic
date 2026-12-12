@@ -10,7 +10,7 @@
 
 | 需求 | 说明书与示例 |
 | --- | --- |
-| 第一次运行、修改、重载 | [入门与配置文件](manual/01-quickstart.md) · [沙盒地图](manual/01-quickstart.md#沙盒地图) |
+| 第一次运行、修改、重载 | [入门与配置文件](manual/01-quickstart.md) · [CnCNet 自选图](manual/01-quickstart.md#cncnet-自选图手测) · [沙盒地图](manual/01-quickstart.md#沙盒地图) |
 | 添加单位、建筑和资源 | [对象与地图](manual/02-entities-and-world.md) · [速度和寻路](manual/03-movement-and-map.md) |
 | 设置矿车容量、混采、续采范围与卸矿时间 | [采矿和卸货](manual/05-abilities-and-econ.md#采矿和卸货) · [YR-Core 预设](manual/07-presets-cookbook.md#yr-core) |
 | 制作新机制 | [战斗与事件](manual/04-combat-and-status.md) · [技能与生产](manual/05-abilities-and-econ.md) · [应用实例](manual/07-presets-cookbook.md#应用实例) |
