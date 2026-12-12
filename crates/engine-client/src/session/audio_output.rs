@@ -3,6 +3,8 @@
 
 //! Optional bounded software mixer and native audio output.
 
+mod score;
+use crate::presentation::audio::spatial::{self, Listener};
 use crate::presentation::audio::{AudioBatch, AudioChannel, AudioConfig, AudioControl};
 #[cfg(feature = "window")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -11,16 +13,19 @@ use engine_assets::{
     audio::{AudioClip, decode_aud, decode_bag, decode_music_wav, decode_wav},
     mix_archive::MixArchive,
 };
+use score::Score;
 use std::{
     cell::OnceCell,
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, SyncSender},
     },
 };
 
+// Music cannot evict gameplay voices. Limit decoded stereo PCM independently.
+const MUSIC_BYTES: usize = 96 * 1024 * 1024;
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
 const BAG_BYTES: usize = 256 * 1024 * 1024;
 const WAVE_BYTES: usize = 16 * 1024 * 1024;
@@ -34,10 +39,17 @@ struct Request {
     variant: usize,
     all: bool,
     channel: AudioChannel,
+    source: Option<[f32; 2]>,
+}
+
+enum Message {
+    Start(Request),
+    View(Listener),
 }
 
 struct Voice {
     request: Request,
+    gains: [f32; 2],
     current: usize,
     position: u64,
 }
@@ -47,6 +59,9 @@ struct Mixer {
     clips: Arc<ClipBank>,
     sample_rate: u64,
     levels: Arc<[AtomicU8; 3]>,
+    paused: Arc<AtomicBool>,
+    score: Score,
+    listener: Option<Listener>,
 }
 
 impl Mixer {
@@ -56,6 +71,9 @@ impl Mixer {
             clips,
             sample_rate: u64::from(sample_rate),
             levels,
+            paused: Arc::default(),
+            score: Score::default(),
+            listener: None,
         }
     }
 
@@ -68,7 +86,24 @@ impl Mixer {
         )
     }
 
+    fn update_listener(&mut self, listener: Listener) {
+        self.listener = Some(listener);
+        self.voices.retain_mut(|voice| {
+            let Some(gains) = listener.gains(voice.request.source) else {
+                return false;
+            };
+            voice.gains = gains;
+            true
+        });
+    }
+
     fn start(&mut self, request: Request) {
+        let Some(gains) = self
+            .listener
+            .map_or(Some([1.; 2]), |l| l.gains(request.source))
+        else {
+            return;
+        };
         if self
             .clips
             .get(request.sound)
@@ -83,6 +118,7 @@ impl Mixer {
         {
             self.voices.push(Voice {
                 request,
+                gains,
                 current: request.variant,
                 position: 0,
             });
@@ -91,6 +127,14 @@ impl Mixer {
 
     fn next_frame(&mut self) -> [i16; 2] {
         let mut output = [0i32; 2];
+        if self.score.playable() && !self.paused.load(Ordering::Relaxed) {
+            let level =
+                i32::from(self.levels[channel_index(AudioChannel::Music)].load(Ordering::Relaxed));
+            output = self
+                .score
+                .next(self.sample_rate)
+                .map(|s| i32::from(s) * level / 100);
+        }
         for voice in &mut self.voices {
             let Some(variants) = self.clips.get(voice.request.sound) else {
                 continue;
@@ -124,8 +168,8 @@ impl Mixer {
                 };
                 let channel = channel_index(voice.request.channel);
                 let level = i32::from(self.levels[channel].load(Ordering::Relaxed));
-                output[0] += i32::from(left) * level / 100;
-                output[1] += i32::from(right) * level / 100;
+                output[0] += (f32::from(left) * voice.gains[0]) as i32 * level / 100;
+                output[1] += (f32::from(right) * voice.gains[1]) as i32 * level / 100;
                 voice.position += u64::from(clip.sample_rate);
                 if voice.position / self.sample_rate >= (clip.samples.len() / channels) as u64
                     && (!voice.request.all
@@ -157,10 +201,13 @@ pub struct AudioPlayer {
     clips: Arc<ClipBank>,
     controls: Vec<AudioControl>,
     channels: Vec<AudioChannel>,
-    sender: Option<SyncSender<Request>>,
+    sender: Option<SyncSender<Message>>,
     stream: Option<cpal::Stream>,
     attempted: bool,
     levels: Arc<[AtomicU8; 3]>,
+    paused: Arc<AtomicBool>,
+    score: Score,
+    listener: Option<Listener>,
 }
 
 fn channel_index(channel: AudioChannel) -> usize {
@@ -222,6 +269,7 @@ impl AudioPlayer {
         };
         let pair = pair(source).or_else(|| mix.as_ref().and_then(|archive| pair(archive)));
         let mut used = 0usize;
+        let mut music_used = 0usize;
         let mut cache = std::collections::BTreeMap::<(String, bool), Option<Arc<AudioClip>>>::new();
         let clips = config
             .sounds
@@ -231,11 +279,14 @@ impl AudioPlayer {
                     .variants
                     .iter()
                     .map(|name| {
+                        let is_music = sound.channel == AudioChannel::Music;
                         if !valid_asset_name(name) {
+                            if is_music {
+                                eprintln!("Skipping music track with invalid asset name");
+                            }
                             return None;
                         }
                         let key = name.to_ascii_lowercase();
-                        let is_music = sound.channel == AudioChannel::Music;
                         let cache_key = (key.clone(), is_music);
                         if let Some(value) = cache.get(&cache_key) {
                             return value.clone();
@@ -319,13 +370,24 @@ impl AudioPlayer {
                                     })
                             });
                         let value = decoded.and_then(|clip| {
-                            let size = clip.samples.len().checked_mul(2)?;
-                            if size > CACHE_BYTES.saturating_sub(used) {
+                            if clip.samples.is_empty() {
                                 return None;
                             }
-                            used += size;
+                            let size = clip.samples.len().checked_mul(2)?;
+                            let (budget, total) = if is_music {
+                                (MUSIC_BYTES, &mut music_used)
+                            } else {
+                                (CACHE_BYTES, &mut used)
+                            };
+                            if size > budget.saturating_sub(*total) {
+                                return None;
+                            }
+                            *total += size;
                             Some(Arc::new(clip))
                         });
+                        if is_music && value.is_none() {
+                            eprintln!("Music track {name} unavailable (missing, invalid or over budget), skipping");
+                        }
                         cache.insert(cache_key, value.clone());
                         value
                     })
@@ -339,6 +401,9 @@ impl AudioPlayer {
             sender: None,
             stream: None,
             attempted: false,
+            paused: Arc::default(),
+            score: Score::default(),
+            listener: None,
             levels: Arc::new([AtomicU8::new(100), AtomicU8::new(100), AtomicU8::new(100)]),
         }
     }
@@ -347,24 +412,38 @@ impl AudioPlayer {
     pub fn set_volume(&mut self, channel: AudioChannel, percent: u8) {
         let index = channel_index(channel);
         self.levels[index].store(percent.min(100), Ordering::Relaxed);
+        if !self.attempted && self.score.playable() && channel == AudioChannel::Music && percent > 0
+        {
+            self.open();
+        }
     }
 
-    /// Start the optional configured music track once when opening a session.
     pub fn start_music(&mut self, config: &AudioConfig) {
-        if let Some(sound) = config.startup_music {
-            self.submit(&AudioBatch {
-                starts: vec![crate::presentation::audio::AudioStart {
-                    trigger: engine_render_proto::fx::AudioTrigger {
-                        frame: 0,
-                        sequence: 0,
-                        sound,
-                        position: engine_render_proto::fx::Point { x: 0, y: 0, z: 0 },
-                    },
-                    start_frame: 0,
-                }],
-                dropped: 0,
-            });
+        if self.attempted {
+            return;
         }
+        self.score = Score::prepare(&config.playlist, &self.clips);
+        if self.score.playable()
+            && self.levels[channel_index(AudioChannel::Music)].load(Ordering::Relaxed) > 0
+        {
+            self.open();
+        }
+    }
+
+    pub(crate) fn set_music_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_listener(&mut self, view: Listener) {
+        if self.listener == Some(view) {
+            return;
+        }
+        if let Some(sender) = &self.sender
+            && sender.try_send(Message::View(view)).is_err()
+        {
+            return;
+        }
+        self.listener = Some(view);
     }
 
     /// Number of configured sounds with a decoded sample.
@@ -378,6 +457,9 @@ impl AudioPlayer {
 
     /// Queue admitted starts without blocking the presentation thread.
     pub fn submit(&mut self, batch: &AudioBatch) {
+        if self.levels.iter().all(|v| v.load(Ordering::Relaxed) == 0) {
+            return;
+        }
         if !self.attempted
             && batch.starts.iter().any(|start| {
                 self.clips
@@ -408,12 +490,13 @@ impl AudioPlayer {
                         AudioControl::Random => None,
                     };
                     if let Some(variant) = variant {
-                        let _ = sender.try_send(Request {
+                        let _ = sender.try_send(Message::Start(Request {
                             sound: index,
                             variant,
                             all: *control == AudioControl::All,
                             channel: *channel,
-                        });
+                            source: spatial::source(start.trigger, *channel),
+                        }));
                     }
                 }
             }
@@ -422,12 +505,15 @@ impl AudioPlayer {
 
     fn open(&mut self) {
         let levels = self.levels.clone();
-        self.open_with(|clips| open_default(clips, levels));
+        let paused = self.paused.clone();
+        let score = std::mem::take(&mut self.score);
+        let listener = self.listener;
+        self.open_with(|clips| open_default(clips, levels, paused, score, listener));
     }
 
     fn open_with(
         &mut self,
-        open: impl FnOnce(Arc<ClipBank>) -> Option<(SyncSender<Request>, cpal::Stream)>,
+        open: impl FnOnce(Arc<ClipBank>) -> Option<(SyncSender<Message>, cpal::Stream)>,
     ) {
         self.attempted = true;
         if let Some((sender, stream)) = open(self.clips.clone()) {
@@ -440,7 +526,10 @@ impl AudioPlayer {
 fn open_default(
     clips: Arc<ClipBank>,
     levels: Arc<[AtomicU8; 3]>,
-) -> Option<(SyncSender<Request>, cpal::Stream)> {
+    paused: Arc<AtomicBool>,
+    score: Score,
+    listener: Option<Listener>,
+) -> Option<(SyncSender<Message>, cpal::Stream)> {
     let device = cpal::default_host().default_output_device()?;
     let supported = device.default_output_config().ok()?;
     let format = supported.sample_format();
@@ -448,8 +537,11 @@ fn open_default(
     if config.channels == 0 || config.sample_rate == 0 {
         return None;
     }
-    let (sender, receiver) = mpsc::sync_channel::<Request>(VOICES);
-    let mixer = Mixer::with_levels(clips, config.sample_rate, levels);
+    let (sender, receiver) = mpsc::sync_channel::<Message>(VOICES);
+    let mut mixer = Mixer::with_levels(clips, config.sample_rate, levels);
+    mixer.paused = paused;
+    mixer.score = score;
+    mixer.listener = listener;
     let stream = match format {
         cpal::SampleFormat::I8 => output_stream::<i8>(&device, &config, mixer, receiver),
         cpal::SampleFormat::I16 => output_stream::<i16>(&device, &config, mixer, receiver),
@@ -474,7 +566,7 @@ fn output_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut mixer: Mixer,
-    receiver: mpsc::Receiver<Request>,
+    receiver: mpsc::Receiver<Message>,
 ) -> Option<cpal::Stream>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
@@ -488,7 +580,10 @@ where
                     let Ok(request) = receiver.try_recv() else {
                         break;
                     };
-                    mixer.start(request);
+                    match request {
+                        Message::Start(request) => mixer.start(request),
+                        Message::View(view) => mixer.update_listener(view),
+                    }
                 }
                 write_output(data, channels, &mut mixer);
             },
@@ -521,215 +616,4 @@ fn write_output<T: cpal::Sample + cpal::FromSample<f32>>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct AudioSource;
-
-    impl ArchiveSource for AudioSource {
-        fn read(
-            &self,
-            name: &str,
-            _max_bytes: usize,
-        ) -> Result<Option<engine_assets::SharedBytes>, engine_assets::AssetError> {
-            let bytes = match name {
-                "tone.aud" | "named.aud" | "priority.aud" => {
-                    let mut aud = Vec::new();
-                    aud.extend(22050_u16.to_le_bytes());
-                    aud.extend(9_u32.to_le_bytes());
-                    aud.extend(4_u32.to_le_bytes());
-                    aud.extend([2, 99]);
-                    aud.extend(1_u16.to_le_bytes());
-                    aud.extend(4_u16.to_le_bytes());
-                    aud.extend(0x0000_deaf_u32.to_le_bytes());
-                    aud.push(0x11);
-                    aud
-                }
-                "priority" => {
-                    let mut wav = Vec::new();
-                    wav.extend(b"RIFF");
-                    wav.extend(38_u32.to_le_bytes());
-                    wav.extend(b"WAVEfmt ");
-                    wav.extend(16_u32.to_le_bytes());
-                    wav.extend(1_u16.to_le_bytes());
-                    wav.extend(1_u16.to_le_bytes());
-                    wav.extend(22050_u32.to_le_bytes());
-                    wav.extend(44100_u32.to_le_bytes());
-                    wav.extend(2_u16.to_le_bytes());
-                    wav.extend(16_u16.to_le_bytes());
-                    wav.extend(b"data");
-                    wav.extend(2_u32.to_le_bytes());
-                    wav.extend(123_i16.to_le_bytes());
-                    wav
-                }
-                _ => return Ok(None),
-            };
-            Ok(Some(engine_assets::SharedBytes::from(Arc::<[u8]>::from(
-                bytes,
-            ))))
-        }
-    }
-
-    #[test]
-    fn aud_assets_are_preloaded_without_a_device_and_wav_keeps_precedence() {
-        let symbols = engine_schema::compile_ini("rules.ini", "").unwrap().symbols;
-        let ini = "[Sound:Tone]\nAsset=tone\nDuration=1\n\
-                   [Sound:Named]\nAsset=named.aud\nDuration=1\n\
-                   [Sound:Priority]\nAsset=priority\nDuration=1\n";
-        let config = AudioConfig::compile("audio.ini", ini, &symbols).unwrap();
-        let player = AudioPlayer::new(Path::new(""), &AudioSource, &config);
-        assert_eq!(player.decoded_count(), 3);
-        assert!(!player.attempted);
-        for (index, sound) in config.sounds.iter().enumerate() {
-            let sample = player.clips[index][0].as_ref().unwrap().samples[0];
-            if sound.asset == "priority" {
-                assert_eq!(sample, 123);
-            } else {
-                assert_eq!(sample, 1);
-            }
-        }
-    }
-
-    #[test]
-    fn retail_music_archive_is_decoded_when_assets_are_available() {
-        let Some(root) = std::env::var_os("VERA_ASSET_ROOT") else {
-            return;
-        };
-        let source = DirectorySource::open(&root).unwrap();
-        let symbols = engine_schema::compile_ini("rules.ini", "").unwrap().symbols;
-        let config = AudioConfig::compile("audio.ini", "[Audio]\nStartupMusic=Track\n[Sound:Track]\nAsset=grinder.wav\nChannel=Music\nDuration=1\n", &symbols).unwrap();
-        let player = AudioPlayer::new(Path::new(""), &source, &config);
-        assert_eq!(player.decoded_count(), 1);
-        assert!(player.clips[0][0].as_ref().unwrap().samples.len() > 4 * 1024 * 1024);
-    }
-
-    fn clip(rate: u32, channels: u16, samples: &[i16]) -> Arc<AudioClip> {
-        Arc::new(AudioClip {
-            sample_rate: rate,
-            channels,
-            samples: samples.to_vec(),
-        })
-    }
-    fn request(sound: usize, variant: usize, all: bool, eva: bool) -> Request {
-        Request {
-            sound,
-            variant,
-            all,
-            channel: if eva {
-                AudioChannel::Eva
-            } else {
-                AudioChannel::Effect
-            },
-        }
-    }
-    #[test]
-    fn mixer_overlaps_clamps_and_releases() {
-        let bank = Arc::new(vec![vec![Some(clip(48000, 1, &[20000]))]]);
-        let mut mixer = Mixer::new(bank, 48000);
-        mixer.start(request(0, 0, false, false));
-        mixer.start(request(0, 0, false, false));
-        assert_eq!(mixer.next_frame(), [i16::MAX; 2]);
-        assert!(mixer.voices.is_empty());
-        mixer.start(request(0, 0, false, true));
-        mixer.start(request(0, 0, false, true));
-        assert_eq!(mixer.voices.len(), 1);
-    }
-
-    #[test]
-    fn channel_levels_change_active_voices_independently() {
-        let bank = Arc::new(vec![vec![Some(clip(48000, 1, &[1000, 1000, 1000]))]]);
-        let mut mixer = Mixer::new(bank, 48000);
-        mixer.start(request(0, 0, false, false));
-        mixer.start(request(0, 0, false, true));
-        assert_eq!(mixer.next_frame(), [2000, 2000]);
-        mixer.levels[0].store(50, Ordering::Relaxed);
-        mixer.levels[1].store(0, Ordering::Relaxed);
-        assert_eq!(mixer.next_frame(), [500, 500]);
-        mixer.levels[1].store(100, Ordering::Relaxed);
-        assert_eq!(mixer.next_frame(), [1500, 1500]);
-    }
-
-    #[test]
-    fn music_volume_is_independent_of_effect_and_eva() {
-        let bank = Arc::new(vec![vec![Some(clip(48000, 1, &[1000, 1000]))]]);
-        let mut mixer = Mixer::new(bank, 48000);
-        mixer.start(request(0, 0, false, false));
-        mixer.start(request(0, 0, false, true));
-        mixer.start(Request {
-            sound: 0,
-            variant: 0,
-            all: false,
-            channel: AudioChannel::Music,
-        });
-        mixer.levels[0].store(20, Ordering::Relaxed);
-        mixer.levels[1].store(30, Ordering::Relaxed);
-        mixer.levels[2].store(40, Ordering::Relaxed);
-        assert_eq!(mixer.next_frame(), [900, 900]);
-        mixer.levels[2].store(0, Ordering::Relaxed);
-        assert_eq!(mixer.next_frame(), [500, 500]);
-    }
-
-    #[test]
-    fn all_variants_play_in_order_on_one_eva_voice() {
-        let bank = Arc::new(vec![vec![
-            Some(clip(48000, 1, &[100])),
-            None,
-            Some(clip(48000, 1, &[200])),
-        ]]);
-        let mut mixer = Mixer::new(bank, 48000);
-        mixer.start(request(0, 0, true, true));
-        assert_eq!(mixer.next_frame(), [100, 100]);
-        assert_eq!(mixer.next_frame(), [200, 200]);
-        assert!(mixer.voices.is_empty());
-    }
-
-    #[test]
-    fn device_rate_channels_and_sample_formats_are_converted() {
-        let bank = Arc::new(vec![vec![Some(clip(
-            24000,
-            2,
-            &[16384, -16384, 8192, -8192],
-        ))]]);
-        let mut mixer = Mixer::new(bank.clone(), 48000);
-        mixer.start(request(0, 0, false, false));
-        let mut stereo = [0.0f32; 8];
-        write_output(&mut stereo, 2, &mut mixer);
-        assert_eq!(stereo, [0.5, -0.5, 0.5, -0.5, 0.25, -0.25, 0.25, -0.25]);
-        let mut mono_mixer = Mixer::new(bank.clone(), 48000);
-        mono_mixer.start(request(0, 0, false, false));
-        let mut mono = [0u16; 1];
-        write_output(&mut mono, 1, &mut mono_mixer);
-        assert_eq!(mono, [32768]);
-        let mut surround_mixer = Mixer::new(bank, 48000);
-        surround_mixer.start(request(0, 0, false, false));
-        let mut surround = [0i16; 4];
-        write_output(&mut surround, 4, &mut surround_mixer);
-        assert_eq!(surround, [16384, -16384, 0, 0]);
-    }
-
-    #[test]
-    fn unavailable_device_is_silent_and_not_retried() {
-        let mut player = AudioPlayer {
-            clips: Arc::new(vec![]),
-            controls: vec![],
-            channels: vec![],
-            sender: None,
-            stream: None,
-            attempted: false,
-            levels: Arc::new([AtomicU8::new(100), AtomicU8::new(100), AtomicU8::new(100)]),
-        };
-        player.open_with(|_| None);
-        assert!(player.attempted);
-        assert!(player.sender.is_none());
-        assert!(player.stream.is_none());
-        player.submit(&AudioBatch::default());
-    }
-
-    #[test]
-    fn logical_asset_names_cannot_escape_the_root() {
-        for bad in ["", "/x", "../x", "a/../x", "a//x", "C:x", "a\\x"] {
-            assert!(!valid_asset_name(bad));
-        }
-        assert!(valid_asset_name("audio/voice.wav"));
-    }
-}
+mod tests;

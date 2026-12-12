@@ -34,8 +34,7 @@ pub(super) struct DrawContext<'a> {
     pub active: &'a BTreeSet<NodeId>,
     pub hover: Option<NodeId>,
     pub pressed: Option<NodeId>,
-    pub fx: u8,
-    pub eva: u8,
+    pub volumes: [u8; 3],
     pub extras: &'a BTreeMap<NodeId, Vec<SidebarDraw>>,
 }
 
@@ -447,8 +446,9 @@ pub(super) fn canvas_draws(
             }),
             Widget::Slider(slider) => {
                 let value = match slider.target {
-                    SliderTarget::FxVolume => context.fx,
-                    SliderTarget::EvaVolume => context.eva,
+                    SliderTarget::Fx => context.volumes[0],
+                    SliderTarget::Eva => context.volumes[1],
+                    SliderTarget::Score => context.volumes[2],
                 };
                 let ratio = f32::from(value.saturating_sub(slider.min))
                     / f32::from(slider.max - slider.min);
@@ -471,6 +471,17 @@ pub(super) fn canvas_draws(
                         rect: fill,
                         color: [0.4, 0.7, 0.45, 1.0],
                     });
+                }
+                if !slider.label.is_empty() {
+                    text(
+                        &mut out,
+                        placed.rect,
+                        placed.clip,
+                        format!("{}  {}%", slider.label, value),
+                        TextAlign::Center,
+                        scale,
+                        budget,
+                    );
                 }
             }
             Widget::SidebarReadout(readout)

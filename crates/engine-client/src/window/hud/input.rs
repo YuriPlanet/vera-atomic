@@ -444,6 +444,7 @@ impl App {
         self.canvas.toggle(id);
         if closing {
             self.overlay.paused = false;
+            self.apply_audio_levels();
             self.overlay.help = false;
         }
         self.clear_pointer_capture();
@@ -560,8 +561,12 @@ impl App {
         .clamp(0.0, 1.0);
         let value = slider_value(slider.min, slider.max, slider.step, ratio);
         match slider.target {
-            SliderTarget::FxVolume => self.overlay.fx = value,
-            SliderTarget::EvaVolume => self.overlay.eva = value,
+            SliderTarget::Fx => self.overlay.fx = value,
+            SliderTarget::Eva => self.overlay.eva = value,
+            SliderTarget::Score => {
+                self.overlay.music = value;
+                self.overlay.music_muted = false;
+            }
         }
         self.apply_audio_levels();
     }

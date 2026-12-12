@@ -82,6 +82,18 @@ impl Overlay {
         }
     }
 
+    pub(super) fn apply_to_player(&self, player: &mut crate::session::audio_output::AudioPlayer) {
+        use crate::presentation::audio::AudioChannel;
+        player.set_music_paused(self.paused);
+        for (channel, level, muted) in [
+            (AudioChannel::Effect, self.fx, self.fx_muted),
+            (AudioChannel::Eva, self.eva, self.eva_muted),
+            (AudioChannel::Music, self.music, self.music_muted),
+        ] {
+            player.set_volume(channel, if muted { 0 } else { level });
+        }
+    }
+
     pub fn close(&mut self) {
         self.paused = false;
         self.help = false;
@@ -149,32 +161,8 @@ impl super::App {
     }
 
     pub(super) fn apply_audio_levels(&mut self) {
-        use crate::presentation::audio::AudioChannel;
         if let Some(player) = &mut self.audio_player {
-            player.set_volume(
-                AudioChannel::Effect,
-                if self.overlay.fx_muted {
-                    0
-                } else {
-                    self.overlay.fx
-                },
-            );
-            player.set_volume(
-                AudioChannel::Eva,
-                if self.overlay.eva_muted {
-                    0
-                } else {
-                    self.overlay.eva
-                },
-            );
-            player.set_volume(
-                AudioChannel::Music,
-                if self.overlay.music_muted {
-                    0
-                } else {
-                    self.overlay.music
-                },
-            );
+            self.overlay.apply_to_player(player);
         }
     }
 }

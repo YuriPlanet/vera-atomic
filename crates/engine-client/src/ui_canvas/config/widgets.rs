@@ -506,8 +506,9 @@ pub(super) fn parse(
         }),
         "Slider" => {
             let target = match value(fields, "Target", "").as_str() {
-                "FxVolume" => SliderTarget::FxVolume,
-                "EvaVolume" => SliderTarget::EvaVolume,
+                "FxVolume" => SliderTarget::Fx,
+                "EvaVolume" => SliderTarget::Eva,
+                "ScoreVolume" => SliderTarget::Score,
                 _ => return Err(fail(source, section, at, "invalid Slider Target")),
             };
             let min = integer(fields, source, section, "Min", 0u8)?;
@@ -518,6 +519,7 @@ pub(super) fn parse(
             }
             Widget::Slider(Slider {
                 target,
+                label: value(fields, "Label", ""),
                 min,
                 max,
                 step,

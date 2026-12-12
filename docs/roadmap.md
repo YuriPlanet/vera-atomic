@@ -15,7 +15,7 @@
 | **M0 – M4c & Locomotor V2** | ✅ 已闭环 | 8-Crate 与门禁、黄金 INI、`EntityStore`/ECA/伤害/状态、泛技能/画布、`UiBindingPacket`、向量运动器 |
 | **M5-1 – M5-4 & 通用向量收敛** | ✅ 已闭环 | 2 万稀疏回归、M5-2 寻路与 `SurfaceId`/净空、M5-P1–P4 表现层、32 玩家迷雾雷达、只读索敌与精灵实例化、全模式 `/64` 刻度 |
 | **V1 收口与 `.vrules`** | ✅ 已完成 | V1-1A/B 清理历史 Schema 残余与合流武器技能；V1-2 交付 `.vrules` V2 双载荷与 `@PublicBinding=yes` 校验 |
-| **单机精磨与闭环（阶段 3–4）** | ⚙️ 进行中 | **已完成**：S3-0/T/0b–0g 寻路与盟苏遭遇战包、S3-1a 地表与水体/痕迹/地图光、S3-1b 画面/HUD/光束特效与 PR #117 蓝图光标预览、S3-2a 战术光标与集结反馈；**待续**：S3-0h 剩余原语、多曲目 BGM、声明式强 AI、离线迁移工具与单机存读档 |
+| **单机精磨与闭环（阶段 3–4）** | ⚙️ 进行中 | **已完成**：S3-0/T/0b–0g 寻路与盟苏遭遇战包、S3-1a 地表与水体/痕迹/地图光、S3-1b 画面/HUD/光束特效与 PR #117 蓝图光标预览、S3-2a 战术光标与集结反馈、S3-2b 局内音频；**待续**：S3-0h 剩余原语、声明式强 AI、离线迁移工具与单机存读档 |
 | **联机与生态（延后）** | 📋 延后规划 | CnCNet L2 锁步联机与断线重连（原 M5-5 联机部分）、32 玩家 × 20,000 实体 1,200 帧跨平台联机验收、`.vpak`/`.fingerprints`/LSP 与混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
@@ -31,6 +31,16 @@
 - 核对 `src/sim/movement/walk_admission.rs` 与 `src/sim/movement/walk_head.rs` 的子格目标与占用。Atomic 在宽松角模式按实际斜线校验经过的格。慢速单位停在空侧格时把占位迁到侧格，继续持有原定目的格的租约。严格角模式以及斜线侧格被占或不可通行时使用公共角点。
 - 核对 `src/sim/movement/scatter.rs` 的整格占用者筛选。Atomic 在有界探测中安排多层让格，按实际腾空顺序取得租约。同格共享占用者有合法出口时可成组让开。终点附近按阻挡者记录已尝试的让格请求，并保留近停和通行校验。
 - Windows 同机使用同一 Release 二进制复测 32 玩家、20,000 实体、500 帧单 worker 混战。两种闭合策略各运行两次。`WriteOnce` 取出 5,666,932 个搜索候选并检查 46,491,766 次格代价，步进 P95 为 16.40–17.09 ms。`ExpandOnce` 取出 5,670,037 个搜索候选并检查 38,626,486 次格代价，步进 P95 为 13.75–14.31 ms。
+
+## S3-2b 局内音频
+
+沿用 Rules V45、State Hash V58、Replay V58、`.vrules` V2 和 VAMAP V2。只读核对 `vera-mod-base` 的 `2b49b6823`，范围如下。
+
+- `src/app/audio_runtime.rs` 调度音乐和语音。`src/audio/theme.rs` 选择后续曲目，`src/audio/music.rs` 处理播放结束、暂停和音量。Atomic 在现有音频回调中按采样位置顺序换曲。
+- `src/app/presentation/building_anim.rs` 到 `src/audio/sfx.rs` 的监听器按水平偏移和视口外距离计算声像与增益。`src/audio/arbiter.rs` 与 `src/audio/sfx/playback.rs` 用于核对请求仲裁和播放。Atomic 在并发与冷却判断前过滤超距请求。
+- `src/app/loading/transitions.rs`、`src/app/match_runtime/restore.rs` 绑定观察方上下文，`src/audio/vox.rs` 与 `src/rules/sound_ini.rs` 选择语音列。Atomic 直接按观察方 Side 查询原生事件覆写。
+
+本地验收覆盖曲目衔接、暂停恢复、声像与裁切、设置滑块、阵营及模板回退、无声卡降级和正版档案解码。六战区绑定精简往返通过，两套 500 帧黄金录像在 1、4、8 个 worker 下分别与 V58 基线逐字节一致。2026 年 12 月 12 日，用户确认使用 Release 客户端（SHA-256 前缀 `99A3B3BD`）在 CnCNet `-SPAWN` 的《The Alamo》（URBAN）完成盟苏各两分钟手测，并确认首曲结束后自动换曲。未收到异常 F9 现场包。[配置说明](manual/06-visuals-audio-ui.md#播放列表视口声像与阵营播报) · [素材核对表](reference/skirmish-pack-yr-parity.md#s3-2b-音乐和阵营播报)
 
 ## S3-2a 战术光标与集结反馈
 
@@ -177,7 +187,7 @@ Windows 本地通过六战区规则绑定精简往返、正版素材解码、合
 - [x] **S3-1a & S3-1b 地表、HUD、光束特效与蓝图预览**：水体色板循环、SHP 弹坑/焦痕、地图光照与静态覆盖物；磁暴多段折线电弧、光棱双芯激光（折射 Network 暂缓）、辐射场地面绿雾染色、战术闪光/震屏/战斗光与轨迹；原生态像素 HUD 对齐、建筑施工动画、`PendingBlueprint=Hide` 与光标半透明/红染无迷雾放置预览。
 - [x] **S3-2a 战术光标与集结反馈**。两个包接入 SHP 动画光标和集结虚线，遭遇战包接入军衔与矿车载荷格。
 - [ ] **待补齐视觉细节**。矿石动态生长表现、棱镜塔间支援激光折射、`DelayedFireDelay` 充能前摇、载客与弹药 Pip 格。
-- [ ] **待补齐音频完整度**：多曲目 BGM 播放器与 `ScoreVolume` 滑块、屏幕空间声像 Pan 与距离衰减、低电 EVA 分阵营语音；并完成全链路两分钟实机手测。
+- [x] **S3-2b 局内音频**。播放列表与 `ScoreVolume`、屏幕声像及分阵营 EVA 通过盟苏两局实机验收。
 
 <a name="offline-migration"></a>
 

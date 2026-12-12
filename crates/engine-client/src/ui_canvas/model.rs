@@ -231,12 +231,14 @@ pub struct Overlay {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SliderTarget {
-    FxVolume,
-    EvaVolume,
+    Fx,
+    Eva,
+    Score,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Slider {
     pub target: SliderTarget,
+    pub label: String,
     pub min: u8,
     pub max: u8,
     pub step: u8,

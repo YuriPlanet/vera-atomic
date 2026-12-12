@@ -95,6 +95,21 @@
 
 参考核对覆盖 `vera-mod-base` `2b49b6823` 的 `src/sim/combat/fire_coord.rs`、`src/sim/projectile/launch.rs` 与 `src/app/presentation/instances/projectiles.rs`。Atomic 直接解定点弧线，沿用统一地形碰撞。零售散布、分类阻挡、炮塔枢轴修正和 IFV 双发左右交替仍有差异。炮弹越过低地形、遇高崖撞击与落点伤害有纯 INI 回归。
 
+## S3-2b 音乐和阵营播报
+
+[音频配置](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 依据零售 `evamd.ini` 的 Allied、Russian 两列核对。苏联语音在本次档案中使用 `csof` 前缀。Side 0–4 和 5–8 依次选择下表两列，其他编号回退到默认盟军录音。18 个建筑模板单独绑定竣工音。
+
+| 局内提示 | 盟军 | 苏联 |
+| --- | --- | --- |
+| Building 开始建造 | ceva052 | csof052 |
+| Ready 建筑完成 | ceva048 | csof048 |
+| Ready 单位就绪 | ceva062 | csof062 |
+| Funds 资金不足 | ceva050 | csof050 |
+| LowPower 电力不足 | ceva053 | csof053 |
+| BaseUnderAttack 基地遇袭 | ceva054 | csof054 |
+
+只读比对 `theme.ini`、`thememd.ini` 后选用四首战场音乐，循环顺序为 Grinder → Drok → BrainFre → HM2。Grinder 和 HM2 来自 `theme.mix`，其余来自 `thememd.mix`。逐项通过客户端无设备解码，语音来自 `audiomd.mix`。原版 INI 仅供开发核对。声像沿用投影视口与默认 10 格衰减范围，远侧声道限幅是 Atomic 的混音选择。参考调用路径见[路线图](../roadmap.md#s3-2b-局内音频)。
+
 ## S3-2a 战术操作与绘制对照
 
 | 项目 | 零售素材与参考实现 | 遭遇战包实际接入 |
@@ -108,11 +123,11 @@
 
 ## 局内表现与验收范围
 
-- 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。25 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（静态展示，外交操作尚未接入）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分 EVA 完成语音（`ceva048`/`ceva062`）、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
+- 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。25 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（静态展示，外交操作尚未接入）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分双方 EVA 完成语音、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
 - 局内参考核对：`vera-mod-base/src/app/input/gadget_input.rs` → `src/app/input/dispatch/sidebar.rs` 中外交按钮请求外交界面；`src/sim/combat/projectile_delivery.rs` → `src/app/match_runtime/sim_tick.rs` 创建导弹线性拖尾；`src/sim/particles/spawn.rs` 按对象和受损状态维护烟雾；`src/app/match_runtime/eva_producers.rs` → `src/app/match_runtime/sound_dispatch.rs` 派发 EVA。只读核查零售规则和美术数据确认 `DRAGON` 拖尾色及步兵 Die2 帧，自动化覆盖双方画布配置、命中、表现配置与正版素材解码，不等同真人操作或音频设备播放验收。
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
 - 基地车重造由战车厂完成，原版还要求对应维修厂。建筑可在合法地格放置，原版 `Adjacent` 范围尚未接入。待放置蓝图在产出位置已有视野，落位后才启用电力、科技与防御武器。本包自修每次花费 2、恢复 8 HP。工程师需先移到目标锚点附近，再显式选目标占领或维修。采矿车使用统一地面卸货，IFV 使用基础武装。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
-- 两种基地车部署播放有零售来源的建造厂展开。其他建筑落地使用已绑定的建筑主体及附层，方向性机枪动画、建筑展开、阵营 EVA 和体素碎片的完整表现仍有差异。双方工程师共用原版盟军工程师语音；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
+- 两种基地车部署播放有零售来源的建造厂展开。其他建筑落地使用已绑定的建筑主体及附层，方向性机枪动画、建筑展开和体素碎片的完整表现仍有差异。双方工程师共用原版盟军工程师语音；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
 - 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
 
 ### `vera20k` 侧栏调用链复核

@@ -633,39 +633,12 @@ impl App {
             viewport,
             candidate_sidebar,
         )?;
-        let mut audio_player = next.audio.as_ref().map(|audio| {
-            audio::player(reload.paths.audio.as_deref(), Some(source), audio.config())
+        let audio_player = next.audio.as_ref().map(|audio| {
+            let mut player =
+                audio::player(reload.paths.audio.as_deref(), Some(source), audio.config());
+            self.overlay.apply_to_player(&mut player);
+            player
         });
-        if let Some(player) = &mut audio_player {
-            use crate::presentation::audio::AudioChannel;
-            player.set_volume(
-                AudioChannel::Effect,
-                if self.overlay.fx_muted {
-                    0
-                } else {
-                    self.overlay.fx
-                },
-            );
-            player.set_volume(
-                AudioChannel::Eva,
-                if self.overlay.eva_muted {
-                    0
-                } else {
-                    self.overlay.eva
-                },
-            );
-            player.set_volume(
-                AudioChannel::Music,
-                if self.overlay.music_muted {
-                    0
-                } else {
-                    self.overlay.music
-                },
-            );
-            if let Some(audio) = &next.audio {
-                player.start_music(audio.config());
-            }
-        }
 
         if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {
             gpu.replace_sprite_materials(&visuals.sprites)?;
@@ -748,6 +721,9 @@ impl App {
         }
         if let Some(audio) = next.audio {
             self.audio_player = audio_player;
+            if let Some(player) = &mut self.audio_player {
+                player.start_music(audio.config());
+            }
             self.audio_feedback = Default::default();
             if reset {
                 self.audio_feedback

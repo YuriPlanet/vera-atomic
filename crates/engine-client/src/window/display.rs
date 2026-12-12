@@ -311,17 +311,8 @@ impl App {
                 Instant::now(),
             );
             if !extra.is_empty() {
-                let admitted = audio.advance_combined(self.frame.frame, &[], &extra);
-                self.play_admitted(&admitted);
+                self.play_audio(&[], &extra);
             }
-        }
-    }
-
-    pub(super) fn play_admitted(&mut self, admitted: &crate::presentation::audio::AudioBatch) {
-        self.audio_started = self.audio_started.saturating_add(admitted.starts.len());
-        self.audio_dropped = self.audio_dropped.saturating_add(admitted.dropped);
-        if let Some(player) = &mut self.audio_player {
-            player.submit(admitted);
         }
     }
 

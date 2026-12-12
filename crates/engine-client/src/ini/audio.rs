@@ -9,6 +9,8 @@ use crate::presentation::{
 use engine_schema::Symbols;
 use std::{collections::BTreeMap, ops::RangeInclusive};
 
+mod bindings;
+
 const MAX_SOUNDS: usize = 256;
 const MAX_SECTIONS: usize = 4096;
 
@@ -95,6 +97,7 @@ impl AudioConfig {
         let mut events = Vec::new();
         let mut animations = Vec::new();
         let mut startup_music = None;
+        let mut playlist = None;
         let mut all_sections = sections(source, text, MAX_SECTIONS)?;
         all_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         for section in all_sections {
@@ -102,6 +105,9 @@ impl AudioConfig {
             let mut reader = Reader { source, section };
             if name == "Audio" {
                 startup_music = reader.section.fields.remove("StartupMusic");
+                config.spatial_range =
+                    reader.number("SpatialRange", Some(config.spatial_range), 1..=1024)?;
+                config.pan_limit = reader.number("PanLimit", Some(config.pan_limit), 0..=99)?;
                 config.effect_limit = reader.number("Limit", Some(config.effect_limit), 1..=256)?;
                 config.eva_queue = reader.number("EVAQueue", Some(config.eva_queue), 0..=64)?;
                 if let Some((line, name)) = reader.section.fields.remove("PowerCounter") {
@@ -120,6 +126,9 @@ impl AudioConfig {
                             .0,
                     );
                 }
+            } else if name == "MusicPlaylist" {
+                playlist = Some(reader);
+                continue;
             } else if let Some(sound) = name.strip_prefix("Sound:") {
                 if sound.is_empty() || sound.contains(':') || config.sounds.len() == MAX_SOUNDS {
                     return Err(reader.error(
@@ -145,20 +154,8 @@ impl AudioConfig {
             reader.finish()?;
         }
 
-        if let Some((line, name)) = startup_music {
-            let id = definitions.get(&name).copied().ok_or_else(|| {
-                diagnostic(source, "Audio", line, format!("unknown sound {name}"))
-            })?;
-            if config.sounds[id as usize].channel != AudioChannel::Music {
-                return Err(diagnostic(
-                    source,
-                    "Audio",
-                    line,
-                    "StartupMusic must use Channel=Music",
-                ));
-            }
-            config.startup_music = Some(id);
-        }
+        config.playlist =
+            bindings::playlist(source, startup_music, playlist, &definitions, &config)?;
         for mut reader in cues {
             let name = &reader.section.name["Cue:".len()..];
             let key = cue_key(name, symbols).ok_or_else(|| {
@@ -226,6 +223,10 @@ impl AudioConfig {
                 && config.sounds[id as usize].channel != AudioChannel::Effect
             {
                 return Err(reader.error(line, "MoveStart requires an Effect sound"));
+            }
+            let voices = bindings::side_voices(&mut reader, &definitions, &config, id, event)?;
+            if !voices.is_empty() {
+                config.side_voices.insert((event, template), voices);
             }
             if config.events.insert((event, template), id).is_some() {
                 return Err(reader.error(reader.section.line, "duplicate audio event binding"));
@@ -368,7 +369,8 @@ mod tests {
     fn startup_music_resolves_and_requires_a_music_channel() {
         let symbols = compile_ini("rules.ini", "").unwrap().symbols;
         let config = AudioConfig::compile("audio.ini", "[Audio]\nStartupMusic=Theme\n[Sound:Theme]\nAsset=theme.aud\nChannel=Music\nDuration=1\n", &symbols).unwrap();
-        assert_eq!(config.startup_music, Some(0));
+        assert_eq!(config.playlist.tracks, [0]);
+        assert!(!config.playlist.repeat);
         assert!(
             AudioConfig::compile(
                 "audio.ini",
