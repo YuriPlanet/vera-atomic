@@ -7,13 +7,13 @@ use super::*;
 fn locomotor_radius_has_explicit_little_endian_layout() {
     let locomotor = LocomotorDef {
         mode: Some(LocomotorMode::Ground),
-        corner_arc: CornerArc::TwoCellArc,
+        corner_arc: CornerArc::CellArc,
         corner_arc_radius: 0x0102_0304,
         ..LocomotorDef::default()
     };
     let mut bytes = Vec::new();
     locomotor.encode(&mut bytes);
-    assert_eq!(&bytes[..11], &[1, 0, 2, 4, 3, 2, 1, 0, 0, 0, 0]);
+    assert_eq!(&bytes[..11], &[1, 0, 1, 4, 3, 2, 1, 0, 0, 0, 0]);
 }
 
 #[test]

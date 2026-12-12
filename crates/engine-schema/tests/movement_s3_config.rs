@@ -38,7 +38,7 @@ fn defaults_and_authored_values_round_trip() {
         ),
         (CornerArc::None, 0, 0, 0)
     );
-    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nDirectionTiebreak=no\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=TwoCellArc\nCornerArcRadius=0.25\nAcceleration=0.25\nDeceleration=0.5\nSlowdownDistance=2\n";
+    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nDirectionTiebreak=no\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=CellArc\nCornerArcRadius=0.25\nAcceleration=0.25\nDeceleration=0.5\nSlowdownDistance=2\n";
     let compiled = compile_ini("authored", ini).unwrap();
     let p = &compiled.rules.pathfinding;
     assert_eq!(
@@ -67,7 +67,7 @@ fn defaults_and_authored_values_round_trip() {
             l.deceleration,
             l.slowdown_distance
         ),
-        (CornerArc::TwoCellArc, 1 << 30, 1 << 31, 2 << 32)
+        (CornerArc::CellArc, 1 << 30, 1 << 31, 2 << 32)
     );
     let loaded =
         read_runtime_rules(&export_runtime_rules(&compiled, StripMode::All).unwrap()).unwrap();
@@ -82,7 +82,7 @@ fn defaults_and_authored_values_round_trip() {
 fn bad_values_modes_and_subcell_slots_are_rejected() {
     let minimum = compile_ini(
         "minimum",
-        "[Locomotor:G]\nMode=Ground\nCornerArcRadius=0.000000000232830644\n",
+        "[Locomotor:G]\nMode=Ground\nCornerArc=CellArc\nCornerArcRadius=0.000000000232830644\n",
     )
     .unwrap();
     assert_eq!(minimum.rules.locomotors[0].corner_arc_radius, 1);
@@ -111,7 +111,7 @@ fn bad_values_modes_and_subcell_slots_are_rejected() {
         "Deceleration=-1",
         "SlowdownDistance=-1",
         "CornerArc=CellArc\nSubCellSlots=3",
-        "CornerArc=TwoCellArc\nSubCellSlots=5",
+        "CornerArc=CellArc\nSubCellSlots=5",
     ] {
         assert!(
             compile_ini("bad", &format!("[Locomotor:G]\nMode=Ground\n{field}\n")).is_err(),
@@ -167,8 +167,7 @@ fn each_new_field_participates_in_simulation_fingerprint() {
     }
     for field in [
         "CornerArc=CellArc",
-        "CornerArc=TwoCellArc",
-        "CornerArcRadius=0.25",
+        "CornerArc=CellArc\nCornerArcRadius=0.25",
         "Acceleration=0.25",
         "Deceleration=0.25",
         "SlowdownDistance=0.25",

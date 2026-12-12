@@ -51,7 +51,11 @@ fn retail_projectile_presets_use_their_muzzles_and_stock_shadow_policy() {
                 (forward * LEPTON, left * LEPTON, up * LEPTON),
                 "{name}"
             );
-            assert_eq!(motion.ballistic_aim, arc, "{name}");
+            assert_eq!(
+                motion.initial_aim == engine_schema::InitialAim::Ballistic,
+                arc,
+                "{name}"
+            );
             if arc {
                 assert_eq!(motion.flight_time, 0, "{name}");
                 assert_eq!(motion.gravity, 6 * LEPTON, "{name}");

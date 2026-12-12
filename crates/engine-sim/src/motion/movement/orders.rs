@@ -288,7 +288,7 @@ impl Sim {
         if !append {
             let finish_arc = matches!(kind, OrderKind::Move | OrderKind::AttackMove)
                 && points.first().is_some_and(|&target| target != actual)
-                && unit.arc().is_some_and(|arc| !motion_wide_arc::is_wide(arc));
+                && unit.arc().is_some();
             if !finish_arc {
                 unit.clear_arc_and_straight();
             } else {

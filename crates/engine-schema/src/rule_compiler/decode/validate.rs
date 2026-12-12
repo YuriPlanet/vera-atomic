@@ -12,7 +12,8 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
         let ground_mode = locomotive.mode == Some(LocomotorMode::Ground);
-        if locomotive.acceleration < 0
+        if (locomotive.corner_arc == CornerArc::None && locomotive.corner_arc_radius != 1_i64 << 31)
+            || locomotive.acceleration < 0
             || !(1..=(1_i64 << 31)).contains(&locomotive.corner_arc_radius)
             || locomotive.deceleration < 0
             || locomotive.slowdown_distance < 0

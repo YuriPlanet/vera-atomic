@@ -11,7 +11,7 @@ const INI: &str = "[Tag:Target]\n[Warhead:Blast]\n\
 [SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n\
 [ValueExpr:BlastDamage]\nExpr=Mul(20,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n\
 [Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
-[Locomotor:Shell]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
+[Locomotor:Shell]\nMode=Ballistic\nArc.Height=1\nArc.Frames=4\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\nEvents=Boost,Expire\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\

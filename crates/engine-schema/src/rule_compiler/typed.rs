@@ -146,6 +146,7 @@ pub enum InitialAim {
     None,
     Full,
     Horizontal,
+    Ballistic,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VectorMotionDef {
@@ -162,7 +163,6 @@ pub struct VectorMotionDef {
     pub homing: bool,
     pub preferred_height: i64,
     pub lift_rate: i64,
-    pub ballistic_aim: bool,
     /// Axes used for target-directed velocity before adding LaunchVelocity.
     pub initial_aim: InitialAim,
     pub flight_time: u32,
@@ -187,14 +187,15 @@ impl VectorMotionDef {
     }
 
     pub fn valid_ballistic_aim(&self, mode: Option<LocomotorMode>) -> bool {
-        !self.ballistic_aim
-            || if self.flight_time > 0 {
-                self.lifetime.is_none_or(|n| self.flight_time <= n)
-            } else {
-                mode == Some(LocomotorMode::Ballistic)
-                    && self.gravity > 0
-                    && self.lifetime.is_none_or(|n| n >= 2)
-            }
+        if self.initial_aim != InitialAim::Ballistic {
+            self.flight_time == 0
+        } else if self.flight_time > 0 {
+            self.lifetime.is_none_or(|n| self.flight_time <= n)
+        } else {
+            mode == Some(LocomotorMode::Ballistic)
+                && self.gravity > 0
+                && self.lifetime.is_none_or(|n| n >= 2)
+        }
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -574,7 +575,6 @@ pub enum CornerArc {
     #[default]
     None,
     CellArc,
-    TwoCellArc,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -603,7 +603,6 @@ pub struct LocomotorDef {
     pub move_while_turning_angle: u16,
     /// Speed factor during an incomplete turn, in Q32.32.
     pub corner_speed_factor: i64,
-    pub carry_over_residual: bool,
     pub vector_motion: Option<VectorMotionDef>,
 }
 
@@ -656,7 +655,6 @@ impl Default for LocomotorDef {
             turn_rate: 32768,
             move_while_turning_angle: 0,
             corner_speed_factor: 1_i64 << 32,
-            carry_over_residual: true,
             vector_motion: None,
         }
     }

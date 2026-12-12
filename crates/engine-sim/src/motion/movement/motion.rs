@@ -187,20 +187,6 @@ impl Sim {
                     {
                         speed = 1;
                     }
-                    if (locomotor.corner_arc == engine_schema::CornerArc::TwoCellArc
-                        || unit.arc().is_some_and(motion_wide_arc::is_wide))
-                        && let Some(action) =
-                            self.plan_wide_arc(entity, placement, locomotor_id, speed)
-                    {
-                        handoff::restore_stationary_speed(
-                            &mut self.movement,
-                            entity,
-                            previous_fraction,
-                            action,
-                        );
-                        self.movement.deltas.push(MotionDelta { entity, action });
-                        continue;
-                    }
                     let delta_start = self.movement.deltas.len();
                     if self.plan_active_arc(
                         entity,

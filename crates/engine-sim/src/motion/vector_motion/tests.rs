@@ -46,7 +46,6 @@ fn params() -> VectorParams {
         homing_delay: 0,
         homing_altitude: 0,
         homing_altitude_enabled: false,
-        ballistic_aim: false,
         flight_time: 0,
         initial_aim: InitialAim::Full,
     }
@@ -113,7 +112,7 @@ fn point_collision_uses_the_actual_segment_at_extreme_widths() {
 #[test]
 fn ballistic_aim_uses_discrete_gravity_and_reaches_endpoint() {
     let mut p = params();
-    p.ballistic_aim = true;
+    p.initial_aim = InitialAim::Ballistic;
     p.flight_time = 4;
     p.gravity = ONE;
     let target = v(4, 0, 0);
@@ -130,29 +129,9 @@ fn ballistic_aim_uses_discrete_gravity_and_reaches_endpoint() {
 }
 
 #[test]
-fn ballistic_aim_takes_precedence_over_initial_aim_axes() {
-    let mut p = params();
-    p.ballistic_aim = true;
-    p.flight_time = 4;
-    p.gravity = ONE;
-    let target = v(4, 2, -3);
-    let offset = v(0, 0, 1);
-    let mut results = [VectorState::default(); 3];
-    for (index, aim) in [InitialAim::None, InitialAim::Full, InitialAim::Horizontal]
-        .into_iter()
-        .enumerate()
-    {
-        p.initial_aim = aim;
-        results[index] = launch(v(0, 0, 0), target, p, offset);
-    }
-    assert_eq!(results[0], results[1]);
-    assert_eq!(results[1], results[2]);
-}
-
-#[test]
 fn authored_ballistic_velocity_is_not_erased_at_flight_time() {
     let mut p = params();
-    p.ballistic_aim = true;
+    p.initial_aim = InitialAim::Ballistic;
     p.flight_time = 4;
     p.gravity = ONE;
     let target = v(4, 0, 0);

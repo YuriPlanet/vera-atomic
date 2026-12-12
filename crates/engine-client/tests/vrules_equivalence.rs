@@ -324,7 +324,7 @@ fn plaintext_library_preset_pack_and_runtime_pack_match_every_frame() {
         assert_eq!(path.gather_ray_steps, 9);
         assert_eq!(path.close_enough_radius, 4);
         let drive = &rules.locomotors[0];
-        assert_eq!(drive.corner_arc, engine_schema::CornerArc::TwoCellArc);
+        assert_eq!(drive.corner_arc, engine_schema::CornerArc::CellArc);
         assert_eq!(drive.corner_arc_radius, 1 << 30);
         assert_eq!(drive.acceleration, 1 << 30);
         assert_eq!(drive.deceleration, 1 << 29);

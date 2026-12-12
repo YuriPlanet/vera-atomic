@@ -307,7 +307,7 @@ fn started_arrival_that_fuses_after_damage_is_never_replayed() {
 
 #[test]
 fn guided_projectiles_read_the_same_pre_movement_positions() {
-    let (mut sim, left, right, shot) = setup_with("Trajectory=Guided\nSpeed=32\nTurnRate=1");
+    let (mut sim, left, right, shot) = setup_with("Guided.Speed=32\nGuided.TurnRate=1");
     let a = sim
         .launch_projectile(left, right, shot, 1_i64 << 32)
         .unwrap();

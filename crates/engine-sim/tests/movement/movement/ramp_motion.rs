@@ -72,8 +72,8 @@ fn curved_motion_samples_the_current_ramp_every_frame() {
 }
 
 #[test]
-fn two_cell_arc_samples_the_current_ramp_every_frame() {
-    let rules = compile_ini("wide-curve.ini", "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=8\nTurnRate=16\nCornerArc=TwoCellArc\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
+fn cell_arc_samples_the_current_ramp_every_frame() {
+    let rules = compile_ini("cell-curve.ini", "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=8\nTurnRate=16\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
     let map = StaticMap::from_cells(
         (0..6)
             .flat_map(|y| {
@@ -111,7 +111,7 @@ fn two_cell_arc_samples_the_current_ramp_every_frame() {
         append: false,
     }])
     .unwrap();
-    let mut wide_seen = false;
+    let mut arc_seen = false;
     for _ in 0..200 {
         let pose = sim.spatial_pose(unit).unwrap();
         let local = |bits: i64| bits.rem_euclid(1_i64 << 32);
@@ -125,16 +125,15 @@ fn two_cell_arc_samples_the_current_ramp_every_frame() {
         .unwrap()
         .height;
         assert_eq!(pose.z.to_bits(), expected);
-        wide_seen |= sim
-            .debug_movement(unit)
-            .unwrap()
-            .arc
-            .is_some_and(|arc| arc.start.cell_floor() != arc.control.cell_floor());
+        arc_seen |= sim.debug_movement(unit).unwrap().arc.is_some_and(|arc| {
+            arc.start.cell_floor() == arc.control.cell_floor()
+                && arc.end.cell_floor() == arc.control.cell_floor()
+        });
         if sim.movement_status(unit).unwrap().ready {
             break;
         }
         sim.step(&[]).unwrap();
     }
-    assert!(wide_seen, "the wide-arc execution path must be exercised");
+    assert!(arc_seen, "the cell-arc execution path must be exercised");
     assert_eq!(sim.position(unit).unwrap().cell_floor(), coord(4, 3));
 }

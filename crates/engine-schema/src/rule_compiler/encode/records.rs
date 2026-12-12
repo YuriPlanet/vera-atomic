@@ -191,7 +191,6 @@ record!(VectorMotionDef {
     homing,
     preferred_height,
     lift_rate,
-    ballistic_aim,
     initial_aim,
     flight_time,
     launch_offset,
@@ -218,7 +217,6 @@ record!(LocomotorDef {
     turn_rate,
     move_while_turning_angle,
     corner_speed_factor,
-    carry_over_residual,
     vector_motion
 });
 impl Encode for UiSlotDef {

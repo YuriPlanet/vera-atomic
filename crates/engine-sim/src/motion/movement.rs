@@ -20,7 +20,6 @@ mod motion_commit;
 mod motion_reservation;
 mod motion_straight;
 mod motion_teleport;
-mod motion_wide_arc;
 mod occupancy;
 mod orders;
 mod path_cost;
@@ -333,7 +332,6 @@ enum MotionAction {
         progress: corner_arc::ArcProgress,
         arrived: bool,
     },
-    WideArc(motion_wide_arc::Traversal),
 }
 
 #[derive(Clone, Copy)]

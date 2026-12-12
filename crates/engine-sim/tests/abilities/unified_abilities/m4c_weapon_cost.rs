@@ -401,7 +401,7 @@ fn empty_ground_slot_falls_through_to_paid_splash_including_sequence() {
 fn weapon_projectile_still_notifies_spawn_once_on_first_flight() {
     let input = RULES.replace("Eff_DealDamage(Target,10)", "Eff_SpawnEntity(Bolt)")
         + "\n[Counter:Births]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Arc]\nMode=Ballistic\nTrajectory=Arc\nFlightTime=10\nHeight=1\n\
+[Locomotor:Arc]\nMode=Ballistic\nArc.Frames=10\nArc.Height=1\n\
 [Entity:Bolt]\nLocomotor=Arc\nEvents=Born,Arrived,Timeout\n\
 [Event:Born]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Births,1)\n\
 [Event:Arrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 const INPUT: &str = "[Tag:Destination]\n[Tag:Package]\n[Tag:Delivered]\n\
 \
-[Locomotor:Delivery]\nMode=Ballistic\nTrajectory=Arc\nHeight=2\nFlightTime=4\n\
+[Locomotor:Delivery]\nMode=Ballistic\nArc.Height=2\nArc.Frames=4\n\
 [Entity:Launcher]\nVitality.MaxHP=100\nAbilities=Deliver\n\
 [Entity:Recipient]\nVitality.MaxHP=100\nTags=Destination\n\
 [Entity:Payload]\nVitality.MaxHP=10\nTags=Package\nLocomotor=Delivery\nEvents=Arrival,ProjectileTimeout\n\

@@ -44,7 +44,7 @@ fn map() -> Arc<StaticMap> {
 const PROJECTILE: &str = "[Tag:Target]\n\
 [Warhead:Acquire]\n\
 [Counter:Dealt]\nScope=Global\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Shell]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
+[Locomotor:Shell]\nMode=Ballistic\nArc.Height=1\nArc.Frames=4\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nAbilities=Fire\nEvents=Dealt\n\
 [Entity:Replacement]\nVitality.MaxHP=100\nEvents=Dealt\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\

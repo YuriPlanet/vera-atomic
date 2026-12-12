@@ -16,7 +16,7 @@ fn position(x: i32, y: i32) -> Position {
 #[test]
 fn projectile_reach_event_sphere_uses_actual_airburst_height() {
     let input = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Sphere\nLayer=Air\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,100,Warhead=Blast)\n\
-[Locomotor:Shell]\nMode=Ballistic\nTrajectory=Linear\nSpeed=100\n\
+[Locomotor:Shell]\nMode=Ballistic\nLinear.Speed=100\n\
 [Entity:Attacker]\n\
 [Entity:Victim]\nVitality.MaxHP=200\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,Timeout\n\

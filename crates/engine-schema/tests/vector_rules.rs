@@ -39,16 +39,17 @@ fn terrain_configuration_is_typed_and_canonical() {
     assert!(
         compile_ini(
             "invalid.ini",
-            "[Locomotor:L]\nMode=Ballistic\nBallisticAim=yes\n"
+            "[Locomotor:L]\nMode=Ballistic\nInitialAim=Ballistic\n"
         )
         .is_err()
     );
 }
 
 #[test]
-fn legacy_arc_expands_to_same_canonical_controller() {
-    let legacy = "[Locomotor:L]\nMode=Ballistic\nTrajectory=Arc\nHeight=2\nFlightTime=4\n";
-    let canonical = "[Locomotor:L]\nMode=Ballistic\nBallisticAim=yes\nGravity=1\nFlightTime=4\n";
+fn arc_preset_expands_to_same_canonical_controller() {
+    let legacy = "[Locomotor:L]\nMode=Ballistic\nArc.Height=2\nArc.Frames=4\n";
+    let canonical =
+        "[Locomotor:L]\nMode=Ballistic\nInitialAim=Ballistic\nGravity=1\nFlightTime=4\n";
     assert_eq!(
         compile_ini("legacy.ini", legacy).unwrap().rules.to_bytes(),
         compile_ini("canonical.ini", canonical)
@@ -62,12 +63,12 @@ fn legacy_arc_expands_to_same_canonical_controller() {
 fn distance_aim_and_launch_offset_round_trip() {
     use engine_schema::vrules;
 
-    let ini = "[Locomotor:L]\nMode=Ballistic\nBallisticAim=yes\nGravity=0.0234375\nLaunchOffset=Vector3(0.5,-0.25,0.375)\n[Entity:Shot]\nLocomotor=L\n";
+    let ini = "[Locomotor:L]\nMode=Ballistic\nInitialAim=Ballistic\nGravity=0.0234375\nLaunchOffset=Vector3(0.5,-0.25,0.375)\n[Entity:Shot]\nLocomotor=L\n";
     let compiled = compile_ini("cannon.ini", ini).unwrap();
     let motion = compiled.rules.locomotors[0].vector_motion.as_ref().unwrap();
     assert_eq!(motion.launch_offset, (1 << 31, -(1 << 30), 3 << 29));
     assert_eq!(motion.flight_time, 0);
-    assert!(motion.ballistic_aim);
+    assert!(motion.initial_aim == engine_schema::InitialAim::Ballistic);
     let bytes = vrules::export_runtime_rules(&compiled, vrules::StripMode::All).unwrap();
     let decoded = vrules::read_runtime_rules(&bytes).unwrap();
     assert_eq!(decoded.rules.to_bytes(), compiled.rules.to_bytes());
@@ -86,7 +87,7 @@ fn distance_aim_and_launch_offset_round_trip() {
 }
 
 #[test]
-fn initial_aim_aliases_preserve_encoding_and_horizontal_is_distinct() {
+fn initial_aim_rejects_boolean_aliases() {
     let compile = |value| {
         compile_ini(
             "aim.ini",
@@ -98,8 +99,15 @@ fn initial_aim_aliases_preserve_encoding_and_horizontal_is_distinct() {
     let none = compile("None");
     let full = compile("Full");
     let horizontal = compile("Horizontal");
-    assert_eq!(none.to_bytes(), compile("no").to_bytes());
-    assert_eq!(full.to_bytes(), compile("yes").to_bytes());
+    for removed in ["no", "yes"] {
+        assert!(
+            compile_ini(
+                "bad",
+                &format!("[Locomotor:L]\nMode=Ballistic\nInitialAim={removed}")
+            )
+            .is_err()
+        );
+    }
     assert_ne!(horizontal.to_bytes(), full.to_bytes());
     assert_ne!(horizontal.to_bytes(), none.to_bytes());
     assert!(
@@ -116,7 +124,7 @@ fn vertical_height_controls_homing_gate_and_unsupported_surface_fields_are_rejec
     let compile = |height| {
         compile_ini(
             "vertical.ini",
-            &format!("[Locomotor:L]\nMode=Ballistic\nTrajectory=Vertical\nHeight={height}\n"),
+            &format!("[Locomotor:L]\nMode=Ballistic\nVertical.Height={height}\n"),
         )
         .unwrap()
         .rules
