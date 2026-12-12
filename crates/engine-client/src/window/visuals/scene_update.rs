@@ -75,6 +75,7 @@ impl SceneVisuals {
                     self.infantry_water.as_ref(),
                 );
             }
+            self.animation.observe_offset_launches(cues, now);
         }
 
         self.sprites.instances.clear();

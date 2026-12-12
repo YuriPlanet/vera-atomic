@@ -28,6 +28,7 @@ struct Shot {
     aim: [i64; 2],
     facing: u16,
     origin: [i64; 2],
+    offset_launch: bool,
     last_seen: Option<u64>,
 }
 
@@ -210,6 +211,7 @@ impl Animation {
                             aim: [x, y],
                             facing,
                             origin: [source_pose.position.x, source_pose.position.y],
+                            offset_launch: false,
                             last_seen: None,
                         },
                     );
@@ -305,6 +307,30 @@ impl Animation {
         }
     }
 
+    /// Projectile birth may be observed before WeaponFired in the same frame.
+    /// Match after both cues are available so the barrel uses the committed aim.
+    pub fn observe_offset_launches(&mut self, cues: &[Cue], now: u64) {
+        for cue in cues.iter().filter(|cue| cue.frame == now) {
+            if let CueKind::ProjectileLaunched {
+                source,
+                source_pose,
+                pose,
+                target,
+                aim,
+                ..
+            } = cue.kind
+                && pose.position != source_pose.position
+                && let Some(shot) = self.shots.get_mut(&source)
+                && shot.frame == now
+                && shot.target == target
+                && shot.origin == [source_pose.position.x, source_pose.position.y]
+                && (target.is_some() || shot.aim == [aim.x, aim.y])
+            {
+                shot.offset_launch = true;
+            }
+        }
+    }
+
     pub fn sample(&mut self, config: &VisualConfig, mut entity: Entity, now: u64) -> Animated {
         let def = config
             .definition(entity.template_id)
@@ -358,15 +384,15 @@ impl Animation {
                 *shot
             });
         let mut moving_since = None;
-        let fired = shot
-            .filter(|shot| shot.frame == now)
-            .map(|shot| (shot.frame, shot.sequence));
-        let aim = self
-            .aims
-            .get(&handle)
-            .and_then(|&point| heading(xy, point))
+        let fire = shot.filter(|shot| shot.frame == now);
+        let fired = fire.map(|shot| (shot.frame, shot.sequence));
+        let offset_fire_aim = fire
+            .filter(|shot| turret && shot.offset_launch)
+            .map(|shot| heading(shot.origin, shot.aim).unwrap_or(shot.facing));
+        let aim = offset_fire_aim
+            .or_else(|| self.aims.get(&handle).and_then(|&point| heading(xy, point)))
             .or_else(|| {
-                shot.filter(|shot| shot.frame == now).map(|shot| {
+                fire.map(|shot| {
                     heading(xy, self.target(shot.target).unwrap_or(shot.aim)).unwrap_or(shot.facing)
                 })
             });
@@ -383,7 +409,7 @@ impl Animation {
             });
             moving_since =
                 move_heading.map(|_| continuous.and_then(|old| old.moving_since).unwrap_or(now));
-            if turret && let Some(turret) = motion.turret {
+            if turret && let Some(turret) = offset_fire_aim.or(motion.turret) {
                 entity.turret_facing = Some(turret);
             } else if turret && entity.turret_facing.is_none() {
                 let desired = self
@@ -425,7 +451,9 @@ impl Animation {
             previous_body_facing: sample_body
                 .then(|| adjacent.map(|old| old.entity.facing))
                 .flatten(),
-            previous_turret_facing: adjacent.and_then(|old| old.entity.turret_facing),
+            previous_turret_facing: adjacent
+                .filter(|_| offset_fire_aim.is_none())
+                .and_then(|old| old.entity.turret_facing),
             firing_since: shot.map(|shot| shot.frame),
             moving_since,
             rock: motion.rock,

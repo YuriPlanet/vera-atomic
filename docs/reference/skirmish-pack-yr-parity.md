@@ -91,7 +91,9 @@
 | FlakTWH | 150 | 125 | 100 | 60 | 10 | 10 | 30 | 20 | 10 | 100 | 100 | 1 | 1 |
 | FlakWH | 150 | 80 | 50 | 100 | 100 | 20 | 0 | 0 | 0 | 100 | 100 | 1 | 0.1 |
 
-炮弹按原版 `ReadSpeed` 换算初速度，使用 Atomic 固定矢量运动和范围衰减。导弹使用制导运动，M60 和 Vulcan 等即击武器使用固定 ROF。FV 双发使用固定 4 帧间隔。此包的弹道、落点、范围采样、部署切换和损毁表现遵循 Atomic 原语。GI 部署通过形态变换继承血量比例。
+灰熊、犀牛的零售 `Cannon` 和防空履带车对地的 `FlakTProj` 都启用 `Arcing`。两种坦克的 `PrimaryFireFLH` 为 `150,0,100`，防空履带车的两套 FLH 为 `65,0,220`，IFV 基础导弹用 `Weapon1FLH=64,48,180`。Atomic 按 256 leptons/格换算并以瞄准方向旋转炮口偏移。原版 `Gravity=6` 换算为每帧每格 `0.0234375`；地面炮弹用距离求解定点弧线，沿用地形碰撞和范围衰减。坦克炮弹以本体 SHP 遮罩绘制地面阴影，对地防空炮沿用原版 `Shadow=no`。导弹使用制导运动，透明的对空防空弹保持直线，M60 和 Vulcan 等即击武器沿用固定 ROF。
+
+参考核对覆盖 `vera-mod-base` `2b49b6823` 的 `src/sim/combat/fire_coord.rs`、`src/sim/projectile/launch.rs` 与 `src/app/presentation/instances/projectiles.rs`。Atomic 直接解定点弧线，沿用统一地形碰撞。零售散布、分类阻挡、炮塔枢轴修正和 IFV 双发左右交替仍有差异。炮弹越过低地形、遇高崖撞击与落点伤害有纯 INI 回归。
 
 ## 局内表现与验收范围
 

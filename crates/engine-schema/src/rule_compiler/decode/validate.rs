@@ -63,9 +63,8 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 || !(0..=(64_i64 << 32)).contains(&motion.scatter)
                 || motion.lifetime.is_some_and(|n| !(1..=65535).contains(&n))
                 || motion.flight_time > 65535
-                || (motion.ballistic_aim
-                    && (motion.flight_time == 0
-                        || motion.lifetime.is_some_and(|n| motion.flight_time > n))))
+                || !motion.valid_launch_offset(locomotive.mode)
+                || !motion.valid_ballistic_aim(locomotive.mode))
         {
             return Err("invalid vector motion");
         }

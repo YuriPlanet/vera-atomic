@@ -59,6 +59,33 @@ fn legacy_arc_expands_to_same_canonical_controller() {
 }
 
 #[test]
+fn distance_aim_and_launch_offset_round_trip() {
+    use engine_schema::vrules;
+
+    let ini = "[Locomotor:L]\nMode=Ballistic\nBallisticAim=yes\nGravity=0.0234375\nLaunchOffset=Vector3(0.5,-0.25,0.375)\n[Entity:Shot]\nLocomotor=L\n";
+    let compiled = compile_ini("cannon.ini", ini).unwrap();
+    let motion = compiled.rules.locomotors[0].vector_motion.as_ref().unwrap();
+    assert_eq!(motion.launch_offset, (1 << 31, -(1 << 30), 3 << 29));
+    assert_eq!(motion.flight_time, 0);
+    assert!(motion.ballistic_aim);
+    let bytes = vrules::export_runtime_rules(&compiled, vrules::StripMode::All).unwrap();
+    let decoded = vrules::read_runtime_rules(&bytes).unwrap();
+    assert_eq!(decoded.rules.to_bytes(), compiled.rules.to_bytes());
+    for invalid in [
+        ini.replace("0.5,-0.25", "64.1,-0.25"),
+        ini.replace("Gravity=0.0234375", "Gravity=0"),
+        ini.replace("Gravity=0.0234375", "Gravity=0.0234375\nLifetime=1"),
+        ini.replace("Mode=Ballistic", "Mode=Flight"),
+        "[Locomotor:L]\nMode=Flight\nLaunchOffset=Vector3(0,0,0)\n".to_owned(),
+    ] {
+        assert!(
+            compile_ini("invalid-launch.ini", &invalid).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn initial_aim_aliases_preserve_encoding_and_horizontal_is_distinct() {
     let compile = |value| {
         compile_ini(

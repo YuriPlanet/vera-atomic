@@ -1,6 +1,6 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V44 / State Hash V57 / Replay V57 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 11 日。
+> **规则与回放格式** · **Rules V45 / State Hash V58 / Replay V58 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 11 日。
 
 阶段迁移按当前格式集中收口。复验旧版规则包、地图快照或回放时使用其生成时的构建。[当前版本合同](../AGENTS.md#仿真与确定性)
 
@@ -19,7 +19,9 @@
 | **联机与生态（延后）** | 📋 延后规划 | CnCNet L2 锁步联机与断线重连（原 M5-5 联机部分）、32 玩家 × 20,000 实体 1,200 帧跨平台联机验收、`.vpak`/`.fingerprints`/LSP 与混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
-- **当前 V57 黄金与规模基线**。Windows 本地录制并校验两套 500 帧黄金录像，1、4、8 个 worker 的文件逐字节一致。`movement-lifecycle` 末帧为 `415377d954994f1f`，`combat` 末帧为 `04cfb25a09eae7c7`。本地 32 玩家、20,000 实体、500 帧单 worker 规模样本中，混战末帧为 `5f825b6ad9cef674`，迷雾末帧为 `88664e94c791fc92`。V57 跨平台规模校验待运行。[五档测试指南](reference/cncnet-and-testing.md)
+- **当前 V58 黄金与规模基线**。Windows 本地录制并校验两套 500 帧黄金录像，1、4、8 个 worker 的文件逐字节一致。`movement-lifecycle` 末帧为 `2df25d025e85d901`，`combat` 末帧为 `b86768806be14d5d`。本地 32 玩家、20,000 实体、500 帧单 worker 规模样本中，混战末帧为 `7070578f597abd78`，迷雾末帧为 `3fc1aab42320c98f`。V58 跨平台规模校验待运行。[五档测试指南](reference/cncnet-and-testing.md)
+
+- **地面炮弹**。对照 `vera-mod-base` 的炮口、射距重力求解与投影流程，增加纯 INI `LaunchOffset`，地面炮弹用距离求解定点弧线。坦克炮弹启用飞行阴影，保留地形碰撞和着弹伤害。范围、参考源码和原版差异见[遭遇战对照表](reference/skirmish-pack-yr-parity.md#武器与弹头)。
 
 ---
 

@@ -63,6 +63,51 @@ fn authored_muzzle_animation_uses_displayed_turret_heading() {
     );
 }
 
+#[test]
+fn offset_projectile_uses_committed_turret_heading_on_the_launch_frame() {
+    let compiled = compile_ini(
+        "practice",
+        "[Entity:Scout]\n[Entity:Tank]\nAbilities=Gun\n[Ability:Gun]\n",
+    )
+    .unwrap();
+    let config = VisualConfig::compile("visual", INI, &compiled.rules, &compiled.symbols).unwrap();
+    let mut animation = super::animation::Animation::default();
+    let tank = entity(1, compiled.symbols.template("Tank").unwrap().0, CELL, CELL);
+    let target = entity(7, 0, 0, CELL);
+    assert_eq!(
+        animation.sample(&config, tank, 1).entity.turret_facing,
+        Some(0)
+    );
+    let fire = fire(2, tank, None, target);
+    let source_pose = pose(tank);
+    let mut muzzle = source_pose;
+    muzzle.position.x -= 96 * (1 << 24);
+    let launch = Cue {
+        frame: 2,
+        sequence: 0,
+        kind: CueKind::ProjectileLaunched {
+            projectile: Handle(3),
+            template: 0,
+            source: tank.handle,
+            source_pose,
+            source_facing: 0,
+            target: None,
+            pose: muzzle,
+            aim: pose(target).position,
+        },
+    };
+    animation.capture(&config, &fire, 2, true, None, None);
+    animation.observe_offset_launches(&[launch, fire], 2);
+    let animated = animation.sample(&config, tank, 2);
+    assert_eq!(animated.entity.turret_facing, Some(32_768));
+    assert_eq!(animated.previous_turret_facing, None);
+    let facing = animation.muzzle_facing(&config, &fire, 2);
+    assert_eq!(
+        config.muzzle_facing(&fire.kind, facing),
+        Some(muzzle.position)
+    );
+}
+
 pub(crate) struct Practice;
 
 impl ArchiveSource for Practice {

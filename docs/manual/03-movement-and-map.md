@@ -1,6 +1,6 @@
 # 03 · 移动器、寻路参数、子格、桥梁与向量飞行
 
-> 适用于 Rules V44 / State Hash V57 / Replay V57 / `.vrules` V2。具体示例的静态编译与运行范围以仓库测试为准。
+> 适用于 Rules V45 / State Hash V58 / Replay V58 / `.vrules` V2。具体示例的静态编译与运行范围以仓库测试为准。
 
 VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
 
@@ -240,17 +240,20 @@ Lifetime=15
 | :--- | :--- | :--- | :--- |
 | `Speed` / `MinSpeed` | `(0, 100]` / `[0, 100]`（且 `<= Speed`） | 运行时 1 格/帧 / `0` | 推进速度和下限，`64` 对应 1 格/帧 |
 | `TurnRate` | `[0, 1]` | `0` | 归一化切向步长，`0` 表示立即转向 |
-| `Acceleration` / `Drag` / `Gravity` | `>=0` / `0..1` / `>=0` | `0` / `0` / `0` | 加速、阻尼比例、向下重力（每帧每格） |
+| `Acceleration` / `Drag` / `Gravity` | `>=0` / `0..1` / `>=0` | `0` / `0` / `0` | 加速、阻尼比例、向下重力（格/帧²） |
 | `MaxFallSpeed` | `>=0` | 最大定点 | 垂直下落上限 |
 | `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度 |
 | `GroundContact` | `LandToGrid` / `HoverClamp` | 编译期推导，见下文 | 受控飞行或冲量实体触地时落入格网或夹在接触高度；仅 `Flight` / `Ballistic` 可声明。武器抛射体沿用撞击行为 |
 | `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
-| `BallisticAim` / `FlightTime` | `yes\|no` / `0..65535` | `no` / `0` | 反解到达目标的弹道初速度；启用时 `FlightTime` 必须大于 0，配置了 `Lifetime` 时还须不超过它 |
+| `BallisticAim` / `FlightTime` | `yes\|no` / `0..65535` | `no` / `0` | 反解到达目标的初速度。正数 `FlightTime` 指定飞行帧数且不得超过 `Lifetime`。`Mode=Ballistic` 可省略时间，用正 `Gravity` 和射击距离计算，要求寿命至少为 2 帧 |
 | `InitialAim` / `LaunchVelocity` | `Full\|Horizontal\|None` / `Vector3(x,y,z)` | `Full` / `(0,0,0)` | 发射初速方向与叠加速度向量 |
+| `LaunchOffset` | `Vector3(forward,left,up)`，每轴 `-64..64` 格 | `(0,0,0)` | 仅 `Mode=Ballistic` 的武器抛射体。以瞄准方向为前向，移动出生位置。水平瞄准距离为零时使用发射者朝向 |
 | `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `Flight` 无超时、`Ballistic` 为 `3600` | 水平落点散布半径、运动持续帧数；显式 `Lifetime=0` 报错，到期派发 `OnMotionTimeout` |
 | `BlockedByTerrain` / `BlockedByTags` | `yes\|no` / 最多 8 个 Tag | `no` / 空 | 扫掠沿途地形或实体柱体（依被撞实体 `Collider.Height` 判定）；撞击提前终止派发 `OnReachTarget` |
 | `Trajectory` / `Height` | `Linear\|Arc\|Guided\|Vertical\|Raise` / `0..1024` | 无 | 传统弹道简写语法，编译期自动展开为上述向量参数 |
+
+自动弧线按炮口至落点的三维距离 `d` 估算飞行时间 `sqrt(2d / Gravity)`，向上取整并夹到寿命内，再用实际积分步数解初速度。瞄准使用出生时的目标位置，沿途地形扫掠和命中事件照常执行。炮口、机翼挂架或发射管均可用同一个位置偏移表达。INI 原稿见 [遭遇战炮弹配置](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)，运行验证见 [炮口与地形碰撞回归](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)。
 
 ### 冲量与状态覆盖移动器
 
