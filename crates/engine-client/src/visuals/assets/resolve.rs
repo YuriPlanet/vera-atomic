@@ -609,7 +609,7 @@ impl VisualAssets {
                 image.depth,
             )
             .with_world_depth(false, false)
-            .with_darken(),
+            .with_projected_shadow(),
         );
         self.cache.insert(key, Arc::clone(&frame));
         Ok(frame)

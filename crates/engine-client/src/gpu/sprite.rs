@@ -65,13 +65,31 @@ fn sample_sprite(v: Output) -> Fragment {
     let dims = textureDimensions(depth_picture);
     let at = clamp(vec2<i32>(v.uv * vec2<f32>(dims)), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
     o.color = textureLoad(picture, at, 0);
+    // Voxel masks have a transparent guard texel. Interpolate only coverage:
+    // palette artwork and the TMP depth plane remain point sampled.
+    if (v.vertical.z < 0.0) {
+        let coord = v.uv * vec2<f32>(dims) - 0.5;
+        let base = vec2<i32>(floor(coord));
+        let weight = fract(coord);
+        let last = vec2<i32>(dims) - 1;
+        let lo = max(base, vec2<i32>(0));
+        let hi = min(base + 1, last);
+        o.color.a = mix(
+            mix(textureLoad(picture, lo, 0).a, textureLoad(picture, vec2<i32>(hi.x,lo.y), 0).a, weight.x),
+            mix(textureLoad(picture, vec2<i32>(lo.x,hi.y), 0).a, textureLoad(picture, hi, 0).a, weight.x),
+            weight.y);
+    }
     o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
     if (v.fog_kind > 1.5) { o.color = fog_ground(o.color, v.fog_pos); }
     else if (v.fog_kind > 0.0) { o.color = fog_sprite(o.color, v.fog_pos); }
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
     var local = textureLoad(depth_picture, at, 0).r;
-    if (v.vertical.z > 0.5) {
+    if (v.vertical.z < 0.0) {
+        // Match the terrain raster's integer world row even at fractional zoom.
+        let row = (v.position.y - camera.size.y * 0.5) / camera.center_zoom.z + camera.center_zoom.y;
+        local = floor(row) - v.vertical.y + 1.5;
+    } else if (v.vertical.z > 0.5) {
         let row = v.vertical.x + f32(at.y);
         let own_bottom = v.vertical.x + f32(dims.y) - 1.0;
         let shared_bottom = v.vertical.y;
@@ -482,15 +500,19 @@ impl Sprites {
                 ],
                 tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
                 lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
-                vertical: [
-                    item.frame.offset_y as f32,
-                    references.bottom(item),
-                    if item.frame.vertical_depth() {
-                        1.0
-                    } else {
-                        0.0
-                    },
-                ],
+                vertical: if item.frame.projected_shadow() {
+                    [0., position[1], -1.]
+                } else {
+                    [
+                        item.frame.offset_y as f32,
+                        references.bottom(item),
+                        if item.frame.vertical_depth() {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                    ]
+                },
             });
             if let Some(last) = self.batches.last_mut().filter(|last| {
                 last.material == key

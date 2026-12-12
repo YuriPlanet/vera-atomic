@@ -41,6 +41,8 @@ pub fn gpu_depth(depth: f32, range: [f32; 2]) -> f32 {
 pub(crate) enum SpriteBlend {
     Color,
     Darken,
+    #[cfg(feature = "app")]
+    ProjectedShadow,
     TerrainDarken,
     #[cfg(feature = "window")]
     TerrainColor,
@@ -130,7 +132,22 @@ impl SpriteFrame {
         self
     }
 
+    #[cfg(feature = "app")]
+    pub(crate) fn with_projected_shadow(mut self) -> Self {
+        self.blend = SpriteBlend::ProjectedShadow;
+        self
+    }
+    pub(crate) fn projected_shadow(&self) -> bool {
+        #[cfg(feature = "app")]
+        if self.blend == SpriteBlend::ProjectedShadow {
+            return true;
+        }
+        false
+    }
     pub(crate) fn darken(&self) -> bool {
+        if self.projected_shadow() {
+            return true;
+        }
         matches!(self.blend, SpriteBlend::Darken | SpriteBlend::TerrainDarken)
     }
 

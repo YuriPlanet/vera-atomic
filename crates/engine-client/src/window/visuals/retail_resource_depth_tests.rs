@@ -106,6 +106,14 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
         );
         pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geometry)).unwrap()
     };
+    let mut miner = base_entity;
+    miner.template_id = host.symbols().template("CMIN").unwrap().0;
+    miner.facing = 32768;
+    let mask = assets
+        .resolve_frame(&config, &miner, VisualPose::Idle { elapsed_frames: 0 })
+        .unwrap()
+        .shadow
+        .unwrap();
     for name in ["HTNK", "AMCV"] {
         let mut entity = base_entity;
         entity.handle = Handle(1);
@@ -166,6 +174,13 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                         })
                         .unwrap();
                     check_ground(&resource, flat.clone());
+                    if resource_name == "OreField" {
+                        let mut shadow = unit.clone();
+                        shadow.frame = mask.clone();
+                        shadow.primary = false;
+                        shadow.pickable = false;
+                        check_moving_shadow(shadow, flat.clone());
+                    }
                 }
                 // Find real overlap even for sparse first-stage frames.
                 let mut unit = unit.clone();
@@ -313,11 +328,104 @@ fn check_ground(resource: &SpriteInstance, tile: engine_render_proto::terrain_ar
             .as_chunks::<4>()
             .0
             .iter()
-            .zip(actual.as_chunks::<4>().0.iter())
+            .zip(actual.as_chunks::<4>().0)
             .filter(|(p, _)| p[..3] != [0; 3])
             .collect::<Vec<_>>();
         assert!(pixels.len() > 50);
         let clipped = pixels.iter().filter(|(a, b)| a != b).count();
         assert_eq!(clipped, 0, "{zoom} clipped of {}", pixels.len());
     }
+}
+
+// Draw a strip of consecutive field positions in one pass. Only translate
+// by whole cells along screen X, keeping fractional projection and TMP Z.
+fn check_moving_shadow(
+    shadow: SpriteInstance,
+    mut tile: engine_render_proto::terrain_art::TileImage,
+) {
+    for pixel in tile.rgba.as_chunks_mut::<4>().0 {
+        pixel[..3].fill(255);
+    }
+    let mut terrain = TerrainPacket::default();
+    let mut art = TerrainArt {
+        tiles: vec![tile],
+        ..Default::default()
+    };
+    let mut sprites = SpriteScene::default();
+    for i in 0..12 {
+        let mut item = shadow.clone();
+        let shift = 2 * i - 11;
+        item.position = [
+            119.172 + i as f32 * 0.01875 + shift as f32,
+            67.5 - shift as f32,
+            1.625,
+        ];
+        sprites.instances.push(item);
+    }
+    for x in 105..=133 {
+        for y in 53..=81 {
+            terrain.cells.push(engine_render_proto::Cell {
+                x,
+                y,
+                height: 4,
+                blocked: false,
+            });
+            art.cells.push(0);
+        }
+    }
+    let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+    let cached = StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
+    let camera = Camera {
+        center: crate::project(119.25, 67.5, 1.625),
+        zoom: 1.8000002,
+        size: [2592., 160.],
+    };
+    let draw = |s: &SpriteScene| {
+        let frame = RenderFramePacket::default();
+        let selection = BTreeSet::new();
+        let geometry = geometry::build_with_sprites(
+            &camera,
+            &index,
+            &cached,
+            (&frame, &[], s),
+            &selection,
+            None,
+            &[],
+        );
+        pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geometry)).unwrap()
+    };
+    let actual = draw(&sprites);
+    for item in &mut sprites.instances {
+        item.depth_offset = 128.;
+    }
+    let expected = draw(&sprites);
+    let clipped = actual
+        .iter()
+        .zip(expected)
+        .filter(|(a, b)| **a != *b)
+        .count();
+    assert_eq!(clipped, 0, "moving shadow must clear the receiver");
+    let terrain = draw(&SpriteScene::default());
+    let mut mass = [0u64; 12];
+    let mut center = [0u64; 12];
+    for (i, (a, b)) in actual
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(terrain.as_chunks::<4>().0)
+        .enumerate()
+    {
+        let x = i % 2592;
+        let w = u64::from(b[0].saturating_sub(a[0]));
+        mass[x / 216] += w;
+        center[x / 216] += w * (x % 216) as u64;
+    }
+    let centroid: [f64; 12] = std::array::from_fn(|i| center[i] as f64 / mass[i] as f64);
+    assert!(mass.iter().all(|&m| m > 0));
+    assert!(
+        centroid
+            .windows(2)
+            .all(|p| ((p[1] - p[0]) - 0.01875 * 30. * 1.8).abs() < 0.2),
+        "moving mask centroid {centroid:?}, coverage {mass:?}"
+    );
 }
