@@ -172,6 +172,7 @@ fn skirmish_pack_layout_uses_available_height() {
             "ToggleEva",
             "FxVolume",
             "EvaVolume",
+            "ScoreVolume",
             "Inspector",
             "Reload",
             "Help",

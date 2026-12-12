@@ -9,6 +9,21 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 #[cfg(all(feature = "app", any(feature = "window", test)))]
 pub(crate) mod movement;
+#[cfg(feature = "window")]
+pub(crate) mod spatial;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Playlist {
+    pub tracks: Vec<u32>,
+    pub repeat: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SideVoice {
+    pub first: u32,
+    pub last: u32,
+    pub sound: u32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioChannel {
@@ -82,7 +97,10 @@ pub struct AudioConfig {
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
     pub(crate) animation_sounds: BTreeMap<String, (Option<u32>, Option<u32>)>,
-    pub(crate) startup_music: Option<u32>,
+    pub(crate) playlist: Playlist,
+    pub(crate) side_voices: BTreeMap<(AudioEvent, Option<u32>), Vec<SideVoice>>,
+    pub(crate) spatial_range: u16,
+    pub(crate) pan_limit: u16,
 }
 
 impl Default for AudioConfig {
@@ -97,7 +115,10 @@ impl Default for AudioConfig {
             power_counter: None,
             power_demand_counter: None,
             animation_sounds: BTreeMap::new(),
-            startup_music: None,
+            playlist: Playlist::default(),
+            side_voices: BTreeMap::new(),
+            spatial_range: 10,
+            pan_limit: 85,
         }
     }
 }
@@ -168,14 +189,34 @@ impl AudioConfig {
         sequence: u32,
         position: Point,
     ) -> Option<AudioTrigger> {
-        let sound = self
-            .events
-            .get(&(event, template))
-            .or_else(|| self.events.get(&(event, None)))?;
+        self.trigger_for_side(event, template, None, frame, sequence, position)
+    }
+
+    pub fn trigger_for_side(
+        &self,
+        event: AudioEvent,
+        template: Option<u32>,
+        side: Option<u32>,
+        frame: u64,
+        sequence: u32,
+        position: Point,
+    ) -> Option<AudioTrigger> {
+        let key = if self.events.contains_key(&(event, template)) {
+            (event, template)
+        } else {
+            (event, None)
+        };
+        let sound = side
+            .and_then(|side| {
+                let voices = self.side_voices.get(&key)?;
+                let entry = voices.get(voices.partition_point(|v| v.last < side))?;
+                (entry.first <= side).then_some(entry.sound)
+            })
+            .or_else(|| self.events.get(&key).copied())?;
         Some(AudioTrigger {
             frame,
             sequence,
-            sound: *sound,
+            sound,
             position,
         })
     }
@@ -267,10 +308,24 @@ impl AudioScheduler {
         cues: &[Cue],
         extra: &[AudioTrigger],
     ) -> AudioBatch {
+        self.advance_filtered(frame, cues, extra, |_, _| true)
+    }
+
+    fn advance_filtered(
+        &mut self,
+        frame: u64,
+        cues: &[Cue],
+        extra: &[AudioTrigger],
+        audible: impl Fn(&AudioConfig, &AudioTrigger) -> bool,
+    ) -> AudioBatch {
         let mut triggers = self.config.triggers(cues);
         triggers.extend_from_slice(extra);
+        let total = triggers.len();
+        triggers.retain(|trigger| audible(&self.config, trigger));
         triggers.sort_by_key(|trigger| (trigger.frame, trigger.sequence));
-        self.advance(frame, &triggers)
+        let mut batch = self.advance(frame, &triggers);
+        batch.dropped += total - triggers.len();
+        batch
     }
 
     /// Consume Handoff-ordered input through the given frame, including idle
@@ -454,6 +509,39 @@ mod tests {
             sound,
             position: Point { x: 1, y: 2, z: 3 },
         }
+    }
+
+    #[cfg(feature = "window")]
+    #[test]
+    fn far_sound_cannot_starve_near_sound_of_its_only_slot() {
+        use super::spatial::Listener;
+        use crate::Camera;
+        let config = AudioConfig {
+            effect_limit: 1,
+            sounds: vec![AudioSound {
+                duration: 50,
+                cooldown: 50,
+                ..effect(AudioPriority::Normal)
+            }],
+            ..AudioConfig::default()
+        };
+        let mut scheduler = AudioScheduler::new(config);
+        let camera = Camera {
+            center: [0., 0.],
+            size: [800., 600.],
+            zoom: 1.,
+        };
+        let listener = Listener::new(&camera, [0., 0., 800., 600.], scheduler.config());
+        let trigger = |sequence, x| AudioTrigger {
+            frame: 1,
+            sequence,
+            sound: 0,
+            position: Point { x, y: 0, z: 0 },
+        };
+        let near = trigger(2, 0);
+        let batch = scheduler.advance_in_view(1, &[], &[trigger(1, 100i64 << 32), near], listener);
+        assert_eq!(batch.dropped, 1);
+        assert_eq!(batch.starts[0].trigger, near);
     }
 
     #[test]

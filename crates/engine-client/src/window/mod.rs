@@ -246,8 +246,7 @@ impl App {
                 Instant::now(),
             );
             extra.append(&mut animation_audio);
-            let admitted = audio.advance_combined(self.frame.frame, &batch.cues, &extra);
-            self.play_admitted(&admitted);
+            self.play_audio(&batch.cues, &extra);
         }
         self.visuals.observe_cloak(&self.frame, &self.session.host);
         if dropped != 0 {

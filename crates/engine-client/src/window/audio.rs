@@ -10,7 +10,11 @@ use engine_assets::{ArchiveSource, AssetError, SharedBytes};
 
 use crate::{
     presentation::{
-        audio::{AudioConfig, AudioEvent, movement::MovementAudio},
+        audio::{
+            AudioConfig, AudioEvent,
+            movement::MovementAudio,
+            spatial::{self, Listener},
+        },
         tag_edges::{self, TagEdges},
     },
     session::{SessionHost, audio_output::AudioPlayer},
@@ -79,12 +83,23 @@ impl Prompt {
         }
     }
 
-    fn trigger(self, config: &AudioConfig, frame: u64, offset: u32) -> Option<AudioTrigger> {
-        config.trigger_ui(
+    fn trigger(
+        self,
+        config: &AudioConfig,
+        side: Option<u32>,
+        frame: u64,
+        offset: u32,
+    ) -> Option<AudioTrigger> {
+        config.trigger_for_side(
             self.event,
             self.template,
+            side,
             frame,
-            UI_SEQUENCE + offset,
+            if self.template.is_none() {
+                spatial::GLOBAL_PROMPT
+            } else {
+                UI_SEQUENCE + offset
+            },
             self.position,
         )
     }
@@ -179,6 +194,10 @@ impl AudioFeedback {
         cues: &[Cue],
         now: Instant,
     ) -> Vec<AudioTrigger> {
+        let side = host
+            .houses()
+            .get(current.observer.unwrap_or(LOCAL_HOUSE.0) as usize)
+            .map(|house| house.side);
         let selected = self
             .selection
             .take()
@@ -189,7 +208,7 @@ impl AudioFeedback {
             .or_else(|| selected.map(|entity| Prompt::for_entity(AudioEvent::Select, entity)));
         let voice = voice
             .filter(|_| voice_ready(self.last_voice, now))
-            .and_then(|prompt| prompt.trigger(config, current.frame, 0));
+            .and_then(|prompt| prompt.trigger(config, side, current.frame, 0));
         if voice.is_some() {
             self.last_voice = Some(now);
         }
@@ -198,7 +217,12 @@ impl AudioFeedback {
             (!low_power && self.low_power).then_some(Prompt::global(AudioEvent::LowPower));
         let ready = cues.iter().find_map(|cue| match cue.kind {
             CueKind::UnitProduced { entity, .. } => owned(current, entity).and_then(|entity| {
-                Prompt::for_entity(AudioEvent::Ready, entity).trigger(config, current.frame, 2)
+                Prompt::for_entity(AudioEvent::Ready, entity).trigger(
+                    config,
+                    side,
+                    current.frame,
+                    2,
+                )
             }),
             _ => None,
         });
@@ -215,6 +239,7 @@ impl AudioFeedback {
                 .and_then(|entity| {
                     Prompt::for_entity(AudioEvent::BaseUnderAttack, entity).trigger(
                         config,
+                        side,
                         current.frame,
                         4,
                     )
@@ -233,9 +258,9 @@ impl AudioFeedback {
             voice,
             self.eva
                 .take()
-                .and_then(|prompt| prompt.trigger(config, current.frame, 1)),
+                .and_then(|prompt| prompt.trigger(config, side, current.frame, 1)),
             ready,
-            low_power.and_then(|prompt| prompt.trigger(config, current.frame, 3)),
+            low_power.and_then(|prompt| prompt.trigger(config, side, current.frame, 3)),
             under_attack,
         ]
         .into_iter()
@@ -244,6 +269,32 @@ impl AudioFeedback {
         triggers.extend(tag_edges::audio_triggers(current.frame, &edges, config));
         triggers.extend(self.movement.observe(config, previous, current));
         triggers
+    }
+}
+
+impl super::App {
+    pub(super) fn play_audio(&mut self, cues: &[Cue], extra: &[AudioTrigger]) {
+        let camera = self.camera.as_ref();
+        let rect = self.hud_layout().map(|l| l.tactical);
+        let Some(audio) = &mut self.audio else {
+            return;
+        };
+        let listener = camera.and_then(|c| {
+            Listener::new(
+                c,
+                rect.unwrap_or([0., 0., c.size[0], c.size[1]]),
+                audio.config(),
+            )
+        });
+        let admitted = audio.advance_in_view(self.frame.frame, cues, extra, listener);
+        self.audio_started = self.audio_started.saturating_add(admitted.starts.len());
+        self.audio_dropped = self.audio_dropped.saturating_add(admitted.dropped);
+        if let Some(player) = &mut self.audio_player {
+            if let Some(view) = listener {
+                player.set_listener(view);
+            }
+            player.submit(&admitted);
+        }
     }
 }
 
@@ -327,17 +378,64 @@ mod tests {
         assert_eq!(player.decoded_count(), expected);
     }
 
-    #[test]
-    #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
-    fn skirmish_pack_audio_decodes_without_opening_a_device() {
-        let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
-        let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
+    fn pack_audio() -> (std::path::PathBuf, AudioConfig) {
         let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
         let sources = engine_schema::RuleSources::read(&pack.join("rules.ini")).unwrap();
         let compiled =
             engine_schema::compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
         let text = std::fs::read_to_string(pack.join("audio.ini")).unwrap();
         let config = AudioConfig::compile("audio.ini", &text, &compiled.symbols).unwrap();
+        (pack, config)
+    }
+
+    #[test]
+    fn pack_routes_each_eva_prompt_and_template_for_both_side_ranges() {
+        let (_, config) = pack_audio();
+        let mut unique = std::collections::BTreeSet::new();
+        let mut templates = 0;
+        for (&(event, template), &default) in &config.events {
+            if !matches!(
+                event,
+                AudioEvent::Building
+                    | AudioEvent::Ready
+                    | AudioEvent::Funds
+                    | AudioEvent::LowPower
+                    | AudioEvent::BaseUnderAttack
+            ) {
+                continue;
+            }
+            let prompt = Prompt {
+                event,
+                template,
+                position: CENTER,
+            };
+            let sound = |side| prompt.trigger(&config, side, 1, 0).unwrap().sound;
+            let other = sound(Some(5));
+            assert_ne!(default, other);
+            for side in 0..=8 {
+                assert_eq!(sound(Some(side)), if side <= 4 { default } else { other });
+            }
+            assert_eq!(sound(None), default);
+            assert_eq!(sound(Some(99)), default);
+            unique.extend([default, other]);
+            if template.is_some() {
+                assert_eq!(event, AudioEvent::Ready);
+                assert_ne!(default, config.events[&(event, None)]);
+                templates += 1;
+            }
+        }
+        assert_eq!(templates, 18);
+        assert_eq!(unique.len(), 12);
+    }
+
+    #[test]
+    #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
+    fn skirmish_pack_audio_decodes_without_opening_a_device() {
+        let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
+        let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
+        let (pack, config) = pack_audio();
+        assert!(config.playlist.repeat);
+        assert_eq!(config.playlist.tracks.len(), 4);
         let expected: usize = config.sounds.iter().map(|sound| sound.variants.len()).sum();
         assert!(expected > 0);
         let player = AudioPlayer::new(&pack, &source, &config);

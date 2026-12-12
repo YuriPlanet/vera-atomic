@@ -199,11 +199,20 @@ Sound=TankFire
 ```
 
 - **素材来源**：支持配置所在目录相对路径 `.wav`，或已加载资产源（`.mix` / `audio.bag`+`audio.idx`）逻辑名；解码支持 8/16 位 PCM 与块式 IMA ADPCM（单声道/立体声）。
-- **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）、`StartupMusic=<Sound名>`（进入对局时启动背景音乐，引用的声音必须为 `Channel=Music`）。
-- **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，须覆盖音频实际时长），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=Effect|EVA|Music`（默认 `Effect`）。
+- **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）、`StartupMusic=<Sound名>`（开局播放单曲一次，与 `[MusicPlaylist]` 互斥）。
+- **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，用于普通音效和 EVA 的调度，播放列表按实际采样长度换曲），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=Effect|EVA|Music`（默认 `Effect`）。
 - **事件映射**：`[Cue:<事件>:<对象>]`（`Weapon` 填 Ability 名，`ProjectileLaunch`/`ProjectileArrival`/`EntityDestroyed`/`DamageApplied`/`UnitProduced`/`BlueprintPlaced` 填实体模板名）；`[Event:Select|Move|Attack:<模板名>]`（支持不带模板名全局回退）、`[Event:Cloak|Decloak:<模板名>]`（必填 `Tag=<标签名>` 触发隐形/显形语音），以及 `Building`、`Ready[:<模板名>]`、`Funds`、`LowPower`、`BaseUnderAttack`。
 - `[Event:MoveStart:<模板名>]` 的 `Sound` 指向一个 Effect 音效。在连续观察中，对象从静止开始水平位移时播放一次，持续移动期间保持静默，下次起步可以再次播放。`[Event:Move:<模板名>]` 仍用于接收移动命令的语音。
 - `[AnimationSound:动画名]` 在动画首次出现和结束时用 `Start`、`Stop` 触发已有的 `[Sound:名]`。两个字段可以只配置其一，声音沿用场景的并发和调度规则。
+
+### 播放列表、视口声像与阵营播报
+
+可直接编译的配置见 [遭遇战音频原稿](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 与 [设置浮层](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)。这两份配置由包测试读取。
+
+- `[MusicPlaylist]` 用 `Tracks` 按顺序列出 1–256 个声音名，逗号分隔。每项必须声明为 `Channel=Music` 且只有一个素材。`Loop=yes` 为默认值，设为 `no` 则末曲播完停止。声音名未定义时编译报错。启动时跳过缺失、解码失败或超出缓存预算的素材并输出诊断，全部不可用时保持静音。音乐解码缓存为 96 MiB，效果音与 EVA 共用独立的 32 MiB。同一音乐素材重复引用只解码一次。
+- CnCNet 的 `SoundVolume`、`VoiceVolume`、`ScoreVolume` 分别初始化 FX、EVA、Music。设置浮层的三个滑块独立调节当前播放音量，范围 0–100%。本地暂停保留曲目和采样位置，继续时接着播放。`--mute` 启动时所有通道静音，主动拖动音乐滑块可开启音乐。没有可用输出设备时可继续游戏。
+- `[Audio]` 的 `SpatialRange` 取 1–1024，默认 10，单位为投影瓦片宽度。带位置的 `Effect` 在战术视口内不做距离衰减。超出后以水平越界距离和两倍垂直越界距离的较大值线性衰减，增益低于 5% 即裁切。声像按水平偏移除以视口全宽计算，远侧声道最多降低 `PanLimit`（百分数 0–99，默认 85）。移动镜头会更新在播音效。EVA、音乐与无坐标提示始终保持原声像。
+- 在 `[Event:Building]`、`[Event:Ready]`、`[Event:Ready:<模板>]`、`Funds`、`LowPower`、`BaseUnderAttack` 等提示节内保留 `Sound`，可用 `Side.5..8` 或 `Side.1,3,7..9` 作为键指定另一个声音。两端均含，编号为非负 32 位整数，同节内不得重叠。默认值和覆写必须都是 EVA。先选择模板节，缺少模板节才查全局节，再按观察方的 Side 匹配，未命中使用该节的 `Sound`。
 
 ### 字符串本地化（`--strings` / `--csf`）
 - `--strings <INI>` 读取 UTF-8 `[Strings]` 表；`--csf <PATH>` 读取 RA2/YR 二进制 `.csf` 表；侧栏 `LabelKey` 优先查本地化串，缺失回退 `Label`。
@@ -222,7 +231,7 @@ Sound=TankFire
 - **交互控件与图像**：
   - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。
   - `CounterText` 用 `Value=MatchTime|Counter(名)` 和包含 `{value}` 的 `Format`、`Align=Left|Center|Right`、`VAlign=Top|Center|Bottom`、`TextScale`。可选 `Compare=Counter(名)` 提供 `{other}`，两个计数器都可读且主值小于比较值时使用 `BelowColor`（RGBA）。
-  - `CounterBar`（可选 `Orientation=Horizontal|Vertical`、`Segments`、`ScaleMax`、`Reserve`、`Supply`/`Demand` 或 `Counter`/`Max`、`EndAtGrid`、`TrackFrame`/`SupplyFrame`/`ReserveFrame`/`DemandFrame`/`ArtHeight`/`TileHeight`）、`PanelTabs`、`Minimap`、`Overlay`（支持 `Modal`、`Escape`、`InitiallyOpen`）、`Slider`（`Target=FxVolume|EvaVolume`、`Min`、`Max`、`Step`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`；`HintsOnly=yes` 只显示放置、选目标和操作反馈）。
+  - `CounterBar`（可选 `Orientation=Horizontal|Vertical`、`Segments`、`ScaleMax`、`Reserve`、`Supply`/`Demand` 或 `Counter`/`Max`、`EndAtGrid`、`TrackFrame`/`SupplyFrame`/`ReserveFrame`/`DemandFrame`/`ArtHeight`/`TileHeight`）、`PanelTabs`、`Minimap`、`Overlay`（支持 `Modal`、`Escape`、`InitiallyOpen`）、`Slider`（`Target=FxVolume|EvaVolume|ScoreVolume`、可选 `Label`、`Min`、`Max`、`Step`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`；`HintsOnly=yes` 只显示放置、选目标和操作反馈）。
   - `Minimap` 支持 `DisabledWhen=Condition(名)`。禁用或离线时，`Mask` 在组件外框绘制。可选 `ContentInsets=左,上,右,下` 按逻辑像素缩进在线小地图的绘制和拖动范围，默认四边为 `0`。缩进耗尽内容区时，小地图没有可拖动区域。
   - `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileXInset|TileY|NineSlice|SplitStretchX`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
 
