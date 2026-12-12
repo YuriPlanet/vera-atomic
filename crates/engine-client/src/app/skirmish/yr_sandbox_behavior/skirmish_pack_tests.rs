@@ -789,4 +789,5 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
     );
 }
 
+mod field;
 mod mechanics;

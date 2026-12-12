@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn request(s: &engine_schema::Symbols, caster: EntityId, name: &str) -> Command {
+pub(super) fn request(s: &engine_schema::Symbols, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: PLAYER,
         caster,
