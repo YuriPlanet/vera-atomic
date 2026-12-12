@@ -146,7 +146,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                 let resource = SpriteInstance {
                     entity: Handle(u64::MAX),
                     frame: resource_frame,
-                    position: [0.5, 0.5, 0.01],
+                    position: [0.5, 0.5, 0.0],
                     opacity: 1.0,
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
@@ -156,6 +156,17 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                     depth_offset: 0.0,
                     ignore_fog: false,
                 };
+                if name == "HTNK" && amount == 12 {
+                    let flat = art
+                        .terrain
+                        .tiles
+                        .iter()
+                        .find(|tile| {
+                            tile.ramp.unwrap_or(0) == 0 && tile.width == 60 && tile.height == 30
+                        })
+                        .unwrap();
+                    check_ground(&resource, flat.clone());
+                }
                 // Find real overlap even for sparse first-stage frames.
                 let mut unit = unit.clone();
                 let mut best = 0;
@@ -251,5 +262,62 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                 );
             }
         }
+    }
+}
+
+fn check_ground(resource: &SpriteInstance, tile: engine_render_proto::terrain_art::TileImage) {
+    let mut terrain = TerrainPacket::default();
+    let mut art = TerrainArt {
+        tiles: vec![tile],
+        ..Default::default()
+    };
+    for x in -1..=1 {
+        for y in -1..=1 {
+            terrain.cells.push(engine_render_proto::Cell {
+                x,
+                y,
+                height: 0,
+                blocked: false,
+            });
+            art.cells.push(0);
+        }
+    }
+    let sprites = SpriteScene {
+        instances: vec![resource.clone()],
+    };
+    for (zoom, dy) in [(1., 0.), (0.9244, 0.35), (1.25, -0.25)] {
+        let camera = Camera {
+            center: [0., 15. + dy],
+            zoom,
+            size: [128.; 2],
+        };
+        let draw = |terrain: &TerrainPacket, art: &TerrainArt| {
+            let index = TerrainIndex::with_art(terrain, art).unwrap();
+            let cached = StaticGeometry::with_art(terrain, art, &CacheStats::default()).unwrap();
+            let frame = RenderFramePacket::default();
+            let selected = BTreeSet::new();
+            let geom = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &cached,
+                (&frame, &[], &sprites),
+                &selected,
+                None,
+                &[],
+            );
+            pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geom)).unwrap()
+        };
+        let expected = draw(&TerrainPacket::default(), &TerrainArt::default());
+        let actual = draw(&terrain, &art);
+        let pixels = expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(actual.as_chunks::<4>().0.iter())
+            .filter(|(p, _)| p[..3] != [0; 3])
+            .collect::<Vec<_>>();
+        assert!(pixels.len() > 50);
+        let clipped = pixels.iter().filter(|(a, b)| a != b).count();
+        assert_eq!(clipped, 0, "{zoom} clipped of {}", pixels.len());
     }
 }

@@ -169,6 +169,22 @@ fn calculate(
 }
 
 impl Cache {
+    /// Derive support only from connected TMP faces, never an unrelated cliff.
+    pub(super) fn support_surface(&mut self, item: &mut SpriteInstance, terrain: &TerrainIndex) {
+        if item.frame.support_rows.is_empty()
+            || terrain.depth_mode() != crate::sprite::DepthMode::Art
+        {
+            return;
+        }
+        let x = item.position[0].floor() as i32;
+        let y = item.position[1].floor() as i32;
+        item.depth_offset = if on_slope(terrain, x, y) {
+            self.lift(item, crate::sprite::depth::bottom(item), terrain, x, y)
+        } else {
+            0.0
+        };
+    }
+
     fn lift(
         &mut self,
         item: &SpriteInstance,

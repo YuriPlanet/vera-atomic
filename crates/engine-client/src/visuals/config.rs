@@ -415,7 +415,8 @@ pub struct VisualConfig {
     pub(crate) layers: Vec<Vec<VisualLayer>>,
     pub(crate) delivery_layers: bool,
     stateful_layers: Vec<bool>,
-    pub(crate) resources: Vec<Option<VisualDef>>,
+    pub(crate) resources: Vec<Option<resources::ResourceSet>>,
+    pub(crate) resource_art: Vec<VisualDef>,
     pub(crate) smudge_art: Vec<VisualDef>,
     pub(crate) smudge_catalog: BTreeMap<String, std::ops::Range<usize>>,
     pub(crate) smudge_bindings: Vec<Option<String>>,
@@ -577,7 +578,8 @@ impl VisualConfig {
             .filter(|style| style.matches(cue))
     }
     pub fn resource_definition(&self, resource: u32) -> Option<&VisualDef> {
-        self.resources.get(resource as usize)?.as_ref()
+        let set = self.resources.get(resource as usize)?.as_ref()?;
+        self.resource_art.get(set.index([0, 0], 0))
     }
     pub fn definition(&self, template: u32) -> Option<&VisualDef> {
         self.defs.get(template as usize)?.as_ref()

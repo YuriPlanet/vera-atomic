@@ -79,6 +79,26 @@ pub(in crate::app::session) fn fixture() -> LoadedMap {
 }
 
 #[test]
+fn imported_density_is_one_based_clamped_and_falls_back_only_when_absent() {
+    let text = SCENE.replace("[Retail]", "[Retail]\nDensityLevels=12");
+    let scene = SceneFile::parse("scene.ini", &text).unwrap();
+    for n in 0..12 {
+        let mut map = fixture();
+        map.objects.overlays[0].data = Some(n);
+        map.objects.overlays[1].data = Some(11 - n);
+        let plan = RetailPlan::new(&map, &scene).unwrap();
+        assert_eq!(plan.ore[0].1, i64::from(n) + 1);
+        assert_eq!(plan.gems[0].1, 12 - i64::from(n));
+    }
+    let mut map = fixture();
+    map.objects.overlays[0].data = None;
+    map.objects.overlays[1].data = Some(255);
+    let plan = RetailPlan::new(&map, &scene).unwrap();
+    assert_eq!(plan.ore[0].1, 40);
+    assert_eq!(plan.gems[0].1, 12);
+}
+
+#[test]
 fn typed_records_replace_only_selected_resources_and_replay() {
     let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
     let rules = RuleLayerFile::new("rules.ini".into(), RULES.into());
@@ -245,7 +265,7 @@ fn retail_actual_anytown_preserves_mapped_deposits_and_scenery() {
     let plan = RetailPlan::new(&imported, &scene).unwrap();
     assert_eq!(plan.ore.len(), 305);
     assert_eq!(plan.gems.len(), 165);
-    let expected_ore = plan.ore.clone();
+    let expected_ore: Vec<_> = plan.ore.iter().map(|&(c, _)| c).collect();
     let expected_scenery = plan.objects.len();
     assert_eq!(expected_scenery, 607);
     let walls = imported

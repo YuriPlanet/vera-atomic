@@ -26,8 +26,8 @@ struct Object {
 }
 
 pub(crate) struct RetailPlan {
-    ore: Vec<CellCoord>,
-    gems: Vec<CellCoord>,
+    ore: Vec<(CellCoord, i64)>,
+    gems: Vec<(CellCoord, i64)>,
     objects: Vec<Object>,
     outside_structure_sources: Vec<(String, CellCoord)>,
     wall_stages: Vec<(String, u32)>,
@@ -75,10 +75,16 @@ impl RetailPlan {
                 ))
                 .into());
             }
+            let density = |fallback| {
+                config
+                    .density_levels
+                    .zip(overlay.data)
+                    .map_or(fallback, |(levels, data)| (i64::from(data) + 1).min(levels))
+            };
             if ore_selected {
-                ore.push(overlay.cell);
+                ore.push((overlay.cell, density(config.ore_amount)));
             } else if gem_selected {
-                gems.push(overlay.cell);
+                gems.push((overlay.cell, density(config.gem_amount)));
             }
             if overlay.entity_selected == Some(OverlayEntityKind::Wall) {
                 if !overlay.wall {
@@ -190,8 +196,8 @@ impl RetailPlan {
                 });
             }
         }
-        ore.sort_unstable_by_key(|c| (c.y, c.x));
-        gems.sort_unstable_by_key(|c| (c.y, c.x));
+        ore.sort_unstable_by_key(|(c, _)| (c.y, c.x));
+        gems.sort_unstable_by_key(|(c, _)| (c.y, c.x));
         objects.sort_by_key(|o| (o.cell.y, o.cell.x));
         Ok(Self {
             ore,
@@ -287,17 +293,17 @@ impl RetailPlan {
         };
         initial
             .resources
-            .extend(self.ore.iter().map(|&cell| InitialTileResource {
+            .extend(self.ore.iter().map(|&(cell, amount)| InitialTileResource {
                 cell,
                 resource: ore,
-                amount: config.ore_amount,
+                amount,
             }));
         initial
             .resources
-            .extend(self.gems.iter().map(|&cell| InitialTileResource {
+            .extend(self.gems.iter().map(|&(cell, amount)| InitialTileResource {
                 cell,
                 resource: gems,
-                amount: config.gem_amount,
+                amount,
             }));
         for object in &self.objects {
             let template = compiled.symbols.template(&object.template).ok_or_else(|| {

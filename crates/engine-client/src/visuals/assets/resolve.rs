@@ -132,7 +132,26 @@ impl VisualAssets {
         amount: i64,
         capacity: i64,
     ) -> Result<Option<ResolvedVisual>, VisualError> {
-        let Some(def) = config.resource_definition(resource) else {
+        self.resolve_resource_at(config, resource, amount, capacity, [0, 0], 0)
+    }
+    pub(crate) fn resolve_resource_at(
+        &mut self,
+        config: &VisualConfig,
+        resource: u32,
+        amount: i64,
+        capacity: i64,
+        cell: [i32; 2],
+        ramp: u8,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
+        let Some(set) = config
+            .resources
+            .get(resource as usize)
+            .and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        let index = set.index(cell, ramp);
+        let Some(def) = config.resource_art.get(index) else {
             return Ok(None);
         };
         if amount <= 0 || capacity <= 0 {
@@ -140,7 +159,7 @@ impl VisualAssets {
         }
         let material = self
             .material_by_resource
-            .get(resource as usize)
+            .get(index)
             .and_then(Option::as_ref);
         let Some(material) = material else {
             return Err(error(&def.image, "resource visual was not loaded"));

@@ -260,3 +260,34 @@ fn independent_air_shadow_uses_authored_frame_and_ground_keeps_paired_frame() {
             .is_none()
     );
 }
+
+#[test]
+fn density_and_surface_select_independent_resource_frames() {
+    let rules = compile_ini("r", "[TileResource:Ore]\nCapacity=12\nInterval=1\n").unwrap();
+    let text = "[ResourceVisual:Ore]\nImages=a,b\nSlopeImages=c,d,e,f\nPalette=p\nFrames=12\n";
+    let cfg = VisualConfig::compile("v", text, &rules.rules, &rules.symbols).unwrap();
+    let mut data = BTreeMap::from([("p".into(), vec![0; 768])]);
+    for image in ["a", "b", "c", "d", "e", "f"] {
+        data.insert(image.into(), shp_frames(&[[1, 1]; 12]));
+    }
+    let mut assets = VisualAssets::load(&cfg, &Source(data), AssetLimits::default()).unwrap();
+    let set = cfg.resources[0].as_ref().unwrap();
+    assert_eq!(set.index([1, 2], 0), 0);
+    assert_eq!(set.index([1, 3], 0), 1);
+    for slope in 1..=4 {
+        assert_eq!(set.index([2, 3], slope), 1 + usize::from(slope));
+        for n in 1..=12 {
+            let art = assets
+                .resolve_resource_at(&cfg, 0, n, 12, [2, 3], slope)
+                .unwrap()
+                .unwrap();
+            assert_eq!(art.frame_index, (n - 1) as u32);
+        }
+    }
+    for invalid in [
+        text.replace("e,f", "e"),
+        text.replace("Images=a", "Image=a\nImages=a"),
+    ] {
+        assert!(VisualConfig::compile("v", &invalid, &rules.rules, &rules.symbols).is_err());
+    }
+}

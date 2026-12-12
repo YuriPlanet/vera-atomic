@@ -31,6 +31,7 @@ pub(crate) struct RetailConfig {
     pub neutral_template: String,
     pub ore_resource: String,
     pub gem_resource: String,
+    pub density_levels: Option<i64>,
     pub ore_amount: i64,
     pub gem_amount: i64,
     pub ore_overlays: Vec<String>,
@@ -85,6 +86,10 @@ impl RetailConfig {
             neutral_template: ident(get(fields, "NeutralTemplate")?)?,
             ore_resource: ident(get(fields, "OreResource")?)?,
             gem_resource: ident(get(fields, "GemResource")?)?,
+            density_levels: fields
+                .remove("DensityLevels")
+                .map(|(_, v)| amount(v))
+                .transpose()?,
             ore_amount: amount(get(fields, "OreAmount")?)?,
             gem_amount: amount(get(fields, "GemAmount")?)?,
             ore_overlays: list(get(fields, "OreOverlays")?)?,

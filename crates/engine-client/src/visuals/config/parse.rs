@@ -60,7 +60,7 @@ impl VisualConfig {
                         )
                     })?;
             }
-            for key in ["Palette", "Image", "Images"] {
+            for key in ["Palette", "Image", "Images", "SlopeImages"] {
                 if let Some((line, value)) = entry.fields.get_mut(key)
                     && (value.contains("{ext}") || value.contains("{theater}"))
                 {
@@ -137,6 +137,7 @@ impl VisualConfig {
             layers: vec![Vec::new(); rules.templates().len()],
             delivery_layers: false,
             stateful_layers: vec![false; rules.templates().len()],
+            resource_art: Vec::new(),
             resources: vec![None; rules.tile_resources.len()],
             smudge_art: Vec::new(),
             smudge_catalog: BTreeMap::new(),
@@ -248,8 +249,13 @@ impl VisualConfig {
                         "duplicate or invalid resource",
                     ));
                 }
-                result.resources[id] = Some(super::resources::compile(
-                    fields, source, section, line, name,
+                result.resources[id] = Some(super::resources::compile_set(
+                    fields,
+                    source,
+                    section,
+                    line,
+                    name,
+                    &mut result.resource_art,
                 )?);
             } else if let Some(name) = section.strip_prefix("Illumination:") {
                 let template = symbols

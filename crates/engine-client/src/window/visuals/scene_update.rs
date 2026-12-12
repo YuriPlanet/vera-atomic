@@ -119,11 +119,15 @@ impl SceneVisuals {
                 / i128::from(resource.capacity)
                 + 1) as u8;
             let visual = if let Some((config, assets)) = &mut self.assets {
-                assets.resolve_resource(
+                assets.resolve_resource_at(
                     config,
                     resource.resource,
                     resource.amount,
                     resource.capacity,
+                    [resource.x, resource.y],
+                    terrain
+                        .and_then(|t| t.ramp(resource.x, resource.y))
+                        .unwrap_or(0),
                 )?
             } else {
                 None
@@ -131,7 +135,7 @@ impl SceneVisuals {
             let position = [
                 resource.x as f32 + 0.5,
                 resource.y as f32 + 0.5,
-                f32::from(resource.height) * (13.0 / 32.0) + 0.01,
+                f32::from(resource.height) * (13.0 / 32.0),
             ];
             if let Some(shadow) = visual.as_ref().and_then(|visual| visual.shadow.as_ref()) {
                 self.sprites.instances.push(SpriteInstance {
@@ -148,7 +152,7 @@ impl SceneVisuals {
                     ignore_fog: false,
                 });
             }
-            self.sprites.instances.push(SpriteInstance {
+            let mut sprite = SpriteInstance {
                 entity: Handle(u64::MAX),
                 frame: visual.map_or_else(
                     || self.markers.resource(resource.resource, stage),
@@ -163,7 +167,11 @@ impl SceneVisuals {
                 pick_through: true,
                 depth_offset: 0.0,
                 ignore_fog: false,
-            });
+            };
+            if let Some(index) = terrain {
+                self.depth_support.support_surface(&mut sprite, index);
+            }
+            self.sprites.instances.push(sprite);
         }
         self.animation.index_targets(frame);
         let connected = self

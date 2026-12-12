@@ -14,8 +14,7 @@ const SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var picture: texture_2d<f32>;
-@group(1) @binding(1) var picture_sampler: sampler;
-@group(1) @binding(2) var depth_picture: texture_2d<f32>;
+@group(1) @binding(1) var depth_picture: texture_2d<f32>;
 struct OverlayInput { @location(0) rect: vec4<f32>, @location(1) uv: vec4<f32> };
 struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32, @location(7) @interpolate(flat) vertical: vec3<f32> };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
@@ -62,14 +61,15 @@ struct InstanceInput {
 }
 fn sample_sprite(v: Output) -> Fragment {
     var o: Fragment;
-    o.color = textureSample(picture, picture_sampler, v.uv);
+    // The same texel must own both alpha and depth, including UV ties at fractional zoom.
+    let dims = textureDimensions(depth_picture);
+    let at = clamp(vec2<i32>(v.uv * vec2<f32>(dims)), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+    o.color = textureLoad(picture, at, 0);
     o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
     if (v.fog_kind > 1.5) { o.color = fog_ground(o.color, v.fog_pos); }
     else if (v.fog_kind > 0.0) { o.color = fog_sprite(o.color, v.fog_pos); }
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
-    let dims = textureDimensions(depth_picture);
-    let at = clamp(vec2<i32>(v.uv * vec2<f32>(dims)), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
     var local = textureLoad(depth_picture, at, 0).r;
     if (v.vertical.z > 0.5) {
         let row = v.vertical.x + f32(at.y);
@@ -131,7 +131,6 @@ pub(super) struct Sprites {
     transparent: wgpu::RenderPipeline,
     darken: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
     materials: Materials,
     overlay_cache: Materials,
     buffer: wgpu::Buffer,
@@ -210,12 +209,6 @@ impl Sprites {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -224,14 +217,6 @@ impl Sprites {
                     count: None,
                 },
             ],
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("sprite nearest sampler"),
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            ..Default::default()
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprite layout"),
@@ -335,7 +320,6 @@ impl Sprites {
             transparent: pipeline(false, wgpu::CompareFunction::LessEqual, false, false, false),
             darken: pipeline(false, wgpu::CompareFunction::LessEqual, true, false, false),
             overlay: pipeline(false, wgpu::CompareFunction::Always, false, true, false),
-            sampler,
             materials: Materials::default(),
             overlay_cache: Materials::default(),
             buffer,
@@ -381,7 +365,7 @@ impl Sprites {
                 return Err("sprite texture exceeds device dimension limit".into());
             }
             next.prepare(item, |frame| {
-                Self::material(device, queue, &self.layout, &self.sampler, frame)
+                Self::material(device, queue, &self.layout, frame)
             })
             .map(|_| ())
         });
@@ -427,7 +411,6 @@ impl Sprites {
         let mut instances = Vec::with_capacity(instance_count);
         let references = crate::sprite::depth::References::new(scene);
         let layout = &self.layout;
-        let sampler = &self.sampler;
         let mut material_failure = false;
         self.materials.begin_frame(
             scene
@@ -442,9 +425,8 @@ impl Sprites {
             let prepared = if item.frame.width > max || item.frame.height > max {
                 Err("sprite texture exceeds device dimension limit".into())
             } else {
-                self.materials.prepare(item, |frame| {
-                    Self::material(device, queue, layout, sampler, frame)
-                })
+                self.materials
+                    .prepare(item, |frame| Self::material(device, queue, layout, frame))
             };
             let key = match prepared {
                 Ok(Some(key)) => key,
@@ -559,7 +541,6 @@ impl Sprites {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
-        sampler: &wgpu::Sampler,
         frame: Arc<SpriteFrame>,
     ) -> Material {
         let dimensions = wgpu::Extent3d {
@@ -617,10 +598,6 @@ impl Sprites {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
                     resource: wgpu::BindingResource::TextureView(&depth_view),
                 },
             ],
