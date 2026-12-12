@@ -158,3 +158,20 @@ fn rejects_duplicate_warhead_entries_and_impossible_sequence_lengths() {
     assert!(Vec::<EntityDef>::decode(&mut Decoder::new(&bytes)).is_err());
     assert!(Vec::<CounterId>::decode(&mut Decoder::new(&bytes)).is_err());
 }
+
+#[test]
+fn forged_controllers_and_negative_timing_are_rejected() {
+    let input = "[Locomotor:L]\nMode=Ground\n[Entity:E]\nLocomotor=L\nSubCellSlots=3\n[Ability:A]\nChargeTime=1\n";
+    let base = crate::compile_ini("forged", input).unwrap();
+    for i in 0..5 {
+        let mut t = (*base.rules).clone();
+        match i {
+            0 => t.locomotors[0].mode = None,
+            1 => t.locomotors[0].corner_arc = CornerArc::CellArc,
+            2 => t.entities[0].occupancy = CellOccupancy::NonExclusive,
+            3 => t.abilities[0].charge_time = Some(-1),
+            _ => t.abilities[0].cooldown = Some(-1),
+        }
+        assert!(decode_tables(&super::super::encode::encode(&t)).is_err());
+    }
+}

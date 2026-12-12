@@ -12,6 +12,7 @@ use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod entity;
+mod invariants;
 pub use entity::{EntityDef, RouteCycleDef, RouteCycleSource};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (

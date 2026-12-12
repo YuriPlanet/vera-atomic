@@ -222,36 +222,6 @@ impl Sim {
         self.find_executing_weapon_cast(event.source?, id, stage)
     }
 
-    /// Attach a fee only when the action has an effect, preserving sequence
-    /// barriers and charging preview work to the current topology budget.
-    pub(super) fn attach_ability_debit(
-        &mut self,
-        event: Event,
-        writes: &mut BucketWrites,
-        lanes: &mut [sequence::Lane],
-        debit: PendingWrite,
-        external_gameplay: bool,
-        derived: (usize, usize),
-    ) -> BucketResult<bool> {
-        let has_gameplay = if external_gameplay {
-            true
-        } else {
-            let mut preview = DerivedBudget::new(event.depth, derived.0, derived.1);
-            preview.topology_remaining = self.topology_work_remaining;
-            let result = writes.preview_gameplay_writes(self, &mut preview, Some(debit), false);
-            self.topology_work_remaining = preview.topology_remaining;
-            result?
-        };
-        if has_gameplay {
-            writes.pending.push(debit);
-        } else if let Some(first) = lanes.first_mut() {
-            first.initial_debit = Some(debit);
-        } else {
-            return Ok(false);
-        }
-        Ok(true)
-    }
-
     fn reject_cast_no_effect<const TRACE: bool>(&mut self, cast: CastId, stage: u16) {
         self.reject_ability(AbilityDiagnosticKind::NoEffect);
         if TRACE {

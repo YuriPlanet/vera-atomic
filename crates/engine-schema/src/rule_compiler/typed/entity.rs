@@ -61,8 +61,31 @@ pub struct EntityDef {
 }
 
 impl EntityDef {
+    pub fn controller_error(&self, controller: &LocomotorDef) -> Option<&'static str> {
+        if self.footprint.len() > 1 {
+            return Some("multi-cell Footprint requires a stationary entity");
+        }
+        if self.blueprint
+            && matches!(
+                controller.mode,
+                Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
+            )
+        {
+            return Some("Blueprint requires a ground controller");
+        }
+        if controller.corner_arc != CornerArc::None
+            && (self.occupancy != CellOccupancy::Exclusive
+                || self.sub_cell_slots != SubCellSlots::One)
+        {
+            return Some("CornerArc requires OccupiesCell and conflicts with shared SubCellSlots");
+        }
+        if controller.mode == Some(LocomotorMode::Flight) && !controller.valid_controlled_flight() {
+            return Some("Locomotor is not a controlled Flight profile");
+        }
+        None
+    }
     pub fn permits_controller(&self, controller: &LocomotorDef) -> bool {
-        self.sub_cell_slots == SubCellSlots::One || controller.corner_arc == CornerArc::None
+        self.controller_error(controller).is_none()
     }
     pub(crate) fn invalid_component(
         &self,
@@ -81,20 +104,25 @@ impl EntityDef {
         if self.sub_cell_slots != SubCellSlots::One
             && (self.blueprint
                 || self.footprint.len() > 1
-                || self
-                    .locomotor
-                    .into_iter()
-                    .chain(
-                        self.statuses
-                            .iter()
-                            .filter_map(|id| statuses.get(id.0 as usize)?.override_locomotor),
-                    )
-                    .filter_map(|id| controllers.get(id.0 as usize))
-                    .any(|l| !self.permits_controller(l)))
+                || self.occupancy != CellOccupancy::Exclusive)
         {
             return Some(
-                "shared SubCellSlots conflict with Blueprint, multi-cell Footprint or CornerArc",
+                "shared SubCellSlots require OccupiesCell and a single-cell non-Blueprint footprint",
             );
+        }
+        for l in self
+            .locomotor
+            .into_iter()
+            .chain(
+                self.statuses
+                    .iter()
+                    .filter_map(|id| statuses.get(id.0 as usize)?.override_locomotor),
+            )
+            .filter_map(|id| controllers.get(id.0 as usize))
+        {
+            if let Some(message) = self.controller_error(l) {
+                return Some(message);
+            }
         }
         None
     }

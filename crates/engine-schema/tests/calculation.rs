@@ -90,3 +90,79 @@ fn invalid_calculations_are_diagnostics() {
         .is_err()
     );
 }
+
+#[test]
+fn defaults_are_compared_as_the_destination_type_in_either_order() {
+    for (kind, key, left, right) in [
+        ("Ability", "ChargeTime", "2", "Calc(Add(1,1))"),
+        ("Entity", "Vitality.MaxHP", "2", "Calc(Div(4,2))"),
+        ("Locomotor", "Gravity", "0.5", "Calc(Div(1,2))"),
+        (
+            "Locomotor",
+            "LaunchVelocity",
+            "Vector3(0,0,1)",
+            "Vector3(0,0,Calc(Add(0,1)))",
+        ),
+    ] {
+        let lib = format!(
+            "[Preset:A]\nHostKinds={kind}\nBindings=X\n[PresetBinding:X]\nSelect=Self\nField={key}\nValue={left}\n\
+            [Preset:B]\nHostKinds={kind}\nBindings=Y\n[PresetBinding:Y]\nSelect=Self\nField={key}\nValue={right}\n"
+        );
+        let mode = if kind == "Locomotor" {
+            "Mode=Ballistic\n"
+        } else {
+            ""
+        };
+        let native = format!("[{kind}:Host]\n{mode}{key}={left}\n");
+        let expected = compile_ini("native", &native).unwrap();
+        for order in ["A(),B()", "B(),A()"] {
+            let text = format!("{lib}[{kind}:Host]\n{mode}@Preset={order}\n");
+            assert_eq!(
+                compile_ini("defaults", &text).unwrap().rules,
+                expected.rules
+            );
+            let conflict = text.replace(right, "Calc(Add(2,1))");
+            assert!(compile_ini("conflict", &conflict).is_err());
+            assert_eq!(
+                compile_ini("override", &format!("{conflict}{key}={left}\n"))
+                    .unwrap()
+                    .rules,
+                expected.rules
+            );
+        }
+    }
+}
+
+#[test]
+fn calculated_negative_timing_is_rejected_at_the_same_boundary_as_a_literal() {
+    for key in ["ChargeTime", "Cooldown"] {
+        let lib = format!(
+            "[Preset:Time]\nHostKinds=Ability\nBindings=T\n[PresetBinding:T]\nSelect=Self\nField={key}\nValue=Calc(Neg(1))\n"
+        );
+        let host = "[Ability:Host]\n@Preset=Time()\n";
+        let pack = compile_preset_library(&[IniLayer {
+            name: "pack",
+            text: &lib,
+        }])
+        .unwrap();
+        let pack = read_preset_pack(&export_preset_pack(&pack).unwrap()).unwrap();
+        for result in [
+            compile_ini("negative", &format!("[Ability:Host]\n{key}=-1\n")),
+            compile_ini("calc", &format!("{lib}{host}")),
+            compile_with_preset_packs(
+                &[pack],
+                &[IniLayer {
+                    name: "x",
+                    text: host,
+                }],
+            ),
+        ] {
+            assert!(
+                result
+                    .unwrap_err()
+                    .iter()
+                    .any(|d| d.message.contains(&format!("{key} cannot be negative")))
+            );
+        }
+    }
+}

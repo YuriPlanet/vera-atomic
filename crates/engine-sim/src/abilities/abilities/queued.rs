@@ -8,45 +8,50 @@ impl Sim {
         self.operation_store.casts.get(operation).map(|s| s.id)
     }
 
+    pub(crate) fn validate_queued_executor(
+        &self,
+        caster: SlotHandle,
+        ability: AbilityId,
+    ) -> Result<(), AbilityDiagnosticKind> {
+        if !self.is_spatial(caster) {
+            return Err(AbilityDiagnosticKind::InvalidCaster);
+        }
+        if self.rules.abilities[ability.0 as usize]
+            .search_area
+            .is_some()
+            && self.operation_store.casts.has_ability(caster, ability)
+        {
+            return Err(AbilityDiagnosticKind::Busy);
+        }
+        if self.ability_cooldown_due(caster, ability).is_some() {
+            return Err(AbilityDiagnosticKind::Cooldown);
+        }
+        Ok(())
+    }
+
     pub(crate) fn start_queued_cast(
         &mut self,
         caster: SlotHandle,
         operation: OperationHandle,
-        lane: crate::production::LaneHandle,
-        order: ProductionOrderId,
-    ) -> Result<CastId, AbilityDiagnosticKind> {
-        let record = *self.operation_store.record(operation);
-        let house = record.initiator_house;
-        let ability = record.ability;
-        if !self.is_spatial(caster) || self.owner_slot(caster) != Some(house) {
+    ) -> Result<(), AbilityDiagnosticKind> {
+        let record = self.operation_store.record(operation);
+        if self.owner_slot(caster) != Some(record.initiator_house) {
             return Err(AbilityDiagnosticKind::InvalidCaster);
         }
         if self.operation_store.casts.get(operation).is_some() {
             return Err(AbilityDiagnosticKind::Busy);
         }
-        let targeted = self.rules.abilities[ability.0 as usize]
-            .search_area
-            .is_some();
-        if targeted && self.operation_store.casts.has_ability(caster, ability) {
-            return Err(AbilityDiagnosticKind::Busy);
+        self.validate_queued_executor(caster, record.ability)?;
+        self.mount_operation_cast(caster, operation, true)?;
+        let record = self.operation_store.record_mut(operation);
+        record.charge_complete = true;
+        let queue = record.queue.as_mut().expect("queued operation");
+        if queue.factory.is_some() {
+            queue.factory = Some(caster);
         }
-        if (targeted || record.trigger.weapon().is_none())
-            && self.ability_cooldown_due(caster, ability).is_some()
-        {
-            return Err(AbilityDiagnosticKind::Cooldown);
-        }
-        if self.abilities.exhausted {
-            return Err(AbilityDiagnosticKind::IdExhausted);
-        }
-        debug_assert!(
-            record
-                .queue
-                .is_some_and(|q| q.lane == lane && q.id == order)
-        );
-        self.operation_store.record_mut(operation).charge_complete = true;
-        let id = self.mount_operation_cast(caster, operation, true)?;
+        queue.phase = crate::operation_store::QueuePhase::Casting;
         self.set_cast_ready(operation, self.frame);
-        Ok(id)
+        Ok(())
     }
 
     pub(crate) fn cancel_queued_cast(&mut self, operation: OperationHandle) {
@@ -101,15 +106,6 @@ impl Sim {
             .is_some_and(|s| s.executing)
     }
 
-    pub(crate) fn queued_cast_available(&self, caster: SlotHandle, ability: AbilityId) -> bool {
-        self.is_spatial(caster)
-            && self.ability_cooldown_due(caster, ability).is_none()
-            && (self.rules.abilities[ability.0 as usize]
-                .search_area
-                .is_none()
-                || !self.operation_store.casts.has_ability(caster, ability))
-    }
-
     pub(crate) fn complete_queued_birth_before_notify(&mut self, caster: SlotHandle, cast: CastId) {
         let Some(operation) = self.operation_store.casts.find(caster, cast) else {
             return;
@@ -117,11 +113,9 @@ impl Sim {
         let Some(queued) = self.operation_store.record(operation).queue else {
             return;
         };
-        if self.operation_store.record(operation).burst_remaining > 1 {
-            return;
-        }
-        if self.finish_queued_cast(queued.lane, queued.id, caster, true, false) {
-            self.note_queued_product_completed();
+        self.note_queued_product_completed();
+        if self.operation_store.record(operation).burst_remaining == 1 {
+            self.finish_queued_cast(queued.lane, queued.id, caster, true, false);
         }
     }
 }

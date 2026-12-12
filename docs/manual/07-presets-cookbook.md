@@ -1,10 +1,12 @@
 # 07 · 预设与纯 INI 机制配方
 
-> 适用于 Rules V46 / State Hash V59 / Replay V59 / `.vrules` V3。
+> 适用于 Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3。
 
 引擎内置少量基础示范预设；Mod 作者也可用纯 INI 定义和调用自己的预设。预设在编译时展开成普通原子规则，不要求玩家编写源码。
 
 ## 1. 自定义预设与跨节挂载
+
+同一字段的多个默认值按目标类型比较。例如整数时长 `Calc(Add(1,1))` 与 `2` 相等，负数时长在编译时拒绝。原生显式字段优先。参见[默认值与规则包回归](../../crates/engine-schema/tests/calculation.rs)。
 
 以下原稿由 [跨节编译测试](../../crates/engine-schema/tests/preset_cross_section.rs)直接编译，属于**静态编译验收**：
 

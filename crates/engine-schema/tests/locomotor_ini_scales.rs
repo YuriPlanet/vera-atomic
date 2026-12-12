@@ -15,7 +15,7 @@ fn compile(
 
 #[test]
 fn speed_and_min_speed_convert_after_fixed_parsing() {
-    for mode in ["Ground", "Teleport", "Flight", "Ballistic"] {
+    for mode in ["Ground", "Flight", "Ballistic"] {
         let rules = compile(mode, "Speed=25").unwrap().rules;
         assert_eq!(rules.locomotors[0].speed, Some(25_i64 << 26), "{mode}");
         assert_eq!(
@@ -92,7 +92,10 @@ fn speed_and_min_speed_convert_after_fixed_parsing() {
 
 #[test]
 fn ground_turn_rate_accepts_fractional_values_and_preserves_default() {
-    for mode in ["Ground", "Teleport"] {
+    assert!(compile("Teleport", "TurnRate=128").is_err());
+    assert!(compile("Teleport", "Speed=6").is_err());
+    {
+        let mode = "Ground";
         for (value, expected) in [
             ("0", 0),
             ("0.00390625", 1),
@@ -132,5 +135,25 @@ fn vector_turn_rate_keeps_its_existing_fractional_unit() {
             1_i64 << 29
         );
         assert!(compile(mode, "TurnRate=1.01").is_err());
+    }
+}
+
+#[test]
+fn controller_capabilities_are_checked_for_base_and_mounted_statuses() {
+    assert!(compile_ini("mode", "[Locomotor:L]\nSpeed=6\n").is_err());
+    assert!(compile_ini("no_lease", "[Entity:E]\nOccupiesCell=no\nSubCellSlots=3\n").is_err());
+    for (profile, fields) in [
+        ("Mode=Ground\nCornerArc=CellArc", "OccupiesCell=no"),
+        ("Mode=Ground\nCornerArc=CellArc", "SubCellSlots=3"),
+        ("Mode=Ground", "Footprint=Rect(2,2)"),
+        ("Mode=Flight\nArc.Height=1\nArc.Frames=4", ""),
+        ("Mode=Flight\nScatter=1", ""),
+    ] {
+        let lib = format!("[Locomotor:L]\n{profile}\n");
+        assert!(compile_ini("free", &lib).is_ok());
+        for mount in ["Locomotor=L", "Statuses=S\n[Status:S]\nOverrideLocomotor=L"] {
+            let ini = format!("{lib}[Entity:E]\n{fields}\n{mount}\n");
+            assert!(compile_ini("mounted", &ini).is_err(), "{ini}");
+        }
     }
 }

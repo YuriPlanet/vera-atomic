@@ -421,7 +421,7 @@ fn same_frame_nonexclusive_arrivals_use_shared_phase_prestate() {
 fn switching_a_live_straight_route_to_teleport_respects_new_block() {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=16\n[Locomotor:Warp]\nMode=Teleport\nSpeed=100\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=16\n[Locomotor:Warp]\nMode=Teleport\n\
 [Status:WarpMode]\nOverrideLocomotor=Warp\n\
 [Entity:Unit]\nLocomotor=Drive\nCounters=Switch\nEvents=ChangeMode\n\
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
@@ -640,7 +640,7 @@ fn strict_corner_side_does_not_block_teleport_or_explicit_link() {
         };
         let ini = format!(
             "[Tag:Blocked]\n[Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n{topology}\
-[Locomotor:Move]\nMode={mode}\nSpeed=100\n[Entity:Unit]\nLocomotor=Move\n[Entity:Gate]\nOccupiesCell=no\nTags=Blocked\n"
+[Locomotor:Move]\nMode={mode}\n[Entity:Unit]\nLocomotor=Move\n[Entity:Gate]\nOccupiesCell=no\nTags=Blocked\n"
         );
         let compiled = compile_ini("passage-discrete.ini", &ini).unwrap();
         let terrain = TerrainCell {

@@ -224,50 +224,27 @@ impl Sim {
                     if let Some(lane) = group.lanes.first() {
                         budget.reserve(lane.rule)?;
                     }
-                    let accepted = if let Some(operation) = weapon_operation {
-                        let can_pay = self.weapon_cast_can_pay(operation);
-                        let debit = group.pending_cast_debit;
-                        let has_gameplay = ground_impact
-                            || writes.preview_gameplay_writes(
-                                self,
-                                &mut budget,
-                                if can_pay { debit } else { None },
-                                true,
-                            )?;
-                        if has_gameplay {
-                            if debit.is_some()
-                                && !can_pay
-                                && self.wait_weapon_cast_payment(operation)
-                            {
-                                writes.pending.clear();
+                    let accepted = if direct_weapon
+                        || weapon_operation.is_some()
+                        || group.pending_cast_debit.is_some()
+                    {
+                        match self.stage_operation_payment(
+                            &mut writes,
+                            &mut budget,
+                            group.pending_cast_debit,
+                            weapon_operation,
+                            ground_impact,
+                        )? {
+                            operation::Settlement::Effective => {
+                                group.pending_cast_debit = None;
+                                true
+                            }
+                            operation::Settlement::Empty => false,
+                            operation::Settlement::WaitingForFunds => {
                                 group.lanes.clear();
                                 return Ok(false);
                             }
-                            if let Some(debit) = debit {
-                                writes.pending.push(debit);
-                                group.pending_cast_debit = None;
-                            }
-                        } else {
-                            writes.pending.clear();
                         }
-                        has_gameplay
-                    } else if let Some(debit) = group.pending_cast_debit {
-                        let has_gameplay = ground_impact
-                            || writes.preview_gameplay_writes(
-                                self,
-                                &mut budget,
-                                Some(debit),
-                                false,
-                            )?;
-                        if has_gameplay {
-                            writes.pending.push(debit);
-                            group.pending_cast_debit = None;
-                        } else {
-                            // The stage may be effective only when the fee is
-                            // omitted (for example, an unaffordable enqueue).
-                            writes.pending.clear();
-                        }
-                        has_gameplay
                     } else {
                         true
                     };

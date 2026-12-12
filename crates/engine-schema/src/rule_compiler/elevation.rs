@@ -6,6 +6,7 @@
 use super::parse::{Fixed, Index, Parse, Reader, call};
 use super::typed::ElevationModelDef;
 
+#[derive(PartialEq)]
 struct Entry(i32, i64);
 
 impl Parse for Entry {

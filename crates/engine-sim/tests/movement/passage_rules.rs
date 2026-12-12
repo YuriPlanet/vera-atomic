@@ -233,13 +233,13 @@ fn newly_matching_block_stops_nonexclusive_teleport_and_ground_motion() {
             } else {
                 ""
             };
-            let (mover_events, release) = if mode == "Teleport" {
-                ("Events=Hold,Release\n", true)
+            let (mover_events, release, speed) = if mode == "Teleport" {
+                ("Events=Hold,Release\n", true, "")
             } else {
-                ("", false)
+                ("", false, "Speed=25\n")
             };
             let ini = format!(
-                "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n[Locomotor:Move]\nMode={mode}\nSpeed=25\n[Status:Hold]\nModifiers=MoveSpeed(0)\n[Entity:Mover]\nOccupiesCell=no\nLocomotor=Move\nCounters=Switch\n{mover_events}[Entity:Gate]\n{gate_occupancy}Counters=Switch\nEvents=Close\n[Event:Hold]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Hold)\n[Event:Release]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Hold)\n[Event:Close]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Blocked,true)\n"
+                "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Pathfinding]\nBlockedGoal=Fail\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n[Locomotor:Move]\nMode={mode}\n{speed}[Status:Hold]\nModifiers=MoveSpeed(0)\n[Entity:Mover]\nOccupiesCell=no\nLocomotor=Move\nCounters=Switch\n{mover_events}[Entity:Gate]\n{gate_occupancy}Counters=Switch\nEvents=Close\n[Event:Hold]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Hold)\n[Event:Release]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Hold)\n[Event:Close]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Blocked,true)\n"
             );
             let compiled = compile_ini("entry-block.ini", &ini).unwrap();
             let switch = compiled.symbols.counter("Switch").unwrap();

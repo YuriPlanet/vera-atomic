@@ -65,26 +65,17 @@ impl Sim {
                 .take()
                 .expect("validated production lane");
             self.unschedule_production_lane(&lane);
-            let candidates: Vec<_> = match lane.key {
-                QueueKey::Entity(..) => (0..lane.orders.len())
-                    .map(|index| (index, lane.factory))
-                    .collect(),
-                QueueKey::House(_, manager) => {
-                    let def = &self.rules.queue_managers[manager.0 as usize];
-                    let concurrency = usize::from(def.concurrency);
-                    self.house_assignments(&lane, concurrency)
-                }
-            };
-            let Some((order_index, order, due, factory)) = candidates
+            let candidates = self.lane_assignments(&lane);
+            let Some((order, due, factory)) = candidates
                 .into_iter()
                 .filter_map(|(index, factory)| {
                     let order = lane.orders[index];
                     let due = order
                         .due(&self.operation_store)
                         .filter(|&due| due <= self.frame)?;
-                    Some((index, order, due, factory))
+                    Some((order, due, factory))
                 })
-                .min_by_key(|(_, order, due, _)| (*due, order.queue(&self.operation_store).id))
+                .min_by_key(|(order, due, _)| (*due, order.queue(&self.operation_store).id))
             else {
                 self.reschedule_next(lane);
                 continue;
@@ -97,128 +88,36 @@ impl Sim {
             }
             lane.factory = factory;
             let record = *self.operation_store.record(order);
-            let def = &self.rules.abilities[record.ability.0 as usize];
-            let use_cast = record.trigger.weapon().is_some()
-                || def.produce_entity.is_none()
-                || !def.cast_steps.is_empty()
-                || !def.effects.is_empty()
-                || def.cooldown.is_some()
-                || def.cost_mode() == Some(CostMode::PayOnCast)
-                || def
-                    .produce_entity
-                    .and_then(|id| self.rules.templates()[id.0 as usize].locomotor)
-                    .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                    .is_some_and(|locomotor| {
-                        locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
-                    });
-            if use_cast {
-                let factory = if let Some(weapon) = record.trigger.weapon() {
-                    Some(weapon.shooter)
-                } else if let QueueKey::House(house, manager) = lane.key {
-                    self.production.house_factories.choose_cast(
-                        self,
-                        house,
-                        manager,
-                        record.ability,
-                        factory,
-                        &lane,
-                    )
-                } else {
-                    Some(factory)
-                };
-                let Some(factory) = factory else {
-                    self.operation_store
-                        .record_mut(order)
-                        .queue
-                        .as_mut()
-                        .expect("queued operation")
-                        .retry_due = Some(self.frame.saturating_add(1));
-                    self.production.diagnostics.push(ProductionDiagnostic {
-                        kind: ProductionDiagnosticKind::CastUnavailable,
-                    });
-                    self.reschedule_next(lane);
-                    continue;
-                };
-                lane.factory = factory;
-                let order_id = order.queue(&self.operation_store).id;
-                match self.start_queued_cast(factory, order, lane.handle, order_id) {
-                    Ok(_) => {
-                        let queue = self
-                            .operation_store
-                            .record_mut(order)
-                            .queue
-                            .as_mut()
-                            .expect("queued operation");
-                        if queue.factory.is_some() {
-                            queue.factory = Some(factory);
-                        }
-                        queue.casting = true;
-                        queue.retry_due = None;
-                    }
-                    Err(_) => {
-                        self.operation_store
-                            .record_mut(order)
-                            .queue
-                            .as_mut()
-                            .expect("queued operation")
-                            .retry_due = Some(self.frame.saturating_add(1));
-                        self.production.diagnostics.push(ProductionDiagnostic {
-                            kind: ProductionDiagnosticKind::CastUnavailable,
-                        });
-                    }
-                }
-                self.reschedule_next(lane);
-                continue;
-            }
-            let plan = self.plan_ability_birth(
-                factory,
-                record.initiator_house,
-                record.ability,
-                None,
-                record.trigger,
-            );
-            if plan.is_err() {
-                self.schedule_production_lane(&lane);
-                self.production.lanes[index] = Some(lane);
-                break;
-            }
-            if let Some(plan) = plan
-                .ok()
-                .flatten()
-                .filter(|_| self.registry.can_allocate() && self.entities.available() > 0)
-            {
-                let child = self.commit_operation_product(
-                    factory,
-                    record.initiator_house,
+            let factory = if let Some(weapon) = record.trigger.weapon() {
+                Some(weapon.shooter)
+            } else if let QueueKey::House(house, manager) = lane.key {
+                self.production.house_factories.choose_cast(
+                    self,
+                    house,
+                    manager,
                     record.ability,
-                    &plan,
-                    None,
-                );
-                lane.orders.remove(order_index);
-                self.release_production_capacity(record.initiator_house, 1);
-                self.release_queue_owner(order);
-                self.production.work.produced += 1;
-                self.reschedule_next(lane);
-                self.notify_ability_birth::<TRACE>(
-                    ProducedNotice::new(
-                        factory,
-                        child,
-                        record.initiator_house,
-                        record.ability,
-                        record.trigger.weapon().is_none(),
-                    ),
-                    derived,
-                    fused,
-                );
+                    factory,
+                    &lane,
+                )
+            } else {
+                Some(factory)
+            };
+            if let Some(caster) =
+                factory.filter(|&caster| self.start_queued_cast(caster, order).is_ok())
+            {
+                lane.factory = caster;
             } else {
                 self.operation_store
                     .record_mut(order)
                     .queue
                     .as_mut()
                     .expect("queued operation")
-                    .retry_due = Some(self.frame.saturating_add(1));
-                self.reschedule_next(lane);
+                    .phase = QueuePhase::AwaitExecutor(self.frame.saturating_add(1));
+                self.production.diagnostics.push(ProductionDiagnostic {
+                    kind: ProductionDiagnosticKind::CastUnavailable,
+                });
             }
+            self.reschedule_next(lane);
         }
     }
     pub(super) fn notify_produced<const TRACE: bool>(

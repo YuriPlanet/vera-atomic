@@ -80,10 +80,7 @@ impl Sim {
         let (key, used, capacity) = self.production_slots(factory, ability)?;
         let charge = u64::try_from(def.charge_time.unwrap_or(0)).ok()?;
         self.frame.checked_add(charge)?;
-        let admission_cost = crate::operation_store::OperationRecord::upfront_cost(
-            def.cost(),
-            def.cost_mode().unwrap_or(CostMode::Prepay),
-        );
+        let admission_cost = crate::operation_store::OperationRecord::upfront_cost(def.payment);
         let payer = self.resolve_operation_payer(factory, initiator_house, def.cost())?;
         (used < capacity).then_some(ProductionCandidate {
             initiator_house,
@@ -165,8 +162,7 @@ impl Sim {
         self.operation_store.record_mut(operation).queue = Some(QueueOperation {
             id,
             factory: candidate.trigger.weapon().is_none().then_some(factory),
-            casting: false,
-            retry_due: None,
+            phase: QueuePhase::Charging,
             lane: handle,
         });
         if self.production.lanes.len() <= index {

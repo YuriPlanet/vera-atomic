@@ -82,32 +82,12 @@ impl Sim {
             return;
         }
         self.unschedule_production_lane(&lane);
-        let manager = self.rules.abilities
-            [self.operation_store.record(lane.orders[position]).ability.0 as usize]
-            .queue_manager
-            .expect("validated queue");
-        let def = &self.rules.queue_managers[manager.0 as usize];
-        let concurrency = usize::from(def.concurrency);
-        let factory = match lane.key {
-            QueueKey::Entity(..) if position < concurrency && self.is_spatial(lane.factory) => {
-                Some(lane.factory)
-            }
-            QueueKey::Entity(..) => None,
-            QueueKey::House(..) => self
-                .house_assignments(&lane, concurrency)
-                .into_iter()
-                .find(|(i, _)| *i == position)
-                .map(|(_, factory)| factory),
-        };
-        let rate = factory.map_or(0, |factory| {
-            self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
-        });
         let order = lane.orders[position];
         let record = self.operation_store.record_mut(order);
-        record.set_held_and_rate(self.frame, held, rate);
+        record.held = held;
         let queue = record.queue.expect("queued operation");
         self.reschedule_next(lane);
-        if queue.casting {
+        if queue.casting() {
             self.hold_queued_cast(order, held);
         }
     }

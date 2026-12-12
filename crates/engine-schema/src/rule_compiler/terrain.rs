@@ -108,6 +108,7 @@ impl Parse for SurfaceMask {
     }
 }
 
+#[derive(PartialEq)]
 pub(super) struct LandSpeeds(pub [i64; 9]);
 impl Parse for LandSpeeds {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {

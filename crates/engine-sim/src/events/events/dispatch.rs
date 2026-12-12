@@ -5,39 +5,12 @@
 
 use super::*;
 
-impl Sim {
-    /// `Ok(false)` is an empty ground effect; `Err` is a rejected bucket.
-    pub(crate) fn dispatch_ground_weapon_result<const TRACE: bool>(
-        &mut self,
-        shooter: SlotHandle,
-        cell: CellCoord,
-        ability: AbilityId,
-        firepower: i64,
-        frame_derived: &mut usize,
-        fused: &mut bool,
-    ) -> Result<bool, ()> {
-        let Some(house) = self.owner_slot(shooter) else {
-            return Err(());
-        };
-        let event = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(shooter),
-            source: Some(shooter),
-            caster_house: Some(house),
-            target: None,
-            target_cell: Some(cell),
-            depth: 0,
-            sequence_parent: None,
-        };
-        self.dispatch_ability_effects_result::<TRACE>(
-            ability,
-            event,
-            firepower,
-            frame_derived,
-            fused,
-        )
-    }
+enum DirectEffects {
+    Shot { firepower: i64 },
+    Eject,
+}
 
+impl Sim {
     pub(crate) fn drain<const TRACE: bool>(
         &mut self,
         root: Event,
@@ -102,8 +75,7 @@ impl Sim {
         let accepted = self.dispatch_ability_effect_list::<TRACE>(
             ability,
             event,
-            Some(firepower),
-            false,
+            DirectEffects::Shot { firepower },
             frame_derived,
             frame_fused,
         );
@@ -128,8 +100,7 @@ impl Sim {
         self.dispatch_ability_effect_list::<TRACE>(
             ability,
             event,
-            None,
-            true,
+            DirectEffects::Eject,
             frame_derived,
             frame_fused,
         )
@@ -139,8 +110,7 @@ impl Sim {
         &mut self,
         ability: AbilityId,
         event: Event,
-        firepower: Option<i64>,
-        eject: bool,
+        effects: DirectEffects,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> bool {
@@ -159,10 +129,9 @@ impl Sim {
         let mut chain = ChainProgress::default();
         let origin = EffectOrigin::Ability(ability, source);
         let def = &self.rules.abilities[ability.0 as usize];
-        let requested = if eject {
-            &def.eject_effect
-        } else {
-            &def.effects
+        let (requested, firepower) = match effects {
+            DirectEffects::Shot { firepower } => (&def.effects, Some(firepower)),
+            DirectEffects::Eject => (&def.eject_effect, None),
         };
         let result = self
             .collect_effect_list(
@@ -174,56 +143,57 @@ impl Sim {
                 &mut budget.effects,
             )
             .and_then(|()| self.collect_leaves(event, &mut writes, &mut budget));
-        let ground = !eject && event.target.is_none() && event.target_cell.is_some();
-        let ground_impact = ground && result.is_ok() && budget.ground_impact;
+        let ground_impact =
+            event.target.is_none() && event.target_cell.is_some() && budget.ground_impact;
         self.save_write_budget(budget);
-        let mut no_effect = false;
         let accepted = result.and_then(|()| {
-            if !eject && let Some(cost) = self.rules.abilities[ability.0 as usize].cost() {
-                let Some(payer) = self.resolve_ability_payer(source, ability) else {
-                    no_effect = true;
-                    return Ok(false);
+            let settlement = if let DirectEffects::Shot { .. } = effects {
+                let debit = if let Some(cost) = self.rules.abilities[ability.0 as usize].cost() {
+                    let Some(payer) = self.resolve_ability_payer(source, ability) else {
+                        return Ok(false);
+                    };
+                    Some(PendingWrite::ability_debit(
+                        event,
+                        origin,
+                        payer.target(),
+                        cost.counter,
+                        cost.amount,
+                    ))
+                } else {
+                    None
                 };
-                let debit = PendingWrite::ability_debit(
-                    event,
-                    origin,
-                    payer.target(),
-                    cost.counter,
-                    cost.amount,
-                );
-                if !self.attach_ability_debit(
-                    event,
+                let result = self.settle_operation_root(
+                    operation::PaymentContext {
+                        event,
+                        debit,
+                        operation: None,
+                        external_gameplay: ground_impact,
+                    },
                     &mut writes,
                     &mut lanes,
-                    debit,
-                    ground_impact,
                     (chain.status.derived, *frame_derived),
-                )? {
-                    no_effect = true;
+                )?;
+                if result == operation::Settlement::Empty && lanes.is_empty() {
                     return Ok(false);
                 }
-            }
-            self.commit_bucket::<TRACE>(
+                Some(result)
+            } else {
+                None
+            };
+            let committed = self.commit_bucket::<TRACE>(
                 EventContext { event, firepower },
                 &mut writes,
                 lanes,
                 &mut queue,
                 &mut chain,
                 frame_derived,
-            )
+            )?;
+            Ok(settlement.map_or(committed, |s| s == operation::Settlement::Effective))
         });
-        let weapon_committed = ground_impact || !writes.pending.is_empty();
         writes.clear();
         self.event_writes = writes;
         let immediate = match accepted {
-            Ok(committed) if !no_effect => {
-                if eject {
-                    committed
-                } else {
-                    weapon_committed
-                }
-            }
-            Ok(_) => false,
+            Ok(value) => value,
             Err(error) => {
                 self.fail_bucket::<TRACE>(error, &mut chain, frame_fused);
                 self.chain = queue;

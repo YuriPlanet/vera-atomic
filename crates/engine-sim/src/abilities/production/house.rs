@@ -160,35 +160,47 @@ impl HouseFactories {
             .filter_map(|operation| {
                 let queue = operation.queue(&sim.operation_store);
                 queue
-                    .casting
+                    .casting()
                     .then_some(operation.executor(&sim.operation_store))
             })
             .collect();
         occupied.sort_unstable();
         occupied.dedup();
-        let available = |candidate| {
-            self.eligible(sim, house, manager, ability, candidate)
-                && occupied.binary_search(&candidate).is_err()
-                && sim.queued_cast_available(candidate, ability)
-        };
-        if available(preferred) {
-            return Some(preferred);
+        // Concurrency belongs to the lane. Prefer independent executors,
+        // then reuse an eligible one without scanning the house a second time.
+        let mut shared = None;
+        for candidate in std::iter::once(preferred)
+            .chain(self.candidates(house, ability).filter(|&x| x != preferred))
+        {
+            if !self.eligible(sim, house, manager, ability, candidate)
+                || sim.validate_queued_executor(candidate, ability).is_err()
+            {
+                continue;
+            }
+            if occupied.binary_search(&candidate).is_err() {
+                return Some(candidate);
+            }
+            shared.get_or_insert(candidate);
         }
-        self.candidates(house, ability)
-            .find(|&candidate| available(candidate))
+        shared
     }
 }
 
 impl Sim {
     /// Assign concurrency slots in queue order, skipping orders whose required
     /// ability has no eligible factory. The order retains its own preference.
-    pub(super) fn house_assignments(
-        &self,
-        lane: &Lane,
-        concurrency: usize,
-    ) -> Vec<(usize, SlotHandle)> {
-        let QueueKey::House(house, manager) = lane.key else {
-            return Vec::new();
+    pub(super) fn lane_assignments(&self, lane: &Lane) -> Vec<(usize, SlotHandle)> {
+        let manager = match lane.key {
+            QueueKey::Entity(_, id) | QueueKey::House(_, id) => id,
+        };
+        let concurrency = usize::from(self.rules.queue_managers[manager.0 as usize].concurrency);
+        let QueueKey::House(house, _) = lane.key else {
+            if !self.is_spatial(lane.factory) {
+                return Vec::new();
+            }
+            return (0..lane.orders.len().min(concurrency))
+                .map(|i| (i, lane.factory))
+                .collect();
         };
         lane.orders
             .iter()
@@ -212,7 +224,7 @@ impl Sim {
                     )
                     .filter(|&factory| {
                         let queue = order.queue(&self.operation_store);
-                        !queue.casting || factory == order.executor(&self.operation_store)
+                        !queue.casting() || factory == order.executor(&self.operation_store)
                     })
                     .map(|factory| (index, factory))
             })

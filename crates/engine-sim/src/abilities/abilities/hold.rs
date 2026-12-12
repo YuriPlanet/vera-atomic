@@ -37,38 +37,20 @@ impl Sim {
         };
         let caster = session.caster;
         let record = *self.operation_store.record(operation);
-        let queued = record.queue.is_some();
-        if !queued && record.held == held {
-            return;
-        }
-        let rate = if held
-            || record.waiting_for_funds
-            || !self.is_spatial(caster)
-            || self.targeted_ability_disabled(caster, record.ability)
-        {
-            0
-        } else {
-            let kind = if queued {
-                engine_schema::ModifierKind::BuildSpeed
+        let rate =
+            if !self.is_spatial(caster) || self.targeted_ability_disabled(caster, record.ability) {
+                0
             } else {
-                engine_schema::ModifierKind::RechargeSpeed
+                self.combined_modifier(caster, record.charge_modifier())
             };
-            self.combined_modifier(caster, kind)
-        };
         if held {
             self.remove_cast_ready(operation);
             self.remove_charge(operation);
         }
-        if !queued || record.trigger.weapon().is_some() {
-            let record = self.operation_store.record_mut(operation);
-            if !queued {
-                record.set_held_and_rate(self.frame, held, rate);
-            } else if let Some(clock) = record.clock.as_mut() {
-                clock.change_rate(self.frame, rate);
-            }
-            if held {
-                record.charge_due = None;
-            }
+        let record = self.operation_store.record_mut(operation);
+        record.set_held_and_rate(self.frame, held, rate);
+        if held {
+            record.charge_due = None;
         }
         if !held {
             self.resume_cast(operation);

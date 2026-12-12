@@ -199,7 +199,9 @@ impl Sim {
                 continue;
             };
             let after = self.entities.statuses.locomotor(entity);
-            let previous = before.unwrap_or_else(|()| {
+            let resolved_before = self.effective_locomotor_for_override(entity, before);
+            let resolved_after = self.effective_locomotor_for_override(entity, after);
+            let previous = resolved_before.unwrap_or_else(|()| {
                 self.entities
                     .statuses
                     .locomotor_conflict_before
@@ -211,7 +213,7 @@ impl Sim {
                 self.entities.statuses.mark_locomotor_dirty(entity, before);
                 continue;
             }
-            match (before, after) {
+            match (resolved_before, resolved_after) {
                 (Ok(previous), Err(())) => {
                     self.entities
                         .statuses

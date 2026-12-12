@@ -29,10 +29,10 @@ pub use view::ProductionOperationView;
 
 use super::*;
 use crate::operation_store::{
-    OperationHandle, OperationStore, PayerAccount, QueueOperation, TriggerContext,
+    OperationHandle, OperationStore, PayerAccount, QueueOperation, QueuePhase, TriggerContext,
 };
 use crate::slot_deadline::SlotDeadlineHeap;
-use engine_schema::{AbilityCost, AbilityId, CostMode, QueueManagerId, TriggerMode};
+use engine_schema::{AbilityCost, AbilityId, QueueManagerId, TriggerMode};
 use std::collections::VecDeque;
 
 /// Monotonic simulation-local identifier; IDs are never reused.
@@ -307,11 +307,11 @@ impl Sim {
         {
             for order in &lane.orders {
                 let queue = order.queue(&self.operation_store);
-                if queue.casting && self.operation_committing(*order) {
+                if queue.casting() && self.operation_committing(*order) {
                     continue;
                 }
                 let record = self.operation_store.record(*order);
-                if !record.refund_committed && record.cost.is_some() {
+                if !record.refund_committed && record.payment.is_some() {
                     visit(*order);
                 }
             }
@@ -327,128 +327,63 @@ impl Sim {
             self.production.registry.release(lane.handle);
             return;
         }
-        let manager_id = self.rules.abilities
-            [self.operation_store.record(lane.orders[0]).ability.0 as usize]
-            .queue_manager
-            .unwrap();
-        let manager = &self.rules.queue_managers[manager_id.0 as usize];
-        let concurrency = usize::from(manager.concurrency);
-        match lane.key {
-            QueueKey::Entity(..) => {
-                let spatial = self.is_spatial(lane.factory);
-                let speed = if spatial {
-                    self.combined_modifier(lane.factory, engine_schema::ModifierKind::BuildSpeed)
-                } else {
-                    0
-                };
-                for order in lane.orders.iter_mut().take(concurrency) {
-                    let record = self.operation_store.record_mut(*order);
-                    if record.clock.is_none() {
-                        let charge = self.rules.abilities[record.ability.0 as usize]
-                            .charge_time
-                            .unwrap_or(0) as u64;
-                        record.clock = Some(crate::work_clock::WorkClock::new(
-                            charge,
-                            self.frame,
-                            if record.held { 0 } else { speed },
-                        ));
-                    }
-                }
-                lane.ready = if spatial {
-                    lane.orders
-                        .iter()
-                        .copied()
-                        .filter_map(|order| {
-                            order
-                                .due(&self.operation_store)
-                                .map(|due| (due, order.queue(&self.operation_store).id, order))
-                        })
-                        .min_by_key(|entry| (entry.0, entry.1))
-                        .map(|entry| entry.2)
-                } else {
-                    None
-                };
-                lane.charge = if spatial {
-                    lane.orders
-                        .iter()
-                        .take(concurrency)
-                        .copied()
-                        .filter_map(|order| {
-                            order
-                                .charge_due(&self.operation_store)
-                                .map(|due| (due, order.queue(&self.operation_store).id, order))
-                        })
-                        .min_by_key(|entry| (entry.0, entry.1))
-                        .map(|entry| entry.2)
-                } else {
-                    None
-                };
+        // The lane owns the initial work only. Once mounted, the cast owns
+        // its own clock, including all subsequent installments and shots.
+        let assignments = self.lane_assignments(&lane);
+        let mut next = assignments.iter().peekable();
+        let mut ready = None;
+        let mut charge = None;
+        for (index, &order) in lane.orders.iter().enumerate() {
+            let factory = next
+                .next_if(|(i, _)| *i == index)
+                .map(|&(_, factory)| factory);
+            let record = self.operation_store.record(order);
+            if !record.queue_owns_clock() {
+                continue;
             }
-            QueueKey::House(..) => {
-                let assignments = self.house_assignments(&lane, concurrency);
-                let mut next = 0;
-                for (index, order) in lane.orders.iter_mut().enumerate() {
-                    let selected = assignments
-                        .get(next)
-                        .filter(|entry| entry.0 == index)
-                        .copied();
-                    let speed = if let Some((_, factory)) = selected {
-                        next += 1;
-                        let record = self.operation_store.record_mut(*order);
-                        if record.trigger.weapon().is_none() {
-                            record.queue.as_mut().expect("queued operation").factory =
-                                Some(factory);
-                        }
-                        self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
-                    } else {
-                        0
-                    };
-                    let record = self.operation_store.record_mut(*order);
-                    if let Some(clock) = &mut record.clock {
-                        clock.change_rate(
-                            self.frame,
-                            if record.waiting_for_funds || record.held {
-                                0
-                            } else {
-                                speed
-                            },
-                        );
-                    } else if selected.is_some() {
-                        let charge = self.rules.abilities[record.ability.0 as usize]
-                            .charge_time
-                            .unwrap_or(0) as u64;
-                        record.clock = Some(crate::work_clock::WorkClock::new(
-                            charge,
-                            self.frame,
-                            if record.held { 0 } else { speed },
-                        ));
-                    }
+            let Some(factory) = factory else {
+                if let Some(clock) = &mut self.operation_store.record_mut(order).clock {
+                    clock.change_rate(self.frame, 0);
                 }
-                lane.charge = assignments
-                    .iter()
-                    .filter_map(|&(index, _)| {
-                        let order = lane.orders[index];
-                        order
-                            .charge_due(&self.operation_store)
-                            .map(|due| (due, order.queue(&self.operation_store).id, order))
-                    })
-                    .min_by_key(|entry| (entry.0, entry.1))
-                    .map(|entry| entry.2);
-                let next = assignments
-                    .iter()
-                    .filter_map(|&(index, factory)| {
-                        let order = lane.orders[index];
-                        order
-                            .due(&self.operation_store)
-                            .map(|due| (due, order.queue(&self.operation_store).id, factory, order))
-                    })
-                    .min_by_key(|entry| (entry.0, entry.1));
-                if let Some((_, _, factory, order)) = next {
-                    lane.ready = Some(order);
-                    lane.factory = factory;
-                }
+                continue;
+            };
+            let rate = if record.held || record.waiting_for_funds {
+                0
+            } else {
+                self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
+            };
+            let record = self.operation_store.record_mut(order);
+            let queue = record.queue.as_mut().expect("queued operation");
+            if record.trigger.weapon().is_none() {
+                queue.factory = Some(factory);
+            }
+            let id = queue.id;
+            if let Some(clock) = &mut record.clock {
+                clock.change_rate(self.frame, rate);
+            } else {
+                let duration = self.rules.abilities[record.ability.0 as usize]
+                    .charge_time
+                    .unwrap_or(0) as u64;
+                record.clock = Some(crate::work_clock::WorkClock::new(
+                    duration, self.frame, rate,
+                ));
+            }
+            if let Some(due) = order.due(&self.operation_store)
+                && ready.is_none_or(|(key, _, _)| (due, id) < key)
+            {
+                ready = Some(((due, id), order, factory));
+            }
+            if let Some(due) = order.charge_due(&self.operation_store)
+                && charge.is_none_or(|(key, _)| (due, id) < key)
+            {
+                charge = Some(((due, id), order));
             }
         }
+        if let Some((_, order, factory)) = ready {
+            lane.ready = Some(order);
+            lane.factory = factory;
+        }
+        lane.charge = charge.map(|(_, order)| order);
         self.schedule_production_lane(&lane);
         let index = lane.handle.slot as usize;
         self.production.active_lanes.set(index, true);

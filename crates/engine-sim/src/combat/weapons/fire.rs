@@ -211,11 +211,7 @@ impl Sim {
                 match valid {
                     Ok(true) => {
                         let def = &self.rules.abilities[shot.ability.0 as usize];
-                        let ready_now = def.burst > 1
-                            && def.charge_time.unwrap_or(0) == 0
-                            && def.queue_manager.is_none()
-                            && def.cast_steps.is_empty()
-                            && def.produce_entity.is_none();
+                        let ready_now = def.instant_burst();
                         if let Some(operation) = self.start_weapon_operation(shot.ability, trigger)
                         {
                             let mut committed = false;
@@ -232,7 +228,8 @@ impl Sim {
                                         self.frame,
                                         frame_derived,
                                         fused,
-                                    );
+                                    )
+                                        == crate::abilities::CastProgress::WeaponCommitted;
                                 }
                             }
                             if committed || self.operation_store.get(operation).is_some() {
@@ -303,24 +300,13 @@ impl Sim {
             } else {
                 (None, None)
             };
-            let accepted = match shot.target {
-                ForceTarget::Entity(_) | ForceTarget::HostileEntity(_) => self
-                    .dispatch_ability_effects_result::<TRACE>(
-                        shot.ability,
-                        event,
-                        shot.firepower,
-                        frame_derived,
-                        fused,
-                    ),
-                ForceTarget::Cell(cell) => self.dispatch_ground_weapon_result::<TRACE>(
-                    shot.source,
-                    cell,
-                    shot.ability,
-                    shot.firepower,
-                    frame_derived,
-                    fused,
-                ),
-            };
+            let accepted = self.dispatch_ability_effects_result::<TRACE>(
+                shot.ability,
+                event,
+                shot.firepower,
+                frame_derived,
+                fused,
+            );
             let accepted = match accepted {
                 Ok(true) => {
                     finished_shooter = Some(shot.source);

@@ -1,8 +1,8 @@
 # VERA Atomic 文档总索引
 
-> [M0–M9 里程碑](roadmap.md#里程碑总览) · [M6-3 原语去重与寻路分级](roadmap.md#m6-3)
+> [M0–M9 里程碑](roadmap.md#里程碑总览) · [M6-3a 操作结算与类型校验](roadmap.md#m6-3a)
 
-> **规则与回放格式** · **Rules V46 / State Hash V59 / Replay V59 / `.vrules` V3 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档以当前原生 INI、接口和格式为准；历史产物使用对应提交构建复验。[当前版本合同](../AGENTS.md#仿真与确定性)
 

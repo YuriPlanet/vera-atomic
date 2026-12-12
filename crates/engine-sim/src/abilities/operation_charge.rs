@@ -14,12 +14,15 @@ pub(crate) enum InstallmentResult {
 }
 
 impl OperationRecord {
+    pub(crate) fn outstanding_installments(&self) -> Option<engine_schema::AbilityCost> {
+        self.payment
+            .filter(|p| p.mode == CostMode::DuringCharge && self.paid < p.cost.amount)
+            .map(|p| p.cost)
+    }
+
     pub(crate) fn next_charge_work(&self) -> u128 {
         let clock = self.clock.expect("operation clock");
-        if let Some(cost) = self.cost
-            && self.mode == CostMode::DuringCharge
-            && self.paid < cost.amount
-        {
+        if let Some(cost) = self.outstanding_installments() {
             return clock.next_payment_work(cost.amount, self.paid);
         }
         clock.duration_units()
@@ -118,10 +121,7 @@ impl Sim {
         operation: OperationHandle,
     ) -> InstallmentResult {
         let record = *self.operation_store.record(operation);
-        let Some(cost) = record
-            .cost
-            .filter(|_| record.mode == CostMode::DuringCharge)
-        else {
+        let Some(cost) = record.outstanding_installments() else {
             return InstallmentResult::Settled;
         };
         let clock = record.clock.expect("operation clock");

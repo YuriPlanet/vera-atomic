@@ -8,13 +8,13 @@ mod queue;
 mod trigger;
 
 pub(crate) use cast::CastStore;
-pub(crate) use queue::QueueOperation;
+pub(crate) use queue::{QueueOperation, QueuePhase};
 pub(crate) use trigger::{TriggerContext, WeaponTrigger};
 
 use crate::{
     HouseId, SlotHandle, SlotTarget, hash, payer_index::PayerIndex, work_clock::WorkClock,
 };
-use engine_schema::{AbilityCost, AbilityId, CostMode, CounterId};
+use engine_schema::{AbilityCost, AbilityId, AbilityPayment, CostMode, CounterId};
 
 pub(crate) type RefundCredit = ((PayerAccount, CounterId), i128);
 
@@ -46,8 +46,7 @@ pub(crate) struct OperationRecord {
     pub trigger: TriggerContext,
     pub payer: Option<PayerAccount>,
     pub queue: Option<QueueOperation>,
-    pub cost: Option<AbilityCost>,
-    pub mode: CostMode,
+    pub payment: Option<AbilityPayment>,
     pub paid: i64,
     pub clock: Option<WorkClock>,
     pub held: bool,
@@ -61,6 +60,17 @@ pub(crate) struct OperationRecord {
 }
 
 impl OperationRecord {
+    pub(crate) fn queue_owns_clock(&self) -> bool {
+        self.queue.is_some_and(|q| !q.casting())
+    }
+    pub(crate) fn charge_modifier(&self) -> engine_schema::ModifierKind {
+        if self.queue.is_some() {
+            engine_schema::ModifierKind::BuildSpeed
+        } else {
+            engine_schema::ModifierKind::RechargeSpeed
+        }
+    }
+
     pub(crate) fn set_held_and_rate(&mut self, frame: u64, held: bool, rate: i64) {
         self.held = held;
         if let Some(clock) = &mut self.clock {
@@ -75,16 +85,17 @@ impl OperationRecord {
         }
     }
 
-    pub(crate) fn upfront_cost(cost: Option<AbilityCost>, mode: CostMode) -> Option<AbilityCost> {
-        cost.filter(|_| mode == CostMode::Prepay)
+    pub(crate) fn upfront_cost(payment: Option<AbilityPayment>) -> Option<AbilityCost> {
+        payment
+            .filter(|p| p.mode == CostMode::Prepay)
+            .map(|p| p.cost)
     }
 
     pub(crate) fn new(
         ability: AbilityId,
         initiator_house: HouseId,
         payer: Option<PayerAccount>,
-        cost: Option<AbilityCost>,
-        mode: CostMode,
+        payment: Option<AbilityPayment>,
         clock: Option<WorkClock>,
     ) -> Self {
         Self {
@@ -93,9 +104,8 @@ impl OperationRecord {
             trigger: TriggerContext::Manual,
             payer,
             queue: None,
-            cost,
-            mode,
-            paid: Self::upfront_cost(cost, mode).map_or(0, |cost| cost.amount),
+            payment,
+            paid: Self::upfront_cost(payment).map_or(0, |cost| cost.amount),
             clock,
             held: false,
             waiting_for_funds: false,
@@ -111,7 +121,8 @@ impl OperationRecord {
         if self.refund_committed || self.paid <= 0 {
             return None;
         }
-        self.cost
+        self.payment
+            .map(|p| p.cost)
             .zip(self.payer)
             .map(|(cost, payer)| ((payer, cost.counter), i128::from(self.paid)))
     }
@@ -231,7 +242,7 @@ impl OperationStore {
         let record = self.record(handle);
         let (payer, counter) = (
             record.payer.expect("paid operation"),
-            record.cost.expect("paid operation").counter,
+            record.payment.expect("paid operation").cost.counter,
         );
         self.payers.block(handle, payer, counter);
     }
@@ -300,25 +311,32 @@ impl OperationStore {
                 } else {
                     h.u8(0);
                 }
-                h.u8(queue.casting as u8);
-                h.u64(queue.retry_due.unwrap_or(u64::MAX));
+                match queue.phase {
+                    QueuePhase::Charging => h.u8(0),
+                    QueuePhase::AwaitExecutor(due) => {
+                        h.u8(1);
+                        h.u64(due);
+                    }
+                    QueuePhase::Casting => h.u8(2),
+                    QueuePhase::WaitingExit => h.u8(3),
+                }
                 h.u32(queue.lane.slot);
                 h.u32(queue.lane.generation);
             } else {
                 h.u8(0);
             }
-            if let Some(cost) = record.cost {
+            if let Some(payment) = record.payment {
                 h.u8(1);
-                h.u32(cost.counter.0);
-                h.i64(cost.amount);
+                h.u32(payment.cost.counter.0);
+                h.i64(payment.cost.amount);
+                h.u8(match payment.mode {
+                    CostMode::Prepay => 0,
+                    CostMode::DuringCharge => 1,
+                    CostMode::PayOnCast => 2,
+                });
             } else {
                 h.u8(0);
             }
-            h.u8(match record.mode {
-                CostMode::Prepay => 0,
-                CostMode::DuringCharge => 1,
-                CostMode::PayOnCast => 2,
-            });
             h.i64(record.paid);
             if let Some(clock) = record.clock {
                 h.u8(1);

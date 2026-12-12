@@ -49,10 +49,8 @@ pub(super) fn problem(
     {
         return Some(Field("BlockedByTags reference"));
     }
-    if flight && (entity.blueprint || entity.footprint.len() > 1) {
-        return Some(Field(
-            "Flight does not support Blueprint or multi-cell Footprint",
-        ));
+    if let Some(reason) = locomotor.and_then(|l| entity.controller_error(l)) {
+        return Some(Field(reason));
     }
     if let Some(field) = topology::template_unsupported_field(entity, has_map, ballistic) {
         return Some(Field(field));
@@ -80,11 +78,6 @@ pub(super) fn problem(
             Some(l) if movement::is_ground_mode(l.mode) && l.nav_clearance == 0 => {
                 return Some(Field("Locomotor.NavClearance (requires at least 1)"));
             }
-            Some(l) if !entity.permits_controller(l) => {
-                return Some(Field(
-                    "Locomotor.CornerArc requires a whole-cell ground lease",
-                ));
-            }
             Some(l) if movement::is_ground_mode(l.mode) && !super::valid_ground_motion(l) => {
                 return Some(Field("Locomotor ground turning configuration"));
             }
@@ -98,7 +91,7 @@ pub(super) fn problem(
                 return Some(Field("Locomotor.Surfaces for ground movement"));
             }
             Some(l) if ballistic && !projectile::valid_locomotor(l) => {
-                return Some(Field("Locomotor.Trajectory or its ballistic parameters"));
+                return Some(Field("Locomotor ballistic vector profile"));
             }
             Some(l)
                 if (flight || ballistic)

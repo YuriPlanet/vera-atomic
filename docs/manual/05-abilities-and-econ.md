@@ -67,9 +67,13 @@ CastSteps=SelectArea,PickDest
 
 ---
 
-## 2. 双模生产队列 `[QueueManager]` 与数据链 `[DataLink]`
+## 2. 生产队列 `[QueueManager]` 与数据链 `[DataLink]`
 
 ### `[QueueManager:名称]`
+
+队列按工位分配初次工时。工时完成后，实体生产、纯效果及两者组合共用施法提交，最后一发完成才释放订单。连发间隔之后按本发的 `ChargeTime` 重新计时，队列技能的每一发都受 `BuildSpeed` 影响。每发单独计费，取消只退当前尚可退款的预付款。省略 `Cooldown` 与填写零值具有相同执行行为。
+
+出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
 
 | 字段 | 值域与缺省 | 说明 |
 | :--- | :--- | :--- |

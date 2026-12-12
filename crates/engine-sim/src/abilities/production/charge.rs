@@ -17,7 +17,7 @@ impl Sim {
             .iter()
             .filter_map(|&operation| {
                 let queue = self.operation_store.get(operation)?.queue?;
-                if queue.casting {
+                if queue.casting() {
                     return None;
                 }
                 Some((queue.lane, operation))
@@ -37,20 +37,7 @@ impl Sim {
                 continue;
             };
             self.unschedule_production_lane(&lane);
-            let manager_id = self.rules.abilities
-                [self.operation_store.record(lane.orders[0]).ability.0 as usize]
-                .queue_manager
-                .expect("validated queue");
-            let manager = &self.rules.queue_managers[manager_id.0 as usize];
-            let concurrency = usize::from(manager.concurrency);
-            let assigned = match lane.key {
-                QueueKey::Entity(..) if self.is_spatial(lane.factory) => (0..lane.orders.len())
-                    .take(concurrency)
-                    .map(|index| (index, lane.factory))
-                    .collect(),
-                QueueKey::Entity(..) => Vec::new(),
-                QueueKey::House(..) => self.house_assignments(&lane, concurrency),
-            };
+            let assigned = self.lane_assignments(&lane);
             for &(_, order) in group {
                 let record = *self.operation_store.record(order);
                 if !record.waiting_for_funds {
@@ -118,7 +105,7 @@ impl Sim {
                 continue;
             }
             let index = queue.lane.slot as usize;
-            let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
+            let Some(lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 continue;
             };
             if lane.handle != queue.lane
@@ -131,27 +118,8 @@ impl Sim {
                 continue;
             }
             self.unschedule_production_lane(&lane);
-            let manager_id = self.rules.abilities
-                [self.operation_store.record(lane.orders[0]).ability.0 as usize]
-                .queue_manager
-                .expect("validated queue");
-            let manager = &self.rules.queue_managers[manager_id.0 as usize];
-            let concurrency = usize::from(manager.concurrency);
-            let assigned: Vec<_> = match lane.key {
-                QueueKey::Entity(..) if self.is_spatial(lane.factory) => {
-                    (0..lane.orders.len()).take(concurrency).collect()
-                }
-                QueueKey::Entity(..) => Vec::new(),
-                QueueKey::House(..) => self
-                    .house_assignments(&lane, concurrency)
-                    .into_iter()
-                    .map(|(index, _)| index)
-                    .collect(),
-            };
-            for (order_index, order) in lane.orders.iter_mut().enumerate() {
-                if assigned.binary_search(&order_index).is_err() {
-                    continue;
-                }
+            for (order_index, _) in self.lane_assignments(&lane) {
+                let order = lane.orders[order_index];
                 let Some(due) = order
                     .charge_due(&self.operation_store)
                     .filter(|&due| due <= self.frame)
@@ -165,13 +133,13 @@ impl Sim {
                         .max(self.frame.saturating_sub(due));
                 }
                 if let InstallmentResult::InsufficientFunds =
-                    self.settle_operation_installment(*order)
+                    self.settle_operation_installment(order)
                 {
                     self.production.diagnostics.push(ProductionDiagnostic {
                         kind: ProductionDiagnosticKind::InsufficientFunds,
                     });
                     if TRACE {
-                        let ability = self.operation_store.record(*order).ability;
+                        let ability = self.operation_store.record(order).ability;
                         self.trace_entity(
                             self.registry.id(order.executor(&self.operation_store)),
                             RuleTraceEvent::ProductionDiagnostic {

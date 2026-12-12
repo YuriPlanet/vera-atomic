@@ -384,7 +384,6 @@ impl BucketWrites {
         sim: &Sim,
         budget: &mut DerivedBudget,
         debit: Option<PendingWrite>,
-        strict: bool,
     ) -> BucketResult<bool> {
         if self.pending.is_empty() {
             return Ok(false);
@@ -421,13 +420,11 @@ impl BucketWrites {
                             && id == fee_id
                         {
                             counter.amount != fee_only
-                        } else if strict {
+                        } else {
                             sim.damage
                                 .stage_counter(write.target, id)
                                 .or_else(|| sim.counter_slot(write.target, id))
                                 .is_some_and(|current| counter.amount != i128::from(current))
-                        } else {
-                            true
                         }
                     }
                     Write::Tag(tag, present) => {

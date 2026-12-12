@@ -35,6 +35,7 @@ pub struct SurfaceLinkDef {
     pub entry_mask: u8,
 }
 
+#[derive(PartialEq)]
 struct Point((i32, i32));
 impl Parse for Point {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
@@ -79,6 +80,7 @@ impl Parse for SurfacePoint {
         Ok(Self { x, y, surface_id })
     }
 }
+#[derive(PartialEq)]
 struct Height(i16);
 impl Parse for Height {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
@@ -88,6 +90,7 @@ impl Parse for Height {
             .map_err(|_| "invalid height".into())
     }
 }
+#[derive(PartialEq)]
 struct EntryDirections(u8);
 impl Parse for EntryDirections {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {

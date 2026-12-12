@@ -187,8 +187,21 @@ impl Sim {
         {
             return false;
         }
-        if before.is_ok() && after.is_err() {
-            self.record_locomotor_conflict(entity);
+        if next.is_err()
+            && self
+                .effective_locomotor_for_override(entity, before)
+                .is_ok()
+        {
+            if after.ok().flatten().is_some_and(|id| {
+                self.rules
+                    .locomotors
+                    .get(id.0 as usize)
+                    .is_some_and(|l| l.mode == Some(engine_schema::LocomotorMode::Flight))
+            }) {
+                self.record_air_profile_problem(entity);
+            } else {
+                self.record_locomotor_conflict(entity);
+            }
         }
         if self.ground_locomotor_for_override(entity, before)
             != self.ground_locomotor_for_override(entity, after)

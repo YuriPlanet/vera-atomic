@@ -174,16 +174,12 @@ fn terrain_restricted_ally_forces_replan_then_the_other_gate() {
 }
 
 #[test]
-fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
-    for (speed, factor, is_mobile, expected_speed, expected_product) in [
-        ("Speed=0.00000002\n", "0.0000000003", true, 1, 0),
-        ("", "0.0000000003", true, 1_i64 << 32, 1),
-        ("Speed=0.00000002\n", "0", false, 1, 0),
-    ] {
+fn moving_teleport_ally_is_soft_for_any_positive_speed_modifier() {
+    for (factor, is_mobile) in [("0.0000000003", true), ("0", false)] {
         let ini = format!(
             "[Pathfinding]\nCornerMode=Strict\nMovingAllyCost=1\nJammedAllyCost=1\nBlockedNeighborPenalty=0\n\
              [Locomotor:Walk]\nMode=Ground\nSpeed=32\n\
-             [Locomotor:Warp]\nMode=Teleport\n{speed}\
+             [Locomotor:Warp]\nMode=Teleport\n\
              [Status:Scale]\nModifiers=MoveSpeed({factor})\n\
              [Entity:Runner]\nLocomotor=Walk\n\
              [Entity:WarpUnit]\nLocomotor=Warp\nStatuses=Scale\n"
@@ -194,12 +190,8 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
         let warp_def = &compiled.rules.templates()[warp_type.0 as usize];
         let warp_locomotor = &compiled.rules.locomotors[warp_def.locomotor.unwrap().0 as usize];
         let modifier = compiled.rules.statuses[warp_def.statuses[0].0 as usize].modifiers[0].1;
-        assert_eq!(warp_locomotor.speed, Some(expected_speed));
+        assert_eq!(warp_locomotor.speed, Some(1_i64 << 32));
         assert_eq!(modifier, if is_mobile { 1 } else { 0 });
-        assert_eq!(
-            (i128::from(warp_locomotor.speed.unwrap_or(0)) * i128::from(modifier)) >> 32,
-            expected_product
-        );
         let scene = InitialScene {
             spawns: vec![
                 InitialEntitySpawn {

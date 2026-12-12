@@ -96,7 +96,7 @@ impl Sim {
                 if record.queue.is_some() {
                     Some((operation, true))
                 } else {
-                    (record.paid > 0 && record.cost.is_some() && !record.refund_committed)
+                    (record.paid > 0 && record.payment.is_some() && !record.refund_committed)
                         .then_some((operation, false))
                 }
             })

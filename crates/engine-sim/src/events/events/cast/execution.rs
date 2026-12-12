@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::operation::Settlement;
 use super::*;
 
 impl Sim {
@@ -14,25 +15,18 @@ impl Sim {
         let targeted = self.rules.abilities[request.ability.0 as usize]
             .search_area
             .is_some();
-        if !targeted && let Some((payer, counter, amount)) = request.pay_on_cast {
-            let target = payer.target();
-            let Some(old) = self.counter_slot(target, counter) else {
-                return CastStepResult::Rejected;
-            };
-            let Some(def) = self.rules.counters().get(counter.0 as usize) else {
-                return CastStepResult::Rejected;
-            };
-            if amount <= 0 || i128::from(old) - i128::from(amount) < i128::from(def.min) {
-                if TRACE {
-                    self.trace_cast_outcome(
-                        None,
-                        request.id,
-                        request.stage,
-                        CastTraceOutcome::Blocked,
-                    );
-                }
-                return CastStepResult::Blocked;
+        if !targeted
+            && let Some((payer, counter, amount)) = request.pay_on_cast
+            && (amount <= 0
+                || !self.operation_payment_allowed(
+                    Some(payer),
+                    engine_schema::AbilityCost { counter, amount },
+                ))
+        {
+            if TRACE {
+                self.trace_cast_outcome(None, request.id, request.stage, CastTraceOutcome::Blocked);
             }
+            return CastStepResult::Blocked;
         }
         let stage = usize::from(request.stage);
         let ability = &self.rules.abilities[request.ability.0 as usize];
@@ -47,7 +41,8 @@ impl Sim {
                 request.trigger,
             ) {
                 Ok(Some(plan)) => Some(plan),
-                Ok(None) | Err(()) => return CastStepResult::Blocked,
+                Ok(None) => return CastStepResult::WaitingExit,
+                Err(()) => return CastStepResult::Deferred,
             }
         } else {
             None
@@ -195,64 +190,32 @@ impl Sim {
             }
             return CastStepResult::Blocked;
         }
-        let mut no_effect = false;
-        let mut waiting_funds = false;
-        let mut weapon_gameplay = false;
+        let mut settlement = Settlement::Effective;
         let weapon_operation = self.weapon_cast_operation(event, origin);
         let snapshot = weapon_operation.and_then(|op| self.capture_weapon_commit(op, event));
         let result = result.and_then(|firepower| {
             let debit = request.pay_on_cast.map(|(payer, counter, amount)| {
                 PendingWrite::ability_debit(event, origin, payer.target(), counter, amount)
             });
-            if targeted {
-                let can_pay = weapon_operation.is_none_or(|op| self.weapon_cast_can_pay(op));
-                let mut preview =
-                    DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
-                preview.topology_remaining = self.topology_work_remaining;
-                let effective = if plan.is_some() || birth.is_some() || ground_impact {
-                    Ok(true)
-                } else {
-                    writes.preview_gameplay_writes(
-                        self,
-                        &mut preview,
-                        if can_pay { debit } else { None },
-                        true,
-                    )
-                };
-                self.topology_work_remaining = preview.topology_remaining;
-                weapon_gameplay = effective?;
-                if weapon_gameplay {
-                    if let Some(op) = weapon_operation
-                        && debit.is_some()
-                        && !can_pay
-                        && self.wait_weapon_cast_payment(op)
-                    {
-                        waiting_funds = true;
-                        return Ok(None);
-                    }
-                    if let Some(debit) = debit {
-                        writes.pending.push(debit);
-                    }
-                } else {
-                    writes.pending.clear();
-                    if let (Some(debit), Some(first)) = (debit, lanes.first_mut()) {
-                        first.initial_debit = Some(debit);
-                    }
-                }
-            } else if let Some(debit) = debit {
-                let attached = self.attach_ability_debit(
+            if targeted || debit.is_some() {
+                let payment = super::operation::PaymentContext {
                     event,
-                    &mut writes,
-                    &mut lanes,
                     debit,
-                    plan.is_some()
+                    operation: weapon_operation,
+                    external_gameplay: plan.is_some()
                         || birth.is_some()
                         || ground_impact
-                        || request.had_prior_weapon_effect,
+                        || (!targeted && request.had_prior_weapon_effect),
+                };
+                settlement = self.settle_operation_root(
+                    payment,
+                    &mut writes,
+                    &mut lanes,
                     (chain.status.derived, *frame_derived),
                 )?;
-                if !attached {
-                    no_effect = true;
+                if settlement == Settlement::WaitingForFunds
+                    || (settlement == Settlement::Empty && !targeted && lanes.is_empty())
+                {
                     return Ok(None);
                 }
             }
@@ -292,30 +255,22 @@ impl Sim {
                 }),
             })
         });
-        let effective_writes = if targeted {
-            weapon_gameplay
-        } else {
-            !writes.pending.is_empty()
-        };
         writes.clear();
         self.event_writes = writes;
-        if waiting_funds {
-            self.chain = queue;
-            return CastStepResult::Blocked;
-        }
-        if no_effect {
-            self.chain = queue;
-            self.reject_cast_no_effect::<TRACE>(request.id, request.stage);
-            return CastStepResult::Rejected;
-        }
         let (immediate, born) = match result {
             Ok(Some((committed, born))) => {
+                // Settlement already includes ground impacts, births and relocations.
                 let immediate = if targeted {
-                    effective_writes || ground_impact || plan.is_some() || born.is_some()
+                    settlement == Settlement::Effective
                 } else {
                     committed || plan.is_some() || born.is_some()
                 };
                 (immediate, born)
+            }
+            Ok(None) if !targeted && settlement == Settlement::Empty => {
+                self.chain = queue;
+                self.reject_cast_no_effect::<TRACE>(request.id, request.stage);
+                return CastStepResult::Rejected;
             }
             Ok(None) => {
                 self.chain = queue;
@@ -327,7 +282,6 @@ impl Sim {
                 return CastStepResult::Rejected;
             }
         };
-        let did_relocate = plan.is_some();
         if let Some(plan) = plan {
             self.commit_relocation(&plan);
             queue.extend(relocation_contacts);
@@ -416,16 +370,6 @@ impl Sim {
                 );
             }
         }
-        if targeted
-            && !effective_writes
-            && !did_relocate
-            && born.is_none()
-            && !ground_impact
-            && !staged
-        {
-            CastStepResult::CompletedEmpty
-        } else {
-            CastStepResult::Completed
-        }
+        CastStepResult::Completed
     }
 }

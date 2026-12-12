@@ -94,7 +94,7 @@ impl Sim {
         let order = handle.queue(&self.operation_store);
         let executor = handle.executor(&self.operation_store);
         let record = self.operation_store.record(handle);
-        let cast = if order.casting {
+        let cast = if order.casting() {
             self.queued_cast_id(handle)
                 .and_then(|cast| self.registry.id(executor).map(|entity| (entity, cast)))
         } else {
@@ -223,7 +223,7 @@ impl Sim {
                 _ if record.held => UiProductionPhase::Paused,
                 None => UiProductionPhase::Queued,
                 Some(_) if assigned == Some(false) => UiProductionPhase::Paused,
-                Some(_) if order.retry_due.is_some() => UiProductionPhase::WaitingExit,
+                Some(_) if order.phase == QueuePhase::WaitingExit => UiProductionPhase::WaitingExit,
                 Some(clock) if clock.is_complete(self.frame) => UiProductionPhase::Ready,
                 Some(clock) if !clock.running() => UiProductionPhase::Paused,
                 Some(_) => UiProductionPhase::Charging,

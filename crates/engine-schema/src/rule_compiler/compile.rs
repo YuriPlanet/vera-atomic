@@ -265,23 +265,6 @@ pub fn compile(
             Kind::Ability => {
                 let burst = r.optional::<u16>("Burst").unwrap_or(1);
                 let burst_delay = r.optional::<u32>("BurstDelay").unwrap_or(0);
-                if !(1..=256).contains(&burst)
-                    && let Some(field) = s.fields.get("Burst")
-                {
-                    r.report(field, "Burst must be between 1 and 256");
-                }
-                if burst > 1 && burst_delay == 0 {
-                    let field = s.fields.get("BurstDelay").or_else(|| s.fields.get("Burst"));
-                    if let Some(field) = field {
-                        r.report(field, "Burst greater than 1 requires positive BurstDelay");
-                    }
-                }
-                if burst == 1 && burst_delay != 0 {
-                    r.report(
-                        &s.fields["BurstDelay"],
-                        "BurstDelay requires multiple shots",
-                    );
-                }
                 let cost = r.optional("Cost");
                 let mode = r.optional("CostMode");
                 if s.fields.contains_key("Cost") != s.fields.contains_key("CostMode") {
@@ -514,18 +497,6 @@ pub fn compile(
                 format!("expected exactly one of {}", choices.join(", ")),
             ));
         }
-        for key in match kind {
-            Kind::Entity => &["Vitality.MaxHP"][..],
-            Kind::Ability => &["Cooldown", "ChargeTime"][..],
-
-            _ => &[],
-        } {
-            if let Some(f) = s.fields.get(*key)
-                && f.value.parse::<i64>().is_ok_and(|n| n < 0)
-            {
-                r.report(f, format!("{key} cannot be negative"));
-            }
-        }
         r.finish();
     }
     for (ability, section) in tables
@@ -551,19 +522,22 @@ pub fn compile(
             }
             has_previous_selection |= step.input.is_some();
         }
-        if let Some(cost) = ability.cost() {
-            let field = &section.fields["Cost"];
-            if !matches!(
-                tables.counters[cost.counter.0 as usize].scope,
-                Scope::House | Scope::Entity
-            ) {
-                errors.push(error(
-                    &field.location.source,
-                    &field.location.section,
-                    field.location.line,
-                    "Cost counter must have House or Entity scope",
-                ));
-            }
+        if let Some((key, message)) = ability.invalid_timing() {
+            let loc = section
+                .fields
+                .get(key)
+                .or_else(|| section.fields.get("Burst"))
+                .map_or(&section.location, |f| &f.location);
+            errors.push(error(&loc.source, &loc.section, loc.line, message));
+        }
+        if !ability.valid_payment(&tables.counters) {
+            let loc = &section.fields["Cost"].location;
+            errors.push(error(
+                &loc.source,
+                &loc.section,
+                loc.line,
+                "Cost counter must have House or Entity scope and a positive amount",
+            ));
         }
     }
     if !errors.is_empty() {

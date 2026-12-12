@@ -196,14 +196,7 @@ impl Sim {
         clock: Option<WorkClock>,
     ) -> OperationHandle {
         let def = &self.rules.abilities[ability.0 as usize];
-        let mut record = OperationRecord::new(
-            ability,
-            initiator_house,
-            payer,
-            def.cost(),
-            def.cost_mode().unwrap_or(engine_schema::CostMode::Prepay),
-            clock,
-        );
+        let mut record = OperationRecord::new(ability, initiator_house, payer, def.payment, clock);
         record.burst_remaining = def.burst;
         self.operation_store.insert(record)
     }

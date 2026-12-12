@@ -291,31 +291,44 @@ fn empty_effect_does_not_pay_or_start_cooldown_in_direct_and_sequence_paths() {
 
 #[test]
 fn setting_an_existing_tag_does_not_pay_or_start_cooldown() {
-    let input = RULES.replace(
-        "Eff_DealDamage(Target,10)",
+    for effect in [
         "Eff_SetTag(Target,Allowed,true)",
-    );
-    let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
-    let ammo = compiled.symbols.counter("Ammo").unwrap();
-    let allowed = compiled.symbols.tag("Allowed").unwrap();
-    let near = compiled.symbols.template("Near").unwrap();
-    let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
-    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(3));
-    sim.step(&[
-        Command::Despawn { entity: ids[1] },
-        Command::Spawn {
-            template: near,
-            house: HouseId(1),
-            position: pos(3, 1),
-        },
-    ])
-    .unwrap();
-    let target = sim
-        .entities()
-        .find(|&id| sim.template(id) == Some(near))
-        .unwrap();
-    assert!(sim.has_tag(ScopeTarget::Entity(target), allowed));
-    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(0));
+        "Chain\n[Effect:Chain]\nSequence=Leaf\n[Effect:Leaf]\nOp=Eff_SetTag(Target,Allowed,true)",
+    ] {
+        for fee in ["CostMode=PayOnCast\nCost=Ammo(3)\n", ""] {
+            let input = RULES
+                .replace("Eff_DealDamage(Target,10)", effect)
+                .replace("CostMode=PayOnCast\nCost=Ammo(3)\n", fee);
+            let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+            let ammo = compiled.symbols.counter("Ammo").unwrap();
+            let allowed = compiled.symbols.tag("Allowed").unwrap();
+            let near = compiled.symbols.template("Near").unwrap();
+            let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
+            assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(3));
+            sim.step(&[
+                Command::Despawn { entity: ids[1] },
+                Command::Spawn {
+                    template: near,
+                    house: HouseId(1),
+                    position: pos(3, 1),
+                },
+            ])
+            .unwrap();
+            let target = sim
+                .entities()
+                .find(|&id| sim.template(id) == Some(near))
+                .unwrap();
+            assert!(
+                sim.has_tag(ScopeTarget::Entity(target), allowed),
+                "{effect} {fee:?}"
+            );
+            let remaining = if fee.is_empty() { 3 } else { 0 };
+            assert_eq!(
+                sim.counter(ScopeTarget::House(HouseId(0)), ammo),
+                Some(remaining)
+            );
+        }
+    }
 }
 
 #[test]
@@ -415,5 +428,33 @@ fn weapon_projectile_still_notifies_spawn_once_on_first_flight() {
     for _ in 0..4 {
         sim.step(&[]).unwrap();
         assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), births), Some(1));
+    }
+}
+
+#[test]
+fn capped_effect_does_not_consume_a_shot_with_or_without_payment() {
+    for effect in [
+        "Eff_AddCounter(Target,Score,1)",
+        "Chain\n[Effect:Chain]\nSequence=Leaf\n[Effect:Leaf]\nOp=Eff_AddCounter(Target,Score,1)",
+    ] {
+        for fee in ["CostMode=PayOnCast\nCost=Ammo(3)\n", ""] {
+            let input = RULES
+                .replace("Eff_DealDamage(Target,10)", effect)
+                .replace("CostMode=PayOnCast\nCost=Ammo(3)\n", fee)
+                .replace("Max=100\nInitial=0", "Max=100\nInitial=100");
+            let compiled = compile_ini("capped.ini", &input).unwrap();
+            let score = compiled.symbols.counter("Score").unwrap();
+            let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
+            let target = ScopeTarget::Entity(ids[1]);
+            assert_eq!(sim.counter(target, score), Some(100));
+            // An empty first shot must not prevent the next frame's real write.
+            sim.step(&[Command::AddCounter {
+                target,
+                counter: score,
+                delta: -1,
+            }])
+            .unwrap();
+            assert_eq!(sim.counter(target, score), Some(100), "{effect} {fee}");
+        }
     }
 }

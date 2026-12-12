@@ -4,7 +4,22 @@
 use super::{OperationHandle, OperationStore, PayerAccount};
 use crate::production::{LaneHandle, ProductionOrderId, ProductionOrderSnapshot};
 use crate::{ScopeTarget, Sim, SlotHandle};
-use engine_schema::CostMode;
+
+/// An order has one scheduler at a time. After promotion, only the cast
+/// session owns deadlines, including any retries for a blocked exit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum QueuePhase {
+    Charging,
+    AwaitExecutor(u64),
+    Casting,
+    WaitingExit,
+}
+
+impl QueueOperation {
+    pub(crate) fn casting(self) -> bool {
+        matches!(self.phase, QueuePhase::Casting | QueuePhase::WaitingExit)
+    }
+}
 
 /// Queue-specific state belongs to the same record as payment and charge state.
 #[derive(Clone, Copy)]
@@ -12,8 +27,7 @@ pub(crate) struct QueueOperation {
     pub(crate) id: ProductionOrderId,
     /// Factory handoff is mutable; weapon executors come from the trigger.
     pub(crate) factory: Option<SlotHandle>,
-    pub(crate) casting: bool,
-    pub(crate) retry_due: Option<u64>,
+    pub(crate) phase: QueuePhase,
     pub(crate) lane: LaneHandle,
 }
 
@@ -38,31 +52,36 @@ impl OperationHandle {
 
     pub(crate) fn due(self, store: &OperationStore) -> Option<u64> {
         let record = store.record(self);
-        let queue = record.queue.expect("queued operation");
-        if record.held || queue.casting {
+        if !record.queue_owns_clock() {
             return None;
         }
-        if record.mode == CostMode::DuringCharge
-            && record.cost.is_some_and(|cost| record.paid < cost.amount)
-        {
+        if record.outstanding_installments().is_some() {
             return None;
         }
-        queue.retry_due.or_else(|| {
-            record
-                .clock
-                .and_then(|clock| clock.deadline(clock.duration_units()))
-        })
+        self.deadline(store)
+    }
+
+    fn deadline(self, store: &OperationStore) -> Option<u64> {
+        let record = store.record(self);
+        if record.held || record.waiting_for_funds {
+            return None;
+        }
+        match self.queue(store).phase {
+            QueuePhase::AwaitExecutor(due) => Some(due),
+            QueuePhase::Casting | QueuePhase::WaitingExit if record.charge_complete => {
+                store.casts.get(self)?.ready_due
+            }
+            _ => {
+                let clock = record.clock?;
+                clock.deadline(clock.duration_units())
+            }
+        }
     }
 
     pub(crate) fn charge_due(self, store: &OperationStore) -> Option<u64> {
         let record = store.record(self);
-        record
-            .cost
-            .filter(|cost| record.mode == CostMode::DuringCharge && record.paid < cost.amount)?;
-        if record.waiting_for_funds
-            || record.held
-            || record.queue.is_some_and(|queue| queue.casting)
-        {
+        record.outstanding_installments()?;
+        if record.waiting_for_funds || record.held || !record.queue_owns_clock() {
             return None;
         }
         let clock = record.clock?;
@@ -80,15 +99,7 @@ impl OperationHandle {
                 PayerAccount::House(house) => Some(ScopeTarget::House(house)),
                 PayerAccount::Entity(entity) => sim.registry.id(entity).map(ScopeTarget::Entity),
             }),
-            due_frame: if record.held || queue.casting {
-                None
-            } else {
-                queue.retry_due.or_else(|| {
-                    record
-                        .clock
-                        .and_then(|clock| clock.deadline(clock.duration_units()))
-                })
-            },
+            due_frame: self.deadline(&sim.operation_store),
         }
     }
 }

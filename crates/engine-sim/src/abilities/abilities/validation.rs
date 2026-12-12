@@ -65,13 +65,14 @@ fn validate_cast_fields_for(
         .abilities
         .get(id.0 as usize)
         .ok_or("Abilities reference")?;
+    if let Some((field, _)) = ability.invalid_timing() {
+        return Err(field);
+    }
     let basic = [
         (
             conditions::ability_start_conditions_supported(rules, id),
             "StartCondition or its evaluation budget",
         ),
-        (ability.charge_time.is_none_or(|n| n >= 0), "ChargeTime"),
-        (ability.cooldown.is_none_or(|n| n >= 0), "Cooldown"),
         (
             ability.cast_steps.len() <= u16::MAX as usize,
             "CastSteps count",
@@ -102,13 +103,7 @@ fn validate_cast_fields_for(
     {
         return Err("StartCondition requires a target unavailable at admission");
     }
-    if ability.cost().is_some_and(|cost| {
-        cost.amount <= 0
-            || rules
-                .counters()
-                .get(cost.counter.0 as usize)
-                .is_none_or(|counter| !matches!(counter.scope, Scope::House | Scope::Entity))
-    }) {
+    if !ability.valid_payment(rules.counters()) {
         return Err("Cost (requires a positive House or Entity counter debit)");
     }
     if ability

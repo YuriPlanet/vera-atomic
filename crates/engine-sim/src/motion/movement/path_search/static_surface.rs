@@ -42,12 +42,7 @@ pub(in crate::motion::movement) fn static_surface_reachable(
                 .occupants_node(engine_map::SurfaceNode { surface, cell })
                 .into_iter()
                 .flatten()
-                .any(|occupant| {
-                    let template = sim.entities.templates[occupant.slot as usize];
-                    sim.rules.templates()[template.0 as usize].footprint.len() > 1
-                        || (sim.ground_access(occupant).slots == engine_schema::SubCellSlots::One
-                            && matches!(sim.effective_ground_locomotor(occupant), Ok(None)))
-                })
+                .any(|occupant| sim.is_structural_occupant(occupant))
         };
         let clear = straight::trace(
             straight::center(nodes.0.cell),
@@ -133,12 +128,7 @@ pub(in crate::motion::movement) fn static_surface_reachable(
                             *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
                             *checks += 1;
                         }
-                        let template = sim.entities.templates[occupant.slot as usize];
-                        let footprint = sim.rules.templates()[template.0 as usize].footprint.len();
-                        structural |= footprint > 1
-                            || (sim.ground_access(occupant).slots
-                                == engine_schema::SubCellSlots::One
-                                && matches!(sim.effective_ground_locomotor(occupant), Ok(None)));
+                        structural |= sim.is_structural_occupant(occupant);
                     }
                     structural
                 };
@@ -176,11 +166,7 @@ fn prospective_structures_open(
 ) -> Result<bool, SearchFailure> {
     let mut saw = false;
     for occupant in sim.movement.occupants_node(node).into_iter().flatten() {
-        let template = sim.entities.templates[occupant.slot as usize];
-        let structural = sim.rules.templates()[template.0 as usize].footprint.len() > 1
-            || (sim.ground_access(occupant).slots == engine_schema::SubCellSlots::One
-                && matches!(sim.effective_ground_locomotor(occupant), Ok(None)));
-        if !structural {
+        if !sim.is_structural_occupant(occupant) {
             continue;
         }
         saw = true;

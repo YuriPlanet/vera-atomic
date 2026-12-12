@@ -41,7 +41,7 @@ impl Sim {
             return;
         };
         let record = self.operation_store.record(operation);
-        if record.queue.is_some() && record.trigger.weapon().is_none() {
+        if record.queue_owns_clock() {
             return;
         }
         let clock = record.clock.expect("direct operation clock");
@@ -112,7 +112,7 @@ impl Sim {
         };
         let caster = session.caster;
         let record = self.operation_store.record(operation);
-        if (record.queue.is_some() && record.trigger.weapon().is_none())
+        if record.queue_owns_clock()
             || !self.is_spatial(caster)
             || record.charge_complete
             || record.waiting_for_funds
@@ -120,11 +120,7 @@ impl Sim {
         {
             return;
         }
-        let modifier = if record.queue.is_some() {
-            ModifierKind::BuildSpeed
-        } else {
-            ModifierKind::RechargeSpeed
-        };
+        let modifier = record.charge_modifier();
         let rate = self.combined_modifier(caster, modifier);
         self.operation_store
             .record_mut(operation)
@@ -140,7 +136,7 @@ impl Sim {
             self.remove_cast_ready(operation);
             self.remove_charge(operation);
             let record = self.operation_store.record_mut(operation);
-            if record.queue.is_none() || record.trigger.weapon().is_some() {
+            if !record.queue_owns_clock() {
                 record
                     .clock
                     .as_mut()
@@ -201,7 +197,7 @@ impl Sim {
             let Some(record) = self.operation_store.get(operation) else {
                 continue;
             };
-            if !record.waiting_for_funds || record.queue.is_some_and(|queue| !queue.casting) {
+            if !record.waiting_for_funds || record.queue_owns_clock() {
                 continue;
             }
             self.operation_store.record_mut(operation).waiting_for_funds = false;
@@ -216,22 +212,10 @@ impl Sim {
                     self.resume_cast(operation);
                     continue;
                 }
-                if self.operation_store.record(operation).queue.is_some()
-                    && self
-                        .operation_store
-                        .record(operation)
-                        .trigger
-                        .weapon()
-                        .is_none()
-                {
-                    continue;
-                }
-                let modifier = if self.operation_store.record(operation).queue.is_some() {
-                    ModifierKind::BuildSpeed
-                } else {
-                    ModifierKind::RechargeSpeed
-                };
-                let rate = self.combined_modifier(caster, modifier);
+                let rate = self.combined_modifier(
+                    caster,
+                    self.operation_store.record(operation).charge_modifier(),
+                );
                 self.operation_store
                     .record_mut(operation)
                     .clock
@@ -337,12 +321,7 @@ impl Sim {
         }
         let record = self.operation_store.record(operation);
         let def = &self.rules.abilities[record.ability.0 as usize];
-        let atomic_instant_shot = record.trigger.weapon().is_some()
-            && record.queue.is_none()
-            && def.burst > 1
-            && def.charge_time.unwrap_or(0) == 0
-            && def.cast_steps.is_empty()
-            && def.produce_entity.is_none();
+        let atomic_instant_shot = record.trigger.weapon().is_some() && def.instant_burst();
         if !atomic_instant_shot
             && let InstallmentResult::InsufficientFunds =
                 self.settle_operation_installment(operation)
