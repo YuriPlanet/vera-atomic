@@ -7,7 +7,8 @@
 文档以当前原生 INI、接口和格式为准；历史产物使用对应提交构建复验。[当前版本合同](../AGENTS.md#仿真与确定性)
 
 - `scripts/play.ps1` 默认以 Release 启动 `yr-sandbox`（原语回归与单点实验）；真人遭遇战手测通过 CnCNet `-SPAWN` 自选图按两分钟清单验收，异常用 `F9` 导出现场包。[双轨启动与手测](manual/01-quickstart.md#cncnet-自选图手测)
-- 近期进展（通用向量运动器 `/64` 刻度、`skirmish-pack` 盟苏遭遇战接入、S3-1a/1b 画面与战斗特效、PR #117 待放蓝图隐藏与光标虚影预览、[M6-7a 战术光标与集结反馈](roadmap.md#m6-7a)）见 [路线图](roadmap.md) 与 [遭遇战数值核对](reference/skirmish-pack-yr-parity.md)。
+- 近期进展包括 [M6-5g 盟苏基础遭遇战](roadmap.md#m6-5g)、[M6-6a 地表](roadmap.md#m6-6a)、[M6-6b 战场表现与 HUD](roadmap.md#m6-6b)、[M6-7a 战术光标与集结反馈](roadmap.md#m6-7a) 和 [M6-7b 局内音频](roadmap.md#m6-7b)。详见[遭遇战数值核对](reference/skirmish-pack-yr-parity.md)。
+- 创作工具规划依次为 [M6-4 明文 `yr-core` 与三路等价](roadmap.md#m6-4)、[M6-8a 独立编译前端 v0](roadmap.md#m6-8a)、[M6-8 全量离线迁移](roadmap.md#offline-migration)。客户端待办分为 [SHP 动画](roadmap.md#client-feedback) 和 [指令与 HUD 反馈](roadmap.md#m6-7c)。
 
 ---
 
