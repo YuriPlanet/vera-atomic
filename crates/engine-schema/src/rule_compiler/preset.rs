@@ -573,28 +573,7 @@ pub(super) fn expand(
         if !matches!(def.kind.as_str(), "Preset" | "PresetCompat") {
             continue;
         }
-        let kinds = if let Some(field) = def.fields.get("HostKinds") {
-            let Ok(kinds) = super::parse::list(&field.value) else {
-                fail(errors, &field.location, "invalid HostKinds list");
-                continue;
-            };
-            let unique: BTreeSet<_> = kinds.iter().copied().collect();
-            if kinds.is_empty()
-                || unique.len() != kinds.len()
-                || kinds.iter().any(|kind| !HOST_KINDS.contains(kind))
-            {
-                fail(
-                    errors,
-                    &field.location,
-                    "HostKinds must contain distinct Entity, Ability, Effect or Locomotor names",
-                );
-                continue;
-            }
-            kinds.into_iter().map(str::to_owned).collect()
-        } else {
-            vec!["Entity".to_owned()]
-        };
-        host_kinds.insert(key.clone(), kinds);
+        host_kinds.insert(key.clone(), library::hosts(def));
     }
     let defs = Definitions {
         sections: defs,
@@ -603,12 +582,7 @@ pub(super) fn expand(
     };
     let hosts: Vec<_> = sections
         .values()
-        .filter(|s| {
-            matches!(
-                s.kind.as_str(),
-                "Entity" | "Ability" | "Effect" | "Locomotor"
-            )
-        })
+        .filter(|s| HOST_KINDS.contains(&s.kind.as_str()))
         .map(|s| (s.kind.clone(), s.name.clone()))
         .collect();
     for host in hosts {

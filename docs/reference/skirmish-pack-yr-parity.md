@@ -108,7 +108,7 @@
 | LowPower 电力不足 | ceva053 | csof053 |
 | BaseUnderAttack 基地遇袭 | ceva054 | csof054 |
 
-只读比对 `theme.ini`、`thememd.ini` 后选用四首战场音乐，循环顺序为 Grinder → Drok → BrainFre → HM2。Grinder 和 HM2 来自 `theme.mix`，其余来自 `thememd.mix`。逐项通过客户端无设备解码，语音来自 `audiomd.mix`。原版 INI 仅供开发核对。声像沿用投影视口与默认 10 格衰减范围，远侧声道限幅是 Atomic 的混音选择。参考调用路径见[路线图](../roadmap.md#s3-2b-局内音频)。
+只读比对 `theme.ini`、`thememd.ini` 后选用四首战场音乐，循环顺序为 Grinder → Drok → BrainFre → HM2。Grinder 和 HM2 来自 `theme.mix`，其余来自 `thememd.mix`。逐项通过客户端无设备解码，语音来自 `audiomd.mix`。原版 INI 仅供开发核对。声像沿用投影视口与默认 10 格衰减范围，远侧声道限幅是 Atomic 的混音选择。参考调用路径见[路线图](../roadmap.md#m6-7b)。
 
 ## S3-2a 战术操作与绘制对照
 
@@ -119,7 +119,7 @@
 | 矿车载荷 | `pips2.shp` 的 0 / 2 / 5 帧分别为空格、矿石、宝石，配 `palette.pal` | `CMIN` 和 `HARV` 复用采集循环已编译的计数器。选中后展示一排五格，间距 4 像素，宝石优先。 |
 | 集结点 | 本方选中工厂显示所属方颜色虚线 | 兵营和战车厂显示默认出口目标，重设后取最新目标。取消选择、目标不可见或工厂销毁即撤下。旗标尺寸与线型在 `[RallyLine]` 中声明。 |
 
-默认左键选择及下令，右键退出当前工具或取消选择。显式启用 `--right-click-orders` 才用右键下达普通命令和重设集结点。两种模式均保留右拖平移。参考源码路径、离屏测试和手测记录见[路线图](../roadmap.md#s3-2a-战术光标与集结反馈)。
+默认左键选择及下令，右键退出当前工具或取消选择。显式启用 `--right-click-orders` 才用右键下达普通命令和重设集结点。两种模式均保留右拖平移。参考源码路径、离屏测试和手测记录见[路线图](../roadmap.md#m6-7a)。
 
 ## 局内表现与验收范围
 

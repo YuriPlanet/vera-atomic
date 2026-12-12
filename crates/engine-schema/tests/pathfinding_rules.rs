@@ -138,7 +138,7 @@ fn layers_share_one_singleton() {
 #[test]
 fn every_pathfinding_field_is_in_current_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
-    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 45]);
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 46]);
     for field in [
         "OrthogonalStepCost=999",
         "DiagonalStepCost=1414",

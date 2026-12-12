@@ -82,12 +82,12 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 ### `F9` 现场包和无头复现
 
-窗口会话从开局在内存记录。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。Replay V58 的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
+窗口会话从开局在内存记录。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。Replay V59 的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
 
 | 文件 | 内容 |
 | :--- | :--- |
 | `screenshot.png` | 当前局内画面。大窗口截图会等比缩小，截图失败时 HUD 和 `state.json` 会记录原因，仍可复验录像。 |
-| `session.vareplay` | 截至现场帧的 Replay V58 |
+| `session.vareplay` | 截至现场帧的 Replay V59 |
 | `runtime.vrules` | 当前已编译规则 |
 | `map.vamap` | 无头复验所需的 VAMAP V2 投影地图，保存有效坡码与高度 |
 | `spawn.ini`、`spawnmap.ini` | CnCNet 模式下启动时读到的原始字节 |

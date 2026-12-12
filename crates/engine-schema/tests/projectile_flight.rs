@@ -75,20 +75,7 @@ fn warhead_rejects_removed_splash_geometry_keys() {
 }
 
 #[test]
-fn arc_bindings_compile_to_the_same_fixed_fields() {
-    let get = |tail: &str| {
-        compile_ini("x", &format!("[Locomotor:Shell]\nMode=Ballistic\n{tail}"))
-            .unwrap()
-            .rules
-            .to_bytes()
-    };
-    let direct = get("InitialAim=Ballistic\nFlightTime=4\nGravity=0.5");
-    for tail in [
-        "Arc.Height=1\nArc.Frames=4",
-        "@Preset=ArcMotion(Height=1,Frames=4)",
-    ] {
-        assert_eq!(direct, get(tail));
-    }
+fn retired_and_inapplicable_motion_fields_are_errors() {
     for bad in [
         "BallisticAim=yes",
         "Trajectory=Linear",
@@ -103,5 +90,61 @@ fn arc_bindings_compile_to_the_same_fixed_fields() {
         "CornerArcRadius=0.5",
     ] {
         assert!(compile_ini("bad", &format!("[Locomotor:L]\nMode=Ground\n{bad}")).is_err());
+    }
+}
+
+#[test]
+fn all_motion_aliases_and_calls_match_native_fields_and_fingerprints() {
+    let compile = |body: &str| {
+        compile_ini(
+            "motion",
+            &format!("[Locomotor:Shell]\nMode=Ballistic\n{body}"),
+        )
+        .unwrap()
+        .rules
+    };
+    for (preset, args, fields) in [
+        ("Linear", "Speed=25", "Speed=25\nInitialAim=Full"),
+        (
+            "Guided",
+            "Speed=16,TurnRate=0.25",
+            "Speed=16\nInitialAim=Full\nHoming=yes\nTurnRate=0.25",
+        ),
+        (
+            "Arc",
+            "Height=1,Frames=4",
+            "InitialAim=Ballistic\nFlightTime=4\nGravity=0.5",
+        ),
+        (
+            "Vertical",
+            "Height=2,Speed=32",
+            "InitialAim=Horizontal\nSpeed=32\nLaunchVelocity=Vector3(0,0,0.5)\nHoming=yes\nHomingAltitude=2\nHomingDelay=1",
+        ),
+        (
+            "Raise",
+            "Height=2,Speed=32",
+            "InitialAim=None\nSpeed=32\nLaunchVelocity=Vector3(0,0,0.5)\nHoming=yes\nHomingAltitude=2\nHomingDelay=0",
+        ),
+    ] {
+        let direct = compile(fields);
+        let bare = args
+            .split(',')
+            .map(|arg| format!("{preset}.{arg}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for form in [bare, format!("@Preset={preset}Motion({args})")] {
+            let expanded = compile(&form);
+            assert_eq!(expanded.to_bytes(), direct.to_bytes(), "{form}");
+            assert_eq!(expanded.fingerprint(), direct.fingerprint());
+        }
+    }
+    for aim in ["yes", "no", "true", "false"] {
+        assert!(
+            compile_ini(
+                "old",
+                &format!("[Locomotor:L]\nMode=Ballistic\nInitialAim={aim}\nSpeed=25")
+            )
+            .is_err()
+        );
     }
 }

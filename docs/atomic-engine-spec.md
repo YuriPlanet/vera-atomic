@@ -1,6 +1,6 @@
 # 原子化 INI 驱动 RTS 引擎：架构规格书、工程约束与执行蓝图
 
-> **规则与回放格式** · **Rules V45 / State Hash V58 / Replay V58 / .vrules V2 / VAMAP V2** · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
+> **规则与回放格式** · **Rules V46 / State Hash V59 / Replay V59 / .vrules V3 / VAMAP V2** · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
 
 > **项目初心**为服务喜欢红色警戒的 Mod 创作者。引擎用 Atomic 原生 INI 组合玩法，保留干脆的格网微操、只读二进制素材解码和外部 CnCNet 启动链。局内引擎面向 32 玩家与 2 万实体，Mod 作者通过高级 INI 标签和参数创作。
 
@@ -23,7 +23,7 @@
 
 Atomic 运行时的新增内容入口采用原生严格 INI。RA2/YR、Ares、Phobos 的规则、美术、音频、AI、战区 INI 与旧 `.map` 内联规则由外部离线批处理工具迁移。已有零售外围读取在迁出前冻结，禁止新增原版解析或向原版文件混写 Atomic 键。运行时保留二进制素材解码和 CnCNet `spawn.ini` / `RA2MD.INI` 薄协议。 [迁移路线图](roadmap.md#offline-migration)
 
-- **当前版本与分工**：Rules V45 / State Hash V58 / Replay V58 / `.vrules` V2 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、编译期 `Calc` 与 7 项常用、21 项进阶寻路配置、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。S3-2a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
+- **当前版本与分工**：Rules V46 / State Hash V59 / Replay V59 / `.vrules` V3 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、编译期 `Calc` 与 7 项常用、21 项进阶寻路配置、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。S3-2a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
 
 ### 1.3 三大统一支柱与务实工程权衡
 
@@ -174,10 +174,10 @@ flowchart TD
 ```mermaid
 flowchart LR
     M0["M0–M4c 原语与大一统 ✅"] --> M5["M5-2/P/3/4 寻路/表现/迷雾/性能 ✅"]
-    M5 --> V1["V1 Schema 极简收口与 .vrules ✅"]
-    V1 --> SP["单机精磨 / 强AI / 离线迁移 / 存档快照"]
-    SP --> NET["CnCNet L2 锁步联机与 .vpak/LSP（延后）"]
-    NET --> V2["V2 自由角点网格与立体多层桥"]
+    M5 --> M6["M6 单机规则、预设、遭遇战与表现"]
+    M6 --> M7["M7 CnCNet L2 与锁步终验"]
+    M7 --> M8["M8 分发与作者工具"]
+    M8 --> M9["M9 立体地图与战役"]
 ```
 
 各里程碑的详细拆解、格式基线与验收状态见[开发路线图](roadmap.md)。

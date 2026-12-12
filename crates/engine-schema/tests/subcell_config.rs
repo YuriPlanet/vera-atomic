@@ -18,7 +18,7 @@ fn entity_controls_subcells_even_without_a_controller() {
     assert_eq!(entity("One").sub_cell_slots, SubCellSlots::One);
     assert_eq!(entity("Three").sub_cell_slots, SubCellSlots::Three);
     assert_eq!(entity("Five").sub_cell_slots, SubCellSlots::Five);
-    assert_eq!(&compiled.rules.to_bytes()[..4], &[0x56, 0x41, 0, 45]);
+    assert_eq!(&compiled.rules.to_bytes()[..4], &[0x56, 0x41, 0, 46]);
 }
 
 #[test]

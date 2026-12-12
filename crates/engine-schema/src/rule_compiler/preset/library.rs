@@ -3,6 +3,14 @@
 
 use super::*;
 
+pub(super) fn hosts(section: &Section) -> Vec<String> {
+    super::super::parse::list(get(section, "HostKinds").unwrap_or("Entity"))
+        .unwrap_or_default()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Validate metadata independent of any particular host or parameter values.
 pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>) {
     let mut mapped = BTreeSet::new();
@@ -111,15 +119,8 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
                 };
                 let arguments =
                     metadata_list(def, "Arguments", errors, &def.location).unwrap_or_default();
-                let kinds = |s: &Section| {
-                    super::super::parse::list(get(s, "HostKinds").unwrap_or("Entity"))
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                };
-                for host in kinds(section) {
-                    if !kinds(def).contains(&host) || !groups.insert((host.clone(), preset)) {
+                for host in hosts(section) {
+                    if !hosts(def).contains(&host) || !groups.insert((host.clone(), preset)) {
                         fail(
                             errors,
                             &section.location,

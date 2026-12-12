@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Explicit V45 variant discriminants.
+//! Explicit V46 variant discriminants.
 use super::*;
 
 impl Decode for AreaShape {
