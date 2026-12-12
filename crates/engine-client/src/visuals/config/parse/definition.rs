@@ -388,10 +388,9 @@ pub(super) fn compile(
     };
     if layer_name.is_some() {
         let directional_transition = fields.contains_key("When.Replaces")
-            && animation
-                .infantry
-                .as_ref()
-                .is_some_and(|seq| seq.actions[1..].iter().all(Option::is_none));
+            && animation.infantry.as_ref().is_some_and(|seq| {
+                seq.actions[0].is_some() && seq.actions[1..].iter().all(Option::is_none)
+            });
         if directional_transition {
             animation.idle = animation.infantry.as_ref().unwrap().layout(0).unwrap();
         }

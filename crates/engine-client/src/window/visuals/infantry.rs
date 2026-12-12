@@ -95,7 +95,7 @@ pub(super) fn reaction(
     let duration = |action| seq.layout(action).map_or(0, |l| l.duration());
     let fire = firing
         .and_then(|start| now.checked_sub(start))
-        .filter(|&elapsed| elapsed < duration(4));
+        .filter(|&elapsed| elapsed < duration(4).max(duration(29)));
     if seq.prone_ticks > 0
         && let Some(age) = hurt.and_then(|start| now.checked_sub(start))
     {
@@ -210,6 +210,93 @@ mod tests {
             health: None,
             turret_facing: None,
             teleport_seq: None,
+        }
+    }
+
+    #[test]
+    fn deployed_sequence_aims_at_each_committed_point_then_holds_the_last_bearing() {
+        use engine_render_proto::fx::{Cue, CueKind, Point, Pose};
+        let compiled = compile_ini("rules", "[Entity:Actor]").unwrap();
+        let cfg=crate::visuals::VisualConfig::compile("v",
+        "[Visual:Actor]\nKind=SHP\nImage=x.shp\nPalette=x.pal\nSequence=Pose\n[Sequence:Pose]\nAction.Deployed.Start=292\nAction.DeployedFire.Start=315\nAction.DeployedFire.Stride=6\nAction.DeployedFire.Frames=6",
+        &compiled.rules,&compiled.symbols).unwrap();
+        let mut animation = super::super::animation::Animation::default();
+        let actor = entity(0);
+        let origin = Pose {
+            position: Point {
+                x: actor.x,
+                y: actor.y,
+                z: 0,
+            },
+            layer: actor.layer,
+            surface_id: 0,
+        };
+        for (i, (dx, dy)) in [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let start = i as u64 * 7;
+            let cue = Cue {
+                frame: start,
+                sequence: 0,
+                kind: CueKind::WeaponFired {
+                    source: actor.handle,
+                    source_template: 0,
+                    ability: 0,
+                    source_pose: origin,
+                    facing: 0,
+                    target: None,
+                    aim: Pose {
+                        position: Point {
+                            x: actor.x + dx,
+                            y: actor.y + dy,
+                            z: 0,
+                        },
+                        ..origin
+                    },
+                },
+            };
+            for elapsed in 0..=6 {
+                let now = start + elapsed;
+                animation.begin(now, Some(&cfg));
+                if elapsed == 0 {
+                    animation.capture(&cfg, &cue, now, true, None, None);
+                }
+                let sample = animation.sample(&cfg, actor, now);
+                let expected = i as u16 * 8192;
+                assert_eq!(sample.entity.facing, expected);
+                assert_eq!(animation.muzzle_facing(&cfg, &cue, now), Some(expected));
+                let def = cfg.definition(0).unwrap();
+                let VisualPose::Action {
+                    action,
+                    elapsed_frames,
+                } = def.pose(now, sample.firing_since)
+                else {
+                    panic!()
+                };
+                assert_eq!(action, if elapsed < 6 { 29 } else { 28 });
+                let seq = def.infantry.as_ref().unwrap();
+                let slot = (13 - i) % 8;
+                let frame = if elapsed < 6 {
+                    315 + slot * 6 + elapsed as usize
+                } else {
+                    292 + slot
+                };
+                assert_eq!(
+                    seq.frame(seq.layout(action).unwrap(), expected, elapsed_frames),
+                    Some(frame as u32)
+                );
+                animation.finish(now);
+            }
         }
     }
 

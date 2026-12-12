@@ -655,7 +655,7 @@ When.Replaces=Guard
         [5, 7, 8].map(|a| seq("Worker").layout(a).unwrap().start),
         [212, 228, 164]
     );
-    assert_eq!(seq("Guard").layout(4).unwrap().start, 315);
+    assert_eq!(seq("Guard").layout(29).unwrap().start, 315);
     assert_eq!(config.layers(id("Guard"))[0].visual.idle.duration(), 15);
     let reverse = config.layers(id("Worker"))[0]
         .visual

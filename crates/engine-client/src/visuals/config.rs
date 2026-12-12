@@ -170,7 +170,9 @@ impl VisualDef {
         wet: bool,
     ) -> VisualPose {
         if let Some(sequence) = &self.infantry {
-            let fire = if wet && sequence.layout(22).is_some() {
+            let fire = if sequence.layout(29).is_some() {
+                29
+            } else if wet && sequence.layout(22).is_some() {
                 22
             } else {
                 4
@@ -204,7 +206,9 @@ impl VisualDef {
                     };
                 }
             }
-            let ready = if wet && sequence.layout(16).is_some() {
+            let ready = if sequence.layout(28).is_some() {
+                28
+            } else if wet && sequence.layout(16).is_some() {
                 16
             } else {
                 0
@@ -614,7 +618,7 @@ impl VisualConfig {
                     .and_then(|def| def.infantry.as_ref())
                     .into_iter()
                     .flat_map(|sequence| {
-                        [4, 22]
+                        [4, 22, 29]
                             .into_iter()
                             .filter_map(|action| sequence.layout(action))
                     }),

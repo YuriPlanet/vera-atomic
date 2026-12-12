@@ -355,6 +355,7 @@ impl Animation {
         let track = body_turn
             || sample_body
             || turret
+            || def.infantry.is_some()
             || def.has_move()
             || def.death_duration().is_some()
             || layers.iter().any(VisualLayer::has_move);
@@ -364,7 +365,10 @@ impl Animation {
         let continuous = previous.filter(|sample| {
             sample.frame <= now
                 && sample.entity.template_id == entity.template_id
-                && can_interpolate(&sample.entity, &entity)
+                && (can_interpolate(&sample.entity, &entity)
+                    || (def.infantry.is_some()
+                        && sample.entity.teleport_seq == entity.teleport_seq
+                        && [sample.entity.x, sample.entity.y] == xy))
         });
         if body_turn && let Some(old) = continuous {
             entity.facing = turn_by(
@@ -414,6 +418,14 @@ impl Animation {
             });
             moving_since =
                 move_heading.map(|_| continuous.and_then(|old| old.moving_since).unwrap_or(now));
+            if def.infantry.is_some() && moving_since.is_none() {
+                // A stationary body's grid facing need not follow its attack.
+                // Keep the committed bearing through idle, never across a sight gap.
+                entity.facing = shot
+                    .and_then(|s| heading(s.origin, s.aim))
+                    .or_else(|| continuous.map(|last| last.entity.facing))
+                    .unwrap_or(logical_facing);
+            }
             if turret && let Some(turret) = offset_fire_aim.or(motion.turret) {
                 entity.turret_facing = Some(turret);
             } else if turret && entity.turret_facing.is_none() {
@@ -532,6 +544,12 @@ impl Animation {
         else {
             return None;
         };
+        if config.definition(source_template)?.infantry.is_some() {
+            return heading(
+                [source_pose.position.x, source_pose.position.y],
+                [aim.position.x, aim.position.y],
+            );
+        }
         if !config
             .layers(source_template)
             .iter()
