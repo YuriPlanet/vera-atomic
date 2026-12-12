@@ -14,20 +14,9 @@ $issues = [Collections.Generic.List[string]]::new()
 $links = 0
 $fragments = 0
 
-function Get-FormatNumber([string]$File, [string]$Pattern, [int]$Base = 10) {
-    $source = [IO.File]::ReadAllText((Join-Path $root $File))
-    $found = [regex]::Match($source, $Pattern)
-    if (!$found.Success) { throw "Cannot read format version from $File" }
-    [Convert]::ToInt32($found.Groups[1].Value, $Base)
-}
-
-# Compare against actual encodings so four equally stale headers still fail.
-$rules = Get-FormatNumber 'crates/engine-schema/src/rule_compiler/mod.rs' 'const RULES_FORMAT_VERSION: u8 = (\d+);'
-$state = Get-FormatNumber 'crates/engine-sim/src/core/hash.rs' 'VERA-SIM-STATE\\x([0-9a-fA-F]{2})' 16
-$replay = Get-FormatNumber 'crates/engine-net/src/recording.rs' 'const VERSION: u8 = (\d+);'
-$pack = Get-FormatNumber 'crates/engine-schema/src/vrules.rs' 'const VERSION: u16 = (\d+);'
-$map = Get-FormatNumber 'crates/engine-client/src/app/bundle.rs' 'VAMAP\\0\\x([0-9a-fA-F]{2})\\0' 16
-$header = "Rules V$rules / State Hash V$state / Replay V$replay / .vrules V$pack / VAMAP V$map"
+$header = & "$PSScriptRoot/format-header.ps1"
+$baseline = [IO.File]::ReadAllText((Join-Path $root '.github/baselines/scale-hashes.json')) | ConvertFrom-Json
+if ($baseline.format -cne $header) { throw "Scale baselines must match $header" }
 $primary = @('README.md', 'docs/README.md', 'docs/roadmap.md', 'docs/atomic-engine-spec.md')
 
 function Get-HeadingSlug([string]$Text) {

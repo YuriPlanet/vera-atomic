@@ -6,13 +6,14 @@ on:
       suite:
         description: Scale scenario suite
         type: choice
-        options: [default, objects, fog, m54]
-        default: default
-      baseline:
-        description: Optional same-runner V1-1A performance baseline (m54 only)
-        type: choice
-        options: [none, 04dd17e355180eb1741e268ea20c5b423d03167f]
-        default: none
+        options: [standard, full]
+        default: standard
+
+permissions:
+  contents: read
+
+env:
+  SCALE_SUITE: ${{ inputs.suite }}
 
 jobs:
   scale:
@@ -24,164 +25,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Validate optional baseline
-        shell: pwsh
-        env:
-          SCALE_SUITE: ${{ inputs.suite }}
-          BASELINE: ${{ inputs.baseline }}
-        run: |
-          if ($env:BASELINE -notin @('none', '04dd17e355180eb1741e268ea20c5b423d03167f')) { throw 'Invalid baseline' }
-          if ($env:BASELINE -ne 'none' -and $env:SCALE_SUITE -ne 'm54') { throw 'Baseline requires m54 suite' }
-      - name: Check out verified V1-1A baseline
-        if: inputs.baseline == '04dd17e355180eb1741e268ea20c5b423d03167f'
-        uses: actions/checkout@v4
-        with:
-          ref: 04dd17e355180eb1741e268ea20c5b423d03167f
-          path: baseline-src
-      - name: Build verified baseline
-        if: inputs.baseline == '04dd17e355180eb1741e268ea20c5b423d03167f'
-        shell: pwsh
-        run: |
-          $actual = (git -C baseline-src rev-parse HEAD).Trim()
-          if ($actual -cne '04dd17e355180eb1741e268ea20c5b423d03167f') { throw 'Unexpected baseline commit' }
-          cargo build --release --locked --manifest-path baseline-src/Cargo.toml -p engine-client --no-default-features --features app --bin vera-headless
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
-      - name: Check 32 players and 20,000 live entities for 500 frames per profile
-        shell: pwsh
-        env:
-          SCALE_SUITE: ${{ inputs.suite }}
-        run: |
-          $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
-          ./.github/scripts/run-m2-scale.ps1 -Binary $binary -OutputDirectory scale-results -Suite $env:SCALE_SUITE
-      - name: Compare RuntimeRules with native rules at scale
-        if: inputs.suite == 'm54'
+      - name: Check scale profiles, RuntimeRules, live entity limit and golden recordings
         shell: pwsh
         run: |
           $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
-          $results = 'scale-results/vrules'
-          New-Item -ItemType Directory -Path $results | Out-Null
-          foreach ($scene in @('mixed', 'fog')) {
-            $pack = Join-Path $env:RUNNER_TEMP "m54-$scene.vrules"
-            & $binary export scale "m54-$scene-1-off" $pack *> (Join-Path $results "$scene-export.log")
-            if ($LASTEXITCODE -ne 0) { throw "RuntimeRules export failed: $scene" }
-            foreach ($workers in @(1, 4, 8)) {
-              $profile = "m54-$scene-$workers-off"
-              $hashes = Join-Path $results "$profile.hashes"
-              & $binary bench m2-scale $profile $hashes --rules $pack *> (Join-Path $results "$profile.log")
-              if ($LASTEXITCODE -ne 0) { throw "RuntimeRules benchmark failed: $profile" }
-              $actual = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $hashes))
-              $expected = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath "scale-results/$profile.hashes"))
-              if (![System.Linq.Enumerable]::SequenceEqual[byte]($actual, $expected)) { throw "RuntimeRules replay differs: $profile" }
-            }
-          }
-      - name: Compare performance on the same worker
-        if: inputs.baseline == '04dd17e355180eb1741e268ea20c5b423d03167f'
-        shell: pwsh
-        run: |
-          $suffix = if ($IsWindows) { '.exe' } else { '' }
-          ./.github/scripts/run-m54-ab.ps1 -BaselineBinary "./baseline-src/target/release/vera-headless$suffix" -CandidateBinary "./target/release/vera-headless$suffix" -CandidateScaleDirectory scale-results -OutputDirectory scale-results/ab
-      - name: Verify in-place transformation at the live entity limit
-        if: inputs.suite == 'default'
-        shell: pwsh
-        run: |
-          cargo test --release --locked -p engine-sim --test topology_and_objects suite::topology_write_conflicts::scale_full_world_transform_reuses_storage_and_external_id_slots -- --ignored --exact --nocapture | Tee-Object -FilePath scale-results/transform.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./.github/scripts/test.ps1 -Tier scale -Binary $binary -OutputDirectory scale-results -Suite $env:SCALE_SUITE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: m2-scale-${{ matrix.os }}
           path: scale-results/
+          if-no-files-found: error
+
   compare:
     runs-on: ubuntu-latest
     needs: scale
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: scale-results
-      - name: Compare 500 hashes in each profile
-        env:
-          SCALE_SUITE: ${{ inputs.suite }}
+      - name: Verify all frames and replay bytes across Windows and Linux
+        shell: pwsh
         run: |
-          set -euo pipefail
-          case "$SCALE_SUITE" in
-            default) profiles='mixed burst status production abilities yielding mixed-combat-off mixed-combat-on subcell' ;;
-            objects) profiles='objects' ;;
-            fog) profiles='fog-1 fog-4' ;;
-            m54) profiles='m54-mixed-1-off m54-mixed-1-on m54-mixed-4-off m54-mixed-4-on m54-mixed-8-off m54-mixed-8-on m54-fog-1-off m54-fog-1-on m54-fog-4-off m54-fog-4-on m54-fog-8-off m54-fog-8-on m54-mixed-4-off-serial m54-mixed-4-on-serial m54-mixed-8-off-serial m54-mixed-8-on-serial m54-fog-4-off-serial m54-fog-4-on-serial m54-fog-8-off-serial m54-fog-8-on-serial' ;;
-            *) echo "Unknown scale suite: $SCALE_SUITE" >&2; exit 1 ;;
-          esac
-          for profile in $profiles; do
-            linux="scale-results/m2-scale-ubuntu-latest/$profile.hashes"
-            windows="scale-results/m2-scale-windows-latest/$profile.hashes"
-            test "$(wc -l < "$linux")" -eq 500
-            test "$(wc -l < "$windows")" -eq 500
-            test "$(grep -Ec '^[0-9a-f]{16}$' "$linux")" -eq 500
-            test "$(grep -Ec '^[0-9a-f]{16}$' "$windows")" -eq 500
-            diff -u "$linux" "$windows"
-            sha256sum "$linux"
-          done
-          if [ "$SCALE_SUITE" = default ]; then
-            for os in ubuntu-latest windows-latest; do
-              diff -u "scale-results/m2-scale-$os/mixed-combat-off.hashes" "scale-results/m2-scale-$os/mixed-combat-on.hashes"
-            done
-            linux="scale-results/m2-scale-ubuntu-latest/transform.log"
-            windows="scale-results/m2-scale-windows-latest/transform.log"
-            linux_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$linux")"
-            windows_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$windows")"
-            test "$linux_transform" = "$windows_transform"
-            echo "$linux_transform"
-          elif [ "$SCALE_SUITE" = objects ]; then
-            linux="scale-results/m2-scale-ubuntu-latest/objects.vareplay"
-            windows="scale-results/m2-scale-windows-latest/objects.vareplay"
-            test -s "$linux"
-            test -s "$windows"
-            cmp -- "$linux" "$windows"
-            sha256sum "$linux"
-          elif [ "$SCALE_SUITE" = fog ]; then
-            for os in ubuntu-latest windows-latest; do
-              diff -u "scale-results/m2-scale-$os/fog-1.hashes" "scale-results/m2-scale-$os/fog-4.hashes"
-            done
-          else
-            for os in ubuntu-latest windows-latest; do
-              root="scale-results/m2-scale-$os"
-              for scene in mixed fog; do
-                expected=00d2789a3b2372360d169c32add100127a06aa8917646d19711a4be97f9c3522
-                if [ "$scene" = fog ]; then expected=b85682fc927f0f0c98b0d0c92bdd33c41bee30188ae8c3ba5e863e52912b5b1d; fi
-                for workers in 1 4 8; do
-                  cmp "$root/m54-$scene-$workers-off.hashes" "$root/vrules/m54-$scene-$workers-off.hashes"
-                  for observer in off on; do
-                    file="$root/m54-$scene-$workers-$observer.hashes"
-                    diff -u "$root/m54-$scene-1-off.hashes" "$file"
-                    echo "$expected  $file" | sha256sum -c -
-                  done
-                done
-                for workers in 4 8; do
-                  for observer in off on; do
-                    file="$root/m54-$scene-$workers-$observer-serial.hashes"
-                    diff -u "$root/m54-$scene-1-off.hashes" "$file"
-                    echo "$expected  $file" | sha256sum -c -
-                  done
-                done
-              done
-              for workers in 1 4 8; do
-                for name in movement-lifecycle combat; do
-                  expected=4d3db8b6e028676524d77cac0365d603ed86b65078ba8667608cbeb1620e003c
-                  final=210154595e78d10a
-                  if [ "$name" = combat ]; then
-                    expected=5c530b35ad5b2564685fcd879046bf48abfcdd8304b5a397abf283199d3f6cfc
-                    final=ad1897d881531c8a
-                  fi
-                  file="$root/goldens/$workers/$name.vareplay"
-                  echo "$expected  $file" | sha256sum -c -
-                  cmp "$root/goldens/1/$name.vareplay" "$file"
-                  grep -Eq "verified_frames=500.*final_hash=$final" "$root/goldens/$workers/$name-verify.log"
-                done
-              done
-            done
-            for workers in 1 4 8; do
-              for name in movement-lifecycle combat; do
-                cmp "scale-results/m2-scale-ubuntu-latest/goldens/$workers/$name.vareplay" "scale-results/m2-scale-windows-latest/goldens/$workers/$name.vareplay"
-              done
-            done
-          fi
+          ./.github/scripts/compare-scale.ps1 -Suite $env:SCALE_SUITE -Directory scale-results/m2-scale-ubuntu-latest -ReferenceDirectory scale-results/m2-scale-windows-latest

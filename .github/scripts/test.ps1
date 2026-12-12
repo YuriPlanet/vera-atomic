@@ -7,7 +7,7 @@ param(
     [string] $Tier = 'ci',
     [string] $Binary,
     [string] $OutputDirectory,
-    [ValidateSet('default', 'objects', 'fog', 'm54')] [string] $Suite = 'default',
+    [ValidateSet('standard', 'full')] [string] $Suite = 'standard',
     [switch] $IncludeFont
 )
 
@@ -30,6 +30,8 @@ try {
                 Remove-Item Env:VERA_TEST_ARTIFACT_DIR -ErrorAction SilentlyContinue
                 & "$PSScriptRoot/check-docs.ps1"
                 & "$PSScriptRoot/check-workspace.ps1"
+                # Check baseline metadata and fixture shape without starting a scale run.
+                & "$PSScriptRoot/scale-plan.ps1" -Suite full | Out-Null
                 Invoke-Native cargo @('fmt', '--all', '--', '--check')
                 Invoke-Native cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
                 Invoke-Native cargo @('test', '--workspace', '--locked')
@@ -69,14 +71,7 @@ try {
         }
         'scale' {
             if (!$Binary -or !$OutputDirectory) { throw 'Scale runs require -Binary and -OutputDirectory; use the remote workflow for 20,000-entity acceptance.' }
-            if ($Suite -eq 'default' -and (Test-Path -LiteralPath (Join-Path $OutputDirectory 'transform.log'))) {
-                throw 'Scale artifact already exists: transform.log'
-            }
             & "$PSScriptRoot/run-m2-scale.ps1" -Binary $Binary -OutputDirectory $OutputDirectory -Suite $Suite
-            if ($Suite -eq 'default') {
-                & cargo test --release --locked -p engine-sim --test topology_and_objects suite::topology_write_conflicts::scale_full_world_transform_reuses_storage_and_external_id_slots -- --ignored --exact --nocapture | Tee-Object -FilePath (Join-Path $OutputDirectory 'transform.log')
-                if ($LASTEXITCODE -ne 0) { throw "Scale transformation test failed with exit code $LASTEXITCODE" }
-            }
         }
     }
 } finally { Pop-Location }

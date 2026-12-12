@@ -21,10 +21,14 @@ fn golden_suite_record_and_verify_are_identical_across_workers() {
     ));
     fs::create_dir(&root).unwrap();
     let binary = env!("CARGO_BIN_EXE_vera-headless");
-    for (suite, final_hash) in [
-        ("movement-lifecycle", "210154595e78d10a"),
-        ("combat", "ad1897d881531c8a"),
+    for (suite, hashes) in [
+        (
+            "movement-lifecycle",
+            include_str!("fixtures/movement-lifecycle-hashes.txt"),
+        ),
+        ("combat", include_str!("fixtures/combat-hashes.txt")),
     ] {
+        let final_hash = hashes.lines().next_back().unwrap();
         let mut baseline = None;
         for workers in [None, Some("1"), Some("4"), Some("8")] {
             let path = root.join(format!("{suite}-{}.vareplay", workers.unwrap_or("default")));

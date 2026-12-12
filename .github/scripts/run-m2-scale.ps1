@@ -1,31 +1,21 @@
+# Copyright (c) 2026 VERA Atomic Contributors
+# SPDX-License-Identifier: GPL-3.0-only
+#requires -Version 7.0
 param(
     [Parameter(Mandatory)] [string] $Binary,
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [ValidateSet('default', 'objects', 'fog', 'm54')] [string] $Suite = 'default'
+    [ValidateSet('standard','full')][string] $Suite = 'standard'
 )
 
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Binary).Path
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$profiles = if ($Suite -eq 'objects') { @('objects') } elseif ($Suite -eq 'fog') { @('fog-1', 'fog-4') } elseif ($Suite -eq 'm54') {
-    foreach ($scene in @('mixed', 'fog')) {
-        foreach ($workers in @(1, 4, 8)) {
-            foreach ($observer in @('off', 'on')) {
-                "m54-$scene-$workers-$observer"
-                if ($workers -gt 1) { "m54-$scene-$workers-$observer-serial" }
-            }
-        }
-    }
-} else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on', 'subcell') }
-$artifactNames = @('environment.txt') + @($profiles | ForEach-Object { "$_.hashes"; "$_.log" })
-if ($Suite -eq 'objects') { $artifactNames += 'objects.vareplay' }
-if ($Suite -eq 'm54' -and (Test-Path -LiteralPath (Join-Path $destination 'goldens'))) { throw 'Scale golden artifact directory already exists' }
-foreach ($name in $artifactNames) {
-    if (Test-Path -LiteralPath (Join-Path $destination $name)) {
-        throw "Scale artifact already exists: $name in $destination"
-    }
+$plan = & "$PSScriptRoot/scale-plan.ps1" -Suite $Suite
+. "$PSScriptRoot/ignored-tests.ps1"
+if ((Test-Path -LiteralPath $destination) -and (Get-ChildItem -LiteralPath $destination -Force | Select-Object -First 1)) {
+    throw 'Use an empty scale output directory to avoid reusing artifacts'
 }
-New-Item -ItemType Directory -Force -Path $destination | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $destination 'vrules') | Out-Null
 $environment = Join-Path $destination 'environment.txt'
 "os=$([Runtime.InteropServices.RuntimeInformation]::OSDescription) arch=$([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture) logical_processors=$([Environment]::ProcessorCount)" | Set-Content -LiteralPath $environment
 git rev-parse HEAD | Add-Content -LiteralPath $environment
@@ -37,17 +27,28 @@ if ($IsWindows) {
     lscpu | Add-Content -LiteralPath $environment
 }
 
+foreach ($scene in $plan.Scenes) {
+    $pack = Join-Path $destination "vrules/$scene.vrules"
+    & $executable export scale "m54-$scene-1-off" $pack *> (Join-Path $destination "vrules/$scene-export.log")
+    if ($LASTEXITCODE) { throw "RuntimeRules export failed: $scene" }
+}
+
 $failures = [System.Collections.Generic.List[string]]::new()
-foreach ($profile in $profiles) {
-    $hashes = Join-Path $destination "$profile.hashes"
-    $report = Join-Path $destination "$profile.log"
+foreach ($profile in $plan.Profiles) {
+    $stem = Join-Path $destination $profile.Stem
+    $hashes = "$stem.hashes"
+    $report = "$stem.log"
     $start = [Diagnostics.ProcessStartInfo]::new($executable)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    foreach ($argument in @('bench', 'm2-scale', $profile, $hashes)) {
+    foreach ($argument in @('bench', 'm2-scale', $profile.Name, $hashes)) {
         $start.ArgumentList.Add($argument)
+    }
+    if ($profile.Pack) {
+        $start.ArgumentList.Add('--rules')
+        $start.ArgumentList.Add((Join-Path $destination "vrules/$($profile.Scene).vrules"))
     }
     $process = $null
     try {
@@ -70,31 +71,26 @@ foreach ($profile in $profiles) {
         if ($process.ExitCode -ne 0) { throw "Scale scenario failed: $profile" }
         if ($peakBytes -le 0) { throw "No working set sample for $profile" }
         if (@(Get-Content -LiteralPath $hashes).Count -ne 500) { throw "Expected 500 hashes for $profile" }
-        if ($Suite -eq 'objects' -and !(Test-Path -LiteralPath (Join-Path $destination 'objects.vareplay') -PathType Leaf)) {
+        if ($profile.Name -eq 'objects' -and !(Test-Path -LiteralPath (Join-Path $destination 'objects.vareplay') -PathType Leaf)) {
             throw 'Missing objects replay'
         }
     } catch {
-        $message = "Scale scenario ${profile}: $($_.Exception.Message)"
+        $message = "Scale scenario $($profile.Stem): $($_.Exception.Message)"
         $failures.Add($message)
         $message | Tee-Object -FilePath $report -Append
     } finally {
         if ($null -ne $process) { $process.Dispose() }
     }
 }
-if ($Suite -eq 'm54') {
-    foreach ($workers in @(1, 4, 8)) {
-        $goldenDir = Join-Path $destination "goldens/$workers"
-        New-Item -ItemType Directory -Path $goldenDir | Out-Null
-        foreach ($name in @('movement-lifecycle', 'combat')) {
-            $replay = Join-Path $goldenDir "$name.vareplay"
-            foreach ($action in @('record', 'verify')) {
-                $log = Join-Path $goldenDir "$name-$action.log"
-                & $executable $action --suite $name $replay --workers $workers 2>&1 | Tee-Object -FilePath $log
-                if ($LASTEXITCODE -ne 0) { $failures.Add("golden $name $action workers=$workers failed") }
-            }
-        }
+foreach ($entry in $plan.Goldens) {
+    $stem = Join-Path $destination $entry.Stem
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $stem) | Out-Null
+    foreach ($action in 'record','verify') {
+        & $executable $action --suite $entry.Name "$stem.vareplay" --workers $entry.Workers 2>&1 |
+            Tee-Object -FilePath "$stem-$action.log"
+        if ($LASTEXITCODE) { $failures.Add("golden $stem $action failed") }
     }
 }
-if ($failures.Count -gt 0) {
-    throw "Scale scenarios failed: $($failures -join '; ')"
-}
+Invoke-IgnoredTests -Tier scale | Tee-Object -FilePath (Join-Path $destination 'transform.log')
+if ($failures.Count) { throw "Scale scenarios failed: $($failures -join '; ')" }
+& "$PSScriptRoot/compare-scale.ps1" -Directory $destination -Suite $Suite
