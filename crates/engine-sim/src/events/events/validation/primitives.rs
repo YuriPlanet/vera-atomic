@@ -106,7 +106,7 @@ fn condition_supported_with_target(
     let actor_ok = |actor| entity_actor(actor) && (actor != ActorSelector::Target || target_entity);
     conditions::supported(rules, condition, &|op| match op {
         Condition::Always | Condition::Chance { .. } => true,
-        Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
+        Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
         Condition::OwnerHasEntityWithTag(_) => true,
         Condition::EntityAlive(actor) => actor_ok(actor),
         Condition::HasStatus(actor, status) => {
@@ -230,6 +230,13 @@ pub(in crate::events_domain::events) fn effect_supported(
         }
         Effect::TransformEntity(entity, template, inherit, offset) => {
             engine_schema::valid_transform_offset(offset)
+                && inherit.1.is_none_or(|id| {
+                    counter_ok(entity, id)
+                        && rules
+                            .templates()
+                            .get(template.0 as usize)
+                            .is_some_and(|t| t.counters.contains(&id))
+                })
                 && inherit.0 & !engine_schema::TransformInherit::LIFE_RATIO.0 == 0
                 && context.has_map
                 && bound_entity(entity)

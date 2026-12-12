@@ -30,7 +30,7 @@ impl Decode for TransformInherit {
             if flags & !1 != 0 {
                 return Err("invalid inheritance flags");
             }
-            Ok(Self(flags))
+            Ok(Self(flags, Decode::decode(r)?))
         }
     }
 }

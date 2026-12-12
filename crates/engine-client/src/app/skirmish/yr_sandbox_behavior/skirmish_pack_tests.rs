@@ -466,7 +466,7 @@ fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
     assert!(!proj_sim.is_alive(victim));
     assert_eq!(
         proj_sim.counter(ScopeTarget::Entity(gtnk), xp_counter),
-        Some(1)
+        Some(500)
     );
 
     // A neutral wall is a Combatant but not a MatchAsset; its destruction grants no XP.
@@ -501,11 +501,11 @@ fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
         Some(0)
     );
 
-    // Full 3 -> 6 tier promotion + EliteSelfHeal.
+    // Value-based tier promotion + EliteSelfHeal.
     let mut sim = flat_skirmish_sim(&compiled, 2);
     let hero = spawn_template(&mut sim, symbols, "E2", PLAYER, 10, 10);
     let _enemy_reserve = spawn_template(&mut sim, symbols, "E2", HouseId(1), 28, 28);
-    for kill in 1..=6 {
+    for kill in 1..=2 {
         let eng = spawn_template(&mut sim, symbols, "ENGINEER", HouseId(1), 13, 10);
         for _ in 0..400 {
             if !sim.is_alive(eng) {
@@ -519,8 +519,14 @@ fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
             .unwrap();
         }
         assert!(!sim.is_alive(eng), "kill {kill}");
+        if kill == 1 {
+            assert!(sim.has_tag(ScopeTarget::Entity(hero), vet_tag));
+        }
     }
-    assert_eq!(sim.counter(ScopeTarget::Entity(hero), xp_counter), Some(6));
+    assert_eq!(
+        sim.counter(ScopeTarget::Entity(hero), xp_counter),
+        Some(1000)
+    );
     assert!(!sim.has_tag(ScopeTarget::Entity(hero), vet_tag));
     assert!(sim.has_tag(ScopeTarget::Entity(hero), elite_tag));
 

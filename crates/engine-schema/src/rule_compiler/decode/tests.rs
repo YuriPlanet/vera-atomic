@@ -39,12 +39,12 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<AreaShape>(5, |_, _| {});
     check_variants::<RouteCycleSource>(2, |_, _| {});
     check_variants::<ActorSelector>(14, |_, _| {});
-    check_variants::<EventOp>(25, |v, bytes| {
+    check_variants::<EventOp>(26, |v, bytes| {
         if v == 5 {
             bytes[1] = 1;
         }
     });
-    check_variants::<ConditionOp>(10, |_, _| {});
+    check_variants::<ConditionOp>(11, |_, _| {});
     check_variants::<EffectOp>(47, |v, bytes| {
         if [22, 23, 24, 26, 66].contains(&v) {
             bytes[6] = 1;
@@ -57,7 +57,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<ValueInput>(3, |_, _| {});
-    check_variants::<ValueOp>(20, |_, _| {});
+    check_variants::<ValueOp>(21, |_, _| {});
     check_variants::<SourceOp>(1, |_, _| {});
     check_variants::<CellResourceFilter>(4, |_, _| {});
 }

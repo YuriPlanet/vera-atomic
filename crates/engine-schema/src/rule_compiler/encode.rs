@@ -47,6 +47,7 @@ impl Encode for u8 {
 impl Encode for TransformInherit {
     fn encode(&self, out: &mut Vec<u8>) {
         self.0.encode(out);
+        self.1.encode(out);
     }
 }
 impl Encode for u16 {
@@ -244,6 +245,7 @@ impl Encode for ConditionOp {
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::EntityAlive(a) => variant!(out, 4, a),
+            Self::SameAlliance(a, b) => variant!(out, 16, a, b),
             Self::SameOwner(a, b) => variant!(out, 13, a, b),
             Self::OwnerHasEntityWithTag(t) => variant!(out, 10, t),
             Self::TriggeredTimesGte(a, e, n) => variant!(out, 11, a, e, n),

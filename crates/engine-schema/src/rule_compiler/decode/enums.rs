@@ -104,6 +104,7 @@ impl Decode for ConditionOp {
             2 => Ok(Self::Ref(Decode::decode(r)?)),
             3 => Ok(Self::Always),
             4 => Ok(Self::EntityAlive(Decode::decode(r)?)),
+            16 => Ok(Self::SameAlliance(Decode::decode(r)?, Decode::decode(r)?)),
             13 => Ok(Self::SameOwner(Decode::decode(r)?, Decode::decode(r)?)),
             10 => Ok(Self::OwnerHasEntityWithTag(Decode::decode(r)?)),
             11 => Ok(Self::TriggeredTimesGte(

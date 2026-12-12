@@ -294,6 +294,7 @@ pub enum ConditionOp {
     Always,
     EntityAlive(ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
+    SameAlliance(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
     TriggeredTimesGte(ActorSelector, EventId, i64),
     /// Percentage in Q32.32 and caller-defined deterministic salt.
@@ -304,10 +305,10 @@ pub enum ConditionOp {
 }
 /// Explicit inheritance bits for entity replacement. Unimplemented properties have no bits yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TransformInherit(pub u16);
+pub struct TransformInherit(pub u16, pub Option<CounterId>);
 impl TransformInherit {
-    pub const NONE: Self = Self(0);
-    pub const LIFE_RATIO: Self = Self(1);
+    pub const NONE: Self = Self(0, None);
+    pub const LIFE_RATIO: Self = Self(1, None);
     pub fn contains(self, flag: Self) -> bool {
         self.0 & flag.0 == flag.0
     }

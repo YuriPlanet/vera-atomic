@@ -171,6 +171,15 @@ impl Sim {
                     let pose = self
                         .transform_pose(entity, template, offset)
                         .ok_or((write.rule, DiagnosticKind::InvalidTopology))?;
+                    if let Some(id) = inherit.1
+                        && (!self.rules.templates()
+                            [self.entities.templates[entity.slot as usize].0 as usize]
+                            .counters
+                            .contains(&id)
+                            || self.counter_slot(SlotTarget::Entity(entity), id).is_none())
+                    {
+                        return Err((write.rule, DiagnosticKind::InvalidTopology));
+                    }
                     if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
                         let old = self.entities.templates[entity.slot as usize];
                         let old_hp = self.rules.templates()[old.0 as usize].max_hp;
@@ -199,6 +208,9 @@ impl Sim {
                     transforms.push((entity, template, pose, lease));
                     refunds.push((entity, *write));
                     budget.reserve(write.rule)?;
+                    if inherit.1.is_some() {
+                        budget.reserve(write.rule)?;
+                    }
                 }
                 _ => {}
             }

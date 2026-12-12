@@ -113,3 +113,29 @@ fn skirmish_pack_context_approach_claims_oil_and_cancels_invalid_targets() {
         }
     }
 }
+
+#[test]
+fn skirmish_pack_deployed_infantry_keep_value_and_skip_ranks() {
+    let (c, _) = compile_skirmish_pack();
+    let s = &c.symbols;
+    let mut sim = flat_skirmish_sim(&c, 2);
+    let mut soldier = spawn_template(&mut sim, s, "GI", PLAYER, 4, 4);
+    let xp = s.counter("CombatXP").unwrap();
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::Entity(soldier),
+        counter: xp,
+        delta: 1200,
+    }])
+    .unwrap();
+    for (ability, template) in [("GIDeploy", "GI_Deployed"), ("GIUndeploy", "GI")] {
+        sim.step(&[request(s, soldier, ability)]).unwrap();
+        soldier = sim
+            .entities()
+            .find(|&id| sim.template(id) == s.template(template))
+            .unwrap();
+        let subject = ScopeTarget::Entity(soldier);
+        assert_eq!(sim.counter(subject, xp), Some(1200));
+        assert!(sim.has_tag(subject, s.tag("Elite").unwrap()));
+        assert!(!sim.has_tag(subject, s.tag("Veteran").unwrap()));
+    }
+}

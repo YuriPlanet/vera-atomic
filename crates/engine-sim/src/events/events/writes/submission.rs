@@ -492,6 +492,10 @@ impl Sim {
                         .terrain_z(pose.position)
                         .expect("validated transform terrain");
                 }
+                let carry = inherit.1.and_then(|id| {
+                    self.counter_slot(SlotTarget::Entity(entity), id)
+                        .map(|value| (id, value))
+                });
                 let hp = if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
                     let old_template = self.entities.templates[entity.slot as usize];
                     let old_max = self.rules.templates()[old_template.0 as usize]
@@ -521,6 +525,9 @@ impl Sim {
                 if let Some(hp) = hp {
                     self.entities.health.insert(child.slot, hp);
                 }
+                if let Some((counter, value)) = carry {
+                    self.set_counter(SlotTarget::Entity(child), counter, value);
+                }
                 if let Some((old_entity, old_template, old_pose)) = presentation_source {
                     self.record_presentation(crate::PresentationEvent::EntityTransformed {
                         old_entity,
@@ -541,6 +548,15 @@ impl Sim {
                     depth: event.depth + 1,
                     sequence_parent: event.sequence_parent,
                 });
+                if let Some((counter, value)) = carry
+                    && value != self.rules.counters()[counter.0 as usize].initial
+                {
+                    queue.push(Event {
+                        sequence_parent: event.sequence_parent,
+                        caster_house: Some(house),
+                        ..Event::counter(SlotTarget::Entity(child), counter, event.depth + 1)
+                    });
+                }
             }
             Write::Launch(template, source) => {
                 let firepower = context

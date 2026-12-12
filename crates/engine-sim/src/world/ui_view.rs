@@ -468,7 +468,7 @@ impl Sim {
             Condition::HasStatus(a, status) => {
                 entity(a) && rules.statuses.get(status.0 as usize).is_some()
             }
-            Condition::SameOwner(a, b) => entity(a) && entity(b),
+            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => entity(a) && entity(b),
             Condition::TriggeredTimesGte(a, _, n) => {
                 n >= 0 && (entity(a) || a == ActorSelector::Global)
             }
