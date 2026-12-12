@@ -184,6 +184,10 @@ impl Sim {
             let Some(mut lease) = body.service else {
                 continue;
             };
+            let policy = self.rules.locomotors[body.profile.0 as usize]
+                .vector_motion
+                .as_ref()
+                .map(|profile| profile.flight);
             let body_aligned = lease.phase == ServicePhase::Landing
                 && body.motion.facing == vector_motion::facing_vector(self.service_facing(lease));
             let has_order = body.waypoints().is_some_and(|p| p.head < p.len)
@@ -222,7 +226,13 @@ impl Sim {
                 .unwrap_or(resource.min);
             let ready = level > resource.min;
             let full = level == resource.max;
-            let at_pad = current.position == pad.position;
+            let at_pad = current.position == pad.position
+                || (lease.phase == ServicePhase::Returning
+                    && policy.is_some_and(|p| {
+                        p.guidance == engine_schema::FlightGuidance::Course
+                            && horizontal_distance(current.position, pad.position)
+                                <= p.approach_tolerance
+                    }));
             let mut pulse = false;
             match lease.phase {
                 ServicePhase::Parked if ready && has_order => {
@@ -246,10 +256,18 @@ impl Sim {
                     if self
                         .template_slot(entity)
                         .and_then(|t| self.air_spawn_pose(t, current.position))
-                        .is_some_and(|p| current.z >= p.z)
+                        .is_some_and(|p| {
+                            // Once clear of the launch surface the same course
+                            // controller can acquire waypoints and attack targets.
+                            i128::from(current.z.to_bits()) * 2
+                                >= i128::from(pad.z.to_bits()) + i128::from(p.z.to_bits())
+                        })
                     {
                         lease.phase = ServicePhase::Active;
                     }
+                }
+                ServicePhase::Returning | ServicePhase::Landing if ready && has_order => {
+                    lease.phase = ServicePhase::Departing;
                 }
                 ServicePhase::Returning if at_pad => lease.phase = ServicePhase::Landing,
                 ServicePhase::Landing if current == pad && body_aligned => {
@@ -320,11 +338,12 @@ impl Sim {
             }
         };
         control.ignore = Some(lease.host);
-        if let Some(pos) = destination {
+        let current = self.position_slot(entity)?;
+        if let Some(pos) = destination.filter(|&p| p != current) {
             let target = Vector3 {
                 x: pos.x.to_bits(),
                 y: pos.y.to_bits(),
-                z: params.preferred_height,
+                z: control.vector.position.z,
             };
             params.homing = true;
             params.homing_delay = 0;
@@ -332,17 +351,45 @@ impl Sim {
             // Keep vertical lift independent of horizontal interception. A
             // point inside the turn circle requires a slower inbound leg.
             if flight.guidance == engine_schema::FlightGuidance::Course {
+                // Vertical climb is not forward momentum.
+                control.vector.velocity.z = 0;
+                if lease.phase == ServicePhase::Returning && params.acceleration > 0 {
+                    let distance = horizontal_distance(current, pos);
+                    // Bound the speed to what can be stopped over the remaining run.
+                    let limit = (2u128 * distance as u128 * params.acceleration as u128)
+                        .isqrt()
+                        .min(i64::MAX as u128) as i64;
+                    params.speed = params.speed.min(limit.max(1));
+                    params.min_speed = params.min_speed.min(params.speed);
+                }
                 course::approach(&flight, control.vector, target, params);
             }
             control.target = Some(target);
         } else {
             control.target = None;
             params.min_speed = 0;
+            let slide_speed = if params.acceleration > 0 {
+                params.acceleration.min(params.speed)
+            } else {
+                params.speed
+            };
             params.acceleration = 0;
             control.vector.velocity = Vector3::default();
             let desired = if lease.phase == ServicePhase::Landing {
+                // Capture is a disk. Finish the short slide under the same
+                // swept integration as the descent, never snap to a pad.
+                let delta = horizontal_delta(current, pad.position);
+                let distance = vector_motion::magnitude(delta);
+                control.vector.velocity = if distance <= slide_speed {
+                    delta
+                } else {
+                    vector_motion::scale(
+                        vector_motion::direction(Vector3::default(), delta),
+                        slide_speed,
+                    )
+                };
                 vector_motion::facing_vector(self.service_facing(lease))
-            } else if let Some(p) = aim {
+            } else if let Some(p) = aim.filter(|&p| p != current) {
                 vector_motion::direction(
                     control.vector.position,
                     Vector3 {
@@ -360,4 +407,15 @@ impl Sim {
         }
         Some(control)
     }
+}
+
+fn horizontal_delta(from: Position, to: Position) -> Vector3 {
+    Vector3 {
+        x: to.x.to_bits().saturating_sub(from.x.to_bits()),
+        y: to.y.to_bits().saturating_sub(from.y.to_bits()),
+        z: 0,
+    }
+}
+fn horizontal_distance(from: Position, to: Position) -> i64 {
+    vector_motion::magnitude(horizontal_delta(from, to))
 }

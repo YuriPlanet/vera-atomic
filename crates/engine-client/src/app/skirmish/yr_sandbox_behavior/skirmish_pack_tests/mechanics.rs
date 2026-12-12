@@ -321,12 +321,16 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
         let mut spent = false;
         let mut landed = false;
         let mut aloft = false;
+        // Bound the sortie separately from the configured reload clock.
         for _ in 0..420 {
             sim.step(&[]).unwrap();
             let pose = sim.spatial_pose(id).unwrap();
             aloft |= pose.z > pad.z;
             spent |= sim.counter(ScopeTarget::Entity(id), payload) == Some(0);
             landed |= spent && pose == pad;
+            if landed {
+                break;
+            }
         }
         assert!(
             aloft && spent && landed,
@@ -335,6 +339,12 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
             sim.weapon_diagnostics()
         );
         assert!(sim.health(target).unwrap().0 < before);
+        // The service clock starts after the landing commit.
+        for _ in 0..270 {
+            sim.step(&[]).unwrap();
+            assert_eq!(sim.counter(ScopeTarget::Entity(id), payload), Some(0));
+        }
+        sim.step(&[]).unwrap();
         if side == 3 {
             assert_eq!(sim.counter(ScopeTarget::Entity(id), payload), Some(0));
             sim.step(&[supply(200)]).unwrap();

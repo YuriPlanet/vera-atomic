@@ -58,9 +58,79 @@ fn skirmish_pack_four_clients_complete_the_same_move_and_recover() {
         }
     }
     assert_eq!(visits, [true; 4]);
-    for (id, pad) in pads {
+    for &(id, pad) in &pads {
         assert_eq!(sim.spatial_pose(id), Some(pad));
     }
+    // Repeat the field command intervals relative to the first pad.
+    let (id, pad) = pads[0];
+    let home = pad.position.cell_floor();
+    let mut shots = Vec::new();
+    sim.set_presentation_enabled(true);
+    let mut departed = false;
+    let mut last = sim.facing(id).unwrap();
+    for tick in 0..1100 {
+        let goal = |x, y| CellCoord {
+            x: home.x + x,
+            y: home.y + y,
+        };
+        let order = match tick {
+            0 | 58 | 122 | 168 => Some(Command::Move {
+                house: PLAYER,
+                entities: vec![id],
+                append: false,
+                target: match tick {
+                    0 => goal(1, -2),
+                    58 => goal(0, -3),
+                    122 => goal(2, -2),
+                    _ => goal(3, -3),
+                },
+            }),
+            290 | 347 => Some(Command::ForceAttack {
+                house: PLAYER,
+                entities: vec![id],
+                target: AbilityTarget::Cell(goal(3, -3)),
+            }),
+            _ => None,
+        };
+        sim.step(order.as_slice()).unwrap();
+        let pose = sim.spatial_pose(id).unwrap();
+        if tick == 0 {
+            assert_eq!(pose.z.to_bits() - pad.z.to_bits(), 20 << 24);
+        }
+        if pose.position != pad.position && !departed {
+            assert!(pose.z.to_bits() - pad.z.to_bits() >= 750 << 24);
+            assert!(pose.z.to_bits() - pad.z.to_bits() < 1500 << 24);
+            departed = true;
+        }
+        let yaw = sim.facing(id).unwrap();
+        // ROT=3 with fixed-point heading quantization.
+        assert!(
+            yaw.wrapping_sub(last).min(last.wrapping_sub(yaw)) <= 780,
+            "{tick} {last}->{yaw}"
+        );
+        last = yaw;
+        for ev in sim.presentation_events() {
+            if matches!(ev,engine_sim::PresentationEvent::WeaponFired{source,..} if *source==id) {
+                assert_ne!(
+                    pose.position.cell_floor(),
+                    goal(3, -3),
+                    "overshot before release"
+                );
+                shots.push(tick);
+            }
+        }
+        if tick >= 800 {
+            assert_eq!(pose, pad, "failed to dock at {tick}");
+        }
+    }
+    assert!(departed);
+    // The second explicit order, issued while empty, waits for replenishment.
+    assert_eq!(shots.len(), 2, "{shots:?}");
+    assert!(shots[0] >= 290 && shots[0] < 347 && shots[1] >= shots[0] + 270);
+    assert_eq!(
+        sim.counter(ScopeTarget::Entity(id), s.counter("Payload").unwrap()),
+        Some(1)
+    );
 }
 
 #[test]

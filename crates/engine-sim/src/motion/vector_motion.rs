@@ -203,7 +203,7 @@ pub(crate) fn ballistic_flight_time(
         as u32
 }
 
-fn scale(value: Vector3, factor: i64) -> Vector3 {
+pub(crate) fn scale(value: Vector3, factor: i64) -> Vector3 {
     let axis = |v: i64| clamp(i128::from(v) * i128::from(factor) / i128::from(ONE));
     Vector3 {
         x: axis(value.x),
@@ -212,7 +212,7 @@ fn scale(value: Vector3, factor: i64) -> Vector3 {
     }
 }
 
-fn magnitude(value: Vector3) -> i64 {
+pub(crate) fn magnitude(value: Vector3) -> i64 {
     clamp(length([
         i128::from(value.x),
         i128::from(value.y),
