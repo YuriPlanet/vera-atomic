@@ -72,6 +72,50 @@ pub(super) fn check(
     let mut alone = scene.clone();
     alone.instances.retain(|s| s.entity == deck.handle);
     let empty = render(&alone);
+    let parked: Vec<_> = scene
+        .instances
+        .iter()
+        .filter(|s| s.frame.darken() && s.entity != deck.handle)
+        .cloned()
+        .collect();
+    assert_eq!(parked.len(), 4, "each airframe casts a single mask");
+    // Climbing and descending above the same pad must leave its receiver fixed.
+    let mut airborne = packet.clone();
+    let mut first = None;
+    for altitude in [0, 1, 2, 1, 0] {
+        for aircraft in &mut airborne.entities[1..] {
+            aircraft.z = deck.z + (altitude << 31);
+        }
+        let mut moving = scene.clone();
+        moving.instances.retain(|s| s.entity == deck.handle);
+        let (cfg, assets) = visuals.assets.as_mut().unwrap();
+        for e in &airborne.entities[1..] {
+            let frame = assets
+                .resolve_frame(
+                    cfg,
+                    e,
+                    crate::visuals::VisualPose::Idle { elapsed_frames: 0 },
+                )
+                .unwrap();
+            let pos = [coord(e.x), coord(e.y), coord(e.z)];
+            let i = crate::window::visuals::shadow::append(
+                &mut moving,
+                e,
+                pos,
+                &frame,
+                Some(index),
+                None,
+            )
+            .unwrap();
+            assert_eq!(moving.instances[i].position[2], coord(deck.z));
+        }
+        let pixels = render(&moving);
+        assert!(pixels != empty, "no visible pad shadow");
+        assert!(
+            first.get_or_insert_with(|| pixels.clone()) == &pixels,
+            "shadow flicker during climb"
+        );
+    }
     for e in &packet.entities[1..] {
         let item = scene
             .instances

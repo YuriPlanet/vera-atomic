@@ -28,6 +28,8 @@
 
 ## 验收范围
 
+以下规模与耗时记录属于首轮构建。后续手测发现的问题及验证口径见[五项现场复验](m6-5h-field.md)。
+
 - Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / VAMAP V2。规则记录包含新的落位、服务、资源时钟和效果字段，仿真记录新增会话与租约状态。按发布前合同原地更新规则指纹与原场景黄金流。500 帧末值分别为 `32265c7d0eba294e` 和 `a63fdb791edbee4e`。
 - [独立输入](../../crates/engine-client/tests/yr_core_equivalence.rs)逐帧核对明文、挂载预设和直接运行包。[离线编译](../../crates/engine-client/tests/yr_compiler/mod.rs)另验克隆计价和国家限制。
 - [首轮规模产物](https://github.com/YuriPlanet/vera-atomic/actions/runs/48982221599)在旧摘要检查处停止。下载后逐字节核对两平台每端 20 条 500 帧流、6 份黄金录像与对象录像，满世界变形值均为 `ef420d208a3e0866`。更新[固定摘要](../../.github/baselines/scale-hashes.json)后复跑比较脚本通过。32 玩家、20,000 实体、单 worker 关观察的混战 P95 分别为 Linux 22.90 ms、Windows 21.19 ms。此为托管机样本，不作为同机提速结论。

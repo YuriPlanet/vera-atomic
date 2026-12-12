@@ -29,7 +29,7 @@ pub(super) struct Sample {
 impl SceneVisuals {
     /// Re-anchor airborne shadows to the receiver under the interpolated XY.
     pub fn reanchor_air_shadows(
-        &self,
+        &mut self,
         sprites: &mut SpriteScene,
         terrain: &crate::terrain::TerrainIndex,
     ) {
@@ -39,9 +39,12 @@ impl SceneVisuals {
             };
             let x = sprite.position[0].floor() as i32;
             let y = sprite.position[1].floor() as i32;
-            if current != (x, y) && terrain.contains_cell(x, y) {
-                sprite.position[2] = f32::from(terrain.height(x, y)) * (13.0 / 32.0);
+            if (current != (x, y) || terrain.ramp(x, y).unwrap_or(0) != 0)
+                && let Some(ground) = super::shadow::receiver(terrain, sprite.position)
+            {
+                sprite.position[2] = ground;
             }
+            self.depth_support.support_surface(sprite, terrain);
         }
     }
     /// Re-select fallback marker frames from the interpolated display packet.
@@ -199,7 +202,7 @@ mod tests {
                 ignore_fog: false,
             }],
         };
-        let visuals = super::SceneVisuals {
+        let mut visuals = super::SceneVisuals {
             air_shadow_samples: vec![(0, (1, 0))],
             ..Default::default()
         };

@@ -293,6 +293,14 @@ pub(super) fn apply(
             )
         })
         .collect();
+    // Shadows follow the displayed receiver, independently of hull depth or flight altitude.
+    for mask in sprites.instances.iter_mut().filter(|item| {
+        item.frame.darken()
+            && !item.frame.support_rows.is_empty()
+            && only.is_none_or(|ids| ids.contains(&item.entity))
+    }) {
+        cache.support_surface(mask, terrain);
+    }
     if eligible.is_empty() {
         return;
     }

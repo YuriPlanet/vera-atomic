@@ -24,3 +24,10 @@ VERA `2b49b6823` 的 `src/sim/aircraft/{attack_mission,landing_base,airfield,ent
 对照 `src/sim/combat/projectile_delivery.rs`、`src/sim/projectile.rs` 与 `src/sim/combat/in_range.rs`，近炸按相对运动取 0.25 格容差、2 格掠过半径，对地延迟 2 帧，对空无延迟。FV 最小距离 1，实体射程地 6、空 10。按 ROT 60 和 100 限制每帧转角，不引入随机转速。目标代际失效按超时移除，避免伤及复用该槽的对象。51 和 25 帧分别为实战包按两倍交战航程向上取整的保护上限。它们是本包参数，并非零售固定寿命。
 
 部署开火参考 `src/sim/combat/combat_weapon.rs` 与 `src/sim/combat/combat_tests/fire_path_tests.rs`。以观察方可见的已提交瞄准点确定朝向，八方向各 6 帧，开火后保留上一次有效朝向。部署、收起使用变形事件的替换层时钟。
+
+## 地表与连续帧
+
+- 零售场景显式设置 `DensityLevels=12`。保留密度字节 0 对应的一份资源，缺数据才用初始量。普通矿平地 12 图、四种坡向各 2 图，宝石平地 12 图。选图与密度帧正交，不修改每份货值。见[导入与快照](../../crates/engine-client/src/app/session/retail_scene/tests.rs)和[合成图组](../../crates/engine-client/src/visuals/tests/resource.rs)。
+- [零售资源像素](../../crates/engine-client/src/window/visuals/retail_resource_depth_tests.rs)比较相同镜头下空底和真实 TMP。旧配置在 1 倍样本损失 512/512 个非黑矿石像素。对齐地表并加一行偏置后，1.25 倍仍差 1/810，加至两行无效。现在使用一行偏置，颜色、透明度和深度按同一整数纹素读取。普通矿与宝石满格在 1、0.9244、1.25 倍均无差异。另测各密度下车辆遮挡与拾取。
+- VXL 遮罩按覆盖行中心加一行，深度只读。坡面沿连续格边计算支撑，空中投影在插值后的坐标采样地表。复用既有遮罩缓存和坡面查询。[坡面像素](../../crates/engine-client/src/window/visuals/retail_depth_tests.rs)覆盖停镜、平移、缩放、亚格移动和高地接缝。对照只在测试中移近遮罩，保持相机、地形和混合不变。还用[四机坪](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_world/pads.rs)检查共存、拾取及固定水平位置五个升降样本的投影恒定。
+- 上述采样无法证明全部地图和镜头消除了闪烁。零售多层桥面接收依赖后续拓扑。真人复验需使用现场地图与《The Alamo》，记录构建哈希、普通盟军、韩国和苏军的结果。

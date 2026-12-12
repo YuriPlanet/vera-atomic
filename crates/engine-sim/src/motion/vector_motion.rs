@@ -379,7 +379,7 @@ pub(crate) fn steer(mut heading: Vector3, desired: Vector3, params: &VectorParam
     } else {
         (ONE, rate, rate == 0 || difference <= i128::from(rate))
     };
-    if heading == Vector3::default() || desired == Vector3::default() || aligned {
+    if heading == Vector3::default() || aligned {
         heading = desired;
     } else {
         // Project the desired direction onto the plane perpendicular to
