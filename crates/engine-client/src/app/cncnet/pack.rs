@@ -22,7 +22,11 @@ pub(crate) struct Pack {
     pub compiled: Compilation,
 }
 
-pub(crate) fn compile_rules(dir: &Path, map_layer: &str) -> io::Result<Compilation> {
+pub(crate) fn compile_rules(
+    dir: &Path,
+    map_layer: &str,
+    presets: &[engine_schema::vrules::PresetPack],
+) -> io::Result<Compilation> {
     let sources = RuleSources::read(&dir.join("rules.ini"))
         .map_err(|e| io::Error::other(format!("pack rules: {e:?}")))?;
     let layers = sources
@@ -32,8 +36,12 @@ pub(crate) fn compile_rules(dir: &Path, map_layer: &str) -> io::Result<Compilati
             text: map_layer,
         }))
         .collect::<Vec<_>>();
-    engine_schema::compile_layers(&layers)
-        .map_err(|e| io::Error::other(format!("pack rules: {e:?}")))
+    if presets.is_empty() {
+        engine_schema::compile_layers(&layers)
+    } else {
+        engine_schema::vrules::compile_with_preset_packs(presets, &layers)
+    }
+    .map_err(|e| io::Error::other(format!("pack rules: {e:?}")))
 }
 
 pub fn discover_pack(explicit: Option<&Path>) -> io::Result<Option<PathBuf>> {
@@ -154,7 +162,7 @@ impl Pack {
             engine_schema::vrules::read_runtime_rules(&bytes)
                 .map_err(|e| io::Error::other(e.to_string()))?
         } else {
-            compile_rules(dir, map_layer)?
+            compile_rules(dir, map_layer, &[])?
         };
         Ok(Self {
             money: money.ok_or_else(|| io::Error::other("missing [Skirmish] MoneyCounter"))?,

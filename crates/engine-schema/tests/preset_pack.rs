@@ -292,6 +292,69 @@ fn multiple_dynamic_name_boundaries_are_rejected_at_the_library_line() {
 }
 
 #[test]
+fn caller_named_templates_check_actual_collisions_after_mounting() {
+    let library = r#"
+[Preset:Ledger]
+Arguments=Ore,Gem
+Required=Ore,Gem
+Templates=First,Second
+[PresetSection:First]
+Kind=Counter
+Name=${Ore}
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[PresetSection:Second]
+Kind=Counter
+Name=${Gem}
+Scope=Entity
+Min=0
+Max=20
+Initial=0
+"#;
+    let source = layer("library.ini", library);
+    let pack = compile_preset_library(&[source]).unwrap();
+    let pack = read_preset_pack(&export_preset_pack(&pack).unwrap()).unwrap();
+    for gem in ["Gems", "Ore"] {
+        let text = format!("[Entity:Truck]\n@Preset=Ledger(Ore=Ore,Gem={gem})\n");
+        let plain = engine_schema::compile_layers(&[
+            layer("library.ini", library),
+            layer("mod.ini", &text),
+        ]);
+        let mounted =
+            compile_with_preset_packs(std::slice::from_ref(&pack), &[layer("mod.ini", &text)]);
+        if gem == "Ore" {
+            for failure in [plain, mounted] {
+                assert!(
+                    failure
+                        .err()
+                        .unwrap()
+                        .iter()
+                        .any(|e| e.message.contains("already exists"))
+                );
+            }
+        } else {
+            assert_eq!(
+                plain.unwrap().rules.to_bytes(),
+                mounted.unwrap().rules.to_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn caller_names_cannot_alias_anonymized_templates() {
+    let library = "[Preset:Multi]\nTemplates=First,Second\n[PresetSection:First]\nKind=Event\nName=${Entity}\n[PresetSection:Second]\nKind=Event\nName=Prefix_${Entity}\n";
+    assert!(
+        compile_preset_library(&[layer("mixed.ini", library)])
+            .unwrap_err()
+            .iter()
+            .any(|e| e.message.contains("may collide"))
+    );
+}
+
+#[test]
 fn overlapping_single_variable_templates_are_rejected() {
     let library = "[Preset:Multi]\nTemplates=First,Second\n[PresetSection:First]\nKind=Tag\nName=${Entity}_X\n[PresetSection:Second]\nKind=Tag\nName=A_${Entity}\n";
     let errors = compile_preset_library(&[layer("private.ini", library)]).unwrap_err();

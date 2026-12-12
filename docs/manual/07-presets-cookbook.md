@@ -240,6 +240,40 @@ Effects=Eff_AddCounter(OwnerHouse,TechUnlocked,1)
 
 > 更多回归级示例可直接查阅仓库内六套黄金原稿 [crates/engine-schema/tests/fixtures/rule_compiler/](../../crates/engine-schema/tests/fixtures/rule_compiler/) 与沙盒规则目录 [crates/engine-client/scenarios/yr-sandbox/rules/](../../crates/engine-client/scenarios/yr-sandbox/rules/)。
 
+<a id="yr-core"></a>
+
+### 盟苏遭遇战的 yr-core 预设库
+
+**静态编译和运行时验收。** 从[完整入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini)开始改包。[库入口](../../crates/engine-client/scenarios/skirmish-pack/yr-core/library.ini)定义预设和裸键，[宿主入口](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)组装实际规则。主仓保留两者的明文。分发时可把库或运行规则单独打包。
+
+| 从哪里开始 | 作者写法与约束 |
+| --- | --- |
+| [基地车](../../crates/engine-client/scenarios/skirmish-pack/rules/yards.ini)和[步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) | `YRTransform` 使用 `Transform.Into`，格偏移 `Transform.X` / `Transform.Y` 缺省为零。展开与收起独立给出目标和偏移，保留生命比例。 |
+| [建造与训练](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | `YRBuild` 和 `YRTrain` 分别以 `Build.*` 和 `Train.*` 声明产物、队列、价格、帧数。训练额外向集结点移动。`YRGrant` 用于免费赠车。科技前置及按钮顺序由宿主指定。 |
+| [建造厂](../../crates/engine-client/scenarios/skirmish-pack/yr-core/yards.ini)和[建筑](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini) | `YRYard` 生成独立建筑与防御队列。`YRFactory` 生成训练队列和出口。同名队列通过 `Ensure=yes` 复用，几何冲突会报错。`YRPlant` 计算受损发电量，产线用 `@Preset=YRLowPower()` 绑定[低电降速](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)。 |
+| [建筑实例](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)和[防御实例](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini) | `YRRefinery` 绑定并发起赠车技能，`YRRadar` 落地后提供雷达标签。`YRDefense` 与 `YRPoweredDefense` 区分耗电。`YRWall` 是可建造蓝图，`YRMapWall` 只提供地图围墙的几何与耐久。 |
+| [采矿与油井](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) | `YRMiner` 生成两种载荷计数器、采集与卸货事件，并配置往返路线。`YROil` 将 `Oil.Award`、`Oil.Income`、`Oil.Period` 分别用于首次占领奖励、周期收入和间隔。 |
+| [共享晋升](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) | `YRRank` 以 `Rank.Counter` 指定经验计数器，缺省 3 / 6 次合格击杀晋升。军衔标签及状态由[宿主](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)公开。 |
+| [移动器](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini) | `YRDrive` 提供紧弯和速度、转向裸键。`YRCannon` 用 `Calc` 将偏移和重力按每格 256 单位换算，仍由原生运动器求解。裸键、显式调用和原语的等价示例见[测试原稿](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
+
+库按需生成节。宿主负责声明引用的外部符号，如资金、电力计数器、建造条件、资源类型、目标过滤器、军衔状态和 UI 绑定。复用单个预设时一并核对它引用的宿主符号。若 `Name` 完全来自一个形参，则在展开时检查实际重名；带私有前后缀的模板仍须在打包前排除潜在碰撞。
+
+**从仓库根目录构建和验证**。下例用 PowerShell，输出目录与明文包分离。
+
+```powershell
+cargo build --locked --release -p engine-client --no-default-features --features app --bin vera-headless
+$exe = './target/release/vera-headless'
+$pack = './crates/engine-client/scenarios/skirmish-pack'
+$out = './target/yr-core'
+New-Item -ItemType Directory -Force -Path $out | Out-Null
+& $exe export preset "$pack/yr-core/library.ini" "$out/yr-core.vrules"
+& $exe export skirmish $pack "$out/skirmish.vrules"
+& $exe export skirmish "$pack/rules" "$out/mounted.vrules" --presets "$out/yr-core.vrules"
+cargo test --locked -p engine-client --no-default-features --features app --test yr_core_equivalence
+```
+
+挂载时只传宿主目录，避免重复引入库。`yr-core.vrules` 是编译输入，`skirmish.vrules` 和 `mounted.vrules` 都是带公开绑定的运行包。CnCNet 的分发文件名见[规则包说明](../reference/cncnet-and-testing.md)。门禁用独立进程导出，再对比三条输入路径的规则字节、公开绑定和逐帧状态。
+
 ### 原创预设库的编译与运行验收
 
 **静态编译和运行时验收。** 示例的完整原稿为 [预设库 library.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/library.ini) 和 [Mod 规则 rules.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/rules.ini)，均为仓库原创示例。库公开 `PulseShot`、`SteadyDrive`、`SpawnMeter` 及其参数签名，以及 `Drive.Speed`、`Meter.Limit` 两个兼容键；Mod 在技能、运动器和实体节使用它们。库内模板、绑定及生成的内部逻辑名称不属于公开签名。
