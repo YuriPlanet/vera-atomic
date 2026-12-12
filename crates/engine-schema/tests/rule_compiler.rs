@@ -604,10 +604,12 @@ Effect=Eff_AddCounter(Self,${Entity}_ModCounter,1)
 Select=Self
 Field=Counters
 Value=${Entity}_ModCounter
+Mode=Append
 [PresetBinding:ModCounter_Workers]
 Select=Tag:${Marker}
 Field=Events
 Value=${Entity}_ModEvent
+Mode=Append
 [PresetCompat:LegacyModCounter]
 Preset=ModCounter
 Map.Limit=OldLimit

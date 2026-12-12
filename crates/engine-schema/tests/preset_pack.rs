@@ -37,10 +37,12 @@ Effect=Eff_AddCounter(Self,@Private(${Entity}_HiddenCounter),1)
 Select=Self
 Field=Counters
 Value=${Entity}_HiddenCounter
+Mode=Append
 [PresetBinding:HiddenEventBinding]
 Select=Self
 Field=Events
 Value=${Entity}_HiddenSignal
+Mode=Append
 "#;
 
 fn layer<'a>(name: &'a str, text: &'a str) -> IniLayer<'a> {
@@ -102,6 +104,11 @@ fn multiple_libraries_have_independent_private_namespaces() {
     let first = compile_preset_library(&[layer("first.ini", LIBRARY)]).unwrap();
     let second = compile_preset_library(&[layer("second.ini", &other)]).unwrap();
     let input = "[Entity:One]\n@Preset=Pulse(3)\n[Entity:Two]\n@Preset=OtherPulse(5)\n";
+    assert!(
+        compile_with_preset_packs(&[first.clone(), second], &[layer("mod.ini", input)]).is_err()
+    );
+    let other = other.replace("Pulse.Amount", "Other.Amount");
+    let second = compile_preset_library(&[layer("second.ini", &other)]).unwrap();
     let result = compile_with_preset_packs(&[first, second], &[layer("mod.ini", input)]).unwrap();
     assert!(result.symbols.iter().any(|s| s.name.starts_with("__Vrp0_")));
     assert!(result.symbols.iter().any(|s| s.name.starts_with("__Vrp1_")));
@@ -376,7 +383,11 @@ fn built_in_example_families_can_be_packaged_with_explicit_private_references() 
         }
         authored.push('\n');
     }
-    let pack = compile_preset_library(&[layer("authored-examples.ini", &authored)]).unwrap();
+    let pack = compile_preset_library(&[layer(
+        "authored-examples.ini",
+        &without_builtin_aliases(&authored),
+    )])
+    .unwrap();
     let rules = "[Entity:Shielded]\n@Preset=StandardShield(Max=100),PointDefense(Range=4),Crush()\n\
 [Effect:Blast]\n@Preset=Splash(Radius=4,Damage=25)\n";
     compile_with_preset_packs(
@@ -406,11 +417,26 @@ fn built_in_templates_resolve_unambiguous_nested_references() {
             "Name=StatusBar_${BarColor}\n",
             "Name=StatusBar_${BarColor}\nPublicName=yes\n",
         );
-    let pack = compile_preset_library(&[layer("examples.ini", &text)]).unwrap();
+    let pack =
+        compile_preset_library(&[layer("examples.ini", &without_builtin_aliases(&text))]).unwrap();
     let rules = "[Entity:Shielded]\n@Preset=StandardShield(Max=100),PointDefense(Range=4),Crush()\n[Effect:Blast]\n@Preset=Splash(Radius=4,Damage=25)\n";
     compile_with_preset_packs(
         &[read_preset_pack(&export_preset_pack(&pack).unwrap()).unwrap()],
         &[layer("mod.ini", rules)],
     )
     .unwrap();
+}
+
+// The host already supplies the built-in bare keys. Mount only the explicit templates.
+fn without_builtin_aliases(text: &str) -> String {
+    let mut keep = true;
+    text.lines()
+        .filter(|line| {
+            if line.starts_with('[') {
+                keep = !line.starts_with("[PresetCompat:");
+            }
+            keep
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

@@ -349,6 +349,10 @@ impl<'a> Reader<'a> {
         }
     }
     pub fn optional<T: Parse>(&mut self, key: &'static str) -> Option<T> {
+        debug_assert!(
+            super::schema::host_fields(&self.section.kind).is_none_or(|keys| keys.contains(&key)),
+            "unregistered native field {key}"
+        );
         self.seen.insert(key);
         let f = self.section.fields.get(key)?;
         match T::parse(&f.value, self.index) {
