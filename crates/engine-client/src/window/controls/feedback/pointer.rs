@@ -79,7 +79,10 @@ impl crate::window::App {
         };
         let kind = self.context_cursor(camera, picked);
         let target = self.canvas_cast.current(&self.session.host);
-        let cast = target.and_then(|t| self.visuals.config()?.ability_cursor(t.ability));
+        let cast = target
+            .map(|t| t.ability)
+            .or_else(|| self.approach_input(picked?).map(|(_, ability)| ability))
+            .and_then(|id| self.visuals.config()?.ability_cursor(id));
         let tool = if target.is_some() || self.sidebar.as_ref().is_some_and(|s| s.preview.is_some())
         {
             None

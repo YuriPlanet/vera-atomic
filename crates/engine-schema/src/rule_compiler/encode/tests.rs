@@ -279,7 +279,7 @@ fn cast_inputs_and_relocation_have_stable_layouts() {
         ..CastStepDef::default()
     }
     .encode(&mut bytes);
-    assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(bytes, [0, 1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn trigger_flags_and_auto_search_have_explicit_codes() {
     .encode(&mut bytes);
     assert_eq!(
         bytes,
-        [1, 0, 1, 1, 0, 0, 0, 1, 2, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]
+        [0, 1, 0, 1, 1, 0, 0, 0, 1, 2, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]
     );
 }
 

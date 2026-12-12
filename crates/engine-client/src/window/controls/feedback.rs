@@ -83,6 +83,22 @@ pub(super) fn placement_valid(target_valid: bool, footprint_valid: bool) -> bool
 }
 
 impl super::super::App {
+    pub(crate) fn approach_input(
+        &self,
+        target: EntityId,
+    ) -> Option<(EntityId, engine_schema::AbilityId)> {
+        if self.selected.len() != 1 {
+            return None;
+        }
+        let handle = self.selected.first()?;
+        let caster = EntityId::from_wire(handle.0)?;
+        let ability = self
+            .session
+            .host
+            .sim()
+            .context_cast(LOCAL_HOUSE, caster, target)?;
+        Some((caster, ability))
+    }
     pub(crate) fn context_cursor(&self, camera: &Camera, picked: Option<EntityId>) -> CursorKind {
         use crate::sidebar::TacticalAbility;
         // World and radar callers have already admitted the pointer through their viewport.
@@ -216,6 +232,13 @@ impl super::super::App {
         }
         if self.shift && picked.is_some() {
             return CursorKind::Select;
+        }
+        if picked
+            .and_then(|id| EntityId::from_wire(id.0))
+            .and_then(|id| self.approach_input(id))
+            .is_some()
+        {
+            return CursorKind::Skill;
         }
         if summary.movable
             && let Some(depot) = picked.and_then(|h| EntityId::from_wire(h.0))

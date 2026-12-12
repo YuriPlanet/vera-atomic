@@ -48,6 +48,12 @@ impl crate::operation_store::CastStore {
                     AbilityTarget::Cell(_) => h.u8(0),
                 }
             }
+            if let Some((cell, owner)) = s.approach {
+                h.u8(2);
+                h.u32(cell.x as u32);
+                h.u32(cell.y as u32);
+                h.u32(owner.0);
+            }
             if let Some(selection) = s.selection {
                 h.u8(1);
                 if let Some(entity) = selection.entity {

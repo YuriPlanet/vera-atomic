@@ -78,3 +78,38 @@ fn skirmish_pack_repairs_have_a_switch_one_debit_per_pulse_and_stop_on_empty() {
     assert!(!sim.has_tag(ScopeTarget::Entity(plant), s.tag("Repairing").unwrap()));
     assert!(sim.is_alive(yard));
 }
+
+#[test]
+fn skirmish_pack_context_approach_claims_oil_and_cancels_invalid_targets() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    for lost in [false, true] {
+        let mut sim = flat_skirmish_sim(&compiled, 2);
+        let e = spawn_template(&mut sim, s, "ENGINEER", PLAYER, 4, 4);
+        let o = spawn_template(&mut sim, s, "CAOILD", HouseId(1), 8, 4);
+        assert_eq!(sim.context_cast(PLAYER, e, o), s.ability("CaptureBuilding"));
+        sim.step(&[request(s, e, "CaptureBuilding")]).unwrap();
+        let cast = sim.cast_sessions(e)[0].id;
+        sim.step(&[Command::SelectAbilityTarget {
+            house: PLAYER,
+            caster: e,
+            cast,
+            target: AbilityTarget::Entity(o),
+        }])
+        .unwrap();
+        assert_eq!(sim.owner(o), Some(HouseId(1)));
+        if lost {
+            sim.step(&[Command::Despawn { entity: o }]).unwrap();
+        }
+        for _ in 0..160 {
+            sim.step(&[]).unwrap();
+        }
+        if lost {
+            assert!(sim.is_alive(e));
+            assert!(sim.cast_sessions(e).is_empty());
+        } else {
+            assert_eq!(sim.owner(o), Some(PLAYER));
+            assert!(!sim.is_alive(e));
+        }
+    }
+}

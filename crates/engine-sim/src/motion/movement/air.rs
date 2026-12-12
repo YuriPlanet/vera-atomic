@@ -4,6 +4,14 @@
 //! Bounded order and route interfaces for persistent air movement.
 use super::*;
 
+impl Movement {
+    pub(crate) fn approaching(&self, actor: SlotHandle, goal: CellCoord) -> bool {
+        self.units
+            .get(actor.slot)
+            .and_then(|u| u.orders.front())
+            .is_some_and(|o| o.points.get(o.index) == Some(&goal))
+    }
+}
 impl Sim {
     fn air_waypoints(&self, entity: SlotHandle) -> Option<&crate::vector_body::WaypointGuidance> {
         self.entities.vector_bodies.get(entity.slot)?.waypoints()
@@ -121,6 +129,9 @@ impl Sim {
 
     pub(crate) fn finish_movement_order(&mut self, entities: &[SlotHandle], patrol: bool) {
         self.cancel_gather(entities);
+        for &entity in entities {
+            self.cancel_approach(entity);
+        }
         if !patrol {
             for &entity in entities {
                 self.interrupt_weapon_operations(entity);
@@ -135,6 +146,7 @@ impl Sim {
         if !ground.is_empty() {
             self.issue_stop(house, &ground);
             for &entity in &ground {
+                self.cancel_approach(entity);
                 self.interrupt_weapon_operations(entity);
             }
         }

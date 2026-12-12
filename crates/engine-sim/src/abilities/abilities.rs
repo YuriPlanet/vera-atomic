@@ -7,6 +7,7 @@ mod cancellation;
 use super::*;
 use engine_schema::{AbilityId, CastInput, CostMode, TriggerMode};
 mod advance;
+mod approach;
 mod automatic;
 mod capture;
 pub(crate) mod charge;
@@ -105,6 +106,7 @@ struct Selection {
 }
 #[derive(Clone, Copy)]
 struct StepInfo {
+    approach_adjacent: bool,
     input: Option<CastInput>,
     target_filter: Option<engine_schema::FilterId>,
     capture_area: Option<engine_schema::SearchAreaId>,
@@ -116,6 +118,7 @@ pub(crate) struct Session {
     pub(crate) caster: SlotHandle,
     pub(crate) operation: OperationHandle,
     pub(crate) caster_index: usize,
+    approach: Option<(CellCoord, HouseId)>,
     stage: u16,
     selection: Option<Selection>,
     /// Authored selections from the first shot, reused and revalidated for bursts.
@@ -138,6 +141,7 @@ impl Session {
             caster: self.caster,
             operation: self.operation,
             caster_index: self.caster_index,
+            approach: self.approach,
             stage: self.stage,
             selection: self.selection,
             burst_inputs: Vec::new(),

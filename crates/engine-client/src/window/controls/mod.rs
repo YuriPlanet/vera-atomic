@@ -352,6 +352,20 @@ impl super::App {
             return false;
         }
         match self.context_cursor(camera, picked) {
+            CursorKind::Skill => {
+                if let Some(target) = picked
+                    && let Some((caster, ability)) = self.approach_input(target)
+                    && self.queue_interactive_command(Command::RequestAbility {
+                        house: LOCAL_HOUSE,
+                        caster,
+                        ability,
+                    })
+                {
+                    self.canvas_cast.aim_after_admission(target);
+                    return true;
+                }
+                false
+            }
             CursorKind::Attack => {
                 let Some(entity) = picked else {
                     return false;

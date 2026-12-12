@@ -284,6 +284,7 @@ mod tests {
 
     fn session(caster: SlotHandle, operation: OperationHandle) -> Session {
         Session {
+            approach: None,
             id: CastId(u64::from(caster.slot)),
             caster,
             operation,

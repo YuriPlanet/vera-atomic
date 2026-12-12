@@ -13,6 +13,16 @@ impl Sim {
         claims: &mut crate::topology::lease::LeaseTransaction<'_>,
         remaining: &mut usize,
     ) -> Result<Option<(CellCoord, Option<CellLease>)>, ()> {
+        self.preflight_destination(entity, target, claims, remaining, true)
+    }
+    pub(crate) fn preflight_destination(
+        &self,
+        entity: SlotHandle,
+        target: CellCoord,
+        claims: &mut crate::topology::lease::LeaseTransaction<'_>,
+        remaining: &mut usize,
+        expand: bool,
+    ) -> Result<Option<(CellCoord, Option<CellLease>)>, ()> {
         let Some(map) = self.map.as_ref() else {
             return Ok(None);
         };
@@ -97,7 +107,7 @@ impl Sim {
             found = available(cell);
             found.is_none()
         };
-        if visit(target) {
+        if visit(target) && expand {
             formation_candidates(bounds, target, visit);
         }
         if exhausted { Err(()) } else { Ok(found) }

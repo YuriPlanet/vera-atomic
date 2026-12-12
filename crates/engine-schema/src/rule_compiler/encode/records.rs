@@ -160,6 +160,7 @@ record!(UiBindingDef {
     visual_slot
 });
 record!(CastStepDef {
+    approach_adjacent,
     input,
     capture_area,
     auto_search_area,

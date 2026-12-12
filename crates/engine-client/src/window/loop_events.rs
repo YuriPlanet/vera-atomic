@@ -468,6 +468,8 @@ impl ApplicationHandler for App {
                 input.as_ref().and_then(|(commands, _)| commands.first()),
                 receipt,
             );
+            self.canvas_cast
+                .submit_context(&self.session.host, &mut self.orders);
             if let Some((commands, target)) = input
                 && let Some(command) = commands.first()
             {

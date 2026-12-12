@@ -553,6 +553,7 @@ pub struct UiBindingDef {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CastStepDef {
+    pub approach_adjacent: bool,
     pub input: Option<CastInput>,
     pub capture_area: Option<SearchAreaId>,
     /// Automatic selection area; independent of the area captured afterwards.

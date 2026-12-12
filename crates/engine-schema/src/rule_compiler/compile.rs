@@ -385,7 +385,17 @@ pub fn compile(
                 {
                     r.report(field, "AutoSearchOrigin requires AutoSearchArea");
                 }
+                let approach_adjacent = r.optional("ApproachAdjacent").unwrap_or(false);
+                if approach_adjacent
+                    && (input != Some(CastInput::Entity) || target_filter.is_none())
+                {
+                    r.report(
+                        &s.fields["ApproachAdjacent"],
+                        "ApproachAdjacent requires entity input and TargetFilter",
+                    );
+                }
                 tables.cast_steps.push(CastStepDef {
+                    approach_adjacent,
                     input,
                     capture_area,
                     auto_search_area,

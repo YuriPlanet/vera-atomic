@@ -67,7 +67,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for step in &t.cast_steps {
-        if (step.auto_search_area.is_some() && step.input.is_none())
+        if (step.approach_adjacent
+            && (step.input != Some(CastInput::Entity) || step.target_filter.is_none()))
+            || (step.auto_search_area.is_some() && step.input.is_none())
             || (step.auto_search_origin.is_some() && step.auto_search_area.is_none())
         {
             return Err("invalid automatic cast input");
