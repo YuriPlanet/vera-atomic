@@ -24,7 +24,7 @@ fn produce_with_locomotor(
         [Locomotor:Track]\n{locomotor}\n\
         [Entity:Child]\nLocomotor=Track\n\
         [Entity:GroundBlocker]\n\
-        [QueueManager:Queue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n{rally}\n\
+        [QueueManager:Queue]\nCapacity=1\nExitOffsets=Offset(1,0)\n{rally}\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity=Child\n\
         EjectEffect=Eff_SetTag(Child,Buff,true),Eff_MoveTo(Child,RallyPoint)\n"
     );
@@ -221,7 +221,7 @@ fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
     let rules = "\
         [Tag:Buff]\n[Entity:Factory]\nAbilities=Build\nBlueprint=yes\nFootprint=Offset(0,0),Offset(-64,-64)\n\
         [Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Child]\nLocomotor=Track\n\
-        [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(64,64)\nRallyOffset=Offset(-64,-64)\n\
+        [QueueManager:Queue]\nExitOffsets=Offset(64,64)\nRallyOffset=Offset(-64,-64)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity=Child\n\
         EjectEffect=Eff_PlaceBlueprint(Source),Eff_SetTag(Child,Buff,true),Eff_MoveTo(Child,RallyPoint)\n";
     let compiled = compile_ini("reserved-rally.ini", rules).unwrap();

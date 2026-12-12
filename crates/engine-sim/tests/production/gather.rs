@@ -356,7 +356,7 @@ fn invalid_other_house_order_cannot_replace_existing_cycle() {
 #[test]
 fn produced_worker_starts_the_same_cycle() {
     let input = format!(
-        "{RULES}\n[Entity:Factory]\nAbilities=BuildWorker\n[QueueManager:BuildQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n[Ability:BuildWorker]\nTriggerMode=Active\nQueueManager=BuildQueue\nChargeTime=1\nProduceEntity=Worker\n"
+        "{RULES}\n[Entity:Factory]\nAbilities=BuildWorker\n[QueueManager:BuildQueue]\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n[Ability:BuildWorker]\nTriggerMode=Active\nQueueManager=BuildQueue\nChargeTime=1\nProduceEntity=Worker\n"
     );
     let (mut sim, symbols) = setup(&input);
     let factory_template = symbols.template("Factory").unwrap();

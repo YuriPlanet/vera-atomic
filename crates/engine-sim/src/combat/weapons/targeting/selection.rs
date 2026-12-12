@@ -234,7 +234,7 @@ impl Sim {
             if !allowed {
                 continue;
             }
-            if ability.cost.is_some() || !ability.start_conditions.is_empty() {
+            if ability.cost().is_some() || !ability.start_conditions.is_empty() {
                 let event = Event {
                     bucket: None,
                     subject: SlotTarget::Entity(shooter),
@@ -281,7 +281,7 @@ impl Sim {
             };
             if matches!(target, ForceTarget::Cell(_))
                 || retry_gated
-                || ability.cost.is_some()
+                || ability.cost().is_some()
                 || !ability.start_conditions.is_empty()
             {
                 ground_shots.push(intent);

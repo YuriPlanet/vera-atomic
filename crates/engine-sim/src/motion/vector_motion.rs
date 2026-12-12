@@ -101,7 +101,6 @@ pub(crate) struct VectorParams {
     pub homing_delay: u32,
     pub homing_altitude: i64,
     pub homing_altitude_enabled: bool,
-    pub ballistic_aim: bool,
     pub flight_time: u32,
     pub initial_aim: InitialAim,
 }
@@ -126,7 +125,6 @@ impl VectorParams {
             homing_delay: profile.homing_delay,
             homing_altitude: profile.homing_altitude,
             homing_altitude_enabled: profile.homing_altitude > 0,
-            ballistic_aim: profile.ballistic_aim,
             flight_time: profile.flight_time,
             initial_aim: profile.initial_aim,
         }
@@ -286,7 +284,7 @@ pub(crate) fn launch(
     launch_velocity: Vector3,
 ) -> VectorState {
     let facing = direction(position, target);
-    let velocity = if params.ballistic_aim && params.flight_time > 0 {
+    let velocity = if params.initial_aim == InitialAim::Ballistic && params.flight_time > 0 {
         let t = i128::from(params.flight_time);
         let axis = |a: i64, b: i64| clamp((i128::from(b) - i128::from(a)) / t);
         Vector3 {
@@ -299,7 +297,7 @@ pub(crate) fn launch(
     } else {
         let aim = match params.initial_aim {
             InitialAim::None => Vector3::default(),
-            InitialAim::Full => facing,
+            InitialAim::Full | InitialAim::Ballistic => facing,
             InitialAim::Horizontal => direction(
                 position,
                 Vector3 {

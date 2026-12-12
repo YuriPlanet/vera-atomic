@@ -36,8 +36,8 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
 [Entity:Caster]\nAbilities=DirectOperation\n\
 [Entity:Victim]\nTags=Capturable\n\
 [Entity:Bomb]\nAbilities=Blast\n\
-[QueueManager:EntityQueue]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
-[QueueManager:HouseQueue]\nScope=House\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:EntityQueue]\nScope=Entity\nCapacity=1\n\
+[QueueManager:HouseQueue]\nScope=House\nCapacity=1\n\
 [SearchArea:Victims]\nRadius=1\nMaxTargets=8\nIndexTag=Capturable\n\
 [Ability:EntityOperation]\nTriggerMode=Active\nQueueManager=EntityQueue\nChargeTime=1\nCostMode=Prepay\nCost=Money(20)\nCastSteps=Mark,Wait\n\
 [Ability:HouseOperation]\nTriggerMode=Active\nQueueManager=HouseQueue\nChargeTime=1\nCostMode=Prepay\nCost=Money(20)\nCastSteps=Mark,Wait\n\

@@ -122,7 +122,7 @@ fn blocked_leader_keeps_lease_before_follower_arbitrates_and_both_recover() {
 fn residual_gate_scenario(speed: &str, crosses: bool) {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=48.000000064\nTurnRate=128\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=48.000000064\nTurnRate=128\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\n\
 [Entity:Unit]\nLocomotor=Track\n[Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
 [Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
 [Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
@@ -230,7 +230,7 @@ fn residual_allows_a_safe_half_step_before_the_blocked_cell() {
 fn blocked_first_segment_never_executes_its_residual_segment() {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\nTurnRate=128\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\nTurnRate=128\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\n\
 [Status:Slow]\nModifiers=MoveSpeed(25%)\n\
 [Entity:Unit]\nLocomotor=Track\nCounters=Switch\nEvents=SlowAtBirth,SpeedUp\n\
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\

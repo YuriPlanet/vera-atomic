@@ -134,7 +134,7 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
     impl Decode for $t { fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> { match u8::decode(r)? { $($n => Ok($variant),)* _ => Err("invalid enum value") } } }
 }; }
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
-plain_enum!(CornerArc { CornerArc::None => 0, CornerArc::CellArc => 1, CornerArc::TwoCellArc => 2 });
+plain_enum!(CornerArc { CornerArc::None => 0, CornerArc::CellArc => 1 });
 plain_enum!(SubCellSlots { SubCellSlots::One => 1, SubCellSlots::Three => 3, SubCellSlots::Five => 5 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
 impl Encode for TriggerMode {
@@ -144,11 +144,10 @@ impl Encode for TriggerMode {
 }
 plain_enum!(AutoSearchOrigin { AutoSearchOrigin::Self_ => 0, AutoSearchOrigin::Previous => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
-plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
 plain_enum!(LocomotorMode { LocomotorMode::Ground => 0, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
 plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundContactPolicy::HoverClamp => 1 });
-plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2 });
+plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2, InitialAim::Ballistic => 3 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });

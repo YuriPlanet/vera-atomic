@@ -314,7 +314,7 @@ mod tests {
             [Counter:Funds]\nScope=House\nMin=0\nMax=100\nInitial=20\n\
             [Entity:Factory]\nCounters=Stock\nAbilities=Build\nUiBindings=A,B,C\nStatuses=Timed\n\
             [Status:Timed]\nDuration=5\n\
-            [Entity:Child]\n[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+            [Entity:Child]\n[QueueManager:Q]\nScope=House\nCapacity=2\nExitOffsets=Offset(1,0)\n\
             [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=100\nProduceEntity=Child\n\
             [UiSlot:Bar]\n[UiBinding:A]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
             [UiBinding:B]\nVisualSlot=Bar\n[UiBinding:C]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\

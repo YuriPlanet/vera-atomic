@@ -114,7 +114,6 @@ pub(super) struct Edge<S> {
 pub(super) trait Graph {
     type State: Copy + Ord;
     fn stamp(&self) -> u32;
-    fn search_closure(&self) -> engine_schema::SearchClosure;
     fn popped(&mut self) {}
     fn visit(&mut self, state: Self::State) -> &mut Visit<Self::State>;
     fn goal(&self, state: Self::State) -> bool;
@@ -137,7 +136,6 @@ pub(super) fn run<G: Graph>(
     mut emit: impl FnMut(G::State, bool),
 ) -> Result<(), SearchFailure> {
     let stamp = graph.stamp();
-    let closure = graph.search_closure();
     *graph.visit(start) = Visit {
         stamp,
         cost: 0,
@@ -158,9 +156,7 @@ pub(super) fn run<G: Graph>(
             if visit.stamp != stamp || visit.cost != cost {
                 continue;
             }
-            if closure == engine_schema::SearchClosure::ExpandOnce {
-                visit.expanded = true;
-            }
+            visit.expanded = true;
             *visit
         };
         if graph.goal(state) {
@@ -176,11 +172,7 @@ pub(super) fn run<G: Graph>(
         for edge in edges.drain(..) {
             let next_cost = cost.saturating_add(edge.cost);
             let next_visit = graph.visit(edge.state);
-            if next_visit.stamp == stamp
-                && (closure == engine_schema::SearchClosure::WriteOnce
-                    || (closure == engine_schema::SearchClosure::ExpandOnce && next_visit.expanded)
-                    || next_cost >= next_visit.cost)
-            {
+            if next_visit.stamp == stamp && (next_visit.expanded || next_cost >= next_visit.cost) {
                 continue;
             }
             *next_visit = Visit {

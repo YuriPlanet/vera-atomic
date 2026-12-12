@@ -23,9 +23,8 @@ Locomotor=Arc
 Events=FlightArrived,FlightTimeout
 [Locomotor:Arc]
 Mode=Ballistic
-Trajectory=Arc
-FlightTime=4
-Height=1
+Arc.Frames=4
+Arc.Height=1
 [Event:FlightArrived]
 Event=OnReachTarget
 Effect=Eff_DestroyEntity(Self)

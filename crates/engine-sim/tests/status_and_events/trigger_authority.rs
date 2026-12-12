@@ -99,7 +99,7 @@ fn automatic_casts_reject_manual_targets_but_accept_hold_and_cancel() {
 [Event:Start]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Shared)\n\
 [SearchArea:Find]\nRadius=5\nIndexTag=Candidate\n\
 [SearchArea:Aim]\nRadius=5\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Shared]\n{trigger}{queue}{search}ChargeTime=3\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nAutoSearchArea=Find\nEffects=Eff_SetTag(Target,Chosen,true)\n"
         );

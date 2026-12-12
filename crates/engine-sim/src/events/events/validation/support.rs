@@ -186,8 +186,7 @@ pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bo
                 && locomotor.acceleration == 0
                 && locomotor.deceleration == 0
                 && locomotor.slowdown_distance == 0))
-        && (locomotor.corner_arc == engine_schema::CornerArc::None
-            || locomotor.sub_cell_slots == engine_schema::SubCellSlots::One)
+
         && locomotor.turn_rate <= 32768
         && locomotor.move_while_turning_angle <= 32768
         && (1..=(1_i64 << 32)).contains(&locomotor.corner_speed_factor)

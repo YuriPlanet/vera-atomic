@@ -188,7 +188,7 @@ fn first_stage_payment_and_inner_enqueue_compete_atomically_for_same_funds() {
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Research]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=20\nCostMode=Prepay\nCost=Ammo(30)\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
 [Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=2\nCooldown=100\nCostMode=PayOnCast\nCost=Ammo(30)\nCastSteps=Commit\n\
 [CastStep:Commit]\nInput=Entity\nEffects=Eff_EnqueueAbility(Self,Research),Eff_AddCounter(OwnerHouse,Done,1)\n";

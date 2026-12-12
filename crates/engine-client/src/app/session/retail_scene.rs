@@ -387,7 +387,7 @@ pub(crate) fn neutral_marker(
         .template(&config.neutral_template)
         .ok_or_else(|| io::Error::other("unknown retail neutral marker template"))?;
     let marker = &compiled.rules.templates()[template.0 as usize];
-    if marker.blueprint != Some(true) || marker.footprint.as_slice() != [(0, 0)] {
+    if !marker.blueprint || marker.footprint.as_slice() != [(0, 0)] {
         return Err(io::Error::other(
             "retail neutral marker must be a single-cell blueprint",
         ));

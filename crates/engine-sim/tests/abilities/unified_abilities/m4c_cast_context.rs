@@ -171,7 +171,6 @@ MaxTargets=8
 IndexTag=Victim
 [QueueManager:Queue]
 Scope={scope}
-Mode=SingleThread
 Capacity=1
 [Ability:Cast]
 TriggerMode=Active

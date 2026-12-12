@@ -33,7 +33,7 @@ fn missing_entity_counter_mount_reports_template_and_ability_at_initialization()
 [Entity:Actor]\n{mount}\
 [Entity:Unit]\n\
 [SearchArea:Aim]\nRadius=4\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Act]\n{search}TriggerMode={trigger}\nCooldown=10\nCostMode={mode}\nCost=Money(30)\n{operation}"
         );
         let compiled = compile_ini("unmounted-payer.ini", &ini).unwrap();

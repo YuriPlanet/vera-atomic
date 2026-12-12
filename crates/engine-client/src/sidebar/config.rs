@@ -438,7 +438,7 @@ impl SidebarConfig {
                                 rules
                                     .queue_managers
                                     .get(id.0 as usize)
-                                    .map(|def| (id, def.scope.unwrap_or(Scope::Entity)))
+                                    .map(|def| (id, def.scope))
                                     .ok_or_else(|| {
                                         err(source, &section, line, "invalid queue manager")
                                     })
@@ -547,7 +547,7 @@ impl SidebarConfig {
                 let output = ability_def
                     .and_then(|def| def.produce_entity)
                     .map(|id| id.0);
-                let cost = ability_def.and_then(|def| def.cost).map(|cost| {
+                let cost = ability_def.and_then(|def| def.cost()).map(|cost| {
                     let name = symbols
                         .iter()
                         .find(|entry| entry.kind == RuleKind::Counter && entry.id == cost.counter.0)
@@ -694,7 +694,7 @@ impl SidebarConfig {
             blueprint: rules
                 .templates()
                 .iter()
-                .map(|entity| entity.blueprint == Some(true))
+                .map(|entity| entity.blueprint)
                 .collect(),
             mounted_abilities: rules
                 .templates()

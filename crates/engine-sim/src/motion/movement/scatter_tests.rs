@@ -27,8 +27,8 @@ fn scene_with_speed(
         "[Pathfinding]\nScatterChainDepth={depth}\nScatterAllSubCells={all}\n\
          {extra}\n\
          [Locomotor:Whole]\nMode=Ground\nSpeed={speed}\n\
-         [Locomotor:Shared]\nMode=Ground\nSpeed=64\nSubCellSlots=3\n\
-         [Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\n\
+         [Locomotor:Shared]\nMode=Ground\nSpeed=64\n\
+         [Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\nSubCellSlots=3\n\
          [Entity:WholeAlly]\nLocomotor=Whole\n"
     );
     let compiled = engine_schema::compile_ini("scatter.ini", &ini).unwrap();
@@ -256,10 +256,10 @@ fn pre_scatter_checks_the_full_contact_preflight() {
     for (strict_side_blocked, mixed_cell) in [(true, false), (false, true)] {
         let ini = "[Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Mover,Victim,Enemy,Any,Prospective(1))\n\
             [Locomotor:Drive]\nMode=Ground\nSpeed=16\n\
-            [Locomotor:Shared]\nMode=Ground\nSpeed=16\nSubCellSlots=3\n\
+            [Locomotor:Shared]\nMode=Ground\nSpeed=16\n\
             [Entity:Mover]\nLocomotor=Drive\nEvents=Touch\n\
-            [Entity:Victim]\nLocomotor=Shared\n\
-            [Entity:Immune]\nLocomotor=Shared\n\
+            [Entity:Victim]\nLocomotor=Shared\nSubCellSlots=3\n\
+            [Entity:Immune]\nLocomotor=Shared\nSubCellSlots=3\n\
             [Entity:Wall]\n\
             [Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n";
         let compiled = engine_schema::compile_ini("preflight.ini", ini).unwrap();

@@ -22,7 +22,6 @@ Abilities=Build
 [Entity:Unit]
 [QueueManager:Q]
 Scope=Entity
-Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0),Offset(0,1)
 [Ability:Cast]

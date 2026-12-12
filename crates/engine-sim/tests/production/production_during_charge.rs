@@ -67,7 +67,6 @@ Event=OnCounterChanged(Fast)
 Effect=Eff_SetModifier(Self,Self,BuildSpeed,2)
 [QueueManager:Q]
 Scope=SCOPE
-Mode=SingleThread
 Capacity=4
 ExitOffsets=Offset(1,0),Offset(0,1)
 [Ability:Build]
@@ -204,10 +203,7 @@ fn cancelling_one_parallel_order_wakes_another_with_the_refund() {
     let ini = RULES
         .replace("SCOPE", "Entity")
         .replace("INITIAL", "10")
-        .replace(
-            "Mode=SingleThread",
-            "Mode=MultiThread_Parallel\nConcurrency=2",
-        );
+        .replace("Capacity=4", "Capacity=4\nConcurrency=2");
     let mut s = setup_rules(&ini);
     s.sim.step(&[request(&s), request(&s)]).unwrap();
     s.sim.step(&[]).unwrap();

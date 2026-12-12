@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 const BASE: &str = "\
 [Locomotor:Track]\nMode=Ground\nSpeed=32\nTurnRate=16\n\
-MoveWhileTurningAngle=45\nCornerSpeedFactor=0.75\nCarryOverResidual=true\n\
+MoveWhileTurningAngle=45\nCornerSpeedFactor=0.75\n\
 [Entity:Unit]\nLocomotor=Track\n\
 [Entity:Wall]\n";
 
@@ -147,26 +147,17 @@ fn residual_crosses_a_free_corner_but_never_an_occupied_cell() {
         .replace("TurnRate=16", "TurnRate=128")
         .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
         .replace("CornerSpeedFactor=0.75", "CornerSpeedFactor=1.0");
-    let mut observed = Vec::new();
-    for carry in [true, false] {
-        let ini = ini.replace(
-            "CarryOverResidual=true",
-            &format!("CarryOverResidual={carry}"),
-        );
+    {
         let (mut sim, symbols) = fixture(&ini, corridor());
         sim.step(&[spawn(symbols.template("Unit").unwrap(), 0, 1, 1)])
             .unwrap();
         let unit = sim.entities().next().unwrap();
         sim.step(&[order(unit, cell(3, 3))]).unwrap();
         sim.step(&[]).unwrap();
-        observed.push(sim.position(unit).unwrap());
+        assert!(sim.position(unit).unwrap().y > position(2, 1).y);
         advance_until_ready(&mut sim, unit, 30);
         assert_eq!(sim.position(unit), Some(position(3, 3)));
     }
-    assert!(
-        observed[0].y > observed[1].y,
-        "residual must advance beyond the intermediate center"
-    );
 
     let (mut sim, symbols) = fixture(&ini, corridor());
     sim.step(&[spawn(symbols.template("Unit").unwrap(), 0, 1, 1)])
@@ -510,7 +501,7 @@ fn residual_uses_next_segment_terrain_and_applies_modifier_once() {
         let ini = "\
 [Pathfinding]\nCornerMode=Strict\n\
 [Locomotor:Track]\nMode=Ground\nSpeed=64\nTurnRate=128\n\
-MoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\n\
+MoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\n\
 SpeedByLand=Rough(0.125)\n\
 [Status:Slow]\nModifiers=MoveSpeed(0.5)\n\
 [Entity:Unit]\nLocomotor=Track\n";

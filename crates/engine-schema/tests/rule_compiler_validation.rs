@@ -203,7 +203,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 45];
+    let mut expected = vec![0x56, 0x41, 0, 46];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -234,7 +234,7 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
     expected.extend_from_slice(&[0; 24 * 4]); // remaining tables and elevation model
-    expected.extend_from_slice(&[0, 0, 0, 0, 1]); // heuristic, closure, smoothing, formation, tie
+    expected.extend_from_slice(&[0, 0, 0]); // heuristic, smoothing, formation
     expected.extend_from_slice(&0_u32.to_le_bytes());
     expected.extend_from_slice(&6_u16.to_le_bytes());
     expected.extend_from_slice(&3_u16.to_le_bytes());
@@ -246,7 +246,6 @@ fn encodes_actor_aware_operations_and_global_event() {
     for value in [0_u32, 3, 999] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
-    expected.extend_from_slice(&25_u16.to_le_bytes()); // route-around budget percentage
     for value in [7_u32, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
@@ -485,7 +484,7 @@ SearchArea=A
 #[test]
 fn bounded_armor_lookup_shares_factor_and_stops_at_the_step_limit() {
     use engine_schema::WarheadId;
-    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%)\n[Entity:Unit]\nVitality.Armor=Leaf\n").unwrap();
+    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%)\n[Entity:Unit]\nVitality.MaxHP=10\nVitality.Armor=Leaf\n").unwrap();
     let armor = c.rules.templates()[c.symbols.template("Unit").unwrap().0 as usize].armor;
     let mut insufficient = 2;
     assert!(

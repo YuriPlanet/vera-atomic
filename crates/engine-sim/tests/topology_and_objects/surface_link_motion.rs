@@ -44,7 +44,7 @@ fn grid_finishing_preserves_the_diagonal_entry_required_by_a_surface_link() {
     let ini = "[Pathfinding]\nPathSmoothing=Octile\n\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n\
 [SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=SE\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=16\nCornerArc=TwoCellArc\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=16\nCornerArc=CellArc\n\
 [Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("finish-to-directed-link.ini", ini).unwrap();
     let scene = InitialScene {

@@ -72,7 +72,7 @@ fn charged_burst_launches_two_ground_targeted_projectiles() {
 [Counter:Fired]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Born]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n\
-[Locomotor:Arc]\nMode=Ballistic\nTrajectory=Arc\nFlightTime=10\nHeight=1\n\
+[Locomotor:Arc]\nMode=Ballistic\nArc.Frames=10\nArc.Height=1\n\
 [Entity:Bolt]\nLocomotor=Arc\nEvents=Born,Arrived,Timeout\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [Event:Born]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Born,1)\n\

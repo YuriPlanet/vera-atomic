@@ -56,7 +56,6 @@ OnSourceLost=Keep
 Condition=Cond_HasTag(Source,Factory)
 ApplyToChild=Eff_SetTag(Child,FactoryLinked,true)
 [QueueManager:Single]
-Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0)
 [Ability:Reward]

@@ -563,8 +563,8 @@ fn presented_shift_production_uses_live_capacity_for_default_entity_and_house_sc
     ] {
         let rules = source
             .replace(
-                "Scope=House\nMode=SingleThread\nCapacity=2",
-                &format!("{scope_line}Mode=SingleThread\nCapacity=6"),
+                "Scope=House\nCapacity=2",
+                &format!("{scope_line}Capacity=6"),
             )
             .replace("ChargeTime=30", "ChargeTime=300");
         let rules = RuleLayerFile::new(format!("{scope}.ini"), rules);

@@ -15,7 +15,7 @@ pub use preset::{
 pub use runtime::{export_runtime_rules, export_runtime_rules_with_bindings, read_runtime_rules};
 
 const MAGIC: &[u8; 8] = b"VRULES\0\0";
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 const HEADER_PREFIX_BYTES: usize = 28;
 const CHECKSUM_BYTES: usize = 32;
 const HEADER_BYTES: usize = HEADER_PREFIX_BYTES + CHECKSUM_BYTES;

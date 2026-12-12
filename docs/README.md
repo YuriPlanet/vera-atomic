@@ -1,11 +1,14 @@
 # VERA Atomic 文档总索引
 
-> **规则与回放格式** · **Rules V45 / State Hash V58 / Replay V58 / `.vrules` V2 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> [M0–M9 里程碑](roadmap.md#里程碑总览) · [M6-3 原语去重与寻路分级](roadmap.md#m6-3)
+
+> **规则与回放格式** · **Rules V46 / State Hash V59 / Replay V59 / `.vrules` V3 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档以当前原生 INI、接口和格式为准；历史产物使用对应提交构建复验。[当前版本合同](../AGENTS.md#仿真与确定性)
 
 - `scripts/play.ps1` 默认以 Release 启动 `yr-sandbox`（原语回归与单点实验）；真人遭遇战手测通过 CnCNet `-SPAWN` 自选图按两分钟清单验收，异常用 `F9` 导出现场包。[双轨启动与手测](manual/01-quickstart.md#cncnet-自选图手测)
-- 近期进展（通用向量运动器 `/64` 刻度、`skirmish-pack` 盟苏遭遇战接入、S3-1a/1b 画面与战斗特效、PR #117 待放蓝图隐藏与光标虚影预览、[S3-2a 战术光标与集结反馈](roadmap.md#s3-2a-战术光标与集结反馈)）见 [路线图](roadmap.md) 与 [遭遇战数值核对](reference/skirmish-pack-yr-parity.md)。
+- 近期进展包括 [M6-5g 盟苏基础遭遇战](roadmap.md#m6-5g)、[M6-6a 地表](roadmap.md#m6-6a)、[M6-6b 战场表现与 HUD](roadmap.md#m6-6b)、[M6-7a 战术光标与集结反馈](roadmap.md#m6-7a) 和 [M6-7b 局内音频](roadmap.md#m6-7b)。详见[遭遇战数值核对](reference/skirmish-pack-yr-parity.md)。
+- 创作工具规划依次为 [M6-4 明文 `yr-core` 与三路等价](roadmap.md#m6-4)、[M6-8a 独立编译前端 v0](roadmap.md#m6-8a)、[M6-8 全量离线迁移](roadmap.md#offline-migration)。客户端待办分为 [SHP 动画](roadmap.md#client-feedback) 和 [指令与 HUD 反馈](roadmap.md#m6-7c)。
 
 ---
 
@@ -15,7 +18,7 @@
 | :--- | :--- |
 | [01 · 上手、沙盒与规则分层](manual/01-quickstart.md) | 沙盒与 CnCNet 双轨启动、两分钟手测、INI 分层与 `[#include]`、`F3`/`F4`/`F5`/`F9` 调试与排错 |
 | [02 · 泛对象、组件、作用域与地图](manual/02-entities-and-world.md) | `[Entity]` 组件与 `AutoNameTag`、`[Tag]` 5 级与 `[Counter]` 4 级作用域、容器/挂点/蓝图/变形/归属、`TileResource`/`CellQuery`/`CellPlacement`、`scene.ini` |
-| [03 · 移动器、寻路、桥梁与飞行](manual/03-movement-and-map.md) | `[Locomotor]` 地面与瞬移、`[Pathfinding]` 全参数表（含 S3-0 路径几何、编队与驾驶参数）、`SubCellSlots`、`NavClearance`、`[SurfaceSpan]`/`[SurfaceLink]` 桥梁隧道、威胁图、`PassageRules`、三维 `Flight`/`Ballistic` 与 `Eff_ApplyImpulse` |
+| [03 · 移动器、寻路、桥梁与飞行](manual/03-movement-and-map.md) | `[Locomotor]` 地面与瞬移、`[Pathfinding]` 7 项常用策略与 21 项进阶参数、`Entity.SubCellSlots`、`NavClearance`、`[SurfaceSpan]`/`[SurfaceLink]` 桥梁隧道、威胁图、`PassageRules`、三维 `Flight`/`Ballistic` 与 `Eff_ApplyImpulse` |
 | [04 · 战斗、伤害、状态与 ECA 全表](manual/04-combat-and-status.md) | `[Armor]`/`[Warhead]`/`[ElevationModel]`、`[Ability]`/`[SearchArea]`/`[Filter]`、8 步同步伤害管线、`[ValueExpr]`、`[Status]`、隐形反隐、`[TileEffect]` 与全部 `EventOp`/`ConditionOp`/`EffectOp` 速查表 |
 | [05 · 泛技能、生产队列、经济与 AI](manual/05-abilities-and-econ.md) | `[Ability]`/`[CastStep]` 选点与研发、`[QueueManager]`（`Entity`/`House`）、`[DataLink]`（`Keep`/`Detach`/`Transfer`）、`RouteCycle` 采矿循环、胜负事件与 `[Commander]`/`[Order]` 遭遇战 AI |
 | [06 · 视觉、音频 EVA、UI 画布与操控](manual/06-visuals-audio-ui.md) | 原生素材发现、步兵动作、建筑状态槽、独立 SHP 动画与持续粒子、状态染色、体素姿态与残骸、`audio.ini` / EVA、INI 画布与侧栏、RTS 默认键位 |
@@ -49,5 +52,6 @@
 
 ## 文档维护约定
 
+- 在仓库根目录运行 `pwsh -NoProfile -File .github/scripts/check-docs.ps1`。该[离线检查](../.github/scripts/check-docs.ps1)也随 CI 执行，覆盖 Git 已跟踪 Markdown 的相对路径与大小写、标题和显式锚点、源码行号范围、常见本机绝对路径，以及四份主文档与源码格式版本的一致性。新文件先加入 Git。检查跳过外部网址，不验证性能或手测结论。
 - 每篇文档均须严格区分**静态编译通过**、**无头确定性回放 / 规模采样**与**用户窗口手感 / 性能实测**三类证据边界。
 - 严禁将 `LOCAL.md` 中的任何本机绝对路径、反编译地址或受版权保护的零售资产写入受跟踪文件。

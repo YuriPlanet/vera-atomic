@@ -75,7 +75,7 @@ fn ordinary_roots_keep_their_damage_fifo_at_the_normal_frame_phase() {
 #[test]
 fn middle_projectile_sequence_settles_before_later_root_without_advancing_earlier_hit() {
     let input = "[Tag:Target]\n[Tag:Ready]\n[Warhead:Acquire]\n\
-[Locomotor:Flight]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
+[Locomotor:Flight]\nMode=Ballistic\nArc.Height=1\nArc.Frames=4\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [Entity:LA]\nVitality.MaxHP=100\nAbilities=FireA\n\
 [Entity:LB]\nVitality.MaxHP=100\nAbilities=FireB\n\

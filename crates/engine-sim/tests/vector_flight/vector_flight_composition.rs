@@ -89,7 +89,7 @@ fn launch(profile: &str) -> (Sim, EntityId) {
 #[test]
 fn delayed_homing_respects_opposite_authored_launch_velocity() {
     let (mut sim, shot) = launch(
-        "Speed=100\nHoming=yes\nHomingDelay=2\nTurnRate=0.01\nInitialAim=no\nLaunchVelocity=Vector3(-1,0,0)",
+        "Speed=100\nHoming=yes\nHomingDelay=2\nTurnRate=0.01\nInitialAim=None\nLaunchVelocity=Vector3(-1,0,0)",
     );
     let initial = sim.position(shot).unwrap();
     sim.step(&[]).unwrap();

@@ -65,11 +65,6 @@ fn mixed_delta(a: Position, b: Position) -> bool {
 }
 
 #[test]
-fn two_cell_driver_keeps_moving_and_steering_through_a_wall_side_s_bend() {
-    s_bend("TwoCellArc");
-}
-
-#[test]
 fn redirected_cell_arc_finishes_before_replanning_for_a_new_destination() {
     for target in [coord(2, 0), coord(0, 1)] {
         let (mut sim, unit) = setup(None, "CellArc");
@@ -229,33 +224,9 @@ fn s_bend(arc: &str) {
 }
 
 #[test]
-fn open_two_cell_turn_bends_before_the_short_curve_enters_its_control_cell() {
-    let trace = |arc| {
-        let (mut sim, unit) = setup(None, arc);
-        let mut previous = sim.position(unit).unwrap();
-        move_to(&mut sim, unit, coord(4, 3));
-        for _ in 0..128 {
-            let next = sim.position(unit).unwrap();
-            if mixed_delta(previous, next) {
-                return next;
-            }
-            previous = next;
-            sim.step(&[]).unwrap();
-        }
-        panic!("no curved step");
-    };
-    let wide = trace("TwoCellArc");
-    let narrow = trace("CellArc");
-    assert!(
-        wide.x < narrow.x && wide.y < narrow.y,
-        "wide {wide:?}, narrow {narrow:?}"
-    );
-}
-
-#[test]
 fn stop_retarget_and_despawn_release_the_old_curve_cells() {
     for interrupt in 0..3 {
-        let (mut sim, unit) = setup(Some(STRICT_S), "TwoCellArc");
+        let (mut sim, unit) = setup(Some(STRICT_S), "CellArc");
         let mut previous = sim.position(unit).unwrap();
         move_to(&mut sim, unit, coord(4, 2));
         let at = loop {
@@ -299,7 +270,7 @@ fn stop_retarget_and_despawn_release_the_old_curve_cells() {
 #[test]
 fn curved_ground_orders_match_every_frame_with_one_four_and_eight_workers() {
     let ini = "[Pathfinding]\nTurnCost=16\n[Locomotor:T]\nMode=Ground\nSpeed=32\n\
-CornerArc=TwoCellArc\nTurnRate=16\nCornerSpeedFactor=0.85\nAcceleration=0.25\n\
+CornerArc=CellArc\nTurnRate=16\nCornerSpeedFactor=0.85\nAcceleration=0.25\n\
 Deceleration=0.25\nSlowdownDistance=1\n[Entity:Tank]\nLocomotor=T\n";
     let rules = compile_ini("parallel-drive.ini", ini).unwrap().rules;
     let terrain = TerrainCell {

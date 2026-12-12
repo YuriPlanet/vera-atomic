@@ -66,7 +66,7 @@ impl Sim {
                 }
             }
             if ready
-                && ability.cost.is_some()
+                && ability.cost().is_some()
                 && !self.weapon_can_pay(shooter, ability_id, budget)?
             {
                 ready = false;

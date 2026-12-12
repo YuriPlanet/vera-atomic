@@ -125,8 +125,8 @@ impl Sim {
         // The collector rechecks in-flight state under its shared work budget.
         let house = self.owner_slot(trigger.shooter)?;
         let def = self.rules.abilities.get(ability.0 as usize)?;
-        let cost = def.cost;
-        let mode = def.cost_mode.unwrap_or(CostMode::Prepay);
+        let cost = def.cost();
+        let mode = def.cost_mode().unwrap_or(CostMode::Prepay);
         if def.queue_manager.is_some() {
             let operation = self.enqueue_weapon_operation(ability, trigger)?;
             if !self.register_weapon_operation(trigger.shooter, ability, operation) {

@@ -10,24 +10,24 @@ mod rule_sources;
 pub mod vrules;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
-    AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
-    BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode, DataLinkDef, EffectDef,
-    ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic, LocomotorDef,
-    MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation, PassageRule,
-    PassageVisibility, PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef,
-    RouteCycleSource, SearchAreaDef, SearchClosure, StatusDef, SurfaceLinkDef, SurfacePoint,
-    SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
-    UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
+    AbilityCost, AbilityDef, AbilityPayment, AreaLayer, AreaPriorityDef, AreaShape, AreaSort,
+    ArmorDef, BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode, DataLinkDef,
+    EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic,
+    LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation,
+    PassageRule, PassageVisibility, PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef,
+    RouteCycleSource, SearchAreaDef, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef,
+    TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiSlotDef,
+    UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
     valid_compiled_locomotor_speed, valid_transform_offset,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
     ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp,
     EventId, EventOp, FilterId, GroundContactPolicy, InitialAim, LandType, LandTypeMask,
-    LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId,
-    SourceLost, SourceOp, StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId,
-    TileResourceId, TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId,
-    ValueInput, ValueOp, WarheadId,
+    LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, Relation, SearchAreaId, SourceLost,
+    SourceOp, StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId,
+    TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput,
+    ValueOp, WarheadId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,
@@ -252,7 +252,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 45]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 46]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

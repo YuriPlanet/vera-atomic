@@ -185,7 +185,7 @@ impl Sim {
                     let preferred = self.movement.entity_leases(entity)[0].map(|lease| lease.slot);
                     leases.release_entity(entity);
                     let house = self.owner_slot(entity).expect("live transform owner");
-                    let placed = def.blueprint.unwrap_or(false);
+                    let placed = def.blueprint;
                     let lease = self
                         .plan_spawn_lease(
                             &mut leases,

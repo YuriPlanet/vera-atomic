@@ -667,7 +667,7 @@ mod tests {
             "cast-controls.ini",
             "\
 [Entity:Factory]\nAbilities=Target,Normal\n[Entity:Product]\n\
-[QueueManager:Q]\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nCapacity=2\nExitOffsets=Offset(1,0)\n\
 [Ability:Target]\nTriggerMode=Active\nQueueManager=Q\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Cell\nEffects=Eff_SetTag(Self,Factory,true)\n\
 [Ability:Normal]\nTriggerMode=Active\nQueueManager=Q\nProduceEntity=Product\n",

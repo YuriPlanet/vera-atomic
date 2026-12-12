@@ -3,9 +3,34 @@
 
 use super::*;
 
+pub(super) fn hosts(section: &Section) -> Vec<String> {
+    super::super::parse::list(get(section, "HostKinds").unwrap_or("Entity"))
+        .unwrap_or_default()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Validate metadata independent of any particular host or parameter values.
 pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>) {
+    let mut mapped = BTreeSet::new();
+    let mut groups = BTreeSet::new();
     for section in sections.values() {
+        if matches!(section.kind.as_str(), "Preset" | "PresetCompat")
+            && let Some(field) = section.fields.get("HostKinds")
+        {
+            match super::super::parse::list(&field.value) {
+                Ok(kinds)
+                    if !kinds.is_empty()
+                        && kinds.iter().copied().collect::<BTreeSet<_>>().len() == kinds.len()
+                        && kinds.iter().all(|kind| HOST_KINDS.contains(kind)) => {}
+                _ => fail(
+                    errors,
+                    &field.location,
+                    "HostKinds must contain distinct Entity, Ability, Effect or Locomotor names",
+                ),
+            }
+        }
         match section.kind.as_str() {
             "Preset" => {
                 let Some(arguments) =
@@ -38,6 +63,17 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
                         "invalid preset argument declaration",
                     );
                 }
+                for name in metadata_list(section, "Bindings", errors, &section.location)
+                    .unwrap_or_default()
+                {
+                    if let Some(binding) =
+                        sections.get(&("PresetBinding".to_owned(), name.to_owned()))
+                        && let Some(field) = binding.fields.get("Value")
+                        && let Err(message) = calc::binding(&field.value, section, None)
+                    {
+                        fail(errors, &field.location, message);
+                    }
+                }
                 for argument in arguments {
                     if let Some(field) = section.fields.get(&format!("Type.{argument}"))
                         && !["Name", "Int", "Fixed", "Bool", "List"].contains(&field.value.as_str())
@@ -66,54 +102,62 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
                     }
                 }
                 if let Some(field) = section.fields.get("Mode")
-                    && !["Legacy", "Default", "Append", "Prepend"].contains(&field.value.as_str())
+                    && !["Default", "Append", "Prepend"].contains(&field.value.as_str())
                 {
                     fail(errors, &field.location, "invalid binding mode");
                 }
             }
             "PresetCompat" => {
-                if !section.fields.contains_key("Preset") {
+                let preset = get(section, "Preset").unwrap_or("");
+                let Some(def) = sections.get(&("Preset".to_owned(), preset.to_owned())) else {
                     fail(
                         errors,
                         &section.location,
-                        "compatibility mapping missing Preset",
+                        format!("unknown compatibility preset {preset}"),
                     );
-                }
-                if let Some(preset) = get(section, "Preset")
-                    && let Some(def) = sections.get(&("Preset".into(), preset.into()))
-                    && let Some(arguments) = metadata_list(def, "Arguments", errors, &def.location)
-                {
+                    continue;
+                };
+                let arguments =
+                    metadata_list(def, "Arguments", errors, &def.location).unwrap_or_default();
+                for host in hosts(section) {
+                    if !hosts(def).contains(&host) || !groups.insert((host.clone(), preset)) {
+                        fail(
+                            errors,
+                            &section.location,
+                            format!("invalid or duplicate compatibility host {host} for {preset}"),
+                        );
+                    }
+                    let native = super::super::schema::host_fields(&host).unwrap_or_default();
                     for (key, field) in &section.fields {
-                        if let Some(argument) = key.strip_prefix("Map.")
-                            && (!arguments.contains(&argument)
-                                || field.value.is_empty()
-                                || field.value == "AutoNameTag")
+                        if matches!(key.as_str(), "HostKinds" | "Preset") {
+                            continue;
+                        }
+                        let name = field.value.as_str();
+                        if !key
+                            .strip_prefix("Map.")
+                            .is_some_and(|a| arguments.contains(&a))
+                            || name.is_empty()
+                            || name.starts_with('@')
+                            || native.iter().any(|n| {
+                                *n == name
+                                    || n.split_once('.').is_some_and(|(prefix, _)| {
+                                        name.starts_with(&format!("{prefix}."))
+                                    })
+                            })
+                            || !mapped.insert((host.clone(), name))
                         {
                             fail(
                                 errors,
                                 &field.location,
-                                "invalid compatibility argument mapping",
+                                format!(
+                                    "invalid compatibility argument mapping: {host}.{name} is reserved or duplicated"
+                                ),
                             );
                         }
                     }
                 }
             }
             _ => {}
-        }
-        if matches!(section.kind.as_str(), "Preset" | "PresetCompat")
-            && let Some(field) = section.fields.get("HostKinds")
-        {
-            match super::super::parse::list(&field.value) {
-                Ok(kinds)
-                    if !kinds.is_empty()
-                        && kinds.iter().copied().collect::<BTreeSet<_>>().len() == kinds.len()
-                        && kinds.iter().all(|kind| HOST_KINDS.contains(kind)) => {}
-                _ => fail(
-                    errors,
-                    &field.location,
-                    "HostKinds must contain distinct Entity, Ability, Effect or Locomotor names",
-                ),
-            }
         }
     }
 }

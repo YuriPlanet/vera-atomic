@@ -64,7 +64,6 @@ impl Sim {
             self.movement.units.get(i as u32).and_then(|unit| {
                 if unit.surface_paused()
                     || unit.request.is_some()
-                    || unit.arc().is_some_and(motion_wide_arc::is_wide)
                     || (unit.combat_paused() && unit.reserved().is_none())
                 {
                     return None;

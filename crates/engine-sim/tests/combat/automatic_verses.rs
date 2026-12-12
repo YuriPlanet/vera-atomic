@@ -259,7 +259,7 @@ fn immune_trigger_target_does_not_hide_product_only_or_composite_birth() {
                 "Cooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n",
                 &ability,
             )
-            + "\n[Entity:Child]\n[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+            + "\n[Entity:Child]\n[QueueManager:Q]\nScope=Entity\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Counter:FireCount]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,FireCount,1)\n";
         let (mut sim, symbols) = setup(&ini);

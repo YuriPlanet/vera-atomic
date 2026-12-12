@@ -14,7 +14,7 @@ fn automatic_target_filters_apply_before_nearest_max_target_selection() {
 [Entity:Far]\nTags=Candidate,Allowed\n\
 [Filter:Required]\nRequireTags=Allowed\n\
 [SearchArea:Pick]\nRadius=6\nIndexTag=Candidate\nMaxTargets=1\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Research]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=1\nStartCondition=Cond_CounterLT(OwnerHouse,Done,1)\nCastSteps=Choose\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
 [CastStep:Choose]\nInput=Entity\nAutoSearchArea=Pick\nTargetFilter=Required\nEffects=Eff_SetTag(Target,Chosen,true)\n";
     let (mut sim, symbols) = setup(ini);

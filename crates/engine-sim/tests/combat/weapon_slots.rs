@@ -95,7 +95,7 @@ fn full_primary_weapon_queue_does_not_starve_an_independent_secondary_slot() {
 [Entity:Shooter]\nAbilities=Research,QueuedShot,IndependentShot\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Research]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=100\nEffects=Eff_AddCounter(OwnerHouse,Research,1)\n\
 [Ability:QueuedShot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
 [Ability:IndependentShot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=100\nCostMode=Prepay\nCost=Wallet(20)\nEffects=Eff_DealDamage(Target,20)\n";
@@ -140,7 +140,7 @@ fn shared_queue_last_seat_loser_reselects_its_other_slot_next_frame() {
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=5\n\
-[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=House\nCapacity=1\n\
 [Ability:QueuedShot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=10\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n\
 [Ability:IndependentShot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=100\nCostMode=Prepay\nCost=Wallet(20)\nEffects=Eff_DealDamage(Target,20)\n";
     let compiled = engine_schema::compile_ini("queue-race.ini", ini).unwrap();

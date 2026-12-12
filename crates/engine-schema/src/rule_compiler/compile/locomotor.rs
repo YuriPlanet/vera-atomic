@@ -1,52 +1,40 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Compile locomotor and legacy projectile syntax into orthogonal controller data.
+//! Compile locomotor and vector fields into orthogonal controller data.
 
 use super::super::error;
 use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
     CornerArc, GroundContactPolicy, InitialAim, LOCOMOTOR_SPEED_SCALE, LocomotorDef, LocomotorMode,
-    MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS, SubCellSlots, VectorMotionDef, slope_speed_resolves,
+    MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS, VectorMotionDef, slope_speed_resolves,
 };
 use crate::TagId;
 
 const MAX_GROUND_TURN_RAW: i64 = 128_i64 << 32;
 const GROUND_TURN_SCALE: i128 = 256;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum LegacyTrajectory {
-    Linear,
-    Arc,
-    Guided,
-    Vertical,
-    Raise,
-}
-impl Parse for LegacyTrajectory {
-    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
-        match s.trim() {
-            "Linear" => Ok(Self::Linear),
-            "Arc" => Ok(Self::Arc),
-            "Guided" => Ok(Self::Guided),
-            "Vertical" => Ok(Self::Vertical),
-            "Raise" => Ok(Self::Raise),
-            _ => Err(format!("unknown trajectory {s}")),
-        }
-    }
-}
 impl Parse for InitialAim {
-    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         match s.trim() {
             "None" => Ok(Self::None),
             "Full" => Ok(Self::Full),
             "Horizontal" => Ok(Self::Horizontal),
-            _ => bool::parse(s, index).map(|value| if value { Self::Full } else { Self::None }),
+            "Ballistic" => Ok(Self::Ballistic),
+            _ => Err(format!("invalid InitialAim {s}")),
         }
     }
 }
 struct Vector3((i64, i64, i64));
 impl Parse for Vector3 {
+    fn calculated(n: super::super::preset::calc::Number) -> Result<Self, String> {
+        if let super::super::preset::calc::Number::Vector([x, y, z]) = n {
+            Ok(Self((x, y, z)))
+        } else {
+            Err("expected calculated Vector3".into())
+        }
+    }
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let [x, y, z] = args.as_slice() else {
@@ -69,8 +57,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let speed_raw = reader.optional::<Fixed>("Speed").map(|v| v.0);
     let speed_scale = LOCOMOTOR_SPEED_SCALE;
     let speed = speed_raw.map(|value| value / speed_scale);
-    let legacy = reader.optional::<LegacyTrajectory>("Trajectory");
-    let height = reader.optional::<Fixed>("Height").map(|v| v.0);
     let flight_time = reader.optional::<u32>("FlightTime").unwrap_or(0);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
     let lifetime = reader
@@ -100,7 +86,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let corner_speed_factor = reader
         .optional::<Fixed>("CornerSpeedFactor")
         .map_or(1_i64 << 32, |v| v.0);
-    let carry_over_residual = reader.optional::<bool>("CarryOverResidual").unwrap_or(true);
     let surfaces = reader.optional("Surfaces").unwrap_or({
         if matches!(mode, Some(LocomotorMode::Flight | LocomotorMode::Ballistic)) {
             SurfaceMask::AIR
@@ -169,9 +154,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let corner_arc_radius = reader
         .optional::<Fixed>("CornerArcRadius")
         .map_or(1_i64 << 31, |v| v.0);
-    let sub_cell_slots = reader
-        .optional::<SubCellSlots>("SubCellSlots")
-        .unwrap_or_default();
+
     let drag = reader.optional::<Fixed>("Drag").map_or(0, |v| v.0);
     let gravity = reader.optional::<Fixed>("Gravity").map(|v| v.0);
     let max_fall_speed = reader
@@ -180,7 +163,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let homing = reader.optional::<bool>("Homing");
     let preferred_height = reader.optional::<Fixed>("PreferredHeight").map(|v| v.0);
     let lift_rate = reader.optional::<Fixed>("LiftRate").map(|v| v.0);
-    let ballistic_aim = reader.optional::<bool>("BallisticAim");
     let initial_aim = reader.optional::<InitialAim>("InitialAim");
     let launch_offset = reader.optional::<Vector3>("LaunchOffset");
     let launch_velocity = reader.optional::<Vector3>("LaunchVelocity").map(|v| v.0);
@@ -218,9 +200,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("ground motion fields require a ground locomotor");
     }
-    if corner_arc != CornerArc::None && sub_cell_slots != SubCellSlots::One {
-        invalid.push("CornerArc requires SubCellSlots=1");
-    }
+
     if blocked_by_tags.len() > MAX_COLLISION_TAGS {
         invalid.push("BlockedByTags must contain at most 8 tags");
     }
@@ -248,13 +228,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         invalid.push("CornerSpeedFactor must be greater than 0 and at most 1");
     }
     if !ground_mode
-        && [
-            "MoveWhileTurningAngle",
-            "CornerSpeedFactor",
-            "CarryOverResidual",
-        ]
-        .iter()
-        .any(|key| section.fields.contains_key(*key))
+        && ["MoveWhileTurningAngle", "CornerSpeedFactor"]
+            .iter()
+            .any(|key| section.fields.contains_key(*key))
     {
         invalid.push("ground turning fields require a ground locomotor");
     }
@@ -275,23 +251,13 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("vector motion magnitudes must be nonnegative and Drag/TurnRate at most 1");
     }
-    if height.is_some_and(|v| !(0..=(1024_i64 << 32)).contains(&v)) {
-        invalid.push("Height must be between 0 and 1024");
+    if section.fields.contains_key("CornerArcRadius") && corner_arc != CornerArc::CellArc {
+        invalid.push("CornerArcRadius requires CornerArc=CellArc");
     }
-    if legacy == Some(LegacyTrajectory::Linear)
-        && (height.is_some() || flight_time != 0 || vector_turn != 0)
+    if section.fields.contains_key("FlightTime")
+        && (initial_aim != Some(InitialAim::Ballistic) || flight_time == 0)
     {
-        invalid.push("Linear does not use Height, FlightTime or TurnRate");
-    }
-    if legacy == Some(LegacyTrajectory::Guided) && (height.is_some() || flight_time != 0) {
-        invalid.push("Guided does not use Height or FlightTime");
-    }
-    if matches!(
-        legacy,
-        Some(LegacyTrajectory::Vertical | LegacyTrajectory::Raise)
-    ) && (flight_time != 0 || vector_turn != 0)
-    {
-        invalid.push("Vertical and Raise do not use FlightTime or TurnRate");
+        invalid.push("positive FlightTime requires InitialAim=Ballistic");
     }
     if min_speed_raw > speed_raw.unwrap_or(LOCOMOTOR_SPEED_SCALE << 32) {
         invalid.push("MinSpeed must not exceed Speed");
@@ -307,29 +273,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         reader.report(field, "LaunchOffset requires Mode=Ballistic");
     }
-    if legacy == Some(LegacyTrajectory::Arc)
-        && (height.is_none_or(|v| v <= 0)
-            || flight_time == 0
-            || lifetime.is_some_and(|n| flight_time > n)
-            || speed.is_some()
-            || vector_turn != 0)
-    {
-        invalid.push("Arc requires positive Height and FlightTime no greater than Lifetime, without Speed or TurnRate");
-    }
-    if legacy == Some(LegacyTrajectory::Guided) && vector_turn == 0 {
-        invalid.push("Guided requires positive TurnRate");
-    }
-    if matches!(
-        legacy,
-        Some(LegacyTrajectory::Vertical | LegacyTrajectory::Raise)
-    ) && height.is_none_or(|v| v <= 0)
-    {
-        invalid.push("Vertical and Raise require positive Height");
-    }
     if !vector_mode
         && [
-            "Trajectory",
-            "Height",
             "FlightTime",
             "Scatter",
             "Lifetime",
@@ -341,7 +286,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "Homing",
             "PreferredHeight",
             "LiftRate",
-            "BallisticAim",
             "InitialAim",
             "LaunchVelocity",
             "HomingDelay",
@@ -366,18 +310,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             message,
         ));
     }
-    let arc = legacy == Some(LegacyTrajectory::Arc);
-    let legacy_height = height.unwrap_or(0);
-    let inferred_gravity = if arc && flight_time > 0 {
-        ((legacy_height as i128 * 8) / (flight_time as i128 * flight_time as i128))
-            .min(i64::MAX as i128) as i64
-    } else {
-        0
-    };
-    let climbing = matches!(
-        legacy,
-        Some(LegacyTrajectory::Raise | LegacyTrajectory::Vertical)
-    );
     let vector_motion = vector_mode.then_some(VectorMotionDef {
         circling_radius,
         blocked_by_tags,
@@ -385,27 +317,18 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         min_speed,
         acceleration,
         drag,
-        gravity: gravity.unwrap_or(inferred_gravity),
+        gravity: gravity.unwrap_or(0),
         max_fall_speed,
         turn_rate: vector_turn,
-        homing: homing.unwrap_or(legacy == Some(LegacyTrajectory::Guided) || climbing),
+        homing: homing.unwrap_or(false),
         preferred_height: preferred_height.unwrap_or(0),
         lift_rate: lift_rate.unwrap_or(0),
-        ballistic_aim: ballistic_aim.unwrap_or(arc),
-        initial_aim: initial_aim.unwrap_or(match legacy {
-            Some(LegacyTrajectory::Raise) => InitialAim::None,
-            Some(LegacyTrajectory::Vertical) => InitialAim::Horizontal,
-            _ => InitialAim::Full,
-        }),
+        initial_aim: initial_aim.unwrap_or(InitialAim::Full),
         flight_time,
         launch_offset: launch_offset.map_or((0, 0, 0), |v| v.0),
-        launch_velocity: launch_velocity.unwrap_or(if climbing {
-            (0, 0, speed.unwrap_or(1_i64 << 32))
-        } else {
-            (0, 0, 0)
-        }),
-        homing_delay: homing_delay.unwrap_or(u32::from(legacy == Some(LegacyTrajectory::Vertical))),
-        homing_altitude: homing_altitude.unwrap_or(if climbing { legacy_height } else { 0 }),
+        launch_velocity: launch_velocity.unwrap_or((0, 0, 0)),
+        homing_delay: homing_delay.unwrap_or(0),
+        homing_altitude: homing_altitude.unwrap_or(0),
         scatter,
         lifetime,
         ground_contact: ground_contact.unwrap_or(
@@ -428,13 +351,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             reader.report(field, "LaunchOffset axes must be between -64 and 64 cells");
         }
         if !profile.valid_ballistic_aim(mode)
-            && let Some(field) = section.fields.get("BallisticAim")
+            && let Some(field) = section.fields.get("InitialAim")
         {
-            reader.report(field, "BallisticAim requires FlightTime <= Lifetime, or Mode=Ballistic with positive Gravity and Lifetime >= 2");
+            reader.report(field, "InitialAim=Ballistic requires FlightTime <= Lifetime, or Mode=Ballistic with positive Gravity and Lifetime >= 2");
         }
     }
     LocomotorDef {
-        sub_cell_slots,
         mode,
         corner_arc,
         corner_arc_radius,
@@ -455,7 +377,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             + (180_i128 << 32))
             / (360_i128 << 32)) as u16,
         corner_speed_factor,
-        carry_over_residual,
+
         vector_motion,
     }
 }

@@ -8,8 +8,12 @@ use engine_schema::{SubCellSlots, compile_ini};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 use std::{error::Error, io, path::Path, sync::Arc, time::Instant};
 
-const RULES: &str = "[Locomotor:Walk]\nMode=Ground\nSpeed=50\nSubCellSlots=5\n\
-                     [Entity:Unit]\nLocomotor=Walk\n";
+// This fixture measures exact slot reuse. One idle-ally surcharge must exceed
+// the detour around all 25 columns, or chain scatter can move the successor
+// before the reclaim command. Keep uncommanded units on their original slots.
+const RULES: &str = "[Pathfinding]\nIdleAllyCost=100\n\
+                     [Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
+                     [Entity:Unit]\nLocomotor=Walk\nSubCellSlots=5\n";
 const SLOTS: usize = 5;
 const GROUPS_PER_HOUSE: usize = PER_HOUSE / SLOTS;
 
@@ -201,5 +205,11 @@ mod tests {
     fn small_subcell_battlefield_keeps_and_releases_real_leases() {
         let outcome = battlefield(2, 2, 60).unwrap();
         assert_eq!(outcome.hashes.len(), 60);
+    }
+
+    #[test]
+    fn full_rows_detour_without_displacing_the_slot_successor() {
+        let outcome = battlefield(2, GROUPS_PER_HOUSE, 120).unwrap();
+        assert_eq!(outcome.hashes.len(), 120);
     }
 }

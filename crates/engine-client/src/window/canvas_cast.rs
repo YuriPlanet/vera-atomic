@@ -505,7 +505,7 @@ mod tests {
     fn queued_interactive_cast_tracks_exact_order_through_charge_target_and_cancel() {
         for scope in ["Entity", "House"] {
             let rules = RULES.replace("Abilities=Secret", "Abilities=Secret,Normal").replace("[Ability:Secret]", &format!(
-                "[Entity:Product]\n[QueueManager:Q]\nScope={scope}\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n[Ability:Normal]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=2\nProduceEntity=Product\n[Ability:Secret]\nQueueManager=Q"));
+                "[Entity:Product]\n[QueueManager:Q]\nScope={scope}\nCapacity=2\nExitOffsets=Offset(1,0)\n[Ability:Normal]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=2\nProduceEntity=Product\n[Ability:Secret]\nQueueManager=Q"));
             let (mut host, own, enemy, ability) = setup_rules(&rules);
             let mut cast = CanvasCast::default();
             assert!(cast.request(&host, enemy, ability).is_none());

@@ -1,0 +1,92 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_schema::{
+    IniLayer, compile_ini,
+    vrules::{
+        compile_preset_library, compile_with_preset_packs, export_preset_pack, read_preset_pack,
+    },
+};
+fn library(expr: &str) -> String {
+    format!(
+        "[Preset:Scale]\nHostKinds=Locomotor\nArguments=Amount\nType.Amount=Fixed\nPositional=Amount\nRequired=Amount\nBindings=G\n[PresetBinding:G]\nSelect=Self\nField=Gravity\nValue=Calc({expr})\n"
+    )
+}
+const HOST: &str = "[Locomotor:L]\nMode=Ballistic\nSpeed=20\n@Preset=Scale(1)\n";
+#[test]
+fn checked_math_survives_pack_and_avoids_decimal_roundtrip() {
+    let lib = library("Div(Mul(8,${Amount}),Mul(65535,65535))");
+    let input = HOST.replace("Speed=20", "Speed=20\nLifetime=65535");
+    let compiled = compile_ini("x", &format!("{lib}{input}")).unwrap();
+    let pack = compile_preset_library(&[IniLayer {
+        name: "calc",
+        text: &lib,
+    }])
+    .unwrap();
+    let pack = read_preset_pack(&export_preset_pack(&pack).unwrap()).unwrap();
+    assert_eq!(
+        compiled.rules,
+        compile_with_preset_packs(
+            &[pack],
+            &[IniLayer {
+                name: "x",
+                text: &input
+            }]
+        )
+        .unwrap()
+        .rules
+    );
+    assert_eq!(
+        compiled.rules.locomotors[0]
+            .vector_motion
+            .as_ref()
+            .unwrap()
+            .gravity,
+        8
+    );
+    for (expr, raw) in [
+        ("Div(1,3)", 1431655765),
+        ("Clamp(Max(Min(Sub(1,50%),1),Neg(2)),0,1)", 1 << 31),
+    ] {
+        let rules = compile_ini("x", &format!("{}{HOST}", library(expr)))
+            .unwrap()
+            .rules;
+        assert_eq!(
+            rules.locomotors[0].vector_motion.as_ref().unwrap().gravity,
+            raw
+        );
+    }
+}
+#[test]
+fn invalid_calculations_are_diagnostics() {
+    for bad in [
+        "Div(1,0)",
+        "Mul(2147483647,2147483647)",
+        "Clamp(1,2,0)",
+        "Add(1)",
+        "Rand(2)",
+        "${Section}",
+        "Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(1))))))))))))))))",
+    ] {
+        assert!(
+            compile_ini("x", &format!("{}{HOST}", library(bad))).is_err(),
+            "{bad}"
+        );
+    }
+    let mut long = "1".to_owned();
+    for _ in 0..7 {
+        long = format!("Add({long},{long})");
+    }
+    assert!(compile_ini("x", &format!("{}{HOST}", library(&long))).is_err());
+    assert!(
+        compile_ini(
+            "x",
+            &format!(
+                "{}{}",
+                library("${Amount}"),
+                HOST.replace("Scale(1)", "Scale(Add(1,2))")
+            )
+        )
+        .is_err()
+    );
+}

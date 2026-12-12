@@ -44,11 +44,11 @@ fn scenario(layer: &str, house_scope: bool) {
         .unwrap();
     assert_eq!(
         compiled.rules.queue_managers[manager.0 as usize].scope,
-        Some(if house_scope {
+        if house_scope {
             Scope::House
         } else {
             Scope::Entity
-        })
+        }
     );
     let button = UiButtonId(
         compiled

@@ -48,23 +48,16 @@ pub(crate) fn validate_queue_fields_after_cast(
         ),
         None => None,
     };
-    let concurrency_ok = match manager.mode {
-        Some(QueueMode::SingleThread) => manager.concurrency.is_none_or(|n| n == 1),
-        Some(QueueMode::MultiThreadParallel) => manager.concurrency.is_some_and(|n| n > 0),
-        None => return Err("QueueManager.Mode"),
-    };
     let basic = [
-        (concurrency_ok, "QueueManager.Concurrency for its Mode"),
         (
-            manager
-                .scope
-                .is_none_or(|s| matches!(s, Scope::Entity | Scope::House)),
+            (1..=manager.capacity).contains(&manager.concurrency),
+            "QueueManager.Concurrency",
+        ),
+        (
+            matches!(manager.scope, Scope::Entity | Scope::House),
             "QueueManager.Scope",
         ),
-        (
-            manager.capacity.is_none_or(|n| (1..=256).contains(&n)),
-            "QueueManager.Capacity",
-        ),
+        (manager.capacity <= 256, "QueueManager.Capacity"),
         (
             if child.is_some() && !context.has_trigger_binding() {
                 (1..=256).contains(&manager.exit_offsets.len())

@@ -6,10 +6,6 @@ use super::*;
 impl Sim {
     pub(super) fn commit_motion(&mut self, delta: MotionDelta) {
         let MotionDelta { entity, action } = delta;
-        if let MotionAction::WideArc(step) = action {
-            self.commit_wide_arc(entity, step);
-            return;
-        }
         if let MotionAction::SurfaceLink { from, to } = action {
             if !self.commit_surface_link(entity, from, to) {
                 self.commit_motion(MotionDelta {
@@ -240,7 +236,6 @@ impl Sim {
             MotionAction::Contact { .. }
             | MotionAction::ContactDeferred
             | MotionAction::Teleport { .. }
-            | MotionAction::WideArc(_)
             | MotionAction::SurfaceLink { .. } => unreachable!(),
             MotionAction::CancelPendingYield => unreachable!(),
             MotionAction::ReleaseInvalidReservation { from, actual } => {

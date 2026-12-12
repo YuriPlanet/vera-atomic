@@ -18,7 +18,7 @@ pub(crate) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) 
     locomotor.mode == Some(engine_schema::LocomotorMode::Flight)
         && vector_motion::valid_locomotor(locomotor)
         && locomotor.vector_motion.as_ref().is_some_and(|v| {
-            !v.ballistic_aim
+            v.initial_aim != engine_schema::InitialAim::Ballistic
                 && v.flight_time == 0
                 && v.scatter == 0
                 && v.homing_delay == 0

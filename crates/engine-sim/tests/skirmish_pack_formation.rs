@@ -143,7 +143,10 @@ fn sample_units_use_the_authored_track_and_foot_profiles() {
         ),
         (644_245_094, 150_323_855, 7_i64 << 30)
     );
-    assert_eq!(locomotor("GI").sub_cell_slots, SubCellSlots::Three);
+    assert_eq!(
+        compiled.rules.entities[compiled.symbols.template("GI").unwrap().0 as usize].sub_cell_slots,
+        SubCellSlots::Three
+    );
     let p = &compiled.rules.pathfinding;
     assert_eq!(
         (

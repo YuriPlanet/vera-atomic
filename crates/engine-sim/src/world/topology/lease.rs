@@ -201,7 +201,7 @@ impl Sim {
         }
         let def = &self.rules.templates()[template.0 as usize];
         if self.template_air_profile(template).is_some()
-            || def.blueprint.unwrap_or(false)
+            || def.blueprint
             || def.footprint.len() > 1
             || movement::ground_spawn_cell_at_center(position).is_none()
         {
@@ -252,7 +252,7 @@ impl Sim {
             return true;
         }
         let def = &self.rules.templates()[template.0 as usize];
-        if def.blueprint.unwrap_or(false) && !placed {
+        if def.blueprint && !placed {
             return movement::ground_spawn_cell_at_center(position).is_some()
                 && self.template_terrain_cell_allows(template, position.cell_floor(), true);
         }
@@ -290,7 +290,7 @@ impl Sim {
         let def = &self.rules.templates()[template.0 as usize];
         if self.map.is_none()
             || self.template_air_profile(template).is_some()
-            || def.blueprint.unwrap_or(false) && !placed
+            || def.blueprint && !placed
             || self.nonexclusive_template(template)
         {
             return Ok(None);

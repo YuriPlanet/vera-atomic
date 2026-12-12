@@ -106,7 +106,7 @@ fn expired_motion_notifies_when_a_planned_deck_lease_was_taken() {
 #[test]
 fn landing_tries_other_free_subcells_when_the_first_is_above_the_contact() {
     let ini =
-        "[Locomotor:Walk]\nMode=Ground\nSpeed=32\nSubCellSlots=5\n[Entity:Unit]\nLocomotor=Walk\n";
+        "[Locomotor:Walk]\nMode=Ground\nSpeed=32\n[Entity:Unit]\nLocomotor=Walk\nSubCellSlots=5\n";
     let compiled = engine_schema::compile_ini("ramp-subcell.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let cell = CellCoord { x: 0, y: 0 };

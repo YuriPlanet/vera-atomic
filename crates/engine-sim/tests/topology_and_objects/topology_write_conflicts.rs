@@ -62,8 +62,7 @@ Cooldown=100
 Effects=Eff_SpawnEntity(Bolt)
 [Locomotor:Flight]
 Mode=Ballistic
-Trajectory=Linear
-Speed=100
+Linear.Speed=100
 [Event:FlightArrived]
 Event=OnReachTarget
 Effect=Eff_DestroyEntity(Self)
@@ -252,7 +251,6 @@ Abilities=Build
 Events=Remember,MountEvent
 [Entity:Product]
 [QueueManager:Queue]
-Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0)
 [Ability:Build]
@@ -395,9 +393,8 @@ Locomotor=Arc
 Events=FlightArrived,FlightTimeout
 [Locomotor:Arc]
 Mode=Ballistic
-Trajectory=Arc
-FlightTime=4
-Height=1
+Arc.Frames=4
+Arc.Height=1
 [Event:FlightArrived]
 Event=OnReachTarget
 Effect=Eff_DestroyEntity(Self)

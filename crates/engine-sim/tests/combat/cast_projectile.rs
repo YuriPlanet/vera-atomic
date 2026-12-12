@@ -28,9 +28,8 @@ Locomotor=Arc
 Events=Impact,Timeout
 [Locomotor:Arc]
 Mode=Ballistic
-Trajectory=Arc
-FlightTime=3
-Height=1
+Arc.Frames=3
+Arc.Height=1
 [Event:Impact]
 Event=OnReachTarget
 Effect=Eff_DealDamage(Target,5),Eff_DestroyEntity(Self)

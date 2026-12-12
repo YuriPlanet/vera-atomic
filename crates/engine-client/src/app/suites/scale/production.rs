@@ -29,7 +29,6 @@ Cost=Money(4)
 QueueManager=Single
 ProduceEntity=Output
 [QueueManager:Single]
-Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0)
 [Counter:Money]

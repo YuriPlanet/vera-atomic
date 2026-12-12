@@ -146,8 +146,8 @@ jobs:
             for os in ubuntu-latest windows-latest; do
               root="scale-results/m2-scale-$os"
               for scene in mixed fog; do
-                expected=0d2ad1939ed07514d6290c2f00adddf31ac6fe28c01722b662d27d6b7f37b35a
-                if [ "$scene" = fog ]; then expected=fe1ebd6d3b0b7643e9bb87405e127bb9617eabff2a93255502e63b5d1d06789b; fi
+                expected=62b7131c3b95e13a7299795cae7213c01d864e5a7169c66c54fa3388e4b35e7b
+                if [ "$scene" = fog ]; then expected=b0483d74acbd227d0d2a666a989958eb01e19164e72f1049d583a3cabb08b232; fi
                 for workers in 1 4 8; do
                   cmp "$root/m54-$scene-$workers-off.hashes" "$root/vrules/m54-$scene-$workers-off.hashes"
                   for observer in off on; do
@@ -166,11 +166,11 @@ jobs:
               done
               for workers in 1 4 8; do
                 for name in movement-lifecycle combat; do
-                  expected=721e3aaa1cfe7eafe687da14607b7dc1fd84e66ed47b132a362ef38c30fa1513
-                  final=2df25d025e85d901
+                  expected=ffd1d6d977b5e1824e0b446c608c71fb375187f5b50f1650ac4c304738d290fa
+                  final=fd4e725ae6bec9cc
                   if [ "$name" = combat ]; then
-                    expected=1f5712ff17d7caa2ef7261a4af72980ffdd9e01e2d73050a86aebe3fff4a2799
-                    final=b86768806be14d5d
+                    expected=b578432aa28b944efc764aef484be5f7d8d9508c73e911730312191b141ea1eb
+                    final=e818c97e360f4529
                   fi
                   file="$root/goldens/$workers/$name.vareplay"
                   echo "$expected  $file" | sha256sum -c -

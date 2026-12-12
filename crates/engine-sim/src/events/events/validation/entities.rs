@@ -49,7 +49,7 @@ pub(super) fn problem(
     {
         return Some(Field("BlockedByTags reference"));
     }
-    if flight && (entity.blueprint == Some(true) || entity.footprint.len() > 1) {
+    if flight && (entity.blueprint || entity.footprint.len() > 1) {
         return Some(Field(
             "Flight does not support Blueprint or multi-cell Footprint",
         ));
@@ -80,11 +80,7 @@ pub(super) fn problem(
             Some(l) if movement::is_ground_mode(l.mode) && l.nav_clearance == 0 => {
                 return Some(Field("Locomotor.NavClearance (requires at least 1)"));
             }
-            Some(l)
-                if l.corner_arc != engine_schema::CornerArc::None
-                    && entity.sub_cell_slots.unwrap_or(l.sub_cell_slots)
-                        != engine_schema::SubCellSlots::One =>
-            {
+            Some(l) if !entity.permits_controller(l) => {
                 return Some(Field(
                     "Locomotor.CornerArc requires a whole-cell ground lease",
                 ));
@@ -176,7 +172,7 @@ pub(super) fn problem(
         if rules
             .abilities
             .get(ability.0 as usize)
-            .and_then(|def| def.cost)
+            .and_then(|def| def.cost())
             .is_some_and(|cost| {
                 rules
                     .counters()
@@ -215,7 +211,7 @@ pub(super) fn problem(
                 return Some(Ability(ability, "SelectCondition for its first input"));
             }
         }
-        if def.cost.is_some_and(|cost| {
+        if def.cost().is_some_and(|cost| {
             rules
                 .counters()
                 .get(cost.counter.0 as usize)

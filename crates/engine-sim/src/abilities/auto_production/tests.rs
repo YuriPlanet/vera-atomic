@@ -10,7 +10,7 @@ use std::sync::Arc;
 fn entity_fee_credit_wakes_only_the_factory_without_restarting_house_scan() {
     let ini = "[Counter:Money]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
         [Entity:Factory]\nAbilities=Build\nCounters=Money\n[Entity:Child]\n\
-        [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Q]\nScope=Entity\nCapacity=1\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=100\n\
         CostMode=Prepay\nCost=Money(30)\nProduceEntity=Child\n";
     let compiled = compile_ini("local-fee-wake.ini", ini).unwrap();
@@ -113,7 +113,7 @@ fn local_queue_restarts_without_starving_others_and_discards_old_generation() {
 
 #[test]
 fn sparse_mounts_keep_slot_and_ability_order_across_generation_reuse() {
-    let rules = compile_ini("auto-index.ini", "[Entity:Factory]\nAbilities=Beta,Alpha\n[Entity:Child]\n[QueueManager:Queue]\nMode=SingleThread\n[Ability:Alpha]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n[Ability:Beta]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n").expect("rules");
+    let rules = compile_ini("auto-index.ini", "[Entity:Factory]\nAbilities=Beta,Alpha\n[Entity:Child]\n[QueueManager:Queue]\n[Ability:Alpha]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n[Ability:Beta]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n").expect("rules");
     let template = rules.symbols.template("Factory").unwrap();
     let mut auto = AutoProduction::new(&rules.rules, 2);
     let lower = SlotHandle {

@@ -24,20 +24,12 @@ fn field_derived_capabilities_validate_map_and_vitality() {
         == RuntimeUnsupported::Entity(entity)
         && detail.reason == RuntimeUnsupportedReason::Ability(ability, "requires a map")));
 
-    let rules = compile_ini(
-        "bad-vitality.ini",
-        "[Armor:A]\n[Entity:Unit]\nVitality.Armor=A\n",
-    )
-    .unwrap()
-    .rules;
     assert!(
-        Sim::try_new(rules, 1)
-            .err()
-            .unwrap()
-            .details
-            .iter()
-            .any(|detail| detail.reason
-                == RuntimeUnsupportedReason::Field("Vitality.MaxHP (requires a positive value)"))
+        compile_ini(
+            "bad-vitality.ini",
+            "[Armor:A]\n[Entity:Unit]\nVitality.Armor=A\n",
+        )
+        .is_err()
     );
     let rules = compile_ini(
         "good-vitality.ini",
@@ -54,7 +46,7 @@ fn ejection_without_a_product_names_the_ability_and_field() {
         "production.ini",
         "\
         [Entity:Factory]\nAbilities=Build\n[Entity:Unit]\n\
-        [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Queue]\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\n\
         EjectEffect=Eff_DestroyEntity(Child)\n",
     )
@@ -159,7 +151,7 @@ fn cast_and_ejection_rejections_retain_the_named_effect() {
         ),
         (
             "QueueManager=Queue\nProduceEntity=Product\nChargeTime=1\nEjectEffect=Nested\n\
-            [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n[Entity:Product]\n",
+            [QueueManager:Queue]\nExitOffsets=Offset(1,0)\n[Entity:Product]\n",
             AbilityEffectSite::EjectEffect,
         ),
     ] {

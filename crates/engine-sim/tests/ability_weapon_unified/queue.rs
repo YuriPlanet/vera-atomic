@@ -30,7 +30,7 @@ fn queue_case(steps: bool, enqueue: bool, disabled: bool) -> (Sim, engine_schema
 [Entity:Denied]\nVitality.MaxHP=100\n\
 [Filter:Foes]\nAllowRelation=Enemy\n\
 [SearchArea:Aim]\nRadius=6\n[SearchArea:Find]\nRadius=6\nIndexTag=Eligible\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=2\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=2\n\
 [Ability:Shared]\nTriggerMode=Active\nQueueManager=Q\nSearchArea=Aim\nTargetFilter=Foes\nSelectCondition=Cond_HasTag(Target,Eligible)\nBurst=2\nBurstDelay=4\nCooldown=20\nCostMode=PayOnCast\nCost=Wallet(10)\n{effect}\
 [CastStep:Pick]\nInput=Entity\n{autoselect}Effects=Eff_DealDamage(Target,10)\n\
 [Event:Enqueue]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Shared)\n\
@@ -229,7 +229,7 @@ fn queued_weapon_trigger_obeys_target_filter_and_disabled_attack_speed() {
 [Entity:Denied]\nVitality.MaxHP=100\n\
 [Event:Disable]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,AttackSpeed,0)\n\
 [SearchArea:Aim]\nRadius=6\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=2\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=2\n\
 [Ability:Shared]\nTriggerMode=Auto\nQueueManager=Q\nSearchArea=Aim\nSelectCondition=Cond_HasTag(Target,Eligible)\nBurst=2\nBurstDelay=4\nCooldown=20\nCostMode=PayOnCast\nCost=Wallet(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_DealDamage(Target,10)\n"
         );
@@ -305,7 +305,7 @@ fn parallel_queued_same_ability_shares_cooldown_without_blocking_another_ability
 [SearchArea:Aim]\nRadius=6\n\
 [SearchArea:FindFirst]\nRadius=6\nIndexTag=FirstTarget\n\
 [SearchArea:FindSecond]\nRadius=6\nIndexTag=SecondTarget\n\
-[QueueManager:Q]\nScope=Entity\nMode=MultiThread_Parallel\nConcurrency=3\nCapacity=3\n\
+[QueueManager:Q]\nScope=Entity\nConcurrency=3\nCapacity=3\n\
 [Ability:Shared]\nQueueManager=Q\nSearchArea=Aim\nChargeTime=3\nCooldown=10\nCostMode=PayOnCast\nCost=Wallet(10)\nCastSteps=PickFirst\n\
 [Ability:Other]\nQueueManager=Q\nSearchArea=Aim\nChargeTime=3\nCooldown=10\nCostMode=PayOnCast\nCost=Wallet(10)\nCastSteps=PickSecond\n\
 [CastStep:PickFirst]\nInput=Entity\nAutoSearchArea=FindFirst\nEffects=Eff_DealDamage(Target,10)\n\

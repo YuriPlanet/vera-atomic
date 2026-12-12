@@ -358,7 +358,7 @@ fn all_subcells_dispatch_independent_blocker_chains() {
 
 #[test]
 fn whole_blocker_waits_for_every_shared_occupant() {
-    let compiled = engine_schema::compile_ini("mixed-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\nSubCellSlots=3\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\n").unwrap();
+    let compiled = engine_schema::compile_ini("mixed-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\nSubCellSlots=3\n").unwrap();
     let terrain = engine_map::TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -435,7 +435,7 @@ fn whole_blocker_waits_for_every_shared_occupant() {
 
 #[test]
 fn incomplete_shared_group_rolls_back_leases_and_empty_units() {
-    let compiled = engine_schema::compile_ini("rollback-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\nSubCellSlots=3\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\n").unwrap();
+    let compiled = engine_schema::compile_ini("rollback-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\nSubCellSlots=3\n").unwrap();
     let terrain = engine_map::TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -534,7 +534,7 @@ fn shared_blocker_waits_for_only_one_compatible_slot() {
 
 #[test]
 fn shared_slot_tries_another_occupant_when_first_has_zero_speed() {
-    let ini = "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=false\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\nSubCellSlots=3\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\n[Entity:Frozen]\nLocomotor=Shared\nEvents=Freeze\n[Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,MoveSpeed,0)\n";
+    let ini = "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=false\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\nSubCellSlots=3\n[Entity:Frozen]\nLocomotor=Shared\nSubCellSlots=3\nEvents=Freeze\n[Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,MoveSpeed,0)\n";
     let compiled = engine_schema::compile_ini("shared-frozen.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
         ramp: 0,

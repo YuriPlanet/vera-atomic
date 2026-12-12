@@ -141,7 +141,7 @@ impl Sim {
             .ok_or(UiObservationError::InvalidReference)?;
         let (expected, index) = match key {
             UiQueueRef::Entity { entity, .. } => {
-                if def.scope.unwrap_or(Scope::Entity) != Scope::Entity {
+                if def.scope != Scope::Entity {
                     return Err(UiObservationError::Unsupported);
                 }
                 let slot = self.ui_owned(observer, entity)?;
@@ -165,7 +165,7 @@ impl Sim {
                 (key, self.production.registry.lookup(key))
             }
             UiQueueRef::House { .. } => {
-                if def.scope.unwrap_or(Scope::Entity) != Scope::House {
+                if def.scope != Scope::House {
                     return Err(UiObservationError::Unsupported);
                 }
                 (
@@ -178,7 +178,7 @@ impl Sim {
         };
         let mut result = UiProductionQueue {
             key,
-            capacity: def.capacity.unwrap_or(1),
+            capacity: def.capacity,
             orders: Vec::new(),
         };
         let Some(lane) = index
@@ -192,10 +192,7 @@ impl Sim {
                 .checked_sub(lane.orders.len())
                 .ok_or(UiObservationError::BudgetExceeded)?;
         }
-        let concurrency = match def.mode {
-            Some(QueueMode::MultiThreadParallel) => usize::from(def.concurrency.unwrap_or(1)),
-            _ => 1,
-        };
+        let concurrency = usize::from(def.concurrency);
         for (index, &handle) in lane.orders.iter().enumerate() {
             let record = self.operation_store.record(handle);
             let order = handle.queue(&self.operation_store);

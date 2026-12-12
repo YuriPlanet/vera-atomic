@@ -18,7 +18,7 @@ impl Sim {
         let def = self.rules.abilities.get(ability.0 as usize)?;
         let manager_id = def.queue_manager?;
         let manager = self.rules.queue_managers.get(manager_id.0 as usize)?;
-        let key = match manager.scope.unwrap_or(Scope::Entity) {
+        let key = match manager.scope {
             Scope::Entity => QueueKey::Entity(factory, manager_id),
             Scope::House => QueueKey::House(self.owner_slot(factory)?, manager_id),
             _ => return None,
@@ -31,7 +31,7 @@ impl Sim {
             .and_then(Option::as_ref)
             .filter(|lane| lane.key == key)
             .map_or(0, |lane| lane.orders.len());
-        Some((key, used, usize::from(manager.capacity.unwrap_or(1))))
+        Some((key, used, usize::from(manager.capacity)))
     }
 
     pub(crate) fn production_global_slots(&self) -> usize {
@@ -81,10 +81,10 @@ impl Sim {
         let charge = u64::try_from(def.charge_time.unwrap_or(0)).ok()?;
         self.frame.checked_add(charge)?;
         let admission_cost = crate::operation_store::OperationRecord::upfront_cost(
-            def.cost,
-            def.cost_mode.unwrap_or(CostMode::Prepay),
+            def.cost(),
+            def.cost_mode().unwrap_or(CostMode::Prepay),
         );
-        let payer = self.resolve_operation_payer(factory, initiator_house, def.cost)?;
+        let payer = self.resolve_operation_payer(factory, initiator_house, def.cost())?;
         (used < capacity).then_some(ProductionCandidate {
             initiator_house,
             payer,

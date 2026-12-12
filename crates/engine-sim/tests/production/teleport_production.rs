@@ -11,7 +11,7 @@ use std::sync::Arc;
 fn factory_produces_teleport_child_only_after_exit_is_free() {
     let ini = "[Locomotor:Warp]\nMode=Teleport\n\
 [Entity:Factory]\nAbilities=Build\n[Entity:Child]\nLocomotor=Warp\n[Entity:Blocker]\n\
-[QueueManager:Q]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=1\nProduceEntity=Child\n";
     let compiled = compile_ini("teleport-production.ini", ini).unwrap();
     let factory_type = compiled.symbols.template("Factory").unwrap();

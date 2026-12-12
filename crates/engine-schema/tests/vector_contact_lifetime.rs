@@ -12,7 +12,7 @@ fn contact_lifetime_defaults_overrides_and_runtime_pack_round_trip() {
 [Locomotor:B]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=1\nGroundContact=LandToGrid\nLifetime=15\n\
 [Locomotor:C]\nMode=Flight\n@Preset=Contact()\n\
 [Locomotor:D]\nMode=Ballistic\n\
-[Locomotor:E]\nMode=Flight\nTrajectory=Arc\nHeight=1\nFlightTime=4\n";
+[Locomotor:E]\nMode=Flight\nArc.Height=1\nArc.Frames=4\n";
     let compiled = compile_ini("vector.ini", ini).unwrap();
     let motion = |i: usize| compiled.rules.locomotors[i].vector_motion.as_ref().unwrap();
     assert_eq!(motion(0).ground_contact, GroundContactPolicy::HoverClamp);
@@ -38,8 +38,8 @@ fn contact_and_lifetime_validate_mode_range_and_arc() {
         "Mode=Flight\nGroundContact=Unknown",
         "Mode=Flight\nLifetime=0",
         "Mode=Ballistic\nLifetime=65536",
-        "Mode=Flight\nBallisticAim=yes\nFlightTime=4\nLifetime=3",
-        "Mode=Flight\nTrajectory=Arc\nHeight=1\nFlightTime=4\nLifetime=3",
+        "Mode=Flight\nInitialAim=Ballistic\nFlightTime=4\nLifetime=3",
+        "Mode=Flight\nArc.Height=1\nArc.Frames=4\nLifetime=3",
     ] {
         assert!(
             compile_ini("invalid.ini", &format!("[Locomotor:L]\n{fields}\n")).is_err(),
@@ -49,7 +49,7 @@ fn contact_and_lifetime_validate_mode_range_and_arc() {
     assert!(
         compile_ini(
             "valid.ini",
-            "[Locomotor:L]\nMode=Flight\nBallisticAim=yes\nFlightTime=4\n"
+            "[Locomotor:L]\nMode=Flight\nInitialAim=Ballistic\nFlightTime=4\n"
         )
         .is_ok()
     );

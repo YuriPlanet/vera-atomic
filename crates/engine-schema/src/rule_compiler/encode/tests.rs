@@ -7,13 +7,13 @@ use super::*;
 fn locomotor_radius_has_explicit_little_endian_layout() {
     let locomotor = LocomotorDef {
         mode: Some(LocomotorMode::Ground),
-        corner_arc: CornerArc::TwoCellArc,
+        corner_arc: CornerArc::CellArc,
         corner_arc_radius: 0x0102_0304,
         ..LocomotorDef::default()
     };
     let mut bytes = Vec::new();
     locomotor.encode(&mut bytes);
-    assert_eq!(&bytes[..11], &[1, 0, 2, 4, 3, 2, 1, 0, 0, 0, 0]);
+    assert_eq!(&bytes[..11], &[1, 0, 1, 4, 3, 2, 1, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -174,10 +174,12 @@ fn production_records_have_stable_encodings() {
     assert_eq!(bytes, [2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
     bytes.clear();
     AbilityDef {
-        cost_mode: Some(CostMode::Prepay),
-        cost: Some(AbilityCost {
-            counter: CounterId(258),
-            amount: 100,
+        payment: Some(AbilityPayment {
+            mode: CostMode::Prepay,
+            cost: AbilityCost {
+                counter: CounterId(258),
+                amount: 100,
+            },
         }),
         ..AbilityDef::default()
     }
@@ -186,7 +188,7 @@ fn production_records_have_stable_encodings() {
     expected.extend_from_slice(&1_u16.to_le_bytes()); // default burst
     expected.extend_from_slice(&[0; 6]); // burst delay, filter and cooldown
     expected.extend_from_slice(&[0; 4]); // effects
-    expected.extend_from_slice(&[0, 1, 0, 1]); // charge and cost presence
+    expected.extend_from_slice(&[0, 1, 0]); // charge and cost presence
     expected.extend_from_slice(&[2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
     expected.extend_from_slice(&[0; 4]); // cast steps
     expected.extend_from_slice(&[0, 0]); // queue and entity
@@ -195,10 +197,9 @@ fn production_records_have_stable_encodings() {
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {
-        mode: Some(QueueMode::SingleThread),
-        scope: None,
-        concurrency: None,
-        capacity: Some(256),
+        scope: Scope::Entity,
+        concurrency: 1,
+        capacity: 256,
         exit_offsets: vec![(1, -2), (-64, 64)],
         rally_offset: None,
     }
@@ -206,8 +207,8 @@ fn production_records_have_stable_encodings() {
     assert_eq!(
         bytes,
         [
-            1, 0, 0, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255,
-            64, 0, 0, 0, 0
+            0, 1, 0, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64, 0,
+            0, 0, 0
         ]
     );
 }
@@ -336,7 +337,7 @@ fn topology_operations_have_explicit_encodings() {
         attachment_offset: Some((1, -2, 3)),
         footprint: vec![(0, 0)],
         footprint_surfaces: Some(SurfaceMask(3)),
-        blueprint: Some(true),
+        blueprint: true,
         ..EntityDef::default()
     }
     .encode(&mut bytes);
@@ -348,22 +349,21 @@ fn topology_operations_have_explicit_encodings() {
     expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
     expected.extend_from_slice(&[0; 8]);
     expected.extend_from_slice(&[1, 3]); // footprint surface policy presence and mask
-    expected.extend_from_slice(&[1, 1]); // blueprint presence and value
+    expected.push(1); // blueprint
     expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
     expected.extend_from_slice(&0i64.to_le_bytes()); // collision height
-    expected.push(0); // no entity subcell override
+    expected.push(1); // whole cell
     expected.extend_from_slice(&64_u16.to_le_bytes()); // sight radius
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {
-        mode: None,
         rally_offset: Some((-1, 2)),
         ..QueueManagerDef::default()
     }
     .encode(&mut bytes);
     assert_eq!(
         bytes,
-        [0, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
+        [0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
     );
 }
 

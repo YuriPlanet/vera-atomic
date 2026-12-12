@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn arc_height_and_time_are_ini_driven() {
-    let (mut sim, source, target, shot) = setup_with("Trajectory=Arc\nHeight=2\nFlightTime=4");
+    let (mut sim, source, target, shot) = setup_with("Arc.Height=2\nArc.Frames=4");
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
         .unwrap();
@@ -24,7 +24,7 @@ fn arc_height_and_time_are_ini_driven() {
 #[test]
 fn guided_turns_toward_moving_target_with_limit() {
     let (mut sim, source, target, shot) =
-        setup_with("Trajectory=Guided\nSpeed=32\nTurnRate=0.25\nLifetime=200");
+        setup_with("Guided.Speed=32\nGuided.TurnRate=0.25\nLifetime=200");
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
         .unwrap();
@@ -52,9 +52,9 @@ fn guided_turns_toward_moving_target_with_limit() {
 #[test]
 fn diagonal_flights_keep_euclidean_speed_and_reach_the_target() {
     for profile in [
-        "Trajectory=Linear\nSpeed=64",
-        "Trajectory=Guided\nSpeed=64\nTurnRate=1",
-        "Trajectory=Raise\nHeight=2\nSpeed=64",
+        "Linear.Speed=64",
+        "Guided.Speed=64\nGuided.TurnRate=1",
+        "Raise.Height=2\nRaise.Speed=64",
     ] {
         let (mut sim, source, target, shot) = setup_with(profile);
         set_position(
@@ -86,7 +86,7 @@ fn diagonal_flights_keep_euclidean_speed_and_reach_the_target() {
 
 #[test]
 fn guided_flight_with_minimum_turn_rate_lands_on_a_forward_target() {
-    let profile = "Trajectory=Guided\nSpeed=64\nTurnRate=0.0000000003";
+    let profile = "Guided.Speed=64\nGuided.TurnRate=0.0000000003";
     let (mut sim, source, target, shot) = setup_with(profile);
     set_position(
         &mut sim,
@@ -109,7 +109,7 @@ fn guided_flight_with_minimum_turn_rate_lands_on_a_forward_target() {
 #[test]
 fn vertical_approaches_then_descends_while_raise_lifts_before_cruise() {
     for (profile, first_x) in [("Vertical", 1), ("Raise", 0)] {
-        let config = format!("Trajectory={profile}\nHeight=2\nSpeed=64");
+        let config = format!("{profile}.Height=2\n{profile}.Speed=64");
         let (mut sim, source, target, shot) = setup_with(&config);
         let projectile = sim
             .launch_projectile(source, target, shot, 1_i64 << 32)
@@ -216,7 +216,7 @@ fn reach_and_timeout_are_exclusive_even_when_the_projectile_survives() {
 fn off_axis_launch_passes_beside_target_and_times_out() {
     let ini = format!(
         "[Counter:TimeoutCount]\nScope=Global\nMin=0\nMax=5\nInitial=0\n{}",
-        INI.replace("Speed=32", "Speed=32\nLifetime=2\nInitialAim=no\nLaunchVelocity=Vector3(2,1,0)")
+        INI.replace("Speed=32", "Speed=32\nLifetime=2\nInitialAim=None\nLaunchVelocity=Vector3(2,1,0)")
             .replace("Event=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)", "Event=OnMotionTimeout\nEffect=Eff_AddCounter(Global,TimeoutCount,1),Eff_DestroyEntity(Self)")
     );
     let compiled = compile_ini("miss.ini", &ini).unwrap();
@@ -244,7 +244,7 @@ fn off_axis_launch_passes_beside_target_and_times_out() {
 
 #[test]
 fn vertical_diagonal_horizontal_step_respects_euclidean_speed() {
-    let (mut sim, source, target, shot) = setup_with("Trajectory=Vertical\nHeight=2\nSpeed=64");
+    let (mut sim, source, target, shot) = setup_with("Vertical.Height=2\nVertical.Speed=64");
     set_position(
         &mut sim,
         target,

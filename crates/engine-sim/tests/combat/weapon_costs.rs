@@ -22,7 +22,7 @@ fn instant_and_charged_weapons_pay_house_or_entity_in_each_mode() {
 [Entity:Shooter]\nAbilities=Shot\nEvents=Fired\n{mount}[Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\n{queue}ChargeTime={charge}\nCooldown=100\nCostMode={mode}\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n"
                     );
                     let (mut sim, symbols) = setup(&ini);

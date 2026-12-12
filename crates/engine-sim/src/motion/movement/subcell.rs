@@ -321,18 +321,7 @@ impl Sim {
         house: HouseId,
     ) -> GroundAccess {
         let template = &self.rules.templates()[template.0 as usize];
-        let slots = if template.blueprint == Some(true) || template.footprint.len() > 1 {
-            engine_schema::SubCellSlots::One
-        } else {
-            template.sub_cell_slots.unwrap_or_else(|| {
-                template
-                    .locomotor
-                    .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                    .map_or(engine_schema::SubCellSlots::One, |locomotor| {
-                        locomotor.sub_cell_slots
-                    })
-            })
-        };
+        let slots = template.sub_cell_slots;
         GroundAccess { house, slots }
     }
 

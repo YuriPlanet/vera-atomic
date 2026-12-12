@@ -87,10 +87,7 @@ impl Sim {
             .queue_manager
             .expect("validated queue");
         let def = &self.rules.queue_managers[manager.0 as usize];
-        let concurrency = match def.mode {
-            Some(QueueMode::MultiThreadParallel) => usize::from(def.concurrency.unwrap_or(1)),
-            _ => 1,
-        };
+        let concurrency = usize::from(def.concurrency);
         let factory = match lane.key {
             QueueKey::Entity(..) if position < concurrency && self.is_spatial(lane.factory) => {
                 Some(lane.factory)

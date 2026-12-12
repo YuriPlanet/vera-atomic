@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Layered loader and typed rule compilation.
-const RULES_FORMAT_VERSION: u8 = 45;
+const RULES_FORMAT_VERSION: u8 = 46;
 
 mod cell_placement;
 mod cell_query;
@@ -35,7 +35,7 @@ pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, Surfac
 pub use passage::{PassageDecision, PassageRelation, PassageRule, PassageVisibility};
 pub use pathfinding::{
     BlockedGoal, CornerMode, GroupFormation, Heuristic, PathSmoothing, PathfindingDef,
-    SearchClosure, UnreachableGoal,
+    UnreachableGoal,
 };
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;
@@ -49,9 +49,9 @@ pub struct IniLayer<'a> {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Field {
+    pub number: Option<preset::calc::Number>,
     pub value: String,
     pub location: SourceLocation,
-    pub layer: usize,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Section {
@@ -137,7 +137,7 @@ pub(crate) fn externally_bindable_kind(kind: Kind) -> bool {
 pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let mut sections: BTreeMap<(String, String), Section> = BTreeMap::new();
-    for (layer_index, layer) in layers.iter().enumerate() {
+    for layer in layers {
         let mut current: Option<(String, String)> = None;
         let mut seen = BTreeSet::new();
         let mut keys = BTreeSet::new();
@@ -194,6 +194,15 @@ pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     errors.push(error(layer.name, inner, line, "duplicate section in layer"));
                     continue;
                 }
+                if kind == "PresetCompat" && sections.contains_key(&id) {
+                    errors.push(error(
+                        layer.name,
+                        inner,
+                        line,
+                        "duplicate compatibility declaration across libraries",
+                    ));
+                    continue;
+                }
                 sections.entry(id.clone()).or_insert_with(|| Section {
                     kind: kind.into(),
                     name: name.into(),
@@ -240,8 +249,8 @@ pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                 sections.get_mut(id).unwrap().fields.insert(
                     key.into(),
                     Field {
+                        number: None,
                         value: value.trim().into(),
-                        layer: layer_index,
                         location: SourceLocation {
                             source: layer.name.into(),
                             section: label,
@@ -362,9 +371,9 @@ pub(crate) fn compile_layers_with_private_templates(
                 continue;
             }
             let tags = entity.fields.entry("Tags".into()).or_insert_with(|| Field {
+                number: None,
                 value: String::new(),
                 location,
-                layer: 0,
             });
             if !parse::list(&tags.value).is_ok_and(|xs| xs.contains(&name.as_str())) {
                 if !tags.value.is_empty() {

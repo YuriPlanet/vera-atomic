@@ -497,9 +497,8 @@ fn solve_with_budget(
                 && let Some(reserve) = reserve
                 && reserve.get() == 0
             {
-                let percentage = usize::from(sim.rules.pathfinding.route_around_search_budget);
-                let preferred =
-                    (job.remaining / 100) * percentage + ((job.remaining % 100) * percentage) / 100;
+                // A premium detour may spend a quarter of the job before the fallback.
+                let preferred = job.remaining / 4;
                 let allowance = job.remaining - preferred;
                 if *budget >= allowance {
                     *budget -= allowance;

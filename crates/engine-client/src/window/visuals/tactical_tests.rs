@@ -37,7 +37,6 @@ Vitality.MaxHP=80
 Mode=Ground
 Speed=4
 [QueueManager:Production]
-Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0)
 RallyOffset=Offset(3,0)

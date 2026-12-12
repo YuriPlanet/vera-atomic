@@ -35,9 +35,6 @@ where
     fn stamp(&self) -> u32 {
         self.stamp
     }
-    fn search_closure(&self) -> engine_schema::SearchClosure {
-        self.config.search_closure
-    }
     fn visit(&mut self, (cell, direction): State) -> &mut Visit<State> {
         let index = self
             .bounds
@@ -135,7 +132,7 @@ where
                 state: (next, heading as u8),
                 cost: super::grid_step_cost(self.config, previous, heading, multiplier)
                     .saturating_add(addition),
-                direction_bias: super::direction_bias(self.config, heading),
+                direction_bias: super::direction_bias(heading),
                 via_link: false,
             });
         }

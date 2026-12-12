@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{SearchClosure, compile_ini};
 
 struct WeightedGraph {
     visits: [Visit<u8>; 4],
-    closure: SearchClosure,
 }
 
 impl Graph for WeightedGraph {
@@ -14,10 +12,6 @@ impl Graph for WeightedGraph {
 
     fn stamp(&self) -> u32 {
         1
-    }
-
-    fn search_closure(&self) -> SearchClosure {
-        self.closure
     }
 
     fn visit(&mut self, state: u8) -> &mut Visit<u8> {
@@ -61,25 +55,12 @@ impl Graph for WeightedGraph {
 }
 
 #[test]
-fn ini_selects_discovery_once_or_legacy_relaxation() {
-    for (ini, expected_path, expected_cost) in [
-        ("", vec![3, 2], 101),
-        ("[Pathfinding]\nSearchClosure=WriteOnce\n", vec![3, 2], 101),
-        ("[Pathfinding]\nSearchClosure=Exact\n", vec![3, 2, 1], 3),
-        (
-            "[Pathfinding]\nSearchClosure=ExpandOnce\n",
-            vec![3, 2, 1],
-            3,
-        ),
-    ] {
-        let closure = compile_ini("search-closure.ini", ini)
-            .unwrap()
-            .rules
-            .pathfinding
-            .search_closure;
+fn open_nodes_accept_cheaper_paths() {
+    {
+        let expected_path = vec![3, 2, 1];
+        let expected_cost = 3;
         let mut graph = WeightedGraph {
             visits: [Visit::default(); 4],
-            closure,
         };
         let mut path = Vec::new();
         let mut budget = 100;
@@ -92,14 +73,13 @@ fn ini_selects_discovery_once_or_legacy_relaxation() {
             |state, _| path.push(state),
         )
         .unwrap();
-        assert_eq!(path, expected_path, "{ini}");
-        assert_eq!(graph.visits[3].cost, expected_cost, "{ini}");
+        assert_eq!(path, expected_path);
+        assert_eq!(graph.visits[3].cost, expected_cost);
     }
 }
 
 struct ReopenGraph {
     visits: [Visit<u8>; 5],
-    closure: SearchClosure,
     expanded: Vec<u8>,
     multiple_improvements: bool,
 }
@@ -108,9 +88,6 @@ impl Graph for ReopenGraph {
     type State = u8;
     fn stamp(&self) -> u32 {
         1
-    }
-    fn search_closure(&self) -> SearchClosure {
-        self.closure
     }
     fn visit(&mut self, state: u8) -> &mut Visit<u8> {
         &mut self.visits[usize::from(state)]
@@ -153,14 +130,11 @@ impl Graph for ReopenGraph {
 
 #[test]
 fn expand_once_improves_open_nodes_but_does_not_reopen_expanded_nodes() {
-    for (closure, goal_cost, expanded) in [
-        (SearchClosure::WriteOnce, 200, vec![0, 3, 2, 1]),
-        (SearchClosure::ExpandOnce, 112, vec![0, 3, 1, 2]),
-        (SearchClosure::Exact, 102, vec![0, 3, 1, 2, 1]),
-    ] {
+    {
+        let goal_cost = 112;
+        let expanded = vec![0, 3, 1, 2];
         let mut graph = ReopenGraph {
             visits: [Visit::default(); 5],
-            closure,
             expanded: Vec::new(),
             multiple_improvements: false,
         };
@@ -174,8 +148,8 @@ fn expand_once_improves_open_nodes_but_does_not_reopen_expanded_nodes() {
             |_, _| {},
         )
         .unwrap();
-        assert_eq!(graph.visits[4].cost, goal_cost, "{closure:?}");
-        assert_eq!(graph.expanded, expanded, "{closure:?}");
+        assert_eq!(graph.visits[4].cost, goal_cost);
+        assert_eq!(graph.expanded, expanded);
     }
 }
 
@@ -184,7 +158,6 @@ fn multiple_improvements_leave_stale_entries_budgeted() {
     for (budget, succeeds) in [(6, false), (7, true)] {
         let mut graph = ReopenGraph {
             visits: [Visit::default(); 5],
-            closure: SearchClosure::ExpandOnce,
             expanded: Vec::new(),
             multiple_improvements: true,
         };
@@ -230,9 +203,6 @@ fn saturated_path_cost_still_reaches_the_goal() {
         type State = u8;
         fn stamp(&self) -> u32 {
             1
-        }
-        fn search_closure(&self) -> SearchClosure {
-            SearchClosure::ExpandOnce
         }
         fn visit(&mut self, state: u8) -> &mut Visit<u8> {
             &mut self.0[usize::from(state)]

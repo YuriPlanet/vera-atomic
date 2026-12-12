@@ -42,12 +42,7 @@ impl Sim {
                 .queue_manager
                 .expect("validated queue");
             let manager = &self.rules.queue_managers[manager_id.0 as usize];
-            let concurrency = match manager.mode {
-                Some(QueueMode::MultiThreadParallel) => {
-                    usize::from(manager.concurrency.unwrap_or(1))
-                }
-                _ => 1,
-            };
+            let concurrency = usize::from(manager.concurrency);
             let assigned = match lane.key {
                 QueueKey::Entity(..) if self.is_spatial(lane.factory) => (0..lane.orders.len())
                     .take(concurrency)
@@ -141,12 +136,7 @@ impl Sim {
                 .queue_manager
                 .expect("validated queue");
             let manager = &self.rules.queue_managers[manager_id.0 as usize];
-            let concurrency = match manager.mode {
-                Some(QueueMode::MultiThreadParallel) => {
-                    usize::from(manager.concurrency.unwrap_or(1))
-                }
-                _ => 1,
-            };
+            let concurrency = usize::from(manager.concurrency);
             let assigned: Vec<_> = match lane.key {
                 QueueKey::Entity(..) if self.is_spatial(lane.factory) => {
                     (0..lane.orders.len()).take(concurrency).collect()

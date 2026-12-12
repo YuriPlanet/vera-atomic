@@ -36,7 +36,7 @@ impl Sim {
                 .ok()
                 .flatten()
                 .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-            if let Some(locomotor) = locomotor.filter(|l| l.carry_over_residual)
+            if let Some(locomotor) = locomotor
                 && speed > 0
             {
                 let dx = i128::from(position.x.to_bits()) - i128::from(initial.x.to_bits());
@@ -173,9 +173,7 @@ impl Sim {
             return;
         };
         let locomotor = &self.rules.locomotors[id.0 as usize];
-        if !locomotor.carry_over_residual
-            || locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
-        {
+        if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport) {
             return;
         }
         let dx = i128::from(at.x.to_bits()) - i128::from(initial.x.to_bits());

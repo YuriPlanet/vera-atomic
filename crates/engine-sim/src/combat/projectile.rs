@@ -202,7 +202,7 @@ impl Sim {
             VectorGuidance::Point(guidance)
         };
         let goal = vector(aim, aim_z);
-        if params.ballistic_aim && params.flight_time == 0 {
+        if params.initial_aim == engine_schema::InitialAim::Ballistic && params.flight_time == 0 {
             params.flight_time =
                 vector_motion::ballistic_flight_time(origin, goal, params.gravity, lifetime);
         }

@@ -28,7 +28,7 @@ fn case(scope: &str, mode: &str, initial: i64, amount: i64) -> Case {
 [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial={initial}\n\
 [Counter:Result]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Entity:Factory]\nAbilities=Queued,Direct\n\
-[QueueManager:Queue]\nScope={scope}\nMode=SingleThread\nCapacity=4\n\
+[QueueManager:Queue]\nScope={scope}\nCapacity=4\n\
 [Ability:Queued]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=4\n\
 CostMode={mode}\nCost=Money({amount})\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Cell\nEffects=Eff_AddCounter(OwnerHouse,Result,1)\n\
@@ -153,7 +153,7 @@ fn transformed_factory_new_lane_survives_old_generation_receipt() {
 [Entity:OldFactory]\nAbilities=Morph\n\
 [Entity:NewFactory]\nAbilities=Train\nEvents=AutoQueue\n\
 [Entity:Soldier]\n\
-[QueueManager:Queue]\nScope=Entity\nMode=SingleThread\nCapacity=4\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Queue]\nScope=Entity\nCapacity=4\nExitOffsets=Offset(1,0)\n\
 [Ability:Morph]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nEffects=Eff_TransformEntity(Self,NewFactory)\n\
 [Ability:Train]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\nProduceEntity=Soldier\nCostMode=Prepay\nCost=Money(30)\n\
 [Event:AutoQueue]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Train),Eff_AddCounter(OwnerHouse,Spawned,1)\n";

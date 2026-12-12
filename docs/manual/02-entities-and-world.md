@@ -27,7 +27,7 @@ Tags=SandboxTarget
 | `Vitality.Armor` | `Armor` 名 | 无 | 引用 `[Armor:名称]` |
 | `Vision.Radius` | 整数 `0..64` | `0` | 启用 `[FogOfWar]` 时每逻辑帧提供的迷雾实时视野半径（格） |
 | `Locomotor` | `Locomotor` 名 | 无 | 唯一移动器引用（见 [03 · 移动、寻路与桥梁](03-movement-and-map.md)） |
-| `SubCellSlots` | `1 \| 3 \| 5` | 继承移动器，最终缺省 `1` | 地面同格共享子槽数量，实体显式值优先 |
+| `SubCellSlots` | `1 \| 3 \| 5` | `1` | 实体独立声明共享容量，静止部署态也适用。共享子格禁止多格占地、蓝图和整格弯道，包括状态覆写 |
 | `OccupiesCell` | `yes \| no` | `yes` | `no` 表示非排他占格实体（工具箱、地雷等），不参与排他阻挡，通过 `OnCellContact` 交互 |
 | `Footprint` | `Rect(w,h)` / `Offset(x,y)` 列表 | 单格 `(0,0)` | 静态多格占地；`Offset` 坐标 `-64..64`，`Rect` 最大 `65` 且总格数 ≤ 256，必须含 `Offset(0,0)` |
 | `Footprint.Surfaces` | `Ground \| Water` 组合 | `Ground` | 多格或静态占位允许的地表 |

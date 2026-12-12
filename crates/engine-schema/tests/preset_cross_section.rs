@@ -92,7 +92,7 @@ fn generated_effect_cycles_are_reported() {
 }
 
 #[test]
-fn compat_and_preset_use_true_layer_priority_even_with_equal_source_names() {
+fn mixed_calls_fail_even_across_layers() {
     let run = |base, overlay| {
         compile_layers(&[
             IniLayer {
@@ -111,10 +111,8 @@ fn compat_and_preset_use_true_layer_priority_even_with_equal_source_names() {
     };
     let old = "[Locomotor:Walk]\nOldSpeed=16\n";
     let new = "[Locomotor:Walk]\n@Preset=Drive(32)\n";
-    let half = compile_ini("direct", "[Locomotor:Walk]\nMode=Ground\nSpeed=32\n").unwrap();
-    let quarter = compile_ini("direct", "[Locomotor:Walk]\nMode=Ground\nSpeed=16\n").unwrap();
-    assert_eq!(run(old, new).unwrap().rules, half.rules);
-    assert_eq!(run(new, old).unwrap().rules, quarter.rules);
+    assert!(run(old, new).is_err());
+    assert!(run(new, old).is_err());
     let same = "[Locomotor:Walk]\nOldSpeed=16\n@Preset=Drive(32)\n";
     let errors = run(same, "").unwrap_err();
     assert!(
@@ -125,7 +123,7 @@ fn compat_and_preset_use_true_layer_priority_even_with_equal_source_names() {
 }
 
 #[test]
-fn latest_compat_parameter_layer_decides_the_group() {
+fn bare_fields_merge_per_key() {
     let defs = "[Preset:Drive]\nHostKinds=Locomotor\nArguments=Speed,ModeValue\nRequired=Speed\nPositional=Speed\nType.Speed=Fixed\nDefault.ModeValue=Ground\nBindings=Speed,Mode\n\
 [PresetBinding:Speed]\nSelect=Self\nField=Speed\nValue=${Speed}\n\
 [PresetBinding:Mode]\nSelect=Self\nField=Mode\nValue=${ModeValue}\n\
@@ -141,7 +139,7 @@ fn latest_compat_parameter_layer_decides_the_group() {
         },
         IniLayer {
             name: "middle",
-            text: "[Locomotor:L]\n@Preset=Drive(32)\n",
+            text: "[Locomotor:L]\nOldMode=Teleport\n",
         },
         IniLayer {
             name: "overlay",
@@ -196,4 +194,30 @@ fn invalid_host_kinds_are_diagnosed_once_even_without_a_call() {
             assert_eq!(matching[0].line, 2);
         }
     }
+}
+
+#[test]
+fn native_duplicate_and_conflicting_defaults_are_rejected() {
+    for key in ["Speed", "Trajectory", "@Preset", "@PublicBinding"] {
+        assert!(compile_ini("x", &DRIVE.replace("OldSpeed", key)).is_err());
+    }
+    let duplicate = format!(
+        "{DRIVE}[PresetCompat:Another]\nPreset=Drive\nHostKinds=Locomotor\nMap.Speed=OldSpeed\n"
+    );
+    assert!(compile_ini("dup", &duplicate).is_err());
+    let calls = format!("{DRIVE}[Locomotor:L]\n@Preset=Drive(12),Drive(23)\n");
+    assert!(
+        compile_ini("x", &calls)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.message.contains("conflicting defaults"))
+    );
+    assert!(compile_ini("x", &format!("{calls}Speed=30\n")).is_ok());
+    assert!(
+        compile_ini(
+            "legacy",
+            &DRIVE.replace("Field=Speed", "Field=Speed\nMode=Legacy")
+        )
+        .is_err()
+    );
 }

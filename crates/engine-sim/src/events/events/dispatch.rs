@@ -179,7 +179,7 @@ impl Sim {
         self.save_write_budget(budget);
         let mut no_effect = false;
         let accepted = result.and_then(|()| {
-            if !eject && let Some(cost) = self.rules.abilities[ability.0 as usize].cost {
+            if !eject && let Some(cost) = self.rules.abilities[ability.0 as usize].cost() {
                 let Some(payer) = self.resolve_ability_payer(source, ability) else {
                     no_effect = true;
                     return Ok(false);

@@ -16,7 +16,7 @@ const INI: &str = "[Pathfinding]\nCloseEnoughRadius=0\nCornerMode=Strict\nDiagon
     [Entity:Factory]\nAbilities=Build\n\
     [Entity:Product]\n[Entity:Wall]\n\
     [Entity:Blueprint]\nLocomotor=Track\nBlueprint=yes\nFootprint=Offset(0,0)\n\
-    [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0),Offset(0,1)\n\
+    [QueueManager:Queue]\nExitOffsets=Offset(1,0),Offset(0,1)\n\
     [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity=Product\n";
 
 fn position(x: i32, y: i32) -> Position {

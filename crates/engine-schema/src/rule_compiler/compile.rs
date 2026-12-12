@@ -140,8 +140,8 @@ pub fn compile(
                 {
                     r.report(field, "Footprint.Surfaces requires Ground and/or Water");
                 }
-                let blueprint = r.optional("Blueprint");
-                if blueprint == Some(true) && !s.fields.contains_key("Footprint") {
+                let blueprint = r.optional("Blueprint").unwrap_or(false);
+                if blueprint && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
                 }
                 let route_cycle = route::compile(&mut r);
@@ -188,7 +188,7 @@ pub fn compile(
                     max_hp: r.optional("Vitality.MaxHP"),
                     armor: r.optional("Vitality.Armor"),
                     locomotor: r.optional("Locomotor"),
-                    sub_cell_slots: r.optional("SubCellSlots"),
+                    sub_cell_slots: r.optional("SubCellSlots").unwrap_or_default(),
                     events: r.optional("Events").unwrap_or_default(),
                     statuses: r.optional("Statuses").unwrap_or_default(),
                     counters: r.optional("Counters").unwrap_or_default(),
@@ -276,6 +276,22 @@ pub fn compile(
                         r.report(field, "Burst greater than 1 requires positive BurstDelay");
                     }
                 }
+                if burst == 1 && burst_delay != 0 {
+                    r.report(
+                        &s.fields["BurstDelay"],
+                        "BurstDelay requires multiple shots",
+                    );
+                }
+                let cost = r.optional("Cost");
+                let mode = r.optional("CostMode");
+                if s.fields.contains_key("Cost") != s.fields.contains_key("CostMode") {
+                    let field = s
+                        .fields
+                        .get("Cost")
+                        .or_else(|| s.fields.get("CostMode"))
+                        .unwrap();
+                    r.report(field, "Cost requires CostMode and vice versa");
+                }
                 tables.abilities.push(AbilityDef {
                     trigger_mode: r.optional("TriggerMode"),
                     start_conditions: r.optional("StartCondition").unwrap_or_default(),
@@ -287,8 +303,9 @@ pub fn compile(
                     cooldown: r.optional("Cooldown"),
                     effects: r.optional("Effects").unwrap_or_default(),
                     charge_time: r.optional("ChargeTime"),
-                    cost_mode: r.optional("CostMode"),
-                    cost: r.optional("Cost"),
+                    payment: cost
+                        .zip(mode)
+                        .map(|(cost, mode)| AbilityPayment { cost, mode }),
                     cast_steps: r.optional("CastSteps").unwrap_or_default(),
                     queue_manager: r.optional("QueueManager"),
                     produce_entity: r.optional("ProduceEntity"),
@@ -372,20 +389,20 @@ pub fn compile(
                 apply_to_child: r.optional("ApplyToChild").unwrap_or_default(),
             }),
             Kind::QueueManager => {
-                let scope = r.optional("Scope");
-                if scope.is_some_and(|value| !matches!(value, Scope::Entity | Scope::House))
+                let scope = r.optional("Scope").unwrap_or(Scope::Entity);
+                if !matches!(scope, Scope::Entity | Scope::House)
                     && let Some(field) = s.fields.get("Scope")
                 {
                     r.report(field, "Scope must be Entity or House");
                 }
-                let concurrency = r.optional("Concurrency");
-                if concurrency.is_some_and(|value| !(1..=256).contains(&value))
+                let concurrency = r.optional("Concurrency").unwrap_or(1);
+                if !(1..=256).contains(&concurrency)
                     && let Some(field) = s.fields.get("Concurrency")
                 {
                     r.report(field, "Concurrency must be between 1 and 256");
                 }
-                let capacity = r.optional("Capacity");
-                if capacity.is_some_and(|value| !(1..=256).contains(&value))
+                let capacity = r.optional("Capacity").unwrap_or(1);
+                if !(1..=256).contains(&capacity)
                     && let Some(field) = s.fields.get("Capacity")
                 {
                     r.report(field, "Capacity must be between 1 and 256");
@@ -400,8 +417,12 @@ pub fn compile(
                         r.report(field, "duplicate ExitOffsets entry");
                     }
                 }
+                if concurrency > capacity
+                    && let Some(f) = s.fields.get("Concurrency")
+                {
+                    r.report(f, "Concurrency exceeds Capacity");
+                }
                 tables.queue_managers.push(QueueManagerDef {
-                    mode: r.optional("Mode"),
                     scope,
                     concurrency,
                     capacity,
@@ -496,7 +517,7 @@ pub fn compile(
         for key in match kind {
             Kind::Entity => &["Vitality.MaxHP"][..],
             Kind::Ability => &["Cooldown", "ChargeTime"][..],
-            Kind::CastStep => &["Range"][..],
+
             _ => &[],
         } {
             if let Some(f) = s.fields.get(*key)
@@ -530,7 +551,7 @@ pub fn compile(
             }
             has_previous_selection |= step.input.is_some();
         }
-        if let Some(cost) = ability.cost {
+        if let Some(cost) = ability.cost() {
             let field = &section.fields["Cost"];
             if !matches!(
                 tables.counters[cost.counter.0 as usize].scope,
@@ -543,14 +564,6 @@ pub fn compile(
                     "Cost counter must have House or Entity scope",
                 ));
             }
-            if !section.fields.contains_key("CostMode") {
-                errors.push(error(
-                    &field.location.source,
-                    &field.location.section,
-                    field.location.line,
-                    "Cost requires CostMode",
-                ));
-            }
         }
     }
     if !errors.is_empty() {
@@ -561,6 +574,14 @@ pub fn compile(
         .iter()
         .zip(ordered.iter().filter(|s| s.kind == "Entity"))
     {
+        if let Some(message) = entity.invalid_component(&tables.locomotors, &tables.statuses) {
+            errors.push(error(
+                &section.location.source,
+                &section.location.section,
+                section.location.line,
+                message,
+            ));
+        }
         let Some(cycle) = &entity.route_cycle else {
             continue;
         };

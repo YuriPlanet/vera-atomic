@@ -85,11 +85,9 @@ fn cell_arc_moves_through_a_ninety_degree_turn_next_to_a_wall() {
 
 #[test]
 fn frame_can_spend_remaining_speed_after_entering_the_curve() {
-    let make = |carry| {
-        let ini = format!(
-            "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\nCarryOverResidual={carry}\n[Entity:Tank]\nLocomotor=T\n"
-        );
-        let rules = compile_ini("residual-turn.ini", &ini).unwrap().rules;
+    let make = || {
+        let ini = "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n";
+        let rules = compile_ini("residual-turn.ini", ini).unwrap().rules;
         let mut sim = Sim::try_new_on_map(
             rules,
             vec![HouseSetup {
@@ -110,16 +108,13 @@ fn frame_can_spend_remaining_speed_after_entering_the_curve() {
         .unwrap();
         for _ in 0..4 {
             if sim.debug_movement(entity).unwrap().arc.is_some() {
-                return sim.position(entity).unwrap();
+                return sim.debug_movement(entity).unwrap().arc.unwrap();
             }
             sim.step(&[]).unwrap();
         }
         panic!("curve was not entered");
     };
-    let without = make(false);
-    let with = make(true);
-    assert_ne!(with, without);
-    assert!(with.x.to_bits() >= without.x.to_bits());
+    assert!(make().progress > 0);
 }
 
 #[test]

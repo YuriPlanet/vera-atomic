@@ -17,7 +17,7 @@ fn queued_weapon_keeps_its_shooter_for_birth_and_cancels_on_loss() {
 [Entity:Child]\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[QueueManager:Q]\nScope={scope}\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope={scope}\nCapacity=2\nExitOffsets=Offset(1,0)\n\
 [Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=4\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nProduceEntity=Child\nEffects=Eff_DealDamage(Target,10)\n\
 [Ability:Reserve]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=50\nProduceEntity=Child\n\
 [Ability:Destroy]\nTriggerMode=Active\nCastSteps=Pick\n\
@@ -126,7 +126,7 @@ fn queued_burst_retains_its_seat_and_charges_each_shot() {
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Fired,1)\n\
 [SearchArea:Aim]\nRadius=4\n\
-[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=House\nCapacity=1\n\
 [Ability:Shot]\nSearchArea=Aim\nBurst=2\nBurstDelay=3\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_DealDamage(Target,10)\n";
     let compiled = engine_schema::compile_ini("queued-burst.ini", ini).unwrap();
     let ability = compiled.symbols.ability("Shot").unwrap();
@@ -182,7 +182,7 @@ fn weapon_product_and_effect_wait_together_for_a_free_exit() {
 [Entity:Child]\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [SearchArea:Aim]\nRadius=4\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=2\nCooldown=100\nCostMode=Prepay\nCost=Wallet(30)\nProduceEntity=Child\nEffects=Eff_DealDamage(Target,10)\n";
     let (mut sim, symbols) = setup(ini);
     let shooter = symbols.template("Shooter").unwrap();

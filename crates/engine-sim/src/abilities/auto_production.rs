@@ -148,7 +148,7 @@ impl AutoProduction {
                 let mut counters: Vec<_> = abilities
                     .iter()
                     .filter_map(|ability| {
-                        let cost = rules.abilities[ability.0 as usize].cost?;
+                        let cost = rules.abilities[ability.0 as usize].cost()?;
                         (rules.counters()[cost.counter.0 as usize].scope == Scope::Entity)
                             .then_some(cost.counter)
                     })
@@ -180,7 +180,7 @@ impl AutoProduction {
             {
                 continue;
             }
-            if let Some(cost) = ability.cost
+            if let Some(cost) = ability.cost()
                 && let Some(watched) = result.counters.get_mut(cost.counter.0 as usize)
             {
                 *watched = true;

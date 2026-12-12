@@ -119,7 +119,7 @@ fn queued_cast_snapshot_reports_the_authoritative_paid_amount() {
                 "[Counter:Money]\nScope={scope}\nMin=0\nMax=100\nInitial=50\n\
 [Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Actor]\nAbilities=Act\n{mounted}\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Act]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=2\nCostMode={mode}\nCost=Money(30)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Cell\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n"
             );

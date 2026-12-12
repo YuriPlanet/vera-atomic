@@ -106,7 +106,7 @@ impl Sim {
         ability: AbilityId,
     ) -> Option<PayerAccount> {
         let house = self.owner_slot(source)?;
-        let cost = self.rules.abilities.get(ability.0 as usize)?.cost;
+        let cost = self.rules.abilities.get(ability.0 as usize)?.cost();
         self.resolve_operation_payer(source, house, cost).flatten()
     }
 
@@ -200,8 +200,8 @@ impl Sim {
             ability,
             initiator_house,
             payer,
-            def.cost,
-            def.cost_mode.unwrap_or(engine_schema::CostMode::Prepay),
+            def.cost(),
+            def.cost_mode().unwrap_or(engine_schema::CostMode::Prepay),
             clock,
         );
         record.burst_remaining = def.burst;

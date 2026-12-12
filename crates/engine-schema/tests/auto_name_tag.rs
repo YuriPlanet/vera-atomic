@@ -134,7 +134,7 @@ fn ensured_entity_section_supplies_default_without_overriding_explicit_key() {
 }
 
 #[test]
-fn first_preset_binding_wins_and_tag_selection_is_compile_time() {
+fn conflicting_bindings_fail_and_tag_selection_is_compile_time() {
     let ini = "[Preset:On]\nBindings=SetOn\n[Preset:Off]\nBindings=SetOff\n\
 [Preset:Select]\nBindings=Mark\n\
 [PresetBinding:SetOn]\nSelect=Self\nField=AutoNameTag\nValue=yes\n\
@@ -144,7 +144,11 @@ fn first_preset_binding_wins_and_tag_selection_is_compile_time() {
 [Entity:Target]\nAutoNameTag=no\n\
 [Entity:FirstOn]\n@Preset=On(),Off()\n\
 [Entity:FirstOff]\n@Preset=Off(),On()\n";
-    let c = compile(ini);
+    assert!(compile_ini("conflict", ini).is_err());
+    let c = compile(
+        &ini.replace("[Entity:FirstOn]", "[Entity:FirstOn]\nAutoNameTag=yes")
+            .replace("[Entity:FirstOff]", "[Entity:FirstOff]\nAutoNameTag=no"),
+    );
     assert!(has_name_tag(&c, "FirstOn"));
     assert!(!has_name_tag(&c, "FirstOff"));
     assert!(!has_name_tag(&c, "Target"));
@@ -167,7 +171,7 @@ fn canonical_key_cannot_be_consumed_by_compat_mapping() {
             .iter()
             .any(|error| error.message.contains("AutoNameTag is reserved"))
     );
-    assert!(compile_ini("unused.ini", &ini.replace("AutoNameTag=no", "")).is_ok());
+    assert!(compile_ini("unused.ini", &ini.replace("AutoNameTag=no", "")).is_err());
     let legacy = ini
         .replace("Map.Value=AutoNameTag", "Map.Value=OldSwitch")
         .replace("AutoNameTag=no", "OldSwitch=no\nAutoNameTag=yes");

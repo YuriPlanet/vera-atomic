@@ -12,7 +12,8 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
         let ground_mode = locomotive.mode == Some(LocomotorMode::Ground);
-        if locomotive.acceleration < 0
+        if (locomotive.corner_arc == CornerArc::None && locomotive.corner_arc_radius != 1_i64 << 31)
+            || locomotive.acceleration < 0
             || !(1..=(1_i64 << 31)).contains(&locomotive.corner_arc_radius)
             || locomotive.deceleration < 0
             || locomotive.slowdown_distance < 0
@@ -22,8 +23,6 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                     || locomotive.acceleration != 0
                     || locomotive.deceleration != 0
                     || locomotive.slowdown_distance != 0))
-            || (locomotive.corner_arc != CornerArc::None
-                && locomotive.sub_cell_slots != SubCellSlots::One)
             || locomotive.vector_motion.is_some() != vector_mode
             || locomotive.surfaces.0 == 0
             || locomotive.nav_clearance == 0
@@ -70,11 +69,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for queue in &t.queue_managers {
-        if queue
-            .scope
-            .is_some_and(|scope| !matches!(scope, crate::Scope::Entity | crate::Scope::House))
-            || queue.concurrency.is_some_and(|n| !(1..=256).contains(&n))
-            || queue.capacity.is_some_and(|n| !(1..=256).contains(&n))
+        if !matches!(queue.scope, crate::Scope::Entity | crate::Scope::House)
+            || !(1..=queue.capacity).contains(&queue.concurrency)
+            || queue.capacity > 256
             || queue.exit_offsets.len() > 256
             || queue
                 .exit_offsets
@@ -96,15 +93,14 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     }
     for ability in &t.abilities {
         if !(1..=256).contains(&ability.burst)
-            || (ability.burst > 1 && ability.burst_delay == 0)
+            || ((ability.burst > 1) != (ability.burst_delay > 0))
             || ability.cooldown.is_some_and(|x| x < 0)
             || ability.charge_time.is_some_and(|x| x < 0)
         {
             return Err("invalid ability timing");
         }
-        if let Some(cost) = ability.cost
+        if let Some(cost) = ability.cost()
             && (cost.amount <= 0
-                || ability.cost_mode.is_none()
                 || !matches!(
                     t.counters[cost.counter.0 as usize].scope,
                     crate::Scope::Entity | crate::Scope::House
@@ -193,7 +189,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity
                 .footprint_surfaces
                 .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
-            || (entity.blueprint == Some(true) && entity.footprint.is_empty())
+            || (entity.blueprint && entity.footprint.is_empty())
             || entity.footprint.len() > 256
             || (!entity.footprint.is_empty() && !entity.footprint.contains(&(0, 0)))
             || entity
@@ -207,7 +203,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 .collect::<BTreeSet<_>>()
                 .len()
                 != entity.footprint.len()
-            || entity.max_hp.is_some_and(|hp| hp < 0)
+            || entity
+                .invalid_component(&t.locomotors, &t.statuses)
+                .is_some()
             || entity.tags.iter().copied().collect::<BTreeSet<_>>().len() != entity.tags.len()
             || entity
                 .abilities
