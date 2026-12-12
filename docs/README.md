@@ -5,7 +5,7 @@
 文档以当前原生 INI、接口和格式为准；历史产物使用对应提交构建复验。[当前版本合同](../AGENTS.md#仿真与确定性)
 
 - `scripts/play.ps1` 默认以 Release 启动 `yr-sandbox`（原语回归与单点实验）；真人遭遇战手测通过 CnCNet `-SPAWN` 自选图按两分钟清单验收，异常用 `F9` 导出现场包。[双轨启动与手测](manual/01-quickstart.md#cncnet-自选图手测)
-- 近期进展（通用向量运动器 `/64` 刻度、`skirmish-pack` 盟苏遭遇战接入、S3-1a/1b 画面与战斗特效、PR #117 待放蓝图隐藏与光标虚影预览）见 [路线图](roadmap.md) 与 [遭遇战数值核对](reference/skirmish-pack-yr-parity.md)。
+- 近期进展（通用向量运动器 `/64` 刻度、`skirmish-pack` 盟苏遭遇战接入、S3-1a/1b 画面与战斗特效、PR #117 待放蓝图隐藏与光标虚影预览、[S3-2a 战术光标与集结反馈](roadmap.md#s3-2a-战术光标与集结反馈)）见 [路线图](roadmap.md) 与 [遭遇战数值核对](reference/skirmish-pack-yr-parity.md)。
 
 ---
 

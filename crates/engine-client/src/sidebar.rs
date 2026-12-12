@@ -250,19 +250,22 @@ impl Sidebar {
 
     /// Configured action candidates across panels; the caller evaluates each rule for its entity.
     pub fn tactical_bindings(&self, role: TacticalAbility) -> Vec<(UiButtonId, AbilityId)> {
-        self.config
-            .buttons
-            .iter()
-            .filter_map(|button| {
-                if button.tactical_action != Some(role) {
-                    return None;
-                }
-                match button.action {
-                    config::Action::RequestAbility(id) => Some((button.rule_button, id)),
-                    config::Action::PreviewBlueprint(_) => None,
-                }
-            })
-            .collect()
+        self.iter_tactical_bindings(role).collect()
+    }
+
+    pub(crate) fn iter_tactical_bindings(
+        &self,
+        role: TacticalAbility,
+    ) -> impl Iterator<Item = (UiButtonId, AbilityId)> {
+        self.config.buttons.iter().filter_map(move |button| {
+            if button.tactical_action != Some(role) {
+                return None;
+            }
+            match button.action {
+                config::Action::RequestAbility(id) => Some((button.rule_button, id)),
+                config::Action::PreviewBlueprint(_) => None,
+            }
+        })
     }
 
     /// Returns true if the role is configured, including when its page is already active.

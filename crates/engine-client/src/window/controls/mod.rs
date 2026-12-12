@@ -18,6 +18,8 @@ mod hotkeys;
 mod keyboard;
 mod movement;
 mod overlay;
+mod radar;
+mod rally;
 mod selection;
 pub use feedback::{ControlFeedback, CursorKind};
 pub use groups::ControlGroups;
@@ -26,10 +28,8 @@ use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
 pub(super) use hotkeys::{Action, WindowKey};
 pub(super) use hotkeys::{action_named, command_named};
-pub use overlay::{
-    append_context_cursor, append_formation_preview, append_order_flash, append_rally_points,
-    append_shortcuts,
-};
+pub use overlay::{append_formation_preview, append_order_flash, append_shortcuts};
+pub use rally::append_rally_points;
 pub(super) use selection::clipped_drag;
 pub(crate) use selection::is_drag;
 use selection::select_drag;
@@ -114,47 +114,57 @@ pub(super) fn exclusive_pointer(
     }
 }
 
+fn gatherers<'a>(
+    host: &'a crate::session::SessionHost,
+    selected: impl Iterator<Item = EntityId> + Clone + 'a,
+    cell: CellCoord,
+) -> impl Iterator<
+    Item = (
+        engine_schema::TileResourceId,
+        impl Iterator<Item = EntityId> + 'a,
+    ),
+> + 'a {
+    let sim = host.sim();
+    let visible = sim.fog_mode().is_none()
+        || sim.fog_at(LOCAL_HOUSE, cell) == Some(engine_sim::FogCell::Visible);
+    let count = if visible {
+        host.rules().tile_resources.len()
+    } else {
+        0
+    };
+    (0..count).filter_map(move |index| {
+        let resource = engine_schema::TileResourceId(index as u32);
+        if sim.tile_resource(cell, resource)? <= 0 {
+            return None;
+        }
+        let eligible = selected.clone().filter(move |&entity| {
+            if sim.owner(entity) != Some(LOCAL_HOUSE) {
+                return false;
+            }
+            let cycle = sim.template(entity)
+                .and_then(|id| host.rules().templates().get(id.0 as usize))
+                .and_then(|def| def.route_cycle.as_ref());
+            matches!(cycle.map(|c| &c.source),
+                Some(engine_schema::RouteCycleSource::TileResources(ids)) if ids.contains(&resource))
+        });
+        Some((resource, eligible))
+    })
+}
+
 fn gather_order(
     host: &crate::session::SessionHost,
     selected: Vec<EntityId>,
     cell: CellCoord,
 ) -> Option<Command> {
-    let sim = host.sim();
-    if sim.fog_mode().is_some()
-        && sim.fog_at(LOCAL_HOUSE, cell) != Some(engine_sim::FogCell::Visible)
-    {
-        return None;
-    }
-    for index in 0..host.rules().tile_resources.len() {
-        let resource = engine_schema::TileResourceId(index as u32);
-        if sim
-            .tile_resource(cell, resource)
-            .is_none_or(|amount| amount <= 0)
-        {
-            continue;
-        }
-        let entities: Vec<_> = selected
-            .iter()
-            .copied()
-            .filter(|&entity| {
-                sim.owner(entity) == Some(LOCAL_HOUSE)
-                    && sim
-                        .template(entity)
-                        .and_then(|id| host.rules().templates().get(id.0 as usize))
-                        .and_then(|def| def.route_cycle.as_ref())
-                        .is_some_and(|cycle| matches!(&cycle.source, engine_schema::RouteCycleSource::TileResources(resources) if resources.contains(&resource)))
-            })
-            .collect();
-        if !entities.is_empty() {
-            return Some(Command::Gather {
-                house: LOCAL_HOUSE,
-                entities,
-                resource,
-                target: Some(cell),
-            });
-        }
-    }
-    None
+    gatherers(host, selected.iter().copied(), cell).find_map(|(resource, ids)| {
+        let entities: Vec<_> = ids.collect();
+        (!entities.is_empty()).then_some(Command::Gather {
+            house: LOCAL_HOUSE,
+            entities,
+            resource,
+            target: Some(cell),
+        })
+    })
 }
 
 fn guard_here(entities: Vec<EntityId>) -> Option<Command> {
@@ -202,6 +212,26 @@ enum OrdinaryClick {
     Context,
     Patrol,
     Move,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RightAction {
+    Pan,
+    CancelTool,
+    Deselect,
+    Order,
+}
+
+fn right_action(dragged: bool, armed: bool, right_orders: bool) -> RightAction {
+    if dragged {
+        RightAction::Pan
+    } else if armed {
+        RightAction::CancelTool
+    } else if right_orders {
+        RightAction::Order
+    } else {
+        RightAction::Deselect
+    }
 }
 
 fn ordinary_click(
@@ -281,7 +311,7 @@ impl super::App {
         true
     }
 
-    fn context_order(&mut self, camera: &Camera) -> bool {
+    fn context_order(&mut self, camera: &Camera, picked: Option<EntityId>) -> bool {
         if self.patrol.is_some() {
             let target = self
                 .movement_summary()
@@ -293,10 +323,6 @@ impl super::App {
                 return true;
             }
             return false;
-        }
-        let picked = self.pick_entity(camera);
-        if picked.is_none() && self.issue_gather_order(camera) {
-            return true;
         }
         match self.context_cursor(camera, picked) {
             CursorKind::Attack => {
@@ -312,18 +338,88 @@ impl super::App {
                 }
                 true
             }
+            CursorKind::Deploy => {
+                self.issue_tactical(camera, picked, crate::sidebar::TacticalAbility::Deploy);
+                true
+            }
+            CursorKind::Gather => self.issue_gather_order(camera),
             CursorKind::Rally => self.issue_target(camera, TargetMode::Rally, false),
             CursorKind::Move => self.issue_move(camera),
-            CursorKind::Blocked => true,
+            CursorKind::Blocked | CursorKind::NoDeploy => true,
             _ => false,
         }
     }
 
-    fn apply_ordinary_order(&mut self, camera: &Camera, route: OrdinaryClick) -> bool {
+    fn apply_ordinary_order(
+        &mut self,
+        camera: &Camera,
+        route: OrdinaryClick,
+        picked: Option<EntityId>,
+    ) -> bool {
         match route {
-            OrdinaryClick::Context | OrdinaryClick::Patrol => self.context_order(camera),
+            OrdinaryClick::Context | OrdinaryClick::Patrol => self.context_order(camera, picked),
             OrdinaryClick::Move => self.issue_move(camera),
             _ => false,
+        }
+    }
+
+    fn issue_tactical(
+        &mut self,
+        camera: &Camera,
+        picked: Option<EntityId>,
+        role: crate::sidebar::TacticalAbility,
+    ) {
+        use crate::sidebar::TacticalAbility;
+        if let Some(entity) = picked
+            && let Some(sidebar) = &mut self.sidebar
+            && let Some(command) = sidebar.tactical_ability(&self.session.host, entity, role)
+            && self.queue_interactive_command(command)
+        {
+            let kind = match role {
+                TacticalAbility::Deploy => CursorKind::Deploy,
+                TacticalAbility::Repair => CursorKind::Repair,
+                TacticalAbility::Sell => CursorKind::Sell,
+            };
+            self.controls.flash(camera.world(self.cursor), kind);
+        }
+    }
+
+    fn tool_armed(&self) -> bool {
+        self.canvas_cast.active()
+            || self.sidebar.as_ref().is_some_and(|s| s.preview.is_some())
+            || self.tactical_mode.is_some()
+            || self.target_mode.is_some()
+            || self.patrol.is_some()
+    }
+
+    fn release_right(&mut self, camera: &Camera, dragged: bool) {
+        match right_action(dragged, self.tool_armed(), self.right_click_orders) {
+            RightAction::Pan => (),
+            RightAction::CancelTool => self.key(WindowKey::Escape),
+            RightAction::Deselect => self.selected.clear(),
+            RightAction::Order => self.issue_context_click(camera, true),
+        }
+    }
+
+    fn issue_context_click(&mut self, camera: &Camera, right: bool) {
+        match click_chord(self.control, self.shift, self.alt) {
+            Some(Chord::Order(mode)) => {
+                self.issue_target(camera, mode, false);
+            }
+            Some(Chord::ForceMove) => {
+                self.issue_move(camera);
+            }
+            None => {
+                let picked = self.pick_entity(camera);
+                let route = ordinary_click(
+                    self.right_click_orders,
+                    right,
+                    self.shift,
+                    picked.is_some(),
+                    self.patrol.is_some(),
+                );
+                self.apply_ordinary_order(camera, route, picked);
+            }
         }
     }
 
@@ -420,23 +516,8 @@ impl super::App {
                         }
                     }
                     WorldPress::Tactical(role) => {
-                        if self.tactical_mode == Some(role)
-                            && target.is_none()
-                            && !preview
-                            && let Some(entity) = self.pick_entity(&camera)
-                            && let Some(sidebar) = &mut self.sidebar
-                            && let Some(command) =
-                                sidebar.tactical_ability(&self.session.host, entity, role)
-                        {
-                            if !self.queue_interactive_command(command) {
-                                return;
-                            }
-                            let kind = match role {
-                                crate::sidebar::TacticalAbility::Deploy => CursorKind::Deploy,
-                                crate::sidebar::TacticalAbility::Repair => CursorKind::Repair,
-                                crate::sidebar::TacticalAbility::Sell => CursorKind::Sell,
-                            };
-                            self.controls.flash(camera.world(self.cursor), kind);
+                        if self.tactical_mode == Some(role) && target.is_none() && !preview {
+                            self.issue_tactical(&camera, self.pick_entity(&camera), role);
                         }
                         return;
                     }
@@ -473,43 +554,35 @@ impl super::App {
                 };
                 let click = (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0;
                 if click {
-                    if let Some(entity) = self.pick_entity(&camera) {
+                    let picked = self.pick_entity(&camera);
+                    if self.right_click_orders
+                        && !self.shift
+                        && !self.control
+                        && !self.alt
+                        && self.patrol.is_none()
+                        && let Some(entity) = picked
+                            .filter(|&id| self.session.host.sim().owner(id) == Some(LOCAL_HOUSE))
+                    {
                         let handle = Handle(entity.to_wire());
-                        if self.session.host.sim().owner(entity) == Some(LOCAL_HOUSE) {
-                            if self
-                                .controls
-                                .double_click(handle, std::time::Instant::now())
-                            {
-                                self.controls.last_type = None;
-                                self.select_same_type(&camera, handle, false);
-                                return;
-                            }
-                            if !self.shift
-                                && self.selected.contains(&handle)
-                                && let Some(sidebar) = &mut self.sidebar
-                                && let Some(command) = sidebar.tactical_ability(
-                                    &self.session.host,
-                                    entity,
-                                    crate::sidebar::TacticalAbility::Deploy,
-                                )
-                            {
-                                if !self.queue_interactive_command(command) {
-                                    return;
-                                }
-                                self.controls
-                                    .flash(camera.world(self.cursor), CursorKind::Deploy);
-                                return;
-                            }
+                        if self
+                            .controls
+                            .double_click(handle, std::time::Instant::now())
+                        {
+                            self.controls.last_type = None;
+                            self.select_same_type(&camera, handle, false);
+                            return;
                         }
+                    } else {
+                        self.controls.last_click = None;
                     }
                     let route = ordinary_click(
                         self.right_click_orders,
                         false,
                         self.shift,
-                        self.pick_entity(&camera).is_some(),
+                        picked.is_some(),
                         self.patrol.is_some(),
                     );
-                    if self.apply_ordinary_order(&camera, route) {
+                    if self.apply_ordinary_order(&camera, route, picked) {
                         return;
                     }
                 }
@@ -548,8 +621,12 @@ impl super::App {
                     .filter(|entity| entity.house == LOCAL_HOUSE.0)
                     .map(|entity| entity.handle)
                     .collect();
-                self.selected
-                    .extend(found.into_iter().filter(|handle| local.contains(handle)));
+                for handle in found.into_iter().filter(|handle| local.contains(handle)) {
+                    if self.shift && click && self.selected.remove(&handle) {
+                        continue;
+                    }
+                    self.selected.insert(handle);
+                }
                 if self.selected != previous_selection && !self.selected.is_empty() {
                     self.queue_selection_voice();
                 }
@@ -563,49 +640,9 @@ impl super::App {
                     return;
                 }
                 self.pan = None;
-                if self.right_dragged {
-                    self.right_dragged = false;
-                    return;
-                }
-                if self.canvas_cast.active()
-                    || target.is_some()
-                    || preview
-                    || self.tactical_mode.is_some()
-                {
-                    self.key(WindowKey::Escape);
-                } else if self.patrol.is_none()
-                    && click_chord(self.control, self.shift, self.alt).is_none()
-                    && self.pick_entity(&camera).is_none()
-                    && self.issue_gather_order(&camera)
-                {
-                    // The gathering order consumed this click.
-                } else if self.right_click_orders {
-                    if let Some(chord) = click_chord(self.control, self.shift, self.alt) {
-                        match chord {
-                            Chord::Order(mode) => {
-                                self.issue_target(&camera, mode, false);
-                            }
-                            Chord::ForceMove => {
-                                self.issue_move(&camera);
-                            }
-                        }
-                    } else {
-                        let route = ordinary_click(
-                            true,
-                            true,
-                            self.shift,
-                            self.pick_entity(&camera).is_some(),
-                            self.patrol.is_some(),
-                        );
-                        self.apply_ordinary_order(&camera, route);
-                    }
-                } else {
-                    if self.patrol.is_some() {
-                        self.key(WindowKey::Escape);
-                    } else {
-                        self.selected.clear();
-                    }
-                }
+                self.controls.last_click = None;
+                let dragged = std::mem::take(&mut self.right_dragged);
+                self.release_right(&camera, dragged);
             }
             _ => {}
         }

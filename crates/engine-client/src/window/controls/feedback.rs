@@ -5,6 +5,8 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+mod pointer;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CursorKind {
     Select,
@@ -14,8 +16,10 @@ pub enum CursorKind {
     ForceAttack,
     AttackMove,
     Guard,
+    Gather,
     Rally,
     Deploy,
+    NoDeploy,
     Repair,
     Sell,
     Skill,
@@ -81,13 +85,7 @@ pub(super) fn placement_valid(target_valid: bool, footprint_valid: bool) -> bool
 impl super::super::App {
     pub(crate) fn context_cursor(&self, camera: &Camera, picked: Option<EntityId>) -> CursorKind {
         use crate::sidebar::TacticalAbility;
-        if !self
-            .hud_layout()
-            .is_some_and(|layout| crate::ui_canvas::layout::contains(layout.tactical, self.cursor))
-            || self.canvas.hit(self.cursor).is_some()
-        {
-            return CursorKind::Select;
-        }
+        // World and radar callers have already admitted the pointer through their viewport.
         let target = self.canvas_cast.current(&self.session.host);
         let target_valid = target.is_some_and(|target| {
             target.is_current(&self.session.host)
@@ -206,22 +204,48 @@ impl super::super::App {
             && !self.shift
             && self.selected.contains(&handle)
             && let Some(entity) = EntityId::from_wire(handle.0)
-            && self.sidebar.as_ref().is_some_and(|sidebar| {
-                sidebar.can_tactical_ability(&self.session.host, entity, TacticalAbility::Deploy)
-            })
+            && let Some(sidebar) = &self.sidebar
         {
-            return CursorKind::Deploy;
+            if sidebar.can_tactical_ability(&self.session.host, entity, TacticalAbility::Deploy) {
+                return CursorKind::Deploy;
+            }
+            if sidebar.mounts_tactical_ability(&self.session.host, entity, TacticalAbility::Deploy)
+            {
+                return CursorKind::NoDeploy;
+            }
         }
         if self.shift && picked.is_some() {
             return CursorKind::Select;
         }
-        classify_context(
+        let kind = classify_context(
             summary.selected,
             summary.hovered,
             summary.armed,
             summary.movable,
             summary.factories_only,
-            self.pick_movement_target(camera, summary).is_some(),
-        )
+            if summary.factories_only {
+                self.terrain_index
+                    .pick_walkable(camera, self.cursor)
+                    .is_some()
+            } else {
+                self.pick_movement_target(camera, summary).is_some()
+            },
+        );
+        if kind == CursorKind::Move
+            && !self.shift
+            && picked.is_none()
+            && let Some((x, y)) = self.terrain_index.pick_walkable(camera, self.cursor)
+            && gatherers(
+                &self.session.host,
+                self.selected
+                    .iter()
+                    .filter_map(|h| EntityId::from_wire(h.0)),
+                CellCoord { x, y },
+            )
+            .any(|(_, mut ids)| ids.next().is_some())
+        {
+            return CursorKind::Gather;
+        }
+        kind
     }
 }

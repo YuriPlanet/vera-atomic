@@ -174,25 +174,28 @@ struct App {
 }
 
 impl App {
-    fn tick_camera(&mut self, now: Instant) {
-        let elapsed = now
-            .saturating_duration_since(self.last_camera_tick)
-            .as_secs_f32()
-            .min(0.1);
-        self.last_camera_tick = now;
+    fn edge_scroll_direction(&self) -> [f32; 2] {
         if self.canvas.modal()
             || !self.hotkeys.edge_scroll()
             || !self.focused
             || !self.cursor_inside
             || self.pan.is_some()
         {
-            return;
+            return [0.0, 0.0];
         }
         let Some(layout) = self.hud_layout() else {
-            return;
+            return [0.0, 0.0];
         };
-        let direction =
-            display::tactical_edge(layout, self.cursor, self.canvas.hit(self.cursor).is_some());
+        display::tactical_edge(layout, self.cursor, self.canvas.hit(self.cursor).is_some())
+    }
+
+    fn tick_camera(&mut self, now: Instant) {
+        let elapsed = now
+            .saturating_duration_since(self.last_camera_tick)
+            .as_secs_f32()
+            .min(0.1);
+        self.last_camera_tick = now;
+        let direction = self.edge_scroll_direction();
         if let Some(camera) = &mut self.camera {
             camera.center[0] += direction[0] * 480.0 * elapsed / camera.zoom;
             camera.center[1] += direction[1] * 480.0 * elapsed / camera.zoom;

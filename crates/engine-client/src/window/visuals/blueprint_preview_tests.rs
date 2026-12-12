@@ -293,7 +293,7 @@ fn append_meters_excluding_skips_hidden_blueprint_even_when_sprites_empty() {
         &camera,
         &frame,
         &empty_sprites,
-        &hidden,
+        (&hidden, None),
         &[],
         (&BTreeSet::new(), None),
     );
@@ -314,7 +314,7 @@ fn append_meters_excluding_skips_hidden_blueprint_even_when_sprites_empty() {
         &camera,
         &frame,
         &empty_sprites,
-        &BTreeSet::new(),
+        (&BTreeSet::new(), None),
         &[],
         (&BTreeSet::new(), None),
     );

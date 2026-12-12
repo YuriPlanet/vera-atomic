@@ -122,9 +122,24 @@ fn guard_here_and_pointer_capture_are_unambiguous() {
 }
 
 #[test]
+fn right_drag_and_tool_cancel_never_dispatch_an_underlying_order() {
+    for modern in [false, true] {
+        for armed in [false, true] {
+            assert_eq!(right_action(true, armed, modern), RightAction::Pan);
+        }
+        assert_eq!(right_action(false, true, modern), RightAction::CancelTool);
+    }
+    assert_eq!(right_action(false, false, false), RightAction::Deselect);
+    assert_eq!(right_action(false, false, true), RightAction::Order);
+}
+
+#[test]
 fn ordinary_click_uses_configured_order_button_and_preserves_shift_selection() {
     for (right_orders, right_button, shift, entity, patrol, expected) in [
         (false, false, false, false, false, OrdinaryClick::Context),
+        (false, false, false, true, false, OrdinaryClick::Context),
+        (true, false, false, true, false, OrdinaryClick::Select),
+        (true, false, false, false, false, OrdinaryClick::Select),
         (false, true, false, false, false, OrdinaryClick::Cancel),
         (false, false, false, false, true, OrdinaryClick::Patrol),
         (true, false, false, false, true, OrdinaryClick::Select),

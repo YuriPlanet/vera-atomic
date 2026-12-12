@@ -117,6 +117,14 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(theater),
         )
         .unwrap();
+        assert_eq!(config.cursors.clips.len(), 26);
+        assert_eq!(
+            config.ability_cursor(compiled.symbols.ability("CaptureBuilding").unwrap()),
+            Some(crate::visuals::CursorState::Capture)
+        );
+        assert_eq!(config.insignia.badges.len(), 2);
+        assert_eq!(config.insignia.pips.len(), 2);
+        assert!(config.rally.is_some());
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
@@ -216,6 +224,12 @@ fn skirmish_pack_loads_retail_visuals_when_assets_available() {
         .unwrap();
         let mut assets = VisualAssets::load(&config, &source, AssetLimits::default())
             .unwrap_or_else(|error| panic!("{theater}: {error}"));
+        for (art, index) in config.overlay_frames() {
+            assert!(
+                assets.overlay_frame(art, index).is_some(),
+                "{theater} missing {art:?} frame {index}"
+            );
+        }
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let unit = entity(compiled.symbols.template(name).unwrap().0, false);
             let visual = assets
@@ -245,6 +259,24 @@ fn skirmish_pack_loads_retail_visuals_when_assets_available() {
                     "{theater} {name} shadow empty"
                 );
             }
+        }
+        for name in ["GrizzlyShell", "RhinoShell"] {
+            let mut shell = entity(compiled.symbols.template(name).unwrap().0, false);
+            shell.layer = engine_render_proto::Layer::Air;
+            let shadow = assets
+                .resolve_frame(&config, &shell, VisualPose::Idle { elapsed_frames: 0 })
+                .unwrap_or_else(|error| panic!("{theater} {name}: {error}"))
+                .shadow
+                .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
+            assert!(
+                shadow
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0),
+                "{theater} {name} shadow empty"
+            );
         }
     }
 }

@@ -392,7 +392,7 @@ impl WindowSidebar {
 
     /// Whether any button declares this tactical action.
     pub fn has_tactical_ability(&self, role: TacticalAbility) -> bool {
-        !self.sidebar.tactical_bindings(role).is_empty()
+        self.sidebar.iter_tactical_bindings(role).next().is_some()
     }
 
     pub(crate) fn panel_id(&self, name: &str) -> Option<crate::sidebar::UiPanelId> {
@@ -427,6 +427,24 @@ impl WindowSidebar {
         self.ability_request(host, entity, ability)
     }
 
+    pub(crate) fn mounts_tactical_ability(
+        &self,
+        host: &SessionHost,
+        entity: EntityId,
+        role: TacticalAbility,
+    ) -> bool {
+        host.sim().owner(entity) == Some(LOCAL_HOUSE)
+            && host
+                .sim()
+                .template(entity)
+                .and_then(|id| host.rules().templates().get(id.0 as usize))
+                .is_some_and(|template| {
+                    self.sidebar
+                        .iter_tactical_bindings(role)
+                        .any(|(_, ability)| template.abilities.contains(&ability))
+                })
+    }
+
     pub fn can_tactical_ability(
         &self,
         host: &SessionHost,
@@ -451,7 +469,7 @@ impl WindowSidebar {
         let mut condition_budget = MAX_TACTICAL_CONDITION_WORK;
         let mut production_budget = MAX_PRODUCTION_ADMISSION_WORK;
         let mut found = None;
-        for (button, ability) in self.sidebar.tactical_bindings(role) {
+        for (button, ability) in self.sidebar.iter_tactical_bindings(role) {
             if !mounted.contains(&ability) {
                 continue;
             }

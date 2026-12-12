@@ -28,11 +28,12 @@ mod terrain_scale;
 #[test]
 #[ignore = "requires a GPU adapter; measures a 20,000-entity on-screen scene"]
 fn twenty_thousand_visible_entities_gpu_profile() {
-    measure("opaque", false);
-    measure("mixed-90-10", true);
+    measure("opaque", false, false);
+    measure("mixed-90-10", true, false);
+    measure("opaque-pips", false, true);
 }
 
-fn measure(label: &str, mixed: bool) {
+fn measure(label: &str, mixed: bool, pips: bool) {
     const COUNT: usize = 20_000;
     const SAMPLES: usize = 60;
     let rules = compile_ini("rules.ini", "[Entity:Unit]\n[Entity:Ghost]\n").unwrap();
@@ -82,7 +83,7 @@ fn measure(label: &str, mixed: bool) {
     let terrain = TerrainPacket::default();
     let index = TerrainIndex::new(&terrain);
     let cached = StaticGeometry::new(&terrain, &CacheStats::default());
-    let geometry = geometry::build_with_sprites(
+    let mut geometry = geometry::build_with_sprites(
         &camera,
         &index,
         &cached,
@@ -91,9 +92,13 @@ fn measure(label: &str, mixed: bool) {
         None,
         &[],
     );
+    if pips {
+        super::gauges::append_scale_pips(&mut geometry);
+    }
     let profile =
         pollster::block_on(profile_offscreen(&camera, &cached, &geometry, SAMPLES)).unwrap();
     assert_eq!(profile.sprite_counts.requested, COUNT);
+    assert_eq!(profile.draw_calls.textures, if pips { 2 } else { 0 });
     assert_eq!(
         profile.sprite_counts.opaque,
         if mixed { 18_000 } else { COUNT }

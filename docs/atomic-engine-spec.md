@@ -23,7 +23,7 @@
 
 Atomic 运行时的新增内容入口采用原生严格 INI。RA2/YR、Ares、Phobos 的规则、美术、音频、AI、战区 INI 与旧 `.map` 内联规则由外部离线批处理工具迁移。已有零售外围读取在迁出前冻结，禁止新增原版解析或向原版文件混写 Atomic 键。运行时保留二进制素材解码和 CnCNet `spawn.ini` / `RA2MD.INI` 薄协议。 [迁移路线图](roadmap.md#offline-migration)
 
-- **当前版本与分工**：Rules V45 / State Hash V58 / Replay V58 / `.vrules` V2 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、`SearchClosure`、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
+- **当前版本与分工**：Rules V45 / State Hash V58 / Replay V58 / `.vrules` V2 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、`SearchClosure`、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。S3-2a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
 
 ### 1.3 三大统一支柱与务实工程权衡
 

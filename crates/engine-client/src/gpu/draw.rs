@@ -189,7 +189,7 @@ fn draw_dynamic(
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
-            Draw::Texture(index) => sprites.draw_overlay(pass, camera, *index),
+            Draw::Texture(run) => sprites.draw_overlay(pass, camera, run.clone()),
         }
     }
 }

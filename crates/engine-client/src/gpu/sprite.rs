@@ -16,15 +16,21 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(2) var depth_picture: texture_2d<f32>;
-struct OverlayInput { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32>, @location(5) lighting: vec4<f32>, @location(6) fog_pos: vec3<f32> };
+struct OverlayInput { @location(0) rect: vec4<f32>, @location(1) uv: vec4<f32> };
 struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32, @location(7) @interpolate(flat) vertical: vec3<f32> };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
-@vertex fn vs_overlay(v: OverlayInput) -> Output {
+fn quad_corner(index: u32) -> vec2<bool> {
+    let corner = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u)[index];
+    return vec2<bool>(corner == 1u || corner == 2u, corner == 2u || corner == 3u);
+}
+@vertex fn vs_overlay(v: OverlayInput, @builtin(vertex_index) index: u32) -> Output {
+    let corner = quad_corner(index);
+    let position = select(v.rect.xy, v.rect.zw, corner);
     var o: Output;
-    let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
+    let p = (position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
-    o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity; o.tint = v.tint; o.lighting = v.lighting;
-    o.fog_pos = v.fog_pos.xy; o.fog_kind = v.fog_pos.z; o.vertical = vec3<f32>(0.0);
+    o.uv = select(v.uv.xy, v.uv.zw, corner);
+    o.opacity = 1.0; o.tint = vec3<f32>(1.0); o.lighting = vec4<f32>(1.0);
     return o;
 }
 struct InstanceInput {
@@ -37,15 +43,12 @@ struct InstanceInput {
     @location(6) vertical: vec3<f32>,
 };
 @vertex fn vs_instance(v: InstanceInput, @builtin(vertex_index) index: u32) -> Output {
-    let corners = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
-    let corner = corners[index];
-    let right = corner == 1u || corner == 2u;
-    let bottom = corner == 2u || corner == 3u;
-    let position = vec2<f32>(select(v.rect.x, v.rect.z, right), select(v.rect.y, v.rect.w, bottom));
+    let corner = quad_corner(index);
+    let position = select(v.rect.xy, v.rect.zw, corner);
     var o: Output;
     let p = (position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
-    o.uv = vec2<f32>(select(0.0, 1.0, right), select(0.0, 1.0, bottom));
+    o.uv = select(vec2<f32>(0.0), vec2<f32>(1.0), corner);
     o.depth = v.depth_opacity.x; o.opacity = v.depth_opacity.y; o.tint = v.tint; o.lighting = v.lighting;
     if (v.fog.z > 1.5) {
         let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
@@ -96,14 +99,9 @@ fn sample_sprite(v: Output) -> Fragment {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct OverlayVertex {
-    position: [f32; 2],
-    uv: [f32; 2],
-    depth: f32,
-    opacity: f32,
-    tint: [f32; 3],
-    lighting: [f32; 4],
-    fog_pos: [f32; 3],
+struct OverlayInstance {
+    rect: [f32; 4],
+    uv: [f32; 4],
 }
 
 /// One world sprite; screen bounds and anchor are precomputed on the CPU.
@@ -146,7 +144,7 @@ pub(super) struct Sprites {
     overlay_buffer: wgpu::Buffer,
     overlay_capacity: u64,
     overlay_materials: Vec<Option<usize>>,
-    overlay_vertices: Vec<OverlayVertex>,
+    overlay_instances: Vec<OverlayInstance>,
     warned_world_limit: bool,
     warned_world_material: bool,
     warned_overlay_limit: bool,
@@ -259,13 +257,13 @@ impl Sprites {
                 .into(),
             ),
         });
-        let overlay_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3];
+        let overlay_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
         let world_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x3, 3 => Float32x2, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3];
         let pipeline = |write, compare, darken, overlay, replace| {
             let vertex_layout = if overlay {
                 wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<OverlayVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
+                    array_stride: std::mem::size_of::<OverlayInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &overlay_attributes,
                 }
             } else {
@@ -350,7 +348,7 @@ impl Sprites {
             overlay_buffer,
             overlay_capacity: capacity,
             overlay_materials: Vec::new(),
-            overlay_vertices: Vec::new(),
+            overlay_instances: Vec::new(),
             warned_world_limit: false,
             warned_world_material: false,
             warned_overlay_limit: false,

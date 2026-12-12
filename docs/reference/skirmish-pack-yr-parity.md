@@ -95,6 +95,17 @@
 
 参考核对覆盖 `vera-mod-base` `2b49b6823` 的 `src/sim/combat/fire_coord.rs`、`src/sim/projectile/launch.rs` 与 `src/app/presentation/instances/projectiles.rs`。Atomic 直接解定点弧线，沿用统一地形碰撞。零售散布、分类阻挡、炮塔枢轴修正和 IFV 双发左右交替仍有差异。炮弹越过低地形、遇高崖撞击与落点伤害有纯 INI 回归。
 
+## S3-2a 战术操作与绘制对照
+
+| 项目 | 零售素材与参考实现 | 遭遇战包实际接入 |
+| --- | --- | --- |
+| 光标 | `mouse.sha` 是 SHP 格式，配 `mousepal.pal`。选择从第 18 帧起，移动 31，攻击 53，采集 58，部署 110，八向滚屏 2–9 | 26 个状态。动画每 64 ms 一帧。强制攻击复用攻击，集结复用移动。工程师占领与维修反馈跟随已有技能选目标流程。`Enter` 提供可绑定的图案，包中未新增上车命令。 |
+| 军衔 | `pips.shp` 的 14 / 15 帧，配 `palette.pal`。参考实现按实体类型定位 | `Veteran` / `Elite` 绑定公开标签，按血条中心偏移 `16,4`，隐藏或被迷雾遮挡时不画。 |
+| 矿车载荷 | `pips2.shp` 的 0 / 2 / 5 帧分别为空格、矿石、宝石，配 `palette.pal` | `CMIN` 和 `HARV` 复用采集循环已编译的计数器。选中后展示一排五格，间距 4 像素，宝石优先。 |
+| 集结点 | 本方选中工厂显示所属方颜色虚线 | 兵营和战车厂显示默认出口目标，重设后取最新目标。取消选择、目标不可见或工厂销毁即撤下。旗标尺寸与线型在 `[RallyLine]` 中声明。 |
+
+默认左键选择及下令，右键退出当前工具或取消选择。显式启用 `--right-click-orders` 才用右键下达普通命令和重设集结点。两种模式均保留右拖平移。参考源码路径、离屏测试和手测记录见[路线图](../roadmap.md#s3-2a-战术光标与集结反馈)。
+
 ## 局内表现与验收范围
 
 - 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。25 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（静态展示，外交操作尚未接入）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分 EVA 完成语音（`ceva048`/`ceva062`）、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)

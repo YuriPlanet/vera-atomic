@@ -209,25 +209,16 @@ impl Minimap {
         });
         self.offline_color[3] = 1.0;
         self.house_colors = std::array::from_fn(|house| {
-            let Some(ramp) = config.and_then(|visuals| visuals.house_colors(house as u32)) else {
+            let Some([r, g, b]) =
+                config.and_then(|visuals| visuals.representative_color(house as u32))
+            else {
                 return fallback_color(house);
             };
-            // Pick a bright, representative ramp entry without changing its hue.
-            // The index breaks ties towards the brighter middle of a 16-entry ramp.
-            let color = ramp
-                .iter()
-                .enumerate()
-                .min_by_key(|(index, color)| {
-                    let peak = i32::from(color.r.max(color.g).max(color.b));
-                    ((peak - 192).abs(), index.abs_diff(10))
-                })
-                .expect("a house ramp has 16 entries")
-                .1;
             [
-                f32::from(color.r) / 255.0,
-                f32::from(color.g) / 255.0,
-                f32::from(color.b) / 255.0,
-                f32::from(color.a) / 255.0,
+                f32::from(r) / 255.,
+                f32::from(g) / 255.,
+                f32::from(b) / 255.,
+                1.,
             ]
         });
     }

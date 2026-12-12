@@ -13,8 +13,7 @@ impl Sprites {
         textures: &[crate::geometry::OverlayTexture],
     ) -> Result<(), Box<dyn Error>> {
         let max_textures = (device.limits().max_buffer_size
-            / (6 * std::mem::size_of::<OverlayVertex>()) as u64)
-            as usize;
+            / std::mem::size_of::<OverlayInstance>() as u64) as usize;
         let visible = textures.len().min(max_textures);
         if visible < textures.len() && !self.warned_overlay_limit {
             eprintln!(
@@ -24,11 +23,8 @@ impl Sprites {
         } else if visible == textures.len() {
             self.warned_overlay_limit = false;
         }
-        let count = visible
-            .checked_mul(6)
-            .ok_or("overlay vertex count overflow")?;
-        buffer_limit::bytes_for::<OverlayVertex>(count, device.limits().max_buffer_size)?;
-        self.overlay_vertices.clear();
+        buffer_limit::bytes_for::<OverlayInstance>(visible, device.limits().max_buffer_size)?;
+        self.overlay_instances.clear();
         self.overlay_materials.clear();
         // Keep cached textures while a caller still owns their frames.
         self.overlay_cache
@@ -40,22 +36,13 @@ impl Sprites {
             .values()
             .map(|material| material.frame.rgba.len() + material.frame.depth.len() * 4)
             .sum();
+        // Protect and resolve each contiguous material once, even for large selections.
+        let runs = textures[..visible].chunk_by(|a, b| Arc::ptr_eq(&a.frame, &b.frame));
         self.overlay_cache
-            .begin_frame(textures.iter().take(visible).map(|texture| &texture.frame));
+            .begin_frame(runs.clone().map(|run| &run[0].frame));
         let mut material_failure = false;
-        for (index, texture) in textures.iter().enumerate() {
-            if index >= visible {
-                self.overlay_materials.push(None);
-                continue;
-            }
-            if texture
-                .rect
-                .iter()
-                .chain(&texture.uv)
-                .any(|v| !v.is_finite())
-            {
-                return Err("invalid overlay texture coordinates".into());
-            }
+        for run in runs {
+            let texture = &run[0];
             let max_dimension = device.limits().max_texture_dimension_2d;
             let key = if texture.frame.width > max_dimension || texture.frame.height > max_dimension
             {
@@ -76,32 +63,21 @@ impl Sprites {
                     None
                 }
             };
-            self.overlay_materials.push(key);
-            let [x0, y0, x1, y1] = texture.rect;
-            let [u0, v0, u1, v1] = texture.uv;
-            let make = |position, uv| OverlayVertex {
-                position,
-                uv,
-                depth: 0.0,
-                opacity: 1.0,
-                tint: [1.0; 3],
-                lighting: [1.0; 4],
-                fog_pos: [0.0; 3],
-            };
-            let corners = [
-                make([x0, y0], [u0, v0]),
-                make([x1, y0], [u1, v0]),
-                make([x1, y1], [u1, v1]),
-                make([x0, y1], [u0, v1]),
-            ];
-            self.overlay_vertices.extend_from_slice(&[
-                corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
-            ]);
+            self.overlay_materials
+                .extend(std::iter::repeat_n(key, run.len()));
+            for texture in run {
+                let rect = texture.rect;
+                let uv = texture.uv;
+                if !(rect.into_iter().all(f32::is_finite) && uv.into_iter().all(f32::is_finite)) {
+                    return Err("invalid overlay texture coordinates".into());
+                }
+                self.overlay_instances.push(OverlayInstance { rect, uv });
+            }
         }
         if !material_failure {
             self.warned_overlay_material = false;
         }
-        let bytes = bytemuck::cast_slice(&self.overlay_vertices);
+        let bytes = bytemuck::cast_slice(&self.overlay_instances);
         if bytes.len() as u64 > self.overlay_capacity {
             self.overlay_capacity = buffer_limit::capacity(
                 bytes.len() as u64,
@@ -109,7 +85,7 @@ impl Sprites {
                 device.limits().max_buffer_size,
             )?;
             self.overlay_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("overlay texture vertices"),
+                label: Some("overlay texture instances"),
                 size: self.overlay_capacity,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
@@ -125,16 +101,16 @@ impl Sprites {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         camera: &wgpu::BindGroup,
-        index: usize,
+        run: std::ops::Range<usize>,
     ) {
-        let Some(Some(key)) = self.overlay_materials.get(index) else {
+        let Some(Some(key)) = self.overlay_materials.get(run.start) else {
             return;
         };
         pass.set_pipeline(&self.overlay);
         pass.set_bind_group(0, camera, &[]);
         pass.set_bind_group(1, &self.overlay_cache.entries[key].bind_group, &[]);
         pass.set_vertex_buffer(0, self.overlay_buffer.slice(..));
-        let start = index as u32 * 6;
-        pass.draw(start..start + 6, 0..1);
+        let end = run.end.min(self.overlay_instances.len());
+        pass.draw(0..6, run.start as u32..end as u32);
     }
 }

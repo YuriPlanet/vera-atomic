@@ -103,6 +103,9 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
                 self.focused = false;
+                if let Some(gpu) = &self.gpu {
+                    gpu.window.set_cursor_visible(true);
+                }
                 self.clear_pointer_capture();
                 self.shift = false;
                 self.control = false;
@@ -110,7 +113,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(true) => self.focused = true,
             WindowEvent::CursorEntered { .. } => self.cursor_inside = true,
-            WindowEvent::CursorLeft { .. } => self.cursor_inside = false,
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor_inside = false;
+                if let Some(gpu) = &self.gpu {
+                    gpu.window.set_cursor_visible(true);
+                }
+            }
             WindowEvent::Resized(size) => {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(size.width, size.height);

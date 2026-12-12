@@ -18,11 +18,13 @@ pub mod voxel;
 
 pub use crate::ini::IniError as VisualError;
 pub use assets::{AssetLimits, FogMask, ResolvedVisual, VisualAssets, VoxelOverrides};
+#[cfg(feature = "window")]
+pub(crate) use config::Pips;
 pub use config::{
-    CloakFade, DebrisStyle, EmitterMode, EmitterStyle, FlashPulse, FlashStyle, FogVisual,
-    FrameLayout, Illumination, LightStyle, OffsetFacing, ParticleStyle, Recoil, Remap, SmudgeStyle,
-    StateTint, TerrainAnimation, TrailStyle, VisualConfig, VisualDef, VisualKind, VisualLayer,
-    VisualPose,
+    CloakFade, CursorState, DebrisStyle, EmitterMode, EmitterStyle, FlashPulse, FlashStyle,
+    FogVisual, FrameLayout, Illumination, LightStyle, OffsetFacing, OverlayArt, ParticleStyle,
+    RallyStyle, Recoil, Remap, SmudgeStyle, StateTint, TerrainAnimation, TrailStyle, VisualConfig,
+    VisualDef, VisualKind, VisualLayer, VisualPose,
 };
 
 #[cfg(test)]

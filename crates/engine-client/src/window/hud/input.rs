@@ -222,22 +222,8 @@ impl App {
         if self.canvas.presented_disabled(id) {
             return true;
         }
-        if matches!(node.widget, Widget::Minimap(_)) && !self.frame.radar_enabled {
-            return true;
-        }
-        if let Widget::Minimap(map) = &node.widget
-            && button == MouseButton::Left
-            && !self
-                .minimap
-                .as_ref()
-                .zip(
-                    self.canvas
-                        .presented_layout()
-                        .and_then(|layout| layout.node(id).map(|placed| (layout, placed))),
-                )
-                .is_some_and(|(minimap, (layout, placed))| {
-                    minimap.contains_map(map.content_rect(placed.rect, layout.scale), self.cursor)
-                })
+        if matches!(node.widget, Widget::Minimap(_))
+            && self.minimap_point(id, self.cursor, false).is_none()
         {
             return true;
         }
@@ -299,7 +285,7 @@ impl App {
         });
         let minimap = matches!(node.widget, Widget::Minimap(_));
         let slider = matches!(node.widget, Widget::Slider(_));
-        if button == MouseButton::Left && minimap {
+        if minimap && self.radar_pan_on_press(right) {
             self.dragging_minimap = true;
             self.pan_minimap(self.cursor);
         }
@@ -314,6 +300,9 @@ impl App {
             return;
         };
         match node.widget {
+            Widget::Minimap(_) => {
+                self.release_radar(capture.node, capture.button == MouseButton::Right)
+            }
             Widget::Button(button) if capture.button == MouseButton::Left => match button.action {
                 Action::ToggleOverlay(id) => self.canvas_toggle(id),
                 Action::SwitchPanel(panel) => {

@@ -1,6 +1,6 @@
 # VERA Atomic 路线图
 
-> **规则与回放格式** · **Rules V45 / State Hash V58 / Replay V58 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 11 日。
+> **规则与回放格式** · **Rules V45 / State Hash V58 / Replay V58 / .vrules V2 / VAMAP V2** · 更新于 2026 年 12 月 12 日。
 
 阶段迁移按当前格式集中收口。复验旧版规则包、地图快照或回放时使用其生成时的构建。[当前版本合同](../AGENTS.md#仿真与确定性)
 
@@ -15,7 +15,7 @@
 | **M0 – M4c & Locomotor V2** | ✅ 已闭环 | 8-Crate 与门禁、黄金 INI、`EntityStore`/ECA/伤害/状态、泛技能/画布、`UiBindingPacket`、向量运动器 |
 | **M5-1 – M5-4 & 通用向量收敛** | ✅ 已闭环 | 2 万稀疏回归、M5-2 寻路与 `SurfaceId`/净空、M5-P1–P4 表现层、32 玩家迷雾雷达、只读索敌与精灵实例化、全模式 `/64` 刻度 |
 | **V1 收口与 `.vrules`** | ✅ 已完成 | V1-1A/B 清理历史 Schema 残余与合流武器技能；V1-2 交付 `.vrules` V2 双载荷与 `@PublicBinding=yes` 校验 |
-| **单机精磨与闭环（阶段 3–4）** | ⚙️ 进行中 | **已完成**：S3-0/T/0b–0g 寻路与盟苏遭遇战包、S3-1a 地表与水体/痕迹/地图光、S3-1b 画面/HUD/光束特效与 PR #117 蓝图光标预览；**待续**：S3-0h 剩余原语、动态光标/Pip/多曲目 BGM、声明式强 AI、离线迁移工具与单机存读档 |
+| **单机精磨与闭环（阶段 3–4）** | ⚙️ 进行中 | **已完成**：S3-0/T/0b–0g 寻路与盟苏遭遇战包、S3-1a 地表与水体/痕迹/地图光、S3-1b 画面/HUD/光束特效与 PR #117 蓝图光标预览、S3-2a 战术光标与集结反馈；**待续**：S3-0h 剩余原语、多曲目 BGM、声明式强 AI、离线迁移工具与单机存读档 |
 | **联机与生态（延后）** | 📋 延后规划 | CnCNet L2 锁步联机与断线重连（原 M5-5 联机部分）、32 玩家 × 20,000 实体 1,200 帧跨平台联机验收、`.vpak`/`.fingerprints`/LSP 与混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
@@ -31,6 +31,20 @@
 - 核对 `src/sim/movement/walk_admission.rs` 与 `src/sim/movement/walk_head.rs` 的子格目标与占用。Atomic 在宽松角模式按实际斜线校验经过的格。慢速单位停在空侧格时把占位迁到侧格，继续持有原定目的格的租约。严格角模式以及斜线侧格被占或不可通行时使用公共角点。
 - 核对 `src/sim/movement/scatter.rs` 的整格占用者筛选。Atomic 在有界探测中安排多层让格，按实际腾空顺序取得租约。同格共享占用者有合法出口时可成组让开。终点附近按阻挡者记录已尝试的让格请求，并保留近停和通行校验。
 - Windows 同机使用同一 Release 二进制复测 32 玩家、20,000 实体、500 帧单 worker 混战。两种闭合策略各运行两次。`WriteOnce` 取出 5,666,932 个搜索候选并检查 46,491,766 次格代价，步进 P95 为 16.40–17.09 ms。`ExpandOnce` 取出 5,670,037 个搜索候选并检查 38,626,486 次格代价，步进 P95 为 13.75–14.31 ms。
+
+## S3-2a 战术光标与集结反馈
+
+本批客户端改动沿用炮弹修复后的 Rules V45、State Hash V58、Replay V58、`.vrules` V2、VAMAP V2。未增加仿真字段。配置见[战术光标、军衔、载荷与集结点](manual/06-visuals-audio-ui.md#战术光标军衔载荷与集结点)。
+
+只读核对 `vera-mod-base` 的 `2b49b6823`，范围如下。
+
+- `src/render/cursor_atlas.rs`、`src/app/input/cursor.rs`、`src/app/input/camera.rs` 提供图源、帧段、动画节拍、热点与边缘方向。`src/app/persistence/options_profile.rs`、`src/app/input/dispatch.rs`、`src/app/input/radar.rs`、`src/app/input/context_order/action.rs` 和 `src/app/input/context_order/click_command.rs` 用于核对经典左键操作优先级、右键取消、雷达与可选右键下令。
+- `src/render/selection_overlay.rs`、`src/app/presentation/ui_overlays.rs`、`src/app/presentation/render/object_extras.rs` 和 `src/rules/object_type/queries.rs` 用于核对军衔、矿货帧、槽数和定位。Atomic 按血条锚点定位，矿货仅本地选中时显示。
+- `src/app/presentation/render/build_instances.rs` 调用 `src/app/presentation/target_lines.rs` 绘制本方工厂集结虚线。预设采用 5 实 3 空、两行所属方色加一行黑边。参考实现的相位周期为 15，Atomic 按虚线长度循环，终点增配几何旗标。
+
+Windows 本地通过六战区规则绑定精简往返、正版素材解码、合成与正版离屏像素测试。两套 500 帧录像在 1、4、8 worker 下与本批起点逐字节一致。Intel Arc 140T、Vulkan、1920×1080 调试构建各测 60 帧，20,000 实体全不透明与九成不透明场景 P95 分别为 15.66 和 27.73 ms，均无精灵遗漏。全不透明场景再叠加 100,000 个合成载荷格时 P95 为 34.39 ms，1 次主体绘制加 2 次纹理绘制。计时含动态上传至 GPU 完成，不含构造场景及回读。
+
+2026 年 12 月 12 日，用户确认 CnCNet `-SPAWN`《The Alamo》两分钟手测通过，Release 客户端 SHA-256 前缀 `7A8D5619`。未提供异常现场包。跨平台规模校验以 CI 为准。
 
 ## S3-1b 画面、HUD 与战斗特效
 
@@ -161,7 +175,8 @@
 ### 阶段 3 · 单机“红警味”表现与操控精磨（客户端为主，必要偏移/事件按批次集中升版）
 
 - [x] **S3-1a & S3-1b 地表、HUD、光束特效与蓝图预览**：水体色板循环、SHP 弹坑/焦痕、地图光照与静态覆盖物；磁暴多段折线电弧、光棱双芯激光（折射 Network 暂缓）、辐射场地面绿雾染色、战术闪光/震屏/战斗光与轨迹；原生态像素 HUD 对齐、建筑施工动画、`PendingBlueprint=Hide` 与光标半透明/红染无迷雾放置预览。
-- [ ] **待补齐视觉细节**：矿石动态生长表现、棱镜塔间支援激光折射、`DelayedFireDelay` 充能前摇、星级晋升徽章与载客/弹药 Pip 格、多状态 SHP 动画光标与建筑集结点虚线。
+- [x] **S3-2a 战术光标与集结反馈**。两个包接入 SHP 动画光标和集结虚线，遭遇战包接入军衔与矿车载荷格。
+- [ ] **待补齐视觉细节**。矿石动态生长表现、棱镜塔间支援激光折射、`DelayedFireDelay` 充能前摇、载客与弹药 Pip 格。
 - [ ] **待补齐音频完整度**：多曲目 BGM 播放器与 `ScoreVolume` 滑块、屏幕空间声像 Pan 与距离衰减、低电 EVA 分阵营语音；并完成全链路两分钟实机手测。
 
 <a name="offline-migration"></a>

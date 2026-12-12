@@ -11,6 +11,13 @@ pub(crate) mod animations;
 pub(crate) mod beam;
 pub(crate) mod building;
 mod connectivity;
+mod cursor;
+mod insignia;
+#[cfg(feature = "window")]
+pub(crate) use insignia::Pips;
+mod rally;
+pub use cursor::{CursorState, OverlayArt};
+pub use rally::RallyStyle;
 pub(crate) mod discovery;
 mod effects;
 mod emitter;
@@ -380,6 +387,9 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) cursors: cursor::Cursors,
+    pub(crate) insignia: insignia::Insignia,
+    pub(crate) rally: Option<RallyStyle>,
     pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
     pub(crate) beam_bindings: Vec<BTreeMap<u32, String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
@@ -406,6 +416,17 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    pub(crate) fn overlay_frames(&self) -> Vec<(&OverlayArt, u16)> {
+        let mut frames = self.insignia.frames();
+        for clip in self.cursors.clips.values() {
+            frames.extend((0..clip.frames).map(|i| (&clip.art, clip.start + i)));
+        }
+        frames
+    }
+
+    pub fn ability_cursor(&self, id: engine_schema::AbilityId) -> Option<CursorState> {
+        self.cursors.abilities.get(&id.0).copied()
+    }
     #[cfg(feature = "window")]
     pub(crate) fn beam(&self, cue: &CueKind) -> Option<beam::BeamStyle> {
         let CueKind::WeaponFired {
@@ -614,6 +635,21 @@ impl VisualConfig {
     }
     pub fn house_colors(&self, house: u32) -> Option<&[Color; 16]> {
         self.houses.get(house as usize)?.as_ref()
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn representative_color(&self, house: u32) -> Option<[u8; 3]> {
+        // Share the minimap's bright mid-ramp sample with tactical guides.
+        let color = self
+            .house_colors(house)?
+            .iter()
+            .enumerate()
+            .min_by_key(|(index, color)| {
+                let peak = i32::from(color.r.max(color.g).max(color.b));
+                ((peak - 192).abs(), index.abs_diff(10))
+            })?
+            .1;
+        Some([color.r, color.g, color.b])
     }
 
     /// Map authored color indices onto the active houses in session order.
