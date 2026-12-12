@@ -59,7 +59,7 @@ Atomic 基线为 `9ad2288`，参考项目为 `2b49b6823`。下表记录只读源
 
 ### 沙盒固定机位对照
 
-`sandbox_fixed_camera_visual_states` 在 `retail` 档通过真实 `yr-sandbox` 会话和本机安装的零售二进制素材生成 960×640 截图。捕获包含起始场景的重型坦克阴影与局部光照、真实部署后的通电及低电建造场、示例坦克的护盾染色、重型坦克开火和同一枚炮弹到达，以及装甲靶车摧毁的体素碎片。
+`retail_sandbox_fixed_camera_visual_states` 在 `retail` 档通过真实 `yr-sandbox` 会话和本机安装的零售二进制素材生成 960×640 截图。捕获包含起始场景的重型坦克阴影与局部光照、真实部署后的通电及低电建造场、示例坦克的护盾染色、重型坦克开火和同一枚炮弹到达，以及装甲靶车摧毁的体素碎片。
 
 一次 RTX 5060 离屏运行中，同帧同机位的低电标记、护盾、炮口和爆炸区域分别有 12、790、10 和 505 个像素变化。三个落地残骸区域分别计数后合计有 230 个像素变化。爆炸覆盖时的飞行碎片由生命周期和姿态测试验收，落地静止后的残骸另有 GPU 像素对照。导出元数据记录帧号、机位、对象朝向、光照、实体数、资源瓦片数、精灵准入和绘制批次。设置 `VERA_TEST_ARTIFACT_DIR` 可留存本地截图和元数据。
 
@@ -78,7 +78,7 @@ Atomic 基线为 `9ad2288`，参考项目为 `2b49b6823`。下表记录只读源
 
 ```powershell
 $env:VERA_TEST_ARTIFACT_DIR = Join-Path (Get-Location) 'target/m5-p-capture'
-cargo test --release --locked -p engine-client --lib window::visuals::scale_capture::twenty_thousand_visible_entities_gpu_profile -- --ignored --exact --nocapture
+cargo test --release --locked -p engine-client --lib window::visuals::scale_capture::gpu_twenty_thousand_visible_entities_gpu_profile -- --ignored --exact --nocapture
 ```
 
 ## M5-3A 采集输入的观察方核对

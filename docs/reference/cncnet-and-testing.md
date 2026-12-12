@@ -62,7 +62,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 ## 2. 五档测试矩阵
 
-`yr-sandbox` 服务原语回归和单点机制实验。CnCNet `-SPAWN` 与 Atomic Pack 服务真人遭遇战手测。前四档自动化通过 [test.ps1](../../.github/scripts/test.ps1) 的 `-Tier` 选择。全仓 `#[ignore]` 测试须在该脚本中显式分类。
+`yr-sandbox` 服务原语回归和单点机制实验。CnCNet `-SPAWN` 与 Atomic Pack 服务真人遭遇战手测。前四档自动化通过 [test.ps1](../../.github/scripts/test.ps1) 的 `-Tier` 选择。统一入口要求 PowerShell 7，文档和工作区检查也可以单独用 Windows PowerShell 5.1 运行。
 
 | 档位 | 触发条件 | 运行入口 | 验收职责 |
 | :--- | :--- | :--- | :--- |
@@ -71,6 +71,26 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 | **`retail`** | 修改正版素材加载、地图投影或零售表现时 | 设置 `VERA_ASSET_ROOT` 后运行 `pwsh -File ./.github/scripts/test.ps1 -Tier retail` | 用正版素材与 GPU 校验地形、视觉与解码，包括 `yrsandbox.map` 的合成与正版投影对照。 |
 | **`scale`** | 变更规模热路径、调度或确定性策略时 | 远端规模工作流，或 `pwsh -File ./.github/scripts/test.ps1 -Tier scale -Binary <path> -OutputDirectory <dir>` | 用 Release 无头入口测 32 玩家 × 20,000 实体的逐帧哈希与耗时，含存储复用用例。 |
 | **`playtest`** | 寻路、操控、渲染、UI、音频或玩法手感变更合入或阶段收口前 | CnCNet 自选正版地图，执行固定两分钟清单 | 核对真图、标题构建、操控和手感、`F4` 读数以及异常现场采集。纯后端、Schema 和内部重构按其适用自动化门禁验收。 |
+
+<a id="test-flow"></a>
+
+### 三层日常测试流程
+
+**L1 · PR 自动检查**
+
+[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 `movement_manual` 编译手册原稿。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 `yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
+
+**L2 · 本机专项回归**
+
+[自动发现](../../.github/scripts/ignored-tests.ps1)读取 Cargo 产物与 `--list --ignored`，按末级函数名的 `gpu_`、`retail_`、`font_`、`scale_` 分类，使用完整名称精确执行。缺前缀会在 `ci` 报错。字体用 `-IncludeFont` 加测，规模测试放在 `engine-sim` 的 `topology_and_objects` 目标。单例可用 `cargo test --locked -p engine-client --lib gpu_tactical_synthetic_pixels_and_rally_clip -- --ignored --test-threads=1`。已有两组原尺寸截图时，可用 [HUD 像素诊断脚本](../../scripts/diagnostics/compare-hud-pixels.ps1) 单独定位差异。
+
+**L3 · 阶段验收**
+
+在 [M2 scale replay](../../.github/workflows/m2-scale.yml) 选择提交所在分支，或运行 `gh workflow run m2-scale.yml --ref (git branch --show-current) -f suite=standard`。工作流传入 Release 无头程序和空输出目录，按[同一清单](../../.github/scripts/scale-plan.ps1)生成并核对结果。
+
+- `standard` 每平台 20 条 500 帧流。混战和迷雾各覆盖 1、4、8 worker 与观察开关，另在关闭观察时分别对比三种 worker 下的导出规则包，另测对象和子格。两套黄金录像各录制与复验三次，对照录像字节、对象录像和满世界变形末帧。
+- `full` 每平台 34 条流。涉及调度、并行或专项压力时追加 8 条强制串行对照与 `mixed`、`burst`、`status`、`production`、`abilities`、`yielding`。
+- 两档都先核对[版本化 SHA-256](../../.github/baselines/scale-hashes.json) 和黄金夹具，再比较平台间的逐帧文件。仅在可解释的语义或编码变化后同步更新基线。涉及手感的变更还需以下真人手测。
 
 <a id="playtest"></a>
 

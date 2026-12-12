@@ -4,7 +4,7 @@
 
 VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**，服务喜欢红色警戒的 Mod 创作者。Mod 作者通过高级 INI 标签和预设组合玩法，引擎开发者维护 `@Preset` / `PresetCompat`。引擎保留经典格网微操、二进制原版素材解码和外部 CnCNet 薄协议。现有零售外围读取在迁出前冻结。[路线 A](docs/roadmap.md#m6-8a) 计划由独立编译前端转换原版 INI，再由全量离线工具覆盖旧地图等输入。
 
-> [M0–M9 里程碑](docs/roadmap.md#里程碑总览) · [M6-3a 操作结算与类型校验](docs/roadmap.md#m6-3a)
+> [M0–M9 里程碑](docs/roadmap.md#里程碑总览) · [M6-3a 操作结算与类型校验](docs/roadmap.md#m6-3a) · [M6-3b 测试分层](docs/roadmap.md#m6-3b)
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / .vrules V3 / VAMAP V2** · [M6-7b 局内音频](docs/roadmap.md#m6-7b) · [M6-7a 战术光标与集结反馈](docs/roadmap.md#m6-7a) · [M6-6b 画面、HUD 与战斗特效](docs/roadmap.md#m6-6b) · [M6-6a 地表与地图视觉](docs/roadmap.md#m6-6a) · [M6-5g 盟苏基础遭遇战](docs/roadmap.md#m6-5g) · [移动器刻度](docs/manual/03-movement-and-map.md#locomotor-scales) · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
 
@@ -66,12 +66,12 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 
 沙盒脚本默认使用 Release，传 `-Debug` 可切回。真人遭遇战使用 CnCNet `-SPAWN` 入口，`F4` 查看路径与占格，`F9` 保存现场包。 [两分钟手测](docs/manual/01-quickstart.md#cncnet-自选图手测)
 
-### 3. 32 玩家 × 20,000 活实体规模压测
+### 3. 选择回归范围
+
+代码 PR 自动跑双平台 `ci`。本地按变更选择 `gpu` 或 `retail`。32 玩家 × 20,000 实体的规模验收在远端选择开发分支执行，见[三层测试流程](docs/reference/cncnet-and-testing.md#test-flow)。
 
 ```powershell
-cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
-./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-scale-local
-./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-objects-local -Suite objects
+gh workflow run m2-scale.yml --ref (git branch --show-current) -f suite=standard
 ```
 
 ---
@@ -93,6 +93,6 @@ cargo build --release --locked -p engine-client --no-default-features --features
 
 ## 参与贡献与许可
 
-提交 PR 前请遵守 [AGENTS.md](AGENTS.md)：纯 INI 优先与回归测试覆盖、严守单文件 800/1,000 行上限与 8-Crate 无环拓扑、新增/重构 `.rs` 文件保留 `GPL-3.0-only` 文件头、合并前通过 `pwsh -File ./.github/scripts/check.ps1`，严禁提交商业素材或本机绝对路径。
+提交 PR 前请遵守 [AGENTS.md](AGENTS.md)：纯 INI 优先与回归测试覆盖、严守单文件 800/1,000 行上限与 8-Crate 无环拓扑、新增/重构 `.rs` 文件保留 `GPL-3.0-only` 文件头、合并前通过 `pwsh -File ./.github/scripts/test.ps1 -Tier ci`，严禁提交商业素材或本机绝对路径。
 
 - **引擎源码许可**：[`GPL-3.0-only`](LICENSE)（Mod 数据与美术/音频资产归原作者所有）；资产解码上游来源详见 [crates/engine-assets/NOTICE.md](crates/engine-assets/NOTICE.md) 与 [crates/engine-map/NOTICE.md](crates/engine-map/NOTICE.md)。

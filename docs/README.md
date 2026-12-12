@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> [M0–M9 里程碑](roadmap.md#里程碑总览) · [M6-3a 操作结算与类型校验](roadmap.md#m6-3a)
+> [M0–M9 里程碑](roadmap.md#里程碑总览) · [M6-3a 操作结算与类型校验](roadmap.md#m6-3a) · [M6-3b 测试分层](roadmap.md#m6-3b)
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2** · [开发路线图](roadmap.md) · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
@@ -52,6 +52,7 @@
 
 ## 文档维护约定
 
+- [三层测试流程与五档入口](reference/cncnet-and-testing.md#test-flow)涵盖 PR、专项和阶段验收。文档与工作区检查支持 Windows PowerShell 5.1 及 PowerShell 7，统一测试入口使用 PowerShell 7。
 - 在仓库根目录运行 `pwsh -NoProfile -File .github/scripts/check-docs.ps1`。该[离线检查](../.github/scripts/check-docs.ps1)也随 CI 执行，覆盖 Git 已跟踪 Markdown 的相对路径与大小写、标题和显式锚点、源码行号范围、常见本机绝对路径，以及四份主文档与源码格式版本的一致性。新文件先加入 Git。检查跳过外部网址，不验证性能或手测结论。
 - 每篇文档均须严格区分**静态编译通过**、**无头确定性回放 / 规模采样**与**用户窗口手感 / 性能实测**三类证据边界。
 - 严禁将 `LOCAL.md` 中的任何本机绝对路径、反编译地址或受版权保护的零售资产写入受跟踪文件。

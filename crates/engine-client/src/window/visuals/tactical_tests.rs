@@ -311,7 +311,7 @@ fn gpu_tactical_synthetic_pixels_and_rally_clip() {
 
 #[test]
 #[ignore = "requires a GPU adapter and installed retail assets"]
-fn retail_tactical_retail_cursor_and_status_sheet() {
+fn retail_tactical_cursor_and_status_sheet() {
     use engine_schema::{RuleSources, compile_layers};
     let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
     let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
