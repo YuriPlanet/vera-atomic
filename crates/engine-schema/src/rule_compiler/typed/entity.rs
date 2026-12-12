@@ -72,6 +72,7 @@ pub struct EntityDef {
     /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
     pub footprint_surfaces: Option<SurfaceMask>,
     pub blueprint: bool,
+    pub placement: Option<(TagId, u16)>,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
     pub armor: Option<ArmorId>,
@@ -117,6 +118,12 @@ impl EntityDef {
         controllers: &[LocomotorDef],
         statuses: &[StatusDef],
     ) -> Option<&'static str> {
+        if self
+            .placement
+            .is_some_and(|(_, r)| !self.blueprint || !(1..=32).contains(&r))
+        {
+            return Some("Placement requires Blueprint and Range 1..32");
+        }
         if self.max_hp.is_some_and(|hp| hp <= 0) {
             return Some("Vitality.MaxHP must be positive");
         }

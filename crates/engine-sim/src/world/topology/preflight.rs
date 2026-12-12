@@ -121,11 +121,14 @@ impl Sim {
             .preflight_footprint(entity, anchor, &mut work)
             .map_err(|_| E::BudgetExceeded)?
             .ok_or(E::CoordinateOverflow)?;
+        let within = self
+            .placement_reachable(entity, &cells, &mut work)
+            .map_err(|_| E::BudgetExceeded)?;
         let cells: Vec<_> = cells
             .into_iter()
             .map(|cell| BlueprintPreviewCell {
                 cell,
-                available: self.preflight_cell_available(entity, cell),
+                available: within && self.preflight_cell_available(entity, cell),
             })
             .collect();
         let valid = cells.iter().all(|cell| cell.available);
@@ -159,9 +162,10 @@ impl Sim {
         let Some(cells) = self.preflight_footprint(entity, anchor, &mut work)? else {
             return Ok(None);
         };
-        if cells
-            .iter()
-            .all(|&cell| self.preflight_cell_available(entity, cell))
+        if self.placement_reachable(entity, &cells, &mut work)?
+            && cells
+                .iter()
+                .all(|&cell| self.preflight_cell_available(entity, cell))
         {
             Ok(Some(cells))
         } else {
@@ -339,6 +343,9 @@ impl Sim {
         };
         let template = self.entities.templates[entity.slot as usize];
         let blueprint = self.topology_state(entity).blueprint;
+        if blueprint && !self.placement_reachable(entity, &cells, work)? {
+            return Ok(None);
+        }
         let nonexclusive = self.nonexclusive_entity(entity);
         if cells
             .iter()
@@ -360,6 +367,49 @@ impl Sim {
         }
     }
 
+    // Query actual occupied cells, including offsets of non-rectangular providers.
+    fn placement_reachable(
+        &self,
+        entity: SlotHandle,
+        cells: &[CellCoord],
+        work: &mut Work<'_>,
+    ) -> Result<bool> {
+        let i = entity.slot as usize;
+        let Some((tag, range)) =
+            self.rules.templates()[self.entities.templates[i].0 as usize].placement
+        else {
+            return Ok(true);
+        };
+        let Some(&start) = cells.first() else {
+            return Ok(false);
+        };
+        let (mut lo, mut hi) = (start, start);
+        for c in cells {
+            lo.x = lo.x.min(c.x);
+            lo.y = lo.y.min(c.y);
+            hi.x = hi.x.max(c.x);
+            hi.y = hi.y.max(c.y);
+        }
+        let radius = i32::from(range);
+        for y in lo.y.saturating_sub(radius)..=hi.y.saturating_add(radius) {
+            for x in lo.x.saturating_sub(radius)..=hi.x.saturating_add(radius) {
+                work.charge(1)?;
+                if (lo.x..=hi.x).contains(&x) && (lo.y..=hi.y).contains(&y) {
+                    continue;
+                }
+                if let Some(host) = self.movement.occupant(CellCoord { x, y })
+                    && self.is_alive_slot(host)
+                    && self.entities.owners[host.slot as usize] == self.entities.owners[i]
+                    && !self.topology_state(host).blueprint
+                    && self.entities.health.get(host.slot).is_none_or(|hp| *hp > 0)
+                    && self.has_tag_slot(SlotTarget::Entity(host), tag)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
     fn preflight_footprint(
         &self,
         entity: SlotHandle,

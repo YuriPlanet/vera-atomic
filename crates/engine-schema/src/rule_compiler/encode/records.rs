@@ -43,6 +43,11 @@ impl Encode for EntityDef {
         }
         self.footprint_surfaces.encode(out);
         self.blueprint.encode(out);
+        self.placement.is_some().encode(out);
+        if let Some((tag, range)) = self.placement {
+            tag.encode(out);
+            range.encode(out);
+        }
         self.visibility_hidden_tag.encode(out);
         self.visibility_detector_tag.encode(out);
         self.visibility_detector_area.encode(out);

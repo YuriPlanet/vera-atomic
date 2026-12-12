@@ -350,7 +350,7 @@ fn topology_operations_have_explicit_encodings() {
     expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
     expected.extend_from_slice(&[0; 8]);
     expected.extend_from_slice(&[1, 3]); // footprint surface policy presence and mask
-    expected.push(1); // blueprint
+    expected.extend_from_slice(&[1, 0]); // blueprint without placement constraint
     expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
     expected.extend_from_slice(&0i64.to_le_bytes()); // collision height
     expected.push(1); // whole cell

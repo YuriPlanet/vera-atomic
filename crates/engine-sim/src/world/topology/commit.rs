@@ -89,6 +89,9 @@ impl Sim {
         if self.template_air_profile(template).is_some() {
             return;
         }
+        if self.rules.templates()[template.0 as usize].blueprint && placed {
+            self.activate_plan(entity, position);
+        }
         if self.rules.templates()[template.0 as usize].blueprint && !placed {
             self.set_topology_state(
                 entity,
@@ -272,6 +275,16 @@ impl Sim {
         )
     }
 
+    fn activate_plan(&mut self, entity: SlotHandle, position: Position) {
+        let i = entity.slot as usize;
+        self.set_topology_state(entity, TopologyState::default());
+        self.fog_sight(
+            self.entities.owners[i],
+            self.entities.templates[i],
+            position.cell_floor(),
+            true,
+        );
+    }
     pub(crate) fn commit_topology(&mut self, prepared: Vec<PreparedTopology>) {
         for PreparedTopology {
             op,
@@ -327,8 +340,8 @@ impl Sim {
                     self.presentation_teleport(entity);
                 }
                 TopologyOp::Place { .. } => {
-                    self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");
+                    self.activate_plan(entity, pose.position);
                     self.occupy_cells(entity, pose.position, &cells, lease);
                     if self.presentation.is_some() {
                         self.record_presentation(crate::PresentationEvent::BlueprintPlaced {
@@ -341,8 +354,8 @@ impl Sim {
                 TopologyOp::PlaceAt { .. } => {
                     let pose = pose.expect("prepared pose");
                     let moved = self.position_slot(entity) != Some(pose.position);
-                    self.set_topology_state(entity, TopologyState::default());
                     self.commit_spatial_pose(entity, pose);
+                    self.activate_plan(entity, pose.position);
                     self.occupy_cells(entity, pose.position, &cells, lease);
                     if moved {
                         self.presentation_teleport(entity);

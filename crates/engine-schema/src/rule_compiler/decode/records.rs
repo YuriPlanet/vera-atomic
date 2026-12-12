@@ -96,6 +96,11 @@ impl Decode for EntityDef {
         let footprint = Decode::decode(r)?;
         let footprint_surfaces = Decode::decode(r)?;
         let blueprint = Decode::decode(r)?;
+        let placement = if bool::decode(r)? {
+            Some((Decode::decode(r)?, Decode::decode(r)?))
+        } else {
+            None
+        };
         let visibility_hidden_tag = Decode::decode(r)?;
         let visibility_detector_tag = Decode::decode(r)?;
         let visibility_detector_area = Decode::decode(r)?;
@@ -119,6 +124,7 @@ impl Decode for EntityDef {
             footprint,
             footprint_surfaces,
             blueprint,
+            placement,
             visibility_hidden_tag,
             visibility_detector_tag,
             visibility_detector_area,

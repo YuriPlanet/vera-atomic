@@ -58,6 +58,8 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "RouteCycle.SharedCapacity",
             "RouteCycle.MixResources",
             "Blueprint",
+            "Placement.Range",
+            "Placement.ProviderTag",
             "Collider.Height",
             "Container.Capacity",
             "Counters",

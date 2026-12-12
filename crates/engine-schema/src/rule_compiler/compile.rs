@@ -144,6 +144,17 @@ pub fn compile(
                 if blueprint && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
                 }
+                let provider = r.optional::<TagId>("Placement.ProviderTag");
+                let range = r.optional::<u16>("Placement.Range");
+                if provider.is_some() != range.is_some() {
+                    if let Some(f) = s
+                        .fields
+                        .get("Placement.Range")
+                        .or_else(|| s.fields.get("Placement.ProviderTag"))
+                    {
+                        r.report(f, "Placement requires Range and ProviderTag");
+                    }
+                }
                 let route_cycle = route::compile(&mut r);
                 let collision_height = r.optional::<Fixed>("Collider.Height").map_or(0, |v| v.0);
                 if !(0..=(1024_i64 << 32)).contains(&collision_height)
@@ -184,6 +195,7 @@ pub fn compile(
                     footprint,
                     footprint_surfaces,
                     blueprint,
+                    placement: provider.zip(range),
                     tags: r.optional("Tags").unwrap_or_default(),
                     max_hp: r.optional("Vitality.MaxHP"),
                     armor: r.optional("Vitality.Armor"),
