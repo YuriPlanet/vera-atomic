@@ -1,42 +1,45 @@
-# 03 · 移动器、寻路参数、子格、桥梁与向量飞行
+# 移动与寻路
 
-> 适用于 Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3。具体示例的静态编译与运行范围以仓库测试为准。
+[说明书](README.md) · [按键名查找](README.md#索引) · [项目文档](../README.md)
 
-VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
+本页介绍如何改变单位速度、转弯和绕路方式，以及如何设置桥梁、飞行与落地。
 
----
-
-## 1. `[Locomotor:名称]` 地面与瞬移模式
+## 地面移动
 
 <a id="locomotor-scales"></a>
 
-各模式 `Speed` 每点对应每逻辑帧 1/64 格，飞行与弹道的 `MinSpeed` 使用相同刻度。因此 `Speed=6` 为 0.09375 格/帧，`Speed=64` 为 1 格/帧。地面实际单帧推进上限仍为 1 格。非向量模式的 `TurnRate` 使用 `ROT` 刻度，`1` 对应每帧 1/256 圈。各字段均支持小数。
+### 速度和转向
 
-从 Rules V41 迁移时，地面 `Speed` 数值保持不变；瞬移、飞行与弹道的显式 `Speed` 和 `MinSpeed` 乘以 0.64 可保留基准速度。从采用每 100 点对应 1 格/帧的 Rules V40 迁移时，地面速度也乘以 0.64。若旧 `PresetPack` 含这些数值，修改预设 INI 后重新导出。飞行和弹道转向、减速距离与弧线半径的单位保持原样。
+- 在 `[Entity:名称]` 中用 `Locomotor` 指定移动器。不同单位可以使用同一个移动器。
+- `Speed` 每点表示每逻辑帧移动 1/64 格。`Speed=6` 表示每帧移动 0.09375 格。地面单位实际每帧最多移动 1 格。飞行和弹道的 `MinSpeed` 使用相同单位。
+- `TurnRate` 每点表示每逻辑帧转动 1/256 圈。`MoveWhileTurningAngle` 使用角度。下例允许单位在偏角不超过 60 度时边走边转。
+- `SpeedByLand` 设置不同地面的速度倍率。下例在道路上提速 50%，在崎岖地面上减速 25%。
 
-编译后的 `Speed` 至少为一个 Q32.32 最小单位，低于该精度时会报错。地面和瞬移的 `TurnRate` 乘以 256 后向下取整。
+**在 `rules.ini` 中** · 静态编译
 
-### 最小可运行示例
-
+<!-- ini:rules -->
 ```ini
+[Entity:Tank]
+Locomotor=Loco_Tank                ; 移动器名称
+
 [Locomotor:Loco_Tank]
-Mode=Ground
-Speed=6
-TurnRate=5
-MoveWhileTurningAngle=60
-CornerSpeedFactor=0.75
-NavClearance=1
-Surfaces=Ground
-SpeedByLand=Road(1.5),Rough(0.75)
-UphillSpeedFactor=1
-DownhillSpeedFactor=1.2
+Mode=Ground                        ; 移动方式，必填
+Speed=6                            ; 数值，每帧 1/64 格
+TurnRate=5                         ; 数值，每帧 1/256 圈
+MoveWhileTurningAngle=60           ; 整数，度
+CornerSpeedFactor=0.75             ; 转向时的速度倍率
+NavClearance=1                     ; 整数，最小通行宽度
+Surfaces=Ground                    ; 可通行的表面列表
+SpeedByLand=Road(1.5),Rough(0.75)  ; 地形及对应的速度倍率
+UphillSpeedFactor=1                ; 上坡倍率，默认 1
+DownhillSpeedFactor=1.2            ; 下坡倍率，默认 1
 ```
 
-### 地面 / 瞬移字段速查
+### 瞬移与共享子格
 
-每个运动器都要声明 `Mode`。瞬移只判断能否整跳，`MoveSpeed=0` 可暂停，正倍率允许瞬移。`Mode=Teleport` 下显式写入 `Speed` 或 `TurnRate` 将报错，迁移时移除这两个键。
-
-`SubCellSlots=3/5` 要求排他占格、单格且非蓝图，不能配整格弯道。多格实体保持静止。控制器约束同时适用于直接挂载和初始状态覆写。运行中临时挂入不兼容控制器会报告移动诊断，冲突解除后可恢复。自由向量参数可以独立用于冲量，挂作受控飞行时还要满足航点控制要求。
+- `Mode=Teleport` 允许一次到达目标位置。`MoveSpeed=0` 可暂停瞬移，恢复为正值后允许整跳。此模式不能设置 `Speed` 或 `TurnRate`。
+- 要让步兵共用一个地格，请在单位上设置 `SubCellSlots=3` 或 `5`。单位必须占用单格且不能是蓝图，移动器不能启用整格转弯。使用状态更换移动器时也要符合这些要求。
+- 地面移动时，`TurnRate` 乘以 256 后向下取整。小于定点数最小精度的正速度会被拒绝。
 
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -54,16 +57,28 @@ DownhillSpeedFactor=1.2
 | `SlowdownDistance` | 非负 Q32.32 格 | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。制动下限为 30%，最后一步夹紧到终点 |
 | `NavClearance` | `1..255` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |
 
----
+## 寻路设置
 
-## 2. 全局寻路配置 `[Pathfinding]`
+- 在 `[Pathfinding]` 中设置全局寻路行为。初次调整时可以先试下面四个选项。
+- 要让单位绕开对角方向的障碍物，将 `CornerMode` 设为 `Strict`。要让编队尽量保持原有队形，将 `GroupFormation` 设为 `PreserveOffset`。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
+```ini
+[Pathfinding]
+GroupFormation=Gather  ; Gather 或 PreserveOffset
+BlockedGoal=Adjacent   ; Adjacent 或 Fail
+UnreachableGoal=Stop   ; Stop 或 Project
+CornerMode=Loose       ; Loose、TerrainOnly 或 Strict
+```
 
 单例节 `[Pathfinding]` 支持按 INI 层逐键覆盖。拥堵权重以 `OrthogonalStepCost` 为单位加在原步价上。默认正交一步穿过正常移动、堵住或静止的友军时，总代价分别是普通正交步的 1、4、8 倍。
 
 | 键 | 缺省值 | 范围与语义 |
 | :--- | :--- | :--- |
-| `PassageRules` | 规则列表 | 见第 4 节通用动态通行规则表 |
-| `OutsidePlayableTag` | `Tag` 名 | 持有该标签的实体可进入地图可玩边界外的已著地形 |
+| `PassageRules` | 空 | 见[通行规则](#通行规则) |
+| `OutsidePlayableTag` | 无 | 持有该标签的实体可进入地图可玩边界外的已著地形 |
 | `GroupFormation` | `Gather` | `Gather` 向点击位置聚拢，`PreserveOffset` 保留原始编队偏移优先级 |
 | `CloseEnoughRadius` | `3` | `u16`。普通 Move 近目标时，若反复被静止友军挡住，可在后排停稳。`0` 使用一格范围 |
 | `BlockedGoal` | `Adjacent` | `Adjacent`（目标格不可进入时自动落到最近可达邻格） \| `Fail`（直接失败） |
@@ -106,43 +121,50 @@ DownhillSpeedFactor=1.2
 
 ### `yr-sandbox` 驾驶手测
 
-1. 在 `yr-sandbox` 寻路区观察格内紧弯。原宽弧已退役，四处配置均改用 `CellArc`。子格数在 [Entity](02-entities-and-world.md) 声明。
+1. 在 `yr-sandbox` 寻路区观察格内紧弯。用 `CornerArc=CellArc` 开启格内转向。子格数在 [Entity](02-entities-and-world.md) 声明。
 2. 框选数辆地面载具，依次移动到同一个空地点、障碍格和狭窄通道另一侧。观察成员是否各自取得有效落点，以及通道内等待时原命令是否继续执行。
 3. 在弯中停止，再点一侧相邻格。用 `F4` 对照车辆当前位置与目标，观察离开格心的车是否先对准实际行驶方向。再让第二辆车通过刚刚腾出的格。对照场景可使用 `pathfinding-low-strict.ini` 在 `Strict` 下检查侧格限制。默认窗口按每个仿真帧显示车身 `facing`，另开 `-SubframeInterpolation` 可观察渲染侧插值。
 
-### 场景坡面
+## 地形与通行
+
+### 坡面
 
 Atomic `scene.ini` 可用 `[TerrainCell:名称]` 为底图中的现有格指定 `Ramp` 和可选基准 `Height`。坡码 0 表示平地，1 至 20 表示坡面或半层平台。坡边连续性取决于相邻格的边高匹配，覆写逻辑坡码时请选用对应几何的地图素材。下列片段由连续爬坡及回放测试直接加载。 [完整场景原稿](../../crates/engine-client/tests/fixtures/terrain-ramp/scene.ini)
 
+**在 [scene.ini](../../crates/engine-client/tests/fixtures/terrain-ramp/scene.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-client/tests/fixtures/terrain-ramp/scene.ini -->
 ```ini
 [TerrainCell:Slope]
-Cell=1,0
-Ramp=1
-Height=0
+Cell=1,0  ; X,Y
+Ramp=1    ; 坡码，0 至 20
+Height=0  ; 基准高度级
 
 [TerrainCell:Top]
-Cell=2,0
-Height=1
+Cell=2,0  ; X,Y
+Height=1  ; 基准高度级
 ```
 
----
+### 桥梁和隧道
 
-## 3. 桥梁、隧道与表面事务（`SurfaceSpan` / `SurfaceLink`）
+- `SurfaceSpan` 定义一块独立的通行表面。`SurfaceLink` 连接两个位置，方向为 `From` 到 `To`。
+- 双向通行需要分别设置入口和出口。下例在桥的西端设置一对连接。
 
-在基础地形（`SurfaceId=0`）上方用纯 INI 定义单层桥面与单/双向隧道：
+**在 `rules.ini` 中** · 静态编译
 
+<!-- ini:rules -->
 ```ini
 [SurfaceSpan:NorthBridge]
-SurfaceId=7
+SurfaceId=7              ; 整数，0 保留给地面
 From=84,54
 To=90,54
-Height=2
-LandType=Road
+Height=2                 ; 高度级
+LandType=Road            ; 地形类型
 
 [SurfaceLink:WestEntrance]
-From=83,54,0
+From=83,54,0             ; X,Y,表面编号
 To=84,54,7
-EntryDirections=E,NE,SE
+EntryDirections=E,NE,SE  ; 允许进入的方向，默认 Any
 
 [SurfaceLink:WestExit]
 From=84,54,7
@@ -158,19 +180,24 @@ To=83,54,0
 
 向量冲量与 `Flight` 覆写从实体当前表面的实际高度离地，并释放该表面的占位。受控飞行的目标高度相对于当前位置下方启用的支撑面计算；在桥面上起飞和移动不会以底层地面作为桥面高度。下降时按高度穿过表面，选择可用且能取得租约的落点；上层关闭或被占时可继续落到底层。实体位于桥面下方时不会被向上拉到桥面。桥面与底层均被占用时，实体停在接触高度并保留空中状态；惯性运动或返回地面的运动器会继续尝试落地。 [运行时纯 INI 原稿](../../crates/engine-sim/tests/fixtures/vector-surface-bridge.ini)
 
----
+### 威胁规避
 
-## 4. 威胁规避与泛对象通行规则 `PassageRules`
-
-### 威胁规避（默认零开销）
 - 产生威胁：实体模板配 `Threat.Strength` 与 `Threat.Range`。引擎按 4×4 格划分 House 粗粒度威胁图（全员系数为 0 时完全不构建，零额外开销）。
 - 消费威胁：实体设 `ThreatAvoidanceCoefficient=<整数>`，或在 AI `[Order]` 中配 `AvoidThreats=yes` 与 `ThreatAvoidanceCoefficient=<整数>`（覆盖队员设置）。
 
-### 通用动态通行规则 `PassageRules`
+### 通行规则
 
-按顺序匹配首条命中的规则，格式为 `Rule(移动者标签, 占用者标签, 关系, 可见性, 决定)`，用通用原语替代硬编码“闸门/围墙/隐形”分支：
+- `PassageRules` 按从左到右的顺序检查。第一个匹配项决定如何处理占用者。
+- 每条规则依次指定移动者标签、占用者标签、双方关系、可见性和通行方式。
 
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
 ```ini
+[Tag:AlliedGate]
+
+[Tag:WallTag]
+
 [Pathfinding]
 PassageRules=Rule(Any,AlliedGate,Ally,Any,Prospective(1)),Rule(Any,WallTag,Any,Any,Cost(60)),Rule(Any,Any,Enemy,Hidden,Cost(1000))
 ```
@@ -182,63 +209,78 @@ PassageRules=Rule(Any,AlliedGate,Ally,Any,Prospective(1)),Rule(Any,WallTag,Any,A
 | `可见性` | `Any` \| `Visible` \| `Hidden`（按移动者所属 House 观测） |
 | `决定` | `Block`（禁止通过） \| `Cost(n)`（加 `n` 倍正交代价，原有准入不变） \| `Prospective(n)`（搜索期预判可通过，常配合 `OnContact` 开门移除门体后再实际进格） |
 
-碾压可以用同一机制组合：给移动者和目标配置标签，用 `Enemy` 限制阵营；接触事件负责销毁目标。以下原稿由仓库测试直接进行静态编译；对应运行行为由接触回归和 `yr-sandbox` 验证：
+### 接触事件
 
+- 允许寻路时预判某格可以通过，并不会自动移除格内的单位。可用 `OnContact` 指定接触时的行为。
+- 下例只允许带有 `Crusher` 标签的单位碾压带有 `Crushable` 标签的敌人。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
 ```ini
 [Tag:Crusher]
+
 [Tag:Crushable]
+
 [Pathfinding]
 PassageRules=Rule(Crusher,Crushable,Enemy,Any,Prospective(1))
+
 [Locomotor:TankMove]
 Mode=Ground
 Speed=100
+
 [Entity:Tank]
-Tags=Crusher
+Tags=Crusher                             ; 标签列表
 Locomotor=TankMove
-Events=CrushContact
+Events=CrushContact                      ; 事件列表
+
 [Entity:Infantry]
-Tags=Crushable
+Tags=Crushable                           ; 标签列表
+
 [Event:CrushContact]
-Event=OnContact
-Condition=Cond_HasTag(Target,Crushable)
-Effect=Eff_DestroyEntity(Target)
+Event=OnContact                          ; 发生接触时
+Condition=Cond_HasTag(Target,Crushable)  ; 检查被接触者的标签
+Effect=Eff_DestroyEntity(Target)         ; 移除被接触者
 ```
 
 `Prospective` 只允许搜索预判，实际进入仍须在接触事件处理后取得空闲占格；同一移动命令对同一目标只触发一次接触，目标存活时不会反复触发。新移动命令可重试，标签变化影响之后的匹配。可在现有 `yr-sandbox` 中将坦克驶向敌方步兵手测，友方和无 `Crushable` 标签目标不会被此规则碾压。
 
----
+## 飞行与落地
 
-## 5. `[Locomotor]` 自由空间飞行、弹道与三维冲量
+### 飞行时间和离地高度
 
-`Mode=Flight`（受控飞行器）与 `Mode=Ballistic`（抛射体）共用三维向量运动核与共享碰撞预算：
+- `Mode=Flight` 适用于受控飞行，`Mode=Ballistic` 适用于自由运动。
+- `Lifetime` 限制运动持续的逻辑帧数。下例中 `Flight` 不超时，`TimedFlight` 在 15 帧后超时，`Fall` 使用 3,600 帧的默认值。
+- [运行示例](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [缺省值测试](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
 
-以下片段摘自运行时回归的纯 INI 原稿：`Flight` 缺省 `Lifetime` 表示不超时，`TimedFlight` 显式配置 15 帧，`Fall` 缺省 3600 帧。 [完整原稿](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [静态编译与默认值用例](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
+**在 `rules.ini` 中** · 静态编译
 
+<!-- ini:rules -->
 ```ini
 [Locomotor:Flight]
 Mode=Flight
-Speed=32
-PreferredHeight=3
+Speed=32                  ; 数值，每帧 1/64 格
+PreferredHeight=3         ; 相对于支撑面的高度，单位为格
 LiftRate=0.5
-GroundContact=HoverClamp
+GroundContact=HoverClamp  ; 触地方式
 
 [Locomotor:Fall]
 Mode=Ballistic
-Speed=32
+Speed=32                  ; 数值，每帧 1/64 格
 Gravity=0.25
 MaxFallSpeed=0.5
-GroundContact=LandToGrid
+GroundContact=LandToGrid  ; 触地方式
 
 [Locomotor:TimedFlight]
 Mode=Flight
-Speed=32
-PreferredHeight=3
+Speed=32                  ; 数值，每帧 1/64 格
+PreferredHeight=3         ; 相对于支撑面的高度，单位为格
 LiftRate=0.5
-GroundContact=HoverClamp
-Lifetime=15
+GroundContact=HoverClamp  ; 触地方式
+Lifetime=15               ; 正整数，逻辑帧
 ```
 
-### 完整向量运动字段表
+### 飞行与弹道设置
 
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -251,20 +293,27 @@ Lifetime=15
 | `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
 | `FlightTime` | `1..65535` | 省略 | 仅 `InitialAim=Ballistic` 可指定帧数。省略时按距离和正重力求解 |
-| `InitialAim` | `None\|Full\|Horizontal\|Ballistic` | `Full` | 无目标初向、三维、水平或弹道求解。参见[五类运动预设](07-presets-cookbook.md#v1-3-迁移表) |
+| `ArcTimeScale` | 定点数，(0,4] | 1 | 自动弧线的飞行时间倍率，在向上取整前生效。与下项均要求 `InitialAim=Ballistic` 且省略固定帧数 |
+| `LeadFactor` | 定点数，0–1 | 0 | 地面目标在途时按预计飞行时间和当前航向、速度前推一次。非零值不得与追踪并用 |
+| `LaunchPivot` | 定点数，−64 至 64 格 | 0 | 转轴沿发射者车身前向的偏移，独立于 `LaunchOffset` 的瞄准方向 |
+| `MirrorBurst` | 布尔 | no | 同次连射第 2、4 等偶数发翻转横向偏移。新一轮重新开始 |
+| `TerrainStep` | 0–65535 地形级 | 0 | 正数要求 `BlockedByTerrain=yes`。相邻上升达到阈值且高于发射地时检查崖面。其他地面允许弹体低于表面至阈值，0 逐段检查地表 |
+| `InitialAim` | `None\|Full\|Horizontal\|Ballistic` | `Full` | 无目标初向、三维、水平或弹道求解。参见[五类运动预设](07-presets-cookbook.md#运动预设) |
 | `LaunchVelocity` | `Vector3(x,y,z)` | `(0,0,0)` | 叠加的初速向量 |
 | `LaunchOffset` | `Vector3(forward,left,up)`，每轴 `-64..64` 格 | `(0,0,0)` | 仅 `Mode=Ballistic` 的武器抛射体。以瞄准方向为前向，移动出生位置。水平瞄准距离为零时使用发射者朝向 |
 | `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `Flight` 无超时、`Ballistic` 为 `3600` | 水平落点散布半径、运动持续帧数；显式 `Lifetime=0` 报错，到期派发 `OnMotionTimeout` |
 | `BlockedByTerrain` / `BlockedByTags` | `yes\|no` / 最多 8 个 Tag | `no` / 空 | 扫掠沿途地形或实体柱体（依被撞实体 `Collider.Height` 判定）；撞击提前终止派发 `OnReachTarget` |
 
-自动弧线按炮口至落点的三维距离 `d` 估算飞行时间 `sqrt(2d / Gravity)`，向上取整并夹到寿命内，再用实际积分步数解初速度。瞄准使用出生时的目标位置，沿途地形扫掠和命中事件照常执行。炮口、机翼挂架或发射管均可用同一个位置偏移表达。INI 原稿见 [遭遇战炮弹配置](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)，运行验证见 [炮口与地形碰撞回归](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)。
+自动弧线按炮口至落点的三维距离 `d` 估算飞行时间 `sqrt(2d / Gravity) × ArcTimeScale`，向上取整并夹到寿命内，再用实际积分步数解初速度。默认使用出生时的目标位置，启用 `LeadFactor` 时估计一次目标位移，沿途地形扫掠和命中事件照常执行。炮口、机翼挂架或发射管均可用同一个位置偏移表达。INI 原稿见 [遭遇战炮弹配置](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)，运行验证见 [炮口与地形碰撞回归](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)。
 
 ### 冲量与状态覆盖移动器
 
-省略 `GroundContact` 时，编译器仅对 `Mode=Flight` 且 `MinSpeed=0`、`LiftRate>0`、`PreferredHeight>0` 的配置选择 `HoverClamp`，其余选择 `LandToGrid`。显式填写覆盖这一兼容默认值；运行时读取已编译策略。静态编译用例同时覆盖显式值、缺省值与预设绑定。 [原稿](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
+省略 `GroundContact` 时，编译器仅对 `Mode=Flight` 且 `MinSpeed=0`、`LiftRate>0`、`PreferredHeight>0` 的配置选择 `HoverClamp`，其余选择 `LandToGrid`。显式填写覆盖默认值；运行时读取已编译策略。静态编译用例同时覆盖显式值、缺省值与预设绑定。 [原稿](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
 
 - **冲击与抛飞**：`Eff_ApplyImpulse(目标, 原点, x, y, z, 径向量[, 移动器])`。向实体施加三维世界偏移与径向冲量（正推开、负拉近）。
 - **状态覆写移动器**：`[Status:名称]` 配 `OverrideLocomotor=移动器名` 与可选 `OverridePriority=<整数>`（默认 `0`，高优先级胜出；同最高优先级指向不同移动器时暂停推进并报冲突）。地面实体获得 `Flight` 覆写后可自动离地，无须另加冲量；覆写结束后安全降落。原生飞行实体可通过 `Ballistic` 或 `Ground` 覆写下降，`Ground` 落地后可按地面移动器行驶；覆写移除时恢复飞行。没有基础移动器的实体结束临时飞行后也可落地。无地图仿真不接受 `Flight` 状态覆写。 [运行时回归原稿](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [测试](../../crates/engine-sim/tests/vector_override_transitions.rs)
 - **起飞与冲量的先后**：显式冲量进行中获得 `Flight` 覆写时，先完成冲量落地；若状态仍有效，再起飞。固定翼起飞保持起飞朝向并建立配置的最低水平速度；`LiftRate=0` 本身不提供向上的抬升速度。
 - **落地与事件预算**：落地成功派发 `OnLanded`；找不到可用落点时派发一次 `OnLandingBlocked`，本次受阻期间不会每帧重复派发。惯性或返回地面的运动器继续尝试，落点恢复后可落地；受控航点飞行若没有可用抬升则等待配置提供抬升或规则介入。待处理的运动事件根须先于新运动器重新启动；根尚未执行但本帧已熔断时保留到后续帧，已开始执行的根若耗尽派生预算则遵循整桶丢弃规则，不重复执行。 [事件预算回归](../../crates/engine-sim/src/motion/airborne/tests/overrides.rs)
 - **绝对高度标尺**：逻辑 `z` 单位为世界格，**每 1 级地图地形高度 = `13/32` 世界格**（客户端按每格 60×30 像素、每级高 15 像素投影）。
+
+[← 单位、建筑与地图](02-entities-and-world.md) · [说明书目录](README.md) · [战斗与事件 →](04-combat-and-status.md)

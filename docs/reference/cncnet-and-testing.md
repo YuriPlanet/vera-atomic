@@ -1,6 +1,8 @@
 # CnCNet 接入契约与五档测试指南
 
-本篇说明 CnCNet 本地启动、Atomic Pack、真人手测、现场包复现与自动化门禁。
+[文档目录](../README.md) · [安装与配置](#cncnet-客户端配置文件设置) · [测试分层](#test-flow) · [两分钟手测](#playtest) · [复现问题](#bug-bundle) · [规则包](#rule-pack-tests)
+
+本文说明如何从外部启动器进入对局，以及如何分别验证规则、画面和真人操作。
 
 ---
 
@@ -80,7 +82,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 **L1 · PR 自动检查**
 
-[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 `movement_manual` 编译手册原稿。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 750 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
+[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 [movement_manual](../../crates/engine-schema/tests/movement_manual.rs)，编译独立 INI 示例并逐行核对配置节选。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 750 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
 
 **L2 · 本机专项回归**
 
@@ -98,7 +100,17 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 ### 两分钟 `playtest`
 
-按上手指南的固定五步执行，并记录地图、战区、构建哈希和手测结果。`F4` 默认关闭，开启后用青色显示当前路径、绿色显示转弯弧线、黄色标目标格、红色和橙色显示附近已占用或预约的格子。读数用于检查单车转向和多车集结。发现异常用 `F9` 保存现场并附触发步骤。 [两分钟清单](../manual/01-quickstart.md#cncnet-自选图手测)
+先按[启动步骤](../manual/01-quickstart.md#cncnet-自选图手测)进入对局，建议设置 `UnitCount` 至少为 3。记录地图、战区、构建哈希、手测结果和现场包验证情况。
+
+1. 选正版地图开局，核对地形、矿、树、单位与建筑色板，以及窗口标题中的构建 git 短哈希。
+2. 选中单车下达斜向移动，再用连续转向观察 S 弯、起步与停车。
+3. 框选多车，分别点空地和建筑旁集结，观察绕行、队形及是否重叠占格。
+4. 让单位开火，部署基地车并从侧栏建造一辆本阵营可用的坦克。按 `F4` 核对路径、弧线、目标格和局部占格。
+5. 发现异常时立即按 `F9`，记录 HUD 显示的现场包位置，并随反馈提供该目录及触发步骤。 [现场包与无头复现](#bug-bundle)
+
+`F4` 默认关闭。青色表示当前路径，绿色表示转弯弧线，黄色标出目标格，红色和橙色标出附近已占用或预约的格子。
+
+复测地面运动时可使用正版地图 `(2) The Alamo` 和 `GameSpeed=2`。记录窗口标题的构建短哈希与地图战区。用五辆坦克排纵队通过窄道，再让步兵与坦克混编经过同一路段。行进中为一辆车重下相邻格指令，随后让车辆上下坡并观察折角、车体姿态和阴影。需要定位时用 `F4` 查看预约格和路径，发现异常时按 `F9` 保存现场包。
 
 <a id="bug-bundle"></a>
 
@@ -127,7 +139,7 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 
 - `VERA_ASSET_ROOT`：正版 YR 素材绝对目录（用于 `vera-client` 手测及 `-Tier retail`）。
 - `VERA_TEST_ARTIFACT_DIR`：指定 `gpu` / `retail` 离屏截图与日志输出目录（运行 `-Tier ci` 时脚本自动屏蔽此变量以保持纯无头隔离）。
-- `VERA_UPDATE_GOLDEN=1`：显式允许在规则或状态哈希升版时更新黄金录像基准文件。
+- `VERA_UPDATE_GOLDEN=1`：显式允许在规则编码或仿真语义发生变化时更新黄金录像基准文件。
 
 ---
 
@@ -136,7 +148,7 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 仓库维护两份 500 帧黄金回归（`movement-lifecycle` 与 `combat`），常规 CI 会在 Windows 与 Linux 分别用独立进程录制、逐帧校验并验证第 200 帧输入扰动产生分歧：
 
 ```powershell
-# 1. 仅在有明确可解释的规则编码或仿真语义升版时更新基准
+# 1. 仅在有明确可解释的规则编码或仿真语义变化时更新基准
 $env:VERA_UPDATE_GOLDEN = '1'
 cargo test --locked -p engine-client --no-default-features --features app --lib
 Remove-Item Env:VERA_UPDATE_GOLDEN
@@ -145,8 +157,25 @@ Remove-Item Env:VERA_UPDATE_GOLDEN
 cargo test --locked -p engine-client --no-default-features --features app --lib
 ```
 
-本地快速单模块检查命令：
-- 规则与回放回归：`cargo test -p engine-net --locked`
-- 无界面场景回归：`cargo test -p engine-client --no-default-features --features app --lib --locked`
-- 客户端 CLI 与沙盒回归：`cargo test -p engine-client --no-default-features --features app --test scenario_cli --test yr_sandbox --locked`
-- 资产源回归：`cargo test -p engine-assets --test archive_source --locked`
+日常检查从 `pwsh -File ./.github/scripts/test.ps1 -Tier ci` 进入，按[测试分层](#test-flow)补充专项检查。
+
+<a id="rule-pack-tests"></a>
+
+## 规则包验证
+
+[导出规则包](../manual/01-quickstart.md#导出规则包) · [分发预设库](../manual/07-presets-cookbook.md#分发自己的预设库)
+
+[自动回归](../../crates/engine-client/tests/vrules_equivalence.rs)分别从明文库直接挂载 Mod、从磁盘读取 `PresetPack` 再挂载同一 Mod，以及从磁盘直接加载 `RuntimeRules`。两种地图布置各运行 500 帧，逐帧比较完整 `RenderFramePacket` 和 `state_hash`，并比较当前规则（Rules V46 / `.vrules` V3）字节及指纹；用例还断言实体预设的计数器与出生事件、运动器移动、技能开火和伤害表现实际发生。额外的 `--strip-all` 等价路径使用已知数值 ID 启动，验证无符号运行。
+
+测试同时检查包内不含库源路径、注释或私有模板名，完全剥离的包不含规则节名称；作者缺失、越界和类型错误的参数诊断指向 Mod 中对应行。库模板中表达式引用私有生成名称时，使用示例中的 `@Private(...)`；Mod 中需要供外部配置引用的规则节使用 `@PublicBinding=yes` 发布名称。默认 `RuntimeRules` 保留已发布绑定；完全剥离后不再提供这些名称，依赖名称组装场景的入口需要默认模式。另有回归验证内置护盾 `Ensure=yes` 自动生成的 `StatusBar_Blue` 在三路加载后仍可由 `[Meter:StatusBar_Blue]` 绑定并显示实际计数。
+
+规模工具支持向 `mixed-combat-off/on`、`fog-1/4` 和 `m54-{mixed|fog}-{1|4|8}-{off|on}[-serial]` 注入带公开绑定的运行规则包。缩小规模的混战和雾战已比较原始规则与包加载的每帧哈希；32 玩家、20,000 实体的性能和跨平台结果仍按远端规模验收记录。
+
+规模矩阵需要按名称绑定它所用的实体、技能和计数器，`export scale` 仅导出这些绑定，不接受 `--strip-all`；不带绑定的运行规则包无法用于该入口。
+
+仅在远端规模任务中使用以下命令对指定配置导出和回读规则。
+
+```powershell
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export scale m54-mixed-1-off target/m54.vrules
+cargo run -p engine-client --no-default-features --features app --bin vera-headless -- bench m2-scale m54-mixed-1-off target/m54-hashes.txt --rules target/m54.vrules
+```

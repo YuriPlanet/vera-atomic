@@ -71,6 +71,22 @@ impl Sim {
                 TaskSource::Entity => None,
             })
     }
+    /// Current depot of a returning route and whether its mover has reached the dock.
+    pub fn route_delivery(&self, entity: EntityId) -> Option<(EntityId, bool)> {
+        let actor = self.registry.get(entity)?;
+        let task = self.gather.tasks.get(actor.slot as usize)?.as_ref()?;
+        if task.owner != actor || !task.returning {
+            return None;
+        }
+        let depot = task.depot?;
+        if self.owner_slot(depot) != Some(task.house) {
+            return None;
+        }
+        Some((
+            self.registry.id(depot)?,
+            self.position(entity)?.cell_floor() == task.destination?,
+        ))
+    }
     /// Whether an autonomous controller can change a route without discarding cargo work.
     pub fn gather_can_retarget(&self, entity: EntityId) -> bool {
         let Some(owner) = self.registry.get(entity) else {

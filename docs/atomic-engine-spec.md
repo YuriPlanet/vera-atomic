@@ -1,60 +1,57 @@
-# 原子化 INI 驱动 RTS 引擎：架构规格书、工程约束与执行蓝图
+# VERA Atomic 引擎规格
 
-> **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / .vrules V3 / VAMAP V2** · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
+> **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / .vrules V3 / VAMAP V2**
 
-> **项目初心**为服务喜欢红色警戒的 Mod 创作者。引擎用 Atomic 原生 INI 组合玩法，保留干脆的格网微操、只读二进制素材解码和外部 CnCNet 启动链。局内引擎面向 32 玩家与 2 万实体，Mod 作者通过高级 INI 标签和参数创作。
+[文档目录](README.md) · [架构与数据流](reference/architecture.md) · [运行契约](reference/primitive-contracts.md) · [里程碑](roadmap.md) · [INI 说明书](manual/README.md)
 
-架构以当前 Atomic 原生配置、接口和格式为准。历史配置按当前规格迁移，历史产物按其源码提交复验。 [当前版本合同](../AGENTS.md#仿真与确定性)
+本文规定产品范围、模块职责和开发约束。当前实现与计划分别列出。配置示例由说明书维护，测试记录按场景和构建归档。
 
----
+## §1 产品范围与设计原则
 
-## §1 项目定位、基本约定与工程权衡
+### 1.1 产品边界
 
-本引擎定位于**服务喜欢红色警戒的 Mod 创作者的下一代纯 INI 局内创作引擎**（原版红警手感、素材与经典遭遇战是默认起点与试金石，而非逐字还债的复刻清单）。引擎**不追求**在内部数据结构与汇编执行步骤上逐字节复刻 `gamemd.exe`，也**不继承**现有 `vera20k` / `MG_vera20k` 中 `sim/` 与 `app/` 的历史重耦合结构；仅剥离复用只读二进制资产解码层，从零构建干净、高性能、面向 32 玩家槽的新内核。
+1. **面向 INI 作者。** Mod 作者通过纯 INI 定义玩法与表现。每项新增玩法都要有配置入口和可复现的 INI 测试。
+2. **优先组合现有能力。** 例如护盾由计数器、伤害拦截和恢复事件组成。只有现有机制无法表达时，才新增底层原语。
+3. **允许两种使用方式。** 作者可以直接使用底层字段，也可以调用 `@Preset` 或它提供的简写。同一对象上的同一预设只能选用一种入口。多个 Mod 的命名冲突由作者或外部工具处理。
+4. **只负责局内。** 引擎提供窗口客户端、命令行和无头运行器。大厅、房间、选图与战役菜单由外部 CnCNet 客户端提供。目标为最多 32 个玩家槽和 20,000 个存活实体。
 
-### 1.1 四项产品基本约定
+### 1.2 输入与分发
 
-1. **谁是用户（终端零编程边界）**：用户严格分为**引擎开发者**与 **Mod 开发者**。只有引擎开发者编写 Rust 算法；面向 Mod 开发者的所有玩法能力必须通过纯 INI 标签与参数接口暴露，绝不预设 Mod 作者编写任何编程语言源码（在终端编程语言自由度上投入的设计均为无效设计）。
-2. **功能原子化**：拒绝硬编码业务整体模块（例如写死整体护盾类或单独闸门/列车移动支线）；应下沉为通用计数器、伤害拦截改写、状态、动态通行规则与筛选组合，让老系统成为新原语在特定配置下的完整子集。
-3. **多层封装**。底层原语提供可组合的 INI 接口。引擎开发者维护成品 `@Preset` / `PresetCompat`，Mod 作者使用公开的高级标签与参数，可视化构筑工具沿用同一入口。
-4. **交付与纯局内边界**：外部 CnCNet 客户端负责局外大厅、联机房间、选图与战役菜单壳，**本仓库只负责局内引擎与外围启动/传输适配，绝不在引擎内重复造大厅或主菜单 UI**；允许 Mod 混装并可由外部构筑/管理工具提供轻量自动重命名与引用补正，但**任何情况下不将“任意 Mod 混装零冲突”设为引擎目标**。
-
-### 1.2 原生配置与迁移边界
-
-**当前运行时边界**。规则使用 Atomic 原生 INI、编译期 `@Preset` / `PresetCompat` 或 `.vrules`（`PresetPack` 与 `RuntimeRules`）。`engine-schema` 统一解析、展开与校验，`engine-sim` 只接收强类型规则，`engine-client` 读取原生 `visuals.ini`、`audio.ini` 等配置。冻结已有零售外围读取，不新增原版规则、美术或音频 INI 运行时解析。保留二进制素材解码与 CnCNet 薄协议。
-
-**路线 A**。主仓永久保留明文 `skirmish-pack`。[M6-4](roadmap.md#m6-4) 的 [yr-core](manual/07-presets-cookbook.md#yr-core) 在编译期展开，运行时只消费强类型规则。明文、独立挂载预设库、直接加载运行包三路均核对规则字节、公开绑定和逐帧状态。整名由单个参数提供的模板在展开后按实参检查重名，涉及匿名改写的名称仍由打包器预先检查潜在碰撞。
+- **规则。** `engine-schema` 统一读取 Atomic INI、展开预设并校验引用。`engine-sim` 接收强类型规则。主仓保留[遭遇战明文包](../crates/engine-client/scenarios/skirmish-pack/)。[三路回归](reference/cncnet-and-testing.md#rule-pack-tests)对照明文、挂载预设库与直接加载运行规则包。
+- **客户端。** `engine-client` 读取 [YR-Core 视觉库](manual/06-visuals-audio-ui.md#视觉预设)、[阵营布局](manual/interface.md#阵营布局)和[音频](manual/audio.md)。视觉预设、阵营布局与显示时钟不进入规则指纹或仿真状态。窗口通过只读观察获取事件和状态，通过受检命令入口提交操作。
+- **原版输入。** 保留只读二进制素材解码、现有地图外围读取与 CnCNet 启动协议，不增加原版规则、美术或音频 INI 的运行时解析。原版文件中不写入 Atomic 键。
+- **格式。** 正式 Release 前只维护当前配置、接口和格式。语义改变时保留场景和操作序列，重录受影响的基准。历史实测结果按原构建复验。详见[工程约束](../AGENTS.md#仿真与确定性)。
 
 **后续规划**。[M6-8a](roadmap.md#m6-8a) 将以同一库为编译目标，离线转换 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 的盟苏子集，支持常用 Phobos 语法糖与独立 Atomic 补丁层。原版文件中不混写 Atomic 键。[M6-8](roadmap.md#offline-migration) 再扩展到 Ares/Phobos、AI、战区与旧地图内联规则并迁出冻结读取。
 
 - [M6-3a](roadmap.md#m6-3a) 规定队列与施法会话分阶段接管同一操作的时钟与费用。产物通过统一提交事务落位，省略冷却与显式零冷却的计费和连发语义相同。预设数值先按目标类型求值，再检查时序和组件约束。
 - [M6-3b](roadmap.md#m6-3b) 将同版本固定基线、跨 worker 与双平台比对分开校验。执行和比较共用[规模清单](../.github/scripts/scale-plan.ps1)，缺失结果即失败。自动化范围见[测试流程](reference/cncnet-and-testing.md#test-flow)。
-- **当前版本与分工**：Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、编译期 `Calc` 与 7 项常用、21 项进阶寻路配置、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。M6-7a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。[M6-7b](roadmap.md#m6-7b) 已验证多曲目 BGM、声像与距离衰减和按阵营路由 EVA。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
 
-### 1.3 三大统一支柱与务实工程权衡
+### 1.3 对象、技能与运动
 
-- **泛对象化**：建筑、步兵、载具、战机、抛射体、可燃地形、围墙、工具箱与建筑蓝图统一抽象为 `EntityHandle(slot, gen)` 与稀疏组件；实体默认自动持有同名标签（可通过 `[EntityDefaults]` 或个体 `AutoNameTag` 开关配置），不再把行为绑定在旧式注册大类上。[02 · 泛对象与世界](manual/02-entities-and-world.md)
-- **泛技能化**：生产是技能的真子集。超武、武器、工厂生产、部署、维修、变卖与科技研发统一向单条正交 `[Ability:*]` 管线合流；生产特化队列分配和产物放置、出厂，共享技能可用性、费用、充能、暂停、取消、退款和提交，不设独立业务规则或账本。队列可处理仅有 `Effects` 的研发，UI 与技能逻辑彻底解耦。[05 · 泛技能与经济](manual/05-abilities-and-econ.md)
-- **通用向量与格网运动器**：地面格网 A*（固定 `ExpandOnce`，可配正交/对角步长与 `CornerMode`、`Entity.SubCellSlots=1|3|5`、8×8 局部修补、4 worker 只读并行、`SurfaceId` 桥隧、`NavClearance` 净空、4×4 威胁图与泛对象 `PassageRules`）与自由空间 `VectorBody` 质点向量核心（悬停/固定翼/弹道/三维冲量/状态覆写移动器/沿途碰撞与碾压）共同对齐 **15 TPS（1 秒 = 15 帧）** 逻辑基准；客户端以调速与高刷亚帧插值分离视觉流畅度与逻辑时钟。[03 · 移动与寻路](manual/03-movement-and-map.md)
+- **泛对象化**：建筑、步兵、载具、战机、抛射体、可燃地形、围墙、工具箱与建筑蓝图统一抽象为 `EntityHandle(slot, gen)` 与稀疏组件；实体默认自动持有同名标签（可通过 `[EntityDefaults]` 或个体 `AutoNameTag` 开关配置），行为由组件和配置决定。[泛对象与世界](manual/02-entities-and-world.md)
+- **泛技能化**：生产是技能的真子集。超武、武器、工厂生产、部署、维修、变卖与科技研发统一向单条正交 `[Ability:*]` 管线合流；生产特化队列分配和产物放置、出厂，共享技能可用性、费用、充能、暂停、取消、退款和提交，不设独立业务规则或账本。队列可处理仅有 `Effects` 的研发，UI 与技能逻辑彻底解耦。[泛技能与经济](manual/05-abilities-and-econ.md)
+- **通用向量与格网运动器**：地面格网 A*（固定 `ExpandOnce`，可配正交/对角步长与 `CornerMode`、`Entity.SubCellSlots=1|3|5`、8×8 局部修补、4 worker 只读并行、`SurfaceId` 桥隧、`NavClearance` 净空、4×4 威胁图与泛对象 `PassageRules`）与自由空间 `VectorBody` 质点向量核心（悬停/固定翼/弹道/三维冲量/状态覆写移动器/沿途碰撞与碾压）共同对齐 **15 TPS（1 秒 = 15 帧）** 逻辑基准；客户端以调速与高刷亚帧插值分离视觉流畅度与逻辑时钟。[移动与寻路](manual/03-movement-and-map.md)
+
 
 > [!NOTE]
-> **三项不走极端的务实权衡**：
-> 1. **`[Armor]`/`[Warhead]` 是 `Eff_DealDamage` 的倍率表与标识**。V1-1A 将溅射几何和距离衰减收归 `SearchArea`、`ValueExpr` 与效果器组合。状态、截击、按弹头区分死亡动画由效果器、状态与表现提示表达。
+> 以下三项约束决定了实现方式。
+> 1. **`[Armor]`/`[Warhead]` 是 `Eff_DealDamage` 的倍率表与标识**。将溅射几何和距离衰减收归 `SearchArea`、`ValueExpr` 与效果器组合。状态、截击、按弹头区分死亡动画由效果器、状态与表现提示表达。
 > 2. **大面积再生矿石走稀疏瓦片层，单柱资源/树木/工具箱走统一实体**：在 2 万同时存活实体配额下，避免成千上万格矿石挤占 `EntityStore` 热槽位。
-> 3. **角点自由高度网格与立体多层桥留待 V2**。V1/M5 先以通用稀疏 `SurfaceId(u16)` 覆盖单层桥梁，沿用 TMP 素材和冻结中的地图外围读入。
+> 3. **角点自由高度网格与立体多层桥列入长期规划**。当前以通用稀疏 `SurfaceId(u16)` 覆盖单层桥梁，沿用 TMP 素材和冻结中的地图外围读入。
 
 | 决策维度 | 当前基线结论 | 说明与边界 |
 | :--- | :--- | :--- |
 | **V1 玩法兼容范围** | **通用原语底座 + 现代直觉经典遭遇战** | 底层原子原语覆盖 YR 与高频扩展通用能力；遭遇战预设坚持 L3 现代直觉并保留原生寻路/表现对齐选项，不还原 `gamemd` 历史崩溃/内存怪癖；Ares/Phobos 配置由计划中的离线工具批量迁移 |
 | **父子数据链失联策略** | 编译期显式指定 | `DataLink.OnSourceLost` 必须显式指定 `Keep` / `Detach` / `Transfer`（`Transfer` 须配 `TransferFilter`） |
-| **高层封装 INI 语法** | **Atomic 高级标签与显式 `@Preset`** | `PresetCompat` 处理已定义的 Atomic 高级标签别名。历史语法入口以当前 Schema 为界冻结。 |
+| **高层封装 INI 语法** | **Atomic 高级标签与显式 `@Preset`** | `PresetCompat` 处理已定义的 Atomic 高级标签别名。同一宿主不得混用同一预设的两种入口。 |
 | **V1 地形系统边界** | **原版高度/阻挡导入 + 稀疏瓦片 AE + `SurfaceId` 桥梁表面** | 辐射等效果作为稀疏 `TileEffect` 挂在地图格；桥梁/隧道经 `[SurfaceSpan]`/`[SurfaceLink]` 表达；自由角点网格划入 V2 |
 | **现有 CnCNet 客户端接入** | **外围两阶段适配（L1 已就绪、L2 延后）** | 适配器严格隔离在 `engine-client` 与 `engine-net`，`engine-sim` 完全无感知，不与旧 `gamemd.exe` 跨引擎联机 |
-| **Mod 分发与资产保护** | **去符号 `.vrules` + `.vpak` 署名清单与内容指纹，不搞 DRM/插件** | 不承诺防逆向 DRM，永久禁止 `.dll`/Wasm 解密插件（详情见 §2.5） |
+| **Mod 分发与资产保护** | 现有 `.vrules` 支持去除符号，`.vpak` 署名清单与内容指纹列入规划 | 不提供 DRM 或解密插件。详见[启动与分发](#24-cncnet-启动与-mod-分发)。 |
 
 ---
 
-## §2 总体 5 层架构与 8-Crate 单向 DAG 拓扑
+## §2 逻辑分层与模块依赖
 
 ### 2.1 五层逻辑与数据流
 
@@ -115,16 +112,16 @@ flowchart TD
 - **全仓 `GPL-3.0-only`**：全部 8 个工作区 Crate 统一采用 `GPL-3.0-only`；Mod 作者编写与分发的 INI、`.vrules`、`.vpak` 与美术音频数据属于外部数据输入，版权与许可归原作者所有。
 - **4 级复用红线**。二进制素材解码归 `engine-assets` / `engine-map`，旧 `.map` 外围读取在迁出前冻结。渲染数学与深度方案按 `RenderFramePacket` 在 `engine-client` 独立实现。`spawn.ini` / `RA2MD.INI` 与 Tunnel 薄适配隔离在 `engine-client` / `engine-net`。禁止引入旧 `vera20k-core`、`sim/`、`rules/`、`app/` 代码。 [局内表现参考合同](../AGENTS.md)
 
-### 2.4 CnCNet 启动适配与 2.5 Mod 分发安全策略
+### 2.4 CnCNet 启动与 Mod 分发
 
 - **CnCNet 分阶段接入**：L1（本地 `-SPAWN` / `spawn.ini` / `spawnmap.ini` / `RA2MD.INI`）已隔离在 `engine-client/src/app/cncnet/`；L2（同引擎借道房间/Tunnel 联机与 `rules_fingerprint` 握手）延后至单机打磨及 V1 Schema / `.vrules` 完成后接入 `engine-net`；永久保留纯 CLI 与无头测试作为一等入口。[接入契约与五档测试](reference/cncnet-and-testing.md)
 - **去逻辑符号 `.vrules` 与署名 `.vpak` / `.fingerprints`**：M6-2 提供两种 `.vrules` 载荷。`PresetPack` 保留编译所需的预设定义，供宿主展开。`RuntimeRules` 默认剥离源码路径、行号、注释、预设定义与内部逻辑节名。允许的表现、场景和 AI 绑定通过对应规则节的 `@PublicBinding=yes` 显式公开，包括 UI 和 AI 引用的 `Condition`；预设可声明公开共享 Tag/UiSlot。`--strip-all` 完全去符号，适用于无需名称绑定的入口。`SHA-256` 校验容器完整性，不是签名或防逆向保证。后续 `.vpak` 支持现代压缩、包头署名元数据（`SHA-256` + 可选 Ed25519）与离线像素/音频纯内容指纹 `.fingerprints` 抓拆包盗用；**永久禁止 `.dll` 原生插件与 Wasm 资产解密扩展**，严禁对 256 色 SHP/VXL 做破坏调色板与 Remap 的隐写水印。
 
 ---
 
-## §3 10 个核心原子原语与底层设计契约
+## §3 十类原语与设计契约
 
-所有下述原语的完整字段参数见 [INI 说明书（02–06 章）](manual/02-entities-and-world.md)，运行期阶段顺序与预算上界见[原语契约](reference/primitive-contracts.md)。
+各项配置见 [INI 说明书索引](manual/README.md#索引)，运行期阶段顺序与预算上界见[原语契约](reference/primitive-contracts.md)。
 
 | # | 原子原语 | 核心形态 | 能力与契约摘要 |
 | :--- | :--- | :--- | :--- |
@@ -153,10 +150,10 @@ flowchart TD
 
 ---
 
-## §5 12 条工程约束宪章（CI 与评审红线）
+## §5 工程约束
 
 > [!CAUTION]
-> 工程执行以仓库根目录 [AGENTS.md](../AGENTS.md) 为规范最高真相；下表为长期架构红线摘要。
+> 下表概括长期约束。开发与评审流程以 [AGENTS.md](../AGENTS.md) 为准。
 
 | 编号 | 约束名称 | 核心红线 |
 | :--- | :--- | :--- |
@@ -179,7 +176,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    M0["M0–M4c 原语与大一统 ✅"] --> M5["M5-2/P/3/4 寻路/表现/迷雾/性能 ✅"]
+    M0["M0–M4c 规则与通用原语"] --> M5["M5-2/P/3/4 寻路/表现/迷雾/性能"]
     M5 --> M6["M6 单机规则、预设、遭遇战与表现"]
     M6 --> M7["M7 CnCNet L2 与锁步终验"]
     M7 --> M8["M8 分发与作者工具"]

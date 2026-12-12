@@ -12,6 +12,9 @@ pub(super) struct PresentedPanels {
 }
 
 impl WindowSidebar {
+    pub(crate) fn panel_ready(&self, panel: UiPanelId) -> bool {
+        self.sidebar.panel_ready(panel)
+    }
     pub(crate) fn panel_selectable(
         &self,
         panel: &PanelInfo,

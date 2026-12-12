@@ -27,13 +27,14 @@ fn projectile_origin(
     source: SpatialPose,
     target: Position,
     offset: (i64, i64, i64),
-    facing: impl FnOnce() -> u16,
+    pivot: i64,
+    facing: u16,
 ) -> Vector3 {
     let mut origin = vector(source.position, source.z);
     let (forward, left, up) = offset;
     if forward != 0 || left != 0 {
         let basis = if source.position == target {
-            vector_motion::facing_vector(facing())
+            vector_motion::facing_vector(facing)
         } else {
             vector_motion::direction(origin, vector(target, source.z))
         };
@@ -45,6 +46,13 @@ fn projectile_origin(
         };
         origin.x = adjust(origin.x, basis.x, basis.y);
         origin.y = adjust(origin.y, basis.y, -basis.x);
+    }
+
+    if pivot != 0 {
+        let chassis = vector_motion::facing_vector(facing);
+        let shift = |v: i64| ((i128::from(v) * i128::from(pivot)) / (1_i128 << 32)) as i64;
+        origin.x = origin.x.saturating_add(shift(chassis.x));
+        origin.y = origin.y.saturating_add(shift(chassis.y));
     }
     origin.z = origin.z.saturating_add(up);
     origin
@@ -91,7 +99,7 @@ impl Sim {
         let owner = self
             .owner_slot(source)
             .ok_or(StepError::InvalidProjectileSource)?;
-        self.launch_projectile_for_house(source, target, template, firepower, owner)
+        self.launch_projectile_for_house(source, target, template, firepower, owner, 0)
     }
 
     pub(crate) fn launch_projectile_for_house(
@@ -101,6 +109,7 @@ impl Sim {
         template: TemplateId,
         firepower: i64,
         owner: HouseId,
+        burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
         self.spatial_pose_slot(source)
             .ok_or(StepError::InvalidProjectileSource)?;
@@ -109,11 +118,11 @@ impl Sim {
             .ok_or(StepError::InvalidProjectileTarget)?;
         self.launch_projectile_to(
             source,
-            Some(target),
-            target_pose,
+            (Some(target), target_pose),
             template,
             firepower,
             owner,
+            burst_index,
         )
     }
 
@@ -124,26 +133,34 @@ impl Sim {
         template: TemplateId,
         firepower: i64,
         owner: HouseId,
+        burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
         let target_pose = self
             .ground_pose_at_cell(cell)
             .ok_or(StepError::InvalidProjectileTarget)?;
-        self.launch_projectile_to(source, None, target_pose, template, firepower, owner)
+        self.launch_projectile_to(
+            source,
+            (None, target_pose),
+            template,
+            firepower,
+            owner,
+            burst_index,
+        )
     }
 
     fn launch_projectile_to(
         &mut self,
         source: SlotHandle,
-        target: Option<SlotHandle>,
-        target_pose: SpatialPose,
+        (target, target_pose): (Option<SlotHandle>, SpatialPose),
         template: TemplateId,
         firepower: i64,
         owner: HouseId,
+        burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
         let source_pose = self
             .spatial_pose_slot(source)
             .ok_or(StepError::InvalidProjectileSource)?;
-        let target_position = target_pose.position;
+        let mut target_position = target_pose.position;
         let def = self
             .rules
             .templates()
@@ -163,9 +180,42 @@ impl Sim {
         let launch = profile.launch_velocity;
         let homing = profile.homing;
         let profile_id = def.locomotor.expect("validated ballistic locomotor");
-        let origin = projectile_origin(source_pose, target_position, profile.launch_offset, || {
-            self.facing_slot(source).expect("validated source")
-        });
+        let time_scale = profile.arc_time_scale;
+        let mut offset = profile.launch_offset;
+        if profile.mirror_burst && burst_index % 2 == 1 {
+            offset.1 = -offset.1;
+        }
+        let facing = self.facing_slot(source).expect("validated source");
+        let muzzle =
+            |point| projectile_origin(source_pose, point, offset, profile.launch_pivot, facing);
+        let mut origin = muzzle(target_position);
+        if profile.lead_factor > 0
+            && let Some(target) = target
+            && let Some((heading, speed)) = self.ground_travel_estimate(target)
+        {
+            let ticks = vector_motion::ballistic_flight_time(
+                origin,
+                vector(target_position, target_pose.z),
+                params.gravity,
+                profile.lifetime,
+                time_scale,
+            );
+            let advance =
+                ((i128::from(speed) * i128::from(profile.lead_factor)) >> 32) * i128::from(ticks);
+            let dir = vector_motion::facing_vector(heading);
+            let axis = |value: SimFixed, component: i64| {
+                let bits = i128::from(value.to_bits()) + ((advance * i128::from(component)) >> 32);
+                SimFixed::from_bits(bits.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
+            };
+            let predicted = Position {
+                x: axis(target_position.x, dir.x),
+                y: axis(target_position.y, dir.y),
+            };
+            if self.terrain_z(predicted).is_some() {
+                target_position = predicted;
+                origin = muzzle(predicted);
+            }
+        }
         let launch_pose = SpatialPose {
             position: Position {
                 x: SimFixed::from_bits(origin.x),
@@ -203,8 +253,13 @@ impl Sim {
         };
         let goal = vector(aim, aim_z);
         if params.initial_aim == engine_schema::InitialAim::Ballistic && params.flight_time == 0 {
-            params.flight_time =
-                vector_motion::ballistic_flight_time(origin, goal, params.gravity, lifetime);
+            params.flight_time = vector_motion::ballistic_flight_time(
+                origin,
+                goal,
+                params.gravity,
+                lifetime,
+                time_scale,
+            );
         }
         let motion = vector_motion::launch(
             origin,

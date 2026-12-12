@@ -172,6 +172,31 @@ pub(super) fn is_straight(from: CellCoord, to: CellCoord) -> bool {
     (dx == 0 && dy == 0) || dx.abs() > 1 || dy.abs() > 1
 }
 
+impl Sim {
+    /// Extrapolate only committed ground travel. No path search or future orders.
+    pub(crate) fn ground_travel_estimate(&self, entity: SlotHandle) -> Option<(u16, i64)> {
+        let unit = self.movement.units.get(entity.slot)?;
+        if unit.reserved().is_none() && !unit.straight() {
+            return None;
+        }
+        let id = self.effective_ground_locomotor(entity).ok().flatten()?;
+        let loco = &self.rules.locomotors[id.0 as usize];
+        if loco.mode == Some(engine_schema::LocomotorMode::Teleport) {
+            return None;
+        }
+        let factor = self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed);
+        let nominal = (i128::from(loco.speed?) * i128::from(factor)) >> 32;
+        let fraction =
+            if loco.acceleration != 0 || loco.deceleration != 0 || loco.slowdown_distance != 0 {
+                unit.speed_fraction
+            } else {
+                FULL_SPEED
+            };
+        let speed = terrain_speed(nominal, fraction, FULL_SPEED);
+        (speed > 0).then_some((self.facing_slot(entity)?, speed))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::terrain_speed;

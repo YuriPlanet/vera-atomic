@@ -293,6 +293,9 @@ pub struct Node {
     pub children: Vec<NodeId>,
     pub visible_when: Option<NamedId<ConditionId>>,
     pub timer_status: Option<NamedId<StatusId>>,
+    pub transition_ticks: u16,
+    pub pulse_ticks: u16,
+    pub online_frame: Option<u16>,
     pub optional: bool,
     pub widget: Widget,
 }

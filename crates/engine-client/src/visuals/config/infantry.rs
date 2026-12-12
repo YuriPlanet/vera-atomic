@@ -51,6 +51,8 @@ pub const ACTION_NAMES: [&str; 42] = [
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InfantrySequence {
+    pub(crate) idle_interval: u32,
+    pub(crate) prone_ticks: u32,
     pub(crate) actions: [Option<FrameLayout>; 42],
     pub(crate) facing_map: [u8; 32],
 }

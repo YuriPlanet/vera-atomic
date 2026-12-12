@@ -321,6 +321,7 @@ mod tests {
             };
             Group::new(
                 EventContext {
+                    burst_index: 0,
                     event,
                     firepower: None,
                 },
@@ -438,6 +439,7 @@ mod tests {
         sim.sequences.push(
             Group::new(
                 EventContext {
+                    burst_index: 0,
                     event,
                     firepower: None,
                 },

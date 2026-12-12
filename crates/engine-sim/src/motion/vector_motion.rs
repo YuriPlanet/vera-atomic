@@ -183,13 +183,16 @@ pub(crate) fn ballistic_flight_time(
     to: Vector3,
     gravity: i64,
     lifetime: Option<u32>,
+    time_scale: i64,
 ) -> u32 {
     let distance = length([
         i128::from(to.x) - i128::from(from.x),
         i128::from(to.y) - i128::from(from.y),
         i128::from(to.z) - i128::from(from.z),
     ]) as u128;
-    let squared_time = (distance * 2).div_ceil(gravity as u128);
+    // Q32 squared scale keeps the product within u128 even at opposite map extrema.
+    let scale_squared = (time_scale as u128).pow(2) >> 32;
+    let squared_time = (distance * 2 * scale_squared).div_ceil((gravity as u128) << 32);
     let root = squared_time.isqrt();
     (root + u128::from(root * root != squared_time)).clamp(2, u128::from(lifetime.unwrap_or(65535)))
         as u32

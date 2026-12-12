@@ -542,15 +542,21 @@ impl Sim {
                     .caster_house
                     .expect("firing house captured in the event");
                 match write.target {
-                    SlotTarget::Entity(target) => {
-                        self.launch_projectile_for_house(source, target, template, firepower, owner)
-                    }
+                    SlotTarget::Entity(target) => self.launch_projectile_for_house(
+                        source,
+                        target,
+                        template,
+                        firepower,
+                        owner,
+                        context.burst_index,
+                    ),
                     SlotTarget::Global => self.launch_projectile_at_cell(
                         source,
                         event.target_cell.expect("validated ground target"),
                         template,
                         firepower,
                         owner,
+                        context.burst_index,
                     ),
                     _ => unreachable!("validated projectile target"),
                 }

@@ -238,7 +238,11 @@ impl Sim {
                     contacts.map_err(|()| (origin, DiagnosticKind::TopologyWorkLimit))?;
             }
             self.commit_operation::<TRACE>(super::operation::OperationBucket {
-                context: EventContext { event, firepower },
+                context: EventContext {
+                    burst_index: request.burst_index,
+                    event,
+                    firepower,
+                },
                 writes: &mut writes,
                 lanes,
                 queue: &mut queue,

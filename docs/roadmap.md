@@ -2,9 +2,11 @@
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / .vrules V3 / VAMAP V2** · 更新于 2026 年 12 月 12 日。
 
-阶段迁移按当前格式集中收口。复验旧版规则包、地图快照或回放时使用其生成时的构建。[当前版本合同](../AGENTS.md#仿真与确定性)
+[文档目录](README.md) · [架构规格](atomic-engine-spec.md) · [INI 说明书](manual/README.md) · [测试流程](reference/cncnet-and-testing.md#test-flow)
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`export`、`bench`、`spawn` 命令。无头和离屏门禁验证逻辑与渲染输出，真人窗口手感、设备音频和实机表现列入[CnCNet 手测](manual/01-quickstart.md#cncnet-自选图手测)。
+当前工作集中在 M6。已接入的遭遇战功能见[规则参数对照](reference/skirmish-pack-yr-parity.md)和[表现验证](reference/skirmish-pack-visual-audit.md)。待办见[遭遇战](#m6-5h)、[战场动画](#client-feedback)、[操作反馈](#m6-7c)与[离线编译](#m6-8a)。正式 Release 前只维护当前格式。旧测试结果集中在[验收归档](archive/release-history.md)。
+
+无头回放验证逻辑与确定性，离屏测试验证渲染输出。窗口手感、设备音频与实机表现按 [CnCNet 手测清单](reference/cncnet-and-testing.md#playtest)验证。
 
 ## 里程碑总览
 
@@ -23,7 +25,7 @@ M 编号表示交付范围，子编号用于追踪同一范围内的工作。原
 | [M8](#m8) | 打包、签名和作者工具（原 M6 分发） | 延后 |
 | [M9](#m9) | 地形、立体地图和战役（原 V2 远景） | 长期规划 |
 
-当前进展见 [M6-4 遭遇战预设库与等价门禁](#m6-4)。历史格式、性能数据及 PR 详见[版本归档](archive/release-history.md)。
+各阶段的数字是对应提交的读数。当前基准见[回放清单](../.github/baselines/scale-hashes.json)，历史实测见[验收归档](archive/release-history.md)。
 
 <a id="m0"></a>
 
@@ -64,7 +66,7 @@ M 编号表示交付范围，子编号用于追踪同一范围内的工作。原
 - [x] **C. 可选增量项**：4×4 惰性威胁图（`ThreatAvoidanceCoefficient=0` 时零分配跳过）与 AI 小队 `AvoidThreats`；泛对象动态通行规则表 `PassageRules`（零硬编码兵种分支，支持 `Cost`/`Block`/`Prospective` 与 `OnContact` 开门）；`OutsidePlayableTag` 外域移动；请求内局部走廊摘链 `CorridorRetry` 与 worker 私有表前车轨迹加权 `FollowingTrailMultiplier`。
 - [x] **M5-2 搜索底座**：保留直线 probe、8×8 局部修补、每搜索代价缓存、4 worker 只读并行与槽序仲裁、编队二部图和 100,000 搜索预算。S3-0 增加可选的整数距离估算与方向状态。
 
-### M5-P 贴近 YR 表现层对齐（纯表现层，零格式升版）
+### M5-P 贴近 YR 表现层对齐
 > **架构红线**：本专题所有改动限制在 `engine-client`（必要时在 `engine-render-proto` 补充只读表现提示字段），**严禁污染 `engine-sim` 状态或改变 `state_hash` / 录像格式**；玩法伤害、状态和死亡判定仍严格由仿真原语驱动。
 > **配置入口**：P1–P4 使用 Atomic 原生严格 `visuals.ini` / `audio.ini`。素材发现、动作序列和动画均由作者显式声明。原版规则、美术、音频、AI、战区 INI 与旧地图内联规则由外部离线批处理工具迁移。既有零售外围读取在迁出前冻结。 [迁移计划](#offline-migration)
 > **已核确认**：`BUILDNGZ.SHA` 的非零像素 `wrapping_sub(65)` 与 8 位无符号加 `+191` 完全等价，建筑深度基线已对齐（仅补充核对地基宽 > 7 时忽略 `ZShape` 的边界）；**不复刻** 2×2 粗像素 VXL 深度、256×256 单字节索引离屏面、8 位查表伪半透明、内存不足清空全部缓存与软件环形 `A-buffer`。
@@ -91,7 +93,7 @@ M 编号表示交付范围，子编号用于追踪同一范围内的工作。原
   - `yr-sandbox` 以固定相机、朝向和光照做像素对照，记录 20,000 实体同屏的实际准入、绘制批次和离屏耗时。两份 500 帧黄金回放保持一致。 [对照路径及离屏实测](archive/shp-vxl-render-comparison.md#m5-p4-实施前核对)
 
 ### M5-3 32 玩家战争迷雾与雷达权限
-- [x] **M5-3A**。每格维护 32 位探索和实时视野位图，使用引用计数增量更新。规则提供 `[FogOfWar]`、`Vision.Radius`、限时揭幕、重盖和房主雷达条件。按观察方过滤快照与瞬态提示。 [原生规则入口](manual/02-entities-and-world.md#5-战争迷雾和雷达条件)
+- [x] **M5-3A**。每格维护 32 位探索和实时视野位图，使用引用计数增量更新。规则提供 `[FogOfWar]`、`Vision.Radius`、限时揭幕、重盖和房主雷达条件。按观察方过滤快照与瞬态提示。 [原生规则入口](manual/02-entities-and-world.md#战争迷雾和雷达条件)
 - [x] **M5-3B**。观察方格网接入 GPU 黑幕、迷雾边缘和单位渐隐，支持可选的 `SHROUD.SHP` / `FOG.SHP` 遮罩。客户端保存静态建筑残影，在线小地图按格显示，雷达休眠时停止实时标记和交互。延续 V36 / V47 / V47。 [沙盒演示与视觉字段](manual/06-visuals-audio-ui.md#战争迷雾建筑残影与雷达)
 - 本机 RTX 5060 / Vulkan 在 1920×1080 离屏提交 20,000 个完全入镜的实例。雾图稳定时 P50/P95 为 6.440 / 7.676 ms，每帧重传雾图时为 5.852 / 7.391 ms。 [场景、测量方法和边界](archive/shp-vxl-render-comparison.md#m5-3b-离屏像素与规模验收)
 
@@ -128,21 +130,9 @@ M 编号表示交付范围，子编号用于追踪同一范围内的工作。原
 
 ### M6-3 · 原语去重与寻路分级（原 V1-3）
 
-实体独立声明子格，队列仅由工位数决定并发。五类弹道使用编译期预设，裸键和显式调用共用校验。寻路保留 7 项常用与 21 项高级配置。宽弧主动退役，沙盒四处切换格内弧，转弯轨迹允许变化。[迁移表](manual/07-presets-cookbook.md#v1-3-迁移表) · [寻路参考](manual/03-movement-and-map.md#进阶寻路参数)
+子格数由实体声明，队列的并发数由工位决定。五类[运动预设](manual/07-presets-cookbook.md#运动预设)的简写与显式调用共用校验。[寻路](manual/03-movement-and-map.md#寻路设置)保留 7 项常用与 21 项进阶配置。
 
-**V59 本地回放**。Windows Release 的 `movement-lifecycle` 与 `combat` 各 500 帧，1、4、8 worker 录制文件分别逐字节一致，末帧为 `fd4e725ae6bec9cc` 与 `e818c97e360f4529`。M5-4 混战与迷雾单 worker 末帧分别为 `9bddae4ccd8c84d9` 和 `5d4b15b1c3057114`。双平台完整流按 [规模工作流](../.github/workflows/m2-scale.yml) 校验。
-
-**32 玩家、20,000 实体、500 帧混战**。同机 Release 使用 `mixed-combat-off`，按 ABC、BCA、CAB 各跑一轮。A 为 `a58853fa` 原始配置，B 使用同一代码和目标搜索策略，C 为迁移配置。该夹具原本启用余量结转，无宽弧配置。各版本内部三次哈希流完全相同。
-
-| 组 | 取出候选 | 实际展开 | 格代价检查 | 平面预算耗尽 | 抵达率 | 末段停滞 | 步进 P95 中位数 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | 5,666,932 | 5,652,419 | 46,491,766 | 1,391 | 97.19% | 79 | 8.569 ms |
-| B | 5,670,037 | 4,680,638 | 38,626,486 | 1,123 | 97.74% | 65 | 7.949 ms |
-| C | 5,670,037 | 4,680,638 | 38,626,486 | 1,123 | 97.74% | 65 | 8.033 ms |
-
-B 至 C 的 P95 增幅为 1.06%。展开数、平面搜索预算耗尽和移动状态使用独立观测构建计数，不计入耗时。抵达率按 4,160 个地面单位中至少一次抵达的比例计算。末段停滞指末帧仍未就绪且连续至少 60 帧位置不变，可能包含等待让路，不能据此断定永久卡死。
-
-跨版本对照仅在观测构建中统一哈希域并排除规则指纹。两套黄金场景的状态投影 A/B/C 各 500 帧一致。混战 A 与 B 从首帧起分化，B 与 C 逐帧一致。正式录像仍包含规则指纹。用户确认 Release 客户端（SHA-256 前缀 `B1ACBF54`）在 CnCNet `-SPAWN`《The Alamo》（URBAN）盟苏两局手测未发现异常，范围包括步兵共享、炮弹、生产并发和跟驰。
+[寻路和运动实测](archive/release-history.md#m6-3-寻路与运动)记录三组搜索代价、抵达率、耗时和回放差异。
 
 **独立五子格规模夹具**。25 列满排时，默认让格会在回收命令发出前移走接替者。仅此夹具显式指定 `IdleAllyCost=100`，使穿越闲置友军的代价高于绕开队形。Windows Release 在 32 玩家、20,000 实体、500 帧下验证 32 次原槽回收、64 个受令单位移动与其余单位原位不动。保留小队回归并补充满排用例。遭遇战包与引擎默认值保持不变。
 
@@ -152,14 +142,13 @@ B 至 C 的 P95 增幅为 1.06%。展开数、平面搜索预算耗尽和移动�
 
 - **技能执行**。所有队列订单在工时完成后挂载同一种施法会话。产物和效果可以组合提交。订单保留工位，后续连发由会话独占计时。免费与收费的瞬发攻击、序列效果共用有效写入判定，空效果不会触发冷却。工位等待、出厂受阻和本帧预算耗尽分别处理，未获检查预算的操作保留原排序。按次计费、缺钱唤醒、暂停和取消覆盖 [纯 INI 回归](../crates/engine-sim/tests/production/burst_lifecycle.rs)。
 - **规则边界**。目标类型决定预设默认值是否相等。字面量、`Calc` 与二进制规则共用时序及费用约束。共享槽位要求排他占格，模板和初始状态统一验证控制器，运行中出现不兼容覆写时暂停并报告。瞬移拒绝无效速度和转向键。详见[预设手册](manual/07-presets-cookbook.md)、[移动手册](manual/03-movement-and-map.md)与[技能手册](manual/05-abilities-and-econ.md)。
-- **格式与范围**。操作阶段、计费状态的哈希与执行语义有变，State Hash / Replay 升至 V60。Rules V46、`.vrules` V3 和 VAMAP V2 的布局保持不变。Windows 本地重录两套 500 帧黄金流，`movement-lifecycle` 末帧为 `210154595e78d10a`，`combat` 为 `ad1897d881531c8a`。上节 V59 的规模实测仅作历史对照。
-- **本地验证**。Windows Release 的两份录像均已逐帧回放，1、4、8 worker 生成的同场景文件逐字节相同。混战与迷雾规模场景在关闭观察时各运行 500 帧，三种 worker 数的同场景哈希流一致。生产与技能场景各跑完 500 帧。V60 双平台全量规模校验与真人手测另行验收。
+- 同场景多线程录像与操作结算结果见[阶段验收](archive/release-history.md#m6-3a-操作结算)。
 
 <a id="m6-3b"></a>
 
 ### M6-3b · 自动化测试分层与规模回归
 
-- 沿用 M6-3a 的 V60 回放与哈希，全部格式保持不变。PR 保留 Windows、Linux 两项检查，按差异选择文档、手册原稿或完整门禁，Rust 作业启用构建缓存。
+- PR 保留 Windows、Linux 两项检查，按差异选择文档、手册原稿或完整门禁，Rust 作业启用构建缓存。
 - Windows 本地通过 52 项离屏、1 项字体与 29 项零售测试，含战术光标和集结点像素回归。CI 枚举所有忽略测试，未归类即失败。
 - [远端规模验收](reference/cncnet-and-testing.md#test-flow)分为常规和完整两档。两档都校验固定指纹、逐帧流和录像，完整档加测串行对照及细分压力场景。实际结果以对应提交的运行记录为准，历史规模耗时仅适用于当时场景。
 
@@ -223,7 +212,7 @@ B 至 C 的 P95 增幅为 1.06%。展开数、平面搜索预算耗尽和移动�
 
 #### M6-5i · 二期内核深化候选
 
-以下为与 `vera20k` 对照后待评估的差距。按实际依赖合批，是否升版取决于编码或语义变化。
+以下为与 `vera20k` 对照后待评估的差距。按实际依赖合批，正式版前直接更新当前格式和受影响的测试基准。
 
 - **寻路与行驶**。评估 `subcell_motion::loose_step` 的集群放宽与非零表面、`scatter_chain` 和 `pre_scatter_contacts` 跨表面让格、70% 进度中途切弧、三级层次 Zone 与增量剪边重搜。真实地图另验双层桥、断桥、隧道、海军贴岸与矿车倒车入场。
 - **Schema 重叠**。评估 `Eff_SetModifier` 与 `Status.Modifiers` 的双账本、三套定时与周期机制、`Cond_Counter*` 与 `Cond_Value*`、`CellPlacement` 与 `CellQuery`。对 `[Pathfinding]` 的 21 项进阶参数逐项判断是否可内化，当前继续保留。
@@ -253,20 +242,23 @@ B 至 C 的 P95 增幅为 1.06%。展开数、平面搜索预算耗尽和移动�
 - HUD 和世界 SHP 共用色板解码。HUD 像素对比按原始截图 RGB 统计，分别报告完全相同、最大通道差不超过 4 与至少为 16 的占比。
 - `src/render/electric_bolt.rs` 及 `src/app/presentation/electric_bolts.rs` 提供多股折线和寿命；`src/render/laser.rs` 及 `src/app/presentation/lasers.rs` 提供光芯、外晕和分段淡出；`src/render/radiation_beam.rs` 及 `src/app/presentation/radiation_beams.rs` 提供波束的分段与衰减。Atomic 的染色仅投射到客户端地表，不参与辐射伤害。
 - `src/render/terrain_ion_blast.rs` 提供战术区调色，`src/app/presentation/screen_shake.rs`、`src/app/presentation/combat_lights.rs`、`src/app/presentation/line_trails.rs` 提供相机偏移、短时光源、轨迹与退出清理。Atomic 接入规则已输出的表现事件，特效参数和绑定由原生 `visuals.ini` 声明。
-- 基地车展开在 `Eff_TransformEntity` 中声明 `Offset=-1,-1`，收车声明反向偏移。地面占格事务统一校验偏移后的格点和足迹。建筑源图保持原锚点，展开表现由成功提交的变形事件起播。规则、状态哈希与录像集中升为 V43、V56、V56，规则包和地图容器仍为 V2。 [实体变形](manual/02-entities-and-world.md)
+- 基地车展开在 `Eff_TransformEntity` 中声明 `Offset=-1,-1`，收车声明反向偏移。地面占格事务统一校验偏移后的格点和足迹。建筑源图保持原锚点，展开表现由成功提交的变形事件起播。 [实体变形](manual/02-entities-and-world.md)
 - PR #117 新增纯 INI `PendingBlueprint=Show|Hide`（默认 `Show`，`skirmish-pack` 全部 16 个可建建筑设 `Hide`），隐藏待放蓝图本体/选区/小地图/血条/敌方快照，并在放置模式下在光标处渲染绕过黑幕涂黑（`ignore_fog`）的 0.5 透明度预览。 [视觉配置](manual/06-visuals-audio-ui.md)
-- Windows 无头本地验收录制并验证两套各 500 帧的 V56 黄金录像，1、4、8 worker 的录像字节一致，移动与战斗末帧分别为 `c8bc54df69e0bf9c` 与 `8acf42d86207ac8f`。V56 的 32 玩家、20,000 实体、500 帧混战和迷雾样本末帧分别为 `ceaef9667103b270` 与 `d5dab4769a006c21`。
+- [当时的本地回放与规模读数](archive/release-history.md#基地车与建筑预览)。
 - 对照 `src/render/native_z.rs`、`src/render/zsprite_shader.wgsl` 和 `src/render/foot_depth.rs` 的底边行梯度、附着基准与低处崖脚条件。Atomic 将移动精灵的局部深度与体素内部光栅化分开，世界绘制与点选共用深度顺序。 [地形遮挡配置](manual/06-visuals-audio-ui.md#移动精灵与地形遮挡)
 - 零售离屏验收覆盖 HTNK 与 AMCV 在坡底、坡中、坡顶和接缝的完整轮廓，高崖与建筑对 HTNK 的遮挡，以及两种矿石共 48 组单位与生长阶段组合的遮挡与拾取顺序。
 
 <a id="client-feedback"></a>
 
-#### M6-6c · SHP 战斗与建筑动画（原 S3-3，待实施）
+#### M6-6c · SHP 战斗与建筑动画（进行中）
 
-本项与 [M6-7c](#m6-7c) 均限定为纯客户端与表现配置，复用既有只读观察，不改仿真，格式零升版，回放逐帧一致。下列素材名为待核对的接入目标。
+本项与 [M6-7c](#m6-7c) 使用已有只读观察。下列未勾选项目为待核对的目标素材和行为。
+
+- [x] 通过 [YR-Core](manual/06-visuals-audio-ui.md#视觉预设) 共享步兵、工程师、部署、载具、建筑与战机外观。已接入苏军雷达正常及受损影帧、工厂生产提示、矿场交货灯光、步兵动作、受损烟雾与按弹头选择的死亡序列。战机仅验证预设编译。
+- [x] 迷雾遮罩按八邻域组合选择边缘，完整菱形修补上沿漏亮。验证范围见[表现对照](reference/skirmish-pack-visual-audit.md)。
 
 - [ ] 按弹头选择独立步兵死亡 SHP（如 `ELECTRO`、`FLAMEGUY`）。建筑黄血与红血按损伤阶段配置 `FIRE1`、`FIRE2`、`FIRE3` 火焰，维修时在顶部显示 `wrench.shp`。
-- [ ] 将遭遇战包 16 种建筑当前的体素碎片近似替换为零售 `MetallicDebris`（`DBRIS*`）。变卖时逆播 `*MK`，补齐苏军建造厂生产动作 `NACNST_B`。
+- [ ] 将遭遇战包 16 种建筑当前的体素碎片近似替换为零售 `MetallicDebris`（`DBRIS*`）。变卖时逆播 `*MK`，核对各战区建造厂生产动作和受损变体。
 - [ ] 增加通用飞行弹体 SHP 烟雾尾迹原语，保留 [`IFVMissile` 现有 `D8D8FF` 线性拖尾](../crates/engine-client/scenarios/skirmish-pack/visuals.ini)。
 
 ### M6-7 · 局内操控反馈与音频
@@ -276,7 +268,7 @@ B 至 C 的 P95 增幅为 1.06%。展开数、平面搜索预算耗尽和移动�
 
 #### M6-7a · 战术光标与集结反馈（原 S3-2a）
 
-本批客户端改动沿用炮弹修复后的 Rules V45、State Hash V58、Replay V58、`.vrules` V2、VAMAP V2。未增加仿真字段。配置见[战术光标、军衔、载荷与集结点](manual/06-visuals-audio-ui.md#战术光标军衔载荷与集结点)。
+配置见[战术光标、军衔、载荷与集结点](manual/06-visuals-audio-ui.md#战术光标军衔载荷与集结点)。
 
 只读核对 `vera-mod-base` 的 `2b49b6823`，范围如下。
 
@@ -293,27 +285,28 @@ Windows 本地通过六战区规则绑定精简往返、正版素材解码、合
 
 #### M6-7b · 局内音频（原 S3-2b）
 
-沿用 Rules V45、State Hash V58、Replay V58、`.vrules` V2 和 VAMAP V2。只读核对 `vera-mod-base` 的 `2b49b6823`，范围如下。
+只读核对 `vera-mod-base` 的 `2b49b6823`，范围如下。
 
 - `src/app/audio_runtime.rs` 调度音乐和语音。`src/audio/theme.rs` 选择后续曲目，`src/audio/music.rs` 处理播放结束、暂停和音量。Atomic 在现有音频回调中按采样位置顺序换曲。
 - `src/app/presentation/building_anim.rs` 到 `src/audio/sfx.rs` 的监听器按水平偏移和视口外距离计算声像与增益。`src/audio/arbiter.rs` 与 `src/audio/sfx/playback.rs` 用于核对请求仲裁和播放。Atomic 在并发与冷却判断前过滤超距请求。
 - `src/app/loading/transitions.rs`、`src/app/match_runtime/restore.rs` 绑定观察方上下文，`src/audio/vox.rs` 与 `src/rules/sound_ini.rs` 选择语音列。Atomic 直接按观察方 Side 查询原生事件覆写。
 
-本地验收覆盖曲目衔接、暂停恢复、声像与裁切、设置滑块、阵营及模板回退、无声卡降级和正版档案解码。六战区绑定精简往返通过，两套 500 帧黄金录像在 1、4、8 个 worker 下分别与 V58 基线逐字节一致。2026 年 12 月 12 日，用户确认使用 Release 客户端（SHA-256 前缀 `99A3B3BD`）在 CnCNet `-SPAWN` 的《The Alamo》（URBAN）完成盟苏各两分钟手测，并确认首曲结束后自动换曲。未收到异常 F9 现场包。[配置说明](manual/06-visuals-audio-ui.md#播放列表视口声像与阵营播报) · [素材核对表](reference/skirmish-pack-yr-parity.md#s3-2b-音乐和阵营播报)
+本地验收覆盖曲目衔接、暂停恢复、声像与裁切、设置滑块、阵营及模板回退、无声卡降级和正版档案解码。六战区绑定精简往返通过，两套 500 帧黄金录像在 1、4、8 个 worker 下分别与 V58 基线逐字节一致。2026 年 12 月 12 日，用户确认使用 Release 客户端（SHA-256 前缀 `99A3B3BD`）在 CnCNet `-SPAWN` 的《The Alamo》（URBAN）完成盟苏各两分钟手测，并确认首曲结束后自动换曲。未收到异常 F9 现场包。[配置说明](manual/audio.md#播放列表) · [素材核对表](reference/skirmish-pack-yr-parity.md#s3-2b-音乐和阵营播报)
 
 <a id="m6-7c"></a>
 
-#### M6-7c · 指令、选中与 HUD 反馈（原 S3-3，待实施）
+#### M6-7c · 指令、选中与 HUD 反馈（原 S3-3，进行中）
 
 沿用 [M6-6c 的纯客户端边界](#client-feedback)。只读展示现有指令与可见信息，不新增仿真状态或变更格式。
 
 - [ ] `TargetLine` 确认移动用绿线，攻击用红线，按住 Shift 连续下令时绘制路径点折线。选框角显示编队号 `1`–`9`，避让军衔与矿货 Pip。
 - [ ] 悬停名称提示须先通过观察方迷雾可见性检查，隐藏的待放蓝图不显示名称或提示。
-- [ ] 左上角增加有界战术消息队列，资金牌平滑滚数（Credits Ticker），建筑竣工待放时在 Cameo 显示 `READY`。在已有矿车载荷格之外补齐载客与弹药 Pip。
+- [x] 阵营布局与子阵营覆盖、资金滚数、分段电力过渡与缺电提示、雷达开合、待放蓝图标签闪烁。Cameo 沿用已有 `READY`。见[表现验证](reference/skirmish-pack-visual-audit.md)。
+- [ ] 左上角增加有界战术消息队列。在已有矿车载荷格之外补齐载客与弹药 Pip。
 
 #### M6-7d · 依赖仿真或地图底座的高阶表现（独立评估）
 
-以下候选需先确认状态、事件或地图数据是否足够，不纳入 M6-6c / M6-7c 的零升版交付范围。
+以下候选需先确认状态、事件或地图数据是否足够，不纳入 M6-6c / M6-7c 的交付范围。
 
 - 战斗与运动依赖包括独立炮塔朝向 `turret_facing`、光棱塔支援折射 `PrismSupport`、`DelayedFireDelay` 蓄能前摇、特种状态视觉、炮弹散布与飞机倾转。
 - 地图与资源依赖包括矿石动态生长过渡、水面像素闪光、船只水花、宝石闪光、双层桥梁与隧道遮罩。
@@ -346,7 +339,3 @@ Windows 本地通过六战区规则绑定精简往返、正版素材解码、合
 ## M9 · 长期演进（原 V2）
 
 - [ ] 实现自由角点高度网格（彻底铲除预制斜坡）、立体多层桥梁地图与寻路、原版战役 `TEvent`/`TAction` 触发器迁移，以及可选的隔离极客扩展口（保持纯 INI 终端零编程生态主线）。
-
-## 附录 · M6-3 迁移前基线
-
-- **历史 V58 黄金与规模基线**。Windows 本地录制并校验两套 500 帧黄金录像，1、4、8 个 worker 的文件逐字节一致。`movement-lifecycle` 末帧为 `2df25d025e85d901`，`combat` 末帧为 `b86768806be14d5d`。本地 32 玩家、20,000 实体、500 帧单 worker 规模样本中，混战末帧为 `7070578f597abd78`，迷雾末帧为 `3fc1aab42320c98f`。V58 跨平台规模校验待运行。[五档测试指南](reference/cncnet-and-testing.md)

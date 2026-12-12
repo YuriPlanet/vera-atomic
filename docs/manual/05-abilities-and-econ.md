@@ -1,33 +1,40 @@
-# 05 · 泛技能、生产队列、经济采集与遭遇战 AI
+# 技能、生产与经济
 
-VERA Atomic 将**超武、武器、生产队列、部署、维修、变卖、召唤与科技研发**统一收敛到同一条正交 `[Ability:*]` 管线：**生产是技能的真子集**，两者共享准入、费用、充能、冷却、手动暂停、取消、退款与操作账本。
+[说明书](README.md) · [按键名查找](README.md#索引) · [项目文档](../README.md)
 
----
+本页介绍如何让单位使用技能、在工厂中生产单位、采集资源，以及如何让电脑玩家执行这些操作。
 
-## 1. `[Ability:名称]` 与 `[CastStep:名称]`
+## 技能
 
-### 最小示例：研发与两段超武
+### 生产单位
 
+- 在工厂的 `Abilities` 中列出生产技能，用 `ProduceEntity` 指定产物。
+- `TriggerMode=Active` 允许玩家下令。要把技能显示在侧栏上，另行[添加按钮](interface.md#侧栏按钮)。
+- 下例每次训练耗时 30 帧，最多容纳 5 个订单。出口被占用时，产物会等待空位。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
 ```ini
-[CastStep:SelectArea]
-Input=Cell
-CaptureArea=ChronoBox
-Effects=Eff_SetTag(TargetGroup,ChronoSick,true)
+[Entity:Barracks]
+Abilities=TrainScout                 ; 技能列表
 
-[CastStep:PickDest]
-Input=Cell
-Effects=Eff_Relocate(TargetGroup,TargetCell)
+[Entity:Scout]
+Vitality.MaxHP=100
 
-[Ability:ChronoShift]
-TriggerMode=Active
-ChargeTime=30
-Cooldown=90
-Cost=Money(1000)
-CostMode=Prepay
-CastSteps=SelectArea,PickDest
+[Ability:TrainScout]
+TriggerMode=Active                   ; Active、Auto 或 Active,Auto
+QueueManager=InfantryQueue           ; 队列名称
+ChargeTime=30                        ; 非负整数，逻辑帧
+ProduceEntity=Scout                  ; 单位名称
+
+[QueueManager:InfantryQueue]
+Capacity=5                           ; 订单总数上限
+Concurrency=1                        ; 同时进行的订单数
+ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝试
 ```
 
-### `[Ability:名称]` 完整字段
+### 技能设置
 
 | 字段 | 值域与缺省 | 说明 |
 | :--- | :--- | :--- |
@@ -50,9 +57,47 @@ CastSteps=SelectArea,PickDest
 
 实体通过 `Abilities` 的声明顺序确定自动能力的选择优先级；同一能力不能重复挂载。需要同时筛选区域和技能目标时，分别配置 `[SearchArea]` 的 `TargetFilter` 和 `[Ability]` 的 `TargetFilter`，两者都会参与判断。
 
-连发按每次发射分别结算费用和效果；已生效的一发不因后续中断退款。有工时或队列的操作按所选费用模式预扣或分期。零工时、无队列、无步骤和产物的即时武器，以及符合这些条件的连发，费用与有效效果在提交时一并结算；地格范围效果的空命中按 [04 · 战斗、伤害、状态与 ECA](04-combat-and-status.md) 的地面开火规则处理。
+### 多次选点
 
-### `[CastStep:名称]`
+- `CastSteps` 按顺序列出施放步骤。`Input=Cell` 要求选择地格，`Input=Entity` 要求选择对象。省略 `Input` 时，直接执行该步。
+- 下例先选中一个区域里的单位，再指定目的地。`CaptureArea` 保存选中的单位和相对位置，下一步用 `TargetGroup` 引用它们。
+
+**在 `rules.ini` 中** · 静态编译
+
+<!-- ini:rules -->
+```ini
+[Counter:Money]
+Scope=House
+Min=0
+Max=50000
+Initial=5000
+
+[Tag:ChronoSick]
+
+[SearchArea:ChronoBox]
+Radius=2
+MaxTargets=8
+
+[Entity:ChronoLab]
+Abilities=ChronoShift
+
+[CastStep:SelectArea]
+Input=Cell                     ; 选择地格
+CaptureArea=ChronoBox          ; 搜索区域名称
+Effects=Eff_SetTag(TargetGroup,ChronoSick,true)
+
+[CastStep:PickDest]
+Input=Cell                     ; 选择地格
+Effects=Eff_Relocate(TargetGroup,TargetCell)
+
+[Ability:ChronoShift]
+TriggerMode=Active
+ChargeTime=30                  ; 蓄力帧数
+Cooldown=90                    ; 冷却帧数
+Cost=Money(1000)               ; 计数器及扣除量
+CostMode=Prepay                ; 预先支付
+CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
+```
 
 | 字段 | 说明 |
 | :--- | :--- |
@@ -65,15 +110,12 @@ CastSteps=SelectArea,PickDest
 
 > **退款与清理语义**：手动取消或实体付款者死亡/易主时，按尚可退款实付金额退回原账户（受 `Counter.Max` 限幅）；已实际生效的发射不因后续失靶或移动打断退款。
 
----
+## 生产队列
 
-## 2. 生产队列 `[QueueManager]` 与数据链 `[DataLink]`
+### 共用工厂和并行生产
 
-### `[QueueManager:名称]`
-
-队列按工位分配初次工时。工时完成后，实体生产、纯效果及两者组合共用施法提交，最后一发完成才释放订单。连发间隔之后按本发的 `ChargeTime` 重新计时，队列技能的每一发都受 `BuildSpeed` 影响。每发单独计费，取消只退当前尚可退款的预付款。省略 `Cooldown` 与填写零值具有相同执行行为。
-
-出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
+- `Scope=Entity` 时，每座工厂各有一条队列。`Scope=House` 时，同一玩家的工厂可以共用队列。
+- 增加 `Capacity` 只会增加可排队的订单数。需要同时生产多个单位时，请一并提高 `Concurrency`。
 
 | 字段 | 值域与缺省 | 说明 |
 | :--- | :--- | :--- |
@@ -85,14 +127,27 @@ CastSteps=SelectArea,PickDest
 - **事件入队**：事件调用 `Eff_EnqueueAbility(工厂, 能力)`。
 - **手动暂停**：通过命令或侧栏右键暂停/恢复订单；手动暂停期间不扣款、不出厂，且资金恢复或工厂变更不会自动解除手动暂停。
 
-### `[DataLink:名称]`
+### 费用和取消订单
 
+连发按每次发射分别结算费用和效果；已生效的一发不因后续中断退款。有工时或队列的操作按所选费用模式预扣或分期。零工时、无队列、无步骤和产物的即时武器，以及符合这些条件的连发，费用与有效效果在提交时一并结算；地格范围效果的空命中按 [战斗、伤害、状态与 ECA](04-combat-and-status.md) 的地面开火规则处理。
+
+队列按工位分配初次工时。工时完成后，实体生产、纯效果及两者组合共用施法提交，最后一发完成才释放订单。连发间隔之后按本发的 `ChargeTime` 重新计时，队列技能的每一发都受 `BuildSpeed` 影响。每发单独计费，取消只退当前尚可退款的预付款。省略 `Cooldown` 与填写零值具有相同执行行为。
+
+出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
+
+### 产物继承工厂效果
+
+- `DataLink` 可以让产物根据来源的状态获得加成。下例在工厂拥有 `Upgrade` 标签时给产物加上 `Linked` 标签。
+- `OnSourceLost` 决定失去来源后是否保留加成。要转交其他工厂，使用 `Transfer` 并设置 `TransferFilter`。
+
+**在 [unified_product.ini](../../crates/engine-sim/tests/fixtures/unified_product.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-sim/tests/fixtures/unified_product.ini -->
 ```ini
-[DataLink:MindLink]
-OnSourceLost=Detach
-; 或 Keep / Transfer（Transfer 须同时配 TransferFilter）
-Condition=Cond_EntityAlive(Source)
-ApplyToChild=LinkBuffStatus
+[DataLink:Link]
+OnSourceLost=Keep                           ; Keep、Detach 或 Transfer
+Condition=Cond_HasTag(Source,Upgrade)       ; 检查工厂的标签
+ApplyToChild=Eff_SetTag(Child,Linked,true)  ; 对产物施加的效果
 ```
 
 | 字段 | 说明 |
@@ -102,24 +157,57 @@ ApplyToChild=LinkBuffStatus
 | `Condition` | `Condition` 列表（来源标签变化后按预算重算子体增益） |
 | `ApplyToChild` | 来源在链期间向子体施加的状态/贡献 |
 
----
+## 资源与胜负
 
-## 3. 采集循环 `RouteCycle` 与胜负判定
+### 采矿和卸货
 
-### `[Entity]` 采集循环配置
+- 矿车用 `RouteCycle.Resources` 指定矿种，用 `RouteCycle.Counters` 指定对应的载货量。两份列表按顺序一一对应。
+- `RouteCycle.DepotFilter` 决定矿车返回哪座精炼厂。到达卸货位置后，`RouteCycle.Signal` 指定的事件将货物换成资金。
+- 下例中矿车装满 10 单位矿石可以得到 250 资金。需要改变矿石生长速度时，修改[矿区设置](02-entities-and-world.md#矿石生长和扩散)。
 
-矿车与补给单位通过通用 `RouteCycle.*` 绑定**瓦片矿区**或**实体来源**（例如补给站/油井），全部由事件与筛选器驱动：
+**在 [economy.ini](../../crates/engine-client/scenarios/yr-sandbox/rules/economy.ini) 中** · 原稿节选
 
+<!-- ini:source ../../crates/engine-client/scenarios/yr-sandbox/rules/economy.ini -->
 ```ini
+[Counter:OreCargo]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+
 [Entity:Harvester]
-Counters=OreLoad
-Events=UnloadCargo
-RouteCycle.Resources=Ore
-RouteCycle.Counters=OreLoad
-RouteCycle.DepotFilter=OwnRefinery
-RouteCycle.Signal=UnloadCargo
-RouteCycle.Period=15
-RouteCycle.AutoStart=yes
+Locomotor=Wheel
+Statuses=VehicleDamagedSpeed
+Vitality.MaxHP=200
+Vitality.Armor=HeavyArmor
+Counters=OreCargo
+Events=GatherOre,UnloadOre
+RouteCycle.Resources=OreField       ; 矿种列表
+RouteCycle.Counters=OreCargo        ; 单位计数器列表
+RouteCycle.DepotFilter=OwnRefinery  ; 精炼厂筛选器
+RouteCycle.Signal=UnloadOre         ; 卸货事件
+RouteCycle.Period=4                 ; 检查间隔，逻辑帧
+RouteCycle.AutoStart=yes            ; 出生后自动采集
+
+[TileResource:OreField]
+Capacity=100                        ; 每格最大储量
+Interval=5
+Growth=1
+Spread=1
+Cells=Cell(129,114,100),Cell(130,114,100),Cell(131,114,100),Cell(129,115,100),Cell(130,115,100),Cell(131,115,100)
+Pulse=GatherOre
+
+[Filter:OwnRefinery]
+RequireTags=RefineryReady
+Condition=Cond_SameOwner(Self,Target)
+
+[Event:GatherOre]
+Event=OnCustomSignal(GatherOre)
+Effect=Eff_TransferTileCounter(OreField,Self,OreCargo,1,2)
+
+[Event:UnloadOre]
+Event=OnCustomSignal(UnloadOre)
+Effect=Eff_TransferCounterScaled(Self,OreCargo,OwnerHouse,Money,25)
 ```
 
 | 字段 | 说明 |
@@ -138,35 +226,38 @@ RouteCycle.AutoStart=yes
 - 在 `[Event]` 中调用 `Eff_DefeatHouse(OwnerHouse)` 或 `Eff_VictoryHouse(OwnerHouse|Global)`；
 - 首次战败触发 `OnHouseDefeated`；当某 House 拥有指定标签的最后一个实体消失时在帧末触发 `OnHouseTagLost(标签)`（同帧内重新补回则取消通知）。
 
----
+## 遭遇战 AI
 
-## 4. 数据驱动遭遇战 AI（`--ai`）
+### 自动训练单位
 
-AI 指挥官在应用层按节拍观测所属 House，并**复用与玩家完全相同的命令入口与权限校验**：
+- 通过 `--ai` 指定配置文件。在 `[Commander:玩家编号]` 中用 `Orders` 列出电脑可以执行的命令。
+- 下例每 8 帧检查一次。步兵少于 6 名且资金至少为 100 时，电脑会向兵营请求训练步兵。资金不足或数量已足够时，跳过这条命令。
 
+**在 [ai-production.ini](../../crates/engine-client/scenarios/yr-sandbox/ai-production.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-client/scenarios/yr-sandbox/ai-production.ini -->
 ```ini
 [Commander:0]
-Period=8
-Work=20000
-Orders=Infantry,AttackWave
+Period=8                ; 检查间隔，逻辑帧
+Work=20000              ; 每次检查的工作量上限
+Orders=Infantry,Tank    ; 命令列表
 
 [Order:Infantry]
-Kind=Request
-Caster=SandboxBarracks
-Ability=TrainInfantry
-Priority=30
-When=OwnBelow(Infantry,6),CounterAtLeast(Money,100)
+Kind=Request            ; 请求使用技能
+Caster=SandboxBarracks  ; 执行者标签
+Ability=TrainInfantry   ; 技能名称
+Priority=30             ; 整数，优先级
+When=OwnBelow(Infantry,6),CounterAtLeast(Money,100)  ; 所有条件均需满足
 
-[Order:AttackWave]
-Kind=Team
-Members=Count(HeavyTank,3),Count(Infantry,4)
-RallyAnchor=SandboxFactory
-TargetTag=EnemyBase
-AvoidThreats=yes
-ThreatAvoidanceCoefficient=2
-Priority=20
-When=OwnAtLeast(HeavyTank,3)
+[Order:Tank]
+Kind=Request            ; 请求使用技能
+Caster=SandboxFactory   ; 执行者标签
+Ability=TrainTank       ; 技能名称
+Priority=30             ; 整数，优先级
+When=OwnBelow(HeavyTank,4),CounterAtLeast(Money,500)  ; 所有条件均需满足
 ```
+
+### 命令类型
 
 | `[Order]` `Kind` | 核心字段与语义 |
 | :--- | :--- |
@@ -178,3 +269,5 @@ When=OwnAtLeast(HeavyTank,3)
 | `Cast` | 对满足条件的主动技能发起请求并提交后续选点目标 |
 
 - `[Commander:N]`：`Period`（检查周期帧）、`Work`（单次预算，全帧共享上限 65,536）、`Orders`（最多 64 条规则）。`When` 支持 `OwnBelow`/`OwnAtLeast`、House `CounterAtLeast`、`HasPower` 与 `Condition(名)`；`Priority` 与 `Weight` 控制优先级与同级加权挑选。
+
+[← 战斗与事件](04-combat-and-status.md) · [说明书目录](README.md) · [单位外观与战场效果 →](06-visuals-audio-ui.md)

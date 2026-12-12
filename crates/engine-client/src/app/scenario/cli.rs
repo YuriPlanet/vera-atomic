@@ -151,7 +151,7 @@ pub(crate) fn run(
         session.host.configure_ai(Some(ai))?;
     }
     if let Some(path) = paths.visuals.as_deref() {
-        let text = crate::ini::read(path, 1024 * 1024)?;
+        let text = crate::visuals::VisualConfig::read(path)?;
         let config = crate::visuals::VisualConfig::compile(
             &path.to_string_lossy(),
             &text,

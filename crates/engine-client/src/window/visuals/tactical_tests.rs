@@ -320,7 +320,7 @@ fn retail_tactical_cursor_and_status_sheet() {
     let rules = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
     let config = VisualConfig::compile_for_theater(
         "visuals.ini",
-        &std::fs::read_to_string(path.join("visuals.ini")).unwrap(),
+        &crate::visuals::VisualConfig::read(path.join("visuals.ini")).unwrap(),
         &rules.rules,
         &rules.symbols,
         Some("URBAN"),

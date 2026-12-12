@@ -66,6 +66,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let speed_scale = LOCOMOTOR_SPEED_SCALE;
     let speed = speed_raw.map(|value| value / speed_scale);
     let flight_time = reader.optional::<u32>("FlightTime").unwrap_or(0);
+    let arc_time_scale = reader
+        .optional::<Fixed>("ArcTimeScale")
+        .map_or(1_i64 << 32, |v| v.0);
+    let lead_factor = reader.optional::<Fixed>("LeadFactor").map_or(0, |v| v.0);
+    let launch_pivot = reader.optional::<Fixed>("LaunchPivot").map_or(0, |v| v.0);
+    let mirror_burst = reader.optional::<bool>("MirrorBurst").unwrap_or(false);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
     let lifetime = reader
         .optional::<u32>("Lifetime")
@@ -181,6 +187,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         .map_or(0, |v| v.0);
     let mut blocked_by_tags: Vec<TagId> = reader.optional("BlockedByTags").unwrap_or_default();
     let blocked_by_terrain = reader.optional("BlockedByTerrain").unwrap_or(false);
+    let terrain_step = reader.optional::<u16>("TerrainStep").unwrap_or(0);
     blocked_by_tags.sort_unstable();
     if blocked_by_tags.windows(2).any(|pair| pair[0] == pair[1])
         && let Some(field) = section.fields.get("BlockedByTags")
@@ -190,6 +197,10 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
     let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     let mut invalid = Vec::new();
+    if terrain_step > 0 && !blocked_by_terrain {
+        invalid.push("TerrainStep requires BlockedByTerrain=yes");
+    }
+
     if deceleration < 0 || slowdown_distance < 0 {
         invalid.push("ground motion magnitudes must be nonnegative");
     }
@@ -281,6 +292,35 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         reader.report(field, "LaunchOffset requires Mode=Ballistic");
     }
+    for key in [
+        "ArcTimeScale",
+        "LeadFactor",
+        "LaunchPivot",
+        "MirrorBurst",
+        "TerrainStep",
+    ] {
+        if let Some(field) = section.fields.get(key) {
+            if mode != Some(LocomotorMode::Ballistic) {
+                reader.report(field, format!("{key} requires Mode=Ballistic"));
+            } else if matches!(key, "ArcTimeScale" | "LeadFactor")
+                && (initial_aim != Some(InitialAim::Ballistic) || flight_time != 0)
+            {
+                reader.report(
+                    field,
+                    "ArcTimeScale and LeadFactor require automatic InitialAim=Ballistic",
+                );
+            }
+        }
+    }
+    if !(1..=(4_i64 << 32)).contains(&arc_time_scale) {
+        invalid.push("ArcTimeScale requires (0,4]");
+    }
+    if !(0..=1_i64 << 32).contains(&lead_factor) || (lead_factor > 0 && homing == Some(true)) {
+        invalid.push("LeadFactor requires [0,1] and point guidance");
+    }
+    if launch_pivot.unsigned_abs() > 64_u64 << 32 {
+        invalid.push("LaunchPivot must be between -64 and 64 cells");
+    }
     if !vector_mode
         && [
             "FlightTime",
@@ -333,6 +373,11 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         lift_rate: lift_rate.unwrap_or(0),
         initial_aim: initial_aim.unwrap_or(InitialAim::Full),
         flight_time,
+        arc_time_scale,
+        lead_factor,
+        launch_pivot,
+        terrain_step,
+        mirror_burst,
         launch_offset: launch_offset.map_or((0, 0, 0), |v| v.0),
         launch_velocity: launch_velocity.unwrap_or((0, 0, 0)),
         homing_delay: homing_delay.unwrap_or(0),

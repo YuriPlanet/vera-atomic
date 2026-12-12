@@ -167,6 +167,15 @@ pub struct VectorMotionDef {
     /// Axes used for target-directed velocity before adding LaunchVelocity.
     pub initial_aim: InitialAim,
     pub flight_time: u32,
+    /// Q32.32 multiplier on the automatic arc duration.
+    pub arc_time_scale: i64,
+    /// Fraction of estimated target displacement to include in point guidance.
+    pub lead_factor: i64,
+    /// Q32.32 forward pivot in the source frame, before aim-space FLH.
+    pub launch_pivot: i64,
+    /// Positive values select cliff contact in terrain levels instead of touching the surface.
+    pub terrain_step: u16,
+    pub mirror_burst: bool,
     /// Q32.32 projectile birth offset in aim-relative forward, left and up axes.
     pub launch_offset: (i64, i64, i64),
     pub launch_velocity: (i64, i64, i64),
@@ -180,14 +189,33 @@ impl VectorMotionDef {
     pub fn valid_launch_offset(&self, mode: Option<LocomotorMode>) -> bool {
         const LIMIT: i64 = 64_i64 << 32;
         let (forward, left, up) = self.launch_offset;
-        self.launch_offset == (0, 0, 0)
+        (self.launch_offset == (0, 0, 0) && self.launch_pivot == 0 && !self.mirror_burst)
             || (mode == Some(LocomotorMode::Ballistic)
-                && [forward, left, up]
+                && [forward, left, up, self.launch_pivot]
                     .into_iter()
                     .all(|v| (-LIMIT..=LIMIT).contains(&v)))
     }
 
     pub fn valid_ballistic_aim(&self, mode: Option<LocomotorMode>) -> bool {
+        let one = 1_i64 << 32;
+        if self.terrain_step > 0
+            && (!self.blocked_by_terrain || mode != Some(LocomotorMode::Ballistic))
+        {
+            return false;
+        }
+        if !(1..=one * 4).contains(&self.arc_time_scale)
+            || !(0..=one).contains(&self.lead_factor)
+            || (self.lead_factor != 0 && self.homing)
+        {
+            return false;
+        }
+        if (self.arc_time_scale != one || self.lead_factor != 0)
+            && (mode != Some(LocomotorMode::Ballistic)
+                || self.initial_aim != InitialAim::Ballistic
+                || self.flight_time != 0)
+        {
+            return false;
+        }
         if self.initial_aim != InitialAim::Ballistic {
             self.flight_time == 0
         } else if self.flight_time > 0 {

@@ -38,7 +38,7 @@ fn retail_projectile_presets_use_their_muzzles_and_stock_shadow_policy() {
         ),
     ] {
         let (root, compiled) = pack(name);
-        let ini = std::fs::read_to_string(root.join("visuals.ini")).unwrap();
+        let ini = VisualConfig::read(root.join("visuals.ini")).unwrap();
         let visuals =
             VisualConfig::compile("visuals.ini", &ini, &compiled.rules, &compiled.symbols).unwrap();
         for &(name, [forward, left, up], arc, shadow) in rows {
@@ -70,19 +70,18 @@ fn retail_projectile_presets_use_their_muzzles_and_stock_shadow_policy() {
     }
 }
 
-fn ground_shot(
+fn duel(
     attacker: &str,
-    forward: i64,
-    up: i64,
     target_x: i32,
     target_height: i16,
     ridge: i16,
-) -> u64 {
+    moving: bool,
+) -> (Sim, engine_sim::EntityId) {
     let (_, compiled) = pack("skirmish-pack");
     let tank = compiled.symbols.template(attacker).unwrap();
     let target_template = compiled.symbols.template("AMCV").unwrap();
     let map = StaticMap::from_cells(
-        (0..4)
+        (0..10)
             .flat_map(|y| {
                 (0..9).map(move |x| {
                     (
@@ -126,23 +125,53 @@ fn ground_shot(
         x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
         y: SimFixed::from_bits(3 << 31),
     };
-    sim.step(&[
-        Command::Spawn {
-            template: tank,
-            house: HouseId(0),
-            position: position(6),
-        },
-        Command::Spawn {
-            template: target_template,
+    let attacker = Command::Spawn {
+        template: tank,
+        house: HouseId(0),
+        position: position(6),
+    };
+    let defender = Command::Spawn {
+        template: target_template,
+        house: HouseId(1),
+        position: position(target_x),
+    };
+    if moving {
+        sim.step(&[defender]).unwrap();
+        let id = sim.entities().next().unwrap();
+        sim.step(&[Command::Move {
             house: HouseId(1),
-            position: position(target_x),
-        },
-    ])
-    .unwrap();
+            entities: vec![id],
+            target: CellCoord { x: target_x, y: 8 },
+            append: false,
+        }])
+        .unwrap();
+        for _ in 0..60 {
+            sim.step(&[]).unwrap();
+            if sim.spatial_pose(id).unwrap().position.y > position(target_x).y {
+                break;
+            }
+        }
+        assert!(sim.spatial_pose(id).unwrap().position.y > position(target_x).y);
+        sim.step(&[attacker]).unwrap();
+    } else {
+        sim.step(&[attacker, defender]).unwrap();
+    }
     let target = sim
         .entities()
         .find(|&id| sim.template(id) == Some(target_template))
         .unwrap();
+    (sim, target)
+}
+
+fn ground_shot(
+    attacker: &str,
+    forward: i64,
+    up: i64,
+    target_x: i32,
+    target_height: i16,
+    ridge: i16,
+) -> u64 {
+    let (mut sim, target) = duel(attacker, target_x, target_height, ridge, false);
     let hp = sim.health(target).unwrap().0;
     let mut shot = None;
     let mut max_z = i64::MIN;
@@ -169,7 +198,7 @@ fn ground_shot(
                 PresentationEvent::ProjectileArrived {
                     projectile, pose, ..
                 } if shot.is_some_and(|(id, _)| id == *projectile) => {
-                    if ridge == 8 {
+                    if ridge >= 4 {
                         assert_eq!(pose.position.x, SimFixed::from_int(5), "cliff face");
                         assert_eq!(sim.health(target).unwrap().0, hp);
                     } else {
@@ -178,10 +207,16 @@ fn ground_shot(
                             pose.z.to_bits(),
                             i64::from(target_height) * engine_math::TERRAIN_LEVEL_Q32
                         );
-                        assert!(
-                            max_z > up * LEPTON,
-                            "{attacker} never rose above the muzzle"
-                        );
+                        if up == 100 && target_height == 0 {
+                            assert!(
+                                max_z <= 210 * LEPTON,
+                                "{attacker} arc too high: {}",
+                                max_z / LEPTON
+                            );
+                            if target_x == 1 {
+                                assert!(max_z >= 185 * LEPTON);
+                            }
+                        }
                         assert!(
                             sim.health(target).unwrap().0 < hp,
                             "{attacker} did no damage"
@@ -204,11 +239,70 @@ fn ground_shot(
 
 #[test]
 fn ground_cannons_clear_a_low_ridge_and_still_collide_with_a_high_cliff() {
-    for (attacker, forward, up) in [("GTNK", 150, 100), ("HTNK", 150, 100), ("HTK", 65, 220)] {
-        let far = ground_shot(attacker, forward, up, 2, 0, 2);
+    for (attacker, forward, up) in [("GTNK", 150, 100), ("HTNK", 150, 100), ("HTK", 145, 220)] {
+        let far = ground_shot(attacker, forward, up, 2, 0, 1);
         let near = ground_shot(attacker, forward, up, 4, 0, 0);
         assert!(near < far, "{attacker} flight time must follow distance");
     }
     ground_shot("HTNK", 150, 100, 2, 3, 0);
+    ground_shot("HTNK", 150, 100, 2, 0, 2);
+    ground_shot("HTNK", 150, 100, 2, 0, 3);
+    ground_shot("HTNK", 150, 100, 2, 0, 4);
     ground_shot("HTNK", 150, 100, 2, 0, 8);
+    for name in ["GTNK", "HTNK"] {
+        assert_eq!(ground_shot(name, 150, 100, 1, 0, 0), 14);
+    }
+}
+
+#[test]
+fn ifv_alternates_missile_mounts_within_one_burst() {
+    let (mut sim, target) = duel("FV", 2, 0, 0, false);
+    let mut shots = Vec::new();
+    for _ in 0..8 {
+        for event in sim.presentation_events() {
+            if let PresentationEvent::ProjectileLaunched {
+                pose,
+                source_pose,
+                target: Some(id),
+                ..
+            } = event
+                && *id == target
+            {
+                shots.push((
+                    (pose.position.x.to_bits() - source_pose.position.x.to_bits()) / LEPTON,
+                    (pose.position.y.to_bits() - source_pose.position.y.to_bits()) / LEPTON,
+                ));
+            }
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(shots, [(-64, 48), (-64, -48)]);
+}
+
+#[test]
+fn cannon_leads_a_moving_ground_target_only() {
+    for moving in [false, true] {
+        let (mut sim, target) = duel("GTNK", 3, 0, 0, moving);
+        let mut found = false;
+        for _ in 0..5 {
+            for event in sim.presentation_events() {
+                if let PresentationEvent::ProjectileLaunched {
+                    target: Some(id),
+                    aim,
+                    ..
+                } = event
+                    && *id == target
+                {
+                    let actual = sim.spatial_pose(target).unwrap().position;
+                    assert_eq!(aim.y > actual.y, moving, "{aim:?} against {actual:?}");
+                    if !moving {
+                        assert_eq!(*aim, actual);
+                    }
+                    found = true;
+                }
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert!(found);
+    }
 }

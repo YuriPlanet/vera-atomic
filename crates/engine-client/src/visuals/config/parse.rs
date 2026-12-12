@@ -4,6 +4,7 @@
 //! Compile visual parameters against the current typed rules.
 mod animation;
 mod definition;
+mod presets;
 
 use self::animation::clips;
 use super::{Remap, VisualConfig, VisualKind, effects, extended};
@@ -37,7 +38,7 @@ impl VisualConfig {
             return Err(error(source, "", 0, "visual INI exceeds size limit"));
         }
         let (discovery_sections, mut sections): (Vec<_>, Vec<_>) =
-            ini::sections(source, text, usize::MAX)?
+            presets::expand(source, ini::sections(source, text, usize::MAX)?)?
                 .into_iter()
                 .partition(|entry| {
                     entry.name == "VisualAssets" || entry.name.starts_with("AssetProfile:")
@@ -119,6 +120,7 @@ impl VisualConfig {
             illumination: vec![None; rules.templates().len()],
             extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
+            delivery_layers: false,
             stateful_layers: vec![false; rules.templates().len()],
             resources: vec![None; rules.tile_resources.len()],
             smudge_art: Vec::new(),
@@ -414,6 +416,7 @@ impl VisualConfig {
             }
         }
         for (flag, layers) in result.stateful_layers.iter_mut().zip(&result.layers) {
+            result.delivery_layers |= layers.iter().any(|l| l.state.delivery.is_some());
             *flag = layers.iter().any(|layer| layer.state != Default::default());
         }
         if result.asset_profile.is_none()

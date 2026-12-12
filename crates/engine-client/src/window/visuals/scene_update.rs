@@ -57,6 +57,13 @@ impl SceneVisuals {
         self.animation
             .begin(now, self.assets.as_ref().map(|(config, _)| config));
         self.building.begin();
+        self.building.index_deliveries(
+            host,
+            frame,
+            self.assets
+                .as_ref()
+                .is_some_and(|(config, _)| config.delivery_layers),
+        );
         self.building
             .observe(self.assets.as_ref().map(|(config, _)| config), frame);
         self.building
@@ -232,6 +239,7 @@ impl SceneVisuals {
                 let pose = connected
                     .as_ref()
                     .and_then(|index| index.pose(config, entity))
+                    .or(sprite.reaction)
                     .unwrap_or_else(|| {
                         infantry::pose(
                             host,
@@ -679,9 +687,8 @@ impl SceneVisuals {
                 .map(|(config, _)| {
                     cues.iter()
                         .filter_map(|cue| {
-                            let facing = self.animation.muzzle_facing(config, cue, now);
-                            config
-                                .muzzle_facing(&cue.kind, facing)
+                            self.animation
+                                .muzzle(config, cue, now)
                                 .map(|point| ((cue.frame, cue.sequence), point))
                         })
                         .collect()

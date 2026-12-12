@@ -153,8 +153,45 @@ impl CanvasConfig {
                     })
                     .transpose()?;
                 let default_layout = field(&mut fields, "Default");
+                let mut faction_members = BTreeMap::new();
                 let mut side_layouts = BTreeMap::new();
                 for (key, (line, layout)) in fields {
+                    if let Some(group) = key.strip_prefix("Faction.") {
+                        if group.is_empty() {
+                            return Err(fail(
+                                source,
+                                &section.name,
+                                line,
+                                "expected Faction.<layout>",
+                            ));
+                        }
+                        for raw in layout.split(',').map(str::trim) {
+                            let Some(id) = raw
+                                .parse::<u32>()
+                                .ok()
+                                .filter(|_| raw.bytes().all(|x| x.is_ascii_digit()))
+                            else {
+                                return Err(fail(
+                                    source,
+                                    &section.name,
+                                    line,
+                                    format!("invalid subfaction index {raw}"),
+                                ));
+                            };
+                            if faction_members
+                                .insert(id, (line, group.to_owned()))
+                                .is_some()
+                            {
+                                return Err(fail(
+                                    source,
+                                    &section.name,
+                                    line,
+                                    format!("duplicate faction membership for {id}"),
+                                ));
+                            }
+                        }
+                        continue;
+                    }
                     let side = key.strip_prefix("Side").and_then(|suffix| {
                         (!suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
                             .then(|| suffix.parse::<u32>().ok())
@@ -182,6 +219,7 @@ impl CanvasConfig {
                     fixed_scale_percent,
                     integer_min_viewport,
                     side_layouts,
+                    faction_members,
                     default_layout,
                 ));
             } else if section.name.starts_with("UiLayout:") {
@@ -309,8 +347,48 @@ impl CanvasConfig {
                         "only containers and overlays may have Children",
                     ));
                 }
+                let meter = matches!(&widget,Widget::CounterBar(b) if b.segment_style.is_some());
+                let transition_ticks = if meter
+                    || matches!(
+                        &widget,
+                        Widget::CounterText(CounterText {
+                            value: TextValue::Counter(_),
+                            ..
+                        }) | Widget::Minimap(_)
+                    ) {
+                    integer(&mut fields, source, &section.name, "TransitionTicks", 0u16)?
+                } else {
+                    0
+                };
+                let pulse_ticks = if meter || matches!(&widget, Widget::Button(_)) {
+                    integer(&mut fields, source, &section.name, "PulseTicks", 0u16)?
+                } else {
+                    0
+                };
+                let mut online_frame = None;
+                if let Widget::Minimap(map) = &widget
+                    && transition_ticks > 0
+                {
+                    let end = integer(&mut fields, source, &section.name, "OnlineFrame", 0u16)?;
+                    if map
+                        .mask
+                        .as_ref()
+                        .is_none_or(|mask| u32::from(end) <= mask.frame)
+                    {
+                        return Err(fail(
+                            source,
+                            &section.name,
+                            section.line,
+                            "Minimap transition requires Mask and a higher OnlineFrame",
+                        ));
+                    }
+                    online_frame = Some(end);
+                }
                 finish(fields, source, &section.name)?;
                 nodes.push(Node {
+                    transition_ticks,
+                    pulse_ticks,
+                    online_frame,
                     id,
                     name: node_name,
                     kind,
@@ -340,9 +418,19 @@ impl CanvasConfig {
                 ));
             }
         }
-        let (scale_mode, fixed_scale_percent, integer_min_viewport, side_layouts, default_layout) =
-            selection.ok_or_else(|| fail(source, "UiLayouts", 0, "missing UiLayouts"))?;
-        for (line, layout) in side_layouts.values().chain(default_layout.iter()) {
+        let (
+            scale_mode,
+            fixed_scale_percent,
+            integer_min_viewport,
+            side_layouts,
+            mut faction_members,
+            default_layout,
+        ) = selection.ok_or_else(|| fail(source, "UiLayouts", 0, "missing UiLayouts"))?;
+        for (line, layout) in side_layouts
+            .values()
+            .chain(faction_members.values())
+            .chain(default_layout.iter())
+        {
             if !layouts.contains_key(layout) {
                 return Err(fail(
                     source,
@@ -355,7 +443,8 @@ impl CanvasConfig {
         if default_layout.is_none() && side_layouts.is_empty() {
             return Err(fail(source, "UiLayouts", 0, "no layout selected"));
         }
-        let side_layouts = side_layouts
+        faction_members.extend(side_layouts);
+        let side_layouts = faction_members
             .into_iter()
             .map(|(side, (_, name))| (side, name))
             .collect();

@@ -78,7 +78,7 @@ fn skirmish_pack_runtime_rules_retain_presentation_bindings() {
     assert_eq!(plain.rules.fingerprint(), runtime.rules.fingerprint());
     let sidebar = fs::read_to_string(path.join("sidebar.ini")).unwrap();
     let audio = fs::read_to_string(path.join("audio.ini")).unwrap();
-    let visuals = fs::read_to_string(path.join("visuals.ini")).unwrap();
+    let visuals = crate::visuals::VisualConfig::read(path.join("visuals.ini")).unwrap();
     SidebarConfig::compile("sidebar.ini", &sidebar, &runtime.rules, &runtime.symbols).unwrap();
     AudioConfig::compile("audio.ini", &audio, &runtime.symbols).unwrap();
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
@@ -729,7 +729,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
 
     let visuals = VisualConfig::compile_for_theater(
         "visuals.ini",
-        &fs::read_to_string(path.join("visuals.ini")).unwrap(),
+        &crate::visuals::VisualConfig::read(path.join("visuals.ini")).unwrap(),
         &compiled.rules,
         symbols,
         Some("TEMPERATE"),
@@ -746,7 +746,11 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
                 .iter()
                 .any(|l| l.name == "ActiveDamaged" && l.pickable)
         );
-        assert!(visuals.emitters(id).is_empty(), "smoke {defense}");
+        assert_eq!(
+            visuals.emitters(id).len(),
+            usize::from(defense == "ATESLA"),
+            "smoke {defense}"
+        );
     }
     let nacnst = symbols.template("NACNST").unwrap().0;
     assert!(!visuals.layers(nacnst).iter().any(|l| l.name == "Activity"));
@@ -766,9 +770,8 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
         assert!(def.death_duration_for(Some(he_warhead)).is_some(), "{inf}");
     }
     assert!(!visuals.has_state_tints());
-    assert!(
-        visuals
-            .emitters(symbols.template("GTNK").unwrap().0)
-            .is_empty()
+    assert_eq!(
+        visuals.emitters(symbols.template("GTNK").unwrap().0).len(),
+        1
     );
 }

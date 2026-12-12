@@ -22,9 +22,9 @@ pub use assets::{AssetLimits, FogMask, ResolvedVisual, VisualAssets, VoxelOverri
 pub(crate) use config::Pips;
 pub use config::{
     CloakFade, CursorState, DebrisStyle, EmitterMode, EmitterStyle, FlashPulse, FlashStyle,
-    FogVisual, FrameLayout, Illumination, LightStyle, OffsetFacing, OverlayArt, ParticleStyle,
-    RallyStyle, Recoil, Remap, SmudgeStyle, StateTint, TerrainAnimation, TrailStyle, VisualConfig,
-    VisualDef, VisualKind, VisualLayer, VisualPose,
+    FogVisual, FrameLayout, Illumination, InfantrySequence, LightStyle, OffsetFacing, OverlayArt,
+    ParticleStyle, RallyStyle, Recoil, Remap, SmudgeStyle, StateTint, TerrainAnimation, TrailStyle,
+    VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
 };
 
 #[cfg(test)]

@@ -242,8 +242,15 @@ fn first_sweep_collision_updates_spawn_target_cell() {
     .unwrap();
     let source = sim.registry.get(sim.entities().next().unwrap()).unwrap();
     set_air(&mut sim, source, 1);
-    sim.launch_projectile_at_cell(source, CellCoord { x: 6, y: 0 }, shot, 1 << 32, HouseId(0))
-        .unwrap();
+    sim.launch_projectile_at_cell(
+        source,
+        CellCoord { x: 6, y: 0 },
+        shot,
+        1 << 32,
+        HouseId(0),
+        0,
+    )
+    .unwrap();
     sim.step(&[]).unwrap();
     assert_eq!(
         sim.tile_resource(CellCoord { x: 1, y: 0 }, TileResourceId(0)),

@@ -26,13 +26,18 @@ pub(super) struct OperationBucket<'a> {
 }
 
 impl Sim {
-    fn materialize_operation_product(&mut self, birth: &OperationBirth<'_>) -> SlotHandle {
+    fn materialize_operation_product(
+        &mut self,
+        birth: &OperationBirth<'_>,
+        burst_index: u16,
+    ) -> SlotHandle {
         self.materialize_ability_birth(
             birth.caster,
             birth.house,
             birth.ability,
             birth.plan,
             birth.target,
+            burst_index,
         )
     }
 
@@ -113,7 +118,8 @@ impl Sim {
         let mut authorized = birth
             .as_ref()
             .map(|_| self.authorize_prepared_writes(prepared.take().expect("prepared writes")));
-        let child = birth.map(|birth| self.materialize_operation_product(&birth));
+        let child =
+            birth.map(|birth| self.materialize_operation_product(&birth, context.burst_index));
         let mut commit_context = context;
         if !lanes.is_empty() {
             let token = chain.token(&mut self.damage);

@@ -1,0 +1,119 @@
+# 音效与 EVA
+
+[说明书](README.md) · [按键名查找](README.md#索引) · [项目文档](../README.md)
+
+在 `audio.ini` 中添加声音，再指定播放它的事件。可用 `--audio` 加载其他文件。要调整局内音量控件，请参阅[界面与操控](interface.md#控件)。
+
+## 播放声音
+
+### 音效与触发事件
+
+- `[Sound:名称]` 定义声音。`Asset` 指定单个素材，`Sounds` 可以指定多个候选素材。`Duration` 指定声音占用播放通道的时间。
+- 在 `[Cue:Weapon:技能名]` 中指定 `Sound`，即可在技能触发时播放。选择单位和下达命令的语音使用 `[Event:事件:单位名]`。
+
+**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+```ini
+[Sound:ConscriptAttack]
+Sounds=iconatta iconattb iconattc iconattd iconatte iconatte iconattc  ; 素材列表
+Control=random  ; 随机选取或全部播放
+Duration=15     ; 正整数，逻辑帧
+Limit=4         ; 同时播放的数量上限
+```
+
+**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+```ini
+[Cue:Weapon:E2Primary]
+Sound=ConscriptAttack  ; 声音名称
+```
+
+### 播放设置
+
+**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+```ini
+[Audio]
+Limit=32                        ; 普通音效上限，默认 32
+EVAQueue=4                      ; 待播放的 EVA 数量上限，默认 16
+PowerCounter=PowerSupply        ; 供电计数器
+PowerDemandCounter=PowerDemand  ; 用电计数器
+SpatialRange=10                 ; 视口外的衰减距离，默认 10
+PanLimit=85                     ; 远侧声道最大衰减百分比，默认 85
+```
+
+- **素材来源**：支持配置所在目录相对路径 `.wav`，或已加载资产源（`.mix` / `audio.bag`+`audio.idx`）逻辑名；解码支持 8/16 位 PCM 与块式 IMA ADPCM（单声道/立体声）。
+- **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）、`StartupMusic=<Sound名>`（开局播放单曲一次，与 `[MusicPlaylist]` 互斥）。
+- **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，用于普通音效和 EVA 的调度，播放列表按实际采样长度换曲），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=Effect|EVA|Music`（默认 `Effect`）。
+- **事件映射**：`[Cue:<事件>:<对象>]`（`Weapon` 填 Ability 名，`ProjectileLaunch`/`ProjectileArrival`/`EntityDestroyed`/`DamageApplied`/`UnitProduced`/`BlueprintPlaced` 填实体模板名）；`[Event:Select|Move|Attack:<模板名>]`（支持不带模板名全局回退）、`[Event:Cloak|Decloak:<模板名>]`（必填 `Tag=<标签名>` 触发隐形/显形语音），以及 `Building`、`Ready[:<模板名>]`、`Funds`、`LowPower`、`BaseUnderAttack`。
+- `[Event:MoveStart:<模板名>]` 的 `Sound` 指向一个 Effect 音效。在连续观察中，对象从静止开始水平位移时播放一次，持续移动期间保持静默，下次起步可以再次播放。`[Event:Move:<模板名>]` 仍用于接收移动命令的语音。
+- `[AnimationSound:动画名]` 在动画首次出现和结束时用 `Start`、`Stop` 触发已有的 `[Sound:名]`。两个字段可以只配置其一，声音沿用场景的并发和调度规则。
+
+## 阵营播报
+
+### 缺电提示
+
+- 普通音效、EVA 和背景音乐分别使用 `Effect`、`EVA` 和 `Music` 通道。
+- 下例在玩家电力不足时播放提示。国家编号 5 至 8 使用苏军语音，其余使用默认语音。
+
+**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+```ini
+[Sound:EVALowPower]
+Asset=ceva053                ; 素材名
+Channel=EVA                  ; 播报通道
+Duration=60                  ; 逻辑帧
+Dedup=yes
+Cooldown=120                 ; 再次播放前的等待帧数
+Priority=Critical
+
+[Sound:SovietEVALowPower]
+Asset=csof053                ; 素材名
+Channel=EVA                  ; 播报通道
+Duration=60                  ; 逻辑帧
+Dedup=yes
+Cooldown=120                 ; 再次播放前的等待帧数
+Priority=Critical
+
+[Event:LowPower]
+Sound=EVALowPower            ; 默认声音
+Side.0..4=EVALowPower
+Side.5..8=SovietEVALowPower  ; 编号范围包含两端
+```
+
+- 在 `[Event:Building]`、`[Event:Ready]`、`[Event:Ready:<模板>]`、`Funds`、`LowPower`、`BaseUnderAttack` 等提示节内保留 `Sound`，可用 `Side.5..8` 或 `Side.1,3,7..9` 作为键指定另一个声音。两端均含，编号为非负 32 位整数，同节内不得重叠。默认值和覆写必须都是 EVA。先选择模板节，缺少模板节才查全局节，再按观察方的 Side 匹配，未命中使用该节的 `Sound`。
+
+## 背景音乐
+
+### 播放列表
+
+- 在 `[MusicPlaylist]` 中按播放顺序填写曲目。要在最后一首播放完毕后停止音乐，设置 `Loop=no`。
+
+**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+```ini
+[MusicPlaylist]
+Tracks=Music,Drok,BrainFre,HM2  ; 声音名称列表
+Loop=yes                        ; 布尔值，默认 yes
+
+[Sound:Drok]
+Asset=drok.wav                  ; 音乐文件
+Channel=Music                   ; 音乐通道
+Duration=1                      ; 播放列表按实际音频长度换曲
+```
+
+- `[MusicPlaylist]` 用 `Tracks` 按顺序列出 1–256 个声音名，逗号分隔。每项必须声明为 `Channel=Music` 且只有一个素材。`Loop=yes` 为默认值，设为 `no` 则末曲播完停止。声音名未定义时编译报错。启动时跳过缺失、解码失败或超出缓存预算的素材并输出诊断，全部不可用时保持静音。音乐解码缓存为 96 MiB，效果音与 EVA 共用独立的 32 MiB。同一音乐素材重复引用只解码一次。
+
+### 音量和声像
+
+- CnCNet 的 `SoundVolume`、`VoiceVolume`、`ScoreVolume` 分别初始化 FX、EVA、Music。设置浮层的三个滑块独立调节当前播放音量，范围 0–100%。本地暂停保留曲目和采样位置，继续时接着播放。`--mute` 启动时所有通道静音，主动拖动音乐滑块可开启音乐。没有可用输出设备时可继续游戏。
+- `[Audio]` 的 `SpatialRange` 取 1–1024，默认 10，单位为投影瓦片宽度。带位置的 `Effect` 在战术视口内不做距离衰减。超出后以水平越界距离和两倍垂直越界距离的较大值线性衰减，增益低于 5% 即裁切。声像按水平偏移除以视口全宽计算，远侧声道最多降低 `PanLimit`（百分数 0–99，默认 85）。移动镜头会更新在播音效。EVA、音乐与无坐标提示始终保持原声像。
+
+可直接编译的配置见 [遭遇战音频原稿](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 与 [设置浮层](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)。这两份配置由包测试读取。
+
+[← 单位外观与战场效果](06-visuals-audio-ui.md) · [说明书目录](README.md) · [界面与操控 →](interface.md)

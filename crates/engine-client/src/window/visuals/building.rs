@@ -30,6 +30,7 @@ pub(super) struct Slots {
     replacements: replacements::Observations,
     event_frame: Option<(u64, Option<u32>)>,
     event_starts: BTreeSet<(Handle, u32)>,
+    deliveries: BTreeMap<Handle, bool>,
 }
 
 pub(super) struct Selection {
@@ -124,6 +125,24 @@ impl Slots {
             }
         }
         result
+    }
+    pub fn index_deliveries(
+        &mut self,
+        host: Option<&SessionHost>,
+        frame: &RenderFramePacket,
+        enabled: bool,
+    ) {
+        self.deliveries.clear();
+        let Some(host) = host.filter(|_| enabled) else {
+            return;
+        };
+        for actor in &frame.entities {
+            if let Some(id) = engine_sim::EntityId::from_wire(actor.handle.0)
+                && let Some((depot, docked)) = host.sim().route_delivery(id)
+            {
+                *self.deliveries.entry(Handle(depot.to_wire())).or_default() |= docked;
+            }
+        }
     }
     pub fn begin(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -225,8 +244,23 @@ impl Slots {
         let mut active = vec![false; layers.len()];
         let mut groups = BTreeMap::<&str, (i32, usize)>::new();
         let mut replacement: Option<(i32, usize)> = None;
+        let mut producing = None;
         for (index, layer) in layers.iter().enumerate() {
             if entity.blueprint_pending && !layer.show_blueprint {
+                continue;
+            }
+            if let Some(expected) = layer.state.producing {
+                let busy = *producing.get_or_insert_with(|| {
+                    host.zip(engine_sim::EntityId::from_wire(entity.handle.0))
+                        .is_some_and(|(host, id)| host.sim().production_active(id))
+                });
+                if busy != expected {
+                    continue;
+                }
+            }
+            if layer.state.delivery.is_some()
+                && layer.state.delivery != self.deliveries.get(&entity.handle).copied()
+            {
                 continue;
             }
             if !matches(layer, entity, host) {
@@ -325,6 +359,11 @@ impl Slots {
                 } else {
                     elapsed.min(end)
                 };
+                if layer.state.playback == Playback::OnceThenHide
+                    && let Some(seq) = &layer.visual.infantry
+                {
+                    return seq.action_pose(0, elapsed);
+                }
                 Some(VisualPose::Idle {
                     elapsed_frames: if layer.state.playback == Playback::Reverse {
                         end - elapsed

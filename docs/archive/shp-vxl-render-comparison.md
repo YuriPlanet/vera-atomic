@@ -146,7 +146,7 @@ Atomic 每个模板最多声明 8 个附加 Layer，不含主 Visual，超过上
 
 Atomic 一般 VXL 视觉依自己的内联布局选择 HVA 帧；参考项目单位绘制的车体和炮塔帧会结合各自计数及模型 HVA 帧数选择。Atomic 碎片是纯表现状态，按抛物线位置、水平旋转和寿命渐隐，最多 256 个，引用的主视觉必须为 VXL 且 `Remap=None`。参考项目的 voxel animation 类型与实例包含 bounce 姿态矩阵、投影阴影及已有事件和类型字段。参考实现的弹性浮点物理及动画附带玩法不作为 Atomic 的移植建议。见 `crates/engine-client/src/visuals/assets/resolve.rs`、`crates/engine-client/src/visuals/config/parse.rs`、`crates/engine-client/src/window/visuals/extended.rs`、`vera-mod-base: src/app/presentation/instances/units.rs`、`vera-mod-base: src/rules/voxel_anim_type.rs`、`vera-mod-base: src/sim/voxel_anim.rs`、`vera-mod-base: src/app/presentation/instances/voxel_anims.rs`。
 
-Atomic 的 `audio.ini` 可按表现 Cue 独立配置音效，当前并非按 AnimType 开始或结束自动绑定；参考项目有 AnimType `StartSound` / `StopSound` 接入。若将来补充音画同步，表现状态应保持不影响 `state_hash`，需要改变玩法的效果仍由仿真原语驱动。见 [06 · 音频与 EVA 调度](../manual/06-visuals-audio-ui.md#2-音频与-eva-调度-audioini--audio)（原 `docs/presentation-audio.md` 已并入 `06` 章）、`vera-mod-base: src/rules/art_data.rs`、`vera-mod-base: src/sim/anim_class/ai.rs`、`vera-mod-base: src/sim/anim_class/lifecycle.rs`。
+Atomic 的 `audio.ini` 可按表现 Cue 独立配置音效，当前并非按 AnimType 开始或结束自动绑定；参考项目有 AnimType `StartSound` / `StopSound` 接入。若将来补充音画同步，表现状态应保持不影响 `state_hash`，需要改变玩法的效果仍由仿真原语驱动。见 [06 · 音频与 EVA 调度](../manual/audio.md)（原 `docs/presentation-audio.md` 已并入 `06` 章）、`vera-mod-base: src/rules/art_data.rs`、`vera-mod-base: src/sim/anim_class/ai.rs`、`vera-mod-base: src/sim/anim_class/lifecycle.rs`。
 
 ### 动画待验收优先级
 

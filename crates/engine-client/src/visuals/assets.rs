@@ -47,7 +47,7 @@ impl Default for AssetLimits {
         Self {
             max_asset_bytes: 16 * 1024 * 1024,
             max_source_bytes: 128 * 1024 * 1024,
-            max_decoded_pixels: 16 * 1024 * 1024,
+            max_decoded_pixels: 160 * 1024 * 1024,
             max_decoded_voxels: 1_000_000,
             max_decoded_columns: 2_000_000,
             max_decoded_spans: 2_000_000,

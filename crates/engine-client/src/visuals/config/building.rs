@@ -102,6 +102,8 @@ pub(crate) struct LayerState {
     pub health_at_most: Option<u8>,
     pub health_above: Option<u8>,
     pub owner_compare: Option<(CounterId, CounterId, bool)>,
+    pub producing: Option<bool>,
+    pub delivery: Option<bool>,
     pub pause_tag: Option<TagId>,
     pub pause_compare: Option<(CounterId, CounterId, bool)>,
     pub sync_body: bool,
@@ -439,7 +441,35 @@ pub(super) fn compile(
             "OnceThenHide requires When.Replaces or When.Event; either requires OnceThenHide",
         ));
     }
+    let producing = match fields.remove("When.Producing") {
+        None => None,
+        Some((_, v)) if v == "yes" => Some(true),
+        Some((_, v)) if v == "no" => Some(false),
+        Some((at, _)) => {
+            return Err(diagnostic(
+                source,
+                section,
+                at,
+                "When.Producing requires yes or no",
+            ));
+        }
+    };
+    let delivery = match fields.remove("When.Delivery") {
+        None => None,
+        Some((_, v)) if v == "Docked" => Some(true),
+        Some((_, v)) if v == "Approaching" => Some(false),
+        Some((at, _)) => {
+            return Err(diagnostic(
+                source,
+                section,
+                at,
+                "When.Delivery requires Docked or Approaching",
+            ));
+        }
+    };
     Ok(LayerState {
+        producing,
+        delivery,
         slot,
         priority,
         replace_body,

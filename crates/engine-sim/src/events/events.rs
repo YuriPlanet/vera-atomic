@@ -72,6 +72,7 @@ enum EffectOrigin {
 type BucketResult<T = ()> = Result<T, (EffectOrigin, DiagnosticKind)>;
 #[derive(Clone, Copy)]
 struct EventContext {
+    burst_index: u16,
     event: Event,
     firepower: Option<i64>,
 }
@@ -229,7 +230,11 @@ impl Sim {
         } else {
             None
         };
-        EventContext { event, firepower }
+        EventContext {
+            event,
+            firepower,
+            burst_index: 0,
+        }
     }
 
     pub(crate) fn has_post_deal_response(&self, source: SlotHandle) -> bool {

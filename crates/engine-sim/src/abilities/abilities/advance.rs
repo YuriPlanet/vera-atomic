@@ -429,6 +429,7 @@ impl Sim {
             }
         };
         let request = CastExecution {
+            burst_index: total_burst.saturating_sub(operation.burst_remaining),
             id: session.id,
             caster: session.caster,
             house: operation.initiator_house,

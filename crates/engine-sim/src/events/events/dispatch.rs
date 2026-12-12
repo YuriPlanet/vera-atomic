@@ -181,7 +181,11 @@ impl Sim {
                 None
             };
             let committed = self.commit_bucket::<TRACE>(
-                EventContext { event, firepower },
+                EventContext {
+                    burst_index: 0,
+                    event,
+                    firepower,
+                },
                 &mut writes,
                 lanes,
                 &mut queue,

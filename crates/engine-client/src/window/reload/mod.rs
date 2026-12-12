@@ -24,8 +24,6 @@ use support::{
     session::{RetailPlan, RuleLayerFile, compile_demo_rules},
 };
 
-const MAX_VISUAL_BYTES: usize = 1024 * 1024;
-
 #[derive(Default)]
 pub(super) struct ConfigPaths {
     pub rules: Option<PathBuf>,
@@ -123,7 +121,16 @@ impl ConfigPaths {
                 .transpose()?,
             sidebar: IniFile::read(self.sidebar.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
             ui_layout: IniFile::read(self.ui_layout.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
-            visuals: IniFile::read(self.visuals.as_deref(), MAX_VISUAL_BYTES)?,
+            visuals: self
+                .visuals
+                .as_deref()
+                .map(|path| {
+                    crate::visuals::VisualConfig::read(path).map(|text| IniFile {
+                        name: path.display().to_string(),
+                        text,
+                    })
+                })
+                .transpose()?,
             hotkeys: IniFile::read(self.hotkeys.as_deref(), Hotkeys::MAX_BYTES)?,
             strings: IniFile::read(self.strings.as_deref(), MAX_STRING_INI_BYTES)?,
             csf: self.csf.as_deref().map(csf).transpose()?,

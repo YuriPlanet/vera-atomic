@@ -214,7 +214,7 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
-    let text = std::fs::read_to_string(pack.join("visuals.ini")).unwrap();
+    let text = crate::visuals::VisualConfig::read(pack.join("visuals.ini")).unwrap();
     let config = VisualConfig::compile("pack", &text, &compiled.rules, &compiled.symbols).unwrap();
     let yard = compiled.symbols.template("GACNST").unwrap();
     let building = compiled.symbols.template("GAPOWR").unwrap();

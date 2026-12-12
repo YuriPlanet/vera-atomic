@@ -28,7 +28,7 @@ struct Shot {
     aim: [i64; 2],
     facing: u16,
     origin: [i64; 2],
-    offset_launch: bool,
+    offset_launch: Option<Point>,
     last_seen: Option<u64>,
 }
 
@@ -37,6 +37,8 @@ struct Observation {
     entity: Entity,
     frame: u64,
     move_heading: Option<u16>,
+    hurt: Option<u64>,
+    idle_since: u64,
     moving_since: Option<u64>,
 }
 
@@ -65,6 +67,7 @@ pub(super) struct Animated {
     pub previous_turret_facing: Option<u16>,
     pub firing_since: Option<u64>,
     pub moving_since: Option<u64>,
+    pub reaction: Option<crate::visuals::VisualPose>,
     pub rock: Option<([i16; 2], [i16; 2])>,
 }
 
@@ -101,7 +104,7 @@ fn turn_by(previous: u16, desired: u16, frames: u64, per_frame: u64) -> u16 {
     previous.wrapping_add(delta.clamp(-limit, limit) as u16)
 }
 
-fn heading(from: [i64; 2], to: [i64; 2]) -> Option<u16> {
+pub(super) fn heading(from: [i64; 2], to: [i64; 2]) -> Option<u16> {
     let [dx, dy] = std::array::from_fn(|axis| i128::from(to[axis]) - i128::from(from[axis]));
     if dx == 0 && dy == 0 {
         return None;
@@ -211,7 +214,7 @@ impl Animation {
                             aim: [x, y],
                             facing,
                             origin: [source_pose.position.x, source_pose.position.y],
-                            offset_launch: false,
+                            offset_launch: None,
                             last_seen: None,
                         },
                     );
@@ -326,7 +329,8 @@ impl Animation {
                 && shot.origin == [source_pose.position.x, source_pose.position.y]
                 && (target.is_some() || shot.aim == [aim.x, aim.y])
             {
-                shot.offset_launch = true;
+                shot.offset_launch = Some(pose.position);
+                shot.aim = [aim.x, aim.y];
             }
         }
     }
@@ -387,7 +391,7 @@ impl Animation {
         let fire = shot.filter(|shot| shot.frame == now);
         let fired = fire.map(|shot| (shot.frame, shot.sequence));
         let offset_fire_aim = fire
-            .filter(|shot| turret && shot.offset_launch)
+            .filter(|shot| turret && shot.offset_launch.is_some())
             .map(|shot| heading(shot.origin, shot.aim).unwrap_or(shot.facing));
         let aim = offset_fire_aim
             .or_else(|| self.aims.get(&handle).and_then(|&point| heading(xy, point)))
@@ -399,6 +403,7 @@ impl Animation {
         let motion = self
             .vehicle_motion
             .sample(&entity, now, def.vehicle_motion, aim, fired);
+        let mut reaction = None;
         if track {
             let move_heading = continuous.and_then(|old| {
                 if old.frame == now {
@@ -433,12 +438,41 @@ impl Animation {
                     continuous.map_or(1, |old| now - old.frame),
                 ));
             }
+            let hurt = continuous.and_then(|old| {
+                if old
+                    .entity
+                    .health
+                    .zip(entity.health)
+                    .is_some_and(|(before, after)| after.current < before.current)
+                {
+                    Some(now)
+                } else {
+                    old.hurt
+                }
+            });
+            let idle_since = continuous
+                .filter(|_| moving_since.is_none() && fired.is_none())
+                .map_or(now, |old| old.idle_since);
+            if let Some(seq) = &def.infantry
+                && def.action_tags.is_empty()
+            {
+                reaction = super::infantry::reaction(
+                    seq,
+                    now,
+                    hurt,
+                    idle_since,
+                    moving_since,
+                    shot.map(|s| s.frame),
+                );
+            }
             self.observed.insert(
                 handle,
                 Observation {
                     entity,
                     frame: now,
                     move_heading,
+                    hurt,
+                    idle_since,
                     moving_since,
                 },
             );
@@ -447,6 +481,7 @@ impl Animation {
         // interpolate only the immediately preceding observation.
         let adjacent = continuous.filter(|old| old.frame.checked_add(1) == Some(now));
         Animated {
+            reaction,
             entity,
             previous_body_facing: sample_body
                 .then(|| adjacent.map(|old| old.entity.facing))
@@ -471,6 +506,21 @@ impl Animation {
 
     /// Use the rendered muzzle direction for the newest shot. Queued earlier
     /// cues keep their committed origin and use their own captured aim.
+    /// The committed projectile origin includes the chassis pivot and the burst side.
+    pub fn muzzle(&self, config: &VisualConfig, cue: &Cue, now: u64) -> Option<Point> {
+        let CueKind::WeaponFired { source, .. } = cue.kind else {
+            return None;
+        };
+        if let Some(shot) = self.shots.get(&source)
+            && shot.frame == cue.frame
+            && shot.sequence == cue.sequence
+            && let Some(point) = shot.offset_launch
+        {
+            return Some(point);
+        }
+        config.muzzle_facing(&cue.kind, self.muzzle_facing(config, cue, now))
+    }
+
     pub fn muzzle_facing(&self, config: &VisualConfig, cue: &Cue, now: u64) -> Option<u16> {
         let CueKind::WeaponFired {
             source,

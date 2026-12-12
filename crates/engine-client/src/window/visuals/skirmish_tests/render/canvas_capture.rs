@@ -90,7 +90,7 @@ fn retail_skirmish_pack_canvas_countries() {
         let mut minimap = Minimap::new(host.terrain());
         minimap.set_rules(host.rules());
         minimap.set_terrain_art(host.terrain(), &art.terrain, &art.radar);
-        let visual_ini = std::fs::read_to_string(pack.join("visuals.ini")).unwrap();
+        let visual_ini = crate::visuals::VisualConfig::read(pack.join("visuals.ini")).unwrap();
         let (terrain, visuals, display_sprites) =
             super::canvas_world::prepare(host, &frame, &art, &index, &visual_ini);
         let fog_view = frame.fog.as_ref().expect("pack observer fog");
@@ -285,24 +285,27 @@ fn retail_skirmish_pack_canvas_countries() {
         ));
         let mut online_frame = frame.clone();
         online_frame.radar_enabled = true;
-        let online_draws = draw_for_frame(
-            &mut state,
-            FrameContext {
-                host,
-                frame: &online_frame,
-                selection: &selected,
-                camera: &camera,
-                sidebar: Some(&mut sidebar),
-                minimap: Some(&mut minimap),
-                visuals: Some(&visuals),
-                cursor: [-1.0, -1.0],
-                volumes: [100; 3],
-                side: actual_side,
-                target: None,
-            },
-        )
-        .unwrap();
-        assert!(!online_draws.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image, .. } if std::sync::Arc::ptr_eq(image, offline_image))), "offline artwork must disappear when radar is online");
+        for age in [0, 16, 32] {
+            online_frame.frame = frame.frame + age;
+            let online_draws = draw_for_frame(
+                &mut state,
+                FrameContext {
+                    host,
+                    frame: &online_frame,
+                    selection: &selected,
+                    camera: &camera,
+                    sidebar: Some(&mut sidebar),
+                    minimap: Some(&mut minimap),
+                    visuals: Some(&visuals),
+                    cursor: [-1.0, -1.0],
+                    volumes: [100; 3],
+                    side: actual_side,
+                    target: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(online_draws.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image, .. } if std::sync::Arc::ptr_eq(image, offline_image))),age==0, "offline artwork at transition tick {age}");
+        }
         for suffix in ["RepairBtn", "SellBtn", "Prev", "Next", "Tab0Btn", "Tab1Btn"] {
             let expected = format!("{name}{suffix}");
             let placed = state
