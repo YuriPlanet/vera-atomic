@@ -202,6 +202,7 @@ fn production_records_have_stable_encodings() {
         concurrency: 1,
         capacity: 256,
         exit_offsets: vec![(1, -2), (-64, 64)],
+        service: None,
         rally_offset: None,
     }
     .encode(&mut bytes);

@@ -383,6 +383,7 @@ impl Encode for ValueOp {
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
             Self::HealAmount => variant!(out, 20),
+            Self::Side(actor) => variant!(out, 21, actor),
             Self::AreaDistance => variant!(out, 19),
         }
     }
@@ -404,6 +405,13 @@ macro_rules! record_partial { ($t:ty { $($field:ident),* $(,)? }) => {
 }; }
 mod navigation_map;
 mod records;
+record!(ServiceDef {
+    height,
+    period,
+    pulse,
+    resource,
+    client_tag
+});
 record!(ResourceBatch {
     interval,
     percent,

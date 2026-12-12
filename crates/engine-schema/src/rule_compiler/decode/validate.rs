@@ -31,6 +31,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if !matches!(queue.scope, crate::Scope::Entity | crate::Scope::House)
             || !(1..=queue.capacity).contains(&queue.concurrency)
             || queue.capacity > 256
+            || !queue.valid_service()
             || queue.exit_offsets.len() > 256
             || queue
                 .exit_offsets

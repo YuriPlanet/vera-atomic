@@ -15,7 +15,7 @@ fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
 }
 
-fn map() -> Arc<StaticMap> {
+pub(super) fn map() -> Arc<StaticMap> {
     Arc::new(
         StaticMap::from_cells(
             (0..5)
@@ -46,7 +46,7 @@ fn position(x: i32, y: i32) -> Position {
     }
 }
 
-fn spawn(symbols: &Symbols, name: &str, house: u32, x: i32, y: i32) -> Command {
+pub(super) fn spawn(symbols: &Symbols, name: &str, house: u32, x: i32, y: i32) -> Command {
     Command::Spawn {
         template: symbols.template(name).unwrap(),
         house: HouseId(house),

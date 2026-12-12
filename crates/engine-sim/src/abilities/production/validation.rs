@@ -39,6 +39,34 @@ pub(crate) fn validate_queue_fields_after_cast(
         .queue_manager
         .and_then(|id| rules.queue_managers.get(id.0 as usize))
         .ok_or("QueueManager reference")?;
+    if let Some(s) = manager.service {
+        let product = def
+            .produce_entity
+            .and_then(|t| rules.templates().get(t.0 as usize))
+            .ok_or("Service product")?;
+        if !product.events.contains(&s.pulse)
+            || !rules
+                .rules()
+                .get(s.pulse.0 as usize)
+                .is_some_and(|event| event.event == crate::EventKind::CustomSignal(s.pulse))
+            || !manager.valid_service()
+            || !def.uses_exits()
+            || !product.tags.contains(&s.client_tag)
+            || !product.counters.contains(&s.resource)
+            || !product
+                .locomotor
+                .and_then(|id| rules.locomotors.get(id.0 as usize))
+                .is_some_and(crate::air_flight::valid_controlled_profile)
+            || rules
+                .counters()
+                .get(s.resource.0 as usize)
+                .is_none_or(|c| c.scope != Scope::Entity)
+        {
+            return Err(
+                "Service requires controlled flight, matching client tag and entity resource",
+            );
+        }
+    }
     let basic = [
         (
             (1..=manager.capacity).contains(&manager.concurrency),

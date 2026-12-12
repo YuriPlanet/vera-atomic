@@ -87,6 +87,16 @@ pub(crate) fn value_supported_in_area(
     for op in &definition.ops {
         let operands = match *op {
             ValueOp::Integer(_) | ValueOp::Constant(_) | ValueOp::HealAmount => 0,
+            ValueOp::Side(actor)
+                if (entity_actor(actor)
+                    || matches!(
+                        actor,
+                        ActorSelector::OwnerHouse | ActorSelector::CasterHouse
+                    ))
+                    && actor_ok(actor) =>
+            {
+                0
+            }
             ValueOp::Hp(actor) | ValueOp::MaxHp(actor)
                 if entity_actor(actor) && actor_ok(actor) =>
             {
@@ -376,6 +386,14 @@ impl Sim {
                     let dy = (i128::from(a.y.to_bits()) - i128::from(b.y.to_bits())).unsigned_abs();
                     let squared = (dx * dx).saturating_add(dy * dy);
                     squared.isqrt() as i128
+                }
+                ValueOp::Side(actor) => {
+                    let owner = match self.actor_target(event, actor)? {
+                        SlotTarget::Entity(entity) => self.owner_slot(entity)?,
+                        SlotTarget::House(house) => house,
+                        _ => return None,
+                    };
+                    integer_bits(i64::from(self.house_setup.get(owner.0 as usize)?.side))
                 }
                 ValueOp::HealAmount => {
                     let Some(Bucket::PostHeal(amount)) = event.bucket else {

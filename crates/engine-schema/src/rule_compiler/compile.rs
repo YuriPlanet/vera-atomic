@@ -444,13 +444,32 @@ pub fn compile(
                 {
                     r.report(f, "Concurrency exceeds Capacity");
                 }
-                tables.queue_managers.push(QueueManagerDef {
+                let service = s
+                    .fields
+                    .keys()
+                    .any(|key| key.starts_with("Service."))
+                    .then(|| {
+                        Some(ServiceDef {
+                            height: r.required::<Fixed>("Service.Height")?.0,
+                            period: r.required("Service.Period")?,
+                            pulse: r.required("Service.Pulse")?,
+                            resource: r.required("Service.Resource")?,
+                            client_tag: r.required("Service.ClientTag")?,
+                        })
+                    })
+                    .flatten();
+                let queue = QueueManagerDef {
+                    service,
                     scope,
                     concurrency,
                     capacity,
                     exit_offsets,
                     rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
-                });
+                };
+                if !queue.valid_service() {
+                    r.report(&s.fields["Service.Height"],"Service requires Entity scope, exits, no rally offset, height in (0,64] and positive period");
+                }
+                tables.queue_managers.push(queue);
             }
             Kind::UiButton => tables.ui_buttons.push(UiButtonDef {
                 sort_weight: r.optional("SortWeight"),

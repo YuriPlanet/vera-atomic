@@ -187,6 +187,7 @@ record!(QueueManagerDef {
     concurrency,
     capacity,
     exit_offsets,
+    service,
     rally_offset
 });
 record!(UiButtonDef {

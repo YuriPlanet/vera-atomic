@@ -31,7 +31,11 @@ impl Sim {
             .and_then(Option::as_ref)
             .filter(|lane| lane.key == key)
             .map_or(0, |lane| lane.orders.len());
-        Some((key, used, usize::from(manager.capacity)))
+        let mut capacity = usize::from(manager.capacity);
+        if manager.service.is_some() {
+            capacity = capacity.min(self.service_vacancies(factory, manager_id).count());
+        }
+        Some((key, used, capacity))
     }
 
     pub(crate) fn production_global_slots(&self) -> usize {

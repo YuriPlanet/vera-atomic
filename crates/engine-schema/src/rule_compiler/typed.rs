@@ -15,7 +15,7 @@ mod entity;
 mod policy;
 pub use policy::{DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement};
 mod invariants;
-pub use entity::{EntityDef, ResourceBatch, RouteCycleDef, RouteCycleSource};
+pub use entity::{EntityDef, ResourceBatch, RouteCycleDef, RouteCycleSource, ServiceDef};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -427,6 +427,7 @@ pub enum ValueOp {
     Distance(ActorSelector, ActorSelector),
     /// Distance from the current area search origin to its selected target.
     HealAmount,
+    Side(ActorSelector),
     AreaDistance,
     Raw,
     Absorbed,
@@ -584,6 +585,7 @@ impl Default for QueueManagerDef {
             concurrency: 1,
             capacity: 1,
             exit_offsets: Vec::new(),
+            service: None,
             rally_offset: None,
         }
     }
@@ -594,6 +596,7 @@ pub struct QueueManagerDef {
     pub concurrency: u16,
     pub capacity: u16,
     pub exit_offsets: Vec<(i32, i32)>,
+    pub service: Option<ServiceDef>,
     pub rally_offset: Option<(i32, i32)>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

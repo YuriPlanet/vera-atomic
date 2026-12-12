@@ -15,6 +15,16 @@ impl VectorBody {
         h.u32(self.age);
         h.u32(u32::from(self.ground_facing));
         h.u8(self.phase as u8);
+        if let Some(lease) = self.service {
+            h.u8(1);
+            hash_handle(h, Some(lease.host));
+            h.u32(lease.queue.0);
+            h.u32(u32::from(lease.index));
+            h.u8(lease.phase as u8);
+            h.u64(lease.due);
+        } else {
+            h.u8(0);
+        }
         match self.guidance {
             VectorGuidance::Inertial => h.u8(0),
             VectorGuidance::Point(point) | VectorGuidance::TrackEntity(point) => {

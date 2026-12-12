@@ -4,6 +4,8 @@
 //! Persistent, map-bounded point flight for controllable entities.
 use super::*;
 mod course;
+mod service;
+pub(crate) use service::ServiceLease;
 mod step;
 #[cfg(test)]
 mod tests;

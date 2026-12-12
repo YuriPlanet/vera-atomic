@@ -320,6 +320,7 @@ impl Decode for ValueOp {
             17 => Ok(Self::IfGte),
             18 => Ok(Self::Integer(Decode::decode(r)?)),
             20 => Ok(Self::HealAmount),
+            21 => Ok(Self::Side(Decode::decode(r)?)),
             19 => Ok(Self::AreaDistance),
             _ => Err("invalid ValueOp discriminant"),
         }

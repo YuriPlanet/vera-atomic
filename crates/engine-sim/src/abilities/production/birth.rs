@@ -9,6 +9,7 @@ pub(crate) struct AbilityBirthPlan {
     pub(crate) position: Position,
     pub(crate) lease: Option<crate::movement::CellLease>,
     pub(crate) ballistic: bool,
+    service: Option<crate::air_flight::ServiceLease>,
     pub(crate) target_cell: Option<CellCoord>,
 }
 
@@ -35,6 +36,23 @@ impl Sim {
             return Ok(None);
         };
         let exit_manager = def.queue_manager.filter(|_| def.uses_exits());
+        if let Some(queue) = exit_manager
+            && self.rules.queue_managers[queue.0 as usize]
+                .service
+                .is_some()
+        {
+            return Ok(self
+                .service_vacancies(caster, queue)
+                .next()
+                .map(|(lease, pose)| AbilityBirthPlan {
+                    template,
+                    position: pose.position,
+                    lease: None,
+                    ballistic: false,
+                    target_cell,
+                    service: Some(lease),
+                }));
+        }
         let origin_cell = origin.cell_floor();
         let offsets = exit_manager.map(|id| {
             self.rules.queue_managers[id.0 as usize]
@@ -61,6 +79,7 @@ impl Sim {
                 return Ok(None);
             };
             return Ok(Some(AbilityBirthPlan {
+                service: None,
                 template,
                 position: origin,
                 lease: None,
@@ -85,6 +104,7 @@ impl Sim {
                 self.plan_spawn_lease(&mut leases, template, house, position, false, None)
             {
                 return Ok(Some(AbilityBirthPlan {
+                    service: None,
                     template,
                     position,
                     lease,
@@ -163,6 +183,17 @@ impl Sim {
                 .register_spawn(plan.template, house, pose)
                 .expect("preflighted product allocation");
             self.spawn_topology_as_with_lease(child, plan.template, position, false, plan.lease);
+            if let Some(lease) = plan.service {
+                let pose = self
+                    .service_pose(lease)
+                    .expect("production reserved a live exit");
+                self.commit_spatial_pose(child, pose);
+                self.entities
+                    .vector_bodies
+                    .get_mut(child.slot)
+                    .expect("validated flight product")
+                    .service = Some(lease);
+            }
             child
         };
         let links = self.rules.abilities[ability.0 as usize].data_links.clone();
