@@ -164,7 +164,9 @@ Shadow=yes                      ; 读取阴影帧
 When.HealthAtMost=50            ; 生命值百分比，含端点
 ```
 
-- 在主视觉上写 `FactoryExit=768,256,10`，新单位从工厂锚点相对偏移 (3,1) 格处起步，经过 10 个逻辑帧衔接到当前单位位置。前两项以 1/256 格计，范围为 −8192 到 8192。第三项为 1 到 255 帧。它只影响显示。YR-Core 工厂用 `Factory.DoorX`、`Factory.DoorY` 指定首选出生格，`Factory.RallyX`、`Factory.RallyY` 指定集结格，共用同一队列的建筑需保持一致。
+- 主视觉的 `FactoryExit=768,256,39` 指定显示起点相对工厂锚点偏移 (3,1) 格，用 39 逻辑帧衔接到单位当前位置。前两项以 1/256 格计，范围 −8192 到 8192，第三项范围 1 到 255。YR-Core 的 `Factory.DoorX/Y` 和 `Factory.RallyX/Y` 分别决定实际首选出生格与集结格。
+- 仅配置了 `FactoryExit` 的主视觉可加 `FactoryDoorTicks=39`（1 到 65535）。己方正在生产的队列进入最后 39 帧时显示开门层，出厂过渡结束后再保留 39 帧。没有可见队列时从出生事件开始。缺省仅在出厂过渡期间显示。暂停、缺钱时无有效期限，不提前开门。
+- `FactoryExitDepthBias` 为出门单位初始深度修正（−128 到 128 像素，缺省 0），随过渡剩余帧数线性归零。只影响本次出门的实体及拾取，阴影仍在地面。上述设置均不改变生产耗时、占格、集结或移动。
 - `When.Unloading=yes` 在可见的出厂过渡期间显示附属层，取 `no` 时反选。需要主视觉声明 `FactoryExit`。配合 `Role=ReplaceBody` 使用可切换开门主体。
 - 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。
 - `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已经完成倒车的矿车。

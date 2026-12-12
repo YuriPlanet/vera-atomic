@@ -4,7 +4,7 @@
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**
 
-[M6-5h 核对表](reference/m6-5h-audit.md) · [现场复验](reference/m6-5h-field.md) · [遭遇战规则、资产与验收边界](reference/skirmish-pack-yr-parity.md) · [路线图](roadmap.md#m6-5h)
+[M6-5h 核对表](reference/m6-5h-audit.md) · [现场复验与出厂时序](reference/m6-5h-field.md) · [遭遇战规则、资产与验收边界](reference/skirmish-pack-yr-parity.md) · [路线图](roadmap.md#m6-5h)
 
 ## 编写 Mod
 

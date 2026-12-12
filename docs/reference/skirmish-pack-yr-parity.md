@@ -15,7 +15,7 @@
 | 可观察行为 | 对照路径 | Atomic 实现和验收边界 |
 | --- | --- | --- |
 | 建造场吊臂与常驻灯光 | `src/sim/world/building_anim.rs` → `src/app/presentation/instances/shp.rs` | 工作层每次进入生产状态播放一次并停在末帧，退出生产恢复闲置。灯光仍循环。连续排单没有空闲间隔时不会重新触发。 |
-| 兵营、战车厂出厂 | `src/sim/production/production_spawn.rs`、`src/app/presentation/instances/shp.rs` 的地面卸载分支 | 兵营首选相对格 (1,2)，战车厂 (5,1)。保留堵门备用格。客户端用可见出生事件衔接 6 帧或 10 帧，车厂仅在这段时间使用 `_2` 主体和 `_1` 门下层。受损时取第 1 帧。当前车厂无空中出厂产品，未启用顶棚出口。 |
+| 兵营、战车厂出厂 | `src/sim/production/production_spawn.rs`、`src/app/presentation/instances/shp.rs` 的地面卸载分支 | 兵营首选相对格 (1,2)，战车厂 (5,1)。保留堵门备用格。兵营出门用 6 帧，步兵按参考深度前移 12 像素，另按门口至足迹前缘的深度差渐退。战车厂用 39 帧开门、39 帧出厂显示过渡、39 帧关门，沿用 `_2` 主体和 `_1` 门下层。开门与生产末段重叠，保持原队列结算。受损时取第 1 帧。当前车厂无空中出厂产品，未启用顶棚出口。 |
 | 哨戒炮、油井、苏军精炼厂 | `src/app/presentation/instances/shp.rs` 的建筑绘制点、附属层与炮塔提交 | 炮塔在主体绘制点下移 10 像素，单独处理深度。油井补充抽油机及旗帜。按原图修正精炼厂和苏军车厂深度蒙版位置，主体与附属层在同高度地面上保留可见像素。斜坡、高台遮挡和出厂过渡仍需实机观察。 |
 | 矿石、宝石与阵营色 | `src/render/overlay_atlas.rs` → `src/map/theater.rs`、`src/rules/color_scheme.rs` → `src/rules/house_colors.rs` | 按战区指定资源色板，矿层测试场景深度并在移动实体之前绘制。八组 16 色队色按 HSV 明度和饱和度分级，保留地图照明。测试覆盖色板、队色和单位重叠处的绘制与拾取。 |
 | 同号地形变化 | `src/map/theater.rs` → `src/map/tile_variant_selector.rs` | 在地图装配时按连续字母后缀查找同尺寸 TMP，按模板原点和编号稳定选图，雷达与地形同索引。变体与必需图共享预算，优先保留必需图。图案不要求与原版随机序列逐格相同。 |
