@@ -281,10 +281,18 @@ impl VisualDef {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FactoryExit {
+    pub offset: [i32; 2],
+    pub ticks: u8,
+    pub door_ticks: u16,
+    pub depth_bias: i16,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualDef {
     /// Offset in 1/256 cells from the producer and handoff duration in ticks.
-    pub(crate) factory_exit: Option<[i32; 3]>,
+    pub(crate) factory_exit: Option<FactoryExit>,
     pub(crate) dock_motion: Option<[i32; 3]>,
     pub(crate) y_sort: i32,
     pub template_id: u32,

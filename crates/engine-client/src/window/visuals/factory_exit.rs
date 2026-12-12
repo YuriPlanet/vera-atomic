@@ -10,6 +10,7 @@ struct Exit {
     product: u32,
     start: u64,
     ticks: u64,
+    bias: i16,
     origin: [i64; 3],
 }
 
@@ -17,6 +18,7 @@ struct Exit {
 pub(super) struct Exits {
     units: BTreeMap<Handle, Exit>,
     open: BTreeSet<Handle>,
+    closing: BTreeMap<Handle, u64>,
 }
 
 impl Exits {
@@ -26,7 +28,9 @@ impl Exits {
         frame: &RenderFramePacket,
         cues: &[Cue],
     ) {
+        self.open.clear();
         if self.units.is_empty()
+            && self.closing.is_empty()
             && !cues
                 .iter()
                 .any(|c| matches!(c.kind, CueKind::UnitProduced { .. }))
@@ -36,6 +40,9 @@ impl Exits {
         // Only index handles referenced by a visible exit. Neither the producer
         // nor the product may survive a fog transition through this cache.
         let mut visible = BTreeMap::new();
+        for &factory in self.closing.keys() {
+            visible.insert(factory, None);
+        }
         for (&unit, exit) in &self.units {
             visible.insert(unit, None);
             visible.insert(exit.factory, None);
@@ -65,28 +72,40 @@ impl Exits {
             } = cue.kind
                 && cue.frame == frame.frame
                 && let Some(producer) = visible[&factory]
-                && let Some([x, y, ticks]) = config
-                    .definition(producer.template_id)
-                    .and_then(|d| d.factory_exit)
+                && let Some(def) = config.definition(producer.template_id)
+                && let Some(exit) = def.factory_exit
             {
+                let [x, y] = exit.offset;
+                let ticks = u64::from(exit.ticks);
                 let origin = [
                     producer.x.saturating_add(i64::from(x) << 24),
                     producer.y.saturating_add(i64::from(y) << 24),
                     producer.z,
                 ];
+                if exit.door_ticks > 0 {
+                    self.closing.insert(
+                        factory,
+                        frame
+                            .frame
+                            .saturating_add(ticks + u64::from(exit.door_ticks)),
+                    );
+                }
                 self.units.insert(
                     entity,
                     Exit {
                         factory,
                         product: template,
                         start: cue.frame,
-                        ticks: ticks as u64,
+                        ticks,
                         origin,
+                        bias: exit.depth_bias,
                     },
                 );
             }
         }
-        self.open.clear();
+        self.closing
+            .retain(|factory, until| frame.frame < *until && visible[factory].is_some());
+        self.open.extend(self.closing.keys().copied());
         self.units.retain(|unit, exit| {
             if frame.frame.saturating_sub(exit.start) < exit.ticks
                 && visible[&exit.factory].is_some()
@@ -117,5 +136,52 @@ impl Exits {
                 / i128::from(exit.ticks)) as i64;
         }
         Some(result)
+    }
+    pub(super) fn exit_depth(&self, handle: Handle, now: u64) -> f32 {
+        let Some(exit) = self.units.get(&handle) else {
+            return 0.;
+        };
+        let remaining = exit.ticks.saturating_sub(now.saturating_sub(exit.start));
+        f32::from(exit.bias) * remaining as f32 / exit.ticks as f32
+    }
+
+    // Use the executing producer's observed deadline. A queued order
+    // without a clock (paused or waiting for funds) cannot open a door.
+    pub(super) fn opening(
+        &mut self,
+        host: Option<&SessionHost>,
+        frame: &RenderFramePacket,
+        config: Option<&VisualConfig>,
+    ) {
+        let (Some(host), Some(config)) = (host, config) else {
+            return;
+        };
+        for factory in &frame.entities {
+            if factory.blueprint_pending
+                || frame.observer.is_some_and(|owner| owner != factory.house)
+            {
+                continue;
+            }
+            let Some(ticks) = config
+                .definition(factory.template_id)
+                .and_then(|def| def.factory_exit)
+                .map(|exit| exit.door_ticks)
+                .filter(|&n| n > 0)
+            else {
+                continue;
+            };
+            let Some(id) = engine_sim::EntityId::from_wire(factory.handle.0) else {
+                continue;
+            };
+            if host.sim().production_active(id)
+                && host.sim().production_queue(id).iter().any(|order| {
+                    order
+                        .due_frame
+                        .is_some_and(|due| due.saturating_sub(frame.frame) <= u64::from(ticks))
+                })
+            {
+                self.open.insert(factory.handle);
+            }
+        }
     }
 }

@@ -42,6 +42,10 @@ fn factory_handoff_uses_visible_birth_once_and_expires() {
         |text: &str| VisualConfig::compile("visual", text, &compiled.rules, &compiled.symbols);
     for invalid in [
         text.replace("128,6", "128,0"),
+        text.replace("FactoryExit=256,128,6", "FactoryExitDepthBias=1"),
+        text.replace("FactoryExit=256,128,6", "FactoryDoorTicks=1"),
+        text.replace("128,6", "128,6\nFactoryDoorTicks=0"),
+        text.replace("128,6", "128,6\nFactoryExitDepthBias=129"),
         text.replace("When.Unloading=yes", "When.Unloading=bad"),
         text.replace("5,7", "5,0"),
         text.replace("FactoryExit=256,128,6", ""),
@@ -458,4 +462,245 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
             .replacement
             .is_some()
     );
+}
+
+#[test]
+fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
+    use engine_sim::{Command, HouseId, ScopeTarget};
+    for (building, yard, side, train) in [
+        ("GAWEAP", "GACNST", 0, "TrainGTNK"),
+        ("NAWEAP", "NACNST", 5, "TrainHTNK"),
+    ] {
+        let (mut host, config, factory) = placed_building(building, yard, side);
+        let house = HouseId(0);
+        let credit = |name: &str| Command::AddCounter {
+            target: ScopeTarget::House(house),
+            counter: host.symbols().counter(name).unwrap(),
+            delta: 10000,
+        };
+        host.step(&[credit("Money"), credit("PowerSupply")])
+            .unwrap();
+        host.step(&[Command::RequestAbility {
+            house,
+            caster: factory,
+            ability: host.symbols().ability(train).unwrap(),
+        }])
+        .unwrap();
+        let mut slots = Slots::default();
+        let mut ticks = Vec::new();
+        let mut born = None;
+        for _ in 0..1200 {
+            host.step(&[]).unwrap();
+            let frame = host.snapshot();
+            let producer = frame
+                .entities
+                .iter()
+                .find(|x| x.template_id == host.symbols().template(building).unwrap().0)
+                .unwrap();
+            slots.begin();
+            slots.observe_cues(Some(&config), &frame, &frame.transient_fx.cues);
+            slots.index_deliveries(Some(&host), &frame, Some(&config));
+            for cue in &frame.transient_fx.cues {
+                if let CueKind::UnitProduced { factory, .. } = cue.kind
+                    && factory == producer.handle
+                {
+                    born = Some(frame.frame);
+                }
+            }
+            let selection = slots.select(
+                config.layers(producer.template_id),
+                producer,
+                Some(&host),
+                frame.frame,
+                None,
+                None,
+            );
+            if selection.replacement.is_some() {
+                ticks.push(frame.frame);
+            }
+            slots.finish();
+            if born.is_some_and(|b| frame.frame > b + 80) {
+                break;
+            }
+        }
+        let b = born.unwrap();
+        assert_eq!(
+            ticks,
+            (b - 39..b + 39 + 39).collect::<Vec<_>>(),
+            "{building}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the installed retail art and a GPU adapter"]
+fn retail_barracks_exits_preserve_infantry_visibility() {
+    use crate::{
+        Camera,
+        app::retail,
+        geometry::{self, CacheStats, StaticGeometry},
+        sprite,
+        terrain::TerrainIndex,
+    };
+    use engine_render_proto::{TerrainPacket, terrain_art::TerrainArt};
+    use engine_sim::{Command, HouseId, ScopeTarget};
+    let root = std::path::PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let source = retail::open_visual_sources(&root).unwrap();
+    let terrain = TerrainPacket::default();
+    let art = TerrainArt::default();
+    let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+    let cached = StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
+    let camera = Camera {
+        center: crate::project(11.5, 7., 0.),
+        zoom: 1.,
+        size: [160.; 2],
+    };
+    for (building, yard, side, train) in [
+        ("GAPILE", "GACNST", 0, "TrainGI"),
+        ("NAHAND", "NACNST", 5, "TrainE2"),
+    ] {
+        let (mut host, config, factory) = placed_building(building, yard, side);
+        let mut visuals = super::SceneVisuals::load(config, &source, host.map().bounds()).unwrap();
+        let house = HouseId(0);
+        let credit = |name: &str| Command::AddCounter {
+            target: ScopeTarget::House(house),
+            counter: host.symbols().counter(name).unwrap(),
+            delta: 10000,
+        };
+        host.step(&[credit("Money"), credit("PowerSupply")])
+            .unwrap();
+        host.step(&[Command::RequestAbility {
+            house,
+            caster: factory,
+            ability: host.symbols().ability(train).unwrap(),
+        }])
+        .unwrap();
+        let mut age = 0;
+        for _ in 0..700 {
+            host.step(&[]).unwrap();
+            let mut frame = host.snapshot();
+            let Some(child) = frame
+                .entities
+                .iter()
+                .find(|e| {
+                    e.template_id
+                        == host
+                            .symbols()
+                            .template(if side == 0 { "GI" } else { "E2" })
+                            .unwrap()
+                            .0
+                })
+                .map(|e| e.handle)
+            else {
+                continue;
+            };
+            frame
+                .entities
+                .retain(|e| e.handle == child || e.handle == Handle(factory.to_wire()));
+            visuals
+                .update_with_terrain(
+                    &frame,
+                    &frame.transient_fx.cues,
+                    &[],
+                    Some(&index),
+                    Some(&host),
+                )
+                .unwrap();
+            let scene = &visuals.sprites;
+            let mut alone = scene.clone();
+            alone
+                .instances
+                .retain(|i| i.entity == child && !i.frame.darken());
+            let body = alone.instances.iter().find(|i| i.primary).unwrap();
+            let point = camera.screen(crate::project(
+                body.position[0],
+                body.position[1],
+                body.position[2],
+            ));
+            let mut total = 0;
+            let mut visible = 0;
+            for (i, rgba) in body.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
+                if rgba[3] == 0 {
+                    continue;
+                }
+                total += 1;
+                let x = point[0]
+                    + body.frame.offset_x as f32
+                    + (i % body.frame.width as usize) as f32
+                    + 0.5;
+                let y = point[1]
+                    + body.frame.offset_y as f32
+                    + (i / body.frame.width as usize) as f32
+                    + 0.5;
+                visible += usize::from(sprite::pick(&camera, &index, scene, [x, y]) == Some(child));
+            }
+            assert!(
+                total > 0 && visible == total,
+                "{building} age={age} visible {visible}/{total}"
+            );
+            if age == 0 {
+                // A separate infantryman behind the producer still fails depth.
+                let mut behind = scene.clone();
+                for part in behind.instances.iter_mut().filter(|i| i.entity == child) {
+                    part.depth_offset = 0.;
+                    part.position = [9.5, 4.5, 0.];
+                }
+                let center = camera.screen(crate::project(9.5, 4.5, 0.));
+                let rear_hidden =
+                    body.frame
+                        .rgba()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .enumerate()
+                        .any(|(i, p)| {
+                            let x = center[0]
+                                + body.frame.offset_x as f32
+                                + (i % body.frame.width as usize) as f32
+                                + 0.5;
+                            let y = center[1]
+                                + body.frame.offset_y as f32
+                                + (i / body.frame.width as usize) as f32
+                                + 0.5;
+                            p[3] > 0
+                                && sprite::pick(&camera, &index, &behind, [x, y])
+                                    == Some(Handle(factory.to_wire()))
+                        });
+                assert!(rear_hidden, "{building} did not occlude rear pixels");
+                let render = |sprites: &sprite::SpriteScene| {
+                    let selection = std::collections::BTreeSet::new();
+                    let geom = geometry::build_with_sprites(
+                        &camera,
+                        &index,
+                        &cached,
+                        (
+                            &engine_render_proto::RenderFramePacket::default(),
+                            &[],
+                            sprites,
+                        ),
+                        &selection,
+                        None,
+                        &[],
+                    );
+                    pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geom))
+                        .unwrap()
+                };
+                let expected = render(&alone);
+                let actual = render(scene);
+                let hidden = expected
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(actual.as_chunks::<4>().0)
+                    .filter(|(a, b)| a[..3] != [0, 0, 0] && a != b)
+                    .count();
+                assert_eq!(hidden, 0, "{building} at door");
+            }
+            age += 1;
+            if age == 12 {
+                break;
+            }
+        }
+        assert_eq!(age, 12);
+    }
 }

@@ -58,11 +58,11 @@ impl SceneVisuals {
             .begin(now, self.assets.as_ref().map(|(config, _)| config));
         self.building.begin();
         self.building
-            .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
-        self.building
             .observe(self.assets.as_ref().map(|(config, _)| config), frame);
         self.building
             .observe_cues(self.assets.as_ref().map(|(config, _)| config), frame, cues);
+        self.building
+            .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
         let mut dropped = 0;
         if let Some((config, _)) = &self.assets {
             for cue in cues {
@@ -225,7 +225,8 @@ impl SceneVisuals {
             {
                 let sprite = self.animation.sample(config, *entity, now);
                 let entity = &sprite.entity;
-                let depth_offset = depth_bias::for_entity(entity, def, host, terrain);
+                let depth_offset = depth_bias::for_entity(entity, def, host, terrain)
+                    + self.building.exit_depth(entity.handle, now);
                 let ground_pose = matches!(def.kind, crate::visuals::VisualKind::Vxl { .. })
                     .then(|| self.ground_poses.observe(entity, now, ramp))
                     .flatten();

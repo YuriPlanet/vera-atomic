@@ -110,7 +110,8 @@ impl super::SceneVisuals {
                     .map(|def| {
                         (
                             shown.handle,
-                            for_entity(shown, def, Some(host), Some(terrain)),
+                            for_entity(shown, def, Some(host), Some(terrain))
+                                + self.building.exit_depth(shown.handle, current.frame),
                         )
                     })
             })
