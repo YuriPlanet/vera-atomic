@@ -8,7 +8,7 @@ use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
     CornerArc, GroundContactPolicy, InitialAim, LOCOMOTOR_SPEED_SCALE, LocomotorDef, LocomotorMode,
-    MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS, SubCellSlots, VectorMotionDef, slope_speed_resolves,
+    MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS, VectorMotionDef, slope_speed_resolves,
 };
 use crate::TagId;
 
@@ -176,9 +176,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let corner_arc_radius = reader
         .optional::<Fixed>("CornerArcRadius")
         .map_or(1_i64 << 31, |v| v.0);
-    let sub_cell_slots = reader
-        .optional::<SubCellSlots>("SubCellSlots")
-        .unwrap_or_default();
+
     let drag = reader.optional::<Fixed>("Drag").map_or(0, |v| v.0);
     let gravity = reader.optional::<Fixed>("Gravity").map(|v| v.0);
     let max_fall_speed = reader
@@ -225,9 +223,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("ground motion fields require a ground locomotor");
     }
-    if corner_arc != CornerArc::None && sub_cell_slots != SubCellSlots::One {
-        invalid.push("CornerArc requires SubCellSlots=1");
-    }
+
     if blocked_by_tags.len() > MAX_COLLISION_TAGS {
         invalid.push("BlockedByTags must contain at most 8 tags");
     }
@@ -441,7 +437,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         }
     }
     LocomotorDef {
-        sub_cell_slots,
         mode,
         corner_arc,
         corner_arc_radius,

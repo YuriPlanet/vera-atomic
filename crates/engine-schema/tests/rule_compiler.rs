@@ -265,7 +265,7 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let factory = &c.rules.entities[id(&c, RuleKind::Entity, "NAWEAP")];
     assert!(factory.abilities.iter().any(|a| a.0 == ability_id));
     let blueprint = &c.rules.entities[id(&c, RuleKind::Entity, "Blueprint_Building_Base")];
-    assert_eq!(blueprint.blueprint, Some(true));
+    assert!(blueprint.blueprint);
     assert_eq!(blueprint.footprint, [(0, 0), (1, 0)]);
     let link = &c.rules.data_links[ability.data_links[0].0 as usize];
     assert!(link.conditions.iter().any(|op| matches!(

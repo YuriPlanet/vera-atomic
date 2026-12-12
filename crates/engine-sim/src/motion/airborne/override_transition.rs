@@ -84,8 +84,15 @@ impl Sim {
         entity: SlotHandle,
         selected: Result<Option<LocomotorId>, ()>,
     ) -> Result<Option<LocomotorId>, ()> {
-        let base = self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
-            .locomotor;
+        let template =
+            &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
+        let base = template.locomotor;
+        if let Ok(Some(id)) = selected
+            && !template.permits_controller(&self.rules.locomotors[id.0 as usize])
+        {
+            return Err(());
+        }
+
         selected.map(|selected| selected.or(base))
     }
 

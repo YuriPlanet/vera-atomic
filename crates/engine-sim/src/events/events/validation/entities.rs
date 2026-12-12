@@ -49,7 +49,7 @@ pub(super) fn problem(
     {
         return Some(Field("BlockedByTags reference"));
     }
-    if flight && (entity.blueprint == Some(true) || entity.footprint.len() > 1) {
+    if flight && (entity.blueprint || entity.footprint.len() > 1) {
         return Some(Field(
             "Flight does not support Blueprint or multi-cell Footprint",
         ));
@@ -80,11 +80,7 @@ pub(super) fn problem(
             Some(l) if movement::is_ground_mode(l.mode) && l.nav_clearance == 0 => {
                 return Some(Field("Locomotor.NavClearance (requires at least 1)"));
             }
-            Some(l)
-                if l.corner_arc != engine_schema::CornerArc::None
-                    && entity.sub_cell_slots.unwrap_or(l.sub_cell_slots)
-                        != engine_schema::SubCellSlots::One =>
-            {
+            Some(l) if !entity.permits_controller(l) => {
                 return Some(Field(
                     "Locomotor.CornerArc requires a whole-cell ground lease",
                 ));

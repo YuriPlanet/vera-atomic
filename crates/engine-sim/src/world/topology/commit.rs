@@ -14,9 +14,7 @@ impl Sim {
         let pose = self.transform_geometry_pose(entity, template, offset)?;
         let mut leases = lease::LeaseTransaction::new(self, &[entity]);
         let house = self.owner_slot(entity)?;
-        let placed = self.rules.templates()[template.0 as usize]
-            .blueprint
-            .unwrap_or(false);
+        let placed = self.rules.templates()[template.0 as usize].blueprint;
         let preferred = self.movement.entity_leases(entity)[0].map(|lease| lease.slot);
         self.plan_spawn_lease(
             &mut leases,
@@ -91,11 +89,7 @@ impl Sim {
         if self.template_air_profile(template).is_some() {
             return;
         }
-        if self.rules.templates()[template.0 as usize]
-            .blueprint
-            .unwrap_or(false)
-            && !placed
-        {
+        if self.rules.templates()[template.0 as usize].blueprint && !placed {
             self.set_topology_state(
                 entity,
                 TopologyState {

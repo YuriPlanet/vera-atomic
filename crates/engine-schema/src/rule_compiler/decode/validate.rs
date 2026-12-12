@@ -22,8 +22,6 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                     || locomotive.acceleration != 0
                     || locomotive.deceleration != 0
                     || locomotive.slowdown_distance != 0))
-            || (locomotive.corner_arc != CornerArc::None
-                && locomotive.sub_cell_slots != SubCellSlots::One)
             || locomotive.vector_motion.is_some() != vector_mode
             || locomotive.surfaces.0 == 0
             || locomotive.nav_clearance == 0
@@ -193,7 +191,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity
                 .footprint_surfaces
                 .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
-            || (entity.blueprint == Some(true) && entity.footprint.is_empty())
+            || (entity.blueprint && entity.footprint.is_empty())
             || entity.footprint.len() > 256
             || (!entity.footprint.is_empty() && !entity.footprint.contains(&(0, 0)))
             || entity
@@ -207,7 +205,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 .collect::<BTreeSet<_>>()
                 .len()
                 != entity.footprint.len()
-            || entity.max_hp.is_some_and(|hp| hp < 0)
+            || entity.invalid_component(&t.locomotors).is_some()
             || entity.tags.iter().copied().collect::<BTreeSet<_>>().len() != entity.tags.len()
             || entity
                 .abilities

@@ -179,7 +179,7 @@ fn threat_and_passage_share_one_domain_and_never_disappear_individually() {
     assert_eq!(combined.to_bytes(), [original.to_bytes(), suffix].concat());
     for field in [
         "Threat.Strength=7",
-        "Threat.Range=7",
+        "Threat.Strength=7\nThreat.Range=7",
         "ThreatAvoidanceCoefficient=7",
     ] {
         let rules = compile_ini("field", &format!("{base}{field}\n"))

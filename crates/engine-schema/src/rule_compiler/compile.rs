@@ -140,8 +140,8 @@ pub fn compile(
                 {
                     r.report(field, "Footprint.Surfaces requires Ground and/or Water");
                 }
-                let blueprint = r.optional("Blueprint");
-                if blueprint == Some(true) && !s.fields.contains_key("Footprint") {
+                let blueprint = r.optional("Blueprint").unwrap_or(false);
+                if blueprint && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
                 }
                 let route_cycle = route::compile(&mut r);
@@ -188,7 +188,7 @@ pub fn compile(
                     max_hp: r.optional("Vitality.MaxHP"),
                     armor: r.optional("Vitality.Armor"),
                     locomotor: r.optional("Locomotor"),
-                    sub_cell_slots: r.optional("SubCellSlots"),
+                    sub_cell_slots: r.optional("SubCellSlots").unwrap_or_default(),
                     events: r.optional("Events").unwrap_or_default(),
                     statuses: r.optional("Statuses").unwrap_or_default(),
                     counters: r.optional("Counters").unwrap_or_default(),
@@ -561,6 +561,14 @@ pub fn compile(
         .iter()
         .zip(ordered.iter().filter(|s| s.kind == "Entity"))
     {
+        if let Some(message) = entity.invalid_component(&tables.locomotors) {
+            errors.push(error(
+                &section.location.source,
+                &section.location.section,
+                section.location.line,
+                message,
+            ));
+        }
         let Some(cycle) = &entity.route_cycle else {
             continue;
         };

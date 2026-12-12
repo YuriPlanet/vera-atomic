@@ -519,7 +519,7 @@ fn infantry_five_slot_policy_is_separate_from_the_recorded_reference_result() {
             .count(),
         2
     );
-    let rules = RULES.replace("[Locomotor:Foot]", "[Locomotor:Foot]\nSubCellSlots=5");
+    let rules = RULES.replace("Locomotor=Foot", "Locomotor=Foot\nSubCellSlots=5");
     assert_ne!(rules, RULES);
     let actual = execute(&case, &rules);
     assert!(actual.rejections.is_empty(), "{:?}", actual.rejections);

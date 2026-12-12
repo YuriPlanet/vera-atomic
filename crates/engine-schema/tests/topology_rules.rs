@@ -23,7 +23,7 @@ fn typed_topology_fields_and_effects_are_preserved() {
         Some((3i64 << 31, -(2i64 << 32), 0))
     );
     assert_eq!(entity.footprint, [(0, 0), (-1, 2)]);
-    assert_eq!(entity.blueprint, Some(true));
+    assert!(entity.blueprint);
     assert_eq!(c.rules.events[0].event, EventOp::EnterContainer);
     assert_eq!(c.rules.events[1].event, EventOp::ExitContainer);
     assert_eq!(
@@ -55,7 +55,7 @@ fn typed_topology_fields_and_effects_are_preserved() {
             entity.attachment_offset,
             entity.blueprint
         ),
-        (None, None, None)
+        (None, None, false)
     );
     assert!(entity.footprint.is_empty());
     assert_eq!(

@@ -31,7 +31,7 @@ pub(crate) fn template_unsupported_field(
     }) {
         return Some("Attachment.Offset (requires a mapped ground template and a bounded offset)");
     }
-    if def.blueprint == Some(true) && (!has_map || ballistic || footprint.is_empty()) {
+    if def.blueprint && (!has_map || ballistic || footprint.is_empty()) {
         return Some("Blueprint (requires a mapped ground template with Footprint)");
     }
     if footprint.is_empty() {

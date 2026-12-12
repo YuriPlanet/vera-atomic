@@ -402,9 +402,9 @@ fn equal_time_corner_contacts_choose_the_lowest_cell() {
 
 #[test]
 fn sweep_checks_later_subcell_occupants_and_discards_exhausted_step() {
-    let ini = "[Tag:Solid]\n[Locomotor:Foot]\nMode=Ground\nSpeed=100\nSubCellSlots=5\n\
-[Entity:Plain]\nLocomotor=Foot\nCollider.Height=2\n\
-[Entity:Target]\nLocomotor=Foot\nCollider.Height=2\nTags=Solid\n";
+    let ini = "[Tag:Solid]\n[Locomotor:Foot]\nMode=Ground\nSpeed=100\n\
+[Entity:Plain]\nLocomotor=Foot\nSubCellSlots=5\nCollider.Height=2\n\
+[Entity:Target]\nLocomotor=Foot\nSubCellSlots=5\nCollider.Height=2\nTags=Solid\n";
     let compiled = compile_ini("subcell-collision.ini", ini).unwrap();
     let tag = compiled.symbols.tag("Solid").unwrap();
     let map = Arc::new(

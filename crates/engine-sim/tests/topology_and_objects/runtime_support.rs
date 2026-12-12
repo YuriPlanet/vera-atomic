@@ -24,20 +24,12 @@ fn field_derived_capabilities_validate_map_and_vitality() {
         == RuntimeUnsupported::Entity(entity)
         && detail.reason == RuntimeUnsupportedReason::Ability(ability, "requires a map")));
 
-    let rules = compile_ini(
-        "bad-vitality.ini",
-        "[Armor:A]\n[Entity:Unit]\nVitality.Armor=A\n",
-    )
-    .unwrap()
-    .rules;
     assert!(
-        Sim::try_new(rules, 1)
-            .err()
-            .unwrap()
-            .details
-            .iter()
-            .any(|detail| detail.reason
-                == RuntimeUnsupportedReason::Field("Vitality.MaxHP (requires a positive value)"))
+        compile_ini(
+            "bad-vitality.ini",
+            "[Armor:A]\n[Entity:Unit]\nVitality.Armor=A\n",
+        )
+        .is_err()
     );
     let rules = compile_ini(
         "good-vitality.ini",

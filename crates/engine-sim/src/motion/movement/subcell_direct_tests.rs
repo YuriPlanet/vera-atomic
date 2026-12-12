@@ -38,8 +38,8 @@ fn setup_speed_config(
     let corner = if strict { "Strict" } else { "Loose" };
     let ini = format!(
         "[Pathfinding]\nCornerMode={corner}\n{rules}\n\
-         [Locomotor:Walk]\nMode=Ground\nSpeed={speed}\nSubCellSlots=5\n{locomotor_extra}\n\
-         [Entity:Walker]\nLocomotor=Walk\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n"
+         [Locomotor:Walk]\nMode=Ground\nSpeed={speed}\n{locomotor_extra}\n\
+         [Entity:Walker]\nLocomotor=Walk\nSubCellSlots=5\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n"
     );
     let compiled = engine_schema::compile_ini("subcell-direct.ini", &ini).unwrap();
     let terrain = engine_map::TerrainCell {
@@ -123,8 +123,8 @@ fn loose_direct_respects_authored_passage_and_accounts_for_its_budget() {
         let (mut sim, _, travel) = setup_rules(false, false, false, &rule);
         let gate = engine_schema::compile_ini(
             "gate-symbol.ini",
-            "[Locomotor:Walk]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
-             [Entity:Walker]\nLocomotor=Walk\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n",
+            "[Locomotor:Walk]\nMode=Ground\nSpeed=64\n\
+             [Entity:Walker]\nLocomotor=Walk\nSubCellSlots=5\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n",
         )
         .unwrap()
         .symbols
@@ -429,8 +429,8 @@ fn invalidated_target_releases_its_lease_without_leaving_the_side() {
     let side = position.cell_floor();
     let gate = engine_schema::compile_ini(
         "gate-symbol.ini",
-        "[Locomotor:Walk]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
-         [Entity:Walker]\nLocomotor=Walk\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n",
+        "[Locomotor:Walk]\nMode=Ground\nSpeed=64\n\
+         [Entity:Walker]\nLocomotor=Walk\nSubCellSlots=5\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n",
     )
     .unwrap()
     .symbols

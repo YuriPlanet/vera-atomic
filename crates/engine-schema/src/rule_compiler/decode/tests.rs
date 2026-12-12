@@ -77,7 +77,11 @@ fn transform_offset_outside_map_envelope_is_rejected() {
 
 #[test]
 fn forged_ground_motion_fields_are_rejected() {
-    let compiled = crate::compile_ini("ground", "[Locomotor:G]\nMode=Ground\n").unwrap();
+    let compiled = crate::compile_ini(
+        "ground",
+        "[Locomotor:G]\nMode=Ground\n[Entity:E]\nLocomotor=G\n",
+    )
+    .unwrap();
     let base = (*compiled.rules).clone();
     let mut forged = base.clone();
     for radius in [0, -1, (1_i64 << 31) + 1] {
@@ -89,7 +93,7 @@ fn forged_ground_motion_fields_are_rejected() {
     assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
     forged = base.clone();
     forged.locomotors[0].corner_arc = CornerArc::CellArc;
-    forged.locomotors[0].sub_cell_slots = SubCellSlots::Three;
+    forged.entities[0].sub_cell_slots = SubCellSlots::Three;
     assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
     forged = base.clone();
     forged.locomotors[0].mode = Some(LocomotorMode::Teleport);

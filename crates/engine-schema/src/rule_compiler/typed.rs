@@ -602,7 +602,6 @@ pub struct LocomotorDef {
     pub corner_speed_factor: i64,
     pub carry_over_residual: bool,
     pub vector_motion: Option<VectorMotionDef>,
-    pub sub_cell_slots: SubCellSlots,
 }
 
 /// Whether a non-default slope factor retains positive fixed-point speed on
@@ -656,7 +655,6 @@ impl Default for LocomotorDef {
             corner_speed_factor: 1_i64 << 32,
             carry_over_residual: true,
             vector_motion: None,
-            sub_cell_slots: SubCellSlots::One,
         }
     }
 }

@@ -694,7 +694,7 @@ impl SidebarConfig {
             blueprint: rules
                 .templates()
                 .iter()
-                .map(|entity| entity.blueprint == Some(true))
+                .map(|entity| entity.blueprint)
                 .collect(),
             mounted_abilities: rules
                 .templates()

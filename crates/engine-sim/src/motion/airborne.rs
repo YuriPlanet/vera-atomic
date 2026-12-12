@@ -37,7 +37,7 @@ impl Sim {
     ) -> Result<Option<LocomotorId>, ()> {
         let base = self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
             .locomotor;
-        let selected = selected?;
+        let selected = self.effective_locomotor_for_override(entity, selected)?;
         Ok(selected
             .filter(|id| {
                 self.rules

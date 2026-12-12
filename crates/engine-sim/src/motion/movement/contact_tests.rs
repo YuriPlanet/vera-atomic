@@ -417,10 +417,10 @@ fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
 fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n[Counter:Hits]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
 [Locomotor:Track]\nMode=Ground\nSpeed=64\n\
-[Locomotor:Infantry]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
+[Locomotor:Infantry]\nMode=Ground\nSpeed=64\n\
 [Entity:Tank]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
-[Entity:Victim]\nLocomotor=Infantry\nTags=Crushable\n\
-[Entity:Immune]\nLocomotor=Infantry\n\
+[Entity:Victim]\nLocomotor=Infantry\nSubCellSlots=5\nTags=Crushable\n\
+[Entity:Immune]\nLocomotor=Infantry\nSubCellSlots=5\n\
 [Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
     let compiled = engine_schema::compile_ini("contact-group.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
@@ -520,10 +520,10 @@ fn group_preflight_is_atomic_and_nonlethal_targets_are_not_hit_twice() {
 fn contact_stops_after_first_root_lifts_mover_off_ground() {
     let ini = "[Pathfinding]\nPassageRules=Rule(Any,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n\
 [Locomotor:Track]\nMode=Ground\nSpeed=64\n\
-[Locomotor:Infantry]\nMode=Ground\nSpeed=64\nSubCellSlots=5\n\
+[Locomotor:Infantry]\nMode=Ground\nSpeed=64\n\
 [Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=0.25\nLifetime=30\n\
 [Entity:Tank]\nLocomotor=Track\nEvents=Lift\n\
-[Entity:Victim]\nLocomotor=Infantry\nTags=Crushable\n\
+[Entity:Victim]\nLocomotor=Infantry\nSubCellSlots=5\nTags=Crushable\n\
 [Event:Lift]\nEvent=OnContact\nEffect=Eff_ApplyImpulse(Self,Self,0,0,2,0,Throw)\n";
     let compiled = engine_schema::compile_ini("contact-liftoff.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {

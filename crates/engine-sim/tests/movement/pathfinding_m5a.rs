@@ -711,7 +711,7 @@ fn path_delay_missing_and_configured_waits_for_temporary_blocker() {
 }
 
 fn three_slot_blocked_straight_retry(delay: u16) -> (Vec<usize>, usize) {
-    let three = UNIT.replace("Mode=Ground", "Mode=Ground\nSubCellSlots=3");
+    let three = UNIT.replace("Locomotor=Track", "Locomotor=Track\nSubCellSlots=3");
     let map = StaticMap::from_cells(
         (0..3)
             .flat_map(|y| {

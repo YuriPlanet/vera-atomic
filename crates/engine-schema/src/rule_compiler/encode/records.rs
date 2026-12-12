@@ -220,8 +220,7 @@ record!(LocomotorDef {
     move_while_turning_angle,
     corner_speed_factor,
     carry_over_residual,
-    vector_motion,
-    sub_cell_slots
+    vector_motion
 });
 impl Encode for UiSlotDef {
     fn encode(&self, _out: &mut Vec<u8>) {}

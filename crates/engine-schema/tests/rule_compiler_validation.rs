@@ -485,7 +485,7 @@ SearchArea=A
 #[test]
 fn bounded_armor_lookup_shares_factor_and_stops_at_the_step_limit() {
     use engine_schema::WarheadId;
-    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%)\n[Entity:Unit]\nVitality.Armor=Leaf\n").unwrap();
+    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%)\n[Entity:Unit]\nVitality.MaxHP=10\nVitality.Armor=Leaf\n").unwrap();
     let armor = c.rules.templates()[c.symbols.template("Unit").unwrap().0 as usize].armor;
     let mut insufficient = 2;
     assert!(

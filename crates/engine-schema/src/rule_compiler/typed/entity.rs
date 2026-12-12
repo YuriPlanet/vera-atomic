@@ -46,16 +46,46 @@ pub struct EntityDef {
     pub footprint: Vec<(i32, i32)>,
     /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
     pub footprint_surfaces: Option<SurfaceMask>,
-    pub blueprint: Option<bool>,
+    pub blueprint: bool,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
     pub armor: Option<ArmorId>,
     pub locomotor: Option<LocomotorId>,
-    /// Explicit value overrides the template's authored locomotor.
-    pub sub_cell_slots: Option<SubCellSlots>,
+    /// Ground lease capacity, independent of the active locomotor.
+    pub sub_cell_slots: SubCellSlots,
     pub events: Vec<EventId>,
     pub statuses: Vec<StatusId>,
     pub counters: Vec<CounterId>,
     pub abilities: Vec<AbilityId>,
     pub ui_bindings: Vec<UiBindingId>,
+}
+
+impl EntityDef {
+    pub fn permits_controller(&self, controller: &LocomotorDef) -> bool {
+        self.sub_cell_slots == SubCellSlots::One || controller.corner_arc == CornerArc::None
+    }
+    pub(crate) fn invalid_component(&self, controllers: &[LocomotorDef]) -> Option<&'static str> {
+        if self.max_hp.is_some_and(|hp| hp <= 0) {
+            return Some("Vitality.MaxHP must be positive");
+        }
+        if self.armor.is_some() && self.max_hp.is_none() {
+            return Some("Vitality.Armor requires Vitality.MaxHP");
+        }
+        if self.threat_range != 0 && self.threat_strength == 0 {
+            return Some("Threat.Range requires positive Threat.Strength");
+        }
+        if self.sub_cell_slots != SubCellSlots::One
+            && (self.blueprint
+                || self.footprint.len() > 1
+                || self
+                    .locomotor
+                    .and_then(|id| controllers.get(id.0 as usize))
+                    .is_some_and(|l| !self.permits_controller(l)))
+        {
+            return Some(
+                "shared SubCellSlots conflict with Blueprint, multi-cell Footprint or CornerArc",
+            );
+        }
+        None
+    }
 }

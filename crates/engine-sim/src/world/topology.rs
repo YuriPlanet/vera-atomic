@@ -369,7 +369,7 @@ impl Sim {
         let def = &self.rules.templates()[template.0 as usize];
         if self.map.is_none()
             || self.template_air_profile(template).is_some()
-            || def.blueprint.unwrap_or(false) && !placed
+            || def.blueprint && !placed
             || self.nonexclusive_template(template)
         {
             return true;
