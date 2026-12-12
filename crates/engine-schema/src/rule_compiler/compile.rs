@@ -574,7 +574,7 @@ pub fn compile(
         .iter()
         .zip(ordered.iter().filter(|s| s.kind == "Entity"))
     {
-        if let Some(message) = entity.invalid_component(&tables.locomotors) {
+        if let Some(message) = entity.invalid_component(&tables.locomotors, &tables.statuses) {
             errors.push(error(
                 &section.location.source,
                 &section.location.section,

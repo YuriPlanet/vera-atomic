@@ -14,7 +14,7 @@ VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**�
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 跨节展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`、`SearchClosure`、`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance`、`FogOfWar`、版本化数值编码（V45）与 `.vrules` 双载荷导出/加载 | 离线批处理迁移工具 |
+| **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 跨节展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`、编译期 `Calc` 与 7 项常用、21 项进阶寻路配置、`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance`、`FogOfWar`、版本化数值编码（V45）与 `.vrules` 双载荷导出/加载 | 离线批处理迁移工具 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、`Sequence` 阶段屏障、三阶段同步伤害钩子、双模 `QueueManager`、`DataLink`（`Keep`/`Detach`/`Transfer`）、多段选点技能、采集 `RouteCycle`、3D `VectorBody` 与冲量、`SurfaceId` 桥隧、4×4 威胁、`PassageRules`、两段式地面寻路、编队聚拢、载具弧线与起停控制、32 玩家增量视野、可显式并行的只读寻路与自动索敌 | 单机规范态确定性快照（存读档 / 录像快进）与（延后）断线重连 |
 | **地图与资产** | 冻结中的零售 `.map` 外围导入、`ArchiveSource`（目录 / `.mix`）、MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 WAV/BAG/IDX 只读解码、`yrsandbox.map` 合成无头投影与零售一致校验 | 离线批处理迁出零售 INI 读取、`.vpak` 容器及内容指纹（延后） |
 | **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、观察方过滤与快照复用、15 TPS 与亚帧插值、SHP/VXL 深度渲染与坡脚遮挡、世界精灵实例化、水体循环与 SHP 痕迹、地图灯光与覆盖物、`Electric`/`Laser`/`Radiation` 光束、战术闪光/震屏/轨迹、原生像素 HUD 与待放蓝图光标预览、SHP 动画光标、军衔、矿车载荷格、工厂集结线、建筑残影与小地图、`audio.ini`/EVA/音乐、F3/F4/F5/F9 与 CnCNet `-SPAWN` | 载客与弹药 Pip 格、多曲目 BGM/空间音效、强 AI、真人自选图手测与（延后）CnCNet L2 锁步联机 |
@@ -27,7 +27,7 @@ VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**�
 
 - **[01 · 上手、沙盒与规则分层](docs/manual/01-quickstart.md)** — 沙盒与 CnCNet 双轨启动、`[#include]`、局内调试与两分钟手测
 - **[02 · 泛对象、组件、作用域与地图](docs/manual/02-entities-and-world.md)** — `[Entity]`、`[Tag]`、`[Counter]`、容器挂点、蓝图、`TileResource` 与 `scene.ini`
-- **[03 · 移动器、寻路、桥梁与飞行](docs/manual/03-movement-and-map.md)** — `[Locomotor]`、`[Pathfinding]`、`SubCellSlots`、`[SurfaceSpan]`/`[SurfaceLink]`、威胁与三维飞行
+- **[03 · 移动器、寻路、桥梁与飞行](docs/manual/03-movement-and-map.md)** — `[Locomotor]`、`[Pathfinding]`、`Entity.SubCellSlots`、`[SurfaceSpan]`/`[SurfaceLink]`、威胁与三维飞行
 - **[04 · 战斗、伤害、状态与 ECA 全表](docs/manual/04-combat-and-status.md)** — `[Armor]`/`[Warhead]`、8 步伤害、`[ValueExpr]`、`[Status]` 与全量 `Event`/`Condition`/`Effect` 操作表
 - **[05 · 泛技能、生产队列、经济与 AI](docs/manual/05-abilities-and-econ.md)** — `[Ability]`、`[CastStep]`、`[QueueManager]`、`[DataLink]`、`RouteCycle` 与 `[Commander]` AI
 - **[06 · 视觉、音频 EVA、UI 画布与操控](docs/manual/06-visuals-audio-ui.md)** — `visuals.ini`、`audio.ini`、纯 INI `UiCanvas`、`sidebar.ini` 与键位热键

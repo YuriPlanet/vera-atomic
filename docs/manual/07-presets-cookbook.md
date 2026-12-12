@@ -38,8 +38,40 @@ Map.Speed=OldSpeed
 - `PresetSection` 用 `Kind` 和 `Name` 创建具名节。相同类型和名称的生成节发生冲突时报错；`Ensure=yes` 仅允许与已有节对应字段一致的共享定义。不同宿主类型同名时，建议在生成名称包含 `${SectionKind}`。
 - 向 `PresetPack` 使用者公开共享名称时，必须同时设置 `PublicName=yes`、`Ensure=yes`，且 `Kind` 为 `Tag` 或 `UiSlot`；其余模板与内部节名默认匿名。库中默认参数引用的私有节仍按匿名引用保留语义。
 - 预设库作者可用 `@Private(...)` 显式标注私有引用，例如 `Event=OnCustomSignal(@Private(${Entity}_HiddenSignal))`。该标记用于离线预设库输入，展开后的普通 Mod INI 不使用它；编译器会对无法安全判断的裸名称报告歧义。[测试原稿与匿名化回归](../../crates/engine-schema/tests/preset_pack.rs)覆盖这一信号及默认参数私有引用。
-- `PresetBinding.Select=Self` 指向当前类型的宿主；`Tag:<标签>` 选择带该标签的实体。`Mode=Default` 仅在作者未声明字段时写入，`Mode=Append` 在列表末追加，`Mode=Prepend` 在列表前插入。未写 `Mode` 时，实体保留既有列表追加及 `AutoNameTag`/`Vision.Radius` 默认值行为，非实体字段按默认值写入。生成默认值不覆盖作者显式字段。
-- 同一宿主的同一预设在同一 INI 层同时使用 `@Preset` 和兼容键会报错；跨层时较晚层的写法胜出。兼容键组中若参数分别来自多层，以其中最新层判断该组优先级；普通同键仍按后层覆盖。
+- `PresetBinding.Select=Self` 指向宿主，`Tag:<标签>` 选择实体。缺省 `Mode=Default` 仅补缺。宿主显式原生字段优先，多个预设对缺省字段给出冲突值会报告来源。列表拼接须显式指定 `Append` 或 `Prepend`，按元素稳定合并。
+- 每种宿主上一个预设只允许一组裸键映射。不同映射不得抢占同一键、原生字段或组件前缀、保留指令与退役键。跨层裸键仅覆盖同名键。同节同预设混用裸键与 `@Preset` 即使跨层也会失败。
+
+### 编译期定点运算
+
+`PresetBinding.Value` 可对数值字段或 `Vector3` 分量写 `Calc(...)`。形参须声明为 `Int` 或 `Fixed`。表达式支持二元 `Add/Sub/Mul/Div/Min/Max`、三元 `Clamp`、一元 `Neg`。使用 Q32.32 和受检查的 i128 中间值，除法向零截断，最终写入时检查字段范围。深度最多 16 层，每式最多 128 个节点，拒绝除零、溢出及参数注入。见[静态编译测试](../../crates/engine-schema/tests/calculation.rs)和[内置定义](../../crates/engine-schema/src/rule_compiler/presets.ini)。
+
+### V1-3 迁移表
+
+| 旧写法 | 当前写法 |
+| --- | --- |
+| `PresetBinding.Mode=Legacy` | 缺省补值，列表改用显式拼接 |
+| 移动器的 `SubCellSlots` | 移到实体，缺省 1 |
+| `QueueManager.Mode` | 删除，串行用缺省工位，独立声明容量和并发数 |
+| `CastStep.Range` | 移除无效字段，范围由能力与目标筛选约束 |
+| `Trajectory=Linear` | `LinearMotion` 或 `Linear.Speed` |
+| `Trajectory=Guided` | `GuidedMotion` 或 `Guided.Speed` 与 `Guided.TurnRate` |
+| `Trajectory=Arc` 和移动器 `Height` | `ArcMotion` 或 `Arc.Height` 与 `Arc.Frames`，重力按 8 倍高度除以帧数平方计算 |
+| `Trajectory=Vertical` | `VerticalMotion` 或 `Vertical.Height`、可选 `Vertical.Speed`，水平初向，延迟一帧追踪 |
+| `Trajectory=Raise` | `RaiseMotion` 或 `Raise.Height`、可选 `Raise.Speed`，无目标初向 |
+| `BallisticAim=yes`、布尔 `InitialAim` | 选择 `InitialAim=Ballistic` 或显式 `None/Full/Horizontal` |
+| `TwoCellArc`、`CarryOverResidual` | 改用格内弧，删除结转开关 |
+| `SearchClosure`、`DirectionTiebreak`、`RouteAroundSearchBudget` | 删除三键，参见[进阶寻路参数](03-movement-and-map.md#进阶寻路参数) |
+
+[五类弹道静态编译用例](../../crates/engine-schema/tests/projectile_flight.rs)对照底层字段与预设。运动器宿主保留 `Mode=Ballistic`。
+
+```ini
+[Locomotor:Shell]
+Mode=Ballistic
+Arc.Height=1
+Arc.Frames=4
+```
+
+等价调用为 `@Preset=ArcMotion(Height=1,Frames=4)`，展开后得到 `InitialAim=Ballistic`、`FlightTime=4` 和 `Gravity=0.5`。
 
 ## 2. 内置基础示范
 

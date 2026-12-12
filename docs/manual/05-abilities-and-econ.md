@@ -36,10 +36,10 @@ CastSteps=SelectArea,PickDest
 | `SearchArea` | `SearchArea` 名 | 实体/地格目标的武器索敌范围；可与自动或手动入口组合 |
 | `SelectCondition` | `Condition` 列表 | 候选目标选择阶段求值，可引用 `Target`；与 `StartCondition` 分别在各自阶段判断 |
 | `TargetFilter` | `Filter` 名 | 目标合法性校验 |
-| `Burst` / `BurstDelay` | `1..256`（缺省 1）/ 非负整数帧（缺省 0） | 连发次数与间隔；多发时间隔必须为正 |
+| `Burst` / `BurstDelay` | `1..256`（缺省 1）/ 非负整数帧（缺省 0） | 连发次数与间隔；单发间隔必须为零，多发间隔必须为正 |
 | `ChargeTime` | 非负整数帧（缺省 0） | 蓄力/工时总帧数；武器受 `RechargeSpeed`，队列受 `BuildSpeed`（包含绑定射手的队列武器） |
 | `Cooldown` | 非负整数帧（缺省 0） | 最终阶段成功后启动冷却；连发末次成功发射后开始冷却，武器冷却受 `AttackSpeed` 调节 |
-| `Cost` | `计数器(正整数)` | 仅支持 `House` 或 `Entity` 作用域计数器；**声明 `Cost` 时必须同时声明 `CostMode`** |
+| `Cost` | `计数器(正整数)` | 仅支持 `House` 或 `Entity` 作用域计数器；**`Cost` 与 `CostMode` 必须成对声明** |
 | `CostMode` | `Prepay` \| `DuringCharge` \| `PayOnCast` | `Prepay` 在相应操作开始时预扣；`DuringCharge` 随工时分期扣款（缺钱自动停表）；`PayOnCast` 在最终有效提交时扣费 |
 | `CastSteps` | `CastStep` 列表 | 顺序执行的多段选点/自动搜寻步骤（可与 `QueueManager` 组合，完成工时后再选点） |
 | `QueueManager` | `QueueManager` 名 | 绑定生产/研发队列（研发可只配 `Effects` 而省略 `ProduceEntity`） |
@@ -74,8 +74,7 @@ CastSteps=SelectArea,PickDest
 | 字段 | 值域与缺省 | 说明 |
 | :--- | :--- | :--- |
 | `Scope` | `Entity`（默认） \| `House` | `Entity` 每厂独立队列；`House` 阵营共享队列，主厂忙或损毁时按槽位切同 House 可用后备厂接手 |
-| `Mode` | `SingleThread` \| `MultiThread_Parallel` | 串行处理或按 `Concurrency` 并发推进 |
-| `Concurrency` / `Capacity` | `1..256` / `1..256` | 最大并发工位与排队/待出厂总容量 |
+| `Concurrency` / `Capacity` | 各为 `1..=256`，缺省均为 1 | 并发工位数不得超过订单总容量，后者含待出厂订单 |
 | `ExitOffsets` | `Offset(x,y)` 列表（最多 256，`-64..64`） | 工厂出厂探测偏移顺序 |
 | `RallyOffset` | `Offset(x,y)`（`-64..64`） | 默认集结相对偏移（玩家显式设定集结点优先） |
 

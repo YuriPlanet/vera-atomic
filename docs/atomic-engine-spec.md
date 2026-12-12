@@ -23,13 +23,13 @@
 
 Atomic 运行时的新增内容入口采用原生严格 INI。RA2/YR、Ares、Phobos 的规则、美术、音频、AI、战区 INI 与旧 `.map` 内联规则由外部离线批处理工具迁移。已有零售外围读取在迁出前冻结，禁止新增原版解析或向原版文件混写 Atomic 键。运行时保留二进制素材解码和 CnCNet `spawn.ini` / `RA2MD.INI` 薄协议。 [迁移路线图](roadmap.md#offline-migration)
 
-- **当前版本与分工**：Rules V45 / State Hash V58 / Replay V58 / `.vrules` V2 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、`SearchClosure`、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。S3-2a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
+- **当前版本与分工**：Rules V45 / State Hash V58 / Replay V58 / `.vrules` V2 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、编译期 `Calc` 与 7 项常用、21 项进阶寻路配置、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。S3-2a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
 
 ### 1.3 三大统一支柱与务实工程权衡
 
 - **泛对象化**：建筑、步兵、载具、战机、抛射体、可燃地形、围墙、工具箱与建筑蓝图统一抽象为 `EntityHandle(slot, gen)` 与稀疏组件；实体默认自动持有同名标签（可通过 `[EntityDefaults]` 或个体 `AutoNameTag` 开关配置），不再把行为绑定在旧式注册大类上。[02 · 泛对象与世界](manual/02-entities-and-world.md)
 - **泛技能化**：生产是技能的真子集。超武、武器、工厂生产、部署、维修、变卖与科技研发统一向单条正交 `[Ability:*]` 管线合流；生产特化队列分配和产物放置、出厂，共享技能可用性、费用、充能、暂停、取消、退款和提交，不设独立业务规则或账本。队列可处理仅有 `Effects` 的研发，UI 与技能逻辑彻底解耦。[05 · 泛技能与经济](manual/05-abilities-and-econ.md)
-- **通用向量与格网运动器**：地面格网 A*（可配正交/对角步长与 `CornerMode`、`SubCellSlots=1|3|5`、8×8 局部修补、4 worker 只读并行、`SurfaceId` 桥隧、`NavClearance` 净空、4×4 威胁图与泛对象 `PassageRules`）与自由空间 `VectorBody` 质点向量核心（悬停/固定翼/弹道/三维冲量/状态覆写移动器/沿途碰撞与碾压）共同对齐 **15 TPS（1 秒 = 15 帧）** 逻辑基准；客户端以调速与高刷亚帧插值分离视觉流畅度与逻辑时钟。[03 · 移动与寻路](manual/03-movement-and-map.md)
+- **通用向量与格网运动器**：地面格网 A*（可配正交/对角步长与 `CornerMode`、`Entity.SubCellSlots=1|3|5`、8×8 局部修补、4 worker 只读并行、`SurfaceId` 桥隧、`NavClearance` 净空、4×4 威胁图与泛对象 `PassageRules`）与自由空间 `VectorBody` 质点向量核心（悬停/固定翼/弹道/三维冲量/状态覆写移动器/沿途碰撞与碾压）共同对齐 **15 TPS（1 秒 = 15 帧）** 逻辑基准；客户端以调速与高刷亚帧插值分离视觉流畅度与逻辑时钟。[03 · 移动与寻路](manual/03-movement-and-map.md)
 
 > [!NOTE]
 > **三项不走极端的务实权衡**：
@@ -130,7 +130,7 @@ flowchart TD
 | 6 | **Target Filters & Spatial** | 8×8 分块网格 + 筛选器 | `Cylinder`/`Sphere`/`Cone`/`Line`、`IndexTag` 标签分桶、`SortMode`、`Verses` 继承及可选 32 玩家实时视野门控 |
 | 7 | **ECA & Status** | 分桶 `EventBus` + BFS + 伤害钩子 | 25 类事件、`Set` 与 `Sequence` 阶段屏障、三阶段同步伤害改写、`Status`（修饰/周期/脉冲/验证器）与稀疏 `TileEffect` |
 | 8 | **Unified Abilities** | 统一 `OperationStore` 账本 | 涵盖武器、主动超武、`CastStep` 多段选点、双模生产队列、`Effects` 纯研发、`DataLink`（`Keep`/`Detach`/`Transfer`）与采集 `RouteCycle` |
-| 9 | **Locomotors & Surfaces** | 格网 A* × `VectorMotion` × 队列 | 可配 `[Pathfinding]`、`SubCellSlots=1\|3\|5`、`SurfaceSpan`/`SurfaceLink` 桥梁隧道、`NavClearance` 净空、4×4 威胁、`PassageRules`、三维 `VectorBody` 与冲量 |
+| 9 | **Locomotors & Surfaces** | 格网 A* × `VectorMotion` × 队列 | 可配 `[Pathfinding]`、`Entity.SubCellSlots=1\|3\|5`、`SurfaceSpan`/`SurfaceLink` 桥梁隧道、`NavClearance` 净空、4×4 威胁、`PassageRules`、三维 `VectorBody` 与冲量 |
 | 10 | **Data-Driven UI & Visuals** | 只读快照、Atomic `visuals.ini` 与 `UiCanvas` | `RenderFramePacket` / `UiBindingPacket`、原生素材发现、步兵序列、建筑状态层、独立 SHP 动画、持续粒子、状态染色与体素残骸、体素光照与姿态、侧栏与画布、`audio.ini` / EVA、F3/F5 沙盒 |
 
 ---

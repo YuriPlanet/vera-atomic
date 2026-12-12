@@ -64,7 +64,11 @@ impl EntityDef {
     pub fn permits_controller(&self, controller: &LocomotorDef) -> bool {
         self.sub_cell_slots == SubCellSlots::One || controller.corner_arc == CornerArc::None
     }
-    pub(crate) fn invalid_component(&self, controllers: &[LocomotorDef]) -> Option<&'static str> {
+    pub(crate) fn invalid_component(
+        &self,
+        controllers: &[LocomotorDef],
+        statuses: &[StatusDef],
+    ) -> Option<&'static str> {
         if self.max_hp.is_some_and(|hp| hp <= 0) {
             return Some("Vitality.MaxHP must be positive");
         }
@@ -79,8 +83,14 @@ impl EntityDef {
                 || self.footprint.len() > 1
                 || self
                     .locomotor
-                    .and_then(|id| controllers.get(id.0 as usize))
-                    .is_some_and(|l| !self.permits_controller(l)))
+                    .into_iter()
+                    .chain(
+                        self.statuses
+                            .iter()
+                            .filter_map(|id| statuses.get(id.0 as usize)?.override_locomotor),
+                    )
+                    .filter_map(|id| controllers.get(id.0 as usize))
+                    .any(|l| !self.permits_controller(l)))
         {
             return Some(
                 "shared SubCellSlots conflict with Blueprint, multi-cell Footprint or CornerArc",

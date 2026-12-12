@@ -203,7 +203,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 .collect::<BTreeSet<_>>()
                 .len()
                 != entity.footprint.len()
-            || entity.invalid_component(&t.locomotors).is_some()
+            || entity
+                .invalid_component(&t.locomotors, &t.statuses)
+                .is_some()
             || entity.tags.iter().copied().collect::<BTreeSet<_>>().len() != entity.tags.len()
             || entity
                 .abilities

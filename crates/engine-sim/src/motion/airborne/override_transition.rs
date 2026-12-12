@@ -88,7 +88,7 @@ impl Sim {
             &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
         let base = template.locomotor;
         if let Ok(Some(id)) = selected
-            && !template.permits_controller(&self.rules.locomotors[id.0 as usize])
+            && !template.permits_controller(self.rules.locomotors.get(id.0 as usize).ok_or(())?)
         {
             return Err(());
         }

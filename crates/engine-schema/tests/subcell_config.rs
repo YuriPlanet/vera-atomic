@@ -59,3 +59,15 @@ fn explicit_default_is_canonical_and_conflicts_fail() {
         assert!(compile_ini("conflict", &text).is_err());
     }
 }
+
+#[test]
+fn mounted_override_cannot_switch_shared_units_to_whole_cell_turns() {
+    let ini = "[Locomotor:Drive]\nMode=Ground\nCornerArc=CellArc\n[Status:S]\nOverrideLocomotor=Drive\n[Entity:E]\nStatuses=S\nSubCellSlots=3";
+    assert!(
+        compile_ini("mounted", ini)
+            .unwrap_err()
+            .iter()
+            .any(|e| e.message.contains("shared SubCellSlots"))
+    );
+    compile_ini("mounted", &ini.replace("Slots=3", "Slots=1")).unwrap();
+}
