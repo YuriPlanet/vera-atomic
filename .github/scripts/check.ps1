@@ -6,6 +6,7 @@ $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).P
 
 Push-Location -LiteralPath $workspaceRoot
 try {
+    & "$PSScriptRoot/check-docs.ps1"
     & "$PSScriptRoot/check-workspace.ps1"
     cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
