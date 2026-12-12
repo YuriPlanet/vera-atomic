@@ -438,7 +438,7 @@ mod light_tests {
 
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn smudge_respects_observer_fog_pixels() {
+    fn gpu_smudge_respects_observer_fog_pixels() {
         use super::*;
         use crate::{
             geometry::{self, CacheStats, FogRender, StaticGeometry},

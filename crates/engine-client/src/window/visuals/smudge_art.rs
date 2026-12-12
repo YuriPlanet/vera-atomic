@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn smudge_follows_ramp_depth_and_later_terrain_covers_it() {
+    fn gpu_smudge_follows_ramp_depth_and_later_terrain_covers_it() {
         use engine_render_proto::terrain_art::{TerrainArt, TileImage};
         let tile = |offset_x, offset_y, color: [u8; 4], ramp| TileImage {
             ramp,
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn smudge_ground_batch_shows_stage_and_stays_below_units() {
+    fn gpu_smudge_ground_batch_shows_stage_and_stays_below_units() {
         let packet = TerrainPacket {
             cells: vec![Cell {
                 x: 0,

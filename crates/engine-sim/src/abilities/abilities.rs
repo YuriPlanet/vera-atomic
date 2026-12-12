@@ -126,7 +126,7 @@ pub(crate) struct Session {
     watcher_indices: Vec<usize>,
     executing: bool,
     invalidated: bool,
-    ready_due: Option<u64>,
+    pub(super) ready_due: Option<u64>,
     ready_after_funds: Option<u64>,
 }
 type CapturedGroup = Vec<(SlotHandle, i32, i32)>;
@@ -184,8 +184,17 @@ pub(crate) struct CastExecution<'a> {
 pub(crate) enum CastStepResult {
     Completed,
     CompletedEmpty,
+    Deferred,
+    WaitingExit,
     Blocked,
     Rejected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CastProgress {
+    Settled,
+    WeaponCommitted,
+    Deferred,
 }
 
 impl CastStepResult {
@@ -392,12 +401,11 @@ impl Sim {
         }
         let duration = def.charge_time.unwrap_or(0) as u64;
         let cost = def.cost();
-        let mode = def.cost_mode().unwrap_or(CostMode::Prepay);
         let Some(payer) = self.resolve_operation_payer(caster, house, cost) else {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return None;
         };
-        let upfront_cost = OperationRecord::upfront_cost(cost, mode);
+        let upfront_cost = OperationRecord::upfront_cost(def.payment);
         match self.check_request_admission(
             house,
             caster,

@@ -18,20 +18,8 @@ fn scale_cost(cost: u64, step: u32) -> u64 {
     cost.saturating_mul(u64::from(step))
 }
 
-fn can_advance(
-    locomotor: &engine_schema::LocomotorDef,
-    unit: Option<&Unit>,
-    moving: bool,
-    factor: i64,
-) -> bool {
-    if moving
-        && locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
-        && unit.is_some_and(|unit| unit.reserved().is_none())
-    {
-        factor > 0
-    } else {
-        (i128::from(locomotor.speed.unwrap_or(0)) * i128::from(factor)) >> 32 > 0
-    }
+fn can_advance(locomotor: &engine_schema::LocomotorDef, factor: i64) -> bool {
+    (i128::from(locomotor.speed.unwrap_or(0)) * i128::from(factor)) >> 32 > 0
 }
 
 fn spend(remaining: &mut usize, checks: &mut usize) -> Result<(), SearchFailure> {
@@ -94,7 +82,7 @@ impl Sim {
             *checks += before - *remaining;
             let factor = factor.map_err(|_| SearchFailure::Budget)?;
             if !moving
-                || !can_advance(locomotor, unit, moving, factor)
+                || !can_advance(locomotor, factor)
                 || self.moving_ally_jammed(context.mover, target, remaining, checks)?
             {
                 return Ok(false);
@@ -354,17 +342,7 @@ impl Sim {
                 );
                 *checks += before - *remaining;
                 let factor = factor.map_err(|_| SearchFailure::Budget)?;
-                let unit = self.movement.units.get(target.slot);
-                let moving = self.movement.active.contains(target.slot as usize)
-                    && unit.is_some_and(|unit| {
-                        !unit.surface_paused()
-                            && (unit.reserved().is_some()
-                                || !unit.path.is_empty()
-                                || unit.request.is_some())
-                    });
-                if !can_advance(locomotor, unit, moving, factor)
-                    || !self.can_relocate_topology(target)
-                {
+                if !can_advance(locomotor, factor) || !self.can_relocate_topology(target) {
                     return Ok(None);
                 }
             }
@@ -413,7 +391,7 @@ impl Sim {
         );
         *checks += before - *remaining;
         let factor = factor.map_err(|_| SearchFailure::Budget)?;
-        let can_move = can_advance(locomotor, unit, moving, factor);
+        let can_move = can_advance(locomotor, factor);
         if !can_move {
             return Ok(None);
         }

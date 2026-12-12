@@ -12,7 +12,7 @@ use engine_render_proto::TerrainPacket;
 
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn cameo_midtones_round_trip_through_srgb_texture() {
+fn gpu_cameo_midtones_round_trip_through_srgb_texture() {
     let scene = SpriteScene::default();
     let mut geometry = Geometry::empty(&scene);
     let camera = Camera {

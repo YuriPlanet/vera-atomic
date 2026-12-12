@@ -38,7 +38,7 @@ fn scene(
 
 #[test]
 #[ignore = "requires GPU; profiles configured beams, impact lights, flashes and trails"]
-fn twenty_thousand_beam_impact_and_trail_gpu_abba() {
+fn gpu_twenty_thousand_beam_impact_and_trail_gpu_abba() {
     use engine_map::{CellCoord, StaticMap, TerrainCell};
     use engine_render_proto::Cell;
     use engine_render_proto::fog::{FogMode, FogView};

@@ -7,6 +7,7 @@ use super::parse::{Index, Parse, Reader, call};
 use super::typed::TileResourceDef;
 use std::collections::BTreeSet;
 
+#[derive(PartialEq)]
 struct Cell(i32, i32, i64);
 
 impl Parse for Cell {

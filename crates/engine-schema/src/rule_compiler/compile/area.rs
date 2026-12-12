@@ -9,6 +9,7 @@ use super::super::typed::{AreaPriorityDef, AreaShape, AreaSort};
 use crate::{TagId, TemplateId};
 use std::collections::BTreeSet;
 
+#[derive(PartialEq)]
 struct Weights<T>(Vec<(T, i32)>);
 impl<T: Parse + Ord + Copy> Parse for Weights<T> {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
@@ -46,6 +47,7 @@ pub(super) fn priority(reader: &mut Reader<'_>, sort: AreaSort) -> Option<AreaPr
     })
 }
 
+#[derive(PartialEq)]
 enum ShapeName {
     Cylinder,
     Sphere,

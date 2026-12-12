@@ -35,7 +35,8 @@ foreach ($package in $members) {
     if ($package.license -cne 'GPL-3.0-only') {
         throw "Unexpected license for $($package.name): $($package.license)"
     }
-    $optional = $optionalNormal[$package.name] ?? @()
+    $optional = $optionalNormal[$package.name]
+    if ($null -eq $optional) { $optional = @() }
     $featureDependencies = if ($package.name -eq 'engine-client') { $clientFeatureDependencies } else { @() }
     foreach ($dependency in $package.dependencies) {
         $allowed = if ($dependency.kind -eq 'dev') { $development[$package.name] } else { $normal[$package.name] + $optional + $featureDependencies }
@@ -43,7 +44,8 @@ foreach ($package in $members) {
         if ($dependency.kind -notin @($null, 'dev') -or $dependency.name -notin $allowed -or $dependency.rename -or $dependency.optional -ne $shouldBeOptional -or $dependency.target) {
             throw "Unexpected $($package.name) dependency: $($dependency.name) ($($dependency.kind))"
         }
-        $registry = $registryVersions[$package.name] ?? @{}
+        $registry = $registryVersions[$package.name]
+        if ($null -eq $registry) { $registry = @{} }
         if ($dependency.name -in $registry.Keys) {
             $expectedFeatures = if ($dependency.name -eq 'bytemuck') { 'derive' } else { '' }
             if ($null -ne $dependency.kind -or $dependency.path -or
@@ -91,7 +93,7 @@ $workspaceRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $rustSources = git -C $workspaceRoot ls-files -- '*.rs'
 if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed' }
 foreach ($path in $rustSources) {
-    $header = Get-Content -LiteralPath (Join-Path $workspaceRoot $path) -TotalCount 12
+    $header = [IO.File]::ReadLines((Join-Path $workspaceRoot $path)) | Select-Object -First 12
     if ($header -cnotcontains '// SPDX-License-Identifier: GPL-3.0-only') {
         throw "Rust source needs a GPL-3.0-only SPDX header: $path"
     }
@@ -106,10 +108,10 @@ foreach ($package in $members) {
     $sourceRoot = Join-Path (Split-Path $package.manifest_path -Parent) 'src'
     if (!(Test-Path -LiteralPath $sourceRoot)) { continue }
     foreach ($file in Get-ChildItem -LiteralPath $sourceRoot -Filter '*.rs' -File -Recurse) {
-        $lines = @(Get-Content -LiteralPath $file.FullName)
+        $lines = [IO.File]::ReadAllLines($file.FullName)
         if ($lines.Count -gt 1000) { throw "Rust source exceeds 1000 lines: $($file.FullName) ($($lines.Count))" }
         if ($package.name -eq 'engine-client') {
-            $relativePath = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
+            $relativePath = $file.FullName.Substring($sourceRoot.Length + 1).Replace('\', '/')
             # Application INI, session and visual asset adapters require the app feature.
             # Canvas geometry remains independent; its INI integration tests use schema symbols.
             $applicationSource = $relativePath -ceq 'main.rs' -or $relativePath.StartsWith('bin/') -or $relativePath.StartsWith('app/') -or $relativePath.StartsWith('window/') -or

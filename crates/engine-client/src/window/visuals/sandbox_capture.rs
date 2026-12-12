@@ -201,7 +201,7 @@ fn capture_variant(
 
 #[test]
 #[ignore = "requires installed retail YR assets and a GPU adapter"]
-fn sandbox_fixed_camera_visual_states() {
+fn retail_sandbox_fixed_camera_visual_states() {
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
     let scene = SceneFile::read(&dir.join("scene.ini")).unwrap();

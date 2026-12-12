@@ -217,7 +217,7 @@ fn selected_wall_and_tree_require_ground_occupying_templates() {
 
 #[test]
 #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
-fn actual_anytown_preserves_mapped_deposits_and_scenery() {
+fn retail_actual_anytown_preserves_mapped_deposits_and_scenery() {
     let root =
         std::path::PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail assets"));
     let classic =

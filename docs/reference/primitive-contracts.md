@@ -72,3 +72,4 @@
 - **V44** 为 `SearchClosure` 增加显式枚举值 `ExpandOnce`，并更新地面移动语义。State Hash 与 Replay 升至 V57；`.vrules` 容器和 VAMAP 保持 V2。 [寻路配置](../manual/03-movement-and-map.md)
 - **V45** 为抛射体移动器编码定点 `LaunchOffset`，并允许以距离和重力反解弹道。State Hash 与 Replay 升至 V58，`.vrules` 容器和 VAMAP 保持 V2。 [弹道配置](../manual/03-movement-and-map.md#完整向量运动字段表)
 - **V46** 统一实体子格、布尔蓝图、队列并发、计费和初向，移除三项搜索内部参数。状态与录像 V59，规则包 V3，VAMAP V2。
+- **M6-3a** 保持 Rules V46、规则包 V3 和 VAMAP V2。工位与施法会话统一按操作阶段推进，State Hash / Replay 更新为 V60，见[验收范围](../roadmap.md#m6-3a)。

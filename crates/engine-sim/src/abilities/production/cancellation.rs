@@ -10,30 +10,12 @@ impl Sim {
         {
             self.wake_house_factory_queues(template, house, Some(factory));
         }
-        let speed = if self.is_spatial(factory) {
-            self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
-        } else {
-            0
-        };
         for handle in self.production.registry.entity_lanes(factory) {
             let index = handle.slot as usize;
             let Some(lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 continue;
             };
             self.unschedule_production_lane(&lane);
-            for order in &lane.orders {
-                let record = self.operation_store.record_mut(*order);
-                if let Some(clock) = &mut record.clock {
-                    clock.change_rate(
-                        self.frame,
-                        if record.waiting_for_funds || record.held {
-                            0
-                        } else {
-                            speed
-                        },
-                    );
-                }
-            }
             self.reschedule_next(lane);
         }
     }
@@ -99,7 +81,7 @@ impl Sim {
         self.unschedule_production_lane(&lane);
         let order = lane.orders.remove(pos).expect("validated production order");
         let queue = order.queue(&self.operation_store);
-        if queue.casting && cancel_session {
+        if queue.casting() && cancel_session {
             self.cancel_queued_cast(order);
         }
         self.release_production_capacity(self.operation_store.record(order).initiator_house, 1);
@@ -138,7 +120,7 @@ impl Sim {
         let mut removed = VecDeque::new();
         for order in lane.orders.drain(..) {
             let queue = order.queue(&self.operation_store);
-            if queue.casting && self.queued_cast_executing(order) {
+            if queue.casting() && self.queued_cast_executing(order) {
                 committing.push_back(order);
             } else {
                 removed.push_back(order);
@@ -146,7 +128,7 @@ impl Sim {
         }
         for order in &removed {
             let queue = order.queue(&self.operation_store);
-            if queue.casting {
+            if queue.casting() {
                 self.cancel_queued_cast(*order);
             }
         }

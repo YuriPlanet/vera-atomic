@@ -25,7 +25,7 @@ impl Sim {
         let Some(record) = self.operation_store.get(operation).copied() else {
             return false;
         };
-        let Some(cost) = record.cost else {
+        let Some(cost) = record.payment.map(|p| p.cost) else {
             return false;
         };
         let amount = cost.amount - record.paid;
@@ -47,7 +47,9 @@ impl Sim {
         let Some(record) = self.operation_store.get(operation) else {
             return false;
         };
-        let Some(cost) = record.cost else { return true };
+        let Some(cost) = record.payment.map(|p| p.cost) else {
+            return true;
+        };
         let amount = cost.amount - record.paid;
         amount <= 0 || self.can_pay_ability(record.payer, cost.counter, amount)
     }
@@ -126,7 +128,6 @@ impl Sim {
         let house = self.owner_slot(trigger.shooter)?;
         let def = self.rules.abilities.get(ability.0 as usize)?;
         let cost = def.cost();
-        let mode = def.cost_mode().unwrap_or(CostMode::Prepay);
         if def.queue_manager.is_some() {
             let operation = self.enqueue_weapon_operation(ability, trigger)?;
             if !self.register_weapon_operation(trigger.shooter, ability, operation) {
@@ -139,17 +140,14 @@ impl Sim {
             return None;
         }
         let payer = self.resolve_operation_payer(trigger.shooter, house, cost)?;
-        let upfront = OperationRecord::upfront_cost(cost, mode);
+        let upfront = OperationRecord::upfront_cost(def.payment);
         if upfront.is_some_and(|cost| !self.operation_payment_allowed(payer, cost)) {
             return None;
         }
         let duration = def.charge_time.unwrap_or(0) as u64;
         // A zero-charge first shot settles only with its effect transaction.
         // Charged or queued operations retain their ordinary prepayment timing.
-        let defer_upfront = duration == 0
-            && def.burst > 1
-            && def.cast_steps.is_empty()
-            && def.produce_entity.is_none();
+        let defer_upfront = def.instant_burst();
         let rate =
             self.combined_modifier(trigger.shooter, engine_schema::ModifierKind::RechargeSpeed);
         let operation = self.create_operation(
@@ -308,7 +306,7 @@ impl Sim {
                 return false;
             }
         }
-        let upfront = OperationRecord::upfront_cost(record.cost, record.mode);
+        let upfront = OperationRecord::upfront_cost(record.payment);
         if upfront.is_some_and(|cost| !self.operation_payment_allowed(record.payer, cost)) {
             self.operation_store.record_mut(operation).waiting_for_funds = true;
             self.operation_store.block_funds(operation);
@@ -317,12 +315,7 @@ impl Sim {
             return false;
         }
         let def = &self.rules.abilities[record.ability.0 as usize];
-        let defer_upfront = record.trigger.weapon().is_some()
-            && record.queue.is_none()
-            && def.burst > 1
-            && def.charge_time.unwrap_or(0) == 0
-            && def.cast_steps.is_empty()
-            && def.produce_entity.is_none();
+        let defer_upfront = record.trigger.weapon().is_some() && def.instant_burst();
         if !defer_upfront
             && let Some(cost) = upfront
             && let Some(event) = self.operation_debit(
@@ -336,11 +329,7 @@ impl Sim {
         let duration = self.rules.abilities[record.ability.0 as usize]
             .charge_time
             .unwrap_or(0) as u64;
-        let modifier = if record.queue.is_some() {
-            engine_schema::ModifierKind::BuildSpeed
-        } else {
-            engine_schema::ModifierKind::RechargeSpeed
-        };
+        let modifier = record.charge_modifier();
         let rate = self.combined_modifier(caster, modifier);
         let current = self.operation_store.record_mut(operation);
         current.next_shot_due = None;

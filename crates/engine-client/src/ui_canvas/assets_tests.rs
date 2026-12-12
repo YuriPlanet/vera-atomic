@@ -232,7 +232,7 @@ fn tint_preserves_transparency_and_caches_a_distinct_mask() {
 #[cfg(feature = "window")]
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn translucent_mask_darkens_the_icon_without_replacing_its_color() {
+fn gpu_translucent_mask_darkens_the_icon_without_replacing_its_color() {
     use crate::{
         Camera,
         geometry::{CacheStats, Geometry, StaticGeometry},

@@ -36,25 +36,6 @@ impl Sim {
         )
     }
 
-    /// Product-only orders materialize without spending event work.
-    pub(crate) fn commit_operation_product(
-        &mut self,
-        caster: SlotHandle,
-        house: HouseId,
-        ability: AbilityId,
-        plan: &AbilityBirthPlan,
-        target: Option<SlotHandle>,
-    ) -> SlotHandle {
-        let birth = OperationBirth {
-            caster,
-            house,
-            ability,
-            target,
-            plan,
-        };
-        self.materialize_operation_product(&birth)
-    }
-
     pub(super) fn commit_operation<const TRACE: bool>(
         &mut self,
         bucket: OperationBucket<'_>,
@@ -157,4 +138,77 @@ impl Sim {
         );
         Ok(Some((committed, child)))
     }
+}
+
+/// The only point where an effect batch accepts an operation debit.
+/// Empty stages carry the fee forward. A suspended operation keeps its
+/// original payer until its account is credited.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settlement {
+    Effective,
+    Empty,
+    WaitingForFunds,
+}
+
+impl Sim {
+    pub(super) fn stage_operation_payment(
+        &mut self,
+        writes: &mut BucketWrites,
+        budget: &mut DerivedBudget,
+        debit: Option<PendingWrite>,
+        operation: Option<crate::operation_store::OperationHandle>,
+        external_gameplay: bool,
+    ) -> BucketResult<Settlement> {
+        let can_pay = debit.is_none() || operation.is_none_or(|op| self.weapon_cast_can_pay(op));
+        if !external_gameplay
+            && !writes.preview_gameplay_writes(self, budget, debit.filter(|_| can_pay))?
+        {
+            writes.pending.clear();
+            return Ok(Settlement::Empty);
+        }
+        if let Some(debit) = debit {
+            if let Some(op) = operation
+                && !can_pay
+                && self.wait_weapon_cast_payment(op)
+            {
+                writes.pending.clear();
+                return Ok(Settlement::WaitingForFunds);
+            }
+            writes.pending.push(debit);
+        }
+        Ok(Settlement::Effective)
+    }
+
+    pub(super) fn settle_operation_root(
+        &mut self,
+        context: PaymentContext,
+        writes: &mut BucketWrites,
+        lanes: &mut [sequence::Lane],
+        derived: (usize, usize),
+    ) -> BucketResult<Settlement> {
+        let mut preview = DerivedBudget::new(context.event.depth, derived.0, derived.1);
+        preview.topology_remaining = self.topology_work_remaining;
+        let result = self.stage_operation_payment(
+            writes,
+            &mut preview,
+            context.debit,
+            context.operation,
+            context.external_gameplay,
+        );
+        self.topology_work_remaining = preview.topology_remaining;
+        let settlement = result?;
+        if settlement == Settlement::Empty
+            && let Some(first) = lanes.first_mut()
+        {
+            first.initial_debit = context.debit;
+        }
+        Ok(settlement)
+    }
+}
+
+pub(super) struct PaymentContext {
+    pub(super) event: Event,
+    pub(super) debit: Option<PendingWrite>,
+    pub(super) operation: Option<crate::operation_store::OperationHandle>,
+    pub(super) external_gameplay: bool,
 }

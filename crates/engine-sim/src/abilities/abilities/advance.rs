@@ -11,6 +11,7 @@ impl Sim {
     ) {
         self.advance_charges::<TRACE>(frame_derived, frame_fused);
         let mut work = 0;
+        let mut deferred = Vec::new();
         while work < MAX_ABILITY_ATTEMPTS_PER_FRAME && !*frame_fused {
             self.drain_operation_counters::<TRACE>(frame_derived, frame_fused);
             if *frame_fused {
@@ -26,7 +27,23 @@ impl Sim {
                 continue;
             }
             work += 1;
-            self.advance_one_cast::<TRACE>(handle, ready_due, frame_derived, frame_fused);
+            if self.advance_one_cast::<TRACE>(handle, ready_due, frame_derived, frame_fused)
+                == CastProgress::Deferred
+            {
+                deferred.push((handle, ready_due));
+            }
+        }
+        // Budget exhaustion makes no placement decision. Preserve FIFO age,
+        // but never retry within this pass or stall unrelated effects.
+        for (handle, due) in deferred {
+            if self
+                .operation_store
+                .casts
+                .get(handle)
+                .is_some_and(|session| !self.cast_is_held(session) && session.ready_due.is_none())
+            {
+                self.set_cast_ready(handle, due);
+            }
         }
         self.drain_operation_counters::<TRACE>(frame_derived, frame_fused);
     }
@@ -37,26 +54,30 @@ impl Sim {
         ready_due: u64,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
-    ) -> bool {
+    ) -> CastProgress {
         let Some(mut session) = self
             .operation_store
             .casts
             .get(handle)
             .map(Session::metadata)
         else {
-            return false;
+            return CastProgress::Settled;
         };
         if self.cast_is_held(&session) {
-            return false;
+            return CastProgress::Settled;
         }
-        let operation = *self.operation_store.record(session.operation);
+        let record = self.operation_store.record_mut(session.operation);
+        if let Some(queue) = &mut record.queue {
+            queue.phase = crate::operation_store::QueuePhase::Casting;
+        }
+        let operation = *record;
         self.abilities.work.attempts += 1;
         let lateness = self.frame.saturating_sub(ready_due);
         self.abilities.work.delayed_attempts += usize::from(lateness > 0);
         self.abilities.work.max_lateness = self.abilities.work.max_lateness.max(lateness);
         if !self.is_alive_slot(session.caster) {
             self.finish_session_cast(handle, false, true);
-            return false;
+            return CastProgress::Settled;
         }
         let mut visibility_budget = self.area_work_remaining;
         let capture_visible = self
@@ -82,16 +103,16 @@ impl Sim {
             Ok(true) => {}
             Ok(false) => {
                 self.finish_session_cast(handle, false, true);
-                return false;
+                return CastProgress::Settled;
             }
             Err(()) => {
                 self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
                 self.set_cast_ready(handle, self.frame.saturating_add(1));
-                return false;
+                return CastProgress::Settled;
             }
         }
         if !self.is_spatial(session.caster) {
-            return false;
+            return CastProgress::Settled;
         }
         let attack_rate = self.rules.abilities[operation.ability.0 as usize]
             .search_area
@@ -99,7 +120,7 @@ impl Sim {
                 self.combined_modifier(session.caster, engine_schema::ModifierKind::AttackSpeed)
             });
         if attack_rate == Some(0) {
-            return false;
+            return CastProgress::Settled;
         }
         if operation.trigger.weapon().is_some() {
             let mut budget = self.area_work_remaining;
@@ -109,16 +130,16 @@ impl Sim {
                 Ok(true) => {}
                 Ok(false) => {
                     self.cancel_weapon_operation(handle);
-                    return false;
+                    return CastProgress::Settled;
                 }
                 Err(()) => {
                     self.set_cast_ready(handle, self.frame.saturating_add(1));
-                    return false;
+                    return CastProgress::Settled;
                 }
             }
         }
         if !self.begin_next_shot::<TRACE>(handle) {
-            return false;
+            return CastProgress::Settled;
         }
         let ability = &self.rules.abilities[operation.ability.0 as usize];
         let targeted = ability.search_area.is_some();
@@ -139,7 +160,7 @@ impl Sim {
             });
         if steps > 0 && step.is_none() {
             self.finish_session_cast(handle, false, true);
-            return false;
+            return CastProgress::Settled;
         }
         if let Some(step) = step
             && step.input.is_some()
@@ -155,7 +176,7 @@ impl Sim {
             });
             let Some(mut saved) = saved else {
                 self.finish_session_cast(handle, false, true);
-                return false;
+                return CastProgress::Settled;
             };
             saved.prepared = false;
             self.operation_store
@@ -170,7 +191,7 @@ impl Sim {
             && session.selection.is_none()
         {
             if !operation.trigger.is_automatic() {
-                return false;
+                return CastProgress::Settled;
             }
             match self.automatic_cast_selection(&session, step) {
                 automatic::AutoSelection::Selected(selection) => {
@@ -188,12 +209,12 @@ impl Sim {
                     } else {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
-                    return false;
+                    return CastProgress::Settled;
                 }
                 automatic::AutoSelection::Budget => {
                     self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
                     self.set_cast_ready(handle, self.frame.saturating_add(1));
-                    return false;
+                    return CastProgress::Settled;
                 }
             }
         }
@@ -214,7 +235,7 @@ impl Sim {
         if selected_visible.is_err() {
             self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
             self.set_cast_ready(handle, self.frame.saturating_add(1));
-            return false;
+            return CastProgress::Settled;
         }
         if selected_visible == Ok(false) {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
@@ -228,7 +249,7 @@ impl Sim {
             }
             if replaying_inputs {
                 self.finish_session_cast(handle, false, true);
-                return false;
+                return CastProgress::Settled;
             }
             self.operation_store
                 .casts
@@ -244,12 +265,13 @@ impl Sim {
                     self.set_cast_ready(handle, self.frame.saturating_add(1));
                 }
             }
-            return false;
+            return CastProgress::Settled;
         }
         let final_step = usize::from(session.stage) + 1 >= steps;
-        let outstanding = operation.cost.and_then(|cost| {
+        let outstanding = operation.payment.and_then(|payment| {
+            let cost = payment.cost;
             ((final_step && !targeted || targeted && !session.weapon_effectful)
-                && (targeted || operation.mode == CostMode::PayOnCast)
+                && (targeted || payment.mode == CostMode::PayOnCast)
                 && operation.paid < cost.amount)
                 .then_some((cost.counter, cost.amount - operation.paid))
         });
@@ -275,7 +297,7 @@ impl Sim {
                 .ready_after_funds = Some(self.frame.saturating_add(1));
             self.operation_store.record_mut(handle).waiting_for_funds = true;
             self.operation_store.block_funds(handle);
-            return false;
+            return CastProgress::Settled;
         }
         let mut previous_capture = None;
         if let Some(step) = step
@@ -287,7 +309,7 @@ impl Sim {
                     self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
                     if replaying_inputs {
                         self.finish_session_cast(handle, false, true);
-                        return false;
+                        return CastProgress::Settled;
                     }
                     if TRACE {
                         self.trace_entity(
@@ -306,7 +328,7 @@ impl Sim {
                     if operation.trigger.is_automatic() {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
-                    return false;
+                    return CastProgress::Settled;
                 };
                 selection.cell = position.cell_floor();
                 session.selection = Some(selection);
@@ -321,7 +343,7 @@ impl Sim {
                 Err(AbilityDiagnosticKind::CaptureBudget) if self.fog.is_some() => {
                     self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
                     self.set_cast_ready(handle, self.frame.saturating_add(1));
-                    return false;
+                    return CastProgress::Settled;
                 }
                 Err(error) => {
                     self.abilities.reject(error);
@@ -335,7 +357,7 @@ impl Sim {
                     }
                     if replaying_inputs {
                         self.finish_session_cast(handle, false, true);
-                        return false;
+                        return CastProgress::Settled;
                     }
                     self.operation_store
                         .casts
@@ -345,7 +367,7 @@ impl Sim {
                     if operation.trigger.is_automatic() {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
-                    return false;
+                    return CastProgress::Settled;
                 }
             };
             if let Some(captured) = captured {
@@ -374,7 +396,7 @@ impl Sim {
                     if operation.trigger.is_automatic() {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
-                    return false;
+                    return CastProgress::Settled;
                 }
                 previous_capture = Some(old);
             }
@@ -423,7 +445,7 @@ impl Sim {
         };
         let result = self.execute_cast_step::<TRACE>(request, frame_derived, frame_fused);
         let Some(actual) = self.operation_store.casts.get_mut(handle) else {
-            return false;
+            return CastProgress::Settled;
         };
         actual.captured = captured;
         actual.executing = false;
@@ -455,6 +477,7 @@ impl Sim {
             self.operation_store.record_mut(session.operation).paid += amount;
         }
         if !result.completed()
+            && result != CastStepResult::Deferred
             && !invalidated
             && let Some(previous) = previous_capture
         {
@@ -463,7 +486,7 @@ impl Sim {
                 .any(|&(member, _, _)| !self.is_alive_slot(member))
             {
                 self.finish_session_cast(handle, false, true);
-                return false;
+                return CastProgress::Settled;
             }
             // Restoring the prior group cannot exceed the membership limit:
             // no other cast runs while this stage executes.
@@ -490,7 +513,11 @@ impl Sim {
                 }
                 self.complete_shot(handle);
             }
-            return targeted && weapon_effectful;
+            return if targeted && weapon_effectful {
+                CastProgress::WeaponCommitted
+            } else {
+                CastProgress::Settled
+            };
         }
         if invalidated {
             let refund = self
@@ -499,10 +526,10 @@ impl Sim {
                 .get(handle)
                 .is_some_and(|s| !self.operation_store.record(s.operation).refund_committed);
             self.finish_session_cast(handle, false, refund);
-            return false;
+            return CastProgress::Settled;
         }
         if self.operation_store.record(handle).waiting_for_funds {
-            return false;
+            return CastProgress::Settled;
         }
         match result {
             CastStepResult::Completed | CastStepResult::CompletedEmpty => {
@@ -516,7 +543,13 @@ impl Sim {
                     self.set_cast_ready(handle, self.frame);
                 }
             }
-            CastStepResult::Blocked => {
+            CastStepResult::Deferred => return CastProgress::Deferred,
+            CastStepResult::WaitingExit | CastStepResult::Blocked => {
+                if result == CastStepResult::WaitingExit
+                    && let Some(queue) = &mut self.operation_store.record_mut(handle).queue
+                {
+                    queue.phase = crate::operation_store::QueuePhase::WaitingExit;
+                }
                 self.operation_store
                     .casts
                     .get_mut(handle)
@@ -543,6 +576,6 @@ impl Sim {
                 }
             }
         }
-        false
+        CastProgress::Settled
     }
 }

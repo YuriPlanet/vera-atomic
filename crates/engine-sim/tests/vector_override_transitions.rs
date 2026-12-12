@@ -448,3 +448,35 @@ fn conflicting_flight_override_pauses_and_resumes_without_restarting_timeout() {
         Some(1)
     );
 }
+
+#[test]
+fn incompatible_dynamic_controller_reports_once_and_recovers_after_expiry() {
+    let mut f = fixture("Shared");
+    let original = f.sim.position(f.unit);
+    f.switch(1);
+    assert_eq!(
+        f.sim
+            .movement_diagnostics()
+            .iter()
+            .filter(|d| d.entity == Some(f.unit)
+                && d.kind == MovementDiagnosticKind::ConflictingLocomotorOverrides)
+            .count(),
+        1
+    );
+    let order = Command::Move {
+        house: HouseId(0),
+        entities: vec![f.unit],
+        target: cell(5, 3),
+        append: false,
+    };
+    f.sim.step(std::slice::from_ref(&order)).unwrap();
+    assert_eq!(f.sim.position(f.unit), original);
+    for _ in 0..4 {
+        f.sim.step(&[]).unwrap();
+    }
+    f.sim.step(&[order]).unwrap();
+    for _ in 0..10 {
+        f.sim.step(&[]).unwrap();
+    }
+    assert_eq!(f.sim.position(f.unit).unwrap().cell_floor(), cell(5, 3));
+}

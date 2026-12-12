@@ -82,7 +82,7 @@ fn parse_call(value: &str) -> Option<(&str, ParsedArguments<'_>)> {
     Some((name.trim(), args))
 }
 #[derive(Default)]
-struct Defaults(BTreeMap<(String, String, String), (String, SourceLocation)>);
+struct Defaults(BTreeSet<(String, String, String)>);
 impl Defaults {
     fn bind(
         &mut self,
@@ -95,28 +95,21 @@ impl Defaults {
     ) {
         let id = (section.kind.clone(), section.name.clone(), key.to_owned());
         if mode == "Default" {
-            if let Some((first, origin)) = self.0.get(&id) {
-                if first != value {
-                    fail(
-                        errors,
-                        location,
-                        format!(
-                            "conflicting defaults for {key}: {first} from {}:{} [{}] and {value} from [{}]",
-                            origin.source, origin.line, origin.section, location.section
-                        ),
-                    );
+            let candidate = Field {
+                alternatives: Vec::new(),
+                number,
+                value: value.into(),
+                location: location.clone(),
+            };
+            if let Some(first) = section.fields.get_mut(key) {
+                // Explicit host fields win. Compare competing defaults only after
+                // conversion by the destination field's own parser.
+                if self.0.contains(&id) && (first.value != value || first.number != number) {
+                    first.alternatives.push(candidate);
                 }
-            } else if !section.fields.contains_key(key) {
-                self.0.insert(id, (value.into(), location.clone()));
-                set_default_scalar(
-                    section,
-                    key,
-                    Field {
-                        number,
-                        value: value.into(),
-                        location: location.clone(),
-                    },
-                );
+            } else {
+                self.0.insert(id);
+                section.fields.insert(key.into(), candidate);
             }
             return;
         }
@@ -139,6 +132,7 @@ impl Defaults {
         section.fields.insert(
             key.into(),
             Field {
+                alternatives: Vec::new(),
                 number: None,
                 value: result.join(","),
                 location: location.clone(),
@@ -387,6 +381,7 @@ fn apply(
                 fields.insert(
                     key.clone(),
                     Field {
+                        alternatives: Vec::new(),
                         number: None,
                         value: render(&field.value, &vars)?,
                         location: var_locations

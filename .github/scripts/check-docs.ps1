@@ -1,10 +1,10 @@
-# Copyright (c) 2026 VERA Atomic Contributors
+﻿# Copyright (c) 2026 VERA Atomic Contributors
 # SPDX-License-Identifier: GPL-3.0-only
 
-#requires -Version 7.0
+#requires -Version 5.1
 # Offline checks for the Markdown conventions used in this repository.
 # Use Git's spelling of tracked paths even on case-insensitive filesystems.
-# Run with PowerShell 7 from any directory.
+# UTF-8 BOM keeps the format marker readable in Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $tracked = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -14,20 +14,9 @@ $issues = [Collections.Generic.List[string]]::new()
 $links = 0
 $fragments = 0
 
-function Get-FormatNumber([string]$File, [string]$Pattern, [int]$Base = 10) {
-    $source = [IO.File]::ReadAllText((Join-Path $root $File))
-    $found = [regex]::Match($source, $Pattern)
-    if (!$found.Success) { throw "Cannot read format version from $File" }
-    [Convert]::ToInt32($found.Groups[1].Value, $Base)
-}
-
-# Compare against actual encodings so four equally stale headers still fail.
-$rules = Get-FormatNumber 'crates/engine-schema/src/rule_compiler/mod.rs' 'const RULES_FORMAT_VERSION: u8 = (\d+);'
-$state = Get-FormatNumber 'crates/engine-sim/src/core/hash.rs' 'VERA-SIM-STATE\\x([0-9a-fA-F]{2})' 16
-$replay = Get-FormatNumber 'crates/engine-net/src/recording.rs' 'const VERSION: u8 = (\d+);'
-$pack = Get-FormatNumber 'crates/engine-schema/src/vrules.rs' 'const VERSION: u16 = (\d+);'
-$map = Get-FormatNumber 'crates/engine-client/src/app/bundle.rs' 'VAMAP\\0\\x([0-9a-fA-F]{2})\\0' 16
-$header = "Rules V$rules / State Hash V$state / Replay V$replay / .vrules V$pack / VAMAP V$map"
+$header = & "$PSScriptRoot/format-header.ps1"
+$baseline = [IO.File]::ReadAllText((Join-Path $root '.github/baselines/scale-hashes.json')) | ConvertFrom-Json
+if ($baseline.format -cne $header) { throw "Scale baselines must match $header" }
 $primary = @('README.md', 'docs/README.md', 'docs/roadmap.md', 'docs/atomic-engine-spec.md')
 
 function Get-HeadingSlug([string]$Text) {
@@ -50,8 +39,20 @@ function Test-DocTarget([string]$File, [int]$Line, [string]$Href) {
     $target = $File
     if ($path) {
         $parent = [IO.Path]::GetDirectoryName((Join-Path $root $File))
-        $full = [IO.Path]::GetFullPath($path, $parent)
-        $target = [IO.Path]::GetRelativePath($root, $full).Replace('\','/').TrimEnd('/')
+        if ([IO.Path]::IsPathRooted($path)) {
+            $issues.Add("$location rooted link target '$Href'")
+            return
+        }
+        $full = [IO.Path]::GetFullPath([IO.Path]::Combine($parent, $path)).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        $target = '.'
+        if ($full -cne $root) {
+            $prefix = $root + [IO.Path]::DirectorySeparatorChar
+            if (!$full.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                $issues.Add("$location link outside repository '$Href'")
+                return
+            }
+            $target = $full.Substring($prefix.Length).Replace('\','/')
+        }
         if (!$tracked.Contains($target) -or !(Test-Path -LiteralPath $full)) {
             $issues.Add("$location missing or untracked link target '$Href' (check case)")
             return

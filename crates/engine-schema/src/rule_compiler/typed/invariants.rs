@@ -1,0 +1,98 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+impl AbilityDef {
+    /// The same domain applies after INI parsing, preset calculation and binary decoding.
+    pub fn invalid_timing(&self) -> Option<(&'static str, &'static str)> {
+        if !(1..=256).contains(&self.burst) {
+            return Some(("Burst", "Burst must be between 1 and 256"));
+        }
+        if self.burst > 1 && self.burst_delay == 0 {
+            return Some((
+                "BurstDelay",
+                "Burst greater than 1 requires positive BurstDelay",
+            ));
+        }
+        if self.burst == 1 && self.burst_delay != 0 {
+            return Some(("BurstDelay", "BurstDelay requires multiple shots"));
+        }
+        if self.cooldown.is_some_and(|x| x < 0) {
+            return Some(("Cooldown", "Cooldown cannot be negative"));
+        }
+        if self.charge_time.is_some_and(|x| x < 0) {
+            return Some(("ChargeTime", "ChargeTime cannot be negative"));
+        }
+        None
+    }
+
+    pub fn valid_payment(&self, counters: &[CounterDef]) -> bool {
+        self.cost().is_none_or(|cost| {
+            cost.amount > 0
+                && counters
+                    .get(cost.counter.0 as usize)
+                    .is_some_and(|c| matches!(c.scope, Scope::House | Scope::Entity))
+        })
+    }
+    /// An instant volley has no separate pre-fire phase for each shot.
+    pub fn instant_burst(&self) -> bool {
+        self.burst > 1 && self.immediate_effect()
+    }
+
+    pub fn immediate_effect(&self) -> bool {
+        self.queue_manager.is_none()
+            && self.charge_time.unwrap_or(0) == 0
+            && self.cast_steps.is_empty()
+            && self.produce_entity.is_none()
+    }
+}
+
+impl LocomotorDef {
+    /// Free vector profiles are also used by impulses and projectiles.
+    pub fn valid_vector_profile(&self) -> bool {
+        let Some(motion) = &self.vector_motion else {
+            return false;
+        };
+        matches!(
+            self.mode,
+            Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
+        ) && self.nav_clearance == 1
+            && self.corner_arc_radius == 1_i64 << 31
+            && self.speed.is_none_or(valid_compiled_locomotor_speed)
+            && !(motion.blocked_by_tags.len() > MAX_COLLISION_TAGS
+                || motion
+                    .blocked_by_tags
+                    .windows(2)
+                    .any(|pair| pair[0] >= pair[1])
+                || !(0..=(64_i64 << 32)).contains(&motion.circling_radius)
+                || (motion.circling_radius > 0 && self.mode != Some(LocomotorMode::Flight))
+                || motion.min_speed < 0
+                || motion.min_speed > self.speed.unwrap_or(1_i64 << 32)
+                || motion.acceleration < 0
+                || !(0..=(1_i64 << 32)).contains(&motion.drag)
+                || motion.gravity < 0
+                || motion.max_fall_speed < 0
+                || !(0..=(1_i64 << 32)).contains(&motion.turn_rate)
+                || motion.preferred_height < 0
+                || motion.lift_rate < 0
+                || motion.homing_altitude < 0
+                || !(0..=(64_i64 << 32)).contains(&motion.scatter)
+                || motion.lifetime.is_some_and(|n| !(1..=65535).contains(&n))
+                || motion.flight_time > 65535
+                || !motion.valid_launch_offset(self.mode)
+                || !motion.valid_ballistic_aim(self.mode))
+    }
+
+    pub fn valid_controlled_flight(&self) -> bool {
+        self.mode == Some(LocomotorMode::Flight)
+            && self.valid_vector_profile()
+            && self.vector_motion.as_ref().is_some_and(|v| {
+                v.initial_aim != InitialAim::Ballistic
+                    && v.flight_time == 0
+                    && v.scatter == 0
+                    && v.homing_delay == 0
+                    && v.homing_altitude == 0
+            })
+    }
+}

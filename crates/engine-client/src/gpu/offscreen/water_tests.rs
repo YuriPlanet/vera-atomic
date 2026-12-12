@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn water_palette_rotation_preserves_land_and_terrain_batch() {
+fn gpu_water_palette_rotation_preserves_land_and_terrain_batch() {
     let mut palette = vec![0; 1024];
     for i in 0..7 {
         palette[(240 + i) * 4..(241 + i) * 4].copy_from_slice(&[(i * 30) as u8, 20, 200, 255]);

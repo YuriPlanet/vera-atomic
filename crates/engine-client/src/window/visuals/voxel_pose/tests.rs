@@ -433,7 +433,7 @@ fn effective_map_ramp_overrides_visual_art_ramp_for_ground_vehicle() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn projectile_velocity_pose_changes_drawn_pixels_offscreen() {
+fn gpu_projectile_velocity_pose_changes_drawn_pixels_offscreen() {
     use crate::{
         Camera,
         geometry::{self, CacheStats, StaticGeometry},

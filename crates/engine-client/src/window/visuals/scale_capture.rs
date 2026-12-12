@@ -27,7 +27,7 @@ mod terrain_scale;
 
 #[test]
 #[ignore = "requires a GPU adapter; measures a 20,000-entity on-screen scene"]
-fn twenty_thousand_visible_entities_gpu_profile() {
+fn gpu_twenty_thousand_visible_entities_gpu_profile() {
     measure("opaque", false, false);
     measure("mixed-90-10", true, false);
     measure("opaque-pips", false, true);

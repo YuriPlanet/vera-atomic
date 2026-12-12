@@ -15,15 +15,7 @@ const NO_PATROL: u8 = u8::MAX;
 const ONE: i64 = 1_i64 << 32;
 
 pub(crate) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) -> bool {
-    locomotor.mode == Some(engine_schema::LocomotorMode::Flight)
-        && vector_motion::valid_locomotor(locomotor)
-        && locomotor.vector_motion.as_ref().is_some_and(|v| {
-            v.initial_aim != engine_schema::InitialAim::Ballistic
-                && v.flight_time == 0
-                && v.scatter == 0
-                && v.homing_delay == 0
-                && v.homing_altitude == 0
-        })
+    locomotor.valid_controlled_flight()
 }
 
 impl VectorBody {

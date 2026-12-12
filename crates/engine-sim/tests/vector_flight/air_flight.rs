@@ -303,40 +303,9 @@ fn air_templates_reject_ground_blueprints_and_multicell_footprints() {
         "Blueprint=yes\nFootprint=Offset(0,0)",
         "Footprint=Rect(2,2)",
     ] {
-        let compiled = compile_ini(
-            "invalid-flight.ini",
-            &format!("[Locomotor:Air]\nMode=Flight\n[Entity:Plane]\nLocomotor=Air\n{fields}\n"),
-        )
-        .unwrap();
-        let plane = compiled.symbols.template("Plane").unwrap();
-        let map = Arc::new(
-            StaticMap::from_cells(vec![(
-                cell(0, 0),
-                TerrainCell {
-                    ramp: 0,
-                    land_type: 0,
-                    height: 0,
-                    blocked: false,
-                    edges: 15,
-                },
-            )])
-            .unwrap(),
-        );
-        let error = Sim::try_new_on_map(
-            compiled.rules,
-            vec![HouseSetup {
-                side: 0,
-                alliance: 0,
-            }],
-            map,
-        )
-        .err()
-        .expect("unsupported air topology");
-        assert!(
-            error
-                .unsupported_operations
-                .contains(&engine_sim::RuntimeUnsupported::Entity(plane))
-        );
+        let ini =
+            format!("[Locomotor:Air]\nMode=Flight\n[Entity:Plane]\nLocomotor=Air\n{fields}\n");
+        assert!(compile_ini("invalid-flight.ini", &ini).is_err());
     }
 }
 

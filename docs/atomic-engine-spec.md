@@ -1,6 +1,6 @@
 # 原子化 INI 驱动 RTS 引擎：架构规格书、工程约束与执行蓝图
 
-> **规则与回放格式** · **Rules V46 / State Hash V59 / Replay V59 / .vrules V3 / VAMAP V2** · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
+> **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / .vrules V3 / VAMAP V2** · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
 
 > **项目初心**为服务喜欢红色警戒的 Mod 创作者。引擎用 Atomic 原生 INI 组合玩法，保留干脆的格网微操、只读二进制素材解码和外部 CnCNet 启动链。局内引擎面向 32 玩家与 2 万实体，Mod 作者通过高级 INI 标签和参数创作。
 
@@ -25,7 +25,9 @@
 
 **路线 A（规划）**。[M6-4](roadmap.md#m6-4) 从主仓永久保留的明文 `skirmish-pack` 抽取 `yr-core`，作为遭遇战包与独立作者前端共用的目标预设库。先验证明文、挂载库与运行包三路逐帧等价，再由 [M6-8a](roadmap.md#m6-8a) 离线转换 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 的盟苏子集，支持常用 Phobos 语法糖与独立 Atomic 补丁层。原版文件中不混写 Atomic 键。[M6-8](roadmap.md#offline-migration) 再扩展到 Ares/Phobos、AI、战区与旧地图内联规则并迁出冻结读取。
 
-- **当前版本与分工**：Rules V46 / State Hash V59 / Replay V59 / `.vrules` V3 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、编译期 `Calc` 与 7 项常用、21 项进阶寻路配置、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。M6-7a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。[M6-7b](roadmap.md#m6-7b) 已验证多曲目 BGM、声像与距离衰减和按阵营路由 EVA。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
+- [M6-3a](roadmap.md#m6-3a) 规定队列与施法会话分阶段接管同一操作的时钟与费用。产物通过统一提交事务落位，省略冷却与显式零冷却的计费和连发语义相同。预设数值先按目标类型求值，再检查时序和组件约束。
+- [M6-3b](roadmap.md#m6-3b) 将同版本固定基线、跨 worker 与双平台比对分开校验。执行和比较共用[规模清单](../.github/scripts/scale-plan.ps1)，缺失结果即失败。自动化范围见[测试流程](reference/cncnet-and-testing.md#test-flow)。
+- **当前版本与分工**：Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2。规则与寻路核心演进至通用向量运动器、编译期 `Calc` 与 7 项常用、21 项进阶寻路配置、单位变形格偏移（`Offset=±511`）及盟苏遭遇战示例；地表过渡/水体循环/SHP 痕迹/程序光束、原生像素 HUD 与待放蓝图光标虚影（`PendingBlueprint` + `ignore_fog`）保持表现与仿真严格隔离。M6-7a 的光标、军衔、矿车载荷和集结线由客户端根据输入状态与只读观察绘制，按现有命令提交操作。[M6-7b](roadmap.md#m6-7b) 已验证多曲目 BGM、声像与距离衰减和按阵营路由 EVA。各里程碑的版本演进、黄金哈希与双平台规模记录见[开发路线图](roadmap.md)与[历史归档](archive/release-history.md)，编码契约见[原语契约](reference/primitive-contracts.md)。
 
 ### 1.3 三大统一支柱与务实工程权衡
 

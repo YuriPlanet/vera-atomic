@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
-    fn owned_retail_audio_decodes_without_opening_a_device() {
+    fn retail_owned_retail_audio_decodes_without_opening_a_device() {
         let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
         let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
         let symbols = engine_schema::compile_ini(
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
-    fn sandbox_declared_audio_decodes_without_opening_a_device() {
+    fn retail_sandbox_declared_audio_decodes_without_opening_a_device() {
         let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
         let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
         let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
-    fn skirmish_pack_audio_decodes_without_opening_a_device() {
+    fn retail_skirmish_pack_audio_decodes_without_opening_a_device() {
         let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
         let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
         let (pack, config) = pack_audio();

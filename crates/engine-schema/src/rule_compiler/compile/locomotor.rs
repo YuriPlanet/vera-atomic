@@ -26,6 +26,7 @@ impl Parse for InitialAim {
         }
     }
 }
+#[derive(PartialEq)]
 struct Vector3((i64, i64, i64));
 impl Parse for Vector3 {
     fn calculated(n: super::super::preset::calc::Number) -> Result<Self, String> {
@@ -53,7 +54,14 @@ impl Parse for Vector3 {
 
 pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let section = reader.section;
-    let mode = reader.optional("Mode");
+    let mode = reader.required("Mode");
+    if mode == Some(LocomotorMode::Teleport) {
+        for key in ["Speed", "TurnRate"] {
+            if let Some(f) = section.fields.get(key) {
+                reader.report(f, format!("{key} does not apply to Mode=Teleport"));
+            }
+        }
+    }
     let speed_raw = reader.optional::<Fixed>("Speed").map(|v| v.0);
     let speed_scale = LOCOMOTOR_SPEED_SCALE;
     let speed = speed_raw.map(|value| value / speed_scale);

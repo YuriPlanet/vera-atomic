@@ -6,7 +6,7 @@ use super::*;
 impl Sim {
     pub(super) fn release_queue_owner(&mut self, operation: OperationHandle) {
         let record = *self.operation_store.record(operation);
-        if record.queue.is_some_and(|queue| !queue.casting)
+        if record.queue_owns_clock()
             && let Some(weapon) = record.trigger.weapon()
         {
             self.unregister_weapon_operation(weapon.shooter, record.ability, operation);
@@ -84,7 +84,7 @@ impl Sim {
                 lane.orders.iter().any(|order| {
                     let queue = order.queue(&self.operation_store);
                     queue.id == id
-                        && queue.casting
+                        && queue.casting()
                         && order.executor(&self.operation_store) == caster
                 })
             });

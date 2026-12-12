@@ -3,6 +3,7 @@
 
 #[path = "production"]
 mod suite {
+    mod burst_lifecycle;
     mod contained_production;
     mod data_link_transfer;
     mod economy_transfer;

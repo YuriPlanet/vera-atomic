@@ -40,7 +40,7 @@ fn verify_profile_change(teleport: bool, patrol: bool) {
     let ini = if teleport {
         ini.replace(
             "[Locomotor:Amphibious]\nMode=Ground\nSpeed=16\nSurfaces=Ground|Water",
-            "[Locomotor:Amphibious]\nMode=Teleport\nSpeed=25\nSurfaces=Ground",
+            "[Locomotor:Amphibious]\nMode=Teleport\nSurfaces=Ground",
         )
     } else {
         ini.to_owned()

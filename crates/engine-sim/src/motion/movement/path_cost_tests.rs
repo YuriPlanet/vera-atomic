@@ -183,19 +183,23 @@ fn ini_enemy_and_prospective_costs_scale_and_only_contact_destroys() {
     }
 }
 #[test]
-fn moving_teleporter_uses_modifier_even_when_speed_product_rounds_to_zero() {
+fn moving_teleporter_respects_zero_and_smallest_positive_modifier() {
     let rules = engine_schema::compile_ini(
         "teleporter.ini",
-        "[Locomotor:Warp]\nMode=Teleport\nSpeed=0.00000002\n[Entity:Warp]\nLocomotor=Warp\n",
+        "[Locomotor:Warp]\nMode=Teleport\n[Entity:Warp]\nLocomotor=Warp\n",
     )
     .unwrap();
     let id = rules.rules.templates()[0].locomotor.unwrap();
     let locomotor = &rules.rules.locomotors[id.0 as usize];
-    let unit = Unit::default();
-    assert_eq!(locomotor.speed, Some(1));
-    assert!(can_advance(locomotor, Some(&unit), true, 1));
-    assert!(!can_advance(locomotor, Some(&unit), true, 0));
-    assert!(!can_advance(locomotor, Some(&unit), false, 1));
+    assert_eq!(locomotor.speed, Some(1_i64 << 32));
+    assert!(can_advance(locomotor, 1));
+    assert!(!can_advance(locomotor, 0));
+    let ground = engine_schema::compile_ini(
+        "ground.ini",
+        "[Locomotor:G]\nMode=Ground\nSpeed=0.00000002\n",
+    )
+    .unwrap();
+    assert!(!can_advance(&ground.rules.locomotors[0], 1));
 }
 #[test]
 fn ini_ally_costs_scale_in_all_urgency_stages() {

@@ -52,7 +52,7 @@ fn save(name: &str, pixels: &[u8]) {
 
 #[test]
 #[ignore = "requires installed retail YR assets and a GPU adapter"]
-fn fog_demo_retail_ghost_pixels_and_reobserve() {
+fn retail_fog_demo_retail_ghost_pixels_and_reobserve() {
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
     let scene = SceneFile::read(&dir.join("fog-demo-scene.ini")).unwrap();

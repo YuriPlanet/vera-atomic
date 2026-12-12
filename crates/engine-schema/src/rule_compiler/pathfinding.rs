@@ -178,7 +178,9 @@ impl PathfindingDef {
     }
 }
 
+#[derive(PartialEq)]
 struct UrgencySteps([u8; 3]);
+#[derive(PartialEq)]
 struct ScatterDepth(u8);
 
 impl Parse for ScatterDepth {

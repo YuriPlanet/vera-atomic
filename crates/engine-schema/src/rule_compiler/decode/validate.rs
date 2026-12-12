@@ -12,7 +12,11 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
         let ground_mode = locomotive.mode == Some(LocomotorMode::Ground);
-        if (locomotive.corner_arc == CornerArc::None && locomotive.corner_arc_radius != 1_i64 << 31)
+        if locomotive.mode.is_none()
+            || (locomotive.mode == Some(LocomotorMode::Teleport)
+                && (locomotive.speed != Some(1_i64 << 32) || locomotive.turn_rate != 32768))
+            || (locomotive.corner_arc == CornerArc::None
+                && locomotive.corner_arc_radius != 1_i64 << 31)
             || locomotive.acceleration < 0
             || !(1..=(1_i64 << 31)).contains(&locomotive.corner_arc_radius)
             || locomotive.deceleration < 0
@@ -41,30 +45,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         {
             return Err("invalid locomotor");
         }
-        if let Some(motion) = &locomotive.vector_motion
-            && (motion.blocked_by_tags.len() > MAX_COLLISION_TAGS
-                || motion
-                    .blocked_by_tags
-                    .windows(2)
-                    .any(|pair| pair[0] >= pair[1])
-                || !(0..=(64_i64 << 32)).contains(&motion.circling_radius)
-                || (motion.circling_radius > 0 && locomotive.mode != Some(LocomotorMode::Flight))
-                || motion.min_speed < 0
-                || motion.min_speed > locomotive.speed.unwrap_or(1_i64 << 32)
-                || motion.acceleration < 0
-                || !(0..=(1_i64 << 32)).contains(&motion.drag)
-                || motion.gravity < 0
-                || motion.max_fall_speed < 0
-                || !(0..=(1_i64 << 32)).contains(&motion.turn_rate)
-                || motion.preferred_height < 0
-                || motion.lift_rate < 0
-                || motion.homing_altitude < 0
-                || !(0..=(64_i64 << 32)).contains(&motion.scatter)
-                || motion.lifetime.is_some_and(|n| !(1..=65535).contains(&n))
-                || motion.flight_time > 65535
-                || !motion.valid_launch_offset(locomotive.mode)
-                || !motion.valid_ballistic_aim(locomotive.mode))
-        {
+        if vector_mode && !locomotive.valid_vector_profile() {
             return Err("invalid vector motion");
         }
     }
@@ -92,20 +73,10 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for ability in &t.abilities {
-        if !(1..=256).contains(&ability.burst)
-            || ((ability.burst > 1) != (ability.burst_delay > 0))
-            || ability.cooldown.is_some_and(|x| x < 0)
-            || ability.charge_time.is_some_and(|x| x < 0)
-        {
+        if ability.invalid_timing().is_some() {
             return Err("invalid ability timing");
         }
-        if let Some(cost) = ability.cost()
-            && (cost.amount <= 0
-                || !matches!(
-                    t.counters[cost.counter.0 as usize].scope,
-                    crate::Scope::Entity | crate::Scope::House
-                ))
-        {
+        if !ability.valid_payment(&t.counters) {
             return Err("invalid ability cost");
         }
         let mut previous = false;

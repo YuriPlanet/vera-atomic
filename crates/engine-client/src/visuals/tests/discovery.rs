@@ -208,7 +208,7 @@ fn spawn_colors_follow_dense_house_order() {
 
 #[test]
 #[ignore = "requires installed retail YR assets in VERA_ASSET_ROOT"]
-fn skirmish_pack_loads_retail_visuals_when_assets_available() {
+fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
     let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
     let compiled = skirmish_pack();
     let text = include_str!("../../../scenarios/skirmish-pack/visuals.ini");

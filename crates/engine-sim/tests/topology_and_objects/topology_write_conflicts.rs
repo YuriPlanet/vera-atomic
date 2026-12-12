@@ -538,7 +538,7 @@ Op=Eff_SetModifier(Target,Self,WeaponDamage,200%)
 
 #[test]
 #[ignore = "20,000-entity scale case runs remotely"]
-fn full_world_transform_reuses_storage_and_external_id_slots() {
+fn scale_full_world_transform_reuses_storage_and_external_id_slots() {
     let ini = "[Entity:Old]\nEvents=Transform\n[Entity:New]\n[Entity:Filler]\n\
 [Event:Transform]\nEvent=OnSpawn\nEffect=Eff_TransformEntity(Self,New)\n";
     let c = compile_ini("full-world-transform.ini", ini).unwrap();

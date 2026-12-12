@@ -257,7 +257,7 @@ fn temporary_locomotor_override_uses_deck_terrain_over_water() {
 #[test]
 fn teleport_reuses_relocation_transaction_on_current_surface() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=2,0\nHeight=2\nLandType=Clear\n\
-[Locomotor:Warp]\nMode=Teleport\nSpeed=100\nSurfaces=Ground\n[Entity:Mover]\nLocomotor=Warp\n";
+[Locomotor:Warp]\nMode=Teleport\nSurfaces=Ground\n[Entity:Mover]\nLocomotor=Warp\n";
     let compiled = compile_ini("surface-teleport.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let water = TerrainCell {
@@ -295,7 +295,7 @@ fn warp_link_sim(entry: &str) -> (Sim, engine_sim::EntityId) {
         "[Pathfinding]\nUnreachableGoal=Stop\n\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=1\nLandType=Clear\n\
 [SurfaceLink:Up]\nFrom=2,0,0\nTo=2,0,7\n{entry}\
-[Locomotor:Warp]\nMode=Teleport\nSpeed=100\nSurfaces=Ground\n\
+[Locomotor:Warp]\nMode=Teleport\nSurfaces=Ground\n\
 [Entity:Mover]\nLocomotor=Warp\n"
     );
     let compiled = compile_ini("warp-link.ini", &ini).unwrap();
@@ -527,7 +527,7 @@ fn teleport_does_not_reuse_heading_from_before_discontinuous_relocation() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=4,0\nTo=4,0\nHeight=1\nLandType=Clear\n\
 [SurfaceLink:Up]\nFrom=4,0,0\nTo=4,0,7\nEntryDirections=E\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Locomotor:Warp]\nMode=Teleport\nSpeed=100\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Locomotor:Warp]\nMode=Teleport\n\
 [Status:Warp]\nOverrideLocomotor=Warp\n\
 [Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Warp)\n\
 [Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Warp)\n\

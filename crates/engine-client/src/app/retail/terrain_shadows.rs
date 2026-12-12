@@ -327,7 +327,7 @@ mod tests {
     #[cfg(feature = "window")]
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn authored_tile_shadow_darkens_receiving_terrain_on_gpu() {
+    fn gpu_authored_tile_shadow_darkens_receiving_terrain_on_gpu() {
         use crate::{
             geometry::{self, CacheStats, StaticGeometry},
             terrain::TerrainIndex,

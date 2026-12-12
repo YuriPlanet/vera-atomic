@@ -79,8 +79,7 @@ impl Sim {
         let Some(cost) = def.cost() else {
             return Ok(true);
         };
-        if def.cost_mode().unwrap_or(CostMode::Prepay) != CostMode::Prepay
-            && !self.weapon_is_immediate(shooter, ability)
+        if def.cost_mode() != Some(CostMode::Prepay) && !self.weapon_is_immediate(shooter, ability)
         {
             return Ok(true);
         }
@@ -92,17 +91,11 @@ impl Sim {
     pub(super) fn weapon_is_immediate(&self, shooter: SlotHandle, ability: AbilityId) -> bool {
         let def = &self.rules.abilities[ability.0 as usize];
         let affordable = def.cost().is_none_or(|cost| {
-            def.cost_mode().unwrap_or(CostMode::Prepay) != CostMode::DuringCharge
+            def.cost_mode() != Some(CostMode::DuringCharge)
                 || self
                     .operation_payment_allowed(self.resolve_ability_payer(shooter, ability), cost)
         });
-        def.search_area.is_some()
-            && def.burst == 1
-            && def.charge_time.unwrap_or(0) == 0
-            && def.cast_steps.is_empty()
-            && def.queue_manager.is_none()
-            && def.produce_entity.is_none()
-            && affordable
+        def.search_area.is_some() && def.burst == 1 && def.immediate_effect() && affordable
     }
 
     pub(super) fn weapon_start_allowed(

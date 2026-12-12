@@ -1,0 +1,11 @@
+{
+  "format": "Rules V46 / State Hash V60 / Replay V60 / .vrules V3 / VAMAP V2",
+  "streams": {
+    "mixed": "00d2789a3b2372360d169c32add100127a06aa8917646d19711a4be97f9c3522",
+    "fog": "b85682fc927f0f0c98b0d0c92bdd33c41bee30188ae8c3ba5e863e52912b5b1d"
+  },
+  "recordings": {
+    "movement-lifecycle": "4d3db8b6e028676524d77cac0365d603ed86b65078ba8667608cbeb1620e003c",
+    "combat": "5c530b35ad5b2564685fcd879046bf48abfcdd8304b5a397abf283199d3f6cfc"
+  }
+}

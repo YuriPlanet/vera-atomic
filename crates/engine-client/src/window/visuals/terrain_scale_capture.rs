@@ -28,7 +28,7 @@ fn bounds(min: i32, max: i32) -> Option<engine_map::CellBounds> {
 
 #[test]
 #[ignore = "requires a GPU adapter; profiles cycling water and SHP decals"]
-fn twenty_thousand_water_and_smudges_gpu_ab() {
+fn gpu_twenty_thousand_water_and_smudges_gpu_ab() {
     measure_water_and_smudges("all-water", false);
     measure_water_and_smudges("mixed-25-percent-water", true);
 }

@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires an installed Windows CJK font"]
-    fn cjk_font_rasterizes_distinct_characters() {
+    fn font_cjk_font_rasterizes_distinct_characters() {
         let first = pixels('中', 2, None).expect("CJK font and 中 glyph");
         let second = pixels('文', 2, None).expect("CJK font and 文 glyph");
         assert!(!first.is_empty(), "中 must have visible pixels");

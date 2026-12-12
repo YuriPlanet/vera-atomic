@@ -49,7 +49,7 @@ impl Sim {
             let mut freed = [0usize; MAX_PLAYERS as usize];
             for operation in removed {
                 let record = *self.operation_store.record(operation);
-                if record.queue.is_some_and(|queue| queue.casting) {
+                if record.queue.is_some_and(|queue| queue.casting()) {
                     self.cancel_queued_cast(operation);
                 }
                 if refund {

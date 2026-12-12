@@ -434,7 +434,7 @@ fn configured_offline_color_resets_on_reload() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn minimap_fog_and_offline_gpu_pixels() {
+fn gpu_minimap_fog_and_offline_gpu_pixels() {
     use crate::{
         geometry::{CacheStats, Geometry, StaticGeometry},
         gpu::render_offscreen,

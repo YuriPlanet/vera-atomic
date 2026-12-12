@@ -64,7 +64,7 @@ fn retail_capture_layer_preserves_infantry_abilities_and_visual_bindings() {
 
 #[test]
 #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
-fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
+fn retail_classic_retail_resources_and_cameo_assets_decode_headlessly() {
     use crate::app::retail::{open_cameo_sources, open_visual_sources};
     use crate::visuals::{AssetLimits, VisualAssets, VisualConfig};
     use engine_assets::{ArchiveSource, pal_file::Palette, shp_file::ShpFile};
@@ -705,8 +705,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // Includes opposing scouts; this digest uses the V59 state-hash domain.
-    assert_eq!(digest, 0xdb72_d6b3_5a6f_bd9d);
+    // Includes opposing scouts; this digest uses the V60 state-hash domain.
+    assert_eq!(digest, 0xc946_9b02_c263_d64c);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

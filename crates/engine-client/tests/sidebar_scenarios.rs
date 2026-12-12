@@ -388,7 +388,7 @@ fn queue_scope_controls_sharing_between_two_scouts() {
 #[cfg(feature = "window")]
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn synthetic_sidebar_offscreen() {
+fn gpu_synthetic_sidebar_offscreen() {
     use engine_client::{
         Camera,
         geometry::{self, CacheStats, StaticGeometry},

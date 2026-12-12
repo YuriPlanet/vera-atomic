@@ -643,7 +643,7 @@ fn same_config_f5_keeps_animation_clock_and_audio_once() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn flat_and_tiled_animations_draw_bounded_columns_offscreen() {
+fn gpu_flat_and_tiled_animations_draw_bounded_columns_offscreen() {
     use crate::{
         geometry::{self, CacheStats, StaticGeometry},
         terrain::TerrainIndex,

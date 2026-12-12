@@ -19,7 +19,7 @@ impl Index {
         self.symbols.get(&kind)?.get(name.trim()).copied()
     }
 }
-pub trait Parse: Sized {
+pub trait Parse: Sized + PartialEq {
     fn calculated(_: Number) -> Result<Self, String> {
         Err("Calc requires a numeric target".into())
     }
@@ -173,7 +173,9 @@ impl Parse for (i32, i32) {
         Ok(offset)
     }
 }
+#[derive(PartialEq)]
 pub struct Footprint(pub Vec<(i32, i32)>);
+#[derive(PartialEq)]
 pub struct RallyOffset(pub (i32, i32));
 impl Parse for RallyOffset {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
@@ -238,6 +240,7 @@ impl Parse for Footprint {
         Ok(Self(points))
     }
 }
+#[derive(PartialEq)]
 pub struct AttachmentOffset(pub (i64, i64, i64));
 impl Parse for AttachmentOffset {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
@@ -324,6 +327,7 @@ enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Targe
 enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });
 enumeration!(AutoSearchOrigin { "Self" => Self_, "Previous" => Previous });
 
+#[derive(PartialEq)]
 pub struct Fixed(pub i64);
 impl Parse for Fixed {
     fn calculated(value: Number) -> Result<Self, String> {
@@ -365,6 +369,13 @@ impl Parse for Fixed {
     }
 }
 
+impl Field {
+    fn parse_as<T: Parse>(&self, index: &mut Index) -> Result<T, String> {
+        self.number
+            .map_or_else(|| T::parse(&self.value, index), T::calculated)
+    }
+}
+
 pub struct Reader<'a> {
     pub section: &'a Section,
     pub index: &'a mut Index,
@@ -391,11 +402,25 @@ impl<'a> Reader<'a> {
             self.report(f, format!("unregistered native field {key}"));
             return None;
         }
-        match f
-            .number
-            .map_or_else(|| T::parse(&f.value, self.index), T::calculated)
-        {
-            Ok(x) => Some(x),
+        match f.parse_as::<T>(self.index) {
+            Ok(x) => {
+                for other in &f.alternatives {
+                    let values = self.index.inline_values.len();
+                    let choices = self.index.inline_weighted_choices.len();
+                    let result = other.parse_as::<T>(self.index);
+                    self.index.inline_values.truncate(values);
+                    self.index.inline_weighted_choices.truncate(choices);
+                    match result {
+                        Ok(y) if y == x => {}
+                        Ok(_) => self.report(other, format!(
+                            "conflicting defaults for {key}: {} from {}:{} [{}] and {} from [{}]",
+                            f.value,f.location.source,f.location.line,f.location.section,other.value,other.location.section
+                        )),
+                        Err(e) => self.report(other,e),
+                    }
+                }
+                Some(x)
+            }
             Err(e) => {
                 self.report(f, e);
                 None
