@@ -46,6 +46,7 @@ mod infantry;
 mod map_overlays;
 mod markers;
 mod observe;
+mod pointer;
 #[cfg(test)]
 mod retail_shadow_assets_tests;
 #[cfg(test)]
@@ -65,6 +66,8 @@ mod skirmish_tests;
 mod smudge_art;
 mod state_tints;
 mod subframe;
+#[cfg(test)]
+mod tactical_tests;
 mod vehicle_motion;
 mod voxel_pose;
 #[cfg(test)]
@@ -83,6 +86,7 @@ const Q32: f64 = 4_294_967_296.0;
 #[derive(Default)]
 pub struct SceneVisuals {
     assets: Option<(VisualConfig, VisualAssets)>,
+    pointer: Option<(crate::visuals::CursorState, std::time::Instant)>,
     bounds: Option<CellBounds>,
     markers: markers::MarkerFrames,
     map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,

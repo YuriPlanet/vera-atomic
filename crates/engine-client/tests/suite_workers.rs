@@ -22,8 +22,8 @@ fn golden_suite_record_and_verify_are_identical_across_workers() {
     fs::create_dir(&root).unwrap();
     let binary = env!("CARGO_BIN_EXE_vera-headless");
     for (suite, final_hash) in [
-        ("movement-lifecycle", "415377d954994f1f"),
-        ("combat", "04cfb25a09eae7c7"),
+        ("movement-lifecycle", "2df25d025e85d901"),
+        ("combat", "b86768806be14d5d"),
     ] {
         let mut baseline = None;
         for workers in [None, Some("1"), Some("4"), Some("8")] {

@@ -22,7 +22,7 @@ use engine_assets::{
 };
 use std::collections::BTreeMap;
 
-fn read_asset(
+pub(super) fn read_asset(
     source: &impl ArchiveSource,
     name: &str,
     raw: &mut BTreeMap<String, Option<SharedBytes>>,
@@ -113,7 +113,7 @@ fn authored_image_error(mut issue: VisualError, authored: &str, selected: &str) 
 }
 
 /// Decode once and retain frame validity for every use of the shared SHP.
-fn load_shp(
+pub(super) fn load_shp(
     out: &mut VisualAssets,
     source: &impl ArchiveSource,
     name: &str,
@@ -207,6 +207,7 @@ impl VisualAssets {
                 limits.max_cached_frames,
                 limits.max_cached_bytes,
             ),
+            overlay_frames: BTreeMap::new(),
             blank: None,
             limits,
         };
@@ -650,6 +651,19 @@ impl VisualAssets {
                 out.fog_mask = Some(mask);
             }
         }
+        let (overlay_count, overlay_bytes) = super::overlay::load(
+            &mut out,
+            config.overlay_frames(),
+            source,
+            &mut raw,
+            &mut source_left,
+            &mut pixels_left,
+            &mut bad_shp_frames,
+        );
+        out.cache = super::frame_cache::FrameCache::new(
+            limits.max_cached_frames - overlay_count,
+            limits.max_cached_bytes - overlay_bytes,
+        );
         out.palette_names = out.palettes.keys().cloned().collect();
         out.palette_ids = out
             .palette_names

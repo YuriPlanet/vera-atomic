@@ -195,6 +195,7 @@ record!(VectorMotionDef {
     ballistic_aim,
     initial_aim,
     flight_time,
+    launch_offset,
     launch_velocity,
     homing_delay,
     homing_altitude,

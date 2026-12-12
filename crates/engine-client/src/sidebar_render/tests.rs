@@ -107,7 +107,11 @@ fn texture_interleaves_with_vectors_and_clips_uvs() {
     );
     assert_eq!(
         geometry.commands,
-        vec![Draw::Dynamic(0..6), Draw::Texture(0), Draw::Dynamic(6..12)]
+        vec![
+            Draw::Dynamic(0..6),
+            Draw::Texture(0..1),
+            Draw::Dynamic(6..12)
+        ]
     );
     assert_eq!(geometry.textures[0].uv, [0.25, 0.25, 0.75, 0.75]);
     let [x, y, _, _] = geometry.textures[0].rect;
@@ -182,7 +186,11 @@ fn cameo_is_clipped_and_drawn_between_background_and_foreground() {
     append_sidebar_impl(&mut geometry, &camera, &draws, false, None);
     assert_eq!(
         geometry.commands,
-        vec![Draw::Dynamic(0..6), Draw::Texture(0), Draw::Dynamic(6..12)]
+        vec![
+            Draw::Dynamic(0..6),
+            Draw::Texture(0..1),
+            Draw::Dynamic(6..12)
+        ]
     );
     assert_eq!(geometry.textures[0].uv, [0.25, 0.0, 0.75, 1.0]);
     assert_eq!(

@@ -168,15 +168,39 @@ pub struct VectorMotionDef {
     pub preferred_height: i64,
     pub lift_rate: i64,
     pub ballistic_aim: bool,
-    /// Axes used for target-directed velocity before applying the launch offset.
+    /// Axes used for target-directed velocity before adding LaunchVelocity.
     pub initial_aim: InitialAim,
     pub flight_time: u32,
+    /// Q32.32 projectile birth offset in aim-relative forward, left and up axes.
+    pub launch_offset: (i64, i64, i64),
     pub launch_velocity: (i64, i64, i64),
     pub homing_delay: u32,
     pub homing_altitude: i64,
     pub scatter: i64,
     pub lifetime: Option<u32>,
     pub ground_contact: GroundContactPolicy,
+}
+impl VectorMotionDef {
+    pub fn valid_launch_offset(&self, mode: Option<LocomotorMode>) -> bool {
+        const LIMIT: i64 = 64_i64 << 32;
+        let (forward, left, up) = self.launch_offset;
+        self.launch_offset == (0, 0, 0)
+            || (mode == Some(LocomotorMode::Ballistic)
+                && [forward, left, up]
+                    .into_iter()
+                    .all(|v| (-LIMIT..=LIMIT).contains(&v)))
+    }
+
+    pub fn valid_ballistic_aim(&self, mode: Option<LocomotorMode>) -> bool {
+        !self.ballistic_aim
+            || if self.flight_time > 0 {
+                self.lifetime.is_none_or(|n| self.flight_time <= n)
+            } else {
+                mode == Some(LocomotorMode::Ballistic)
+                    && self.gravity > 0
+                    && self.lifetime.is_none_or(|n| n >= 2)
+            }
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EventOp {

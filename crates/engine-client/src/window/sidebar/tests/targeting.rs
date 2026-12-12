@@ -99,6 +99,9 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
     let owned = ids[0];
     let alternate = ids[1];
     let enemy = ids[2];
+    assert!(sidebar.mounts_tactical_ability(&host, owned, TacticalAbility::Deploy));
+    assert!(!sidebar.mounts_tactical_ability(&host, enemy, TacticalAbility::Deploy));
+    assert!(!sidebar.mounts_tactical_ability(&host, owned, TacticalAbility::Sell));
     assert!(
         sidebar
             .tactical_ability(&host, enemy, TacticalAbility::Deploy)

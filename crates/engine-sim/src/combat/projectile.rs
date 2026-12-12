@@ -23,6 +23,33 @@ fn vector(position: Position, z: SimFixed) -> Vector3 {
     }
 }
 
+fn projectile_origin(
+    source: SpatialPose,
+    target: Position,
+    offset: (i64, i64, i64),
+    facing: impl FnOnce() -> u16,
+) -> Vector3 {
+    let mut origin = vector(source.position, source.z);
+    let (forward, left, up) = offset;
+    if forward != 0 || left != 0 {
+        let basis = if source.position == target {
+            vector_motion::facing_vector(facing())
+        } else {
+            vector_motion::direction(origin, vector(target, source.z))
+        };
+        let adjust = |position: i64, parallel: i64, perpendicular: i64| {
+            let delta = (i128::from(forward) * i128::from(parallel)
+                + i128::from(left) * i128::from(perpendicular))
+                / (1_i128 << 32);
+            position.saturating_add(delta as i64)
+        };
+        origin.x = adjust(origin.x, basis.x, basis.y);
+        origin.y = adjust(origin.y, basis.y, -basis.x);
+    }
+    origin.z = origin.z.saturating_add(up);
+    origin
+}
+
 impl VectorBody {
     fn point_guidance(&self) -> Option<&PointGuidance> {
         match &self.guidance {
@@ -116,7 +143,6 @@ impl Sim {
         let source_pose = self
             .spatial_pose_slot(source)
             .ok_or(StepError::InvalidProjectileSource)?;
-        let position = source_pose.position;
         let target_position = target_pose.position;
         let def = self
             .rules
@@ -128,7 +154,7 @@ impl Sim {
             .and_then(|id| self.rules.locomotors.get(id.0 as usize))
             .filter(|l| valid_locomotor(l))
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
-        let params = VectorParams::from_locomotor(locomotor);
+        let mut params = VectorParams::from_locomotor(locomotor);
         let profile = locomotor
             .vector_motion
             .as_ref()
@@ -137,16 +163,20 @@ impl Sim {
         let launch = profile.launch_velocity;
         let homing = profile.homing;
         let profile_id = def.locomotor.expect("validated ballistic locomotor");
-        let entity = self.register_spawn(
-            template,
-            owner,
-            SpatialPose {
-                position,
-                z: source_pose.z,
-                layer: Layer::Air,
-                surface_id: 0,
+        let origin = projectile_origin(source_pose, target_position, profile.launch_offset, || {
+            self.facing_slot(source).expect("validated source")
+        });
+        let launch_pose = SpatialPose {
+            position: Position {
+                x: SimFixed::from_bits(origin.x),
+                y: SimFixed::from_bits(origin.y),
             },
-        )?;
+            z: SimFixed::from_bits(origin.z),
+            layer: Layer::Air,
+            surface_id: 0,
+        };
+        let lifetime = profile.lifetime;
+        let entity = self.register_spawn(template, owner, launch_pose)?;
         let seed =
             engine_math::mix_u64(
                 self.frame ^ (u64::from(source.slot) << 32) ^ u64::from(source.generation),
@@ -171,9 +201,14 @@ impl Sim {
         } else {
             VectorGuidance::Point(guidance)
         };
+        let goal = vector(aim, aim_z);
+        if params.ballistic_aim && params.flight_time == 0 {
+            params.flight_time =
+                vector_motion::ballistic_flight_time(origin, goal, params.gravity, lifetime);
+        }
         let motion = vector_motion::launch(
-            vector(position, source_pose.z),
-            vector(aim, aim_z),
+            origin,
+            goal,
             params,
             Vector3 {
                 x: launch.0,
@@ -184,7 +219,7 @@ impl Sim {
         .kinematics();
         let mut body = VectorBody::new(
             profile_id,
-            source_pose,
+            launch_pose,
             motion,
             MotionPhase::Projectile,
             guidance,

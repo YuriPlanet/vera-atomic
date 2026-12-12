@@ -5,8 +5,7 @@
 use crate::window::{
     App, WorldPress,
     controls::{
-        self, append_context_cursor, append_formation_preview, append_order_flash,
-        append_rally_points, append_shortcuts,
+        self, append_formation_preview, append_order_flash, append_rally_points, append_shortcuts,
     },
     hud, inspector, outcome,
     sidebar::LOCAL_HOUSE,
@@ -146,11 +145,18 @@ impl App {
             .as_ref()
             .filter(|_| over_world)
             .and_then(|camera| self.pick_at(camera, &display_frame, &display_sprites));
-        let context = self
+        let pointer = self
             .camera
             .as_ref()
-            .filter(|_| over_world)
-            .map(|camera| self.context_cursor(camera, picked));
+            .filter(|_| {
+                self.focused
+                    && self.cursor_inside
+                    && self
+                        .visuals
+                        .config()
+                        .is_some_and(|c| !c.cursors.clips.is_empty())
+            })
+            .map(|camera| self.pointer_state(camera, picked, over_world));
         let hovered = picked.map(|id| Handle(id.to_wire()));
         let canvas_draws = if let Some(camera) = &self.camera {
             let side = self
@@ -270,15 +276,21 @@ impl App {
                 camera,
                 &display_frame,
                 &display_sprites,
-                self.visuals.hidden_entities(),
+                (
+                    self.visuals.hidden_entities(),
+                    Some((&self.visuals, &self.session.host)),
+                ),
                 &self.meter_colors,
                 (&self.selected, hovered),
             );
             append_rally_points(
                 &mut draws,
+                camera,
                 &self.session.host,
                 &self.terrain_index,
                 &self.selected,
+                &display_frame,
+                self.visuals.config(),
             );
             crate::window::debug_overlay::append(
                 self.debug_overlay,
@@ -298,9 +310,6 @@ impl App {
                 if let Some((_, _, _, cells)) = &placement_preview {
                     append_footprint(&mut draws, cells);
                 }
-            }
-            if let Some(kind) = context {
-                append_context_cursor(&mut draws, camera, self.cursor, kind);
             }
             draws.set_world_clip(tactical);
             outcome::append(&mut draws, camera, outcome);
@@ -345,6 +354,9 @@ impl App {
                     self.selected.first().copied(),
                 );
             }
+            let software_pointer =
+                self.visuals
+                    .append_pointer(&mut draws, camera, self.cursor, pointer, now);
             gpu.update_terrain_animation(
                 self.visuals
                     .config()
@@ -388,6 +400,8 @@ impl App {
             }
             match gpu.render_presented(camera, &draws) {
                 Ok(true) => {
+                    gpu.window
+                        .set_cursor_visible(!software_pointer || gpu.presentation_degraded());
                     self.canvas.commit_presented(gpu.presentation_degraded());
                     if let Some(sidebar) = &mut self.sidebar {
                         sidebar.commit_canvas_presented(&self.selected);

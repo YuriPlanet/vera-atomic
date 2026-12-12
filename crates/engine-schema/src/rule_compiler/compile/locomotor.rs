@@ -182,6 +182,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let lift_rate = reader.optional::<Fixed>("LiftRate").map(|v| v.0);
     let ballistic_aim = reader.optional::<bool>("BallisticAim");
     let initial_aim = reader.optional::<InitialAim>("InitialAim");
+    let launch_offset = reader.optional::<Vector3>("LaunchOffset");
     let launch_velocity = reader.optional::<Vector3>("LaunchVelocity").map(|v| v.0);
     let homing_delay = reader.optional::<u32>("HomingDelay");
     let homing_altitude = reader.optional::<Fixed>("HomingAltitude").map(|v| v.0);
@@ -301,10 +302,10 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if !(0..=(64_i64 << 32)).contains(&scatter) || flight_time > 65535 {
         invalid.push("invalid Scatter or FlightTime");
     }
-    if ballistic_aim.unwrap_or(legacy == Some(LegacyTrajectory::Arc))
-        && (flight_time == 0 || lifetime.is_some_and(|n| flight_time > n))
+    if let Some(field) = section.fields.get("LaunchOffset")
+        && mode != Some(LocomotorMode::Ballistic)
     {
-        invalid.push("BallisticAim requires positive FlightTime no greater than Lifetime");
+        reader.report(field, "LaunchOffset requires Mode=Ballistic");
     }
     if legacy == Some(LegacyTrajectory::Arc)
         && (height.is_none_or(|v| v <= 0)
@@ -397,6 +398,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             _ => InitialAim::Full,
         }),
         flight_time,
+        launch_offset: launch_offset.map_or((0, 0, 0), |v| v.0),
         launch_velocity: launch_velocity.unwrap_or(if climbing {
             (0, 0, speed.unwrap_or(1_i64 << 32))
         } else {
@@ -418,6 +420,19 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             },
         ),
     });
+    if let Some(profile) = &vector_motion {
+        if mode == Some(LocomotorMode::Ballistic)
+            && !profile.valid_launch_offset(mode)
+            && let Some(field) = section.fields.get("LaunchOffset")
+        {
+            reader.report(field, "LaunchOffset axes must be between -64 and 64 cells");
+        }
+        if !profile.valid_ballistic_aim(mode)
+            && let Some(field) = section.fields.get("BallisticAim")
+        {
+            reader.report(field, "BallisticAim requires FlightTime <= Lifetime, or Mode=Ballistic with positive Gravity and Lifetime >= 2");
+        }
+    }
     LocomotorDef {
         sub_cell_slots,
         mode,

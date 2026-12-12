@@ -163,6 +163,20 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
 
 ---
 
+### 战术光标、军衔、载荷与集结点
+
+两个预设包的 `visuals.ini` 都包含光标和集结线。完整可编译示例见 [skirmish-pack](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)，其中还接入了军衔和矿车载荷。所有样式都由客户端读取。
+
+| 节 | 字段与行为 |
+| --- | --- |
+| `[CursorAssets]` | 共用 `Image` 和 `Palette`。单个光标也可成对指定这两个字段。 |
+| `[Cursor:状态]` | `Start` 为零基帧号，`Frames` 为 1–256，`Ticks` 为每帧持续的 16 ms 单位数，后两项默认 1。切换状态从首帧开始。`Hotspot=x,y` 每轴可填非负像素、`Center` 或 `Far`（画布远边）。热点按窗口物理像素计算。未绑定、资源缺失、帧或热点无效时显示系统指针。 |
+| `[Badge:名称]` | `When.Tag` 指定公开标签，`Image`、`Palette`、`Frame` 指定图像。最多 32 个不同标签，只绘制首个命中的徽章。`Offset=x,y` 以血条上沿中心为原点，定位图像中心。 |
+| `[Pips:模板]` | `Image`、`Palette`、`Offset` 同上。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。只展示本地选中单位的载荷。 |
+| `[RallyLine]` | `Color=House` 或十六进制 RGB，另有 `FallbackColor` 和 `OutlineColor`。`DashLength`、`GapLength`、`LineWidth`、`OutlineWidth`、`FlagHeight`、`FlagWidth`、`PoleWidth` 使用投影像素，`PhaseStep` 控制每逻辑帧的相位步长。只有选中的本方工厂显示，起终点须可见。优先读取已设置的集结点，缺省时使用明确执行出厂集结的队列共有的 `RallyOffset`。 |
+
+状态名支持 `Default`、`Select`、`Move`、`NoMove`、`Attack`、`ForceAttack`、`AttackMove`、`Guard`、`Deploy`、`NoDeploy`、`Enter`、`Capture`、`Repair`、`NoRepair`、`Sell`、`NoSell`、`Gather`、`Rally` 和 `ScrollN` 起顺时针八方向。滚屏使用 `hotkeys.ini` 的 `EdgeScroll`。可选 `Abilities` 以逗号分隔已公开的技能名，在已有施法选目标阶段切换图案。每个技能只能绑定一个光标。图案本身不会创建命令。用名字引用的规则符号需设 `@PublicBinding=yes`。
+
 ## 2. 音频与 EVA 调度 `audio.ini`（`--audio`）
 
 ```ini
@@ -227,7 +241,8 @@ Sound=TankFire
 
 ## 4. 默认 RTS 操控与自定义热键 `--hotkeys`
 
-- **鼠标操控**：默认左键下令（`--right-click-orders` 切右键下令）；左拖框选、右拖平移、滚轮缩放、小地图点击/拖动跳镜头、方向键平移（`Shift` 加速）。
+- **经典鼠标**。左键选中、左拖框选。选中后左键点地移动、点敌军攻击、点可采资源采集、再点能部署的自身部署。选中工厂后左键点地设置集结点。Shift 点单位切换选中。战场右键先退出当前工具，无工具时取消选择，右拖只平移。雷达打开后，左键下令，无可下令选择时定位镜头，右键定位镜头。
+- **可选右键下令**。显式指定 `--right-click-orders` 后，普通左键选择，双击同类选择，右键下达上下文命令。小地图普通左键定位，右键下令。两种布局都用左键确认显式目标和放置，滚轮缩放，方向键平移，Shift 加速。
 
 | 功能 | 默认按键 | `[Hotkeys]` 覆盖键名 |
 | :--- | :--- | :--- |

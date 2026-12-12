@@ -158,9 +158,8 @@ pub(crate) fn valid_locomotor(locomotor: &engine_schema::LocomotorDef) -> bool {
         && profile.lift_rate >= 0
         && profile.preferred_height >= 0
         && profile.homing_altitude >= 0
-        && (!profile.ballistic_aim
-            || (profile.flight_time > 0
-                && profile.lifetime.is_none_or(|n| profile.flight_time <= n)))
+        && profile.valid_launch_offset(locomotor.mode)
+        && profile.valid_ballistic_aim(locomotor.mode)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -202,6 +201,25 @@ pub(crate) fn direction(from: Vector3, to: Vector3) -> Vector3 {
         y: clamp(delta[1] * i128::from(ONE) / len),
         z: clamp(delta[2] * i128::from(ONE) / len),
     }
+}
+
+/// Minimum-speed continuous arc duration, rounded up to whole integration
+/// steps. The launch below solves the discrete velocity for that duration.
+pub(crate) fn ballistic_flight_time(
+    from: Vector3,
+    to: Vector3,
+    gravity: i64,
+    lifetime: Option<u32>,
+) -> u32 {
+    let distance = length([
+        i128::from(to.x) - i128::from(from.x),
+        i128::from(to.y) - i128::from(from.y),
+        i128::from(to.z) - i128::from(from.z),
+    ]) as u128;
+    let squared_time = (distance * 2).div_ceil(gravity as u128);
+    let root = squared_time.isqrt();
+    (root + u128::from(root * root != squared_time)).clamp(2, u128::from(lifetime.unwrap_or(65535)))
+        as u32
 }
 
 fn scale(value: Vector3, factor: i64) -> Vector3 {

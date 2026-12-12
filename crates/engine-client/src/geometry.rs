@@ -140,7 +140,7 @@ pub enum Draw {
     Effect(Range<u32>),
     #[cfg(feature = "window")]
     WorldEffect(Range<u32>),
-    Texture(usize),
+    Texture(Range<usize>),
 }
 
 /// Screen overlay quad in projected coordinates, with normalized texture coordinates.
@@ -257,8 +257,19 @@ impl<'a> Geometry<'a> {
     /// Preserve ordering relative to colored overlay primitives.
     pub fn append_texture(&mut self, texture: OverlayTexture) {
         let index = self.textures.len();
+        // A contiguous run shares the material. Never merge across the scissor boundary.
+        if !self
+            .world_clip
+            .is_some_and(|(_, end)| end == self.commands.len())
+            && let Some(Draw::Texture(run)) = self.commands.last_mut()
+            && run.end == index
+            && std::sync::Arc::ptr_eq(&self.textures[run.start].frame, &texture.frame)
+        {
+            run.end += 1;
+        } else {
+            self.commands.push(Draw::Texture(index..index + 1));
+        }
         self.textures.push(texture);
-        self.commands.push(Draw::Texture(index));
     }
 
     /// Append already-projected triangles to the depth-tested transparent stage.

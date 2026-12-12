@@ -85,7 +85,10 @@ impl VisualConfig {
             .partition(|entry| entry.name.starts_with("StateTint:"));
         state_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let state_styles = super::state_tint::compile(source, state_sections, rules, symbols)?;
-        let mut sections = sections;
+        let (cursor_sections, mut sections): (Vec<_>, Vec<_>) = sections
+            .into_iter()
+            .partition(|s| s.name == "CursorAssets" || s.name.starts_with("Cursor:"));
+        let cursors = super::cursor::compile(source, cursor_sections, symbols)?;
         let rank = |name: &str| {
             if name.starts_with("Sequence:") {
                 0
@@ -98,6 +101,9 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            cursors,
+            rally: None,
+            insignia: Default::default(),
             beam_styles,
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
@@ -126,7 +132,13 @@ impl VisualConfig {
             let section = entry.name.as_str();
             let line = entry.line;
             let fields = &mut entry.fields;
-            if section == "FogOfWar" {
+            if section.starts_with("Badge:") || section.starts_with("Pips:") {
+                result.insignia.parse(source, entry, rules, symbols)?;
+                continue;
+            } else if section == "RallyLine" {
+                result.rally = Some(super::rally::parse(source, entry.fields)?);
+                continue;
+            } else if section == "FogOfWar" {
                 result.fog_visual = super::fog::compile(fields, source, section)?;
             } else if section == "TerrainAnimation" {
                 result.terrain_animation = Some(super::terrain_animation::compile(

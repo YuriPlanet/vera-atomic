@@ -1,6 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod insignia;
+#[cfg(test)]
+pub(super) use insignia::append_scale_pips;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::{Camera, geometry::Geometry, project, sprite::SpriteScene};
@@ -33,7 +36,7 @@ pub fn append_meters(
         camera,
         frame,
         sprites,
-        &empty,
+        (&empty, None),
         colors,
         (selected, hovered),
     )
@@ -44,7 +47,10 @@ pub fn append_meters_excluding(
     camera: &Camera,
     frame: &RenderFramePacket,
     sprites: &SpriteScene,
-    hidden: &BTreeSet<Handle>,
+    (hidden, status): (
+        &BTreeSet<Handle>,
+        Option<(&super::SceneVisuals, &crate::session::SessionHost)>,
+    ),
     colors: &[[f32; 3]],
     (selected, hovered): (&BTreeSet<Handle>, Option<Handle>),
 ) -> usize {
@@ -60,6 +66,12 @@ pub fn append_meters_excluding(
         .map(|meter| (meter.entity, None))
         .collect();
     let mut drawn = 0;
+    let mut badges = insignia::Batches::default();
+    let status = status.filter(|(scene, _)| {
+        scene
+            .config()
+            .is_some_and(|c| !c.insignia.badges.is_empty() || !c.insignia.pips.is_empty())
+    });
     for entity in &frame.entities {
         if hidden.contains(&entity.handle) {
             continue;
@@ -71,7 +83,7 @@ pub fn append_meters_excluding(
                     || hovered == Some(entity.handle))
         });
         let meters = meter_anchors.get_mut(&entity.handle);
-        if meters.is_none() && health.is_none() {
+        if meters.is_none() && health.is_none() && status.is_none() {
             continue;
         }
         let position = world(Point {
@@ -92,6 +104,16 @@ pub fn append_meters_excluding(
         let [sx, sy] = camera.screen(anchor.point);
         if sx < -24.0 || sx > camera.size[0] + 24.0 || sy < -24.0 || sy > camera.size[1] + 24.0 {
             continue;
+        }
+        if let Some((scene, host)) = status {
+            badges.observe(
+                scene,
+                host,
+                frame,
+                entity,
+                anchor.point,
+                selected.contains(&entity.handle),
+            );
         }
         if let Some(gauge) = health {
             draw_bar(
@@ -123,6 +145,9 @@ pub fn append_meters_excluding(
             );
             drawn += 1;
         }
+    }
+    if let Some((scene, _)) = status {
+        badges.submit(geometry, scene);
     }
     drawn
 }

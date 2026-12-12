@@ -8,6 +8,7 @@ mod building;
 mod fog;
 mod frame_cache;
 mod load;
+mod overlay;
 mod resolve;
 mod resolve_entities;
 
@@ -143,6 +144,7 @@ pub struct VisualAssets {
     material_by_map_overlay: Vec<Option<MaterialBinding>>,
     material_by_animation: Vec<Option<MaterialBinding>>,
     cache: frame_cache::FrameCache,
+    overlay_frames: BTreeMap<super::OverlayArt, BTreeMap<u16, Arc<SpriteFrame>>>,
     blank: Option<Arc<SpriteFrame>>,
     limits: AssetLimits,
 }

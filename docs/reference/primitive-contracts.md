@@ -53,9 +53,9 @@
 
 正时长揭幕进入到期调度，最多保留 32,768 条限时来源。每条按圆盘外接方形预留回收工作，所有未到期来源合计上限 262,144 个格位。计数或工作预算超限时，按现有事件桶事务整体拒绝写入。到期从确认的逻辑帧开始回收。录像逐帧哈希覆盖视野和限时来源的规范顺序。
 
-## 4. 数值编码格式历史（Rules V44）
+## 4. 数值编码格式历史（Rules V45）
 
-`rules.to_bytes()` 输出小端序二进制规则表。V44 魔数头为 `56 41 00 2c`，可选字段使用单字节存在标记，枚举写入显式判别值。
+`rules.to_bytes()` 输出小端序二进制规则表。V45 魔数头为 `56 41 00 2d`，可选字段使用单字节存在标记，枚举写入显式判别值。
 
 - **V12–V20**：同步伤害来源、治疗、弹头溅射形状、表达式输入、`Order`、`CastStep`/重定位、`DataLink`（含 `Keep`/`Detach`/`Transfer`）与 `QueueManager`。
 - **V21–V27**：蓝图目标格、胜负与标签消失、瓦片资源、高地倍率、连射、`RouteCycle`、立体飞行与 `Cone`/`Line`、自动能力及地面转弯/余量。
@@ -70,3 +70,4 @@
 - **V42** 将向量寿命和触地策略编码为显式规则字段，并统一移动器速度刻度。State Hash 与 Replay 升至 V55，`.vrules` 容器升至 V2，VAMAP 维持 V2。 [移动器配置](../manual/03-movement-and-map.md)
 - **V43** 为 `Eff_TransformEntity` 编码两个有符号格坐标偏移。变形在同一租约事务中检查偏移后的地形与足迹。State Hash 与 Replay 升至 V56。`.vrules` 容器和 VAMAP 均保持 V2。 [变形配置](../manual/02-entities-and-world.md)
 - **V44** 为 `SearchClosure` 增加显式枚举值 `ExpandOnce`，并更新地面移动语义。State Hash 与 Replay 升至 V57；`.vrules` 容器和 VAMAP 保持 V2。 [寻路配置](../manual/03-movement-and-map.md)
+- **V45** 为抛射体移动器编码定点 `LaunchOffset`，并允许以距离和重力反解弹道。State Hash 与 Replay 升至 V58，`.vrules` 容器和 VAMAP 保持 V2。 [弹道配置](../manual/03-movement-and-map.md#完整向量运动字段表)

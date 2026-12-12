@@ -244,18 +244,21 @@ impl App {
     }
 
     pub(super) fn pan_minimap(&mut self, cursor: [f32; 2]) {
-        if !self.frame.radar_enabled {
-            self.dragging_minimap = false;
-            return;
+        if let Some(capture) = self.canvas.capture
+            && let Some(point) = self.minimap_point(capture.node, cursor, true)
+        {
+            self.center_tactical(point);
         }
-        let Some(capture) = self.canvas.capture else {
-            return;
-        };
-        let Some(node) = self.canvas.config.node(capture.node) else {
-            return;
-        };
-        let crate::ui_canvas::Widget::Minimap(map) = &node.widget else {
-            return;
+    }
+
+    pub(super) fn minimap_point(
+        &self,
+        id: crate::ui_canvas::NodeId,
+        cursor: [f32; 2],
+        clamp: bool,
+    ) -> Option<[f32; 2]> {
+        let crate::ui_canvas::Widget::Minimap(map) = &self.canvas.config.node(id)?.widget else {
+            return None;
         };
         let unavailable = map
             .disabled_when
@@ -270,32 +273,23 @@ impl App {
                     .unwrap_or(true)
             });
         if !radar_drag_allowed(
-            self.canvas.presented_disabled(capture.node),
+            self.canvas.presented_disabled(id),
             unavailable,
             self.frame.radar_enabled,
         ) || !self.canvas.eligible_now_with_frame(
             &self.session.host,
             &self.frame,
             &self.selected,
-            capture.node,
+            id,
             self.sidebar.as_ref(),
         ) {
-            // Keep button ownership until release, but do not continue panning.
-            self.dragging_minimap = false;
-            return;
+            return None;
         }
-        if let (Some(minimap), Some(rect)) = (
-            &self.minimap,
-            self.canvas.presented_layout().and_then(|layout| {
-                layout
-                    .node(capture.node)
-                    .map(|node| map.content_rect(node.rect, layout.scale))
-            }),
-        ) && rect[0] < rect[2]
-            && rect[1] < rect[3]
-        {
-            self.center_tactical(minimap.world_at(rect, cursor));
-        }
+        let minimap = self.minimap.as_ref()?;
+        let layout = self.canvas.presented_layout()?;
+        let rect = map.content_rect(layout.node(id)?.rect, layout.scale);
+        (rect[0] < rect[2] && rect[1] < rect[3] && (clamp || minimap.contains_map(rect, cursor)))
+            .then(|| minimap.world_at(rect, cursor))
     }
 
     pub(super) fn queue_selection_voice(&mut self) {
