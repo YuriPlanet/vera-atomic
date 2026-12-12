@@ -139,3 +139,53 @@ fn skirmish_pack_deployed_infantry_keep_value_and_skip_ranks() {
         assert!(!sim.has_tag(subject, s.tag("Veteran").unwrap()));
     }
 }
+
+#[test]
+fn skirmish_pack_delivery_transfers_only_the_configured_return_leg() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    for (mine, cargo, amount, instant) in [
+        ("CMIN", "ChronoOre", 20, true),
+        ("HARV", "WarOre", 40, false),
+    ] {
+        let mut sim = flat_skirmish_sim(&compiled, 2);
+        spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+        let plant = place_building(&mut sim, s, "GAREFN", PLAYER, 15, 10);
+        assert_eq!(sim.is_blueprint_pending(plant), Some(false));
+        for _ in 0..20 {
+            sim.step(&[]).unwrap();
+        }
+        let free: Vec<_> = sim
+            .entities()
+            .filter(|&id| sim.template(id) == s.template("CMIN"))
+            .map(|entity| Command::Despawn { entity })
+            .collect();
+        sim.step(&free).unwrap();
+        let unit = spawn_template(&mut sim, s, mine, PLAYER, 3, 5);
+        let counter = s.counter(cargo).unwrap();
+        let target = ScopeTarget::Entity(unit);
+        sim.step(&[Command::AddCounter {
+            target,
+            counter,
+            delta: amount,
+        }])
+        .unwrap();
+        for _ in 0..12 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(
+            sim.position(unit) == Some(cell_pos(19, 11)),
+            instant,
+            "{mine} {:?}",
+            sim.position(unit)
+        );
+        assert_eq!(sim.counter(target, counter), Some(amount));
+        for _ in 0..520 {
+            sim.step(&[]).unwrap();
+            if sim.counter(target, counter) == Some(0) {
+                break;
+            }
+        }
+        assert_eq!(sim.counter(target, counter), Some(0), "{mine}");
+    }
+}

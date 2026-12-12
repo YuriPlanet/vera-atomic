@@ -485,3 +485,38 @@ fn wall_occupancy_is_released_when_a_normal_weapon_destroys_it() {
     sim.step(&[spawn(&symbols, "Unit", 0, 2, 2)]).unwrap();
     assert_eq!(sim.entities().count(), 2);
 }
+
+#[test]
+fn batch_renewal_uses_independent_clocks_and_leaves_other_resources_alone() {
+    let (mut sim, _) = setup(
+        "[TileResource:Ore]
+Capacity=3
+Interval=1
+Growth=1
+GrowthBatch=Batch(5,6,1,1)
+Spread=1
+SpreadBatch=Batch(12,6,1,1)
+Cells=Cell(2,2,2)
+[TileResource:Ruby]
+Capacity=3
+Interval=1
+Cells=Cell(0,0,1)",
+    );
+    for i in 1..=14 {
+        sim.step(&[]).unwrap();
+        let mut v = Vec::new();
+        sim.visit_tile_resources(|t| v.push((t.cell, t.amount)));
+        assert!(v.contains(&(cell(0, 0), 1)));
+        if i < 5 {
+            assert!(v.contains(&(cell(2, 2), 2)));
+        }
+        if i > 5 {
+            assert!(v.contains(&(cell(2, 2), 3)));
+        }
+        if i < 12 {
+            assert_eq!(v.len(), 2);
+        } else if i > 12 {
+            assert_eq!(v.len(), 3);
+        }
+    }
+}

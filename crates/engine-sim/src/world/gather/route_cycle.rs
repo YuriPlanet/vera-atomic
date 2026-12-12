@@ -469,10 +469,30 @@ impl Sim {
                         task.progress_frame = self.frame;
                         replan = true;
                     }
+                    let verified = task.destination.is_some() && depot_valid;
                     if task.destination.is_none() {
                         self.choose_depot(&mut task, depot_filter, filter_work, &mut work);
                     }
                     if let Some(cell) = task.destination
+                        && let Some(controller) = cycle.return_motion
+                        && current != cell
+                        && u64::from(current.x.abs_diff(cell.x))
+                            .pow(2)
+                            .saturating_add(u64::from(current.y.abs_diff(cell.y)).pow(2))
+                            <= u64::from(cycle.transfer_range).pow(2)
+                    {
+                        // A newly selected depot may have been scored on an earlier frame.
+                        if verified {
+                            if self.return_transfer(task.owner, cell, controller) {
+                                task.issued = Some(cell);
+                                task.progress_frame = self.frame;
+                            } else {
+                                task.destination = None;
+                                task.depot = None;
+                                task.issued = None;
+                            }
+                        }
+                    } else if let Some(cell) = task.destination
                         && (replan || task.issued != Some(cell))
                     {
                         self.issue_movement(task.house, &[task.owner], &[cell], false, false);

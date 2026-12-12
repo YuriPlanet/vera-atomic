@@ -273,6 +273,12 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     for resource in &t.tile_resources {
         if resource.capacity <= 0
             || resource.interval == 0
+            || resource
+                .growth_batch
+                .is_some_and(|b| !b.valid() || resource.growth == 0)
+            || resource
+                .spread_batch
+                .is_some_and(|b| !b.valid() || resource.spread == 0)
             || resource.growth < 0
             || resource.spread < 0
             || resource.cells.len() > 20_000

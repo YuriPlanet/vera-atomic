@@ -15,7 +15,7 @@ mod entity;
 mod policy;
 pub use policy::{DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement};
 mod invariants;
-pub use entity::{EntityDef, RouteCycleDef, RouteCycleSource};
+pub use entity::{EntityDef, ResourceBatch, RouteCycleDef, RouteCycleSource};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -734,6 +734,8 @@ pub struct TileResourceDef {
     pub capacity: i64,
     pub interval: u64,
     pub growth: i64,
+    pub growth_batch: Option<entity::ResourceBatch>,
+    pub spread_batch: Option<entity::ResourceBatch>,
     pub spread: i64,
     pub pulse: Option<EventId>,
     pub cells: Vec<(i32, i32, i64)>,

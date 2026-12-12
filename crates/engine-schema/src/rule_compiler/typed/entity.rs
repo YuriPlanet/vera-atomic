@@ -25,6 +25,8 @@ pub struct RouteCycleDef {
     pub continue_radius: u16,
     pub shared_capacity: Option<u32>,
     pub mix_resources: bool,
+    pub return_motion: Option<LocomotorId>,
+    pub transfer_range: u16,
 }
 
 impl RouteCycleDef {
@@ -33,6 +35,8 @@ impl RouteCycleDef {
             .dock_offset
             .is_some_and(|(x, y)| x.unsigned_abs() > 64 || y.unsigned_abs() > 64)
             || self.shared_capacity == Some(0)
+            || self.return_motion.is_some() != (self.transfer_range > 0)
+            || self.return_motion.is_some() && self.dock_offset.is_none()
         {
             return false;
         }
@@ -124,6 +128,18 @@ impl EntityDef {
         {
             return Some("Placement requires Blueprint and Range 1..32");
         }
+        if self
+            .route_cycle
+            .as_ref()
+            .and_then(|route| route.return_motion)
+            .is_some_and(|id| {
+                controllers
+                    .get(id.0 as usize)
+                    .is_none_or(|m| m.mode != Some(LocomotorMode::Teleport))
+            })
+        {
+            return Some("RouteCycle.ReturnMotion requires a teleport controller");
+        }
         if self.max_hp.is_some_and(|hp| hp <= 0) {
             return Some("Vitality.MaxHP must be positive");
         }
@@ -157,5 +173,22 @@ impl EntityDef {
             }
         }
         None
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResourceBatch {
+    pub interval: u64,
+    pub percent: u16,
+    pub min: u16,
+    pub max: u16,
+}
+impl ResourceBatch {
+    pub(crate) fn valid(self) -> bool {
+        self.interval > 0
+            && (1..=100).contains(&self.percent)
+            && self.min > 0
+            && self.min <= self.max
+            && self.max <= 256
     }
 }

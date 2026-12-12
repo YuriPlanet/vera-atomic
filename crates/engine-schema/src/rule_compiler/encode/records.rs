@@ -68,7 +68,9 @@ record!(RouteCycleDef {
     unload_ticks,
     continue_radius,
     shared_capacity,
-    mix_resources
+    mix_resources,
+    return_motion,
+    transfer_range
 });
 record!(StatusDef {
     override_locomotor,

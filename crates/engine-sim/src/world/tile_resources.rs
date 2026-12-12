@@ -11,6 +11,7 @@ pub const MAX_ACTIVE_TILE_RESOURCES: usize = 65_536;
 const RESOURCES_PER_FRAME: usize = 4096;
 const RESOURCE_SPATIAL_WORK_PER_FRAME: usize = 65_536;
 
+mod renewal;
 #[cfg(test)]
 mod tests;
 
@@ -315,6 +316,7 @@ impl Sim {
         let mut candidates = std::mem::take(&mut self.tile_resources.candidates);
         let mut spatial_work = RESOURCE_SPATIAL_WORK_PER_FRAME;
         self.tile_resources.diagnostic = None;
+        self.renew_tile_resources();
         for _ in 0..RESOURCES_PER_FRAME {
             let Some(node) = self.tile_resources.deadlines.head() else {
                 break;
@@ -339,8 +341,16 @@ impl Sim {
                 .deadlines
                 .remove_by(node.slot, deadline_key);
             let capacity = def.capacity;
-            let growth = def.growth;
-            let spread = def.spread;
+            let growth = if def.growth_batch.is_none() {
+                def.growth
+            } else {
+                0
+            };
+            let spread = if def.spread_batch.is_none() {
+                def.spread
+            } else {
+                0
+            };
             let land_types = def.land_types;
             let allowed = self
                 .map

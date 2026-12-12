@@ -404,10 +404,18 @@ macro_rules! record_partial { ($t:ty { $($field:ident),* $(,)? }) => {
 }; }
 mod navigation_map;
 mod records;
+record!(ResourceBatch {
+    interval,
+    percent,
+    min,
+    max
+});
 record!(TileResourceDef {
     capacity,
     interval,
     growth,
+    growth_batch,
+    spread_batch,
     spread,
     pulse,
     cells,
