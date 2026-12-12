@@ -31,6 +31,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if !matches!(queue.scope, crate::Scope::Entity | crate::Scope::House)
             || !(1..=queue.capacity).contains(&queue.concurrency)
             || queue.capacity > 256
+            || !queue.valid_service()
             || queue.exit_offsets.len() > 256
             || queue
                 .exit_offsets
@@ -67,7 +68,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for step in &t.cast_steps {
-        if (step.auto_search_area.is_some() && step.input.is_none())
+        if (step.approach_adjacent
+            && (step.input != Some(CastInput::Entity) || step.target_filter.is_none()))
+            || (step.auto_search_area.is_some() && step.input.is_none())
             || (step.auto_search_origin.is_some() && step.auto_search_area.is_none())
         {
             return Err("invalid automatic cast input");
@@ -271,6 +274,12 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     for resource in &t.tile_resources {
         if resource.capacity <= 0
             || resource.interval == 0
+            || resource
+                .growth_batch
+                .is_some_and(|b| !b.valid() || resource.growth == 0)
+            || resource
+                .spread_batch
+                .is_some_and(|b| !b.valid() || resource.spread == 0)
             || resource.growth < 0
             || resource.spread < 0
             || resource.cells.len() > 20_000

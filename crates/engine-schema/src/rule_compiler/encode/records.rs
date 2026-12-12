@@ -43,6 +43,11 @@ impl Encode for EntityDef {
         }
         self.footprint_surfaces.encode(out);
         self.blueprint.encode(out);
+        self.placement.is_some().encode(out);
+        if let Some((tag, range)) = self.placement {
+            tag.encode(out);
+            range.encode(out);
+        }
         self.visibility_hidden_tag.encode(out);
         self.visibility_detector_tag.encode(out);
         self.visibility_detector_area.encode(out);
@@ -63,7 +68,9 @@ record!(RouteCycleDef {
     unload_ticks,
     continue_radius,
     shared_capacity,
-    mix_resources
+    mix_resources,
+    return_motion,
+    transfer_range
 });
 record!(StatusDef {
     override_locomotor,
@@ -155,6 +162,7 @@ record!(UiBindingDef {
     visual_slot
 });
 record!(CastStepDef {
+    approach_adjacent,
     input,
     capture_area,
     auto_search_area,
@@ -179,6 +187,7 @@ record!(QueueManagerDef {
     concurrency,
     capacity,
     exit_offsets,
+    service,
     rally_offset
 });
 record!(UiButtonDef {

@@ -202,7 +202,7 @@ impl Sim {
             params.homing_altitude_enabled = false;
         }
         body.guidance = VectorGuidance::Waypoints(waypoints);
-        Some(VectorControl {
+        let control = VectorControl {
             vector,
             params: Some(params),
             target,
@@ -210,7 +210,12 @@ impl Sim {
             ignore: None,
             sweep: true,
             spawn: false,
-        })
+        };
+        if let Some(lease) = body.service {
+            self.service_control(entity, lease, control)
+        } else {
+            Some(control)
+        }
     }
 
     pub(crate) fn ground_vector_boundary(&self, update: &mut VectorUpdate) -> bool {

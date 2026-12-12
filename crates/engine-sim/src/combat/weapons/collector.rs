@@ -104,7 +104,9 @@ impl Sim {
                 slot: slot as u32,
                 generation: self.entities.generations[slot],
             };
-            if self.weapons.interrupted.get(shooter.slot) == Some(&shooter.generation) {
+            if !self.service_weapon_ready(shooter)
+                || self.weapons.interrupted.get(shooter.slot) == Some(&shooter.generation)
+            {
                 continue;
             }
             if output.remaining == 0 {
@@ -130,7 +132,9 @@ impl Sim {
                         slot: slot as u32,
                         generation: self.entities.generations[slot],
                     };
-                    if self.weapons.interrupted.get(next.slot) == Some(&next.generation) {
+                    if !self.service_weapon_ready(next)
+                        || self.weapons.interrupted.get(next.slot) == Some(&next.generation)
+                    {
                         slots.next();
                         continue;
                     }

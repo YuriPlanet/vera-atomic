@@ -237,3 +237,13 @@ Effect=Eff_DealDamage(Self,5)
 > **安全熔断预算**：同步事件单链最大派生深度 **16**、每根最多 **256** 个事件、全帧最多 **4,096** 个事件、全帧效果工作预算 **65,536**；超限仅丢弃违规桶并记录带源位置行号的诊断。
 
 [← 移动与寻路](03-movement-and-map.md) · [说明书目录](README.md) · [技能、生产与经济 →](05-abilities-and-econ.md)
+
+## 实际治疗与经验继承
+
+`OnPostHeal` 在同桶治疗结算后仅对实际增加的生命派生。`HealAmount()` 读取本次实际增量，满血或无效治疗不派生该事件。能确定治疗来源时可引用 `Source`。发电厂受伤和治疗后重算出力。
+
+`Cond_SameAlliance(Self,Target)` 按当前联盟判定。变形的 `Counter` 选项只携带指定的实体计数器，可与 `Inherit=HealthRatio` 共用。新形态通过计数变化重建派生状态。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) · [治疗回归](../../crates/engine-sim/src/events/events/cast/tests.rs)
+
+## 强制攻击
+
+自动选敌默认只找敌军。若希望强攻允许可见友军，在武器的目标筛选器省略 `AllowRelation`，保留标签、层、高度与射程限制。显式写出的关系过滤仍生效。对地格的直接命中需要绑定地格效果。在[遭遇战原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)中，瞬发主武器的实体命中与 `Eff_SearchArea(TargetCell,DirectImpact,...)` 共用一个伤害定义和一次冷却，空地也能触发开火。带弹体的武器继续用实际落点。

@@ -15,7 +15,7 @@ pub(crate) fn actor_inputs_available(
         | Condition::EntityAlive(actor)
         | Condition::HasTag { actor, .. }
         | Condition::TriggeredTimesGte(actor, ..) => available(actor),
-        Condition::SameOwner(a, b) => available(a) && available(b),
+        Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => available(a) && available(b),
         Condition::CompareValue { left, right, .. } => {
             let value = |input| match input {
                 ValueInput::Integer(_) => true,

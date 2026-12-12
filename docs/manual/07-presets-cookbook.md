@@ -82,7 +82,7 @@ Arc.Frames=4  ; 逻辑帧
 | [建造厂](../../crates/engine-client/scenarios/skirmish-pack/yr-core/yards.ini)和[建筑](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini) | `YRYard` 生成独立建筑与防御队列。`YRFactory` 生成训练队列和出口。同名队列通过 `Ensure=yes` 复用，几何冲突会报错。`YRPlant` 计算受损发电量，产线用 `@Preset=YRLowPower()` 绑定[低电降速](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)。 |
 | [建筑实例](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)和[防御实例](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini) | `YRRefinery` 绑定并发起赠车技能，`YRRadar` 落地后提供雷达标签。`YRDefense` 与 `YRPoweredDefense` 区分耗电。`YRWall` 是可建造蓝图，`YRMapWall` 只提供地图围墙的几何与耐久。 |
 | [采矿与油井](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) | `YRMiner` 用 `Miner.Capacity` 设置矿石与宝石共用的容量，另由 `RouteCycle.MixResources=yes` 允许续采其他矿种。默认每 19 帧采一份，续采 6 格，停靠 29 帧。用 `Miner.LoadTicks`、`Miner.ContinueRadius`、`Miner.UnloadTicks` 修改。入口相对偏移由 `Miner.DockX` 和 `Miner.DockY` 指定，默认分别为 4 和 1。`YROil` 将 `Oil.Award`、`Oil.Income`、`Oil.Period` 分别用于首次占领奖励、周期收入和间隔。 |
-| [共享晋升](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) | `YRRank` 以 `Rank.Counter` 指定经验计数器，缺省 3 / 6 次合格击杀晋升。军衔标签及状态由[宿主](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)公开。 |
+| [共享晋升](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) | `YRRank` 以 `Rank.Counter` 指定经验计数器，累计敌方目标标准造价达到自身造价的 3 / 6 倍晋升，`RankTransform.Counter` 指定继承的计数器。军衔标签及状态由[宿主](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)公开。 |
 | [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) | 通过视觉入口单独装配，支持步兵、工程师、部署、载具、建筑与战机。见[视觉配置](06-visuals-audio-ui.md)。 |
 | [移动器](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini) | `YRDrive` 提供紧弯和速度、转向裸键。`YRCannon` 用 `Calc` 将偏移和重力按每格 256 单位换算，仍由原生运动器求解。`Cannon.TimeScale`、`Cannon.Lead`、`Cannon.Pivot` 和 `Cannon.TerrainStep` 缺省为 0.70、1、0 和 4。转轴用 lepton，陡坎用地形级。裸键、显式调用和原语的等价示例见[测试原稿](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
 
@@ -414,3 +414,7 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 使用 `@PublicBinding=yes` 公开其他文件需要的名称。规则包的导出、验证和名称保留策略见[入门](01-quickstart.md#导出规则包)和[规则包测试](../reference/cncnet-and-testing.md#rule-pack-tests)。
 
 [← 界面与操控](interface.md) · [说明书目录](README.md)
+
+## 机场与单位价值
+
+[生产库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)的 `YRServiceTrain` 与普通训练共享造价、工时、费用和产物。通过 `ServiceTrain.Product`、`ServiceTrain.Queue`、`ServiceTrain.Cost`、`ServiceTrain.Frames` 指定服务产物与队列。生产预设按产物绑定出生计价事件，初始单位和赠送矿车也按标准价格计算。变形映射明确引用原型的计价事件，避免用实付费用作为价值。

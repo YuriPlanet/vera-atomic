@@ -617,6 +617,9 @@ impl SidebarConfig {
                         engine_schema::ConditionOp::EntityAlive(_) => {
                             "ENTITY MUST BE ALIVE".to_owned()
                         }
+                        engine_schema::ConditionOp::SameAlliance(_, _) => {
+                            "ALLIANCE REQUIRED".to_owned()
+                        }
                         engine_schema::ConditionOp::SameOwner(_, _) => {
                             "SAME OWNER REQUIRED".to_owned()
                         }

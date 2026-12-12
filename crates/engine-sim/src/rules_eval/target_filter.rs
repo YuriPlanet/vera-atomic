@@ -24,7 +24,7 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
                 values::value_supported(rules, left, false)
                     && values::value_supported(rules, right, false)
             }
-            Condition::SameOwner(a, b) => {
+            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
                 let entity = |actor| {
                     matches!(
                         actor,

@@ -290,12 +290,14 @@ impl Sim {
             self.auto_production.wake_tag(house, TagId(tag));
         }
         if let Some(pose) = self.spatial_pose_slot(entity) {
-            self.fog_sight(
-                house,
-                self.entities.templates[slot as usize],
-                pose.position.cell_floor(),
-                false,
-            );
+            if !self.topology_blueprint_pending(entity) {
+                self.fog_sight(
+                    house,
+                    self.entities.templates[slot as usize],
+                    pose.position.cell_floor(),
+                    false,
+                );
+            }
             let membership =
                 spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some());
             self.spatial.remove(entity, pose.position, membership);

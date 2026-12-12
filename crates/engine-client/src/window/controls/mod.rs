@@ -64,11 +64,16 @@ impl TargetMode {
     pub fn command(
         self,
         house: HouseId,
-        entities: Vec<EntityId>,
+        mut entities: Vec<EntityId>,
         cell: Option<CellCoord>,
         entity: Option<EntityId>,
         append: bool,
     ) -> Option<Command> {
+        if self == Self::ForceAttack
+            && let Some(aim) = entity
+        {
+            entities.retain(|&id| id != aim);
+        }
         if entities.is_empty() {
             return None;
         }
@@ -352,6 +357,20 @@ impl super::App {
             return false;
         }
         match self.context_cursor(camera, picked) {
+            CursorKind::Skill => {
+                if let Some(target) = picked
+                    && let Some((caster, ability)) = self.approach_input(target)
+                    && self.queue_interactive_command(Command::RequestAbility {
+                        house: LOCAL_HOUSE,
+                        caster,
+                        ability,
+                    })
+                {
+                    self.canvas_cast.aim_after_admission(target);
+                    return true;
+                }
+                false
+            }
             CursorKind::Attack => {
                 let Some(entity) = picked else {
                     return false;
@@ -513,7 +532,7 @@ impl super::App {
                             })
                     })
                     .or_else(|| {
-                        (!preview)
+                        (!preview && !self.right_click_orders)
                             .then(|| click_chord(self.control, self.shift, self.alt))
                             .flatten()
                             .map(|chord| match chord {
@@ -711,21 +730,9 @@ impl super::App {
                 self.selected_capability(crate::session::input::InputCapability::Armed)
             }
         };
-        let entity = if mode == TargetMode::ForceAttack {
-            select_visible_excluding(
-                camera,
-                &self.terrain_index,
-                &self.display_frame.entities,
-                &self.display_sprites,
-                self.visuals.hidden_entities(),
-                self.cursor,
-                self.cursor,
-            )
-            .first()
-            .and_then(|handle| EntityId::from_wire(handle.0))
-        } else {
-            None
-        };
+        let entity = (mode == TargetMode::ForceAttack)
+            .then(|| self.pick_entity(camera))
+            .flatten();
         let cell = if mode == TargetMode::ForceAttack && entity.is_some() {
             None
         } else {

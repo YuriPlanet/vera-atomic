@@ -4,6 +4,25 @@
 use super::*;
 
 impl Sim {
+    pub(crate) fn return_transfer(
+        &mut self,
+        entity: SlotHandle,
+        cell: CellCoord,
+        controller: engine_schema::LocomotorId,
+    ) -> bool {
+        let Some(terrain) = self.map.as_ref().and_then(|m| m.cell(cell)) else {
+            return false;
+        };
+        if !terrain_allows(self.rules.locomotors.get(controller.0 as usize), terrain) {
+            return false;
+        }
+        let Some(plan) = self.plan_relocation_with_birth(&[(entity, 0, 0)], cell, &[]) else {
+            return false;
+        };
+        self.commit_relocation(&plan);
+        self.note_cell_contact(entity, cell);
+        true
+    }
     /// A teleport uses the same validated occupancy transaction as group relocation,
     /// while preserving the already admitted movement order and its counters.
     pub(super) fn commit_teleport_order(&mut self, entity: SlotHandle, lease: CellLease) -> bool {

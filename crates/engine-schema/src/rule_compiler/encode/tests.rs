@@ -202,6 +202,7 @@ fn production_records_have_stable_encodings() {
         concurrency: 1,
         capacity: 256,
         exit_offsets: vec![(1, -2), (-64, 64)],
+        service: None,
         rally_offset: None,
     }
     .encode(&mut bytes);
@@ -209,7 +210,7 @@ fn production_records_have_stable_encodings() {
         bytes,
         [
             0, 1, 0, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64, 0,
-            0, 0, 0
+            0, 0, 0, 0
         ]
     );
 }
@@ -279,7 +280,7 @@ fn cast_inputs_and_relocation_have_stable_layouts() {
         ..CastStepDef::default()
     }
     .encode(&mut bytes);
-    assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(bytes, [0, 1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -300,7 +301,7 @@ fn trigger_flags_and_auto_search_have_explicit_codes() {
     .encode(&mut bytes);
     assert_eq!(
         bytes,
-        [1, 0, 1, 1, 0, 0, 0, 1, 2, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]
+        [0, 1, 0, 1, 1, 0, 0, 0, 1, 2, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]
     );
 }
 
@@ -328,7 +329,7 @@ fn topology_operations_have_explicit_encodings() {
         bytes,
         [
             37, 38, 49, 0, 1, 50, 0, 51, 5, 6, 52, 5, 53, 0, 54, 0, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 55, 0, 56, 1, 3, 57, 1
+            0, 0, 0, 0, 0, 55, 0, 56, 1, 3, 57, 1
         ]
     );
     bytes.clear();
@@ -350,7 +351,7 @@ fn topology_operations_have_explicit_encodings() {
     expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
     expected.extend_from_slice(&[0; 8]);
     expected.extend_from_slice(&[1, 3]); // footprint surface policy presence and mask
-    expected.push(1); // blueprint
+    expected.extend_from_slice(&[1, 0]); // blueprint without placement constraint
     expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
     expected.extend_from_slice(&0i64.to_le_bytes()); // collision height
     expected.push(1); // whole cell
@@ -364,7 +365,9 @@ fn topology_operations_have_explicit_encodings() {
     .encode(&mut bytes);
     assert_eq!(
         bytes,
-        [0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
+        [
+            0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0
+        ]
     );
 }
 

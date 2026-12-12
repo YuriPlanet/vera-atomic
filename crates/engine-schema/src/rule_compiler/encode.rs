@@ -47,6 +47,7 @@ impl Encode for u8 {
 impl Encode for TransformInherit {
     fn encode(&self, out: &mut Vec<u8>) {
         self.0.encode(out);
+        self.1.encode(out);
     }
 }
 impl Encode for u16 {
@@ -224,6 +225,7 @@ impl Encode for EventOp {
             Self::HouseDefeated => variant!(out, 39),
             Self::HouseTagLost(tag) => variant!(out, 40, tag),
             Self::PreFatalDamage => variant!(out, 32),
+            Self::PostHeal => variant!(out, 50),
             Self::PostTakeDamage => variant!(out, 33),
             Self::PostDealDamage => variant!(out, 36),
             Self::Death => variant!(out, 34),
@@ -243,6 +245,7 @@ impl Encode for ConditionOp {
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::EntityAlive(a) => variant!(out, 4, a),
+            Self::SameAlliance(a, b) => variant!(out, 16, a, b),
             Self::SameOwner(a, b) => variant!(out, 13, a, b),
             Self::OwnerHasEntityWithTag(t) => variant!(out, 10, t),
             Self::TriggeredTimesGte(a, e, n) => variant!(out, 11, a, e, n),
@@ -379,6 +382,8 @@ impl Encode for ValueOp {
             Self::Floor => variant!(out, 16),
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
+            Self::HealAmount => variant!(out, 20),
+            Self::Side(actor) => variant!(out, 21, actor),
             Self::AreaDistance => variant!(out, 19),
         }
     }
@@ -400,10 +405,25 @@ macro_rules! record_partial { ($t:ty { $($field:ident),* $(,)? }) => {
 }; }
 mod navigation_map;
 mod records;
+record!(ServiceDef {
+    height,
+    period,
+    pulse,
+    resource,
+    client_tag
+});
+record!(ResourceBatch {
+    interval,
+    percent,
+    min,
+    max
+});
 record!(TileResourceDef {
     capacity,
     interval,
     growth,
+    growth_batch,
+    spread_batch,
     spread,
     pulse,
     cells,

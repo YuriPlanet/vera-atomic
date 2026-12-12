@@ -287,13 +287,13 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
                 delta: 50_000,
             }])
             .unwrap();
-        let mcv = s.spawn(mcv, 0, cell(4, 4));
+        let mcv = s.spawn(mcv, 0, cell(7, 4));
         s.request(mcv, deploy);
         assert!(!s.sim.is_alive(mcv));
         let yard = s.wait_for(yard, 5);
         let plant = s.build(yard, power, cell(12, 4));
         assert_eq!(s.money(0), if side == 0 { 49_200 } else { 49_400 });
-        s.build(yard, refinery, cell(17, 4));
+        s.build(yard, refinery, cell(16, 4));
         let worker = s.wait_for(miner, 50);
         let before_income = s.money(0);
         let cargo = s.symbols.counter(cargo).unwrap();
@@ -311,7 +311,7 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
             "{miner} never delivered ore for credits"
         );
         assert_eq!(s.money(1), 0);
-        let barracks = s.build(yard, barracks, cell(24, 4));
+        let barracks = s.build(yard, barracks, cell(21, 4));
         s.request(barracks, &format!("Train{infantry}"));
         let soldier = s.wait_for(infantry, 2500);
         if infantry == "GI" {
@@ -336,6 +336,12 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
         let before_capture = s.money(0);
         s.request(engineer, "CaptureBuilding");
         s.target(engineer, AbilityTarget::Entity(oil));
+        for _ in 0..90 {
+            if !s.sim.is_alive(engineer) {
+                break;
+            }
+            s.sim.step(&[]).unwrap();
+        }
         assert!(!s.sim.is_alive(engineer));
         assert_eq!(s.sim.owner(oil), Some(HouseId(0)));
         assert_eq!(s.money(0), before_capture + 1000);
@@ -347,11 +353,11 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
             "captured oil did not pay periodic income"
         );
         assert_eq!(s.money(1), 0);
-        let factory = s.build(yard, factory, cell(30, 4));
+        let factory = s.build(yard, factory, cell(25, 2));
         s.request(factory, &format!("Train{tank}"));
         s.wait_for(tank, 2500);
         assert!(!s.sim.radar_enabled(HouseId(0)));
-        s.build(yard, radar, cell(38, 4));
+        s.build(yard, radar, cell(12, 8));
         assert!(
             s.sim.radar_enabled(HouseId(0)),
             "{radar} should operate with sufficient power"
@@ -435,11 +441,11 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
                 delta: 20_000,
             }])
             .unwrap();
-        let factory = s.spawn(yard, 0, cell(4, 4));
+        let factory = s.spawn(yard, 0, cell(7, 4));
         s.build(factory, plant, cell(12, 4));
-        s.build(factory, refinery, cell(17, 4));
-        s.build(factory, radar, cell(23, 4));
-        let gun = s.build(factory, defense, cell(14, 12));
+        s.build(factory, refinery, cell(16, 4));
+        s.build(factory, radar, cell(21, 4));
+        let gun = s.build(factory, defense, cell(14, 9));
         assert_eq!(
             s.sim.counter(
                 ScopeTarget::Entity(gun),
@@ -460,7 +466,7 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
             }])
             .unwrap();
         // Keep the target away from the refinery's active ore-hauling route.
-        let target = s.spawn("GI", 1, cell(14, 18));
+        let target = s.spawn("GI", 1, cell(14, 15));
         let hp = s.sim.health(target).unwrap().0;
         s.sim.set_presentation_enabled(true);
         for _ in 0..100 {
@@ -522,7 +528,7 @@ fn defenses_require_placement_and_sentry_requires_power() {
                 delta: 20_000,
             }])
             .unwrap();
-        let mcv = s.spawn(mcv, 0, cell(4, 4));
+        let mcv = s.spawn(mcv, 0, cell(7, 4));
         s.request(mcv, deploy);
         let yard = s.wait_for(yard, 5);
         let plant = s.build(yard, power, cell(12, 4));
@@ -593,7 +599,7 @@ fn low_power_slows_and_restoring_power_resumes_real_infantry_production() {
                     delta: 20_000,
                 }])
                 .unwrap();
-            let mcv = s.spawn(mcv, 0, cell(4, 4));
+            let mcv = s.spawn(mcv, 0, cell(7, 4));
             s.request(mcv, deploy);
             let yard = s.wait_for(yard, 5);
             let plant = s.build(yard, power, cell(12, 4));
@@ -664,11 +670,11 @@ fn manual_gem_order_delivers_value_for_both_refinery_miners() {
                 delta: 20_000,
             }])
             .unwrap();
-        let mcv = s.spawn(mcv, 0, cell(4, 4));
+        let mcv = s.spawn(mcv, 0, cell(7, 4));
         s.request(mcv, deploy);
         let yard = s.wait_for(yard, 5);
         s.build(yard, power, cell(12, 4));
-        s.build(yard, refinery, cell(17, 4));
+        s.build(yard, refinery, cell(16, 4));
         let worker = s.wait_for(miner, 50);
         let gem = TileResourceId(
             s.symbols

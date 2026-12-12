@@ -18,6 +18,10 @@ fn skirmish_pack() -> Compilation {
 
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
 const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
+    "ORCA",
+    "BEAG",
+    "MaverickRound",
+    "Maverick2Round",
     "AMCV",
     "SMCV",
     "CMIN",
@@ -146,13 +150,13 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 2);
-        assert_eq!(config.insignia.pips.len(), 2);
+        assert_eq!(config.insignia.pips.len(), 4);
         assert!(config.rally.is_some());
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
         }
-        assert!(!config.has_state_tints(), "{theater}");
+        assert!(config.has_state_tints(), "{theater}");
         for name in [
             "HTNK", "NACNST", "GAWEAP", "NAWEAP", "GTNK", "FV", "HTK", "GAPOWR", "NARADR",
         ] {

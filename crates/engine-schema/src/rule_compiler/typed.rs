@@ -15,7 +15,7 @@ mod entity;
 mod policy;
 pub use policy::{DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement};
 mod invariants;
-pub use entity::{EntityDef, RouteCycleDef, RouteCycleSource};
+pub use entity::{EntityDef, ResourceBatch, RouteCycleDef, RouteCycleSource, ServiceDef};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -250,6 +250,7 @@ pub enum EventOp {
     PreTakeDamage,
     PreArmorDamage,
     PreFatalDamage,
+    PostHeal,
     PostTakeDamage,
     PostDealDamage,
     Death,
@@ -293,6 +294,7 @@ pub enum ConditionOp {
     Always,
     EntityAlive(ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
+    SameAlliance(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
     TriggeredTimesGte(ActorSelector, EventId, i64),
     /// Percentage in Q32.32 and caller-defined deterministic salt.
@@ -303,10 +305,10 @@ pub enum ConditionOp {
 }
 /// Explicit inheritance bits for entity replacement. Unimplemented properties have no bits yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TransformInherit(pub u16);
+pub struct TransformInherit(pub u16, pub Option<CounterId>);
 impl TransformInherit {
-    pub const NONE: Self = Self(0);
-    pub const LIFE_RATIO: Self = Self(1);
+    pub const NONE: Self = Self(0, None);
+    pub const LIFE_RATIO: Self = Self(1, None);
     pub fn contains(self, flag: Self) -> bool {
         self.0 & flag.0 == flag.0
     }
@@ -424,6 +426,8 @@ pub enum ValueOp {
     Counter(ActorSelector, CounterId),
     Distance(ActorSelector, ActorSelector),
     /// Distance from the current area search origin to its selected target.
+    HealAmount,
+    Side(ActorSelector),
     AreaDistance,
     Raw,
     Absorbed,
@@ -551,6 +555,7 @@ pub struct UiBindingDef {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CastStepDef {
+    pub approach_adjacent: bool,
     pub input: Option<CastInput>,
     pub capture_area: Option<SearchAreaId>,
     /// Automatic selection area; independent of the area captured afterwards.
@@ -580,6 +585,7 @@ impl Default for QueueManagerDef {
             concurrency: 1,
             capacity: 1,
             exit_offsets: Vec::new(),
+            service: None,
             rally_offset: None,
         }
     }
@@ -590,6 +596,7 @@ pub struct QueueManagerDef {
     pub concurrency: u16,
     pub capacity: u16,
     pub exit_offsets: Vec<(i32, i32)>,
+    pub service: Option<ServiceDef>,
     pub rally_offset: Option<(i32, i32)>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -730,6 +737,8 @@ pub struct TileResourceDef {
     pub capacity: i64,
     pub interval: u64,
     pub growth: i64,
+    pub growth_batch: Option<entity::ResourceBatch>,
+    pub spread_batch: Option<entity::ResourceBatch>,
     pub spread: i64,
     pub pulse: Option<EventId>,
     pub cells: Vec<(i32, i32, i64)>,

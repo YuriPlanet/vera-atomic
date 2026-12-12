@@ -257,8 +257,8 @@ fn exercise(inputs: [Compilation; 3]) {
         funds(a),
         funds(b),
         spawn(&symbols, neutral, "NeutralMarker", 31, 31),
-        spawn(&symbols, a, "AMCV", 4, 4),
-        spawn(&symbols, b, "SMCV", 25, 4),
+        spawn(&symbols, a, "AMCV", 4, 5),
+        spawn(&symbols, b, "SMCV", 25, 5),
         spawn(&symbols, neutral, "CAOILD", 13, 18),
         spawn(&symbols, a, "ENGINEER", 12, 18),
     ]);
@@ -270,7 +270,7 @@ fn exercise(inputs: [Compilation; 3]) {
     let soviet = find(&m, "NACNST");
     assert_eq!(
         m.sims[0].position(yard).unwrap().cell_floor(),
-        CellCoord { x: 3, y: 3 }
+        CellCoord { x: 3, y: 4 }
     );
     let engineer = find(&m, "ENGINEER");
     let oil = find(&m, "CAOILD");
@@ -344,7 +344,7 @@ fn exercise(inputs: [Compilation; 3]) {
     m.step(&[spawn(&symbols, a, "GTNK", 12, 26)]);
     let tank = find(&m, "GTNK");
     let xp = symbols.counter("CombatXP").unwrap();
-    for (delta, badge) in [(3, "Veteran"), (3, "Elite")] {
+    for (delta, badge) in [(2100, "Veteran"), (2100, "Elite")] {
         m.step(&[Command::AddCounter {
             target: ScopeTarget::Entity(tank),
             counter: xp,
@@ -352,7 +352,21 @@ fn exercise(inputs: [Compilation; 3]) {
         }]);
         assert!(m.sims[0].has_tag(ScopeTarget::Entity(tank), symbols.tag(badge).unwrap()));
     }
-    m.until(700);
+    let mut docked = None;
+    while m.frame < 700 {
+        m.step(&[]);
+        if m.sims[0].route_delivery(chrono).is_some()
+            && m.sims[0].route_service_ticks(chrono).is_some()
+            && m.sims[0].counter(
+                ScopeTarget::Entity(chrono),
+                symbols.counter("ChronoOre").unwrap(),
+            ) == Some(20)
+        {
+            docked.get_or_insert(m.frame);
+        }
+    }
+    let first = docked.expect("full load must reach the reserved dock before payout");
+    assert!(first < 700);
     for (h, name) in [(a, "GAPOWR"), (b, "NAPOWR")] {
         let template = symbols.template(name).unwrap();
         assert_eq!(
@@ -373,10 +387,12 @@ fn exercise(inputs: [Compilation; 3]) {
             .counter(ScopeTarget::Entity(id), symbols.counter(key).unwrap())
             .unwrap()
     };
-    assert_eq!(cargo(&m, chrono, "ChronoOre"), 20);
-    assert!(m.sims[0].route_delivery(chrono).is_some());
+    assert!(cargo(&m, chrono, "ChronoOre") < 20);
     assert!(cargo(&m, war, "WarGem") > 12);
-    assert_eq!(balance(&m, a, "Money"), 11000 - 800 - 100 - 200 + 6 * 20);
+    assert_eq!(
+        balance(&m, a, "Money"),
+        11000 - 800 - 100 - 200 + 6 * 20 + 20 * 25
+    );
     assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100);
     m.step(&[
         cast(a, yard, "RepackAllied"),
@@ -385,8 +401,10 @@ fn exercise(inputs: [Compilation; 3]) {
     find(&m, "AMCV");
     find(&m, "SMCV");
     m.until(750);
-    assert!(m.sims[0].route_service_ticks(chrono).is_some());
-    assert_eq!(balance(&m, a, "Money"), 11000 - 800 - 100 - 200 + 7 * 20);
+    assert_eq!(
+        balance(&m, a, "Money"),
+        11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
+    );
     m.until(780);
     assert_eq!(
         balance(&m, a, "Money"),

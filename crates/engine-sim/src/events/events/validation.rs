@@ -247,6 +247,7 @@ pub(crate) fn compute_unsupported(
         let trigger_ok = matches!(
             e.event,
             EventKind::Spawn
+                | EventKind::PostHeal
                 | EventKind::OwnerChanged
                 | EventKind::ProducedFromFactory
                 | EventKind::EnterContainer
@@ -277,6 +278,7 @@ pub(crate) fn compute_unsupported(
         });
         let entity_subject = match e.event {
             EventKind::Spawn
+            | EventKind::PostHeal
             | EventKind::OwnerChanged
             | EventKind::ProducedFromFactory
             | EventKind::EnterContainer

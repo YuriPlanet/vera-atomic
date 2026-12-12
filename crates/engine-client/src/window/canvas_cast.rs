@@ -28,10 +28,34 @@ struct Tracked {
 #[derive(Default)]
 pub(super) struct CanvasCast {
     tracked: Option<Tracked>,
+    contextual: Option<EntityId>,
     pending_target: Option<(WaitingTarget, AbilityTarget)>,
 }
 
 impl CanvasCast {
+    pub(super) fn aim_after_admission(&mut self, target: EntityId) {
+        self.contextual = Some(target);
+    }
+    pub(super) fn submit_context(
+        &mut self,
+        host: &SessionHost,
+        queue: &mut VecDeque<PendingInput>,
+    ) {
+        if self.tracked.is_none() {
+            self.contextual = None;
+            return;
+        }
+        if let Some(target) = self.contextual
+            && self.current(host).is_some()
+        {
+            self.contextual = None;
+            if host.sim().is_alive(target) {
+                self.choose(host, AbilityTarget::Entity(target), queue);
+            } else {
+                self.cancel(queue);
+            }
+        }
+    }
     pub fn expects(&self, command: &Command) -> bool {
         self.tracked.is_some_and(|tracked| tracked.pending && matches!(command,
             Command::RequestAbility { house, caster, ability }
@@ -78,6 +102,7 @@ impl CanvasCast {
             if self.tracked.is_some() {
                 return None;
             }
+            self.contextual = None;
             self.tracked = Some(Tracked {
                 caster,
                 ability,

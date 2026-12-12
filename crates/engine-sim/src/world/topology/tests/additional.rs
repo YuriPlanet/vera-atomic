@@ -356,3 +356,66 @@ fn destroyed_container_children_use_real_optional_pose_and_removal_order() {
         crate::PresentationEvent::EntityDestroyed { entity: second, pose: Some(_), .. },
     ] if *first == child_id && *second == host_id));
 }
+
+#[test]
+fn placement_uses_owned_actual_footprint_and_pending_plans_never_reveal() {
+    let c=compile_ini("place.ini", "[FogOfWar]\nEnabled=yes\nMode=ShroudAndFog\n[Entity:Provider]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:Plan]\nBlueprint=yes\nFootprint=Rect(1,1)\nVision.Radius=1\nPlacement.Range=2\nPlacement.ProviderTag=Provider\n").unwrap();
+    let plan = c.symbols.template("Plan").unwrap();
+    let provider = c.symbols.template("Provider").unwrap();
+    let map = StaticMap::from_cells(
+        (-5..=5)
+            .flat_map(|y| {
+                (-5..=5).map(move |x| {
+                    (
+                        CellCoord { x, y },
+                        TerrainCell {
+                            ramp: 0,
+                            land_type: 0,
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut sim = Sim::try_new_on_map(
+        c.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 1,
+                alliance: 1,
+            },
+        ],
+        Arc::new(map),
+    )
+    .unwrap();
+    let host = spawn(&mut sim, provider, -3, 0);
+    let b = spawn(&mut sim, plan, 4, 4);
+    let id = sim.registry.id(b).unwrap();
+    let cell = CellCoord { x: 1, y: 0 };
+    let preview = |s: &Sim, x| {
+        s.preview_blueprint_at(HouseId(0), id, CellCoord { x, y: 0 })
+            .unwrap()
+            .valid
+    };
+    assert!(preview(&sim, 1));
+    assert!(!preview(&sim, 2));
+    sim.commit_owner_change(host, HouseId(1));
+    assert!(!preview(&sim, 1));
+    let op = TopologyOp::PlaceAt { entity: b, cell };
+    assert!(!apply(&mut sim, &[op]));
+    sim.commit_owner_change(host, HouseId(0));
+    assert!(apply(&mut sim, &[op]));
+    assert_eq!(sim.fog_at(HouseId(0), cell), Some(crate::FogCell::Visible));
+    assert_eq!(
+        sim.fog_at(HouseId(0), CellCoord { x: 4, y: 4 }),
+        Some(crate::FogCell::Unexplored)
+    );
+}

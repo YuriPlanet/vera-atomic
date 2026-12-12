@@ -322,3 +322,10 @@ Lifetime=15               ; 正整数，逻辑帧
 - **绝对高度标尺**：逻辑 `z` 单位为世界格，**每 1 级地图地形高度 = `13/32` 世界格**（客户端按每格 60×30 像素、每级高 15 像素投影）。
 
 [← 单位、建筑与地图](02-entities-and-world.md) · [说明书目录](README.md) · [战斗与事件 →](04-combat-and-status.md)
+
+## 独立资源时钟与返厂
+
+- 在 `TileResource` 下，`GrowthBatch` 和 `SpreadBatch` 分别配合正的 `Growth`、`Spread`。格式为 `Batch(周期帧数,候选百分比,批量下限,批量上限)`。百分比取整数 1–100，批量范围为 1–256。到期时按有效候选数计算限额，限额经上下限钳制，再在 1 至限额间确定本批次数，最多处理候选总数。未配置批次的项目沿用原资源周期。
+- 地格采集路线可同时指定 `RouteCycle.ReturnMotion` 和正整数 `RouteCycle.TransferRange`。前者引用传送运动器，并要求有泊位偏移。仅返厂段在距离内尝试占位，交货仍要通过有效矿厂、抵达与卸货计时检查。
+
+[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) · [独立时钟测试](../../crates/engine-sim/tests/production/tile_resources.rs)

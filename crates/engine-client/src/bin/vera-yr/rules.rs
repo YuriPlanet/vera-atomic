@@ -175,12 +175,26 @@ impl Pack {
                     "{prefix}{}",
                     if key == "ROT" { "TurnRate" } else { "Speed" }
                 );
-                loco.set(&field, value.parse::<u32>()?);
+                let n = value.parse::<u32>()?;
+                if key == "ROT" && obj.kind == "AircraftTypes" {
+                    if n > 256 {
+                        return Err("invalid flight ROT".into());
+                    }
+                    loco.set(&field, format!("{}.{:08}", n / 256, (n % 256) * 390625));
+                } else {
+                    loco.set(&field, n);
+                }
                 format!("[{section}] {field}")
             }
             "COST" | "BUILDTIMEMULTIPLIER" if obj.product.is_some() => {
                 let producer = format!("Ability:{}", obj.product.as_ref().unwrap());
-                let group = if building { "Build" } else { "Train" };
+                let group = if building {
+                    "Build"
+                } else if obj.kind == "AircraftTypes" {
+                    "ServiceTrain"
+                } else {
+                    "Train"
+                };
                 let skill = self.rules.edit(&producer)?;
                 let field = format!("{group}.Cost");
                 if key == "COST" {
@@ -223,6 +237,25 @@ impl Pack {
                         .ok_or("aggregate Power overflow")?,
                 )?;
                 result
+            }
+            "OWNER" | "REQUIREDHOUSES" | "FORBIDDENHOUSES" if obj.kind == "AircraftTypes" => {
+                // Only accept declarations whose country set matches the host policy. Never
+                // flatten an unsupported country restriction into a whole-side grant.
+                let countries = |raw: &str| {
+                    raw.split(',')
+                        .map(|x| x.trim().to_ascii_uppercase())
+                        .collect::<std::collections::BTreeSet<_>>()
+                };
+                if index
+                    .lookup("AircraftRestrictions", &format!("{id}.{key}"))
+                    .is_none_or(|expected| countries(expected) != countries(value))
+                {
+                    return Err("unsupported aircraft country restriction".into());
+                }
+                let producer = obj.product.as_ref().ok_or("missing service producer")?;
+                format!(
+                    "[Ability:{producer}] StartCondition and [UiButton:{producer}] VisibleCondition"
+                )
             }
             "OWNER" if obj.cloneable => {
                 index.owners(self, obj, value)?;

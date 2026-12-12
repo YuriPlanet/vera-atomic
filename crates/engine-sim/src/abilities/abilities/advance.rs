@@ -152,6 +152,7 @@ impl Sim {
             .get(session.stage as usize)
             .and_then(|id| self.rules.cast_steps.get(id.0 as usize))
             .map(|step| StepInfo {
+                approach_adjacent: step.approach_adjacent,
                 input: step.input,
                 target_filter: step.target_filter,
                 capture_area: step.capture_area,
@@ -247,7 +248,7 @@ impl Sim {
                     CastTraceOutcome::Rejected(AbilityDiagnosticKind::InvalidTarget),
                 );
             }
-            if replaying_inputs {
+            if replaying_inputs || step.is_some_and(|s| s.approach_adjacent) {
                 self.finish_session_cast(handle, false, true);
                 return CastProgress::Settled;
             }
@@ -307,7 +308,7 @@ impl Sim {
             if let Some(entity) = selection.entity {
                 let Some(position) = self.position_slot(entity) else {
                     self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                    if replaying_inputs {
+                    if replaying_inputs || step.approach_adjacent {
                         self.finish_session_cast(handle, false, true);
                         return CastProgress::Settled;
                     }
@@ -355,7 +356,7 @@ impl Sim {
                             CastTraceOutcome::Rejected(error),
                         );
                     }
-                    if replaying_inputs {
+                    if replaying_inputs || step.approach_adjacent {
                         self.finish_session_cast(handle, false, true);
                         return CastProgress::Settled;
                     }
@@ -370,6 +371,9 @@ impl Sim {
                     return CastProgress::Settled;
                 }
             };
+            if step.approach_adjacent && !self.approach_cast(&session, selection) {
+                return CastProgress::Settled;
+            }
             if let Some(captured) = captured {
                 let old = self
                     .operation_store

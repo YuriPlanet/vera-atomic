@@ -15,6 +15,7 @@ impl Sim {
     ) {
         if phase == MotionPhase::Body {
             self.drain_vector_events::<TRACE>(phase, frame_derived, fused);
+            self.advance_services::<TRACE>(frame_derived, fused);
         }
         let mut scratch = std::mem::take(&mut self.vector_scratch);
         scratch.slots.clear();

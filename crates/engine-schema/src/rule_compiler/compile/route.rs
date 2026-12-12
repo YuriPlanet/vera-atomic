@@ -48,6 +48,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
         unload_ticks: reader.optional("RouteCycle.UnloadTicks").unwrap_or(0),
         continue_radius: reader.optional("RouteCycle.ContinueRadius").unwrap_or(0),
         shared_capacity: reader.optional("RouteCycle.SharedCapacity"),
+        return_motion: reader.optional("RouteCycle.ReturnMotion"),
+        transfer_range: reader.optional("RouteCycle.TransferRange").unwrap_or(0),
         mix_resources: reader.optional("RouteCycle.MixResources").unwrap_or(false),
     };
     if !cycle.valid_service() {

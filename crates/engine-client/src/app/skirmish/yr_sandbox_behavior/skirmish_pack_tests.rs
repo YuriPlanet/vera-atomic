@@ -175,6 +175,13 @@ fn compile_skirmish_pack() -> (engine_schema::Compilation, PathBuf) {
 }
 
 fn flat_skirmish_sim(compiled: &engine_schema::Compilation, houses: u32) -> engine_sim::Sim {
+    skirmish_with_side(compiled, houses, 0)
+}
+fn skirmish_with_side(
+    compiled: &engine_schema::Compilation,
+    houses: u32,
+    side: u32,
+) -> engine_sim::Sim {
     use engine_map::{StaticMap, TerrainCell};
     use std::sync::Arc;
 
@@ -195,7 +202,7 @@ fn flat_skirmish_sim(compiled: &engine_schema::Compilation, houses: u32) -> engi
         })
         .collect();
     let setup = (0..houses)
-        .map(|alliance| engine_sim::HouseSetup { side: 0, alliance })
+        .map(|alliance| engine_sim::HouseSetup { side, alliance })
         .collect();
     engine_sim::Sim::try_new_on_map(
         compiled.rules.clone(),
@@ -466,7 +473,7 @@ fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
     assert!(!proj_sim.is_alive(victim));
     assert_eq!(
         proj_sim.counter(ScopeTarget::Entity(gtnk), xp_counter),
-        Some(1)
+        Some(500)
     );
 
     // A neutral wall is a Combatant but not a MatchAsset; its destruction grants no XP.
@@ -501,11 +508,11 @@ fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
         Some(0)
     );
 
-    // Full 3 -> 6 tier promotion + EliteSelfHeal.
+    // Value-based tier promotion + EliteSelfHeal.
     let mut sim = flat_skirmish_sim(&compiled, 2);
     let hero = spawn_template(&mut sim, symbols, "E2", PLAYER, 10, 10);
     let _enemy_reserve = spawn_template(&mut sim, symbols, "E2", HouseId(1), 28, 28);
-    for kill in 1..=6 {
+    for kill in 1..=2 {
         let eng = spawn_template(&mut sim, symbols, "ENGINEER", HouseId(1), 13, 10);
         for _ in 0..400 {
             if !sim.is_alive(eng) {
@@ -519,8 +526,14 @@ fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
             .unwrap();
         }
         assert!(!sim.is_alive(eng), "kill {kill}");
+        if kill == 1 {
+            assert!(sim.has_tag(ScopeTarget::Entity(hero), vet_tag));
+        }
     }
-    assert_eq!(sim.counter(ScopeTarget::Entity(hero), xp_counter), Some(6));
+    assert_eq!(
+        sim.counter(ScopeTarget::Entity(hero), xp_counter),
+        Some(1000)
+    );
     assert!(!sim.has_tag(ScopeTarget::Entity(hero), vet_tag));
     assert!(sim.has_tag(ScopeTarget::Entity(hero), elite_tag));
 
@@ -769,9 +782,11 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
             .unwrap();
         assert!(def.death_duration_for(Some(he_warhead)).is_some(), "{inf}");
     }
-    assert!(!visuals.has_state_tints());
+    assert!(visuals.has_state_tints());
     assert_eq!(
         visuals.emitters(symbols.template("GTNK").unwrap().0).len(),
         1
     );
 }
+
+mod mechanics;

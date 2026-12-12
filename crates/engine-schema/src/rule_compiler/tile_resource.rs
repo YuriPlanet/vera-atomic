@@ -4,7 +4,27 @@
 //! Static validation for sparse, periodically updated map resources.
 
 use super::parse::{Index, Parse, Reader, call};
-use super::typed::TileResourceDef;
+use super::typed::{ResourceBatch, TileResourceDef};
+impl Parse for ResourceBatch {
+    fn parse(text: &str, index: &mut Index) -> Result<Self, String> {
+        let (name, args) = call(text)?;
+        let ("Batch", [interval, percent, min, max]) = (name, args.as_slice()) else {
+            return Err("expected Batch(interval,percent,min,max)".into());
+        };
+        let value = Self {
+            interval: u64::parse(interval, index)?,
+            percent: u16::parse(percent, index)?,
+            min: u16::parse(min, index)?,
+            max: u16::parse(max, index)?,
+        };
+        if !value.valid() {
+            return Err(
+                "batch requires positive interval, 1..100 percent, 1 <= min <= max <= 256".into(),
+            );
+        }
+        Ok(value)
+    }
+}
 use std::collections::BTreeSet;
 
 #[derive(PartialEq)]
@@ -29,6 +49,15 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> TileResourceDef {
     let interval: u64 = reader.required("Interval").unwrap_or_default();
     let growth: i64 = reader.optional("Growth").unwrap_or_default();
     let spread: i64 = reader.optional("Spread").unwrap_or_default();
+    let growth_batch = reader.optional("GrowthBatch");
+    let spread_batch = reader.optional("SpreadBatch");
+    for (key, amount) in [("GrowthBatch", growth), ("SpreadBatch", spread)] {
+        if amount == 0
+            && let Some(field) = reader.section.fields.get(key)
+        {
+            reader.report(field, "batch requires a positive amount");
+        }
+    }
     let pulse = reader.optional("Pulse");
     let land_types = reader.optional("LandTypes").unwrap_or_default();
     let cells: Vec<Cell> = reader.optional("Cells").unwrap_or_default();
@@ -63,6 +92,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> TileResourceDef {
         capacity,
         interval,
         growth,
+        growth_batch,
+        spread_batch,
         spread,
         pulse,
         cells,

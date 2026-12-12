@@ -280,3 +280,18 @@ When=OwnBelow(HeavyTank,4),CounterAtLeast(Money,500)  ; 所有条件均需满足
 - `[Commander:N]`：`Period`（检查周期帧）、`Work`（单次预算，全帧共享上限 65,536）、`Orders`（最多 64 条规则）。`When` 支持 `OwnBelow`/`OwnAtLeast`、House `CounterAtLeast`、`HasPower` 与 `Condition(名)`；`Priority` 与 `Weight` 控制优先级与同级加权挑选。
 
 [← 战斗与事件](04-combat-and-status.md) · [说明书目录](README.md) · [单位外观与战场效果 →](06-visuals-audio-ui.md)
+
+## 趋近施法与在图服务
+
+实体输入步骤 `ApproachAdjacent=yes` 要求 `Input=Entity` 和 `TargetFilter`。复用当前施法会话，先对实际足迹的邻格做有预算的占格及连通性检查。到达后重新检查对象、所属和条件。中途改令、目标失效或无法到达时不执行最后的效果。[工程师原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini)
+
+服务队列沿用 `ExitOffsets` 列表，每个出口是一个独立槽位。下列字段需同时填写，不能再写 `RallyOffset`。
+
+| QueueManager 键 | 作用 |
+| --- | --- |
+| `Service.Height` | 相对宿主高度，正数且至多 64 格 |
+| `Service.ClientTag` | 受控飞行产物必须具有的标签，要求正升降速率和高于槽位的巡航高度 |
+| `Service.Resource` | 产物上的实体计数器，大于下限可出发，到达上限停止补给 |
+| `Service.Period`、`Service.Pulse` | 正周期和挂在产物上的同名自定义信号事件。由事件条件和效果决定能否补充与补充量 |
+
+已下单数量占用容量，出厂后由向量实体保留宿主代际句柄与槽号，离场期间不腾位。停靠仍在图上。空中失去宿主会寻找同队列的己方空位，无位时移除。服务对象的发射消耗仍由技能费用处理。可用 `Side(OwnerHouse)` 读取玩家编号，给按钮与技能声明一致的国家条件。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/air.ini) · [四槽测试](../../crates/engine-sim/tests/production/service.rs)

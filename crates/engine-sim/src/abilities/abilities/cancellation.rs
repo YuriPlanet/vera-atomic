@@ -47,6 +47,9 @@ impl Sim {
             .casts
             .remove(operation, record.ability)
             .expect("live cast");
+        if session.approach.is_some() && self.is_alive_slot(session.caster) {
+            self.cancel_combat_movement(session.caster);
+        }
         if let Some(weapon) = record.trigger.weapon() {
             self.unregister_weapon_operation(weapon.shooter, record.ability, operation);
         }

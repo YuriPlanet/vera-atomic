@@ -66,6 +66,7 @@ impl Parse for EventOp {
             ("OnPreTakeDamage", []) => Self::PreTakeDamage,
             ("OnPreArmorDamage", []) => Self::PreArmorDamage,
             ("OnPreFatalDamage", []) => Self::PreFatalDamage,
+            ("OnPostHeal", []) => Self::PostHeal,
             ("OnPostTakeDamage", []) => Self::PostTakeDamage,
             ("OnPostDealDamage", []) => Self::PostDealDamage,
             ("OnDeath", []) => Self::Death,
@@ -90,6 +91,9 @@ impl Parse for ConditionOp {
             ("Cond_EntityAlive", [a0]) => Self::EntityAlive(ActorSelector::parse(a0, i)?),
             ("Cond_HasStatus", [actor, status]) => {
                 Self::HasStatus(ActorSelector::parse(actor, i)?, StatusId::parse(status, i)?)
+            }
+            ("Cond_SameAlliance", [a, b]) => {
+                Self::SameAlliance(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }
             ("Cond_SameOwner", [a, b]) => {
                 Self::SameOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
@@ -250,8 +254,11 @@ impl Parse for EffectOp {
                         .ok_or("expected TransformEntity option")?;
                     match key.trim() {
                         "Inherit" if !seen_inherit && value.trim() == "HealthRatio" => {
-                            inherit = TransformInherit::LIFE_RATIO;
+                            inherit.0 = TransformInherit::LIFE_RATIO.0;
                             seen_inherit = true;
+                        }
+                        "Counter" if inherit.1.is_none() => {
+                            inherit.1 = Some(CounterId::parse(value.trim(), i)?)
                         }
                         "Offset" if !seen_offset => {
                             let y = options.next().ok_or("Offset requires two coordinates")?;

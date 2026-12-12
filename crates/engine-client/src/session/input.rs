@@ -80,6 +80,8 @@ pub struct InputSummary {
     pub surface_movable: bool,
     pub air_movable: bool,
     pub armed: bool,
+    /// A local shooter other than the entity under the pointer.
+    pub force_fire: bool,
     pub factory: bool,
     pub factories_only: bool,
     pub hovered: Option<InputRelation>,
@@ -242,6 +244,7 @@ impl InputFrame<'_> {
                 result.air_movable |= air;
                 result.movable |= ground || air;
                 result.armed |= template.armed;
+                result.force_fire |= template.armed && hovered != Some(entity.handle);
                 let factory = template.factory && !entity.blueprint_pending;
                 result.factory |= factory;
                 non_factory |= !factory;

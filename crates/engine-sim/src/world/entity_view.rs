@@ -218,7 +218,11 @@ impl Sim {
     pub(crate) fn commit_spatial_pose(&mut self, entity: SlotHandle, pose: SpatialPose) {
         let old = self.spatial_pose_slot(entity).expect("live entity");
         let moved = old.position != pose.position;
-        if self.fog.is_some() && moved && old.position.cell_floor() != pose.position.cell_floor() {
+        if self.fog.is_some()
+            && moved
+            && !self.topology_blueprint_pending(entity)
+            && old.position.cell_floor() != pose.position.cell_floor()
+        {
             let i = entity.slot as usize;
             let owner = self.entities.owners[i];
             let template = self.entities.templates[i];

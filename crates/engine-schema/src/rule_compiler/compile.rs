@@ -144,6 +144,16 @@ pub fn compile(
                 if blueprint && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
                 }
+                let provider = r.optional::<TagId>("Placement.ProviderTag");
+                let range = r.optional::<u16>("Placement.Range");
+                if provider.is_some() != range.is_some()
+                    && let Some(f) = s
+                        .fields
+                        .get("Placement.Range")
+                        .or_else(|| s.fields.get("Placement.ProviderTag"))
+                {
+                    r.report(f, "Placement requires Range and ProviderTag");
+                }
                 let route_cycle = route::compile(&mut r);
                 let collision_height = r.optional::<Fixed>("Collider.Height").map_or(0, |v| v.0);
                 if !(0..=(1024_i64 << 32)).contains(&collision_height)
@@ -184,6 +194,7 @@ pub fn compile(
                     footprint,
                     footprint_surfaces,
                     blueprint,
+                    placement: provider.zip(range),
                     tags: r.optional("Tags").unwrap_or_default(),
                     max_hp: r.optional("Vitality.MaxHP"),
                     armor: r.optional("Vitality.Armor"),
@@ -373,7 +384,17 @@ pub fn compile(
                 {
                     r.report(field, "AutoSearchOrigin requires AutoSearchArea");
                 }
+                let approach_adjacent = r.optional("ApproachAdjacent").unwrap_or(false);
+                if approach_adjacent
+                    && (input != Some(CastInput::Entity) || target_filter.is_none())
+                {
+                    r.report(
+                        &s.fields["ApproachAdjacent"],
+                        "ApproachAdjacent requires entity input and TargetFilter",
+                    );
+                }
                 tables.cast_steps.push(CastStepDef {
+                    approach_adjacent,
                     input,
                     capture_area,
                     auto_search_area,
@@ -422,13 +443,32 @@ pub fn compile(
                 {
                     r.report(f, "Concurrency exceeds Capacity");
                 }
-                tables.queue_managers.push(QueueManagerDef {
+                let service = s
+                    .fields
+                    .keys()
+                    .any(|key| key.starts_with("Service."))
+                    .then(|| {
+                        Some(ServiceDef {
+                            height: r.required::<Fixed>("Service.Height")?.0,
+                            period: r.required("Service.Period")?,
+                            pulse: r.required("Service.Pulse")?,
+                            resource: r.required("Service.Resource")?,
+                            client_tag: r.required("Service.ClientTag")?,
+                        })
+                    })
+                    .flatten();
+                let queue = QueueManagerDef {
+                    service,
                     scope,
                     concurrency,
                     capacity,
                     exit_offsets,
                     rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
-                });
+                };
+                if !queue.valid_service() {
+                    r.report(&s.fields["Service.Height"],"Service requires exits, no rally offset, height in (0,64] and positive period");
+                }
+                tables.queue_managers.push(queue);
             }
             Kind::UiButton => tables.ui_buttons.push(UiButtonDef {
                 sort_weight: r.optional("SortWeight"),

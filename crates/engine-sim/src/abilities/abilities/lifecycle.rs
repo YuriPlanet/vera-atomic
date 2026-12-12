@@ -97,6 +97,7 @@ impl Sim {
         self.operation_store.casts.insert(
             operation,
             Session {
+                approach: None,
                 id,
                 caster,
                 operation,

@@ -27,7 +27,9 @@ impl Sim {
         if old == house {
             return;
         }
-        if let Some(pose) = self.spatial_pose_slot(entity) {
+        if !self.topology_blueprint_pending(entity)
+            && let Some(pose) = self.spatial_pose_slot(entity)
+        {
             self.fog_sight(
                 old,
                 self.entities.templates[slot],

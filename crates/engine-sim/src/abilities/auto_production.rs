@@ -63,7 +63,7 @@ pub(crate) fn start_conditions_supported(rules: &Rules, ability: AbilityId) -> b
             Condition::EntityAlive(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             ) => true,
-            Condition::SameOwner(a, b) => {
+            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
                 let bound = |actor| {
                     matches!(
                         actor,

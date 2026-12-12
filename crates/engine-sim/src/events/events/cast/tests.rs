@@ -474,3 +474,75 @@ Effects=Eff_Heal(Self,1)";
             .any(|d| d.kind == AbilityDiagnosticKind::NoEffect)
     );
 }
+
+#[test]
+fn post_heal_observes_only_actual_merged_gains() {
+    let c = engine_schema::compile_ini(
+        "healing.ini",
+        r#"
+[Counter:Gain]
+Scope=Entity
+Min=0
+Max=100
+Initial=0
+[Entity:Unit]
+Vitality.MaxHP=100
+Counters=Gain
+Events=Report
+Abilities=Hurt,Fix
+[Ability:Hurt]
+TriggerMode=Active
+Effects=Eff_DealDamage(Self,11)
+[Ability:Fix]
+TriggerMode=Active
+Effects=Eff_Heal(Self,6),Eff_Heal(Self,9)
+[Event:Report]
+Event=OnPostHeal
+Effect=Eff_AddCounter(Source,Gain,Add(1,HealAmount()))
+"#,
+    )
+    .unwrap();
+    let map = engine_map::StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        engine_map::TerrainCell {
+            ramp: 0,
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let mut sim = Sim::try_new_on_map(
+        c.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        std::sync::Arc::new(map),
+    )
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: c.symbols.template("Unit").unwrap(),
+        house: HouseId(0),
+        position: Position::at_cell_center(CellCoord { x: 0, y: 0 }),
+    }])
+    .unwrap();
+    let caster = sim.entities().next().unwrap();
+    for name in ["Fix", "Hurt", "Fix", "Fix"] {
+        sim.step(&[Command::RequestAbility {
+            house: HouseId(0),
+            caster,
+            ability: c.symbols.ability(name).unwrap(),
+        }])
+        .unwrap();
+    }
+    assert_eq!(sim.health(caster), Some((100, 100)));
+    assert_eq!(
+        sim.counter(
+            crate::ScopeTarget::Entity(caster),
+            c.symbols.counter("Gain").unwrap()
+        ),
+        Some(12)
+    );
+}

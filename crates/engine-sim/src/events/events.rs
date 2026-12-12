@@ -187,12 +187,17 @@ impl Sim {
             Condition::EntityAlive(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id))
             }
-            Condition::SameOwner(a, b) => {
+            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
                 let owner = |actor| match self.actor_target(event, actor) {
                     Some(SlotTarget::Entity(entity)) => self.owner_slot(entity),
                     _ => None,
                 };
-                owner(a).zip(owner(b)).is_some_and(|(a, b)| a == b)
+                owner(a).zip(owner(b)).is_some_and(|(a, b)| {
+                    a == b
+                        || matches!(condition, Condition::SameAlliance(..))
+                            && self.house_setup[a.0 as usize].alliance
+                                == self.house_setup[b.0 as usize].alliance
+                })
             }
             Condition::OwnerHasEntityWithTag(tag) => event
                 .house(self)
