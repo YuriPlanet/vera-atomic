@@ -391,8 +391,8 @@ impl Sim {
             return None;
         }
         let duration = def.charge_time.unwrap_or(0) as u64;
-        let cost = def.cost;
-        let mode = def.cost_mode.unwrap_or(CostMode::Prepay);
+        let cost = def.cost();
+        let mode = def.cost_mode().unwrap_or(CostMode::Prepay);
         let Some(payer) = self.resolve_operation_payer(caster, house, cost) else {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return None;

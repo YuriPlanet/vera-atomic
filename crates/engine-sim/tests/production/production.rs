@@ -705,7 +705,6 @@ QueueManager=Queue
 ChargeTime=1
 ProduceEntity=Large
 [QueueManager:Queue]
-Mode=SingleThread
 ExitOffsets={}",
         offsets(0),
         offsets(1)

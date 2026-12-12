@@ -315,7 +315,6 @@ impl Parse for TriggerMode {
     }
 }
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
-enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" => MultiThreadParallel });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
 enumeration!(GroundContactPolicy { "LandToGrid" => LandToGrid, "HoverClamp" => HoverClamp });
 enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });

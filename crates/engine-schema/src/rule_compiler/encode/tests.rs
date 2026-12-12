@@ -174,10 +174,12 @@ fn production_records_have_stable_encodings() {
     assert_eq!(bytes, [2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
     bytes.clear();
     AbilityDef {
-        cost_mode: Some(CostMode::Prepay),
-        cost: Some(AbilityCost {
-            counter: CounterId(258),
-            amount: 100,
+        payment: Some(AbilityPayment {
+            mode: CostMode::Prepay,
+            cost: AbilityCost {
+                counter: CounterId(258),
+                amount: 100,
+            },
         }),
         ..AbilityDef::default()
     }
@@ -186,7 +188,7 @@ fn production_records_have_stable_encodings() {
     expected.extend_from_slice(&1_u16.to_le_bytes()); // default burst
     expected.extend_from_slice(&[0; 6]); // burst delay, filter and cooldown
     expected.extend_from_slice(&[0; 4]); // effects
-    expected.extend_from_slice(&[0, 1, 0, 1]); // charge and cost presence
+    expected.extend_from_slice(&[0, 1, 0]); // charge and cost presence
     expected.extend_from_slice(&[2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
     expected.extend_from_slice(&[0; 4]); // cast steps
     expected.extend_from_slice(&[0, 0]); // queue and entity
@@ -195,10 +197,9 @@ fn production_records_have_stable_encodings() {
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {
-        mode: Some(QueueMode::SingleThread),
-        scope: None,
-        concurrency: None,
-        capacity: Some(256),
+        scope: Scope::Entity,
+        concurrency: 1,
+        capacity: 256,
         exit_offsets: vec![(1, -2), (-64, 64)],
         rally_offset: None,
     }
@@ -206,8 +207,8 @@ fn production_records_have_stable_encodings() {
     assert_eq!(
         bytes,
         [
-            1, 0, 0, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255,
-            64, 0, 0, 0, 0
+            0, 1, 0, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64, 0,
+            0, 0, 0
         ]
     );
 }
@@ -356,14 +357,13 @@ fn topology_operations_have_explicit_encodings() {
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {
-        mode: None,
         rally_offset: Some((-1, 2)),
         ..QueueManagerDef::default()
     }
     .encode(&mut bytes);
     assert_eq!(
         bytes,
-        [0, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
+        [0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
     );
 }
 

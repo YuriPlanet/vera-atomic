@@ -172,7 +172,7 @@ pub(super) fn problem(
         if rules
             .abilities
             .get(ability.0 as usize)
-            .and_then(|def| def.cost)
+            .and_then(|def| def.cost())
             .is_some_and(|cost| {
                 rules
                     .counters()
@@ -211,7 +211,7 @@ pub(super) fn problem(
                 return Some(Ability(ability, "SelectCondition for its first input"));
             }
         }
-        if def.cost.is_some_and(|cost| {
+        if def.cost().is_some_and(|cost| {
             rules
                 .counters()
                 .get(cost.counter.0 as usize)

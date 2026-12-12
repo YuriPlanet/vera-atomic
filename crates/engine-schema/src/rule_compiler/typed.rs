@@ -115,11 +115,6 @@ pub enum CostMode {
     PayOnCast,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QueueMode {
-    SingleThread,
-    MultiThreadParallel,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceLost {
     Keep,
     Detach,
@@ -473,8 +468,7 @@ pub struct AbilityDef {
     pub cooldown: Option<i64>,
     pub effects: Vec<EffectOp>,
     pub charge_time: Option<i64>,
-    pub cost_mode: Option<CostMode>,
-    pub cost: Option<AbilityCost>,
+    pub payment: Option<AbilityPayment>,
     pub cast_steps: Vec<CastStepId>,
     pub queue_manager: Option<QueueManagerId>,
     pub produce_entity: Option<TemplateId>,
@@ -494,8 +488,7 @@ impl Default for AbilityDef {
             cooldown: None,
             effects: Vec::new(),
             charge_time: None,
-            cost_mode: None,
-            cost: None,
+            payment: None,
             cast_steps: Vec::new(),
             queue_manager: None,
             produce_entity: None,
@@ -542,12 +535,22 @@ pub struct DataLinkDef {
     pub conditions: Vec<ConditionOp>,
     pub apply_to_child: Vec<EffectOp>,
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+impl Default for QueueManagerDef {
+    fn default() -> Self {
+        Self {
+            scope: Scope::Entity,
+            concurrency: 1,
+            capacity: 1,
+            exit_offsets: Vec::new(),
+            rally_offset: None,
+        }
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueueManagerDef {
-    pub mode: Option<QueueMode>,
-    pub scope: Option<Scope>,
-    pub concurrency: Option<u16>,
-    pub capacity: Option<u16>,
+    pub scope: Scope,
+    pub concurrency: u16,
+    pub capacity: u16,
     pub exit_offsets: Vec<(i32, i32)>,
     pub rally_offset: Option<(i32, i32)>,
 }
@@ -729,4 +732,18 @@ pub struct TypedTables {
     pub surface_spans: Vec<super::SurfaceSpanDef>,
     pub surface_links: Vec<super::SurfaceLinkDef>,
     pub tile_resources: Vec<TileResourceDef>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AbilityPayment {
+    pub mode: CostMode,
+    pub cost: AbilityCost,
+}
+impl AbilityDef {
+    pub fn cost(&self) -> Option<AbilityCost> {
+        self.payment.map(|p| p.cost)
+    }
+    pub fn cost_mode(&self) -> Option<CostMode> {
+        self.payment.map(|p| p.mode)
+    }
 }

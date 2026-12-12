@@ -10,11 +10,11 @@ mod rule_sources;
 pub mod vrules;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
-    AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
-    BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode, DataLinkDef, EffectDef,
-    ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic, LocomotorDef,
-    MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation, PassageRule,
-    PassageVisibility, PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef,
+    AbilityCost, AbilityDef, AbilityPayment, AreaLayer, AreaPriorityDef, AreaShape, AreaSort,
+    ArmorDef, BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode, DataLinkDef,
+    EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic,
+    LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation,
+    PassageRule, PassageVisibility, PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef,
     RouteCycleSource, SearchAreaDef, SearchClosure, StatusDef, SurfaceLinkDef, SurfacePoint,
     SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
     UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
@@ -24,10 +24,10 @@ pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
     ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp,
     EventId, EventOp, FilterId, GroundContactPolicy, InitialAim, LandType, LandTypeMask,
-    LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId,
-    SourceLost, SourceOp, StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId,
-    TileResourceId, TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId,
-    ValueInput, ValueOp, WarheadId,
+    LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, Relation, SearchAreaId, SourceLost,
+    SourceOp, StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId,
+    TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput,
+    ValueOp, WarheadId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,

@@ -26,7 +26,6 @@ Events=Accelerate
 Event=OnCounterChanged(Speed)
 Effect=Eff_SetModifier(Self,Self,BuildSpeed,2)
 [QueueManager:Q]
-Mode=MultiThread_Parallel
 Concurrency=2
 Capacity=3
 ExitOffsets=Offset(1,0),Offset(2,0),Offset(3,0)

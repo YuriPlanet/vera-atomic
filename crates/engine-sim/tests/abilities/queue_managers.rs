@@ -16,8 +16,8 @@ fn one_entity_runs_independent_queue_managers_and_scopes() {
 [Counter:DoneA]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Counter:DoneB]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Lab]\nAbilities=ResearchA,ResearchB\n\
-[QueueManager:QA]\nScope={scope_a}\nMode=SingleThread\nCapacity=1\n\
-[QueueManager:QB]\nScope={scope_b}\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:QA]\nScope={scope_a}\nCapacity=1\n\
+[QueueManager:QB]\nScope={scope_b}\nCapacity=1\n\
 [Ability:ResearchA]\nTriggerMode=Active\nQueueManager=QA\nChargeTime=5\nCostMode=Prepay\nCost=Wallet(10)\nEffects=Eff_AddCounter(OwnerHouse,DoneA,1)\n\
 [Ability:ResearchB]\nTriggerMode=Active\nQueueManager=QB\nChargeTime=5\nCostMode=Prepay\nCost=Wallet(20)\nEffects=Eff_AddCounter(OwnerHouse,DoneB,1)\n"
         );

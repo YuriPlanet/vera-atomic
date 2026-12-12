@@ -260,8 +260,8 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
         [C::OwnerHasEntityWithTag(_)]
     ));
     let ability = &c.rules.abilities[ability_id as usize];
-    assert_eq!(ability.cost_mode, Some(engine_schema::CostMode::Prepay));
-    assert_eq!(ability.cost.unwrap().amount, 100);
+    assert_eq!(ability.cost_mode(), Some(engine_schema::CostMode::Prepay));
+    assert_eq!(ability.cost().unwrap().amount, 100);
     let factory = &c.rules.entities[id(&c, RuleKind::Entity, "NAWEAP")];
     assert!(factory.abilities.iter().any(|a| a.0 == ability_id));
     let blueprint = &c.rules.entities[id(&c, RuleKind::Entity, "Blueprint_Building_Base")];
@@ -347,7 +347,7 @@ fn milestone_preset_is_available_only_if_authored_as_a_layer() {
 [Entity:NARADR]\nTags=BuildingTypes,Tech_Radar\n@Preset=ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK,RadarTag=Tech_Radar)\n\
 [Entity:NAWEAP]\nTags=BuildingTypes,Factory_War\nAbilities=NARADR_ProduceE2\n[Entity:HTNK]\n\
 [Ability:NARADR_ProduceE2]\nTriggerMode=Active\nQueueManager=NARADR_ProductionQueue\nChargeTime=1\nProduceEntity=E2\n\
-[QueueManager:NARADR_ProductionQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n";
+[QueueManager:NARADR_ProductionQueue]\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n";
     assert!(engine_schema::compile_ini("preview.ini", preset).is_err());
     assert_eq!(
         compile(FIXTURES[5].0, FIXTURES[5].1).rules.to_bytes(),
@@ -367,7 +367,7 @@ fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_field
     let shield = "StandardShield(300)";
     let milestone = "ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK)";
     let input = format!(
-        "[Tag:Factory_War]\n[Entity:E2]\n[Entity:Factory]\nTags=Factory_War\n[Entity:HTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n[QueueManager:HQ_ProductionQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n"
+        "[Tag:Factory_War]\n[Entity:E2]\n[Entity:Factory]\nTags=Factory_War\n[Entity:HTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n[QueueManager:HQ_ProductionQueue]\nCapacity=1\nExitOffsets=Offset(1,0)\n"
     );
     let compiled = compile_with_milestone("combined.ini", &input).unwrap();
     let entity = &compiled.rules.entities[id(&compiled, RuleKind::Entity, "HQ")];

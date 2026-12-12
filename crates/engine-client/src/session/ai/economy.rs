@@ -116,12 +116,7 @@ fn request(
         }
         return None;
     };
-    let scope = context
-        .rules
-        .queue_managers
-        .get(manager.0 as usize)?
-        .scope
-        .unwrap_or(Scope::Entity);
+    let scope = context.rules.queue_managers.get(manager.0 as usize)?.scope;
     for &unit in context.own() {
         if !work.spend() {
             return None;

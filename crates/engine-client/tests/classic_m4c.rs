@@ -40,7 +40,7 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
         .unwrap();
     assert_eq!(
         c.rules.queue_managers[manager.0 as usize].scope,
-        Some(Scope::House)
+        Scope::House
     );
     let find = |kind, name: &str| {
         c.symbols

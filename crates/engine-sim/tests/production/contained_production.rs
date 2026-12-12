@@ -78,7 +78,6 @@ Effect=Eff_SetModifier(Self,Self,BuildSpeed,0)
 Event=OnCounterChanged(ResumeSpeed)
 Effect=Eff_SetModifier(Self,Self,BuildSpeed,2)
 [QueueManager:Queue]
-Mode=SingleThread
 Capacity=2
 ExitOffsets=Offset(1,0),Offset(0,1)
 [Ability:Build]

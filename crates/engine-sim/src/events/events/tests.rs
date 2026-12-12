@@ -9,7 +9,7 @@ fn equal_timer_enqueues_choose_caster_independently_of_signal_names() {
         [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
         [Counter:Mark]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
         [Entity:Factory]\nAbilities=Build\nEvents=A,Y\n[Entity:Child]\n\
-        [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Queue]\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=5\n\
         ProduceEntity=Child\nCostMode=Prepay\nCost=Money(50)\n\
         [Event:A]\nEvent=OnCustomSignal(A)\nEffect=Eff_EnqueueAbility(Self,Build)\n\

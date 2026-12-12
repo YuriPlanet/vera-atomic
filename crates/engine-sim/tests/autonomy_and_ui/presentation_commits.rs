@@ -121,7 +121,7 @@ fn lethal_damage_and_death_hook_emit_once_at_their_actual_commits() {
 fn produced_cue_precedes_spawn_effect_destruction_and_is_not_replayed() {
     let ini = "[Entity:Factory]\nAbilities=Build\n[Entity:Child]\nEvents=Born\n\
         [Event:Born]\nEvent=OnSpawn\nEffect=Eff_DestroyEntity(Self)\n\
-        [QueueManager:Q]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Q]\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=1\nProduceEntity=Child\n";
     let c = compile_ini("presentation-produced.ini", ini).unwrap();
     let factory_type = c.symbols.template("Factory").unwrap();

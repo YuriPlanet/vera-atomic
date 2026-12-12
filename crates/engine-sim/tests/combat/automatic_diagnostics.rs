@@ -10,7 +10,7 @@ fn rules(step: &str) -> String {
     format!(
         "[Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Lab]\nAbilities=Research\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [SearchArea:Find]\nRadius=4\n\
 [Ability:Research]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=1\nCastSteps=Pick\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
 [CastStep:Pick]\nInput=Entity\n{step}"

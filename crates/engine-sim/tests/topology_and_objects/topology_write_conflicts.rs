@@ -252,7 +252,6 @@ Abilities=Build
 Events=Remember,MountEvent
 [Entity:Product]
 [QueueManager:Queue]
-Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0)
 [Ability:Build]

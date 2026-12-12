@@ -46,7 +46,7 @@ fn ejection_without_a_product_names_the_ability_and_field() {
         "production.ini",
         "\
         [Entity:Factory]\nAbilities=Build\n[Entity:Unit]\n\
-        [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Queue]\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\n\
         EjectEffect=Eff_DestroyEntity(Child)\n",
     )
@@ -151,7 +151,7 @@ fn cast_and_ejection_rejections_retain_the_named_effect() {
         ),
         (
             "QueueManager=Queue\nProduceEntity=Product\nChargeTime=1\nEjectEffect=Nested\n\
-            [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n[Entity:Product]\n",
+            [QueueManager:Queue]\nExitOffsets=Offset(1,0)\n[Entity:Product]\n",
             AbilityEffectSite::EjectEffect,
         ),
     ] {

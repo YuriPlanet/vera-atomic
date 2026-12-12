@@ -39,7 +39,7 @@ fn event_without_automatic_target_is_rejected_before_prepay() {
 [Entity:Caster]\nAbilities=Cast\nEvents=Start\n\
 [Event:Start]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Cast)\n\
 [SearchArea:Aim]\nRadius=2\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Cast]\nTriggerMode=Active\nSearchArea=Aim\nQueueManager=Q\nCostMode=Prepay\nCost=Money(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_DealDamage(Target,1)\n";
     let compiled = compile_ini("queue-target.ini", ini).unwrap();
@@ -79,7 +79,7 @@ fn invalid_authored_auto_search_is_still_rejected_with_ability_id() {
 [Event:Start]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Cast)\n\
 [Filter:Unsupported]\nAllowRelation=Neutral\n\
 [SearchArea:Aim]\nRadius=2\n[SearchArea:Find]\nRadius=2\nTargetFilter=Unsupported\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Cast]\nTriggerMode=Active\nSearchArea=Aim\nQueueManager=Q\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nAutoSearchArea=Find\nEffects=Eff_DealDamage(Target,1)\n";
     let compiled = compile_ini("invalid-auto.ini", ini).unwrap();

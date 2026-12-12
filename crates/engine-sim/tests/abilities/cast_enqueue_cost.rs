@@ -24,7 +24,6 @@ Initial={initial}
 Abilities=Cast,Build
 [Entity:Unit]
 [QueueManager:Q]
-Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0)
 [Ability:Build]

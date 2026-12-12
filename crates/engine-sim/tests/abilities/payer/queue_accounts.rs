@@ -11,7 +11,7 @@ fn shared_parallel_queue_wakes_only_credited_payer_and_preserves_hold() {
 [Counter:Money]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
 [Entity:Factory]\nAbilities=Build\nCounters=Money\n\
 [Entity:Unit]\n\
-[QueueManager:Q]\nScope=House\nMode=MultiThread_Parallel\nConcurrency=2\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=House\nConcurrency=2\nCapacity=2\nExitOffsets=Offset(1,0)\n\
 [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=4\nCostMode=DuringCharge\nCost=Money(40)\nProduceEntity=Unit\n";
     let compiled = compile_ini("shared-payer-queue.ini", ini).unwrap();
     let factory = compiled.symbols.template("Factory").unwrap();
@@ -142,7 +142,7 @@ fn shared_queue_cancels_when_original_entity_payer_dies_or_changes_owner() {
 [Entity:Factory]\nCounters=Money\nAbilities=Build\n\
 [Entity:Unit]\n\
 [Entity:Captor]\nAbilities=Capture\n\
-[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=House\nCapacity=2\nExitOffsets=Offset(1,0)\n\
 [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=50\nCostMode=Prepay\nCost=Money(30)\nProduceEntity=Unit\n\
 [Ability:Capture]\nTriggerMode=Active\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_TransferOwner(Target,CasterHouse)\n";
@@ -256,7 +256,7 @@ fn shared_queue_handover_keeps_the_living_original_entity_payer() {
 [SearchArea:HostArea]\nRadius=3\nMaxTargets=1\nIndexTag=HostTag\n\
 [Effect:Load]\nOp=Eff_EnterContainer(Self,Target)\n\
 [Event:EnterEvent]\nEvent=OnCounterChanged(Enter)\nEffect=Eff_SearchArea(Self,HostArea,Load)\n\
-[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=House\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=8\nCostMode=DuringCharge\nCost=Money(40)\nProduceEntity=Unit\n";
     let compiled = compile_ini("payer-handover.ini", ini).unwrap();
     let factory = compiled.symbols.template("Factory").unwrap();

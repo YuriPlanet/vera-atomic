@@ -338,7 +338,7 @@ impl Sim {
                     .queue_managers
                     .get(manager.0 as usize)
                     .ok_or(UiObservationError::InvalidReference)?;
-                if queue.scope.unwrap_or(Scope::Entity) == Scope::Entity {
+                if queue.scope == Scope::Entity {
                     managers.push(manager);
                 }
             } else if def

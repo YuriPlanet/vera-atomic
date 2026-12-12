@@ -22,10 +22,7 @@ fn presented_shift_batch_respects_upfront_cost_mode_and_counter_minimum() {
             ("Prepay", 20, 45, 2),
         ] {
             let rules = source
-                .replace(
-                    "Scope=House\nMode=SingleThread\nCapacity=2",
-                    "Mode=SingleThread\nCapacity=6",
-                )
+                .replace("Scope=House\nCapacity=2", "Capacity=6")
                 .replace("ChargeTime=30", "ChargeTime=300")
                 .replace("CostMode=Prepay", &format!("CostMode={mode}"));
             let rules = if scope == "Entity" {

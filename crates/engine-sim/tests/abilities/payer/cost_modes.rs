@@ -25,7 +25,7 @@ fn direct_and_queued_modes_pay_the_counter_scope_account() {
 [Counter:Done]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Entity:Actor]\nAbilities=Act\n{mounted}\
 [Entity:Unit]\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Act]\nTriggerMode=Active\nChargeTime=4\nCostMode={mode}\nCost=Money(30)\n{operation}"
                 );
                 let compiled = compile_ini("payer-matrix.ini", &ini).unwrap();
@@ -147,7 +147,7 @@ fn auto_queue_uses_the_original_house_or_entity_account_in_each_cost_mode() {
 [Entity:Factory]\nAbilities=Build\n{mount}\
 [Entity:Unit]\nEvents=Produced\n\
 [Event:Produced]\nEvent=OnProducedFromFactory\nEffect=Eff_AddCounter(CasterHouse,Done,1)\n\
-[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=House\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Build]\nTriggerMode=Auto\nStartCondition=Cond_CounterLT(OwnerHouse,Done,1)\nQueueManager=Q\nChargeTime=4\nCostMode={mode}\nCost=Money(30)\nProduceEntity=Unit\n"
             );
             let compiled = compile_ini("auto-payer.ini", &ini).unwrap();

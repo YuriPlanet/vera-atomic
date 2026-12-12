@@ -13,7 +13,7 @@ fn self_transform_newborn_can_spend_its_own_wallet_from_on_spawn() {
 [Entity:OldFactory]\nCounters=Wallet\nAbilities=Morph\n\
 [Entity:NewFactory]\nCounters=Wallet\nAbilities=Train\nEvents=AutoQueue\n\
 [Entity:Soldier]\n\
-[QueueManager:Queue]\nScope=House\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Queue]\nScope=House\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Morph]\nTriggerMode=Active\nChargeTime=1\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_TransformEntity(Self,NewFactory)\n\
 [Ability:Train]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=5\nCostMode=Prepay\nCost=Wallet(20)\nProduceEntity=Soldier\n\
 [Event:AutoQueue]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Train)\n";

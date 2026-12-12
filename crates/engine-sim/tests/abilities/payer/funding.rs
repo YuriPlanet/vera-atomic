@@ -25,7 +25,7 @@ fn credit_wakes_funding_but_does_not_release_manual_hold() {
 [Counter:Done]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Entity:Actor]\nAbilities=Act\n{mounted}\
 [Entity:Unit]\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Act]\nTriggerMode=Active\nChargeTime=4\nCostMode={mode}\nCost=Money(40)\n{operation}"
                 );
                 let compiled = compile_ini("held-payer.ini", &ini).unwrap();
@@ -152,7 +152,7 @@ fn same_frame_direct_and_queue_compete_on_the_resolved_account() {
 [Entity:Actor]\nCounters={mount}\nAbilities=Direct,Build\nEvents=Changed\n\
 [Entity:Unit]\n\
 [Event:Changed]\nEvent=OnCounterChanged(Money)\nEffect=Eff_AddCounter(Self,Changes,1)\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=2\nExitOffsets=Offset(1,0)\n\
 [Ability:Direct]\nTriggerMode=Active\nChargeTime=100\nCostMode=Prepay\nCost=Money(70)\nEffects=Eff_AddCounter(Self,Changes,1)\n\
 [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=100\nCostMode=Prepay\nCost=Money(70)\nProduceEntity=Unit\n"
             );
@@ -226,7 +226,7 @@ fn funded_unrelated_direct_and_queued_operations_do_not_block_each_other() {
 [Counter:Done]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Actor]\nAbilities=Direct,Build\n{mounted}\
 [Entity:Unit]\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=2\nExitOffsets=Offset(1,0)\n\
 [Ability:Direct]\nTriggerMode=Active\nChargeTime=100\nCostMode=Prepay\nCost=Money(60)\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
 [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=100\nCostMode=Prepay\nCost=Money(60)\nProduceEntity=Unit\n"
         );

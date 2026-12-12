@@ -32,7 +32,7 @@ use crate::operation_store::{
     OperationHandle, OperationStore, PayerAccount, QueueOperation, TriggerContext,
 };
 use crate::slot_deadline::SlotDeadlineHeap;
-use engine_schema::{AbilityCost, AbilityId, CostMode, QueueManagerId, QueueMode, TriggerMode};
+use engine_schema::{AbilityCost, AbilityId, CostMode, QueueManagerId, TriggerMode};
 use std::collections::VecDeque;
 
 /// Monotonic simulation-local identifier; IDs are never reused.
@@ -332,10 +332,7 @@ impl Sim {
             .queue_manager
             .unwrap();
         let manager = &self.rules.queue_managers[manager_id.0 as usize];
-        let concurrency = match manager.mode {
-            Some(QueueMode::MultiThreadParallel) => usize::from(manager.concurrency.unwrap_or(1)),
-            _ => 1,
-        };
+        let concurrency = usize::from(manager.concurrency);
         match lane.key {
             QueueKey::Entity(..) => {
                 let spatial = self.is_spatial(lane.factory);

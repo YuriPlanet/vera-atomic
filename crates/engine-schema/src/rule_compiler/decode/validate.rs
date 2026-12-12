@@ -68,11 +68,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for queue in &t.queue_managers {
-        if queue
-            .scope
-            .is_some_and(|scope| !matches!(scope, crate::Scope::Entity | crate::Scope::House))
-            || queue.concurrency.is_some_and(|n| !(1..=256).contains(&n))
-            || queue.capacity.is_some_and(|n| !(1..=256).contains(&n))
+        if !matches!(queue.scope, crate::Scope::Entity | crate::Scope::House)
+            || !(1..=queue.capacity).contains(&queue.concurrency)
+            || queue.capacity > 256
             || queue.exit_offsets.len() > 256
             || queue
                 .exit_offsets
@@ -94,15 +92,14 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     }
     for ability in &t.abilities {
         if !(1..=256).contains(&ability.burst)
-            || (ability.burst > 1 && ability.burst_delay == 0)
+            || ((ability.burst > 1) != (ability.burst_delay > 0))
             || ability.cooldown.is_some_and(|x| x < 0)
             || ability.charge_time.is_some_and(|x| x < 0)
         {
             return Err("invalid ability timing");
         }
-        if let Some(cost) = ability.cost
+        if let Some(cost) = ability.cost()
             && (cost.amount <= 0
-                || ability.cost_mode.is_none()
                 || !matches!(
                     t.counters[cost.counter.0 as usize].scope,
                     crate::Scope::Entity | crate::Scope::House

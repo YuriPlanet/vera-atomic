@@ -86,6 +86,7 @@ record!(EventDef {
 });
 record!(ConditionDef { op, all, any, not });
 record!(EffectDef { op, sequence, set });
+record!(AbilityPayment { mode, cost });
 record!(AbilityCost { counter, amount });
 record!(AbilityDef {
     trigger_mode,
@@ -98,8 +99,7 @@ record!(AbilityDef {
     cooldown,
     effects,
     charge_time,
-    cost_mode,
-    cost,
+    payment,
     cast_steps,
     queue_manager,
     produce_entity,
@@ -167,7 +167,6 @@ impl Encode for (i32, i32) {
     }
 }
 record!(QueueManagerDef {
-    mode,
     scope,
     concurrency,
     capacity,

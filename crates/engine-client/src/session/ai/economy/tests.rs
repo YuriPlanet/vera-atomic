@@ -26,7 +26,7 @@ fn rally_skips_non_factory_with_same_tag() {
 [Entity:Factory]\nTags=Selected\nAbilities=Build\n\
 [Entity:Depot]\n\
 [Entity:Product]\n\
-[QueueManager:Queue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[QueueManager:Queue]\nCapacity=1\nExitOffsets=Offset(1,0)\n\
 [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\nProduceEntity=Product\n";
     let compiled = compile_ini("rally.ini", rules).unwrap();
     let map = Arc::new(

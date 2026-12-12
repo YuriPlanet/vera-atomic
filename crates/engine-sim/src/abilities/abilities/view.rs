@@ -34,8 +34,8 @@ impl Sim {
         let cooldown_until = self.ability_cooldown_due(caster, ability);
         let def = &self.rules.abilities[ability.0 as usize];
         let upfront = crate::operation_store::OperationRecord::upfront_cost(
-            def.cost,
-            def.cost_mode.unwrap_or(CostMode::Prepay),
+            def.cost(),
+            def.cost_mode().unwrap_or(CostMode::Prepay),
         );
         let upfront_affordable = upfront.is_none_or(|cost| {
             self.operation_payment_allowed(self.resolve_ability_payer(caster, ability), cost)

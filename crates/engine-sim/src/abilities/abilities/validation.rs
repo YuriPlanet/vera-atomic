@@ -102,7 +102,7 @@ fn validate_cast_fields_for(
     {
         return Err("StartCondition requires a target unavailable at admission");
     }
-    if ability.cost.is_some_and(|cost| {
+    if ability.cost().is_some_and(|cost| {
         cost.amount <= 0
             || rules
                 .counters()

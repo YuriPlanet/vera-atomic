@@ -12,7 +12,7 @@ fn rules(search: &str) -> String {
 [Entity:Target]\nTags=Candidate\n\
 [Event:Start]\nEvent=OnSpawn\nEffect=Eff_EnqueueAbility(Self,Research)\n\
 [SearchArea:Find]\nRadius=5\nIndexTag=Candidate\n\
-[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\n\
+[QueueManager:Q]\nScope=Entity\nCapacity=1\n\
 [Ability:Research]\nQueueManager=Q\nChargeTime=2\nCastSteps=Pick\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
 [CastStep:Pick]\nInput=Entity\n{search}Effects=Eff_SetTag(Target,Chosen,true)\n"
     )

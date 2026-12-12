@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use engine_schema::{AbilityCost, CostMode, CounterId, IniLayer, QueueMode, compile_layers};
+use engine_schema::{AbilityCost, CostMode, CounterId, IniLayer, compile_layers};
 
 fn compile(text: &str) -> Result<engine_schema::RuleCompilation, Vec<engine_schema::Diagnostic>> {
     compile_layers(&[IniLayer {
@@ -15,27 +15,26 @@ const BASE: &str = "[Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=1000
 #[test]
 fn production_fields_are_typed_and_preserve_offset_order() {
     let input = format!(
-        "{BASE}\n[Ability:Build]\nCost=Money(100)\nCostMode=Prepay\nQueueManager=Factory\nProduceEntity=Tank\nChargeTime=12\n\n[Entity:Tank]\n\n[QueueManager:Factory]\nMode=SingleThread\nCapacity=256\nExitOffsets=Offset(1,0),Offset(0,-1)\n"
+        "{BASE}\n[Ability:Build]\nCost=Money(100)\nCostMode=Prepay\nQueueManager=Factory\nProduceEntity=Tank\nChargeTime=12\n\n[Entity:Tank]\n\n[QueueManager:Factory]\nCapacity=256\nExitOffsets=Offset(1,0),Offset(0,-1)\n"
     );
     let compiled = compile(&input).unwrap();
     let ability = &compiled.rules.abilities[compiled.symbols.ability("Build").unwrap().0 as usize];
     assert_eq!(
-        ability.cost,
+        ability.cost(),
         Some(AbilityCost {
             counter: CounterId(0),
             amount: 100
         })
     );
-    assert_eq!(ability.cost_mode, Some(CostMode::Prepay));
+    assert_eq!(ability.cost_mode(), Some(CostMode::Prepay));
     let queue = &compiled.rules.queue_managers[ability.queue_manager.unwrap().0 as usize];
-    assert_eq!(queue.mode, Some(QueueMode::SingleThread));
-    assert_eq!(queue.capacity, Some(256));
+    assert_eq!(queue.capacity, 256);
     assert_eq!(queue.exit_offsets, [(1, 0), (0, -1)]);
     assert_eq!(compiled.symbols.ability("missing"), None);
 
     let free = compile("[Ability:Free]\n[QueueManager:Default]\n").unwrap();
-    assert_eq!(free.rules.abilities[0].cost, None);
-    assert_eq!(free.rules.queue_managers[0].capacity, None);
+    assert_eq!(free.rules.abilities[0].cost(), None);
+    assert_eq!(free.rules.queue_managers[0].capacity, 1);
     assert!(free.rules.queue_managers[0].exit_offsets.is_empty());
 }
 

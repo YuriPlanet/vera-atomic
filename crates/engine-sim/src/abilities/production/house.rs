@@ -37,7 +37,7 @@ impl HouseFactories {
                     .get(ability.0 as usize)
                     .and_then(|def| def.queue_manager)
                     .and_then(|id| rules.queue_managers.get(id.0 as usize))
-                    .is_some_and(|m| m.scope == Some(Scope::House))
+                    .is_some_and(|m| m.scope == Scope::House)
             })
             .collect();
         abilities.sort_unstable();
@@ -256,7 +256,7 @@ impl Sim {
         let mut managers: Vec<_> = abilities
             .iter()
             .filter_map(|id| self.rules.abilities.get(id.0 as usize)?.queue_manager)
-            .filter(|id| self.rules.queue_managers[id.0 as usize].scope == Some(Scope::House))
+            .filter(|id| self.rules.queue_managers[id.0 as usize].scope == Scope::House)
             .collect();
         managers.sort_unstable();
         managers.dedup();
@@ -311,7 +311,7 @@ mod tests {
         let compiled = compile_ini(
             "house-members.ini",
             "[Entity:FactoryA]\nAbilities=A\n[Entity:FactoryB]\nAbilities=B\n\
-             [QueueManager:Q]\nScope=House\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+             [QueueManager:Q]\nScope=House\nExitOffsets=Offset(1,0)\n\
              [Entity:Child]\n[Ability:A]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=1\nProduceEntity=Child\n\
              [Ability:B]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=1\nProduceEntity=Child\n",
         ).unwrap();

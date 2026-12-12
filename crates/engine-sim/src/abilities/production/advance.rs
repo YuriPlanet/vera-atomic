@@ -71,12 +71,7 @@ impl Sim {
                     .collect(),
                 QueueKey::House(_, manager) => {
                     let def = &self.rules.queue_managers[manager.0 as usize];
-                    let concurrency = match def.mode {
-                        Some(QueueMode::MultiThreadParallel) => {
-                            usize::from(def.concurrency.unwrap_or(1))
-                        }
-                        _ => 1,
-                    };
+                    let concurrency = usize::from(def.concurrency);
                     self.house_assignments(&lane, concurrency)
                 }
             };
@@ -108,7 +103,7 @@ impl Sim {
                 || !def.cast_steps.is_empty()
                 || !def.effects.is_empty()
                 || def.cooldown.is_some()
-                || def.cost_mode == Some(CostMode::PayOnCast)
+                || def.cost_mode() == Some(CostMode::PayOnCast)
                 || def
                     .produce_entity
                     .and_then(|id| self.rules.templates()[id.0 as usize].locomotor)
@@ -286,7 +281,7 @@ mod tests {
             [Counter:Produced]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
             [Entity:Factory]\nAbilities=Build\n[Entity:Child]\nEvents=Notice\n\
             [Event:Notice]\nEvent=OnProducedFromFactory\nEffect=Eff_AddCounter(OwnerHouse,Produced,1)\n\
-            [QueueManager:Q]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+            [QueueManager:Q]\nExitOffsets=Offset(1,0)\n\
             [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=1\nProduceEntity=Child\n\
             EjectEffect=Eff_AddCounter(OwnerHouse,Ejected,1)\n";
         let c = compile_ini("eject-notice.ini", ini).unwrap();

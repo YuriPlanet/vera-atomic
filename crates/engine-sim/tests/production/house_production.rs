@@ -15,11 +15,11 @@ struct Case {
     money: CounterId,
     manager: QueueManagerId,
 }
-fn setup(mode: &str, concurrency: &str) -> Case {
+fn setup(concurrency: &str) -> Case {
     let ini = format!(
         "[Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
         [Entity:Factory]\nAbilities=Build\n[Entity:Child]\n\
-        [QueueManager:Queue]\nScope=House\nMode={mode}\n{concurrency}\nCapacity=4\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Queue]\nScope=House\n{concurrency}\nCapacity=4\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=4\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n"
     );
     let c = compile_ini("house-production.ini", &ini).unwrap();
@@ -71,7 +71,7 @@ fn setup(mode: &str, concurrency: &str) -> Case {
 
 #[test]
 fn house_orders_remain_queryable_and_cancellable_after_last_factory_loss() {
-    let mut c = setup("SingleThread", "");
+    let mut c = setup("");
     c.sim.step(&[spawn(c.factory, 0, 2, 2)]).unwrap();
     let factory = c.sim.entities().next().unwrap();
     c.sim
@@ -156,7 +156,7 @@ fn production_admission_observes_each_factory_condition_without_mutating_state()
     let ini = "[Counter:Gate]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
         [Counter:Money]\nScope=House\nMin=0\nMax=10\nInitial=10\n\
         [Entity:Factory]\nAbilities=Build\nCounters=Gate\n[Entity:Child]\n\
-        [QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Q]\nScope=House\nCapacity=1\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nStartCondition=Cond_CounterGTE(Self,Gate,1)\n\
         QueueManager=Q\nChargeTime=100\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n";
     let compiled = compile_ini("per-factory-admission.ini", ini).unwrap();
@@ -301,11 +301,8 @@ fn balance(case: &Case, house: u32) -> i64 {
 
 #[test]
 fn lost_primary_uses_a_live_house_factory_and_preserves_escrow() {
-    for (mode, concurrency) in [
-        ("SingleThread", ""),
-        ("MultiThread_Parallel", "Concurrency=2"),
-    ] {
-        let mut c = setup(mode, concurrency);
+    for concurrency in ["", "Concurrency=2"] {
+        let mut c = setup(concurrency);
         c.sim
             .step(&[
                 spawn(c.factory, 0, 2, 2),
@@ -339,7 +336,7 @@ fn lost_primary_uses_a_live_house_factory_and_preserves_escrow() {
 
 #[test]
 fn no_factory_pauses_without_polling_then_resumes_when_one_appears() {
-    let mut c = setup("SingleThread", "");
+    let mut c = setup("");
     c.sim.step(&[spawn(c.factory, 0, 2, 2)]).unwrap();
     let factory = c.sim.entities().next().unwrap();
     c.sim.step(&[request(c.ability, factory)]).unwrap();
@@ -369,7 +366,7 @@ fn parallel_orders_use_their_own_factory_speed_and_resume_independently() {
         [Entity:FastFactory]\nAbilities=BuildA\nCounters=Speed\nEvents=Accelerate\n\
         [Entity:SlowFactory]\nAbilities=BuildB\n[Entity:UnitA]\n[Entity:UnitB]\n\
         [Event:Accelerate]\nEvent=OnCounterChanged(Speed)\nEffect=Eff_SetModifier(Self,Self,BuildSpeed,2)\n\
-        [QueueManager:Q]\nScope=House\nMode=MultiThread_Parallel\nConcurrency=2\nCapacity=4\nExitOffsets=Offset(1,0)\n\
+        [QueueManager:Q]\nScope=House\nConcurrency=2\nCapacity=4\nExitOffsets=Offset(1,0)\n\
         [Ability:BuildA]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=10\nProduceEntity=UnitA\n\
         [Ability:BuildB]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=10\nProduceEntity=UnitB\n";
     let c = compile_ini("house-speeds.ini", ini).unwrap();
