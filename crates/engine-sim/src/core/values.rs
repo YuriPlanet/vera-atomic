@@ -86,7 +86,7 @@ pub(crate) fn value_supported_in_area(
     let mut count = 0usize;
     for op in &definition.ops {
         let operands = match *op {
-            ValueOp::Integer(_) | ValueOp::Constant(_) => 0,
+            ValueOp::Integer(_) | ValueOp::Constant(_) | ValueOp::HealAmount => 0,
             ValueOp::Hp(actor) | ValueOp::MaxHp(actor)
                 if entity_actor(actor) && actor_ok(actor) =>
             {
@@ -376,6 +376,12 @@ impl Sim {
                     let dy = (i128::from(a.y.to_bits()) - i128::from(b.y.to_bits())).unsigned_abs();
                     let squared = (dx * dx).saturating_add(dy * dy);
                     squared.isqrt() as i128
+                }
+                ValueOp::HealAmount => {
+                    let Some(Bucket::PostHeal(amount)) = event.bucket else {
+                        return None;
+                    };
+                    integer_bits(amount)
                 }
                 ValueOp::AreaDistance => i128::from(area_distance?),
                 ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final | ValueOp::ArmorFactor(_) => {

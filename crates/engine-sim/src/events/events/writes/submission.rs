@@ -355,7 +355,15 @@ impl Sim {
                 let SlotTarget::Entity(target) = write.target else {
                     unreachable!("heal target must be an entity");
                 };
-                self.commit_heal(target, amount);
+                if let Some(next) = self.commit_heal(
+                    target,
+                    amount,
+                    event.entity().or(event.source),
+                    event.depth + 1,
+                    event.sequence_parent,
+                ) {
+                    queue.push(next);
+                }
             }
             Write::Damage(warhead, damage) => {
                 let SlotTarget::Entity(target) = write.target else {

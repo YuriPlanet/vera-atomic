@@ -254,6 +254,7 @@ impl Sim {
             Bucket::MotionTimeout => EventKind::MotionTimeout,
             Bucket::Contact => EventKind::Contact,
             Bucket::CellContact => EventKind::CellContact,
+            Bucket::PostHeal(_) => EventKind::PostHeal,
             Bucket::OwnerChanged(_) => EventKind::OwnerChanged,
             Bucket::CellEntered => EventKind::CellEntered,
             Bucket::Fire => EventKind::Fire,

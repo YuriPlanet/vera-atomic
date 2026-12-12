@@ -80,6 +80,7 @@ impl Decode for EventOp {
             39 => Ok(Self::HouseDefeated),
             40 => Ok(Self::HouseTagLost(Decode::decode(r)?)),
             32 => Ok(Self::PreFatalDamage),
+            50 => Ok(Self::PostHeal),
             33 => Ok(Self::PostTakeDamage),
             36 => Ok(Self::PostDealDamage),
             34 => Ok(Self::Death),
@@ -317,6 +318,7 @@ impl Decode for ValueOp {
             16 => Ok(Self::Floor),
             17 => Ok(Self::IfGte),
             18 => Ok(Self::Integer(Decode::decode(r)?)),
+            20 => Ok(Self::HealAmount),
             19 => Ok(Self::AreaDistance),
             _ => Err("invalid ValueOp discriminant"),
         }

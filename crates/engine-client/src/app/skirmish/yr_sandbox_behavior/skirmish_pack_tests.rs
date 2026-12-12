@@ -769,9 +769,11 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
             .unwrap();
         assert!(def.death_duration_for(Some(he_warhead)).is_some(), "{inf}");
     }
-    assert!(!visuals.has_state_tints());
+    assert!(visuals.has_state_tints());
     assert_eq!(
         visuals.emitters(symbols.template("GTNK").unwrap().0).len(),
         1
     );
 }
+
+mod mechanics;

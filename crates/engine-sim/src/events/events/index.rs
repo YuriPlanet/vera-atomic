@@ -27,6 +27,7 @@ pub(crate) enum Bucket {
     TilePulse(EventId),
     StatusPulse,
     StatusExpired(engine_schema::StatusId),
+    PostHeal(i64),
     Damage(Phase),
     OwnerChanged(Option<(HouseId, HouseId)>),
 }
@@ -51,6 +52,7 @@ impl Buckets {
 
     pub(super) fn get(&self, bucket: Bucket) -> &[usize] {
         let bucket = match bucket {
+            Bucket::PostHeal(_) => Bucket::PostHeal(0),
             Bucket::OwnerChanged(_) => Bucket::OwnerChanged(None),
             other => other,
         };
@@ -123,6 +125,7 @@ impl EventRules {
                 EventKind::PreArmorDamage => Bucket::Damage(Phase::PreArmor),
                 EventKind::PreTakeDamage => Bucket::Damage(Phase::PreTake),
                 EventKind::PreFatalDamage => Bucket::Damage(Phase::PreFatal),
+                EventKind::PostHeal => Bucket::PostHeal(0),
                 EventKind::PostTakeDamage => Bucket::Damage(Phase::PostTake),
                 EventKind::PostDealDamage => Bucket::Damage(Phase::PostDeal),
                 EventKind::Death => Bucket::Damage(Phase::Death),

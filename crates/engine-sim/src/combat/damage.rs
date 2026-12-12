@@ -155,16 +155,31 @@ impl Sim {
         (old > 0).then(|| amount.min(i128::from(max) - i128::from(old)))
     }
 
-    pub(crate) fn commit_heal(&mut self, target: SlotHandle, amount: i128) {
-        if self.is_alive_slot(target)
-            && let Some(&old) = self.entities.health.get(target.slot)
-        {
-            self.entities
-                .health
-                .insert(target.slot, (i128::from(old) + amount) as i64);
-        }
+    pub(crate) fn commit_heal(
+        &mut self,
+        target: SlotHandle,
+        amount: i128,
+        source: Option<SlotHandle>,
+        depth: u8,
+        sequence_parent: Option<usize>,
+    ) -> Option<Event> {
+        let actual = i64::try_from(self.heal_candidate(target, amount)?)
+            .ok()
+            .filter(|&n| n > 0)?;
+        let old = *self.entities.health.get(target.slot)?;
+        self.entities.health.insert(target.slot, old + actual);
+        let source = source.filter(|&h| self.is_alive_slot(h));
+        Some(Event {
+            bucket: Some(Bucket::PostHeal(actual)),
+            subject: SlotTarget::Entity(target),
+            source,
+            caster_house: source.and_then(|h| self.owner_slot(h)),
+            target: Some(target),
+            target_cell: None,
+            depth,
+            sequence_parent,
+        })
     }
-
     pub(crate) fn resolve_damage<const TRACE: bool>(
         &mut self,
         frame_derived: &mut usize,
@@ -203,8 +218,17 @@ impl Sim {
         };
         if hit.damage < 0 {
             let amount = -i128::from(hit.damage);
-            if let Some(healing) = self.heal_candidate(hit.target, amount).filter(|&v| v > 0) {
-                self.commit_heal(hit.target, healing);
+            if let Some(event) = self.commit_heal(
+                hit.target,
+                amount,
+                hit.source,
+                hit.depth,
+                hit.sequence_parent,
+            ) {
+                self.drain_chain::<TRACE>(event, &[], frame_derived, fused, &mut chain);
+                if let Some(id) = chain.token {
+                    self.damage.chains[id] = chain.status;
+                }
             }
             return;
         }

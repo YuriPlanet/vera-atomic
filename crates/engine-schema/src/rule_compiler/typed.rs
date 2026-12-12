@@ -250,6 +250,7 @@ pub enum EventOp {
     PreTakeDamage,
     PreArmorDamage,
     PreFatalDamage,
+    PostHeal,
     PostTakeDamage,
     PostDealDamage,
     Death,
@@ -424,6 +425,7 @@ pub enum ValueOp {
     Counter(ActorSelector, CounterId),
     Distance(ActorSelector, ActorSelector),
     /// Distance from the current area search origin to its selected target.
+    HealAmount,
     AreaDistance,
     Raw,
     Absorbed,

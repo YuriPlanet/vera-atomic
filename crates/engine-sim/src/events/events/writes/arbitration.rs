@@ -557,6 +557,7 @@ impl Sim {
                         continue;
                     };
                     *amount = healing;
+                    budget.reserve(merged.rule)?;
                 }
                 Write::SetDamage(_) => continue,
                 Write::Damage(_, damage) => {

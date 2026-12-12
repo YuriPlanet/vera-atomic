@@ -152,7 +152,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
         }
-        assert!(!config.has_state_tints(), "{theater}");
+        assert!(config.has_state_tints(), "{theater}");
         for name in [
             "HTNK", "NACNST", "GAWEAP", "NAWEAP", "GTNK", "FV", "HTK", "GAPOWR", "NARADR",
         ] {

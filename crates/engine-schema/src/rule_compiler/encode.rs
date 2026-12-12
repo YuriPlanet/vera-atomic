@@ -224,6 +224,7 @@ impl Encode for EventOp {
             Self::HouseDefeated => variant!(out, 39),
             Self::HouseTagLost(tag) => variant!(out, 40, tag),
             Self::PreFatalDamage => variant!(out, 32),
+            Self::PostHeal => variant!(out, 50),
             Self::PostTakeDamage => variant!(out, 33),
             Self::PostDealDamage => variant!(out, 36),
             Self::Death => variant!(out, 34),
@@ -379,6 +380,7 @@ impl Encode for ValueOp {
             Self::Floor => variant!(out, 16),
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
+            Self::HealAmount => variant!(out, 20),
             Self::AreaDistance => variant!(out, 19),
         }
     }

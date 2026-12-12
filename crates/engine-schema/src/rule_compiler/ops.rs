@@ -66,6 +66,7 @@ impl Parse for EventOp {
             ("OnPreTakeDamage", []) => Self::PreTakeDamage,
             ("OnPreArmorDamage", []) => Self::PreArmorDamage,
             ("OnPreFatalDamage", []) => Self::PreFatalDamage,
+            ("OnPostHeal", []) => Self::PostHeal,
             ("OnPostTakeDamage", []) => Self::PostTakeDamage,
             ("OnPostDealDamage", []) => Self::PostDealDamage,
             ("OnDeath", []) => Self::Death,
