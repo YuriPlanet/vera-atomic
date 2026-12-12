@@ -4,7 +4,6 @@
 use super::*;
 use crate::app::cncnet::{MatchConfig, map::MapParts, pack::Pack};
 use engine_map::retail::LoadedMap;
-use engine_schema::Scope;
 use engine_sim::{InitialScene, ScopeTarget};
 
 fn checked_spawn_count(current: usize, additional: usize) -> io::Result<usize> {
@@ -108,13 +107,9 @@ impl ScenarioSession {
             }
             starts.push(cell);
         }
-        let money = pack
-            .compiled
-            .symbols
-            .counter(&pack.money)
-            .ok_or_else(|| io::Error::other("unknown MoneyCounter"))?;
+        let money = pack.money_counter()?;
         let def = &pack.compiled.rules.counters()[money.0 as usize];
-        if def.scope != Scope::House || !(def.min..=def.max).contains(&i64::from(config.credits)) {
+        if !(def.min..=def.max).contains(&i64::from(config.credits)) {
             return Err(
                 io::Error::other("MoneyCounter must be House scoped and accept Credits").into(),
             );
@@ -202,16 +197,7 @@ impl ScenarioSession {
                 return Err(io::Error::other("not enough free starting cells").into());
             }
             for (name, cell) in names.into_iter().zip(candidates) {
-                let template =
-                    pack.compiled.symbols.template(name).ok_or_else(|| {
-                        io::Error::other(format!("unknown starting template {name}"))
-                    })?;
-                let definition = &pack.compiled.rules.templates()[template.0 as usize];
-                if !definition.footprint.is_empty() && definition.footprint.as_slice() != [(0, 0)] {
-                    return Err(
-                        io::Error::other("starting unit must occupy at most one cell").into(),
-                    );
-                }
+                let template = pack.starting_template(name)?;
                 occupied.insert(cell);
                 setup.push(Command::Spawn {
                     template,

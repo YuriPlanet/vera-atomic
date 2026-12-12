@@ -38,7 +38,6 @@ impl Sim {
                 request.house,
                 request.ability,
                 request.target_cell,
-                request.trigger,
             ) {
                 Ok(Some(plan)) => Some(plan),
                 Ok(None) => return CastStepResult::WaitingExit,
@@ -301,7 +300,6 @@ impl Sim {
                     child,
                     request.house,
                     request.ability,
-                    request.trigger.weapon().is_none(),
                 ),
                 frame_derived,
                 frame_fused,

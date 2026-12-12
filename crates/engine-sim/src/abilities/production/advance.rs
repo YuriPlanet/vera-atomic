@@ -149,7 +149,7 @@ impl Sim {
             }
             return;
         }
-        if !notice.factory_notice {
+        if !self.rules.abilities[notice.ability.0 as usize].uses_exits() {
             return;
         }
         let event = Event {
@@ -248,7 +248,6 @@ mod tests {
             payer: HouseId(0),
             ability,
             eject_pending: true,
-            factory_notice: true,
         };
         let mut derived = MAX_FRAME_DERIVED_EVENTS;
         let mut fused = false;

@@ -125,7 +125,6 @@ impl Sim {
     pub(super) fn finish_motion_plan(
         &mut self,
         entity: SlotHandle,
-        placement: CellLease,
         previous_fraction: i64,
         action: MotionAction,
         residual: (i64, i128, Option<u128>),
@@ -146,26 +145,19 @@ impl Sim {
                 }),
             _ => 0,
         };
-        if placement.surface.0 == 0
-            && matches!(
-                self.movement.units.get(entity.slot).unwrap().path,
-                route::Route::Flat(_)
-            )
-        {
-            self.plan_residual(
-                entity,
-                action,
-                self.entities.positions[i],
-                residual.0,
-                residual.1,
-                (
-                    residual.2,
-                    contact_exhausted,
-                    0,
-                    1_i64 << 32,
-                    remaining_turn,
-                ),
-            );
-        }
+        self.plan_residual(
+            entity,
+            action,
+            self.entities.positions[i],
+            residual.0,
+            residual.1,
+            (
+                residual.2,
+                contact_exhausted,
+                0,
+                1_i64 << 32,
+                remaining_turn,
+            ),
+        );
     }
 }

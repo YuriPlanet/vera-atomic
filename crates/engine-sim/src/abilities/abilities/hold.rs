@@ -41,7 +41,7 @@ impl Sim {
             if !self.is_spatial(caster) || self.targeted_ability_disabled(caster, record.ability) {
                 0
             } else {
-                self.combined_modifier(caster, record.charge_modifier())
+                self.ability_charge_rate(caster, record.ability)
             };
         if held {
             self.remove_cast_ready(operation);

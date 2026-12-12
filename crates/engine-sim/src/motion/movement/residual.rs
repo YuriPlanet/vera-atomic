@@ -20,6 +20,7 @@ impl Sim {
             u16,
         ),
     ) {
+        let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
         if let MotionAction::Travel {
             position,
             facing,
@@ -49,7 +50,12 @@ impl Sim {
                 let terrain = self
                     .map
                     .as_ref()
-                    .and_then(|map| map.cell(progress.cell))
+                    .and_then(|map| {
+                        map.surface_cell(engine_map::SurfaceNode {
+                            cell: progress.cell,
+                            surface,
+                        })
+                    })
                     .map_or(0, |cell| {
                         locomotor.speed_by_land[usize::from(cell.land_type)]
                     });
@@ -107,7 +113,7 @@ impl Sim {
                 facing,
                 arrived,
                 CellLease {
-                    surface: engine_map::SurfaceId(0),
+                    surface,
                     cell: progress.cell,
                     slot: SubSlot::Whole,
                 },
@@ -124,7 +130,7 @@ impl Sim {
                 facing,
                 arrived,
                 CellLease {
-                    surface: engine_map::SurfaceId(0),
+                    surface,
                     cell: to,
                     slot: self.movement.anchors[entity.slot as usize]
                         .as_ref()
@@ -155,7 +161,16 @@ impl Sim {
         let Some(to) = arc_chain::next_step(unit, path_skip, first_lease) else {
             return;
         };
-        let ground = engine_map::SurfaceId(0);
+        let ground = first_lease.surface;
+        let node = |cell| engine_map::SurfaceNode {
+            surface: ground,
+            cell,
+        };
+        if surface != ground
+            || (!matches!(unit.path, route::Route::Flat(_)) && kinematics::is_straight(from, to))
+        {
+            return;
+        }
         if !self.path_cross_playable(
             entity,
             engine_map::SurfaceNode {
@@ -188,12 +203,13 @@ impl Sim {
         let terrain_speed = self
             .map
             .as_ref()
-            .and_then(|map| map.cell(at.cell_floor()))
+            .and_then(|map| map.surface_cell(node(at.cell_floor())))
             .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
             .copied()
             .unwrap_or(0);
         let map = self.map.as_ref().expect("moving entity has map");
-        let slope_factor = kinematics::slope_factor(map, locomotor, from, to);
+        let slope_factor =
+            kinematics::slope_factor_node(map, locomotor, first_lease.node(), node(to));
         let next_base = i128::from(kinematics::terrain_speed(
             prop_speed,
             terrain_speed,
@@ -212,9 +228,9 @@ impl Sim {
         let budget = turn_left;
         let access = self.ground_access(entity);
         let next_lease = if shared {
-            let Some(lease) = self.movement.reservations.select_lease(
+            let Some(lease) = self.movement.reservations.select_lease_node(
                 &self.movement.occupancy,
-                to,
+                next,
                 access,
                 entity,
                 Some(first_lease.slot),
@@ -224,7 +240,7 @@ impl Sim {
             lease
         } else {
             CellLease {
-                surface: engine_map::SurfaceId(0),
+                surface,
                 cell: to,
                 slot: SubSlot::Whole,
             }
@@ -276,14 +292,7 @@ impl Sim {
             return;
         };
         let map = self.map.as_ref().expect("moving entity has map");
-        let allows = |cell| {
-            crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
-                && map.cell(cell).is_some_and(|terrain| {
-                    terrain.allows_surface(locomotor.surfaces.0)
-                        && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
-                })
-        };
-        if !allows(from) {
+        if !self.ground_node_compatible(entity, first_lease.node()) {
             return;
         }
         let geometry = step_core::prepare_geometry(
@@ -448,15 +457,7 @@ impl Sim {
                 crossed,
             }
         } else {
-            if !straight::open_cross_configured(
-                map,
-                from,
-                to,
-                locomotor.surfaces.0,
-                &locomotor.speed_by_land,
-                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
-                |_| false,
-            ) {
+            if !handoff::edge_open(self, map, first_lease.node(), next, locomotor) {
                 return;
             }
             if self.rules.pathfinding.corner_mode == engine_schema::CornerMode::Strict
@@ -467,11 +468,10 @@ impl Sim {
                     CellCoord { x: from.x, y: to.y },
                     CellCoord { x: to.x, y: from.y },
                 ] {
-                    if !allows(side)
-                        || self
-                            .movement
-                            .reservations
-                            .occupied(&self.movement.occupancy, side)
+                    if self
+                        .movement
+                        .reservations
+                        .occupied_node(&self.movement.occupancy, node(side))
                     {
                         return;
                     }
@@ -481,7 +481,7 @@ impl Sim {
                 && self
                     .movement
                     .reservations
-                    .occupied(&self.movement.occupancy, to)
+                    .occupied_node(&self.movement.occupancy, next)
             {
                 return;
             }

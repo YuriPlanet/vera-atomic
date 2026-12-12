@@ -279,6 +279,9 @@ impl VisualDef {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualDef {
+    /// Offset in 1/256 cells from the producer and handoff duration in ticks.
+    pub(crate) factory_exit: Option<[i32; 3]>,
+    pub(crate) dock_motion: Option<[i32; 3]>,
     pub(crate) y_sort: i32,
     pub template_id: u32,
     pub template_name: String,

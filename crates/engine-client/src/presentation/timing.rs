@@ -12,7 +12,7 @@ use engine_render_proto::{Entity, Handle, RenderFramePacket};
 use super::can_interpolate;
 use crate::sprite::SpriteScene;
 
-pub const RATES: [u32; 4] = [15, 20, 30, 60];
+pub const RATES: [u32; 6] = [10, 12, 15, 20, 30, 60];
 pub const REDRAW_INTERVAL: Duration = Duration::from_millis(16);
 
 pub fn tick_interval(tps: u32) -> Option<Duration> {

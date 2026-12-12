@@ -576,7 +576,45 @@ pub(super) fn compile(
         1,
         i32::from(i16::MAX),
     )? as i16;
+    let motion = |fields: &mut Fields, key: &str| {
+        fields
+            .remove(key)
+            .map(|(at, text)| {
+                let [x, y, ticks] = array(source, section, at, key, &text)?;
+                if layer_name.is_some()
+                    || x.unsigned_abs() > 8192
+                    || y.unsigned_abs() > 8192
+                    || !(1..=255).contains(&ticks)
+                {
+                    return Err(error(
+                        source,
+                        section,
+                        at,
+                        format!("{key} requires primary offsets within ±8192 and 1..255 ticks"),
+                    ));
+                }
+                Ok([x, y, ticks])
+            })
+            .transpose()
+    };
+    let factory_exit = motion(fields, "FactoryExit")?;
+    let dock_motion = motion(fields, "DockMotion")?;
+    if dock_motion.is_some_and(|[_, _, ticks]| {
+        rules.templates()[index]
+            .route_cycle
+            .as_ref()
+            .is_none_or(|cycle| cycle.unload_ticks <= ticks as u64)
+    }) {
+        return Err(error(
+            source,
+            section,
+            line,
+            "DockMotion requires a longer RouteCycle.UnloadTicks",
+        ));
+    }
     let visual = VisualDef {
+        factory_exit,
+        dock_motion,
         y_sort: 0,
         template_id: template.0,
         template_name: name.into(),
@@ -712,6 +750,14 @@ pub(super) fn compile(
             }
         };
         let state = super::super::building::compile(fields, source, section, line, rules, symbols)?;
+        if state.unloading.is_some() && primary.is_none_or(|p| p.factory_exit.is_none()) {
+            return Err(error(
+                source,
+                section,
+                line,
+                "When.Unloading requires FactoryExit on the primary visual",
+            ));
+        }
         super::super::building::check_limit(source, section, line, result.layers[index].len() + 1)?;
         let layer = VisualLayer {
             name: layer_name

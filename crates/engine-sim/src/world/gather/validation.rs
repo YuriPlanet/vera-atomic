@@ -61,12 +61,16 @@ pub(super) fn validate(
         let resources =
             match &cycle.source {
                 engine_schema::RouteCycleSource::TileResources(resources) => {
-                    !resources.is_empty()
+                    cycle.valid_service()
+                        && !resources.is_empty()
                         && resources.len() <= 16
                         && resources.len() == cycle.counters.len()
-                        && resources
-                            .iter()
-                            .all(|id| rules.tile_resources.get(id.0 as usize).is_some())
+                        && resources.iter().all(|id| {
+                            rules
+                                .tile_resources
+                                .get(id.0 as usize)
+                                .is_some_and(|r| cycle.load_ticks == 0 || r.pulse.is_some())
+                        })
                 }
                 engine_schema::RouteCycleSource::EntityFilter { filter, signal } => {
                     let source_filter = costs.get_mut(filter.0 as usize).is_some_and(|cost| {

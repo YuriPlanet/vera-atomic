@@ -29,6 +29,7 @@ fn resolve(
         CursorKind::Select if !picked => State::Default,
         CursorKind::Select => State::Select,
         CursorKind::Move => State::Move,
+        CursorKind::Gather if picked => State::Enter,
         CursorKind::Gather => State::Gather,
         CursorKind::Blocked => match tool {
             Some(TacticalAbility::Deploy) => State::NoDeploy,
@@ -116,6 +117,11 @@ mod tests {
     }
     #[test]
     fn active_target_precedes_tools_and_empty_ground_is_not_selection() {
+        assert_eq!(resolve(CursorKind::Gather, true, None, None), State::Enter);
+        assert_eq!(
+            resolve(CursorKind::Gather, false, None, None),
+            State::Gather
+        );
         for cursor in [State::Capture, State::Enter, State::Repair] {
             assert_eq!(
                 resolve(

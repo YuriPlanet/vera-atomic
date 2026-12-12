@@ -303,7 +303,7 @@ impl Sim {
         direction: Option<(i64, i64)>,
         excluded: &[SlotHandle],
     ) -> bool {
-        if self.rules.pathfinding.scatter_chain_depth == 0 || blocked.surface.0 != 0 {
+        if self.rules.pathfinding.scatter_chain_depth == 0 {
             return false;
         }
         let mut pending = Vec::new();
@@ -358,7 +358,7 @@ impl Sim {
                     ..from
                 };
                 if forbidden.binary_search(&to.cell).is_ok()
-                    || self.movement.occupancy.is_footprint(to.cell)
+                    || self.movement.occupancy.is_footprint_node(to)
                     || !self.yield_step_open(&map, actor, from, to, &locomotor, true)
                     || !self.scatter_passage_open(actor, from, to)
                 {
@@ -583,13 +583,32 @@ impl Sim {
             if !matches {
                 continue;
             }
+            use crate::effects::{ResolvedEffect, resolve_event};
             let mut pending = vec![EffectScan::Operations(rule.effects.iter())];
+            let mut leaves = 0;
+            let mut damage = None;
             while let Some(frame) = pending.last_mut() {
                 let Some(effect) = frame.next() else {
                     pending.pop();
                     continue;
                 };
+                let effect = match resolve_event(&self.rules, effect, budget)? {
+                    ResolvedEffect::Leaf(op) => op,
+                    ResolvedEffect::Set(id) => {
+                        pending.push(EffectScan::References(
+                            self.rules.effects[id.0 as usize].set.iter(),
+                        ));
+                        continue;
+                    }
+                    ResolvedEffect::Sequence(id) => {
+                        pending.push(EffectScan::References(
+                            self.rules.effects[id.0 as usize].sequence.iter(),
+                        ));
+                        continue;
+                    }
+                };
                 *budget = budget.checked_sub(1).ok_or(())?;
+                leaves += 1;
                 match effect {
                     Effect::DestroyEntity(ActorSelector::Target) => return Ok(true),
                     Effect::ApplyImpulse {
@@ -603,24 +622,16 @@ impl Sim {
                         ValueInput::Integer(amount),
                         None,
                         None,
-                    ) if single_contact_rule
-                        && rule.effects.len() == 1
-                        && rule.effects.first() == Some(&effect)
-                        && self
-                            .simple_contact_damage_is_lethal(mover, target, amount, budget)? =>
-                    {
-                        return Ok(true);
-                    }
-                    Effect::Ref(id) => {
-                        let Some(definition) = self.rules.effects.get(id.0 as usize) else {
-                            continue;
-                        };
-                        pending.push(EffectScan::References(definition.set.iter()));
-                        pending.push(EffectScan::References(definition.sequence.iter()));
-                        pending.push(EffectScan::Operations(definition.op.as_slice().iter()));
-                    }
+                    ) => damage = Some(amount),
                     _ => {}
                 }
+            }
+            // Only an isolated leaf has no sibling writes that could change the prediction.
+            if single_contact_rule
+                && leaves == 1
+                && let Some(amount) = damage
+            {
+                return self.simple_contact_damage_is_lethal(mover, target, amount, budget);
             }
         }
         Ok(false)
@@ -661,7 +672,6 @@ impl Sim {
                     || unit.surface_paused()
                     || unit.arc().is_some()
                     || step.via_link
-                    || placement.surface.0 != 0
                     || step.node.surface != placement.surface
                 {
                     continue;

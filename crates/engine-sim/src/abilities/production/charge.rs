@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::operation_charge::InstallmentResult;
-use engine_schema::ModifierKind;
 
 impl Sim {
     pub(crate) fn wake_production_operations(
@@ -47,7 +46,7 @@ impl Sim {
                     .iter()
                     .find(|(index, _)| lane.orders[*index] == order)
                     .map_or(0, |(_, factory)| {
-                        self.combined_modifier(*factory, ModifierKind::BuildSpeed)
+                        self.ability_charge_rate(*factory, record.ability)
                     });
                 let record = self.operation_store.record_mut(order);
                 record.waiting_for_funds = false;

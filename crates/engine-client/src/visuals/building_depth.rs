@@ -110,6 +110,8 @@ impl BuildingDepth {
     }
 
     pub(super) fn at(self, shape: &DepthShape, x: i32, y: i32) -> f32 {
-        (self.seed + shape.sample(x - self.origin[0], y - self.origin[1])) as f32
+        // The mask orders faces against other objects. Cropped attachments
+        // and forward corners must still clear the ground at their own row.
+        (self.seed + shape.sample(x - self.origin[0], y - self.origin[1])).max(y + 1) as f32
     }
 }

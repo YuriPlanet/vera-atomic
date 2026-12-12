@@ -33,6 +33,80 @@ fn placement(frame: u64, id: u64, template: u32) -> Cue {
 }
 
 #[test]
+fn factory_handoff_uses_visible_birth_once_and_expires() {
+    let compiled = compile_ini("rules", "[Entity:B]\n[Entity:A]\n").unwrap();
+    let text = "[Visual:B]\nFactoryExit=256,128,6\nKind=SHP\nImage=b.shp\nPalette=a.pal\n\
+    [Layer:B:Door]\nKind=SHP\nImage=d.shp\nPalette=a.pal\nWhen.Unloading=yes\nRole=ReplaceBody\n\
+    [Layer:B:Crane]\nKind=SHP\nImage=c.shp\nPalette=a.pal\nIdle.Frames=3\nIdle.Ticks=4\nIdle.TicksByRate=3,4,4,4,5,7\nPlayback=Once\n";
+    let compile =
+        |text: &str| VisualConfig::compile("visual", text, &compiled.rules, &compiled.symbols);
+    for invalid in [
+        text.replace("128,6", "128,0"),
+        text.replace("When.Unloading=yes", "When.Unloading=bad"),
+        text.replace("5,7", "5,0"),
+        text.replace("FactoryExit=256,128,6", ""),
+    ] {
+        assert!(compile(&invalid).is_err());
+    }
+    let config = compile(text).unwrap();
+    let id = compiled.symbols.template("B").unwrap().0;
+    let a = compiled.symbols.template("A").unwrap().0;
+    let producer = entity(1, id, 0, 0);
+    let product = entity(2, a, 3 << 32, 1 << 32);
+    let mut slots = Slots::default();
+    slots.rate = Some(crate::presentation::timing::RATES.len() - 1);
+    let cue = Cue {
+        frame: 5,
+        sequence: 0,
+        kind: CueKind::UnitProduced {
+            entity: product.handle,
+            template: a,
+            factory: producer.handle,
+            pose: Pose {
+                position: Point {
+                    x: product.x,
+                    y: product.y,
+                    z: 0,
+                },
+                layer: Layer::Ground,
+                surface_id: 0,
+            },
+        },
+    };
+    let layers = config.layers(id);
+    let door = layers
+        .iter()
+        .position(|layer| layer.name == "Door")
+        .unwrap();
+    let crane = layers
+        .iter()
+        .position(|layer| layer.name == "Crane")
+        .unwrap();
+    for now in [4, 5, 5, 8, 11, 18, 100] {
+        let frame = packet(now, &[producer, product]);
+        slots.begin();
+        slots.observe_cues(Some(&config), &frame, std::slice::from_ref(&cue));
+        let selected = slots.select(layers, &producer, None, now, None, None);
+        assert_eq!(selected.replacement, (5..11).contains(&now).then_some(door));
+        let pose = slots.exit_pose(&product, now);
+        assert_eq!(
+            pose.map(|unit| unit.x),
+            match now {
+                5 => Some(1 << 32),
+                8 => Some(2 << 32),
+                _ => None,
+            }
+        );
+        let Some(VisualPose::Idle { elapsed_frames }) = selected.poses[crane] else {
+            panic!()
+        };
+        assert_eq!(elapsed_frames, ((now - 4) / 7).min(2) * 4);
+        slots.finish();
+    }
+    assert_eq!(product.x, 3 << 32);
+}
+
+#[test]
 fn blueprint_event_starts_only_its_observed_handle_once() {
     let compiled = compile_ini("rules", "[Entity:A]\n[Entity:B]\n").unwrap();
     let config =
@@ -203,8 +277,15 @@ fn blueprint_event_requires_a_single_valid_once_then_hide_trigger() {
     }
 }
 
-#[test]
-fn skirmish_pack_blueprint_placement_starts_its_buildup() {
+fn placed_building(
+    name: &str,
+    yard: &str,
+    side: u32,
+) -> (
+    crate::session::SessionHost,
+    VisualConfig,
+    engine_sim::EntityId,
+) {
     use crate::session::SessionHost;
     use engine_map::{CellCoord, StaticMap, TerrainCell};
     use engine_math::SimFixed;
@@ -216,8 +297,8 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
     let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
     let text = crate::visuals::VisualConfig::read(pack.join("visuals.ini")).unwrap();
     let config = VisualConfig::compile("pack", &text, &compiled.rules, &compiled.symbols).unwrap();
-    let yard = compiled.symbols.template("GACNST").unwrap();
-    let building = compiled.symbols.template("GAPOWR").unwrap();
+    let yard = compiled.symbols.template(yard).unwrap();
+    let building = compiled.symbols.template(name).unwrap();
     let ability = compiled.symbols.ability("PlaceBuilding").unwrap();
     let cell = TerrainCell {
         height: 0,
@@ -248,16 +329,8 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
             position: at(0, 0),
         },
     ];
-    let mut host = SessionHost::new(
-        map,
-        compiled,
-        vec![HouseSetup {
-            side: 0,
-            alliance: 0,
-        }],
-        setup,
-    )
-    .unwrap();
+    let mut host =
+        SessionHost::new(map, compiled, vec![HouseSetup { side, alliance: 0 }], setup).unwrap();
     host.enable_presentation();
     let blueprint = host
         .sim()
@@ -283,6 +356,84 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
         target: AbilityTarget::Cell(CellCoord { x: 10, y: 5 }),
     }])
     .unwrap();
+    (host, config, blueprint)
+}
+
+#[test]
+fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
+    use engine_sim::{Command, ScopeTarget};
+    for (name, yard, side, truck, counter, amount) in [
+        ("GAREFN", "GACNST", 0, "CMIN", "ChronoOre", 20),
+        ("NAREFN", "NACNST", 1, "HARV", "WarOre", 40),
+    ] {
+        let (mut host, config, depot) = placed_building(name, yard, side);
+        for _ in 0..80 {
+            host.step(&[]).unwrap();
+        }
+        let worker = host
+            .sim()
+            .entities()
+            .find(|&id| host.sim().template(id) == host.symbols().template(truck))
+            .unwrap();
+        let target = ScopeTarget::Entity(worker);
+        let counter = host.symbols().counter(counter).unwrap();
+        host.step(&[Command::AddCounter {
+            target,
+            counter,
+            delta: amount,
+        }])
+        .unwrap();
+        let mut slots = Slots::default();
+        let mut elapsed = Vec::new();
+        for _ in 0..180 {
+            host.step(&[]).unwrap();
+            let frame = host.snapshot();
+            slots.begin();
+            slots.index_deliveries(Some(&host), &frame, Some(&config));
+            let age = host.sim().route_service_ticks(worker);
+            let unloading = age.is_some_and(|t| t >= 10);
+            for id in [worker, depot] {
+                let actor = frame
+                    .entities
+                    .iter()
+                    .find(|a| a.handle == Handle(id.to_wire()))
+                    .unwrap();
+                let layers = config.layers(actor.template_id);
+                assert!(config.has_stateful_layers(actor.template_id));
+                let view = slots.select(layers, actor, Some(&host), frame.frame, None, None);
+                if id == worker {
+                    assert_eq!(view.replacement.is_some(), unloading);
+                    if let Some(age) = age {
+                        let shifted = slots.exit_pose(actor, frame.frame).unwrap();
+                        assert_eq!(shifted.x, actor.x - ((age.min(10) as i64) << 32) / 10);
+                        assert_eq!(shifted.facing, 0);
+                    }
+                } else {
+                    let pose = |name: &str| {
+                        view.poses[layers.iter().position(|l| l.name == name).unwrap()]
+                    };
+                    assert!(pose("Lights").is_some());
+                    assert_eq!(pose("Unload").is_some(), unloading);
+                    if let Some(VisualPose::Idle { elapsed_frames }) = pose("Unload") {
+                        elapsed.push(elapsed_frames);
+                    }
+                }
+            }
+            slots.finish();
+            if age.is_none() && !elapsed.is_empty() {
+                break;
+            }
+        }
+        // The last image remains visible through the settlement tick.
+        assert_eq!(elapsed, (0..19).chain([18]).collect::<Vec<_>>());
+        assert_eq!(host.sim().counter(target, counter), Some(0));
+    }
+}
+
+#[test]
+fn skirmish_pack_blueprint_placement_starts_its_buildup() {
+    let (host, config, blueprint) = placed_building("GAPOWR", "GACNST", 0);
+    let building = host.sim().template(blueprint).unwrap();
     let frame = host.snapshot();
     assert!(frame.transient_fx.cues.iter().any(|cue| matches!(cue.kind, CueKind::BlueprintPlaced { entity, template, .. } if entity == Handle(blueprint.to_wire()) && template == building.0)));
     let entity = frame

@@ -71,15 +71,17 @@ Arc.Frames=4  ; 逻辑帧
 
 ## YR-Core 遭遇战预设
 
+`YRDrive` 显式指定 `BrakeFloor=0.3`。修改减速距离与制动下限可以独立调节接近终点的过程，不改变 `TurnRate` 和格内弧半径。
+
 从[完整入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini)开始改包。[库入口](../../crates/engine-client/scenarios/skirmish-pack/yr-core/library.ini)定义预设和裸键，[宿主入口](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)组装实际规则。主仓保留两者的明文。分发时可把库或运行规则单独打包。
 
 | 从哪里开始 | 作者写法与约束 |
 | --- | --- |
 | [基地车](../../crates/engine-client/scenarios/skirmish-pack/rules/yards.ini)和[步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) | `YRTransform` 使用 `Transform.Into`，格偏移 `Transform.X` / `Transform.Y` 缺省为零。展开与收起独立给出目标和偏移，保留生命比例。 |
-| [建造与训练](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | `YRBuild` 和 `YRTrain` 分别以 `Build.*` 和 `Train.*` 声明产物、队列、价格、帧数。训练额外向集结点移动。`YRGrant` 用于免费赠车。科技前置及按钮顺序由宿主指定。 |
+| [建造与训练](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | `YRBuild` 和 `YRTrain` 分别以 `Build.*` 和 `Train.*` 声明产物、队列、价格、帧数。两者均绑定 `ChargeModifier=BuildSpeed` 和 `ProductPlacement=Exit`。训练额外向集结点移动。`YRGrant` 用于免费赠车。科技前置及按钮顺序由宿主指定。 |
 | [建造厂](../../crates/engine-client/scenarios/skirmish-pack/yr-core/yards.ini)和[建筑](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini) | `YRYard` 生成独立建筑与防御队列。`YRFactory` 生成训练队列和出口。同名队列通过 `Ensure=yes` 复用，几何冲突会报错。`YRPlant` 计算受损发电量，产线用 `@Preset=YRLowPower()` 绑定[低电降速](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)。 |
 | [建筑实例](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)和[防御实例](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini) | `YRRefinery` 绑定并发起赠车技能，`YRRadar` 落地后提供雷达标签。`YRDefense` 与 `YRPoweredDefense` 区分耗电。`YRWall` 是可建造蓝图，`YRMapWall` 只提供地图围墙的几何与耐久。 |
-| [采矿与油井](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) | `YRMiner` 生成两种载荷计数器、采集与卸货事件，并配置往返路线。`YROil` 将 `Oil.Award`、`Oil.Income`、`Oil.Period` 分别用于首次占领奖励、周期收入和间隔。 |
+| [采矿与油井](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) | `YRMiner` 用 `Miner.Capacity` 设置矿石与宝石共用的容量，另由 `RouteCycle.MixResources=yes` 允许续采其他矿种。默认每 19 帧采一份，续采 6 格，停靠 29 帧。用 `Miner.LoadTicks`、`Miner.ContinueRadius`、`Miner.UnloadTicks` 修改。入口相对偏移由 `Miner.DockX` 和 `Miner.DockY` 指定，默认分别为 4 和 1。`YROil` 将 `Oil.Award`、`Oil.Income`、`Oil.Period` 分别用于首次占领奖励、周期收入和间隔。 |
 | [共享晋升](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) | `YRRank` 以 `Rank.Counter` 指定经验计数器，缺省 3 / 6 次合格击杀晋升。军衔标签及状态由[宿主](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)公开。 |
 | [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) | 通过视觉入口单独装配，支持步兵、工程师、部署、载具、建筑与战机。见[视觉配置](06-visuals-audio-ui.md)。 |
 | [移动器](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini) | `YRDrive` 提供紧弯和速度、转向裸键。`YRCannon` 用 `Calc` 将偏移和重力按每格 256 单位换算，仍由原生运动器求解。`Cannon.TimeScale`、`Cannon.Lead`、`Cannon.Pivot` 和 `Cannon.TerrainStep` 缺省为 0.70、1、0 和 4。转轴用 lepton，陡坎用地形级。裸键、显式调用和原语的等价示例见[测试原稿](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |

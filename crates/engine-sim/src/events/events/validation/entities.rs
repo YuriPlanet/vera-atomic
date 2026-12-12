@@ -108,45 +108,18 @@ pub(super) fn problem(
             Some(_) => return Some(Field("Locomotor.Mode is not executable")),
         }
     }
-    for (ability, _) in crate::weapons::weapon_abilities(rules, entity) {
+    for (ability, def) in crate::weapons::weapon_abilities(rules, entity) {
+        use crate::abilities_domain::validation::ValidationContext;
         if let Err(field) = abilities::validate_weapon_cast_fields(rules, ability, has_map) {
             return Some(Ability(ability, field));
         }
-        if rules
-            .abilities
-            .get(ability.0 as usize)
-            .is_some_and(|def| def.queue_manager.is_some())
-            && let Err(field) = production::validate_queue_fields_after_cast(
-                rules,
-                ability,
-                crate::abilities_domain::validation::ValidationContext::Weapon,
-            )
-        {
+        let result = if def.queue_manager.is_some() {
+            production::validate_queue_fields_after_cast(rules, ability, ValidationContext::Weapon)
+        } else {
+            production::validate_ability_birth_for(rules, ability, ValidationContext::Weapon)
+        };
+        if let Err(field) = result {
             return Some(Ability(ability, field));
-        }
-        if rules
-            .abilities
-            .get(ability.0 as usize)
-            .is_some_and(|def| def.queue_manager.is_none())
-            && let Err(field) = production::validate_ability_birth_for(
-                rules,
-                ability,
-                crate::abilities_domain::validation::ValidationContext::Weapon,
-            )
-        {
-            return Some(Ability(ability, field));
-        }
-        if let Some(problem) = super::super::eject::problem(rules, event_rules, ability, effects) {
-            return Some(super::typed_enqueue_reason(
-                rules,
-                has_map,
-                problem,
-                RuntimeUnsupportedReason::AbilityEffect(
-                    ability,
-                    AbilityEffectSite::EjectEffect,
-                    problem,
-                ),
-            ));
         }
         if let Some((site, problem)) = super::super::cast::weapon_cast_effect_problem(
             rules,
@@ -161,20 +134,6 @@ pub(super) fn problem(
                 problem,
                 RuntimeUnsupportedReason::AbilityEffect(ability, site, problem),
             ));
-        }
-        if rules
-            .abilities
-            .get(ability.0 as usize)
-            .and_then(|def| def.cost())
-            .is_some_and(|cost| {
-                rules
-                    .counters()
-                    .get(cost.counter.0 as usize)
-                    .is_some_and(|counter| counter.scope == Scope::Entity)
-                    && !entity.counters.contains(&cost.counter)
-            })
-        {
-            return Some(Ability(ability, "Cost Entity counter is not mounted"));
         }
     }
     if !super::super::weapons::supported(rules, entity, has_map) {
@@ -213,6 +172,18 @@ pub(super) fn problem(
         }) {
             return Some(Ability(ability, "Cost Entity counter is not mounted"));
         }
+        if let Some(problem) = super::super::eject::problem(rules, event_rules, ability, effects) {
+            return Some(super::typed_enqueue_reason(
+                rules,
+                has_map,
+                problem,
+                RuntimeUnsupportedReason::AbilityEffect(
+                    ability,
+                    AbilityEffectSite::EjectEffect,
+                    problem,
+                ),
+            ));
+        }
         if def.search_area.is_some() && !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
             continue;
         }
@@ -231,49 +202,12 @@ pub(super) fn problem(
             if let Err(field) = production::validate_ability(rules, ability, has_map) {
                 return Some(Ability(ability, field));
             }
-            if let Some(problem) =
-                super::super::eject::problem(rules, event_rules, ability, effects)
-            {
-                return Some(super::typed_enqueue_reason(
-                    rules,
-                    has_map,
-                    problem,
-                    RuntimeUnsupportedReason::AbilityEffect(
-                        ability,
-                        AbilityEffectSite::EjectEffect,
-                        problem,
-                    ),
-                ));
-            }
-            if def.produce_entity.is_some()
-                && entity.locomotor.is_some()
-                && locomotor.is_none_or(|l| !movement::is_ground_mode(l.mode))
-            {
-                return Some(Ability(
-                    ability,
-                    "factory Locomotor.Mode (requires ground movement)",
-                ));
-            }
         } else {
             if let Err(field) = abilities::validate_active_ability(rules, ability, has_map) {
                 return Some(Ability(ability, field));
             }
             if let Err(field) = production::validate_ability_birth(rules, ability) {
                 return Some(Ability(ability, field));
-            }
-            if let Some(problem) =
-                super::super::eject::problem(rules, event_rules, ability, effects)
-            {
-                return Some(super::typed_enqueue_reason(
-                    rules,
-                    has_map,
-                    problem,
-                    RuntimeUnsupportedReason::AbilityEffect(
-                        ability,
-                        AbilityEffectSite::EjectEffect,
-                        problem,
-                    ),
-                ));
             }
         }
         if let Some((site, problem)) =

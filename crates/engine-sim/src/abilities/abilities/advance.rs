@@ -434,7 +434,6 @@ impl Sim {
             caster: session.caster,
             house: operation.initiator_house,
             ability: operation.ability,
-            trigger: operation.trigger,
             had_prior_weapon_effect: session.weapon_effectful,
             stage: session.stage,
             target,

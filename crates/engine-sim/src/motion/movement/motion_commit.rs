@@ -315,7 +315,7 @@ impl Sim {
                 if from != to {
                     let old = anchor.placement.expect("ground lease");
                     let next = CellLease {
-                        surface: engine_map::SurfaceId(0),
+                        surface: old.surface,
                         cell: to,
                         slot: old.slot,
                     };
@@ -510,9 +510,11 @@ impl Sim {
                     } else {
                         unit.path.pop_front();
                         unit.set_straight(
-                            unit.path
-                                .front()
-                                .is_some_and(|next| kinematics::is_straight(to, *next)),
+                            matches!(unit.path, route::Route::Flat(_))
+                                && unit
+                                    .path
+                                    .front()
+                                    .is_some_and(|next| kinematics::is_straight(to, *next)),
                         );
                     }
                     unit.retries = 0;

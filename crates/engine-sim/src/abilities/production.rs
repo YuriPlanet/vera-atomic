@@ -80,7 +80,6 @@ pub(crate) struct ProducedNotice {
     payer: HouseId,
     ability: AbilityId,
     eject_pending: bool,
-    factory_notice: bool,
 }
 impl ProducedNotice {
     pub(crate) fn new(
@@ -88,7 +87,6 @@ impl ProducedNotice {
         child: SlotHandle,
         payer: HouseId,
         ability: AbilityId,
-        factory_notice: bool,
     ) -> Self {
         Self {
             factory,
@@ -96,7 +94,6 @@ impl ProducedNotice {
             payer,
             ability,
             eject_pending: true,
-            factory_notice,
         }
     }
 }
@@ -202,7 +199,6 @@ impl Production {
             h.u32(notice.ability.0);
             h.u32(notice.payer.0);
             h.u8(notice.eject_pending as u8);
-            h.u8(notice.factory_notice as u8);
         } else {
             h.u8(0);
         }
@@ -350,7 +346,7 @@ impl Sim {
             let rate = if record.held || record.waiting_for_funds {
                 0
             } else {
-                self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
+                self.ability_charge_rate(factory, record.ability)
             };
             let record = self.operation_store.record_mut(order);
             let queue = record.queue.as_mut().expect("queued operation");

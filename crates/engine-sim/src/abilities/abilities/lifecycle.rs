@@ -148,8 +148,7 @@ impl Sim {
         // A zero-charge first shot settles only with its effect transaction.
         // Charged or queued operations retain their ordinary prepayment timing.
         let defer_upfront = def.instant_burst();
-        let rate =
-            self.combined_modifier(trigger.shooter, engine_schema::ModifierKind::RechargeSpeed);
+        let rate = self.ability_charge_rate(trigger.shooter, ability);
         let operation = self.create_operation(
             ability,
             house,
@@ -329,8 +328,7 @@ impl Sim {
         let duration = self.rules.abilities[record.ability.0 as usize]
             .charge_time
             .unwrap_or(0) as u64;
-        let modifier = record.charge_modifier();
-        let rate = self.combined_modifier(caster, modifier);
+        let rate = self.ability_charge_rate(caster, record.ability);
         let current = self.operation_store.record_mut(operation);
         current.next_shot_due = None;
         current.paid = if defer_upfront {

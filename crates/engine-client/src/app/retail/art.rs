@@ -54,6 +54,7 @@ pub(super) fn decode_terrain_with_radar(
     let mut tiles = Vec::with_capacity(materials.len());
     let mut radar = Vec::with_capacity(materials.len());
     let mut remaining = MAX_TERRAIN_PIXELS;
+    let mut families = Vec::new();
     for group in materials.chunk_by(|left, right| left.tile_index == right.tile_index) {
         let first = group[0];
         let name = visuals
@@ -81,38 +82,67 @@ pub(super) fn decode_terrain_with_radar(
                 .get(index)
                 .and_then(Option::as_ref)
                 .ok_or_else(|| at_cell(&name, cell.coord, format!("missing subtile {index}")))?;
-            let pixels = image.pixel_width as usize * image.pixel_height as usize;
             remaining = remaining
-                .checked_sub(pixels)
+                .checked_sub(image.pixels.len())
                 .ok_or_else(|| at_cell(&name, cell.coord, "terrain image budget exhausted"))?;
-            let rgba = tmp
-                .tile_to_rgba(index, &palette)
-                .map_err(|error| at_cell(&name, cell.coord, error.to_string()))?;
-            // Without an authored Z plane, use a flat diamond whose depth
-            // advances with the projected screen row. Preserve real zeroes.
-            let depth = if image.has_z_data {
-                image.depth.clone()
-            } else {
-                (0..image.pixel_height)
-                    .flat_map(|row| {
-                        let raw = (30_i64 - i64::from(image.offset_y) - i64::from(row))
-                            .clamp(0, 255) as u8;
-                        std::iter::repeat_n(raw, image.pixel_width as usize)
-                    })
-                    .collect()
-            };
+            let (tile, colors) = material(&tmp, &palette, &name, cell)?;
             indices.insert((cell.tile_index, cell.subtile), tiles.len() as u32);
-            radar.push([image.radar_left, image.radar_right]);
-            tiles.push(TileImage {
-                indices: water_indices(image.terrain_type, &image.pixels),
-                ramp: cell.ramp,
-                width: image.pixel_width,
-                height: image.pixel_height,
-                offset_x: image.offset_x,
-                offset_y: image.offset_y,
-                rgba,
-                depth,
-            });
+            radar.push(colors);
+            tiles.push(tile);
+        }
+        if !tmp.tiles.iter().flatten().any(|tile| tile.has_damaged_data) {
+            families.push((name, group, [tmp.template_width, tmp.template_height]));
+        }
+    }
+
+    // Reserve every required image first. Optional variants may never displace
+    // a pristine tile or change its terrain, elevation or ramp classification.
+    let mut variants = BTreeMap::new();
+    for (name, group, dimensions) in families {
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            continue;
+        };
+        let requested: Vec<_> = group.iter().map(|cell| usize::from(cell.subtile)).collect();
+        let mut starts = Vec::new();
+        for suffix in 'a'..='z' {
+            let sibling = format!("{stem}{suffix}.{ext}");
+            let Ok(Some(bytes)) = sources.read(&sibling, MAX_TMP_BYTES) else {
+                break;
+            };
+            let Ok(tmp) =
+                TmpFile::from_bytes_subtiles(&bytes, &requested, remaining.min(MAX_TMP_PIXELS))
+            else {
+                break;
+            };
+            if [tmp.template_width, tmp.template_height] != dimensions
+                || (tmp.tile_width, tmp.tile_height) != (60, 30)
+                || group.iter().any(|cell| {
+                    let base = &tiles[indices[&(cell.tile_index, cell.subtile)] as usize];
+                    tmp.tiles
+                        .get(usize::from(cell.subtile))
+                        .and_then(Option::as_ref)
+                        .is_none_or(|image| {
+                            image.has_damaged_data
+                                || image.pixel_width != base.width
+                                || image.pixel_height != base.height
+                                || image.offset_x != base.offset_x
+                                || image.offset_y != base.offset_y
+                                || (image.terrain_type == 9) == base.indices.is_empty()
+                        })
+                })
+            {
+                break;
+            }
+            starts.push(tiles.len() as u32);
+            for &cell in group {
+                let (tile, colors) = material(&tmp, &palette, &sibling, cell)?;
+                remaining -= tile.rgba.len() / 4;
+                radar.push(colors);
+                tiles.push(tile);
+            }
+        }
+        if !starts.is_empty() {
+            variants.insert(group[0].tile_index, (dimensions[0], starts));
         }
     }
 
@@ -127,7 +157,21 @@ pub(super) fn decode_terrain_with_radar(
                 .binary_search_by_key(&coord, |cell| cell.coord)
                 .map_err(|_| at_cell(&palette_name, coord, "map cell has no visual descriptor"))?;
             let cell = &visuals.cells[index];
-            Ok(indices[&(cell.tile_index, cell.subtile)])
+            let base = indices[&(cell.tile_index, cell.subtile)];
+            if let Some((width, starts)) = variants.get(&cell.tile_index) {
+                let choice = variant(
+                    coord,
+                    cell.subtile,
+                    *width,
+                    cell.tile_index,
+                    starts.len() + 1,
+                );
+                if choice > 0 {
+                    let first = indices.range((cell.tile_index, 0)..).next().unwrap().1;
+                    return Ok(starts[choice - 1] + (base - first));
+                }
+            }
+            Ok(base)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let colors = palette
@@ -145,9 +189,72 @@ pub(super) fn decode_terrain_with_radar(
     ))
 }
 
+fn material(
+    tmp: &TmpFile,
+    palette: &Palette,
+    name: &str,
+    cell: &engine_map::retail::TerrainVisualCell,
+) -> Result<(TileImage, [[u8; 3]; 2]), MapError> {
+    let index = usize::from(cell.subtile);
+    let image = tmp.tiles[index].as_ref().expect("checked subtile");
+
+    let rgba = tmp
+        .tile_to_rgba(index, palette)
+        .map_err(|error| at_cell(name, cell.coord, error.to_string()))?;
+    // Without an authored Z plane, use a flat diamond whose depth
+    // advances with the projected screen row. Preserve real zeroes.
+    let depth = if image.has_z_data {
+        image.depth.clone()
+    } else {
+        (0..image.pixel_height)
+            .flat_map(|row| {
+                let raw = (30_i64 - i64::from(image.offset_y) - i64::from(row)).clamp(0, 255) as u8;
+                std::iter::repeat_n(raw, image.pixel_width as usize)
+            })
+            .collect()
+    };
+
+    Ok((
+        TileImage {
+            indices: water_indices(image.terrain_type, &image.pixels),
+            ramp: cell.ramp,
+            width: image.pixel_width,
+            height: image.pixel_height,
+            offset_x: image.offset_x,
+            offset_y: image.offset_y,
+            rgba,
+            depth,
+        },
+        [image.radar_left, image.radar_right],
+    ))
+}
+
+fn variant(coord: CellCoord, subtile: u8, width: u32, tile: u32, count: usize) -> usize {
+    // All parts of one multi-cell template use the same origin. Avoid consuming
+    // simulation RNG or depending on traversal order, viewport and frame time.
+    let sub = u32::from(subtile);
+    let x = (coord.x as u32).wrapping_sub(sub % width);
+    let y = (coord.y as u32).wrapping_sub(sub / width);
+    let mut z =
+        ((u64::from(x) << 32) | u64::from(y)) ^ u64::from(tile).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((z ^ (z >> 31)) % count as u64) as usize
+}
+
 #[cfg(test)]
 mod tests {
-    use super::water_indices;
+    use super::*;
+    #[test]
+    fn same_template_uses_one_variant_and_neighbours_vary() {
+        let mut seen = [false; 6];
+        for x in -40..40 {
+            let choice = variant(CellCoord { x, y: -2 }, 0, 3, 12, 6);
+            seen[choice] = true;
+            assert_eq!(choice, variant(CellCoord { x: x + 2, y: -1 }, 5, 3, 12, 6));
+        }
+        assert!(seen.into_iter().all(|v| v));
+    }
 
     #[test]
     fn only_water_headers_retain_cycling_indices() {

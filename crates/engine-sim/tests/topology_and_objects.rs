@@ -5,6 +5,7 @@
 mod suite {
     mod air_topology;
     mod blueprint_place_at;
+    mod blueprint_surface;
     mod eject_effects;
     mod initial_scene;
     mod ownership_topology;

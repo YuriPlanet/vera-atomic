@@ -135,3 +135,135 @@ fn selection_conditions_without_search_require_a_compatible_first_input() {
             RuntimeUnsupportedReason::Ability(id, field) if id == ability && field.contains("SelectCondition"))), "{error:?}");
     }
 }
+
+#[test]
+fn queued_birth_resolves_by_explicit_placement_not_by_trigger() {
+    for (placement, x) in [("Target", 3), ("Exit", 1)] {
+        let input = format!(
+            "[Entity:Maker]\nAbilities=Place\n[Entity:Product]\n\
+        [QueueManager:Q]\nExitOffsets=Offset(1,0)\n\
+        [Ability:Place]\nTriggerMode=Active\nQueueManager=Q\nProduceEntity=Product\nProductPlacement={placement}\nCastSteps=Point\n\
+        [CastStep:Point]\nInput=Cell\n"
+        );
+        let c = compile_ini("placement.ini", &input).unwrap();
+        let house = HouseId(0);
+        let mut sim = Sim::try_new_on_map(
+            c.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(),
+        )
+        .unwrap();
+        sim.step(&[Command::Spawn {
+            house,
+            template: c.symbols.template("Maker").unwrap(),
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }])
+        .unwrap();
+        let caster = sim.entities().next().unwrap();
+        sim.step(&[Command::RequestAbility {
+            house,
+            caster,
+            ability: c.symbols.ability("Place").unwrap(),
+        }])
+        .unwrap();
+        for _ in 0..5 {
+            if !sim.cast_sessions(caster).is_empty() {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        let cast = sim.cast_sessions(caster)[0].id;
+        sim.step(&[Command::SelectAbilityTarget {
+            house,
+            caster,
+            cast,
+            target: engine_sim::AbilityTarget::Cell(CellCoord { x: 3, y: 0 }),
+        }])
+        .unwrap();
+        for _ in 0..3 {
+            sim.step(&[]).unwrap();
+        }
+        let product = sim.entities().find(|&e| e != caster).unwrap();
+        assert_eq!(
+            sim.position(product).unwrap().cell_floor(),
+            CellCoord { x, y: 0 }
+        );
+    }
+}
+
+#[test]
+fn charge_channels_are_independent_of_queue_ownership() {
+    for queued in [true, false] {
+        for (channel, finished) in [("RechargeSpeed", false), ("BuildSpeed", true)] {
+            let binding = if queued { "QueueManager=Q" } else { "" };
+            let ini = format!(
+                "[Tag:Done]\n[Status:Frozen]\nModifiers=RechargeSpeed(0)\n[Entity:Maker]\nStatuses=Frozen\nAbilities=Build\n\
+            [QueueManager:Q]\n[Ability:Build]\nTriggerMode=Active\n{binding}\nChargeModifier={channel}\nChargeTime=2\nEffects=Eff_SetTag(Self,Done,yes)\n"
+            );
+            let c = compile_ini("charge.ini", &ini).unwrap();
+            let house = HouseId(0);
+            let mut sim = Sim::try_new_on_map(
+                c.rules,
+                vec![HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                }],
+                map(),
+            )
+            .unwrap();
+            sim.step(&[Command::Spawn {
+                house,
+                template: c.symbols.template("Maker").unwrap(),
+                position: Position {
+                    x: SimFixed::from_bits(1 << 31),
+                    y: SimFixed::from_bits(1 << 31),
+                },
+            }])
+            .unwrap();
+            let caster = sim.entities().next().unwrap();
+            sim.step(&[Command::RequestAbility {
+                house,
+                caster,
+                ability: c.symbols.ability("Build").unwrap(),
+            }])
+            .unwrap();
+            for _ in 0..8 {
+                sim.step(&[]).unwrap();
+            }
+            assert_eq!(
+                sim.has_tag(ScopeTarget::Entity(caster), c.symbols.tag("Done").unwrap()),
+                finished,
+                "queue={queued}, channel={channel}"
+            );
+        }
+    }
+}
+
+#[test]
+fn queued_search_uses_the_same_birth_checks_for_manual_and_automatic_hosts() {
+    for mode in ["Active", "Auto"] {
+        for exit in ["", "\nExitOffsets=Offset(1,0)"] {
+            for controller in ["", "\nLocomotor=Air"] {
+                let ini = format!(
+                    "[Locomotor:Air]\nMode=Flight\nSpeed=16\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Parent]\nAbilities=Make{controller}\n[Entity:Child]\n[SearchArea:Area]\nRadius=4\n[QueueManager:Q]{exit}\n[Ability:Make]\nTriggerMode={mode}\nSearchArea=Area\nQueueManager=Q\nCastSteps=Pick\nProduceEntity=Child\n[CastStep:Pick]\nInput=Cell\n"
+                );
+                let c = compile_ini("queue-host.ini", &ini).unwrap();
+                Sim::try_new_on_map(
+                    c.rules,
+                    vec![HouseSetup {
+                        side: 0,
+                        alliance: 0,
+                    }],
+                    map(),
+                )
+                .unwrap();
+            }
+        }
+    }
+}

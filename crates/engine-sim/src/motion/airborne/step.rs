@@ -313,7 +313,12 @@ impl Sim {
             let landing = if let Some(node) = update.support {
                 self.landing_on_node(entity, node, ceiling)
             } else {
-                self.landing_cell(entity, center, ceiling)
+                self.rules.locomotors[selected.0 as usize]
+                    .vector_motion
+                    .as_ref()
+                    .and_then(|motion| {
+                        self.landing_cell(entity, center, motion.landing_radius, ceiling)
+                    })
             };
             if let Some(landing) = landing {
                 let pose = landing.pose;

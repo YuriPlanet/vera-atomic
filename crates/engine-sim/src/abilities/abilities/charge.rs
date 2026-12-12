@@ -8,6 +8,18 @@ use engine_schema::ModifierKind;
 pub(crate) use crate::operation_charge::ChargeSchedule;
 
 impl Sim {
+    /// All clocks sample the same authored channel, including resumed and queued casts.
+    pub(crate) fn ability_charge_rate(
+        &self,
+        caster: SlotHandle,
+        ability: engine_schema::AbilityId,
+    ) -> i64 {
+        self.combined_modifier(
+            caster,
+            self.rules.abilities[ability.0 as usize].charge_modifier,
+        )
+    }
+
     pub(crate) fn ability_oldest_due_lateness(&self) -> Option<u64> {
         let due = Self::cast_ready_key(&self.operation_store, self.abilities.ready.head()?).0;
         (due <= self.frame).then(|| self.frame - due)
@@ -120,8 +132,7 @@ impl Sim {
         {
             return;
         }
-        let modifier = record.charge_modifier();
-        let rate = self.combined_modifier(caster, modifier);
+        let rate = self.ability_charge_rate(caster, record.ability);
         self.operation_store
             .record_mut(operation)
             .clock
@@ -212,10 +223,8 @@ impl Sim {
                     self.resume_cast(operation);
                     continue;
                 }
-                let rate = self.combined_modifier(
-                    caster,
-                    self.operation_store.record(operation).charge_modifier(),
-                );
+                let rate = self
+                    .ability_charge_rate(caster, self.operation_store.record(operation).ability);
                 self.operation_store
                     .record_mut(operation)
                     .clock

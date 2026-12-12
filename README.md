@@ -10,6 +10,8 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 ## 开始使用
 
+日常对局使用 `skirmish-pack` 和[离线编译前端](docs/manual/yr-compiler.md)。[技能与生产](docs/manual/05-abilities-and-econ.md)可以独立选择工时倍率、产物出口与混采策略。[运动器](docs/manual/03-movement-and-map.md)可设置制动下限、航点引导和落位搜索范围。
+
 ### 在沙盒中试验
 
 窗口客户端需要本机正版 YR 素材。从源码运行需要 Rust 工具链和 PowerShell 7。在仓库根目录执行以下命令，首次启动会构建 Release 客户端。
@@ -37,11 +39,12 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 | --- | --- |
 | 修改现有单位或建筑 | [对象属性](docs/manual/02-entities-and-world.md#对象属性) · [移动与寻路](docs/manual/03-movement-and-map.md) |
 | 编写新的玩法 | [事件与效果](docs/manual/04-combat-and-status.md#事件条件与效果) · [生产与费用](docs/manual/05-abilities-and-econ.md#生产队列) |
+| 调整矿车和精炼厂 | [采矿和卸货](docs/manual/05-abilities-and-econ.md#采矿和卸货) · [遭遇战包行为对照](docs/reference/skirmish-pack-yr-parity.md) |
 | 复用红警风格的设置 | [YR-Core 规则库](docs/manual/07-presets-cookbook.md#yr-core) · [视觉预设](docs/manual/06-visuals-audio-ui.md#视觉预设) |
 | 调整界面与音效 | [阵营布局](docs/manual/interface.md#阵营布局) · [音效与 EVA](docs/manual/audio.md) |
 | 打包和分发 | [导出规则包](docs/manual/01-quickstart.md#导出规则包) · [Atomic Pack](docs/reference/cncnet-and-testing.md#atomic-pack) |
 
-规则入口使用 Atomic 原生 INI 或编译后的 `.vrules`。原版规则、美术和音频 INI 的[离线转换工具](docs/roadmap.md#m6-8a)仍在规划中。
+只想调整几项造价、速度或增加同类单位时，使用 [YR 风格 INI 编译器](docs/manual/yr-compiler.md)。[用 CnCNet 测试生成包](docs/manual/yr-compiler.md#在-cncnet-中测试)时给同步脚本加上 `-Pack`。`vera-yr` 将差异编译为独立明文包或保留公开绑定的 `runtime.vrules` 与配套配置。
 
 ## 开发和测试
 

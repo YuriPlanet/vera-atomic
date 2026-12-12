@@ -397,6 +397,9 @@ impl Sim {
 
             if let Some(signal) = pulse {
                 for &target in &candidates {
+                    if self.scheduled_pickup(target, node.id) {
+                        continue;
+                    }
                     if *frame_fused {
                         break;
                     }

@@ -221,6 +221,184 @@ fn temporary_airborne_worker_cancels_and_rejects_ground_gather_routes() {
     .unwrap();
     assert_eq!(sim.gather_resource(worker), None);
 }
+fn timed_rules() -> String {
+    RULES
+        .replace(
+            "RouteCycle.Period=1",
+            concat!(
+                "RouteCycle.Period=1\nRouteCycle.SharedCapacity=4\nRouteCycle.MixResources=yes\n",
+                "RouteCycle.LoadTicks=3\nRouteCycle.ContinueRadius=2\n",
+                "RouteCycle.UnloadTicks=7\nRouteCycle.DockOffset=Offset(-1,0)"
+            ),
+        )
+        .replace("Cell(4,2,40)", "Cell(4,2,2)")
+}
+
+#[test]
+fn invalid_tile_service_options_are_rejected() {
+    for key in [
+        "RouteCycle.SharedCapacity=0",
+        "RouteCycle.DockOffset=Offset(65,0)",
+        "RouteCycle.LoadTicks=-1",
+        "RouteCycle.ContinueRadius=65536",
+    ] {
+        let input = RULES.replace(
+            "RouteCycle.Period=1",
+            &format!("RouteCycle.Period=1\n{key}"),
+        );
+        assert!(compile_ini("invalid.ini", &input).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn shared_capacity_limits_the_last_transfer_and_preserves_the_remainder() {
+    let input = timed_rules().replace("GemCargo,1,1)", "GemCargo,1,4)");
+    let (mut sim, symbols) = setup(&input);
+    let worker = sim.entities().next().unwrap();
+    for _ in 0..130 {
+        sim.step(&[]).unwrap();
+        if sim.route_delivery(worker).is_some() {
+            let gem = sim.gather_resource(worker).unwrap();
+            assert_eq!(sim.tile_resource(CellCoord { x: 4, y: 3 }, gem), Some(38));
+            for key in ["OreCargo", "GemCargo"] {
+                assert_eq!(
+                    sim.counter(ScopeTarget::Entity(worker), symbols.counter(key).unwrap()),
+                    Some(2)
+                );
+            }
+            return;
+        }
+    }
+    panic!("mixed cargo did not leave the field");
+}
+
+#[test]
+fn direct_delivery_rejects_foreign_depots_and_accepts_partial_cargo() {
+    let (mut sim, symbols) = setup(&timed_rules());
+    let ids: Vec<_> = sim.entities().collect();
+    let worker = ids[0];
+    let resource = sim.gather_resource(worker).unwrap();
+    let order = |x, y| Command::Gather {
+        house: HouseId(0),
+        entities: vec![worker],
+        resource,
+        target: Some(CellCoord { x, y }),
+    };
+    assert_eq!(sim.delivery_resource(worker, ids[2]), None);
+    for _ in 0..100 {
+        sim.step(&[]).unwrap();
+        if sim.delivery_resource(worker, ids[2]) == Some(resource) {
+            assert_eq!(sim.delivery_resource(worker, ids[1]), None);
+            sim.step(&[order(5, 0)]).unwrap();
+            assert_eq!(sim.route_delivery(worker), None);
+            sim.step(&[order(9, 2)]).unwrap();
+            assert_eq!(sim.route_delivery(worker), Some((ids[2], false)));
+            for _ in 0..100 {
+                sim.step(&[]).unwrap();
+                if sim.counter(
+                    ScopeTarget::House(HouseId(0)),
+                    symbols.counter("Money").unwrap(),
+                ) == Some(10)
+                {
+                    return;
+                }
+            }
+            break;
+        }
+    }
+    panic!("no partial delivery");
+}
+
+#[test]
+fn two_workers_clear_the_same_dock_after_the_last_pickup() {
+    let input = timed_rules()
+        .replace("Cell(4,3,40)", "Cell(4,3,2)")
+        .replace("SharedCapacity=4", "SharedCapacity=2");
+    let (mut sim, symbols) = setup(&input);
+    sim.step(&[Command::Spawn {
+        template: symbols.template("Worker").unwrap(),
+        house: HouseId(0),
+        position: pos(2, 3),
+    }])
+    .unwrap();
+    let workers: Vec<_> = sim
+        .entities()
+        .filter(|&id| sim.template(id) == symbols.template("Worker"))
+        .collect();
+    let mut seen = Vec::new();
+    for _ in 0..300 {
+        sim.step(&[]).unwrap();
+        for &worker in &workers {
+            if sim.route_service_ticks(worker).is_some() && !seen.contains(&worker) {
+                seen.push(worker);
+            }
+        }
+    }
+    assert_eq!(seen.len(), 2);
+    assert!(
+        workers
+            .iter()
+            .all(|&id| sim.position(id).unwrap().cell_floor() != CellCoord { x: 8, y: 2 })
+    );
+    for (name, amount) in [("Money", 20), ("Crystal", 10)] {
+        assert_eq!(
+            sim.counter(
+                ScopeTarget::House(HouseId(0)),
+                symbols.counter(name).unwrap()
+            ),
+            Some(amount)
+        );
+    }
+}
+
+#[test]
+fn timed_route_fills_across_cells_and_waits_at_the_authored_dock() {
+    let (mut sim, symbols) = setup(&timed_rules());
+    let worker = sim.entities().next().unwrap();
+    let cargo = |sim: &Sim, name: &str| {
+        sim.counter(ScopeTarget::Entity(worker), symbols.counter(name).unwrap())
+            .unwrap()
+    };
+    let cash = |sim: &Sim, name: &str| {
+        sim.counter(
+            ScopeTarget::House(HouseId(0)),
+            symbols.counter(name).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut first = None;
+    let mut last_load = 0;
+    let mut total = 0;
+    for tick in 1..=180 {
+        sim.step(&[]).unwrap();
+        let carried = cargo(&sim, "OreCargo") + cargo(&sim, "GemCargo");
+        if carried > total {
+            assert!(tick - last_load >= 3);
+            last_load = tick;
+            total = carried;
+        }
+        assert!(carried <= 4);
+        if let Some(age) = sim.route_service_ticks(worker) {
+            assert_eq!(
+                sim.position(worker).unwrap().cell_floor(),
+                CellCoord { x: 8, y: 2 }
+            );
+            let arrival = *first.get_or_insert(tick);
+            assert_eq!(age, tick - arrival);
+            if age < 7 {
+                assert_eq!((cargo(&sim, "OreCargo"), cargo(&sim, "GemCargo")), (2, 2));
+                assert_eq!((cash(&sim, "Money"), cash(&sim, "Crystal")), (0, 0));
+            } else {
+                assert_eq!(age, 7);
+                assert_eq!((cash(&sim, "Money"), cash(&sim, "Crystal")), (20, 10));
+                assert_eq!(carried, 0);
+                return;
+            }
+        }
+    }
+    panic!("worker did not deliver its mixed load");
+}
+
 #[test]
 fn auto_cycle_visits_ore_and_credits_only_at_owned_depot_then_returns() {
     let (mut sim, symbols) = setup(RULES);
@@ -537,4 +715,53 @@ fn oversized_depot_filter_is_rejected_at_initialization() {
     .err()
     .expect("oversized filter must fail");
     assert!(error.to_string().contains("depot filter"), "{error}");
+}
+
+#[test]
+fn cargo_capacity_does_not_imply_permission_to_switch_resources() {
+    let (mut sim, symbols) = setup(&timed_rules().replace("MixResources=yes", "MixResources=no"));
+    let worker = sim.entities().next().unwrap();
+    for _ in 0..130 {
+        sim.step(&[]).unwrap();
+        if sim.route_delivery(worker).is_some() {
+            for (key, value) in [("OreCargo", 2), ("GemCargo", 0)] {
+                assert_eq!(
+                    sim.counter(ScopeTarget::Entity(worker), symbols.counter(key).unwrap()),
+                    Some(value)
+                );
+            }
+            return;
+        }
+    }
+    panic!("expected partial delivery");
+}
+
+#[test]
+fn counter_transfers_observe_net_shared_capacity() {
+    for (source, factor, expected) in [
+        ("Stock", 1, (3, 1)),
+        ("OreCargo", 1, (0, 3)),
+        ("OreCargo", 2, (2, 2)),
+    ] {
+        let input = timed_rules()
+            .replace(
+                "[Counter:OreCargo]\nScope=Entity\nMin=0\nMax=4\nInitial=0",
+                "[Counter:OreCargo]\nScope=Entity\nMin=0\nMax=4\nInitial=3",
+            )
+            .replace(
+                "Counters=OreCargo,GemCargo\nEvents=MineOre",
+                "Counters=Stock,OreCargo,GemCargo\nEvents=Load,MineOre",
+            )
+            .replace("AutoStart=yes", "AutoStart=no");
+        let input = format!(
+            "{input}\n[Counter:Stock]\nScope=Entity\nMin=0\nMax=6\nInitial=6\n[Event:Load]\nEvent=OnSpawn\nEffect=Eff_TransferCounterScaled(Self,{source},Self,GemCargo,{factor})\n"
+        );
+        let (sim, symbols) = setup(&input);
+        let worker = sim.entities().next().unwrap();
+        let amount = |key| {
+            sim.counter(ScopeTarget::Entity(worker), symbols.counter(key).unwrap())
+                .unwrap()
+        };
+        assert_eq!((amount("OreCargo"), amount("GemCargo")), expected);
+    }
 }

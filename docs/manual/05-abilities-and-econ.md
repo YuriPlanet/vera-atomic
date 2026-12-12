@@ -44,13 +44,15 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 | `SelectCondition` | `Condition` 列表 | 候选目标选择阶段求值，可引用 `Target`；与 `StartCondition` 分别在各自阶段判断 |
 | `TargetFilter` | `Filter` 名 | 目标合法性校验 |
 | `Burst` / `BurstDelay` | `1..256`（缺省 1）/ 非负整数帧（缺省 0） | 连发次数与间隔；单发间隔必须为零，多发间隔必须为正 |
-| `ChargeTime` | 非负整数帧（缺省 0） | 蓄力/工时总帧数；武器受 `RechargeSpeed`，队列受 `BuildSpeed`（包含绑定射手的队列武器） |
+| `ChargeTime` | 非负整数帧（缺省 0） | 蓄力或工时总帧数 |
+| `ChargeModifier` | `BuildSpeed` 或 `RechargeSpeed` | 指定工时倍率。未写时编译器为队列选择前者、其他技能选择后者。显式选值同时控制启动、暂停恢复和后续推进 |
 | `Cooldown` | 非负整数帧（缺省 0） | 最终阶段成功后启动冷却；连发末次成功发射后开始冷却，武器冷却受 `AttackSpeed` 调节 |
 | `Cost` | `计数器(正整数)` | 仅支持 `House` 或 `Entity` 作用域计数器；**`Cost` 与 `CostMode` 必须成对声明** |
 | `CostMode` | `Prepay` \| `DuringCharge` \| `PayOnCast` | `Prepay` 在相应操作开始时预扣；`DuringCharge` 随工时分期扣款（缺钱自动停表）；`PayOnCast` 在最终有效提交时扣费 |
 | `CastSteps` | `CastStep` 列表 | 顺序执行的多段选点/自动搜寻步骤（可与 `QueueManager` 组合，完成工时后再选点） |
 | `QueueManager` | `QueueManager` 名 | 绑定生产/研发队列（研发可只配 `Effects` 而省略 `ProduceEntity`） |
 | `ProduceEntity` | `Entity` 模板名 | 生产出的实体模板 |
+| `ProductPlacement` | `Target` 或 `Exit` | 需要 `ProduceEntity`。`Target` 用最终输入或触发目标，`Exit` 依序尝试队列的非空 `ExitOffsets`。省略时，有出口的队列取 `Exit`，其他取 `Target`。只有出口模式派发 `OnProducedFromFactory` |
 | `EjectEffect` | `Effect` 列表 | 产物出生后、`OnProducedFromFactory` 前执行（`Child` 为产物，`Source` 为工厂） |
 | `DataLink` | `DataLink` 列表（最多 16） | 建立父子数据链 |
 | `Effects` | `Effect` 列表 | 最终提交效果 |
@@ -162,7 +164,8 @@ ApplyToChild=Eff_SetTag(Child,Linked,true)  ; 对产物施加的效果
 ### 采矿和卸货
 
 - 矿车用 `RouteCycle.Resources` 指定矿种，用 `RouteCycle.Counters` 指定对应的载货量。两份列表按顺序一一对应。
-- `RouteCycle.DepotFilter` 决定矿车返回哪座精炼厂。到达卸货位置后，`RouteCycle.Signal` 指定的事件将货物换成资金。
+- `RouteCycle.DepotFilter` 决定矿车返回哪座精炼厂。到达卸货位置并完成等待后，`RouteCycle.Signal` 指定的事件将货物换成资金。
+- 装卸时间、固定入口、续采范围和共享容量只适用于瓦片资源。配置固定入口后，可选中有货的矿车，点击己方可用精炼厂提前交货。
 - 下例中矿车装满 10 单位矿石可以得到 250 资金。需要改变矿石生长速度时，修改[矿区设置](02-entities-and-world.md#矿石生长和扩散)。
 
 **在 [economy.ini](../../crates/engine-client/scenarios/yr-sandbox/rules/economy.ini) 中** · 原稿节选
@@ -216,7 +219,13 @@ Effect=Eff_TransferCounterScaled(Self,OreCargo,OwnerHouse,Money,25)
 | `RouteCycle.SourceFilter` / `SourceSignal` | 实体来源筛选与到达信号（配合 1 个 `RouteCycle.Counters`） |
 | `RouteCycle.Counters` | 实体自身挂载的 `Entity` 作用域载荷计数器 |
 | `RouteCycle.DepotFilter` | `[Filter]` 名，筛选同 House 可停靠卸货建筑 |
-| `RouteCycle.Signal` | 停靠卸货格后触发的 `OnCustomSignal` 事件 |
+| `RouteCycle.Signal` | 停靠并完成等待后触发的 `OnCustomSignal` 事件 |
+| `RouteCycle.LoadTicks` | 默认 `0`，按瓦片的 `Interval` 采集。正值表示停在目标格后每隔指定逻辑帧触发一次该资源的 `Pulse`。路过不触发，离格重新计时。 |
+| `RouteCycle.UnloadTicks` | 从有效停靠开始到发送卸货信号的逻辑帧数，默认 `0`。实际触发时间受 `Period` 的检查间隔约束。 |
+| `RouteCycle.DockOffset` | 可选。用 `Offset(4,1)` 指定相对建筑锚点的唯一入口。两轴各允许 −64 到 64，入口须可通行。省略时搜索建筑周边。 |
+| `RouteCycle.ContinueRadius` | 本格采尽且已有载荷时继续搜索的曼哈顿距离，单位为格。默认 `0`，直接返程。 |
+| `RouteCycle.SharedCapacity` | 可选正整数。各载荷计数器高于下限的部分合计占用容量。瓦片与计数器转入按同一批次剩余空间限量。仓内互转仅计净增长，直接改计数器仍遵循各自上下限。 |
+| `RouteCycle.MixResources` | 瓦片路线默认 `no`。`yes` 允许续采时搜索其他已声明矿种。与共享容量独立。 |
 | `RouteCycle.Period` / `AutoStart` | 调度周期（正整数帧）与出生是否自动开采（`yes \| no`） |
 
 - **原子转账**：采矿脉冲用 `Eff_TransferTileCounter(TileResource, Actor, Counter, 倍率[, 上限])`；卸货结算用 `Eff_TransferCounterScaled(源, 源计数, 目, 目计数, 倍率[, Limit=上限])`（折算不同矿物单价与账户限幅，溢出部分留存车内）。

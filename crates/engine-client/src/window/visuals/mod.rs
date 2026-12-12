@@ -194,6 +194,11 @@ impl SceneVisuals {
         self.impact.append_trails(geometry, frame);
     }
 
+    pub(super) fn set_animation_rate(&mut self, tps: u32) {
+        self.building.rate = crate::presentation::timing::RATES
+            .iter()
+            .position(|&v| v == tps);
+    }
     pub fn new(bounds: Option<CellBounds>) -> Self {
         Self {
             bounds,

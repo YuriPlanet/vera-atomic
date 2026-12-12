@@ -270,6 +270,7 @@ fn water_crate_uses_data_driven_water_surface() {
         "Mode=Ground\nSpeed=64",
         "Mode=Ground\nSpeed=64\nSurfaces=Water",
     );
+    let ini = ini.replace("[Entity:Box]", "[Entity:Box]\nFootprint.Surfaces=Water");
     let compiled = compile_ini("water-contact.ini", &ini).unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let box_type = compiled.symbols.template("Box").unwrap();

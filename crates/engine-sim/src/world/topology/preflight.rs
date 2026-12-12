@@ -340,23 +340,10 @@ impl Sim {
         let template = self.entities.templates[entity.slot as usize];
         let blueprint = self.topology_state(entity).blueprint;
         let nonexclusive = self.nonexclusive_entity(entity);
-        if cells.iter().all(|&cell| {
-            // Legacy nonexclusive blueprint placement is surface-neutral; an
-            // authored policy opts into explicit terrain validation instead.
-            if blueprint
-                && nonexclusive
-                && self.rules.templates()[template.0 as usize]
-                    .footprint_surfaces
-                    .is_none()
-            {
-                self.map
-                    .as_ref()
-                    .and_then(|map| map.cell(cell))
-                    .is_some_and(|terrain| !terrain.blocked)
-            } else {
-                self.template_terrain_cell_allows(template, cell, blueprint)
-            }
-        }) {
+        if cells
+            .iter()
+            .all(|&cell| self.template_terrain_cell_allows(template, cell, blueprint))
+        {
             let lease = if nonexclusive {
                 None
             } else {
@@ -389,7 +376,8 @@ impl Sim {
     }
 
     fn preflight_cell_available(&self, entity: SlotHandle, cell: CellCoord) -> bool {
-        self.movement.cell_available(self.map.as_deref(), cell)
+        (self.nonexclusive_entity(entity)
+            || self.movement.cell_available(self.map.as_deref(), cell))
             && self.template_terrain_cell_allows(
                 self.entities.templates[entity.slot as usize],
                 cell,

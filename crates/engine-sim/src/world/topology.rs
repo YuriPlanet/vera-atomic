@@ -328,8 +328,6 @@ impl Sim {
             movement::terrain_allows(Some(profile), terrain)
         } else if let Some(surfaces) = def.footprint_surfaces {
             terrain.allows_surface(surfaces.0)
-        } else if self.nonexclusive_template(template) && !blueprint {
-            !terrain.blocked
         } else {
             terrain.allows_surface(engine_schema::SurfaceMask::GROUND.0)
         }

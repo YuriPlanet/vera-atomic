@@ -161,15 +161,15 @@ fn new_match(input: Compilation) -> Sim {
     Sim::try_start_on_map(input.rules, houses, map, &scene, &[]).unwrap()
 }
 
-struct Match {
-    sims: [Sim; 3],
+struct Match<const N: usize = 3> {
+    sims: [Sim; N],
     frame: usize,
 }
 
-impl Match {
+impl<const N: usize> Match<N> {
     fn check(&self) {
         let first = self.sims[0].state_hash();
-        for (path, sim) in ["preset", "runtime"].into_iter().zip(&self.sims[1..]) {
+        for (path, sim) in self.sims.iter().enumerate().skip(1) {
             assert_eq!(
                 first,
                 sim.state_hash(),
@@ -219,7 +219,13 @@ fn spawn(symbols: &Symbols, house: HouseId, name: &str, x: i32, y: i32) -> Comma
 // Only the reference observation supplies ids. No path chooses its own commands.
 #[test]
 fn yr_core_skirmish_three_independent_inputs_match_frame_by_frame() {
-    let inputs = inputs();
+    exercise(inputs());
+}
+
+#[path = "yr_compiler/mod.rs"]
+mod yr_compiler;
+
+fn exercise(inputs: [Compilation; 3]) {
     let symbols = inputs[0].symbols.clone();
     let mut m = Match {
         sims: inputs.map(new_match),
@@ -300,7 +306,7 @@ fn yr_core_skirmish_three_independent_inputs_match_frame_by_frame() {
     ]);
     m.until(24);
     let war = find(&m, "HARV");
-    // The default route checks ore first. Exercise the gem route explicitly.
+    // Pin the Soviet worker to the first gem cell.
     let gems = resource(&symbols, "GemField");
     m.step(&[Command::Gather {
         house: b,
@@ -361,12 +367,17 @@ fn yr_core_skirmish_three_independent_inputs_match_frame_by_frame() {
     }
     assert_eq!(m.sims[0].owner(chrono), Some(a));
     assert_eq!(m.sims[0].owner(war), Some(b));
-    // Require actual deposits, after subtracting all three orders and six oil pulses.
-    assert_eq!(
-        balance(&m, a, "Money"),
-        11000 - 800 - 100 - 200 + 6 * 20 + 36 * 25
-    );
-    assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100 + 36 * 50);
+    // No payment while travelling back with a full load.
+    let cargo = |m: &Match, id, key: &str| {
+        m.sims[0]
+            .counter(ScopeTarget::Entity(id), symbols.counter(key).unwrap())
+            .unwrap()
+    };
+    assert_eq!(cargo(&m, chrono, "ChronoOre"), 20);
+    assert!(m.sims[0].route_delivery(chrono).is_some());
+    assert!(cargo(&m, war, "WarGem") > 12);
+    assert_eq!(balance(&m, a, "Money"), 11000 - 800 - 100 - 200 + 6 * 20);
+    assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100);
     m.step(&[
         cast(a, yard, "RepackAllied"),
         cast(b, soviet, "RepackSoviet"),
@@ -374,6 +385,19 @@ fn yr_core_skirmish_three_independent_inputs_match_frame_by_frame() {
     find(&m, "AMCV");
     find(&m, "SMCV");
     m.until(750);
+    assert!(m.sims[0].route_service_ticks(chrono).is_some());
+    assert_eq!(balance(&m, a, "Money"), 11000 - 800 - 100 - 200 + 7 * 20);
+    m.until(780);
+    assert_eq!(
+        balance(&m, a, "Money"),
+        11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
+    );
+    m.until(1100);
+    assert_eq!(cargo(&m, war, "WarGem"), 40);
+    assert!(cargo(&m, chrono, "ChronoOre") > 0);
+    m.until(1300);
+    assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100 + 40 * 50);
+    assert_eq!(cargo(&m, war, "WarGem"), 0);
     println!(
         "yr-core: {} matching frames, final={:016x}",
         m.frame,

@@ -90,7 +90,10 @@ fn turn_threshold_is_inclusive_and_large_angles_stop() {
         (45, 4096, true),
         (44, 4096, false),
         (45, 32768, true),
-        (44, 32768, false),
+        (44, 32768, true),
+        (1, 32768, true),
+        (0, 32768, true),
+        (0, 4096, false),
     ] {
         let ini = BASE
             .replace(
@@ -117,16 +120,13 @@ fn turn_threshold_is_inclusive_and_large_angles_stop() {
             assert!(dx > 0 && dy > 0);
             let distance = ((dx * dx + dy * dy) as u128).isqrt();
             assert!(
-                distance.abs_diff(3_u128 << 29) <= 2,
+                distance.abs_diff(if turn_rate == 32768 {
+                    1_u128 << 31
+                } else {
+                    3_u128 << 29
+                }) <= 2,
                 "{angle}, {turn_rate}: {distance}"
             );
-        } else if turn_rate == 32768 {
-            sim.step(&[]).unwrap();
-            let aligned = sim.position(unit).unwrap();
-            let dx = i128::from(aligned.x.to_bits() - start.x.to_bits());
-            let dy = i128::from(aligned.y.to_bits() - start.y.to_bits());
-            let distance = ((dx * dx + dy * dy) as u128).isqrt();
-            assert!(distance.abs_diff(1_u128 << 31) <= 2, "aligned: {distance}");
         }
     }
 }
@@ -492,6 +492,7 @@ fn blocked_diagonal_is_not_a_successful_near_goal() {
 
 #[test]
 fn residual_uses_next_segment_terrain_and_applies_modifier_once() {
+    // Turn over two frames so the residual really is spent while steering.
     let traversable = [(1, 1), (1, 2), (2, 2), (3, 2)];
     for (rough, slowed, expected_bits) in [
         (false, false, 1_i64 << 28),
@@ -500,7 +501,7 @@ fn residual_uses_next_segment_terrain_and_applies_modifier_once() {
     ] {
         let ini = "\
 [Pathfinding]\nCornerMode=Strict\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\nTurnRate=128\n\
+[Locomotor:Track]\nMode=Ground\nSpeed=64\nTurnRate=32\n\
 MoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\n\
 SpeedByLand=Rough(0.125)\n\
 [Status:Slow]\nModifiers=MoveSpeed(0.5)\n\

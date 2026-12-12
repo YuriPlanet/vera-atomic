@@ -103,6 +103,9 @@ pub(crate) struct LayerState {
     pub health_above: Option<u8>,
     pub owner_compare: Option<(CounterId, CounterId, bool)>,
     pub producing: Option<bool>,
+    pub unloading: Option<bool>,
+    pub servicing: Option<bool>,
+    pub ticks_by_rate: Option<[u16; 6]>,
     pub delivery: Option<bool>,
     pub pause_tag: Option<TagId>,
     pub pause_compare: Option<(CounterId, CounterId, bool)>,
@@ -185,7 +188,8 @@ pub(super) fn validate_clips(
     if motion
         && (fields.get("Playback").is_some_and(|(_, value)| {
             matches!(value.as_str(), "Once" | "OnceThenHide" | "Reverse")
-        }) || fields.keys().any(|key| key.starts_with("Pause.")))
+        }) || fields.contains_key("Idle.TicksByRate")
+            || fields.keys().any(|key| key.starts_with("Pause.")))
     {
         return Err(diagnostic(
             source,
@@ -441,19 +445,23 @@ pub(super) fn compile(
             "OnceThenHide requires When.Replaces or When.Event; either requires OnceThenHide",
         ));
     }
-    let producing = match fields.remove("When.Producing") {
-        None => None,
-        Some((_, v)) if v == "yes" => Some(true),
-        Some((_, v)) if v == "no" => Some(false),
-        Some((at, _)) => {
-            return Err(diagnostic(
-                source,
-                section,
-                at,
-                "When.Producing requires yes or no",
-            ));
-        }
+    let flag = |fields: &mut Fields, key: &str| {
+        Ok(match fields.remove(key) {
+            None => None,
+            Some((_, v)) if v == "yes" => Some(true),
+            Some((_, v)) if v == "no" => Some(false),
+            Some((at, _)) => {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    format!("{key} requires yes or no"),
+                ));
+            }
+        })
     };
+    let producing = flag(fields, "When.Producing")?;
+    let unloading = flag(fields, "When.Unloading")?;
     let delivery = match fields.remove("When.Delivery") {
         None => None,
         Some((_, v)) if v == "Docked" => Some(true),
@@ -469,6 +477,30 @@ pub(super) fn compile(
     };
     Ok(LayerState {
         producing,
+        unloading,
+        servicing: flag(fields, "When.Servicing")?,
+        ticks_by_rate: fields
+            .remove("Idle.TicksByRate")
+            .map(|(at, text)| {
+                let invalid = || {
+                    diagnostic(
+                        source,
+                        section,
+                        at,
+                        "Idle.TicksByRate requires six positive frame delays",
+                    )
+                };
+                let values = text
+                    .split(',')
+                    .map(|v| v.trim().parse::<u16>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| invalid())?;
+                if values.contains(&0) {
+                    return Err(invalid());
+                }
+                values.try_into().map_err(|_| invalid())
+            })
+            .transpose()?,
         delivery,
         slot,
         priority,

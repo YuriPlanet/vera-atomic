@@ -118,62 +118,68 @@ fn frame_can_spend_remaining_speed_after_entering_the_curve() {
 }
 
 #[test]
-fn fast_cell_arc_limits_each_curved_turn_to_less_than_forty_five_degrees() {
-    let ini = "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\nTurnRate=128\n[Entity:Tank]\nLocomotor=T\n";
-    let rules = compile_ini("fast-turn.ini", ini).unwrap().rules;
-    let terrain = TerrainCell {
-        ramp: 0,
-        land_type: 0,
-        height: 0,
-        blocked: false,
-        edges: 15,
-    };
-    let map = StaticMap::from_cells(
-        (0..8)
-            .flat_map(|y| {
-                (0..8).map(move |x| {
-                    (
-                        coord(x, y),
-                        TerrainCell {
-                            blocked: (x, y) == (1, 0),
-                            ..terrain
-                        },
-                    )
+fn fast_cell_arc_uses_the_configured_turn_budget() {
+    for rate in [31, 128] {
+        let ini = "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\nTurnRate=128\n[Entity:Tank]\nLocomotor=T\n";
+        let ini = ini.replace("TurnRate=128", &format!("TurnRate={rate}"));
+        let mut peak = 0;
+        let rules = compile_ini("fast-turn.ini", &ini).unwrap().rules;
+        let terrain = TerrainCell {
+            ramp: 0,
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        };
+        let map = StaticMap::from_cells(
+            (0..8)
+                .flat_map(|y| {
+                    (0..8).map(move |x| {
+                        (
+                            coord(x, y),
+                            TerrainCell {
+                                blocked: (x, y) == (1, 0),
+                                ..terrain
+                            },
+                        )
+                    })
                 })
-            })
-            .collect(),
-    )
-    .unwrap();
-    let mut sim = Sim::try_new_on_map(
-        rules,
-        vec![HouseSetup {
-            side: 0,
-            alliance: 0,
-        }],
-        Arc::new(map),
-    )
-    .unwrap();
-    sim.step(&[spawn(0, 0, 0)]).unwrap();
-    let entity = sim.entities().next().unwrap();
-    sim.step(&[Command::Move {
-        house: HouseId(0),
-        entities: vec![entity],
-        target: coord(2, 0),
-        append: false,
-    }])
-    .unwrap();
-    let mut last = sim.facing(entity).unwrap();
-    for _ in 0..50 {
-        if sim.movement_status(entity).unwrap().ready {
-            break;
+                .collect(),
+        )
+        .unwrap();
+        let mut sim = Sim::try_new_on_map(
+            rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::new(map),
+        )
+        .unwrap();
+        sim.step(&[spawn(0, 0, 0)]).unwrap();
+        let entity = sim.entities().next().unwrap();
+        sim.step(&[Command::Move {
+            house: HouseId(0),
+            entities: vec![entity],
+            target: coord(2, 0),
+            append: false,
+        }])
+        .unwrap();
+        let mut last = sim.facing(entity).unwrap();
+        for _ in 0..50 {
+            if sim.movement_status(entity).unwrap().ready {
+                break;
+            }
+            sim.step(&[]).unwrap();
+            let facing = sim.facing(entity).unwrap();
+            let turn = (facing.wrapping_sub(last) as i16 as i32).unsigned_abs();
+            peak = peak.max(turn);
+            assert!(turn <= rate * 256, "{last} -> {facing}");
+            last = facing;
         }
-        sim.step(&[]).unwrap();
-        let facing = sim.facing(entity).unwrap();
-        let turn = (facing.wrapping_sub(last) as i16 as i32).unsigned_abs();
-        assert!(turn < 8192, "{last} -> {facing}");
-        last = facing;
+        assert_eq!(sim.position(entity), Some(position(2, 0)));
+        assert_eq!(peak >= 8192, rate == 128);
     }
-    assert_eq!(sim.position(entity), Some(position(2, 0)));
 }
 
 #[test]

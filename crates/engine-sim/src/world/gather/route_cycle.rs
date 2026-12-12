@@ -87,6 +87,28 @@ impl Sim {
             self.position(entity)?.cell_floor() == task.destination?,
         ))
     }
+    /// Elapsed contact time at a validated destination, for visible delivery art.
+    pub fn route_service_ticks(&self, entity: EntityId) -> Option<u64> {
+        let (_, true) = self.route_delivery(entity)? else {
+            return None;
+        };
+        let actor = self.registry.get(entity)?;
+        Some(
+            self.frame.saturating_sub(
+                self.gather.tasks[actor.slot as usize]
+                    .as_ref()?
+                    .service_since?,
+            ),
+        )
+    }
+    pub(crate) fn scheduled_pickup(&self, actor: SlotHandle, resource: TileResourceId) -> bool {
+        self.template_slot(actor)
+            .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
+            .is_some_and(|cycle| {
+                cycle.load_ticks != 0
+                    && matches!(&cycle.source, engine_schema::RouteCycleSource::TileResources(ids) if ids.contains(&resource))
+            })
+    }
     /// Whether an autonomous controller can change a route without discarding cargo work.
     pub fn gather_can_retarget(&self, entity: EntityId) -> bool {
         let Some(owner) = self.registry.get(entity) else {
@@ -153,12 +175,19 @@ impl Sim {
             let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten() else {
                 continue;
             };
-            let locomotor = self.rules.locomotors.get(locomotor.0 as usize);
-            let surfaces = locomotor.map_or(1, |locomotor| locomotor.surfaces.0);
+
             if !matches!(&cycle.source, engine_schema::RouteCycleSource::TileResources(resources) if resources.contains(&resource))
             {
                 continue;
             }
+            if let Some(anchor) = target
+                && let Some(depot) = self.movement.occupant(anchor)
+                && self.try_direct_delivery(entity, house, depot, anchor, resource)
+            {
+                continue;
+            }
+            let locomotor = self.rules.locomotors.get(locomotor.0 as usize);
+            let surfaces = locomotor.map_or(1, |locomotor| locomotor.surfaces.0);
             if target.is_some_and(|cell| {
                 self.tile_resources
                     .amount(cell, resource)
@@ -209,6 +238,7 @@ impl Sim {
                 destination: None,
                 issued: None,
                 returning: false,
+                service_since: None,
                 last_cell: cell,
                 progress_frame: self.frame,
                 search_origin: cell,
@@ -230,6 +260,7 @@ impl Sim {
         gather.diagnostic = None;
         let mut budget = WORK_PER_FRAME;
         let mut signals = Vec::new();
+        let mut pickups = Vec::new();
         for _ in 0..TASKS_PER_FRAME {
             if budget == 0 {
                 break;
@@ -291,14 +322,18 @@ impl Sim {
                 .copied()
                 .unwrap_or(0);
             let signal = cycle.signal;
-            let full = value >= counter_def.max;
+            let full = value >= counter_def.max
+                || self
+                    .route_cargo_space(SlotTarget::Entity(task.owner), counter, None, 1, |_| None)
+                    == 0;
             let mut replan = false;
             let mined_out = task.mine.is_some_and(|cell| {
                 self.tile_resources
                     .amount(cell, resource)
                     .is_none_or(|n| n <= 0)
             });
-            if !task.returning && (full || (mined_out && has_any)) {
+            if !task.returning && (full || (mined_out && has_any && cycle.continue_radius == 0)) {
+                task.service_since = None;
                 task.returning = true;
                 task.destination = None;
                 task.depot = None;
@@ -315,6 +350,7 @@ impl Sim {
                 .position
                 .cell_floor();
             if current != task.last_cell {
+                task.service_since = None;
                 task.last_cell = current;
                 task.progress_frame = self.frame;
             }
@@ -331,7 +367,10 @@ impl Sim {
                         .is_some_and(|pose| Some(pose.position.cell_floor()) == task.depot_anchor)
                         && self.template_slot(depot) == task.depot_template
                 });
-            let depot_valid = if task.returning && has_any && !at_destination {
+            let depot_valid = if task.returning
+                && has_any
+                && (!at_destination || cycle.unload_ticks > 0)
+            {
                 if let Some(depot) = task.depot {
                     match self.valid_depot(task.owner, depot, depot_filter, filter_work, &mut work)
                     {
@@ -351,7 +390,12 @@ impl Sim {
             };
             if task.returning {
                 if !has_any {
+                    task.service_since = None;
                     task.returning = false;
+                    task.issued = None;
+                    if cycle.dock_offset.is_some() && task.destination == Some(current) {
+                        self.clear_route_dock(&task, current);
+                    }
                     task.search_origin = current;
                     task.failed_depot = None;
                     task.failed_destination = None;
@@ -365,8 +409,12 @@ impl Sim {
                     task.best = None;
                 } else if let (Some(depot), Some(destination)) = (task.depot, task.destination)
                     && at_destination
+                    && (cycle.unload_ticks == 0 || depot_valid)
                 {
-                    if let Some(signal) = signal {
+                    let since = *task.service_since.get_or_insert(self.frame);
+                    if self.frame.saturating_sub(since) >= cycle.unload_ticks
+                        && let Some(signal) = signal
+                    {
                         let reserve = filter_work.saturating_add(1);
                         if budget.saturating_sub(before - work) >= reserve {
                             budget -= reserve;
@@ -388,6 +436,7 @@ impl Sim {
                         }
                     }
                 } else {
+                    task.service_since = None;
                     if task.depot.is_some_and(|depot| {
                         !depot_valid
                             || self.spatial_pose_slot(depot).is_none_or(|pose| {
@@ -433,6 +482,7 @@ impl Sim {
                 }
             } else {
                 if mined_out {
+                    task.service_since = None;
                     task.excluded = task.mine;
                     task.mine = None;
                     task.search_origin = current;
@@ -455,7 +505,32 @@ impl Sim {
                     replan = true;
                 }
                 if task.mine.is_none() {
-                    self.choose_resource(&mut task, &mut work);
+                    let radius =
+                        (has_any && cycle.continue_radius != 0).then_some(cycle.continue_radius);
+                    let alternatives = if cycle.mix_resources {
+                        resources.as_slice()
+                    } else {
+                        &[]
+                    };
+                    if !self.choose_resource(&mut task, &mut work, radius, alternatives)
+                        && radius.is_some()
+                    {
+                        task.returning = true;
+                        task.issued = None;
+                        task.service_since = None;
+                    }
+                }
+                if task.mine == Some(current)
+                    && cycle.load_ticks > 0
+                    && task.source == TaskSource::Resource(resource)
+                {
+                    let since = *task.service_since.get_or_insert(self.frame);
+                    if self.frame.saturating_sub(since) >= cycle.load_ticks
+                        && let Some(pulse) = self.rules.tile_resources[resource.0 as usize].pulse
+                    {
+                        pickups.push((task.owner, task.house, current, resource, pulse));
+                        task.service_since = Some(self.frame);
+                    }
                 }
                 if let Some(cell) = task.mine
                     && current != cell
@@ -477,6 +552,42 @@ impl Sim {
             gather.diagnostic = Some(self.frame);
         }
         self.gather = gather;
+        for (owner, house, cell, resource, pulse) in pickups {
+            if *frame_fused {
+                break;
+            }
+            if self.owner_slot(owner) == Some(house)
+                && self
+                    .gather
+                    .tasks
+                    .get(owner.slot as usize)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|task| {
+                        task.owner == owner
+                            && !task.returning
+                            && task.mine == Some(cell)
+                            && task.source == TaskSource::Resource(resource)
+                    })
+                && self.spatial_pose_slot(owner).is_some_and(|pose| {
+                    pose.layer == crate::Layer::Ground
+                        && pose.surface_id == 0
+                        && pose.position.cell_floor() == cell
+                })
+                && self
+                    .tile_resources
+                    .amount(cell, resource)
+                    .is_some_and(|amount| amount > 0)
+            {
+                self.dispatch_tile_signal::<TRACE>(
+                    owner,
+                    None,
+                    None,
+                    pulse,
+                    frame_derived,
+                    frame_fused,
+                );
+            }
+        }
         for RouteSignal {
             entity,
             endpoint: depot,
@@ -615,6 +726,7 @@ impl Sim {
         {
             return;
         }
+        task.service_since = None;
         task.depot = None;
         task.depot_anchor = None;
         task.depot_template = None;

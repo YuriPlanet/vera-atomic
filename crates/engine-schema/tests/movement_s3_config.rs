@@ -169,3 +169,43 @@ fn each_new_field_participates_in_simulation_fingerprint() {
         assert_ne!(base, fingerprint, "{field}");
     }
 }
+
+#[test]
+fn motion_and_ability_policies_are_typed_in_both_rule_paths() {
+    let src = "[Locomotor:G]\nMode=Ground\nBrakeFloor=0.125\n\
+ [Locomotor:F]\nMode=Flight\nSpeed=32\nFlightGuidance=Course\nApproachTolerance=0.2\nApproachAlignment=0.9\nReentryDistance=1.5\nReentryAlignment=0.8\nLandingRadius=0\n\
+ [QueueManager:Q]\nExitOffsets=Offset(1,0)\n[Entity:X]\n[Ability:A]\nQueueManager=Q\nProduceEntity=X\nProductPlacement=Target\nChargeModifier=RechargeSpeed\n";
+    let c = compile_ini("policy", src).unwrap();
+    let bytes = export_runtime_rules(&c, StripMode::All).unwrap();
+    let loaded = read_runtime_rules(&bytes).unwrap();
+    assert_eq!(loaded.rules.locomotors, c.rules.locomotors);
+    assert_eq!(loaded.rules.abilities, c.rules.abilities);
+    assert!(!loaded.rules.abilities[0].uses_exits());
+    for (key, bad) in [
+        ("BrakeFloor=0.125", "BrakeFloor=0"),
+        ("BrakeFloor=0.125", "BrakeFloor=1.01"),
+        ("BrakeFloor=0.125", "LandingRadius=0"),
+        ("LandingRadius=0", "LandingRadius=17"),
+        ("FlightGuidance=Course", "FlightGuidance=Direct"),
+        ("ApproachTolerance=0.2", "ApproachTolerance=-1"),
+        ("ApproachAlignment=0.9", "ApproachAlignment=2"),
+        ("ReentryDistance=1.5", "ReentryDistance=0"),
+        ("ReentryAlignment=0.8", "ReentryAlignment=-1"),
+        ("ChargeModifier=RechargeSpeed", "ChargeModifier=MoveSpeed"),
+        ("ProductPlacement=Target", "ProductPlacement=Other"),
+        ("ProduceEntity=X", ""),
+    ] {
+        assert!(
+            compile_ini("bad", &src.replace(key, bad)).is_err(),
+            "{key} -> {bad}"
+        );
+    }
+    assert!(
+        compile_ini(
+            "bad",
+            &src.replace("ProductPlacement=Target", "ProductPlacement=Exit")
+                .replace("ExitOffsets=Offset(1,0)", "")
+        )
+        .is_err()
+    );
+}

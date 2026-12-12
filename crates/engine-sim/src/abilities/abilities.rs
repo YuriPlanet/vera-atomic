@@ -172,7 +172,6 @@ pub(crate) struct CastExecution<'a> {
     pub(crate) caster: SlotHandle,
     pub(crate) house: HouseId,
     pub(crate) ability: AbilityId,
-    pub(crate) trigger: crate::operation_store::TriggerContext,
     pub(crate) had_prior_weapon_effect: bool,
     pub(crate) stage: u16,
     pub(crate) target: Option<SlotHandle>,
@@ -431,7 +430,7 @@ impl Sim {
                 return None;
             }
         }
-        let rate = self.combined_modifier(caster, engine_schema::ModifierKind::RechargeSpeed);
+        let rate = self.ability_charge_rate(caster, ability);
         let operation = self.create_operation(
             ability,
             house,

@@ -72,9 +72,7 @@ impl Sim {
         {
             return None;
         }
-        if trigger.weapon().is_some() {
-            self.spatial_pose_slot(factory)?;
-        } else if !self.factory_executor_eligible(factory, ability) {
+        if !self.factory_executor_eligible(factory, ability) {
             return None;
         }
         let (key, used, capacity) = self.production_slots(factory, ability)?;
@@ -123,21 +121,21 @@ impl Sim {
         let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
             return false;
         };
-        if def.produce_entity.is_none() {
-            return true;
-        }
-        let Some(template) = self.template_slot(factory) else {
-            return false;
-        };
-        pose.layer == Layer::Ground
-            && self.rules.templates()[template.0 as usize]
-                .locomotor
-                .is_none_or(|id| {
-                    self.rules
-                        .locomotors
-                        .get(id.0 as usize)
-                        .is_some_and(|locomotor| crate::movement::is_ground_mode(locomotor.mode))
-                })
+        // The final placement transaction checks the chosen cell, independently
+        // of how this executor acquired its target.
+        pose.surface_id == 0
+            || def
+                .produce_entity
+                .is_none_or(|child| self.ballistic_product(child))
+    }
+
+    pub(super) fn ballistic_product(&self, child: TemplateId) -> bool {
+        self.rules.templates()[child.0 as usize]
+            .locomotor
+            .is_some_and(|l| {
+                self.rules.locomotors[l.0 as usize].mode
+                    == Some(engine_schema::LocomotorMode::Ballistic)
+            })
     }
 
     /// Commit an already arbitrated order. The caller owns the counter write.

@@ -7,12 +7,10 @@ use reload::{ConfigPaths, SandboxReload};
 use std::path::{Path, PathBuf};
 
 fn spawn_rate(speed: u8) -> u32 {
-    match speed {
-        0 | 1 => 60,
-        2 => 30,
-        3 => 20,
-        _ => 15,
-    }
+    // CnCNet counts down from the fastest speed. Cap unlimited at the same rate.
+    timing::RATES[timing::RATES
+        .len()
+        .saturating_sub(usize::from(speed.max(1)))]
 }
 
 fn percent(volume: f32) -> u8 {
@@ -58,7 +56,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         println!(
-            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR | -SPAWN] [--pack DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
+            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR | -SPAWN] [--pack DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 10|12|15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
         );
         return Ok(());
     }
@@ -156,7 +154,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                 .ok_or("--tps requires a value")?
                 .parse::<u32>()?;
             if timing::tick_interval(rate).is_none() {
-                return Err("--tps must be 15, 20, 30, or 60".into());
+                return Err("--tps must be 10, 12, 15, 20, 30, or 60".into());
             }
             tps = Some(rate);
         } else if is_spawn {
@@ -608,7 +606,7 @@ mod tests {
     fn cncnet_speed_and_audio_levels_are_client_only() {
         assert_eq!(
             (0..=6).map(spawn_rate).collect::<Vec<_>>(),
-            [60, 60, 30, 20, 15, 15, 15]
+            [60, 60, 30, 20, 15, 12, 10]
         );
         assert_eq!([0.0, 0.5, 1.0].map(percent), [0, 50, 100]);
     }

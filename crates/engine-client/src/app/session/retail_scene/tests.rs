@@ -372,8 +372,9 @@ fn configured_land_and_water_crates_preserve_independent_resource_layer() {
         "{SCENE}\n[RetailCrate:CRATE]\nTemplate=LandBox\nSurface=Land\n[RetailCrate:WCRATE]\nTemplate=WaterBox\nSurface=Water\n"
     );
     let scene = SceneFile::parse("scene.ini", &text).unwrap();
-    let rule_text =
-        format!("{RULES}\n[Entity:LandBox]\nOccupiesCell=no\n[Entity:WaterBox]\nOccupiesCell=no\n");
+    let rule_text = format!(
+        "{RULES}\n[Entity:LandBox]\nOccupiesCell=no\n[Entity:WaterBox]\nFootprint.Surfaces=Water\nOccupiesCell=no\n"
+    );
     let rules = RuleLayerFile::new("rules.ini".into(), rule_text.clone());
     let make = || {
         let mut imported = fixture();

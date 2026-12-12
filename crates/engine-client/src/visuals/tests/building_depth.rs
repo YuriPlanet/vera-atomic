@@ -58,8 +58,8 @@ fn scene() -> (Camera, sprite::SpriteScene) {
     let body = assets.resolve_frame(&config, &building, pose).unwrap();
     let top = assets.resolve_layer(&config, &building, 0, pose).unwrap();
     let unit = assets.resolve_frame(&config, &unit, pose).unwrap();
-    assert_eq!(body.frame.depth(), [34.0, -30.0, 2.0, 2.0]);
-    assert_eq!(top.frame.depth(), [-29.0, 3.0]);
+    assert_eq!(body.frame.depth(), [34.0, 1.0, 2.0, 2.0]);
+    assert_eq!(top.frame.depth(), [2.0, 3.0]);
     let instance = |id, visual: ResolvedVisual, primary| sprite::SpriteInstance {
         entity: Handle(id),
         frame: visual.frame,

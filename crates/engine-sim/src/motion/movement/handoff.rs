@@ -14,32 +14,48 @@ pub(super) fn invalid_transition(
     straight_path: bool,
     locomotor: &engine_schema::LocomotorDef,
 ) -> bool {
-    let map = sim.map.as_ref().expect("moving entity has map");
-    if !straight_path && !sim.path_cross_playable(entity, placement.node(), target) {
-        return true;
+    if straight_path {
+        return placement.surface.0 != 0;
     }
-    if placement.surface.0 != 0 {
-        let profile = crate::search::SearchProfile {
-            surfaces: locomotor.surfaces.0,
-            corner_mode: sim.rules.pathfinding.corner_mode,
-            speed_by_land: &locomotor.speed_by_land,
-            nav_clearance: locomotor.nav_clearance,
-        };
-        !crate::search::can_cross_surface(map, placement.node(), target, &profile, &|node| {
-            sim.surface_enabled(node)
-        })
-    } else {
-        !straight_path
-            && !straight::open_cross_configured(
-                map,
-                placement.cell,
-                target.cell,
-                locomotor.surfaces.0,
-                &locomotor.speed_by_land,
-                (locomotor.nav_clearance, sim.rules.pathfinding.corner_mode),
-                |_| false,
-            )
+    !sim.path_cross_playable(entity, placement.node(), target)
+        || !edge_open(
+            sim,
+            sim.map.as_ref().expect("moving entity has map"),
+            placement.node(),
+            target,
+            locomotor,
+        )
+}
+
+/// Static edge legality. Dynamic reservations and passage budgets belong to the caller.
+pub(super) fn edge_open(
+    sim: &Sim,
+    map: &StaticMap,
+    from: engine_map::SurfaceNode,
+    to: engine_map::SurfaceNode,
+    locomotor: &engine_schema::LocomotorDef,
+) -> bool {
+    if from.surface != to.surface {
+        return false;
     }
+    if from.surface.0 == 0 {
+        return straight::open_cross_configured(
+            map,
+            from.cell,
+            to.cell,
+            locomotor.surfaces.0,
+            &locomotor.speed_by_land,
+            (locomotor.nav_clearance, sim.rules.pathfinding.corner_mode),
+            |_| false,
+        );
+    }
+    let profile = crate::search::SearchProfile {
+        surfaces: locomotor.surfaces.0,
+        corner_mode: sim.rules.pathfinding.corner_mode,
+        speed_by_land: &locomotor.speed_by_land,
+        nav_clearance: locomotor.nav_clearance,
+    };
+    crate::search::can_cross_surface(map, from, to, &profile, &|node| sim.surface_enabled(node))
 }
 
 /// Update the planning snapshot in slot order so following units can use a
@@ -161,10 +177,7 @@ pub(super) fn corner_candidate(
     locomotor: &engine_schema::LocomotorDef,
     exclusive: bool,
 ) -> Option<corner_arc::ArcProgress> {
-    if !exclusive
-        || placement.surface.0 != 0
-        || locomotor.corner_arc == engine_schema::CornerArc::None
-    {
+    if !exclusive || locomotor.corner_arc == engine_schema::CornerArc::None {
         return None;
     }
     let from = incoming_cell(unit, placement.cell, to)?;

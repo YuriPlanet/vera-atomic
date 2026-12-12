@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::LocomotorMode;
 
 /// A product's intended placement before the containing cast commits.
 pub(crate) struct AbilityBirthPlan {
@@ -11,7 +10,6 @@ pub(crate) struct AbilityBirthPlan {
     pub(crate) lease: Option<crate::movement::CellLease>,
     pub(crate) ballistic: bool,
     pub(crate) target_cell: Option<CellCoord>,
-    pub(crate) factory_notice: bool,
 }
 
 impl Sim {
@@ -23,80 +21,55 @@ impl Sim {
         house: HouseId,
         ability: AbilityId,
         target_cell: Option<CellCoord>,
-        trigger: TriggerContext,
     ) -> Result<Option<AbilityBirthPlan>, ()> {
         let def = &self.rules.abilities[ability.0 as usize];
         let Some(template) = def.produce_entity else {
             return Ok(None);
         };
         let child = &self.rules.templates()[template.0 as usize];
-        let ballistic = child
-            .locomotor
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .is_some_and(|locomotor| locomotor.mode == Some(LocomotorMode::Ballistic));
-        if !ballistic && self.entities.surfaces[caster.slot as usize] != 0 {
+        let ballistic = self.ballistic_product(template);
+        if !self.factory_executor_eligible(caster, ability) {
             return Ok(None);
         }
         let Some(origin) = self.position_slot(caster) else {
             return Ok(None);
         };
-        let factory_manager = def.queue_manager.filter(|_| trigger.weapon().is_none());
-        if ballistic {
-            let cell = target_cell.or_else(|| {
-                let manager =
-                    factory_manager.and_then(|id| self.rules.queue_managers.get(id.0 as usize))?;
-                let origin = origin.cell_floor();
-                manager.exit_offsets.iter().find_map(|&(dx, dy)| {
-                    let cell = CellCoord {
-                        x: origin.x.checked_add(dx)?,
-                        y: origin.y.checked_add(dy)?,
-                    };
-                    self.ground_pose_at_cell(cell).map(|_| cell)
+        let exit_manager = def.queue_manager.filter(|_| def.uses_exits());
+        let origin_cell = origin.cell_floor();
+        let offsets = exit_manager.map(|id| {
+            self.rules.queue_managers[id.0 as usize]
+                .exit_offsets
+                .as_slice()
+        });
+        let candidates = || {
+            offsets
+                .into_iter()
+                .flatten()
+                .map(|&(dx, dy)| {
+                    Some(CellCoord {
+                        x: origin_cell.x.checked_add(dx)?,
+                        y: origin_cell.y.checked_add(dy)?,
+                    })
                 })
-            });
-            let Some(cell) = cell else { return Ok(None) };
-            if self.ground_pose_at_cell(cell).is_none() {
+                .chain(target_cell.filter(|_| offsets.is_none()).map(Some))
+        };
+        if ballistic {
+            let Some(cell) = candidates()
+                .flatten()
+                .find(|&cell| self.ground_pose_at_cell(cell).is_some())
+            else {
                 return Ok(None);
-            }
+            };
             return Ok(Some(AbilityBirthPlan {
                 template,
                 position: origin,
                 lease: None,
                 ballistic,
                 target_cell: Some(cell),
-                factory_notice: trigger.weapon().is_none(),
             }));
         }
-        // Explicit exits describe placement geometry for both factories and
-        // pinned weapon executors. Queue membership alone does not imply exits.
-        let exit_manager = def.queue_manager.filter(|id| {
-            trigger.weapon().is_none()
-                || !self.rules.queue_managers[id.0 as usize]
-                    .exit_offsets
-                    .is_empty()
-        });
-        let offsets: Vec<(i32, i32)> = match exit_manager {
-            Some(id) => self.rules.queue_managers[id.0 as usize]
-                .exit_offsets
-                .clone(),
-            None => Vec::new(),
-        };
-        let origin_cell = origin.cell_floor();
-        let candidates: Vec<Option<CellCoord>> = if exit_manager.is_some() {
-            offsets
-                .into_iter()
-                .map(|(dx, dy)| {
-                    Some(CellCoord {
-                        x: origin_cell.x.checked_add(dx)?,
-                        y: origin_cell.y.checked_add(dy)?,
-                    })
-                })
-                .collect()
-        } else {
-            target_cell.into_iter().map(Some).collect()
-        };
         let cell_work = child.footprint.len().max(1);
-        for cell in &candidates {
+        for cell in candidates() {
             if cell_work
                 > MAX_PRODUCTION_EXIT_CELL_WORK - self.production.work.exit_cell_budget_used
             {
@@ -105,11 +78,8 @@ impl Sim {
             }
             self.production.work.exit_probes += 1;
             self.production.work.exit_cell_budget_used += cell_work;
-            let Some(cell) = *cell else { continue };
-            let position = Position {
-                x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
-                y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
-            };
+            let Some(cell) = cell else { continue };
+            let position = Position::at_cell_center(cell);
             let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
             if let Ok(lease) =
                 self.plan_spawn_lease(&mut leases, template, house, position, false, None)
@@ -120,7 +90,6 @@ impl Sim {
                     lease,
                     ballistic,
                     target_cell,
-                    factory_notice: trigger.weapon().is_none(),
                 }));
             }
         }
@@ -129,7 +98,7 @@ impl Sim {
             && self.entities.available() > 0
             && (child.footprint.is_empty() || child.footprint.as_slice() == [(0, 0)])
         {
-            let exits: Vec<_> = candidates.into_iter().flatten().collect();
+            let exits: Vec<_> = candidates().flatten().collect();
             let mut sorted = [origin_cell; 257];
             sorted[1..1 + exits.len()].copy_from_slice(&exits);
             let forbidden = &mut sorted[..1 + exits.len()];
@@ -155,7 +124,7 @@ impl Sim {
         burst_index: u16,
     ) -> SlotHandle {
         let child = if plan.ballistic {
-            match target {
+            match target.filter(|_| !self.rules.abilities[ability.0 as usize].uses_exits()) {
                 Some(target) => self.launch_projectile_for_house(
                     caster,
                     target,
@@ -200,12 +169,7 @@ impl Sim {
         for link in links {
             self.materialize_data_link(caster, child, link);
         }
-        if plan.factory_notice
-            && self.presentation.is_some()
-            && self.rules.abilities[ability.0 as usize]
-                .queue_manager
-                .is_some()
-        {
+        if self.rules.abilities[ability.0 as usize].uses_exits() && self.presentation.is_some() {
             self.record_presentation(crate::PresentationEvent::UnitProduced {
                 entity: self.registry.id(child).expect("produced entity"),
                 template: plan.template,

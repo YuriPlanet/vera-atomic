@@ -57,7 +57,13 @@ record!(RouteCycleDef {
     depot_filter,
     signal,
     period,
-    auto_start
+    auto_start,
+    dock_offset,
+    load_ticks,
+    unload_ticks,
+    continue_radius,
+    shared_capacity,
+    mix_resources
 });
 record!(StatusDef {
     override_locomotor,
@@ -104,7 +110,9 @@ record!(AbilityDef {
     queue_manager,
     produce_entity,
     eject_effect,
-    data_links
+    data_links,
+    charge_modifier,
+    product_placement
 });
 record!(FilterDef {
     allow_relation,
@@ -178,6 +186,13 @@ record!(UiButtonDef {
     visible_conditions,
     enabled_conditions
 });
+record!(FlightPolicy {
+    guidance,
+    approach_tolerance,
+    approach_alignment,
+    reentry_distance,
+    reentry_alignment
+});
 record!(VectorMotionDef {
     circling_radius,
     blocked_by_tags,
@@ -204,7 +219,9 @@ record!(VectorMotionDef {
     homing_altitude,
     scatter,
     lifetime,
-    ground_contact
+    ground_contact,
+    landing_radius,
+    flight
 });
 record!(LocomotorDef {
     mode,
@@ -222,7 +239,8 @@ record!(LocomotorDef {
     turn_rate,
     move_while_turning_angle,
     corner_speed_factor,
-    vector_motion
+    vector_motion,
+    brake_floor
 });
 impl Encode for UiSlotDef {
     fn encode(&self, _out: &mut Vec<u8>) {}

@@ -294,7 +294,34 @@ impl super::App {
         .and_then(|handle| EntityId::from_wire(handle.0))
     }
 
-    fn issue_gather_order(&mut self, camera: &Camera) -> bool {
+    fn issue_gather_order(&mut self, camera: &Camera, picked: Option<EntityId>) -> bool {
+        if let Some(depot) = picked {
+            let sim = self.session.host.sim();
+            let Some(target) = sim.position(depot).map(|p| p.cell_floor()) else {
+                return false;
+            };
+            let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+            for entity in self.movable_selected() {
+                if let Some(id) = sim.delivery_resource(entity, depot) {
+                    groups.entry(id).or_default().push(entity);
+                }
+            }
+            if groups.is_empty() {
+                return false;
+            }
+            for (resource, entities) in groups {
+                self.orders
+                    .push_back(PendingInput::Ability(Command::Gather {
+                        house: LOCAL_HOUSE,
+                        entities,
+                        resource,
+                        target: Some(target),
+                    }));
+            }
+            self.controls
+                .flash(camera.world(self.cursor), CursorKind::Gather);
+            return true;
+        }
         let Some((x, y)) = self.terrain_index.pick_walkable(camera, self.cursor) else {
             return false;
         };
@@ -342,7 +369,7 @@ impl super::App {
                 self.issue_tactical(camera, picked, crate::sidebar::TacticalAbility::Deploy);
                 true
             }
-            CursorKind::Gather => self.issue_gather_order(camera),
+            CursorKind::Gather => self.issue_gather_order(camera, picked),
             CursorKind::Rally => self.issue_target(camera, TargetMode::Rally, false),
             CursorKind::Move => self.issue_move(camera),
             CursorKind::Blocked | CursorKind::NoDeploy => true,

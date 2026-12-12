@@ -36,39 +36,7 @@ impl Sim {
         locomotor: &engine_schema::LocomotorDef,
         occupied_goal: bool,
     ) -> bool {
-        if from.surface != to.surface {
-            return false;
-        }
-        if from.surface.0 == 0 {
-            return straight::open_cross_configured(
-                map,
-                from.cell,
-                to.cell,
-                locomotor.surfaces.0,
-                &locomotor.speed_by_land,
-                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
-                |candidate| {
-                    if candidate == to.cell {
-                        !occupied_goal
-                            && self
-                                .movement
-                                .select_lease_node(to, self.ground_access(actor), Some(actor), None)
-                                .is_none()
-                    } else {
-                        self.movement.cell_occupied(candidate)
-                    }
-                },
-            );
-        }
-        let profile = crate::search::SearchProfile {
-            surfaces: locomotor.surfaces.0,
-            speed_by_land: &locomotor.speed_by_land,
-            nav_clearance: locomotor.nav_clearance,
-            corner_mode: self.rules.pathfinding.corner_mode,
-        };
-        if !crate::search::can_cross_surface(map, from, to, &profile, &|node| {
-            self.surface_enabled(node)
-        }) {
+        if !handoff::edge_open(self, map, from, to, locomotor) {
             return false;
         }
         if !occupied_goal
@@ -79,7 +47,7 @@ impl Sim {
         {
             return false;
         }
-        if profile.corner_mode == engine_schema::CornerMode::Strict
+        if self.rules.pathfinding.corner_mode == engine_schema::CornerMode::Strict
             && from.cell.x != to.cell.x
             && from.cell.y != to.cell.y
         {

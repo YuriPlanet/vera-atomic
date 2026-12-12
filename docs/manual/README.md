@@ -17,6 +17,7 @@
 | [音效与 EVA](audio.md) | 播放音效、切换阵营语音和设置音乐播放列表。 |
 | [界面与操控](interface.md) | 设置生产按钮、阵营布局、雷达动画、键位和鼠标。 |
 | [预设与实例](07-presets-cookbook.md) | 使用 YR-Core、自定义预设，添加护盾、生产奖励、油井与科技研发。 |
+| [YR 风格 INI 编译器](yr-compiler.md) | 修改盟苏单位、注册新单位，生成独立遭遇战包。 |
 
 ## 如何阅读本说明书
 
@@ -88,4 +89,5 @@
 | `UiWidget`、`SlotGrid`、`Slider` | [控件](interface.md#控件) |
 | `ValueExpr`、`DamageContext` | [数值表达式](04-combat-and-status.md#数值表达式) |
 | `Visual`、`VisualPreset`、`YRInfantry`、`YRVehicle` | [视觉预设](06-visuals-audio-ui.md#视觉预设) |
+| `vera-yr`、`Owner`、`BuildTimeMultiplier` | [离线编译器字段索引](yr-compiler.md#字段索引) |
 | `YR-Core` | [YR-Core 遭遇战预设](07-presets-cookbook.md#yr-core-遭遇战预设) |

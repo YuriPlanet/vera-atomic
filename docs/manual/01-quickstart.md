@@ -113,7 +113,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 | 侧栏和文本 | `--sidebar PATH`、`--ui-layout PATH`、`--strings PATH`、`--csf PATH` |
 | 操作 | `--hotkeys PATH`、`--right-click-orders` |
 | 录制 | `--record PATH`、`--frames N` |
-| 速度 | `--tps` 可选 15、20、30、60。`--subframe-interpolation` 在两帧之间插值，默认关闭，不改变重绘频率。 |
+| 速度 | `--tps` 可选 10、12、15、20、30、60。`--subframe-interpolation` 在两帧之间插值，默认关闭，不改变重绘频率。 |
 
 ### 导出规则包
 

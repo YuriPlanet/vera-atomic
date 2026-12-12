@@ -22,7 +22,13 @@
 - **原版输入。** 保留只读二进制素材解码、现有地图外围读取与 CnCNet 启动协议，不增加原版规则、美术或音频 INI 的运行时解析。原版文件中不写入 Atomic 键。
 - **格式。** 正式 Release 前只维护当前配置、接口和格式。语义改变时保留场景和操作序列，重录受影响的基准。历史实测结果按原构建复验。详见[工程约束](../AGENTS.md#仿真与确定性)。
 
-**后续规划**。[M6-8a](roadmap.md#m6-8a) 将以同一库为编译目标，离线转换 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 的盟苏子集，支持常用 Phobos 语法糖与独立 Atomic 补丁层。原版文件中不混写 Atomic 键。[M6-8](roadmap.md#offline-migration) 再扩展到 Ares/Phobos、AI、战区与旧地图内联规则并迁出冻结读取。
+**[三大支柱的策略边界](roadmap.md#pillar-policy)**。空间排他与地表许可分别验证。技能编译后持有确定的工时通道和产物位置策略，触发来源不参与选择。移动器的速度范围、航点引导、制动下限与落位搜索各自独立。它们决定热路径上的速度积分、姿态和租约，事件链不能替代逐帧积分。生产、采集和状态覆写均复用既有状态所有者。相同表面逐边验证，余量不跨链接。
+
+**瓦片采集路线**。瓦片脉冲看不到移动目标、连续停留时长和泊位有效性。定时装载、续采、交付与入口重选沿用 `RouteCycle` 的稀疏任务和有界搜索，适用于采集、装运和到站服务。任务计时起点进入状态哈希。共享容量在既有转账写集上仲裁。采集量、价格和结算仍由 INI 计数器与事件定义。可见的倒车偏移和卸货车型只属于客户端。详见[采集配置](manual/05-abilities-and-econ.md)。
+
+**[M6-8a 离线前端](manual/yr-compiler.md)**。`engine-client` 的独立 `vera-yr` 目标按基础包、YR 差异、Atomic 原生补丁的顺序生成文件，复用原生规则、开局和客户端配置校验。工具独占三份 YR 差异文件的语法和注册名映射。运行时不解析差异文件，仿真与格式版本不变。[M6-8](roadmap.md#offline-migration) 再扩展到 Ares、Phobos、AI、战区与旧地图内联规则。
+
+**表现素材**。只读核对 `vera-mod-base` 的 `2b49b6823`。在 `src/assets/asset_manager.rs` 中，`from_roots` 登记 Mod 散装文件并保留安装副本，`mod_asset_candidates` 经 `presentation_asset_candidates` 按来源选择候选。Atomic 在 CnCNet 导入地图后，使用 `RetailSources` 将包内 `assets/` 放在安装档案前，供单位、图标与声音使用。只验证散装素材优先级与安装源隔离，不挂载作者的 MIX 或改变地图投影。
 
 - [M6-3a](roadmap.md#m6-3a) 规定队列与施法会话分阶段接管同一操作的时钟与费用。产物通过统一提交事务落位，省略冷却与显式零冷却的计费和连发语义相同。预设数值先按目标类型求值，再检查时序和组件约束。
 - [M6-3b](roadmap.md#m6-3b) 将同版本固定基线、跨 worker 与双平台比对分开校验。执行和比较共用[规模清单](../.github/scripts/scale-plan.ps1)，缺失结果即失败。自动化范围见[测试流程](reference/cncnet-and-testing.md#test-flow)。

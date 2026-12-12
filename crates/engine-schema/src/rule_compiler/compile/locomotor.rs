@@ -7,8 +7,9 @@ use super::super::error;
 use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
-    CornerArc, GroundContactPolicy, InitialAim, LOCOMOTOR_SPEED_SCALE, LocomotorDef, LocomotorMode,
-    MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS, VectorMotionDef, slope_speed_resolves,
+    CornerArc, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, GroundContactPolicy, InitialAim,
+    LOCOMOTOR_SPEED_SCALE, LocomotorDef, LocomotorMode, MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS,
+    VectorMotionDef, slope_speed_resolves,
 };
 use crate::TagId;
 
@@ -76,6 +77,28 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let lifetime = reader
         .optional::<u32>("Lifetime")
         .or_else(|| (mode == Some(LocomotorMode::Ballistic)).then_some(3600));
+    let brake_floor = reader
+        .optional::<Fixed>("BrakeFloor")
+        .map_or(DEFAULT_BRAKE_FLOOR, |v| v.0);
+    let landing_radius = reader.optional::<u16>("LandingRadius").unwrap_or(4);
+    let defaults = FlightPolicy::default();
+    let flight = FlightPolicy {
+        guidance: reader
+            .optional("FlightGuidance")
+            .unwrap_or(defaults.guidance),
+        approach_tolerance: reader
+            .optional::<Fixed>("ApproachTolerance")
+            .map_or(defaults.approach_tolerance, |x| x.0),
+        approach_alignment: reader
+            .optional::<Fixed>("ApproachAlignment")
+            .map_or(defaults.approach_alignment, |x| x.0),
+        reentry_distance: reader
+            .optional::<Fixed>("ReentryDistance")
+            .map_or(defaults.reentry_distance, |x| x.0),
+        reentry_alignment: reader
+            .optional::<Fixed>("ReentryAlignment")
+            .map_or(defaults.reentry_alignment, |x| x.0),
+    };
     let ground_contact = reader.optional::<GroundContactPolicy>("GroundContact");
     let (ground_turn_raw, vector_turn) =
         if mode == Some(LocomotorMode::Ballistic) || mode == Some(LocomotorMode::Flight) {
@@ -197,6 +220,28 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
     let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     let mut invalid = Vec::new();
+    if !(1..=1_i64 << 32).contains(&brake_floor) {
+        invalid.push("BrakeFloor requires (0,1]");
+    }
+    if landing_radius > 16 {
+        invalid.push("LandingRadius requires 0..=16");
+    }
+    if mode != Some(LocomotorMode::Flight) && section.fields.contains_key("FlightGuidance") {
+        invalid.push("FlightGuidance requires Mode=Flight");
+    }
+    if !flight.valid(mode)
+        || (flight.guidance != FlightGuidance::Course
+            && [
+                "ApproachTolerance",
+                "ApproachAlignment",
+                "ReentryDistance",
+                "ReentryAlignment",
+            ]
+            .iter()
+            .any(|key| section.fields.contains_key(*key)))
+    {
+        invalid.push("FlightGuidance=Course requires ApproachTolerance in 0..64, ReentryDistance in (0,64] and alignment in 0..1");
+    }
     if terrain_step > 0 && !blocked_by_terrain {
         invalid.push("TerrainStep requires BlockedByTerrain=yes");
     }
@@ -213,6 +258,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "CornerArcRadius",
             "Deceleration",
             "SlowdownDistance",
+            "BrakeFloor",
         ]
         .iter()
         .any(|key| section.fields.contains_key(*key))
@@ -327,6 +373,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "Scatter",
             "Lifetime",
             "GroundContact",
+            "LandingRadius",
             "MinSpeed",
             "Drag",
             "Gravity",
@@ -384,6 +431,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         homing_altitude: homing_altitude.unwrap_or(0),
         scatter,
         lifetime,
+        landing_radius: landing_radius as u8,
+        flight,
         ground_contact: ground_contact.unwrap_or(
             if mode == Some(LocomotorMode::Flight)
                 && min_speed == 0
@@ -416,6 +465,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         acceleration: if ground_mode { acceleration } else { 0 },
         deceleration,
         slowdown_distance,
+        brake_floor,
         speed: speed.or_else(|| {
             matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport))
                 .then_some(1_i64 << 32)

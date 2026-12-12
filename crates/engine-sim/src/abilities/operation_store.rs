@@ -63,14 +63,6 @@ impl OperationRecord {
     pub(crate) fn queue_owns_clock(&self) -> bool {
         self.queue.is_some_and(|q| !q.casting())
     }
-    pub(crate) fn charge_modifier(&self) -> engine_schema::ModifierKind {
-        if self.queue.is_some() {
-            engine_schema::ModifierKind::BuildSpeed
-        } else {
-            engine_schema::ModifierKind::RechargeSpeed
-        }
-    }
-
     pub(crate) fn set_held_and_rate(&mut self, frame: u64, held: bool, rate: i64) {
         self.held = held;
         if let Some(clock) = &mut self.clock {

@@ -1,0 +1,465 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use engine_client::app::cncnet::read_pack_rules;
+use engine_schema::UiButtonId;
+use engine_sim::UiButtonContext;
+
+fn work(name: &str) -> Exports {
+    let root = std::env::temp_dir().join(format!("yr-{name}-{}", process::id()));
+    fs::create_dir_all(root.join("src")).unwrap();
+    Exports(root)
+}
+
+fn cli(input: &Path, out: &Path) -> process::Command {
+    let mut cmd = process::Command::new(env!("CARGO_BIN_EXE_vera-yr"));
+    cmd.args(["build", "--input"])
+        .arg(input)
+        .arg("--output")
+        .arg(out);
+    cmd
+}
+fn expect(cmd: &mut process::Command, ok: bool) -> String {
+    let out = cmd.output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(out.status.success(), ok, "{cmd:?}: {err}");
+    err
+}
+fn build_pair(root: &Path, src: &Path) -> [Compilation; 2] {
+    let result = ["ini", "vrules"].map(|fmt| {
+        let path = root.join(fmt);
+        expect(cli(src, &path).args(["--strict", "--format", fmt]), true);
+        assert_eq!(path.join("rules.ini").exists(), fmt == "ini");
+        assert_eq!(path.join("runtime.vrules").exists(), fmt == "vrules");
+        read_pack_rules(&path).unwrap()
+    });
+    assert!(
+        export_runtime_rules(&result[0], StripMode::Bindings).unwrap()
+            == fs::read(root.join("vrules/runtime.vrules")).unwrap()
+    );
+    result
+}
+
+#[test]
+fn empty_differences_preserve_every_binding_and_750_frames() {
+    let out = work("empty");
+    let [ini, runtime] = build_pair(&out.0, &out.0.join("src"));
+    let original = read_pack_rules(&pack()).unwrap();
+    assert!(
+        export_runtime_rules(&original, StripMode::Bindings).unwrap()
+            == export_runtime_rules(&ini, StripMode::Bindings).unwrap()
+    );
+    exercise([original, ini, runtime])
+}
+
+#[test]
+fn train_both_sides_deploy_capture_sell_and_compare_formats() {
+    let out = work("play");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vera-yr");
+    let [ini, runtime] = build_pair(&out.0, &src);
+    let sy = ini.symbols.clone();
+    use engine_client::presentation::audio::{AudioConfig, AudioEvent};
+    use engine_client::sidebar::{Sidebar, SidebarConfig};
+    for (name, compiled) in [("ini", &ini), ("vrules", &runtime)] {
+        let symbols = &compiled.symbols;
+        let sidebar = Sidebar::new(
+            SidebarConfig::compile(
+                "sidebar.ini",
+                &fs::read_to_string(out.0.join(name).join("sidebar.ini")).unwrap(),
+                &compiled.rules,
+                symbols,
+            )
+            .unwrap(),
+        );
+        for (id, group) in [
+            ("MYTNK", "Vehicles"),
+            ("RECRUIT", "Infantry"),
+            ("TECH", "Infantry"),
+            ("GUARD", "Infantry"),
+        ] {
+            let action = format!("Train{id}");
+            let button = UiButtonId(
+                symbols
+                    .iter()
+                    .find(|v| v.kind == RuleKind::UiButton && v.name == action)
+                    .unwrap()
+                    .id,
+            );
+            let panel = sidebar.panel_id(group).unwrap();
+            assert_eq!(
+                sidebar.canvas_button_ability(panel, button),
+                symbols.ability(&action)
+            );
+            assert_eq!(
+                sidebar.canvas_button_output(panel, button),
+                Some(symbols.template(id).unwrap().0)
+            );
+        }
+    }
+    let audio = AudioConfig::compile(
+        "audio.ini",
+        &fs::read_to_string(out.0.join("ini/audio.ini")).unwrap(),
+        &sy,
+    )
+    .unwrap();
+    for (id, event, expected) in [
+        ("RECRUIT", AudioEvent::Select, Some("igisea")),
+        ("RECRUIT", AudioEvent::Move, Some("igimoa")),
+        ("GUARD_Deployed", AudioEvent::Select, None),
+        ("TECH", AudioEvent::Select, None),
+        ("MYTNK", AudioEvent::Move, None),
+    ] {
+        let cue = audio
+            .trigger_ui(
+                event,
+                Some(sy.template(id).unwrap().0),
+                0,
+                0,
+                engine_render_proto::fx::Point { x: 0, y: 0, z: 0 },
+            )
+            .unwrap();
+        if let Some(asset) = expected {
+            assert_eq!(audio.sound(cue.sound).unwrap().asset, asset)
+        }
+    }
+    let mut m = Match {
+        sims: [ini, runtime].map(new_match),
+        frame: 0,
+    };
+    let a = HouseId(0);
+    let b = HouseId(1);
+    let find = |m: &Match<2>, name: &str, h: HouseId| {
+        let sim = &m.sims[0];
+        sim.entities()
+            .find(|&e| {
+                sim.template(e) == Some(sy.template(name).unwrap()) && sim.owner(e) == Some(h)
+            })
+            .unwrap_or_else(|| panic!("missing {name} at {}", m.frame))
+    };
+    let cast = |house, caster, name: &str| Command::RequestAbility {
+        house,
+        caster,
+        ability: sy.ability(name).unwrap(),
+    };
+    let balance = |m: &Match<2>, h, key: &str| {
+        m.sims[0]
+            .counter(ScopeTarget::House(h), sy.counter(key).unwrap())
+            .unwrap()
+    };
+    let visible = |m: &Match<2>, house, context, key: &str| {
+        let button = sy
+            .iter()
+            .find(|v| v.kind == RuleKind::UiButton && v.name == key)
+            .unwrap();
+        m.sims[0]
+            .observe_ui_button(house, context, UiButtonId(button.id), &mut 1024)
+            .unwrap()
+            .visible
+    };
+    m.step(&[a, b].map(|h| Command::AddCounter {
+        target: ScopeTarget::House(h),
+        counter: sy.counter("Money").unwrap(),
+        delta: 10000,
+    }));
+    for (h, name, x, y) in [
+        (a, "GAPOWR", 3, 3),
+        (a, "GAPILE", 4, 9),
+        (a, "GAWEAP", 4, 16),
+        (b, "NAPOWR", 24, 3),
+        (b, "NAHAND", 24, 9),
+        (b, "NAWEAP", 22, 16),
+    ] {
+        m.step(&[spawn(&sy, h, name, x, y)]);
+        let id = find(&m, name, h);
+        m.step(&[cast(h, id, "PlaceBuilding")]);
+        m.place(id);
+    }
+    assert_eq!(balance(&m, a, "PowerSupply"), 300);
+    assert_eq!(balance(&m, a, "PowerDemand"), 35);
+    for h in [a, b] {
+        for (name, expected) in [
+            ("TrainMYTNK", h == b),
+            ("TrainRECRUIT", true),
+            ("TrainTECH", true),
+            ("TrainGUARD", h == a),
+        ] {
+            assert_eq!(
+                visible(&m, h, UiButtonContext::House, name),
+                expected,
+                "{name}"
+            );
+        }
+    }
+    let barracks = find(&m, "GAPILE", a);
+    m.step(&[
+        cast(a, find(&m, "GAWEAP", a), "TrainMYTNK"),
+        cast(b, find(&m, "NAWEAP", b), "TrainMYTNK"),
+        cast(a, barracks, "TrainGUARD"),
+        cast(b, find(&m, "NAHAND", b), "TrainRECRUIT"),
+    ]);
+    m.until(180);
+    let guard = find(&m, "GUARD", a);
+    find(&m, "RECRUIT", b);
+    assert_eq!(balance(&m, a, "Money"), 9800);
+    assert!(visible(
+        &m,
+        a,
+        UiButtonContext::Entity(guard),
+        "Yr_GUARD_GIDeploy"
+    ));
+    m.step(&[
+        cast(a, guard, "Yr_GUARD_GIDeploy"),
+        cast(a, barracks, "TrainTECH"),
+    ]);
+    m.step(&[cast(
+        a,
+        find(&m, "GUARD_Deployed", a),
+        "Yr_GUARD_GIUndeploy",
+    )]);
+    find(&m, "GUARD", a);
+    m.until(360);
+    let engineer = find(&m, "TECH", a);
+    for name in ["CaptureBuilding", "EngineerRepair"] {
+        assert!(visible(&m, a, UiButtonContext::Entity(engineer), name))
+    }
+    let cell = m.sims[0].position(engineer).unwrap().cell_floor();
+    let neutral = HouseId(2);
+    m.step(&[
+        spawn(&sy, neutral, "CAOILD", cell.x + 1, cell.y),
+        cast(a, engineer, "CaptureBuilding"),
+    ]);
+    let oil = find(&m, "CAOILD", neutral);
+    m.step(&[Command::SelectAbilityTarget {
+        house: a,
+        caster: engineer,
+        cast: m.sims[0].cast_sessions(engineer)[0].id,
+        target: AbilityTarget::Entity(oil),
+    }]);
+    assert_eq!(m.sims[0].owner(oil), Some(a));
+    let money = balance(&m, a, "Money");
+    m.step(&[cast(a, find(&m, "GAPOWR", a), "SellBuilding")]);
+    assert_eq!(balance(&m, a, "Money"), money + 500);
+    assert_eq!(balance(&m, a, "PowerSupply"), 0);
+    m.until(750);
+    m.until(1200);
+    find(&m, "MYTNK", b);
+    assert_eq!(balance(&m, b, "Money"), 8700);
+    let production = fs::read_to_string(out.0.join("ini/rules/production.ini")).unwrap();
+    assert!(production.contains("Build.Cost=1000\nBuild.Frames=594"));
+    assert!(production.contains("Train.Cost=850\nTrain.Frames=756"));
+}
+
+#[test]
+fn diagnostics_strict_patches_and_safe_replacement() {
+    let out = work("report");
+    let src = out.0.join("src");
+    let dest = out.0.join("pack");
+    let input = src.join("rulesmd.ini");
+    fs::write(&input,"\u{feff}[mtNk]\nsTrength=43\nStrength=450 ; note\nUnhandled=yes\n[InfantryTypes]\n+=Ghost\n[Ghost]\nImage=Unknown\n[AMCV]\nSpeed=6\nROT=9").unwrap();
+    fs::create_dir(src.join("atomic")).unwrap();
+    fs::write(
+        src.join("atomic/rules.ini"),
+        "[Entity:GTNK]\nVitality.MaxHP=520",
+    )
+    .unwrap();
+    fs::create_dir(src.join("assets")).unwrap();
+    fs::write(src.join("assets/custom.wav"), b"test").unwrap();
+    expect(&mut cli(&src, &dest), true);
+    let snapshot = fs::read(dest.join("report.json")).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&snapshot).unwrap();
+    assert!(report["warnings"].as_u64().unwrap() >= 2);
+    for status in ["warning", "override", "overridden"] {
+        assert!(
+            report["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["status"] == status)
+        );
+    }
+    let rules = fs::read_to_string(dest.join("rules/combat.ini")).unwrap();
+    assert!(rules.contains("Vitality.MaxHP=520"));
+    let yards = fs::read_to_string(dest.join("rules/yards.ini")).unwrap();
+    assert!(yards.contains("Locomotor=YrMove_AMCV"));
+    assert!(yards.contains("Locomotor=Track"));
+    assert_eq!(fs::read(dest.join("assets/custom.wav")).unwrap(), b"test");
+    expect(cli(&src, &dest).arg("--strict"), false);
+    expect(&mut cli(&src, &src.join("out")), false);
+    fs::write(&input, [0xff, 0xfe, 0x41, 0x00]).unwrap();
+    assert!(expect(&mut cli(&src, &dest), false).contains("UTF-8"));
+    for bad in [
+        "[MTNK]\nCost=-2",
+        "[E1]\nVoiceMove=Missing",
+        "[VehicleTypes]\n+=A\n+=a\n[A]\nImage=GTNK",
+        "[MTNK]\nArmor=Missing",
+    ] {
+        fs::write(&input, bad).unwrap();
+        expect(&mut cli(&src, &dest), false);
+        assert_eq!(fs::read(dest.join("report.json")).unwrap(), snapshot);
+    }
+    fs::write(&input, "[MTNK]\nCost=400").unwrap();
+    fs::write(src.join("atomic/rules.ini"), "[Entity:GTNK]\nUnknown=bad").unwrap();
+    expect(&mut cli(&src, &dest), false);
+    fs::remove_file(src.join("atomic/rules.ini")).unwrap();
+    expect(cli(&src, &dest).args(["--format", "vrules"]), true);
+    assert!(!dest.join("rules.ini").exists());
+    fs::write(dest.join("notes"), "user").unwrap();
+    expect(&mut cli(&src, &dest), false);
+    assert_eq!(fs::read_to_string(dest.join("notes")).unwrap(), "user");
+}
+
+#[test]
+fn ambiguous_base_does_not_pick_first_or_modify_sources() {
+    let out = work("ambiguous");
+    let src = out.0.join("src");
+    let base = out.0.join("base");
+    let dest = out.0.join("pack");
+    expect(&mut cli(&src, &base), true);
+    let art = base.join("visuals.ini");
+    let contents = fs::read_to_string(&art)
+        .unwrap()
+        .replace("Image=htnk.vxl", "Image=gtnk.vxl");
+    fs::write(&art, &contents).unwrap();
+    let entry = fs::read(base.join("rules.ini")).unwrap();
+    let diff = "[VehicleTypes]\n+=X\n[X]\nImage=GTNK\n[MTNK]\nCost=900";
+    fs::write(src.join("rulesmd.ini"), diff).unwrap();
+    let mut check = process::Command::new(env!("CARGO_BIN_EXE_vera-yr"));
+    check
+        .args(["check", "--input"])
+        .arg(&src)
+        .arg("--base")
+        .arg(&base);
+    assert!(expect(&mut check, true).contains("ambiguous"));
+    assert!(!dest.exists());
+    expect(cli(&src, &dest).arg("--base").arg(&base), true);
+    assert!(
+        read_pack_rules(&dest)
+            .unwrap()
+            .symbols
+            .template("X")
+            .is_none()
+    );
+    assert_eq!(fs::read(base.join("rules.ini")).unwrap(), entry);
+    assert_eq!(fs::read_to_string(&art).unwrap(), contents);
+    assert_eq!(fs::read_to_string(src.join("rulesmd.ini")).unwrap(), diff);
+}
+#[test]
+#[ignore = "requires local original game assets"]
+fn retail_generated_packs_start_on_the_alamo() {
+    use engine_assets::ArchiveSource;
+    use engine_client::app::{cncnet, retail};
+    let out = work("map");
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vera-yr");
+    let input = out.0.join("src");
+    for file in ["rulesmd.ini", "artmd.ini", "soundmd.ini"] {
+        fs::copy(src.join(file), input.join(file)).unwrap();
+    }
+    fs::create_dir(input.join("assets")).unwrap();
+    fs::write(input.join("assets/Local.bin"), b"pack file").unwrap();
+    let source = retail::open_visual_sources(&root).unwrap();
+    let mix = source
+        .read("multimd.mix", 1024 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    let map = engine_assets::mix_archive::MixArchive::from_shared(mix)
+        .unwrap()
+        .read("xmp29u2.map", 16 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    for (side, format) in [(0, "ini"), (8, "vrules")] {
+        let pack = out.0.join(format);
+        expect(
+            cli(&input, &pack)
+                .args(["--format", format, "--strict", "--assets"])
+                .arg(&root),
+            true,
+        );
+        let config = cncnet::parse(
+            &format!("[Settings]\nSide={side}\nBases=Yes\nUnitCount=0\n"),
+            "",
+        )
+        .unwrap();
+        let (_, mut session, art) =
+            cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
+        for _ in 0..90 {
+            session.step(None).unwrap()
+        }
+        assert!(session.progress().live > 0);
+        assert_eq!(
+            &*art.source().read("local.bin", 128).unwrap().unwrap(),
+            b"pack file"
+        );
+        let mut source = art.shared_source();
+        let filename = "cameo.pal";
+        let original = source
+            .cameo_source()
+            .unwrap()
+            .read(filename, 768)
+            .unwrap()
+            .unwrap();
+        fs::create_dir_all(out.0.join("override/assets")).unwrap();
+        fs::write(out.0.join("override/assets/CAMEO.PAL"), b"local").unwrap();
+        source.mount_pack(&out.0.join("override")).unwrap();
+        assert_eq!(
+            &*source
+                .cameo_source()
+                .unwrap()
+                .read(filename, 768)
+                .unwrap()
+                .unwrap(),
+            b"local"
+        );
+        assert_eq!(
+            &*art
+                .cameo_source()
+                .unwrap()
+                .read(filename, 768)
+                .unwrap()
+                .unwrap(),
+            &*original
+        );
+    }
+}
+
+#[test]
+fn dual_vehicle_production_native_media_and_power_limits() {
+    let out = work("matrix");
+    let src = out.0.join("src");
+    let path = out.0.join("pack");
+    fs::write(src.join("rulesmd.ini"),"[VehicleTypes]\n+=NEWCAR\n[NEWCAR]\nImage=htk\nOwner=Americans,Arabs\nUIName=Name:HTK\n[NAWEAP]\nPower=-150\n[GAWALL]\nCost=250\nArmor=wood\nStrength=123\n[E1]\nROT=3\n[GAPOWR]\nPower=0\n[GAPILE]\nPower=0").unwrap();
+    let native = src.join("atomic");
+    fs::create_dir(&native).unwrap();
+    fs::write(native.join("visuals.ini"), "[Visual:NEWCAR]\nFirePivot=-40").unwrap();
+    fs::write(
+        native.join("sidebar.ini"),
+        "[Button:TrainNEWCAR]\nLabel=Override",
+    )
+    .unwrap();
+    fs::write(native.join("audio.ini"), "[Sound:GISelect]\nDuration=42").unwrap();
+    fs::write(native.join("ui-layout.ini"), "[UiLayouts]\nDefault=Soviet").unwrap();
+    expect(cli(&src, &path).arg("--strict"), true);
+    for (file, key) in [
+        ("visuals.ini", "FirePivot=-40"),
+        ("sidebar.ini", "Label=Override"),
+        ("audio.ini", "Duration=42"),
+        ("ui-layout.ini", "Default=Soviet"),
+        ("rules/buildings.ini", "Factory.Demand=150"),
+        ("rules/buildings.ini", "Plant.Supply=0"),
+        ("rules/buildings.ini", "Wall.Strength=123"),
+    ] {
+        assert!(
+            fs::read_to_string(path.join(file)).unwrap().contains(key),
+            "{key}"
+        );
+    }
+    let buildings = fs::read_to_string(path.join("rules/buildings.ini")).unwrap();
+    assert_eq!(buildings.matches("TrainNEWCAR").count(), 2);
+    fs::write(
+        src.join("rulesmd.ini"),
+        "[VehicleTypes]\n+=MTNK\n[MTNK]\nImage=HTNK",
+    )
+    .unwrap();
+    expect(&mut cli(&src, &path), false);
+}

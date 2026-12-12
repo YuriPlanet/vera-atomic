@@ -247,7 +247,7 @@ fn blocked_landing_stays_airborne_until_an_authored_lift_recovery() {
 #[test]
 fn minimum_speed_flight_keeps_moving_and_turning_without_a_destination() {
     let (mut sim, plane, _, _, _, _) = setup(
-        "Speed=50\nMinSpeed=25\nTurnRate=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
+        "Speed=50\nMinSpeed=25\nFlightGuidance=Course\nTurnRate=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
     );
     let start = sim.position(plane).unwrap();
     let facing = sim.facing(plane).unwrap();
@@ -262,7 +262,7 @@ fn minimum_speed_flight_keeps_moving_and_turning_without_a_destination() {
 #[test]
 fn fixed_wing_stays_in_bounds_and_accepts_a_new_order_near_an_edge() {
     let (mut sim, plane, _, _, _, _) = setup(
-        "Speed=50\nMinSpeed=25\nTurnRate=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
+        "Speed=50\nMinSpeed=25\nFlightGuidance=Course\nTurnRate=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
     );
     let mut limited = false;
     for _ in 0..200 {
@@ -328,4 +328,35 @@ fn unsupported_status_override_pauses_with_a_visible_profile_diagnostic() {
             .iter()
             .any(|diagnostic| diagnostic.kind == MovementDiagnosticKind::AirProfile)
     );
+}
+
+#[test]
+fn landing_search_radius_belongs_to_the_descent_profile() {
+    for radius in [0, 1] {
+        let (mut sim, plane, target, switch, landed, blocked) = setup_with_fall(
+            "Speed=50\nPreferredHeight=2\nLiftRate=0.5",
+            &format!("Speed=50\nGravity=0.5\nLandingRadius={radius}"),
+        );
+        sim.step(&[
+            Command::Spawn {
+                template: sim.template(target).unwrap(),
+                house: HouseId(1),
+                position: position(1, 1),
+            },
+            Command::AddCounter {
+                target: ScopeTarget::Entity(plane),
+                counter: switch,
+                delta: 1,
+            },
+        ])
+        .unwrap();
+        for _ in 0..6 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.has_tag(ScopeTarget::Entity(plane), landed), radius == 1);
+        assert_eq!(
+            sim.has_tag(ScopeTarget::Entity(plane), blocked),
+            radius == 0
+        );
+    }
 }

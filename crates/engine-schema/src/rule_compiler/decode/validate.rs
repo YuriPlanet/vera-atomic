@@ -11,37 +11,15 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             locomotive.mode,
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
-        let ground_mode = locomotive.mode == Some(LocomotorMode::Ground);
         if locomotive.mode.is_none()
             || (locomotive.mode == Some(LocomotorMode::Teleport)
                 && (locomotive.speed != Some(1_i64 << 32) || locomotive.turn_rate != 32768))
-            || (locomotive.corner_arc == CornerArc::None
-                && locomotive.corner_arc_radius != 1_i64 << 31)
-            || locomotive.acceleration < 0
-            || !(1..=(1_i64 << 31)).contains(&locomotive.corner_arc_radius)
-            || locomotive.deceleration < 0
-            || locomotive.slowdown_distance < 0
-            || (!ground_mode
-                && (locomotive.corner_arc != CornerArc::None
-                    || locomotive.corner_arc_radius != 1_i64 << 31
-                    || locomotive.acceleration != 0
-                    || locomotive.deceleration != 0
-                    || locomotive.slowdown_distance != 0))
+            || !locomotive.valid_ground_policy()
             || locomotive.vector_motion.is_some() != vector_mode
             || locomotive.surfaces.0 == 0
-            || locomotive.nav_clearance == 0
-            || locomotive.turn_rate > 32768
-            || locomotive.move_while_turning_angle > 32768
-            || !(1..=(1_i64 << 32)).contains(&locomotive.corner_speed_factor)
-            || locomotive.uphill_speed_factor <= 0
-            || locomotive.downhill_speed_factor <= 0
             || locomotive
                 .speed
                 .is_some_and(|speed| !valid_compiled_locomotor_speed(speed))
-            || locomotive
-                .speed_by_land
-                .iter()
-                .any(|speed| !(0..=(16_i64 << 32)).contains(speed))
         {
             return Err("invalid locomotor");
         }
@@ -73,7 +51,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for ability in &t.abilities {
-        if ability.invalid_timing().is_some() {
+        if ability.invalid_timing().is_some() || !ability.valid_placement(&t.queue_managers) {
             return Err("invalid ability timing");
         }
         if !ability.valid_payment(&t.counters) {
@@ -189,7 +167,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             return Err("invalid entity properties");
         }
         if let Some(cycle) = &entity.route_cycle {
-            if cycle.period == 0 || cycle.depot_filter.is_none() {
+            if !cycle.valid_service() || cycle.period == 0 || cycle.depot_filter.is_none() {
                 return Err("invalid route cycle");
             }
             match &cycle.source {
