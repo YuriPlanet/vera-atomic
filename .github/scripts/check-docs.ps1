@@ -1,10 +1,10 @@
-# Copyright (c) 2026 VERA Atomic Contributors
+﻿# Copyright (c) 2026 VERA Atomic Contributors
 # SPDX-License-Identifier: GPL-3.0-only
 
-#requires -Version 7.0
+#requires -Version 5.1
 # Offline checks for the Markdown conventions used in this repository.
 # Use Git's spelling of tracked paths even on case-insensitive filesystems.
-# Run with PowerShell 7 from any directory.
+# UTF-8 BOM keeps the format marker readable in Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $tracked = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -50,8 +50,20 @@ function Test-DocTarget([string]$File, [int]$Line, [string]$Href) {
     $target = $File
     if ($path) {
         $parent = [IO.Path]::GetDirectoryName((Join-Path $root $File))
-        $full = [IO.Path]::GetFullPath($path, $parent)
-        $target = [IO.Path]::GetRelativePath($root, $full).Replace('\','/').TrimEnd('/')
+        if ([IO.Path]::IsPathRooted($path)) {
+            $issues.Add("$location rooted link target '$Href'")
+            return
+        }
+        $full = [IO.Path]::GetFullPath([IO.Path]::Combine($parent, $path)).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        $target = '.'
+        if ($full -cne $root) {
+            $prefix = $root + [IO.Path]::DirectorySeparatorChar
+            if (!$full.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                $issues.Add("$location link outside repository '$Href'")
+                return
+            }
+            $target = $full.Substring($prefix.Length).Replace('\','/')
+        }
         if (!$tracked.Contains($target) -or !(Test-Path -LiteralPath $full)) {
             $issues.Add("$location missing or untracked link target '$Href' (check case)")
             return

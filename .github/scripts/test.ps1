@@ -28,13 +28,16 @@ try {
             $savedArtifacts = $env:VERA_TEST_ARTIFACT_DIR
             try {
                 Remove-Item Env:VERA_TEST_ARTIFACT_DIR -ErrorAction SilentlyContinue
-                & "$PSScriptRoot/check.ps1"
-                if ($LASTEXITCODE -ne 0) { throw "Workspace checks failed with exit code $LASTEXITCODE" }
+                & "$PSScriptRoot/check-docs.ps1"
+                & "$PSScriptRoot/check-workspace.ps1"
+                Invoke-Native cargo @('fmt', '--all', '--', '--check')
+                Invoke-Native cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+                Invoke-Native cargo @('test', '--workspace', '--locked')
             } finally { $env:VERA_TEST_ARTIFACT_DIR = $savedArtifacts }
             Get-IgnoredTests | Out-Null
             $dependencies = & cargo tree --locked -p engine-client --no-default-features --features app --edges normal --prefix none
             if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
-            if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit|cpal|alsa(?:-sys)?) ') { throw 'Headless build includes interactive dependencies' }
+            if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit|cpal|alsa(?:-sys)?|rodio|symphonia(?:-[^ ]+)?) ') { throw 'Headless build includes interactive dependencies' }
             Invoke-Native cargo @('build', '--locked', '-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-headless')
             $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
             $headless = Join-Path $targetDir ('debug/vera-headless' + $(if ($IsWindows) { '.exe' }))

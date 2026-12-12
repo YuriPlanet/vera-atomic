@@ -17,14 +17,43 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Select validation scope
+        id: scope
+        shell: pwsh
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $scope = & ./.github/scripts/ci-scope.ps1 -Base $env:PR_BASE
+          if ($scope -notin 'docs','manual','full') { throw 'No validation scope' }
+          "tier=$scope" >> $env:GITHUB_OUTPUT
+          exit 0
+      - name: Check documentation
+        if: steps.scope.outputs.tier != 'full'
+        shell: pwsh
+        run: ./.github/scripts/check-docs.ps1
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.tier == 'full' || (steps.scope.outputs.tier == 'manual' && runner.os == 'Linux')
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.tier == 'full' || (steps.scope.outputs.tier == 'manual' && runner.os == 'Linux')
+      - name: Compile the documented INI examples
+        if: steps.scope.outputs.tier == 'manual' && runner.os == 'Linux'
+        run: cargo test --locked -p engine-schema --test movement_manual
       - name: Install Linux desktop audio headers
-        if: runner.os == 'Linux'
+        if: steps.scope.outputs.tier == 'full' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Verify Windows PowerShell 5.1 checks
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          ./.github/scripts/check-docs.ps1
+          if ('${{ steps.scope.outputs.tier }}' -eq 'full') { ./.github/scripts/check-workspace.ps1 }
       - name: Run CI test tier
+        if: steps.scope.outputs.tier == 'full'
         shell: pwsh
         run: ./.github/scripts/test.ps1 -Tier ci
