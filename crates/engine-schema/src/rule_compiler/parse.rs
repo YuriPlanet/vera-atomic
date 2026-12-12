@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::preset::calc::Number;
 use super::typed::*;
 use super::{Diagnostic, Field, Kind, Section, error};
 use crate::{CounterId, Scope, TagId, TemplateId};
@@ -19,6 +20,10 @@ impl Index {
     }
 }
 pub trait Parse: Sized {
+    fn calculated(_: Number) -> Result<Self, String> {
+        Err("Calc requires a numeric target".into())
+    }
+
     fn parse(s: &str, index: &mut Index) -> Result<Self, String>;
 }
 pub fn list(s: &str) -> Result<Vec<&str>, String> {
@@ -66,27 +71,54 @@ impl<T: Parse> Parse for Vec<T> {
         list(s)?.into_iter().map(|v| T::parse(v, i)).collect()
     }
 }
+fn integer_result<T: TryFrom<i128>>(value: Number) -> Result<T, String> {
+    let n = value.scalar()?;
+    if n % (1_i128 << 32) != 0 {
+        return Err("Calc requires an integral result".into());
+    }
+    T::try_from(n >> 32).map_err(|_| "Calc integer overflow".into())
+}
 impl Parse for i32 {
+    fn calculated(value: Number) -> Result<Self, String> {
+        integer_result(value)
+    }
+
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid i32 {s}"))
     }
 }
 impl Parse for i64 {
+    fn calculated(value: Number) -> Result<Self, String> {
+        integer_result(value)
+    }
+
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid integer {s}"))
     }
 }
 impl Parse for u64 {
+    fn calculated(value: Number) -> Result<Self, String> {
+        integer_result(value)
+    }
+
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid u64 {s}"))
     }
 }
 impl Parse for u16 {
+    fn calculated(value: Number) -> Result<Self, String> {
+        integer_result(value)
+    }
+
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid u16 {s}"))
     }
 }
 impl Parse for u32 {
+    fn calculated(value: Number) -> Result<Self, String> {
+        integer_result(value)
+    }
+
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid u32 {s}"))
     }
@@ -295,6 +327,11 @@ enumeration!(AutoSearchOrigin { "Self" => Self_, "Previous" => Previous });
 
 pub struct Fixed(pub i64);
 impl Parse for Fixed {
+    fn calculated(value: Number) -> Result<Self, String> {
+        i64::try_from(value.scalar()?)
+            .map(Self)
+            .map_err(|_| "Calc fixed overflow".into())
+    }
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         let (s, percent) = s.strip_suffix('%').map_or((s, false), |x| (x, true));
         let (neg, s) = if let Some(x) = s.strip_prefix('-') {
@@ -355,7 +392,10 @@ impl<'a> Reader<'a> {
         );
         self.seen.insert(key);
         let f = self.section.fields.get(key)?;
-        match T::parse(&f.value, self.index) {
+        match f
+            .number
+            .map_or_else(|| T::parse(&f.value, self.index), T::calculated)
+        {
             Ok(x) => Some(x),
             Err(e) => {
                 self.report(f, e);

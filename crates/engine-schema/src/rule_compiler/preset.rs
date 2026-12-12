@@ -5,6 +5,7 @@ use super::parse::{Fixed, Index, Parse};
 use super::{Diagnostic, Field, Section, SourceLocation};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod calc;
 mod library;
 pub(crate) use library::validate_library;
 
@@ -87,7 +88,7 @@ impl Defaults {
         &mut self,
         section: &mut Section,
         key: &str,
-        value: &str,
+        (value, number): (&str, Option<calc::Number>),
         mode: &str,
         location: &SourceLocation,
         errors: &mut Vec<Diagnostic>,
@@ -111,6 +112,7 @@ impl Defaults {
                     section,
                     key,
                     Field {
+                        number,
                         value: value.into(),
                         location: location.clone(),
                     },
@@ -137,6 +139,7 @@ impl Defaults {
         section.fields.insert(
             key.into(),
             Field {
+                number: None,
                 value: result.join(","),
                 location: location.clone(),
             },
@@ -384,6 +387,7 @@ fn apply(
                 fields.insert(
                     key.clone(),
                     Field {
+                        number: None,
                         value: render(&field.value, &vars)?,
                         location: var_locations
                             .iter()
@@ -463,6 +467,17 @@ fn apply(
             fail(errors, loc, format!("unknown preset binding {binding}"));
             return;
         };
+        let number = match calc::binding(
+            get(definition, "Value").unwrap_or_default(),
+            def,
+            Some(&vars),
+        ) {
+            Ok(v) => v,
+            Err(message) => {
+                fail(errors, &definition.location, message);
+                return;
+            }
+        };
         let result = (|| -> Result<(String, String, String, &str), String> {
             Ok((
                 render(
@@ -489,6 +504,10 @@ fn apply(
         };
         if !["Default", "Append", "Prepend"].contains(&mode) {
             fail(errors, loc, format!("invalid binding mode {mode}"));
+            return;
+        }
+        if number.is_some() && mode != "Default" {
+            fail(errors, loc, "Calc needs a numeric default binding");
             return;
         }
         let targets: Vec<(String, String)> = if select == "Self" {
@@ -521,7 +540,7 @@ fn apply(
             defaults.bind(
                 sections.get_mut(&target).unwrap(),
                 &field,
-                &value,
+                (&value, number),
                 mode,
                 &definition.location,
                 errors,

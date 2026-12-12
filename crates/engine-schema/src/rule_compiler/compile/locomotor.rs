@@ -47,6 +47,13 @@ impl Parse for InitialAim {
 }
 struct Vector3((i64, i64, i64));
 impl Parse for Vector3 {
+    fn calculated(n: super::super::preset::calc::Number) -> Result<Self, String> {
+        if let super::super::preset::calc::Number::Vector([x, y, z]) = n {
+            Ok(Self((x, y, z)))
+        } else {
+            Err("expected calculated Vector3".into())
+        }
+    }
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let [x, y, z] = args.as_slice() else {

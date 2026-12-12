@@ -55,6 +55,17 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
                         "invalid preset argument declaration",
                     );
                 }
+                for name in metadata_list(section, "Bindings", errors, &section.location)
+                    .unwrap_or_default()
+                {
+                    if let Some(binding) =
+                        sections.get(&("PresetBinding".to_owned(), name.to_owned()))
+                        && let Some(field) = binding.fields.get("Value")
+                        && let Err(message) = calc::binding(&field.value, section, None)
+                    {
+                        fail(errors, &field.location, message);
+                    }
+                }
                 for argument in arguments {
                     if let Some(field) = section.fields.get(&format!("Type.{argument}"))
                         && !["Name", "Int", "Fixed", "Bool", "List"].contains(&field.value.as_str())

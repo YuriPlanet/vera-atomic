@@ -49,6 +49,7 @@ pub struct IniLayer<'a> {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Field {
+    pub number: Option<preset::calc::Number>,
     pub value: String,
     pub location: SourceLocation,
 }
@@ -248,6 +249,7 @@ pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                 sections.get_mut(id).unwrap().fields.insert(
                     key.into(),
                     Field {
+                        number: None,
                         value: value.trim().into(),
                         location: SourceLocation {
                             source: layer.name.into(),
@@ -369,6 +371,7 @@ pub(crate) fn compile_layers_with_private_templates(
                 continue;
             }
             let tags = entity.fields.entry("Tags".into()).or_insert_with(|| Field {
+                number: None,
                 value: String::new(),
                 location,
             });
