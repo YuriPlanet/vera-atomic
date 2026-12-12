@@ -286,7 +286,7 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
         );
         let pad = sim.spatial_pose(id).unwrap();
         assert_eq!(pad.position, cell_pos(16, 10));
-        assert_eq!(pad.z.to_bits(), 2 << 32);
+        assert_eq!(pad.z.to_bits(), 0);
         let payload = s.counter("Payload").unwrap();
         let target = spawn_template(&mut sim, s, "SMCV", HouseId(1), 23, 10);
         let attack = |target| Command::Attack {

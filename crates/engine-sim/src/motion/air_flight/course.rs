@@ -120,3 +120,36 @@ pub(super) fn course_target(
         z: destination.z,
     }
 }
+
+pub(super) fn alignment(heading: Vector3, desired: Vector3) -> i64 {
+    ((i128::from(heading.x) * i128::from(desired.x)
+        + i128::from(heading.y) * i128::from(desired.y))
+        >> 32) as i64
+}
+
+pub(super) fn approach(
+    policy: &engine_schema::FlightPolicy,
+    state: VectorState,
+    target: Vector3,
+    params: &mut VectorParams,
+) {
+    let desired = vector_motion::direction(
+        state.position,
+        Vector3 {
+            z: state.position.z,
+            ..target
+        },
+    );
+    let distance = state
+        .position
+        .x
+        .abs_diff(target.x)
+        .max(state.position.y.abs_diff(target.y));
+    if params.turn_rate > 0 && alignment(state.facing, desired) < policy.approach_alignment {
+        // Limit curvature by the remaining distance. Even a transversal
+        // approach now rotates faster than the line of sight.
+        let limit = (i128::from(distance) * i128::from(params.turn_rate)) >> 33;
+        params.speed = i128::from(params.speed).min(limit.max(1)) as i64;
+        params.min_speed = params.min_speed.min(params.speed);
+    }
+}

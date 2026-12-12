@@ -33,7 +33,8 @@ Capacity=4
 Concurrency=4
 ExitOffsets=Offset(0,0),Offset(1,0),Offset(0,1),Offset(1,1)
 Service.ClientTag=Worker
-Service.Height=1
+Service.Offset=Offset3(0.25,-0.25,1)
+Service.Facing=16384
 Service.Period=3
 Service.Pulse=Fill
 Service.Resource=Energy
@@ -100,6 +101,12 @@ fn service_claims_include_orders_and_release_with_clients() {
         .filter(|&id| sim.template(id) == s.template("Drone"))
         .collect::<Vec<_>>();
     assert_eq!(drones.len(), 4);
+    for &id in &drones {
+        let p = sim.spatial_pose(id).unwrap();
+        assert_eq!(p.position.x.to_bits() & 0xffff_ffff, 3 << 30);
+        assert_eq!(p.position.y.to_bits() & 0xffff_ffff, 1 << 30);
+        assert_eq!(sim.facing(id), Some(16384));
+    }
     assert_eq!(capacity(&sim), 0);
     for (house, amount) in [(0, 60), (1, 100)] {
         assert_eq!(

@@ -289,7 +289,8 @@ When=OwnBelow(HeavyTank,4),CounterAtLeast(Money,500)  ; 所有条件均需满足
 
 | QueueManager 键 | 作用 |
 | --- | --- |
-| `Service.Height` | 相对宿主高度，正数且至多 64 格 |
+| `Service.Offset` | Offset3(x,y,z) 在出口格心的亚格偏移，横纵绝对值小于半格，高度 0–64 格 |
+| Service.Facing | 停靠朝向（0–65535），缺省取宿主朝向 |
 | `Service.ClientTag` | 受控飞行产物必须具有的标签，要求正升降速率和高于槽位的巡航高度 |
 | `Service.Resource` | 产物上的实体计数器，大于下限可出发，到达上限停止补给 |
 | `Service.Period`、`Service.Pulse` | 正周期和挂在产物上的同名自定义信号事件。由事件条件和效果决定能否补充与补充量 |

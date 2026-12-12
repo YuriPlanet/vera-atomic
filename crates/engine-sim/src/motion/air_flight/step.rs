@@ -122,7 +122,8 @@ impl Sim {
             vector.velocity.y = 0;
         }
         if let Some(aim) = target {
-            if destination.is_some()
+            if body.service.is_none()
+                && destination.is_some()
                 && motion.flight.guidance == engine_schema::FlightGuidance::Course
             {
                 target = Some(course_target(

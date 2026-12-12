@@ -40,7 +40,7 @@ pub(super) fn check(
             template_id: id(name),
             x: deck.x + (dx << 32),
             y: deck.y + (dy << 32),
-            z: deck.z + (2_i64 << 32),
+            z: deck.z,
             layer: Layer::Air,
             ..deck
         });
