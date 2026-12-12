@@ -20,7 +20,7 @@ fn scissor_intersects_target_and_empty_or_invalid_rectangles_skip_world() {
 #[test]
 #[cfg(feature = "app")]
 #[ignore = "requires a graphics adapter"]
-fn world_is_clipped_but_later_hud_is_not() {
+fn gpu_world_is_clipped_but_later_hud_is_not() {
     let camera = Camera {
         center: [0.0, 0.0],
         zoom: 1.0,
@@ -81,7 +81,7 @@ fn world_is_clipped_but_later_hud_is_not() {
 #[test]
 #[cfg(feature = "app")]
 #[ignore = "requires a graphics adapter"]
-fn fractional_fit_world_and_sidebar_share_the_same_pixel() {
+fn gpu_fractional_fit_world_and_sidebar_share_the_same_pixel() {
     let (layout, side) = crate::ui_canvas::layout::tests::default_fit_fixture();
     let side = layout.node(side).unwrap().rect;
     assert_eq!(layout.tactical[2], 561.0);
@@ -120,7 +120,7 @@ fn fractional_fit_world_and_sidebar_share_the_same_pixel() {
 #[test]
 #[cfg(feature = "app")]
 #[ignore = "requires a graphics adapter"]
-fn bounded_world_geometry_keeps_the_hud_visible() {
+fn gpu_bounded_world_geometry_keeps_the_hud_visible() {
     let camera = Camera {
         center: [0.0, 0.0],
         zoom: 1.0,
@@ -156,7 +156,7 @@ fn bounded_world_geometry_keeps_the_hud_visible() {
 
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn world_sprites_are_clipped_with_the_same_boundary() {
+fn gpu_world_sprites_are_clipped_with_the_same_boundary() {
     let camera = Camera {
         center: [0.0, 0.0],
         zoom: 1.0,

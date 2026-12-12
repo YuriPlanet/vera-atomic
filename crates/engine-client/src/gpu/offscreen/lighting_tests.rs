@@ -16,7 +16,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn terrain_and_sprite_apply_independent_intensity_and_tint() {
+fn gpu_terrain_and_sprite_apply_independent_intensity_and_tint() {
     let packet = TerrainPacket {
         cells: vec![Cell {
             x: 0,
@@ -126,7 +126,7 @@ fn terrain_and_sprite_apply_independent_intensity_and_tint() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn empty_world_clears_to_opaque_black() {
+fn gpu_empty_world_clears_to_opaque_black() {
     let packet = TerrainPacket::default();
     let terrain = StaticGeometry::new(&packet, &CacheStats::default());
     let scene = SpriteScene::default();

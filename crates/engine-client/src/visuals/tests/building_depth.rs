@@ -137,7 +137,7 @@ fn building_zshape_layer_rejects_a_stale_primary_alignment() {
 #[cfg(feature = "window")]
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn building_zshape_raster_and_pick_choose_the_same_owner_at_each_pixel() {
+fn gpu_building_zshape_raster_and_pick_choose_the_same_owner_at_each_pixel() {
     use crate::geometry::{self, CacheStats, StaticGeometry};
     use engine_render_proto::RenderFramePacket;
     use std::collections::BTreeSet;

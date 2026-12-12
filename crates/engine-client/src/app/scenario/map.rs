@@ -373,7 +373,7 @@ mod tests {
     }
     #[test]
     #[ignore = "requires VERA_ASSET_ROOT with local YR assets"]
-    fn synthetic_and_retail_scenario_terrain_are_identical() {
+    fn retail_synthetic_and_retail_scenario_terrain_are_identical() {
         let (path, scene) = paths();
         let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
         let headless = load_scenario_map(&path, None, &scene).unwrap();

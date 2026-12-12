@@ -690,7 +690,7 @@ fn infantry_uses_motion_fire_and_a_non_interactive_death_clip_after_slot_reuse()
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn presentation_effects_render_offscreen() {
+fn gpu_presentation_effects_render_offscreen() {
     use crate::{
         geometry::{self, CacheStats, StaticGeometry},
         gpu::render_offscreen,

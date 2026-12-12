@@ -11,7 +11,7 @@ use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket};
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn animation_opacity_sort_and_depth_are_independent() {
+fn gpu_animation_opacity_sort_and_depth_are_independent() {
     let camera = Camera {
         center: [0.0; 2],
         zoom: 1.0,

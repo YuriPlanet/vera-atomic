@@ -12,7 +12,7 @@ use std::time::Instant;
 
 #[test]
 #[ignore = "measures 20,000 cold slope-support calculations"]
-fn twenty_thousand_cold_slope_support_cpu() {
+fn gpu_twenty_thousand_cold_slope_support_cpu() {
     const COUNT: usize = 20_000;
     let tile = |ramp| TileImage {
         indices: Vec::new(),

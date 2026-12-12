@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn darken_multiplies_masked_destination_and_respects_depth() {
+fn gpu_darken_multiplies_masked_destination_and_respects_depth() {
     let camera = Camera {
         center: [0.0; 2],
         zoom: 1.0,

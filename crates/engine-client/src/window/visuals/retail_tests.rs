@@ -103,7 +103,7 @@ fn center(cell: CellCoord) -> Position {
 
 #[test]
 #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
-fn anytown_mineral_sources_have_one_body_and_one_shadow() {
+fn retail_anytown_mineral_sources_have_one_body_and_one_shadow() {
     use crate::app::{
         scenario::SceneFile,
         session::{RuleLayerFile, ScenarioSession},
@@ -477,7 +477,7 @@ fn retail_units_render_in_anytown() {
 
 #[test]
 #[ignore = "requires existing retail YR assets and a GPU adapter"]
-fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
+fn retail_sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     use crate::app::{
         scenario::{SceneFile, load_scenario_map_with_art},
         session::{RuleLayerFile, ScenarioSession},

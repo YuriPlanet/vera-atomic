@@ -188,7 +188,7 @@ mod tests {
     }
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn configured_overlay_obeys_world_depth_on_gpu() {
+    fn gpu_configured_overlay_obeys_world_depth_on_gpu() {
         use crate::{
             Camera,
             geometry::{self, CacheStats, StaticGeometry},
@@ -252,7 +252,7 @@ mod tests {
     }
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn unexplored_overlay_anchor_cannot_leak_into_visible_neighbor_on_gpu() {
+    fn gpu_unexplored_overlay_anchor_cannot_leak_into_visible_neighbor_on_gpu() {
         use crate::{
             Camera,
             geometry::{self, CacheStats, FogRender, StaticGeometry},

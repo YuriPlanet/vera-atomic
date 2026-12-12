@@ -478,7 +478,7 @@ fn radiation_ground_is_per_cell_fades_and_honors_source_shroud() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn world_beam_is_clipped_per_fragment_by_shroud() {
+fn gpu_world_beam_is_clipped_per_fragment_by_shroud() {
     let terrain_packet = TerrainPacket {
         cells: (0..4)
             .map(|x| Cell {
@@ -554,7 +554,7 @@ fn world_beam_is_clipped_per_fragment_by_shroud() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn radiation_ground_covers_low_and_high_ramp_points() {
+fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
     use engine_render_proto::terrain_art::{TerrainArt, TileImage};
     let packet = TerrainPacket {
         cells: vec![Cell {
@@ -623,7 +623,7 @@ fn radiation_ground_covers_low_and_high_ramp_points() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn styled_beam_modes_render_and_fade() {
+fn gpu_styled_beam_modes_render_and_fade() {
     let packet = TerrainPacket::default();
     let terrain = StaticGeometry::new(&packet, &CacheStats::default());
     let sprites = SpriteScene::default();
@@ -666,7 +666,7 @@ fn styled_beam_modes_render_and_fade() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn world_effect_depth_interpolates_along_long_segment() {
+fn gpu_world_effect_depth_interpolates_along_long_segment() {
     use crate::sprite::{SpriteFrame, SpriteInstance};
     use engine_render_proto::Handle;
     use std::sync::Arc;

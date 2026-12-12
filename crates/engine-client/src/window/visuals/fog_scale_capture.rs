@@ -22,7 +22,7 @@ const VISUALS: &str = "[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=prac
 
 #[test]
 #[ignore = "requires a GPU adapter; measures a fog-enabled 20,000-entity scene"]
-fn twenty_thousand_visible_entities_with_fog_gpu_profile() {
+fn gpu_twenty_thousand_visible_entities_with_fog_gpu_profile() {
     let camera = Camera {
         center: [0.0, 0.0],
         zoom: 1.0,

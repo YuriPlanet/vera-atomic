@@ -177,7 +177,7 @@ fn oil_demo_capture_button_footprint_income_and_replay() {
 
 #[test]
 #[ignore = "reads user-supplied retail assets from VERA_ASSET_ROOT"]
-fn oil_demo_visual_assets_decode_from_the_supplied_installation() {
+fn retail_oil_demo_visual_assets_decode_from_the_supplied_installation() {
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT"));
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
     let rules = RuleLayerFile::read(&dir.join("oil-demo-rules.ini")).unwrap();

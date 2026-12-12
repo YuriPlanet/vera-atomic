@@ -4,7 +4,7 @@
 #[cfg(feature = "window")]
 #[test]
 #[ignore = "requires local original game assets"]
-fn alamo_overlay_inventory() {
+fn retail_alamo_overlay_inventory() {
     let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
     let map =
         super::load_retail_map(std::path::Path::new(&root), "multimd.mix", "xmp29u2.map").unwrap();

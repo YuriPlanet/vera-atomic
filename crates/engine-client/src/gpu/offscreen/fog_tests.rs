@@ -16,7 +16,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn fog_world_terrain_sprite_and_hud_pixels() {
+fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
     let packet = TerrainPacket {
         cells: vec![Cell {
             x: 0,
@@ -332,7 +332,7 @@ fn fog_world_terrain_sprite_and_hud_pixels() {
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
 #[cfg(feature = "app")]
-fn fog_edge_images_and_unexplored_pixels() {
+fn gpu_fog_edge_images_and_unexplored_pixels() {
     use crate::visuals::FogMask;
     let packet = TerrainPacket {
         cells: vec![
@@ -454,7 +454,7 @@ fn fog_edge_images_and_unexplored_pixels() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn fog_placeholder_entity_uses_world_pipeline() {
+fn gpu_fog_placeholder_entity_uses_world_pipeline() {
     let packet = TerrainPacket {
         cells: vec![Cell {
             x: 1,

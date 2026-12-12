@@ -13,7 +13,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn mobile_parts_and_static_occluder_match_gpu_picking() {
+fn gpu_mobile_parts_and_static_occluder_match_gpu_picking() {
     let camera = Camera {
         center: [0.0; 2],
         zoom: 1.0,

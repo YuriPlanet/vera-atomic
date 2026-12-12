@@ -10,7 +10,7 @@ use engine_render_proto::TerrainPacket;
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn trail_pixels_fade_and_obey_world_clip() {
+fn gpu_trail_pixels_fade_and_obey_world_clip() {
     let terrain = StaticGeometry::new(&TerrainPacket::default(), &CacheStats::default());
     let camera = Camera {
         center: [0.0, 0.0],

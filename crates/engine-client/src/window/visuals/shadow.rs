@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn configured_infantry_and_projectile_masks_darken_at_ground_on_gpu() {
+    fn gpu_configured_infantry_and_projectile_masks_darken_at_ground_on_gpu() {
         use crate::{
             Camera,
             geometry::{self, CacheStats, StaticGeometry},

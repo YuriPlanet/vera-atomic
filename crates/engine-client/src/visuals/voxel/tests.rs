@@ -206,7 +206,7 @@ fn mirrored_adjacent_voxels_keep_occlusion_when_span_order_changes() {
 #[cfg(feature = "window")]
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn voxel_diffuse_and_highlight_pixels_render_offscreen() {
+fn gpu_voxel_diffuse_and_highlight_pixels_render_offscreen() {
     use crate::{
         Camera,
         geometry::{self, CacheStats, StaticGeometry},
@@ -354,7 +354,7 @@ fn projected_ground_shadow_depth_lifts_flat_and_ramped_masks_above_ground() {
 #[cfg(feature = "window")]
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn ground_shadow_darken_survives_terrain_depth_and_respects_hull_depth() {
+fn gpu_ground_shadow_darken_survives_terrain_depth_and_respects_hull_depth() {
     use crate::{
         Camera,
         geometry::{self, CacheStats, StaticGeometry},
@@ -493,7 +493,7 @@ fn tilted_hva_projects_upper_voxels_at_their_actual_height() {
 #[cfg(feature = "window")]
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn projected_voxel_ground_slope_and_air_masks_darken_offscreen() {
+fn gpu_projected_voxel_ground_slope_and_air_masks_darken_offscreen() {
     use crate::{
         Camera,
         geometry::{self, CacheStats, StaticGeometry},

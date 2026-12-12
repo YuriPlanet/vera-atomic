@@ -64,7 +64,7 @@ fn retail_capture_layer_preserves_infantry_abilities_and_visual_bindings() {
 
 #[test]
 #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
-fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
+fn retail_classic_retail_resources_and_cameo_assets_decode_headlessly() {
     use crate::app::retail::{open_cameo_sources, open_visual_sources};
     use crate::visuals::{AssetLimits, VisualAssets, VisualConfig};
     use engine_assets::{ArchiveSource, pal_file::Palette, shp_file::ShpFile};

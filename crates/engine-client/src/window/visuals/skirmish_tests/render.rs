@@ -632,7 +632,7 @@ fn retail_classic_skirmish_effect_image() {
 
 #[test]
 #[ignore = "requires a GPU adapter for repository-owned illustrative geometry"]
-fn anytown_synthetic_effect_image() {
+fn gpu_anytown_synthetic_effect_image() {
     let Match {
         host, placement, ..
     } = play(flat_map());

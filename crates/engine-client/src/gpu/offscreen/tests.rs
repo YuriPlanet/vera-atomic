@@ -6,7 +6,7 @@ use super::*;
 #[test]
 #[cfg(feature = "app")]
 #[ignore = "requires a graphics adapter"]
-fn overlay_texture_respects_transparency_clip_and_vector_order() {
+fn gpu_overlay_texture_respects_transparency_clip_and_vector_order() {
     use crate::{
         sidebar::SidebarDraw,
         sidebar_render::append_sidebar,
@@ -69,7 +69,7 @@ use std::collections::BTreeSet;
 #[test]
 #[cfg(feature = "app")]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn sidebar_and_footprint_overlay_world_in_order() {
+fn gpu_sidebar_and_footprint_overlay_world_in_order() {
     use crate::sidebar::SidebarDraw;
     use crate::sidebar_render::{PreviewCell, append_footprint, append_sidebar};
     let terrain = TerrainPacket {
@@ -130,7 +130,7 @@ fn sidebar_and_footprint_overlay_world_in_order() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
+fn gpu_terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
     let mut terrain_depth = vec![29; 60 * 30];
     for row in terrain_depth.as_chunks_mut::<60>().0 {
         row[30..].fill(1);
@@ -230,7 +230,7 @@ fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
+fn gpu_transparent_pick_matches_gpu_blend_order_and_depth_tests() {
     let camera = Camera {
         center: [0.0; 2],
         zoom: 1.0,
@@ -363,7 +363,7 @@ fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
+fn gpu_surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
     use crate::geometry::Vertex;
 
     let camera = Camera {
@@ -414,7 +414,7 @@ fn surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn fractional_zoom_uses_the_same_tile_pixels_as_cpu_picking() {
+fn gpu_fractional_zoom_uses_the_same_tile_pixels_as_cpu_picking() {
     let terrain = TerrainPacket {
         cells: (-4..=4)
             .flat_map(|y| {

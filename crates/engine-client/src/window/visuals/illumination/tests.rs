@@ -34,7 +34,7 @@ fn transient_sources_relight_and_are_removed_without_touching_entity_sources() {
 
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
-fn transient_light_changes_terrain_pixels_and_expiry_restores_them() {
+fn gpu_transient_light_changes_terrain_pixels_and_expiry_restores_them() {
     use crate::{
         Camera,
         geometry::{self, CacheStats, StaticGeometry},

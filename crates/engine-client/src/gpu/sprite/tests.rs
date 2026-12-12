@@ -29,7 +29,7 @@ fn instance(shade: u8) -> SpriteInstance {
 
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
+fn gpu_reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
     let adapter = pollster::block_on(
         wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
     )
@@ -86,7 +86,7 @@ fn reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
 
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn materials_evict_idle_frames_but_keep_the_whole_current_draw() {
+fn gpu_materials_evict_idle_frames_but_keep_the_whole_current_draw() {
     let adapter = pollster::block_on(
         wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
     )
