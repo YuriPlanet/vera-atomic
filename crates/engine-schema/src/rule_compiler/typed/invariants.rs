@@ -78,13 +78,14 @@ impl LocomotorDef {
                 || (motion.circling_radius > 0 && self.mode != Some(LocomotorMode::Flight))
                 || motion.landing_radius > 16
                 || !motion.flight.valid(self.mode)
+                || !motion.tracking.valid(self.mode)
                 || motion.min_speed < 0
                 || motion.min_speed > self.speed.unwrap_or(1_i64 << 32)
                 || motion.acceleration < 0
                 || !(0..=(1_i64 << 32)).contains(&motion.drag)
                 || motion.gravity < 0
                 || motion.max_fall_speed < 0
-                || !(0..=(1_i64 << 32)).contains(&motion.turn_rate)
+                || !motion.turn_rate.valid()
                 || motion.preferred_height < 0
                 || motion.lift_rate < 0
                 || motion.homing_altitude < 0

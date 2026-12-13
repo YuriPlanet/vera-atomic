@@ -26,8 +26,9 @@ pub use rule_compiler::{
     EventId, EventOp, FilterId, FlightGuidance, FlightPolicy, GroundContactPolicy, InitialAim,
     LandType, LandTypeMask, LocomotorId, LocomotorMode, ModifierKind, ProductPlacement,
     QueueManagerId, Relation, SearchAreaId, SourceLost, SourceOp, StatusId, SubCellSlots,
-    SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId, TransformInherit, TriggerMode,
-    UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput, ValueOp, WarheadId,
+    SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId, Tracking, TransformInherit,
+    TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput, ValueOp, VectorTurn,
+    WarheadId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,

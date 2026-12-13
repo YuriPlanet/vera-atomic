@@ -178,7 +178,7 @@ impl Sim {
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
         let scatter = profile.scatter;
         let launch = profile.launch_velocity;
-        let homing = profile.homing;
+        let homing = profile.tracking.enabled();
         let profile_id = def.locomotor.expect("validated ballistic locomotor");
         let time_scale = profile.arc_time_scale;
         let mut offset = profile.launch_offset;

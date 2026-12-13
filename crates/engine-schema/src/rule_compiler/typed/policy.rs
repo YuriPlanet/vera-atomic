@@ -92,3 +92,52 @@ impl LocomotorDef {
                 .all(|v| (0..=16 * ONE).contains(v))
     }
 }
+
+/// Point-only guidance, continuous tracking, or a bounded intercept policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tracking {
+    Fixed,
+    Follow,
+    Intercept {
+        radius: i64,
+        pass_radius: i64,
+        delay: u16,
+        expire_on_loss: bool,
+    },
+}
+impl Tracking {
+    pub fn enabled(self) -> bool {
+        self != Self::Fixed
+    }
+    pub fn valid(self, mode: Option<LocomotorMode>) -> bool {
+        match self {
+            Self::Intercept {
+                radius,
+                pass_radius,
+                delay,
+                expire_on_loss,
+            } => {
+                mode == Some(LocomotorMode::Ballistic)
+                    && (0..=64 * ONE).contains(&radius)
+                    && (0..=64 * ONE).contains(&pass_radius)
+                    && (pass_radius == 0 || pass_radius >= radius)
+                    && (radius > 0 || pass_radius > 0 || (expire_on_loss && delay == 0))
+            }
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VectorTurn {
+    Gain(i64),
+    Angle(u16),
+}
+impl VectorTurn {
+    pub fn valid(self) -> bool {
+        match self {
+            Self::Gain(v) => (0..=ONE).contains(&v),
+            Self::Angle(v) => (1..=32768).contains(&v),
+        }
+    }
+}

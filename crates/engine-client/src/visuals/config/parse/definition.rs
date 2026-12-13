@@ -4,6 +4,7 @@
 //! Compile primary and attached artwork definitions and bind their rules.
 mod bindings;
 mod depth;
+mod motion;
 use super::animation::{Clips, clips};
 use crate::{
     ini::{Fields, IniError, Section, diagnostic as error, number, required},
@@ -388,10 +389,9 @@ pub(super) fn compile(
     };
     if layer_name.is_some() {
         let directional_transition = fields.contains_key("When.Replaces")
-            && animation
-                .infantry
-                .as_ref()
-                .is_some_and(|seq| seq.actions[1..].iter().all(Option::is_none));
+            && animation.infantry.as_ref().is_some_and(|seq| {
+                seq.actions[0].is_some() && seq.actions[1..].iter().all(Option::is_none)
+            });
         if directional_transition {
             animation.idle = animation.infantry.as_ref().unwrap().layout(0).unwrap();
         }
@@ -577,27 +577,20 @@ pub(super) fn compile(
         i32::from(i16::MAX),
     )? as i16;
     let motion = |fields: &mut Fields, key: &str| {
-        fields
-            .remove(key)
-            .map(|(at, text)| {
-                let [x, y, ticks] = array(source, section, at, key, &text)?;
-                if layer_name.is_some()
-                    || x.unsigned_abs() > 8192
-                    || y.unsigned_abs() > 8192
-                    || !(1..=255).contains(&ticks)
-                {
-                    return Err(error(
-                        source,
-                        section,
-                        at,
-                        format!("{key} requires primary offsets within ±8192 and 1..255 ticks"),
-                    ));
-                }
-                Ok([x, y, ticks])
-            })
-            .transpose()
+        motion::offset(source, section, fields, key, layer_name.is_some())
     };
     let factory_exit = motion(fields, "FactoryExit")?;
+    let door_ticks = depth_parameter(fields, "FactoryDoorTicks", 0, 1, u16::MAX.into())? as u16;
+    let has_bias = fields.contains_key("FactoryExitDepthBias");
+    let exit_depth_bias = depth_parameter(fields, "FactoryExitDepthBias", 0, -128, 128)? as i16;
+    if (has_bias || door_ticks != 0) && factory_exit.is_none() {
+        return Err(error(
+            source,
+            section,
+            line,
+            "FactoryDoorTicks and FactoryExitDepthBias require FactoryExit",
+        ));
+    }
     let dock_motion = motion(fields, "DockMotion")?;
     if dock_motion.is_some_and(|[_, _, ticks]| {
         rules.templates()[index]
@@ -613,7 +606,12 @@ pub(super) fn compile(
         ));
     }
     let visual = VisualDef {
-        factory_exit,
+        factory_exit: factory_exit.map(|[x, y, ticks]| crate::visuals::config::FactoryExit {
+            offset: [x, y],
+            ticks: ticks as u8,
+            door_ticks,
+            depth_bias: exit_depth_bias,
+        }),
         dock_motion,
         y_sort: 0,
         template_id: template.0,

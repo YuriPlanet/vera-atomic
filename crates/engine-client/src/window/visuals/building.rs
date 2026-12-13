@@ -139,7 +139,12 @@ impl Slots {
         config: Option<&VisualConfig>,
     ) {
         self.deliveries.observe(host, frame, config);
+        self.exits.opening(host, frame, config);
     }
+    pub fn exit_depth(&self, handle: Handle, now: u64) -> f32 {
+        self.exits.exit_depth(handle, now)
+    }
+
     pub fn exit_pose(&self, entity: &Entity, now: u64) -> Option<Entity> {
         self.deliveries
             .pose(entity)

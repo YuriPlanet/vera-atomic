@@ -406,7 +406,8 @@ macro_rules! record_partial { ($t:ty { $($field:ident),* $(,)? }) => {
 mod navigation_map;
 mod records;
 record!(ServiceDef {
-    height,
+    offset,
+    facing,
     period,
     pulse,
     resource,

@@ -40,6 +40,7 @@ fn params() -> VectorParams {
         gravity: 0,
         max_fall_speed: i64::MAX,
         turn_rate: 0,
+        rotation: None,
         homing: false,
         preferred_height: 0,
         lift_rate: 0,
@@ -257,4 +258,42 @@ fn drag_gravity_and_fall_limit_compose() {
     let second = step(first, p, None, 2).state;
     assert_eq!(second.position.z, 2 * ONE - ONE / 2);
     assert_eq!(second.velocity.z, -ONE / 4);
+}
+
+#[test]
+fn relative_sweep_and_angular_limits_cover_crossing_and_tangent_cases() {
+    let mut p = params();
+    p.rotation = Some(8192);
+    let east = v(1, 0, 0);
+    let north = v(0, -1, 0);
+    let turn = steer(east, north, &p);
+    assert_eq!(vector_facing(turn, 0), 57344);
+    assert!(passes_within(
+        v(0, 0, 2),
+        v(2, 0, 2),
+        v(1, -1, 2),
+        v(1, 1, 2),
+        ONE / 4
+    ));
+    assert!(!passes_within(
+        v(0, 0, 2),
+        v(2, 0, 2),
+        v(1, -1, 3),
+        v(1, 1, 3),
+        ONE / 4
+    ));
+    assert!(passes_within(
+        v(0, 0, 2),
+        v(2, 0, 2),
+        v(1, -1, 3),
+        v(1, 1, 3),
+        ONE
+    ));
+    assert!(!passes_within(
+        v(0, 0, 0),
+        v(1, 0, 0),
+        v(3, 0, 0),
+        v(4, 0, 0),
+        ONE
+    ));
 }

@@ -10,6 +10,8 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 [M6-5h 遭遇战](docs/reference/m6-5h-audit.md)加入建造邻接、持续维修、工程师趋近、按造价晋升、矿石再生、超时空返厂和四槽机场。按住 `Ctrl` 点击地面或友军可强制攻击。
 
+[M6-5h 现场复验](docs/reference/m6-5h-field.md) 核对出击返航、部署开火、追踪目标失效、矿格密度、移动阴影与兵营和战车厂出厂显示。旧录像输入差分与重新导图验收分开记录。
+
 ## 开始使用
 
 直接编辑 `skirmish-pack` 即可修改日常对局。使用 YR 风格 INI 时，先用[离线编译前端](docs/manual/yr-compiler.md)生成 Atomic 包。[技能与生产](docs/manual/05-abilities-and-econ.md)可以独立选择工时倍率、产物出口与混采策略。[运动器](docs/manual/03-movement-and-map.md)可设置制动下限、航点引导和落位搜索范围。

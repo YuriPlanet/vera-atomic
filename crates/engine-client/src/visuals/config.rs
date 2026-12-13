@@ -170,7 +170,9 @@ impl VisualDef {
         wet: bool,
     ) -> VisualPose {
         if let Some(sequence) = &self.infantry {
-            let fire = if wet && sequence.layout(22).is_some() {
+            let fire = if sequence.layout(29).is_some() {
+                29
+            } else if wet && sequence.layout(22).is_some() {
                 22
             } else {
                 4
@@ -204,7 +206,9 @@ impl VisualDef {
                     };
                 }
             }
-            let ready = if wet && sequence.layout(16).is_some() {
+            let ready = if sequence.layout(28).is_some() {
+                28
+            } else if wet && sequence.layout(16).is_some() {
                 16
             } else {
                 0
@@ -277,10 +281,18 @@ impl VisualDef {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FactoryExit {
+    pub offset: [i32; 2],
+    pub ticks: u8,
+    pub door_ticks: u16,
+    pub depth_bias: i16,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualDef {
     /// Offset in 1/256 cells from the producer and handoff duration in ticks.
-    pub(crate) factory_exit: Option<[i32; 3]>,
+    pub(crate) factory_exit: Option<FactoryExit>,
     pub(crate) dock_motion: Option<[i32; 3]>,
     pub(crate) y_sort: i32,
     pub template_id: u32,
@@ -411,7 +423,8 @@ pub struct VisualConfig {
     pub(crate) layers: Vec<Vec<VisualLayer>>,
     pub(crate) delivery_layers: bool,
     stateful_layers: Vec<bool>,
-    pub(crate) resources: Vec<Option<VisualDef>>,
+    pub(crate) resources: Vec<Option<resources::ResourceSet>>,
+    pub(crate) resource_art: Vec<VisualDef>,
     pub(crate) smudge_art: Vec<VisualDef>,
     pub(crate) smudge_catalog: BTreeMap<String, std::ops::Range<usize>>,
     pub(crate) smudge_bindings: Vec<Option<String>>,
@@ -573,7 +586,8 @@ impl VisualConfig {
             .filter(|style| style.matches(cue))
     }
     pub fn resource_definition(&self, resource: u32) -> Option<&VisualDef> {
-        self.resources.get(resource as usize)?.as_ref()
+        let set = self.resources.get(resource as usize)?.as_ref()?;
+        self.resource_art.get(set.index([0, 0], 0))
     }
     pub fn definition(&self, template: u32) -> Option<&VisualDef> {
         self.defs.get(template as usize)?.as_ref()
@@ -614,7 +628,7 @@ impl VisualConfig {
                     .and_then(|def| def.infantry.as_ref())
                     .into_iter()
                     .flat_map(|sequence| {
-                        [4, 22]
+                        [4, 22, 29]
                             .into_iter()
                             .filter_map(|action| sequence.layout(action))
                     }),

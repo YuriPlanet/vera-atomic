@@ -49,7 +49,7 @@ impl Sprites {
                 Err("HUD texture exceeds device dimension limit".into())
             } else {
                 self.overlay_cache.prepare_frame(&texture.frame, |frame| {
-                    Self::material(device, queue, &self.layout, &self.sampler, frame)
+                    Self::material(device, queue, &self.layout, frame)
                 })
             };
             let key = match key {

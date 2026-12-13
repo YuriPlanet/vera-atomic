@@ -266,7 +266,25 @@ impl Sim {
                                 .to_bits()
                                 .saturating_add(profile.preferred_height)
                         });
-                        update.pose.position.cell_floor() == cell
+                        let crossed =
+                            if profile.flight.guidance == engine_schema::FlightGuidance::Course {
+                                let xy = |p: Position| Vector3 {
+                                    x: p.x.to_bits(),
+                                    y: p.y.to_bits(),
+                                    z: 0,
+                                };
+                                let goal = xy(Position::at_cell_center(cell));
+                                vector_motion::passes_within(
+                                    xy(update.old.position),
+                                    xy(update.pose.position),
+                                    goal,
+                                    goal,
+                                    profile.flight.approach_tolerance,
+                                )
+                            } else {
+                                false
+                            };
+                        (update.pose.position.cell_floor() == cell || crossed)
                             && (i128::from(update.pose.z.to_bits()) - i128::from(preferred)).abs()
                                 <= i128::from(profile.lift_rate.max(1))
                     }

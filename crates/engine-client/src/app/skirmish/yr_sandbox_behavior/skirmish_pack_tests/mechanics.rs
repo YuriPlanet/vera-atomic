@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn request(s: &engine_schema::Symbols, caster: EntityId, name: &str) -> Command {
+pub(super) fn request(s: &engine_schema::Symbols, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: PLAYER,
         caster,
@@ -286,7 +286,7 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
         );
         let pad = sim.spatial_pose(id).unwrap();
         assert_eq!(pad.position, cell_pos(16, 10));
-        assert_eq!(pad.z.to_bits(), 2 << 32);
+        assert_eq!(pad.z.to_bits(), 0);
         let payload = s.counter("Payload").unwrap();
         let target = spawn_template(&mut sim, s, "SMCV", HouseId(1), 23, 10);
         let attack = |target| Command::Attack {
@@ -321,12 +321,16 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
         let mut spent = false;
         let mut landed = false;
         let mut aloft = false;
+        // Bound the sortie separately from the configured reload clock.
         for _ in 0..420 {
             sim.step(&[]).unwrap();
             let pose = sim.spatial_pose(id).unwrap();
             aloft |= pose.z > pad.z;
             spent |= sim.counter(ScopeTarget::Entity(id), payload) == Some(0);
             landed |= spent && pose == pad;
+            if landed {
+                break;
+            }
         }
         assert!(
             aloft && spent && landed,
@@ -335,6 +339,12 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
             sim.weapon_diagnostics()
         );
         assert!(sim.health(target).unwrap().0 < before);
+        // The service clock starts after the landing commit.
+        for _ in 0..270 {
+            sim.step(&[]).unwrap();
+            assert_eq!(sim.counter(ScopeTarget::Entity(id), payload), Some(0));
+        }
+        sim.step(&[]).unwrap();
         if side == 3 {
             assert_eq!(sim.counter(ScopeTarget::Entity(id), payload), Some(0));
             sim.step(&[supply(200)]).unwrap();

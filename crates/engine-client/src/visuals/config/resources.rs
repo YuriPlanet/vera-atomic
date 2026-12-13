@@ -153,3 +153,72 @@ pub(super) fn compile(
         hide_pending_blueprint: false,
     })
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ResourceSet {
+    start: usize,
+    flat: usize,
+    per_slope: usize,
+}
+impl ResourceSet {
+    pub(crate) fn index(&self, [x, y]: [i32; 2], ramp: u8) -> usize {
+        let product = i64::from(x) * i64::from(y);
+        let (base, count) = if (1..=4).contains(&ramp) && self.per_slope > 0 {
+            (
+                self.flat + usize::from(ramp - 1) * self.per_slope,
+                self.per_slope,
+            )
+        } else {
+            (0, self.flat)
+        };
+        self.start + base + product.rem_euclid(count as i64) as usize
+    }
+}
+
+pub(super) fn compile_set(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    name: &str,
+    art: &mut Vec<VisualDef>,
+) -> Result<ResourceSet, IniError> {
+    let list = |text: String| {
+        text.split(',')
+            .map(|x| x.trim().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut images = if let Some((at, value)) = fields.remove("Images") {
+        if fields.contains_key("Image") {
+            return Err(error(source, section, at, "choose Image or Images"));
+        }
+        list(value)
+    } else {
+        vec![required(fields, source, section, line, "Image")?]
+    };
+    let flat = images.len();
+    if let Some((_, value)) = fields.remove("SlopeImages") {
+        images.extend(list(value));
+    }
+    let slopes = images.len() - flat;
+    if images.len() > 256 || !slopes.is_multiple_of(4) || images.iter().any(String::is_empty) {
+        return Err(error(
+            source,
+            section,
+            line,
+            "expected up to 256 nonempty resource images and four equal slope groups",
+        ));
+    }
+    let set = ResourceSet {
+        start: art.len(),
+        flat,
+        per_slope: slopes / 4,
+    };
+    fields.insert("Image".into(), (line, images[0].clone()));
+    let def = compile(fields, source, section, line, name)?;
+    art.extend(images.into_iter().map(|image| VisualDef {
+        image,
+        ..def.clone()
+    }));
+    Ok(set)
+}

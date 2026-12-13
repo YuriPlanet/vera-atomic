@@ -199,7 +199,7 @@ impl VisualAssets {
                 .iter()
                 .map(|layers| vec![None; layers.len()])
                 .collect(),
-            material_by_resource: vec![None; config.resources.len()],
+            material_by_resource: vec![None; config.resource_art.len()],
             material_by_smudge: vec![None; config.smudge_art.len()],
             material_by_map_overlay: vec![None; config.map_overlays.len()],
             material_by_animation: vec![None; config.animations.clips.len()],
@@ -244,10 +244,10 @@ impl VisualAssets {
                     .map(|def| (template, Some(usize::MAX - 1), def))
             });
         let resources = config
-            .resources
+            .resource_art
             .iter()
             .enumerate()
-            .filter_map(|(id, def)| def.as_ref().map(|def| (id, Some(usize::MAX), def)));
+            .map(|(id, def)| (id, Some(usize::MAX), def));
         let animations = config
             .animations
             .clips

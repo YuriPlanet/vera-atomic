@@ -196,7 +196,8 @@ impl ResourceBatch {
 /// A production exit which remains assigned to its occupant during excursions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ServiceDef {
-    pub height: i64,
+    pub offset: (i64, i64, i64),
+    pub facing: Option<u16>,
     pub period: u64,
     pub pulse: EventId,
     pub resource: CounterId,
@@ -207,7 +208,10 @@ impl QueueManagerDef {
         self.service.is_none_or(|s| {
             !self.exit_offsets.is_empty()
                 && self.rally_offset.is_none()
-                && (1..=(64_i64 << 32)).contains(&s.height)
+                && (0..=(64_i64 << 32)).contains(&s.offset.2)
+                && [s.offset.0, s.offset.1]
+                    .iter()
+                    .all(|v| v.unsigned_abs() < (1 << 31))
                 && s.period > 0
         })
     }

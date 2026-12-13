@@ -20,8 +20,11 @@ fn ini_profiles_compile_into_typed_and_fingerprinted_rules() {
     assert_eq!(profiles[0].gravity, 1_i64 << 32);
     assert_eq!(profiles[0].flight_time, 4);
     assert_eq!(profiles[0].scatter, 1_i64 << 30);
-    assert!(profiles[1].homing);
-    assert_eq!(profiles[1].turn_rate, 1_i64 << 29);
+    assert!(profiles[1].tracking.enabled());
+    assert_eq!(
+        profiles[1].turn_rate,
+        engine_schema::VectorTurn::Gain(1_i64 << 29)
+    );
     assert_eq!(profiles[1].lifetime, Some(30));
     assert_eq!(profiles[2].homing_altitude, 5_i64 << 32);
     assert_eq!(profiles[3].homing_altitude, 3_i64 << 32);
@@ -47,6 +50,10 @@ fn ini_rejects_unsupported_combinations_and_ranges() {
         "Mode=Ballistic\nScatter=-1",
         "Mode=Ballistic\nScatter=65",
         "Mode=Ballistic\nLifetime=0",
+        "Mode=Ballistic\nSpeed=32\nReachTolerance=1",
+        "Mode=Ballistic\nSpeed=32\nHoming=yes\nReachTolerance=1\nPassRadius=0.5",
+        "Mode=Flight\nSpeed=32\nHoming=yes\nExpireOnTargetLoss=yes",
+        "Mode=Flight\nSpeed=32\nAngularTurns=yes\nTurnRate=0.6",
         "Mode=Ballistic\nInitialAim=Full\nHeight=1",
     ] {
         let input = format!("[Locomotor:L]\n{fields}\n");

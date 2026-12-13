@@ -202,6 +202,61 @@ record!(FlightPolicy {
     reentry_distance,
     reentry_alignment
 });
+// A signed scalar encodes the two disjoint domains: nonnegative Q32
+// tangent gain, or the negative of a strictly positive 16-bit rotation.
+impl Encode for VectorTurn {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match *self {
+            Self::Gain(v) => v,
+            Self::Angle(a) => -i64::from(a),
+        }
+        .encode(out);
+    }
+}
+impl Decode for VectorTurn {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match i64::decode(r)? {
+            v @ -32768..=-1 => Ok(Self::Angle((-v) as u16)),
+            v if v >= 0 && Self::Gain(v).valid() => Ok(Self::Gain(v)),
+            _ => Err("invalid vector turn"),
+        }
+    }
+}
+impl Encode for Tracking {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match *self {
+            Tracking::Fixed => 0u8.encode(out),
+            Tracking::Follow => 1u8.encode(out),
+            Tracking::Intercept {
+                radius,
+                pass_radius,
+                delay,
+                expire_on_loss,
+            } => {
+                2u8.encode(out);
+                radius.encode(out);
+                pass_radius.encode(out);
+                delay.encode(out);
+                expire_on_loss.encode(out);
+            }
+        }
+    }
+}
+impl Decode for Tracking {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Fixed),
+            1 => Ok(Self::Follow),
+            2 => Ok(Self::Intercept {
+                radius: Decode::decode(r)?,
+                pass_radius: Decode::decode(r)?,
+                delay: Decode::decode(r)?,
+                expire_on_loss: Decode::decode(r)?,
+            }),
+            _ => Err("invalid tracking policy"),
+        }
+    }
+}
 record!(VectorMotionDef {
     circling_radius,
     blocked_by_tags,
@@ -212,7 +267,7 @@ record!(VectorMotionDef {
     gravity,
     max_fall_speed,
     turn_rate,
-    homing,
+    tracking,
     preferred_height,
     lift_rate,
     initial_aim,

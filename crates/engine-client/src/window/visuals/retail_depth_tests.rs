@@ -148,7 +148,7 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                     .flatten(),
                 ..Default::default()
             };
-            instance.frame = assets
+            let resolved = assets
                 .resolve_frame_with_voxel(
                     config,
                     &entity,
@@ -157,8 +157,8 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                     false,
                     overrides,
                 )
-                .unwrap()
-                .frame;
+                .unwrap();
+            instance.frame = resolved.frame;
             instance.position = [
                 (entity.x as f64 / unit as f64) as f32,
                 (entity.y as f64 / unit as f64) as f32,
@@ -174,6 +174,13 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                 zoom: 1.0,
                 size: [256.0; 2],
             };
+            if name == "HTNK" {
+                let mut mask = instance.clone();
+                mask.frame = resolved.shadow.unwrap();
+                mask.primary = false;
+                mask.pickable = false;
+                check_shadow_frames(mask, camera, &index, &cached);
+            }
             let mut sprites = SpriteScene {
                 instances: vec![instance.clone()],
             };
@@ -245,5 +252,58 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                 assert!(checked > 50, "{name} has too few opaque pixels");
             }
         }
+    }
+}
+
+// Isolate shadow coverage from terrain colour. The reference changes only
+// test-mask depth, leaving texture, camera, TMP and blend identical.
+fn check_shadow_frames(
+    mut mask: crate::sprite::SpriteInstance,
+    mut camera: Camera,
+    index: &TerrainIndex,
+    cached: &StaticGeometry,
+) {
+    let mut support = depth_support::Cache::default();
+    for (shift, zoom) in [(0., 1.), (0., 1.), (0.25, 1.), (0.5, 0.9244), (0.75, 1.25)] {
+        camera.center[0] += shift;
+        camera.zoom = zoom;
+        mask.position[0] += shift / 30.;
+        support.support_surface(&mut mask, index);
+        let draw = |instances| {
+            let sprites = SpriteScene { instances };
+            let frame = RenderFramePacket::default();
+            let selection = BTreeSet::new();
+            let geometry = geometry::build_with_sprites(
+                &camera,
+                index,
+                cached,
+                (&frame, &[], &sprites),
+                &selection,
+                None,
+                &[],
+            );
+            pollster::block_on(crate::gpu::render_offscreen(&camera, cached, &geometry)).unwrap()
+        };
+        let mut reference = mask.clone();
+        reference.depth_offset = 128.;
+        let expected = draw(vec![reference]);
+        let actual = draw(vec![mask.clone()]);
+        let terrain = draw(vec![]);
+        let changed = |a: &[u8], b: &[u8]| {
+            a.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
+                .filter(|(p, q)| p != q)
+                .count()
+        };
+        assert!(changed(&expected, &terrain) > 10);
+        assert_eq!(
+            changed(&actual, &expected),
+            0,
+            "receiver {:?} zoom {zoom} shift {shift} support {}",
+            mask.position,
+            mask.depth_offset
+        );
     }
 }

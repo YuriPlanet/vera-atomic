@@ -10,6 +10,23 @@ use crate::{
 use engine_render_proto::{Entity, Layer};
 use std::sync::Arc;
 
+pub(super) fn receiver(terrain: &TerrainIndex, position: [f32; 3]) -> Option<f32> {
+    let [x, y, _] = position;
+    let (cx, cy) = (x.floor() as i32, y.floor() as i32);
+    if !terrain.contains_cell(cx, cy) {
+        return None;
+    }
+    let local = |p: f32| ((p - p.floor()) * 4294967296.) as i64;
+    let sample = engine_map::sample_ramp(
+        terrain.height(cx, cy),
+        terrain.ramp(cx, cy).unwrap_or(0),
+        local(x),
+        local(y),
+        engine_math::TERRAIN_LEVEL_Q32,
+    )?;
+    Some((sample.height as f64 / 4294967296.) as f32)
+}
+
 pub(super) fn append(
     scene: &mut SpriteScene,
     entity: &Entity,
@@ -29,13 +46,8 @@ pub(super) fn append(
     if entity.layer == Layer::Air
         && let Some(terrain) = terrain
     {
-        let x = position[0].floor() as i32;
-        let y = position[1].floor() as i32;
-        if !terrain.contains_cell(x, y) {
-            return None;
-        }
-        let ground = f32::from(terrain.height(x, y)) * (13.0 / 32.0);
-        if position[2] <= ground {
+        let ground = receiver(terrain, position)?;
+        if position[2] < ground {
             return None;
         }
         position[2] = ground;
@@ -118,7 +130,7 @@ mod tests {
             append(
                 &mut scene,
                 &entity,
-                [2.5, 3.5, 26.0 / 32.0],
+                [2.5, 3.5, 25.0 / 32.0],
                 &visual,
                 Some(&terrain),
                 None

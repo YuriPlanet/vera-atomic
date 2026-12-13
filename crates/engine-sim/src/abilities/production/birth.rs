@@ -188,11 +188,14 @@ impl Sim {
                     .service_pose(lease)
                     .expect("production reserved a live exit");
                 self.commit_spatial_pose(child, pose);
-                self.entities
+                let facing = self.service_facing(lease);
+                let body = self
+                    .entities
                     .vector_bodies
                     .get_mut(child.slot)
-                    .expect("validated flight product")
-                    .service = Some(lease);
+                    .expect("validated flight product");
+                body.service = Some(lease);
+                body.ground_facing = facing;
             }
             child
         };

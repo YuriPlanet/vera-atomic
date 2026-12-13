@@ -9,7 +9,7 @@ use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
     CornerArc, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, GroundContactPolicy, InitialAim,
     LOCOMOTOR_SPEED_SCALE, LocomotorDef, LocomotorMode, MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS,
-    VectorMotionDef, slope_speed_resolves,
+    Tracking, VectorMotionDef, VectorTurn, slope_speed_resolves,
 };
 use crate::TagId;
 
@@ -220,6 +220,40 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
     let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     let mut invalid = Vec::new();
+    let angular = reader.optional::<bool>("AngularTurns");
+    if angular.is_some() && !vector_mode
+        || angular == Some(true) && !(65536..=1_i64 << 31).contains(&vector_turn)
+    {
+        invalid.push("AngularTurns requires vector motion and a TurnRate of 1/65536 to 1/2 revolution per tick");
+    }
+    let tracking = if [
+        "ReachTolerance",
+        "PassRadius",
+        "GroundReachDelay",
+        "ExpireOnTargetLoss",
+    ]
+    .iter()
+    .any(|key| section.fields.contains_key(*key))
+    {
+        let policy = Tracking::Intercept {
+            radius: reader
+                .optional::<Fixed>("ReachTolerance")
+                .map_or(0, |v| v.0),
+            pass_radius: reader.optional::<Fixed>("PassRadius").map_or(0, |v| v.0),
+            delay: reader.optional::<u16>("GroundReachDelay").unwrap_or(0),
+            expire_on_loss: reader
+                .optional::<bool>("ExpireOnTargetLoss")
+                .unwrap_or(false),
+        };
+        if homing != Some(true) || !policy.valid(mode) {
+            invalid.push("intercept requires Mode=Ballistic, Homing=yes and positive ReachTolerance or PassRadius up to 64 (PassRadius >= ReachTolerance), or ExpireOnTargetLoss=yes");
+        }
+        policy
+    } else if homing == Some(true) {
+        Tracking::Follow
+    } else {
+        Tracking::Fixed
+    };
     if !(1..=1_i64 << 32).contains(&brake_floor) {
         invalid.push("BrakeFloor requires (0,1]");
     }
@@ -414,8 +448,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         drag,
         gravity: gravity.unwrap_or(0),
         max_fall_speed,
-        turn_rate: vector_turn,
-        homing: homing.unwrap_or(false),
+        turn_rate: if angular == Some(true) {
+            VectorTurn::Angle((vector_turn >> 16) as u16)
+        } else {
+            VectorTurn::Gain(vector_turn)
+        },
+        tracking,
         preferred_height: preferred_height.unwrap_or(0),
         lift_rate: lift_rate.unwrap_or(0),
         initial_aim: initial_aim.unwrap_or(InitialAim::Full),

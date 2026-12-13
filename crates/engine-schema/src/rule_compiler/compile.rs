@@ -449,7 +449,8 @@ pub fn compile(
                     .any(|key| key.starts_with("Service."))
                     .then(|| {
                         Some(ServiceDef {
-                            height: r.required::<Fixed>("Service.Height")?.0,
+                            offset: r.required::<AttachmentOffset>("Service.Offset")?.0,
+                            facing: r.optional("Service.Facing"),
                             period: r.required("Service.Period")?,
                             pulse: r.required("Service.Pulse")?,
                             resource: r.required("Service.Resource")?,
@@ -466,7 +467,7 @@ pub fn compile(
                     rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
                 };
                 if !queue.valid_service() {
-                    r.report(&s.fields["Service.Height"],"Service requires exits, no rally offset, height in (0,64] and positive period");
+                    r.report(&s.fields["Service.Offset"],"Service requires exits, no rally offset, local XY inside the exit cell, height in [0,64] and positive period");
                 }
                 tables.queue_managers.push(queue);
             }

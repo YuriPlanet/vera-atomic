@@ -127,10 +127,7 @@ pub fn rasterize_shadow_with_pose(
         };
         let z = x * slope.x + y * slope.y;
         let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        let mut point = project([x, y, z], &identity, 1.0, (1.0, 0.0));
-        // Keep ground shadows above coplanar terrain without inheriting body depth.
-        point.depth = point.y + if airborne { 0.0 } else { 1.0 };
-        point
+        project([x, y, z], &identity, 1.0, (1.0, 0.0))
     };
     let corners: [Point; 8] = std::array::from_fn(|i| {
         pose(
@@ -255,6 +252,14 @@ pub fn rasterize_shadow_with_pose(
             pose(x + dx * 0.5, y + dy * 0.5, limb.bounds[2]),
             [0, 0, 0, 255],
         )?;
+    }
+    // Projected masks share the TMP receiver. Point/triangle coverage can
+    // disagree at subpixel edges, so derive Z from the final covered row.
+    for (index, depth) in canvas.depth.iter_mut().enumerate() {
+        if depth.is_finite() {
+            let row = min_y + (index / width) as i32;
+            *depth = row as f32 + 0.5 + 1.0;
+        }
     }
     Ok(VoxelFrame {
         width: width as u32,

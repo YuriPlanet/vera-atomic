@@ -95,6 +95,7 @@ pub(crate) struct VectorParams {
     pub gravity: i64,
     pub max_fall_speed: i64,
     pub turn_rate: i64,
+    pub rotation: Option<u16>,
     pub homing: bool,
     pub preferred_height: i64,
     pub lift_rate: i64,
@@ -118,8 +119,12 @@ impl VectorParams {
             drag: profile.drag,
             gravity: profile.gravity,
             max_fall_speed: profile.max_fall_speed,
-            turn_rate: profile.turn_rate,
-            homing: profile.homing,
+            turn_rate: turn_gain(profile.turn_rate),
+            rotation: match profile.turn_rate {
+                engine_schema::VectorTurn::Angle(a) => Some(a),
+                _ => None,
+            },
+            homing: profile.tracking.enabled(),
             preferred_height: profile.preferred_height,
             lift_rate: profile.lift_rate,
             homing_delay: profile.homing_delay,
@@ -198,7 +203,7 @@ pub(crate) fn ballistic_flight_time(
         as u32
 }
 
-fn scale(value: Vector3, factor: i64) -> Vector3 {
+pub(crate) fn scale(value: Vector3, factor: i64) -> Vector3 {
     let axis = |v: i64| clamp(i128::from(v) * i128::from(factor) / i128::from(ONE));
     Vector3 {
         x: axis(value.x),
@@ -207,7 +212,7 @@ fn scale(value: Vector3, factor: i64) -> Vector3 {
     }
 }
 
-fn magnitude(value: Vector3) -> i64 {
+pub(crate) fn magnitude(value: Vector3) -> i64 {
     clamp(length([
         i128::from(value.x),
         i128::from(value.y),
@@ -217,6 +222,57 @@ fn magnitude(value: Vector3) -> i64 {
 
 /// Test a finite segment against a point with only fixed-point rounding slack.
 /// Each product fits u128 even when two i64 coordinates are at opposite ends.
+pub(crate) fn separating(from: Vector3, to: Vector3, old: Vector3, new: Vector3) -> bool {
+    let distance = |a: Vector3, b: Vector3| {
+        length([
+            i128::from(a.x) - i128::from(b.x),
+            i128::from(a.y) - i128::from(b.y),
+            i128::from(a.z) - i128::from(b.z),
+        ])
+    };
+    distance(to, new) > distance(from, old)
+}
+
+/// Closest approach in the target's translating frame. Scale both relative
+/// endpoints equally before dot products, keeping the time ratio in Q32.32.
+pub(crate) fn passes_within(
+    from: Vector3,
+    to: Vector3,
+    old: Vector3,
+    new: Vector3,
+    radius: i64,
+) -> bool {
+    let delta = |a: Vector3, b: Vector3| {
+        [
+            i128::from(a.x) - i128::from(b.x),
+            i128::from(a.y) - i128::from(b.y),
+            i128::from(a.z) - i128::from(b.z),
+        ]
+    };
+    let mut start = delta(from, old);
+    let mut end = delta(to, new);
+    let max = start
+        .iter()
+        .chain(&end)
+        .map(|v| v.unsigned_abs())
+        .max()
+        .unwrap_or(0);
+    let shift = (128 - max.leading_zeros()).saturating_sub(44);
+    for v in start.iter_mut().chain(&mut end) {
+        *v >>= shift;
+    }
+    let step = std::array::from_fn::<_, 3, _>(|i| end[i] - start[i]);
+    let len = step.iter().map(|x| x * x).sum::<i128>();
+    let dot = step.iter().zip(start).map(|(v, x)| -v * x).sum::<i128>();
+    let t = ((dot.clamp(0, len) << 32).checked_div(len)).unwrap_or(0);
+    let limit = i128::from(radius) >> shift;
+    step.iter()
+        .zip(start)
+        .map(|(v, x)| (x + ((v * t) >> 32)).pow(2))
+        .sum::<i128>()
+        <= limit * limit
+}
+
 fn segment_reaches(from: Vector3, to: Vector3, target: Vector3, tolerance: u128) -> bool {
     let start = [from.x, from.y, from.z];
     let end = [to.x, to.y, to.z];
@@ -300,6 +356,71 @@ pub(crate) fn launch(
     }
 }
 
+pub(crate) fn turn_gain(turn: engine_schema::VectorTurn) -> i64 {
+    match turn {
+        engine_schema::VectorTurn::Gain(v) => v,
+        engine_schema::VectorTurn::Angle(angle) => facing_vector(angle.min(16384)).y,
+    }
+}
+
+pub(crate) fn steer(mut heading: Vector3, desired: Vector3, params: &VectorParams) -> Vector3 {
+    let rate = params.turn_rate;
+    let dot = i128::from(heading.x) * i128::from(desired.x)
+        + i128::from(heading.y) * i128::from(desired.y)
+        + i128::from(heading.z) * i128::from(desired.z);
+    let difference = length([
+        i128::from(desired.x) - i128::from(heading.x),
+        i128::from(desired.y) - i128::from(heading.y),
+        i128::from(desired.z) - i128::from(heading.z),
+    ]);
+    let (cos, sin, aligned) = if let Some(angle) = params.rotation {
+        let trig = facing_vector(angle);
+        (trig.x, trig.y, dot >= i128::from(ONE) * i128::from(trig.x))
+    } else {
+        (ONE, rate, rate == 0 || difference <= i128::from(rate))
+    };
+    if heading == Vector3::default() || aligned {
+        heading = desired;
+    } else {
+        // Project the desired direction onto the plane perpendicular to
+        // the current heading. This keeps turning in the same direction.
+        // Antiparallel vectors have no unique plane, so choose one stably.
+        let tangent = if dot < -(i128::from(ONE) * i128::from(ONE) * 999 / 1000) {
+            if heading.z.unsigned_abs() > heading.x.unsigned_abs().max(heading.y.unsigned_abs()) {
+                Vector3 {
+                    x: heading.z,
+                    y: 0,
+                    z: heading.x.saturating_neg(),
+                }
+            } else {
+                Vector3 {
+                    x: heading.y.saturating_neg(),
+                    y: heading.x,
+                    z: 0,
+                }
+            }
+        } else {
+            let project = |desired: i64, current: i64| {
+                clamp(
+                    i128::from(desired)
+                        - dot * i128::from(current) / (i128::from(ONE) * i128::from(ONE)),
+                )
+            };
+            Vector3 {
+                x: project(desired.x, heading.x),
+                y: project(desired.y, heading.y),
+                z: project(desired.z, heading.z),
+            }
+        };
+        let tangent = direction(Vector3::default(), tangent);
+        heading = direction(
+            Vector3::default(),
+            scale(heading, cos).saturating_add(scale(tangent, sin)),
+        );
+    }
+    heading
+}
+
 /// Computes one step from immutable state; caller commits and emits events.
 pub(crate) fn step(
     mut state: VectorState,
@@ -313,64 +434,7 @@ pub(crate) fn step(
     let active_homing = params.homing && state.homing_active;
     if active_homing && let Some(target) = target {
         let desired = direction(state.position, target);
-        let dot = i128::from(state.facing.x) * i128::from(desired.x)
-            + i128::from(state.facing.y) * i128::from(desired.y)
-            + i128::from(state.facing.z) * i128::from(desired.z);
-        let difference = length([
-            i128::from(desired.x) - i128::from(state.facing.x),
-            i128::from(desired.y) - i128::from(state.facing.y),
-            i128::from(desired.z) - i128::from(state.facing.z),
-        ]);
-        if params.turn_rate == 0
-            || state.facing == Vector3::default()
-            || difference <= i128::from(params.turn_rate)
-        {
-            state.facing = desired;
-        } else {
-            // Project the desired direction onto the plane perpendicular to
-            // the current heading. This keeps turning in the same direction.
-            // Antiparallel vectors have no unique plane, so choose one stably.
-            let tangent = if dot < -(i128::from(ONE) * i128::from(ONE) * 999 / 1000) {
-                if state.facing.z.unsigned_abs()
-                    > state
-                        .facing
-                        .x
-                        .unsigned_abs()
-                        .max(state.facing.y.unsigned_abs())
-                {
-                    Vector3 {
-                        x: state.facing.z,
-                        y: 0,
-                        z: state.facing.x.saturating_neg(),
-                    }
-                } else {
-                    Vector3 {
-                        x: state.facing.y.saturating_neg(),
-                        y: state.facing.x,
-                        z: 0,
-                    }
-                }
-            } else {
-                let project = |desired: i64, current: i64| {
-                    clamp(
-                        i128::from(desired)
-                            - dot * i128::from(current) / (i128::from(ONE) * i128::from(ONE)),
-                    )
-                };
-                Vector3 {
-                    x: project(desired.x, state.facing.x),
-                    y: project(desired.y, state.facing.y),
-                    z: project(desired.z, state.facing.z),
-                }
-            };
-            let tangent = direction(Vector3::default(), tangent);
-            state.facing = direction(
-                Vector3::default(),
-                state
-                    .facing
-                    .saturating_add(scale(tangent, params.turn_rate)),
-            );
-        }
+        state.facing = steer(state.facing, desired, &params);
         let current = magnitude(state.velocity);
         let speed = if params.acceleration == 0 {
             if params.speed > 0 {
@@ -409,7 +473,11 @@ pub(crate) fn step(
         .z
         .saturating_sub(params.gravity)
         .max(params.max_fall_speed.saturating_neg());
-    if (!active_homing || target.is_none()) && state.velocity != Vector3::default() {
+    if (!active_homing || target.is_none())
+        && (state.velocity.x != 0
+            || state.velocity.y != 0
+            || !params.homing && state.velocity.z != 0)
+    {
         state.facing = direction(Vector3::default(), state.velocity);
     }
     let previous = state.position;

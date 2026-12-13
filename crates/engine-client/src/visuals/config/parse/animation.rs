@@ -160,12 +160,20 @@ fn infantry(
             actions[index] = Some(clip);
         }
     }
-    if actions[0].is_none() {
+    // A replacement layer plays its sole named transition on the local
+    // replacement clock. Preserve the common directional layout path.
+    if fields.contains_key("When.Replaces")
+        && actions.iter().flatten().count() == 1
+        && let Some(clip) = actions[27].take().or_else(|| actions[31].take())
+    {
+        actions[0] = Some(clip);
+    }
+    if actions[0].is_none() && actions[28].is_none() {
         return Err(error(
             source,
             section,
             line,
-            "action sequences require Action.Ready",
+            "action sequences require Action.Ready or Action.Deployed",
         ));
     }
     let idle_interval = number(fields, source, section, "IdleInterval", 0u32)?;

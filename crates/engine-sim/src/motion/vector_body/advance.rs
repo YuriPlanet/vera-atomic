@@ -77,6 +77,11 @@ impl Sim {
                 pose.surface_id = 0;
             }
             body.motion = motion;
+            // A pad controller owns yaw independently of the final lateral
+            // correction. Following that short velocity would flip the nose.
+            if body.service.is_some() && control.target.is_none() {
+                body.motion.facing = control.vector.facing;
+            }
             if matches!(body.guidance, VectorGuidance::Waypoints(_)) {
                 body.ground_facing =
                     vector_motion::vector_facing(body.motion.facing, body.ground_facing);
@@ -89,12 +94,16 @@ impl Sim {
                 reached: integrated.reached(),
                 hit: None,
                 support: None,
-                desired_altitude: control.target.map(|target| target.z).or_else(|| {
-                    control
-                        .params
-                        .as_ref()
-                        .map(|params| params.preferred_height)
-                }),
+                desired_altitude: control
+                    .target
+                    .filter(|_| body.service.is_none())
+                    .map(|target| target.z)
+                    .or_else(|| {
+                        control
+                            .params
+                            .as_ref()
+                            .map(|params| params.preferred_height)
+                    }),
                 spawn: control.spawn,
                 deferred: false,
                 boundary: false,
@@ -163,6 +172,9 @@ impl Sim {
                         && update.body.ground_contact != GroundContactPolicy::Impact))
             {
                 self.classify_ground_vector_contact(&mut update);
+            }
+            if matches!(body.guidance, VectorGuidance::TrackEntity(_)) {
+                self.classify_intercept(stored, &mut update);
             }
             scratch.updates.push(update);
         }
