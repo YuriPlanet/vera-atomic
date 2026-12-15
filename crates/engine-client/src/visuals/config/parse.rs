@@ -136,6 +136,7 @@ impl VisualConfig {
             beam_styles,
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
+            environment: Default::default(),
             fog_visual: super::fog::FogVisual::default(),
             damage_flash: true,
             alpha_images: BTreeMap::new(),
@@ -190,6 +191,11 @@ impl VisualConfig {
                     || super::effects::flag(fields, source, section, "DamageFlash")?;
             } else if section == "FogOfWar" {
                 result.fog_visual = super::fog::compile(fields, source, section)?;
+            } else if section == "WaterGlint" || section.starts_with("ResourceGlint:") {
+                result
+                    .environment
+                    .parse(source, entry, symbols, &result.animations.clips)?;
+                continue;
             } else if section == "TerrainAnimation" {
                 result.terrain_animation = Some(super::terrain_animation::compile(
                     fields, source, section, line,

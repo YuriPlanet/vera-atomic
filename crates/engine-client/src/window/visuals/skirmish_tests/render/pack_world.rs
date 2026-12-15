@@ -12,6 +12,7 @@ use engine_render_proto::fog::FogCell;
 mod beams;
 mod impacts;
 mod motion;
+mod surfaces;
 
 impl World {
     fn add_display(
@@ -79,6 +80,17 @@ impl World {
         yard: &str,
         edit: impl FnOnce(&mut String),
     ) -> Self {
+        Self::map_view("xmp29u2.map", settings, mobile, deploy, yard, edit)
+    }
+
+    fn map_view(
+        entry: &str,
+        settings: &str,
+        mobile: &str,
+        deploy: &str,
+        yard: &str,
+        edit: impl FnOnce(&mut String),
+    ) -> Self {
         let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
         let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
         let map = retail::open_visual_sources(&root)
@@ -88,7 +100,7 @@ impl World {
             .unwrap();
         let map = engine_assets::mix_archive::MixArchive::from_shared(map)
             .unwrap()
-            .read("xmp29u2.map", 16 * 1024 * 1024)
+            .read(entry, 16 * 1024 * 1024)
             .unwrap()
             .unwrap();
         let config = cncnet::parse(settings, "").unwrap();
@@ -188,6 +200,7 @@ impl World {
         }
         if show_lights {
             visuals.append_light_stamps(&mut geom, camera, frame, Some(host));
+            visuals.append_environment(&mut geom, camera, frame, index);
         }
         crate::window::visuals::append_effects_interpolated(
             &mut geom,
@@ -198,7 +211,8 @@ impl World {
             1.,
         );
         visuals.append_trails(&mut geom, frame.frame);
-        self.gpu.render(camera, terrain, &geom)
+        self.gpu
+            .render_cycle(camera, terrain, &geom, visuals.surface_cycle(frame.frame))
     }
 
     fn mask(&mut self, left: FogCell, right: FogCell) {

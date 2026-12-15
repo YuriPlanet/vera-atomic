@@ -623,8 +623,18 @@ impl TestRenderer {
         terrain: &StaticGeometry,
         geometry: &Geometry,
     ) -> Vec<u8> {
+        self.render_cycle(camera, terrain, geometry, None)
+    }
+    pub(crate) fn render_cycle(
+        &self,
+        camera: &Camera,
+        terrain: &StaticGeometry,
+        geometry: &Geometry,
+        cycle: Option<(u8, u8, u32)>,
+    ) -> Vec<u8> {
         let style = ProfileStyle {
             context: Some(&self.0),
+            cycle,
             ..ProfileStyle::STANDARD
         };
         pollster::block_on(render_profile(

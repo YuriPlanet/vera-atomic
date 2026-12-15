@@ -81,6 +81,7 @@ impl App {
         let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
         let now = Instant::now();
         self.shake.advance(now);
+        self.visuals.advance_environment(now, self.overlay.paused);
         let world_camera = self.world_camera();
         if let Some(camera) = self.display_camera {
             self.refresh_formation_preview(&camera, now);
@@ -288,6 +289,12 @@ impl App {
                 alpha,
             );
             self.visuals.append_trails(&mut draws, self.frame.frame);
+            self.visuals.append_environment(
+                &mut draws,
+                camera,
+                &display_frame,
+                &self.terrain_index,
+            );
             self.visuals
                 .append_impact_flash(&mut draws, camera, tactical, &self.frame);
             let mut feedback = self
@@ -483,11 +490,7 @@ impl App {
             let software_pointer =
                 self.visuals
                     .append_pointer(&mut draws, camera, self.cursor, pointer, now);
-            gpu.update_terrain_animation(
-                self.visuals
-                    .config()
-                    .and_then(|config| config.terrain_animation()),
-            );
+            gpu.update_terrain_animation(self.visuals.surface_cycle(display_frame.frame));
             if self.bug_report_pending {
                 self.bug_report_pending = false;
                 let screenshot = crate::window::bug_report::capture(

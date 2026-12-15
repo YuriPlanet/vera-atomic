@@ -47,6 +47,7 @@ impl SceneVisuals {
             self.animation = Default::default();
             self.animation_pool = Default::default();
             self.debris = Default::default();
+            self.environment.reset_view();
         } else {
             self.effects.retain(|effect| effect.opacity(now) > 0.0);
         }
@@ -121,6 +122,9 @@ impl SceneVisuals {
         self.authored_sprites = 0;
         self.fog_memory.begin(frame);
         self.fog_memory.append(&mut self.sprites);
+        let surface_styles = self.assets.as_ref().map(|(cfg, _)| &cfg.environment);
+        self.environment.begin(host, surface_styles);
+
         for resource in frame
             .resources
             .iter()
@@ -193,6 +197,29 @@ impl SceneVisuals {
                 self.depth_support.support_surface(&mut sprite, index);
             }
             self.sprites.instances.push(sprite);
+            if let Some((config, assets)) = &mut self.assets
+                && let Some((initial, elapsed)) = self.environment.resource(resource, config, now)
+            {
+                let v = assets.resolve_animation(config, initial.clip, elapsed)?;
+                let mut point = position;
+                point[2] = terrain
+                    .and_then(|t| t.ground_height([point[0], point[1]]))
+                    .unwrap_or(position[2]);
+                self.sprites.instances.push(SpriteInstance {
+                    entity: Handle(u64::MAX),
+                    frame: v.frame,
+                    position: point,
+                    opacity: v.opacity,
+                    tint: [1.; 3],
+                    lighting: [1.; 4],
+                    primary: false,
+                    pickable: false,
+                    pick_through: true,
+                    band: Default::default(),
+                    depth_offset: 0.,
+                    ignore_fog: false,
+                });
+            }
         }
         self.animation.index_targets(frame);
         let connected = self
@@ -719,6 +746,9 @@ impl SceneVisuals {
             }
         }
         self.building.finish();
+        self.environment
+            .mark_occupied(frame, &self.hidden_entities, &self.cloak);
+        dropped += self.environment.dropped;
         self.ground_poses.retain_frame(now);
         self.animation.finish(now);
         dropped += self.update_transient(frame, cues, visual_alpha, terrain, host)?;

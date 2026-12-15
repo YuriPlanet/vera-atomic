@@ -60,6 +60,9 @@ fn vertex(world: [f32; 2], color: [f32; 4]) -> Vertex {
     }
 }
 
+#[cfg(feature = "window")]
+pub(crate) use lighting::linear_rgba;
+
 pub(crate) fn polygon(out: &mut Vec<Vertex>, points: &[[f32; 2]], color: [f32; 4]) {
     for i in 1..points.len() - 1 {
         for p in [points[0], points[i], points[i + 1]] {

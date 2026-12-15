@@ -25,6 +25,7 @@ pub(crate) use tactical::TacticalStyle;
 pub(crate) mod discovery;
 mod effects;
 pub(crate) mod emitter;
+pub(crate) mod environment;
 mod extended;
 mod fog;
 mod illumination;
@@ -420,6 +421,7 @@ pub struct VisualConfig {
     pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
     pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
+    pub(crate) environment: environment::Styles,
     pub(crate) fog_visual: FogVisual,
     pub(crate) damage_flash: bool,
     pub(crate) alpha_images: BTreeMap<u32, fog::AlphaImage>,
@@ -616,10 +618,7 @@ impl VisualConfig {
             .or_else(|| self.definition(template).and_then(|def| def.debris))
             .filter(|style| style.matches(cue))
     }
-    pub fn resource_definition(&self, resource: u32) -> Option<&VisualDef> {
-        let set = self.resources.get(resource as usize)?.as_ref()?;
-        self.resource_art.get(set.index([0, 0], 0))
-    }
+
     pub fn definition(&self, template: u32) -> Option<&VisualDef> {
         self.defs.get(template as usize)?.as_ref()
     }

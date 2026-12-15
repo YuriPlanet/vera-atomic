@@ -6,6 +6,13 @@ use super::{FrameLayout, Remap, ShpDepthMode, VisualDef, VisualKind};
 use crate::ini::{Fields, IniError, diagnostic as error, number, required};
 use std::collections::{BTreeMap, BTreeSet};
 
+impl super::VisualConfig {
+    pub fn resource_definition(&self, resource: u32) -> Option<&VisualDef> {
+        let set = self.resources.get(resource as usize)?.as_ref()?;
+        self.resource_art.get(set.index([0, 0], 0))
+    }
+}
+
 pub(super) fn compile(
     fields: &mut Fields,
     source: &str,

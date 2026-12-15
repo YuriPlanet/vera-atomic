@@ -99,6 +99,15 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 
 详见[实战攻击测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/impacts.rs)、[光束与充能测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/beams.rs)和[组合压力测试](../../crates/engine-client/src/window/visuals/particle_scale_capture.rs)。
 
+<a id="m8-e22"></a>
+
+## E22 · 水面与矿区微光（局部验收）
+
+- 对照 VERA `src/sim/ore_twinkle.rs`、`src/render/pixel_fx_sparkles.rs`、`src/app/presentation/render/build_instances.rs` 和零售 `OreTwinkle=TWNK1`、`OreTwinkleChance=30`。开局按原始矿格抽样，显示时只消费获准的资源快照。零售 `TWNK1` 共 6 帧，实战包每帧持续 2 个逻辑帧，重播等待 120–300 帧。分格微光独立走展示时钟。
+- [遭遇战包离屏对照](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/surfaces.rs)在《The Alamo》第 140 帧的矿格 (104, 52) 采到全部 6 个阶段。按帧比较像素微光开关，矿区 18 帧累计 111 个像素变化，`XMP03T4` 水岸 10 帧累计 62 个。另验水色轮转、雾边遮罩、缺图和等待间隔，定向共 7 项通过。
+- 另试 `XMP20T6` 时，场景初始化在 `Spawn` 索引 201、地格 (99, 139) 返回 `InvalidFootprint`。该图尚未完成水岸验收，留给 M9 地图普查定位。
+- 水面微光未覆盖岸波形态。基础方向遮罩保留，零售档案未找到 `ALPHATST.SHP`。探照灯与扩展投影统一在 [M10-12](../roadmap.md#m10-12) 验收。本节不代表 M8 全量门禁或真人复测通过。
+
 ## 前序基线验收
 
 本地 `pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont` 退出码为 0。GPU 54 项、字体 1 项、零售 40 项（38 + 1 + 1）通过。依赖隔离、许可、格式、Clippy、锁定依赖全仓测试均通过，包括 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`、`fog_targets` 的 8 个用例、`exit_delay_is_owned_by_one_completed_order_through_hold_block_and_cancel`、步兵连续受击与恢复测试。客户端库 806 项常规测试通过。独立运行 Release 客户端及无头构建通过。静态表负例验证费用与工时不符、缺项、重复、音效引用缺失、失效从属对象与多义大小写引用均拒绝。

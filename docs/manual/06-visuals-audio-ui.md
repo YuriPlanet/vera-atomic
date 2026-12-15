@@ -334,6 +334,8 @@ FogImage=fog.shp        ; 已探索区域的迷雾边缘图像
 
 `[AlphaImage:模板]` 用 `Image` 指定无调色板 SHP。索引 127 保持原亮度，低于 127 压暗，高于 127 提亮。画布中心跟随实体，`OffsetX`、`OffsetY` 为有符号像素偏移。图像可有 1 至 256 帧，帧数须为二的幂，按主体朝向加 `FacingOffset`（一圈 65536）选择。可用 `When.NotTag`、`When.OwnerCounter` 配对 `When.OwnerAtLeast` 或 `When.OwnerBelow` 限制显示。未观察到的来源、待放蓝图和隐形对象不能发光。设置 `Optional=yes` 时缺图跳过，损坏图仍报错。零售 `TSTLAMP` 引用的 `ALPHATST.SHP` 未随游戏发行，参见[合成方向遮罩与缺图验收](../../crates/engine-client/src/window/visuals/light_stamps/tests.rs)。
 
+`[WaterGlint]` 和 `[ResourceGlint:资源名,资源名]` 采用六位 RGB 的 `BaseColor` 与 `PeakColor`。用 `Rate=下限,上限` 指定每毫秒亮度步长（1–4096，4096 表示到达峰值），`WaitMs` 控制最大等待时间，`Noise` 控制峰值各通道的最大随机减量。暂停冻结显示时钟。资源节可另设 `InitialAnimation` 引用动画，`Chance` 为开局抽样分母，`Delay` 为重播间隔的最小、最大逻辑帧数。参见[实战配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)和[零售离屏用例](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/surfaces.rs)。
+
 对 `DepthMode=Building` 的敌方建筑，客户端按提交顺序冻结最后可见的地基、主体、门、附着层和对应影帧，保留姿态、阵营色与受损样貌。每个观察方最多记住 8192 栋建筑，按完整图像和深度数据计费，上限 64 MiB。撤出视野后，已探索雾格继续显示静态残影。同一格复见时，以当前观察结果替换或清除。残影没有实时血条与点选目标。切换观察方、重载视觉配置或开始新对局后，客户端按当前可见画面重新建立记录。雾中的资源地格可继续显示最后观察到的图像阶段。
 
 当前观察方最多保留 8,192 条建筑记录、64 MiB 的主体及阴影像素与深度数据，以及 65,536 条资源格记录。容量用尽时优先保留已记下的记录。

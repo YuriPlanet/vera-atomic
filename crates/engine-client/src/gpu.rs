@@ -77,26 +77,13 @@ pub struct Gpu {
     depth_view: wgpu::TextureView,
     sprites: sprite::Sprites,
     warned_dynamic_limit: bool,
-    #[cfg(feature = "app")]
-    terrain_clock: std::time::Instant,
 }
 
 impl Gpu {
     /// Update only a tiny uniform; terrain atlas and geometry stay resident.
     #[cfg(feature = "app")]
-    pub fn update_terrain_animation(&self, animation: Option<crate::visuals::TerrainAnimation>) {
+    pub(crate) fn update_terrain_animation(&self, cycle: Option<(u8, u8, u32)>) {
         if let Some(terrain) = &self.terrain_texture {
-            let cycle = animation
-                .filter(|a| a.start <= a.end && a.ticks > 0)
-                .map(|a| {
-                    let ticks = self.terrain_clock.elapsed().as_millis().saturating_mul(15) / 1000;
-                    let span = u128::from(a.end) - u128::from(a.start) + 1;
-                    (
-                        a.start,
-                        a.end,
-                        ((ticks / u128::from(a.ticks)) % span) as u32,
-                    )
-                });
             terrain.set_cycle(&self.queue, cycle);
         }
     }
@@ -287,8 +274,6 @@ impl Gpu {
             depth_view,
             sprites,
             warned_dynamic_limit: false,
-            #[cfg(feature = "app")]
-            terrain_clock: std::time::Instant::now(),
         })
     }
 

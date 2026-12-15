@@ -19,6 +19,9 @@ pub(crate) use config::building::{Placement, Playback};
 #[cfg(feature = "window")]
 pub(crate) use config::emitter::ParticleMotion;
 #[cfg(feature = "window")]
+pub(crate) use config::environment::{Glint, Styles as SurfaceStyles, Twinkle};
+
+#[cfg(feature = "window")]
 pub(crate) use config::fragments::{
     Image as FragmentImage, Landing as FragmentLanding, Motion as FragmentMotion,
     Part as FragmentArt, Spread as FragmentSpread, Voxel as FragmentVoxel,

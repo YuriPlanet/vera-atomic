@@ -212,15 +212,7 @@ impl Minimap {
     /// Replace every slot on each update, so removing a mod cannot retain its colors.
     pub fn set_house_colors(&mut self, config: Option<&VisualConfig>) {
         let rgba = config.map_or([16, 24, 32, 255], VisualConfig::radar_offline);
-        self.offline_color = rgba.map(|channel| {
-            let srgb = f32::from(channel) / 255.0;
-            if srgb <= 0.04045 {
-                srgb / 12.92
-            } else {
-                ((srgb + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        self.offline_color[3] = 1.0;
+        self.offline_color = crate::geometry::linear_rgba([rgba[0], rgba[1], rgba[2]]);
         self.house_colors = std::array::from_fn(|house| {
             let Some([r, g, b]) =
                 config.and_then(|visuals| visuals.representative_color(house as u32))

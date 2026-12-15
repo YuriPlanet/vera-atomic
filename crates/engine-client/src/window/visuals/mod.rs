@@ -38,6 +38,7 @@ mod depth_bias;
 mod depth_support;
 mod effects;
 mod emitters;
+mod environment;
 mod extended;
 mod fog_memory;
 mod gauges;
@@ -115,6 +116,7 @@ pub struct SceneVisuals {
     cloak: cloak::CloakFades,
     state_tints: state_tints::StateTints,
     fog_memory: fog_memory::Memory,
+    environment: environment::Environment,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
     air_shadow_samples: Vec<(usize, (i32, i32))>,
