@@ -28,7 +28,7 @@ pub(super) fn spawn_now(w: &mut World, name: &str, owner: HouseId, at: [i32; 2])
         }])
         .unwrap();
 }
-fn place(w: &mut World, name: &str, at: [i32; 2]) -> EntityId {
+pub(super) fn place(w: &mut World, name: &str, at: [i32; 2]) -> EntityId {
     let caster = spawn(w, name, PLAYER, at);
     let ability = w.host.symbols().ability("PlaceBuilding").unwrap();
     w.host

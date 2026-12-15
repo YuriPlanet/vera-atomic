@@ -183,6 +183,7 @@ impl App {
                     volumes: [self.overlay.fx, self.overlay.eva, self.overlay.music],
                     side,
                     target: self.canvas_cast.current(&self.session.host),
+                    tactical: self.tactical_mode,
                 },
             ) {
                 Ok(draws) => draws,
@@ -231,18 +232,9 @@ impl App {
         if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
             self.terrain_shadows
                 .append_visible(camera, &mut display_sprites);
-            let mut generic_selection = self.selected.clone();
-            if let Some(config) = self
+            let generic_selection = self
                 .visuals
-                .config()
-                .filter(|c| !c.insignia.health.is_empty())
-            {
-                for entity in &display_frame.entities {
-                    if config.insignia.health.contains_key(&entity.template_id) {
-                        generic_selection.remove(&entity.handle);
-                    }
-                }
-            }
+                .fallback_selection(&display_frame, &self.selected);
             let mut draws = geometry::build_with_sprites_and_hidden(
                 camera,
                 &self.terrain_index,

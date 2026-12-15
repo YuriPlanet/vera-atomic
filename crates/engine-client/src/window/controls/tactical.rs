@@ -35,7 +35,7 @@ pub(in crate::window) fn disclosed(frame: &RenderFramePacket, entity: &Entity) -
 pub(in crate::window) struct Feedback {
     amounts: VecDeque<indicators::Amount>,
     confirmed: Option<u64>,
-    hover: Option<(Handle, [f32; 2], Instant)>,
+    hover: crate::window::hover::Hover<Handle>,
     messages: VecDeque<(Instant, String)>,
 }
 
@@ -128,30 +128,6 @@ impl Feedback {
         }
     }
 
-    fn hover_ready(
-        &mut self,
-        style: &TacticalStyle,
-        id: Option<Handle>,
-        cursor: [f32; 2],
-        now: Instant,
-    ) -> bool {
-        let Some(handle) = id else {
-            self.hover = None;
-            return false;
-        };
-        let pos = cursor.map(f32::floor);
-        if let Some((last, at, start)) = self.hover
-            && last == handle
-            && at == pos
-        {
-            let ms = now.saturating_duration_since(start).as_millis();
-            return (u128::from(style.delay_ms)..u128::from(style.delay_ms + style.duration_ms))
-                .contains(&ms);
-        }
-        self.hover = Some((handle, pos, now));
-        style.delay_ms == 0 && style.duration_ms != 0
-    }
-
     pub(in crate::window) fn append_text(
         &mut self,
         hud: &mut Hud<'_>,
@@ -179,7 +155,13 @@ impl Feedback {
                     .find(|e| e.handle == h && disclosed(hud.frame, e))
             })
             .and_then(|e| style.label(e.template_id).map(|name| (e.handle, name)));
-        if !self.hover_ready(style, tip.map(|(h, _)| h), cursor, now) {
+        if !self.hover.visible(
+            tip.map(|(h, _)| h),
+            cursor,
+            now,
+            style.delay_ms,
+            style.duration_ms,
+        ) {
             return;
         }
         let Some((_, name)) = tip else { return };
@@ -264,7 +246,13 @@ impl Hud<'_> {
         paint_label(&mut self.draws, self.clip, [x, y], value, color, scale);
     }
 
-    pub(in crate::window) fn number(&mut self, camera: &Camera, entity: &Entity, anchor: [f32; 2]) {
+    pub(in crate::window) fn number(
+        &mut self,
+        camera: &Camera,
+        entity: &Entity,
+        anchor: [f32; 2],
+        offset: Option<[i16; 2]>,
+    ) {
         if !self.style.groups
             || entity.house != LOCAL_HOUSE.0
             || !disclosed(self.frame, entity)
@@ -275,17 +263,50 @@ impl Hud<'_> {
         let Some(number) = self.groups.number(entity.handle) else {
             return;
         };
-        // Anchor above the left end of the actual HP bar. Rank is on the
-        // opposite end and cargo/ammo own the strip below the bar.
-        let [x, y] = camera.screen(anchor);
-        self.label(
-            [
-                x + f32::from(self.style.group_x),
-                y + f32::from(self.style.group_y),
-            ],
-            &number.to_string(),
-            rgba(self.style.group_color),
-            1.5,
-        );
+        let [dx, dy] = offset.unwrap_or([self.style.group_x, self.style.group_y]);
+        // One world-pixel lattice for the board, cargo, rank and group.
+        let [x, y] = camera.screen([
+            anchor[0].round() + f32::from(dx),
+            anchor[1].round() + f32::from(dy),
+        ]);
+        let z = camera.zoom;
+        // Use the native cell, not the HUD's normalized eight-pixel line.
+        // Its advance includes a trailing column. The opaque frame has
+        // two-pixel text insets and one extra column on the left.
+        let digit = char::from(b'0' + number as u8);
+        let (w, h, scale) = crate::sidebar::bitmap::with_glyph(digit, |glyph, _, unit| {
+            (glyph.width as f32, 8. / unit, 1. / unit)
+        })
+        .unwrap_or((6., 8., 1.));
+        let pad = if h >= 12. { 2. } else { -2. };
+        let color = rgba(self.style.group_color);
+        let [x0, y0, x1, y1] = self.clip;
+        let left = x - 3. * z;
+        let top = y + pad * z;
+        let right = x + (w + 3.) * z;
+        let bottom = y + (h - pad) * z;
+        if right <= x0 || bottom <= y0 || left >= x1 || top >= y1 {
+            return;
+        }
+        let mut panel = |d: f32, color| {
+            let rect = [
+                (left + d).max(x0),
+                (top + d).max(y0),
+                (right - d).min(x1),
+                (bottom - d).min(y1),
+            ];
+            if rect[2] > rect[0] && rect[3] > rect[1] {
+                self.draws.push(SidebarDraw::Rect { rect, color });
+            }
+        };
+        panel(0., color);
+        panel(z, rgba(self.style.group_fill));
+        self.draws.push(SidebarDraw::ClippedText {
+            origin: [x, y],
+            text: digit.to_string(),
+            color,
+            scale: scale * z,
+            clip: self.clip,
+        });
     }
 }

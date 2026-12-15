@@ -114,6 +114,9 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 
 - 只读核对 VERA `src/audio/{sfx,vox,voice_queue,arbiter}.rs`、`src/app/match_audio.rs`、`src/app/match_runtime/sound_dispatch.rs`、`src/sim/vision/mod.rs`、`src/render/radar/{tracker,events,minimap}.rs` 与 `src/app/presentation/render/build_instances.rs`。在已有事件权限上，带位置的效果音可再限制为当前可见或已探索。按实际地表可视位核对 `soundmd.ini` 的 `PsychicAmplifierLoop`，未探索区域静音。静音不影响已授权的单位应答。
 - 50 项本地音频测试通过。含循环声源开头、移动和收尾，暂停时相机移动，销毁、迷雾、观察方切换、消息通道已满时的撤销，重新进入观察和无声卡解码。实战三阵营分别核对 022、023、057、058、079 号胜、败、维修、出售和晋升语音。出售只用获准的移除事件，失去该格视野时不会越权补播。隐形探测在合成 INI 中使用真实可见性与雷达条件验证，未假造零售 EVA 或潜地事件。
+- HUD 只读核对 VERA `src/ui/sidebar/{layout_spec,sidebar_view,gadget_flash}.rs`、`src/ui/tooltips.rs`、`src/app/input/{gadget_input,commands,cursor}.rs`、`src/app/presentation/{sidebar_gadgets,sidebar_build,sidebar_render}.rs` 和 `src/sim/production/factory.rs`。实战包三套阵营界面以同一布局入口验证单侧栏、整行裁剪、生产进度、暂停、恢复和完成。普通控件静止 1000 ms 后显示提示，生产图标即时显示，10000 ms 到期。
+- 选中反馈只读核对 `src/app/presentation/{ui_overlays,selection_brackets}.rs`、`src/app/presentation/render/{build_instances,draw_plan_lowering}.rs`、`src/rules/ruleset/lookup.rs`、`src/render/bit_font.rs` 和 `tools/procedural_drawing_oracle/{control_group_status,unit_health,building_brackets}.json`。原生尺寸下车辆血条边框 36×4，步兵 18×4，仅选中时绘制。以车辆中心 (80,80) 的对照记录核验编队 0，左上角 (63,56)，11×13 内 78 黄、65 黑，逐点掩码一致。高倍缩放统一放大血条、编队号、军衔及载荷，舍弃参考程序单独固定血条尺寸的分歧。
+- `retail_skirmish_unit_group_rank_and_cargo` 在《The Alamo》实测 1×、1.5×、2× 悬停和选中、重装大兵两形态与狂兽人的上移、矿货与载员行、两种战机弹药。立体选框按占地和 ART 高度投影，后侧 10 段测深，前侧 11 段叠绘。建造厂、电厂与两座不同遮挡条件的线圈验证屋顶、地基和左下角编队标签。
 
 ## 前序基线验收
 

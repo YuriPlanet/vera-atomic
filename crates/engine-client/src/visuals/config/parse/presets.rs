@@ -55,6 +55,7 @@ pub(super) fn expand(source: &str, entries: Vec<Section>) -> Result<Vec<Section>
                     | "Layer"
                     | "Sequence"
                     | "HealthBar"
+                    | "Pips"
                     | "Cursor"
                     | "Emitter"
                     | "BeamVisual"

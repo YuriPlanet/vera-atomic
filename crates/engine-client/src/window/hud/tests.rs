@@ -390,6 +390,7 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
                 volumes: [100; 3],
                 side: 0,
                 target: Some(target),
+                tactical: None,
             },
         )
         .unwrap();
@@ -598,6 +599,7 @@ fn counter_text_ini_styles_scale_align_color_and_live_value() {
                 volumes: [100; 3],
                 side: 0,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();
@@ -656,6 +658,7 @@ fn minimap_mask_follows_radar_availability() {
                 volumes: [100; 3],
                 side: 0,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();
@@ -732,6 +735,7 @@ fn authored_tiled_canvas_exhaustion_blocks_only_after_present() {
             volumes: [100; 3],
             side: 0,
             target: None,
+            tactical: None,
         },
     )
     .unwrap();

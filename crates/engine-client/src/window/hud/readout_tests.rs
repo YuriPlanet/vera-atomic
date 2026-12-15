@@ -65,6 +65,7 @@ fn counter_pair_reports_live_values_and_low_color_independent_of_panel() {
                 volumes: [100; 3],
                 side: 0,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();
@@ -109,6 +110,7 @@ fn counter_pair_reports_live_values_and_low_color_independent_of_panel() {
             volumes: [100; 3],
             side: 0,
             target: None,
+            tactical: None,
         },
     )
     .unwrap();
@@ -206,6 +208,7 @@ H=16
             volumes: [100; 3],
             side: 0,
             target: None,
+            tactical: None,
         },
     )
     .unwrap();

@@ -38,14 +38,14 @@ impl<'a> Batches<'a> {
         scene: &SceneVisuals,
         b: &'a crate::visuals::HealthBar,
         [x, y]: [f32; 2],
-        hp: i64,
-        max: i64,
+        (hp, max): (i64, i64),
+        selected: bool,
     ) -> bool {
         let (filled, frame) = b.fill(hp, max);
         if scene.overlay_frame(&b.art, frame).is_none() {
             return false;
         }
-        if let Some((art, i, [dx, dy])) = &b.board {
+        if selected && let Some((art, i, [dx, dy])) = &b.board {
             if scene.overlay_frame(art, *i).is_none() {
                 return false;
             }
@@ -83,8 +83,8 @@ impl<'a> Batches<'a> {
         host: &SessionHost,
         frame: &RenderFramePacket,
         entity: &Entity,
-        anchor: [f32; 2],
-        selected: bool,
+        (origin, badge): ([f32; 2], [f32; 2]),
+        (selected, hovered): (bool, bool),
     ) {
         let Some(config) = scene.config() else {
             return;
@@ -93,28 +93,33 @@ impl<'a> Batches<'a> {
             return;
         }
         let layout = &config.insignia;
-        let point = |offset: [i16; 2]| {
-            [
-                anchor[0] + f32::from(offset[0]),
-                anchor[1] + f32::from(offset[1]),
-            ]
-        };
+
         if let Some(b) = layout
             .badges
             .iter()
             .find(|b| observe::has_tag(Some(host), entity, b.tag))
         {
-            self.add(&b.art, b.frame, point(b.offset));
+            self.add(
+                &b.art,
+                b.frame,
+                std::array::from_fn(|i| badge[i] + f32::from(b.offset[i])),
+            );
         }
-        if selected
-            && entity.house == crate::window::sidebar::LOCAL_HOUSE.0
-            && frame.observer.is_none_or(|owner| owner == entity.house)
+        // The row follows the body's projected position, independently of
+        // the sprite crop, rank marker, health art and selection bracket.
+        let local = crate::window::sidebar::LOCAL_HOUSE;
+        let owner = engine_sim::HouseId(entity.house);
+        if (selected || hovered)
             && let Some(style) = layout.pips.get(&entity.template_id)
+            && (selected || style.show_on_hover)
+            && (owner == local
+                || style.include_allies && host.sim().houses_are_allied(owner, local) == Some(true))
             && let Some(id) = EntityId::from_wire(entity.handle.0)
+            && host.sim().owner(id) == Some(owner)
         {
             self.cargo(
                 style,
-                point(style.offset),
+                std::array::from_fn(|i| origin[i] + f32::from(style.offset[i])),
                 |counter| host.sim().counter(ScopeTarget::Entity(id), counter),
                 host.sim().container_templates(id),
             );
@@ -178,8 +183,9 @@ impl<'a> Batches<'a> {
             let (w, h) = (frame.width as f32, frame.height as f32);
             for [x, y] in points {
                 let first_width = w - f32::from(step) * f32::from(count - 1);
-                let l = (x - first_width / 2.).round();
-                let t = (y - h / 2.).round();
+                let l = x.round() - (first_width * 0.5).floor();
+                let t = y.round() - (h * 0.5).floor();
+
                 geometry.append_texture(OverlayTexture {
                     frame: frame.clone(),
                     rect: [l, t, l + w, t + h],
@@ -197,7 +203,7 @@ pub(in crate::window::visuals) fn append_scale_pips(geometry: &mut Geometry<'_>,
         "r", "[Counter:Stock]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n[Entity:Hauler]\nCounters=Stock\n",
     ).unwrap();
     let config = VisualConfig::compile(
-        "v", "[Pips:Hauler]\nCounter=Stock\nImage=practice.shp\nPalette=practice.pal\nSlots=5\nOffset=0,0\nSpacing=4,5\nFullFrames=2\n[HealthBar:Health]\nTemplates=Hauler\nImage=practice.shp\nPalette=practice.pal\nOffset=-16,-6\nSpacing=2,0\nBracket=17,15\nSlots=17\nGreenFrame=1\nYellowFrame=2\nRedFrame=0\n",
+        "v", "[Pips:Hauler]\nCounter=Stock\nImage=practice.shp\nPalette=practice.pal\nSlots=5\nOffset=0,0\nSpacing=4,5\nFullFrames=2\n[HealthBar:Health]\nTemplates=Hauler\nImage=practice.shp\nPalette=practice.pal\nOffset=-16,-6\nSpacing=2,0\nSlots=17\nGreenFrame=1\nYellowFrame=2\nRedFrame=0\n",
         &rules.rules, &rules.symbols,
     ).unwrap();
     let scene = SceneVisuals::load(config, &Practice, None).unwrap();
@@ -221,7 +227,7 @@ pub(in crate::window::visuals) fn append_scale_pips(geometry: &mut Geometry<'_>,
     for i in 0..20_000 {
         let point = [(i % 200) as f32 * 9. - 904., (i / 200) as f32 * 10. - 507.];
         if health {
-            assert!(batches.health(&scene, bar, point, 100, 100));
+            assert!(batches.health(&scene, bar, point, (100, 100), true));
         } else {
             batches.cargo(style, point, |_| Some(i % 21), std::iter::empty());
         }

@@ -101,6 +101,9 @@ pub struct SidebarConfig {
     pub(super) power_meter: Option<super::power_meter::PowerMeterConfig>,
     pub(super) blueprint: Vec<bool>,
     pub(super) mounted_abilities: Vec<Vec<AbilityId>>,
+    /// Indices into buttons, filtered once per template at compile/reload time.
+    #[cfg(feature = "window")]
+    pub(super) tactical_buttons: Vec<Vec<usize>>,
 }
 
 type Sections = BTreeMap<String, (usize, Fields)>;
@@ -737,7 +740,28 @@ impl SidebarConfig {
         if buttons.len() > MAX_ITEMS || seen_counters.len() > MAX_ITEMS {
             return Err(err(source, "Sidebar", at, "sidebar item limit exceeded"));
         }
+        #[cfg(feature = "window")]
+        let tactical_buttons = {
+            let bindings: Vec<_> = buttons
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.tactical_action.is_some())
+                .filter_map(|(index, b)| Some((index, b.ability()?)))
+                .collect();
+            rules
+                .templates()
+                .iter()
+                .map(|template| {
+                    bindings
+                        .iter()
+                        .filter_map(|(index, id)| template.abilities.contains(id).then_some(*index))
+                        .collect()
+                })
+                .collect()
+        };
         Ok(Self {
+            #[cfg(feature = "window")]
+            tactical_buttons,
             strings: strings.clone(),
             font,
             width,

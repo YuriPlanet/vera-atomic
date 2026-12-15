@@ -244,6 +244,93 @@ fn badge_and_meter_follow_selection_fog_and_cloak() {
 }
 
 #[test]
+fn pip_rows_require_current_hover_visibility_and_permission() {
+    let authored = r"
+[VisualPreset:Loads]
+Host=Pips
+Counter=Load
+Image=practice.shp
+Palette=practice.pal
+Slots=3
+EmptyFrame=2
+FullFrames=3
+Offset=-4,10
+Spacing=4,5
+ShowOnHover=yes
+IncludeAllies=yes
+[Pips:Cart]
+@Preset=Loads
+[HealthBar:Cart]
+Templates=Cart
+Image=practice.shp
+Palette=practice.pal
+Offset=-15,-54
+Spacing=2,0
+
+GreenFrame=1
+YellowFrame=4
+RedFrame=0
+";
+    let (mut host, scene, camera) = fixture_with(RULES, authored);
+    let handle = Handle(id(&host, "Cart", 0).to_wire());
+    let other = host.symbols().template("Cart").unwrap();
+    let binding = &scene.config().unwrap().insignia.pips[&other.0];
+    assert!(binding.show_on_hover && binding.include_allies);
+    let draw = |host: &SessionHost, frame: &RenderFramePacket, member| {
+        let mut geo = Geometry::empty(&scene.sprites);
+        append_meters_excluding(
+            &mut geo,
+            &camera,
+            frame,
+            &scene.sprites,
+            (scene.hidden_entities(), Some((&scene, host))),
+            &[],
+            (&BTreeSet::new(), Some(member), None),
+        );
+        geo.textures
+            .into_iter()
+            .filter(|t| {
+                [2, 3].into_iter().any(|idx| {
+                    Arc::ptr_eq(&t.frame, scene.overlay_frame(&binding.art, idx).unwrap())
+                })
+            })
+            .count()
+    };
+    let mut frame = host.snapshot_for(LOCAL_HOUSE, None);
+    assert_eq!(draw(&host, &frame, handle), 3);
+    frame.observer = Some(1);
+    assert_eq!(draw(&host, &frame, handle), 0);
+    frame.observer = Some(0);
+    hide(&mut frame, 3, 3);
+    assert_eq!(draw(&host, &frame, handle), 0);
+    let pos = SimFixed::from_bits((4 << 32) + (1 << 31));
+    host.step(&[Command::Spawn {
+        house: HouseId(1),
+        template: other,
+        position: Position { x: pos, y: pos },
+    }])
+    .unwrap();
+    let guest = Handle(id(&host, "Cart", 1).to_wire());
+    assert_eq!(draw(&host, &host.snapshot_for(LOCAL_HOUSE, None), guest), 0);
+    for (alliance, want) in [(0, 3), (1, 0)] {
+        host.step(&[Command::SetAlliance {
+            house: HouseId(1),
+            alliance,
+        }])
+        .unwrap();
+        assert_eq!(
+            draw(&host, &host.snapshot_for(LOCAL_HOUSE, None), guest),
+            want
+        );
+    }
+    let rules = compile_ini("r", RULES).unwrap();
+    for key in ["IncludeAllies", "ShowOnHover"] {
+        let invalid = authored.replace(&format!("{key}=yes"), &format!("{key}=sometimes"));
+        assert!(VisualConfig::compile("v", &invalid, &rules.rules, &rules.symbols).is_err());
+    }
+}
+
+#[test]
 fn invalid_badges_and_cargo_are_diagnosed() {
     let c = compile_ini("r", RULES).unwrap();
     for (a, b) in [

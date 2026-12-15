@@ -34,6 +34,18 @@ pub(crate) enum Action {
     AttackMove,
 }
 
+impl Action {
+    /// Persistent pointer tools share the same binding for keys and canvas buttons.
+    pub(crate) fn tool(self) -> Option<crate::sidebar::TacticalAbility> {
+        use crate::sidebar::TacticalAbility;
+        match self {
+            Self::Repair => Some(TacticalAbility::Repair),
+            Self::Sell => Some(TacticalAbility::Sell),
+            _ => None,
+        }
+    }
+}
+
 const ACTIONS: [(Action, &str, char); 24] = [
     (Action::Stop, "Stop", 'S'),
     (Action::Scatter, "Scatter", 'X'),

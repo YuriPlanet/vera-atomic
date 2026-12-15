@@ -19,6 +19,7 @@ mod diagnostic_tests;
 mod display;
 mod formation_line;
 mod formation_lock;
+mod hover;
 mod hud;
 mod input;
 mod inspector;
@@ -229,14 +230,10 @@ impl App {
         }
 
         if let Some(role) = self.tactical_mode
-            && !self.sidebar.as_ref().is_some_and(|s| {
-                self.frame.entities.iter().any(|e| {
-                    e.house == LOCAL_HOUSE.0
-                        && !e.blueprint_pending
-                        && engine_sim::EntityId::from_wire(e.handle.0)
-                            .is_some_and(|id| s.can_tactical_ability(&self.session.host, id, role))
-                })
-            })
+            && !self
+                .sidebar
+                .as_ref()
+                .is_some_and(|s| s.has_tool_target(&self.session.host, &self.frame, role))
         {
             self.tactical_mode = None;
         }

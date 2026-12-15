@@ -364,7 +364,7 @@ fn full_cameo_preserves_observed_production_status() {
     };
     let order = packet.queues[0].orders.pop().unwrap();
     let idle = sidebar.layout_grid(&packet, &mut view).unwrap();
-    assert!(idle.grid_visuals[0].overlay_draws.is_empty());
+    assert!(idle.grid_visuals[0].caption.is_none() && idle.grid_visuals[0].quantity.is_none());
     let denials = [(build, engine_sim::ProductionDiagnosticKind::ProductLimit)]
         .into_iter()
         .collect();
@@ -393,7 +393,7 @@ fn full_cameo_preserves_observed_production_status() {
         ..order
     });
     let other = sidebar.layout_grid(&packet, &mut view).unwrap();
-    assert!(other.grid_visuals[0].overlay_draws.is_empty());
+    assert!(other.grid_visuals[0].caption.is_none() && other.grid_visuals[0].quantity.is_none());
     packet.queues[0].orders[0] = order;
     let running = sidebar.layout_grid(&packet, &mut view).unwrap();
     assert!(
@@ -404,21 +404,28 @@ fn full_cameo_preserves_observed_production_status() {
     );
     let visual = &running.grid_visuals[0];
     assert_eq!(visual.progress, Some(0.5));
-    assert!(
-        !visual
-            .overlay_draws
-            .iter()
-            .any(|d| matches!(d, SidebarDraw::Rect { .. }))
-    );
-    assert!(has_text(&visual.overlay_draws, "BUILDING"));
-    assert!(has_text(&visual.overlay_draws, "1/2"));
-    assert!(!visual.overlay_draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && rect[2] - rect[0] == 27.0)));
+    assert!(visual.caption.is_none() && visual.quantity.is_none());
+    assert!(!running.draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && rect[2] - rect[0] == 27.0)));
+    packet.queues[0].orders.push(ProductionOrder {
+        id: 10,
+        phase: ProductionPhase::Queued,
+        ..order
+    });
+    let twice = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert_eq!(twice.grid_visuals[0].quantity, Some(2));
+    packet.queues[0].orders[0].ability = u32::MAX;
+    let later = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert_eq!(later.grid_visuals[0].quantity, Some(1));
+    assert!(later.grid_visuals[0].caption.is_none() && later.grid_visuals[0].progress.is_none());
+    packet.queues[0].orders.pop();
+    packet.queues[0].orders[0] = order;
 
     packet.queues[0].orders[0].held = true;
     let held = sidebar.layout_grid(&packet, &mut view).unwrap();
     assert!(held.grid_visuals[0].held);
-    assert!(has_text(&held.grid_visuals[0].overlay_draws, "ON HOLD"));
-    assert!(has_text(&held.grid_visuals[0].overlay_draws, "1/2"));
+    assert_eq!(held.grid_visuals[0].caption.as_deref(), Some("ON HOLD"));
+    assert!(held.grid_visuals[0].quantity.is_none());
+    assert_eq!(held.grid_visuals[0].progress, Some(0.5));
 
     packet.queues[0].orders[0].held = false;
     packet.buttons[0].value = ButtonValue::Known {
@@ -436,5 +443,6 @@ fn full_cameo_preserves_observed_production_status() {
     assert!(sidebar.panel_ready(sidebar.active_panel()));
     let ready = sidebar.layout_grid(&packet, &mut view).unwrap();
     assert!(ready.grid_visuals[0].ready);
-    assert!(has_text(&ready.grid_visuals[0].overlay_draws, "READY"));
+    assert_eq!(ready.grid_visuals[0].caption.as_deref(), Some("READY"));
+    assert_eq!(ready.grid_visuals[0].progress, None);
 }

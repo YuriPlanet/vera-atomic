@@ -12,6 +12,7 @@ use engine_render_proto::fog::FogCell;
 mod beams;
 mod impacts;
 mod motion;
+mod selection;
 mod surfaces;
 
 impl World {
@@ -106,6 +107,7 @@ impl World {
         let config = cncnet::parse(settings, "").unwrap();
         let (_, session, art) =
             cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
+        crate::sidebar::bitmap::install_font(Some(art.source()));
         let mut host = session.host;
         let mcv = one(&host, PLAYER, mobile);
         host.step(&[Command::RequestAbility {
@@ -165,6 +167,9 @@ impl World {
         self.render_with_lights(true)
     }
     fn render_with_lights(&mut self, show_lights: bool) -> Vec<u8> {
+        self.render_focus(show_lights, None)
+    }
+    fn render_focus(&mut self, show_lights: bool, focus: Option<selection::Focus<'_>>) -> Vec<u8> {
         let Self {
             host,
             frame,
@@ -179,12 +184,15 @@ impl World {
         lighting.update(frame, visuals.config());
         lighting.relight(terrain, host.terrain());
         lighting.apply(index, &mut sprites);
-        let mut geom = geometry::build_with_sprites(
+        let empty = BTreeSet::new();
+        let selected = focus.as_ref().map_or(&empty, |o| o.selected);
+        let fallback = visuals.fallback_selection(frame, selected);
+        let mut geom = geometry::build_with_sprites_and_hidden(
             camera,
             index,
             terrain,
-            (frame, &[], &sprites),
-            &BTreeSet::new(),
+            (frame, &[], &sprites, visuals.hidden_entities()),
+            &fallback,
             None,
             &[],
         );
@@ -211,6 +219,9 @@ impl World {
             1.,
         );
         visuals.append_trails(&mut geom, frame.frame);
+        if let Some(focus) = focus {
+            focus.append(&mut geom, camera, frame, visuals, host, &sprites);
+        }
         self.gpu
             .render_cycle(camera, terrain, &geom, visuals.surface_cycle(frame.frame))
     }

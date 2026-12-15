@@ -133,7 +133,7 @@ Orientation=Vertical
 
 ### 控件
 
-- `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。
+- `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。 `AccentColor=R,G,B,A` 指定生产图标悬停边框色。图像按钮使用 `LabelMode=Fallback` 时，仅缺图才绘制文字。
 - `CounterText` 用 `Value=MatchTime|Counter(名)` 和包含 `{value}` 的 `Format`、`Align=Left|Center|Right`、`VAlign=Top|Center|Bottom`、`TextScale`。可选 `Compare=Counter(名)` 提供 `{other}`，两个计数器都可读且主值小于比较值时使用 `BelowColor`（RGBA）。
 - `CounterBar` 可以使用 `Supply` 和 `Demand` 比较供需，或使用 `Counter` 和 `Max` 显示进度。
   - `Orientation` 可选 `Horizontal` 或 `Vertical`。使用 `Segments`、`ScaleMax`、`Reserve` 和 `EndAtGrid` 调整分段、刻度与占用空间。

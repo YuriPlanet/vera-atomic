@@ -142,6 +142,8 @@ pub struct SlotGrid {
     pub columns: u16,
     pub pitch: [u32; 2],
     pub max_slots: u16,
+    /// Hover edge, status and per-product quantity in the canvas theme.
+    pub accent_color: [u8; 4],
     pub clock_overlay: Option<ImageSpec>,
     pub disabled_overlay: Option<ImageSpec>,
     pub hold_badge: Option<ImageSpec>,

@@ -17,7 +17,7 @@
 Visuals=yr-core/visuals.ini  ; 相对于当前文件的视觉库路径
 ```
 
-- `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer` 或 `Sequence`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
+- `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer`、`Sequence`、`HealthBar`、`Pips`、`Cursor`、`Emitter`、`BeamVisual`、`Animation` 或 `VisualEffects`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
 - 视觉预设不使用参数括号。导出 `.vrules` 时，请另外分发 [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 及其入口文件。
 - SHP 与 VPL 共用 160 MiB 解码预算。单个文件、帧数和图像尺寸仍有各自的限制。
 
@@ -387,8 +387,8 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | --- | --- |
 | `[CursorAssets]` | 共用 `Image` 和 `Palette`。单个光标也可成对指定这两个字段。 |
 | `[Cursor:状态]` | `Start` 为零基帧号，`Frames` 为 1–256，`Ticks` 为每帧持续的 16 ms 单位数，后两项默认 1。切换状态从首帧开始。`Hotspot=x,y` 每轴可填非负像素、`Center` 或 `Far`（画布远边）。热点按窗口物理像素计算。未绑定、资源缺失、帧或热点无效时显示系统指针。 |
-| `[Badge:名称]` | `When.Tag` 指定公开标签，`Image`、`Palette`、`Frame` 指定图像。最多 32 个不同标签，只绘制首个命中的徽章。`Offset=x,y` 以血条上沿中心为原点，定位图像中心。 |
-| `[Pips:模板]` | `Image`、`Palette`、`Offset` 同上。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0，填 `None` 时跳过空格。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。只展示本地选中单位的载荷。 |
+| `[Badge:名称]` | `When.Tag` 指定公开标签，`Image`、`Palette`、`Frame` 指定图像。最多 32 个不同标签，只绘制首个命中的徽章。`Offset=x,y` 默认以血条上沿中心为原点，填写 `HealthBar.BadgeAnchor` 后以单位中心加该偏移为原点，定位图像中心。 |
+| `[Pips:模板]` | `Image`、`Palette` 同上，`Offset` 从实体投影中心量到首格中心。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0，填 `None` 时跳过空格。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。默认只展示本方选中单位。`ShowOnHover=yes` 允许悬停，`IncludeAllies=yes` 包含可见盟友，敌方载荷始终隐藏。 |
 | `[RallyLine]` | `Color=House` 或十六进制 RGB，另有 `FallbackColor` 和 `OutlineColor`。`DashLength`、`GapLength`、`LineWidth`、`OutlineWidth`、`FlagHeight`、`FlagWidth`、`PoleWidth` 使用投影像素，`PhaseStep` 控制每逻辑帧的相位步长。只有选中的本方工厂显示，起终点须可见。优先读取已设置的集结点，缺省时使用明确执行出厂集结的队列共有的 `RallyOffset`。 |
 
 状态名支持 `Default`、`Select`、`Move`、`NoMove`、`Attack`、`ForceAttack`、`AttackMove`、`Guard`、`Deploy`、`NoDeploy`、`Enter`、`Capture`、`Repair`、`NoRepair`、`Sell`、`NoSell`、`Gather`、`Rally` 和 `ScrollN` 起顺时针八方向。滚屏使用 `hotkeys.ini` 的 `EdgeScroll`。可选 `Abilities` 以逗号分隔已公开的技能名，在已有施法选目标阶段切换图案。每个技能只能绑定一个光标。图案本身不会创建命令。用名字引用的规则符号需设 `@PublicBinding=yes`。
@@ -408,7 +408,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `MessageLines`、`MessageDurationMs` | 左上角保留 1–14 行，默认 6 行。每条保留 1–60000 毫秒，默认 8640 毫秒。超量淘汰最早消息，每行最多 111 个字符，按战术视口裁切。 |
 | `Message.Ready`、`Message.Placed`、`Message.Lost`、`Message.Rejected` | 分别配置本方出厂、落位、损失的文字前缀和下令被拒时的完整提示。省略的事件不提示。前三项还要求能解析实体名称并在相应观察帧可见。静音时仍显示。 |
 
-**载客与弹药**。`[Pips:模板]` 通过 `PassengerFrame` 选择载客显示，按需用 `PassengerFrame.乘客模板` 覆写帧号。槽数取 `Container.Capacity`（1–64），每名乘员占一格，按容器顺序排布，附着物不计入。此模式不再填写 `Slots`、`Counter` 或 `FullFrames`。只有选中的本方容器能显示乘员。可直接查看[含入舱操作的 INI 回归](../../crates/engine-client/src/window/visuals/tactical_tests/feedback.rs)。
+**载客与弹药**。`[Pips:模板]` 通过 `PassengerFrame` 选择载客显示，按需用 `PassengerFrame.乘客模板` 覆写帧号。槽数取 `Container.Capacity`（1–64），每名乘员占一格，按容器顺序排布，附着物不计入。此模式不再填写 `Slots`、`Counter` 或 `FullFrames`。可见性与计数器 Pip 共用。可直接查看[含入舱操作的 INI 回归](../../crates/engine-client/src/window/visuals/tactical_tests/feedback.rs)。
 
 单发弹药采用计数器模式。遭遇战包的 `ORCA` 与 `BEAG` 配置 `Counter=Payload`、`Slots=1`、`FullFrames=13` 和 `EmptyFrame=None`，补弹后恢复显示。矿车继续用采集路线的两种货物计数器。
 
@@ -418,7 +418,9 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 
 ### 分格血条与战术反馈
 
-复用 [YR-Core 视觉预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)的 `YRMobileBar` 或 `YRStructureBar`。在 `[HealthBar:名称]` 中以 `Templates` 指定适用对象，`Slots` 指定总格数，`Spacing` 支持斜排，`Offset`、`Bracket`、`BoardOffset` 调整位置和边界。血量向下取整，存活时至少一格。默认预设在 50% 及以下变黄、25% 及以下变红。
+复用 [YR-Core 视觉预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)的 `YRMobileBar` 或 `YRStructureBar`。在 `[HealthBar:名称]` 中以 `Templates` 指定适用对象，`Slots` 指定总格数，`Spacing` 支持斜排。`Offset` 定首格，`BoardOffset` 定选中时的边框。`ShiftY` 统一移动血条、边框与编队标签，负数上移。`GroupOffset` 覆写编队号字形原点。血量向下取整，存活时至少一格。默认预设在 50% 及以下变黄、25% 及以下变红。
+
+建筑填写 `BracketLevels`（1–64）即可按模板实际占地和高度画立体选框，`Slots=Edge` 按左上边长度与斜向间距计算格数。此时 `Offset` 相对沿屋顶左端逆推一排后的起点，`GroupOffset` 相对最末格。血条、编队、军衔和载荷共用世界缩放。
 
 以下字段都属于 [实战原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 的 `[TacticalFeedback]`。已用实战包编译和剥离绑定测试核对。模板、计数器、技能及区域须公开绑定。
 
@@ -428,7 +430,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `Amount.模板` | 计数器与来源用逗号分隔。选择 `Route`（路线交付）或 `Pulse`（周期收益）。`AmountInterval` 默认汇总 18 逻辑帧，`AmountTicks` 默认显示 75 个展示帧。`AmountCredit`、`AmountDebit` 分别着色。 |
 | `RadarVisible`、`RadarSuppress`、`RadarDistance` | 分别指定显示帧数、同类告警抑制帧数和距离。`RadarRotationMilli` 和 `RadarColor` 控制旋转、颜色。 |
 | `LineWidth`、`EndpointSize`、`ClickDurationMs`、`ClickStart`、`ClickEnd` | 指令线宽、端点尺寸和点击波纹的时长与起止半径。时长为零关闭波纹。 |
-| `GroupX`、`GroupY`、`TipX`、`TipY`、`TipScale` | 编队号与提示位置，字号用百分比。`TipFill`、`TipBorder`、`TipText` 定义提示颜色。 |
+| `GroupX`、`GroupY`、`TipX`、`TipY`、`TipScale` | 编队号与提示位置，字号用百分比。`GroupColor` 控制编队字形和边框，`GroupFill` 定底色。`TipFill`、`TipBorder`、`TipText` 定义提示颜色。 |
 
 可按需声明 `FogMove`、`MiniMove`、`MiniGuard`、`MiniEnter` 和 `MiniBlocked`。`AttackFar` 只对单选单位生效，采用已声明搜索区域的最大半径作为提示，实际攻击仍由技能判定。鼠标图案采用 `[Cursor:状态]` 的独立片段和热点。实战包区分 `BlockedN` 至 `BlockedNW`、`AttackFar`、`MiniDefault`、`MiniAttack` 等，放置图用 `PlaceImage` 与 `PlacePalette`。判定继续由操作和落位预检提供。
 

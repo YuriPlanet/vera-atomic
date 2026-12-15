@@ -28,6 +28,7 @@ pub(crate) struct FrameContext<'a> {
     pub volumes: [u8; 3],
     pub side: u32,
     pub target: Option<crate::window::sidebar::WaitingTarget>,
+    pub tactical: Option<crate::sidebar::TacticalAbility>,
 }
 
 pub(crate) fn draw_for_frame(
@@ -51,6 +52,7 @@ pub(crate) fn draw_for_frame(
     budget.take(layout.slot_work);
     let mut active = BTreeSet::new();
     let hover = state.hit(ctx.cursor);
+    let mut hovered_item = None;
     let mut tooltip = Vec::new();
     if let Some(sidebar) = ctx.sidebar.as_deref_mut() {
         sidebar.refresh_canvas(ctx.host, ctx.frame, ctx.selection, viewport)?;
@@ -72,6 +74,13 @@ pub(crate) fn draw_for_frame(
             let Widget::Button(button) = &node.widget else {
                 continue;
             };
+            if let crate::ui_canvas::Action::CommandAction(name) = &button.action
+                && let Some(role) =
+                    crate::window::controls::action_named(name).and_then(|a| a.tool())
+                && ctx.tactical == Some(role)
+            {
+                active.insert(node.id);
+            }
             if super::motion::pulse(ctx.frame.frame, node.pulse_ticks)
                 && panels.iter().any(|panel| {
                     panel.id != sidebar.active_panel()
@@ -151,41 +160,53 @@ pub(crate) fn draw_for_frame(
                             }
                             if let (Some(spec), Some(progress)) =
                                 (&grid.clock_overlay, visual.progress)
-                            {
-                                let count = state.assets.frame_count(spec);
-                                if count > 0 {
-                                    let stage = (progress.clamp(0., 1.)
-                                        * count.saturating_sub(1) as f32)
-                                        as u32;
-                                    let frame = (stage + 1).min(count as u32 - 1);
-                                    draws.extend(state.assets.draw_budgeted(
-                                        spec,
-                                        Some(frame),
-                                        visual.rect,
-                                        visual.clip,
-                                        layout.scale,
-                                        &mut budget,
-                                    ));
-                                }
-                            }
-                            if (visual.held || visual.waiting_for_funds)
-                                && let Some(spec) = &grid.hold_badge
+                                && let Some(frame) = super::cameo::clock_frame(
+                                    progress,
+                                    state.assets.frame_count(spec),
+                                    spec.frame,
+                                )
                             {
                                 draws.extend(state.assets.draw_budgeted(
                                     spec,
-                                    None,
+                                    Some(frame),
                                     visual.rect,
                                     visual.clip,
                                     layout.scale,
                                     &mut budget,
                                 ));
                             }
-                            draws.extend_from_slice(&visual.overlay_draws);
+
+                            let mut hold_image = false;
+                            if !visual.ready
+                                && (visual.held || visual.waiting_for_funds)
+                                && let Some(spec) = &grid.hold_badge
+                            {
+                                let badge = state.assets.draw_budgeted(
+                                    spec,
+                                    None,
+                                    visual.rect,
+                                    visual.clip,
+                                    layout.scale,
+                                    &mut budget,
+                                );
+                                hold_image = !badge.is_empty();
+                                draws.extend(badge);
+                            }
+                            let accent = grid.accent_color.map(|v| f32::from(v) / 255.);
+                            super::cameo::labels(
+                                &mut draws,
+                                visual,
+                                accent,
+                                layout.scale,
+                                hold_image,
+                                &mut budget,
+                            );
                             if hover == Some(node.id)
                                 && contains(visual.rect, ctx.cursor)
                                 && contains(visual.clip, ctx.cursor)
                                 && budget.take(4) == 4
                             {
+                                hovered_item = Some(visual.button);
                                 let [x, y, r, b] = visual.rect;
                                 for edge in [
                                     [x, y, r, y + 1.],
@@ -198,7 +219,7 @@ pub(crate) fn draw_for_frame(
                                     if rect[2] > rect[0] && rect[3] > rect[1] {
                                         draws.push(SidebarDraw::Rect {
                                             rect,
-                                            color: [1.; 4],
+                                            color: accent,
                                         });
                                     }
                                 }
@@ -308,47 +329,47 @@ pub(crate) fn draw_for_frame(
     if let Some(id) = hover {
         budget.enter(id);
     }
-    let now = std::time::Instant::now();
-    if state.motion.hover.map(|v| v.0) != hover {
-        state.motion.hover = hover.map(|id| (id, now));
-    }
-    if let Some((id, start)) = state.motion.hover
-        && let Some(node) = state.config.node(id)
+    let style = ctx.visuals.and_then(|v| v.config()?.tactical.as_ref());
+    let delay = if tooltip.is_empty() {
+        style.map_or(1000, |s| s.delay_ms)
+    } else {
+        0
+    };
+    let tooltip_target = hover
+        .filter(|_| pressed.is_none())
+        .map(|id| (id, hovered_item));
+    if !state.motion.hover.visible(
+        tooltip_target,
+        ctx.cursor,
+        std::time::Instant::now(),
+        delay,
+        style.map_or(10000, |s| s.duration_ms),
+    ) {
+        tooltip.clear();
+    } else if tooltip.is_empty()
+        && let Some(style) = style
+        && let Some(node) = hover.and_then(|id| state.config.node(id))
     {
-        let style = ctx.visuals.and_then(|v| v.config()?.tactical.as_ref());
-        let elapsed = now.duration_since(start).as_millis() as u64;
-        let delay = if tooltip.is_empty() {
-            style.map_or(1000, |s| s.delay_ms)
-        } else {
-            0
-        };
-        if elapsed >= delay + style.map_or(10000, |s| s.duration_ms) {
-            tooltip.clear()
-        } else if elapsed >= delay
-            && tooltip.is_empty()
-            && let Some(style) = style
-        {
-            let text = match &node.widget {
-                Widget::Button(b) if !b.label.is_empty() => Some(b.label.clone()),
-                Widget::CounterBar(bar) => match &bar.value {
-                    crate::ui_canvas::BarValue::SupplyDemand { supply, demand } => {
-                        super::draw::counter(ctx.host, supply.id)
-                            .zip(super::draw::counter(ctx.host, demand.id))
-                            .map(|(s, d)| format!("{d} / {s}"))
-                    }
-                    _ => None,
-                },
+        let text = match &node.widget {
+            Widget::Button(b) if !b.label.is_empty() => Some(b.label.clone()),
+            Widget::CounterBar(bar) => match &bar.value {
+                crate::ui_canvas::BarValue::SupplyDemand { supply, demand } => {
+                    super::draw::counter(ctx.host, supply.id)
+                        .zip(super::draw::counter(ctx.host, demand.id))
+                        .map(|(s, d)| format!("{d} / {s}"))
+                }
                 _ => None,
-            };
-            if let Some(text) = text {
-                crate::window::controls::tactical::append_tip(
-                    style,
-                    &mut tooltip,
-                    ctx.cursor,
-                    &text,
-                    [0., 0., ctx.camera.size[0], ctx.camera.size[1]],
-                );
-            }
+            },
+            _ => None,
+        };
+        if let Some(text) = text {
+            crate::window::controls::tactical::append_tip(
+                style,
+                &mut tooltip,
+                ctx.cursor,
+                &text,
+                [0., 0., ctx.camera.size[0], ctx.camera.size[1]],
+            );
         }
     }
     for draw in tooltip {

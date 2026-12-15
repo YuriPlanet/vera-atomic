@@ -38,16 +38,16 @@
 
 1. **生产提示与经典主题验证范围**：
    - **生产图标提示**。M8-0a 已将完整图标提示改为名称与价格，移除状态黑条，保留数量、暂停与 READY。普通卡片仍可显示资源名称与前置。
-   - **经典画布**。M8-0a 已接入外交、禁用遮罩、资金跳字与电力柱闪烁。[实战布局](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)采用固定宽度的单侧栏，每行两枚生产图标。待验收底栏、滚动和小分辨率裁剪。
+   - **经典画布**。M8-0a 已接入外交、禁用遮罩、资金跳字与电力柱闪烁。[实战布局](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)采用固定宽度的单侧栏，每行两枚生产图标。三主题已做离屏生产与小窗口裁剪回归，真人复核另列。
    - **观察者实战入口**。观察者侧栏底板、13 国旗帜条与对局耗时切换仅验证于独立夹具（见 [m7-acceptance.md#L16](m7-acceptance.md#L16)），尚未开放 `-SPAWN` 观察席入口，待 M12。
-2. **选中视觉残留与血条/状态开关**：
-   - **选框与回退血条**。窗口 [重绘入口](../../crates/engine-client/src/window/loop_events/redraw.rs) 在调用几何层前已剔除专用血条实体，不能仅凭几何层回退代码判定叠绘。M8-0a 让缺图和默认血条复用血量分档。
+2. **选中反馈与辅助显示**
+   - **选框与血条**。M8 E23 已分离悬停与选中。单位选中加白色血条边框，建筑按立体投影绘制前后边。黑底黄字编队号、军衔及载荷与单位同步缩放，见 [E23 记录](m8-acceptance.md)。
    - **缺少辅助显示开关**：无 Base / `[VERA]` 提供的 `HealthBars` 全显开关、便捷维修/装弹文字行（`ConvenienceHelp`）与详细 EVA 文本名（`DetailedEvaText`）。
 3. **超武/停电倒计时与雷达通信视频**：
    - **无战场右下角倒计时队列 & 建筑上充能读数**：`vera-mod-base`（`src/app/presentation/super_timers.rs`, `ui_overlays.rs`）在视口右下角显示 Scenario/Super/Blackout 闪烁倒计时（及 Compact 折叠模式），并在停电/超武建筑上方绘制充能倒计时 `*` 行；Atomic 仅能在控件底部画 `3px` 黄条（`draw.rs`），需待 M10-5 真超武队列接入。
    - **无雷达通信视频与字幕**：因缺 `BIK`/`VQA` 解码器，雷达窗口只展示在线/离线遮罩与地图，无将军通信视频与 `subtitlemd.txt` 字幕联动（`src/app/commander_feedback.rs`）。
 4. **命令栏、聊天框、退出模式与热键细度**：
-   - 底部命令栏缺少 `AttackMove`、`Beacon`、`Stop`、`Cheer` 实体按钮；无局内按 `Enter` 激活的聊天 `EditLine` 输入框与 8 字符白色打字高亮（`src/ui/messages.rs`，待 M12）；
+   - 遭遇战底栏默认六槽。攻击移动、停止与欢呼可通过指令入口调用。信标、完整规划及联机聊天另排，保留原版默认排布。
    - 维修和变卖模式在 [窗口更新](../../crates/engine-client/src/window/mod.rs) 已检查最后一个合法对象并清理模式。仍需验证局内提示与指针同步。
    - 缺 **`TogglePower` / `NoTogglePower` 单体关电指针**（依赖单体关电状态）、工程师修桥、信标及超武指针，亦无 Ares `[MouseCursors]` 数据表与 `SmoothSidebar` (xBR) / `HdRadar` 选项（归 M11-4）。
 5. **音频残余细节**：

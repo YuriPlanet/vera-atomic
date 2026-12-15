@@ -136,6 +136,7 @@ fn assert_tabs(host: &SessionHost, sidebar: &mut WindowSidebar, expected: [bool;
             volumes: [100; 3],
             side: host.houses()[0].side,
             target: None,
+            tactical: None,
         },
     )
     .unwrap();
