@@ -185,6 +185,7 @@ fn gpu_terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
                 primary: true,
                 pickable: true,
                 pick_through: false,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             }],
@@ -255,6 +256,7 @@ fn gpu_transparent_pick_matches_gpu_blend_order_and_depth_tests() {
                 primary: true,
                 pickable: true,
                 pick_through: false,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             }
@@ -384,6 +386,7 @@ fn gpu_surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
                 primary: true,
                 pickable: true,
                 pick_through: false,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
                 frame: Arc::new(SpriteFrame::new(

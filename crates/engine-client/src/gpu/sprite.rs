@@ -142,6 +142,7 @@ struct Prepared {
     transparent: bool,
     writes_depth: bool,
     terrain_darken: bool,
+    band: crate::sprite::DisplayBand,
     order: f32,
 }
 
@@ -416,6 +417,7 @@ impl Sprites {
         queue: &wgpu::Queue,
         scene: &SpriteScene,
         mode: DepthMode,
+        depth_stride: f32,
     ) -> Result<(), Box<dyn Error>> {
         // Preserve the historical 384-byte-per-sprite admission limit on constrained devices.
         let max_instances = (device.limits().max_buffer_size / 384) as usize;
@@ -482,6 +484,7 @@ impl Sprites {
                 transparent,
                 writes_depth: writes,
                 terrain_darken: item.frame.terrain_darken(),
+                band: item.band,
                 order: sort_key,
             });
         }
@@ -493,6 +496,7 @@ impl Sprites {
             b.terrain_darken
                 .cmp(&a.terrain_darken)
                 .then(b.writes_depth.cmp(&a.writes_depth))
+                .then(a.band.cmp(&b.band))
                 .then_with(|| a.order.total_cmp(&b.order))
                 .then(a.index.cmp(&b.index))
         });
@@ -521,7 +525,9 @@ impl Sprites {
                 anchor: position,
                 fog: [item.position[0], item.position[1], kind],
                 depth_opacity: [
-                    mode.at(item.position) + item.depth_offset,
+                    mode.at(item.position)
+                        + item.depth_offset
+                        + item.band as u8 as f32 * depth_stride,
                     item.opacity.clamp(0.0, 1.0),
                 ],
                 tint: item.tint.map(|value| value.clamp(0.0, 1.0)),

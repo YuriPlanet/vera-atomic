@@ -226,6 +226,9 @@ impl SceneVisuals {
 }
 
 pub(super) fn cue_point(cue: CueKind) -> Option<Point> {
+    cue_pose(cue).map(|pose| pose.position)
+}
+pub(super) fn cue_pose(cue: CueKind) -> Option<engine_render_proto::fx::Pose> {
     use CueKind::*;
     match cue {
         Assisted {
@@ -240,8 +243,8 @@ pub(super) fn cue_point(cue: CueKind) -> Option<Point> {
         | ProjectileLaunched { pose, .. }
         | ProjectileArrived { pose, .. }
         | UnitProduced { pose, .. }
-        | BlueprintPlaced { pose, .. } => Some(pose.position),
+        | BlueprintPlaced { pose, .. } => Some(pose),
         EntityTransformed { .. } => None,
-        EntityDestroyed { pose, .. } | DamageApplied { pose, .. } => pose.map(|pose| pose.position),
+        EntityDestroyed { pose, .. } | DamageApplied { pose, .. } => pose,
     }
 }

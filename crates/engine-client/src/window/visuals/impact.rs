@@ -47,6 +47,7 @@ struct Trail {
 
 #[derive(Default)]
 pub(super) struct Impacts {
+    pub(super) feedback: super::reaction::Feedback,
     impacts: Vec<Impact>,
     trails: BTreeMap<Handle, Trail>,
 }
@@ -83,6 +84,7 @@ fn composite_flash(accumulated: &mut [f32; 4], rgb: [u8; 3], alpha: f32) {
 
 impl Impacts {
     pub fn reset(&mut self) {
+        self.feedback = Default::default();
         self.impacts.clear();
         self.trails.clear();
     }
@@ -95,6 +97,7 @@ impl Impacts {
         bounds: Option<CellBounds>,
     ) {
         let now = frame.frame;
+        self.feedback.begin(now);
         self.impacts.retain(|item| {
             let ticks = item
                 .flash
@@ -104,6 +107,7 @@ impl Impacts {
                 .is_some_and(|age| age < u64::from(ticks))
         });
         let Some(config) = config else {
+            self.feedback = Default::default();
             self.impacts.clear();
             self.trails.clear();
             return;
@@ -121,6 +125,11 @@ impl Impacts {
                 || cue.frame > now
             {
                 continue;
+            }
+            if cue.frame == now
+                && let Some(style) = config.reaction(&cue.kind)
+            {
+                self.feedback.push(*cue, style);
             }
             let flash = config.flash(&cue.kind);
             let light = config.light(&cue.kind);

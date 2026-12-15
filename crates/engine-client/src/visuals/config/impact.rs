@@ -112,3 +112,144 @@ pub(super) fn trail(
         spacing: effects::bounded(fields, source, section, "Trail.Spacing", 64, 1..=1024)?,
     }))
 }
+
+/// A generic impulse on a visible cue. The receiver chooses its own mass and damping.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImpactStyle {
+    trigger: Trigger,
+    pub rock: Option<Rock>,
+    pub shake: Option<Shake>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rock {
+    pub cells: u8,
+    pub radians: f32,
+    pub falloff: f32,
+    pub center_offset: f32,
+    pub minimum: f32,
+    pub limit: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shake {
+    pub amplitude: [[u8; 2]; 2],
+    pub ticks: u16,
+    pub period: u16,
+    pub decay: f32,
+}
+
+impl ImpactStyle {
+    pub fn matches(self, cue: &CueKind) -> bool {
+        effects::cue_owner(cue).0 == self.trigger
+    }
+}
+
+fn axis(fields: &mut Fields, source: &str, section: &str, key: &str) -> Result<[u8; 2], IniError> {
+    let Some((line, text)) = fields.remove(key) else {
+        return Ok([0, 0]);
+    };
+    let limits = text.split_once("..").unwrap_or((&text, &text));
+    match (limits.0.trim().parse::<u8>(), limits.1.trim().parse::<u8>()) {
+        (Ok(lo), Ok(hi)) if lo <= hi && hi <= 32 => Ok([lo, hi]),
+        _ => Err(diagnostic(
+            source,
+            section,
+            line,
+            format!("{key} expects pixels or a min..max range within 0..32"),
+        )),
+    }
+}
+
+pub(super) fn reaction(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    primary: bool,
+) -> Result<Option<ImpactStyle>, IniError> {
+    if !fields.keys().any(|k| k.starts_with("Impact.")) {
+        return Ok(None);
+    }
+    let trigger = effects::trigger(fields, source, section, line, "Impact.Trigger")?;
+    if !primary || trigger == Trigger::EntityTransformed {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "Impact needs a positioned event on a primary Visual",
+        ));
+    }
+    let rock = if fields.contains_key("Impact.Radians") {
+        let radians =
+            effects::bounded(fields, source, section, "Impact.Radians", 0.0, 0.0001..=2.0)?;
+        let cells = effects::bounded(fields, source, section, "Impact.Cells", 0, 0..=8)?;
+        let falloff = effects::bounded(fields, source, section, "Impact.Falloff", 0.0, 0.0..=2.0)?;
+        let limit = effects::bounded(
+            fields,
+            source,
+            section,
+            "Impact.Limit",
+            radians,
+            0.0001..=2.0,
+        )?;
+        let minimum =
+            effects::bounded(fields, source, section, "Impact.Minimum", 0.0, 0.0..=limit)?;
+        let center_offset = effects::bounded(
+            fields,
+            source,
+            section,
+            "Impact.CenterOffset",
+            0.0,
+            0.0..=1.,
+        )?;
+        Some(Rock {
+            cells,
+            radians,
+            falloff,
+            minimum,
+            limit,
+            center_offset,
+        })
+    } else {
+        None
+    };
+    let amplitude = [
+        axis(fields, source, section, "Impact.ShakeX")?,
+        axis(fields, source, section, "Impact.ShakeY")?,
+    ];
+    let shake = if amplitude.iter().any(|a| a[1] != 0) {
+        let ticks = effects::bounded(fields, source, section, "Impact.Ticks", 6, 1..=120)?;
+        let period = effects::bounded(fields, source, section, "Impact.Period", 2, 1..=120)?;
+        let decay = effects::bounded(fields, source, section, "Impact.Decay", 1., 0.125..=8.)?;
+        Some(Shake {
+            amplitude,
+            ticks,
+            period,
+            decay,
+        })
+    } else {
+        None
+    };
+    if rock.is_none() && shake.is_none() {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "Impact needs a positive shake amplitude or Impact.Radians",
+        ));
+    }
+    Ok(Some(ImpactStyle {
+        trigger,
+        rock,
+        shake,
+    }))
+}
+
+impl super::VisualConfig {
+    pub fn reaction(&self, cue: &CueKind) -> Option<ImpactStyle> {
+        self.definition(effects::cue_owner(cue).1)?
+            .impact
+            .filter(|v| v.matches(cue))
+    }
+}

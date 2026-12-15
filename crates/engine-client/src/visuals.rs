@@ -27,9 +27,9 @@ pub use crate::ini::IniError as VisualError;
 pub use assets::{AssetLimits, FogMask, ResolvedVisual, VisualAssets, VoxelOverrides};
 pub use config::{
     CloakFade, CursorState, DebrisStyle, EmitterMode, EmitterStyle, FlashPulse, FlashStyle,
-    FogVisual, FrameLayout, Illumination, InfantrySequence, LightStyle, OffsetFacing, OverlayArt,
-    ParticleStyle, RallyStyle, Recoil, Remap, SmudgeStyle, StateTint, TerrainAnimation, TrailStyle,
-    VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
+    FogVisual, FrameLayout, Illumination, ImpactStyle, InfantrySequence, LightStyle, OffsetFacing,
+    OverlayArt, ParticleStyle, RallyStyle, Recoil, Remap, Rock, Shake, SmudgeStyle, StateTint,
+    TerrainAnimation, TrailStyle, VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
 };
 #[cfg(feature = "window")]
 pub(crate) use config::{HealthBar, PipSource, Pips, TacticalStyle};

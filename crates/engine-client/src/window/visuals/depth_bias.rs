@@ -1,7 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Presentation-only ground contact corrections for mobile sprites.
+//! Presentation-only contact corrections and altitude bands for mobile sprites.
+use crate::sprite::DisplayBand;
 use crate::{session::SessionHost, terrain::TerrainIndex, visuals::VisualDef};
 use engine_map::{CellCoord, SurfaceId, SurfaceNode};
 use engine_render_proto::{Entity, Layer, RenderFramePacket};
@@ -29,6 +30,37 @@ fn adjustment(
         })
     });
     (if on_slope { slope } else { 0 } + if near_cliff { cliff } else { 0 }) as f32
+}
+
+fn classify(height: f32, [air, top]: [u16; 2]) -> DisplayBand {
+    let leptons = height * 256.;
+    if leptons <= 0. || leptons < f32::from(air) {
+        DisplayBand::Ground
+    } else if leptons < f32::from(top) {
+        DisplayBand::Air
+    } else {
+        DisplayBand::Top
+    }
+}
+
+pub(super) fn band(
+    entity: &Entity,
+    def: &VisualDef,
+    terrain: Option<&TerrainIndex>,
+) -> DisplayBand {
+    if entity.layer == Layer::Air
+        && let Some(thresholds) = def.air_bands
+    {
+        let [x, y, z] = super::world(engine_render_proto::fx::Point {
+            x: entity.x,
+            y: entity.y,
+            z: entity.z,
+        });
+        if let Some(floor) = terrain.and_then(|t| t.ground_height([x, y])) {
+            return classify(z - floor, thresholds);
+        }
+    }
+    DisplayBand::Ground
 }
 
 pub(super) fn for_entity(
@@ -68,7 +100,7 @@ pub(super) fn for_entity(
 }
 
 impl super::SceneVisuals {
-    /// Re-evaluate entities whose displayed ground position was interpolated.
+    /// Re-evaluate entities whose displayed position or height was interpolated.
     pub fn update_interpolated_depth(
         &mut self,
         sprites: &mut crate::sprite::SpriteScene,
@@ -97,7 +129,7 @@ impl super::SceneVisuals {
             .zip(&displayed.entities)
             .filter(|(now, shown)| {
                 now.handle == shown.handle
-                    && now.layer == Layer::Ground
+                    && matches!(now.layer, Layer::Ground | Layer::Air)
                     && (now.x != shown.x
                         || now.y != shown.y
                         || now.z != shown.z
@@ -106,12 +138,19 @@ impl super::SceneVisuals {
             .filter_map(|(_, shown)| {
                 config
                     .definition(shown.template_id)
-                    .filter(|def| !def.writes_depth)
+                    .filter(|def| {
+                        !def.writes_depth
+                            && (shown.layer == Layer::Ground || def.air_bands.is_some())
+                    })
                     .map(|def| {
                         (
                             shown.handle,
-                            for_entity(shown, def, Some(host), Some(terrain))
-                                + self.building.exit_depth(shown.handle, current.frame),
+                            (
+                                for_entity(shown, def, Some(host), Some(terrain))
+                                    + self.building.exit_depth(shown.handle, current.frame),
+                                band(shown, def, Some(terrain)),
+                                shown.layer == Layer::Ground,
+                            ),
                         )
                     })
             })
@@ -121,12 +160,19 @@ impl super::SceneVisuals {
         }
         for sprite in &mut sprites.instances {
             if !sprite.frame.darken()
-                && let Some(offset) = changed.get(&sprite.entity)
+                && let Some((offset, band, _)) = changed.get(&sprite.entity)
             {
                 sprite.depth_offset = *offset;
+                sprite.band = *band;
             }
         }
-        let handles = changed.keys().copied().collect();
+        let handles: std::collections::HashSet<_> = changed
+            .iter()
+            .filter_map(|(handle, (_, _, ground))| ground.then_some(*handle))
+            .collect();
+        if handles.is_empty() {
+            return;
+        }
         super::depth_support::apply(
             &mut self.depth_support,
             sprites,
@@ -141,6 +187,23 @@ impl super::SceneVisuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_bands_change_only_at_configured_clearance() {
+        use DisplayBand::{Air, Ground, Top};
+        for (height, expected) in [
+            (0, Ground),
+            (207, Ground),
+            (208, Air),
+            (499, Air),
+            (500, Top),
+            (751, Top),
+        ] {
+            assert_eq!(classify(height as f32 / 256., [208, 500]), expected);
+        }
+        assert_eq!(classify(0., [0, 0]), Ground);
+        assert_eq!(classify(1. / 256., [0, 0]), Top);
+    }
 
     #[test]
     fn slope_and_cliff_offsets_use_local_surfaces_and_are_configurable() {
@@ -202,7 +265,7 @@ mod tests {
         .unwrap();
         let config = VisualConfig::compile(
             "visuals.ini",
-            "[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n",
+            "[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nAirBands=208,500\n",
             &compiled.rules,
             &compiled.symbols,
         )
@@ -295,5 +358,30 @@ mod tests {
                 .depth_offset,
             1.0
         );
+
+        // Same XY and artwork, only the displayed altitude changes.
+        entity.layer = Layer::Air;
+        entity.x = 3 * unit + unit / 2;
+        let ground = (index.ground_height([3.5, 2.5]).unwrap() as f64 * crate::Q32) as i64;
+        entity.z = ground + 500 * (unit / 256);
+        let current = super::super::runtime_tests::packet(6, &[entity]);
+        visuals
+            .update_with_terrain(&current, &[], &[], Some(&index), Some(&host))
+            .unwrap();
+        entity.z = ground;
+        let previous = super::super::runtime_tests::packet(5, &[entity]);
+        for (fraction, expected) in [
+            (0.25, DisplayBand::Ground),
+            (0.5, DisplayBand::Air),
+            (1., DisplayBand::Top),
+        ] {
+            let (shown, mut sprites) =
+                timing::interpolate(&previous, &current, &visuals.sprites, fraction);
+            visuals.update_interpolated_depth(&mut sprites, &current, &shown, &index, &host);
+            assert_eq!(
+                sprites.instances.iter().find(|s| s.primary).unwrap().band,
+                expected
+            );
+        }
     }
 }

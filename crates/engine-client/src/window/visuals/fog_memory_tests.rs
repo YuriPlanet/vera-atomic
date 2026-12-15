@@ -63,6 +63,7 @@ fn sprite(value: u8) -> SpriteInstance {
         primary: true,
         pickable: true,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
     }

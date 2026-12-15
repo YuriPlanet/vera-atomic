@@ -38,7 +38,8 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     if (v.fog_pos.z > 1.5) {
         if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 0u) { discard; }
         let coverage = fog_weight(v.fog_pos.xy);
-        return vec4<f32>(brightness(v.color, v.position.xy, v.fog_pos.xy).rgb * (1.0 - fog_uniform.color_opacity.a * coverage.y), v.color.a * (1.0 - coverage.x));
+        let color=brightness(v.color,v.position.xy,v.fog_pos.xy);
+        return vec4<f32>(world_light(color.rgb,vec3<f32>(1.0 - fog_uniform.color_opacity.a * coverage.y)),v.color.a * (1.0-coverage.x));
     }
     var color = fog_sprite(brightness(v.color, v.position.xy, v.fog_pos.xy), v.fog_pos.xy);
     if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 2u) {
@@ -119,12 +120,25 @@ fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, 
     if (frame == 255u || frame >= textureNumLayers(frames)) { return vec2<f32>(0.0, 0.0); }
     let dims = vec2<f32>(textureDimensions(frames));
     let uv = vec2<f32>((local.x - local.y) * 0.5 + 0.5, (local.x + local.y) * 0.5);
-    let at = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - 1);
-    let byte = textureLoad(frames, at, i32(frame), 0).r;
-    // FE is the transparent marker; fog blend also skips bytes above 127.
-    if (byte == 254u || (threshold == 2u && byte > 127u)) { return vec2<f32>(0.0, 0.0); }
-    if (byte > 127u) { return vec2<f32>(0.0, 1.0); }
-    return vec2<f32>(1.0 - f32(byte) / 127.0, 1.0);
+    let pos = uv * dims - 0.5;
+    let base = vec2<i32>(floor(pos));
+    let fraction = fract(pos);
+    // FE is a missing sample. Interpolate coverage, never byte indices or
+    // the transparent marker. Stay in the selected diamond and array layer.
+    var total = 0.0;
+    var coverage = 0.0;
+    for (var i=0; i<4; i++) {
+        let delta = vec2<i32>(i&1, i>>1);
+        let at = clamp(base + delta, vec2<i32>(0), vec2<i32>(dims)-1);
+        let byte = textureLoad(frames, at, i32(frame), 0).r;
+        if (byte == 254u || (threshold == 2u && byte > 127u)) { continue; }
+        let taps = select(1.0-fraction, fraction, delta == vec2<i32>(1));
+        let weight = taps.x*taps.y;
+        total += weight;
+        coverage += weight * (1.0 - f32(min(byte,127u)) / 127.0);
+    }
+    if (total <= 0.0) {return vec2<f32>(0.0);}
+    return vec2<f32>(clamp(coverage/total,0.0,1.0),1.0);
 }
 fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
     let cell = vec2<i32>(floor(pos));
@@ -147,9 +161,16 @@ fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
         let value = edge_value(shroud_frames, cell, local, 1u);
         if (value.y != 0.0) { result.x = value.x; }
     }
-    if (fog_uniform.options.w != 0u && state == 2u && fog_uniform.options.y != 1u) {
-        let value = edge_value(fog_frames, cell, local, 2u);
-        if (value.y != 0.0) { result.y = value.x; }
+    if (fog_uniform.options.w != 0u && fog_uniform.options.y != 1u) {
+        // The visible diamond carries the entire transition. Interpolating
+        // back toward its visible neighbour from the already fogged side
+        // would draw a second, bright fringe along each diamond edge.
+        if (state == 1u) {
+            result.y = 1.0;
+        } else {
+            let value = edge_value(fog_frames, cell, local, 2u);
+            if (value.y != 0.0) { result.y = value.x; }
+        }
     }
     return result;
 }
@@ -157,15 +178,24 @@ fn fog_ground(color_in: vec4<f32>, pos: vec2<f32>, screen: vec2<f32>) -> vec4<f3
     let color = brightness(color_in, screen, pos);
     if (fog_uniform.options.x == 0u) { return color; }
     let coverage = fog_weight(pos);
-    let dimmed = color.rgb * (1.0 - fog_uniform.color_opacity.a * coverage.y);
-    return vec4<f32>(mix(dimmed, fog_uniform.color_opacity.rgb, coverage.x), color.a);
+    if (all(coverage == vec2<f32>(0.0))) { return color; }
+    if (coverage.x >= 1.0) { return vec4<f32>(fog_uniform.color_opacity.rgb, color.a); }
+    // The masks describe screen brightness. A small nonzero mask in
+    // linear RGB used to reveal a much brighter, serrated strip at black.
+    let level = (1.0 - fog_uniform.color_opacity.a * coverage.y) * (1.0 - coverage.x);
+    let base = world_light(color.rgb, vec3<f32>(level));
+    if (coverage.x == 0.0 || all(fog_uniform.color_opacity.rgb == vec3<f32>(0.0))) {
+        return vec4<f32>(base,color.a);
+    }
+    let shade = world_light(fog_uniform.color_opacity.rgb, vec3<f32>(coverage.x));
+    return vec4<f32>(base + shade, color.a);
 }
 fn fog_sprite(color: vec4<f32>, pos: vec2<f32>) -> vec4<f32> {
     if (fog_uniform.options.x == 0u) { return color; }
     let state = fog_state(vec2<i32>(floor(pos)));
     // Snapshots already filter enemies. Authorized own/allied sprites stay visible.
-    let brightness = select(1.0, 1.0 - fog_uniform.color_opacity.a, state == 1u && fog_uniform.options.y != 1u);
-    return vec4<f32>(color.rgb * brightness, color.a);
+    let strength = select(1.0, 1.0 - fog_uniform.color_opacity.a, state == 1u && fog_uniform.options.y != 1u);
+    return vec4<f32>(world_light(color.rgb, vec3<f32>(strength)), color.a);
 }
 "#;
 

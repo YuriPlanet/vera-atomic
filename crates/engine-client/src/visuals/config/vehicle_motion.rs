@@ -9,6 +9,7 @@ pub(crate) struct VehicleMotionConfig {
     pub ground_sample_radius: i64,
     pub rock_scale: f32,
     pub rock_damping: f32,
+    pub weight: Option<f32>,
 }
 
 pub(super) fn compile(
@@ -18,7 +19,12 @@ pub(super) fn compile(
     line: usize,
     primary_vxl: bool,
 ) -> Result<Option<VehicleMotionConfig>, IniError> {
-    const KEYS: [&str; 3] = ["GroundSampleRadius", "HullRockScale", "HullRockDamping"];
+    const KEYS: [&str; 4] = [
+        "GroundSampleRadius",
+        "HullRockScale",
+        "HullRockDamping",
+        "HullWeight",
+    ];
     let present = KEYS.iter().any(|key| fields.contains_key(*key));
     if present && !primary_vxl {
         return Err(error(
@@ -28,6 +34,18 @@ pub(super) fn compile(
             "vehicle motion requires a primary VXL Visual",
         ));
     }
+    let weight = if fields.contains_key("HullWeight") {
+        Some(super::effects::bounded(
+            fields,
+            source,
+            section,
+            "HullWeight",
+            1.0,
+            0.001..=10000.0,
+        )?)
+    } else {
+        None
+    };
     let radius: f64 = number(fields, source, section, "GroundSampleRadius", 0.0)?;
     if !(0.0..=0.5).contains(&radius) {
         return Err(error(
@@ -53,10 +71,13 @@ pub(super) fn compile(
         ));
     }
     Ok(
-        (ground_sample_radius > 0 || rock_scale != 0.0).then_some(VehicleMotionConfig {
-            ground_sample_radius,
-            rock_scale,
-            rock_damping,
-        }),
+        (ground_sample_radius > 0 || rock_scale != 0.0 || weight.is_some()).then_some(
+            VehicleMotionConfig {
+                weight,
+                ground_sample_radius,
+                rock_scale,
+                rock_damping,
+            },
+        ),
     )
 }

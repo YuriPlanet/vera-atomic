@@ -459,6 +459,7 @@ fn mapped_sprite_skips_only_its_placeholder_and_effects_batch() {
             primary: true,
             pickable: true,
             pick_through: false,
+            band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
         }],

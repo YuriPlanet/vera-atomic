@@ -81,7 +81,7 @@ impl SceneVisuals {
             .observe_cues(self.assets.as_ref().map(|(config, _)| config), frame, cues);
         self.building
             .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
-        let mut dropped = 0;
+        let mut dropped = self.animation.accept_reactions(&self.impact.feedback);
         if let Some((config, _)) = &self.assets {
             for cue in original {
                 let death_on_map = matches!(cue.kind, CueKind::EntityDestroyed { pose: Some(pose), .. }
@@ -166,6 +166,7 @@ impl SceneVisuals {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    band: Default::default(),
                     depth_offset: 0.0,
                     ignore_fog: false,
                 });
@@ -183,6 +184,7 @@ impl SceneVisuals {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             };
@@ -241,6 +243,7 @@ impl SceneVisuals {
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
             {
+                let band = depth_bias::band(entity, def, terrain);
                 let sprite = self.animation.sample(config, *entity, now, host);
                 let entity = &sprite.entity;
                 let depth_offset = depth_bias::for_entity(entity, def, host, terrain)
@@ -453,6 +456,7 @@ impl SceneVisuals {
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
+                        band,
                         depth_offset,
                         ignore_fog: false,
                     });
@@ -534,6 +538,7 @@ impl SceneVisuals {
                     primary: true,
                     pickable: def.pickable,
                     pick_through: def.pick_through,
+                    band,
                     depth_offset,
                     ignore_fog: false,
                 });
@@ -666,6 +671,7 @@ impl SceneVisuals {
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
+                        band,
                         depth_offset,
                         ignore_fog: false,
                     });
@@ -700,6 +706,7 @@ impl SceneVisuals {
                     primary: true,
                     pickable: policy.is_none_or(|def| def.pickable),
                     pick_through: policy.is_some_and(|def| def.pick_through),
+                    band: Default::default(),
                     depth_offset: 0.0,
                     ignore_fog: false,
                 });

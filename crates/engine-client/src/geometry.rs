@@ -166,6 +166,7 @@ pub struct Geometry<'a> {
     pub sprites: &'a crate::sprite::SpriteScene,
     pub depth_range: [f32; 2],
     pub(crate) depth_mode: crate::sprite::DepthMode,
+    highest_band: crate::sprite::DisplayBand,
     pub(crate) world_clip: Option<([f32; 4], usize)>,
     pub(crate) fog: Option<FogRender>,
     #[cfg(feature = "window")]
@@ -222,6 +223,7 @@ impl<'a> Geometry<'a> {
             sprites,
             depth_range: [0.0, 1.0],
             depth_mode: crate::sprite::DepthMode::Placeholder,
+            highest_band: Default::default(),
             world_clip: None,
             fog: None,
             #[cfg(feature = "window")]
@@ -254,6 +256,28 @@ impl<'a> Geometry<'a> {
         self.depth_mode.at(position)
     }
     /// Append already-projected triangles to the final, depth-independent overlay.
+    /// Pack only occupied display bands above the ground interval. One
+    /// depth unit of padding at each end keeps adjacent bands disjoint.
+    #[cfg(feature = "window")]
+    pub(crate) fn depth_stride(&self) -> f32 {
+        (self.depth_range[1] - self.depth_range[0] + 2.0).max(1.0)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn camera_uniform(&self, camera: &Camera) -> [f32; 8] {
+        let intervals = 1. + self.highest_band as u8 as f32;
+        [
+            camera.center[0],
+            camera.center[1],
+            camera.zoom,
+            0.,
+            camera.size[0],
+            camera.size[1],
+            self.depth_range[0] - 1.,
+            1. / (self.depth_stride() * intervals),
+        ]
+    }
+
     pub fn append_overlay(&mut self, vertices: &[Vertex]) {
         if vertices.is_empty() {
             return;
@@ -592,6 +616,7 @@ fn build_inner<'a>(
         world_effect_vertices: 0,
         sprites,
         depth_range: terrain.depth_range,
+        highest_band: Default::default(),
         depth_mode: if terrain.texture.is_some() {
             crate::sprite::DepthMode::Art
         } else {
@@ -698,6 +723,7 @@ pub fn build_with_sprites_and_hidden<'a>(
     );
     let depth_references = crate::sprite::depth::References::new(sprites);
     for instance in &sprites.instances {
+        geometry.highest_band = geometry.highest_band.max(instance.band);
         let base = geometry.depth_at(instance.position) + instance.depth_offset;
         let range = instance.frame.depth_range();
         let correction =

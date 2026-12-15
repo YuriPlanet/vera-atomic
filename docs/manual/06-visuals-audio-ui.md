@@ -191,10 +191,12 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `Recoil.Distance`、`Recoil.Ticks` | 范围均为 1 至 256，默认分别为 24 和 3。 |
 | `Connectivity.*` | 仅限单格接地主 SHP 视觉的围墙自动拼段：`Connectivity.Group`（组名，必填后两键才可用）、`Connectivity.DamageStages`（默认 `1`）、`Connectivity.Start`（默认 `0`）。 |
 | `[Sequence:名]` | 步兵/SHP 帧布局 `Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`。配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`。主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画。 |
-| 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=0..=4`（默认 `0`，重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
+| 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`CloakFade`（引用渐隐/显形标签与帧数） |
 | 地面 VXL 接触面 | 主视觉 `GroundSampleRadius` 为 0 到半格，默认 0 取中心切面。`YRVehicle` 以 0.25 格半径在两轴上量取高度差，只沿同表面且两端等高的公共边延伸，碰到悬崖或缺格就在边缘停止。此半径是表现选项，不改变坡面通行或占格 |
 | 空中 VXL 转弯 | `FlightTiltSpeed` 使用 1/64 格每帧，水平速度严格超过门槛才应用 `FlightPitch`（−90 到 90 度）和 `FlightRoll`（0 到 90 度，按航向变化取符号）。两者至少一个非零，限主视觉，与按三维速度定向的 `VoxelVelocity` 互斥。无连续采样、停机或着陆时回正。可配 `VoxelSlerp` 插值 |
-| 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。两项缺省为 `0`。`Facing=Turret` 的部件读取实体 `Aim` 轴的实际朝向。转速、对准容差、保持与回正由规则声明。 |
+| 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。两项缺省为 `0`。接受外部冲击的车体另配正数 `HullWeight`（0.001–10000），不填则不接收。`Facing=Turret` 的部件读取实体 `Aim` 轴的实际朝向。转速、对准容差、保持与回正由规则声明。 |
+| 可见冲击 | 主体的 `Impact.Trigger` 选取有坐标的事件，常用 `ProjectileArrived`。可单配摇摆或震屏。用 `Impact.Radians` 给出正角度（最多 2 弧度），`Impact.Cells` 为同表面方格半径 0–8，`Impact.Falloff` 为每格线性衰减比例，`Impact.CenterOffset` 为命中方向的偏移格数 0–1。除以车重后，低于 `Impact.Minimum` 的冲击忽略，超过 `Impact.Limit` 的截断。方向只取连续可见的位置，最后与起停和后坐合成。|
+| 震屏 | `Impact.ShakeX`、`Impact.ShakeY` 各为 0–32 像素的单值或范围，至少一轴非零。持续 `Impact.Ticks` 和周期 `Impact.Period` 各为 1–120 个展示帧，默认 6 和 2。`Impact.Decay` 是剩余时长比例的幂，0.125–8，默认 1。仅战术视口内的可见事件移动世界画面。[纯 INI 验收](../../crates/engine-client/src/window/visuals/impact_tests.rs)覆盖方向、重量、表面隔离、去重和双轴幅度。 |
 | 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FallbackFlash=no`（主视觉可关闭未绑定动画时的默认闪光，缺省开启，保留独立光束与粒子）、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunched`、`ProjectileArrived`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`——注意 `audio.ini` 的 `[Cue:*]` 对应写法为 `ProjectileLaunch` / `ProjectileArrival`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[Meter:UiSlot名]` | 将 `[UiSlot:名]` 的世界空间血条/计量条颜色覆盖为 `Color=Blue \| Red \| Green \| Yellow \| White` |
 | `[ResourceVisual:资源]` | 瓦片矿石视觉：`Image` 或 `Images`、可选 `SlopeImages`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode=Flat \| Ground \| Vertical`、`DepthBias`（默认 `12`）、`Shadow=yes \| no` |
@@ -288,7 +290,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 - Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。该节存在时完整覆盖地图光照；省略时使用既有零售地图导入的 `[Lighting]` 表现参数，地图也缺少该节时保持中性白光。地图参数夹限在 `-2..=2`；地图节存在但键缺失时，`Ambient` 与 RGB 默认 `1`，`Ground` 默认 `.05`，`Level` 默认 `.008`。局部光源和对象附加亮度仍可单独配置。这些参数不进入仿真或录像哈希。
 - `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
-- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
+- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 当前 HVA 动画帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
 ### 移动精灵与地形遮挡
@@ -296,6 +298,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - VXL 内部仍用体素深度光栅化。世界深度默认用 `DepthMode=Vertical` 的底部扫描线，每向上三行递减一个深度单位。同一移动实体的主件和附着件以主件真实底边为共同参考。SHP 的 `DepthMode=Vertical` 使用同一规则。`DepthBias` 在 VXL 和 SHP 上均可设置。
 - 地形、建筑和静态覆盖物写入硬件深度。具移动定义的精灵只测深度，按实体世界 Y 和同实体的层序绘制，附件继承主体的深度写入行为。CPU 拾取沿用相同顺序与深度。
 - 地面移动型主视觉可用 `SlopeDepthBias`、`CliffDepthBias`（`-256..=256`，默认 `1`）和 `CliffDepthHeight`（`1..=32767`，默认 `4`）微调坡面与崖脚的测试深度（`[Layer:*]` 未单独覆写时继承主视觉）。崖脚检测沿东南方向检查第一、第二格的高度差。
+- 移动主体用 `AirBands=208,500` 配置进入空中层和高空层的离地高度，单位为 leptons。要求 `0 ≤ 空中 ≤ 高空 ≤ 65535`，离地高度为正且达到阈值（含）才换层。`0,0` 表示离地即进高空层。不配置时沿用当前地面深度。附件与主图同步换层，影子仍投在接收面。绘制和拾取均在层内比较深度。
 - `[ResourceVisual:*]` 的 `DepthBias` 缺省为 `12`；遭遇战包对 `OreField` 与 `GemField` 显式设为 `1`，补偿 TMP 与贴图的采样行误差。素材包作者可按各自图片的锚点和深度选择其值。
 
 ### 战争迷雾、建筑残影与雷达
@@ -319,7 +322,7 @@ FogImage=fog.shp        ; 已探索区域的迷雾边缘图像
 | `FogImage` | 省略 | 使用资产源中的二进制 SHP 覆盖程序化迷雾边缘，可填 `FOG.SHP` |
 | `RadarOfflineColor` | `101820` | 六位十六进制 RGB，雷达离线小地图的休眠色 |
 
-该节采用严格校验。两个素材字段接受二进制 `.shp` 名称，声明后须能从当前资产源解码。省略素材或素材缺少当前方向的帧时，使用程序化边缘。八邻域组合边缘按 47 帧布局选段。完全符合菱形轮廓的帧在上传时补齐上沿采样，带透明孔的帧保留原样。地面、建筑和移动精灵使用同一套逐像素权重。已授权的己方单位在未探索地格保持可见，落地阴影和残影不能画到黑幕上。
+该节采用严格校验。两个素材字段接受二进制 `.shp` 名称，声明后须能从当前资产源解码。省略素材或素材缺少当前方向的帧时，使用程序化边缘。八邻域组合边缘按 47 帧布局选段。完全符合菱形轮廓的帧在上传时补齐上沿采样，带透明孔的帧保留原样。边缘按遮罩亮度在可见侧渐暗，临时雾内侧保持完整 `FogOpacity`。地面、建筑和移动精灵使用同一套逐像素权重。已授权的己方单位在未探索地格保持可见，落地阴影和残影不能画到黑幕上。
 
 `[AlphaImage:模板]` 用 `Image` 指定无调色板 SHP。索引 127 保持原亮度，低于 127 压暗，高于 127 提亮。画布中心跟随实体，`OffsetX`、`OffsetY` 为有符号像素偏移。图像可有 1 至 256 帧，帧数须为二的幂，按主体朝向加 `FacingOffset`（一圈 65536）选择。可用 `When.NotTag`、`When.OwnerCounter` 配对 `When.OwnerAtLeast` 或 `When.OwnerBelow` 限制显示。未观察到的来源、待放蓝图和隐形对象不能发光。设置 `Optional=yes` 时缺图跳过，损坏图仍报错。零售 `TSTLAMP` 引用的 `ALPHATST.SHP` 未随游戏发行，参见[合成方向遮罩与缺图验收](../../crates/engine-client/src/window/visuals/light_stamps/tests.rs)。
 

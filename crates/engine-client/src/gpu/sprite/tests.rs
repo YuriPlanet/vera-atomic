@@ -22,6 +22,7 @@ fn instance(shade: u8) -> SpriteInstance {
         primary: true,
         pickable: true,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
     }
@@ -57,7 +58,7 @@ fn gpu_reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
         instances: vec![old],
     };
     sprites
-        .prepare(&device, &queue, &first, DepthMode::Placeholder)
+        .prepare(&device, &queue, &first, DepthMode::Placeholder, 1.0)
         .unwrap();
     drop(first);
     // Model a full old-generation budget without allocating large textures.
@@ -84,7 +85,7 @@ fn gpu_reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
     assert_eq!(sprites.materials.entries.len(), 1);
     assert!(old_frame.upgrade().is_none());
     sprites
-        .prepare(&device, &queue, &second, DepthMode::Placeholder)
+        .prepare(&device, &queue, &second, DepthMode::Placeholder, 1.0)
         .unwrap();
     assert_eq!(sprites.materials.bytes, 8);
     assert_eq!(sprites.draw_counts(), (1, 0));
@@ -102,7 +103,7 @@ fn gpu_materials_evict_idle_frames_but_keep_the_whole_current_draw() {
         instances: vec![a.clone(), b],
     };
     sprites
-        .prepare(&device, &queue, &first, DepthMode::Placeholder)
+        .prepare(&device, &queue, &first, DepthMode::Placeholder, 1.0)
         .unwrap();
     drop(first);
     let c = instance(150);
@@ -112,7 +113,7 @@ fn gpu_materials_evict_idle_frames_but_keep_the_whole_current_draw() {
         instances: vec![c, a],
     };
     sprites
-        .prepare(&device, &queue, &second, DepthMode::Placeholder)
+        .prepare(&device, &queue, &second, DepthMode::Placeholder, 1.0)
         .unwrap();
     assert!(weak_b.upgrade().is_none());
     assert_eq!(sprites.materials.bytes, 16);
@@ -123,7 +124,7 @@ fn gpu_materials_evict_idle_frames_but_keep_the_whole_current_draw() {
     let mut oversized = second;
     oversized.instances.push(instance(200));
     sprites
-        .prepare(&device, &queue, &oversized, DepthMode::Placeholder)
+        .prepare(&device, &queue, &oversized, DepthMode::Placeholder, 1.0)
         .unwrap();
     assert!(sprites.warned_world_material);
     assert_eq!(sprites.materials.entries.len(), 2);
@@ -145,14 +146,14 @@ fn gpu_materials_evict_idle_frames_but_keep_the_whole_current_draw() {
         instances: vec![instance(220), keep],
     };
     sprites
-        .prepare(&device, &queue, &replacement, DepthMode::Placeholder)
+        .prepare(&device, &queue, &replacement, DepthMode::Placeholder, 1.0)
         .unwrap();
     assert!(old_c.upgrade().is_none());
     assert_eq!(sprites.materials.entries.len(), 2);
     let mut over_count = replacement;
     over_count.instances.push(instance(230));
     sprites
-        .prepare(&device, &queue, &over_count, DepthMode::Placeholder)
+        .prepare(&device, &queue, &over_count, DepthMode::Placeholder, 1.0)
         .unwrap();
     assert!(sprites.warned_world_material);
     assert_eq!(sprites.materials.entries.len(), 2);

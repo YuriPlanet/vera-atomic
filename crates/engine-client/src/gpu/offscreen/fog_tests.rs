@@ -66,6 +66,7 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
             primary: true,
             pickable: true,
             pick_through: false,
+            band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
         }],
@@ -183,6 +184,7 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    band: Default::default(),
                     depth_offset: 0.0,
                     ignore_fog: false,
                 })
@@ -614,6 +616,38 @@ fn gpu_fog_diamond_has_no_bright_seam_or_missing_diagonal() {
             }
         }
         assert_eq!(leaks, 0, "zoom={zoom} diagonal={diagonal}");
+
+        let mut cells = vec![2; 9];
+        cells[4] = 1;
+        let mut fog = FogRender::new(
+            FogView {
+                observer: 0,
+                allied_houses: 1,
+                mode: FogMode::ShroudAndFog,
+                min: [0, 0],
+                width: 3,
+                height: 3,
+                cells: cells.into(),
+            },
+            [0; 3],
+            0.5,
+        );
+        fog.fog_mask = Some(mask.clone());
+        geo.set_fog(Some(fog));
+        let pixels = pollster::block_on(render_offscreen(&camera, &terrain, &geo)).unwrap();
+        let center = pixels[4 * (50 * 100 + 50)];
+        assert!(center > 0 && center < 200);
+        for y in 0..100 {
+            for x in 0..100 {
+                if ((x as f32 - 49.5).abs() + 2. * (y as f32 - 49.5).abs()) < 30. * zoom - 1. {
+                    assert_eq!(
+                        pixels[4 * (y * 100 + x)],
+                        center,
+                        "light seam at ({x},{y}) zoom={zoom}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -666,6 +700,7 @@ fn gpu_fog_live_layer_matches_ground_edge_and_light_cannot_lift_fog() {
         primary: false,
         pickable: false,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.,
         ignore_fog: false,
     };

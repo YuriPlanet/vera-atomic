@@ -355,16 +355,7 @@ impl Gpu {
                 return Err("surface validation failed".into());
             }
         };
-        let uniform = [
-            camera.center[0],
-            camera.center[1],
-            camera.zoom,
-            0.0,
-            camera.size[0],
-            camera.size[1],
-            geometry.depth_range[0] - 1.0,
-            1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
-        ];
+        let uniform = geometry.camera_uniform(camera);
         self.fog.update(
             &self.device,
             &self.queue,
@@ -415,6 +406,7 @@ impl Gpu {
             &self.queue,
             geometry.sprites,
             geometry.depth_mode,
+            geometry.depth_stride(),
         )?;
         self.sprites
             .prepare_overlays(&self.device, &self.queue, geometry)?;
@@ -551,13 +543,14 @@ fn colored_pipeline(
         label: Some("colored geometry"),
         source: wgpu::ShaderSource::Wgsl(if fog_layout.is_some() {
             format!(
-                "{}{}",
+                "{}{}{}",
                 if marker {
                     fog::MARKER_SHADER
                 } else {
                     fog::GROUND_SHADER
                 },
-                fog::SHADER
+                fog::SHADER,
+                light::SHADER
             )
             .into()
         } else {

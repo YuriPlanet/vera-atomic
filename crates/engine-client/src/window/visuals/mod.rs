@@ -53,6 +53,7 @@ mod observe;
 mod parity_tests;
 mod phase;
 mod pointer;
+mod reaction;
 #[cfg(test)]
 mod retail_shadow_assets_tests;
 #[cfg(test)]
@@ -182,6 +183,11 @@ impl SceneVisuals {
         &self.hidden_entities
     }
 
+    pub(super) fn camera_impacts(
+        &self,
+    ) -> impl Iterator<Item = (Point, crate::visuals::Shake, u32)> + '_ {
+        self.impact.feedback.shakes()
+    }
     pub(super) fn impact_lights(
         &self,
         frame: &RenderFramePacket,

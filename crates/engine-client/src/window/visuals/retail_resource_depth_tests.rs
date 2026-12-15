@@ -67,7 +67,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
         .unwrap();
     let map = engine_assets::mix_archive::MixArchive::from_shared(mix)
         .unwrap()
-        .read("xmp29u2.map", 16 * 1024 * 1024)
+        .read("xmp03t4.map", 16 * 1024 * 1024)
         .unwrap()
         .unwrap();
     let options = cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=0\n", "").unwrap();
@@ -123,6 +123,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
             primary: true,
             pickable: true,
             pick_through: false,
+            band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
         };
@@ -136,6 +137,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                 })
                 .unwrap()
                 .id;
+            let resource_id = resource;
             for amount in 1..=12 {
                 let resource_frame = assets
                     .resolve_resource(&config, resource, amount, 12)
@@ -152,6 +154,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    band: Default::default(),
                     depth_offset: 0.0,
                     ignore_fog: false,
                 };
@@ -166,6 +169,21 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                         .unwrap();
                     check_ground(&gpu, &resource, flat.clone());
                     if resource_name == "OreField" {
+                        for ramp in 1..=4 {
+                            let tile = art
+                                .terrain
+                                .tiles
+                                .iter()
+                                .find(|t| t.ramp == Some(ramp))
+                                .unwrap_or_else(|| panic!("missing retail ramp {ramp}"));
+                            let mut ore = resource.clone();
+                            ore.frame = assets
+                                .resolve_resource_at(&config, resource_id, 12, 12, [0, 0], ramp)
+                                .unwrap()
+                                .unwrap()
+                                .frame;
+                            check_ground(&gpu, &ore, tile.clone());
+                        }
                         let mut shadow = unit.clone();
                         shadow.frame = mask.clone();
                         shadow.primary = false;
@@ -281,8 +299,9 @@ fn check_ground(
         tiles: vec![tile],
         ..Default::default()
     };
-    for x in -1..=1 {
-        for y in -1..=1 {
+    let radius = i32::from(art.tiles[0].ramp.unwrap_or(0) == 0);
+    for x in -radius..=radius {
+        for y in -radius..=radius {
             terrain.cells.push(engine_render_proto::Cell {
                 x,
                 y,
@@ -304,7 +323,9 @@ fn check_ground(
         let draw = |terrain: &TerrainPacket, art: &TerrainArt| {
             let index = TerrainIndex::with_art(terrain, art).unwrap();
             let cached = StaticGeometry::with_art(terrain, art, &CacheStats::default()).unwrap();
-            gpu.sprites(&camera, &index, &cached, &sprites)
+            let mut batch = sprites.clone();
+            super::depth_support::Cache::default().support_surface(&mut batch.instances[0], &index);
+            gpu.sprites(&camera, &index, &cached, &batch)
         };
         let expected = draw(&TerrainPacket::default(), &TerrainArt::default());
         let actual = draw(&terrain, &art);

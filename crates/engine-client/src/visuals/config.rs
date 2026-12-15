@@ -46,7 +46,7 @@ pub use emitter::{EmitterMode, EmitterStyle, OffsetFacing};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
 pub use fog::FogVisual;
 pub use illumination::Illumination;
-pub use impact::{FlashPulse, FlashStyle, TrailStyle};
+pub use impact::{FlashPulse, FlashStyle, ImpactStyle, Rock, Shake, TrailStyle};
 pub use infantry::InfantrySequence;
 pub use terrain_animation::TerrainAnimation;
 pub(crate) use terrain_shadow::TerrainShadowDef;
@@ -321,6 +321,7 @@ pub struct VisualDef {
     pub anchor: [i32; 2],
     pub(crate) depth_mode: ShpDepthMode,
     pub(crate) writes_depth: bool,
+    pub(crate) air_bands: Option<[u16; 2]>,
     pub(crate) slope_depth_bias: i32,
     pub(crate) cliff_depth_bias: i32,
     pub(crate) cliff_depth_height: i16,
@@ -343,8 +344,7 @@ pub struct VisualDef {
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
     pub(crate) vehicle_motion: Option<VehicleMotionConfig>,
-    /// Maximum viewport displacement in pixels when this projectile arrives.
-    pub impact_shake: u8,
+    pub impact: Option<ImpactStyle>,
     pub cloak_fade: Option<CloakFade>,
     pub state_tint: Option<StateTint>,
     pub light: Option<LightStyle>,

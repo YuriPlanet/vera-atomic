@@ -74,6 +74,14 @@ fn ini_is_opt_in_and_rejects_invalid_bounds() {
     assert!(base.definition(id).unwrap().trail.is_none());
     let rules = engine_schema::compile_ini("rules", "[Entity:Rocket]\n").unwrap();
     for invalid in [
+        "ImpactShake=1",
+        "Impact.Radians=1",
+        "Impact.Trigger=ProjectileArrived\nImpact.ShakeX=4..3",
+        "Impact.Trigger=ProjectileArrived\nImpact.ShakeY=0..33",
+        "Impact.Trigger=ProjectileArrived\nImpact.ShakeX=10\nImpact.Period=0",
+        "Impact.Trigger=ProjectileArrived\nImpact.Radians=NaN",
+        "Impact.Trigger=ProjectileArrived\nImpact.Radians=1\nImpact.Cells=9",
+        "Impact.Trigger=ProjectileArrived\nImpact.Radians=1\nImpact.Minimum=1.1",
         "Flash.Strength=101",
         "Flash.Ticks=0",
         "Trail.Spacing=0",
@@ -379,4 +387,61 @@ fn trail_samples_and_impact_cues_are_globally_bounded() {
     state.update(&frame, &[], Some(&config), bounds());
     assert_eq!(state.trails.len(), 1);
     assert!(state.trails.contains_key(&Handle(MAX_SAMPLES as u64)));
+}
+
+#[test]
+fn visible_directional_impulses_are_surface_local_weighted_and_one_shot() {
+    let (config, template) = config(
+        "Impact.Trigger=ProjectileArrived\nImpact.Radians=0.06\nImpact.Cells=3\nImpact.Minimum=0.01\nImpact.Limit=0.05\nImpact.CenterOffset=0.0390625\nImpact.Falloff=0.16\nImpact.ShakeX=10\nImpact.ShakeY=10..20\nImpact.Ticks=8\nImpact.Period=3\nImpact.Decay=1.25",
+    );
+    let cue = arrived(template);
+    let mut frame = RenderFramePacket {
+        frame: 1,
+        ..Default::default()
+    };
+    let mut state = Impacts::default();
+    let mut grid = super::super::reaction::Grid::default();
+    let mut receiver = entity(template);
+    receiver.layer = Layer::Ground;
+    for n in 0..3 {
+        state.update(&frame, &[cue, cue], Some(&config), bounds());
+        let prior = Entity {
+            x: -(1 << 30),
+            ..receiver
+        };
+        assert_eq!(grid.index(&state.feedback, |_| Some(prior)), 0);
+        if n == 0 {
+            let (_, camera, _) = state.feedback.shakes().next().unwrap();
+            assert_eq!(camera.amplitude, [[10, 10], [10, 20]]);
+            assert_eq!((camera.ticks, camera.period, camera.decay), (8, 3, 1.25));
+            let [peak, zero] = grid.impulse(&receiver, 1.);
+            assert_eq!(zero, 0.);
+            assert!((peak - 0.05 * 65536. / std::f32::consts::TAU).abs() < 0.001);
+            receiver.x = -(2 << 32);
+            let heavy = grid.impulse(&receiver, 3.5)[0];
+            assert!(heavy < 0. && heavy.abs() < peak);
+            assert!((3.5 * heavy - grid.impulse(&receiver, 1.)[0]).abs() < 0.01);
+            receiver.surface_id = 1;
+            assert_eq!(grid.impulse(&receiver, 1.), [0.; 2]);
+            receiver.surface_id = 0;
+            receiver.x = 4 << 32;
+            assert_eq!(grid.impulse(&receiver, 1.), [0.; 2]);
+            receiver.x = 0;
+        } else {
+            assert_eq!(state.feedback.shakes().count(), 0);
+            assert_eq!(grid.impulse(&receiver, 1.), [0.; 2]);
+        }
+        if n == 1 {
+            state.reset();
+            frame.fog = Some(FogView {
+                observer: 0,
+                allied_houses: 1,
+                mode: engine_render_proto::fog::FogMode::ShroudAndFog,
+                min: [0; 2],
+                width: 1,
+                height: 1,
+                cells: vec![1].into(),
+            });
+        }
+    }
 }

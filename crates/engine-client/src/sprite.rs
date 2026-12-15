@@ -213,6 +213,16 @@ impl SpriteFrame {
     }
 }
 
+/// Order independent of map dimensions. Pixels in each band retain their
+/// normal terrain-relative depth and the same per-entity painter ordering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DisplayBand {
+    #[default]
+    Ground,
+    Air,
+    Top,
+}
+
 #[derive(Clone, Debug)]
 pub struct SpriteInstance {
     pub entity: Handle,
@@ -230,6 +240,8 @@ pub struct SpriteInstance {
     pub pickable: bool,
     /// Ground decoration is ignored by entity picking.
     pub pick_through: bool,
+    /// A body and its attachments share a band, projected shadows do not.
+    pub band: DisplayBand,
     /// Presentation-only depth adjustment for mobile artwork.
     pub depth_offset: f32,
     /// Placement previews bypass terrain/sprite fog and shroud darkening.
@@ -273,6 +285,7 @@ pub fn pick(
     let ground = terrain
         .visible_depth(camera, screen)
         .unwrap_or(f32::NEG_INFINITY);
+    let ground = (DisplayBand::Ground, ground);
     let candidate = |(index, item): (usize, &SpriteInstance)| {
         if item.pick_through
             || !item.opacity.is_finite()
@@ -298,6 +311,7 @@ pub fn pick(
         if !depth.is_finite() {
             return None;
         }
+        let depth = (item.band, depth);
         (depth >= ground).then_some((depth, index))
     };
     // Static opaque pixels write depth; ties follow original submission order.
@@ -317,7 +331,7 @@ pub fn pick(
                     .total_cmp(&scene.instances[b.1].frame.sort_adjust())
                     .then(a.1.cmp(&b.1))
             } else {
-                a.0.total_cmp(&b.0)
+                a.0.partial_cmp(&b.0).expect("finite depth")
             }
         });
     let threshold = opaque.as_ref().map_or(ground, |item| item.0);
@@ -333,9 +347,14 @@ pub fn pick(
                 && *depth >= threshold
         })
         .max_by(|a, b| {
-            references
-                .sort_key(&scene.instances[a.1], depth_mode)
-                .total_cmp(&references.sort_key(&scene.instances[b.1], depth_mode))
+            scene.instances[a.1]
+                .band
+                .cmp(&scene.instances[b.1].band)
+                .then_with(|| {
+                    references
+                        .sort_key(&scene.instances[a.1], depth_mode)
+                        .total_cmp(&references.sort_key(&scene.instances[b.1], depth_mode))
+                })
                 .then(a.1.cmp(&b.1))
         });
     let (_, index) = transparent.or(opaque)?;
@@ -379,6 +398,7 @@ mod tests {
             primary: true,
             pickable: true,
             pick_through: false,
+            band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
         }

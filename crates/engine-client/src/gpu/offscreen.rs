@@ -343,16 +343,7 @@ async fn render_profile(
         bytemuck::cast_slice(&geometry.vertices),
         "offscreen dynamic geometry",
     );
-    let uniform = [
-        camera.center[0],
-        camera.center[1],
-        camera.zoom,
-        0.0,
-        camera.size[0],
-        camera.size[1],
-        geometry.depth_range[0] - 1.0,
-        1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
-    ];
+    let uniform = geometry.camera_uniform(camera);
     let size = wgpu::Extent3d {
         width,
         height,
@@ -432,7 +423,13 @@ async fn render_profile(
             segment.dynamic_upload = start.elapsed();
             mark = Some(Instant::now());
         }
-        sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
+        sprites.prepare(
+            &device,
+            &queue,
+            geometry.sprites,
+            geometry.depth_mode,
+            geometry.depth_stride(),
+        )?;
         sprites.prepare_overlays(&device, &queue, geometry)?;
         #[cfg(test)]
         if let Some(start) = mark {

@@ -4,6 +4,27 @@
 //! Parse sprite depth alignment and building body selection.
 use super::*;
 
+pub(super) fn air_bands(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    invalid_host: bool,
+) -> Result<Option<[u16; 2]>, IniError> {
+    let Some((line, text)) = fields.remove("AirBands") else {
+        return Ok(None);
+    };
+    let [air, top] = array(source, section, line, "AirBands", &text)?;
+    if invalid_host || air < 0 || air > top || top > u16::MAX as i32 {
+        return Err(error(
+            source,
+            section,
+            line,
+            "AirBands requires a mobile primary and 0 <= air <= top <= 65535 leptons",
+        ));
+    }
+    Ok(Some([air as u16, top as u16]))
+}
+
 pub(super) struct Input<'a> {
     pub source: &'a str,
     pub section: &'a str,

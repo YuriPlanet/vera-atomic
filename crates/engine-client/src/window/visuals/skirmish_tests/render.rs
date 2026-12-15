@@ -27,6 +27,7 @@ mod canvas_capture;
 mod canvas_capture_ink;
 mod canvas_world;
 mod classic_canvas_capture;
+mod pack_world;
 
 fn write_ppm(path: &Path, rgba: &[u8]) {
     let [width, height] = SCREEN;

@@ -267,7 +267,7 @@ impl App {
                 Instant::now(),
             );
         }
-        self.note_heavy_impacts(&batch.cues);
+        self.note_heavy_impacts();
         let mut animation_audio = self.visuals.take_animation_audio(
             self.audio.as_ref().map(|audio| audio.config()),
             self.frame.frame,

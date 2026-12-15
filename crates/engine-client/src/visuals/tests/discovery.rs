@@ -218,7 +218,10 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
         ] {
             let template = compiled.symbols.template(name).unwrap();
             let visual = config.definition(template.0).unwrap();
-            assert_eq!(visual.impact_shake, 0, "{theater} {name}");
+            assert!(
+                visual.impact.and_then(|v| v.shake).is_none(),
+                "{theater} {name}"
+            );
             assert!(visual.light.is_none(), "{theater} {name}");
             assert!(visual.flash.is_none(), "{theater} {name}");
             assert_eq!(
@@ -298,6 +301,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             .unwrap_or_else(|error| panic!("{theater}: {error}"));
         #[cfg(feature = "window")]
         bindings::check_materials(&config, &mut assets, theater);
+        assets.check_projection_assets(&config, &source, theater);
         for (art, index) in config.overlay_frames() {
             assert!(
                 assets.overlay_frame(art, index).is_some(),

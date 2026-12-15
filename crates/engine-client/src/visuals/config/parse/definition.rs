@@ -344,15 +344,8 @@ pub(super) fn compile(
         line,
         vxl && layer_name.is_none(),
     )?;
-    let impact_shake: u8 = number(fields, source, section, "ImpactShake", 0)?;
-    if impact_shake > 4 || (impact_shake != 0 && layer_name.is_some()) {
-        return Err(error(
-            source,
-            section,
-            line,
-            "ImpactShake is 0..=4 on a primary Visual",
-        ));
-    }
+    let impact =
+        super::super::impact::reaction(fields, source, section, line, layer_name.is_none())?;
     let (depth_mode, body_half, depth_bias) = depth::compile(
         fields,
         depth::Input {
@@ -548,6 +541,12 @@ pub(super) fn compile(
         },
         |def| def.writes_depth,
     );
+    let air_bands = depth::air_bands(
+        fields,
+        source,
+        section,
+        writes_depth || layer_name.is_some(),
+    )?;
     let depth_parameter = |fields: &mut Fields, key: &str, default: i32, min: i32, max: i32| {
         let Some((at, value)) = fields.remove(key) else {
             return Ok(default);
@@ -641,6 +640,7 @@ pub(super) fn compile(
         anchor,
         depth_mode,
         writes_depth,
+        air_bands,
         slope_depth_bias,
         cliff_depth_bias,
         cliff_depth_height,
@@ -658,7 +658,7 @@ pub(super) fn compile(
         action_tags,
         body_turn_per_tick,
         vehicle_motion,
-        impact_shake,
+        impact,
         cloak_fade,
         state_tint,
         light,

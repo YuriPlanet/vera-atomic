@@ -7,6 +7,8 @@ mod animations;
 mod building;
 mod fog;
 mod frame_cache;
+#[cfg(test)]
+mod inspection;
 mod load;
 mod overlay;
 mod resolve;

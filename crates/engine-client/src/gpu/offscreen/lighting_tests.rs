@@ -63,6 +63,7 @@ fn gpu_terrain_and_sprite_apply_independent_intensity_and_tint() {
         primary: true,
         pickable: true,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
     };

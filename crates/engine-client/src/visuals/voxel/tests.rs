@@ -269,6 +269,7 @@ fn gpu_voxel_diffuse_and_highlight_pixels_render_offscreen() {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             }],
@@ -383,6 +384,7 @@ fn gpu_ground_shadow_darken_survives_terrain_depth_and_respects_hull_depth() {
         primary: false,
         pickable: false,
         pick_through: true,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
     };
@@ -521,6 +523,7 @@ fn gpu_projected_voxel_ground_slope_and_air_masks_darken_offscreen() {
         primary: false,
         pickable: false,
         pick_through: true,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
     };

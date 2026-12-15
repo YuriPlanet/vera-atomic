@@ -113,6 +113,24 @@ pub(super) fn heading(from: [i64; 2], to: [i64; 2]) -> Option<u16> {
 }
 
 impl Animation {
+    pub fn accept_reactions(&mut self, feedback: &super::reaction::Feedback) -> usize {
+        self.vehicle_motion.grid.index(feedback, |cue| {
+            let CueKind::ProjectileArrived {
+                projectile,
+                template,
+                ..
+            } = cue.kind
+            else {
+                return None;
+            };
+            self.observed
+                .get(&projectile)
+                .filter(|o| {
+                    o.entity.template_id == template && o.frame.checked_add(1) == Some(cue.frame)
+                })
+                .map(|o| o.entity)
+        })
+    }
     pub fn copy_transients(&mut self, previous: &Self) {
         self.shots.clone_from(&previous.shots);
         self.observed.clone_from(&previous.observed);
@@ -402,6 +420,7 @@ impl Animation {
                         .is_some_and(|settings| settings.turret_offset != [0; 3])
             });
         let track = body_turn
+            || def.impact.is_some_and(|v| v.rock.is_some())
             || sample_body
             || turret
             || def.infantry.is_some()
@@ -696,6 +715,7 @@ impl Animation {
                 primary: false,
                 pickable: false,
                 pick_through: death.exit.is_some(),
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             });

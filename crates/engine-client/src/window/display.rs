@@ -23,7 +23,7 @@ pub(super) fn attack_class(rules: &engine_schema::Rules, template: u32) -> Alert
     }
 }
 
-const SHAKE_TIME: Duration = Duration::from_millis(180);
+const PRESENTATION_HZ: f32 = 15.;
 
 pub(super) fn tactical_edge(
     layout: &crate::ui_canvas::layout::CanvasLayout,
@@ -49,24 +49,33 @@ pub(super) fn center_on_tactical(camera: &Camera, rect: [f32; 4], point: [f32; 2
 
 #[derive(Default)]
 pub(super) struct ViewportShake {
-    impact: Option<(Instant, u8)>,
+    impact: Option<(Instant, crate::visuals::Shake, [f32; 2])>,
     pixels: [f32; 2],
 }
 
 impl ViewportShake {
+    fn start(&mut self, now: Instant, style: crate::visuals::Shake, seed: u32) {
+        let mut rng = seed;
+        let amplitude = style.amplitude.map(|[lo, hi]| {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            f32::from(lo) + ((rng >> 16) % u32::from(hi - lo + 1)) as f32
+        });
+        self.impact = Some((now, style, amplitude));
+        self.advance(now);
+    }
+
     pub(super) fn advance(&mut self, now: Instant) {
-        let Some((start, intensity)) = self.impact else {
+        let Some((start, style, amplitude)) = self.impact else {
             return;
         };
-        let age = now.saturating_duration_since(start);
-        if age >= SHAKE_TIME {
+        let age = now.saturating_duration_since(start).as_secs_f32() * PRESENTATION_HZ;
+        if age >= f32::from(style.ticks) {
             *self = Self::default();
             return;
         }
-        let progress = age.as_secs_f32() / SHAKE_TIME.as_secs_f32();
-        let amplitude = (1.0 - progress) * f32::from(intensity);
-        let phase = progress * std::f32::consts::TAU * 2.5;
-        self.pixels = [amplitude * phase.sin(), amplitude * phase.cos() * 0.5];
+        let envelope = (1. - age / f32::from(style.ticks)).powf(style.decay);
+        let (x, y) = (age * std::f32::consts::TAU / f32::from(style.period)).sin_cos();
+        self.pixels = [amplitude[0] * envelope * x, amplitude[1] * envelope * y];
     }
 
     fn camera(&self, mut base: Camera) -> Camera {
@@ -125,37 +134,27 @@ impl App {
         self.camera.map(|camera| self.shake.camera(camera))
     }
 
-    pub(super) fn note_heavy_impacts(&mut self, cues: &[Cue]) {
-        let (Some(config), Some(camera)) = (self.visuals.config(), self.camera) else {
-            return;
-        };
-        let intensity = cues
-            .iter()
-            .filter_map(|cue| match cue.kind {
-                CueKind::ProjectileArrived { template, pose, .. } => {
-                    let intensity = config.definition(template)?.impact_shake;
-                    if intensity == 0
-                        || self.frame.fog.as_ref().is_some_and(|fog| {
-                            fog.get(
-                                (pose.position.x >> 32) as i32,
-                                (pose.position.y >> 32) as i32,
-                            ) != engine_render_proto::fog::FogCell::Visible
-                        })
-                    {
-                        return None;
-                    }
-                    let [x, y] = camera.screen(project_point(pose.position));
-                    self.hud_layout()
-                        .is_some_and(|layout| {
-                            crate::ui_canvas::layout::contains(layout.tactical, [x, y])
-                        })
-                        .then_some(intensity)
-                }
-                _ => None,
+    pub(super) fn note_heavy_impacts(&mut self) {
+        if self.frame.observer != self.previous_frame.observer
+            || self.frame.frame < self.previous_frame.frame
+        {
+            self.shake = ViewportShake::default();
+        }
+        let Some(camera) = self.camera else { return };
+        let clip = self.hud_layout().map(|l| l.tactical);
+        let best = self
+            .visuals
+            .camera_impacts()
+            .filter(|(point, _, _)| {
+                let [x, y] = camera.screen(project_point(*point));
+                clip.map_or_else(
+                    || (0.0..camera.size[0]).contains(&x) && (0.0..camera.size[1]).contains(&y),
+                    |r| crate::ui_canvas::layout::contains(r, [x, y]),
+                )
             })
-            .max();
-        if let Some(intensity) = intensity {
-            self.shake.impact = Some((Instant::now(), intensity));
+            .max_by_key(|(_, style, _)| style.amplitude.map(|a| a[1]).into_iter().max());
+        if let Some((_, style, seed)) = best {
+            self.shake.start(Instant::now(), style, seed);
         }
     }
     pub(super) fn title(&self) -> String {
@@ -482,10 +481,17 @@ mod tests {
     #[test]
     fn shake_moves_world_but_keeps_pixel_anchored_hud_stable() {
         let start = Instant::now();
-        let mut shake = ViewportShake {
-            impact: Some((start, 4)),
-            pixels: [0.0; 2],
-        };
+        let mut shake = ViewportShake::default();
+        shake.start(
+            start,
+            crate::visuals::Shake {
+                amplitude: [[4, 4], [7, 7]],
+                ticks: 6,
+                period: 2,
+                decay: 1.,
+            },
+            0,
+        );
         let base = Camera {
             center: [35.0, 10.0],
             size: [800.0, 600.0],
@@ -496,7 +502,11 @@ mod tests {
         assert_ne!(active.screen([35.0, 10.0]), base.screen([35.0, 10.0]));
         let corner = [790.0, 60.0];
         assert_eq!(active.screen(active.world(corner)), corner);
-        shake.advance(start + SHAKE_TIME);
+        assert_eq!(shake.pixels, [0., 7.]);
+        shake.advance(start + Duration::from_millis(33));
+        assert!((3.5..4.).contains(&shake.pixels[0]));
+        assert!(shake.pixels[1].abs() < 0.2);
+        shake.advance(start + Duration::from_millis(400));
         assert_eq!(shake.camera(base).center, base.center);
     }
 }

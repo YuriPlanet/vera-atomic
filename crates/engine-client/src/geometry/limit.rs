@@ -96,6 +96,7 @@ impl<'a> Geometry<'a> {
                 sprites: self.sprites,
                 depth_range: self.depth_range,
                 depth_mode: self.depth_mode,
+                highest_band: self.highest_band,
                 world_clip: self.world_clip.map(|(rect, _)| (rect, mapped_boundary)),
                 fog: self.fog.clone(),
                 light_stamps: self.light_stamps.clone(),

@@ -333,6 +333,7 @@ mod tests {
                         primary: false,
                         pickable: false,
                         pick_through: true,
+                        band: Default::default(),
                         depth_offset: 0.0,
                         ignore_fog: false,
                     }]
@@ -393,6 +394,7 @@ mod tests {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             };
