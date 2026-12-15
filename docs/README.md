@@ -8,7 +8,9 @@
 
 ## 当前实现与待复测项
 
-M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集路线与宿主绑定](manual/05-abilities-and-econ.md)和[按钮说明](manual/06-visuals-audio-ui.md#生产按钮说明)可单独使用。实战接入状态见[开放矩阵](reference/m8-access.csv)与[兵种与能力全景文档](reference/skirmish-pack-roster.md)。 [M8 D 批次](reference/m8-acceptance.md#m8-d)串联[独立瞄准与协作](manual/04-combat-and-status.md#协作与来源占用)、[出口交接](manual/05-abilities-and-econ.md#product-handoff)、[欢呼与门层](manual/06-visuals-audio-ui.md#combat-feedback)和观察权限。
+M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集路线与宿主绑定](manual/05-abilities-and-econ.md)和[按钮说明](manual/06-visuals-audio-ui.md#生产按钮说明)可单独使用。实战接入状态见[开放矩阵](reference/m8-access.csv)与[兵种与能力全景文档](reference/skirmish-pack-roster.md)。
+
+[M8 D 批次](reference/m8-acceptance.md#m8-d)串联[独立瞄准与协作](manual/04-combat-and-status.md#协作与来源占用)、[出口交接](manual/05-abilities-and-econ.md#product-handoff)、[欢呼与门层](manual/06-visuals-audio-ui.md#combat-feedback)和观察权限。 [E 批次](reference/m8-acceptance.md#m8-e)核对雾边、深度、战损、岸波、音频和 HUD。维修、变卖、手动断电共用[点选技能](reference/m8-acceptance.md#m8-e23-tools)。[本地收口](reference/m8-acceptance.md#m8-f)记录门禁、回放、20,000 实体对照及待验项。
 
 [M6-6d 枪火与碎片](roadmap.md#m6-6d) · [逐项离屏核对](reference/skirmish-pack-visual-audit.md#m66d) · [命中位置、动画节拍与碎片配置](manual/06-visuals-audio-ui.md#动画与特效)
 

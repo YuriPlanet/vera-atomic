@@ -1,9 +1,9 @@
 # VERA Atomic 与 VERA Base 现有基线差异总表（M7 完成）
 
-> **文档性质**：整合原《VERA Base 对照检查与当前基线差异汇总》与《玩家可见表现深化对照》的**唯一现行跨仓差异总账**，按 **M7 本地收口后基线** 逐项确认“已收口 / 部分收口 / 仍缺口 / 有意不复刻”，并标明 **YR 原生 / Ares 3.0 / VERA 新增** 来源归属。
+> **文档性质**。这里按玩家能观察到的行为登记跨仓差异。YR 与 Ares 共享 Atomic 原语，来源用于核对数据和启用条件。VERA 独有的增强另列。
 >
 > **对照基线**：
-> - **VERA Atomic**：本地 `main` 提交 `925b9925`（`Rules V46 / State Hash V60 / Replay V60 / .vrules V3 / VAMAP V2`，已合入 `M6-5h`、`M6-6c`、`M6-6d`、`M6-7c` 及 **M7-1 至 M7-6 局内 HUD、操控、音频与四栋新建筑收口**）。
+> - **VERA Atomic**。`925b9925` 为 M7 历史基线。M8 在此基础上完成三阵营基础接入、战斗时序和世界表现。当前进度以[M8 本地验收](m8-acceptance.md#m8-f)和[开放矩阵](m8-access.csv)为准。格式保持 Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / VAMAP V2。
 > - **VERA Base（参考端）**：`vera-mod-base` 提交 `2b49b6823`（`Base-for-modders`，YR 1.001 原生复刻 + Ares 3.0 + `[VERA]` 扩展参考）。下文标注的 `vera-mod-base` 路径均相对其仓库根目录。
 >
 > **证据边界声明**：本文结论来自两仓源码与原生配置文件的直接静态对照及本地自动化记录；实测构建、性能采样与真机/人工复测范围参见 [M7 验收与剩余差异](m7-acceptance.md)、[遭遇战表现核对](skirmish-pack-visual-audit.md) 与 [测试流程](cncnet-and-testing.md#test-flow)。
@@ -14,27 +14,27 @@
 
 <a id="progress"></a>
 
-## 一、相对 `576a25a7` 的当前收口确认（M6 + M7 已完成部分）
+## 一、从 `576a25a7` 到 M8 的局内表现进展
 
-截至 `925b9925`，下列前序基线差异已完成接入或主体收口，不再计为“完全缺失”：
+下表以 `925b9925` 的 M7 能力为起点，单列 M8 修正和仍待验证的范围。
 
-| 专题项 | 当前基线 `925b9925` 已实现范围 | 现存残余 / 未全覆盖部分 | 依据路径 |
+| 专题 | 已接入的基础能力 | M8 复核及剩余范围 | 依据路径 |
 |---|---|---|---|
-| **选框、拖框、分格血条与编队号 (`M7-1`)** | 拖拽选框改为 **1px 纯白实线**；接入步兵 `8` 格 / 载具战机 `17` 格 / 建筑斜排 `PIPS.SHP`（红/黄/绿）与 `PIPBRD0/1` 底板及白色角括号；编队号支持 **`0–9` 十组**；横排同帧血条片段预合成批处理 | [geometry.rs](../../crates/engine-client/src/geometry.rs#L677-L706) 仍会为选中主精灵叠画**黄色菱形锚点框**；未配置 `HealthBar` 模板回退条仍常绿；无强制全显/仅受损 `HealthBarMode` 开关 | [geometry.rs](../../crates/engine-client/src/geometry.rs#L529-L534) · [gauges.rs](../../crates/engine-client/src/window/visuals/gauges.rs#L140-L178) · [insignia.rs](../../crates/engine-client/src/window/visuals/gauges/insignia.rs#L36-L79) |
+| **选框、拖框、分格血条与编队号 (`M7-1`)** | 拖拽选框改为 **1px 纯白实线**；接入步兵 `8` 格 / 载具战机 `17` 格 / 建筑斜排 `PIPS.SHP`（红/黄/绿）与 `PIPBRD0/1` 底板及白色角括号；编队号支持 **`0–9` 十组**；横排同帧血条片段预合成批处理 | 实战包按专用血条和立体选框绘制。选中与悬停分开，十组编号、军衔和 Pip 同步缩放。全显与仅受损开关归 M11-4。见 [E23](m8-acceptance.md#m8-e23) | [geometry.rs](../../crates/engine-client/src/geometry.rs#L529-L534) · [gauges.rs](../../crates/engine-client/src/window/visuals/gauges.rs#L140-L178) · [insignia.rs](../../crates/engine-client/src/window/visuals/gauges/insignia.rs#L36-L79) |
 | **资产解码器 (`M7-4`)** | 新增 `BitmapFont`（`GAME.FNT` 位图字体）与调色板 `PCX` 解码（含中文回退与现代色板支持） | 无 **`BIK` / `VQA` 视频解码器** | [hud.rs](../../crates/engine-assets/src/hud.rs#L10-L100) · [bitmap.rs](../../crates/engine-client/src/sidebar/bitmap.rs#L1-L22) |
-| **Cameo 网格、时钟、资金跳字、电力动画与提示 (`M7-4`)** | 接入 `DARKEN.SHP` (`SlotMask`) 遮罩、`gclock2.shp` `stage + 1` 取帧、悬停 `1px` 白框、`AltCameo` 切换、移除 `full_cameo` 底部多余绿色进度条；接入 `CreditTicker=yes`（`1/8` 步长 `1..=143`）+ `CreditUp`/`CreditDown` 跳字音；电力条接入 `16ms` 逐格步进、`FLASH_COUNT=10` 与顶端 `FlashFrame=4`；标签页就绪脉冲；普通按钮与电力条（`demand / supply`）接入 `1000ms` 延迟 / `10000ms` 自动隐藏提示 | 完整图标已显示名称与价格，待复验经典底栏、小分辨率裁剪和无限连造 `+` 标的订单来源。`Observer` 底板/旗帜/耗时只验证于独立测试夹具，暂未开放 `-SPAWN` 观察者实战入口 | [grid.rs](../../crates/engine-client/src/sidebar/layout/grid.rs) · [frame.rs](../../crates/engine-client/src/window/hud/frame.rs#L75-L353) · [power_bar.rs](../../crates/engine-client/src/window/hud/power_bar.rs#L35-L145) · [ui-layout.ini](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini#L101-L106) |
+| **Cameo 网格、时钟、资金跳字、电力动画与提示 (`M7-4`)** | 接入 `DARKEN.SHP` (`SlotMask`) 遮罩、`gclock2.shp` `stage + 1` 取帧、悬停 `1px` 白框、`AltCameo` 切换、移除 `full_cameo` 底部多余绿色进度条；接入 `CreditTicker=yes`（`1/8` 步长 `1..=143`）+ `CreditUp`/`CreditDown` 跳字音；电力条接入 `16ms` 逐格步进、`FLASH_COUNT=10` 与顶端 `FlashFrame=4`；标签页就绪脉冲；普通按钮与电力条（`demand / supply`）接入 `1000ms` 延迟 / `10000ms` 自动隐藏提示 | 三阵营单侧栏已验图标、价格、暂停、READY 与小窗口裁剪。观察席底板与旗帜仅验独立夹具，实战入口归 M12 | [grid.rs](../../crates/engine-client/src/sidebar/layout/grid.rs) · [frame.rs](../../crates/engine-client/src/window/hud/frame.rs#L75-L353) · [power_bar.rs](../../crates/engine-client/src/window/hud/power_bar.rs#L35-L145) · [ui-layout.ini](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini#L101-L106) |
 | **外交/退出菜单、命令栏、热键与光标 (`M7-5`)** | 接通顶部 `Diplomacy` 弹窗（只读显示参战方/阵营/盟友）、`"LEAVE MATCH?"` 退出确认弹窗与 `SettingsOverlay` 分页（`Game`/`Audio`/`Developer`/`Hotkeys`/`Exit`）；命令栏扩展为 6 槽（含禁用的 `Planning` 槽）；热键补齐 `M/N`、`P/Y/U`、`V`、`A`、4 视角书签与用户热键编辑器；实战包声明 **43 个光标片段**（补齐禁滚动 `BlockedN..NW`、小地图 `MiniDefault..MiniBlocked`、超距 `AttackFar` 与迷雾 `FogMove`）；建筑放置预览接入 `PlaceImage=place.shp` 原生贴图 | 信标、实时聊天、超武光标及外部光标表迁移另排。维修、变卖、切换单栋供电已共用 [点选技能](m8-acceptance.md#m8-e23-tools) | [redraw.rs](../../crates/engine-client/src/window/loop_events/redraw.rs#L422-L460) · [cursor.rs](../../crates/engine-client/src/visuals/config/cursor.rs#L42-L46) · [controls/feedback/pointer.rs](../../crates/engine-client/src/window/controls/feedback/pointer.rs#L63-L164) · [visuals/pointer.rs](../../crates/engine-client/src/window/visuals/pointer.rs#L21-L44) · [hotkeys.ini](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini#L1-L28) |
-| **小地图事件与战场即时反馈 (`M7-2`, `M7-6`)** | 雷达按观察权限投影建筑真实多格占地与受击闪烁；区分 `Combat`/`Base`/`Collector` 抑重与 **8 项环形 `Space` 事件轮巡（`1600ms` 重置）**；战场接入**仅从真实提交投影的上浮收支数字**（矿车卸矿与油井，绿/红）及 **`GAGAP` (`10` 格) / `NAPSIS` (`15` 格) 范围指示圈**；实战包新增 `GATECH`/`GAGAP`（可建）与 `NAPSIS`/`NAPSYB`（地图预置） | 缺 17 类完整 `RadarEvent` 分型/独立色表及侦测/渗透/夺取/修桥/信标事件；`GATECH` 配套单位/超武与 `NAPSIS`/`NAPSYB` 所属高阶逻辑未接入（见第五节） | [minimap/mod.rs](../../crates/engine-client/src/window/minimap/mod.rs#L294-L536) · [feedback.rs](../../crates/engine-client/src/window/controls/feedback.rs#L299-L361) · [indicators.rs](../../crates/engine-client/src/window/controls/tactical/indicators.rs#L19-L220) · [buildings.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini#L249-L309) |
-| **EVA 回执与语音生命周期 (`M7-3`)** | EVA 基于混音采样回执 + `0.5s` 间隔释放，消除变速碰撞丢音；接入对象代次语音、无线电前后缀（`gradio1/3`）、战机飞行循环（`FlightEngine`）、`037`/`064` 告警与 `Local` 格距衰减 | 缺 `Type=SHROUD` 静音、坠机两段（呼啸+触地）事件及侦测隐形 EVA (`AnnounceDetected`) | [audio_output.rs](../../crates/engine-client/src/session/audio_output.rs#L136-L189) · [spatial.rs](../../crates/engine-client/src/presentation/audio/spatial.rs#L47-L79) · [window/audio.rs](../../crates/engine-client/src/window/audio.rs#L187-L243) · [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini#L590-L844) |
-| **M6 建筑、武器与战场反馈底座 (`M6-5h/6c/6d/7c`)** | 已接入建筑吊臂/建造逆播与 16 组半血 `FIRE`、`24` 个 `DamageSmoke` 发射器（`Visual` 层）、`GTNK`/`HTNK` 起停摇晃与炮管后坐、`M60`/`Para`/`Vulcan` 八向枪口、`DRAGON` 线尾、指令绿/红确认线、Shift 折线、世界实体 1s 悬停名、军衔/载荷/弹药 Pip（接口）与其余建筑 `Bib` 阴影 | `GACNST/GAPOWR/GAWEAP/NAPOWR` 活动层未配 `Shadow=yes`；`skirmish-pack` 未配置 `ImpactShake`；粒子仅 2px 菱形；`FV` 未挂乘员容器与切换炮塔 | [skirmish-pack-visual-audit.md](skirmish-pack-visual-audit.md) · [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini#L278-L320) |
+| **小地图事件与战场即时反馈 (`M7-2`, `M7-6`)** | 雷达按观察权限投影建筑真实多格占地与受击闪烁；区分 `Combat`/`Base`/`Collector` 抑重与 **8 项环形 `Space` 事件轮巡（`1600ms` 重置）**；战场接入**仅从真实提交投影的上浮收支数字**（矿车卸矿与油井，绿/红）及 **`GAGAP` (`10` 格) / `NAPSIS` (`15` 格) 范围指示圈**；实战包新增 `GATECH`/`GAGAP`（可建）与 `NAPSIS`/`NAPSYB`（地图预置） | 侦测仅验独立夹具。渗透、修桥及信标等尚无完整事件。`GATECH`、`NAPSIS` 和 `NAPSYB` 的特殊玩法按各自里程碑接入 | [minimap/mod.rs](../../crates/engine-client/src/window/minimap/mod.rs#L294-L536) · [feedback.rs](../../crates/engine-client/src/window/controls/feedback.rs#L299-L361) · [indicators.rs](../../crates/engine-client/src/window/controls/tactical/indicators.rs#L19-L220) · [buildings.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini#L249-L309) |
+| **EVA 回执与语音生命周期 (`M7-3`)** | EVA 基于混音采样回执 + `0.5s` 间隔释放，消除变速碰撞丢音；接入对象代次语音、无线电前后缀（`gradio1/3`）、战机飞行循环（`FlightEngine`）、`037`/`064` 告警与 `Local` 格距衰减 | E23 增加对观察权限的校验和撤销。坠落与触地两段声音等真实事件，隐形探测没有同名原版 EVA | [audio_output.rs](../../crates/engine-client/src/session/audio_output.rs#L136-L189) · [spatial.rs](../../crates/engine-client/src/presentation/audio/spatial.rs#L47-L79) · [window/audio.rs](../../crates/engine-client/src/window/audio.rs#L187-L243) · [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini#L590-L844) |
+| **M6 建筑、武器与战场反馈底座 (`M6-5h/6c/6d/7c`)** | 已接入建筑吊臂/建造逆播与 16 组半血 `FIRE`、`24` 个 `DamageSmoke` 发射器（`Visual` 层）、`GTNK`/`HTNK` 起停摇晃与炮管后坐、`M60`/`Para`/`Vulcan` 八向枪口、`DRAGON` 线尾、指令绿/红确认线、Shift 折线、世界实体 1s 悬停名、军衔/载荷/弹药 Pip（接口）与其余建筑 `Bib` 阴影 | [E19–E21](m8-acceptance.md#m8-e) 已检查六战区有图的活动层阴影、双轴震屏、粒子和弹着。`FV` 的乘员换装与炮塔联动归 M10 | [skirmish-pack-visual-audit.md](skirmish-pack-visual-audit.md) · [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini#L278-L320) |
 
 ---
 
 <a id="hud-ui"></a>
 
-## 二、局内 HUD、操控与音频现存差异（`925b9925` 基线）
+## 二、局内 HUD、操控与音频的实测及剩余差异
 
-对比 Base 的 `InGameShellLayout`、`Sidebar`、`TooltipService` 与 `audio` 管线，M7 之后客户端仍存在以下明确差异：
+对照 VERA 的 `InGameShellLayout`、`Sidebar`、`TooltipService` 与音频管线，以下区分实战可用、夹具通过和后续功能。
 
 1. **生产提示与经典主题验证范围**：
    - **生产图标提示**。M8-0a 已将完整图标提示改为名称与价格，移除状态黑条，保留数量、暂停与 READY。普通卡片仍可显示资源名称与前置。
@@ -59,14 +59,14 @@
 
 ## 三、世界空间表现、战场视效与渲染差异
 
-本节概述 M8 / M9 / M10 待收口的玩家可见世界画质与物理表现差异；**M8（M8-1 至 M8-7）的源码路径、词典/INI 依据与逐项实态核实见[第九节 M8 核实对照](#m8-audit)**：
+[M8 逐项核实对照](#m8-audit)列出源码、词典和 INI 依据。下文同时说明 M9 的地图依赖及 M10 的特殊能力边界。
 
 1. **战争迷雾过渡、发光穿透与坡面深度掩码**：
    - **跨雾边界**　M8 E 已将世界像素与地形接入同一套雾遮罩，并保存可见时的建筑组合层。尚需真人复验，见[核实对照](#m8-audit)。
    - **辉光**　按观察权限裁切发光遮罩。零售缺图的定向光只在单独夹具验证。
    - **坡面和左裁切**　按实测素材深度和 TMP 接收面验证，水线与桥面留 M9。
 2. **动态场景光照、高架桥投影与载具受力摇晃**：
-   - **环境光与超武变色零绑定**：Atomic 虽建成 `SceneLighting` 格网光源与 `[Lighting]` 读取通道，但 `skirmish-pack` 至今**未配置任何 `Illumination` 光强、`Light.*` 爆炸照明或 `TerrainShadow` 地形自阴影映射**；亦无 Base 的**闪电风暴 `IonLevel` 压暗闪光、核弹/支配仪全图渐变色、高架桥底减 `500` 暗化、铁幕/力场/爆炸瞬态 `CombatLight` 与哨戒炮 `BuildingLight` 聚光盘**。
+   - **地图光照与瞬态光**　实战包读取地图 `[Lighting]`，`YRCannonShell`、`YRImpact`、`YRAimPulse` 通过 `Light.*` 绑定弹着或开火事件。未为无依据的建筑常开 `Illumination` 或地形 `TerrainShadow`。桥下暗化归 M9，特殊天色与扩展聚光归 M10。
    - **摇晃与跨坡**　接通同表面受击、贴坡和开火反冲，车身反应以炮塔相对射向分解，炮管按各自轴回缩。
    - **建筑影与震屏**　按各战区非空影帧绑定，双轴振幅由原生表现配置提供。
 3. **VXL 多帧 HVA、空中/桥面影与沉船水线**：
@@ -107,7 +107,9 @@
 
 ### 5.1 阵营、9 国特色与科技清单对照（M7 加入 4 栋建筑后）
 
-| 阵营 / 分类 | Atomic 当前基线 (`925b9925` `skirmish-pack`) | `vera-mod-base` (`rulesmd.ini` 1–10 级完整科技) 缺失项 |
+下表保留 M7 时点的差异，不能据此判断当前可生产对象。M8 已开放十国开局与三阵营经济。125 个登记项中 78 项基础可用、6 项用于前置、41 项仅预览。按类别和原名查询[开放状态](m8-access.csv)和[实战范围](m8-acceptance.md#科技树盘点)。
+
+| 阵营 / 分类 | Atomic 历史基线 (`925b9925` `skirmish-pack`) | `vera-mod-base` (`rulesmd.ini` 1–10 级完整科技) 当时缺失项 |
 |---|---|---|
 | **盟军建筑 (`0..=4`)** | 已有 `GACNST`、`GAPOWR`、`GAREFN`（赠 `CMIN`）、`GAPILE`、`GAWEAP`、`GAAIRC`（雷达+4机位）、`GAPILL`、`GAWALL`、`ATESLA`（缺光棱支援网），及 M7 新增 **`GATECH`**、**`GAGAP`**（周期 `Eff_ShroudArea` 重遮罩） | **缺 10 栋**：`AMRADR`（美国空指部 + 伞兵超武）、`GADEPT`（维修厂，原版也是 `AMCV` 前置）、`GAYARD`（船厂）、`NASAM`（爱国者）、`GAROBO`（控制中心）、`GASPYSAT`（间谍卫星）、`GAOREP`（矿石精炼器，+25%）、`GACSPH`（超时空传送仪）、`GAWEAT`（闪电风暴）、`GTGCAN`（法国巨炮）；已有 `GATECH` 尚缺 `ForceShieldSpecial` 超武 |
 | **盟军单位 (`0..=4`)** | 已有 `GI`（含部署）、`ENGINEER`、`GTNK`、`FV`（缺乘员换装）、`CMIN`、`AMCV`、`ORCA`（`Side 0,2,3,4`）、`BEAG`（韩国 `Side 1`） | **缺 15 种陆空 + 5 种海军**：`ADOG`、`GGI`、`JUMPJET`、`SPY`、`GHOST`、`SNIPE`（英国）、`TANY`（`BuildLimit=1`）、`CLEG`、`CCOMAND`（偷盟军科技）、`TNKD`（德国）、`ROBO`（需 `GAROBO`）、`SHAD`、`MGTK`、`SREF`、`BFRT`；海军 `LCRF`/`DEST`/`AEGIS`/`DLPH`/`CARRIER`（+ `HORNET`） |
@@ -123,10 +125,10 @@
    - Atomic 在 [cncnet/mod.rs#L351-L404](../../crates/engine-client/src/app/cncnet/mod.rs#L351-L404) 虽读取了 `superweapons`、`crates`、`multiengineer`、`mcvredeploy` 等开关到 `MatchConfig.switches`，但 [session/pack.rs#L129-L139](../../crates/engine-client/src/app/session/pack.rs#L129-L139) **目前仅消费了 `bases`**，且 **`TechLevel` 未进入白名单**（直接归入 `unconsumed`）。
 2. **泛型前置组 (`POWER`/`PROC`/...) 与 `Owner` / `FindFactory`**：
    - Base 复现原版 6 组泛型前提（`POWER`/`FACTORY`/`BARRACKS`/`RADAR`/`TECH`/`PROC` + `PrerequisiteProcAlternate=SMIN`，`src/rules/prerequisite.rs`）、Ares `Prerequisite.Lists`/`Negative`/`RequiredTheaters`（`src/rules/ares_techno_type.rs`），并在 `FindFactory` 校检 `ownable(factory) & ownable(product) != 0` 与 `naval` 隔离，精准界定占领敌厂能否跨阵营造兵/拼科技。
-   - Atomic 除 `TrainENGINEER` 使用 `HasBarracks`（合并盟苏两军工程师）与 `TrainORCA`/`TrainBEAG` 判断 `Side(OwnerHouse)` 外，其余生产技能（[production.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini)、[s3-1b-defense.ini#L57](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini#L57)）大多硬绑本方具体建筑 Tag（如 `BuildATESLA` 写死 `GAPOWR,GAAIRC`；`BuildGATECH` 写死 `GACNST,GAWEAP,GAAIRC`；`TrainAMCV`/`TrainSMCV` 跳过维修厂前置）；且因缺乏 `Owner=` 约束，占领敌方建造厂/兵营/车厂后可直接从共有 `House` 队列（[house.rs#L152-L190](../../crates/engine-sim/src/abilities/production/house.rs#L152-L190) 按 `(HouseId, AbilityId)` 精确指派）跨阵营制造。
+   - M8 已按原表核对六组前置和 `SMIN` 替代，按实际持有的工厂和国家条件决定生产。三方工程师分别绑定，空指部和战机按国家分线。已覆盖异阵营工厂及同帧竞争。完整房间限制、战区条件与进阶前置仍归 [M10](../roadmap.md#m10-tech)。
 3. **多厂加速、动态折扣与建造限额 (`MultipleFactory` / `BuildLimit`)**：
    - Base 实现了 **`MultipleFactory=0.8`**（工时按 `0.8^(同类工厂数-1)` 递减，`src/sim/production/factory.rs`）、`NAINDP`（仅 `UnitsCostBonus=0.75`）、`GAOREP`（`(OrePurifier数 + AIVirtualPurifiers[难度]) × 0.25` 矿价加成）、`NACLON`/`YAGRND` 拆分与 **`CheckBuildLimit`**（含在造占用：正数限在场、达标变灰 `AtLimit`；负数限累计产量、达标移除图标 `CanBuild::No`；原版 AI 默认不受其限）。
-   - Atomic `QueueManager`（[compile.rs#L412-L473](../../crates/engine-schema/src/rule_compiler/compile.rs#L412-L473)、[admission.rs#L13-L49](../../crates/engine-sim/src/abilities/production/admission.rs#L13-L49)）支持 `Concurrency`、`Capacity`、`Service` 机位校验与 `BuildSpeed`（目前仅用于 [power.ini#L7-L56](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini#L7-L56) 低电 0.8/0.65/0.5 惩罚），**无同类多厂累乘加速**；技能 `Cost=` 为静态 `计数器(正整数)`（[compile.rs#L279-L309](../../crates/engine-schema/src/rule_compiler/compile.rs#L279-L309)），**暂无动态价格折扣**，亦未在 `skirmish-pack` 落地 `BuildLimit` 限额控制。
+   - Atomic [生产准入](../../crates/engine-sim/src/abilities/production/admission.rs)统一检查工位、容量、费用和产品限额。`TANY`、`BORIS` 的限额各为 1。单栋停电与所属方供电不足分别控制生产速度。负限额、多厂提速及动态折扣归 M10。
 4. **间谍渗透窃取科技与秘密实验室**：Base 完整实现原版 6 条 `SPY` 渗透分支（含 `RequiresStolenAlliedTech`/`SovietTech`/`ThirdTech`）及 Ares `SpyEffect.*` 与 `CASLAB` 局前/占领授技（`src/sim/{spy_infiltration.rs,secret_lab.rs}`）；Atomic 尚未建立相应支线。
 
 ---
@@ -139,10 +141,10 @@
 
 <a id="origin-yr"></a>
 
-### 6.1 YR 原生 (`gamemd.exe 1.001`) 核心特性（仍待后续里程碑覆盖）
-- **世界视效与地图**：`ABuffer` 像素级渐隐迷雾、`AlphaShapeClass` 发光穿透、`SLOP01Z..04Z` 斜坡深度掩码与左裁切 RLE、`[Lighting]` 动态光照/超武天色/`CombatLight`/`BuildingLight`、多帧 `HVA` 与桥顶阴影、沉船水线裁剪 `FX_SINKING_CLIP`、弹头 `OnFire` 燃火与多帧 SHP/重力/风粒子、`Sonic`/`Magnetic` 折射波、32 点 1px `LineTrail`、光棱支援网/磁暴充能/`SpecialAnim` 28 帧前摇、`DrawPixelFXSparkles`、探照灯、飞机滚转、开火破雾 `RevealOnFire`、`Type=SHROUD` 静音。
-- **HUD/交互与战场标**：Cameo 调试文本替换为 `"%s $%d"`、无限连造 `+` 标、右下角/建筑上超武倒计时、雷达通信视频与字幕、`EditLine` 局内聊天、伊文炸弹 `BOMBCURS.SHP` / 停电 `POWEROFF.SHP` / `TalkBubble` / 心控捕获线 / `Primary` 标 / 间谍图标 / 鲍里斯激光 / 队友 `Beacon`、高阶状态指针与 `HealthBarMode` 开关。
-- **科技与玩法**：三阵营全部 T1–T10 科技树（含尤里专有与 9 国专属）、6 组泛型前置与 `FindFactory`、`MultipleFactory=0.8`、`BuildLimit`、间谍 6 分支与 `SecretLab`、海军与桥隧、驻军/IFV/乘员逃生/工具箱、200 份仓储经济。
+### 6.1 YR 核心行为的剩余范围
+- **世界与地图**。M8 已验雾边、多帧 HVA、动态影、受击反馈和常规瞬态光。桥面承影、沉船水线及地图对象留 M9。超武天色、特殊触发和扩展光照留 M10。
+- **交互**。生产图标采用名称与造价。单栋手动停电由实战包主动启用，断电图标只给主人及全局观察视图。超武计时、雷达视频与字幕、聊天、信标和特殊状态反馈仍依赖各自的实际事件。
+- **科技与玩法**。三阵营基础科技已接。海军、桥隧和工具箱归 M9，多厂加速、负限额、完整储存、驻军与乘员换装、间谍支线及特殊能力归 M10。
 
 <a id="origin-ares"></a>
 
@@ -196,15 +198,15 @@
 
 ## 八、后续按里程碑收口建议
 
-1. **客户端轻量抛光 & M7 集中手测（对应 [M7 复测清单](../roadmap.md#playtest-batch)）**：
-   - 修复低成本直观遗留：清理 [geometry.rs#L677-L706](../../crates/engine-client/src/geometry.rs#L677-L706) 与白色角括号重叠的黄色选中菱形框；将 Cameo 网格（[grid.rs#L546-L569](../../crates/engine-client/src/sidebar/layout/grid.rs#L546-L569)）开发风 Tooltip 改为常规本地化名称+造价，同步修正 [ui-yr-classic.ini](../../crates/engine-client/src/window/hud/ui-yr-classic.ini)；按清单完成真机手测。
-2. **战场画质与技能触发事件同步（[M8](../roadmap.md#m8-world) · 详查[第九节 M8 核实对照](#m8-audit)）**：
-   - [D 批次](m8-acceptance.md#m8-d)已把蓄能动画、协作光线和开火视野接至仿真事件。建筑活动影、受击摇摆、跨雾渐变、发光渗透、地形照明、`HVA` 多帧、弹头起火与粒子物理由 E 批次逐项复验。
+1. **[M7 集中手测](../roadmap.md#playtest-batch)**
+   - [E23](m8-acceptance.md#m8-e23-tools)已覆盖经典单侧栏、生产提示、血条、编队标号与单栋操作。真人复测检查不同缩放下的小尺寸文字、两种鼠标习惯和密集指令下的语音。
+2. **[M8 战场与技能触发复测](../roadmap.md#m8-world)**
+   - [D 批次](m8-acceptance.md#m8-d)把蓄能、协作和开火视野接至实际事件。[E 批次](m8-acceptance.md#m8-e)完成建筑影、受击摇摆、跨雾渐变、HVA 及战损表现的本地回归。独立夹具和实战触发分别记录。
 3. **地图、物理、海军与三阵营全科技树（[M9](../roadmap.md#m9-map) / [M10](../roadmap.md#m10) / [M11](../roadmap.md#m11)）**：
    - 打通 `engine-map` 预置单位/触发器/桥隧与 `SurfaceSpan`，接入基础海军、驻军/IFV/工具箱、`Hover`/`Jumpjet`/`Rocket`/导弹分裂反弹运动原语；
    - [M8-0](../roadmap.md#m8-tech) 已接国家、基础前置、正限额实战挂载与尤里矿业。按 [M10-6 至 M10-11](../roadmap.md#m10-tech) 逐层补齐 `TechLevel`、`-SPAWN` 开关消费、泛型前置组、`MultipleFactory`/`BuildLimit` 账本、间谍渗透与尤里/中立科技体系，并在 [M11](../roadmap.md#m11) 接通多势力主动 AI 与全量离线迁移前端。
 4. **VERA Base 独有新功能最终收尾（明确最后再做，见 [§6.3](#origin-vera)）**：
-   - 待 M8–M11/M12 原版 YR 与 Ares 主线全部稳定收口后，再统一从 [§6.3](#origin-vera) 筛选需要引入的 VERA 现代化微操与辅助选项作为最后阶段收尾，不在主线里程碑内提前穿插。
+   - 见 [§6.3](#origin-vera) 与 [M11-4](../roadmap.md#m11-4)。辅助显示和现代化微操单独评估。
 
 ---
 
@@ -212,11 +214,11 @@
 
 ## 九、M8（战场画面与战斗反馈）源码 / 词典 / INI 逐项核实对照
 
-依据 [路线图 M8 规划](../roadmap.md#m8-world)（`M8-1` 至 `M8-7`），逐项核对 `vera-mod-base`（`2b49b6823`）、本地 RA2/YR 词典与原版 `rulesmd`/`artmd` 口径，以及 Atomic（`925b9925`）当前实现与明文实战包绑定如下（下文 `vera-mod-base` 路径均相对其仓库根目录）：
+对照 VERA `2b49b6823`、本地词典、YR 1.001 原版 INI 及 M8 明文实战包。路径相对各仓库根目录。自动化实测与保留边界见[M8 验收](m8-acceptance.md#m8-f)。
 
 | M8 分项 | 差异核心结论（实态核实） | 原版词典 / INI 依据 | `vera-mod-base` 源码地址 | `vera-atomic` 源码与实战包地址 |
 |---|---|---|---|---|
-| **M8-1 光影与残影** | ① **跨雾与辉光**　地形、世界精灵与附着层共用 GPU 逐像素雾权重。`[AlphaImage:*]` 按方向和世界像素投影，未授权和已遮蔽部分不点亮。`TSTLAMP` 引用的 `ALPHATST.SHP` 在零售档案缺失，方向光用独立 INI 验证。<br>② **斜坡与左裁切深度**　`BUILDNGZ.SHA` 保留主体有符号深度。六战区 `SLOP01Z..04Z` 均为压缩资源，矿物按实际 TMP 接收面落地。《Anytown》四向坡面、三档缩放和《The Alamo》建造厂左裁切通过像素对照。<br>③ **光照与聚光**：Atomic **已建成** `Lighting` / `LightGrid` / `SceneLighting`（含实体 `Illumination` 与瞬态点光）与 `TerrainShadows` 框架，但实战包**零绑定**；缺 `IonLevel` 超武天色、`CombatLight`（铁幕/力场）与 [M10-12](../roadmap.md#m10-12) 的 `BuildingLight` 聚光盘，且未按桥底暗化。<br>④ **多帧 HVA 与投影**　主体和阴影共用当前帧和姿态，`SHAD`、`SCHP` 使用两帧与影段 2，`ZEP` 为单帧。桥面承影留到 M9。<br>⑤ **活动影与残影**　`YRBuildingLayer` 缺省带影。六战区核查了正常和受损活动层的非空配对影帧，无影素材显式关闭。`fog_memory` 已冻结上次可见的整组精灵，包括地基、门层、损伤层和各自的影帧。 | 《art 词典 2024》：`Shadow=yes`、`AlphaImage=`；《全局代码解释 2024》：`AmbientChangeRate`；`rulesmd.ini` `[Lighting]` 与 `BUILDNGZ.SHA` / `SLOP01Z..04Z` | `src/sim/vision/cell_reveal.rs`、`src/render/shroud_buffer.rs`、`src/sim/world/alpha_shape.rs`、`src/rules/alpha_image_assets.rs`、`src/render/shroud_compose.wgsl`、`src/render/overlay_zshape.rs`、`src/render/building_zshape.rs`、`src/render/zshape_skips.rs`、`src/app/presentation/lighting.rs`、`src/render/combat_light.rs`、`src/sim/world/spotlight.rs`、`src/render/building_light.rs`、`src/sim/animation.rs`、`src/sim/combat/gattling.rs`、`src/render/vxl_shadow.rs`、`src/render/vxl_native.rs`、`src/render/aircraft_shadow.rs`、`src/sim/vision/fog_objects.rs`、`src/app/presentation/instances/fogged.rs` | [gpu/fog.rs](../../crates/engine-client/src/gpu/fog.rs)、[stamps.rs](../../crates/engine-client/src/gpu/fog/stamps.rs)、[depth_support.rs](../../crates/engine-client/src/window/visuals/depth_support.rs)、[lighting.rs](../../crates/engine-client/src/lighting.rs)、[illumination.rs](../../crates/engine-client/src/window/visuals/illumination.rs)、[terrain_shadows.rs](../../crates/engine-client/src/app/retail/terrain_shadows.rs)、[voxel/lighting.rs](../../crates/engine-client/src/visuals/voxel/lighting.rs)、[voxel/shadow.rs](../../crates/engine-client/src/visuals/voxel/shadow.rs)、[visuals/shadow.rs](../../crates/engine-client/src/window/visuals/shadow.rs)、[fog_memory.rs](../../crates/engine-client/src/window/visuals/fog_memory.rs)、[yr-core/visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)、[skirmish-pack/visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) |
+| **M8-1 光影与残影** | ① **跨雾与辉光**　地形、世界精灵与附着层共用 GPU 逐像素雾权重。`[AlphaImage:*]` 按方向和世界像素投影，未授权和已遮蔽部分不点亮。`TSTLAMP` 引用的 `ALPHATST.SHP` 在零售档案缺失，方向光用独立 INI 验证。<br>② **斜坡与左裁切深度**　`BUILDNGZ.SHA` 保留主体有符号深度。六战区 `SLOP01Z..04Z` 均为压缩资源，矿物按实际 TMP 接收面落地。《Anytown》四向坡面、三档缩放和《The Alamo》建造厂左裁切通过像素对照。<br>③ **光照与聚光**　实战包已绑定 `Light.*` 弹着和开火光。实体常亮、地形自阴影、桥底暗化以及超武天气分别核对，不由普通光斑推断。探照灯归 [M10-12](../roadmap.md#m10-12)。<br>④ **多帧 HVA 与投影**　主体和阴影共用当前帧和姿态，`SHAD`、`SCHP` 使用两帧与影段 2，`ZEP` 为单帧。桥面承影留到 M9。<br>⑤ **活动影与残影**　`YRBuildingLayer` 缺省带影。六战区核查了正常和受损活动层的非空配对影帧，无影素材显式关闭。`fog_memory` 已冻结上次可见的整组精灵，包括地基、门层、损伤层和各自的影帧。 | 《art 词典 2024》：`Shadow=yes`、`AlphaImage=`；《全局代码解释 2024》：`AmbientChangeRate`；`rulesmd.ini` `[Lighting]` 与 `BUILDNGZ.SHA` / `SLOP01Z..04Z` | `src/sim/vision/cell_reveal.rs`、`src/render/shroud_buffer.rs`、`src/sim/world/alpha_shape.rs`、`src/rules/alpha_image_assets.rs`、`src/render/shroud_compose.wgsl`、`src/render/overlay_zshape.rs`、`src/render/building_zshape.rs`、`src/render/zshape_skips.rs`、`src/app/presentation/lighting.rs`、`src/render/combat_light.rs`、`src/sim/world/spotlight.rs`、`src/render/building_light.rs`、`src/sim/animation.rs`、`src/sim/combat/gattling.rs`、`src/render/vxl_shadow.rs`、`src/render/vxl_native.rs`、`src/render/aircraft_shadow.rs`、`src/sim/vision/fog_objects.rs`、`src/app/presentation/instances/fogged.rs` | [gpu/fog.rs](../../crates/engine-client/src/gpu/fog.rs)、[stamps.rs](../../crates/engine-client/src/gpu/fog/stamps.rs)、[depth_support.rs](../../crates/engine-client/src/window/visuals/depth_support.rs)、[lighting.rs](../../crates/engine-client/src/lighting.rs)、[illumination.rs](../../crates/engine-client/src/window/visuals/illumination.rs)、[terrain_shadows.rs](../../crates/engine-client/src/app/retail/terrain_shadows.rs)、[voxel/lighting.rs](../../crates/engine-client/src/visuals/voxel/lighting.rs)、[voxel/shadow.rs](../../crates/engine-client/src/visuals/voxel/shadow.rs)、[visuals/shadow.rs](../../crates/engine-client/src/window/visuals/shadow.rs)、[fog_memory.rs](../../crates/engine-client/src/window/visuals/fog_memory.rs)、[yr-core/visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)、[skirmish-pack/visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) |
 | **M8-2 姿态与打击反馈** | ① **受击摇摆**　`YRImpact` 对 `GrandCannonWH` 和 `BlimpHE` 的可见抵达事件分别取 0.06 和 0.10 弧度，按同表面 7×7 格、距离和车重衰减。中心命中方向取上个可见弹体位置，不反查射手。<br>② **连续贴坡**：Base 通过 `SlopeRenderPhase` 与 `slope_blend` 做跨格斜坡过渡插值；Atomic 的 `YRVehicle` 已按 0.25 格接触半径在同表面连续边采样，悬崖截断，保留逻辑帧平滑。<br>③ **固定翼转向滚转**：Base `normal_fly_pose` 当空速大于 `PitchSpeed` 时按 `PitchAngle` 与转向 `RotationDirection` 施加 `RollAngle`；Atomic 按可见位置差与航向变化计算，使用速度门槛和可配角度。两架战机在常规巡航速度下不强制滚转。<br>④ **双轴震屏**　`Impact.ShakeX`、`Impact.ShakeY` 按可见事件设置幅度、节拍与衰减，拾取与 HUD 不动。原版 `IonCannonWH` 不在当前生产树，用独立 INI 测试，不给实战弹头添加无依据的震动。<br>⑤ **越过屋顶**　`AirBands` 按离地净高分配深度区间。运输机在 208 和 500 leptons 处依次进入空中及高空层，附件与拾取同步，地面投影独立。 | 《单位属性 rules 词典 2024》：`Weight=`、`IsTilter=`、`PitchSpeed=`、`PitchAngle=`、`RollAngle=`；《武器系统代码词典 2024》：`Rocker=`（强制 7×7 需非零 `CellSpread`）；《全局代码解释 2024》：`ShakeScreen=` | `src/sim/world/display_registry.rs`、`src/sim/world/display_layers.rs`、`src/sim/movement/air_movement.rs`、`src/app/presentation/render/draw_passes.rs`、`src/sim/combat/area_rocker.rs`、`src/sim/rocking/impulse.rs`、`src/sim/combat/world_receiver.rs`、`src/app/presentation/screen_shake.rs`、`src/sim/movement/slope_transition.rs`、`src/app/presentation/render_pose.rs`、`src/app/presentation/instances/units.rs` | [reaction.rs](../../crates/engine-client/src/window/visuals/reaction.rs)、[vehicle_motion.rs](../../crates/engine-client/src/window/visuals/vehicle_motion.rs)、[voxel/pose.rs](../../crates/engine-client/src/visuals/voxel/pose.rs)、[ground_pose.rs](../../crates/engine-client/src/window/visuals/ground_pose.rs)、[voxel_pose.rs](../../crates/engine-client/src/window/visuals/voxel_pose.rs)、[display.rs](../../crates/engine-client/src/window/display.rs)、[definition.rs](../../crates/engine-client/src/visuals/config/parse/definition.rs)、[yr-core/visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) |
 | **M8-3 光束与粒子** | 实战电弧、支援、爆点光与线尾已接入。毒云按可见死亡事件出生，未派生伤害。玩法判定和实时合成按[后续专题](../roadmap.md#m10-12)分开验收。SHP 发射器与彩点共用风、阻力、重力和弹跳，派生只到一层。`Smudge.Ticks=0` 保留至替换或容量淘汰。屏幕折射、轨道螺旋、火流、受击起火在独立夹具验收，原版全局 `OnFire` 未指定名单。 | 《武器系统代码词典 2024》：`IsLaser`、`IsElectricBolt`（3 股色）、`IsRadBeam`、`IsSonic`、`IsMagBeam`、`Sparky=`、`AttachedParticleSystem=`；《粒子系统说明书 20171213》：`BehavesLike=`、`StateAIAdvance=`、`Deacc=`；《污染物和 Voxel 碎片及杂项词典》：`[SmudgeType]` `Burn`/`Crater` | `src/sim/combat/electric_bolt.rs`、`src/render/electric_bolt.rs`、`src/sim/combat/radiation_beam.rs`、`src/render/radiation_beam.rs`、`src/sim/wave.rs`、`src/render/wave_geometry.rs`、`src/sim/particles/{system_ai.rs,ares_system.rs,spark.rs,smoke.rs,fire.rs,gas.rs,railgun.rs,wind.rs}`、`src/app/presentation/instances/particles.rs`、`src/sim/combat/building_hit_fire.rs`、`src/sim/terrain_fire.rs`、`src/sim/smudge_grid.rs`、`src/render/smudge.rs`、`src/app/presentation/line_trails.rs`、`src/render/line_trail.rs` | [发射器定义](../../crates/engine-client/src/visuals/config/emitter.rs) · [实战配置](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) · [验收与限制](m8-acceptance.md#m8-e21) |
 | **M8-4 地表动效** | ① **水面与矿石闪烁**　`WaterGlint` 和 `ResourceGlint` 按显示时间采样，后者按开局矿格抽取 `TWNK1`，不派生伤害。② **矿量分级与岸波/探照灯**：实战包 **已配置** `[ResourceVisual:OreField]` 12 档矿图（`tib01..12`）与斜坡矿图（`tib13..20`）（仅未配资产场景才退化为菱形块）。实战包启用 Atomic 岸波扩展，船只航迹随 M9 海军。`HasSpotlight` 效果留给 [M10-12](../roadmap.md#m10-12) 的 `AlphaImage` 预设。 | 《单位属性 rules 词典 2024》：`HasSpotlight=`（TS 遗留，Ares 复原）；`artmd`/`rulesmd` `OreTwinkle` / `Tiberium` 12 级矿图；原生 `DrawPixelFXSparkles` | `src/render/pixel_fx_sparkles.rs`、`src/sim/ore_twinkle.rs`、`src/sim/world/spotlight.rs`、`src/render/building_light.rs`、`src/sim/building_art.rs` | [water_tests.rs](../../crates/engine-client/src/gpu/offscreen/water_tests.rs)、[skirmish-pack/visuals.ini#L14-L80](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini#L14-L80)、[fog_memory.rs](../../crates/engine-client/src/window/visuals/fog_memory.rs) |

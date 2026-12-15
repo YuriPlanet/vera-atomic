@@ -8,11 +8,13 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**
 
-**本地进展** · [M8 三阵营基础与战斗反馈](docs/reference/m8-acceptance.md) 正在分项验证。[D 批次](docs/reference/m8-acceptance.md#m8-d)已接入独立瞄准、蓄能协作、步兵姿态、三阵营工厂放行与开火暴露。世界画面专项与真人复测另验。 [M7 局内 HUD、操控与音频](docs/roadmap.md#m7-client) 已接入分格血条、事件轮巡、语音调度、快捷键编辑及实际收入提示。[自动化与待复测范围](docs/reference/m7-acceptance.md) · [现有基线总差异](docs/reference/vera-base-differences.md) · [三阵营科技树差异](docs/reference/vera-base-differences.md#tech-gaps) · [任务归属](docs/roadmap.md#gap-routing) · [旧编号对照](docs/roadmap.md#renumber)
+**本地进展** · [M8 本地自动化验收](docs/reference/m8-acceptance.md#m8-f)通过。十国可开局，[125 个原版登记项](docs/reference/m8-access.csv)中 78 项基础可用、6 项提供前置、41 项仅预览。三阵营经济、[战斗时序](docs/reference/m8-acceptance.md#m8-d)、[世界画面](docs/reference/m8-acceptance.md#m8-e)与[建筑操作](docs/reference/m8-acceptance.md#m8-e23-tools)已接入。真人复测和远端规模测试待验。
+
+[M7 局内 HUD、操控与音频](docs/roadmap.md#m7-client) 已接入分格血条、事件轮巡、语音调度、快捷键编辑及实际收入提示。[自动化与待复测范围](docs/reference/m7-acceptance.md) · [现有基线总差异](docs/reference/vera-base-differences.md) · [三阵营科技树差异](docs/reference/vera-base-differences.md#tech-gaps) · [任务归属](docs/roadmap.md#gap-routing) · [旧编号对照](docs/roadmap.md#renumber)
 
 [M6-6d 画面对照](docs/reference/skirmish-pack-visual-audit.md#m66d) 已修正命中动画、导弹线尾和爆炸淡出。碎片运动可独立配置，战术名称可复用生产按钮文字。离屏测试覆盖原版素材取帧、碎片落地、建筑损伤与变卖，真人验收留待集中复测。
 
-[M6-7c 战术反馈](docs/manual/06-visuals-audio-ui.md#tactical-feedback) 已接入本地明文遭遇战包。Shift 点空地追加移动，绿线显示剩余路径点，红线显示攻击目标。悬停可见单位一秒显示名称，编队号在血条左上方。待原版表现集中手测。
+[M6-7c 战术反馈](docs/manual/06-visuals-audio-ui.md#tactical-feedback) 已接入本地明文遭遇战包。Shift 点空地追加移动，绿线显示剩余路径点，红线显示攻击目标。悬停可见单位一秒显示名称，单位编队号在血条左上方，建筑编队号在立体选框左下方。待原版表现集中手测。
 
 [M6-6c 战斗与建筑动画](docs/reference/skirmish-pack-visual-audit.md#m66c) 已接入明文遭遇战包。蓝图落地后原建造厂播放吊臂动作，维修、变卖与战斗摧毁分别显示扳手、逆向收起与金属碎片。盟苏实机复测待完成。
 
@@ -28,7 +30,7 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 窗口客户端需要本机正版 YR 素材。从源码运行需要 Rust 工具链和 PowerShell 7。在仓库根目录执行以下命令，首次启动会构建 Release 客户端。
 
-[盟苏遭遇战包](crates/engine-client/scenarios/skirmish-pack/) 包含可编辑的单位、经济、建造、作战和表现配置。按[启动器设置](docs/reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)配置 CnCNet 后，将客户端与示例包同步到目标目录。
+[三阵营遭遇战包](crates/engine-client/scenarios/skirmish-pack/) 包含可编辑的单位、经济、建造、作战和表现配置。按[启动器设置](docs/reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)配置 CnCNet 后，将客户端与示例包同步到目标目录。
 
 ```powershell
 $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
