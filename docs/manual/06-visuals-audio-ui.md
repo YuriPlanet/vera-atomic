@@ -286,7 +286,9 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 - 零售场景 `[Retail]` 的 `DensityLevels=12` 将有数据的资源格按密度字节加一并限幅。缺失时使用包内初始量。资源视觉的 `Images` 用逗号列出平地图片，`SlopeImages` 按坡型 1–4 顺序等分为四组，其他坡型沿用平地组。组内按坐标乘积取模选图，图内按余量选择帧。
 - 在 `[AssetProfile:名称]` 用 `ResourcePalette` 指定本战区的资源色板，在 `[ResourceVisual:资源]` 写 `Palette={resourcePalette}` 引用它。`DepthMode=Ground` 将资源贴地绘制，不向深度缓冲写入，移动单位从上方经过时仍可见。
-- `[TerrainAnimation]` 的 `WaterCycleStart` 和 `WaterCycleEnd` 是包含端点的 `0..=255` 色板索引，`WaterCycleTicks` 是正整数，每一步以标称 15 Hz 的客户端时钟计数。省略该节时水面静止。只有带 Water TMP 索引的瓦片参与轮转，保持同一地形绘制批次。
+- `[TerrainAnimation]` 的 `WaterCycleStart` 和 `WaterCycleEnd` 是包含端点的 `0..=255` 色板索引，`WaterCycleTicks` 是正整数，每一步以标称 15 Hz 的客户端时钟计数。省略这三个键时不轮转。只有带 Water TMP 索引的瓦片参与轮转，保持同一地形绘制批次。
+- 同节的 `Shore.PeriodMs`（周期 1–65535 毫秒）、`Shore.Reach`（水侧宽度 1–255 个投影横向像素）和 `Shore.Gain`（峰值增亮 1–100%）成组提供，可与水色轮转分开启用。遭遇战包选用 `2000 / 10 / 28`。停用岸波时一起删去三个 `Shore.*` 键。两种效果都不用时省略整节。
+- 岸波是 Atomic 的可选表现。生成图集时，从本图过半数开阔水瓦片上出现的色位估计混合岸格的水侧。没有参考水面、没有有效的水陆交界或没有索引时保持静止。自制图若水陆共用同一色位，建议先离屏复核。
 - `[SmudgeVisual:名称]` 的 `Images` 按从浅到深列出 1 至 16 个 SHP 文件，每个文件使用第 0 帧。用 `Palette` 指定色板，`Anchor=x,y` 指定画布锚点，文件名可用 `{ext}` / `{theater}`。在 `[Visual:模板]` 用 `Smudge.Art=名称` 共享图库，用 `Smudge.Trigger` 与 `Smudge.Ticks` 指定事件与寿命，`Smudge.Width`、`Smudge.Height` 各取 `1..=8` 格；无可用图库时的纯色回退痕迹还可用 `Smudge.Radius`（`1..=125` leptons，默认 `36`）与 `Smudge.Color`（RGB 十六进制，默认 `282018`）。相同图库的同格后续事件推进阶段，最后一阶段封顶。未绑定或缺少所需素材时沿用纯色痕迹。
 - 遭遇战包实际编译原稿开启 `240..=246` 色位循环，并绑定 AP、HE、FlakTWH 弹体到达及建筑、载具销毁的 SHP 痕迹。局部贴地深度和迷雾仍按地图格处理。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 

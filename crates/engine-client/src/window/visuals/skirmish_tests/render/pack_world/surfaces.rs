@@ -105,17 +105,21 @@ fn retail_skirmish_surface_glints_and_density() {
     assert!(changed > 0);
 }
 
-#[test]
-#[ignore = "requires installed skirmish assets and a GPU adapter"]
-fn retail_skirmish_surface_coast() {
-    let mut w = World::map_view(
+fn coast_view() -> World {
+    World::map_view(
         "xmp03t4.map",
         "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
         "SMCV",
         "DeploySoviet",
         "NACNST",
         |_| {},
-    );
+    )
+}
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_skirmish_surface_coast() {
+    let mut w = coast_view();
     let recording = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
     w.camera.zoom = 1.;
     w.camera.center = shore(&w);
@@ -134,21 +138,8 @@ fn retail_skirmish_surface_coast() {
 
 #[test]
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
-fn retail_skirmish_optional_shore_wave() {
-    // Optional art direction on a stock mixed bank, not an inferred stock flag.
-    let mut w = World::map_view(
-        "xmp03t4.map",
-        "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
-        "SMCV",
-        "DeploySoviet",
-        "NACNST",
-        |ini| {
-            *ini = ini.replace(
-                "[TerrainAnimation]",
-                "[TerrainAnimation]\nShore.PeriodMs=2000\nShore.Reach=10\nShore.Gain=28",
-            );
-        },
-    );
+fn retail_skirmish_pack_shore_wave() {
+    let mut w = coast_view();
     let recording = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
     w.camera.center = shore(&w);
     w.camera.center[0] -= 220.;
@@ -160,6 +151,10 @@ fn retail_skirmish_optional_shore_wave() {
         if i % 5 == 0 && i <= 15 {
             let mut style = w.visuals.config().unwrap().terrain_animation().unwrap();
             let motion = style.shore.take().expect("compiled shore settings");
+            assert_eq!(
+                (motion.period_ms, motion.reach, motion.gain),
+                (2000, 10, 28)
+            );
             w.visuals.assets.as_mut().unwrap().0.terrain_animation = Some(style);
             let off = w.render_scene();
             style.shore = Some(motion);
