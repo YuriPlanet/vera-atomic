@@ -242,6 +242,28 @@ pub(in crate::window::visuals) fn append_scale_pips(geometry: &mut Geometry<'_>,
 mod tests {
     use super::*;
     #[test]
+    fn selected_health_strips_keep_their_anchor_across_camera_axes() {
+        let sprites = SpriteScene::default();
+        let mut geometry = Geometry::empty(&sprites);
+        append_scale_pips(&mut geometry, true);
+        assert_eq!(geometry.textures.len(), 20_000);
+        // Every strip starts at the same offset from its owner, including
+        // odd-sized art on the negative side of either screen axis.
+        for (i, strip) in geometry.textures.iter().enumerate() {
+            let [left, top, _, _] = strip.rect;
+            let first_width = strip.frame.width - 2 * 16;
+            assert_eq!(
+                left + (first_width / 2) as f32,
+                (i % 200) as f32 * 9. - 920.
+            );
+            assert_eq!(
+                top + (strip.frame.height / 2) as f32,
+                (i / 200) as f32 * 10. - 513.
+            );
+        }
+    }
+
+    #[test]
     fn twenty_thousand_selected_loads_batch_by_material() {
         let sprites = SpriteScene::default();
         let mut geometry = Geometry::empty(&sprites);

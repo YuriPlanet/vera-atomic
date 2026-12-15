@@ -577,6 +577,7 @@ impl VisualAssets {
                 y_sort: def.y_sort,
                 image,
                 palette: def.palette.to_ascii_lowercase(),
+                palette_style: def.palette_style.clone(),
                 hva: match &def.kind {
                     VisualKind::Shp => None,
                     VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),

@@ -22,7 +22,7 @@ fn edge(direction: [f32; 2]) -> Option<State> {
 fn resolve(
     kind: CursorKind,
     picked: bool,
-    tool: Option<TacticalAbility>,
+    tool: Option<(State, State)>,
     cast: Option<State>,
 ) -> State {
     match kind {
@@ -31,12 +31,7 @@ fn resolve(
         CursorKind::Move => State::Move,
         CursorKind::Gather if picked => State::Enter,
         CursorKind::Gather => State::Gather,
-        CursorKind::Blocked => match tool {
-            Some(TacticalAbility::Deploy) => State::NoDeploy,
-            Some(TacticalAbility::Repair) => State::NoRepair,
-            Some(TacticalAbility::Sell) => State::NoSell,
-            None => State::NoMove,
-        },
+        CursorKind::Blocked => tool.map_or(State::NoMove, |(_, denied)| denied),
         CursorKind::Attack => State::Attack,
         CursorKind::ForceAttack => State::ForceAttack,
         CursorKind::AttackMove => State::AttackMove,
@@ -44,8 +39,7 @@ fn resolve(
         CursorKind::Rally => State::Rally,
         CursorKind::Deploy => State::Deploy,
         CursorKind::NoDeploy => State::NoDeploy,
-        CursorKind::Repair => State::Repair,
-        CursorKind::Sell => State::Sell,
+        CursorKind::Tool => tool.map_or(State::Default, |(valid, _)| valid),
         CursorKind::Skill => cast.unwrap_or(State::Default),
     }
 }
@@ -107,7 +101,22 @@ impl crate::window::App {
         {
             None
         } else {
-            self.tactical_mode
+            self.tactical_mode.and_then(|mode| {
+                let TacticalAbility::PickSelf(name) = mode else {
+                    return None;
+                };
+                let (id, _) = self.sidebar.as_ref()?.tool(name)?;
+                let config = self.visuals.config()?;
+                Some((
+                    config.ability_cursor(id).unwrap_or(State::Default),
+                    config
+                        .cursors
+                        .denied
+                        .get(&id.0)
+                        .copied()
+                        .unwrap_or(State::NoMove),
+                ))
+            })
         };
         let state = resolve(kind, picked.is_some(), tool, cast);
         let configured = |s| {
@@ -202,7 +211,7 @@ mod tests {
                 resolve(
                     CursorKind::Skill,
                     true,
-                    Some(TacticalAbility::Sell),
+                    Some((State::Sell, State::NoSell)),
                     Some(cursor)
                 ),
                 cursor
@@ -217,7 +226,7 @@ mod tests {
             resolve(
                 CursorKind::Blocked,
                 true,
-                Some(TacticalAbility::Deploy),
+                Some((State::Deploy, State::NoDeploy)),
                 None
             ),
             State::NoDeploy

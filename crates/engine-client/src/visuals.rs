@@ -15,7 +15,7 @@ pub(crate) use config::animations::{
 #[cfg(feature = "window")]
 pub(crate) use config::beam::{BeamKind, BeamStyle};
 #[cfg(feature = "window")]
-pub(crate) use config::building::{Placement, Playback};
+pub(crate) use config::building::{Audience, Placement, Playback};
 #[cfg(feature = "window")]
 pub(crate) use config::emitter::ParticleMotion;
 #[cfg(feature = "window")]

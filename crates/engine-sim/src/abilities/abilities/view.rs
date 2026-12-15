@@ -4,6 +4,34 @@
 use super::*;
 
 impl Sim {
+    /// Check an active command, including queue limits and start conditions,
+    /// without spending simulation budget or emitting diagnostics.
+    pub fn observe_ability_admission(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        ability: AbilityId,
+        remaining: &mut usize,
+    ) -> Result<bool, crate::UiObservationError> {
+        use crate::UiObservationError;
+        let def = self
+            .rules
+            .abilities
+            .get(ability.0 as usize)
+            .ok_or(UiObservationError::InvalidReference)?;
+        if def.queue_manager.is_some() {
+            return self.observe_production_admission(observer, entity, ability, remaining);
+        }
+        let caster = self.ui_owned(observer, entity)?;
+        match self.manual_ability_check(observer, caster, ability, remaining) {
+            Ok(_) => Ok(true),
+            Err(AbilityDiagnosticKind::AdmissionWorkLimit) => {
+                Err(UiObservationError::BudgetExceeded)
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
     /// Observe one mounted ability without copying captured entity lists.
     pub fn observe_ability(
         &self,

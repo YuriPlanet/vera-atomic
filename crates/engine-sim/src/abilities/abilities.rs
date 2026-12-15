@@ -341,6 +341,86 @@ impl Sim {
             .is_some()
             && self.combined_modifier(caster, engine_schema::ModifierKind::AttackSpeed) == 0
     }
+    // Same test for the command and read-only clients. Only the caller owns the work budget.
+    fn manual_ability_check(
+        &self,
+        house: HouseId,
+        caster: SlotHandle,
+        ability: AbilityId,
+        remaining: &mut usize,
+    ) -> Result<Option<PayerAccount>, AbilityDiagnosticKind> {
+        use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
+        use AbilityDiagnosticKind as Denied;
+        if !self.is_spatial(caster) {
+            return Err(Denied::InvalidCaster);
+        }
+        let template = self.template_slot(caster).expect("live caster");
+        if !self.rules.templates()[template.0 as usize]
+            .abilities
+            .contains(&ability)
+        {
+            return Err(Denied::NotMounted);
+        }
+        let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
+            return Err(Denied::Unsupported);
+        };
+        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
+            return Err(Denied::Unsupported);
+        }
+        if !def.select_conditions.is_empty() && self.weapons.first_input_step(ability).is_none() {
+            return Err(Denied::InvalidTarget);
+        }
+        if self.targeted_ability_disabled(caster, ability)
+            || self.product_order_capacity(house, ability) == 0
+        {
+            return Err(Denied::Disabled);
+        }
+        if (def.search_area.is_some() && self.ability_in_flight(caster, ability))
+            || self.operation_store.casts.iter_caster(caster).any(|op| {
+                let record = self.operation_store.record(op);
+                record.queue.is_none()
+                    && !record.trigger.is_automatic()
+                    && record.ability == ability
+            })
+        {
+            return Err(Denied::Busy);
+        }
+        if self.ability_cooldown_due(caster, ability).is_some() {
+            return Err(Denied::Cooldown);
+        }
+        if self.abilities.exhausted {
+            return Err(Denied::IdExhausted);
+        }
+
+        let cost = def.cost();
+        let Some(payer) = self.resolve_operation_payer(caster, house, cost) else {
+            return Err(Denied::Unsupported);
+        };
+        let upfront_cost = OperationRecord::upfront_cost(def.payment);
+        let request = OperationAdmission {
+            ability,
+            event: Event {
+                bucket: None,
+                subject: SlotTarget::Entity(caster),
+                source: Some(caster),
+                caster_house: Some(house),
+                target: None,
+                target_cell: None,
+                depth: 0,
+                sequence_parent: None,
+            },
+            payment: upfront_cost.map(|cost| (payer, cost)),
+            payment_work: false,
+            order: AdmissionOrder::ConditionFirst,
+        };
+        match self.check_operation_admission(request, remaining) {
+            AdmissionResult::Allowed => Ok(payer),
+            AdmissionResult::ConditionDenied => Err(Denied::StartCondition),
+            AdmissionResult::WorkLimit => Err(Denied::AdmissionWorkLimit),
+            AdmissionResult::InsufficientFunds => Err(Denied::InsufficientFunds),
+        }
+    }
+
     pub(crate) fn request_active_ability(
         &mut self,
         house: HouseId,
@@ -359,86 +439,19 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return None;
         }
-        if !self.is_spatial(caster) {
-            self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
-            return None;
-        }
-        let template = self.template_slot(caster).expect("live caster");
-        if !self.rules.templates()[template.0 as usize]
-            .abilities
-            .contains(&ability)
-        {
-            self.abilities.reject(AbilityDiagnosticKind::NotMounted);
-            return None;
-        }
-        let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
-            self.abilities.reject(AbilityDiagnosticKind::Unsupported);
-            return None;
+        let mut remaining = self.operation_store.admission_work[house.0 as usize];
+        let check = self.manual_ability_check(house, caster, ability, &mut remaining);
+        self.operation_store.admission_work[house.0 as usize] = remaining;
+        let payer = match check {
+            Ok(payer) => payer,
+            Err(reason) => {
+                self.abilities.reject(reason);
+                return None;
+            }
         };
-        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
-            self.abilities.reject(AbilityDiagnosticKind::Unsupported);
-            return None;
-        }
-        if !def.select_conditions.is_empty() && self.weapons.first_input_step(ability).is_none() {
-            self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-            return None;
-        }
-        if self.targeted_ability_disabled(caster, ability)
-            || self.product_order_capacity(house, ability) == 0
-        {
-            self.abilities.reject(AbilityDiagnosticKind::Disabled);
-            return None;
-        }
-        if (def.search_area.is_some() && self.ability_in_flight(caster, ability))
-            || self.operation_store.casts.iter_caster(caster).any(|op| {
-                let record = self.operation_store.record(op);
-                record.queue.is_none()
-                    && !record.trigger.is_automatic()
-                    && record.ability == ability
-            })
-        {
-            self.abilities.reject(AbilityDiagnosticKind::Busy);
-            return None;
-        }
-        if self.ability_cooldown_due(caster, ability).is_some() {
-            self.abilities.reject(AbilityDiagnosticKind::Cooldown);
-            return None;
-        }
-        if self.abilities.exhausted {
-            self.abilities.reject(AbilityDiagnosticKind::IdExhausted);
-            return None;
-        }
+        let def = &self.rules.abilities[ability.0 as usize];
         let duration = def.charge_time.unwrap_or(0) as u64;
-        let cost = def.cost();
-        let Some(payer) = self.resolve_operation_payer(caster, house, cost) else {
-            self.abilities.reject(AbilityDiagnosticKind::Unsupported);
-            return None;
-        };
         let upfront_cost = OperationRecord::upfront_cost(def.payment);
-        match self.check_request_admission(
-            house,
-            caster,
-            ability,
-            None,
-            upfront_cost.map(|cost| (payer, cost)),
-            crate::operations::AdmissionOrder::ConditionFirst,
-        ) {
-            crate::operations::AdmissionResult::Allowed => {}
-            crate::operations::AdmissionResult::ConditionDenied => {
-                self.abilities.reject(AbilityDiagnosticKind::StartCondition);
-                return None;
-            }
-            crate::operations::AdmissionResult::WorkLimit => {
-                self.abilities
-                    .reject(AbilityDiagnosticKind::AdmissionWorkLimit);
-                return None;
-            }
-            crate::operations::AdmissionResult::InsufficientFunds => {
-                self.abilities
-                    .reject(AbilityDiagnosticKind::InsufficientFunds);
-                return None;
-            }
-        }
         let rate = self.ability_charge_rate(caster, ability);
         let operation = self.create_operation(
             ability,

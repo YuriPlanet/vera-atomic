@@ -111,13 +111,60 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             assert_eq!(visual.palette, palette);
             assert!(!visual.writes_depth);
         }
-        assert_eq!(config.cursors.clips.len(), 40);
+        let clips = &config.cursors;
+        let ability_clip = |name: &str| {
+            let id = compiled.symbols.ability(name).unwrap();
+            &clips.clips[&config.ability_cursor(id).unwrap()]
+        };
+        for (name, start) in [("RepairBuilding", 170), ("EngineerRepair", 150)] {
+            let clip = ability_clip(name);
+            assert_eq!((clip.start, clip.frames), (start, 20));
+            assert_eq!(
+                [0, 63, 64, 1279, 1280].map(|ms| clip.frame(std::time::Duration::from_millis(ms))),
+                [start, start, start + 1, start + 19, start]
+            );
+        }
+        let repair = compiled.symbols.ability("RepairBuilding").unwrap().0;
+        assert_eq!(clips.clips[&clips.denied[&repair]].start, 190);
+        let power = compiled.symbols.ability("TogglePower").unwrap();
+        let on = ability_clip("TogglePower");
+        assert_eq!((on.start, on.frames), (339, 1));
+        assert_eq!(clips.clips[&clips.denied[&power.0]].start, 384);
+        assert_eq!(clips.clips.len(), 43);
+        for (i, def) in compiled.rules.templates().iter().enumerate() {
+            let marker = config
+                .layers(i as u32)
+                .iter()
+                .find(|l| l.name == "PowerIcon");
+            assert_eq!(
+                marker.is_some(),
+                def.abilities.contains(&power),
+                "template {i}"
+            );
+            if let Some(marker) = marker {
+                assert_eq!(
+                    marker.state.audience,
+                    crate::visuals::config::building::Audience::Owner
+                );
+                assert_eq!(marker.visual.idle.frames, 7);
+                assert!(!marker.pickable);
+            }
+        }
         assert_eq!(
             config.ability_cursor(compiled.symbols.ability("CaptureBuilding").unwrap()),
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 2);
-        assert_eq!(config.insignia.pips.len(), 6);
+        assert_eq!(config.insignia.pips.len(), 7);
+        for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
+            assert!(
+                config
+                    .insignia
+                    .pips
+                    .contains_key(&compiled.symbols.template(unit).unwrap().0),
+                "{unit}"
+            );
+        }
         for name in ["SHAD", "BFRT"] {
             let pip = &config.insignia.pips[&compiled.symbols.template(name).unwrap().0];
             assert_eq!((pip.empty, pip.slots), (Some(0), 5));
@@ -155,7 +202,11 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 let first = layers.iter().find(|l| l.name == "Fires_0_0").unwrap();
                 assert_eq!(first.visual.anchor, [45, 56]);
             }
-            assert!(icon.state.allies_only && !icon.pickable);
+            assert_eq!(
+                icon.state.audience,
+                crate::visuals::config::building::Audience::Allies
+            );
+            assert!(!icon.pickable);
             assert_eq!(
                 layers.iter().any(|l| l.state.variant.is_some()),
                 name != "GAPILL"

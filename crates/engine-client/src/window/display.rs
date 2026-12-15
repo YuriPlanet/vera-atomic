@@ -171,6 +171,11 @@ impl App {
                     .sidebar
                     .as_ref()
                     .map_or(fallback, |sidebar| sidebar.text(key, fallback));
+                if let Some(crate::sidebar::TacticalAbility::PickSelf(name)) = self.tactical_mode
+                    && let Some((_, label)) = self.sidebar.as_ref().and_then(|s| s.tool(name))
+                {
+                    return format!(" | {label} · {text}");
+                }
                 format!(" | {text}")
             });
         format!(
@@ -216,17 +221,8 @@ impl App {
         if self.canvas_cast.active() {
             return Some(("UI:SKILLHINT", "Skill in progress"));
         }
-        if let Some(mode) = self.tactical_mode {
-            return match mode {
-                crate::sidebar::TacticalAbility::Repair => Some((
-                    "UI:REPAIRHINT",
-                    "Repair: click an owned entity, Esc cancels",
-                )),
-                crate::sidebar::TacticalAbility::Sell => {
-                    Some(("UI:SELLHINT", "Sell: click an owned entity, Esc cancels"))
-                }
-                crate::sidebar::TacticalAbility::Deploy => None,
-            };
+        if self.tactical_mode.is_some() {
+            return Some(("UI:PICKSELFHINT", "Click a controlled object, Esc cancels"));
         }
         None
     }
@@ -239,6 +235,7 @@ impl App {
             patrol_points: self.patrol.as_ref().map(Vec::len),
             order_rejected: self.order_rejected,
             sidebar_hint: self.sidebar_hint().map_or("", |(key, _)| key),
+            tactical_tool: self.tactical_mode,
             target_mode: self.target_mode,
             outcome: self.session.host.sim().house_outcome(LOCAL_HOUSE),
         }

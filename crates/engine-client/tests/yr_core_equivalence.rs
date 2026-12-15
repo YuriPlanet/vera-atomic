@@ -241,6 +241,9 @@ fn exercise(inputs: [Compilation; 3]) {
         sims: inputs.map(new_match),
         frame: 0,
     };
+    // Exercise observation only on the mounted input. Its hash must still
+    // match the other two inputs on every tick, including the power switch.
+    m.sims[1].set_presentation_enabled(true);
     m.check();
     let a = HouseId(0);
     let b = HouseId(1);
@@ -426,6 +429,22 @@ fn exercise(inputs: [Compilation; 3]) {
     m.until(1300);
     assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100 + 40 * 50);
     assert_eq!(cargo(&m, war, "WarGem"), 0);
+    // Keep the 1,300-frame economic sequence intact. Only the direct
+    // runtime input previews the command before all three submit it.
+    let barracks = find(&m, "GAPILE");
+    let toggle = symbols.ability("TogglePower").unwrap();
+    let load = cargo(&m, barracks, "PowerUse");
+    assert!(load > 0);
+    let demand = balance(&m, a, "PowerDemand");
+    for expected in [demand - load, demand] {
+        assert_eq!(
+            m.sims[2].observe_ability_admission(a, barracks, toggle, &mut 4096),
+            Ok(true)
+        );
+        m.check();
+        m.step(&[cast(a, barracks, "TogglePower")]);
+        assert_eq!(balance(&m, a, "PowerDemand"), expected);
+    }
     println!(
         "yr-core: {} matching frames, final={:016x}",
         m.frame,

@@ -106,6 +106,7 @@ pub(super) fn compile(
         discovery: None,
         voxel_parts: Default::default(),
         palette,
+        palette_style: Default::default(),
         optional: false,
         pickable: false,
         pick_through: true,

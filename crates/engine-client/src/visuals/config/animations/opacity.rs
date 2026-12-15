@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Finite alpha changes use the sampled clip frame, including reverse and loops.
-use super::{Clip, IniError, error};
+use super::{IniError, error};
 use crate::ini::Fields;
 
 pub(super) type Stops = Box<[(u32, u8)]>;
@@ -39,12 +39,14 @@ pub(super) fn parse(
     Ok(stops.into_boxed_slice())
 }
 
-impl Clip {
+#[cfg(feature = "window")]
+impl super::Clip {
     pub(crate) fn opacity_at(&self, stage: u64) -> f32 {
         sample(self.opacity, &self.opacity_at, stage)
     }
 }
 
+#[cfg(any(feature = "window", test))]
 fn sample(base: u8, stops: &[(u32, u8)], stage: u64) -> f32 {
     let alpha = stops
         .iter()

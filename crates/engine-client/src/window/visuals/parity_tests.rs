@@ -151,10 +151,11 @@ fn retail_ifv_burst_origin_and_trail() {
         if f.frame == 3 {
             let vertices = &geo.vertices;
             assert_eq!(vertices.len(), 6);
-            assert_eq!(
-                vertices[0].color,
-                [216. / 255., 216. / 255., 1., 239. / 255.]
-            );
+            // Two samples one tick apart. A fresh tip has strength 239,
+            // the previous sample has faded one extra step.
+            for (v, alpha) in vertices.iter().zip([223., 223., 239., 223., 239., 239.]) {
+                assert_eq!(v.color, [216. / 255., 216. / 255., 1., alpha / 255.]);
+            }
             let round = f
                 .entities
                 .iter()
@@ -177,7 +178,9 @@ fn retail_ifv_burst_origin_and_trail() {
             }
         }
         if f.frame == 28 {
-            assert_eq!(geo.vertices[0].color[3], 15. / 255.);
+            assert_eq!(geo.vertices.len(), 6);
+            assert_eq!(geo.vertices[0].color[3], 0.);
+            assert_eq!(geo.vertices[2].color[3], 15. / 255.);
         }
         if f.frame >= 29 {
             assert!(geo.vertices.is_empty());
@@ -261,7 +264,17 @@ fn retail_plant_status_sale_and_debris() {
         view.update_with_terrain(&f, &[], &[], None, Some(&host))
             .unwrap();
         let parts = &view.sprites.instances;
-        assert_eq!(parts.len(), if hp <= 50 { 6 } else { 4 });
+        // Body and animated turbine each supply a real, non-pickable
+        // shadow. Crossing half health adds two fires, never a third shadow.
+        assert_eq!(parts.len(), if hp <= 50 { 7 } else { 5 });
+        let shadows = parts.iter().filter(|part| {
+            let pixels = part.frame.rgba().as_chunks::<4>().0;
+            part.pick_through
+                && !part.pickable
+                && pixels.iter().any(|p| p[3] != 0)
+                && pixels.iter().all(|p| p[3] == 0 || p[..3] == [0; 3])
+        });
+        assert_eq!(shadows.count(), 2, "power plant hp={hp}, tick {i}");
         let (cfg, assets) = view.assets.as_mut().unwrap();
         let icon = cfg
             .layers(template)
@@ -300,7 +313,7 @@ fn retail_plant_status_sale_and_debris() {
     .unwrap();
     view.update_with_terrain(&f, &[], &[], None, Some(&host))
         .unwrap();
-    assert_eq!(view.sprites.instances.len(), 3);
+    assert_eq!(view.sprites.instances.len(), 4);
     let mut cue = Cue {
         frame: f.frame + 1,
         sequence: 1,

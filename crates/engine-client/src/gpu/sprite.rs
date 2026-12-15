@@ -48,7 +48,10 @@ struct InstanceInput {
     let p = (position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
     o.uv = select(vec2<f32>(0.0), vec2<f32>(1.0), corner);
-    o.depth = v.depth_opacity.x; o.opacity = v.depth_opacity.y; o.tint = v.tint; o.lighting = v.lighting;
+    o.depth = v.depth_opacity.x;
+    o.opacity = clamp(v.depth_opacity.y, 0.0, 1.0);
+    o.tint = clamp(v.tint, vec3<f32>(0.0), vec3<f32>(1.0));
+    o.lighting = clamp(v.lighting, vec4<f32>(0.0), vec4<f32>(2.0));
     let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
     let dy = (position.y - v.anchor.y) / __HALF_HEIGHT__;
     o.fog_pos = v.fog.xy + vec2<f32>(dx + dy, dy - dx) * 0.5;
@@ -138,8 +141,7 @@ struct Prepared {
     material: usize,
     transparent: bool,
     writes_depth: bool,
-    terrain_darken: bool,
-    band: crate::sprite::DisplayBand,
+    layer: u16,
     order: f32,
 }
 
@@ -480,8 +482,18 @@ impl Sprites {
                 material: key,
                 transparent,
                 writes_depth: writes,
-                terrain_darken: item.frame.terrain_darken(),
-                band: item.band,
+                // Terrain decals precede depth writers, then painters. Compute
+                // this prefix once per sprite, not once per sort comparison.
+                layer: u16::from_be_bytes([
+                    if item.frame.terrain_darken() {
+                        0
+                    } else if writes {
+                        1
+                    } else {
+                        2
+                    },
+                    item.band as u8,
+                ]),
                 order: sort_key,
             });
         }
@@ -490,12 +502,10 @@ impl Sprites {
         }
         // Original index makes this a total order, including equal-depth attachments.
         self.prepared.sort_unstable_by(|a, b| {
-            b.terrain_darken
-                .cmp(&a.terrain_darken)
-                .then(b.writes_depth.cmp(&a.writes_depth))
-                .then(a.band.cmp(&b.band))
+            a.layer
+                .cmp(&b.layer)
                 .then_with(|| a.order.total_cmp(&b.order))
-                .then(a.index.cmp(&b.index))
+                .then_with(|| a.index.cmp(&b.index))
         });
         for &Prepared {
             index,
@@ -525,10 +535,14 @@ impl Sprites {
                     mode.at(item.position)
                         + item.depth_offset
                         + item.band as u8 as f32 * depth_stride,
-                    item.opacity.clamp(0.0, 1.0),
+                    item.opacity,
                 ],
-                tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
-                lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
+                tint: if item.frame.unlit { [1.; 3] } else { item.tint },
+                lighting: if item.frame.unlit {
+                    [1.; 4]
+                } else {
+                    item.lighting
+                },
                 vertical: if item.frame.projected_shadow() {
                     [0., position[1], -1.]
                 } else {

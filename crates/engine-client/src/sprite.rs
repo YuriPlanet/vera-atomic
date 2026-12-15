@@ -48,6 +48,8 @@ pub struct SpriteFrame {
     sort_adjust: i32,
     vertical_depth: bool,
     writes_depth: bool,
+    /// Keep semantic palette colours independent of world and owner tint.
+    pub(crate) unlit: bool,
     pub width: u32,
     pub height: u32,
     /// Image origin in pixels relative to the projected entity anchor.
@@ -87,6 +89,7 @@ impl SpriteFrame {
             sort_adjust: 0,
             vertical_depth: false,
             writes_depth: true,
+            unlit: false,
             width,
             height,
             offset_x,

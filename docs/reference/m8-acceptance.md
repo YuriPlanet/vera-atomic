@@ -118,6 +118,17 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 - 选中反馈只读核对 `src/app/presentation/{ui_overlays,selection_brackets}.rs`、`src/app/presentation/render/{build_instances,draw_plan_lowering}.rs`、`src/rules/ruleset/lookup.rs`、`src/render/bit_font.rs` 和 `tools/procedural_drawing_oracle/{control_group_status,unit_health,building_brackets}.json`。原生尺寸下车辆血条边框 36×4，步兵 18×4，仅选中时绘制。以车辆中心 (80,80) 的对照记录核验编队 0，左上角 (63,56)，11×13 内 78 黄、65 黑，逐点掩码一致。高倍缩放统一放大血条、编队号、军衔及载荷，舍弃参考程序单独固定血条尺寸的分歧。
 - `retail_skirmish_unit_group_rank_and_cargo` 在《The Alamo》实测 1×、1.5×、2× 悬停和选中、重装大兵两形态与狂兽人的上移、矿货与载员行、两种战机弹药。立体选框按占地和 ART 高度投影，后侧 10 段测深，前侧 11 段叠绘。建造厂、电厂与两座不同遮挡条件的线圈验证屋顶、地基和左下角编队标签。
 
+<a id="m8-e23-tools"></a>
+
+### E23 · 维修、出售与单建筑供电
+
+- 只读核对 VERA `src/app/input/{power_mode,hotkeys,commands,cursor}.rs`、`src/render/{cursor_atlas,selection_overlay}.rs`、`src/app/presentation/ui_overlays.rs`、`src/app/presentation/render/object_extras.rs`、`src/rules/object_type/queries.rs`、`src/sim/building_power.rs`、`src/sim/world/world_orders.rs`、`src/sim/production/{factory_lifecycle,can_build}.rs`、`src/sim/docking/{building_dock,airfield_reload}.rs`，以及词典、`rulesmd.ini` 和 Ares 3.0p1 的 `new/buildings/togglepower`、`MouseCursors`。
+- [实战工具](../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini) 共用 `PickSelf`。被点中的对象发起已有主动技能，按钮、热键、指针与点击共享规则准入。只读预检和命令提交共用判断，点击不改变费用或结算时机。工程师仍按目标技能执行。
+- 单栋供电在原版默认关闭。实战包主动绑定 `B`，不增设侧栏按钮。按耗电或需电且允许关电的规则挂载 23 个模板，含两种地图入口。控制单栋用电、工厂推进、武器与支援、雷达、控制中心及区域重盖。维修与出售仍可用。飞机补弹沿用所属方供电条件，不额外推导机场断电会清空停机位。
+- [纯 INI 回归](../../crates/engine-client/src/app/skirmish/yr_sandbox_behavior/skirmish_pack_tests/switch.rs) 覆盖准入、停产与恢复、拒绝新订单、雷达并存、解除支援、战损、变卖和易主。自定义热键、拒绝图案和观察权限分别有负例。盟友只能看到扳手，不能从位置偏移推断手动断电。 [三路规则回归](../../crates/engine-client/tests/yr_core_equivalence.rs)保留原先 1,300 帧经济场景，再执行切断和恢复供电。仅挂载预设的一路开启表现采集，仅运行包一路预检，两处均不影响逐帧状态哈希。
+- [零售离屏回归](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/tools.rs) 核对按钮 170–189、工程师 150–169，每帧 64 ms，禁止维修 190。供电开关使用静态 339 和 384。扳手与断电图标各 7 帧，单独出现居中，同时出现时偏移 (−7,−7) 和 (18,18)。15 TPS 连续 60 帧核对雷达、位置、断电红圈及恢复。 另在同一对局逐帧比较建筑主人和盟友。前 8 帧仅主人可见断电标，恢复后 8 帧两个视角的截图逐像素相同。盟友看到的单个扳手始终居中。
+- VERA 与 Ares 为两种图标共用 `mousepal.pal`。实查 `poweroff.shp` 的 53 号索引在 YR 色板解为灰蓝色。按图像中禁用圈、闪电的索引区间单独配色，保留红圈与金色至灰蓝的脉冲。状态图标不叠加地图光照或建筑染色，常规附层保留原行为。此项是可读性修正。真人手测待统一执行。
+
 ## 前序基线验收
 
 本地 `pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont` 退出码为 0。GPU 54 项、字体 1 项、零售 40 项（38 + 1 + 1）通过。依赖隔离、许可、格式、Clippy、锁定依赖全仓测试均通过，包括 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`、`fog_targets` 的 8 个用例、`exit_delay_is_owned_by_one_completed_order_through_hold_block_and_cancel`、步兵连续受击与恢复测试。客户端库 806 项常规测试通过。独立运行 Release 客户端及无头构建通过。静态表负例验证费用与工时不符、缺项、重复、音效引用缺失、失效从属对象与多义大小写引用均拒绝。

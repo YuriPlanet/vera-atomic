@@ -365,7 +365,7 @@ When.HealthAtMost=25
 Kind=SHP
 Image=practice.shp
 Palette=practice.pal
-When.Allied=yes
+When.Audience=Allies
 Idle.Frames=7
 Idle.CycleByRate=4,4,5,7,9,28
 "#,
@@ -398,4 +398,83 @@ Idle.CycleByRate=4,4,5,7,9,28
     p.observer = Some(e.house + 1);
     slots.observe_cues(Some(&cfg), &p, &[]);
     assert!(slots.select(layers, &e, None, 7, None, None).poses[icon].is_none());
+}
+
+#[test]
+fn paired_status_icons_use_only_the_observers_visible_members() {
+    use crate::session::SessionHost;
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_sim::HouseSetup;
+    let rules = compile_ini("rules", "[Entity:B]").unwrap();
+    let art = "Kind=SHP\nImage=practice.shp\nPalette=practice.pal";
+    let text = format!(
+        "[Visual:B]\n{art}\n[Layer:B:Friends]\n{art}\nWhen.Audience=Allies\nPairOffset=Marks,-5,-5\n[Layer:B:Private]\n{art}\nWhen.Audience=Owner\nPairOffset=Marks,10,10\n"
+    );
+    let parse = |s: &str| VisualConfig::compile("v", s, &rules.rules, &rules.symbols);
+    let cfg = parse(&text).unwrap();
+    for bad in [
+        "When.Audience=Other",
+        "PairOffset=Marks,2",
+        "PairOffset=,2,2",
+        "PairOffset=Marks,1025,0",
+    ] {
+        assert!(
+            parse(&text.replace("PairOffset=Marks,10,10", bad)).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(parse(&text.replace("When.Audience=Owner", "When.Audience=Enemy")).is_err());
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            ramp: 0,
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let host = SessionHost::new(
+        map,
+        rules,
+        [0, 0, 2]
+            .into_iter()
+            .map(|alliance| HouseSetup { side: 0, alliance })
+            .collect(),
+        vec![],
+    )
+    .unwrap();
+    let e = entity(1, 0, 0, 0);
+    let layers = cfg.layers(0);
+    let mut slots = Slots::default();
+    for (time, (observer, expected)) in [(Some(0), 2), (Some(1), 1), (Some(2), 0), (None, 2)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut p = packet(time as u64, &[e]);
+        p.observer = observer;
+        slots.begin();
+        slots.observe_cues(Some(&cfg), &p, &[]);
+        let selection = slots.select(layers, &e, Some(&host), time as u64, None, None);
+        slots.finish();
+        assert_eq!(selection.poses.iter().flatten().count(), expected);
+        for (i, layer) in layers.iter().enumerate() {
+            if selection.poses[i].is_none() {
+                continue;
+            }
+            let [x, y, z] = selection.origin(layers, i, [0.; 3]);
+            let off = if expected == 1 {
+                assert_eq!(layer.name, "Friends");
+                0.
+            } else if layer.name == "Private" {
+                10.
+            } else {
+                -5.
+            };
+            for value in crate::project(x, y, z) {
+                assert!((value - off).abs() < 0.001);
+            }
+        }
+    }
 }

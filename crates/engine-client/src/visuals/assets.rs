@@ -87,6 +87,7 @@ struct MaterialKey {
     y_sort: i32,
     image: String,
     palette: String,
+    palette_style: super::config::palette::PaletteStyle,
     hva: Option<String>,
     vpl: Option<String>,
     anchor: [i32; 2],

@@ -65,6 +65,7 @@ struct TitleState {
     patrol_points: Option<usize>,
     order_rejected: bool,
     sidebar_hint: &'static str,
+    tactical_tool: Option<crate::sidebar::TacticalAbility>,
     target_mode: Option<TargetMode>,
     outcome: Option<engine_sim::HouseOutcome>,
 }

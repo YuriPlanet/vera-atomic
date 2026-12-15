@@ -251,39 +251,11 @@ impl WindowSidebar {
                 let Some(caster) = EntityId::from_wire(caster.0) else {
                     return Vec::new();
                 };
-                let mounted = host.sim().owner(caster) == Some(LOCAL_HOUSE)
-                    && host.sim().position(caster).is_some()
-                    && host
-                        .sim()
-                        .template(caster)
-                        .and_then(|id| host.rules().templates().get(id.0 as usize))
-                        .is_some_and(|def| def.abilities.contains(&requested));
-                let valid = host
-                    .rules()
-                    .abilities
-                    .get(requested.0 as usize)
-                    .is_some_and(|def| {
-                        if def.queue_manager.is_some() {
-                            host.sim()
-                                .observe_production_admission(
-                                    LOCAL_HOUSE,
-                                    caster,
-                                    requested,
-                                    &mut budget,
-                                )
-                                .unwrap_or(false)
-                        } else {
-                            host.sim()
-                                .observe_ability(LOCAL_HOUSE, caster, requested)
-                                .is_ok_and(|view| {
-                                    view.phase == UiAbilityPhase::Idle
-                                        && view.upfront_affordable
-                                        && !view.busy
-                                        && !view.suspended
-                                })
-                        }
-                    });
-                if mounted && valid {
+                if host
+                    .sim()
+                    .observe_ability_admission(LOCAL_HOUSE, caster, requested, &mut budget)
+                    .unwrap_or(false)
+                {
                     self.ability_request(host, caster, requested)
                 } else {
                     None
@@ -394,18 +366,8 @@ impl WindowSidebar {
                 if let Some(ability) = ability {
                     let valid = host
                         .sim()
-                        .template(entity)
-                        .and_then(|id| host.rules().templates().get(id.0 as usize))
-                        .is_some_and(|def| def.abilities.contains(&ability))
-                        && host
-                            .sim()
-                            .observe_ability(LOCAL_HOUSE, entity, ability)
-                            .is_ok_and(|view| {
-                                view.phase == UiAbilityPhase::Idle
-                                    && view.upfront_affordable
-                                    && !view.busy
-                                    && !view.suspended
-                            });
+                        .observe_ability_admission(LOCAL_HOUSE, entity, ability, &mut budget)
+                        .unwrap_or(false);
                     if !valid {
                         return Vec::new();
                     }

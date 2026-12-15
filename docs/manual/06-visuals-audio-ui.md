@@ -239,7 +239,8 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - [共享动画与附层](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 中，`LoopStart` 含起帧，`LoopEnd` 不含终帧，缺省覆盖整段。`LoopCount` 是总遍数（1–256）。前导和收尾各播一次。`Playback=Reverse` 反向选取帧。主 SHP 的 `DeathWarhead.<弹头>=Animation(<片段>)` 把对应死亡交给独立动画池，跳过原序列和同次销毁的其他动画绑定。单独的 `AnimationBinding` 只按弹头筛选时可与原序列叠加。引用弹头和技能须公开给剥离绑定包。
 - [八向奔跑夹具](../../crates/engine-client/src/window/visuals/animation_pool/tests/burn.ini) 的 `RunFrames` 表示每方向帧数，`RunTicks` 为每帧驻留时长，`RunSpeed` 是每逻辑帧 leptons，`RunDuration` 后停在末位置，从 `TailStart` 起播放收尾。奔跑与循环重复、逆播互斥。
 - `[LayerSet:模板:组名]` 的 `Presets` 是逗号分隔的 Layer 预设。每个预设须声明自己的图像锚点。`Points` 用竖线分隔各组 x,y 屏幕像素偏移，向右、向下为正。按句柄选初始图，后续点轮换并错开相位。用 `When.HealthAtMost` 和 `When.HealthAbove` 划分闭上界与开下界。同一模板最多 64 个图层，展开的候选也计入。
-- `When.Allied=yes` 限制玩家视图中的友方附层。`Idle.CycleByRate` 按 10、12、15、20、30、60 TPS 填六个至少为 2 的完整循环时长，首尾均能取到。与每图驻留的 `Idle.TicksByRate` 互斥。
+- `When.Audience=Owner|Allies|All` 限制可见对象的附层，分别表示本方、含盟友和所有人，默认 `All`。全局观察视图可见。`PairOffset=组名,x,y` 仅在同组另一个附层也通过条件与可见性检查时生效，按投影像素偏移，每轴 −1024 至 1024。`Idle.CycleByRate` 按 10、12、15、20、30、60 TPS 填六个至少为 2 的完整循环时长，首尾均能取到。与每图驻留的 `Idle.TicksByRate` 互斥。
+- SHP 主体和附层可用 `Unlit=yes` 保留标记颜色，不受地图光照和状态调色影响，仍遵守深度、可见性和透明度。`PaletteRamp.i=RRGGBB` 覆写单个色号，`PaletteRamp.i..j=RRGGBB,RRGGBB` 在闭区间内逐通道线性插值。区间满足 1 ≤ i < j ≤ 255，不能交叠，0 永远透明。使用 `Remap=House` 时保留 16–31。实战包的 `YRPowerIcon` 只调整自身色阶，不改共享色板。
 - `ReverseOnAbility` 在使用固定节拍的 SHP 主体替换层上指定退出技能。直接销毁命中时，按最后可见姿态反向播放这一层，保留阵营色和影帧。单位已从仿真移除，片段不可拾取，不会延迟退款。
 - `ReverseOnAbility` 只选退出画面。`visuals.ini` 的 `[DeathEffects]`、`[TacticalFeedback]` 和 `audio.ini` 的 `[Audio]` 可分别设置 `IgnoreDestroyedBy`，填逗号分隔的技能名，依次控制普通战损特效、战术损失提示和销毁音效。省略时接收所有销毁事件。没有来源技能的战损始终通过。名称未知、重复或留空均报错。实战包三处都排除 `SellBuilding`，删掉逆播层也不会误报战损。
 
@@ -391,7 +392,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `[Pips:模板]` | `Image`、`Palette` 同上，`Offset` 从实体投影中心量到首格中心。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0，填 `None` 时跳过空格。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。默认只展示本方选中单位。`ShowOnHover=yes` 允许悬停，`IncludeAllies=yes` 包含可见盟友，敌方载荷始终隐藏。 |
 | `[RallyLine]` | `Color=House` 或十六进制 RGB，另有 `FallbackColor` 和 `OutlineColor`。`DashLength`、`GapLength`、`LineWidth`、`OutlineWidth`、`FlagHeight`、`FlagWidth`、`PoleWidth` 使用投影像素，`PhaseStep` 控制每逻辑帧的相位步长。只有选中的本方工厂显示，起终点须可见。优先读取已设置的集结点，缺省时使用明确执行出厂集结的队列共有的 `RallyOffset`。 |
 
-状态名支持 `Default`、`Select`、`Move`、`NoMove`、`Attack`、`ForceAttack`、`AttackMove`、`Guard`、`Deploy`、`NoDeploy`、`Enter`、`Capture`、`Repair`、`NoRepair`、`Sell`、`NoSell`、`Gather`、`Rally` 和 `ScrollN` 起顺时针八方向。滚屏使用 `hotkeys.ini` 的 `EdgeScroll`。可选 `Abilities` 以逗号分隔已公开的技能名，在已有施法选目标阶段切换图案。每个技能只能绑定一个光标。图案本身不会创建命令。用名字引用的规则符号需设 `@PublicBinding=yes`。
+状态名支持 `Default`、`Select`、`Move`、`NoMove`、`Attack`、`ForceAttack`、`AttackMove`、`Guard`、`Deploy`、`NoDeploy`、`Enter`、`Capture`、`Repair`、`NoRepair`、`Sell`、`NoSell`、`Gather`、`Rally` 和 `ScrollN` 起顺时针八方向。滚屏使用 `hotkeys.ini` 的 `EdgeScroll`。`Abilities` 和 `DeniedAbilities` 分别声明可执行图案和点选工具不可执行时的图案，两者都用逗号分隔技能名。每个技能每种结果只允许一个绑定。`[Cursor:Ability.标识]` 为自定义片段，至少绑定一项技能。工程师修复用独立片段，和工具栏的修理按钮分开。图案本身不会创建命令。用名字引用的规则符号需设 `@PublicBinding=yes`。
 
 <a id="tactical-feedback"></a>
 ### 指令、编队、名称与战术消息

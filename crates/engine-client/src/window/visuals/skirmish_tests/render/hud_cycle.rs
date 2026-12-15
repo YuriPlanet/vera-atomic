@@ -154,8 +154,11 @@ impl Review<'_> {
         let idle = self.draw(OFF, None);
         let normal = self.pixels(gpu, &idle, "idle");
         for (tool, suffix) in [
-            (TacticalAbility::Repair, "RepairBtn"),
-            (TacticalAbility::Sell, "SellBtn"),
+            (
+                TacticalAbility::pick("RepairBuilding").unwrap(),
+                "RepairBtn",
+            ),
+            (TacticalAbility::pick("SellBuilding").unwrap(), "SellBtn"),
         ] {
             let drawn = self.draw(OFF, Some(tool));
             let active = self.pixels(gpu, &drawn, suffix);

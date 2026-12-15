@@ -62,6 +62,7 @@ impl HitPattern {
         })
     }
 
+    #[cfg(feature = "window")]
     /// A zero threshold means no dependency on the health of the survivor.
     pub(crate) fn crossing(&self, hit: engine_render_proto::fx::Hit) -> Option<u8> {
         if self.thresholds.is_empty() {

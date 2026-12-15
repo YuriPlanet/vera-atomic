@@ -119,13 +119,13 @@ impl WindowSidebar {
                     .is_ok_and(|view| view.visible && view.enabled);
                 let idle = placement.is_none_or(|placement| {
                     host.sim()
-                        .observe_ability(LOCAL_HOUSE, id, placement)
-                        .is_ok_and(|view| {
-                            view.phase == UiAbilityPhase::Idle
-                                && view.upfront_affordable
-                                && !view.busy
-                                && !view.suspended
-                        })
+                        .observe_ability_admission(
+                            LOCAL_HOUSE,
+                            id,
+                            placement,
+                            &mut placement_budget,
+                        )
+                        .unwrap_or(false)
                 });
                 if allowed && idle {
                     ready.push((ability, entity, placement));
@@ -426,6 +426,10 @@ impl WindowSidebar {
             })
     }
 
+    pub(crate) fn tool(&self, name: crate::sidebar::ToolName) -> Option<(AbilityId, &str)> {
+        self.sidebar.tool(name)
+    }
+
     pub(crate) fn panel_id(&self, name: &str) -> Option<crate::sidebar::UiPanelId> {
         self.sidebar.panel_id(name)
     }
@@ -513,26 +517,10 @@ impl WindowSidebar {
             if !view.visible || !view.enabled {
                 continue;
             }
-            let def = host.rules().abilities.get(ability.0 as usize)?;
-            let ready = if def.queue_manager.is_some() {
-                host.sim()
-                    .observe_production_admission(
-                        LOCAL_HOUSE,
-                        entity,
-                        ability,
-                        &mut production_budget,
-                    )
-                    .ok()?
-            } else {
-                let state = host
-                    .sim()
-                    .observe_ability(LOCAL_HOUSE, entity, ability)
-                    .ok()?;
-                state.phase == UiAbilityPhase::Idle
-                    && state.upfront_affordable
-                    && !state.busy
-                    && !state.suspended
-            };
+            let ready = host
+                .sim()
+                .observe_ability_admission(LOCAL_HOUSE, entity, ability, &mut production_budget)
+                .ok()?;
             if ready {
                 if found.is_some_and(|existing| existing != ability) {
                     return None;

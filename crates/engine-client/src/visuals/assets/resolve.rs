@@ -229,6 +229,7 @@ impl VisualAssets {
         };
         if !material.matches_shape(def)
             || !def.palette.eq_ignore_ascii_case(&material.palette)
+            || def.palette_style != material.palette_style
             || def.depth_bias != material.depth_bias
             || !hva_matches
             || !vpl_matches
@@ -520,14 +521,15 @@ impl VisualAssets {
             .palettes
             .get(palette_name)
             .ok_or_else(|| error(&def.palette, "palette was not loaded"))?;
-        let palette = match colors {
-            Some(colors) => palette.with_house_colors(colors),
-            None => palette.clone(),
-        };
-        let sprite = self
+        let mut palette = material.palette_style.apply(palette);
+        if let Some(colors) = colors {
+            palette = palette.with_house_colors(colors);
+        }
+        let mut sprite = self
             .render(def, &key, &palette)?
             .with_sort_adjust(def.y_sort)
             .with_world_depth(def.depth_mode == ShpDepthMode::Vertical, key.writes_depth);
+        sprite.unlit = material.palette_style.unlit;
         if !sprite.valid() {
             return Err(error(
                 &def.image,

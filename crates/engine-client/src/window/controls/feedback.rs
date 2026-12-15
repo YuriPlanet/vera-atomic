@@ -20,9 +20,16 @@ pub enum CursorKind {
     Rally,
     Deploy,
     NoDeploy,
-    Repair,
-    Sell,
+    Tool,
     Skill,
+}
+impl CursorKind {
+    pub(super) fn for_tactical(action: crate::sidebar::TacticalAbility) -> Self {
+        match action {
+            crate::sidebar::TacticalAbility::Deploy => Self::Deploy,
+            crate::sidebar::TacticalAbility::PickSelf(_) => Self::Tool,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -150,11 +157,7 @@ impl super::super::App {
             }) {
                 return CursorKind::Blocked;
             }
-            return match role {
-                TacticalAbility::Deploy => CursorKind::Deploy,
-                TacticalAbility::Repair => CursorKind::Repair,
-                TacticalAbility::Sell => CursorKind::Sell,
-            };
+            return CursorKind::for_tactical(role);
         }
         let mode =
             self.target_mode

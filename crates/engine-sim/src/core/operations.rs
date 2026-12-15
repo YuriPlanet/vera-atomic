@@ -37,39 +37,6 @@ impl Sim {
             .fill(ADMISSION_WORK_PER_HOUSE);
     }
 
-    pub(crate) fn check_request_admission(
-        &mut self,
-        house: HouseId,
-        caster: SlotHandle,
-        ability: AbilityId,
-        target: Option<SlotHandle>,
-        payment: Option<(Option<PayerAccount>, AbilityCost)>,
-        order: AdmissionOrder,
-    ) -> AdmissionResult {
-        let mut budget = self.operation_store.admission_work[house.0 as usize];
-        let event = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(caster),
-            source: Some(caster),
-            caster_house: Some(house),
-            target,
-            target_cell: None,
-            depth: 0,
-            sequence_parent: None,
-        };
-        let result = self.check_operation_admission(
-            OperationAdmission {
-                ability,
-                event,
-                payment,
-                payment_work: false,
-                order,
-            },
-            &mut budget,
-        );
-        self.operation_store.admission_work[house.0 as usize] = budget;
-        result
-    }
     /// Resolve and freeze the cost account while the initiating entity belongs
     /// to the requesting house. Entity counters must be explicitly mounted.
     pub(crate) fn resolve_operation_payer(

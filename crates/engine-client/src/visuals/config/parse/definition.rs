@@ -12,8 +12,8 @@ use crate::{
     visuals::{
         building_depth::Alignment,
         config::{
-            CloakFade, Remap, ShpDepthMode, VisualConfig, VisualDef, VisualKind, VisualLayer,
-            effects, extended,
+            CloakFade, ShpDepthMode, VisualConfig, VisualDef, VisualKind, VisualLayer, effects,
+            extended,
         },
     },
 };
@@ -367,18 +367,7 @@ pub(super) fn compile(
             is_layer: layer_name.is_some(),
         },
     )?;
-    let remap = match fields
-        .remove("Remap")
-        .as_ref()
-        .map(|(_, value)| value.as_str())
-        .unwrap_or("None")
-    {
-        "None" => Remap::None,
-        "House" => Remap::House,
-        _ => {
-            return Err(error(source, section, line, "Remap must be None or House"));
-        }
-    };
+    let (remap, palette_style) = super::super::palette::compile(fields, source, section, vxl)?;
     let alpha = fields
         .remove("Alpha")
         .map(|(at, value)| parse_alpha(source, section, at, &value))
@@ -622,6 +611,7 @@ pub(super) fn compile(
         discovery,
         voxel_parts,
         palette,
+        palette_style,
         optional,
         pickable,
         pick_through,

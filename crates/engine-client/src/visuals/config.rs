@@ -32,6 +32,7 @@ mod illumination;
 mod impact;
 pub(crate) mod infantry;
 mod lighting;
+pub(crate) mod palette;
 mod parse;
 mod resources;
 mod smudge;
@@ -307,6 +308,7 @@ pub struct VisualDef {
     pub(crate) discovery: Option<discovery::DiscoveryMode>,
     pub(crate) voxel_parts: discovery::VoxelParts,
     pub palette: String,
+    pub(crate) palette_style: palette::PaletteStyle,
     /// Missing optional art falls back to the standard entity marker.
     pub optional: bool,
     /// Controls whether the primary sprite can be selected and whether it blocks clicks behind it.

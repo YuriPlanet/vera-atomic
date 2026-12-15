@@ -672,3 +672,58 @@ fn skirmish_pack_infantry_he_uses_retail_die2_only() {
         }
     }
 }
+
+#[test]
+fn shp_palette_ramps_are_checked_and_local_to_the_cached_material() {
+    let rules = rules();
+    let colors = "PaletteRamp.10=021314\nPaletteRamp.15..17=FB3008,050202\nUnlit=yes";
+    let compile = |params: &str| {
+        let art = "Kind=SHP\nImage=tank.shp\nPalette=unit.pal";
+        VisualConfig::compile(
+            "palette",
+            &format!("[Visual:Tank]\n{art}\n[Layer:Tank:Sign]\n{art}\n{params}\n"),
+            &rules.rules,
+            &rules.symbols,
+        )
+    };
+    let config = compile(colors).unwrap();
+    let source = Source(BTreeMap::from([
+        ("tank.shp".into(), shp()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let actor = entity(rules.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let sign = assets.resolve_layer(&config, &actor, 0, pose).unwrap();
+    assert!(sign.frame.unlit);
+    assert_eq!(sign.frame.rgba[3], 0);
+    assert_eq!(
+        &sign.frame.rgba[4..],
+        &[128, 25, 5, 255, 40, 40, 40, 255, 2, 19, 20, 255]
+    );
+    let other = assets.resolve_frame(&config, &actor, pose).unwrap();
+    assert!(!other.frame.unlit);
+    assert_eq!(&other.frame.rgba[4..8], &[40, 40, 40, 255]);
+    for changed in [
+        colors.replace("yes", "no"),
+        colors.replace("FB3008", "FF0000"),
+    ] {
+        assert!(
+            assets
+                .resolve_layer(&compile(&changed).unwrap(), &actor, 0, pose)
+                .is_err()
+        );
+    }
+    for bad in [
+        "PaletteRamp.0=000000",
+        "PaletteRamp.256=000000",
+        "PaletteRamp.3..2=AAAAAA,BBBBBB",
+        "PaletteRamp.1..2=AAAAAA",
+        "PaletteRamp.3=NOTRGB",
+        "Unlit=1",
+        "PaletteRamp.14..19=000000,FFFFFF\nPaletteRamp.19=AAAAAA",
+        "Remap=House\nPaletteRamp.31=000000",
+    ] {
+        assert!(compile(bad).is_err(), "{bad}");
+    }
+}

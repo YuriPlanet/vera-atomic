@@ -49,6 +49,7 @@ pub struct SmudgeStyle {
     pub height: u8,
 }
 
+#[cfg(feature = "window")]
 impl SmudgeStyle {
     pub(crate) fn opacity(self, age: u64) -> f32 {
         if self.ticks == 0 {

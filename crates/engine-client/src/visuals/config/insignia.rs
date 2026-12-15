@@ -58,7 +58,6 @@ pub(crate) struct HealthBar {
     pub group_offset: Option<[i16; 2]>,
     pub badge_anchor: Option<[i16; 2]>,
 }
-#[cfg(any(feature = "window", test))]
 impl HealthBar {
     fn project_bounds(&mut self, cells: &[(i32, i32)], edge: bool) -> Option<()> {
         let (mut west, mut north) = *cells.first()?;
@@ -114,6 +113,10 @@ impl HealthBar {
         self.bracket = Some(ground);
         Some(())
     }
+}
+
+#[cfg(any(feature = "window", test))]
+impl HealthBar {
     pub fn category(bar: Option<&Self>, hp: i64, max: i64) -> usize {
         let thresholds = bar.map_or([50, 25], |b| b.thresholds);
         thresholds

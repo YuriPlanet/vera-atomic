@@ -3,6 +3,7 @@
 
 //! Local presentation-only key bindings; never part of simulation or recordings.
 use crate::ini;
+use crate::sidebar::{TacticalAbility, ToolName};
 use std::io;
 use winit::keyboard::{Key, KeyCode};
 
@@ -13,8 +14,7 @@ pub(crate) enum Action {
     Cheer,
     Guard,
     Deploy,
-    Repair,
-    Sell,
+    Tool(ToolName),
     Route,
     Structure,
     Defense,
@@ -36,24 +36,20 @@ pub(crate) enum Action {
 
 impl Action {
     /// Persistent pointer tools share the same binding for keys and canvas buttons.
-    pub(crate) fn tool(self) -> Option<crate::sidebar::TacticalAbility> {
-        use crate::sidebar::TacticalAbility;
+    pub(crate) fn tool(self) -> Option<TacticalAbility> {
         match self {
-            Self::Repair => Some(TacticalAbility::Repair),
-            Self::Sell => Some(TacticalAbility::Sell),
+            Self::Tool(name) => Some(TacticalAbility::PickSelf(name)),
             _ => None,
         }
     }
 }
 
-const ACTIONS: [(Action, &str, char); 24] = [
+const ACTIONS: [(Action, &str, char); 22] = [
     (Action::Stop, "Stop", 'S'),
     (Action::Scatter, "Scatter", 'X'),
     (Action::Cheer, "Cheer", 'C'),
     (Action::Guard, "Guard", 'G'),
     (Action::Deploy, "Deploy", 'D'),
-    (Action::Repair, "Repair", 'K'),
-    (Action::Sell, "Sell", 'L'),
     (Action::Route, "Route", 'Z'),
     (Action::Structure, "Structure", 'Q'),
     (Action::Defense, "Defense", 'W'),
@@ -75,6 +71,9 @@ const ACTIONS: [(Action, &str, char); 24] = [
 
 /// Resolve a presentation command; held-only bindings are not click actions.
 pub(crate) fn action_named(name: &str) -> Option<Action> {
+    if let Some(name) = name.strip_prefix("Tool.") {
+        return ToolName::new(name).map(Action::Tool);
+    }
     ACTIONS.iter().find_map(|(action, key, _)| {
         (*action != Action::FormationLine && key.eq_ignore_ascii_case(name)).then_some(*action)
     })
@@ -114,9 +113,10 @@ pub(crate) fn command_named(name: &str) -> Option<WindowKey> {
 #[path = "hotkeys_editor.rs"]
 mod editor;
 pub struct Hotkeys {
-    defaults: Option<[Option<char>; ACTIONS.len()]>,
+    actions: Vec<(Action, String)>,
+    defaults: Option<Vec<Option<char>>>,
     editor: Option<editor::Draft>,
-    bindings: [Option<char>; ACTIONS.len()],
+    bindings: Vec<Option<char>>,
     edge_scroll: bool,
 }
 
@@ -125,7 +125,8 @@ impl Default for Hotkeys {
         Self {
             defaults: None,
             editor: None,
-            bindings: ACTIONS.map(|(_, _, key)| Some(key)),
+            actions: ACTIONS.iter().map(|&(a, s, _)| (a, s.to_owned())).collect(),
+            bindings: ACTIONS.iter().map(|&(_, _, key)| Some(key)).collect(),
             edge_scroll: false,
         }
     }
@@ -142,7 +143,7 @@ impl Hotkeys {
             return Err(invalid(0, "hotkeys INI exceeds 65536 bytes"));
         }
         let mut result = Self::default();
-        let mut binding_lines = [0; ACTIONS.len()];
+        let mut binding_lines = vec![0; ACTIONS.len()];
         let mut section_line = 0;
         let mut edge_line = 0;
         for line in ini::lines(text) {
@@ -175,10 +176,26 @@ impl Hotkeys {
                 };
                 continue;
             }
-            let index = ACTIONS
-                .iter()
-                .position(|(_, action, _)| action.eq_ignore_ascii_case(name.trim()))
-                .ok_or_else(|| invalid(line.number, &format!("unknown action {}", name.trim())))?;
+            let name = name.trim();
+            let index = if let Some(raw) = name.strip_prefix("Tool.") {
+                let key =
+                    ToolName::new(raw).ok_or_else(|| invalid(line.number, "invalid tool name"))?;
+                if result.actions.iter().any(|(a, _)| *a == Action::Tool(key)) {
+                    return Err(invalid(line.number, &format!("duplicate action {name}")));
+                }
+                if result.actions.len() > (b'A'..=b'Z').len() {
+                    return Err(invalid(line.number, "no more available hotkeys"));
+                }
+                result.actions.push((Action::Tool(key), name.to_owned()));
+                result.bindings.push(None);
+                binding_lines.push(0);
+                result.bindings.len() - 1
+            } else {
+                ACTIONS
+                    .iter()
+                    .position(|(_, action, _)| action.eq_ignore_ascii_case(name))
+                    .ok_or_else(|| invalid(line.number, &format!("unknown action {name}")))?
+            };
             if binding_lines[index] != 0 {
                 return Err(invalid(
                     line.number,
@@ -220,17 +237,28 @@ impl Hotkeys {
     }
 
     pub(crate) fn binding(&self, action: Action) -> Option<char> {
-        let index = ACTIONS
+        self.actions
             .iter()
             .position(|entry| entry.0 == action)
-            .expect("known action");
-        self.bindings[index]
+            .and_then(|i| self.bindings[i])
     }
 
     pub(super) fn letter(&self, action: Action) -> char {
         self.binding(action).expect("displayed shortcut is bound")
     }
 
+    pub(crate) fn tools(&self) -> impl Iterator<Item = (ToolName, char)> + '_ {
+        self.actions
+            .iter()
+            .zip(&self.bindings)
+            .filter_map(|((a, _), key)| {
+                if let (Action::Tool(tool), Some(k)) = (a, key) {
+                    Some((*tool, *k))
+                } else {
+                    None
+                }
+            })
+    }
     pub(crate) fn edge_scroll(&self) -> bool {
         self.edge_scroll
     }
@@ -264,7 +292,7 @@ impl Hotkeys {
                     .bindings
                     .iter()
                     .position(|&key| key == Some(' '))
-                    .map(|i| WindowKey::Action(ACTIONS[i].0));
+                    .map(|i| WindowKey::Action(self.actions[i].0));
             }
             _ => {}
         }
@@ -279,13 +307,44 @@ impl Hotkeys {
         self.bindings
             .iter()
             .position(|&binding| binding == Some(key))
-            .map(|i| WindowKey::Action(ACTIONS[i].0))
+            .map(|i| WindowKey::Action(self.actions[i].0))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_pick_tools_are_checked_and_remapped_by_name() {
+        let parse = |lines: &str| Hotkeys::parse("keys", &format!("[Hotkeys]\n{lines}"));
+        for bad in [
+            "Tool.A=B\nTool.A=I",
+            "Tool.=B",
+            "Tool.X.X=B",
+            "Tool.A=G",
+            "Tool.Any=K\nTool.Other=K",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        let mut pack = parse("Tool.Service=K\nTool.Custom=L").unwrap();
+        let user = parse("Tool.Custom=B\nTool.Service=J\nTool.Unmounted=I").unwrap();
+        pack.apply_user(&user);
+        assert_eq!(
+            pack.tools()
+                .map(|(name, key)| (name.as_str().to_owned(), key))
+                .collect::<Vec<_>>(),
+            [("Service".to_owned(), 'J'), ("Custom".to_owned(), 'B')]
+        );
+        assert_eq!(
+            pack.resolve(KeyCode::KeyJ, &Key::Character("j".into())),
+            command_named("Tool.Service")
+        );
+        assert_eq!(
+            pack.resolve(KeyCode::KeyI, &Key::Character("i".into())),
+            None
+        );
+    }
 
     #[test]
     fn formation_defaults_reject_conflicts_unless_explicitly_rebound() {

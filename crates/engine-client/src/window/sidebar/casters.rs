@@ -161,10 +161,15 @@ fn collect_casters(
                     };
                     if view.cast.is_some() {
                         0
-                    } else if view.phase == UiAbilityPhase::Idle
-                        && view.upfront_affordable
-                        && !view.busy
-                        && !view.suspended
+                    } else if host
+                        .sim()
+                        .observe_ability_admission(
+                            LOCAL_HOUSE,
+                            id,
+                            *ability,
+                            &mut production_budget,
+                        )
+                        .unwrap_or(false)
                     {
                         1
                     } else {

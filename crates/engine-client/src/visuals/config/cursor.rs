@@ -28,7 +28,7 @@ impl OverlayArt {
 macro_rules! cursor_states {
     ($($name:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-        pub enum CursorState { $($name),+ }
+        pub enum CursorState { $($name),+, Bound(u16) }
         impl CursorState {
             fn from_name(name: &str) -> Option<Self> {
                 match name {
@@ -89,6 +89,7 @@ impl CursorClip {
 pub(crate) struct Cursors {
     pub clips: BTreeMap<CursorState, CursorClip>,
     pub abilities: BTreeMap<u32, CursorState>,
+    pub denied: BTreeMap<u32, CursorState>,
 }
 
 fn check_fields(source: &str, entry: Section) -> Result<(), IniError> {
@@ -132,10 +133,28 @@ pub(super) fn compile(
         };
         let section = entry.name.as_str();
         let error = |msg| diagnostic(source, section, entry.line, msg);
-        let state = section
+        let name = section
             .strip_prefix("Cursor:")
-            .and_then(CursorState::from_name)
-            .ok_or_else(|| error("unknown cursor state"))?;
+            .ok_or_else(|| error("expected Cursor:<state>"))?;
+        let state = if let Some(label) = name.strip_prefix("Ability.") {
+            if label.is_empty()
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                || !["Abilities", "DeniedAbilities"]
+                    .iter()
+                    .any(|k| entry.fields.contains_key(*k))
+            {
+                return Err(error(
+                    "a named ability cursor requires a label and an ability binding",
+                ));
+            }
+            CursorState::Bound(
+                u16::try_from(out.clips.len()).map_err(|_| error("too many cursor clips"))?,
+            )
+        } else {
+            CursorState::from_name(name).ok_or_else(|| error("unknown cursor state"))?
+        };
         let fields = &mut entry.fields;
         let start = ini::required(fields, source, section, entry.line, "Start")?
             .parse::<u16>()
@@ -158,13 +177,18 @@ pub(super) fn compile(
             .split_once(',')
             .ok_or_else(|| error("Hotspot requires x,y"))?;
         let hotspot = [axis(x)?, axis(y)?];
-        if let Some((at, abilities)) = fields.remove("Abilities") {
-            for name in abilities.split(',').map(str::trim) {
-                let id = symbols.ability(name).ok_or_else(|| {
-                    diagnostic(source, section, at, format!("unknown ability {name}"))
-                })?;
-                if out.abilities.insert(id.0, state).is_some() {
-                    return Err(error("duplicate cursor ability"));
+        for (key, bindings) in [
+            ("Abilities", &mut out.abilities),
+            ("DeniedAbilities", &mut out.denied),
+        ] {
+            if let Some((at, abilities)) = fields.remove(key) {
+                for name in abilities.split(',').map(str::trim) {
+                    let id = symbols.ability(name).ok_or_else(|| {
+                        diagnostic(source, section, at, format!("unknown ability {name}"))
+                    })?;
+                    if bindings.insert(id.0, state).is_some() {
+                        return Err(error("duplicate cursor ability"));
+                    }
                 }
             }
         }
@@ -210,6 +234,25 @@ mod tests {
             ("Start", "Abilities=Missing\nStart"),
         ] {
             assert!(parse(&ini.replace(from, to)).is_err(), "{to}");
+        }
+    }
+    #[test]
+    fn named_cursor_requires_an_unambiguous_ability_per_outcome() {
+        let rules =
+            engine_schema::compile_ini("r", "[Entity:Unit]\nAbilities=Mark\n[Ability:Mark]\n")
+                .unwrap();
+        let ini = "[CursorAssets]\nImage=a.shp\nPalette=b.pal\n[Cursor:Ability.A]\nStart=0\nHotspot=0,0\nAbilities=Mark\n[Cursor:Ability.B]\nStart=1\nHotspot=0,0\nDeniedAbilities=Mark\n";
+        let parse = |s: &str| VisualConfig::compile("v", s, &rules.rules, &rules.symbols);
+        let cfg = parse(ini).unwrap();
+        let id = rules.symbols.ability("Mark").unwrap().0;
+        assert_ne!(cfg.cursors.abilities[&id], cfg.cursors.denied[&id]);
+        for bad in [
+            ini.replace("DeniedAbilities", "Abilities"),
+            ini.replace("DeniedAbilities=Mark", ""),
+            ini.replace("Ability.B", "Ability."),
+            ini.replace("DeniedAbilities=Mark", "DeniedAbilities=Missing"),
+        ] {
+            assert!(parse(&bad).is_err(), "{bad}");
         }
     }
 }

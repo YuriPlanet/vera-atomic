@@ -142,6 +142,19 @@ fn measure(label: &str, mixed: bool, pips: bool) {
         times[SAMPLES - 1]
     );
     print!("{report}");
+    if !profile.segments.is_empty() {
+        let median = |mut values: Vec<std::time::Duration>| {
+            values.sort_unstable();
+            values[(values.len() - 1) / 2].as_secs_f64() * 1000.
+        };
+        println!(
+            "cpu_median_ms prepare={:.3} encode={:.3} submit={:.3} wait={:.3}",
+            median(profile.segments.iter().map(|s| s.sprite_prepare).collect()),
+            median(profile.segments.iter().map(|s| s.encode).collect()),
+            median(profile.segments.iter().map(|s| s.submit).collect()),
+            median(profile.segments.iter().map(|s| s.wait).collect())
+        );
+    }
     if let Some(path) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
         let dir = std::path::PathBuf::from(path);
         std::fs::create_dir_all(&dir).unwrap();

@@ -422,17 +422,12 @@ impl super::App {
         picked: Option<EntityId>,
         role: crate::sidebar::TacticalAbility,
     ) {
-        use crate::sidebar::TacticalAbility;
         if let Some(entity) = picked
             && let Some(sidebar) = &mut self.sidebar
             && let Some(command) = sidebar.tactical_ability(&self.session.host, entity, role)
             && self.queue_interactive_command(command)
         {
-            let kind = match role {
-                TacticalAbility::Deploy => CursorKind::Deploy,
-                TacticalAbility::Repair => CursorKind::Repair,
-                TacticalAbility::Sell => CursorKind::Sell,
-            };
+            let kind = CursorKind::for_tactical(role);
             self.controls.flash(camera.world(self.cursor), kind);
         }
     }

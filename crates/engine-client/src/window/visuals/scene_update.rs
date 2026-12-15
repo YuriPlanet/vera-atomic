@@ -397,6 +397,9 @@ impl SceneVisuals {
                         ramp,
                         ground_pose::with_ground(Default::default(), ground_slope, body_rock),
                     )?;
+                    let position = selection
+                        .as_ref()
+                        .map_or(position, |s| s.origin(layers, index, position));
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,
@@ -612,6 +615,9 @@ impl SceneVisuals {
                         ramp,
                         ground_pose::with_ground(Default::default(), ground_slope, body_rock),
                     )?;
+                    let position = selection
+                        .as_ref()
+                        .map_or(position, |s| s.origin(layers, index, position));
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,

@@ -14,6 +14,7 @@ mod impacts;
 mod motion;
 mod selection;
 mod surfaces;
+mod tools;
 
 impl World {
     fn add_display(
@@ -170,6 +171,15 @@ impl World {
         self.render_focus(show_lights, None)
     }
     fn render_focus(&mut self, show_lights: bool, focus: Option<selection::Focus<'_>>) -> Vec<u8> {
+        self.render_view(show_lights, focus, None)
+    }
+
+    fn render_view(
+        &mut self,
+        show_lights: bool,
+        focus: Option<selection::Focus<'_>>,
+        pointer: Option<(crate::visuals::CursorState, std::time::Instant)>,
+    ) -> Vec<u8> {
         let Self {
             host,
             frame,
@@ -221,6 +231,15 @@ impl World {
         visuals.append_trails(&mut geom, frame.frame);
         if let Some(focus) = focus {
             focus.append(&mut geom, camera, frame, visuals, host, &sprites);
+        }
+        if let Some((state, now)) = pointer {
+            assert!(visuals.append_pointer(
+                &mut geom,
+                camera,
+                camera.size.map(|x| x * 0.5),
+                Some(state),
+                now
+            ));
         }
         self.gpu
             .render_cycle(camera, terrain, &geom, visuals.surface_cycle(frame.frame))
