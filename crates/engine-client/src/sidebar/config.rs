@@ -47,6 +47,7 @@ pub(super) struct Panel {
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
+    Unavailable,
     RequestAbility(AbilityId),
     PreviewBlueprint(Option<AbilityId>),
 }
@@ -56,17 +57,20 @@ pub(super) struct Button {
     pub rule_button: UiButtonId,
     pub label: String,
     pub cameo: Option<String>,
+    pub alt_cameo: Option<(String, StatusId)>,
     pub action: Action,
     pub manager: Option<(QueueManagerId, Scope)>,
     pub tactical_action: Option<TacticalAbility>,
     pub output: Option<u32>,
     pub cost: Option<(String, i64)>,
     pub conditions: Vec<String>,
+    pub note: Option<String>,
     pub timer_status: Option<StatusId>,
 }
 impl Button {
     pub fn ability(&self) -> Option<AbilityId> {
         match self.action {
+            Action::Unavailable => None,
             Action::RequestAbility(id) => Some(id),
             Action::PreviewBlueprint(id) => id,
         }
@@ -417,6 +421,17 @@ impl SidebarConfig {
                     .ok_or_else(|| err(source, &section, line, "invalid RuleButton ID"))?;
                 let action_name = required(&mut fields, source, &section, line, "Action")?;
                 let (action, manager) = match action_name.as_str() {
+                    "Unavailable" => {
+                        if !fields.contains_key("Note") && !fields.contains_key("NoteKey") {
+                            return Err(err(
+                                source,
+                                &section,
+                                line,
+                                "Unavailable requires Note or NoteKey",
+                            ));
+                        }
+                        (Action::Unavailable, None)
+                    }
                     "RequestAbility" => {
                         let name = required(&mut fields, source, &section, line, "Ability")?;
                         let id = symbols.ability(&name).ok_or_else(|| {
@@ -526,23 +541,58 @@ impl SidebarConfig {
                     })
                     .transpose()?;
                 let cameo = fields.remove("Cameo").map(|(_, value)| value);
-                if cameo.as_ref().is_some_and(|value| {
-                    value.is_empty()
-                        || value.len() > 128
-                        || value.contains(['\\', ':'])
-                        || value
-                            .split('/')
-                            .any(|part| part.is_empty() || part == "." || part == "..")
-                }) {
+                let alt_cameo = match (fields.remove("AltCameo"), fields.remove("AltCameoStatus")) {
+                    (Some((_, file)), Some((at, name))) => Some((
+                        file,
+                        StatusId(resolve(
+                            symbols,
+                            RuleKind::Status,
+                            &name,
+                            source,
+                            &section,
+                            at,
+                        )?),
+                    )),
+                    (None, None) => None,
+                    _ => {
+                        return Err(err(
+                            source,
+                            &section,
+                            line,
+                            "AltCameo requires AltCameoStatus",
+                        ));
+                    }
+                };
+                if cameo
+                    .iter()
+                    .chain(alt_cameo.iter().map(|(f, _)| f))
+                    .any(|value| {
+                        value.is_empty()
+                            || value.len() > 128
+                            || value.contains(['\\', ':'])
+                            || value
+                                .split('/')
+                                .any(|part| part.is_empty() || part == "." || part == "..")
+                    })
+                {
                     return Err(err(source, &section, line, "invalid Cameo asset name"));
                 }
                 let label = label(&mut fields, source, &section, line, strings)?;
+                let mut note_fields = Fields::new();
+                for (from, to) in [("Note", "Label"), ("NoteKey", "LabelKey")] {
+                    if let Some(field) = fields.remove(from) {
+                        note_fields.insert(to.to_owned(), field);
+                    }
+                }
+                let note = (!note_fields.is_empty())
+                    .then(|| self::label(&mut note_fields, source, &section, line, strings))
+                    .transpose()?;
                 no_fields(fields, source, &section)?;
                 let ability_def = match action {
                     Action::RequestAbility(id) | Action::PreviewBlueprint(Some(id)) => {
                         rules.abilities.get(id.0 as usize)
                     }
-                    Action::PreviewBlueprint(None) => None,
+                    Action::Unavailable | Action::PreviewBlueprint(None) => None,
                 };
                 let output = ability_def
                     .and_then(|def| def.produce_entity)
@@ -614,6 +664,9 @@ impl SidebarConfig {
                             };
                             format!("{} {operator} {}", value(left), value(right))
                         }
+                        engine_schema::ConditionOp::NavigationIdle(_) => {
+                            "WAIT FOR ARRIVAL".to_owned()
+                        }
                         engine_schema::ConditionOp::EntityAlive(_) => {
                             "ENTITY MUST BE ALIVE".to_owned()
                         }
@@ -636,12 +689,14 @@ impl SidebarConfig {
                     rule_button,
                     label,
                     cameo,
+                    alt_cameo,
                     action,
                     manager,
                     tactical_action,
                     output,
                     cost,
                     conditions,
+                    note,
                     timer_status,
                 });
             } else if section.starts_with("Resource:") {

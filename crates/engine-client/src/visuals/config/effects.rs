@@ -43,6 +43,10 @@ impl<T> Triggered<T> {
 /// These are presentation trigger names and carry no simulation behavior.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Trigger {
+    Assisted,
+    ChargeStarted,
+    ChargeReady,
+    ChargeInterrupted,
     WeaponFired,
     ProjectileLaunched,
     ProjectileArrived,
@@ -54,7 +58,23 @@ pub(super) enum Trigger {
 }
 
 pub(super) fn cue_owner(cue: &CueKind) -> (Trigger, u32) {
+    use engine_render_proto::fx::ChargePhase;
     match *cue {
+        CueKind::Assisted {
+            source_template, ..
+        } => (Trigger::Assisted, source_template),
+        CueKind::Charge {
+            source_template,
+            phase,
+            ..
+        } => (
+            match phase {
+                ChargePhase::Started => Trigger::ChargeStarted,
+                ChargePhase::Ready => Trigger::ChargeReady,
+                ChargePhase::Interrupted => Trigger::ChargeInterrupted,
+            },
+            source_template,
+        ),
         CueKind::WeaponFired {
             source_template, ..
         } => (Trigger::WeaponFired, source_template),
@@ -80,6 +100,10 @@ pub(super) fn trigger(
     let at = fields.get(key).map_or(line, |(at, _)| *at);
     let value = required(fields, source, section, line, key)?;
     match value.as_str() {
+        "Assisted" => Ok(Trigger::Assisted),
+        "ChargeStarted" => Ok(Trigger::ChargeStarted),
+        "ChargeReady" => Ok(Trigger::ChargeReady),
+        "ChargeInterrupted" => Ok(Trigger::ChargeInterrupted),
         "WeaponFired" => Ok(Trigger::WeaponFired),
         "ProjectileLaunched" => Ok(Trigger::ProjectileLaunched),
         "ProjectileArrived" => Ok(Trigger::ProjectileArrived),

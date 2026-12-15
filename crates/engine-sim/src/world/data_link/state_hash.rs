@@ -29,6 +29,7 @@ impl DataLinks {
     }
 
     pub(crate) fn hash_slot(&self, slot: u32, h: &mut hash::Fnv) {
+        self.retention.hash(slot, h);
         let refs = self.sources.get(slot).map_or(&[][..], Vec::as_slice);
         h.u64(refs.len() as u64);
         for (child, index) in refs {

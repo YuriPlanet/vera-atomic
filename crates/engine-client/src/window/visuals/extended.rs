@@ -2,15 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded observer-local visual state; never part of the simulation.
+use crate::visuals::{
+    FragmentArt as Part, FragmentImage as Image, FragmentLanding as Landing,
+    FragmentMotion as Motion, FragmentSpread as Spread, FragmentVoxel as Voxel,
+};
 use crate::{
     session::SessionHost,
     sprite::{SpriteInstance, SpriteScene},
     terrain::TerrainIndex,
-    visuals::{DebrisStyle, VisualAssets, VisualConfig, VisualError, VisualPose, VoxelOverrides},
+    visuals::{DebrisStyle, VisualAssets, VisualConfig, VisualError, VoxelOverrides},
 };
 use engine_map::{CellBounds, CellCoord};
 use engine_render_proto::{
-    Entity, Handle, Layer,
+    Handle,
     fx::{Cue, CueKind, Point},
 };
 use std::collections::HashMap;
@@ -19,17 +23,14 @@ const MAX_DEBRIS: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Fragment {
-    template: u32,
+    settle_phase: super::phase::Phase,
+    part: Part,
     origin: [f32; 3],
     velocity: [f32; 3],
     frame: u64,
-    duration: u16,
     facing: u16,
     spin: u16,
-    tumble: bool,
     settle_ticks: u16,
-    settle_template: Option<u32>,
-    scale_percent: u16,
     surface: u16,
     landing: Option<(u16, [f32; 3])>,
     checked_tick: u16,
@@ -77,21 +78,58 @@ impl SurfaceIndex {
 }
 
 impl Debris {
-    pub(super) fn copy_transients(&mut self, previous: &Self) {
+    pub(super) fn copy_transients(&mut self, previous: &Self, same_clips: bool) {
+        // Both materials may now reference the landing or trail catalog.
         self.0.clone_from(&previous.0);
+        if !same_clips {
+            self.0.retain(|e| {
+                matches!(
+                    e.part.image,
+                    Image::Voxel {
+                        voxel: Voxel::Visual(_),
+                        ..
+                    }
+                ) && !matches!(e.part.landing, Landing::Clip(_))
+                    && e.part.trail.is_none()
+            });
+        }
         self.1 = None;
     }
     pub(super) fn count(&self) -> usize {
         self.0.len()
     }
 
+    pub(super) fn retime(&mut self, cfg: &VisualConfig, now: u64, rate: Option<usize>) {
+        for entry in &mut self.0 {
+            if let (Some((tick, _)), Landing::Clip(id)) = (entry.landing, entry.part.landing) {
+                let age = now
+                    .saturating_sub(entry.frame)
+                    .saturating_sub(u64::from(tick));
+                entry
+                    .settle_phase
+                    .retime_clip(age, &cfg.animations.clips[id], rate);
+            }
+        }
+    }
+    pub(super) fn refresh_landing_durations(&mut self, config: &VisualConfig) {
+        for entry in &mut self.0 {
+            if let Landing::Clip(id) = entry.part.landing {
+                entry.settle_ticks = config.animations.clips[id].duration() as u16;
+            }
+        }
+    }
+
     pub(super) fn retain_at(&mut self, frame: u64) {
         self.0.retain(|entry| {
-            frame.saturating_sub(entry.frame)
-                < entry.landing.map_or(
-                    u64::from(entry.duration) + u64::from(entry.settle_ticks),
-                    |(tick, _)| u64::from(tick) + u64::from(entry.settle_ticks),
-                )
+            let age = frame.saturating_sub(entry.frame);
+            if let Some((tick, _)) = entry.landing {
+                entry
+                    .settle_phase
+                    .elapsed(age.saturating_sub(u64::from(tick)))
+                    < u64::from(entry.settle_ticks)
+            } else {
+                age < u64::from(entry.part.motion.ticks) + u64::from(entry.settle_ticks)
+            }
         });
     }
 
@@ -100,39 +138,43 @@ impl Debris {
         cue: &Cue,
         point: Point,
         style: DebrisStyle,
+        config: &VisualConfig,
         allowance: usize,
     ) -> usize {
-        let count = usize::from(style.count)
+        let min = style.min_count;
+        let requested = {
+            min + (engine_math::mix_u64(cue.frame ^ u64::from(cue.sequence))
+                % u64::from((style.count - min).max(1))) as u8
+        };
+        let choices = &config.animations.fragments.choices[style.choices];
+        let count = usize::from(requested)
             .min(MAX_DEBRIS.saturating_sub(self.0.len()))
             .min(allowance);
         for index in 0..count {
             let seed = engine_math::mix_u64(
                 cue.frame ^ u64::from(cue.sequence).rotate_left(32) ^ index as u64,
             );
-            let angle = f32::from(seed as u16) * std::f32::consts::TAU / 65_536.0;
-            let speed = f32::from(style.speed) / 256.0;
+            let part = choices[(seed % choices.len() as u64) as usize];
+            let settle_ticks = match part.landing {
+                Landing::Fade => 0,
+                Landing::Rest { ticks, .. } => ticks,
+                Landing::Clip(id) => config.animations.clips[id].duration() as u16,
+            };
             self.0.push(Fragment {
-                template: style.template,
+                settle_phase: Default::default(),
+                part,
                 origin: super::world(point),
-                velocity: [
-                    angle.cos() * speed,
-                    angle.sin() * speed,
-                    speed * (1.0 + f32::from((seed >> 16) as u8) / 255.0),
-                ],
+                velocity: launch(part.motion, seed),
                 frame: cue.frame,
-                duration: style.ticks,
                 facing: seed as u16,
                 spin: ((seed >> 32) as u16 % 2048) + 256,
-                tumble: style.tumble,
-                settle_ticks: style.settle_ticks,
-                settle_template: style.settle_template,
-                scale_percent: style.scale_percent,
+                settle_ticks,
                 surface: cue_surface(cue),
                 landing: None,
                 checked_tick: 0,
             });
         }
-        usize::from(style.count) - count
+        usize::from(requested) - count
     }
 
     pub(super) fn append(
@@ -141,7 +183,10 @@ impl Debris {
         assets: &mut VisualAssets,
         sprites: &mut SpriteScene,
         context: DrawContext<'_>,
-    ) -> Result<(), VisualError> {
+        pool: &mut super::animation_pool::Pool,
+    ) -> Result<usize, VisualError> {
+        let mut drops = 0;
+        let first_trail = pool.len();
         let DrawContext {
             bounds,
             frame,
@@ -158,44 +203,73 @@ impl Debris {
             self.1 = Some(SurfaceIndex::new(host));
         }
         for entry in &mut self.0 {
-            if !assets.has_template(entry.template) {
-                continue;
-            }
-            if config
-                .definition(entry.template)
-                .is_none_or(|def| !matches!(&def.kind, crate::visuals::VisualKind::Vxl { .. }))
-            {
-                continue;
-            }
             let elapsed = frame.saturating_sub(entry.frame);
-            if entry.settle_ticks != 0 && entry.landing.is_none() {
-                let until = elapsed.min(u64::from(entry.duration.saturating_sub(1))) as u16;
-                entry.landing = (entry.checked_tick.saturating_add(1)..=until).find_map(|tick| {
-                    let mut position = flight(entry, f32::from(tick));
-                    let floor = floor_height(
-                        host,
-                        self.1.as_ref(),
-                        terrain,
-                        entry.surface,
-                        entry.origin,
-                        position,
-                    );
-                    (position[2] <= floor).then(|| {
-                        position[2] = floor;
-                        (tick, position)
+            if (entry.settle_ticks != 0 || entry.part.trail.is_some()) && entry.landing.is_none() {
+                let until =
+                    elapsed.min(u64::from(entry.part.motion.ticks.saturating_sub(1))) as u16;
+                if entry.settle_ticks != 0 {
+                    entry.landing =
+                        (entry.checked_tick.saturating_add(1)..=until).find_map(|tick| {
+                            let mut position = flight(entry, f32::from(tick));
+                            let floor = floor_height(
+                                host,
+                                self.1.as_ref(),
+                                terrain,
+                                entry.surface,
+                                entry.origin,
+                                position,
+                            );
+                            (position[2] <= floor).then(|| {
+                                position[2] = floor;
+                                (tick, position)
+                            })
+                        });
+                }
+                if let (Some((tick, point)), Landing::Clip(id)) =
+                    (entry.landing, entry.part.landing)
+                    && elapsed - u64::from(tick) < u64::from(entry.settle_ticks)
+                    && bounds.is_some_and(|area| {
+                        area.index(CellCoord {
+                            x: point[0].floor() as i32,
+                            y: point[1].floor() as i32,
+                        })
+                        .is_some()
                     })
-                });
+                {
+                    pool.start_clip(
+                        &config.animations.clips[id].name,
+                        frame,
+                        u32::from(entry.facing),
+                        point,
+                    );
+                }
+                if let Some((clip, interval)) = entry.part.trail {
+                    let end = entry.landing.map_or(until, |(t, _)| t - 1);
+                    for time in (entry.checked_tick + 1)..=end {
+                        if (entry.frame + u64::from(time)).is_multiple_of(u64::from(interval))
+                            && elapsed - u64::from(time) < config.animations.clips[clip].duration()
+                        {
+                            drops += pool.emit(
+                                clip,
+                                entry.frame + u64::from(time),
+                                flight(entry, f32::from(time)),
+                                u32::from(entry.facing),
+                            );
+                        }
+                    }
+                }
                 entry.checked_tick = until;
             }
             let landed = entry
                 .landing
                 .filter(|(tick, _)| elapsed >= u64::from(*tick));
             if let Some((tick, _)) = landed
-                && elapsed >= u64::from(tick) + u64::from(entry.settle_ticks)
+                && entry.settle_phase.elapsed(elapsed - u64::from(tick))
+                    >= u64::from(entry.settle_ticks)
             {
                 continue;
             }
-            if landed.is_none() && elapsed >= u64::from(entry.duration) {
+            if landed.is_none() && elapsed >= u64::from(entry.part.motion.ticks) {
                 continue;
             }
             let t = elapsed as f32;
@@ -219,64 +293,75 @@ impl Debris {
             }) {
                 continue;
             }
-            let pose_tick = landed.map_or(elapsed, |(tick, _)| u64::from(tick));
-            let entity = Entity {
-                handle: Handle(u64::MAX),
-                x: 0,
-                y: 0,
-                z: 0,
-                layer: Layer::Ground,
-                surface_id: 0,
-                facing: entry
-                    .facing
-                    .wrapping_add(entry.spin.wrapping_mul(pose_tick as u16)),
-                house: 0,
-                template_id: landed
-                    .and(entry.settle_template)
-                    .filter(|&template| {
-                        assets.has_template(template)
-                            && config.definition(template).is_some_and(|def| {
+            let resolved = match (landed, entry.part.landing, entry.part.image) {
+                (Some((tick, _)), Landing::Clip(id), _) => {
+                    let age = entry.settle_phase.elapsed(elapsed - u64::from(tick));
+                    assets.resolve_animation(config, id, age)?
+                }
+                (_, _, Image::Sheet { clip, delay }) => {
+                    let ticks = delay[0] + entry.facing % (delay[1] - delay[0] + 1);
+                    assets.resolve_animation(config, clip, elapsed / u64::from(ticks))?
+                }
+                (
+                    _,
+                    rest,
+                    Image::Voxel {
+                        voxel,
+                        tumble,
+                        scale_percent,
+                    },
+                ) => {
+                    let available = |id| {
+                        assets.has_template(id)
+                            && config.definition(id).is_some_and(|def| {
                                 matches!(def.kind, crate::visuals::VisualKind::Vxl { .. })
                                     && def.remap == crate::visuals::Remap::None
                             })
-                    })
-                    .unwrap_or(entry.template),
-                blueprint_pending: false,
-                health: None,
-                turret_facing: None,
-                teleport_seq: None,
+                    };
+                    let voxel = match (landed, rest) {
+                        (
+                            Some(_),
+                            Landing::Rest {
+                                template: Some(id), ..
+                            },
+                        ) if available(id) => Voxel::Visual(id),
+                        _ if matches!(voxel,Voxel::Visual(id) if !available(id)) => continue,
+                        _ => voxel,
+                    };
+                    let pose_tick = landed.map_or(elapsed, |(tick, _)| u64::from(tick));
+                    let facing = entry
+                        .facing
+                        .wrapping_add(entry.spin.wrapping_mul(pose_tick as u16));
+                    let orientation = tumble.then(|| {
+                        let rotation = entry.spin.wrapping_mul(pose_tick as u16);
+                        (
+                            facing & 0xff00,
+                            (rotation & 0x3f00) as i16,
+                            rotation as i16 & !255,
+                        )
+                    });
+                    assets.resolve_fragment(
+                        config,
+                        voxel,
+                        elapsed,
+                        facing,
+                        VoxelOverrides {
+                            orientation,
+                            ground_gradient: None,
+                            body_rock: None,
+                            firer: None,
+                            scale_percent: (scale_percent != 100).then_some(scale_percent),
+                        },
+                    )?
+                }
             };
-            let orientation = entry.tumble.then(|| {
-                let rotation = entry.spin.wrapping_mul(pose_tick as u16);
-                (
-                    entity.facing & 0xff00,
-                    (rotation & 0x3f00) as i16,
-                    rotation as i16 & !255,
-                )
-            });
-            let resolved = assets.resolve_frame_with_voxel(
-                config,
-                &entity,
-                VisualPose::Idle {
-                    elapsed_frames: elapsed,
-                },
-                None,
-                false,
-                VoxelOverrides {
-                    orientation,
-                    ground_gradient: None,
-                    body_rock: None,
-                    firer: None,
-                    scale_percent: (entry.scale_percent != 100).then_some(entry.scale_percent),
-                },
-            )?;
             sprites.instances.push(SpriteInstance {
-                entity: entity.handle,
+                entity: Handle(u64::MAX),
                 frame: resolved.frame,
                 position,
                 opacity: resolved.opacity
                     * if entry.settle_ticks == 0 {
-                        1.0 - t / f32::from(entry.duration)
+                        1.0 - t / f32::from(entry.part.motion.ticks)
                     } else {
                         1.0
                     },
@@ -289,13 +374,20 @@ impl Debris {
                 ignore_fog: false,
             });
         }
-        Ok(())
+        pool.draw_from(first_trail, frame, config, assets, sprites)?;
+        Ok(drops)
     }
 }
 
 fn cue_surface(cue: &Cue) -> u16 {
     match cue.kind {
-        CueKind::WeaponFired {
+        CueKind::Assisted {
+            source_pose: pose, ..
+        }
+        | CueKind::Charge {
+            source_pose: pose, ..
+        }
+        | CueKind::WeaponFired {
             source_pose: pose, ..
         }
         | CueKind::ProjectileLaunched { pose, .. }
@@ -309,11 +401,45 @@ fn cue_surface(cue: &Cue) -> u16 {
     }
 }
 
+fn launch(motion: Motion, seed: u64) -> [f32; 3] {
+    let [low, high] = motion.vertical;
+    let speed = motion.horizontal;
+    let velocity = match motion.spread {
+        Spread::Axes => {
+            let axis = |n: u16| {
+                if speed == 0 {
+                    0.
+                } else {
+                    f32::from(n % (2 * speed)) - f32::from(speed)
+                }
+            };
+            [
+                axis((seed >> 16) as u16),
+                axis((seed >> 32) as u16),
+                low + f32::from(((seed >> 48) as u16) % ((high - low) as u16 + 1)),
+            ]
+        }
+        Spread::Radial => {
+            let angle = f32::from(seed as u16) * std::f32::consts::TAU / 65536.;
+            [
+                angle.cos() * f32::from(speed),
+                angle.sin() * f32::from(speed),
+                low + (high - low) * f32::from((seed >> 16) as u8) / 255.,
+            ]
+        }
+    };
+    velocity.map(|v| v / 256.)
+}
+
 fn flight(entry: &Fragment, t: f32) -> [f32; 3] {
+    // Keep the landing plane separate. Gravity is applied before each step.
+    let motion = entry.part.motion;
+    let lift = f32::from(motion.lift) / 256.;
+    let fall = motion.gravity / 256. * t * (t + 1.) / 2.;
     [
         entry.origin[0] + entry.velocity[0] * t,
         entry.origin[1] + entry.velocity[1] * t,
-        entry.origin[2] + entry.velocity[2] * t - 0.015 * t * t,
+        entry.origin[2] + lift + entry.velocity[2] * t - fall,
     ]
 }
 
@@ -359,6 +485,7 @@ fn floor_height(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_render_proto::Layer;
     use engine_render_proto::fx::{CueKind, Pose};
 
     #[test]
@@ -366,7 +493,7 @@ mod tests {
         let rules =
             engine_schema::compile_ini("r", "[Entity:Tree]\n[Entity:Part]\n[Entity:Wreck]\n")
                 .unwrap();
-        let prefix = "[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\n";
+        let prefix = "[FragmentMotion:Spin]\nSpread=Radial\nHorizontal=16\nVertical=19.84,35.84\nGravity=7.68\nTicks=30\n[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\nDebris.Motion=Spin\n";
         let visuals = "[Visual:Part]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=x.pal\n[Visual:Wreck]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=x.pal\n";
         for fields in [
             "Debris.SettleVisual=Wreck\n",
@@ -418,11 +545,12 @@ mod tests {
     fn voxel_debris_has_a_bounded_lifetime_and_pool() {
         let rules =
             engine_schema::compile_ini("rules.ini", "[Entity:Tree]\n[Entity:Debris]\n").unwrap();
-        let text = "[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=8\nDebris.Ticks=30\n[Visual:Debris]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=unittem.pal\n";
+        let text = "[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=8\nDebris.Motion=Spin\n[FragmentMotion:Spin]\nSpread=Radial\nHorizontal=16\nVertical=19.84,35.84\nGravity=7.68\nTicks=30\n[Visual:Debris]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=unittem.pal\n";
         let config =
             VisualConfig::compile("visuals.ini", text, &rules.rules, &rules.symbols).unwrap();
         let point = Point { x: 0, y: 0, z: 0 };
         let kind = CueKind::EntityDestroyed {
+            ability: None,
             entity: Handle(1),
             template: rules.symbols.template("Tree").unwrap().0,
             pose: Some(Pose {
@@ -444,6 +572,7 @@ mod tests {
                 },
                 point,
                 style,
+                &config,
                 3
             ),
             5
@@ -455,7 +584,7 @@ mod tests {
                 sequence,
                 kind,
             };
-            assert_eq!(debris.capture(&cue, point, style, usize::MAX), 0);
+            assert_eq!(debris.capture(&cue, point, style, &config, usize::MAX), 0);
         }
         assert_eq!(debris.0.len(), MAX_DEBRIS);
         assert_eq!(
@@ -467,6 +596,7 @@ mod tests {
                 },
                 point,
                 style,
+                &config,
                 usize::MAX
             ),
             8
@@ -475,5 +605,109 @@ mod tests {
         assert_eq!(debris.0.len(), MAX_DEBRIS);
         debris.retain_at(31);
         assert!(debris.0.is_empty());
+    }
+
+    #[test]
+    fn fragment_motion_and_impact_are_independent_of_material() {
+        let c = engine_schema::compile_ini("r", "[Entity:X]\n[Entity:Y]\n[Entity:Part]").unwrap();
+        let text = "[FragmentMotion:Common]\nSpread=Axes\nHorizontal=25\nVertical=25,44\nGravity=1.4\nLift=10\nTicks=120\n\
+            [FragmentSet:Metal]\nChip=Common,1,4,Chip,Chip,2\n\
+            [Animation:Chip]\nImage=s.shp\nPalette=a.pal\nFrames=15\nTicksPerFrame=1\n\
+            [VisualEffects:X]\nDebris.Trigger=EntityDestroyed\nDebris.Set=Metal\nDebris.Count=1\n\
+            [VisualEffects:Y]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\nDebris.Motion=Common\nDebris.Landing=Chip\nDebris.Trail=Chip,2\nDebris.Count=1\n\
+            [Visual:Part]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=x.pal\n";
+        let compile = |input: &str| VisualConfig::compile("v", input, &c.rules, &c.symbols);
+        let cfg = compile(text).unwrap();
+        assert!(c.symbols.template("Metal").is_none());
+        let mut debris = Debris::default();
+        for name in ["X", "Y"] {
+            let kind = CueKind::EntityDestroyed {
+                entity: Handle(1),
+                template: c.symbols.template(name).unwrap().0,
+                pose: None,
+                ability: None,
+                warhead: None,
+            };
+            debris.capture(
+                &Cue {
+                    frame: 7,
+                    sequence: 1,
+                    kind,
+                },
+                Point { x: 0, y: 0, z: 0 },
+                cfg.debris(&kind).unwrap(),
+                &cfg,
+                usize::MAX,
+            );
+        }
+        let (sheet, voxel) = (&debris.0[0], &debris.0[1]);
+        assert_ne!(sheet.part.image, voxel.part.image);
+        assert_eq!(sheet.part.landing, voxel.part.landing);
+        assert_eq!(sheet.part.trail, voxel.part.trail);
+        assert_eq!(flight(sheet, 0.)[2], 10. / 256.);
+        for t in 0..120 {
+            assert_eq!(flight(sheet, t as f32), flight(voxel, t as f32));
+        }
+        for (key, bad) in [
+            ("Spread=Axes", "Spread=Invalid"),
+            ("Vertical=25,44", "Vertical=0,NaN"),
+            ("Gravity=1.4", "Gravity=-1"),
+            ("Ticks=120", "Ticks=0"),
+            ("Debris.Set=Metal", "Debris.Set=Part"),
+            ("Debris.Motion=Common", "Debris.Motion=Missing"),
+            (
+                "Debris.Landing=Chip",
+                "Debris.Landing=Chip\nDebris.SettleTicks=4",
+            ),
+            ("Debris.Trail=Chip,2", "Debris.Trail=Chip,0"),
+        ] {
+            assert!(compile(&text.replace(key, bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sheet_parts_share_the_cap_land_and_expire() {
+        let c = engine_schema::compile_ini("r", "[Entity:X]").unwrap();
+        let text = "[VisualEffects:X]\nDebris.Trigger=EntityDestroyed\nDebris.Set=Parts\nDebris.Count=12\nDebris.MinCount=7\n[FragmentMotion:Throw]\nSpread=Axes\nHorizontal=25\nVertical=25,44\nGravity=1.4\nLift=10\nTicks=300\n[FragmentSet:Parts]\nChunk=Throw,1,4,Chunk,Chunk,2\n[Animation:Chunk]\nImage=s.shp\nPalette=a.pal\nFrames=15\nTicksPerFrame=1";
+        let cfg = VisualConfig::compile("v", text, &c.rules, &c.symbols).unwrap();
+        assert!(
+            VisualConfig::compile(
+                "v",
+                &text.replace("1,4,Chunk", "4,1,Chunk"),
+                &c.rules,
+                &c.symbols
+            )
+            .is_err()
+        );
+        let kind = CueKind::EntityDestroyed {
+            entity: Handle(1),
+            template: c.symbols.template("X").unwrap().0,
+            pose: None,
+            ability: None,
+            warhead: None,
+        };
+        let mut debris = Debris::default();
+        for sequence in 0..100 {
+            let old = debris.count();
+            let skipped = debris.capture(
+                &Cue {
+                    kind,
+                    frame: 1,
+                    sequence,
+                },
+                Point { x: 0, y: 0, z: 0 },
+                cfg.debris(&kind).unwrap(),
+                &cfg,
+                usize::MAX,
+            );
+            assert!((7..12).contains(&(debris.count() - old + skipped)));
+        }
+        assert_eq!(debris.count(), MAX_DEBRIS);
+        for part in &debris.0 {
+            assert!(flight(part, 1.)[2] > 0. && flight(part, 70.)[2] < 0.);
+            assert!(part.part.trail.is_some());
+        }
+        debris.retain_at(320);
+        assert_eq!(debris.count(), 0);
     }
 }

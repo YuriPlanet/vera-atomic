@@ -280,6 +280,11 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 u32_to(out, resource.0);
                 optional_cell_to(out, *target);
             }
+            Command::SignalUi { house, slot } => {
+                out.push(21);
+                u32_to(out, house.0);
+                u32_to(out, slot.0);
+            }
             Command::Scatter { house, entities } => {
                 out.push(16);
                 u32_to(out, house.0);
@@ -309,6 +314,7 @@ fn validate_references(command: &Command) -> io::Result<()> {
     let bad = match command {
         Command::Spawn { house, .. }
         | Command::SpawnOnSurface { house, .. }
+        | Command::SignalUi { house, .. }
         | Command::SetAlliance { house, .. } => bad_house(house),
         Command::Despawn { entity } => bad_handle(entity),
         Command::AddCounter { target, .. } => match target {
@@ -464,6 +470,10 @@ impl Input<'_> {
             3 => Ok(Command::SetAlliance {
                 house: self.house()?,
                 alliance: self.u32()?,
+            }),
+            21 => Ok(Command::SignalUi {
+                house: self.house()?,
+                slot: engine_schema::UiSlotId(self.u32()?),
             }),
             20 => {
                 let house = self.house()?;

@@ -41,7 +41,7 @@ pub(super) fn playlist(
             )));
         }
         tracks.push(id);
-        if tracks.len() > MAX_SOUNDS || (section == "Audio" && tracks.len() > 1) {
+        if tracks.len() > MAX_TRACKS || (section == "Audio" && tracks.len() > 1) {
             return Err(error("too many music tracks".into()));
         }
     }
@@ -73,6 +73,8 @@ pub(super) fn side_voices(
             AudioEvent::Building
                 | AudioEvent::Ready
                 | AudioEvent::LowPower
+                | AudioEvent::HarvesterUnderAttack
+                | AudioEvent::UnitLost
                 | AudioEvent::BaseUnderAttack
                 | AudioEvent::Funds
                 | AudioEvent::Select

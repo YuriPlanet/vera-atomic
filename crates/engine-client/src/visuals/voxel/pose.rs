@@ -65,6 +65,13 @@ impl Quaternion {
         Self([-sy * sp, cy * sp, sy * cp, cy * cp])
     }
 
+    #[cfg(feature = "window")]
+    pub(crate) fn with_roll(self, radians: f32) -> Self {
+        let [x, y, z, w] = self.0;
+        let (s, c) = (radians * 0.5).sin_cos();
+        Self([x * c + w * s, y * c + z * s, z * c - y * s, w * c - x * s])
+    }
+
     /// Shortest-path spherical interpolation, including rotations across zero.
     pub fn slerp(self, other: Self, alpha: f32) -> Self {
         let t = if alpha.is_finite() {

@@ -105,6 +105,15 @@ impl Parse for u64 {
         s.trim().parse().map_err(|_| format!("invalid u64 {s}"))
     }
 }
+impl Parse for u8 {
+    fn calculated(value: Number) -> Result<Self, String> {
+        integer_result(value)
+    }
+
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        s.trim().parse().map_err(|_| format!("invalid u8 {s}"))
+    }
+}
 impl Parse for u16 {
     fn calculated(value: Number) -> Result<Self, String> {
         integer_result(value)
@@ -318,9 +327,29 @@ impl Parse for TriggerMode {
     }
 }
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
-enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
+enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer, "FollowTransform" => FollowTransform });
 enumeration!(FlightGuidance { "Direct" => Direct, "Course" => Course });
-enumeration!(ProductPlacement { "Exit" => Exit, "Target" => Target });
+impl Parse for ProductPlacement {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        match s {
+            "Target" => Ok(Self::Target),
+            "Exit" => Ok(Self::Exit {
+                delay: 0,
+                transfer: false,
+            }),
+            _ => {
+                let (name, args) = call(s)?;
+                match (name, args.as_slice()) {
+                    ("Exit", [ticks] | [ticks, "Transfer"]) => Ok(Self::Exit {
+                        delay: u16::parse(ticks, index)?,
+                        transfer: args.len() == 2,
+                    }),
+                    _ => Err("expected Target, Exit, Exit(frames) or Exit(frames,Transfer)".into()),
+                }
+            }
+        }
+    }
+}
 enumeration!(GroundContactPolicy { "LandToGrid" => LandToGrid, "HoverClamp" => HoverClamp });
 enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom, "HighestPriority" => HighestPriority });

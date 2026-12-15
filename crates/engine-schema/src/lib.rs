@@ -10,15 +10,16 @@ mod rule_sources;
 pub mod vrules;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
-    AbilityCost, AbilityDef, AbilityPayment, AreaLayer, AreaPriorityDef, AreaShape, AreaSort,
-    ArmorDef, BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode, DataLinkDef,
-    EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic,
-    LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation,
-    PassageRule, PassageVisibility, PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef,
-    RouteCycleSource, SearchAreaDef, ServiceDef, StatusDef, SurfaceLinkDef, SurfacePoint,
-    SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
-    UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
-    valid_compiled_locomotor_speed, valid_transform_offset,
+    AbilityCost, AbilityDef, AbilityPayment, AimAxis, AreaLayer, AreaPriorityDef, AreaShape,
+    AreaSort, ArmorDef, Assistance, BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode,
+    DataLinkDef, DepotSelector, EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef,
+    GroupFormation, Heuristic, LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy,
+    PassageDecision, PassageRelation, PassageRule, PassageVisibility, PathSmoothing,
+    PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef, ServiceDef,
+    StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef,
+    TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal, ValueExprDef,
+    VectorMotionDef, WarheadDef, slope_speed_resolves, valid_compiled_locomotor_speed,
+    valid_transform_offset,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
@@ -32,7 +33,7 @@ pub use rule_compiler::{
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,
-    CellResourceFilter, CellSelector,
+    CellResourceFilter, CellSelector, CellSite,
 };
 pub use rule_compiler::{
     CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, WeightedChoice,

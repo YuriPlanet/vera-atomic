@@ -84,15 +84,24 @@ pub(super) fn validate(
                         matches!(event.event, EventKind::CustomSignal(id) if id == *signal))
                 }
             };
-        let filter = cycle.depot_filter.is_some_and(|id| {
-            let Some(cost) = costs.get_mut(id.0 as usize) else {
-                return false;
-            };
-            if *cost == usize::MAX {
-                *cost = filter_cost(rules, id, conditions).unwrap_or(0);
-            }
-            *cost != 0
-        });
+        if let Some(id) = cycle.depot.link
+            && !crate::data_link::supported(rules, id)
+        {
+            errors.reject(
+                RuntimeUnsupported::Entity(TemplateId(index as u32)),
+                None,
+                RuntimeUnsupportedReason::Field("unsupported RouteCycle.DepotLink"),
+            );
+        }
+        let filter = costs
+            .get_mut(cycle.depot.filter.0 as usize)
+            .is_some_and(|cost| {
+                let id = cycle.depot.filter;
+                if *cost == usize::MAX {
+                    *cost = filter_cost(rules, id, conditions).unwrap_or(0);
+                }
+                *cost != 0
+            });
         let signal = cycle.signal.is_some_and(|id| {
             entity.events.contains(&id)
                 && rules.rules().get(id.0 as usize).is_some_and(

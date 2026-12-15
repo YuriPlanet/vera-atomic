@@ -38,11 +38,16 @@ pub fn append_meters(
         sprites,
         (&empty, None),
         colors,
-        (selected, hovered),
+        (selected, hovered, None),
     )
 }
 
-pub fn append_meters_excluding(
+type MeterFocus<'a, 'f> = (
+    &'a BTreeSet<Handle>,
+    Option<Handle>,
+    Option<&'a mut crate::window::controls::tactical::Hud<'f>>,
+);
+pub(in crate::window) fn append_meters_excluding(
     geometry: &mut Geometry,
     camera: &Camera,
     frame: &RenderFramePacket,
@@ -52,7 +57,7 @@ pub fn append_meters_excluding(
         Option<(&super::SceneVisuals, &crate::session::SessionHost)>,
     ),
     colors: &[[f32; 3]],
-    (selected, hovered): (&BTreeSet<Handle>, Option<Handle>),
+    (selected, hovered, mut hud): MeterFocus<'_, '_>,
 ) -> usize {
     let sprite_tops: HashMap<_, _> = sprites
         .instances
@@ -67,23 +72,34 @@ pub fn append_meters_excluding(
         .collect();
     let mut drawn = 0;
     let mut badges = insignia::Batches::default();
+    let mut brackets = Vec::new();
     let status = status.filter(|(scene, _)| {
-        scene
-            .config()
-            .is_some_and(|c| !c.insignia.badges.is_empty() || !c.insignia.pips.is_empty())
+        scene.config().is_some_and(|c| {
+            !c.insignia.health.is_empty()
+                || !c.insignia.badges.is_empty()
+                || !c.insignia.pips.is_empty()
+        })
     });
     for entity in &frame.entities {
         if hidden.contains(&entity.handle) {
             continue;
         }
+        let bar = status
+            .and_then(|(s, _)| Some((s, s.config()?.insignia.health.get(&entity.template_id)?)));
+        let chosen = selected.contains(&entity.handle);
+        if bar.is_some() && !crate::window::controls::tactical::disclosed(frame, entity) {
+            continue;
+        }
         let health = entity.health.filter(|gauge| {
             gauge.maximum > 0
-                && (gauge.current < gauge.maximum
+                && (bar.is_none() && gauge.current < gauge.maximum
                     || selected.contains(&entity.handle)
                     || hovered == Some(entity.handle))
         });
         let meters = meter_anchors.get_mut(&entity.handle);
-        if meters.is_none() && health.is_none() && status.is_none() {
+        let show_group = hud.as_ref().is_some_and(|hud| hud.style.groups)
+            && (selected.contains(&entity.handle) || hovered == Some(entity.handle));
+        if meters.is_none() && health.is_none() && status.is_none() && !show_group {
             continue;
         }
         let position = world(Point {
@@ -101,9 +117,15 @@ pub fn append_meters_excluding(
             point: [x, y + offset - 5.0],
             depth: geometry.depth_at(position) - offset + 2.0,
         };
+        if let Some((_, style)) = bar {
+            anchor.point = [x, y + f32::from(style.offset[1])];
+        }
         let [sx, sy] = camera.screen(anchor.point);
         if sx < -24.0 || sx > camera.size[0] + 24.0 || sy < -24.0 || sy > camera.size[1] + 24.0 {
             continue;
+        }
+        if show_group && let Some(hud) = hud.as_deref_mut() {
+            hud.number(camera, entity, anchor.point);
         }
         if let Some((scene, host)) = status {
             badges.observe(
@@ -116,11 +138,49 @@ pub fn append_meters_excluding(
             );
         }
         if let Some(gauge) = health {
+            if let Some((scene, style)) = bar {
+                if chosen {
+                    brackets.clear();
+                    for dx in [-1., 1.] {
+                        for dy in [-1., 1.] {
+                            let q = [
+                                x + dx * f32::from(style.bracket[0]),
+                                y + dy * f32::from(style.bracket[1]),
+                            ];
+                            for to in [[q[0] - dx * 5., q[1]], [q[0], q[1] - dy * 5.]] {
+                                crate::geometry::line(
+                                    &mut brackets,
+                                    q,
+                                    to,
+                                    1. / camera.zoom,
+                                    [1.; 4],
+                                );
+                            }
+                        }
+                    }
+                    geometry.append_overlay(&brackets);
+                }
+                if badges.health(scene, style, [x, y], gauge.current, gauge.maximum) {
+                    drawn += 1;
+                    if let Some(m) = meters {
+                        *m = Some(anchor)
+                    }
+                    continue;
+                }
+            }
             draw_bar(
                 geometry,
                 &mut anchor,
                 ratio(gauge.current, 0, gauge.maximum),
-                [0.23, 0.85, 0.16],
+                match crate::visuals::HealthBar::category(
+                    bar.map(|(_, style)| style),
+                    gauge.current,
+                    gauge.maximum,
+                ) {
+                    0 => [1., 0., 0.],
+                    1 => [1., 1., 0.],
+                    _ => [0.23, 0.85, 0.16],
+                },
             );
             drawn += 1;
         }

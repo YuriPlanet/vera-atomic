@@ -35,6 +35,7 @@ impl Sim {
                     .get(entity.slot)
                     .unwrap()
                     .links[index];
+                self.release_child_place(link);
                 self.entities
                     .data_links
                     .unlink_reverse(entity, index, &link);
@@ -54,6 +55,7 @@ impl Sim {
                 self.sync_link_tag_one(entity, tag, true);
             }
         }
+        self.entities.data_links.retention.retire(entity);
         while let Some((child, index)) = self
             .entities
             .data_links
@@ -69,9 +71,10 @@ impl Sim {
                 .get(child.slot)
                 .unwrap()
                 .links[index];
-            if self.rules.data_links[link.id.0 as usize].on_source_lost
-                == Some(SourceLost::Transfer)
-            {
+            if matches!(
+                self.rules.data_links[link.id.0 as usize].on_source_lost,
+                Some(SourceLost::Transfer | SourceLost::FollowTransform)
+            ) {
                 debug_assert!(self.entities.data_links.transfer_batch_active);
                 if self.entities.data_links.transfer_work_remaining == 0 {
                     self.entities.data_links.transfer_work_exhausted = true;
@@ -82,6 +85,7 @@ impl Sim {
                         .pending_transfers
                         .push(transfer::PendingTransfer {
                             source: entity,
+                            replacement: None,
                             house: self.entities.owners[entity.slot as usize],
                             child,
                             index,

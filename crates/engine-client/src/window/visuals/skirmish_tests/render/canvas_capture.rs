@@ -8,6 +8,9 @@ use crate::window::hud::{CanvasState, FrameContext, draw_for_frame};
 use crate::window::minimap::Minimap;
 use engine_assets::ArchiveSource;
 
+#[path = "menu.rs"]
+mod menu;
+
 #[test]
 #[ignore = "requires the local retail YR assets and an offscreen GPU adapter"]
 fn retail_skirmish_pack_canvas_countries() {
@@ -27,7 +30,7 @@ fn retail_skirmish_pack_canvas_countries() {
         .expect("The Alamo map in multimd.mix");
     let layout_path = pack.join("ui-layout.ini");
     let input = std::fs::read_to_string(&layout_path).unwrap();
-    for (side, name) in [(0, "Allied"), (8, "Soviet")] {
+    for (side, name) in [(0, "Allied"), (8, "Soviet"), (9, "Yuri")] {
         let config = cncnet::parse(
             &format!("[Settings]\nSide={side}\nBases=Yes\nUnitCount=0\n"),
             "",
@@ -38,11 +41,11 @@ fn retail_skirmish_pack_canvas_countries() {
         let host = &mut session.host;
         let actual_side = host.houses()[PLAYER.0 as usize].side;
         assert_eq!(actual_side, side);
-        let prefix = if side == 8 { "Soviet" } else { "" };
-        let (mcv_name, ability_name, yard_name) = if side == 0 {
-            ("AMCV", "Deploy", "GACNST")
-        } else {
-            ("SMCV", "DeploySoviet", "NACNST")
+        let prefix = if side == 0 { "" } else { name };
+        let (mcv_name, ability_name, yard_name) = match side {
+            9 => ("PCV", "DeployYard", "YACNST"),
+            8 => ("SMCV", "DeploySoviet", "NACNST"),
+            _ => ("AMCV", "Deploy", "GACNST"),
         };
         let mcv = one(host, PLAYER, mcv_name);
         let mcv_start = host.sim().position(mcv).unwrap().cell_floor();
@@ -67,11 +70,23 @@ fn retail_skirmish_pack_canvas_countries() {
         config
             .validate_context(host.rules(), Some(&sidebar.panel_info()))
             .unwrap();
-        let assets = crate::window::hud::preload(
+        let mut assets = crate::window::hud::preload(
             &config,
             Some(&layout_path),
             Some(&art.cameo_source().unwrap()),
         );
+        for node in &config.nodes {
+            if let crate::ui_canvas::Widget::SlotGrid(grid) = &node.widget {
+                let mask = grid.disabled_overlay.as_ref().unwrap();
+                let [SidebarDraw::Texture { rect, clip, .. }] =
+                    &assets.draw(mask, None, [0., 0., 60., 48.], [0., 0., 60., 48.], 1.)[..]
+                else {
+                    panic!("retail disabled mask missing")
+                };
+                assert_eq!(*clip, [0., 0., 60., 48.]);
+                assert!(rect[2] >= 60. && rect[3] >= 48.);
+            }
+        }
         let mut state = CanvasState::new(config, assets).unwrap();
         let frame = host.snapshot_for(PLAYER, None);
         let selected = BTreeSet::new();
@@ -143,6 +158,9 @@ fn retail_skirmish_pack_canvas_countries() {
             },
         )
         .unwrap();
+        // Preserve the button decisions paired with these draws. The synthetic
+        // radar transition below intentionally advances only the display packet.
+        let initial_disabled = state.disabled.clone();
         let grid = state
             .config
             .nodes
@@ -174,14 +192,14 @@ fn retail_skirmish_pack_canvas_countries() {
         );
         assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, color, .. } if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) && color[0] == 1.0 && color[1] > 0.8 && color[2] == 0.0)), "{name} gold funds text");
         let scale = layout.scale;
-        if side == 8 {
+        if side != 0 {
             state.commit_presented(false);
             for suffix in ["Tab2Btn", "Tab3Btn"] {
                 let node = state
                     .config
                     .nodes
                     .iter()
-                    .find(|node| node.name == format!("Soviet{suffix}"))
+                    .find(|node| node.name == format!("{prefix}{suffix}"))
                     .unwrap();
                 let crate::ui_canvas::Widget::Button(button) = &node.widget else {
                     panic!("missing tab")
@@ -434,7 +452,7 @@ fn retail_skirmish_pack_canvas_countries() {
             };
             let disabled_frame = state.config.nodes.iter().find_map(|node| {
                 if node.name == button_name
-                    && state.disabled.contains(&node.id)
+                    && initial_disabled.contains(&node.id)
                     && let crate::ui_canvas::Widget::Button(button) = &node.widget
                 {
                     button.disabled_frame
@@ -460,6 +478,10 @@ fn retail_skirmish_pack_canvas_countries() {
             } else {
                 [0.0, 0.0, 16.0, 16.0]
             };
+            if key == format!("{name}Tab1") {
+                // Stand-alone, disabled previews are selectable as a *page*.
+                assert_eq!(disabled_frame, (side == 0).then_some(2));
+            }
             let expected = state.assets.draw(spec, disabled_frame, probe, probe, 1.0);
             let Some(SidebarDraw::Texture { image, .. }) = expected.first() else {
                 panic!("{key} did not load retail texture");
@@ -743,16 +765,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 Some(node_name.as_str())
             );
         }
-        let menu = state
-            .config
-            .nodes
-            .iter()
-            .find(|node| node.name == "SettingsOverlay")
-            .unwrap()
-            .id;
-        state.toggle(menu);
-        state.invalidate_presented();
-        let menu_draws = draw_for_frame(
+        menu::check(
             &mut state,
             FrameContext {
                 host,
@@ -767,27 +780,6 @@ fn retail_skirmish_pack_canvas_countries() {
                 side: actual_side,
                 target: None,
             },
-        )
-        .unwrap();
-        let orders = state
-            .layout
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .find(|placed| {
-                state
-                    .config
-                    .node(placed.id)
-                    .is_some_and(|node| node.name == "Orders")
-            })
-            .unwrap();
-        let point = [
-            (orders.rect[0] + orders.rect[2]) * 0.5,
-            (orders.rect[1] + orders.rect[3]) * 0.5,
-        ];
-        assert_eq!(state.hit(point), Some(orders.id));
-        assert!(state.eligible_now(host, &selected, orders.id, Some(&sidebar)));
-        assert!(menu_draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, .. } | SidebarDraw::Text { text, .. } if text == "Unit Orders")));
+        );
     }
 }

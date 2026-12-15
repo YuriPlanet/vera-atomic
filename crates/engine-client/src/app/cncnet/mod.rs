@@ -632,7 +632,9 @@ fn assemble_captured<T>(
         bytes,
         &options,
     )?;
+    let mut config = config;
     let session = if let Some(pack) = pack {
+        pack.assign_sides(&mut config);
         crate::app::session::ScenarioSession::from_spawn_pack(imported, &config, &parts, pack)?
     } else {
         crate::app::session::ScenarioSession::from_match(imported.map, &config, bytes)?

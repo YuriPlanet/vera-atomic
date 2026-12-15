@@ -96,6 +96,8 @@ enum Write {
 
 #[derive(Clone, Copy)]
 struct CounterWrite {
+    // Presentation only. Mixed writes cannot be attributed to one source.
+    attributable: bool,
     amount: i128,
     set: Option<i64>,
 }
@@ -178,6 +180,7 @@ impl Write {
                 *a &= b
             }
             (Self::Counter(_, a), Self::Counter(_, b)) => {
+                a.attributable = false;
                 a.amount += b.amount;
                 a.set = a.set.or(b.set);
             }
@@ -354,6 +357,7 @@ impl PendingWrite {
             op: Write::OperationDebit(
                 counter,
                 CounterWrite {
+                    attributable: false,
                     amount: -i128::from(amount),
                     set: None,
                 },

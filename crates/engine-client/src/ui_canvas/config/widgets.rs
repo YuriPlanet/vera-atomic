@@ -128,6 +128,9 @@ fn action(
     section: &str,
     line: usize,
 ) -> Result<Action, IniError> {
+    if raw == "Unavailable" {
+        return Ok(Action::Unavailable);
+    }
     let (kind, args) = raw
         .split_once('(')
         .and_then(|(kind, rest)| Some((kind, rest.strip_suffix(')')?)))
@@ -271,7 +274,7 @@ pub(super) fn parse(
                     "invalid SlotGrid geometry or capacity",
                 ));
             }
-            Widget::SlotGrid(SlotGrid {
+            Widget::SlotGrid(Box::new(SlotGrid {
                 panel,
                 origin,
                 cell_size,
@@ -285,9 +288,16 @@ pub(super) fn parse(
                     source,
                     section,
                 )?,
+                disabled_overlay: images::image_ref(
+                    fields,
+                    "DisabledOverlay",
+                    images_map,
+                    source,
+                    section,
+                )?,
                 hold_badge: images::image_ref(fields, "HoldBadge", images_map, source, section)?,
                 row_chrome: images::image_ref(fields, "RowChrome", images_map, source, section)?,
-            })
+            }))
         }
         "CounterText" => {
             let (line, raw) = needed(fields, source, section, at, "Value")?;
@@ -349,6 +359,8 @@ pub(super) fn parse(
                 _ => return Err(fail(source, section, at, "invalid VAlign")),
             };
             Widget::CounterText(CounterText {
+                ticker: matches!(text_value, TextValue::Counter(_))
+                    && boolean(fields, source, section, "CreditTicker", false)?,
                 value: text_value,
                 compare,
                 align,
@@ -431,7 +443,14 @@ pub(super) fn parse(
                             "invalid segment dimensions or scale",
                         ));
                     }
+                    let flash_frame = integer(fields, source, section, "FlashFrame", track)?;
+                    let flash_steps = integer(fields, source, section, "FlashSteps", 0u8)?;
+                    if flash_frame > 4095 || flash_steps > 64 {
+                        return Err(fail(source, section, at, "invalid segment flash"));
+                    }
                     Some(SegmentStyle {
+                        flash_frame,
+                        flash_steps,
                         frames: [track, supply, reserve_frame, demand],
                         art_height,
                         scale_max,

@@ -71,6 +71,12 @@ impl Sim {
                 self.entities.data_links.hash_slot(i as u32, &mut h);
                 self.entities.statuses.hash_slot(i as u32, &mut h);
                 self.hash_topology_slot(i as u32, &mut h);
+                // Presence follows the hashed immutable template. The per-frame
+                // turn latch cannot affect a later frame.
+                self.entities.network.hash_receiver(i as u32, &mut h);
+                if let Some(axis) = self.entities.aim_axes.get(i as u32) {
+                    axis.hash(&mut h);
+                }
                 if let Some(cell) = self.entities.rally_points.get(i as u32) {
                     h.u8(1);
                     h.u32(cell.x as u32);
@@ -123,6 +129,7 @@ impl Sim {
         self.entities.statuses.hash(&mut h);
         self.damage.hash(&mut h);
         self.weapons.hash(&mut h);
+        self.entities.network.hash(&mut h);
         self.hash_force_attacks(&mut h);
         self.tile_effects.hash(&mut h);
         self.tile_resources.hash(&mut h);

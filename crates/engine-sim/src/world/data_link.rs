@@ -85,6 +85,7 @@ impl ChildLinks {
 #[derive(Default)]
 pub(crate) struct DataLinks {
     children: DenseSparseSet<ChildLinks>,
+    retention: retention::Retention,
     sources: DenseSparseSet<Vec<(SlotHandle, usize)>>,
     source_work: std::collections::VecDeque<SlotHandle>,
     source_cursors: DenseSparseSet<SourceCursor>,
@@ -106,10 +107,17 @@ pub(crate) fn supported(rules: &Rules, id: DataLinkId) -> bool {
     let Some(def) = rules.data_links.get(id.0 as usize) else {
         return false;
     };
-    if !matches!(
-        def.on_source_lost,
-        Some(SourceLost::Keep | SourceLost::Detach | SourceLost::Transfer)
-    ) || def.conditions.len() > MAX_LINK_CONDITIONS
+    if !def.valid_retention(&rules.queue_managers)
+        || !matches!(
+            def.on_source_lost,
+            Some(
+                SourceLost::Keep
+                    | SourceLost::Detach
+                    | SourceLost::Transfer
+                    | SourceLost::FollowTransform
+            )
+        )
+        || def.conditions.len() > MAX_LINK_CONDITIONS
         || def.apply_to_child.len() > MAX_LINK_EFFECTS
     {
         return false;
@@ -303,6 +311,52 @@ impl DataLinks {
 }
 
 impl Sim {
+    /// Keep may retain a modifier after loss, but never grants the old slot
+    /// authority over a new occupant. Each link belongs to the child's birth.
+    pub(crate) fn active_link_source(
+        &self,
+        child: SlotHandle,
+        id: DataLinkId,
+    ) -> Option<SlotHandle> {
+        let links = self.entities.data_links.children.get(child.slot)?;
+        let link = links
+            .links
+            .iter()
+            .find(|link| link.id == id && link.active && link.reverse_index.is_some())?;
+        self.is_alive_slot(link.source).then_some(link.source)
+    }
+
+    /// The reverse index is swap-removed, so it must never define effect order.
+    pub(crate) fn spatial_link_targets(
+        &self,
+        source: SlotHandle,
+        id: DataLinkId,
+        remaining: &mut usize,
+    ) -> Option<Vec<SlotHandle>> {
+        let links = &self.entities.data_links;
+        let Some(refs) = links.sources.get(source.slot) else {
+            return Some(Vec::new());
+        };
+        *remaining = remaining.checked_sub(refs.len())?;
+        let mut members = Vec::new();
+        for &(child, index) in refs {
+            if let Some(link) = links
+                .children
+                .get(child.slot)
+                .and_then(|c| c.links.get(index))
+                && link.id == id
+                && link.source == source
+                && link.active
+                && self.position_slot(child).is_some()
+            {
+                members.push(child);
+            }
+        }
+        members.sort_unstable_by_key(|child| child.slot);
+        members.dedup();
+        Some(members)
+    }
+
     fn data_link_active(&self, source: SlotHandle, child: SlotHandle, id: DataLinkId) -> bool {
         let def = &self.rules.data_links[id.0 as usize];
         let event = Event {
@@ -328,9 +382,11 @@ impl Sim {
         child: SlotHandle,
         id: DataLinkId,
     ) {
-        let Some(def) = self.rules.data_links.get(id.0 as usize) else {
+        if self.rules.data_links.get(id.0 as usize).is_none() {
             return;
-        };
+        }
+        self.retain_child_place(source, id);
+        let def = &self.rules.data_links[id.0 as usize];
         let active = self.data_link_active(source, child, id);
         let mut link = Link {
             source,
@@ -472,6 +528,7 @@ impl Sim {
 }
 
 mod lifecycle;
+mod retention;
 mod state_hash;
 mod transfer;
 

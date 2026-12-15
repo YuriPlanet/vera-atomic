@@ -14,54 +14,91 @@ impl Sim {
         ability: AbilityId,
         remaining: &mut usize,
     ) -> Result<bool, crate::UiObservationError> {
+        Ok(self
+            .observe_production_denial(observer, entity, ability, remaining)?
+            .is_none())
+    }
+
+    /// Uses the manual command's admission path without touching simulation budgets.
+    pub fn observe_production_denial(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        ability: AbilityId,
+        remaining: &mut usize,
+    ) -> Result<Option<ProductionDiagnosticKind>, crate::UiObservationError> {
         let factory = self.ui_owned(observer, entity)?;
-        let def = self
-            .rules
-            .abilities
-            .get(ability.0 as usize)
-            .ok_or(crate::UiObservationError::InvalidReference)?;
-        let template = self
-            .template_slot(factory)
-            .ok_or(crate::UiObservationError::InvalidEntity)?;
-        if !self.rules.templates()[template.0 as usize]
-            .abilities
-            .contains(&ability)
-            || !def.trigger_mode.is_some_and(TriggerMode::allows_active)
-        {
-            return Ok(false);
+        if self.rules.abilities.get(ability.0 as usize).is_none() {
+            return Err(crate::UiObservationError::InvalidReference);
         }
-        let Some(candidate) = self.production_candidate(factory, ability) else {
-            return Ok(false);
-        };
-        if !self.production_can_pay(candidate.payer, candidate.cost) {
-            return Ok(false);
+        match self.manual_production_check(observer, factory, ability, remaining) {
+            Err(ProductionDiagnosticKind::AdmissionWorkLimit) => {
+                Err(crate::UiObservationError::BudgetExceeded)
+            }
+            result => Ok(result.err()),
         }
-        self.production_start_conditions(observer, factory, ability, remaining)
-            .map_err(|()| crate::UiObservationError::BudgetExceeded)
     }
 
-    fn production_can_pay(&self, payer: Option<PayerAccount>, cost: Option<AbilityCost>) -> bool {
-        cost.is_none_or(|cost| self.operation_payment_allowed(payer, cost))
-    }
-
-    fn production_start_conditions(
+    fn manual_production_check(
         &self,
         house: HouseId,
         factory: SlotHandle,
         ability: AbilityId,
         remaining: &mut usize,
-    ) -> Result<bool, ()> {
-        let context = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(factory),
-            source: Some(factory),
-            caster_house: Some(house),
-            target: Some(factory),
-            target_cell: None,
-            depth: 0,
-            sequence_parent: None,
+    ) -> Result<(), ProductionDiagnosticKind> {
+        use ProductionDiagnosticKind as Denied;
+        let template = self.template_slot(factory).ok_or(Denied::InvalidFactory)?;
+        if !self.rules.templates()[template.0 as usize]
+            .abilities
+            .contains(&ability)
+        {
+            return Err(Denied::AbilityNotMounted);
+        }
+        let def = &self.rules.abilities[ability.0 as usize];
+        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
+            return Err(Denied::Unsupported);
+        }
+        if self.production_global_slots() == 0 {
+            return Err(Denied::WorldQueueFull);
+        }
+        let Some(candidate) = self.production_candidate(factory, ability) else {
+            if self.product_order_capacity(house, ability) == 0 {
+                return Err(Denied::ProductLimit);
+            }
+            if let Some((_, used, capacity)) = self.production_slots(factory, ability)
+                && used >= capacity
+            {
+                let manager = &self.rules.queue_managers
+                    [def.queue_manager.expect("production slots").0 as usize];
+                if capacity < usize::from(manager.capacity) {
+                    return Err(Denied::ServiceFull);
+                }
+                return Err(Denied::QueueFull);
+            }
+            return Err(Denied::Unsupported);
         };
-        self.ability_start_conditions_checked(ability, context, remaining)
+        let request = crate::operations::OperationAdmission {
+            ability,
+            event: Event {
+                bucket: None,
+                subject: SlotTarget::Entity(factory),
+                source: Some(factory),
+                caster_house: Some(house),
+                target: Some(factory),
+                target_cell: None,
+                depth: 0,
+                sequence_parent: None,
+            },
+            payment: candidate.cost.map(|cost| (candidate.payer, cost)),
+            payment_work: false,
+            order: AdmissionOrder::PaymentFirst,
+        };
+        match self.check_operation_admission(request, remaining) {
+            AdmissionResult::Allowed => Ok(()),
+            AdmissionResult::InsufficientFunds => Err(Denied::InsufficientFunds),
+            AdmissionResult::ConditionDenied => Err(Denied::ConditionDenied),
+            AdmissionResult::WorkLimit => Err(Denied::AdmissionWorkLimit),
+        }
     }
 
     fn production_reject(&mut self, kind: ProductionDiagnosticKind) {
@@ -135,58 +172,12 @@ impl Sim {
             self.production_reject(ProductionDiagnosticKind::NotOwner);
             return (None, None);
         }
-        let template = self
-            .template_slot(factory)
-            .expect("registered live factory");
-        if !self.rules.templates()[template.0 as usize]
-            .abilities
-            .contains(&ability)
-        {
-            self.production_reject(ProductionDiagnosticKind::AbilityNotMounted);
+        let mut remaining = self.operation_store.admission_work[house.0 as usize];
+        let result = self.manual_production_check(house, factory, ability, &mut remaining);
+        self.operation_store.admission_work[house.0 as usize] = remaining;
+        if let Err(reason) = result {
+            self.production_reject(reason);
             return (None, None);
-        }
-        let def = &self.rules.abilities[ability.0 as usize];
-        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
-            self.production_reject(ProductionDiagnosticKind::Unsupported);
-            return (None, None);
-        }
-        if self.production.count >= MAX_ENTITIES {
-            self.production_reject(ProductionDiagnosticKind::WorldQueueFull);
-            return (None, None);
-        }
-        let Some(candidate) = self.production_candidate(factory, ability) else {
-            let full = self
-                .production_slots(factory, ability)
-                .is_some_and(|(_, used, capacity)| used >= capacity);
-            self.production_reject(if full {
-                ProductionDiagnosticKind::QueueFull
-            } else {
-                ProductionDiagnosticKind::Unsupported
-            });
-            return (None, None);
-        };
-        let allowed = self.check_request_admission(
-            house,
-            factory,
-            ability,
-            Some(factory),
-            candidate.cost.map(|cost| (candidate.payer, cost)),
-            AdmissionOrder::PaymentFirst,
-        );
-        match allowed {
-            AdmissionResult::Allowed => {}
-            AdmissionResult::InsufficientFunds => {
-                self.production_reject(ProductionDiagnosticKind::InsufficientFunds);
-                return (None, None);
-            }
-            AdmissionResult::ConditionDenied => {
-                self.production_reject(ProductionDiagnosticKind::Unsupported);
-                return (None, None);
-            }
-            AdmissionResult::WorkLimit => {
-                self.production_reject(ProductionDiagnosticKind::AdmissionWorkLimit);
-                return (None, None);
-            }
         }
         let key = if RECEIPT {
             self.production_slots(factory, ability)

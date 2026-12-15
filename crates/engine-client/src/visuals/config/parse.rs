@@ -79,6 +79,7 @@ impl VisualConfig {
                 }
             }
         }
+        let deaths = super::animations::death_clips(source, &mut sections)?;
         let (beam_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("BeamVisual:"));
@@ -87,7 +88,16 @@ impl VisualConfig {
             sections.into_iter().partition(|entry| {
                 entry.name.starts_with("Animation:") || entry.name.starts_with("AnimationBinding:")
             });
-        let animations = super::animations::compile(source, animation_sections, rules, symbols)?;
+        let mut animations =
+            super::animations::compile(source, animation_sections, deaths, rules, symbols)?;
+        let (sets, sections): (Vec<_>, Vec<_>) = sections.into_iter().partition(|s| {
+            s.name.starts_with("FragmentVoxel:")
+                || s.name.starts_with("FragmentSet:")
+                || s.name.starts_with("FragmentMotion:")
+        });
+        let mut resource_art = Vec::new();
+        animations.fragments =
+            super::fragments::compile(source, sets, &animations.clips, &mut resource_art)?;
         let (terrain_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("TerrainShadow:"));
@@ -118,6 +128,8 @@ impl VisualConfig {
         let mut sequences = BTreeMap::new();
         let mut result = Self {
             cursors,
+            tactical: None,
+            death_effects: Default::default(),
             rally: None,
             insignia: Default::default(),
             beam_styles,
@@ -137,7 +149,7 @@ impl VisualConfig {
             layers: vec![Vec::new(); rules.templates().len()],
             delivery_layers: false,
             stateful_layers: vec![false; rules.templates().len()],
-            resource_art: Vec::new(),
+            resource_art,
             resources: vec![None; rules.tile_resources.len()],
             smudge_art: Vec::new(),
             smudge_catalog: BTreeMap::new(),
@@ -150,8 +162,22 @@ impl VisualConfig {
             let section = entry.name.as_str();
             let line = entry.line;
             let fields = &mut entry.fields;
-            if section.starts_with("Badge:") || section.starts_with("Pips:") {
+            if section.starts_with("HealthBar:")
+                || section.starts_with("Badge:")
+                || section.starts_with("Pips:")
+            {
                 result.insignia.parse(source, entry, rules, symbols)?;
+                continue;
+            } else if section == "DeathEffects" {
+                result.death_effects =
+                    crate::presentation::RemovalFilter::parse(fields, source, section, symbols)?;
+            } else if section == "TacticalFeedback" {
+                result.tactical = Some(super::tactical::parse(
+                    source,
+                    entry.fields,
+                    symbols,
+                    rules,
+                )?);
                 continue;
             } else if section == "RallyLine" {
                 result.rally = Some(super::rally::parse(source, entry.fields)?);
@@ -269,7 +295,14 @@ impl VisualConfig {
                 })?;
                 let tint = extended::state_tint(fields, source, section, line, symbols)?;
                 let light = extended::light(fields, source, section, line)?;
-                let debris = extended::debris(fields, source, section, line, symbols)?;
+                let debris = extended::debris(
+                    fields,
+                    source,
+                    section,
+                    line,
+                    symbols,
+                    &mut result.animations.fragments,
+                )?;
                 if tint.is_none() && light.is_none() && debris.is_none() {
                     return Err(error(
                         source,
@@ -370,24 +403,41 @@ impl VisualConfig {
                 connection.group_id = *groups.entry(connection.group.clone()).or_insert(next);
             }
         }
-        for definition in result.defs.iter().flatten() {
-            if let Some(debris) = definition.debris {
-                let valid = std::iter::once(debris.template)
-                    .chain(debris.settle_template)
-                    .all(|id| {
+        let validate_debris = |debris: Option<super::DebrisStyle>,
+                               name: &str|
+         -> Result<(), IniError> {
+            if let Some(d) = debris {
+                for part in &result.animations.fragments.choices[d.choices] {
+                    use super::fragments::{Image, Landing};
+                    let Image::Voxel { voxel, .. } = part.image else {
+                        continue;
+                    };
+                    let template = match voxel {
+                        super::fragments::Voxel::Visual(id) => Some(id),
+                        super::fragments::Voxel::Asset(_) => None,
+                    };
+                    let rest = match part.landing {
+                        Landing::Rest { template, .. } => template,
+                        _ => None,
+                    };
+                    if !template.into_iter().chain(rest).all(|id| {
                         result.definition(id).is_some_and(|def| {
                             matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
                         })
-                    });
-                if !valid {
-                    return Err(error(
-                        source,
-                        &format!("Visual:{}", definition.template_name),
-                        0,
-                        "Debris.Visual requires a configured VXL primary visual without House remap",
-                    ));
+                    }) {
+                        return Err(error(
+                            source,
+                            name,
+                            0,
+                            "Debris.Visual requires a configured VXL primary visual without House remap",
+                        ));
+                    }
                 }
             }
+            Ok(())
+        };
+        for def in result.defs.iter().flatten() {
+            validate_debris(def.debris, &format!("Visual:{}", def.template_name))?;
         }
         for (id, effect) in result
             .extended_effects
@@ -407,26 +457,25 @@ impl VisualConfig {
                     "duplicate effect between VisualEffects and Visual",
                 ));
             }
-            if let Some(debris) = effect.debris {
-                let valid = std::iter::once(debris.template)
-                    .chain(debris.settle_template)
-                    .all(|id| {
-                        result.definition(id).is_some_and(|def| {
-                            matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
-                        })
-                    });
-                if !valid {
-                    return Err(error(
-                        source,
-                        "VisualEffects",
-                        0,
-                        "Debris.Visual requires a configured VXL primary visual without House remap",
-                    ));
-                }
-            }
+            validate_debris(effect.debris, "VisualEffects")?;
         }
         super::discovery::expand(&mut result);
         for (index, layers) in result.layers.iter().enumerate() {
+            let mut exits = std::collections::BTreeSet::new();
+            for layer in layers {
+                if let Some(id) = layer.state.exit_ability
+                    && (!exits.insert(id)
+                        || !matches!(layer.visual.kind, VisualKind::Shp)
+                        || layer.visual.infantry.is_some())
+                {
+                    return Err(error(
+                        source,
+                        &layer.name,
+                        0,
+                        "exit requires a unique removal ability and a SHP idle strip",
+                    ));
+                }
+            }
             if let Some(def) = result.defs[index].as_ref() {
                 super::building::check_limit(
                     source,

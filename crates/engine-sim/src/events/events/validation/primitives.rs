@@ -30,7 +30,10 @@ fn snapshot_value(rules: &Rules, input: engine_schema::ValueInput) -> bool {
         ValueInput::Counter(actor, _) => snapshot_actor(actor),
         ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|def| {
             def.ops.iter().any(|op| match *op {
-                ValueOp::Hp(a) | ValueOp::MaxHp(a) | ValueOp::Counter(a, _) => snapshot_actor(a),
+                ValueOp::Contributors(a)
+                | ValueOp::Hp(a)
+                | ValueOp::MaxHp(a)
+                | ValueOp::Counter(a, _) => snapshot_actor(a),
                 ValueOp::Distance(a, b) => snapshot_actor(a) || snapshot_actor(b),
                 _ => false,
             })
@@ -108,7 +111,7 @@ fn condition_supported_with_target(
         Condition::Always | Condition::Chance { .. } => true,
         Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
         Condition::OwnerHasEntityWithTag(_) => true,
-        Condition::EntityAlive(actor) => actor_ok(actor),
+        Condition::NavigationIdle(actor) | Condition::EntityAlive(actor) => actor_ok(actor),
         Condition::HasStatus(actor, status) => {
             actor_ok(actor) && rules.statuses.get(status.0 as usize).is_some()
         }
@@ -217,6 +220,9 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::ExitContainer(entity)
         | Effect::DetachEntity(entity)
         | Effect::PlaceBlueprint(entity) => context.has_map && bound_entity(entity),
+        Effect::MoveTo(actor, engine_schema::DestinationSelector::TargetCell) => {
+            context.has_map && bound_entity(actor)
+        }
         Effect::RecordOwner(entity) | Effect::RestoreOwner(entity) => bound_entity(entity),
         Effect::TransferOwner(entity, house) => {
             bound_entity(entity)
@@ -237,7 +243,12 @@ pub(in crate::events_domain::events) fn effect_supported(
                             .get(template.0 as usize)
                             .is_some_and(|t| t.counters.contains(&id))
                 })
-                && inherit.0 & !engine_schema::TransformInherit::LIFE_RATIO.0 == 0
+                && inherit.0 & !engine_schema::TransformInherit::MASK == 0
+                && (!inherit.contains(engine_schema::TransformInherit::CONTENTS)
+                    || rules
+                        .templates()
+                        .get(template.0 as usize)
+                        .is_some_and(|t| t.container_capacity.is_some()))
                 && context.has_map
                 && bound_entity(entity)
                 && rules
@@ -286,6 +297,10 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && value_ok(value)
                 && warhead.is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
         }
+        Effect::VisitContents(actor, _) => bound_entity(actor),
+        Effect::VisitLinks(actor, id, _) => {
+            bound_entity(actor) && rules.data_links.get(id.0 as usize).is_some()
+        }
         Effect::SearchArea(actor, id, _) => {
             context.has_map
                 && (bound_entity(actor)
@@ -299,7 +314,11 @@ pub(in crate::events_domain::events) fn effect_supported(
             context.has_map
                 && cell_selector_ok(selector)
                 && rules.cell_queries.get(id.0 as usize).is_some_and(|query| {
-                    query.radius <= 64
+                    query.valid_site()
+                        && query.site.is_none_or(|site| {
+                            rules.templates().get(site.template.0 as usize).is_some()
+                        })
+                        && query.radius <= 64
                         && (1..=65_536).contains(&query.max_candidates)
                         && (1..=256).contains(&query.max_targets)
                         && query.land_types.0 != 0
@@ -313,8 +332,16 @@ pub(in crate::events_domain::events) fn effect_supported(
                         }
                 })
         }
-        Effect::RevealArea { center, radius, .. } => {
-            context.has_map && radius <= 64 && cell_selector_ok(center)
+        Effect::RevealArea {
+            center,
+            radius,
+            beneficiary,
+            ..
+        } => {
+            context.has_map
+                && radius <= 64
+                && cell_selector_ok(center)
+                && beneficiary.is_none_or(bound_entity)
         }
         Effect::ShroudArea {
             center,

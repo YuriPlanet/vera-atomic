@@ -120,3 +120,110 @@ fn counter_pair_reports_live_values_and_low_color_independent_of_panel() {
         assert!(CanvasConfig::compile("bad.ini", &invalid, host.symbols()).is_err());
     }
 }
+
+#[test]
+#[ignore = "requires retail observer art"]
+fn retail_observer_strip_fixture_is_display_only() {
+    let rules = compile_ini("rules.ini", "[Counter:Supply]\nScope=House\nMin=0\nMax=100\nInitial=20\n[Counter:Demand]\nScope=House\nMin=0\nMax=100\nInitial=30\n").unwrap();
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            ramp: 0,
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let host = SessionHost::new(
+        map,
+        rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        vec![],
+    )
+    .unwrap();
+
+    let selection = BTreeSet::new();
+    let camera = Camera {
+        center: [0.0, 0.0],
+        size: [800.0, 600.0],
+        zoom: 1.0,
+    };
+
+    let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
+    let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    let ui = r#"[UiLayouts]
+Default=Spectator
+ScaleMode=Fixed
+[UiLayout:Spectator]
+Roots=Panel,Flag,Clock
+Width=800
+Height=600
+[UiWidget:Panel]
+Type=Image
+Image=obsalli.shp
+Palette=observer.pal
+Mode=Native
+W=168
+H=100
+[UiWidget:Flag]
+Type=Image
+Image=usai.shp
+Palette=observer.pal
+Mode=Native
+X=70
+Y=70
+W=80
+H=30
+[UiWidget:Clock]
+Type=CounterText
+Value=MatchTime
+X=8
+Y=4
+W=120
+H=16
+"#;
+    let config = CanvasConfig::compile("observer.ini", ui, host.symbols()).unwrap();
+    let assets = super::preload(&config, None, Some(&source));
+    let mut state = CanvasState::new(config, assets).unwrap();
+    let mut frame = host.snapshot();
+    frame.frame = 15 * 125;
+    let draws = draw_for_frame(
+        &mut state,
+        FrameContext {
+            host: &host,
+            frame: &frame,
+            selection: &selection,
+            camera: &camera,
+            sidebar: None,
+            minimap: None,
+            visuals: None,
+            cursor: [-1.0, -1.0],
+            volumes: [100; 3],
+            side: 0,
+            target: None,
+        },
+    )
+    .unwrap();
+
+    let images = draws
+        .iter()
+        .filter_map(|d| {
+            if let SidebarDraw::Texture { rect, .. } = d {
+                Some([rect[0], rect[1]])
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(images, [[0., 0.], [70., 70.]]);
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, SidebarDraw::ClippedText{text,..} if text=="02:05"))
+    );
+}

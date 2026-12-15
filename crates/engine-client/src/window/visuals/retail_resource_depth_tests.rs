@@ -5,14 +5,15 @@
 use crate::{
     Camera,
     app::{cncnet, retail},
-    geometry::{self, CacheStats, StaticGeometry},
+    geometry::{CacheStats, StaticGeometry},
+    gpu::TestRenderer,
     sprite::{self, SpriteInstance, SpriteScene},
     terrain::TerrainIndex,
     visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose},
 };
 use engine_assets::ArchiveSource;
-use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket, terrain_art::TerrainArt};
-use std::{collections::BTreeSet, path::PathBuf};
+use engine_render_proto::{Handle, TerrainPacket, terrain_art::TerrainArt};
+use std::path::PathBuf;
 
 fn opaque_overlap(unit: &SpriteInstance, ground: &SpriteInstance, camera: &Camera) -> usize {
     let up = camera.screen(crate::project(
@@ -56,6 +57,7 @@ fn opaque_overlap(unit: &SpriteInstance, ground: &SpriteInstance, camera: &Camer
 #[test]
 #[ignore = "requires installed retail assets and a GPU adapter"]
 fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
+    let gpu = TestRenderer::new();
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let source = retail::open_visual_sources(&root).unwrap();
@@ -94,18 +96,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
         zoom: 1.0,
         size: [256.0; 2],
     };
-    let render = |sprites: &SpriteScene| {
-        let geometry = geometry::build_with_sprites(
-            &camera,
-            &index,
-            &cached,
-            (&RenderFramePacket::default(), &[], sprites),
-            &BTreeSet::new(),
-            None,
-            &[],
-        );
-        pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geometry)).unwrap()
-    };
+    let render = |sprites: &SpriteScene| gpu.sprites(&camera, &index, &cached, sprites);
     let mut miner = base_entity;
     miner.template_id = host.symbols().template("CMIN").unwrap().0;
     miner.facing = 32768;
@@ -173,13 +164,13 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                             tile.ramp.unwrap_or(0) == 0 && tile.width == 60 && tile.height == 30
                         })
                         .unwrap();
-                    check_ground(&resource, flat.clone());
+                    check_ground(&gpu, &resource, flat.clone());
                     if resource_name == "OreField" {
                         let mut shadow = unit.clone();
                         shadow.frame = mask.clone();
                         shadow.primary = false;
                         shadow.pickable = false;
-                        check_moving_shadow(shadow, flat.clone());
+                        check_moving_shadow(&gpu, shadow, flat.clone());
                     }
                 }
                 // Find real overlap even for sparse first-stage frames.
@@ -280,7 +271,11 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
     }
 }
 
-fn check_ground(resource: &SpriteInstance, tile: engine_render_proto::terrain_art::TileImage) {
+fn check_ground(
+    gpu: &TestRenderer,
+    resource: &SpriteInstance,
+    tile: engine_render_proto::terrain_art::TileImage,
+) {
     let mut terrain = TerrainPacket::default();
     let mut art = TerrainArt {
         tiles: vec![tile],
@@ -309,18 +304,7 @@ fn check_ground(resource: &SpriteInstance, tile: engine_render_proto::terrain_ar
         let draw = |terrain: &TerrainPacket, art: &TerrainArt| {
             let index = TerrainIndex::with_art(terrain, art).unwrap();
             let cached = StaticGeometry::with_art(terrain, art, &CacheStats::default()).unwrap();
-            let frame = RenderFramePacket::default();
-            let selected = BTreeSet::new();
-            let geom = geometry::build_with_sprites(
-                &camera,
-                &index,
-                &cached,
-                (&frame, &[], &sprites),
-                &selected,
-                None,
-                &[],
-            );
-            pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geom)).unwrap()
+            gpu.sprites(&camera, &index, &cached, &sprites)
         };
         let expected = draw(&TerrainPacket::default(), &TerrainArt::default());
         let actual = draw(&terrain, &art);
@@ -340,6 +324,7 @@ fn check_ground(resource: &SpriteInstance, tile: engine_render_proto::terrain_ar
 // Draw a strip of consecutive field positions in one pass. Only translate
 // by whole cells along screen X, keeping fractional projection and TMP Z.
 fn check_moving_shadow(
+    gpu: &TestRenderer,
     shadow: SpriteInstance,
     mut tile: engine_render_proto::terrain_art::TileImage,
 ) {
@@ -380,20 +365,7 @@ fn check_moving_shadow(
         zoom: 1.8000002,
         size: [2592., 160.],
     };
-    let draw = |s: &SpriteScene| {
-        let frame = RenderFramePacket::default();
-        let selection = BTreeSet::new();
-        let geometry = geometry::build_with_sprites(
-            &camera,
-            &index,
-            &cached,
-            (&frame, &[], s),
-            &selection,
-            None,
-            &[],
-        );
-        pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geometry)).unwrap()
-    };
+    let draw = |s: &SpriteScene| gpu.sprites(&camera, &index, &cached, s);
     let actual = draw(&sprites);
     for item in &mut sprites.instances {
         item.depth_offset = 128.;

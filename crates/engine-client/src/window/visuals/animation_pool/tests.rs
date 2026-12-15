@@ -113,16 +113,6 @@ fn authored_stepped_opacity_drives_sprite_and_rejects_invalid_value() {
         .unwrap();
         assert_eq!(scene.instances[0].opacity, expected);
     }
-    assert_eq!(
-        (
-            opacity(100, true, 0, 13),
-            opacity(100, true, 3, 13),
-            opacity(100, true, 6, 13),
-            opacity(100, true, 8, 13)
-        ),
-        (1.0, 0.75, 0.5, 0.25)
-    );
-    assert_eq!(opacity(75, false, 8, 13), 0.75);
     let rules = compile_ini("rules.ini", RULES).unwrap();
     let bad = text.replace("OpacityFade=Steps", "OpacityFade=invalid");
     let err = VisualConfig::compile("visuals.ini", &bad, &rules.rules, &rules.symbols).unwrap_err();
@@ -276,6 +266,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
     let mut pool = Pool {
         instances: (0..MAX_ANIMATIONS)
             .map(|_| Instance {
+                phase: Default::default(),
                 clip: 0,
                 start: 0,
                 position: [0.0; 3],
@@ -546,6 +537,7 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
         frame: 2,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            ability: None,
             entity: Handle(4),
             template: tank,
             pose: Some(pose(0, 0)),
@@ -795,3 +787,5 @@ fn session_host_committed_weapon_and_arrival_start_authored_animations() {
         "real committed weapon and arrival cues must both match fired={fired} arrived={arrived}"
     );
 }
+
+mod clips;

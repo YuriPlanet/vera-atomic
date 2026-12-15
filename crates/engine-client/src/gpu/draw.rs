@@ -101,6 +101,7 @@ pub(super) fn draw_geometry(
         sprites.draw(pass, camera);
         draw_dynamic(
             pass,
+            &geometry.textures,
             world,
             DynamicResources {
                 pipeline,
@@ -120,6 +121,7 @@ pub(super) fn draw_geometry(
     pass.set_scissor_rect(0, 0, extent[0], extent[1]);
     draw_dynamic(
         pass,
+        &geometry.textures,
         overlay,
         DynamicResources {
             pipeline,
@@ -146,6 +148,7 @@ struct DynamicResources<'a> {
 }
 fn draw_dynamic(
     pass: &mut wgpu::RenderPass<'_>,
+    textures: &[crate::geometry::OverlayTexture],
     commands: &[Draw],
     resources: DynamicResources<'_>,
 ) {
@@ -189,7 +192,7 @@ fn draw_dynamic(
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
-            Draw::Texture(run) => sprites.draw_overlay(pass, camera, run.clone()),
+            Draw::Texture(run) => sprites.draw_overlay(pass, camera, textures, run.clone()),
         }
     }
 }

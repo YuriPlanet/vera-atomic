@@ -56,6 +56,7 @@ fn fixed_and_active_grids_keep_independent_context_scroll_and_actions() {
         columns: 1,
         visible_rows: 1,
         scroll_rows: &mut fixed_scroll,
+        denied: &Default::default(),
         house_abilities: &[],
         pending_blueprints: &pending,
         background: true,
@@ -102,6 +103,7 @@ fn fixed_and_active_grids_keep_independent_context_scroll_and_actions() {
         columns: 1,
         visible_rows: 1,
         scroll_rows: &mut first_scroll,
+        denied: &Default::default(),
         house_abilities: &candidates,
         pending_blueprints: &[],
         background: true,
@@ -126,6 +128,68 @@ fn fixed_and_active_grids_keep_independent_context_scroll_and_actions() {
         sidebar.click_grid(&fixed_layout, [40.0, 40.0]),
         SidebarAction::Consumed
     );
+}
+
+#[test]
+fn unavailable_button_follows_visibility_without_an_ability_or_order() {
+    use engine_render_proto::ui::ButtonValue;
+    let c = compiled(HOUSE);
+    let ui = HOUSE_UI.replace("\r\n", "\n").replace(
+        "Ability=BuildPlan\nAction=RequestAbility",
+        "Action=Unavailable",
+    );
+    let parse = |text: &str| SidebarConfig::compile("ui", text, &c.rules, &c.symbols);
+    assert!(parse(&ui).is_err());
+    let ui = ui.replace(
+        "Label=Build",
+        "Label=Build\nNote=Needs flight\nNoteKey=UI:MISSING",
+    );
+    assert!(
+        parse(&ui.replace(
+            "Action=Unavailable",
+            "Action=Unavailable\nAbility=BuildPlan"
+        ))
+        .is_err()
+    );
+    let mut sidebar = Sidebar::new(parse(&ui).unwrap());
+    let request = sidebar.ui_request(HouseId(0), &[], None).unwrap();
+    let mut p = packet(&c, &request, vec![]);
+    let slots = [PlacedSlot {
+        index: 0,
+        rect: [30., 30., 130., 70.],
+        clip: [30., 30., 130., 70.],
+    }];
+    let mut view = GridView {
+        panel: sidebar.active_panel(),
+        observer: HouseId(0),
+        focus: None,
+        button_context: request.button_context,
+        bounds: [20., 20., 150., 100.],
+        viewport: [800, 600],
+        slots: &slots,
+        columns: 1,
+        visible_rows: 1,
+        scroll_rows: &mut 0,
+        denied: &Default::default(),
+        house_abilities: &[],
+        pending_blueprints: &[],
+        background: false,
+    };
+    let layout = sidebar.layout_grid(&p, &mut view).unwrap();
+    assert!(!layout.grid_visuals[0].enabled);
+    assert_eq!(
+        sidebar.click_grid(&layout, [40., 40.]),
+        SidebarAction::Consumed
+    );
+    assert!(layout.tooltip([40., 40.]).iter().any(
+        |draw| matches!(draw,crate::sidebar::SidebarDraw::Text{text,..} if text=="Needs flight")
+    ));
+    p.buttons[0].value = ButtonValue::Known {
+        visible: false,
+        enabled: false,
+    };
+    let hidden = sidebar.layout_grid(&p, &mut view).unwrap();
+    assert_ne!(layout.grid_visuals[0].button, hidden.grid_visuals[0].button);
 }
 
 #[test]
@@ -167,6 +231,7 @@ fn skinned_cameo_fills_slot_and_missing_art_keeps_vector_fallback() {
         columns: 1,
         visible_rows: 1,
         scroll_rows: &mut scroll,
+        denied: &Default::default(),
         house_abilities: &[],
         pending_blueprints: &[],
         background: false,
@@ -287,6 +352,7 @@ fn full_cameo_preserves_observed_production_status() {
         columns: 1,
         visible_rows: 1,
         scroll_rows: &mut scroll,
+        denied: &Default::default(),
         house_abilities: &candidates,
         pending_blueprints: &[],
         background: false,
@@ -299,7 +365,25 @@ fn full_cameo_preserves_observed_production_status() {
     let order = packet.queues[0].orders.pop().unwrap();
     let idle = sidebar.layout_grid(&packet, &mut view).unwrap();
     assert!(idle.grid_visuals[0].overlay_draws.is_empty());
-    assert!(has_text(&idle.tooltip([25.0, 35.0]), "0/2"));
+    let denials = [(build, engine_sim::ProductionDiagnosticKind::ProductLimit)]
+        .into_iter()
+        .collect();
+    view.denied = &denials;
+    view.house_abilities = &[];
+    let locked = sidebar.layout_grid(&packet, &mut view).unwrap();
+    assert!(has_text(
+        &locked.tooltip([25.0, 35.0]),
+        "Production limit reached"
+    ));
+    view.house_abilities = &candidates;
+    let hint = idle.tooltip([25.0, 35.0]);
+    assert!(has_text(&hint, "Build $10"));
+    assert_eq!(
+        hint.iter()
+            .filter(|d| matches!(d, SidebarDraw::Text { .. }))
+            .count(),
+        1
+    );
     view.background = true;
     let idle_card = sidebar.layout_grid(&packet, &mut view).unwrap();
     assert!(has_text(&idle_card.draws, "0/2"));
@@ -320,9 +404,15 @@ fn full_cameo_preserves_observed_production_status() {
     );
     let visual = &running.grid_visuals[0];
     assert_eq!(visual.progress, Some(0.5));
+    assert!(
+        !visual
+            .overlay_draws
+            .iter()
+            .any(|d| matches!(d, SidebarDraw::Rect { .. }))
+    );
     assert!(has_text(&visual.overlay_draws, "BUILDING"));
     assert!(has_text(&visual.overlay_draws, "1/2"));
-    assert!(visual.overlay_draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && rect[2] - rect[0] == 27.0)));
+    assert!(!visual.overlay_draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && rect[2] - rect[0] == 27.0)));
 
     packet.queues[0].orders[0].held = true;
     let held = sidebar.layout_grid(&packet, &mut view).unwrap();
@@ -337,7 +427,7 @@ fn full_cameo_preserves_observed_production_status() {
     };
     let disabled = sidebar.layout_grid(&packet, &mut view).unwrap();
     assert!(!disabled.grid_visuals[0].enabled);
-    assert!(disabled.grid_visuals[0].overlay_draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *rect == slots[0].rect && *color == [0.0, 0.0, 0.0, 0.55])));
+    assert!(!disabled.grid_visuals[0].enabled && !disabled.grid_visuals[0].ready);
 
     #[cfg(feature = "window")]
     assert!(!sidebar.panel_ready(sidebar.active_panel()));

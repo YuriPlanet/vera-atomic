@@ -11,12 +11,14 @@ use std::{
 
 #[derive(Default)]
 pub(crate) struct Side {
-    pub base: Option<String>,
+    pub base: Vec<String>,
+    pub base_spacing: u32,
     pub units: Vec<String>,
 }
 
 pub(crate) struct Pack {
     pub money: String,
+    aliases: BTreeMap<u32, u32>,
     pub sides: BTreeMap<String, Side>,
     pub retail: Option<RetailConfig>,
     pub compiled: Compilation,
@@ -106,6 +108,7 @@ impl Pack {
         let sections = crate::ini::sections(&source, &text, 4096).map_err(io::Error::from)?;
         let mut money = None;
         let mut sides = BTreeMap::new();
+        let mut aliases = BTreeMap::new();
         let mut retail = None;
         let mut mappings = Vec::new();
         for mut section in sections {
@@ -121,6 +124,16 @@ impl Pack {
                     )
                     .map_err(io::Error::from)?,
                 );
+            } else if name == "SideAliases" {
+                for (from, (_, to)) in std::mem::take(&mut section.fields) {
+                    let parse = |s: &str| {
+                        s.parse::<u32>()
+                            .ok()
+                            .filter(|v| v.to_string() == s)
+                            .ok_or_else(|| io::Error::other(format!("invalid side alias {s}")))
+                    };
+                    aliases.insert(parse(&from)?, parse(&to)?);
+                }
             } else if let Some(side) = name.strip_prefix("Side:") {
                 if side != "Default"
                     && side
@@ -130,17 +143,38 @@ impl Pack {
                 {
                     return Err(io::Error::other(format!("invalid {name}")));
                 }
-                let base = section
+                let base: Vec<_> = section
                     .fields
                     .remove("Base")
-                    .map(|(_, v)| v)
-                    .filter(|v| !v.is_empty());
+                    .filter(|(_, v)| !v.is_empty())
+                    .map(|(_, v)| v.split(',').map(|s| s.trim().to_string()).collect())
+                    .unwrap_or_default();
+                if base.len() > 32 || base.iter().any(String::is_empty) {
+                    return Err(io::Error::other(format!("invalid Base list in {name}")));
+                }
+                let base_spacing = match section.fields.remove("BaseSpacing") {
+                    None => 1,
+                    Some((_, v)) => v
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|n| (1..=32).contains(n) && !base.is_empty())
+                        .ok_or_else(|| {
+                            io::Error::other(format!("invalid BaseSpacing in {name}"))
+                        })?,
+                };
                 let units = section
                     .fields
                     .remove("Units")
                     .map(|(_, v)| v.split(',').map(|s| s.trim().to_owned()).collect())
                     .unwrap_or_default();
-                sides.insert(side.to_owned(), Side { base, units });
+                sides.insert(
+                    side.to_owned(),
+                    Side {
+                        base,
+                        base_spacing,
+                        units,
+                    },
+                );
             } else if name == "Retail" {
                 // The match owns the neutral house; a scene's static id is not authoritative here.
                 section
@@ -184,6 +218,16 @@ impl Pack {
                 )));
             }
         }
+        for (&from, &to) in &aliases {
+            if !sides.contains_key(&from.to_string())
+                || !sides.contains_key(&to.to_string())
+                || aliases.contains_key(&to)
+            {
+                return Err(io::Error::other(format!(
+                    "side alias {from} -> {to} must refer to explicit, non-chained sides"
+                )));
+            }
+        }
         let runtime = dir.join("runtime.vrules");
         let compiled = if runtime.is_file() {
             let bytes =
@@ -196,9 +240,18 @@ impl Pack {
         Ok(Self {
             money: money.ok_or_else(|| io::Error::other("missing [Skirmish] MoneyCounter"))?,
             sides,
+            aliases,
             retail,
             compiled,
         })
+    }
+    /// Resolve once, before start assets, simulation and presentation read the house.
+    pub(crate) fn assign_sides(&self, config: &mut super::MatchConfig) {
+        for player in &mut config.players {
+            if let Some(&side) = self.aliases.get(&player.side) {
+                player.side = side;
+            }
+        }
     }
     pub(crate) fn side(&self, side: u32) -> io::Result<&Side> {
         self.sides

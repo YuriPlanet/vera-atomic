@@ -85,6 +85,19 @@ impl Sim {
                 .0
                 .min(projected.clamp(i128::from(def.min), i128::from(def.max)));
         }
+        // Different lanes can compete for the same house product in this bucket.
+        // Only accepted requests reserve slots, in the same order as escrow.
+        let mut products: Vec<_> = candidates
+            .iter()
+            .filter_map(|entry| {
+                let house = entry.3.initiator_house;
+                self.product_quota(house, entry.2)
+                    .map(|(product, _, _)| (house, product))
+            })
+            .collect();
+        products.sort_unstable();
+        products.dedup();
+        let mut claims = vec![0u32; products.len()];
         let mut global = self.production_global_slots();
         let mut lane = None;
         let mut reserved = 0usize;
@@ -96,6 +109,18 @@ impl Sim {
             if global == 0 || used.saturating_add(reserved) >= capacity {
                 continue;
             }
+            let house = candidate.initiator_house;
+            let claim = if let Some((product, free, units)) = self.product_quota(house, ability) {
+                let i = products
+                    .binary_search(&(house, product))
+                    .expect("quota candidate");
+                if claims[i] + units > free {
+                    continue;
+                }
+                Some((i, units))
+            } else {
+                None
+            };
             if let Some(cost) = candidate.cost {
                 let target = candidate.payer.expect("validated paid operation").target();
                 let i = keys
@@ -110,6 +135,7 @@ impl Sim {
                     op: Write::Counter(
                         cost.counter,
                         CounterWrite {
+                            attributable: false,
                             amount: -i128::from(cost.amount),
                             set: None,
                         },
@@ -122,6 +148,9 @@ impl Sim {
                 op: Write::Enqueue(ability, Some(candidate)),
                 ..write
             });
+            if let Some((i, units)) = claim {
+                claims[i] += units;
+            }
             reserved += 1;
             global -= 1;
         }

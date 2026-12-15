@@ -43,9 +43,27 @@ impl SceneVisuals {
         if discontinuity {
             self.effects.clear();
             self.impact.reset();
+            self.animation = Default::default();
+            self.animation_pool = Default::default();
+            self.debris = Default::default();
         } else {
             self.effects.retain(|effect| effect.opacity(now) > 0.0);
         }
+        self.observe_gestures(host, frame);
+        let original = cues;
+        let filtered;
+        let cues = if let Some(config) = self.config()
+            && cues.iter().any(|c| !config.death_effects.accepts(&c.kind))
+        {
+            filtered = cues
+                .iter()
+                .copied()
+                .filter(|c| config.death_effects.accepts(&c.kind))
+                .collect::<Vec<_>>();
+            &filtered[..]
+        } else {
+            cues
+        };
         self.impact.update(
             frame,
             cues,
@@ -65,7 +83,7 @@ impl SceneVisuals {
             .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
         let mut dropped = 0;
         if let Some((config, _)) = &self.assets {
-            for cue in cues {
+            for cue in original {
                 let death_on_map = matches!(cue.kind, CueKind::EntityDestroyed { pose: Some(pose), .. }
                     if self.in_map(pose.position));
                 dropped += self.animation.capture(
@@ -223,12 +241,20 @@ impl SceneVisuals {
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
             {
-                let sprite = self.animation.sample(config, *entity, now);
+                let sprite = self.animation.sample(config, *entity, now, host);
                 let entity = &sprite.entity;
                 let depth_offset = depth_bias::for_entity(entity, def, host, terrain)
                     + self.building.exit_depth(entity.handle, now);
                 let ground_pose = matches!(def.kind, crate::visuals::VisualKind::Vxl { .. })
-                    .then(|| self.ground_poses.observe(entity, now, ramp))
+                    .then(|| {
+                        self.ground_poses.observe(
+                            entity,
+                            now,
+                            ramp,
+                            host.zip(def.vehicle_motion)
+                                .map(|(h, m)| (h.map(), m.ground_sample_radius)),
+                        )
+                    })
                     .flatten();
                 let ground_slope = ground_pose.map(|(_, current)| current);
                 let body_rock = sprite.rock.map(|(_, current)| current);
@@ -450,7 +476,7 @@ impl SceneVisuals {
                     .filter(|&old| old != entity.facing)
                     .or_else(|| {
                         def.voxel_pose
-                            .is_some_and(|settings| settings.velocity && settings.slerp)
+                            .is_some_and(|settings| settings.tracks_orientation() && settings.slerp)
                             .then(|| self.voxel_tracker.orientation(entity.handle, 1.0))
                             .flatten()
                             .map(|_| entity.facing)
@@ -737,7 +763,7 @@ impl SceneVisuals {
             MAX_ACTIVE_EFFECTS.saturating_sub(self.debris.count()),
         );
         if let Some((config, assets)) = &mut self.assets {
-            self.debris.append(
+            dropped += self.debris.append(
                 config,
                 assets,
                 &mut self.sprites,
@@ -747,6 +773,7 @@ impl SceneVisuals {
                     terrain,
                     host,
                 },
+                &mut self.animation_pool,
             )?;
         }
         if let (Some((config, _)), Some(terrain)) = (&self.assets, terrain) {

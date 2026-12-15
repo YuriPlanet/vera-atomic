@@ -609,3 +609,40 @@ fn voxel_vpl_is_explicit_bounded_shared_and_part_of_frame_cache_key() {
         .is_err()
     );
 }
+
+#[test]
+fn animated_hva_shadow_tracks_the_sampled_frame_and_wraps() {
+    let compiled = rules();
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\nIdle.Frames=2\nIdle.Ticks=1\n";
+    let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
+    let mut hva = voxel_hva();
+    hva[16..20].copy_from_slice(&2_u32.to_le_bytes());
+    let start = hva.len();
+    hva.extend_from_within(start - 48..);
+    hva[start + 12..start + 16].copy_from_slice(&16_f32.to_le_bytes());
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxel_bytes()),
+        ("body.hva".into(), hva),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let mut model = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    for layer in [
+        engine_render_proto::Layer::Ground,
+        engine_render_proto::Layer::Air,
+    ] {
+        model.layer = layer;
+        let mut sample = |elapsed_frames| {
+            assets
+                .resolve_frame(&config, &model, VisualPose::Idle { elapsed_frames })
+                .unwrap()
+        };
+        let initial = sample(0);
+        let moved = sample(1);
+        let repeated = sample(2);
+        assert_ne!(initial.frame.offset_x, moved.frame.offset_x);
+        let shadow = initial.shadow.unwrap();
+        assert_ne!(shadow.offset_x, moved.shadow.unwrap().offset_x);
+        assert!(Arc::ptr_eq(&shadow, &repeated.shadow.unwrap()));
+    }
+}

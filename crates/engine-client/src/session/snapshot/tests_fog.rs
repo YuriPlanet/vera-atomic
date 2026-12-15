@@ -401,9 +401,9 @@ fn cloak_capable_enemy_death_is_not_inferred_from_stale_observation() {
         assert!(host.snapshot().transient_fx.cues.iter().any(|cue| matches!(cue.kind, engine_render_proto::fx::CueKind::EntityDestroyed { entity, .. } if entity == Handle(id.to_wire()))));
         let after = host.snapshot_for(HouseId(0), Some(&before));
         let exposed = after.transient_fx.cues.iter().any(|cue| matches!(cue.kind, engine_render_proto::fx::CueKind::EntityDestroyed { entity, .. } if entity == Handle(id.to_wire())));
-        assert_eq!(
-            exposed, !enabled,
-            "disabled fog preserves existing cloak cue behavior"
+        assert!(
+            !exposed,
+            "a previous sighting cannot prove current visibility, even without fog"
         );
     }
 }
@@ -486,4 +486,288 @@ fn enemy_observer_does_not_receive_pending_blueprints() {
             .all(|entity| entity.handle != pending_handle),
         "enemy observer must not receive another house's unplaced pending blueprint"
     );
+}
+
+#[test]
+fn disclosure_exposes_a_visible_shot_and_not_a_hidden_actors_identity_or_sound() {
+    use crate::presentation::AudioKey;
+    for fog in [false, true] {
+        for hidden in [false, true] {
+            let ini = format!(
+                "[FogOfWar]\nEnabled={}\nShareAllianceVision=no\n\
+                [Tag:Hidden]\n[Tag:Detector]\n[Entity:Emitter]\n{}\
+                Visibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
+                Vision.Radius=7\nAbilities=ACT\nEvents=Expose\n\
+                [Event:Expose]\nEvent=OnFire\nEffect=Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)\n\
+                [Entity:Recipient]\nVitality.MaxHP=200\nVision.Radius=1\n\
+                [Ability:ACT]\nSearchArea=Range\nTriggerMode=Auto\nChargeTime=2\nCooldown=5\nEffects=Eff_DealDamage(Target,1)\n\
+                [SearchArea:Range]\nRadius=7\n",
+                if fog { "yes" } else { "no" },
+                if hidden { "Tags=Hidden\n" } else { "" }
+            );
+            let compiled = compile_ini("observed.ini", &ini).unwrap();
+            let emitter = compiled.symbols.template("Emitter").unwrap();
+            let recipient = compiled.symbols.template("Recipient").unwrap();
+            let ability = compiled.symbols.ability("ACT").unwrap().0;
+            let sounds = [
+                AudioRule {
+                    key: AudioKey::Weapon(ability),
+                    sound: 7,
+                },
+                AudioRule {
+                    key: AudioKey::Charge(ability),
+                    sound: 6,
+                },
+            ];
+            let cell = TerrainCell {
+                ramp: 0,
+                land_type: 0,
+                height: 0,
+                blocked: false,
+                edges: 15,
+            };
+            let map =
+                StaticMap::from_cells((0..10).map(|x| (CellCoord { x, y: 0 }, cell)).collect())
+                    .unwrap();
+            let mut host = SessionHost::new(
+                map,
+                compiled,
+                (0..3)
+                    .map(|side| HouseSetup {
+                        side,
+                        alliance: side,
+                    })
+                    .collect(),
+                Vec::new(),
+            )
+            .unwrap();
+            host.enable_presentation();
+            host.step(&[
+                Command::Spawn {
+                    template: emitter,
+                    house: HouseId(0),
+                    position: center(1, 0),
+                },
+                Command::Spawn {
+                    template: recipient,
+                    house: HouseId(1),
+                    position: center(7, 0),
+                },
+            ])
+            .unwrap();
+            let started = host.snapshot_for(HouseId(1), None);
+            assert_eq!(
+                audio_triggers(&started.transient_fx.cues, &sounds).len(),
+                usize::from(!fog && !hidden)
+            );
+            host.step(&[]).unwrap();
+            let previous = host.snapshot_for(HouseId(1), Some(&started));
+            host.step(&[]).unwrap();
+            let hash = host.sim().state_hash();
+            assert_eq!(
+                audio_triggers(&host.snapshot().transient_fx.cues, &sounds).len(),
+                1
+            );
+            let mut frame = host.snapshot_for(HouseId(1), Some(&previous));
+            let has_emitter = |frame: &RenderFramePacket| {
+                frame.entities.iter().any(|e| e.template_id == emitter.0)
+            };
+            assert_eq!(has_emitter(&frame), !hidden);
+            assert_eq!(
+                audio_triggers(&frame.transient_fx.cues, &sounds).len(),
+                usize::from(!hidden)
+            );
+            assert!(
+                frame
+                    .transient_fx
+                    .cues
+                    .iter()
+                    .any(|c| matches!(c.kind, CueKind::DamageApplied { .. }))
+            );
+            if hidden {
+                assert!(frame.aim_intents.is_empty());
+            }
+            host.snapshot_for_into(HouseId(2), Some(&previous), &mut frame);
+            if fog || hidden {
+                assert!(!has_emitter(&frame));
+                assert!(audio_triggers(&frame.transient_fx.cues, &sounds).is_empty());
+                assert!(frame.aim_intents.is_empty());
+            }
+            assert_eq!(host.sim().state_hash(), hash);
+            host.step(&[]).unwrap();
+            if fog {
+                let next = host.snapshot_for(HouseId(1), Some(&frame));
+                assert!(!has_emitter(&next));
+                assert!(next.aim_intents.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_vision_discloses_positions_and_committed_shots_but_not_another_houses_orders() {
+    for mask in [false, true] {
+        let input = format!(
+            "[FogOfWar]\nEnabled={}\nShareAllianceVision=yes\n\
+            [Entity:Observer]\nVision.Radius=5\n\
+            [Entity:Actor]\nVision.Radius=5\nAbilities=Cast\n\
+            [Entity:Mark]\nVitality.MaxHP=100\nVision.Radius=5\n\
+            [SearchArea:Range]\nRadius=5\n[SearchArea:Spot]\nRadius=0.5\nMaxTargets=1\n\
+            [Effect:Direct]\nOp=Eff_DealDamage(Target,1)\n\
+            [Ability:Cast]\nSearchArea=Range\nChargeTime=5\nCooldown=5\nTriggerMode=Auto\n\
+            Effects=Direct,Eff_SearchArea(TargetCell,Spot,Direct)\n",
+            if mask { "yes" } else { "no" }
+        );
+        let c = compile_ini("intent.ini", &input).unwrap();
+        let cell = TerrainCell {
+            ramp: 0,
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        };
+        let map =
+            StaticMap::from_cells((0..6).map(|x| (CellCoord { x, y: 0 }, cell)).collect()).unwrap();
+        let actors = ["Actor", "Observer", "Mark"]
+            .into_iter()
+            .enumerate()
+            .map(|(house, name)| Command::Spawn {
+                template: c.symbols.template(name).unwrap(),
+                house: HouseId(house as u32),
+                position: center(1 + house as i32, 0),
+            })
+            .collect();
+        let mut host = SessionHost::new(
+            map,
+            c,
+            [0, 0, 1]
+                .map(|alliance| HouseSetup { side: 0, alliance })
+                .to_vec(),
+            actors,
+        )
+        .unwrap();
+        host.enable_presentation();
+        let owner = HouseId(0);
+        let first = |house| {
+            host.sim()
+                .entities()
+                .find(|&id| host.sim().owner(id) == Some(house))
+                .unwrap()
+        };
+        let caster = first(owner);
+        let victim = first(HouseId(2));
+        for target in [
+            engine_sim::AbilityTarget::Entity(victim),
+            engine_sim::AbilityTarget::Cell(CellCoord { x: 3, y: 0 }),
+        ] {
+            host.step(&[Command::ForceAttack {
+                house: owner,
+                entities: vec![caster],
+                target,
+            }])
+            .unwrap();
+            assert_eq!(host.snapshot_for(owner, None).aim_intents.len(), 1);
+            assert_eq!(host.snapshot().aim_intents.len(), 1);
+            for viewer in [HouseId(1), HouseId(2)] {
+                let observed = host.snapshot_for(viewer, None);
+                assert_eq!(observed.entities.len(), 3);
+                assert!(
+                    observed.aim_intents.is_empty(),
+                    "uncommitted intent for {viewer:?}, mask={mask}"
+                );
+            }
+        }
+        for _ in 0..5 {
+            host.step(&[]).unwrap();
+        }
+        for viewer in [HouseId(1), HouseId(2)] {
+            let frame = host.snapshot_for(viewer, None);
+            assert!(frame.transient_fx.cues.iter().any(|e|matches!(e.kind, CueKind::WeaponFired{source,..} if source==Handle(caster.to_wire()))));
+        }
+    }
+}
+
+#[test]
+fn visible_shooter_and_victim_do_not_disclose_a_concealed_projectile() {
+    for fog in [false, true] {
+        for secret in [false, true] {
+            let ini = format!(
+                "[FogOfWar]\nEnabled={}\nShareAllianceVision=no\n\
+                [Tag:Mask]\n[Tag:Sight]\n\
+                [Entity:Sender]\nAbilities=Send\nVision.Radius=6\n\
+                [Entity:Receiver]\nVitality.MaxHP=100\nVision.Radius=6\n\
+                [Ability:Send]\nTriggerMode=Auto\nSearchArea=Range\nCooldown=50\nEffects=Eff_SpawnEntity(Packet)\n\
+                [SearchArea:Range]\nRadius=6\n\
+                [Entity:Packet]\nLocomotor=Path\nEvents=Deliver\n{}\
+                [Event:Deliver]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,1),Eff_DestroyEntity(Self)\n\
+                [Locomotor:Path]\nMode=Ballistic\nLinear.Speed=32\n",
+                if fog { "yes" } else { "no" },
+                if secret {
+                    "Tags=Mask\nVisibility.HiddenTag=Mask\nVisibility.DetectorTag=Sight\n"
+                } else {
+                    ""
+                }
+            );
+            let c = compile_ini("feedback.ini", &ini).unwrap();
+            let packet = c.symbols.template("Packet").unwrap().0;
+            let cell = TerrainCell {
+                ramp: 0,
+                land_type: 0,
+                height: 0,
+                blocked: false,
+                edges: 15,
+            };
+            let map =
+                StaticMap::from_cells((0..8).map(|x| (CellCoord { x, y: 0 }, cell)).collect())
+                    .unwrap();
+            let spawns = ["Sender", "Receiver"].map(|id| Command::Spawn {
+                template: c.symbols.template(id).unwrap(),
+                house: HouseId(u32::from(id == "Receiver")),
+                position: center(if id == "Receiver" { 5 } else { 1 }, 0),
+            });
+            let mut host = SessionHost::new(
+                map,
+                c,
+                (0..2)
+                    .map(|side| HouseSetup {
+                        side,
+                        alliance: side,
+                    })
+                    .collect(),
+                Vec::new(),
+            )
+            .unwrap();
+            host.enable_presentation();
+            let mut last = None;
+            let mut observed = [0; 3];
+            let mut actual = [0; 3];
+            for tick in 0..12 {
+                host.step(if tick == 0 { &spawns } else { &[] }).unwrap();
+                let pov = host.snapshot_for(HouseId(1), last.as_ref());
+                if tick == 0 {
+                    assert_eq!(
+                        pov.entities.iter().any(|e| e.template_id == packet),
+                        !secret
+                    );
+                }
+                for (frame, counts) in [(&pov, &mut observed), (&host.snapshot(), &mut actual)] {
+                    for cue in &frame.transient_fx.cues {
+                        match cue.kind {
+                            CueKind::ProjectileLaunched { .. } => counts[0] += 1,
+                            CueKind::ProjectileArrived { .. } => counts[1] += 1,
+                            CueKind::DamageApplied { .. } => counts[2] += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                last = Some(pov);
+            }
+            assert_eq!(actual, [1, 1, 1]);
+            assert_eq!(
+                observed,
+                if secret { [0, 0, 1] } else { actual },
+                "fog={fog}, hidden={secret}"
+            );
+        }
+    }
 }

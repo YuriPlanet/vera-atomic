@@ -28,6 +28,7 @@ Visuals=yr-core/visuals.ini  ; 相对于当前文件的视觉库路径
 | 战机 | `YRAircraft` | VXL、HVA 和专属绑定。预设只负责显示 |
 | 建筑 | `YRBuilding` | 主体图像和锚点 |
 | 建筑动画 | `YRBuildingLayer` | 活动图像、帧数、播放条件和阴影 |
+| 建筑状态 | `YRDamagedBody`、`YRBuildUp`、`YRPoweredActivity` | 受损层只填图像。展开层填写图像、锚点、帧数、节拍和触发条件。通电活动层填写图像、片段和显隐条件。 |
 | 展开和收起 | `YRDeploy`、`YRUndeploy` | 对应形态、图像和锚点 |
 
 ## 单位外观
@@ -43,6 +44,9 @@ Visuals=yr-core/visuals.ini  ; 相对于当前文件的视觉库路径
 ```ini
 [Sequence:YREngineer]
 @Preset=YRWalk              ; 序列预设
+Action.Cheer.Start=245
+Action.Cheer.Frames=8
+Action.Cheer.Stride=0
 Action.Down.Start=212       ; 卧倒，零基起帧
 Action.Up.Start=228         ; 起身，零基起帧
 Action.FireProne.Start=164  ; 卧姿开火，零基起帧
@@ -53,6 +57,7 @@ Action.FireProne.Start=164  ; 卧姿开火，零基起帧
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
 ```ini
 [Visual:ENGINEER]
+ProneTag=Prone
 @Preset=YRInfantry
 Image=engineer.shp            ; SHP 文件
 Anchor=38,40                  ; 锚点，X,Y 像素
@@ -63,7 +68,7 @@ DeathWarhead.HE=InfDeathDie2  ; 对应弹头使用的死亡序列
 - `[Sequence:名称]` 支持 `Action.<动作>.Start`、`Frames`、`Stride` 和 `Ticks`，用于步兵的 42 种命名动作。`FacingCount` 可选 `8` 或 `32`，`FacingMap` 可显式给出 32 个方向对应的帧组。`Stride` 可小于 `Frames`，相邻方向可以重叠。`Stride=0` 使所有方向共用帧组。
 - 地面步兵按当前占用表面的水域类型选择游泳、涉水待机、涉水攻击和涉水死亡的动作。新动作缺省时保留适用的手写动作回退。`ActionTag.<动作>` 在主视觉上绑定现有实体标签，用于作者定义的其他动作切换。 [支持的动作名](../../crates/engine-client/src/visuals/config/infantry.rs)
 
-- `IdleInterval` 需要 `Idle1`，可另加 `Idle2`。`ProneTicks` 需要 `Prone`、`Down`、`Crawl`、`Up` 和 `FireProne`。
+- `IdleInterval` 需要 `Idle1`，可另加 `Idle2`。主视觉 `ProneTag` 绑定公开的姿态标签，要求序列具备 `Prone`、`Down`、`Crawl`、`Up` 和 `FireProne`，不能与 `ActionTag.*` 同用。再次看见已卧倒的对象直接显示当前姿态。
 - `YRDeployed` 指定部署完成后的动作。展开和收起的过渡动画使用 `When.Replaces` 匹配变形前的模板。替换层可只声明 Action.Deploy 或 Action.Undeploy，按变形时钟播放一次。部署态用 Action.Deployed 待机、Action.DeployedFire 射击。静止射手按开火事件的实际目标方向显示，保持到移动、重新开火或离开视野。
 
 **在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
@@ -83,7 +88,7 @@ Anchor=39,33
 When.Replaces=GI_Deployed  ; 变形前的单位名称
 ```
 
-- [预设与方向测试](../../crates/engine-client/src/visuals/tests/discovery.rs) 覆盖四类原稿编译、序列变体和八向逐拍取帧。战机使用独立测试宿主，未配置对战生产。
+- [预设与方向测试](../../crates/engine-client/src/visuals/tests/discovery.rs) 覆盖四类原稿编译、序列变体和八向逐拍取帧。战机另有实战包 ORCA 与 BEAG 的绑定检查。
 
 ### 载具和炮塔
 
@@ -129,7 +134,7 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 
 ### 建筑主体、地基与状态槽
 
-- 若要在受损时切换动画，请使用 `When.HealthAbove` 和 `When.HealthAtMost`。下例中苏军雷达在生命值高于 50% 时使用第 0–44 帧，降至 50% 或以下时使用第 46–90 帧。供电不足时动画暂停。
+- 若要在受损时切换动画，请使用 `When.HealthAbove` 和 `When.HealthAtMost`。下例中苏军雷达在生命值高于 50% 时使用第 0–44 帧，降至 50% 或以下时使用第 46–90 帧。`YRPoweredActivity` 统一启用拾取及影帧，并在 `PowerSupply` 低于 `PowerDemand` 时暂停。
 - `Shadow=yes` 必须在需要阴影的图层上启用。主体和活动层分别读取各自的影帧。
 
 **在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
@@ -137,46 +142,37 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
 ```ini
 [Layer:NARADR:Activity]
-@Preset=YRBuildingLayer
+@Preset=YRPoweredActivity
 Image=ngradr_a.shp
-DepthOffset=1
 Idle.Frames=45                  ; 帧数
 Idle.Ticks=4                    ; 缺省帧间隔
 Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
-Pickable=yes
-Pause.OwnerCounter=PowerSupply  ; 供电计数器
-Pause.OwnerBelow=PowerDemand    ; 低于此计数器时暂停
-Shadow=yes                      ; 读取阴影帧
 When.HealthAbove=50             ; 生命值百分比，不含端点
 
 [Layer:NARADR:ActivityDamaged]
-@Preset=YRBuildingLayer
+@Preset=YRPoweredActivity
 Image=ngradr_a.shp
-DepthOffset=1
 Idle.Start=46                   ; 零基起帧
 Idle.Frames=45                  ; 帧数
 Idle.Ticks=4                    ; 缺省帧间隔
 Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
-Pickable=yes
-Pause.OwnerCounter=PowerSupply  ; 供电计数器
-Pause.OwnerBelow=PowerDemand    ; 低于此计数器时暂停
-Shadow=yes                      ; 读取阴影帧
 When.HealthAtMost=50            ; 生命值百分比，含端点
 ```
 
 - 主视觉的 `FactoryExit=768,256,39` 指定显示起点相对工厂锚点偏移 (3,1) 格，用 39 逻辑帧衔接到单位当前位置。前两项以 1/256 格计，范围 −8192 到 8192，第三项范围 1 到 255。YR-Core 的 `Factory.DoorX/Y` 和 `Factory.RallyX/Y` 分别决定实际首选出生格与集结格。
-- 仅配置了 `FactoryExit` 的主视觉可加 `FactoryDoorTicks=39`（1 到 65535）。己方正在生产的队列进入最后 39 帧时显示开门层，出厂过渡结束后再保留 39 帧。没有可见队列时从出生事件开始。缺省仅在出厂过渡期间显示。暂停、缺钱时无有效期限，不提前开门。
+- 主视觉配置 `FactoryExit` 后可加 `FactoryDoorTicks=39`（1 到 65535）。开门读取己方已完工订单的放行阶段。其他玩家看不到待放行产物，只在工厂与产物都可见的出厂事件后过渡。过渡结束再保留关门时长。缺省只在出厂过渡期间显示。动画不改变实际出生时刻。
 - `FactoryExitDepthBias` 为出门单位初始深度修正（−128 到 128 像素，缺省 0），随过渡剩余帧数线性归零。只影响本次出门的实体及拾取，阴影仍在地面。上述设置均不改变生产耗时、占格、集结或移动。
-- `When.Unloading=yes` 在可见的出厂过渡期间显示附属层，取 `no` 时反选。需要主视觉声明 `FactoryExit`。配合 `Role=ReplaceBody` 使用可切换开门主体。
-- 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。
+- `When.Unloading=yes` 在可见的出厂过渡期间显示附属层，取 `no` 时反选。需要主视觉声明 `FactoryExit`。配合 `Role=ReplaceBody` 使用可切换开门主体。可加 `When.ExitTag=标签名` 或 `When.NotExitTag=标签名`，两者互斥且要求 `When.Unloading=yes`。按产物模板的公开标签选择出口。地面门和顶棚层共用同一次放行，视野中断即丢弃缓存。
+- 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。切换速度档时，图层和独立动画从当前画面和帧内进度继续播放。已落地的碎片也沿用落地片段的进度。
+- `When.Charging=能力名` 配合 `Playback=Once` 与固定帧间隔，读取可见对象的直接技能工作量。只接受正 `ChargeTime`、无队列的技能，暂停、切换受损片段和重新入镜沿用实际进度。开始、完成蓄能、打断三个表现事件分别为 `ChargeStarted`、`ChargeReady`、`ChargeInterrupted`，只公开来源及可见位置。实际发射仍看 `WeaponFired`。声音用 `[Cue:Charge:能力名]` 绑定一次起播，打断时不产生发射音。实战配置见 [YRPowerUp](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)，[联动回归](../../crates/engine-client/src/window/visuals/building_event_tests/charge.rs)覆盖切换和中断。
 - `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已经完成倒车的矿车。
 - 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格，车头朝外。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
 - 矿车图层用 `When.Servicing=yes` 配合 `Role=ReplaceBody` 显示卸矿车型。只在普通行驶时保留的图层可写 `When.Servicing=no`。给 `RouteCycle.UnloadTicks` 留出倒车和卸货两段时间，避免动画中断。
 
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
 - `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、健康百分比和所属阵营的计数器比较。
-- `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，或用 `Playback=Reverse` 表达变卖。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
-- `Playback=OnceThenHide` 选择 `When.Replaces=<模板名>` 或 `When.Event=BlueprintPlaced` 作为起播条件。前者需收到观察者有权获知的已提交变形事件，并按旧模板和新句柄匹配，可用于带格偏移的展开。后者用成功落地的实体句柄匹配。播放期间暂隐常驻附件，播完回到常态主体。切换观察方或建筑重新进入视野时显示常态主体。 [遭遇战包施工配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
+- `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，用 `ReverseOnAbility` 表达销毁后变卖逆播。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
+- `Playback=OnceThenHide` 选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主。一次事件令符合触发条件的各血量片段同时起算。可见片段随血量切换并延续原有进度。生产者可在同一个 `Slot` 用更高 `Priority` 临时替代闲置层，新落位会重新起播。替换主体时暂隐其他附层。见[遭遇战绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)。
 - **沙盒手测**。在 `yr-sandbox` 选中建造车并按 `D` 部署，再在沙盒侧栏点击 `Toggle Low Power`。建造场上方应显示小标记，再点一次应消失。示例读取所属阵营的供需计数器。屋顶门、地面门、地基帧同步和替换动画另用合成素材验收。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 ### 可用的视觉设置
@@ -196,11 +192,13 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `Connectivity.*` | 仅限单格接地主 SHP 视觉的围墙自动拼段：`Connectivity.Group`（组名，必填后两键才可用）、`Connectivity.DamageStages`（默认 `1`）、`Connectivity.Start`（默认 `0`）。 |
 | `[Sequence:名]` | 步兵/SHP 帧布局 `Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`。配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`。主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画。 |
 | 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=0..=4`（默认 `0`，重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
-| 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。`TurretReturnDelayFrames` 为逻辑帧数（`u16`），`TurretReturnRate` 为每帧朝向量（`0..=32768`，一圈为 65536）。四项缺省为 `0`，摇晃强度与炮塔归位速度分别决定是否开启。 |
-| 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunched`、`ProjectileArrived`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`——注意 `audio.ini` 的 `[Cue:*]` 对应写法为 `ProjectileLaunch` / `ProjectileArrival`；数量 1..16、寿命 1..600、速度 1..256） |
+| 地面 VXL 接触面 | 主视觉 `GroundSampleRadius` 为 0 到半格，默认 0 取中心切面。`YRVehicle` 以 0.25 格半径在两轴上量取高度差，只沿同表面且两端等高的公共边延伸，碰到悬崖或缺格就在边缘停止。此半径是表现选项，不改变坡面通行或占格 |
+| 空中 VXL 转弯 | `FlightTiltSpeed` 使用 1/64 格每帧，水平速度严格超过门槛才应用 `FlightPitch`（−90 到 90 度）和 `FlightRoll`（0 到 90 度，按航向变化取符号）。两者至少一个非零，限主视觉，与按三维速度定向的 `VoxelVelocity` 互斥。无连续采样、停机或着陆时回正。可配 `VoxelSlerp` 插值 |
+| 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。两项缺省为 `0`。`Facing=Turret` 的部件读取实体 `Aim` 轴的实际朝向。转速、对准容差、保持与回正由规则声明。 |
+| 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FallbackFlash=no`（主视觉可关闭未绑定动画时的默认闪光，缺省开启，保留独立光束与粒子）、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunched`、`ProjectileArrived`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`——注意 `audio.ini` 的 `[Cue:*]` 对应写法为 `ProjectileLaunch` / `ProjectileArrival`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[Meter:UiSlot名]` | 将 `[UiSlot:名]` 的世界空间血条/计量条颜色覆盖为 `Color=Blue \| Red \| Green \| Yellow \| White` |
 | `[ResourceVisual:资源]` | 瓦片矿石视觉：`Image` 或 `Images`、可选 `SlopeImages`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode=Flat \| Ground \| Vertical`、`DepthBias`（默认 `12`）、`Shadow=yes \| no` |
-| `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡战斗光 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`/`Intensity`（百分比，0–200，默认 25），与地形和实体共享光照网格；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
+| `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡战斗光 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`/`Intensity`（百分比，0–200，默认 25），与地形和实体共享光照网格；抛物碎片用 `Debris.Trigger`、`Debris.Count`，再选 `Debris.Set` 或 `Debris.Visual` 与 `Debris.Motion` |
 
 > [!NOTE]
 > 一个模板最多使用 64 个附加层。`Alpha`、`FireFLH`、`FireBeam`、`PendingBlueprint`、`InfDeath`、`Particle` 和 `Smudge` 不能写在图层中。
@@ -211,18 +209,40 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `Flash.PulseColor` 可额外产生一次亮光。例如设为 `FFFFFF` 时，首帧会闪白。设 `Flash.PulseAt=2` 可改在第三帧闪亮。
   - `Flash.PulseAt` 默认 0，`Flash.PulseTicks` 默认 1。两者之和不能超过 `Flash.Ticks`。
   - `Flash.PulseStrength` 为亮光强度，默认 100%。
-- 用 `Trail.Color`、`Trail.Ticks`（1 至 120 帧）、`Trail.Width`（1 至 16）、`Trail.Spacing`（1 至 1024 lepton）设置渐淡的运动轨迹。
+- 用 `Trail.Color`、`Trail.Ticks`（1 至 120 帧）、`Trail.Width`（1 至 16）、`Trail.Spacing`（1 至 1024 lepton）设置渐淡的运动轨迹。需要至少两个连续样本才能连线。以线段较新端点的逻辑帧为起点，当帧就衰减一次，透明度按 8 位刻度计算。取 16 帧时第一段从 239/255 开始，每拍减少 16/255。实体消失后余迹按原时钟清空，暂停或重复绘制不再扣减。
 - 两种效果默认关闭，且只在观察者的视野内显示。
 
 ## 动画与特效
 
 ### 独立 SHP 动画与持续发射器
 
-- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和 `TicksPerFrame`。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityFade=Steps` 在帧进度超过 20%、40%、60% 时，将基准不透明度依次乘以 0.75、0.50、0.25。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
-- `[AnimationBinding:名称]` 用 `Trigger`、`Subject` 和 `AnimList` 把片段绑定至已提交的表现提示。`WeaponFired` 使用 Ability 名，可设置 `Follow=yes` 跟随开火者；`ProjectileArrived` 使用弹体模板，`DamageApplied`、`EntityDestroyed`、`Attached` 使用实体模板。`Attached` 始终跟随所属实体。仅 `EntityDestroyed` 提供可选 `Warhead` 过滤。摧毁时可用 `Footprint=yes` 与 `DelayStep` 按建筑占格延时播放。
+- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和每图驻留帧数。固定节拍用 `TicksPerFrame`，按游戏速度换算用 `TicksByRate`，两者互斥。后者依次对应 10、12、15、20、30、60 TPS，须填六个 1 至 600 的整数。省略两项时每图 1 帧。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityFade=Steps` 在帧进度超过 20%、超过 40%、达到 60% 时，将基准不透明度依次乘以 0.75、0.50、0.25。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
+- `[AnimationBinding:名称]` 用 `Trigger`、`Subject` 和 `AnimList` 把片段绑定至已提交的表现提示。`WeaponFired` 使用 Ability 名，可设置 `Follow=yes` 跟随开火者。`Selection=Facing` 要求八个从屏幕正北顺时针排列的片段，按当次瞄准方向选择，并用同一方向旋转未提供实际发射点的火光偏移；`ProjectileArrived` 使用弹体模板，`DamageApplied`、`EntityDestroyed`、`Attached` 使用实体模板。`Attached` 始终跟随所属实体。仅 `EntityDestroyed` 提供可选 `Warhead` 过滤。摧毁时可用 `Footprint=yes` 与 `DelayStep` 按建筑占格延时播放。
 - 客户端会合并同帧中完整句柄、位置与顺序均匹配的内置命中闪光。偏离目标锚点的碰撞、没有目标的溅射和关联含糊的多次命中会各自保留表现提示。自定义 SHP 和粒子、音效、光照沿用独立绑定。把沙盒初始重型坦克移到敌军的开火距离内，可以看到原生 `ProjectileArrived` 绑定的 SHP 爆炸。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `[Emitter:模板:名称]` 配置持续的 `Mode=Point` 或 `Mode=Aim` 发射。用 `Tag` 或 `HealthBelow` 控制开启，用 `Period`、`Count`、`Lifetime` 定义出生节奏和寿命。`Period` 和 `Lifetime` 的单位是逻辑帧，`Offset` 的单位是 leptons，`Velocity` 的单位是每帧 leptons。`OffsetFacing` 决定起点的参考方向，瞄准模式可用 `Speed` 和 `Along` 控制沿目标线的速度及千分比发射区间。目标离场后停止对应持续发射，已出现的粒子按各自寿命消失。
 - **沙盒手测**。点击 `Sample Yellow HP`，观察示例坦克受伤后持续冒烟。将光束演示单位移动到装甲靶车附近，按住 `Ctrl` 指定强攻靶车，观察沿瞄准线持续出现的浅蓝粒子。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
+
+<a id="shp-lifecycle"></a>
+### SHP 生命周期与绑定
+
+以下原稿由客户端测试直接编译，节拍以逻辑帧计。
+
+- [共享动画与附层](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 中，`LoopStart` 含起帧，`LoopEnd` 不含终帧，缺省覆盖整段。`LoopCount` 是总遍数（1–256）。前导和收尾各播一次。`Playback=Reverse` 反向选取帧。主 SHP 的 `DeathWarhead.<弹头>=Animation(<片段>)` 把对应死亡交给独立动画池，跳过原序列和同次销毁的其他动画绑定。单独的 `AnimationBinding` 只按弹头筛选时可与原序列叠加。引用弹头和技能须公开给剥离绑定包。
+- [八向奔跑夹具](../../crates/engine-client/src/window/visuals/animation_pool/tests/burn.ini) 的 `RunFrames` 表示每方向帧数，`RunTicks` 为每帧驻留时长，`RunSpeed` 是每逻辑帧 leptons，`RunDuration` 后停在末位置，从 `TailStart` 起播放收尾。奔跑与循环重复、逆播互斥。
+- `[LayerSet:模板:组名]` 的 `Presets` 是逗号分隔的 Layer 预设。每个预设须声明自己的图像锚点。`Points` 用竖线分隔各组 x,y 屏幕像素偏移，向右、向下为正。按句柄选初始图，后续点轮换并错开相位。用 `When.HealthAtMost` 和 `When.HealthAbove` 划分闭上界与开下界。同一模板最多 64 个图层，展开的候选也计入。
+- `When.Allied=yes` 限制玩家视图中的友方附层。`Idle.CycleByRate` 按 10、12、15、20、30、60 TPS 填六个至少为 2 的完整循环时长，首尾均能取到。与每图驻留的 `Idle.TicksByRate` 互斥。
+- `ReverseOnAbility` 在使用固定节拍的 SHP 主体替换层上指定退出技能。直接销毁命中时，按最后可见姿态反向播放这一层，保留阵营色和影帧。单位已从仿真移除，片段不可拾取，不会延迟退款。
+- `ReverseOnAbility` 只选退出画面。`visuals.ini` 的 `[DeathEffects]`、`[TacticalFeedback]` 和 `audio.ini` 的 `[Audio]` 可分别设置 `IgnoreDestroyedBy`，填逗号分隔的技能名，依次控制普通战损特效、战术损失提示和销毁音效。省略时接收所有销毁事件。没有来源技能的战损始终通过。名称未知、重复或留空均报错。实战包三处都排除 `SellBuilding`，删掉逆播层也不会误报战损。
+
+**碎片运动与素材**
+
+- [运动与金属碎片原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/fragments.ini) 中，`[FragmentMotion:名称]` 是独立的运动参数组。`Spread=Axes` 分别抽取 X、Y 整数初速，范围为 `[-Horizontal, Horizontal)`，零表示无水平速度。`Spread=Radial` 以 `Horizontal` 为速率取随机方向。`Vertical` 为有序的最小、最大初速，按轴分布时须为整数。初速单位为 leptons/帧。`Lift` 为离地偏移，`Gravity` 为每帧下落加速度，每拍先更新速度再推进。以上数值在 0–600 内，`Ticks` 为飞行寿命上限，1–600 帧。
+- SHP 在 `Debris.Set` 引用 `[FragmentSet:名称]`，组名无需注册规则实体。每行以动画名为键，值依次为运动组、每图最短与最长驻留帧数、落地动画（`-` 表示渐隐），可再附尾烟动画与正间隔。`Debris.AnimList` 可从组中选择子集。
+- VXL 用 `Debris.Voxel` 引用独立的 `[FragmentVoxel:名称]`，指定 `Image`、`HVA`、`Palette`，可配 `VPL`、`Anchor` 和 `DepthBias`。若已有 `Remap=None` 的体素模板，可改用 `Debris.Visual`，两者互斥。`Debris.Motion` 引用同一类运动组。可选 `Debris.Trail` 填动画名和间隔，`Debris.Landing` 指定落地动画，与 `Debris.SettleTicks` 和 `Debris.SettleVisual` 互斥。
+- 两种素材共用 256 个碎片名额。`Debris.MinCount` 含下界，`Debris.Count` 为排他上界，两者相同或省略下界时为固定数量。离地期间按逻辑帧号整除间隔在移动后的位置发出独立尾烟。落地片段首次触地时派发一次 `AnimationSound.Start`，重复绘制不会重播。落地片段使用动画透明度与节拍，所有速档的落地时长均不得超过 600 帧。
+
+- 瞬时攻击的 `Trigger=WeaponFired` 缺省使用发射点。`Origin=Aim` 读取同一事件的瞄准点，和 `Follow=yes`、`Selection=Facing` 互斥。枪口和命中分别写两条绑定。飞行弹体仍在 `ProjectileArrived` 播命中动画。
+- [烟尾夹具](../../crates/engine-client/src/window/visuals/animation_pool/tests/smoke.ini) 的 `Trigger=FlightTrail` 配合模板 `Subject`、`AnimList`、`Interval`（1–600）和 `Offset`（三轴 leptons）。在连续可见的移动帧，按全局帧号整除间隔从前一位置发射。以句柄错开起点，按帧号整除 `Interval` 得到的发射序号轮换候选图，即使间隔与候选数有公因数也能轮换。丢失观察时停止生成，已生成片段独立到期。观察方改变时清空。
 
 ### 体素姿态和发射者色盘
 
@@ -323,6 +343,14 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
 
 [演示场景](../../crates/engine-client/scenarios/yr-sandbox/fog-demo-scene.ini) · [演示规则](../../crates/engine-client/scenarios/yr-sandbox/fog-demo-rules.ini) · [演示视觉](../../crates/engine-client/scenarios/yr-sandbox/fog-demo-visuals.ini)
 
+## 生产按钮说明
+
+侧栏按钮可用 `Note` 写一条用途或缺项说明，也可用 `NoteKey` 引用本地化字符串。两者同时提供时用 `Note` 作翻译缺失时的回退。说明不会改变订单准入。以遭遇战包维修厂为例，玩家可以在建造前看到当前提供的科技前置及尚未开放的修理能力。
+
+对于尚无可用技能的条目，可在侧栏指定 `Action=Unavailable` 并填写 `Note` 或 `NoteKey`，不声明 `Ability`。使用对应 `RuleButton` 的 `VisibleCondition` 限制显示时机。可见时图标变灰，悬停提供说明。该条目不会发出命令，也无需注册空技能。
+
+生产图标不可用时，画布按工厂准入结果显示原因。语言表可覆盖 `UI:PRODUCTLIMIT`、`UI:QUEUEFULL`、`UI:SERVICEFULL`、`UI:INSUFFICIENTFUNDS`、`UI:PREREQUISITE` 和 `UI:BUTTONUNAVAILABLE`。已完工的蓝图优先提供落位操作。
+
 ## 战术光标、军衔、载荷与集结点
 
 两个预设包的 `visuals.ini` 都包含光标和集结线。完整可编译示例见 [skirmish-pack](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)，其中还接入了军衔和矿车载荷。所有样式都由客户端读取。
@@ -343,11 +371,66 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `[CursorAssets]` | 共用 `Image` 和 `Palette`。单个光标也可成对指定这两个字段。 |
 | `[Cursor:状态]` | `Start` 为零基帧号，`Frames` 为 1–256，`Ticks` 为每帧持续的 16 ms 单位数，后两项默认 1。切换状态从首帧开始。`Hotspot=x,y` 每轴可填非负像素、`Center` 或 `Far`（画布远边）。热点按窗口物理像素计算。未绑定、资源缺失、帧或热点无效时显示系统指针。 |
 | `[Badge:名称]` | `When.Tag` 指定公开标签，`Image`、`Palette`、`Frame` 指定图像。最多 32 个不同标签，只绘制首个命中的徽章。`Offset=x,y` 以血条上沿中心为原点，定位图像中心。 |
-| `[Pips:模板]` | `Image`、`Palette`、`Offset` 同上。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。只展示本地选中单位的载荷。 |
+| `[Pips:模板]` | `Image`、`Palette`、`Offset` 同上。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0，填 `None` 时跳过空格。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。只展示本地选中单位的载荷。 |
 | `[RallyLine]` | `Color=House` 或十六进制 RGB，另有 `FallbackColor` 和 `OutlineColor`。`DashLength`、`GapLength`、`LineWidth`、`OutlineWidth`、`FlagHeight`、`FlagWidth`、`PoleWidth` 使用投影像素，`PhaseStep` 控制每逻辑帧的相位步长。只有选中的本方工厂显示，起终点须可见。优先读取已设置的集结点，缺省时使用明确执行出厂集结的队列共有的 `RallyOffset`。 |
 
 状态名支持 `Default`、`Select`、`Move`、`NoMove`、`Attack`、`ForceAttack`、`AttackMove`、`Guard`、`Deploy`、`NoDeploy`、`Enter`、`Capture`、`Repair`、`NoRepair`、`Sell`、`NoSell`、`Gather`、`Rally` 和 `ScrollN` 起顺时针八方向。滚屏使用 `hotkeys.ini` 的 `EdgeScroll`。可选 `Abilities` 以逗号分隔已公开的技能名，在已有施法选目标阶段切换图案。每个技能只能绑定一个光标。图案本身不会创建命令。用名字引用的规则符号需设 `@PublicBinding=yes`。
 
+<a id="tactical-feedback"></a>
+### 指令、编队、名称与战术消息
+
+在 [遭遇战包的 visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中查找 `[TacticalFeedback]`。不声明该节时，客户端不绘制这一组反馈。移动追加属于已有命令的输入方式，独立于是否显示连线。
+
+| 字段 | 写法与效果 |
+| --- | --- |
+| `TargetLineTicks` | 逻辑帧数 0–900，默认 25，0 关闭。重新选中、调用编队或提交有效指令时显示当前目标。Shift 点空地追加移动，普通移动替换队列。按既有左右键设置使用下令键。Shift 点单位仍按原有选择逻辑处理。 |
+| `MoveColor`、`AttackColor` | 十六进制 RGB。默认绿线指向移动目标，红线指向攻击目标或攻击移动点。显示尚未执行完的命令点，不描绘寻路搜索结果。 |
+| `GroupNumbers`、`GroupColor` | 默认 `yes` 和 `#FFE164`。选中或悬停时在本方实体血条左上方显示 1–9 和 0。多组按编组表顺序取首项。 |
+| `Name.模板` | 填写单行名称，或用竖线分隔本地化键与后备名称。显式名称优先，依次查字符串覆盖表、CSF、后备名称。未写该键的产物复用侧栏中第一个关联生产按钮的本地化标签。两者都没有时跳过名称与相应消息。精简规则包须公开显式引用的模板。 |
+| `HoverDelayMs`、`HoverDurationMs` | 各 0–60000 毫秒，默认等待 1000 毫秒、显示 10000 毫秒，时长 0 关闭。鼠标移出、目标更换、进入迷雾、隐藏或待放状态时立即失效。 |
+| `MessageLines`、`MessageDurationMs` | 左上角保留 1–14 行，默认 6 行。每条保留 1–60000 毫秒，默认 8640 毫秒。超量淘汰最早消息，每行最多 111 个字符，按战术视口裁切。 |
+| `Message.Ready`、`Message.Placed`、`Message.Lost`、`Message.Rejected` | 分别配置本方出厂、落位、损失的文字前缀和下令被拒时的完整提示。省略的事件不提示。前三项还要求能解析实体名称并在相应观察帧可见。静音时仍显示。 |
+
+**载客与弹药**。`[Pips:模板]` 通过 `PassengerFrame` 选择载客显示，按需用 `PassengerFrame.乘客模板` 覆写帧号。槽数取 `Container.Capacity`（1–64），每名乘员占一格，按容器顺序排布，附着物不计入。此模式不再填写 `Slots`、`Counter` 或 `FullFrames`。只有选中的本方容器能显示乘员。可直接查看[含入舱操作的 INI 回归](../../crates/engine-client/src/window/visuals/tactical_tests/feedback.rs)。
+
+单发弹药采用计数器模式。遭遇战包的 `ORCA` 与 `BEAG` 配置 `Counter=Payload`、`Slots=1`、`FullFrames=13` 和 `EmptyFrame=None`，补弹后恢复显示。矿车继续用采集路线的两种货物计数器。
+
 [素材与画面验证](../reference/skirmish-pack-visual-audit.md)
 
+<a id="m7-feedback"></a>
+
+### 分格血条与战术反馈
+
+复用 [YR-Core 视觉预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)的 `YRMobileBar` 或 `YRStructureBar`。在 `[HealthBar:名称]` 中以 `Templates` 指定适用对象，`Slots` 指定总格数，`Spacing` 支持斜排，`Offset`、`Bracket`、`BoardOffset` 调整位置和边界。血量向下取整，存活时至少一格。默认预设在 50% 及以下变黄、25% 及以下变红。
+
+以下字段都属于 [实战原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 的 `[TacticalFeedback]`。已用实战包编译和剥离绑定测试核对。模板、计数器、技能及区域须公开绑定。
+
+| 字段 | 用途 |
+| --- | --- |
+| `Range.模板` | 半径、样式、触发列表以逗号分隔。正格数、`Area:名称` 或 `Ability:名称` 提供半径。样式为 `Sweep` 或 `Pulse`，触发可组合 `Select`、`Place`、`Aim`。 |
+| `Amount.模板` | 计数器与来源用逗号分隔。选择 `Route`（路线交付）或 `Pulse`（周期收益）。`AmountInterval` 默认汇总 18 逻辑帧，`AmountTicks` 默认显示 75 个展示帧。`AmountCredit`、`AmountDebit` 分别着色。 |
+| `RadarVisible`、`RadarSuppress`、`RadarDistance` | 分别指定显示帧数、同类告警抑制帧数和距离。`RadarRotationMilli` 和 `RadarColor` 控制旋转、颜色。 |
+| `LineWidth`、`EndpointSize`、`ClickDurationMs`、`ClickStart`、`ClickEnd` | 指令线宽、端点尺寸和点击波纹的时长与起止半径。时长为零关闭波纹。 |
+| `GroupX`、`GroupY`、`TipX`、`TipY`、`TipScale` | 编队号与提示位置，字号用百分比。`TipFill`、`TipBorder`、`TipText` 定义提示颜色。 |
+
+可按需声明 `FogMove`、`MiniMove`、`MiniGuard`、`MiniEnter` 和 `MiniBlocked`。`AttackFar` 只对单选单位生效，采用已声明搜索区域的最大半径作为提示，实际攻击仍由技能判定。鼠标图案采用 `[Cursor:状态]` 的独立片段和热点。实战包区分 `BlockedN` 至 `BlockedNW`、`AttackFar`、`MiniDefault`、`MiniAttack` 等，放置图用 `PlaceImage` 与 `PlacePalette`。判定继续由操作和落位预检提供。
+
 [← 技能、生产与经济](05-abilities-and-econ.md) · [说明书目录](README.md) · [音效与 EVA →](audio.md)
+
+### 同组宿主和体素动画
+
+同一组 `Visual`、`Layer`、`LayerSet`、`Emitter` 或 `VisualEffects` 可在宿主位置用逗号列举模板，例如 [空指部图层](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 的 `[Layer:GAAIRC,AMRADR:Bib]`。重复宿主会报错。各模板保留独立句柄和播放状态。体素本体与投影按同一姿态与 HVA 帧采样。
+
+<a id="combat-feedback"></a>
+
+### 欢呼与门层
+
+在 `[TacticalFeedback]` 用 `Cheer=Salute,300` 指定公开的 `[UiSlot:Salute]` 和同一玩家的最短逻辑帧间隔。由 [Cheer 热键](interface.md#热键)或 `CommandAction(Cheer)` 发出可回放的界面信号。动作取步兵序列的 `Action.Cheer`。按 `CheerTicksByRate=2,2,3,3,4,5` 在开始时选择六档的每图帧数，缺省使用序列节拍。声音由 `[Event:Cheer]` 单独绑定。
+
+同一玩家每帧只接收首个有效界面信号。仅在发令时可见且空闲的所属对象响应。移动、交战、易主或失去视野后不接续旧动作。信号不携带实体清单，不替换当前任务。见[实战声明](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)和[中断与重放回归](../../crates/engine-client/src/window/visuals/animation.rs#L17)（`gestures::tests`）。
+
+工厂门层可复用 [YRBayFloor、YRBayDoor 和 YRBayDamaged](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)，再用产物标签区分出口。放行等待与交接由[生产技能](05-abilities-and-econ.md#product-handoff)声明。
+
+### 协作表现
+
+在来源主视觉用 `AssistEffect.能力名` 绑定 `[BeamVisual:名称]`。端点使用接收者位置，`TargetHeight` 可再抬高 0–4096 个 1/256 格单位。来源使用同能力的 `FireFLH`，音频用 `[Cue:Assist:能力名]`。协作事件 `Assisted` 要求两端均可见，普通开火事件不代替该事件。与接收者同步蓄能的来源用 `When.Charging` 读取同一时钟。[运行配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)与[协作原语](04-combat-and-status.md#协作与来源占用)。

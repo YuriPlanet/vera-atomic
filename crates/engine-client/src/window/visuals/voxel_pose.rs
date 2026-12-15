@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Read-only projectile presentation observations, scoped to full handles.
+//! Read-only motion presentation observations, scoped to full handles.
 use crate::{
     presentation::can_interpolate,
     visuals::{
@@ -39,6 +39,27 @@ struct Observation {
 #[derive(Clone, Default)]
 pub(super) struct VoxelTracker {
     entries: HashMap<Handle, Observation>,
+}
+
+/// Facing is authoritative. Two consecutive visible samples are required for banking.
+fn flight_pose(
+    entity: &Entity,
+    previous: Option<Entity>,
+    (threshold, pitch, roll): (i64, i16, i16),
+) -> Quaternion {
+    let yaw = f32::from(entity.facing) * std::f32::consts::TAU / 65536.0;
+    if entity.layer == engine_render_proto::Layer::Air
+        && let Some(old) = previous.filter(|old| old.layer == entity.layer)
+    {
+        let dx = (i128::from(entity.x) - i128::from(old.x)) as f64;
+        let dy = (i128::from(entity.y) - i128::from(old.y)) as f64;
+        if dx.hypot(dy) > threshold as f64 {
+            let turn = entity.facing.wrapping_sub(old.facing) as i16;
+            return Quaternion::yaw_pitch(yaw, f32::from(pitch).to_radians())
+                .with_roll(f32::from(roll * turn.signum()).to_radians());
+        }
+    }
+    Quaternion::yaw_pitch(yaw, 0.0)
 }
 
 impl VoxelTracker {
@@ -106,7 +127,7 @@ impl VoxelTracker {
             let Some(settings) = config
                 .definition(entity.template_id)
                 .and_then(|def| def.voxel_pose)
-                .filter(|settings| settings.velocity || settings.firers_palette)
+                .filter(|settings| settings.tracks_orientation() || settings.firers_palette)
             else {
                 continue;
             };
@@ -127,28 +148,34 @@ impl VoxelTracker {
                     && old.frame.checked_add(1) == Some(frame.frame)
             });
             let old = identity.filter(|old| can_interpolate(&old.entity, entity));
-            let motion = old.and_then(|old| {
-                if old.entity.x == entity.x && old.entity.y == entity.y && old.entity.z != entity.z
-                {
-                    let yaw = old.current.map_or(
-                        f32::from(entity.facing) * std::f32::consts::TAU / 65536.0,
-                        |rotation| rotation.angles().0 * std::f32::consts::TAU,
-                    );
-                    let pitch = if entity.z > old.entity.z {
-                        std::f32::consts::FRAC_PI_2
+            let motion = || {
+                old.and_then(|old| {
+                    if old.entity.x == entity.x
+                        && old.entity.y == entity.y
+                        && old.entity.z != entity.z
+                    {
+                        let yaw = old.current.map_or(
+                            f32::from(entity.facing) * std::f32::consts::TAU / 65536.0,
+                            |rotation| rotation.angles().0 * std::f32::consts::TAU,
+                        );
+                        let pitch = if entity.z > old.entity.z {
+                            std::f32::consts::FRAC_PI_2
+                        } else {
+                            -std::f32::consts::FRAC_PI_2
+                        };
+                        Some(Quaternion::yaw_pitch(yaw, pitch))
                     } else {
-                        -std::f32::consts::FRAC_PI_2
-                    };
-                    Some(Quaternion::yaw_pitch(yaw, pitch))
-                } else {
-                    velocity_orientation(
-                        [old.entity.x, old.entity.y, old.entity.z],
-                        [entity.x, entity.y, entity.z],
-                    )
-                }
-            });
-            let current = if settings.velocity {
-                motion.or_else(|| old.and_then(|old| old.current))
+                        velocity_orientation(
+                            [old.entity.x, old.entity.y, old.entity.z],
+                            [entity.x, entity.y, entity.z],
+                        )
+                    }
+                })
+            };
+            let current = if let Some(tilt) = settings.flight_tilt {
+                Some(flight_pose(entity, old.map(|o| o.entity), tilt))
+            } else if settings.velocity {
+                motion().or_else(|| old.and_then(|old| old.current))
             } else {
                 None
             };
@@ -199,7 +226,7 @@ impl VoxelTracker {
         let Some(settings) = def.voxel_pose else {
             return VoxelOverrides::default();
         };
-        let orientation = if settings.velocity {
+        let orientation = if settings.tracks_orientation() {
             self.orientation(entity.handle, if settings.slerp { alpha } else { 1.0 })
         } else if settings.slerp {
             previous.map(|old| {

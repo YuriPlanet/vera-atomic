@@ -216,7 +216,7 @@ impl Sim {
         event: Event,
         origin: EffectOrigin,
     ) -> Option<crate::operation_store::OperationHandle> {
-        let EffectOrigin::Cast(id, stage) = origin else {
+        let EffectOrigin::Cast(id, stage, _) = origin else {
             return None;
         };
         self.find_executing_weapon_cast(event.source?, id, stage)

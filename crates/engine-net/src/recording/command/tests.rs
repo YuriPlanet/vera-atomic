@@ -142,6 +142,13 @@ fn tactical_autonomy_commands_have_fixed_codes_and_reject_truncation() {
             },
         ),
         (
+            21,
+            Command::SignalUi {
+                house,
+                slot: engine_schema::UiSlotId(7),
+            },
+        ),
+        (
             16,
             Command::Scatter {
                 house,

@@ -94,6 +94,83 @@ impl super::super::App {
         }
     }
 
+    fn navigate_units(&mut self, action: Action) {
+        let host = &self.session.host;
+        let cfg = self.visuals.config();
+        let units = self
+            .frame
+            .entities
+            .iter()
+            .filter(|e| {
+                e.house == LOCAL_HOUSE.0
+                    && !e.blueprint_pending
+                    && e.health.is_some()
+                    && !self.visuals.hidden_entities().contains(&e.handle)
+                    && host.rules().templates()[e.template_id as usize]
+                        .locomotor
+                        .is_some()
+                    && valid_group_member(host.sim(), e.handle)
+            })
+            .collect::<Vec<_>>();
+        if units.is_empty() {
+            return;
+        }
+        let focus = self.selected.first().copied();
+        if matches!(action, Action::NextUnit | Action::PreviousUnit) {
+            let n = units.len();
+            let next = action == Action::NextUnit;
+            let i = units.iter().position(|e| Some(e.handle) == focus).map_or(
+                if next { 0 } else { n - 1 },
+                |i| {
+                    if next { (i + 1) % n } else { (i + n - 1) % n }
+                },
+            );
+            let e = units[i];
+            let point = crate::project_entity(e);
+            self.selected = BTreeSet::from([e.handle]);
+            self.center_tactical(point);
+        } else {
+            let candidates = units
+                .into_iter()
+                .filter_map(|e| {
+                    let level = match action {
+                        Action::Combat => host.rules().templates()[e.template_id as usize]
+                            .abilities
+                            .iter()
+                            .any(|id| host.rules().abilities[id.0 as usize].search_area.is_some())
+                            .then_some(0)?,
+                        Action::Health => {
+                            let hp = e.health?;
+                            let bar = cfg.and_then(|c| c.insignia.health.get(&e.template_id));
+                            crate::visuals::HealthBar::category(bar, hp.current, hp.maximum)
+                        }
+                        Action::Rank => {
+                            let id = EntityId::from_wire(e.handle.0)?;
+                            let badges = &cfg?.insignia.badges;
+                            badges
+                                .iter()
+                                .rev()
+                                .position(|badge| {
+                                    host.sim()
+                                        .has_tag(engine_sim::ScopeTarget::Entity(id), badge.tag)
+                                })
+                                .unwrap_or(badges.len())
+                        }
+                        _ => return None,
+                    };
+                    let visible = self
+                        .display_camera
+                        .as_ref()
+                        .is_some_and(|camera| self.on_tactical_screen(camera, e));
+                    Some((e.handle, (level, visible)))
+                })
+                .collect();
+            self.controls
+                .navigation
+                .apply(action, &mut self.selected, candidates, self.shift);
+        }
+        self.queue_selection_voice()
+    }
     fn finish_patrol(&mut self, append: bool) {
         if let Some(points) = self.patrol.take()
             && !self.selected.is_empty()
@@ -161,6 +238,12 @@ impl super::super::App {
         if self.selected != previous_selection && !self.selected.is_empty() {
             self.queue_selection_voice();
         }
+        if matches!(
+            action,
+            GroupAction::Recall | GroupAction::Add | GroupAction::Center
+        ) {
+            self.controls.tactical.confirm(self.frame.frame);
+        }
         if action == GroupAction::Center {
             let (sum, count) = self
                 .frame
@@ -198,6 +281,12 @@ impl super::super::App {
     }
 
     pub(crate) fn key(&mut self, code: WindowKey) {
+        if !matches!(
+            code,
+            WindowKey::Action(Action::Health | Action::Rank | Action::Combat)
+        ) {
+            self.controls.navigation = Default::default();
+        }
         if let WindowKey::Group(group) = code {
             self.controls.last_type = None;
             let sim = self.session.host.sim();
@@ -222,6 +311,23 @@ impl super::super::App {
             return;
         }
         match code {
+            WindowKey::Action(
+                action @ (Action::NextUnit
+                | Action::PreviousUnit
+                | Action::Rank
+                | Action::Health
+                | Action::Combat),
+            ) => self.navigate_units(action),
+            WindowKey::Action(Action::Follow) => {
+                self.controls.follow = if self.controls.follow.is_some() {
+                    None
+                } else {
+                    self.selected.first().copied()
+                }
+            }
+            WindowKey::Action(Action::AttackMove) => {
+                self.target_mode = Some(TargetMode::AttackMove)
+            }
             WindowKey::Action(Action::FormationLock) => self.toggle_formation_lock(),
             WindowKey::Action(Action::SelectType) => {
                 if let (Some(camera), Some(reference)) =
@@ -262,8 +368,16 @@ impl super::super::App {
                 }
             }
             WindowKey::Action(Action::Event) => {
-                if let Some(point) = self.controls.last_event {
+                if let Some(point) = self.controls.events.cycle(Instant::now()) {
                     self.center_tactical(point);
+                }
+            }
+            WindowKey::Action(Action::Cheer) => {
+                if let Some(command) = self
+                    .visuals
+                    .cheer_command(self.session.host.sim(), LOCAL_HOUSE)
+                {
+                    self.orders.push_back(PendingInput::Ability(command));
                 }
             }
             WindowKey::Action(Action::Guard) => {

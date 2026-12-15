@@ -5,6 +5,7 @@
 
 mod font;
 mod glyph;
+use crate::sidebar::bitmap::with_glyph;
 #[cfg(test)]
 mod tests;
 
@@ -121,7 +122,13 @@ pub fn measure_text(text: &str, scale: u32) -> f32 {
 /// Width using the same fractional scale as canvas text rendering.
 pub fn measure_scaled_text(text: &str, scale: f32) -> f32 {
     text.chars()
-        .map(|ch| if ch.is_ascii() { 6.0 } else { 12.0 })
+        .map(|ch| {
+            with_glyph(ch, |g, _, s| g.width as f32 * s).unwrap_or(if ch.is_ascii() {
+                6.0
+            } else {
+                12.0
+            })
+        })
         .sum::<f32>()
         * scale
 }
@@ -229,6 +236,34 @@ fn append_sidebar_impl(
                 for ch in text.chars() {
                     if x >= camera.size[0] {
                         break;
+                    }
+                    if let Some(advance) = with_glyph(ch, |glyph, rows, s| {
+                        let unit = scale * s;
+                        for row in 0..rows {
+                            let mut col = 0;
+                            while col < glyph.width {
+                                if !glyph.set(col, row) {
+                                    col += 1;
+                                    continue;
+                                }
+                                let left = col;
+                                while glyph.set(col, row) {
+                                    col += 1
+                                }
+                                let y = origin[1] + row as f32 * unit;
+                                clipped_rect(
+                                    &mut vertices,
+                                    camera,
+                                    [x + left as f32 * unit, y, x + col as f32 * unit, y + unit],
+                                    clip,
+                                    *color,
+                                );
+                            }
+                        }
+                        glyph.width as f32 * unit
+                    }) {
+                        x += advance;
+                        continue;
                     }
                     if let Some(pixels) = (use_font
                         && (matches!(draw, SidebarDraw::ClippedText { .. }) || scale <= 2.0))

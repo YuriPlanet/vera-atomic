@@ -154,7 +154,10 @@ impl Sim {
                     let Some(def) = self.rules.templates().get(template.0 as usize) else {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     };
-                    budget.spend_topology(3 * def.footprint.len().max(1) + 1, write.rule)?;
+                    budget.spend_topology(
+                        3 * def.footprint.len().max(1) + 1 + self.container_children(entity).len(),
+                        write.rule,
+                    )?;
                     let old = self.entities.templates[entity.slot as usize];
                     let old_footprint = self.rules.templates()[old.0 as usize].footprint.len();
                     if old_footprint > 1 && self.movement.entity_leases(entity)[0].is_some() {
@@ -169,7 +172,7 @@ impl Sim {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     }
                     let pose = self
-                        .transform_pose(entity, template, offset)
+                        .transform_pose(entity, template, offset, inherit)
                         .ok_or((write.rule, DiagnosticKind::InvalidTopology))?;
                     if let Some(id) = inherit.1
                         && (!self.rules.templates()

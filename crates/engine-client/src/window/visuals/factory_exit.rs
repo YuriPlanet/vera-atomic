@@ -17,8 +17,8 @@ struct Exit {
 #[derive(Clone, Default)]
 pub(super) struct Exits {
     units: BTreeMap<Handle, Exit>,
-    open: BTreeSet<Handle>,
-    closing: BTreeMap<Handle, u64>,
+    open: BTreeMap<Handle, u32>,
+    closing: BTreeMap<Handle, (u64, u32)>,
 }
 
 impl Exits {
@@ -71,6 +71,7 @@ impl Exits {
                 ..
             } = cue.kind
                 && cue.frame == frame.frame
+                && visible[&entity].is_some_and(|child| child.template_id == template)
                 && let Some(producer) = visible[&factory]
                 && let Some(def) = config.definition(producer.template_id)
                 && let Some(exit) = def.factory_exit
@@ -85,9 +86,12 @@ impl Exits {
                 if exit.door_ticks > 0 {
                     self.closing.insert(
                         factory,
-                        frame
-                            .frame
-                            .saturating_add(ticks + u64::from(exit.door_ticks)),
+                        (
+                            frame
+                                .frame
+                                .saturating_add(ticks + u64::from(exit.door_ticks)),
+                            template,
+                        ),
                     );
                 }
                 self.units.insert(
@@ -104,14 +108,18 @@ impl Exits {
             }
         }
         self.closing
-            .retain(|factory, until| frame.frame < *until && visible[factory].is_some());
-        self.open.extend(self.closing.keys().copied());
+            .retain(|factory, (until, _)| frame.frame < *until && visible[factory].is_some());
+        self.open.extend(
+            self.closing
+                .iter()
+                .map(|(&factory, &(_, product))| (factory, product)),
+        );
         self.units.retain(|unit, exit| {
             if frame.frame.saturating_sub(exit.start) < exit.ticks
                 && visible[&exit.factory].is_some()
                 && visible[unit].is_some_and(|e| e.template_id == exit.product)
             {
-                self.open.insert(exit.factory);
+                self.open.entry(exit.factory).or_insert(exit.product);
                 true
             } else {
                 false
@@ -119,8 +127,8 @@ impl Exits {
         });
     }
 
-    pub(super) fn unloading(&self, factory: Handle) -> bool {
-        self.open.contains(&factory)
+    pub(super) fn unloading(&self, factory: Handle) -> Option<u32> {
+        self.open.get(&factory).copied()
     }
 
     pub(super) fn pose(&self, entity: &Entity, now: u64) -> Option<Entity> {
@@ -145,8 +153,7 @@ impl Exits {
         f32::from(exit.bias) * remaining as f32 / exit.ticks as f32
     }
 
-    // Use the executing producer's observed deadline. A queued order
-    // without a clock (paused or waiting for funds) cannot open a door.
+    // The cast owns the actual release phase, including blocked exits.
     pub(super) fn opening(
         &mut self,
         host: Option<&SessionHost>,
@@ -162,25 +169,14 @@ impl Exits {
             {
                 continue;
             }
-            let Some(ticks) = config
+            if config
                 .definition(factory.template_id)
                 .and_then(|def| def.factory_exit)
-                .map(|exit| exit.door_ticks)
-                .filter(|&n| n > 0)
-            else {
-                continue;
-            };
-            let Some(id) = engine_sim::EntityId::from_wire(factory.handle.0) else {
-                continue;
-            };
-            if host.sim().production_active(id)
-                && host.sim().production_queue(id).iter().any(|order| {
-                    order
-                        .due_frame
-                        .is_some_and(|due| due.saturating_sub(frame.frame) <= u64::from(ticks))
-                })
+                .is_some_and(|exit| exit.door_ticks > 0)
+                && let Some(id) = engine_sim::EntityId::from_wire(factory.handle.0)
+                && let Some(template) = host.sim().releasing_product(id)
             {
-                self.open.insert(factory.handle);
+                self.open.insert(factory.handle, template.0);
             }
         }
     }

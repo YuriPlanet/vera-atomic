@@ -173,6 +173,7 @@ mod tests {
             frame: 1,
             sequence,
             kind: CueKind::EntityDestroyed {
+                ability: None,
                 entity: Handle(sequence as u64),
                 template,
                 pose: Some(Pose {

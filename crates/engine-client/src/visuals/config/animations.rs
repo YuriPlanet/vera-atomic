@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Atomic-authored SHP animation clips and typed cue bindings.
+mod sampling;
+
 use super::{VisualDef, resources};
 use crate::ini::{self, IniError, diagnostic as error, number, required};
 use engine_schema::{RuleKind, Rules, Symbols};
@@ -18,7 +20,13 @@ pub(crate) enum Mode {
 pub(crate) struct Clip {
     pub name: String,
     pub visual: VisualDef,
-    pub ticks: u16,
+    ticks: u16,
+    ticks_by_rate: Option<[u16; 6]>,
+    loop_start: u32,
+    loop_end: u32,
+    repeats: u16,
+    reverse: bool,
+    run: Option<Run>,
     pub opacity: u8,
     pub opacity_steps: bool,
     pub mode: Mode,
@@ -32,6 +40,7 @@ pub(crate) enum Trigger {
     DamageApplied,
     EntityDestroyed,
     Attached,
+    FlightTrail,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,15 +48,19 @@ pub(crate) struct Binding {
     pub trigger: Trigger,
     pub subject: u32,
     pub warhead: Option<u32>,
+    pub replaces_body: bool,
     pub by_facing: bool,
+    pub at_aim: bool,
     pub clips: Vec<usize>,
     pub follow: bool,
+    pub trail: Option<(u16, [i16; 3])>,
     pub footprint: Vec<(i32, i32)>,
     pub delay: u16,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Animations {
+    pub fragments: super::fragments::Catalog,
     pub clips: Vec<Clip>,
     pub bindings: Vec<Binding>,
     pub by_key: BTreeMap<(Trigger, u32), Vec<usize>>,
@@ -68,6 +81,7 @@ fn unknown(source: &str, section: &ini::Section) -> Result<(), IniError> {
 pub(super) fn compile(
     source: &str,
     sections: Vec<ini::Section>,
+    deaths: Vec<ini::Section>,
     rules: &Rules,
     symbols: &Symbols,
 ) -> Result<Animations, IniError> {
@@ -76,7 +90,9 @@ pub(super) fn compile(
     let (clips, bindings): (Vec<_>, Vec<_>) = sections
         .into_iter()
         .partition(|s| s.name.starts_with("Animation:"));
-    if clips.len() > 256 || bindings.len() > 512 {
+    // Clip images and keyed cue references have separate budgets. Per-warhead
+    // death replacements reuse clips and are indexed by subject, never scanned globally.
+    if clips.len() > 256 || bindings.len() + deaths.len() > 2048 {
         return Err(error(
             source,
             "",
@@ -144,12 +160,24 @@ pub(super) fn compile(
                 "Tiles requires Mode=Tiled",
             ));
         }
+        let ticks_by_rate =
+            frame_delays(&mut section.fields, source, &section.name, "TicksByRate")?;
+        if ticks_by_rate.is_some_and(|rates| {
+            rates.iter().any(|&n| n > 600) || section.fields.contains_key("TicksPerFrame")
+        }) {
+            return Err(error(
+                source,
+                &section.name,
+                section.line,
+                "TicksByRate replaces TicksPerFrame and must use delays in 1..=600",
+            ));
+        }
         let ticks: u16 = number(
             &mut section.fields,
             source,
             &section.name,
             "TicksPerFrame",
-            1,
+            ticks_by_rate.map_or(1, |rates| rates[2]),
         )?;
         let opacity: u8 = number(&mut section.fields, source, &section.name, "Opacity", 100)?;
         let opacity_steps = match section.fields.remove("OpacityFade") {
@@ -215,19 +243,70 @@ pub(super) fn compile(
                 "Flat and Tiled animations cannot declare Shadow=yes",
             ));
         }
+        let loop_start = number(
+            &mut section.fields,
+            source,
+            &section.name,
+            "LoopStart",
+            0u32,
+        )?;
+        let loop_end = number(
+            &mut section.fields,
+            source,
+            &section.name,
+            "LoopEnd",
+            visual.idle.frames,
+        )?;
+        let repeats = number(
+            &mut section.fields,
+            source,
+            &section.name,
+            "LoopCount",
+            1u16,
+        )?;
+        let reverse = match section.fields.remove("Playback") {
+            None => false,
+            Some((_, s)) if s == "Reverse" => true,
+            Some((line, _)) => return Err(error(source, &section.name, line, "expected Reverse")),
+        };
+        if loop_start >= loop_end || loop_end > visual.idle.frames || !(1..=256).contains(&repeats)
+        {
+            return Err(error(
+                source,
+                &section.name,
+                section.line,
+                "invalid animation loop interval or count",
+            ));
+        }
+        let run = Run::read(
+            source,
+            &mut section,
+            visual.idle.frames,
+            reverse || repeats != 1,
+        )?;
         unknown(source, &section)?;
         names.insert(name.clone(), result.clips.len());
         result.clips.push(Clip {
             name,
             visual,
             ticks,
+            ticks_by_rate,
+            loop_start,
+            loop_end,
+            repeats,
+            reverse,
+            run,
             opacity,
             opacity_steps,
             mode,
             tiles,
         });
     }
-    for mut section in bindings {
+    for (mut section, replaces_body) in bindings
+        .into_iter()
+        .map(|s| (s, false))
+        .chain(deaths.into_iter().map(|s| (s, true)))
+    {
         let name = section
             .name
             .strip_prefix("AnimationBinding:")
@@ -254,6 +333,7 @@ pub(super) fn compile(
             "DamageApplied" => Trigger::DamageApplied,
             "EntityDestroyed" => Trigger::EntityDestroyed,
             "Attached" => Trigger::Attached,
+            "FlightTrail" => Trigger::FlightTrail,
             _ => {
                 return Err(error(
                     source,
@@ -375,6 +455,22 @@ pub(super) fn compile(
                 }
             }
         };
+        let at_aim = match section.fields.remove("Origin") {
+            None => false,
+            Some((_, value))
+                if value == "Aim" && trigger == Trigger::WeaponFired && !follow && !by_facing =>
+            {
+                true
+            }
+            Some((at, _)) => {
+                return Err(error(
+                    source,
+                    &section.name,
+                    at,
+                    "Origin=Aim requires WeaponFired without Follow or Selection=Facing",
+                ));
+            }
+        };
         let footprint = match section
             .fields
             .remove("Footprint")
@@ -416,6 +512,39 @@ pub(super) fn compile(
                 "DelayStep exceeds 600",
             ));
         }
+        let trail = if trigger == Trigger::FlightTrail {
+            let interval = number(
+                &mut section.fields,
+                source,
+                &section.name,
+                "Interval",
+                1_u16,
+            )?;
+            let invalid = || {
+                error(
+                    source,
+                    &section.name,
+                    section.line,
+                    "FlightTrail needs Interval=1..600 and Offset=x,y,z in leptons",
+                )
+            };
+            if interval == 0 || interval > 600 {
+                return Err(invalid());
+            }
+            let offset = if let Some((_, s)) = section.fields.remove("Offset") {
+                s.split(',')
+                    .map(|v| v.trim().parse())
+                    .collect::<Result<Vec<i16>, _>>()
+                    .map_err(|_| invalid())?
+                    .try_into()
+                    .map_err(|_| invalid())?
+            } else {
+                [0; 3]
+            };
+            Some((interval, offset))
+        } else {
+            None
+        };
         unknown(source, &section)?;
         result
             .by_key
@@ -426,12 +555,168 @@ pub(super) fn compile(
             trigger,
             subject,
             warhead,
+            replaces_body,
             by_facing,
+            at_aim,
             clips,
             follow,
+            trail,
             footprint,
             delay,
         });
     }
     Ok(result)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Run {
+    frames: u32,
+    elapsed: u64,
+    speed: u16,
+    tail: u32,
+    ticks: u16,
+}
+impl Run {
+    fn read(
+        source: &str,
+        s: &mut ini::Section,
+        len: u32,
+        conflict: bool,
+    ) -> Result<Option<Self>, IniError> {
+        if !s.fields.contains_key("RunFrames") {
+            return Ok(None);
+        }
+        let frames = number(&mut s.fields, source, &s.name, "RunFrames", 0_u32)?;
+        let elapsed = number(&mut s.fields, source, &s.name, "RunDuration", 0_u64)?;
+        let speed = number(&mut s.fields, source, &s.name, "RunSpeed", 0_u16)?;
+        let ticks = number(&mut s.fields, source, &s.name, "RunTicks", 1_u16)?;
+        let tail = number(&mut s.fields, source, &s.name, "TailStart", 0_u32)?;
+        if conflict
+            || frames == 0
+            || frames > tail / 8
+            || tail >= len
+            || !(1..=600).contains(&elapsed)
+            || ticks == 0
+            || !(1..=256).contains(&speed)
+        {
+            return Err(error(
+                source,
+                &s.name,
+                s.line,
+                "expected eight directional strips, duration, speed and a final strip",
+            ));
+        }
+        Ok(Some(Self {
+            frames,
+            elapsed,
+            speed,
+            tail,
+            ticks,
+        }))
+    }
+}
+// Lower per-visual substitutions through the ordinary checked cue compiler.
+pub(super) fn death_clips(
+    source: &str,
+    sections: &mut [ini::Section],
+) -> Result<Vec<ini::Section>, IniError> {
+    let mut extra = Vec::new();
+    for s in sections.iter_mut() {
+        let Some(host) = s.name.strip_prefix("Visual:") else {
+            continue;
+        };
+        for key in s
+            .fields
+            .keys()
+            .filter(|k| k.starts_with("DeathWarhead."))
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            let (line, value) = &s.fields[&key];
+            let Some(name) = value
+                .strip_prefix("Animation(")
+                .and_then(|n| n.strip_suffix(')'))
+            else {
+                continue;
+            };
+            if name.contains(',')
+                || name.is_empty()
+                || s.fields.get("Kind").is_none_or(|(_, v)| v != "SHP")
+            {
+                return Err(error(
+                    source,
+                    &s.name,
+                    *line,
+                    "death substitution requires one clip on a SHP visual",
+                ));
+            }
+            let fields = [
+                ("Trigger", "EntityDestroyed"),
+                ("Subject", host),
+                ("Warhead", &key["DeathWarhead.".len()..]),
+                ("AnimList", name),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), (*line, v.to_owned())))
+            .collect();
+            extra.push(ini::Section {
+                name: format!("AnimationBinding:{host}.{key}"),
+                line: *line,
+                fields,
+            });
+            s.fields.remove(&key);
+        }
+    }
+    Ok(extra)
+}
+impl Animations {
+    #[cfg(feature = "window")]
+    pub(crate) fn directional_flash(&self, ability: u32) -> bool {
+        self.by_key
+            .get(&(Trigger::WeaponFired, ability))
+            .is_some_and(|ids| ids.iter().any(|&id| self.bindings[id].by_facing))
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn death_replacement(&self, template: u32, warhead: Option<u32>) -> Option<usize> {
+        let target = warhead?;
+        self.by_key
+            .get(&(Trigger::EntityDestroyed, template))?
+            .iter()
+            .copied()
+            .find(|&i| {
+                let b = &self.bindings[i];
+                b.replaces_body && b.warhead == Some(target)
+            })
+    }
+}
+
+pub(super) fn frame_delays(
+    fields: &mut ini::Fields,
+    source: &str,
+    section: &str,
+    key: &str,
+) -> Result<Option<[u16; 6]>, IniError> {
+    fields
+        .remove(key)
+        .map(|(at, text)| {
+            let invalid = || {
+                error(
+                    source,
+                    section,
+                    at,
+                    format!("{key} requires six positive frame delays"),
+                )
+            };
+            let values = text
+                .split(',')
+                .map(|v| v.trim().parse::<u16>())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| invalid())?;
+            if values.contains(&0) {
+                return Err(invalid());
+            }
+            values.try_into().map_err(|_| invalid())
+        })
+        .transpose()
 }

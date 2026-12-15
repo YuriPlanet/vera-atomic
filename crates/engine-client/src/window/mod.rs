@@ -174,8 +174,12 @@ struct App {
 }
 
 impl App {
+    fn input_dialog(&self) -> bool {
+        self.controls.confirm_exit || self.controls.diplomacy || self.hotkeys.editing()
+    }
     fn edge_scroll_direction(&self) -> [f32; 2] {
         if self.canvas.modal()
+            || self.input_dialog()
             || !self.hotkeys.edge_scroll()
             || !self.focused
             || !self.cursor_inside
@@ -223,8 +227,19 @@ impl App {
                 batch.missed_frames
             );
         }
-        self.note_tactical_event(&batch.cues);
-        self.note_heavy_impacts(&batch.cues);
+
+        if let Some(role) = self.tactical_mode
+            && !self.sidebar.as_ref().is_some_and(|s| {
+                self.frame.entities.iter().any(|e| {
+                    e.house == LOCAL_HOUSE.0
+                        && !e.blueprint_pending
+                        && engine_sim::EntityId::from_wire(e.handle.0)
+                            .is_some_and(|id| s.can_tactical_ability(&self.session.host, id, role))
+                })
+            })
+        {
+            self.tactical_mode = None;
+        }
         self.visuals.set_animation_rate(self.tps);
         let dropped = self.visuals.update_with_terrain(
             &self.frame,
@@ -233,6 +248,26 @@ impl App {
             Some(&self.terrain_index),
             Some(&self.session.host),
         )?;
+        let events = self.tactical_events(&batch.cues);
+        let style = self.visuals.config().and_then(|c| c.tactical.as_ref());
+        if let Some(map) = &mut self.minimap {
+            map.observe_events(self.frame.frame, &events, &self.frame, style);
+        }
+        if let Some(style) = style {
+            self.controls.tactical.receipts(
+                style,
+                &self.frame,
+                self.session.host.sim().counter_receipts(),
+            );
+            self.controls.tactical.observe(
+                style,
+                &self.previous_frame,
+                &self.frame,
+                &events,
+                Instant::now(),
+            );
+        }
+        self.note_heavy_impacts(&batch.cues);
         let mut animation_audio = self.visuals.take_animation_audio(
             self.audio.as_ref().map(|audio| audio.config()),
             self.frame.frame,
@@ -243,7 +278,7 @@ impl App {
                 &self.session.host,
                 &self.previous_frame,
                 &self.frame,
-                &batch.cues,
+                &events,
                 Instant::now(),
             );
             extra.append(&mut animation_audio);

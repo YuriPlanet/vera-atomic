@@ -146,7 +146,7 @@ impl ApplicationHandler for App {
                 if next == self.cursor {
                     return;
                 }
-                if self.canvas.presented_budget_exceeded() {
+                if self.input_dialog() || self.canvas.presented_budget_exceeded() {
                     self.cursor = next;
                     return;
                 }
@@ -219,6 +219,10 @@ impl ApplicationHandler for App {
                 return;
             }
             WindowEvent::MouseInput { button, state, .. } => {
+                if self.input_dialog() {
+                    self.clear_pointer_capture();
+                    return;
+                }
                 if self.display_camera.is_none() {
                     return;
                 }
@@ -231,6 +235,9 @@ impl ApplicationHandler for App {
                 self.click(button, state);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.input_dialog() {
+                    return;
+                }
                 if self.canvas.presented_budget_exceeded() {
                     return;
                 }
@@ -281,8 +288,27 @@ impl ApplicationHandler for App {
                 ..
             } if event.state == ElementState::Pressed && !event.repeat => {
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    if self.hotkeys.edit_key(code, &event.key_without_modifiers()) {
+                        return;
+                    }
+                    if self.controls.confirm_exit {
+                        if matches!(code, KeyCode::Enter | KeyCode::Escape) {
+                            self.controls.confirm_exit = false;
+                        }
+                        if code == KeyCode::Enter {
+                            self.overlay_action(overlay::Action::Exit, event_loop);
+                        }
+                        return;
+                    }
+                    if self.controls.diplomacy {
+                        if matches!(code, KeyCode::Tab | KeyCode::Escape) {
+                            self.controls.diplomacy = false;
+                        }
+                        return;
+                    }
                     if self.canvas.modal() {
                         match code {
+                            KeyCode::KeyK => self.hotkeys.edit(),
                             KeyCode::Escape => {
                                 if let Some(id) = self.canvas.escape_overlay() {
                                     self.canvas_toggle(id);
@@ -309,7 +335,32 @@ impl ApplicationHandler for App {
                         return;
                     }
                     match code {
-                        KeyCode::F4 => self.debug_overlay = !self.debug_overlay,
+                        KeyCode::Tab => {
+                            self.clear_pointer_capture();
+                            self.controls.diplomacy = true;
+                        }
+                        KeyCode::KeyK if self.control => {
+                            self.clear_pointer_capture();
+                            self.hotkeys.edit()
+                        }
+                        KeyCode::F4 if self.shift => self.debug_overlay = !self.debug_overlay,
+                        KeyCode::F1 | KeyCode::F2 | KeyCode::F3 | KeyCode::F4 if !self.alt => {
+                            let index = match code {
+                                KeyCode::F1 => 0,
+                                KeyCode::F2 => 1,
+                                KeyCode::F3 => 2,
+                                _ => 3,
+                            };
+                            self.controls.follow = None;
+                            if self.control {
+                                self.controls.bookmarks[index] =
+                                    self.camera.as_ref().map(|c| c.center);
+                            } else if let Some(p) = self.controls.bookmarks[index]
+                                && let Some(c) = &mut self.camera
+                            {
+                                c.center = p;
+                            }
+                        }
                         KeyCode::F9 => self.bug_report_pending = true,
                         KeyCode::F6 => self.change_speed(false),
                         KeyCode::F7 => self.change_speed(true),
@@ -487,6 +538,15 @@ impl ApplicationHandler for App {
                 }
                 let failed = rejected || (!tracked_request && self.session.order_rejected());
                 self.order_rejected = target.is_none() && failed;
+                if let Some(style) = self.visuals.config().and_then(|c| c.tactical.as_ref()) {
+                    self.controls.tactical.submitted(
+                        style,
+                        command,
+                        self.session.host.sim().frame(),
+                        failed,
+                        now,
+                    );
+                }
                 if self.audio.is_some() {
                     self.audio_feedback
                         .submitted(&self.session.host, &self.frame, command, failed);
@@ -513,9 +573,6 @@ impl ApplicationHandler for App {
                     ..Default::default()
                 },
             );
-            if let Some(minimap) = &mut self.minimap {
-                minimap.observe(&cues, &self.frame);
-            }
             let result = self.presentation.publish(&cues);
             let result = if result == Err(PublishError::FrameGap) {
                 self.presentation

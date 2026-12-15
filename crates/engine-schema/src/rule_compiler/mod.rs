@@ -28,7 +28,7 @@ pub use cell_placement::{
 };
 pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
-    CellSelector,
+    CellSelector, CellSite,
 };
 pub use fog::{FogMode, FogOfWarDef};
 pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};

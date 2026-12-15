@@ -53,7 +53,9 @@ mod canvas;
 mod casters;
 mod panel_availability;
 mod target;
-use casters::{entity_factory_focus, house_casters};
+#[cfg(test)]
+use casters::house_casters;
+use casters::{entity_factory_focus, panel_casters};
 pub use target::WaitingTarget;
 pub(crate) use target::{Feedback, target_outcome};
 pub(super) use target::{has_target_input, waiting_target_live};
@@ -141,6 +143,10 @@ impl WindowSidebar {
             true,
         )
     }
+    pub(super) fn product_labels(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.sidebar.product_labels()
+    }
+
     pub fn font_path(&self) -> Option<&std::path::Path> {
         self.sidebar.font_path()
     }
@@ -303,7 +309,15 @@ impl WindowSidebar {
         });
         let ready = self.ready_blueprints(host, frame);
         self.sidebar.set_ready_blueprints(ready);
-        let candidates = house_casters(host, frame, &self.sidebar.house_abilities());
+        let mut denied = std::collections::BTreeMap::new();
+        let candidates = panel_casters(
+            host,
+            frame,
+            &self.sidebar.house_abilities(),
+            focus,
+            &production_abilities,
+            &mut denied,
+        );
         let mut selected = Vec::new();
         if let Some(id) = focus {
             selected.push(id);
@@ -346,6 +360,7 @@ impl WindowSidebar {
                 viewport,
                 &candidates,
                 pending.as_slice(),
+                &denied,
                 status,
             ));
         }
@@ -355,6 +370,7 @@ impl WindowSidebar {
             packet,
             focus,
             candidates,
+            denied,
             pending: pending.as_slice().to_vec(),
             blueprint_ready: ready_blueprint.is_some(),
         };

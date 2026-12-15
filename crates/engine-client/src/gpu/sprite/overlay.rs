@@ -10,8 +10,9 @@ impl Sprites {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        textures: &[crate::geometry::OverlayTexture],
+        geometry: &Geometry,
     ) -> Result<(), Box<dyn Error>> {
+        let textures = &geometry.textures;
         let max_textures = (device.limits().max_buffer_size
             / std::mem::size_of::<OverlayInstance>() as u64) as usize;
         let visible = textures.len().min(max_textures);
@@ -25,7 +26,7 @@ impl Sprites {
         }
         buffer_limit::bytes_for::<OverlayInstance>(visible, device.limits().max_buffer_size)?;
         self.overlay_instances.clear();
-        self.overlay_materials.clear();
+        self.overlay_instances.reserve(visible);
         // Keep cached textures while a caller still owns their frames.
         self.overlay_cache
             .entries
@@ -37,42 +38,39 @@ impl Sprites {
             .map(|material| material.frame.rgba.len() + material.frame.depth.len() * 4)
             .sum();
         // Protect and resolve each contiguous material once, even for large selections.
-        let runs = textures[..visible].chunk_by(|a, b| Arc::ptr_eq(&a.frame, &b.frame));
-        self.overlay_cache
-            .begin_frame(runs.clone().map(|run| &run[0].frame));
+        let runs = geometry.commands.iter().filter_map(|draw| match draw {
+            Draw::Texture(run) if run.start < visible => Some(&textures[run.start].frame),
+            _ => None,
+        });
+        self.overlay_cache.begin_frame(runs.clone());
         let mut material_failure = false;
-        for run in runs {
-            let texture = &run[0];
-            let max_dimension = device.limits().max_texture_dimension_2d;
-            let key = if texture.frame.width > max_dimension || texture.frame.height > max_dimension
-            {
+        let max_dimension = device.limits().max_texture_dimension_2d;
+        for frame in runs {
+            let key = if frame.width > max_dimension || frame.height > max_dimension {
                 Err("HUD texture exceeds device dimension limit".into())
             } else {
-                self.overlay_cache.prepare_frame(&texture.frame, |frame| {
+                self.overlay_cache.prepare_frame(frame, |frame| {
                     Self::material(device, queue, &self.layout, frame)
                 })
             };
-            let key = match key {
-                Ok(key) => Some(key),
-                Err(error) => {
-                    material_failure = true;
-                    if !self.warned_overlay_material {
-                        eprintln!("HUD texture unavailable: {error}");
-                        self.warned_overlay_material = true;
-                    }
-                    None
+            if let Err(error) = key {
+                material_failure = true;
+                if !self.warned_overlay_material {
+                    eprintln!("HUD texture unavailable: {error}");
+                    self.warned_overlay_material = true;
                 }
-            };
-            self.overlay_materials
-                .extend(std::iter::repeat_n(key, run.len()));
-            for texture in run {
-                let rect = texture.rect;
-                let uv = texture.uv;
-                if !(rect.into_iter().all(f32::is_finite) && uv.into_iter().all(f32::is_finite)) {
-                    return Err("invalid overlay texture coordinates".into());
-                }
-                self.overlay_instances.push(OverlayInstance { rect, uv });
             }
+        }
+        for texture in &textures[..visible] {
+            let rect = texture.rect;
+            let uv = texture.uv;
+            let valid = |[a, b, c, d]: [f32; 4]| {
+                a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite()
+            };
+            if !valid(rect) || !valid(uv) {
+                return Err("invalid overlay texture coordinates".into());
+            }
+            self.overlay_instances.push(OverlayInstance { rect, uv });
         }
         if !material_failure {
             self.warned_overlay_material = false;
@@ -101,14 +99,20 @@ impl Sprites {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         camera: &wgpu::BindGroup,
+        textures: &[crate::geometry::OverlayTexture],
         run: std::ops::Range<usize>,
     ) {
-        let Some(Some(key)) = self.overlay_materials.get(run.start) else {
+        // The draw range already identifies the material, even across scissor breaks.
+        if run.start >= self.overlay_instances.len() {
+            return;
+        }
+        let key = Arc::as_ptr(&textures[run.start].frame) as usize;
+        let Some(material) = self.overlay_cache.entries.get(&key) else {
             return;
         };
         pass.set_pipeline(&self.overlay);
         pass.set_bind_group(0, camera, &[]);
-        pass.set_bind_group(1, &self.overlay_cache.entries[key].bind_group, &[]);
+        pass.set_bind_group(1, &material.bind_group, &[]);
         pass.set_vertex_buffer(0, self.overlay_buffer.slice(..));
         let end = run.end.min(self.overlay_instances.len());
         pass.draw(0..6, run.start as u32..end as u32);

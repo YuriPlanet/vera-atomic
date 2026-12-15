@@ -329,3 +329,73 @@ fn short_paired_bib_is_omitted_for_tag_selected_deploy_and_long_body_frames() {
         "disjoint normal body frame omits the short bib"
     );
 }
+
+#[test]
+fn points_select_one_variant_per_anchor_and_cycles_include_endpoints() {
+    let c = compile_ini("rules", "[Entity:B]").unwrap();
+    let cfg = VisualConfig::compile(
+        "v",
+        r#"[Visual:B]
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+[VisualPreset:A]
+Host=Layer
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+Anchor=1,1
+When.HealthAtMost=50
+[VisualPreset:C]
+Host=Layer
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+Anchor=1,1
+When.HealthAtMost=50
+[LayerSet:B:Flare]
+Presets=A,C
+Points=-23,4|4,16
+[Layer:B:Second]
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+When.HealthAtMost=25
+[Layer:B:Icon]
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+When.Allied=yes
+Idle.Frames=7
+Idle.CycleByRate=4,4,5,7,9,28
+"#,
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    let mut slots = Slots::default();
+    let mut e = entity(1, 0, 0, 0);
+    let layers = cfg.layers(0);
+    let icon = layers.iter().position(|l| l.name == "Icon").unwrap();
+    for (i, (current, n)) in [(51, 1), (50, 3), (26, 3), (25, 4), (100, 1)]
+        .into_iter()
+        .enumerate()
+    {
+        e.health = Some(Gauge {
+            current,
+            maximum: 100,
+        });
+        let selected = slots.select(layers, &e, None, i as u64, None, None);
+        assert_eq!(selected.poses.iter().flatten().count(), n);
+        if i == 4 {
+            assert!(matches!(
+                selected.poses[icon],
+                Some(VisualPose::Idle { elapsed_frames: 6 })
+            ));
+        }
+    }
+    let mut p = packet(7, &[e]);
+    p.observer = Some(e.house + 1);
+    slots.observe_cues(Some(&cfg), &p, &[]);
+    assert!(slots.select(layers, &e, None, 7, None, None).poses[icon].is_none());
+}

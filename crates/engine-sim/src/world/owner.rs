@@ -27,6 +27,7 @@ impl Sim {
         if old == house {
             return;
         }
+        self.entities.network.disconnect(entity);
         if !self.topology_blueprint_pending(entity)
             && let Some(pose) = self.spatial_pose_slot(entity)
         {
@@ -43,8 +44,10 @@ impl Sim {
                 true,
             );
         }
-        self.retire_entity_operations(entity, false);
+        let releases = self.detach_releases(entity);
+        self.retire_entity_operations(entity, false, &releases);
         self.forget_weapon_operations(entity);
+        self.release_aim(entity);
         self.clear_force_attack(entity);
         self.cancel_combat_movement(entity);
         self.entities.rally_points.remove(entity.slot);
@@ -64,10 +67,14 @@ impl Sim {
             self.auto_production.wake_tag(old, tag);
             self.auto_production.wake_tag(house, tag);
         }
+        self.forget_producer(entity, true);
+        self.change_product_count(old, self.entities.templates[slot], -1);
+        self.change_product_count(house, self.entities.templates[slot], 1);
         self.entities.owners[slot] = house;
         self.movement.set_lease_house(entity, house);
         self.mount_auto_production(entity, self.entities.templates[slot], house);
         self.mount_house_factory(entity, self.entities.templates[slot], house);
+        self.attach_releases(entity, house, releases);
         self.mount_route_cycle(entity, self.entities.templates[slot]);
     }
 }

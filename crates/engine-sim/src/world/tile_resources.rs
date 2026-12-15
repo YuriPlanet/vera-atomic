@@ -239,6 +239,21 @@ impl TileResources {
         self.cells.len()
     }
 
+    pub(crate) fn visit_populated_window(
+        &self,
+        center: CellCoord,
+        radius: u16,
+        filter: Option<TileResourceId>,
+        remaining: &mut usize,
+        mut visit: impl FnMut(CellCoord) -> bool,
+    ) -> Result<(), ()> {
+        self.cells
+            .window(center, radius, remaining, |cell, entries| {
+                !filter.is_none_or(|id| entries.binary_search_by_key(&id, |e| e.id).is_ok())
+                    || visit(cell)
+            })
+    }
+
     pub(crate) fn is_empty_cell(&self, cell: CellCoord) -> bool {
         self.cells
             .index(cell)

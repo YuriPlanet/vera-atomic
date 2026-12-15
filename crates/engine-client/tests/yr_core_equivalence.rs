@@ -21,8 +21,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
+
+#[path = "yr_core_equivalence/skirmish.rs"]
+mod skirmish;
 
 fn pack() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack")
@@ -63,6 +66,13 @@ impl Drop for Exports {
 }
 
 fn inputs() -> [Compilation; 3] {
+    // Export each path independently once. Parallel scenarios share immutable rule
+    // data, never a temporary directory, simulation, or set of input commands.
+    static PACKS: OnceLock<[Compilation; 3]> = OnceLock::new();
+    PACKS.get_or_init(compile_inputs).clone()
+}
+
+fn compile_inputs() -> [Compilation; 3] {
     let dir = pack();
     let out = Exports::new();
 
@@ -425,6 +435,77 @@ fn exercise(inputs: [Compilation; 3]) {
 
 // Exercise the library with names and values absent from the shipped scenario.
 #[test]
+fn dispatch_preset_binds_the_same_link_to_the_product_and_its_order() {
+    let src = RuleSources::read(&pack().join("yr-core/library.ini")).unwrap();
+    let input = r#"
+[Counter:Cargo]
+Scope=Entity
+Min=0
+Max=4
+Initial=0
+[Filter:Dock]
+RequireTags=Port
+[Entity:Port]
+Abilities=Dispatch
+[TileResource:Stock]
+Capacity=10
+Interval=5
+Pulse=Collect
+[Event:Collect]
+Event=OnCustomSignal(Collect)
+Effect=Eff_TransferTileCounter(Stock,Self,Cargo,1,1)
+[Event:Unload]
+Event=OnCustomSignal(Unload)
+Effect=Eff_SetCounter(Self,Cargo,0)
+[DataLink:Origin]
+OnSourceLost=Detach
+[QueueManager:Work]
+Capacity=5
+ExitOffsets=Offset(1,0)
+[Locomotor:Walk]
+Mode=Ground
+Speed=4
+[Entity:Carrier]
+Locomotor=Walk
+Counters=Cargo
+Events=Collect,Unload
+RouteCycle.Resources=Stock
+RouteCycle.Counters=Cargo
+RouteCycle.DepotFilter=Dock
+RouteCycle.Signal=Unload
+RouteCycle.Period=1
+RouteCycle.AutoStart=yes
+"#;
+    let expand = |body: &str| {
+        let text = format!("{input}{body}");
+        let mut layers = src.layers().collect::<Vec<_>>();
+        layers.push(IniLayer {
+            name: "dispatch.ini",
+            text: &text,
+        });
+        compile_layers(&layers).unwrap().rules.to_bytes()
+    };
+    let native = expand(
+        "RouteCycle.DepotLink=Origin\n[Ability:Dispatch]\nTriggerMode=Active\nQueueManager=Work\nChargeTime=5\nProductPlacement=Exit\nProduceEntity=Carrier\nDataLink=Origin",
+    );
+    for entry in [
+        "Dispatch.Product=Carrier\nDispatch.Link=Origin\nDispatch.Queue=Work\nDispatch.Frames=5",
+        "@Preset=YRDispatch(Product=Carrier,Link=Origin,Queue=Work,Frames=5)",
+    ] {
+        assert_eq!(expand(&format!("[Ability:Dispatch]\n{entry}")), native);
+    }
+    let native = expand(
+        "RouteCycle.DepotLink=HomeOfCarrier\n[DataLink:HomeOfCarrier]\nOnSourceLost=FollowTransform\nRetainQueue=Work\nReuseDelay=9\n[Ability:Dispatch]\nTriggerMode=Auto\nQueueManager=Work\nChargeTime=1\nProductPlacement=Exit\nProduceEntity=Carrier\nDataLink=HomeOfCarrier",
+    );
+    for call in [
+        "Workforce.Product=Carrier\nWorkforce.Queue=Work\nWorkforce.Delay=9",
+        "@Preset=YRWorkforce(Product=Carrier,Queue=Work,Delay=9)",
+    ] {
+        assert_eq!(expand(&format!("[Ability:Dispatch]\n{call}")), native);
+    }
+}
+
+#[test]
 fn yr_core_sugar_and_explicit_presets_have_the_same_typed_expansion() {
     let src = RuleSources::read(&pack().join("yr-core/library.ini")).unwrap();
     let layers = src.layers().collect::<Vec<_>>();
@@ -447,6 +528,17 @@ LeadFactor=1
 LaunchPivot=-0.3125
 LaunchOffset=Vector3(0.5,-0.125,0.25)
 BlockedByTerrain=yes
+[SearchArea:Near]
+Radius=3
+[Ability:Respond]
+TriggerMode=Auto
+Cooldown=5
+SearchArea=Near
+Effects=Eff_DealDamage(Target,10)
+[Entity:Post]
+Abilities=Respond
+Aim.TurnRate=8
+Aim.ReturnRate=0
 "#;
     let sugar = r#"
 [Locomotor:Scout]
@@ -458,12 +550,32 @@ Cannon.Left=-32
 Cannon.Height=64
 Cannon.Gravity=8
 Cannon.Pivot=-80
+[SearchArea:Near]
+Radius=3
+[Ability:Respond]
+TriggerMode=Auto
+Cooldown=5
+SearchArea=Near
+Effects=Eff_DealDamage(Target,10)
+[Entity:Post]
+Abilities=Respond
+Emplacement.ROT=8
 "#;
     let explicit = r#"
 [Locomotor:Scout]
 @Preset=YRDrive(Speed=5.5,TurnRate=6.5)
 [Locomotor:Arc]
 @Preset=YRCannon(Forward=128,Left=-32,Height=64,Gravity=8,Pivot=-80)
+[SearchArea:Near]
+Radius=3
+[Ability:Respond]
+TriggerMode=Auto
+Cooldown=5
+SearchArea=Near
+Effects=Eff_DealDamage(Target,10)
+[Entity:Post]
+Abilities=Respond
+@Preset=YREmplacement(Rate=8)
 "#;
     let compile = |text: &str| {
         let mut all = layers.clone();
@@ -478,9 +590,10 @@ Cannon.Pivot=-80
         assert_eq!(compile(text).unwrap().rules.to_bytes(), reference);
     }
     for bad in [
+        "[Entity:Post]\nEmplacement.ROT=129",
         "[Locomotor:A]\nCannon.Forward=12\nCannon.Height=7\nCannon.Gravity=0",
         "[Ability:Order]\nTrain.Frames=1\nTrain.Queue=Line\nTrain.Cost=1",
-        "[Entity:Station]\nPlant.Refund=200\nPlant.Supply=201",
+        "[Entity:Station]\nPlant.Refund=200\nPlant.Supply=2001",
         "[Entity:Truck]\nMiner.Capacity=0",
         "[Locomotor:A]\nDrive.Speed=6\n@Preset=YRDrive(Speed=6,TurnRate=5)",
     ] {

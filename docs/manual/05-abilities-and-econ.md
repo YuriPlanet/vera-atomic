@@ -52,12 +52,20 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 | `CastSteps` | `CastStep` 列表 | 顺序执行的多段选点/自动搜寻步骤（可与 `QueueManager` 组合，完成工时后再选点） |
 | `QueueManager` | `QueueManager` 名 | 绑定生产/研发队列（研发可只配 `Effects` 而省略 `ProduceEntity`） |
 | `ProduceEntity` | `Entity` 模板名 | 生产出的实体模板 |
-| `ProductPlacement` | `Target` 或 `Exit` | 需要 `ProduceEntity`。`Target` 用最终输入或触发目标，`Exit` 依序尝试队列的非空 `ExitOffsets`。省略时，有出口的队列取 `Exit`，其他取 `Target`。只有出口模式派发 `OnProducedFromFactory` |
+| `ProductPlacement` | `Target`、`Exit`、`Exit(帧数)` 或 [带交接的出口](#product-handoff) | 需要 `ProduceEntity`。出口延迟范围 0–65535。队列充能完成并取得执行者后才开始等待，暂停冻结剩余帧，撤单走原退款，堵门只重试出口。`Target` 用最终输入或触发目标，`Exit` 依序尝试队列的非空 `ExitOffsets`。省略时，有出口的队列取 `Exit`，其他取 `Target`。只有出口模式派发 `OnProducedFromFactory` |
 | `EjectEffect` | `Effect` 列表 | 产物出生后、`OnProducedFromFactory` 前执行（`Child` 为产物，`Source` 为工厂） |
 | `DataLink` | `DataLink` 列表（最多 16） | 建立父子数据链 |
 | `Effects` | `Effect` 列表 | 最终提交效果 |
 
 实体通过 `Abilities` 的声明顺序确定自动能力的选择优先级；同一能力不能重复挂载。需要同时筛选区域和技能目标时，分别配置 `[SearchArea]` 的 `TargetFilter` 和 `[Ability]` 的 `TargetFilter`，两者都会参与判断。
+
+<a id="product-handoff"></a>
+
+### 完工产品随生产者交接
+
+`ProductPlacement=Exit(39,Transfer)` 将完工后的等待和堵门重试纳入同一张订单。只用于有出口的单件、无目标输入的队列生产，延迟必须为正。可免费、预付或按进度付费，不能留到放行时收费。无交接需求时直接使用 `Exit` 或 `Exit(帧数)`。
+
+只有已结清、正在放行或等候出口的产品随易主转交。保留产物、名额与剩余等待，旧持有者不收退款，新持有者不再付费。若接收方队列已满，保留双方原有的已付清订单，容量和生产限额继续约束后续下单。未完工订单仍按取消规则处理。产物实际出厂时才分配实体，出口阻塞期间不会提前作战。参见[战车厂预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)及[交接回归](../../crates/engine-sim/tests/production/production_during_charge.rs#L660)（`handoff`）。
 
 ### 多次选点
 
@@ -139,7 +147,12 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 
 ### 产物继承工厂效果
 
+- 移动设施可挂 `@Preset=YRSurvey(Mobile=SMIN,Condition=BuildingPlaced,Counter=Placed)`，从属采集、形态替换和真实行驶各用原有执行路径。默认每 150 帧核对近 8 格与远 48 格，落脚点到矿格的距离加 3 须小于当前距离。无目标保持原位。手动收起不带目的地。
+- `[CellQuery]` 的 `ResourceFilter=PresentAny` 匹配任一非空资源。指定 `Site.Template` 后，需 `PresentAny` 或 `Present(ID)`、`MaxTargets=1`、`Order=RowMajor`。查询先按直线距离、同行列顺序选最近资源，超过 `MaxCandidates` 放弃。再在其周围 `Site.Radius`（1–8 格）内检查完整足迹和地面租约，跳过有矿的落脚点。可选 `Site.KeepWithin` 与 `Site.MinGain` 均小于查询半径，零表示不限制。只返回预选落脚点，抵达时重新校验。
+- `Eff_TransformEntity` 的 `Inherit=TargetCell` 把查询结果传给新实体出生事件。用 `Eff_MoveTo(Self,TargetCell)` 行驶，缺少目标时不下令。地面普通移动到达末个路径点才投递 `OnReachTarget`，停止、改令与不可达不视为成功。用例见 `production/gather/retention.rs`、`yr_core_equivalence/skirmish.rs`。
+- `Eff_VisitLinks(Self,Home,Release)` 从指定实体的 `DataLink` 反向索引选取仍在场的有效成员，逐个绑定 `Target` 执行具名效果。按槽位稳定排序，保留原来源与施放方，过滤代际已失效、链路未激活及容器内的成员，检查整段反向列表计入写入预算。可用于回收随从、编队共享效果及宿主失效后的归属转交。纯 INI 回归见 `production/gather/retention.rs`。
 - `DataLink` 可以让产物根据来源的状态获得加成。下例在工厂拥有 `Upgrade` 标签时给产物加上 `Linked` 标签。
+- `FollowTransform` 复用转交的预算与防环检查。变形后按新来源重算链条件。若新形态暂不满足交货筛选，货物留在成员身上，恢复可接收形态后可继续交货。同格重建和复用旧槽位都不能继承该关联。该选项适用于移动收货点、变形增益源及可收放的服务设施，不继承来源自身的订单或计时器。见[往返与失效回归](../../crates/engine-sim/tests/production/gather/linked_depot.rs)。
 - `OnSourceLost` 决定失去来源后是否保留加成。要转交其他工厂，使用 `Transfer` 并设置 `TransferFilter`。
 
 **在 [unified_product.ini](../../crates/engine-sim/tests/fixtures/unified_product.ini) 中** · 原稿节选
@@ -147,15 +160,17 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 <!-- ini:source ../../crates/engine-sim/tests/fixtures/unified_product.ini -->
 ```ini
 [DataLink:Link]
-OnSourceLost=Keep                           ; Keep、Detach 或 Transfer
+OnSourceLost=Keep                           ; Keep、Detach、Transfer 或 FollowTransform
 Condition=Cond_HasTag(Source,Upgrade)       ; 检查工厂的标签
 ApplyToChild=Eff_SetTag(Child,Linked,true)  ; 对产物施加的效果
 ```
 
 | 字段 | 说明 |
 | :--- | :--- |
-| `OnSourceLost` | 必填：`Keep`（保留最后贡献） \| `Detach`（移除本链全部标签与修饰贡献） \| `Transfer`（按槽位转接给首个同 House 匹配 `TransferFilter` 的候选且静态/动态防环） |
+| `OnSourceLost` | 必填：`Keep`（保留最后贡献） \| `Detach`（移除本链全部标签与修饰贡献） \| `Transfer`（按槽位转接给首个同 House 匹配 `TransferFilter` 的候选且静态/动态防环） \| `FollowTransform`（只跟随同一变形事务产生的同所有者新实体，普通销毁即解绑） |
 | `TransferFilter` | `Filter` 名（仅 `Transfer` 必填；不支持 `Neutral` 或 `Source`） |
+| `RetainQueue` | 产物存活并保有链接期间继续占用来源队列的一个名额。要求单次生产、同一条实体级队列、无服务槽，每次生产最多一条保留名额的链接，不能转接给其他来源。 |
+| `ReuseDelay` | 失去成员后等待几个逻辑帧再开放名额，缺省立即开放。每次损失独立计时，等待结束才可重新下单，工时另计。`FollowTransform` 同时保留存活成员与剩余等待时间。 |
 | `Condition` | `Condition` 列表（来源标签变化后按预算重算子体增益） |
 | `ApplyToChild` | 来源在链期间向子体施加的状态/贡献 |
 
@@ -219,6 +234,9 @@ Effect=Eff_TransferCounterScaled(Self,OreCargo,OwnerHouse,Money,25)
 | `RouteCycle.SourceFilter` / `SourceSignal` | 实体来源筛选与到达信号（配合 1 个 `RouteCycle.Counters`） |
 | `RouteCycle.Counters` | 实体自身挂载的 `Entity` 作用域载荷计数器 |
 | `RouteCycle.DepotFilter` | `[Filter]` 名，筛选同 House 可停靠卸货建筑 |
+| `RouteCycle.SortieRadius` | 配合 `DepotLink` 使用。限定从成员当前位置开始的空载找矿半径（正整数格，曼哈顿环）。没有可采目标也返航，抵达后签发正常交付信号，可在同一桶同时转移货物和进入容器。失去链接停止任务。 |
+| `RouteCycle.RecallTag` | 启用 `SortieRadius` 时可指定。已绑定的宿主带有此标签时召回正在外出的成员，包括空载成员。 |
+| `RouteCycle.DepotLink` | 可选的 `[DataLink]` 名。只向本单位在该链上仍有效的来源交货，来源还须满足归属、落位和 `DepotFilter`。适用于固定母站、专属补给点或随行回收车。未指定则从符合筛选的设施中择优。来源失效时保留货物，`Keep` 只保留贡献，不能向复用旧槽位的新对象交货。 |
 | `RouteCycle.Signal` | 停靠并完成等待后触发的 `OnCustomSignal` 事件 |
 | `RouteCycle.LoadTicks` | 默认 `0`，按瓦片的 `Interval` 采集。正值表示停在目标格后每隔指定逻辑帧触发一次该资源的 `Pulse`。路过不触发，离格重新计时。 |
 | `RouteCycle.UnloadTicks` | 从有效停靠开始到发送卸货信号的逻辑帧数，默认 `0`。实际触发时间受 `Period` 的检查间隔约束。 |

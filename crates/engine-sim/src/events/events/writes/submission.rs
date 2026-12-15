@@ -268,6 +268,17 @@ impl Sim {
                 target => self.set_group_tag(target, tag, present),
             },
             Write::Counter(id, counter) => {
+                if self.presentation.is_some()
+                    && counter.attributable
+                    && let SlotTarget::House(house) = write.target
+                    && let SlotTarget::Entity(source) = write.event.subject
+                    && let EffectOrigin::Event(rule) = write.rule
+                    && let Some(before) = self.counter_slot(write.target, id)
+                    && let Ok(delta) = i64::try_from(counter.amount - i128::from(before))
+                    && delta != 0
+                {
+                    self.observe_counter_commit(source, house, id, rule, delta);
+                }
                 self.set_counter(write.target, id, counter.amount as i64);
                 queue.push(Event {
                     sequence_parent: event.sequence_parent,
@@ -517,11 +528,18 @@ impl Sim {
                         self.spatial_pose_slot(entity).expect("live transform pose"),
                     )
                 });
+                let checkpoint = self.transfer_checkpoint(entity);
+                // Preflight rejects children unless Contents is explicit and they all fit.
+                let passengers = self.entities.container_children.remove(entity.slot);
                 self.despawn_entity_with_refund::<TRACE>(entity, false);
                 let child = self
                     .register_spawn(template, house, pose)
                     .expect("preflighted birth capacity");
-                self.spawn_topology_as_with_lease(child, template, pose.position, false, lease);
+                self.spawn_topology_as_with_lease(child, template, pose.position, true, lease);
+                if let Some(index) = passengers {
+                    self.adopt_passengers(child, index);
+                }
+                self.pair_transformed_source(checkpoint, entity, child);
                 if let Some(hp) = hp {
                     self.entities.health.insert(child.slot, hp);
                 }
@@ -544,7 +562,11 @@ impl Sim {
                     source: None,
                     caster_house: event.caster_house,
                     target: None,
-                    target_cell: None,
+                    target_cell: if inherit.contains(engine_schema::TransformInherit::TARGET_CELL) {
+                        write.event.target_cell
+                    } else {
+                        None
+                    },
                     depth: event.depth + 1,
                     sequence_parent: event.sequence_parent,
                 });
@@ -591,7 +613,11 @@ impl Sim {
                 if let SlotTarget::Entity(entity) = write.target
                     && self.is_alive_slot(entity)
                 {
-                    self.destroy_entity_with_refund::<TRACE>(entity, false);
+                    let ability = match write.rule {
+                        EffectOrigin::Ability(id, _) | EffectOrigin::Cast(_, _, id) => Some(id),
+                        EffectOrigin::Event(_) => None,
+                    };
+                    self.remove_entity::<TRACE>(entity, false, true, ability);
                 }
             }
         }

@@ -33,6 +33,7 @@ fn draws_only_cues_inside_the_snapshot_bounds() {
         });
         let kind = if destroys {
             CueKind::EntityDestroyed {
+                ability: None,
                 entity,
                 template,
                 pose,

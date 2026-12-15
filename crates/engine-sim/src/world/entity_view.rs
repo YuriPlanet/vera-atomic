@@ -32,6 +32,7 @@ pub struct RenderEntityView<'a> {
     pub entity: EntityId,
     pub pose: SpatialPose,
     pub facing: u16,
+    pub aim_facing: Option<u16>,
     pub owner: HouseId,
     pub template: TemplateId,
     pub blueprint_pending: bool,
@@ -45,7 +46,7 @@ impl RenderEntityView<'_> {
     pub fn aim_target(&self) -> Option<RenderAimTarget> {
         let target = self.sim.force_attack_target(self.slot).or_else(|| {
             self.sim
-                .presentation_combat_target(self.slot)
+                .live_combat_target(self.slot)
                 .map(weapons::ForceTarget::HostileEntity)
         })?;
         match target {
@@ -87,6 +88,7 @@ impl Sim {
                 entity: self.registry.id(slot).expect("registered live entity"),
                 pose: self.stored_spatial_pose(i),
                 facing: self.facing_slot(slot).expect("live entity"),
+                aim_facing: self.entities.aim_axes.get(slot.slot).map(|a| a.facing),
                 owner: self.entities.owners[i],
                 template,
                 blueprint_pending: self.topology_blueprint_pending(slot),
@@ -96,6 +98,17 @@ impl Sim {
                 slot,
             });
         }
+    }
+
+    /// Occupants in container order, excluding attachments. The caller must
+    /// authorize observation of the host before reading its private cargo.
+    pub fn container_templates(&self, id: EntityId) -> impl Iterator<Item = TemplateId> + '_ {
+        self.registry
+            .get(id)
+            .filter(|&slot| self.is_alive_slot(slot))
+            .into_iter()
+            .flat_map(|host| self.container_children(host))
+            .filter_map(|&child| self.template_slot(child))
     }
 
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {

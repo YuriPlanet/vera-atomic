@@ -22,6 +22,7 @@ pub(crate) struct BeamStyle {
     pub spread: [u8; 3],
     pub strands: u8,
     pub ticks: u16,
+    pub target_height: u16,
     pub width: u8,
     pub segments: u8,
     pub amplitude: u16,
@@ -116,6 +117,7 @@ pub(super) fn compile(
             )
         };
         let style = BeamStyle {
+            target_height: effects::bounded(fields, source, section, "TargetHeight", 0, 0..=4096)?,
             kind,
             color,
             core,
@@ -165,6 +167,12 @@ pub(super) fn compile(
     Ok(styles)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Binding {
+    Fire,
+    Assist,
+}
+
 pub(super) fn bindings(
     fields: &mut Fields,
     source: &str,
@@ -173,11 +181,11 @@ pub(super) fn bindings(
     symbols: &Symbols,
     template: usize,
     layer: bool,
-) -> Result<BTreeMap<u32, String>, IniError> {
+) -> Result<BTreeMap<(u32, Binding), String>, IniError> {
     let mut output = BTreeMap::new();
     let keys: Vec<_> = fields
         .keys()
-        .filter(|key| key.starts_with("FireEffect."))
+        .filter(|key| key.starts_with("FireEffect.") || key.starts_with("AssistEffect."))
         .cloned()
         .collect();
     for key in keys {
@@ -190,7 +198,12 @@ pub(super) fn bindings(
                 "FireEffect requires a primary visual and a named BeamVisual",
             ));
         }
-        let ability = key.strip_prefix("FireEffect.").unwrap();
+        let (prefix, ability) = key.split_once('.').unwrap();
+        let trigger = if prefix == "AssistEffect" {
+            Binding::Assist
+        } else {
+            Binding::Fire
+        };
         let symbol = symbols
             .iter()
             .find(|item| item.kind == RuleKind::Ability && item.name == ability)
@@ -209,7 +222,7 @@ pub(super) fn bindings(
                 format!("ability {ability} is not mounted"),
             ));
         }
-        output.insert(symbol.id, name.to_ascii_lowercase());
+        output.insert((symbol.id, trigger), name.to_ascii_lowercase());
     }
     Ok(output)
 }

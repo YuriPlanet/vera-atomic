@@ -20,6 +20,8 @@ fn locomotor_radius_has_explicit_little_endian_layout() {
 fn fog_effects_have_stable_codes_and_unsigned_fields() {
     let mut bytes = Vec::new();
     EffectOp::RevealArea {
+        beneficiary: None,
+        if_hidden: false,
         center: CellSelector::TargetCell,
         radius: 64,
         duration_frames: 0x01020304,

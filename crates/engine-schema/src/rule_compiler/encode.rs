@@ -12,7 +12,7 @@ use super::cell_placement::{
 };
 use super::cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
-    CellSelector,
+    CellSelector, CellSite,
 };
 use super::decode::{Decode, Decoder};
 use super::terrain::{LandTypeMask, SurfaceMask};
@@ -145,10 +145,43 @@ impl Encode for TriggerMode {
 }
 plain_enum!(AutoSearchOrigin { AutoSearchOrigin::Self_ => 0, AutoSearchOrigin::Previous => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
-plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
+plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2, SourceLost::FollowTransform => 3 });
 plain_enum!(LocomotorMode { LocomotorMode::Ground => 0, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
 plain_enum!(FlightGuidance { FlightGuidance::Direct => 0, FlightGuidance::Course => 1 });
-plain_enum!(ProductPlacement { ProductPlacement::Target => 0, ProductPlacement::Exit => 1 });
+impl Encode for ProductPlacement {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match *self {
+            Self::Target => out.push(0),
+            Self::Exit {
+                delay: 0,
+                transfer: false,
+            } => out.push(1),
+            Self::Exit { delay, transfer } => {
+                out.push(if transfer { 3 } else { 2 });
+                delay.encode(out);
+            }
+        }
+    }
+}
+impl Decode for ProductPlacement {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Target),
+            1 => Ok(Self::Exit {
+                delay: 0,
+                transfer: false,
+            }),
+            kind @ (2 | 3) => match u16::decode(r)? {
+                0 => Err("noncanonical zero exit delay"),
+                delay => Ok(Self::Exit {
+                    delay,
+                    transfer: kind == 3,
+                }),
+            },
+            _ => Err("invalid product placement"),
+        }
+    }
+}
 plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundContactPolicy::HoverClamp => 1 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2, InitialAim::Ballistic => 3 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
@@ -244,6 +277,7 @@ impl Encode for ConditionOp {
             } => variant!(out, 0, actor, tag, present),
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
+            Self::NavigationIdle(a) => variant!(out, 17, a),
             Self::EntityAlive(a) => variant!(out, 4, a),
             Self::SameAlliance(a, b) => variant!(out, 16, a, b),
             Self::SameOwner(a, b) => variant!(out, 13, a, b),
@@ -265,7 +299,14 @@ impl Encode for EffectOp {
                 center,
                 radius,
                 duration_frames,
-            } => variant!(out, 68, center, radius, duration_frames),
+                beneficiary,
+                if_hidden,
+            } => match (beneficiary, if_hidden) {
+                (None, false) => variant!(out, 68, center, radius, duration_frames),
+                (Some(actor), false) => variant!(out, 70, center, radius, duration_frames, actor),
+                (None, true) => variant!(out, 71, center, radius, duration_frames),
+                (Some(actor), true) => variant!(out, 72, center, radius, duration_frames, actor),
+            },
             Self::ShroudArea {
                 center,
                 radius,
@@ -289,6 +330,8 @@ impl Encode for EffectOp {
                 delta,
             } => variant!(out, 1, actor, counter, delta),
             Self::Ref(x) => variant!(out, 2, x),
+            Self::VisitContents(a, child) => variant!(out, 74, a, child),
+            Self::VisitLinks(a, link, child) => variant!(out, 73, a, link, child),
             Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
             Self::SearchCells(center, query, child) => variant!(out, 65, center, query, child),
             Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
@@ -383,6 +426,7 @@ impl Encode for ValueOp {
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
             Self::HealAmount => variant!(out, 20),
+            Self::Contributors(a) => variant!(out, 22, a),
             Self::Side(actor) => variant!(out, 21, actor),
             Self::AreaDistance => variant!(out, 19),
         }
@@ -463,10 +507,18 @@ impl Encode for CellResourceFilter {
             Self::Empty => variant!(out, 1),
             Self::Absent(id) => variant!(out, 2, id),
             Self::Present(id) => variant!(out, 3, id),
+            Self::PresentAny => variant!(out, 4),
         }
     }
 }
+record!(CellSite {
+    template,
+    radius,
+    keep_within,
+    min_gain
+});
 record!(CellQueryDef {
+    site,
     radius,
     shape,
     include_center,

@@ -60,7 +60,27 @@ impl crate::window::App {
         if self.canvas.modal() {
             return State::Default;
         }
-        if let Some(state) = edge(self.edge_scroll_direction()) {
+        let dir = self.edge_scroll_direction();
+        if let Some(state) = edge(dir) {
+            if let (Some(bounds), Some(layout)) = (self.camera_bounds, self.hud_layout()) {
+                let mut next = *camera;
+                next.center[0] += dir[0];
+                next.center[1] += dir[1];
+                bounds.clamp(&mut next, layout.tactical);
+                if next.center == camera.center {
+                    return match state {
+                        State::ScrollN => State::BlockedN,
+                        State::ScrollNE => State::BlockedNE,
+                        State::ScrollE => State::BlockedE,
+                        State::ScrollSE => State::BlockedSE,
+                        State::ScrollS => State::BlockedS,
+                        State::ScrollSW => State::BlockedSW,
+                        State::ScrollW => State::BlockedW,
+                        State::ScrollNW => State::BlockedNW,
+                        _ => state,
+                    };
+                }
+            }
             return state;
         }
         let radar;
@@ -89,7 +109,59 @@ impl crate::window::App {
         } else {
             self.tactical_mode
         };
-        resolve(kind, picked.is_some(), tool, cast)
+        let state = resolve(kind, picked.is_some(), tool, cast);
+        let configured = |s| {
+            self.visuals
+                .config()
+                .is_some_and(|cfg| cfg.cursors.clips.contains_key(&s))
+        };
+        if !over_world {
+            let mini = match state {
+                State::Attack | State::AttackMove | State::ForceAttack => State::MiniAttack,
+                State::NoMove => State::MiniBlocked,
+                State::Enter | State::Capture => State::MiniEnter,
+                State::Guard => State::MiniGuard,
+                State::Move | State::Rally => State::MiniMove,
+                _ => State::MiniDefault,
+            };
+            if configured(mini) {
+                return mini;
+            }
+        }
+        if state == State::Move
+            && configured(State::FogMove)
+            && let Some(cell) = self.terrain_index.pick_cell(camera, self.cursor)
+            && self.frame.fog.as_ref().is_some_and(|f| {
+                f.get(cell.0, cell.1) != engine_render_proto::fog::FogCell::Visible
+            })
+        {
+            return State::FogMove;
+        }
+        if matches!(state, State::Attack | State::ForceAttack)
+            && configured(State::AttackFar)
+            && self.selected.len() == 1
+            && let Some(actor) = self
+                .frame
+                .entities
+                .iter()
+                .find(|e| self.selected.contains(&e.handle))
+            && let Some(cell) = self.terrain_index.pick_cell(camera, self.cursor)
+        {
+            let rules = self.session.host.rules();
+            let range = rules.templates()[actor.template_id as usize]
+                .abilities
+                .iter()
+                .filter_map(|id| rules.abilities[id.0 as usize].search_area)
+                .map(|id| rules.search_areas[id.0 as usize].radius)
+                .max()
+                .unwrap_or(0);
+            let dx = actor.x as f64 / crate::Q32 - f64::from(cell.0) - 0.5;
+            let dy = actor.y as f64 / crate::Q32 - f64::from(cell.1) - 0.5;
+            if range > 0 && dx.hypot(dy) > range as f64 / crate::Q32 {
+                return State::AttackFar;
+            }
+        }
+        state
     }
 }
 

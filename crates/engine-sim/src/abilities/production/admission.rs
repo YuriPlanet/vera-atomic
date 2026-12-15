@@ -32,6 +32,9 @@ impl Sim {
             .filter(|lane| lane.key == key)
             .map_or(0, |lane| lane.orders.len());
         let mut capacity = usize::from(manager.capacity);
+        if manager.scope == Scope::Entity {
+            capacity = capacity.saturating_sub(self.retained_places(factory, manager_id));
+        }
         if manager.service.is_some() {
             let free = match key {
                 QueueKey::Entity(_, _) => self.service_vacancies(factory, manager_id).count(),
@@ -86,7 +89,9 @@ impl Sim {
         {
             return None;
         }
-        if !self.factory_executor_eligible(factory, ability) {
+        if !self.factory_executor_eligible(factory, ability)
+            || self.product_order_capacity(initiator_house, ability) == 0
+        {
             return None;
         }
         let (key, used, capacity) = self.production_slots(factory, ability)?;
@@ -135,6 +140,15 @@ impl Sim {
         let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
             return false;
         };
+        // Check both the issuer and the actual executor of a shared order.
+        if def.queue_manager.is_some()
+            && self.topology_blueprint_pending(factory)
+            && self.template_slot(factory).is_some_and(|id| {
+                self.rules.templates()[id.0 as usize].production_requires_placement
+            })
+        {
+            return false;
+        }
         // The final placement transaction checks the chosen cell, independently
         // of how this executor acquired its target.
         pose.surface_id == 0
@@ -160,7 +174,6 @@ impl Sim {
         candidate: ProductionCandidate,
     ) -> Option<(ProductionOrderId, OperationHandle)> {
         let handle = self.production.registry.ensure(candidate.key)?;
-        let index = handle.slot as usize;
         let id = ProductionOrderId(self.production.next_id);
         if let Some(next) = self.production.next_id.checked_add(1) {
             self.production.next_id = next;
@@ -177,6 +190,19 @@ impl Sim {
             phase: QueuePhase::Charging,
             lane: handle,
         });
+        self.append_order(handle, key, factory, operation);
+        self.production.count += 1;
+        Some((id, operation))
+    }
+
+    pub(super) fn append_order(
+        &mut self,
+        handle: LaneHandle,
+        key: QueueKey,
+        factory: SlotHandle,
+        operation: OperationHandle,
+    ) {
+        let index = handle.slot as usize;
         if self.production.lanes.len() <= index {
             self.production.lanes.resize_with(index + 1, || None);
         }
@@ -191,8 +217,6 @@ impl Sim {
         self.unschedule_production_lane(&lane);
         lane.orders.push_back(operation);
         self.reschedule_next(lane);
-        self.production.count += 1;
-        Some((id, operation))
     }
 
     /// Atomically admit and charge a request after its caller checks start conditions.

@@ -23,6 +23,8 @@ pub(crate) struct EntityStore {
     pub(crate) health: DenseSparseSet<i64>,
     pub(crate) vector_bodies: DenseSparseSet<super::vector_body::VectorBody>,
     pub(crate) vector_events: DenseSparseSet<super::vector_body::notifications::PendingEvents>,
+    pub(crate) network: super::weapons::Network,
+    pub(crate) aim_axes: DenseSparseSet<super::weapons::AxisState>,
     pub(crate) force_attack: DenseSparseSet<super::weapons::ForceTarget>,
     pub(crate) rally_points: DenseSparseSet<CellCoord>,
     pub(crate) topology: DenseSparseSet<super::topology::TopologyState>,
@@ -54,6 +56,8 @@ impl EntityStore {
             health: DenseSparseSet::default(),
             vector_bodies: DenseSparseSet::default(),
             vector_events: DenseSparseSet::default(),
+            network: Default::default(),
+            aim_axes: DenseSparseSet::default(),
             force_attack: DenseSparseSet::default(),
             rally_points: DenseSparseSet::default(),
             topology: DenseSparseSet::default(),
@@ -136,6 +140,8 @@ impl EntityStore {
         self.health.remove(entity.slot);
         self.vector_bodies.remove(entity.slot);
         self.vector_events.remove(entity.slot);
+        self.network.retire(entity);
+        self.aim_axes.remove(entity.slot);
         self.force_attack.remove(entity.slot);
         self.rally_points.remove(entity.slot);
         self.topology.remove(entity.slot);

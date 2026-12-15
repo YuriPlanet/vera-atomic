@@ -29,11 +29,14 @@ fn projectile_origin(
     offset: (i64, i64, i64),
     pivot: i64,
     facing: u16,
+    axis: Option<u16>,
 ) -> Vector3 {
     let mut origin = vector(source.position, source.z);
     let (forward, left, up) = offset;
     if forward != 0 || left != 0 {
-        let basis = if source.position == target {
+        let basis = if let Some(yaw) = axis {
+            vector_motion::facing_vector(yaw)
+        } else if source.position == target {
             vector_motion::facing_vector(facing)
         } else {
             vector_motion::direction(origin, vector(target, source.z))
@@ -186,8 +189,16 @@ impl Sim {
             offset.1 = -offset.1;
         }
         let facing = self.facing_slot(source).expect("validated source");
-        let muzzle =
-            |point| projectile_origin(source_pose, point, offset, profile.launch_pivot, facing);
+        let muzzle = |point| {
+            projectile_origin(
+                source_pose,
+                point,
+                offset,
+                profile.launch_pivot,
+                facing,
+                self.entities.aim_axes.get(source.slot).map(|a| a.facing),
+            )
+        };
         let mut origin = muzzle(target_position);
         if profile.lead_factor > 0
             && let Some(target) = target

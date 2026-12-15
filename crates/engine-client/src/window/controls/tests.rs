@@ -39,7 +39,7 @@ fn pointer_chords_and_logical_letters_match_the_declared_defaults() {
     );
     assert_eq!(
         Hotkeys::default().resolve(KeyCode::KeyQ, &Key::Character("a".into())),
-        None
+        Some(WindowKey::Action(Action::AttackMove))
     );
     assert_eq!(
         Hotkeys::default().resolve(KeyCode::KeyQ, &Key::Character("z".into())),
@@ -352,4 +352,88 @@ fn force_fire_never_orders_the_clicked_member_to_shoot_itself() {
     assert!(
         matches!(order(vec![a,b]),Some(Command::ForceAttack{entities,target:AbilityTarget::Entity(t),..})if t==a && entities==[b])
     );
+}
+
+#[test]
+fn shift_queues_both_surface_and_ordinary_moves_without_changing_control_chords() {
+    let target = CellCoord { x: 3, y: 5 };
+    let mut commands = [
+        Command::Move {
+            house: LOCAL_HOUSE,
+            entities: vec![],
+            target,
+            append: false,
+        },
+        Command::MoveOnSurface {
+            house: LOCAL_HOUSE,
+            entities: vec![],
+            target: engine_map::SurfaceNode {
+                cell: target,
+                surface: engine_map::SurfaceId(0),
+            },
+            append: false,
+        },
+    ];
+    for right in [false, true] {
+        assert_eq!(
+            ordinary_click(right, right, true, false, false),
+            OrdinaryClick::Move
+        );
+        assert_eq!(
+            ordinary_click(right, right, true, true, false),
+            if right {
+                OrdinaryClick::Ignore
+            } else {
+                OrdinaryClick::Select
+            }
+        );
+    }
+    assert_eq!(
+        click_chord(true, true, false),
+        Some(Chord::Order(TargetMode::AttackMove))
+    );
+    for shift in [true, false] {
+        movement::set_append(&mut commands, shift);
+        assert!(commands.iter().all(|command|matches!(command, Command::Move{append,..}|Command::MoveOnSurface{append,..} if *append==shift)));
+    }
+}
+
+#[test]
+fn group_digits_follow_assignment_clear_and_full_generation() {
+    let mut groups = ControlGroups::default();
+    let member = Handle(7);
+    let mut selection = BTreeSet::from([member]);
+    for index in 0..10 {
+        groups.apply(
+            index,
+            GroupAction::Assign,
+            &mut selection,
+            |_| true,
+            |_| true,
+        );
+        assert_eq!(groups.number(member), Some((index + 1) % 10));
+        assert_eq!(groups.number(Handle(7 + (1 << 32))), None);
+        groups.apply(
+            index,
+            GroupAction::Clear,
+            &mut selection,
+            |_| true,
+            |_| true,
+        );
+        assert_eq!(groups.number(member), None);
+    }
+}
+
+impl ControlGroups {
+    pub(in crate::window) fn with_member(member: Handle) -> Self {
+        let mut groups = Self::default();
+        groups.apply(
+            8,
+            GroupAction::Assign,
+            &mut BTreeSet::from([member]),
+            |_| true,
+            |_| true,
+        );
+        groups
+    }
 }

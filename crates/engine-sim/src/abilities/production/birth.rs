@@ -199,6 +199,7 @@ impl Sim {
             }
             child
         };
+        self.record_producer(child, caster);
         let links = self.rules.abilities[ability.0 as usize].data_links.clone();
         for link in links {
             self.materialize_data_link(caster, child, link);

@@ -25,6 +25,7 @@ pub(crate) fn source(trigger: AudioTrigger, channel: AudioChannel) -> Option<[f3
     Some(crate::project(cell(p.x), cell(p.y), cell(p.z)))
 }
 
+use super::{Policy, SourceMode};
 impl Listener {
     pub(crate) fn new(camera: &Camera, rect: [f32; 4], config: &AudioConfig) -> Option<Self> {
         let [l, t, r, b] = rect;
@@ -39,7 +40,14 @@ impl Listener {
         })
     }
 
-    pub(crate) fn gains(self, source: Option<[f32; 2]>) -> Option<[f32; 2]> {
+    #[cfg(test)]
+    fn gains(self, source: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        self.mix(source, Policy::default())
+    }
+    pub(crate) fn mix(self, source: Option<[f32; 2]>, policy: Policy) -> Option<[f32; 2]> {
+        if policy.mode == SourceMode::Global {
+            return Some([1.; 2]);
+        }
         let Some([x, y]) = source else {
             return Some([1.; 2]);
         };
@@ -47,11 +55,26 @@ impl Listener {
         let outside = (dx.abs() - self.half[0])
             .max(2. * ((y - self.center[1]).abs() - self.half[1]))
             .max(0.);
-        let volume = 1. - outside / self.range;
+
+        let range = if policy.range == 0 {
+            self.range
+        } else {
+            f32::from(policy.range) * 2. * HALF_WIDTH
+        };
+        let distance = if policy.mode == SourceMode::Local {
+            dx.abs().max(2. * (y - self.center[1]).abs())
+        } else {
+            outside
+        };
+        if distance > range {
+            return None;
+        }
+        let volume = (1. - distance / range).max(f32::from(policy.min_volume) / 100.);
         if volume < 0.05 {
             return None;
         }
-        let pan = (dx / (2. * self.half[0])).clamp(-self.limit, self.limit);
+        let limit = policy.pan.map_or(self.limit, |p| f32::from(p) / 100.);
+        let pan = (dx / (2. * self.half[0])).clamp(-limit, limit);
         Some([volume * (1. - pan.max(0.)), volume * (1. + pan.min(0.))])
     }
 }
@@ -69,7 +92,7 @@ impl super::AudioScheduler {
             listener.is_none_or(|view| {
                 config
                     .sound(t.sound)
-                    .is_none_or(|s| view.gains(source(*t, s.channel)).is_some())
+                    .is_none_or(|s| view.mix(source(*t, s.channel), s.spatial).is_some())
             })
         })
     }

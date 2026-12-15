@@ -18,6 +18,30 @@ impl SceneVisuals {
         self.assets.as_ref()?.1.overlay_frame(art, index)
     }
 
+    pub(crate) fn placement_cells(
+        &self,
+        geometry: &mut Geometry<'_>,
+        cells: &[crate::sidebar_render::PreviewCell],
+    ) {
+        let art = self
+            .config()
+            .and_then(|c| c.tactical.as_ref()?.placement.as_ref());
+        for cell in cells {
+            let Some(image) =
+                art.and_then(|a| self.overlay_frame(a, if cell.valid { 0 } else { 2 }))
+            else {
+                crate::sidebar_render::append_footprint(geometry, std::slice::from_ref(cell));
+                continue;
+            };
+            let [x, y] = crate::project_cell(cell.x, cell.y, cell.height);
+            let (w, h) = (image.width as f32 / 2., image.height as f32 / 2.);
+            geometry.append_texture(OverlayTexture {
+                frame: image.clone(),
+                rect: [x - w, y - h, x + w, y + h],
+                uv: [0., 0., 1., 1.],
+            });
+        }
+    }
     pub(crate) fn append_pointer(
         &mut self,
         geometry: &mut Geometry<'_>,

@@ -46,7 +46,7 @@ impl Sim {
         } else {
             None
         };
-        let origin = EffectOrigin::Cast(request.id, request.stage);
+        let origin = EffectOrigin::Cast(request.id, request.stage, request.ability);
         let mut writes = std::mem::take(&mut self.event_writes);
         let mut queue = std::mem::take(&mut self.chain);
         let mut budget = self.write_budget();

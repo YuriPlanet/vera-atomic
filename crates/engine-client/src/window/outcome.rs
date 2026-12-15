@@ -13,8 +13,19 @@ pub(super) fn label(outcome: Option<HouseOutcome>) -> Option<&'static str> {
     }
 }
 
-fn draws(outcome: Option<HouseOutcome>, size: [f32; 2]) -> Vec<SidebarDraw> {
-    let Some(text) = label(outcome) else {
+fn draws(
+    outcome: Option<HouseOutcome>,
+    size: [f32; 2],
+    paused: bool,
+    recording: bool,
+) -> Vec<SidebarDraw> {
+    let Some(text) = label(outcome).or(if paused {
+        Some("PAUSED")
+    } else if recording {
+        Some("RECORDING")
+    } else {
+        None
+    }) else {
         return Vec::new();
     };
     let width = size[0].max(0.0);
@@ -31,7 +42,8 @@ fn draws(outcome: Option<HouseOutcome>, size: [f32; 2]) -> Vec<SidebarDraw> {
     let text_x = ((width - text_width) * 0.5).max(0.0).round();
     let color = match outcome {
         Some(HouseOutcome::Victorious) => [0.48, 1.0, 0.56, 1.0],
-        _ => [1.0, 0.42, 0.34, 1.0],
+        Some(HouseOutcome::Defeated) => [1.0, 0.42, 0.34, 1.0],
+        _ => [1., 1., 1., 1.],
     };
     vec![
         SidebarDraw::Rect {
@@ -47,8 +59,18 @@ fn draws(outcome: Option<HouseOutcome>, size: [f32; 2]) -> Vec<SidebarDraw> {
     ]
 }
 
-pub(super) fn append(geometry: &mut Geometry<'_>, camera: &Camera, outcome: Option<HouseOutcome>) {
-    append_sidebar(geometry, camera, &draws(outcome, camera.size));
+pub(super) fn append(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    outcome: Option<HouseOutcome>,
+    paused: bool,
+    recording: bool,
+) {
+    append_sidebar(
+        geometry,
+        camera,
+        &draws(outcome, camera.size, paused, recording),
+    );
 }
 
 #[cfg(test)]
@@ -56,21 +78,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pause_takes_precedence_over_explicit_recording() {
+        for (paused, expected) in [(true, "PAUSED"), (false, "RECORDING")] {
+            assert!(
+                matches!(&draws(None,[800.,600.],paused,true)[1],SidebarDraw::Text{text,..} if text==expected)
+            );
+        }
+    }
+
+    #[test]
     fn terminal_result_is_persistent_and_active_or_missing_is_invisible() {
-        assert!(draws(None, [800.0, 600.0]).is_empty());
-        assert!(draws(Some(HouseOutcome::Active), [800.0, 600.0]).is_empty());
+        assert!(draws(None, [800.0, 600.0], false, false).is_empty());
+        assert!(draws(Some(HouseOutcome::Active), [800.0, 600.0], false, false).is_empty());
         for (outcome, expected) in [
             (HouseOutcome::Victorious, "VICTORY"),
             (HouseOutcome::Defeated, "DEFEAT"),
         ] {
             assert_eq!(label(Some(outcome)), Some(expected));
             for _ in 0..2 {
-                let result = draws(Some(outcome), [800.0, 600.0]);
+                let result = draws(Some(outcome), [800.0, 600.0], false, false);
                 assert!(
                     matches!(&result[..], [SidebarDraw::Rect { rect, .. }, SidebarDraw::Text { text, origin, .. }] if text == expected && rect[0] >= 0.0 && rect[2] <= 800.0 && origin[0] >= rect[0] && origin[0] < rect[2])
                 );
             }
         }
-        assert!(draws(Some(HouseOutcome::Victorious), [0.0, 600.0]).is_empty());
+        assert!(draws(Some(HouseOutcome::Victorious), [0.0, 600.0], false, false).is_empty());
     }
 }

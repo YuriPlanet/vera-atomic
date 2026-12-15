@@ -576,6 +576,7 @@ impl Sim {
             return;
         }
         unit.projected_goal = None;
+        let last_order = unit.orders.len() == 1;
         let order = unit.orders.front_mut().expect("active unit has an order");
         if matches!(
             order.kind,
@@ -585,6 +586,22 @@ impl Sim {
         }
         order.index += 1;
         if order.index == order.points.len() {
+            let bucket = crate::events::Bucket::ReachTarget;
+            if order.kind == OrderKind::Move
+                && last_order
+                && self.event_rules.listens(bucket, self.entities.templates[i])
+            {
+                self.cell_entry_events.push(crate::events::Event {
+                    bucket: Some(bucket),
+                    subject: crate::SlotTarget::Entity(entity),
+                    source: None,
+                    caster_house: Some(self.entities.owners[i]),
+                    target: None,
+                    target_cell: anchor.cell(),
+                    depth: 0,
+                    sequence_parent: None,
+                });
+            }
             if order.kind == OrderKind::Patrol {
                 order.index = 0;
                 unit.cycles = unit.cycles.saturating_add(1);

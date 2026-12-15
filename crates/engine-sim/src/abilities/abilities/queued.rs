@@ -49,8 +49,21 @@ impl Sim {
         if queue.factory.is_some() {
             queue.factory = Some(caster);
         }
-        queue.phase = crate::operation_store::QueuePhase::Casting;
-        self.set_cast_ready(operation, self.frame);
+        use crate::operation_store::QueuePhase;
+        // Charge and billing have finished. The same cast owns the exit,
+        // including any later retries if every legal cell remains occupied.
+        let due = match self.rules.abilities[record.ability.0 as usize].product_placement {
+            engine_schema::ProductPlacement::Exit { delay, .. } => {
+                self.frame.saturating_add(u64::from(delay))
+            }
+            engine_schema::ProductPlacement::Target => self.frame,
+        };
+        queue.phase = if due > self.frame {
+            QueuePhase::Releasing(due)
+        } else {
+            QueuePhase::Casting
+        };
+        self.set_cast_ready(operation, due);
         Ok(())
     }
 
@@ -67,6 +80,19 @@ impl Sim {
 
     pub(crate) fn hold_queued_cast(&mut self, operation: OperationHandle, held: bool) {
         if self.operation_store.casts.get(operation).is_some() {
+            let queue = self
+                .operation_store
+                .record_mut(operation)
+                .queue
+                .as_mut()
+                .expect("queued cast");
+            if let crate::operation_store::QueuePhase::Releasing(time) = &mut queue.phase {
+                *time = if held {
+                    time.saturating_sub(self.frame)
+                } else {
+                    self.frame.saturating_add(*time)
+                };
+            }
             self.set_cast_held_slot(operation, held);
         }
     }

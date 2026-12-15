@@ -13,6 +13,7 @@ mod canvas_grid;
 mod config;
 mod power_meter;
 mod presentation;
+mod roster;
 mod timed_operations;
 
 const BASE: &str = include_str!("../app/session/demo.ini");

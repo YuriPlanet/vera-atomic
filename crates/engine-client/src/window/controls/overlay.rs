@@ -13,13 +13,22 @@ fn visible(camera: &Camera, point: [f32; 2], radius: f32) -> bool {
     x >= -margin && y >= -margin && x <= camera.size[0] + margin && y <= camera.size[1] + margin
 }
 
-fn feedback_color(kind: CursorKind, alpha: f32) -> [f32; 4] {
+fn feedback_color(
+    kind: CursorKind,
+    alpha: f32,
+    style: Option<&crate::visuals::TacticalStyle>,
+) -> [f32; 4] {
+    let tint = |rgb| {
+        let mut color = super::rally::rgba(rgb);
+        color[3] = alpha;
+        color
+    };
     match kind {
         CursorKind::Attack | CursorKind::ForceAttack | CursorKind::AttackMove => {
-            [1.0, 0.35, 0.1, alpha]
+            style.map_or([1.0, 0.35, 0.1, alpha], |s| tint(s.attacks))
         }
         CursorKind::Move | CursorKind::Gather | CursorKind::Rally | CursorKind::Guard => {
-            [0.2, 1.0, 0.2, alpha]
+            style.map_or([0.2, 1.0, 0.2, alpha], |s| tint(s.moves))
         }
         CursorKind::Blocked | CursorKind::NoDeploy => [1.0, 0.2, 0.2, alpha],
         CursorKind::Deploy | CursorKind::Repair | CursorKind::Sell => [1.0, 0.8, 0.15, alpha],
@@ -28,7 +37,8 @@ fn feedback_color(kind: CursorKind, alpha: f32) -> [f32; 4] {
 }
 
 /// Draw an expiring, world-anchored ground ripple using the local wall clock.
-pub fn append_order_flash(
+pub(crate) fn append_order_flash(
+    style: Option<&crate::visuals::TacticalStyle>,
     geometry: &mut Geometry<'_>,
     camera: &Camera,
     feedback: &ControlFeedback,
@@ -38,13 +48,17 @@ pub fn append_order_flash(
         return;
     };
     let elapsed = now.saturating_duration_since(started);
-    if elapsed >= std::time::Duration::from_millis(500) || !visible(camera, point, 24.0) {
+    let duration = std::time::Duration::from_millis(style.map_or(500, |s| s.click_ms));
+    let (start, end) = style.map_or((22., 7.), |s| {
+        (f32::from(s.click_start), f32::from(s.click_end))
+    });
+    if elapsed >= duration || !visible(camera, point, start.max(end)) {
         return;
     }
-    let progress = elapsed.as_secs_f32() / 0.5;
-    let radius = 22.0 - 15.0 * progress;
+    let progress = elapsed.as_secs_f32() / duration.as_secs_f32();
+    let radius = start + (end - start) * progress;
     let inner = (radius - 2.0).max(0.0);
-    let color = feedback_color(kind, 1.0 - progress);
+    let color = feedback_color(kind, 1.0 - progress, style);
     let blank = Vertex {
         position: point,
         color,
@@ -186,9 +200,10 @@ mod tests {
             ..Default::default()
         };
         let mut initial = Geometry::empty(&sprites);
-        append_order_flash(&mut initial, &camera(), &feedback, start);
+        append_order_flash(None, &mut initial, &camera(), &feedback, start);
         let mut later = Geometry::empty(&sprites);
         append_order_flash(
+            None,
             &mut later,
             &camera(),
             &feedback,
@@ -202,13 +217,14 @@ mod tests {
         assert!(initial.vertices[0].color[1] > initial.vertices[0].color[0]);
         let mut expired = Geometry::empty(&sprites);
         append_order_flash(
+            None,
             &mut expired,
             &camera(),
             &feedback,
             start + Duration::from_millis(500),
         );
         assert!(expired.vertices.is_empty());
-        let attack = feedback_color(CursorKind::Attack, 1.0);
+        let attack = feedback_color(CursorKind::Attack, 1.0, None);
         assert!(attack[0] > attack[1]);
     }
 

@@ -29,7 +29,42 @@ fn handle(id: EntityId) -> Handle {
 }
 
 fn cue_kind(event: PresentationEvent) -> CueKind {
+    use engine_render_proto::fx::ChargePhase;
     match event {
+        PresentationEvent::Assisted {
+            source,
+            source_template,
+            source_pose,
+            ability,
+            facing,
+            receiver,
+            destination,
+        } => CueKind::Assisted {
+            source: handle(source),
+            source_template: source_template.0,
+            source_pose: pose(source_pose),
+            ability: ability.0,
+            facing,
+            receiver: handle(receiver),
+            destination: pose(destination),
+        },
+        PresentationEvent::Charge {
+            source,
+            source_template,
+            source_pose,
+            ability,
+            phase,
+        } => CueKind::Charge {
+            source_template: source_template.0,
+            source: handle(source),
+            source_pose: pose(source_pose),
+            ability: ability.0,
+            phase: match phase {
+                engine_sim::ChargePhase::Started => ChargePhase::Started,
+                engine_sim::ChargePhase::Ready => ChargePhase::Ready,
+                engine_sim::ChargePhase::Interrupted => ChargePhase::Interrupted,
+            },
+        },
         PresentationEvent::WeaponFired {
             source,
             source_template,
@@ -79,11 +114,13 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             target: target.map(handle),
         },
         PresentationEvent::EntityDestroyed {
+            ability,
             entity,
             template,
             pose: place,
             warhead,
         } => CueKind::EntityDestroyed {
+            ability: ability.map(|id| id.0),
             entity: handle(entity),
             template: template.0,
             pose: place.map(pose),
@@ -125,10 +162,12 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             factory: handle(factory),
         },
         PresentationEvent::BlueprintPlaced {
+            factory,
             entity,
             template,
             pose: place,
         } => CueKind::BlueprintPlaced {
+            factory: factory.map(handle),
             entity: handle(entity),
             template: template.0,
             pose: pose(place),

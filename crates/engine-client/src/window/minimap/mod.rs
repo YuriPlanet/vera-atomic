@@ -7,12 +7,23 @@ use crate::{
 };
 use engine_render_proto::{
     RenderFramePacket, TerrainPacket,
-    fx::{CueFrame, CueKind, Point},
+    fx::{Cue, CueKind, Point},
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod fog;
+#[cfg(test)]
+use engine_render_proto::fx::CueFrame;
+pub(super) use fog::point_visible;
+struct Pulse {
+    at: u64,
+    point: Point,
+    hit: Option<engine_render_proto::Handle>,
+    shown: u64,
+    color: [u8; 3],
+    spin: f32,
+}
 mod terrain;
 #[cfg(test)]
 mod tests_fog;
@@ -85,7 +96,8 @@ pub struct Minimap {
     terrain_image: Option<Arc<crate::sprite::SpriteFrame>>,
     raster: terrain::Raster,
     fog_mask: Option<fog::Mask>,
-    pulses: VecDeque<(u64, Point)>,
+    footprints: Vec<Vec<(i32, i32)>>,
+    pulses: VecDeque<Pulse>,
     pulse_observer: Option<u32>,
     radar_online: bool,
     offline_color: [f32; 4],
@@ -153,6 +165,7 @@ impl Minimap {
             terrain_image: None,
             raster,
             fog_mask: None,
+            footprints: Vec::new(),
             pulses: VecDeque::new(),
             pulse_observer: None,
             radar_online: true,
@@ -224,6 +237,11 @@ impl Minimap {
     }
 
     pub fn set_rules(&mut self, rules: &engine_schema::Rules) {
+        self.footprints = rules
+            .templates()
+            .iter()
+            .map(|t| t.footprint.clone())
+            .collect();
         self.projectile_templates = rules
             .templates()
             .iter()
@@ -257,7 +275,22 @@ impl Minimap {
         ]
     }
 
-    pub fn observe(&mut self, cues: &CueFrame, frame: &RenderFramePacket) {
+    #[cfg(test)]
+    pub(super) fn observe(
+        &mut self,
+        cues: &CueFrame,
+        frame: &RenderFramePacket,
+        style: Option<&crate::visuals::TacticalStyle>,
+    ) {
+        self.observe_events(cues.frame, &cues.cues, frame, style);
+    }
+    pub(super) fn observe_events(
+        &mut self,
+        tick: u64,
+        cues: &[Cue],
+        frame: &RenderFramePacket,
+        style: Option<&crate::visuals::TacticalStyle>,
+    ) {
         if self.pulse_observer != frame.observer || !frame.radar_enabled || !self.radar_online {
             self.pulses.clear();
         }
@@ -274,27 +307,52 @@ impl Minimap {
             self.pulses.clear();
             return;
         }
-        self.pulses
-            .retain(|(frame, _)| cues.frame.saturating_sub(*frame) < PULSE_FRAMES);
-        for cue in &cues.cues {
+        self.pulses.retain(|p| tick.saturating_sub(p.at) < p.shown);
+        for cue in cues
+            .iter()
+            .filter(|cue| style.is_none_or(|s| s.removals.accepts(&cue.kind)))
+        {
             let point = match cue.kind {
-                CueKind::WeaponFired { aim, .. } => Some(aim.position),
+                CueKind::WeaponFired { source_pose, .. } => Some(source_pose.position),
                 CueKind::ProjectileArrived { pose, .. }
                 | CueKind::UnitProduced { pose, .. }
                 | CueKind::BlueprintPlaced { pose, .. } => Some(pose.position),
                 CueKind::EntityDestroyed { pose, .. } | CueKind::DamageApplied { pose, .. } => {
                     pose.map(|pose| pose.position)
                 }
-                CueKind::ProjectileLaunched { .. } | CueKind::EntityTransformed { .. } => None,
+                CueKind::Assisted { .. }
+                | CueKind::Charge { .. }
+                | CueKind::ProjectileLaunched { .. }
+                | CueKind::EntityTransformed { .. } => None,
             };
             if let Some(point) = point {
                 if !fog::point_visible(frame.fog.as_ref(), point) {
                     continue;
                 }
+                if style.is_some()
+                    && matches!(
+                        cue.kind,
+                        CueKind::UnitProduced { .. } | CueKind::EntityDestroyed { .. }
+                    )
+                {
+                    continue;
+                }
                 if self.pulses.len() == MAX_PULSES {
                     self.pulses.pop_front();
                 }
-                self.pulses.push_back((cue.frame, point));
+                let hit = match cue.kind {
+                    CueKind::DamageApplied { entity, .. } => Some(entity),
+                    _ => None,
+                };
+                let shown = style.map_or(PULSE_FRAMES, |s| s.pulse_ticks);
+                self.pulses.push_back(Pulse {
+                    at: cue.frame,
+                    point,
+                    hit,
+                    shown,
+                    color: style.map_or([255, 191, 25], |s| s.pulse_color),
+                    spin: style.map_or(0., |s| f32::from(s.spin) / 1000.),
+                });
             }
         }
     }
@@ -436,6 +494,12 @@ impl Minimap {
                 }
             }
         }
+        let flashing = self
+            .pulses
+            .iter()
+            .filter(|p| frame.frame.saturating_sub(p.at) % 10 < 5)
+            .filter_map(|p| p.hit)
+            .collect::<std::collections::BTreeSet<_>>();
         for entity in &frame.entities {
             if entity.blueprint_pending {
                 continue;
@@ -454,16 +518,32 @@ impl Minimap {
             {
                 continue;
             }
-            let p = self.screen(rect, project_entity(entity));
-            if let Some(marker) = clip([p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0], content) {
-                out.push(SidebarDraw::Rect {
-                    rect: marker,
-                    color: self
-                        .house_colors
-                        .get(entity.house as usize)
-                        .copied()
-                        .unwrap_or_else(|| fallback_color(entity.house as usize)),
-                });
+            let footprint = self
+                .footprints
+                .get(entity.template_id as usize)
+                .filter(|v| v.len() > 1)
+                .map_or(&[(0, 0)][..], Vec::as_slice);
+            for &(dx, dy) in footprint {
+                let [x, y] = project_entity(entity);
+                let p = self.screen(
+                    rect,
+                    [x + 30. * (dx - dy) as f32, y + 15. * (dx + dy) as f32],
+                );
+                if let Some(marker) =
+                    clip([p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0], content)
+                {
+                    out.push(SidebarDraw::Rect {
+                        rect: marker,
+                        color: if flashing.contains(&entity.handle) {
+                            [1.; 4]
+                        } else {
+                            self.house_colors
+                                .get(entity.house as usize)
+                                .copied()
+                                .unwrap_or_else(|| fallback_color(entity.house as usize))
+                        },
+                    });
+                }
             }
         }
         let a = self.screen(rect, camera.world([tactical[0], tactical[1]]));
@@ -474,22 +554,38 @@ impl Minimap {
             [a[0], a[1], b[0], b[1]],
             [1.0, 1.0, 1.0, 1.0],
         );
-        for &(at, point) in &self.pulses {
+        for &Pulse {
+            at,
+            point,
+            shown,
+            color,
+            spin,
+            ..
+        } in &self.pulses
+        {
             let age = frame.frame.saturating_sub(at);
-            if age >= PULSE_FRAMES {
+            if age >= shown {
                 continue;
             }
             if !fog::point_visible(frame.fog.as_ref(), point) {
                 continue;
             }
             let p = self.screen(rect, project_point(point));
-            let radius = 2.0 + (age as f32 / 4.0).min(7.0);
-            outline(
-                &mut out,
-                content,
-                [p[0] - radius, p[1] - radius, p[0] + radius, p[1] + radius],
-                [1.0, 0.75, 0.1, 1.0],
-            );
+            let t = age as f32 / shown as f32;
+            let radius = 8. + 12. * (1. - t).powi(3);
+            let flash = if age % 10 < 5 { 0. } else { 0.35 };
+            let [r, g, b] = color.map(|v| f32::from(v) / 255.);
+            for i in 0..4 {
+                let (s, c) = (age as f32 * spin + i as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+                let x = p[0] + radius * c;
+                let y = p[1] + radius * s;
+                if let Some(rect) = clip([x - 1.5, y - 1.5, x + 1.5, y + 1.5], content) {
+                    out.push(SidebarDraw::Rect {
+                        rect,
+                        color: [r, g.max(flash), b.max(flash), 1. - t],
+                    });
+                }
+            }
         }
         if let Some(view) = &frame.fog {
             out.push(SidebarDraw::Texture {
@@ -553,7 +649,17 @@ impl Minimap {
             0
         };
         let needed = (if frame.fog.is_some() { 3 } else { terrain })
-            .saturating_add(frame.entities.len())
+            .saturating_add(
+                frame
+                    .entities
+                    .iter()
+                    .map(|e| {
+                        self.footprints
+                            .get(e.template_id as usize)
+                            .map_or(1, |f| f.len().max(1))
+                    })
+                    .sum::<usize>(),
+            )
             .saturating_add(remembered)
             .saturating_add(self.pulses.len().saturating_mul(4))
             .saturating_add(5);

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bounded presentation-only vehicle recoil, acceleration and idle turret state.
+//! Bounded presentation-only vehicle recoil, and acceleration.
 use crate::{presentation::can_interpolate, visuals::VehicleMotionConfig};
 use engine_render_proto::{Entity, Handle, Layer};
 use std::collections::HashMap;
@@ -17,8 +17,6 @@ struct State {
     rock: [f32; 2],
     displayed: [i16; 2],
     previous: [i16; 2],
-    turret: u16,
-    last_active: u64,
     last_shot: Option<(u64, u32)>,
 }
 
@@ -30,7 +28,6 @@ pub(super) struct VehicleMotion {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Sample {
     pub rock: Option<([i16; 2], [i16; 2])>,
-    pub turret: Option<u16>,
 }
 
 impl VehicleMotion {
@@ -42,7 +39,8 @@ impl VehicleMotion {
         active_aim: Option<u16>,
         shot: Option<(u64, u32)>,
     ) -> Sample {
-        let Some(config) = config.filter(|_| entity.layer == Layer::Ground) else {
+        let Some(config) = config.filter(|c| entity.layer == Layer::Ground && c.rock_scale != 0.0)
+        else {
             return Sample::default();
         };
         // During one frame, old and replacement generations can coexist until finish().
@@ -100,31 +98,6 @@ impl VehicleMotion {
                 old.displayed
             }
         });
-        let explicit_changed = old.and_then(|old| {
-            (old.entity.turret_facing != entity.turret_facing)
-                .then_some(entity.turret_facing)
-                .flatten()
-        });
-        let active = active_aim.or(explicit_changed);
-        let last_active = if active.is_some() || fired {
-            now
-        } else {
-            old.map_or(now, |old| old.last_active)
-        };
-        let initial = old.map_or(entity.turret_facing.unwrap_or(entity.facing), |old| {
-            old.turret
-        });
-        let turret = if let Some(aim) = active {
-            aim
-        } else if !same_frame && now.saturating_sub(last_active) >= u64::from(config.return_delay) {
-            let delta = i32::from(entity.facing.wrapping_sub(initial) as i16);
-            initial.wrapping_add(delta.clamp(
-                -i32::from(config.return_rate),
-                i32::from(config.return_rate),
-            ) as u16)
-        } else {
-            initial
-        };
         self.entries.insert(
             entity.handle,
             State {
@@ -134,14 +107,11 @@ impl VehicleMotion {
                 rock,
                 displayed,
                 previous,
-                turret,
-                last_active,
                 last_shot: shot.or_else(|| old.and_then(|old| old.last_shot)),
             },
         );
         Sample {
             rock: (config.rock_scale != 0.0).then_some((previous, displayed)),
-            turret: (config.return_rate != 0).then_some(turret),
         }
     }
 
@@ -174,10 +144,9 @@ mod tests {
 
     fn config() -> VehicleMotionConfig {
         VehicleMotionConfig {
+            ground_sample_radius: 0,
             rock_scale: 1.0,
             rock_damping: 0.0,
-            return_delay: 2,
-            return_rate: 4096,
         }
     }
 
@@ -225,40 +194,6 @@ mod tests {
     }
 
     #[test]
-    fn idle_turret_waits_returns_and_fire_snaps_to_aim() {
-        let mut motion = VehicleMotion::default();
-        let unit = unit();
-        assert_eq!(
-            motion
-                .sample(&unit, 1, Some(config()), Some(16384), None)
-                .turret,
-            Some(16384)
-        );
-        assert_eq!(
-            motion.sample(&unit, 2, Some(config()), None, None).turret,
-            Some(16384)
-        );
-        assert_eq!(
-            motion.sample(&unit, 3, Some(config()), None, None).turret,
-            Some(12288)
-        );
-        assert_eq!(
-            motion
-                .sample(&unit, 4, Some(config()), Some(32768), Some((4, 0)))
-                .turret,
-            Some(32768)
-        );
-        assert_eq!(
-            motion.sample(&unit, 5, Some(config()), None, None).turret,
-            Some(32768)
-        );
-        assert_eq!(
-            motion.sample(&unit, 6, Some(config()), None, None).turret,
-            Some(28672)
-        );
-    }
-
-    #[test]
     fn disabled_motion_does_not_allocate_and_reused_handle_is_fresh() {
         let mut motion = VehicleMotion::default();
         let mut unit = unit();
@@ -266,26 +201,22 @@ mod tests {
         assert_eq!(motion.entries.capacity(), 0);
         motion.sample(&unit, 2, Some(config()), Some(16384), None);
         unit.handle = Handle((1_u64 << 32) | 1);
-        assert_eq!(
-            motion.sample(&unit, 3, Some(config()), None, None).turret,
-            Some(0)
-        );
+        let sample = motion.sample(&unit, 3, Some(config()), None, None);
+        assert_eq!(sample.rock, Some(([0, 0], [0, 0])));
         motion.finish(3);
         assert_eq!(motion.entries.len(), 1);
     }
 
     #[test]
-    fn new_same_frame_fire_applies_once_and_changes_aim_immediately() {
+    fn new_same_frame_fire_applies_once_with_authoritative_aim() {
         let mut motion = VehicleMotion::default();
         let unit = unit();
         motion.sample(&unit, 1, Some(config()), None, None);
         let shot = motion.sample(&unit, 1, Some(config()), Some(16384), Some((1, 3)));
-        assert_eq!(shot.turret, Some(16384));
         assert_ne!(shot.rock.unwrap().1, [0, 0]);
         let duplicate = motion.sample(&unit, 1, Some(config()), Some(16384), Some((1, 3)));
         assert_eq!(duplicate.rock.unwrap().1, shot.rock.unwrap().1);
         let next = motion.sample(&unit, 1, Some(config()), Some(32768), Some((1, 4)));
-        assert_eq!(next.turret, Some(32768));
         assert_ne!(next.rock.unwrap().1, shot.rock.unwrap().1);
     }
 
@@ -300,7 +231,7 @@ mod tests {
         }
         unit.handle = Handle((2 * engine_sim::MAX_ENTITIES) as u64);
         let refused = motion.sample(&unit, 1, Some(config()), None, None);
-        assert!(refused.rock.is_none() && refused.turret.is_none());
+        assert!(refused.rock.is_none());
         assert_eq!(motion.entries.len(), 2 * engine_sim::MAX_ENTITIES);
     }
 }

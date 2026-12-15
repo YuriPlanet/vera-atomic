@@ -126,6 +126,7 @@ VoiceMove=GIMove
 Owner=Americans,Russians
 
 [TECH]
+Owner=Americans,Russians
 Image=ENGINEER
 BuildTimeMultiplier=.5
 

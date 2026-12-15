@@ -739,10 +739,13 @@ mod tests {
                 .captured,
             before
         );
-        sim.remove_ability_entity(SlotHandle {
-            slot: 1000,
-            generation: 2,
-        });
+        sim.remove_ability_entity(
+            SlotHandle {
+                slot: 1000,
+                generation: 2,
+            },
+            &[],
+        );
         assert_eq!(sim.abilities.capture_count, MAX_CAPTURED_MEMBERSHIPS);
         for i in (1..256).step_by(2) {
             sim.remove_cast(operations[i as usize], false);

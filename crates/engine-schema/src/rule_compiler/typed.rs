@@ -17,7 +17,7 @@ pub use policy::{
     DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement, Tracking, VectorTurn,
 };
 mod invariants;
-pub use entity::{EntityDef, ResourceBatch, RouteCycleDef, RouteCycleSource, ServiceDef};
+pub use entity::*;
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -66,6 +66,14 @@ pub enum ActorSelector {
     Global,
     PreviousOwner,
     NewOwner,
+}
+impl ActorSelector {
+    pub(crate) fn entity_subject(self) -> Result<Self, &'static str> {
+        match self {
+            Self::Source | Self::Self_ | Self::Target => Ok(self),
+            _ => Err("expected an entity selector (Self, Source or Target)"),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
@@ -124,6 +132,7 @@ pub enum SourceLost {
     Keep,
     Detach,
     Transfer,
+    FollowTransform,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocomotorMode {
@@ -295,6 +304,7 @@ pub enum ConditionOp {
     Ref(ConditionId),
     Always,
     EntityAlive(ActorSelector),
+    NavigationIdle(ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
     SameAlliance(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
@@ -311,6 +321,9 @@ pub struct TransformInherit(pub u16, pub Option<CounterId>);
 impl TransformInherit {
     pub const NONE: Self = Self(0, None);
     pub const LIFE_RATIO: Self = Self(1, None);
+    pub const CONTENTS: Self = Self(2, None);
+    pub const TARGET_CELL: Self = Self(4, None);
+    pub const MASK: u16 = Self::LIFE_RATIO.0 | Self::CONTENTS.0 | Self::TARGET_CELL.0;
     pub fn contains(self, flag: Self) -> bool {
         self.0 & flag.0 == flag.0
     }
@@ -328,6 +341,8 @@ pub fn valid_transform_offset(offset: (i32, i32)) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
     RevealArea {
+        beneficiary: Option<ActorSelector>,
+        if_hidden: bool,
         center: CellSelector,
         radius: u16,
         duration_frames: u32,
@@ -356,6 +371,8 @@ pub enum EffectOp {
         delta: ValueInput,
     },
     Ref(EffectId),
+    VisitLinks(ActorSelector, DataLinkId, EffectId),
+    VisitContents(ActorSelector, EffectId),
     SearchArea(ActorSelector, SearchAreaId, EffectId),
     SearchCells(CellSelector, CellQueryId, EffectId),
     SetCounter(ActorSelector, CounterId, ValueInput),
@@ -423,13 +440,14 @@ pub enum ValueInput {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueOp {
     Constant(i64),
+    Contributors(ActorSelector),
     Hp(ActorSelector),
     MaxHp(ActorSelector),
     Counter(ActorSelector, CounterId),
     Distance(ActorSelector, ActorSelector),
-    /// Distance from the current area search origin to its selected target.
     HealAmount,
     Side(ActorSelector),
+    /// Distance from the current area search origin to its selected target.
     AreaDistance,
     Raw,
     Absorbed,
@@ -573,34 +591,8 @@ pub enum AutoSearchOrigin {
     Self_,
     Previous,
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DataLinkDef {
-    pub on_source_lost: Option<SourceLost>,
-    pub transfer_filter: Option<FilterId>,
-    pub conditions: Vec<ConditionOp>,
-    pub apply_to_child: Vec<EffectOp>,
-}
-impl Default for QueueManagerDef {
-    fn default() -> Self {
-        Self {
-            scope: Scope::Entity,
-            concurrency: 1,
-            capacity: 1,
-            exit_offsets: Vec::new(),
-            service: None,
-            rally_offset: None,
-        }
-    }
-}
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct QueueManagerDef {
-    pub scope: Scope,
-    pub concurrency: u16,
-    pub capacity: u16,
-    pub exit_offsets: Vec<(i32, i32)>,
-    pub service: Option<ServiceDef>,
-    pub rally_offset: Option<(i32, i32)>,
-}
+mod production;
+pub use production::{DataLinkDef, QueueManagerDef};
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiButtonDef {
     pub sort_weight: Option<i64>,

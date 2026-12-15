@@ -38,7 +38,8 @@ impl crate::Sim {
         };
         let counter_def = &self.rules.counters()[counter.0 as usize];
         let (min, max) = (counter_def.min, counter_def.max);
-        let (depot_filter, depot_signal, period) = (cycle.depot_filter, cycle.signal, cycle.period);
+        let (depot_filter, depot_signal, period) =
+            (Some(cycle.depot.filter), cycle.signal, cycle.period);
         let switched = (!task.returning && value >= max) || (task.returning && value <= min);
         if switched {
             task.returning = !task.returning;

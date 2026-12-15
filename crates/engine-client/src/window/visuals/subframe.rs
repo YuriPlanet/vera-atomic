@@ -40,7 +40,8 @@ impl SceneVisuals {
             let x = sprite.position[0].floor() as i32;
             let y = sprite.position[1].floor() as i32;
             if (current != (x, y) || terrain.ramp(x, y).unwrap_or(0) != 0)
-                && let Some(ground) = super::shadow::receiver(terrain, sprite.position)
+                && let Some(ground) =
+                    terrain.ground_height([sprite.position[0], sprite.position[1]])
             {
                 sprite.position[2] = ground;
             }

@@ -38,6 +38,144 @@ impl Sim {
         }
     }
 
+    /// Reuse the transform preflight for every candidate. A query grants no
+    /// lease, so arrival still has to pass the ordinary placement transaction.
+    fn resource_site(
+        &self,
+        center: CellCoord,
+        event: Event,
+        query: CellQueryDef,
+        site: engine_schema::CellSite,
+        remaining: &mut usize,
+    ) -> Result<Option<CellCoord>, ()> {
+        let Some(map) = self.map.as_ref() else {
+            return Ok(None);
+        };
+        let Some(owner) = event.entity() else {
+            return Ok(None);
+        };
+        let Some(origin) = self.position_slot(owner).map(Position::cell_floor) else {
+            return Ok(None);
+        };
+        let filter = match query.resource_filter {
+            CellResourceFilter::Present(id) => Some(id),
+            CellResourceFilter::PresentAny => None,
+            _ => return Err(()),
+        };
+        let mut best = None;
+        let mut checked = 0;
+        self.tile_resources.visit_populated_window(
+            center,
+            query.radius,
+            filter,
+            remaining,
+            |cell| {
+                checked += 1;
+                if checked > query.max_candidates {
+                    return false;
+                }
+                let dx = i64::from(cell.x) - i64::from(center.x);
+                let dy = i64::from(cell.y) - i64::from(center.y);
+                let d = dx * dx + dy * dy;
+                if d == 0 && !query.include_center
+                    || query.shape == CellQueryShape::Circle && d > i64::from(query.radius).pow(2)
+                {
+                    return true;
+                }
+                if self.query_candidate(cell, query)
+                    && best.is_none_or(|(distance, _)| d < distance)
+                {
+                    best = Some((d, cell));
+                }
+                true
+            },
+        )?;
+        let Some((d, field)) = best else {
+            return Ok(None);
+        };
+        if checked > query.max_candidates
+            || (site.keep_within > 0 && d <= i64::from(site.keep_within).pow(2))
+        {
+            return Ok(None);
+        }
+        let distance = |a: CellCoord, b: CellCoord| {
+            (i64::from(a.x.abs_diff(b.x)).pow(2) + i64::from(a.y.abs_diff(b.y)).pow(2)).isqrt()
+        };
+        let origin_distance = distance(origin, field);
+        let radius = i32::from(site.radius);
+        let mut choice = None;
+        let cost = self.rules.templates()[site.template.0 as usize]
+            .footprint
+            .len()
+            .max(1);
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                spend(remaining)?;
+                let Some((x, y)) = field.x.checked_add(dx).zip(field.y.checked_add(dy)) else {
+                    continue;
+                };
+                let cell = CellCoord { x, y };
+                if map.is_playable(cell) != Some(true)
+                    || (site.min_gain > 0
+                        && distance(cell, field) + i64::from(site.min_gain) >= origin_distance)
+                {
+                    continue;
+                }
+                let rank = (dx * dx + dy * dy, distance(cell, origin), y, x);
+                if choice.is_some_and(|(r, _)| r <= rank) {
+                    continue;
+                }
+                *remaining = remaining.checked_sub(cost).ok_or(())?;
+                let Some(cells) = self.template_cells(site.template, cell) else {
+                    continue;
+                };
+                if cells.iter().any(|&c| !self.tile_resources.is_empty_cell(c)) {
+                    continue;
+                }
+                let Some(offset) = x.checked_sub(origin.x).zip(y.checked_sub(origin.y)) else {
+                    continue;
+                };
+                if self
+                    .transform_pose(
+                        owner,
+                        site.template,
+                        offset,
+                        engine_schema::TransformInherit::CONTENTS,
+                    )
+                    .is_some()
+                {
+                    choice = Some((rank, cell));
+                }
+            }
+        }
+        Ok(choice.map(|(_, cell)| cell))
+    }
+
+    fn query_candidate(&self, cell: CellCoord, query: CellQueryDef) -> bool {
+        let Some(terrain) = self.map.as_ref().and_then(|m| m.cell(cell)) else {
+            return false;
+        };
+        if !query.land_types.contains_code(terrain.land_type)
+            || match query.blocked {
+                CellBlockFilter::Any => false,
+                CellBlockFilter::Yes => !terrain.blocked,
+                CellBlockFilter::No => terrain.blocked,
+            }
+        {
+            return false;
+        }
+        if query.occupancy != CellOccupancyFilter::Any {
+            let occupied = self
+                .actual_ground_occupants(cell)
+                .into_iter()
+                .any(|v| v.is_some())
+                || !self.nonexclusive_cell_empty(cell);
+            if occupied != (query.occupancy == CellOccupancyFilter::Occupied) {
+                return false;
+            }
+        }
+        true
+    }
     pub(super) fn query_cells(
         &self,
         center: CellCoord,
@@ -45,9 +183,14 @@ impl Sim {
         query: CellQueryDef,
         remaining: &mut usize,
     ) -> Result<Vec<CellCoord>, ()> {
-        let Some(map) = self.map.as_ref() else {
+        if self.map.is_none() {
             return Ok(Vec::new());
         };
+        if let Some(site) = query.site {
+            return self
+                .resource_site(center, event, query, site, remaining)
+                .map(|v| v.into_iter().collect());
+        }
         let radius = i64::from(query.radius);
         let width = (2 * radius + 1) as usize;
         let count = width * width;
@@ -77,31 +220,13 @@ impl Sim {
                 continue;
             };
             let cell = CellCoord { x, y };
-            let Some(terrain) = map.cell(cell) else {
+            if !self.query_candidate(cell, query) {
                 continue;
-            };
-            if !query.land_types.contains_code(terrain.land_type)
-                || match query.blocked {
-                    CellBlockFilter::Any => false,
-                    CellBlockFilter::Yes => !terrain.blocked,
-                    CellBlockFilter::No => terrain.blocked,
-                }
-            {
-                continue;
-            }
-            if query.occupancy != CellOccupancyFilter::Any {
-                let occupied = self
-                    .actual_ground_occupants(cell)
-                    .into_iter()
-                    .any(|v| v.is_some())
-                    || !self.nonexclusive_cell_empty(cell);
-                if occupied != (query.occupancy == CellOccupancyFilter::Occupied) {
-                    continue;
-                }
             }
             let resource_matches = match query.resource_filter {
                 CellResourceFilter::Any => true,
                 CellResourceFilter::Empty => self.tile_resources.is_empty_cell(cell),
+                CellResourceFilter::PresentAny => !self.tile_resources.is_empty_cell(cell),
                 CellResourceFilter::Absent(id) => self.tile_resources.amount(cell, id).is_none(),
                 CellResourceFilter::Present(id) => self.tile_resources.amount(cell, id).is_some(),
             };

@@ -20,6 +20,10 @@ L2 联机在单机主线完成后接入。 [联机路线图](../roadmap.md#cncne
 
 先运行 `./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'`。脚本构建 Release，将可执行文件和示例包同步为 `vera-client.exe` 和 `atomic-pack/`。可传 `-Pack '<包目录>'` 部署自己的包。使用 YR 风格差异文件时，见[编译并启动遭遇战包](../manual/yr-compiler.md#在-cncnet-中测试)。若目标已有 `atomic-pack/`，脚本会保留其备份并输出路径。
 
+**全科技测试阵营**。给上面的同步命令追加 `-AllTech`，在 CnCNet 选择美国并启用基地。脚本只把[测试映射](../../crates/engine-client/scenarios/skirmish-pack/testing/all-tech.ini)追加到目标包的清单，美国槽位转为测试阵营 10，其他九国照常。开局有三辆不同的基地车，建议选开阔出生点。每座建造厂提供自己的建筑，每座兵营、工厂或机场提供自己的生产线。测试阵营跳过国家和前置研究条件，仍需实际生产者，保留资金、电力、工时、服务位、正限额及未开放提示。再次同步时省略 `-AllTech` 恢复十国普通对局。该选项不编辑启动器或用户的原版配置。
+
+原生包可在 `[Side:编号]` 将 `Base` 写成最多 32 项的基地列表。`BaseSpacing` 为基地之间及普通初始单位到基地的最小棋盘距离，默认 1，可取 1–32。`[SideAliases]` 用入口编号映射到具体阵营，必须两端均显式定义，不允许自引用或链式跳转。映射在房间参数读入后只执行一次，随后开局对象、规则、视角和回放使用同一阵营编号。
+
 将官方 CnCNet YR 客户端目录的 `Resources/ClientDefinitions.ini` 中 `[Settings]` 改为以下启动配置。客户端从 Skirmish 生成 `spawn.ini` 和地图，并直接启动 `vera-client.exe -SPAWN`。
 
 ```ini
@@ -74,7 +78,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 | **`gpu`** | 修改渲染、拾取、GPU 资源或画布时 | `pwsh -File ./.github/scripts/test.ps1 -Tier gpu` | 用硬件或软件 GPU 验证离屏深度、拾取、裁剪、光照、阴影与 sRGB，可用 `-IncludeFont` 加测字体。 |
 | **`retail`** | 修改正版素材加载、地图投影或零售表现时 | 设置 `VERA_ASSET_ROOT` 后运行 `pwsh -File ./.github/scripts/test.ps1 -Tier retail` | 用正版素材与 GPU 校验地形、视觉与解码，包括 `yrsandbox.map` 的合成与正版投影对照。 |
 | **`scale`** | 变更规模热路径、调度或确定性策略时 | 远端规模工作流，或 `pwsh -File ./.github/scripts/test.ps1 -Tier scale -Binary <path> -OutputDirectory <dir>` | 用 Release 无头入口测 32 玩家 × 20,000 实体的逐帧哈希与耗时，含存储复用用例。 |
-| **`playtest`** | 寻路、操控、渲染、UI、音频或玩法手感变更合入或阶段收口前 | CnCNet 自选正版地图，执行固定两分钟清单 | 核对真图、标题构建、操控和手感、`F4` 读数以及异常现场采集。纯后端、Schema 和内部重构按其适用自动化门禁验收。 |
+| **`playtest`** | 寻路、操控、渲染、UI、音频或玩法手感变更合入或阶段收口前 | CnCNet 自选正版地图，执行固定两分钟清单 | 核对真图、标题构建、操控和手感、`Shift+F4` 读数以及异常现场采集。纯后端、Schema 和内部重构按其适用自动化门禁验收。 |
 
 <a id="test-flow"></a>
 
@@ -85,6 +89,8 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 [CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 [movement_manual](../../crates/engine-schema/tests/movement_manual.rs)，编译独立 INI 示例并逐行核对配置节选。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 750 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
 
 **L2 · 本机专项回归**
+
+本地已设置 `VERA_ASSET_ROOT` 时，可一次运行 `pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont`。按 ci、gpu、retail 顺序执行，忽略测试清单只生成一次，字体只加测一次。只改渲染时可用 `-Tier gpu,retail`。缺少正版目录会提前报错，规模档始终独立执行。
 
 [自动发现](../../.github/scripts/ignored-tests.ps1)读取 Cargo 产物与 `--list --ignored`，按末级函数名的 `gpu_`、`retail_`、`font_`、`scale_` 分类，使用完整名称精确执行。缺前缀会在 `ci` 报错。字体用 `-IncludeFont` 加测，规模测试放在 `engine-sim` 的 `topology_and_objects` 目标。单例可用 `cargo test --locked -p engine-client --lib gpu_tactical_synthetic_pixels_and_rally_clip -- --ignored --test-threads=1`。已有两组原尺寸截图时，可用 [HUD 像素诊断脚本](../../scripts/diagnostics/compare-hud-pixels.ps1) 单独定位差异。
 
@@ -105,12 +111,12 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 1. 选正版地图开局，核对地形、矿、树、单位与建筑色板，以及窗口标题中的构建 git 短哈希。
 2. 选中单车下达斜向移动，再用连续转向观察 S 弯、起步与停车。
 3. 框选多车，分别点空地和建筑旁集结，观察绕行、队形及是否重叠占格。
-4. 让单位开火，部署基地车并从侧栏建造一辆本阵营可用的坦克。按 `F4` 核对路径、弧线、目标格和局部占格。
+4. 让单位开火，部署基地车并从侧栏建造一辆本阵营可用的坦克。按 `Shift+F4` 核对路径、弧线、目标格和局部占格。
 5. 发现异常时立即按 `F9`，记录 HUD 显示的现场包位置，并随反馈提供该目录及触发步骤。 [现场包与无头复现](#bug-bundle)
 
-`F4` 默认关闭。青色表示当前路径，绿色表示转弯弧线，黄色标出目标格，红色和橙色标出附近已占用或预约的格子。
+`Shift+F4` 默认关闭。青色表示当前路径，绿色表示转弯弧线，黄色标出目标格，红色和橙色标出附近已占用或预约的格子。
 
-复测地面运动时可使用正版地图 `(2) The Alamo` 和 `GameSpeed=2`。记录窗口标题的构建短哈希与地图战区。用五辆坦克排纵队通过窄道，再让步兵与坦克混编经过同一路段。行进中为一辆车重下相邻格指令，随后让车辆上下坡并观察折角、车体姿态和阴影。需要定位时用 `F4` 查看预约格和路径，发现异常时按 `F9` 保存现场包。
+复测地面运动时可使用正版地图 `(2) The Alamo` 和 `GameSpeed=2`。记录窗口标题的构建短哈希与地图战区。用五辆坦克排纵队通过窄道，再让步兵与坦克混编经过同一路段。行进中为一辆车重下相邻格指令，随后让车辆上下坡并观察折角、车体姿态和阴影。需要定位时用 `Shift+F4` 查看预约格和路径，发现异常时按 `F9` 保存现场包。
 
 <a id="bug-bundle"></a>
 

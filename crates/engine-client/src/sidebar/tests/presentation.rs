@@ -117,6 +117,7 @@ fn localized_labels_hints_and_literal_fallback_reach_layout() {
         [800, 600],
         &[],
         &[],
+        &Default::default(),
         &[("UI:SELECTTARGET", "SELECT TARGET")],
     );
     let labels = layout

@@ -56,6 +56,9 @@ fn expression(
     let op = match (name, args.as_slice()) {
         ("HealAmount", []) => ValueOp::HealAmount,
         ("Side", [a]) => ValueOp::Side(ActorSelector::parse(a, index)?),
+        ("Contributors", [a]) => {
+            ValueOp::Contributors(ActorSelector::parse(a, index)?.entity_subject()?)
+        }
         ("HP", [a]) => ValueOp::Hp(ActorSelector::parse(a, index)?),
         ("MaxHP", [a]) => ValueOp::MaxHp(ActorSelector::parse(a, index)?),
         ("Counter", [a, c]) => {

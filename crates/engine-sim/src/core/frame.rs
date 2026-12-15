@@ -100,11 +100,13 @@ impl Sim {
         self.movement.clear_diagnostics();
         self.tile_effects.clear_diagnostic();
         self.weapons.clear_diagnostics();
+        self.entities.network.begin();
         self.reset_production_work();
         self.reset_operation_admission_work();
         self.reset_ability_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
+        self.expire_retained_places();
         detail::<OBSERVE>(observer, FramePhase::FogExpiry, stats);
         if let Some(fog) = &mut self.fog {
             fog.expire(self.frame);
@@ -376,6 +378,10 @@ impl Sim {
                     self.issue_gather(house, &entities, resource, target);
                     None
                 }
+                Command::SignalUi { house, slot } => {
+                    self.record_ui_signal(house, slot);
+                    None
+                }
                 Command::Scatter {
                     house,
                     ref entities,
@@ -432,6 +438,7 @@ impl Sim {
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
         transition::<OBSERVE>(observer, FramePhase::WeaponValidation, stats);
+        self.refresh_contributors();
         self.validate_live_weapon_operations();
         transition::<OBSERVE>(observer, FramePhase::Production, stats);
         self.advance_production::<TRACE, OBSERVE>(&mut frame_derived, &mut frame_fused, stats);
@@ -459,6 +466,7 @@ impl Sim {
         } else {
             detail::<OBSERVE>(observer, FramePhase::WeaponCommit, stats);
         }
+        self.finish_axes();
         transition::<OBSERVE>(observer, FramePhase::EcaStatus, stats);
         self.drain_due_events::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);

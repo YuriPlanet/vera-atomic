@@ -9,7 +9,31 @@ use engine_schema::{AbilityId, TemplateId, WarheadId};
 pub const MAX_PRESENTATION_EVENTS_PER_FRAME: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargePhase {
+    Started,
+    Ready,
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresentationEvent {
+    /// Direct cast only. Never discloses a selected target, even on cancellation.
+    Charge {
+        source: EntityId,
+        source_template: TemplateId,
+        source_pose: SpatialPose,
+        ability: AbilityId,
+        phase: ChargePhase,
+    },
+    Assisted {
+        facing: u16,
+        source: EntityId,
+        source_template: TemplateId,
+        source_pose: SpatialPose,
+        ability: AbilityId,
+        receiver: EntityId,
+        destination: SpatialPose,
+    },
     WeaponFired {
         source: EntityId,
         source_template: TemplateId,
@@ -37,6 +61,7 @@ pub enum PresentationEvent {
         target: Option<EntityId>,
     },
     EntityDestroyed {
+        ability: Option<AbilityId>,
         entity: EntityId,
         template: TemplateId,
         pose: Option<SpatialPose>,
@@ -54,6 +79,7 @@ pub enum PresentationEvent {
         factory: EntityId,
     },
     BlueprintPlaced {
+        factory: Option<EntityId>,
         entity: EntityId,
         template: TemplateId,
         pose: SpatialPose,
@@ -68,17 +94,33 @@ pub enum PresentationEvent {
     },
 }
 
+/// Observed at commit, after arbitration, capacity checks and derived budget checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CounterReceipt {
+    pub source: EntityId,
+    pub pose: SpatialPose,
+    pub house: crate::HouseId,
+    pub counter: engine_schema::CounterId,
+    pub event: engine_schema::EventId,
+    pub delta: i64,
+}
+
 #[derive(Default)]
 pub(crate) struct PresentationCapture {
+    signals: [Option<engine_schema::UiSlotId>; crate::MAX_PLAYERS as usize],
+    receipts: Vec<CounterReceipt>,
     events: Vec<PresentationEvent>,
     dropped: usize,
     teleports: Vec<Option<(u32, u64)>>,
+    producers: Vec<Option<(SlotHandle, SlotHandle)>>,
     lethal_hit: Option<(SlotHandle, WarheadId)>,
 }
 
 impl PresentationCapture {
     pub(crate) fn begin_frame(&mut self) {
         self.events.clear();
+        self.receipts.clear();
+        self.signals.fill(None);
         self.dropped = 0;
         self.lethal_hit = None;
     }
@@ -128,6 +170,78 @@ impl Sim {
             .map_or(&[], |capture| capture.events.as_slice())
     }
 
+    /// The first valid broadcast per house in this frame. Only the slot is
+    /// public. Which actors can respond must be sampled from authorized views.
+    pub fn ui_signal(&self, house: crate::HouseId) -> Option<engine_schema::UiSlotId> {
+        *self.presentation.as_ref()?.signals.get(house.0 as usize)?
+    }
+
+    pub(crate) fn record_ui_signal(
+        &mut self,
+        house: crate::HouseId,
+        slot: engine_schema::UiSlotId,
+    ) {
+        if self.house_outcome(house) == Some(crate::HouseOutcome::Active)
+            && (slot.0 as usize) < self.rules.ui_slots.len()
+            && let Some(capture) = &mut self.presentation
+        {
+            capture.signals[house.0 as usize].get_or_insert(slot);
+        }
+    }
+
+    /// Read-only admission for a visible idle action. Do not expose orders,
+    /// intent targets or cargo to the caller.
+    pub fn presentation_idle(&self, entity: EntityId) -> bool {
+        self.registry.get(entity).is_some_and(|actor| {
+            self.idle_at_post(actor)
+                && !self.contributing(actor)
+                && self
+                    .operation_store
+                    .casts
+                    .iter_caster(actor)
+                    .next()
+                    .is_none()
+                && self.weapon_operations(actor).next().is_none()
+                && self.route_activity(entity).is_none()
+        })
+    }
+
+    pub fn counter_receipts(&self) -> &[CounterReceipt] {
+        self.presentation
+            .as_ref()
+            .map_or(&[], |c| c.receipts.as_slice())
+    }
+
+    pub(crate) fn observe_counter_commit(
+        &mut self,
+        source: SlotHandle,
+        house: crate::HouseId,
+        counter: engine_schema::CounterId,
+        event: engine_schema::EventId,
+        delta: i64,
+    ) {
+        let Some(id) = self.registry.id(source) else {
+            return;
+        };
+        let Some(pose) = self.spatial_pose_slot(source) else {
+            return;
+        };
+        if let Some(capture) = &mut self.presentation {
+            if capture.receipts.len() >= MAX_PRESENTATION_EVENTS_PER_FRAME {
+                capture.dropped = capture.dropped.saturating_add(1);
+            } else {
+                capture.receipts.push(CounterReceipt {
+                    source: id,
+                    pose,
+                    house,
+                    counter,
+                    event,
+                    delta,
+                });
+            }
+        }
+    }
+
     /// Number of observations dropped after the current frame reached its cap.
     pub fn presentation_dropped(&self) -> usize {
         self.presentation
@@ -164,6 +278,52 @@ impl Sim {
         }
     }
 
+    pub(crate) fn record_producer(&mut self, child: SlotHandle, factory: SlotHandle) {
+        if self.presentation.is_none() || !self.topology_blueprint_pending(child) {
+            return;
+        }
+        if let Some(capture) = &mut self.presentation {
+            let i = child.slot as usize;
+            if i >= capture.producers.len() {
+                capture.producers.resize(i + 1, None);
+            }
+            capture.producers[i] = Some((child, factory));
+        }
+    }
+    pub(crate) fn forget_producer(&mut self, entity: SlotHandle, transferred: bool) {
+        if let Some(capture) = &mut self.presentation {
+            if let Some(link) = capture.producers.get_mut(entity.slot as usize) {
+                *link = None;
+            }
+            // Destruction invalidates handles by generation. Transfer preserves
+            // generation, so also invalidate children of the transferred factory.
+            if transferred {
+                for link in &mut capture.producers {
+                    if link.is_some_and(|(_, owner)| owner == entity) {
+                        *link = None;
+                    }
+                }
+            }
+        }
+    }
+    pub(crate) fn presentation_placed(&mut self, entity: SlotHandle, pose: SpatialPose) {
+        let Some(capture) = &mut self.presentation else {
+            return;
+        };
+        let factory = capture
+            .producers
+            .get_mut(entity.slot as usize)
+            .and_then(Option::take)
+            .filter(|(child, _)| *child == entity)
+            .and_then(|(_, factory)| self.registry.id(factory));
+        capture.record(PresentationEvent::BlueprintPlaced {
+            entity: self.registry.id(entity).expect("placed entity"),
+            factory,
+            template: self.entities.templates[entity.slot as usize],
+            pose,
+        });
+    }
+
     pub(crate) fn presentation_damage_applied(
         &mut self,
         entity: SlotHandle,
@@ -172,7 +332,7 @@ impl Sim {
         if let Some(capture) = &mut self.presentation {
             capture.lethal_hit = lethal_warhead.map(|warhead| (entity, warhead));
         }
-        if let Some(event) = self.capture_presentation_entity_event(entity, false) {
+        if let Some(event) = self.capture_presentation_entity_event(entity, false, None) {
             self.record_presentation(event);
         }
     }
@@ -188,6 +348,7 @@ impl Sim {
         &self,
         entity: SlotHandle,
         destroyed: bool,
+        ability: Option<AbilityId>,
     ) -> Option<PresentationEvent> {
         let capture = self.presentation.as_ref()?;
         let entity_id = self.registry.id(entity).expect("live observed entity");
@@ -195,6 +356,7 @@ impl Sim {
         let pose = self.spatial_pose_slot(entity);
         Some(if destroyed {
             PresentationEvent::EntityDestroyed {
+                ability,
                 entity: entity_id,
                 template,
                 pose,

@@ -203,6 +203,11 @@ pub enum Command {
         /// With no selected cell, the gatherer finds a nearby source.
         target: Option<CellCoord>,
     },
+    /// Observer-only signal. No ability, charge, order or entity set is modified.
+    SignalUi {
+        house: HouseId,
+        slot: engine_schema::UiSlotId,
+    },
     Scatter {
         house: HouseId,
         entities: Vec<EntityId>,
@@ -337,7 +342,9 @@ pub use movement::{
     DebugArc, DebugLease, DebugMovement, DebugPathStep, MovementDiagnostic, MovementDiagnosticKind,
     MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
-pub use presentation::{MAX_PRESENTATION_EVENTS_PER_FRAME, PresentationEvent};
+pub use presentation::{
+    ChargePhase, CounterReceipt, MAX_PRESENTATION_EVENTS_PER_FRAME, PresentationEvent,
+};
 pub use production::{
     MAX_PRODUCTION_ATTEMPTS_PER_FRAME, ProductionDiagnostic, ProductionDiagnosticKind,
     ProductionOperationView, ProductionOrderId, ProductionOrderSnapshot, ProductionWork,

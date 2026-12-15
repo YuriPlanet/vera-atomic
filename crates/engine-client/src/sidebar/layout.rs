@@ -187,6 +187,7 @@ impl Sidebar {
             viewport,
             house_abilities,
             pending_blueprints,
+            &Default::default(),
             status.iter().copied().map(|fallback| ("", fallback)),
         )
     }
@@ -197,6 +198,7 @@ impl Sidebar {
         viewport: [u32; 2],
         house_abilities: &[(Handle, u32)],
         pending_blueprints: &[Handle],
+        denied: &grid::Denials,
         hints: &[(&str, &str)],
     ) -> SidebarLayout {
         self.layout_inner(
@@ -204,6 +206,7 @@ impl Sidebar {
             viewport,
             house_abilities,
             pending_blueprints,
+            denied,
             hints.iter().copied(),
         )
     }
@@ -214,6 +217,7 @@ impl Sidebar {
         viewport: [u32; 2],
         house_abilities: &[(Handle, u32)],
         pending_blueprints: &[Handle],
+        denied: &grid::Denials,
         hints: impl Iterator<Item = (&'a str, &'a str)>,
     ) -> SidebarLayout {
         let authorized = self.observer == Some(packet.observer);
@@ -331,6 +335,7 @@ impl Sidebar {
             available,
             &mut scroll,
             house_abilities,
+            denied,
             pending_blueprints,
             true,
         );

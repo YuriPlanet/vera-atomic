@@ -10,21 +10,22 @@ use crate::{
 use engine_render_proto::{Entity, Layer};
 use std::sync::Arc;
 
-pub(super) fn receiver(terrain: &TerrainIndex, position: [f32; 3]) -> Option<f32> {
-    let [x, y, _] = position;
-    let (cx, cy) = (x.floor() as i32, y.floor() as i32);
-    if !terrain.contains_cell(cx, cy) {
-        return None;
+impl TerrainIndex {
+    pub(crate) fn ground_height(&self, [x, y]: [f32; 2]) -> Option<f32> {
+        let (cx, cy) = (x.floor() as i32, y.floor() as i32);
+        if !self.contains_cell(cx, cy) {
+            return None;
+        }
+        let local = |p: f32| (f64::from(p - p.floor()) * crate::Q32) as i64;
+        let sample = engine_map::sample_ramp(
+            self.height(cx, cy),
+            self.ramp(cx, cy).unwrap_or(0),
+            local(x),
+            local(y),
+            engine_math::TERRAIN_LEVEL_Q32,
+        )?;
+        Some((sample.height as f64 / crate::Q32) as f32)
     }
-    let local = |p: f32| ((p - p.floor()) * 4294967296.) as i64;
-    let sample = engine_map::sample_ramp(
-        terrain.height(cx, cy),
-        terrain.ramp(cx, cy).unwrap_or(0),
-        local(x),
-        local(y),
-        engine_math::TERRAIN_LEVEL_Q32,
-    )?;
-    Some((sample.height as f64 / 4294967296.) as f32)
 }
 
 pub(super) fn append(
@@ -46,7 +47,7 @@ pub(super) fn append(
     if entity.layer == Layer::Air
         && let Some(terrain) = terrain
     {
-        let ground = receiver(terrain, position)?;
+        let ground = terrain.ground_height([position[0], position[1]])?;
         if position[2] < ground {
             return None;
         }

@@ -129,6 +129,7 @@ fn event_pulses_are_bounded_and_expire() {
         frame: 10,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            ability: None,
             entity: Handle(1),
             template: 0,
             warhead: None,
@@ -146,6 +147,7 @@ fn event_pulses_are_bounded_and_expire() {
             ..Default::default()
         },
         &RenderFramePacket::default(),
+        None,
     );
     assert_eq!(map.pulses.len(), MAX_PULSES);
     map.observe(
@@ -154,6 +156,7 @@ fn event_pulses_are_bounded_and_expire() {
             ..Default::default()
         },
         &RenderFramePacket::default(),
+        None,
     );
     assert!(map.pulses.is_empty());
 }

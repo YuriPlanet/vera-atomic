@@ -238,7 +238,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         apply_pack_defaults(&mut config_paths, pack);
     }
     let mut files = config_paths.read()?;
-    let hotkeys = files.hotkeys()?;
+    let hotkeys = files.hotkeys()?.with_user();
     let scene = scene_file.as_deref().map(SceneFile::read).transpose()?;
     if record.is_some() {
         let limit = frames.get_or_insert(1000);
@@ -364,6 +364,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             sidebar.load_cameos(art.source());
         }
     }
+    crate::sidebar::bitmap::install_font(art.as_ref().map(|a| a.source()));
     let mut minimap = Some({
         let mut minimap = minimap::Minimap::new(session.host.terrain());
         minimap.set_rules(session.host.rules());
@@ -409,6 +410,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             session.host.rules(),
             session.host.symbols(),
             art.as_ref().map(|art| art.theater.as_str()),
+            sidebar.as_ref(),
         )?,
         &art,
     ) {
@@ -655,10 +657,10 @@ mod tests {
             .unwrap();
 
         for side in (0..=9).chain([u32::MAX]) {
-            let theme = if (5..=8).contains(&side) {
-                "Soviet"
-            } else {
-                "Allied"
+            let theme = match side {
+                5..=8 => "Soviet",
+                9 => "Yuri",
+                _ => "Allied",
             };
             let node = |name: &str| config.nodes.iter().find(|node| node.name == name).unwrap();
             let layout = CanvasLayout::resolve_filtered(&config, [1160, 620], side, |id| {
@@ -669,15 +671,15 @@ mod tests {
                 layout.node(node(&format!("{theme}Side")).id).is_some(),
                 "side {side}"
             );
-            let other = if theme == "Allied" {
-                "Soviet"
-            } else {
-                "Allied"
-            };
-            assert!(
-                layout.node(node(&format!("{other}Side")).id).is_none(),
-                "side {side}"
-            );
+            for other in ["Allied", "Soviet", "Yuri"]
+                .into_iter()
+                .filter(|&n| n != theme)
+            {
+                assert!(
+                    layout.node(node(&format!("{other}Side")).id).is_none(),
+                    "side {side}"
+                );
+            }
             for (index, action) in ["Structure", "Defense", "Infantry", "Unit"]
                 .iter()
                 .enumerate()
@@ -721,7 +723,7 @@ mod tests {
             assert!(layout.node(orders.id).is_none());
             let menu = CanvasLayout::resolve_filtered(&config, [1160, 620], side, |id| {
                 let node = config.node(id).unwrap();
-                !matches!(&node.widget, Widget::Overlay(overlay) if node.name != "SettingsOverlay" && !overlay.initially_open)
+                !matches!(&node.widget, Widget::Overlay(overlay) if !matches!(node.name.as_str(),"SettingsOverlay" | "PlayPane") && !overlay.initially_open)
             }).unwrap();
             let rect = menu.node(orders.id).unwrap().rect;
             let center = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];

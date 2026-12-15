@@ -18,7 +18,7 @@ fn marker_effects_bind_tags_cues_and_a_real_voxel_definition() {
     let input = "\
 [VisualEffects:Tree]\nTint.Tag=Burning\nTint.Color=FF8000\nTint.Strength=1\n\
 Light.Trigger=DamageApplied\nLight.Radius=256\nLight.Ticks=12\nLight.Color=FF9900\n\
-Debris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=3\nDebris.Ticks=30\n\
+Debris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=3\nDebris.Motion=Spin\n[FragmentMotion:Spin]\nSpread=Radial\nHorizontal=16\nVertical=19.84,35.84\nGravity=7.68\nTicks=30\n\
 [Visual:Debris]\nKind=VXL\nImage=barrel.vxl\nHVA=barrel.hva\nPalette=unittem.pal\nRemap=None\n";
     let config =
         VisualConfig::compile("visuals.ini", input, &compiled.rules, &compiled.symbols).unwrap();
@@ -41,6 +41,7 @@ Debris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=3\nDebris.Tic
         pose: Some(pose),
     };
     let death = CueKind::EntityDestroyed {
+        ability: None,
         entity: Handle(1),
         template: tree,
         pose: Some(pose),

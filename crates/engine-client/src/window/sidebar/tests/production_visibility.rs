@@ -254,7 +254,8 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             "opponent cannot unlock production"
         );
         assert!(grid(&host, &mut sidebar, TacticalTab::Infantry).is_empty());
-        assert_tabs(&host, &mut sidebar, [true, false, false, false]);
+        // The Soviet bunker preview only needs the yard.
+        assert_tabs(&host, &mut sidebar, [true, side == 5, false, false]);
         let construction = sidebar
             .panel_info()
             .into_iter()
@@ -519,12 +520,16 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             .unwrap();
         let current = host.snapshot_for(LOCAL_HOUSE, None);
         assert!(
-            !sidebar.panel_selectable_now(&defense_panel, &host, &current, &BTreeSet::new()),
+            sidebar.panel_selectable_now(&defense_panel, &host, &current, &BTreeSet::new())
+                == (side == 5),
             "a stale presented page cannot switch after losing its last item"
         );
-        assert!(grid(&host, &mut sidebar, TacticalTab::Defense).is_empty());
+        let remaining = grid(&host, &mut sidebar, TacticalTab::Defense);
+        assert_eq!(remaining.len(), usize::from(side == 5));
+        assert_eq!(has(&host, &remaining, "LockedNABNKR"), side == 5);
         let active_panel = sidebar.active_panel();
-        assert_tabs(&host, &mut sidebar, [true, false, false, false]);
+        // The Soviet bunker preview only needs the yard.
+        assert_tabs(&host, &mut sidebar, [true, side == 5, false, false]);
         assert_eq!(
             sidebar.active_panel(),
             active_panel,

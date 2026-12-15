@@ -51,7 +51,16 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             return Err("invalid queue manager");
         }
     }
+    if t.data_links
+        .iter()
+        .any(|link| !link.valid_retention(&t.queue_managers))
+    {
+        return Err("invalid retained queue");
+    }
     for ability in &t.abilities {
+        if !ability.valid_retained_birth(&t.data_links) {
+            return Err("invalid retained birth");
+        }
         if ability.invalid_timing().is_some() || !ability.valid_placement(&t.queue_managers) {
             return Err("invalid ability timing");
         }
@@ -156,7 +165,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 .len()
                 != entity.footprint.len()
             || entity
-                .invalid_component(&t.locomotors, &t.statuses)
+                .invalid_component(&t.locomotors, &t.statuses, &t.abilities, &t.search_areas)
                 .is_some()
             || entity.tags.iter().copied().collect::<BTreeSet<_>>().len() != entity.tags.len()
             || entity
@@ -170,7 +179,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             return Err("invalid entity properties");
         }
         if let Some(cycle) = &entity.route_cycle {
-            if !cycle.valid_service() || cycle.period == 0 || cycle.depot_filter.is_none() {
+            if !cycle.valid_service() || cycle.period == 0 {
                 return Err("invalid route cycle");
             }
             match &cycle.source {
@@ -263,7 +272,11 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for query in &t.cell_queries {
-        if query.radius > 64
+        if !query.valid_site()
+            || query
+                .site
+                .is_some_and(|site| site.template.0 as usize >= t.entities.len())
+            || query.radius > 64
             || !(1..=65_536).contains(&query.max_candidates)
             || !(1..=256).contains(&query.max_targets)
             || query.land_types.0 == 0

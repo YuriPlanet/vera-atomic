@@ -22,7 +22,7 @@ struct Crew {
 
 struct Collected<'a> {
     shots: &'a mut Vec<FireIntent>,
-    observations: &'a mut Vec<(SlotHandle, Option<SlotHandle>)>,
+    observations: &'a mut Vec<WeaponObservation>,
     expired: &'a mut Vec<SlotHandle>,
     diagnostics: &'a mut Vec<WeaponDiagnostic>,
     stats: &'a mut crate::FrameStats,
@@ -34,7 +34,7 @@ impl Sim {
     pub(super) fn collect_weapons<const TRACE: bool, const OBSERVE: bool>(
         &self,
         shots: &mut Vec<FireIntent>,
-        observations: &mut Vec<(SlotHandle, Option<SlotHandle>)>,
+        observations: &mut Vec<WeaponObservation>,
         expired: &mut Vec<SlotHandle>,
         diagnostics: &mut Vec<WeaponDiagnostic>,
         stats: &mut crate::FrameStats,
@@ -219,28 +219,55 @@ impl Sim {
         spent: usize,
         output: &mut Collected<'_>,
     ) {
+        let mut spent = spent;
+        let result = selected.and_then(|selection| {
+            if forced.is_none() && self.combat_move_enabled(shooter) {
+                output
+                    .observations
+                    .push(WeaponObservation::Threat(shooter, selection.threat));
+            }
+            if let Some(shot) = selection.shot {
+                output.shots.push(shot);
+            }
+            // Ground shots are already queued by select_forced_weapon. Any
+            // new shot takes precedence over tracking the previous contact.
+            if output
+                .shots
+                .last()
+                .is_some_and(|shot| shot.source == shooter)
+            {
+                return Ok(());
+            }
+            if let Some((ability, trigger)) = self
+                .entities
+                .aim_axes
+                .get(shooter.slot)
+                .and_then(|a| a.tracking)
+            {
+                // Parallel jobs reserve PER_SHOOTER each. Spend only the
+                // same job's remainder, in the original collection order.
+                let allowance = output.remaining.min(PER_SHOOTER) - spent;
+                let mut work = allowance;
+                let lock = self.observe_lock(trigger, ability, forced, &mut work);
+                spent += allowance - work;
+                output.observations.push(lock?);
+            }
+            Ok(())
+        });
         if OBSERVE {
             output.stats.weapon_budget_units += spent as u64;
         }
         output.remaining -= spent;
         output.cursor = Some(shooter.slot);
-        match selected {
-            Ok(selection) => {
-                if forced.is_none() && self.combat_move_enabled(shooter) {
-                    output.observations.push((shooter, selection.threat));
-                }
-                if let Some(shot) = selection.shot {
-                    output.shots.push(shot);
-                }
-            }
-            Err(()) => output.diagnostics.push(WeaponDiagnostic {
+        if result.is_err() {
+            output.diagnostics.push(WeaponDiagnostic {
                 entity: self.registry.id(shooter),
                 kind: if output.remaining == 0 {
                     WeaponDiagnosticKind::FrameBudget
                 } else {
                     WeaponDiagnosticKind::ShooterBudget
                 },
-            }),
+            });
         }
     }
 }

@@ -163,9 +163,27 @@ fn duel(
     (sim, target)
 }
 
+// A stationary hull faces +X. Test the authored mount in its own axes, not
+// an assumed perfect bearing: the first shot may be eight direction units early.
+fn mount(origin: Position, launch: Position, yaw: u16, pivot: i64) -> (i64, i64) {
+    let (sin, cos) = (f64::from(yaw) * std::f64::consts::TAU / 65536.0).sin_cos();
+    let x = (launch.x.to_bits() - origin.x.to_bits()) as f64 / LEPTON as f64 - pivot as f64;
+    let y = (launch.y.to_bits() - origin.y.to_bits()) as f64 / LEPTON as f64;
+    let local = |value: f64| {
+        // Less than one eighth of a lepton, allowing for quantized yaw.
+        assert!((value - value.round()).abs() < 0.125, "{value}");
+        value.round() as i64
+    };
+    (local(x * cos + y * sin), local(x * sin - y * cos))
+}
+
+const CANNON_READY: usize = (128_usize - 8).div_ceil(5);
+const IFV_READY: usize = (128_usize - 16).div_ceil(5);
+
 fn ground_shot(
     attacker: &str,
     forward: i64,
+    pivot: i64,
     up: i64,
     target_x: i32,
     target_height: i16,
@@ -175,23 +193,27 @@ fn ground_shot(
     let hp = sim.health(target).unwrap().0;
     let mut shot = None;
     let mut max_z = i64::MIN;
-    for _ in 0..48 {
+    for tick in 1..=CANNON_READY + 24 {
         for event in sim.presentation_events() {
             match event {
                 PresentationEvent::ProjectileLaunched {
                     projectile,
+                    source,
                     pose,
                     source_pose,
                     target: aimed,
                     ..
                 } if shot.is_none() => {
                     assert_eq!(*aimed, Some(target));
+                    let yaw = sim.aim_facing(*source).unwrap();
+                    assert_eq!(sim.facing(*source), Some(0));
+                    assert_eq!(tick, CANNON_READY, "{attacker}");
+                    assert_eq!(yaw, (128 + 8) << 8);
                     assert_eq!(
-                        pose.position.x.to_bits(),
-                        source_pose.position.x.to_bits() - forward * LEPTON,
-                        "{attacker} launch x"
+                        mount(source_pose.position, pose.position, yaw, pivot),
+                        (forward, 0),
+                        "{attacker}"
                     );
-                    assert_eq!(pose.position.y, source_pose.position.y);
                     assert_eq!(pose.z.to_bits(), up * LEPTON, "{attacker} launch z");
                     shot = Some((*projectile, sim.frame()));
                 }
@@ -239,18 +261,22 @@ fn ground_shot(
 
 #[test]
 fn ground_cannons_clear_a_low_ridge_and_still_collide_with_a_high_cliff() {
-    for (attacker, forward, up) in [("GTNK", 150, 100), ("HTNK", 150, 100), ("HTK", 145, 220)] {
-        let far = ground_shot(attacker, forward, up, 2, 0, 1);
-        let near = ground_shot(attacker, forward, up, 4, 0, 0);
+    for (attacker, forward, pivot, up) in [
+        ("GTNK", 150, 0, 100),
+        ("HTNK", 150, 0, 100),
+        ("HTK", 65, -80, 220),
+    ] {
+        let far = ground_shot(attacker, forward, pivot, up, 2, 0, 1);
+        let near = ground_shot(attacker, forward, pivot, up, 4, 0, 0);
         assert!(near < far, "{attacker} flight time must follow distance");
     }
-    ground_shot("HTNK", 150, 100, 2, 3, 0);
-    ground_shot("HTNK", 150, 100, 2, 0, 2);
-    ground_shot("HTNK", 150, 100, 2, 0, 3);
-    ground_shot("HTNK", 150, 100, 2, 0, 4);
-    ground_shot("HTNK", 150, 100, 2, 0, 8);
+    ground_shot("HTNK", 150, 0, 100, 2, 3, 0);
+    ground_shot("HTNK", 150, 0, 100, 2, 0, 2);
+    ground_shot("HTNK", 150, 0, 100, 2, 0, 3);
+    ground_shot("HTNK", 150, 0, 100, 2, 0, 4);
+    ground_shot("HTNK", 150, 0, 100, 2, 0, 8);
     for name in ["GTNK", "HTNK"] {
-        assert_eq!(ground_shot(name, 150, 100, 1, 0, 0), 14);
+        assert_eq!(ground_shot(name, 150, 0, 100, 1, 0, 0), 14);
     }
 }
 
@@ -258,9 +284,10 @@ fn ground_cannons_clear_a_low_ridge_and_still_collide_with_a_high_cliff() {
 fn ifv_alternates_missile_mounts_within_one_burst() {
     let (mut sim, target) = duel("FV", 2, 0, 0, false);
     let mut shots = Vec::new();
-    for _ in 0..8 {
+    for tick in 1..=IFV_READY + 8 {
         for event in sim.presentation_events() {
             if let PresentationEvent::ProjectileLaunched {
+                source,
                 pose,
                 source_pose,
                 target: Some(id),
@@ -268,15 +295,15 @@ fn ifv_alternates_missile_mounts_within_one_burst() {
             } = event
                 && *id == target
             {
-                shots.push((
-                    (pose.position.x.to_bits() - source_pose.position.x.to_bits()) / LEPTON,
-                    (pose.position.y.to_bits() - source_pose.position.y.to_bits()) / LEPTON,
-                ));
+                let yaw = sim.aim_facing(*source).unwrap();
+                let (forward, left) = mount(source_pose.position, pose.position, yaw, 0);
+                assert_eq!(pose.z.to_bits(), 180 * LEPTON);
+                shots.push((tick, forward, left));
             }
         }
         sim.step(&[]).unwrap();
     }
-    assert_eq!(shots, [(-64, 48), (-64, -48)]);
+    assert_eq!(shots, [(IFV_READY, 64, 48), (IFV_READY + 4, 64, -48)]);
 }
 
 #[test]
@@ -284,7 +311,7 @@ fn cannon_leads_a_moving_ground_target_only() {
     for moving in [false, true] {
         let (mut sim, target) = duel("GTNK", 3, 0, 0, moving);
         let mut found = false;
-        for _ in 0..5 {
+        for _ in 0..=CANNON_READY + 4 {
             for event in sim.presentation_events() {
                 if let PresentationEvent::ProjectileLaunched {
                     target: Some(id),
@@ -300,6 +327,9 @@ fn cannon_leads_a_moving_ground_target_only() {
                     }
                     found = true;
                 }
+            }
+            if found {
+                break;
             }
             sim.step(&[]).unwrap();
         }

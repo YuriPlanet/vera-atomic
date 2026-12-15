@@ -8,6 +8,56 @@ use engine_schema::ModifierKind;
 pub(crate) use crate::operation_charge::ChargeSchedule;
 
 impl Sim {
+    /// Read-only local clock for a visible actor. No target, cost or command state.
+    /// Queued operations have their own factory presentation.
+    pub fn charge_elapsed(&self, id: EntityId, ability: AbilityId) -> Option<u64> {
+        let caster = self.registry.get(id)?;
+        let (caster, ability) = self
+            .charge_owner(caster, ability)
+            .unwrap_or((caster, ability));
+        self.operation_store
+            .casts
+            .iter_caster(caster)
+            .find_map(|op| {
+                let r = self.operation_store.get(op)?;
+                if r.ability != ability || r.charge_complete || r.queue.is_some() {
+                    return None;
+                }
+                let clock = r.clock?;
+                (clock.duration() > 0).then(|| {
+                    (clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME) as u64
+                })
+            })
+    }
+
+    pub(super) fn observe_charge_transition(
+        &mut self,
+        caster: SlotHandle,
+        operation: OperationHandle,
+        phase: crate::ChargePhase,
+    ) {
+        if self.presentation.is_none() {
+            return;
+        }
+        let r = self.operation_store.record(operation);
+        if r.queue.is_some() || r.charge_complete || !r.clock.is_some_and(|c| c.duration() > 0) {
+            return;
+        }
+        if let (Some(source), Some(source_pose), Some(source_template)) = (
+            self.registry.id(caster),
+            self.spatial_pose_slot(caster),
+            self.template_slot(caster),
+        ) {
+            self.record_presentation(crate::PresentationEvent::Charge {
+                source,
+                source_template,
+                source_pose,
+                ability: r.ability,
+                phase,
+            });
+        }
+    }
+
     /// All clocks sample the same authored channel, including resumed and queued casts.
     pub(crate) fn ability_charge_rate(
         &self,
@@ -189,7 +239,13 @@ impl Sim {
                 .take()
                 .unwrap_or(self.frame)
                 .max(self.frame);
-            if let Some(next) = self.operation_store.record(operation).next_shot_due {
+            let record = self.operation_store.record(operation);
+            if let Some(crate::operation_store::QueuePhase::Releasing(release)) =
+                record.queue.map(|q| q.phase)
+            {
+                due = due.max(release);
+            }
+            if let Some(next) = record.next_shot_due {
                 due = due.max(next);
             }
             self.set_cast_ready(operation, due);
@@ -356,6 +412,8 @@ impl Sim {
             .expect("direct operation clock")
             .is_complete(self.frame)
         {
+            self.observe_charge_transition(caster, operation, crate::ChargePhase::Ready);
+            let record = self.operation_store.record_mut(operation);
             record.charge_complete = true;
             record.charge_due = None;
             self.set_cast_ready(operation, self.frame);

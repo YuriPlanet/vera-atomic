@@ -84,7 +84,7 @@ impl Overlay {
 
     pub(super) fn apply_to_player(&self, player: &mut crate::session::audio_output::AudioPlayer) {
         use crate::presentation::audio::AudioChannel;
-        player.set_music_paused(self.paused);
+        player.set_paused(self.paused);
         for (channel, level, muted) in [
             (AudioChannel::Effect, self.fx, self.fx_muted),
             (AudioChannel::Eva, self.eva, self.eva_muted),

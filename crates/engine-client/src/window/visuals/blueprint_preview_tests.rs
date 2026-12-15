@@ -36,7 +36,7 @@ fn flat_terrain(width: i32, height: i32) -> (TerrainPacket, TerrainIndex) {
 }
 
 #[test]
-fn skirmish_pack_hides_all_sixteen_pending_buildings() {
+fn skirmish_pack_hides_pending_buildings() {
     let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
@@ -50,7 +50,8 @@ fn skirmish_pack_hides_all_sixteen_pending_buildings() {
     .unwrap();
     for name in [
         "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAPILE", "NAHAND", "GAWEAP", "NAWEAP", "GAAIRC",
-        "NARADR", "GAPILL", "NALASR", "GAWALL", "NAWALL", "ATESLA", "TESLA",
+        "NARADR", "GAPILL", "NALASR", "GAWALL", "NAWALL", "ATESLA", "TESLA", "GATECH", "GAGAP",
+        "AMRADR", "GADEPT", "NADEPT", "NATECH", "NANRCT",
     ] {
         let template = compiled.symbols.template(name).unwrap().0;
         assert!(
@@ -295,7 +296,7 @@ fn append_meters_excluding_skips_hidden_blueprint_even_when_sprites_empty() {
         &empty_sprites,
         (&hidden, None),
         &[],
-        (&BTreeSet::new(), None),
+        (&BTreeSet::new(), None, None),
     );
     assert_eq!(drawn_hidden, 0);
     assert_eq!(hidden_draws.vertices.len(), baseline_verts);
@@ -316,7 +317,7 @@ fn append_meters_excluding_skips_hidden_blueprint_even_when_sprites_empty() {
         &empty_sprites,
         (&BTreeSet::new(), None),
         &[],
-        (&BTreeSet::new(), None),
+        (&BTreeSet::new(), None, None),
     );
     assert_eq!(drawn_shown, 1);
     assert!(shown_draws.vertices.len() > baseline_verts);

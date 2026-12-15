@@ -19,9 +19,32 @@ pub struct Pose {
     pub surface_id: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargePhase {
+    Started,
+    Ready,
+    Interrupted,
+}
+
 /// Logical events carry identities and poses, never asset or audio decisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CueKind {
+    Assisted {
+        source: Handle,
+        source_template: u32,
+        source_pose: Pose,
+        ability: u32,
+        facing: u16,
+        receiver: Handle,
+        destination: Pose,
+    },
+    Charge {
+        source: Handle,
+        source_template: u32,
+        source_pose: Pose,
+        ability: u32,
+        phase: ChargePhase,
+    },
     WeaponFired {
         source: Handle,
         source_template: u32,
@@ -48,6 +71,7 @@ pub enum CueKind {
         target: Option<Handle>,
     },
     EntityDestroyed {
+        ability: Option<u32>,
         entity: Handle,
         template: u32,
         pose: Option<Pose>,
@@ -75,6 +99,7 @@ pub enum CueKind {
         factory: Handle,
     },
     BlueprintPlaced {
+        factory: Option<Handle>,
         entity: Handle,
         template: u32,
         pose: Pose,

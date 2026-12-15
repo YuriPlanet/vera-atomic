@@ -76,9 +76,13 @@ impl Scenario {
         let sim = Sim::try_start_on_map(
             compiled.rules,
             vec![
-                HouseSetup { side, alliance: 0 },
+                // The fixture indexes factions, while the protocol indexes countries.
                 HouseSetup {
-                    side: 1 - side,
+                    side: [0, 5][side as usize],
+                    alliance: 0,
+                },
+                HouseSetup {
+                    side: [5, 0][side as usize],
                     alliance: 1,
                 },
             ],
@@ -260,7 +264,7 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
             "GI",
             "GAWEAP",
             "GTNK",
-            "GAAIRC",
+            "AMRADR",
         ),
         (
             1,
@@ -322,8 +326,9 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
             assert!(!s.sim.is_alive(deployed));
             s.wait_for("GI", 5);
         }
-        s.request(barracks, "TrainENGINEER");
-        let engineer = s.wait_for("ENGINEER", 2500);
+        let service = if side == 0 { "ENGINEER" } else { "SENGINEER" };
+        s.request(barracks, &format!("Train{service}"));
+        let engineer = s.wait_for(service, 2500);
         let engineer_cell = s.sim.position(engineer).unwrap().cell_floor();
         s.sim
             .step(&[Command::Spawn {
@@ -418,7 +423,7 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
             "GACNST",
             "GAPOWR",
             "GAREFN",
-            "GAAIRC",
+            "AMRADR",
             "ATESLA",
             "PrismDefenseFire",
         ),

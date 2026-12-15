@@ -135,6 +135,15 @@ struct WorldInstance {
     vertical: [f32; 3],
 }
 
+struct Prepared {
+    index: usize,
+    material: usize,
+    transparent: bool,
+    writes_depth: bool,
+    terrain_darken: bool,
+    order: f32,
+}
+
 struct Batch {
     material: usize,
     range: std::ops::Range<u32>,
@@ -160,7 +169,7 @@ pub(super) struct Sprites {
     terrain_batches: usize,
     overlay_buffer: wgpu::Buffer,
     overlay_capacity: u64,
-    overlay_materials: Vec<Option<usize>>,
+    prepared: Vec<Prepared>,
     overlay_instances: Vec<OverlayInstance>,
     warned_world_limit: bool,
     warned_world_material: bool,
@@ -349,7 +358,7 @@ impl Sprites {
             terrain_batches: 0,
             overlay_buffer,
             overlay_capacity: capacity,
-            overlay_materials: Vec::new(),
+            prepared: Vec::new(),
             overlay_instances: Vec::new(),
             warned_world_limit: false,
             warned_world_material: false,
@@ -377,8 +386,8 @@ impl Sprites {
                 .filter(|item| item.opacity > 0.0)
                 .map(|item| &item.frame),
         );
+        let max = device.limits().max_texture_dimension_2d;
         let loaded = scene.instances.iter().try_for_each(|item| {
-            let max = device.limits().max_texture_dimension_2d;
             if item.frame.width > max || item.frame.height > max {
                 return Err("sprite texture exceeds device dimension limit".into());
             }
@@ -426,7 +435,8 @@ impl Sprites {
         self.terrain_batches = 0;
         self.world_instances.clear();
         self.world_instances.reserve(instance_count);
-        let mut instances = Vec::with_capacity(instance_count);
+        self.prepared.clear();
+        self.prepared.reserve(instance_count);
         let references = crate::sprite::depth::References::new(scene);
         let layout = &self.layout;
         let mut material_failure = false;
@@ -438,8 +448,8 @@ impl Sprites {
                 .filter(|item| item.opacity > 0.0)
                 .map(|item| &item.frame),
         );
+        let max = device.limits().max_texture_dimension_2d;
         for (index, item) in scene.instances.iter().take(instance_count).enumerate() {
-            let max = device.limits().max_texture_dimension_2d;
             let prepared = if item.frame.width > max || item.frame.height > max {
                 Err("sprite texture exceeds device dimension limit".into())
             } else {
@@ -465,20 +475,35 @@ impl Sprites {
             } else {
                 references.sort_key(item, mode)
             };
-            instances.push((index, item, key, transparent, writes, sort_key));
+            self.prepared.push(Prepared {
+                index,
+                material: key,
+                transparent,
+                writes_depth: writes,
+                terrain_darken: item.frame.terrain_darken(),
+                order: sort_key,
+            });
         }
         if !material_failure {
             self.warned_world_material = false;
         }
-        instances.sort_by(|(ia, a, _, _, wa, sa), (ib, b, _, _, wb, sb)| {
-            b.frame
-                .terrain_darken()
-                .cmp(&a.frame.terrain_darken())
-                .then(wb.cmp(wa))
-                .then_with(|| sa.total_cmp(sb))
-                .then(ia.cmp(ib))
+        // Original index makes this a total order, including equal-depth attachments.
+        self.prepared.sort_unstable_by(|a, b| {
+            b.terrain_darken
+                .cmp(&a.terrain_darken)
+                .then(b.writes_depth.cmp(&a.writes_depth))
+                .then_with(|| a.order.total_cmp(&b.order))
+                .then(a.index.cmp(&b.index))
         });
-        for (_, item, key, transparent, writes_depth, _) in instances {
+        for &Prepared {
+            index,
+            material: key,
+            transparent,
+            writes_depth,
+            ..
+        } in &self.prepared
+        {
+            let item = &scene.instances[index];
             let position = crate::project(item.position[0], item.position[1], item.position[2]);
             let min = [
                 position[0] + item.frame.offset_x as f32,

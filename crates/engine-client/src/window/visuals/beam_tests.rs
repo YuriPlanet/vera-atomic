@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     Camera,
     geometry::{self, CacheStats, FogRender, StaticGeometry},
-    gpu::render_offscreen,
+    gpu::TestRenderer,
     sprite::SpriteScene,
 };
 use engine_render_proto::{
@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 fn style(kind: BeamKind) -> BeamStyle {
     BeamStyle {
+        target_height: 0,
         kind,
         color: [255, 0, 0],
         core: [255, 255, 255],
@@ -479,6 +480,7 @@ fn radiation_ground_is_per_cell_fades_and_honors_source_shroud() {
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
 fn gpu_world_beam_is_clipped_per_fragment_by_shroud() {
+    let gpu = TestRenderer::new();
     let terrain_packet = TerrainPacket {
         cells: (0..4)
             .map(|x| Cell {
@@ -537,7 +539,7 @@ fn gpu_world_beam_is_clipped_per_fragment_by_shroud() {
                 [1.0, 0.35, 0.14, 1.0],
             );
         }
-        pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap()
+        gpu.render(&camera, &cached, &geometry)
     };
     let baseline = render(0);
     for beam in [render(1), render(2)] {
@@ -555,6 +557,7 @@ fn gpu_world_beam_is_clipped_per_fragment_by_shroud() {
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
 fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
+    let gpu = TestRenderer::new();
     use engine_render_proto::terrain_art::{TerrainArt, TileImage};
     let packet = TerrainPacket {
         cells: vec![Cell {
@@ -608,7 +611,7 @@ fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
                 &mut 0,
             );
         }
-        pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap()
+        gpu.render(&camera, &cached, &geometry)
     };
     let base = render(false);
     let tinted = render(true);
@@ -624,6 +627,7 @@ fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
 fn gpu_styled_beam_modes_render_and_fade() {
+    let gpu = TestRenderer::new();
     let packet = TerrainPacket::default();
     let terrain = StaticGeometry::new(&packet, &CacheStats::default());
     let sprites = SpriteScene::default();
@@ -645,7 +649,7 @@ fn gpu_styled_beam_modes_render_and_fade() {
             3,
             opacity,
         );
-        pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap()
+        gpu.render(&camera, &terrain, &geometry)
     };
     let electric = render(BeamKind::Electric, 1.0);
     let laser = render(BeamKind::Laser, 1.0);
@@ -667,6 +671,7 @@ fn gpu_styled_beam_modes_render_and_fade() {
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
 fn gpu_world_effect_depth_interpolates_along_long_segment() {
+    let gpu = TestRenderer::new();
     use crate::sprite::{SpriteFrame, SpriteInstance};
     use engine_render_proto::Handle;
     use std::sync::Arc;
@@ -709,7 +714,7 @@ fn gpu_world_effect_depth_interpolates_along_long_segment() {
     draw(&mut geometry, [0.0; 3], [4.0, 0.0, 0.0], laser, 0, 0, 1.0);
     assert!(geometry.vertices.iter().any(|vertex| vertex.depth == 0.0));
     assert!(geometry.vertices.iter().any(|vertex| vertex.depth == 60.0));
-    let pixels = pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap();
+    let pixels = gpu.render(&camera, &terrain, &geometry);
     let color = |x: usize, y: usize| &pixels[(y * 160 + x) * 4..(y * 160 + x) * 4 + 4];
     let far = color(50, 35);
     let near = color(122, 71);

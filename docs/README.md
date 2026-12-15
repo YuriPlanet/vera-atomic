@@ -4,6 +4,18 @@
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**
 
+[里程碑总览](roadmap.md#里程碑总览) · [未完成工作](roadmap.md#pending) · [旧编号对照](roadmap.md#renumber) · [M7 局内体验](roadmap.md#m7-client) · [M7 验收与差异](reference/m7-acceptance.md) · [M8 科技树与战斗反馈](roadmap.md#m8-world) · [M8 本地验收](reference/m8-acceptance.md) · [M9 地图与海军](roadmap.md#m9-map) · [M10 高阶玩法](roadmap.md#m10) · [三阵营基础](roadmap.md#m8-tech) · [M11 单机闭环](roadmap.md#m11)
+
+## 当前实现与待复测项
+
+M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集路线与宿主绑定](manual/05-abilities-and-econ.md)和[按钮说明](manual/06-visuals-audio-ui.md#生产按钮说明)可单独使用。实战接入状态见[开放矩阵](reference/m8-access.csv)与[兵种与能力全景文档](reference/skirmish-pack-roster.md)。 [M8 D 批次](reference/m8-acceptance.md#m8-d)串联[独立瞄准与协作](manual/04-combat-and-status.md#协作与来源占用)、[出口交接](manual/05-abilities-and-econ.md#product-handoff)、[欢呼与门层](manual/06-visuals-audio-ui.md#combat-feedback)和观察权限。
+
+[M6-6d 枪火与碎片](roadmap.md#m6-6d) · [逐项离屏核对](reference/skirmish-pack-visual-audit.md#m66d) · [命中位置、动画节拍与碎片配置](manual/06-visuals-audio-ui.md#动画与特效)
+
+[M6-7c 指令与选中反馈](roadmap.md#m6-7c) · [名称、消息与 Pip 配置](manual/06-visuals-audio-ui.md#tactical-feedback) · [参考与验证边界](reference/skirmish-pack-visual-audit.md#m67c)
+
+[M6-6c 表现对照](reference/skirmish-pack-visual-audit.md#m66c) · [SHP 生命周期与绑定](manual/06-visuals-audio-ui.md#shp-lifecycle) · [集中复测清单](roadmap.md#playtest-batch)
+
 [M6-5h 核对表](reference/m6-5h-audit.md) · [现场复验与出厂时序](reference/m6-5h-field.md) · [遭遇战规则、资产与验收边界](reference/skirmish-pack-yr-parity.md) · [路线图](roadmap.md#m6-5h)
 
 ## 编写 Mod
@@ -33,7 +45,9 @@
 | [架构规格](atomic-engine-spec.md) | 引擎负责哪些功能，哪些由外部工具承担？ |
 | [架构与数据流](reference/architecture.md) | 八个 crate 如何依赖，代码和状态分别放在哪里？ |
 | [原语与仿真契约](reference/primitive-contracts.md) | 规则何时校验，事件如何排序，状态如何编码？ |
-| [开发路线图](roadmap.md#里程碑总览) | 哪些已经交付，哪些还在规划或需要进一步验证？ |
+| [开发路线图](roadmap.md#里程碑总览) | 哪些已经交付，哪些还在规划或需要进一步验证？见[差异与排期](roadmap.md#gap-routing)。 |
+| [遭遇战兵种、建筑与能力全景](reference/skirmish-pack-roster.md) | 当前基线（`ef7f70be` + 工作区）125 项原版单位/建筑、24 条衍生形态与中立设施的已接范围、缺口与原语就绪度 |
+| [VERA Base 现有基线差异总表](reference/vera-base-differences.md) | M7 完成后对照 `vera-mod-base`，现存 HUD、表现、音频、运动器、玩法、来源归属（YR / Ares / VERA）与[三阵营生产条件](reference/vera-base-differences.md#tech-gaps)的总差异对照 |
 | [KratosPP 能力对照](reference/kratospp-gap-analysis.md) | 哪些功能可以用现有 INI 组合，哪些还需底层支持？ |
 
 ## 历史验收记录

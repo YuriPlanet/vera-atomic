@@ -353,7 +353,7 @@ fn modal_parent_stacks_above_other_subtrees_and_its_child() {
 fn native_slot_grid_and_scaled_hits_share_geometry() {
     for (pitch, side) in [(63, 0), (64, 1)] {
         let mut grid = node(0, Dock::Right, Length::Px(168), Length::Px(101));
-        grid.widget = Widget::SlotGrid(SlotGrid {
+        grid.widget = Widget::SlotGrid(Box::new(SlotGrid {
             panel: PanelRef::Active,
             origin: [22, 1],
             cell_size: [60, 48],
@@ -361,9 +361,10 @@ fn native_slot_grid_and_scaled_hits_share_geometry() {
             pitch: [pitch, 50],
             max_slots: 100,
             clock_overlay: None,
+            disabled_overlay: None,
             hold_badge: None,
             row_chrome: None,
-        });
+        }));
         let mut c = config(vec![grid], vec![NodeId(0)]);
         c.fixed_scale_percent = 150;
         let layout = CanvasLayout::resolve(&c, [1200, 900], side).unwrap();
@@ -386,7 +387,7 @@ fn footer_follows_grid_complete_rows_even_when_declared_first() {
     let mut parent = node(0, Dock::Right, Length::Px(168), Length::Fill);
     parent.children = vec![NodeId(2), NodeId(1)];
     let mut grid = node(1, Dock::None, Length::Px(168), Length::Px(160));
-    grid.widget = Widget::SlotGrid(SlotGrid {
+    grid.widget = Widget::SlotGrid(Box::new(SlotGrid {
         panel: PanelRef::Active,
         origin: [22, 1],
         cell_size: [60, 48],
@@ -394,9 +395,10 @@ fn footer_follows_grid_complete_rows_even_when_declared_first() {
         pitch: [63, 50],
         max_slots: 100,
         clock_overlay: None,
+        disabled_overlay: None,
         hold_badge: None,
         row_chrome: None,
-    });
+    }));
     let mut footer = node(2, Dock::None, Length::Px(168), Length::Px(20));
     footer.geometry.after_grid = Some(NodeId(1));
     footer.geometry.y = 7;
@@ -420,7 +422,7 @@ fn fill_after_grid_stops_at_the_parent_bottom() {
     let mut parent = node(0, Dock::Right, Length::Px(168), Length::Fill);
     parent.children = vec![NodeId(1), NodeId(2)];
     let mut grid = node(1, Dock::None, Length::Px(168), Length::Px(160));
-    grid.widget = Widget::SlotGrid(SlotGrid {
+    grid.widget = Widget::SlotGrid(Box::new(SlotGrid {
         panel: PanelRef::Active,
         origin: [22, 1],
         cell_size: [60, 48],
@@ -428,9 +430,10 @@ fn fill_after_grid_stops_at_the_parent_bottom() {
         pitch: [63, 50],
         max_slots: 100,
         clock_overlay: None,
+        disabled_overlay: None,
         hold_badge: None,
         row_chrome: None,
-    });
+    }));
     let mut tail = node(2, Dock::None, Length::Px(168), Length::Fill);
     tail.geometry.after_grid = Some(NodeId(1));
     tail.geometry.y = 7;

@@ -329,7 +329,7 @@ fn blueprint_cue_only_follows_successful_placement() {
     sim.despawn_entity::<false>(blocker);
     assert!(apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert!(
-        matches!(sim.presentation_events(), [crate::PresentationEvent::BlueprintPlaced { entity, template, pose }] if *entity == external && *template == ids[3] && pose.position == pos(0, 0))
+        matches!(sim.presentation_events(), [crate::PresentationEvent::BlueprintPlaced { entity, template, pose, .. }] if *entity == external && *template == ids[3] && pose.position == pos(0, 0))
     );
     assert!(!apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert_eq!(sim.presentation_events().len(), 1);

@@ -12,10 +12,10 @@ use engine_render_proto::{
     Entity, Handle, RenderFramePacket,
     fx::{Cue, CueKind, Point},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-const AIM_TICKS: u64 = 12;
-const TURN_PER_FRAME: u64 = 4_096;
+mod gestures;
+
 const MAX_DEATH_CLIPS: usize = 512;
 
 #[derive(Clone, Copy)]
@@ -37,13 +37,15 @@ struct Observation {
     entity: Entity,
     frame: u64,
     move_heading: Option<u16>,
-    hurt: Option<u64>,
+    stance: (bool, Option<u64>),
+    cheering: bool,
     idle_since: u64,
     moving_since: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
 struct Death {
+    exit: Option<usize>,
     entity: Entity,
     frame: u64,
     warhead: Option<u32>,
@@ -53,10 +55,11 @@ struct Death {
 
 #[derive(Default)]
 pub(super) struct Animation {
+    gestures: gestures::Broadcasts,
     shots: BTreeMap<Handle, Shot>,
     observed: BTreeMap<Handle, Observation>,
     deaths: Vec<Death>,
-    targets: Vec<(Handle, [i64; 2])>,
+    targets: HashMap<Handle, Option<[i64; 2]>>,
     aims: BTreeMap<Handle, [i64; 2]>,
     vehicle_motion: super::vehicle_motion::VehicleMotion,
 }
@@ -94,10 +97,6 @@ impl Animated {
 }
 
 /// The shortest signed arc, including a stable half-turn tie.
-fn turn(previous: u16, desired: u16, frames: u64) -> u16 {
-    turn_by(previous, desired, frames, TURN_PER_FRAME)
-}
-
 fn turn_by(previous: u16, desired: u16, frames: u64, per_frame: u64) -> u16 {
     let delta = i32::from(desired.wrapping_sub(previous) as i16);
     let limit = frames.saturating_mul(per_frame).min(32_768) as i32;
@@ -117,8 +116,14 @@ impl Animation {
     pub fn copy_transients(&mut self, previous: &Self) {
         self.shots.clone_from(&previous.shots);
         self.observed.clone_from(&previous.observed);
+        self.gestures = previous.gestures;
         self.vehicle_motion.clone_from(&previous.vehicle_motion);
-        self.deaths.clone_from(&previous.deaths);
+        self.deaths = previous
+            .deaths
+            .iter()
+            .copied()
+            .filter(|d| d.exit.is_none())
+            .collect();
     }
 
     pub fn begin(&mut self, now: u64, config: Option<&VisualConfig>) {
@@ -134,6 +139,12 @@ impl Animation {
                     && config
                         .definition(death.entity.template_id)
                         .is_some_and(|def| {
+                            if let Some(i) = death.exit {
+                                return config
+                                    .layers(death.entity.template_id)
+                                    .get(i)
+                                    .is_some_and(|l| l.state.exit_ability.is_some());
+                            }
                             death.action.map_or_else(
                                 || def.death_layout(death.warhead).is_some(),
                                 |action| {
@@ -180,16 +191,12 @@ impl Animation {
                     .filter_map(|layer| layer.recoil.map(|kick| u64::from(kick.ticks)))
                     .max()
                     .unwrap_or(0);
-                let aiming = if layers.iter().any(|layer| layer.turret_facing) {
-                    AIM_TICKS
-                } else {
-                    0
-                };
+                let mount = layers.iter().any(|layer| layer.turret_facing);
                 let duration = config
                     .fire_duration(source_template)
                     .unwrap_or(0)
                     .max(recoil)
-                    .max(aiming)
+                    .max(u64::from(mount))
                     .max(u64::from(config.definition(source_template).is_some_and(
                         |def| {
                             def.vehicle_motion
@@ -210,7 +217,7 @@ impl Animation {
                             frame: cue.frame,
                             sequence: cue.sequence,
                             expires: cue.frame.saturating_add(duration),
-                            target: target.filter(|_| aiming != 0),
+                            target,
                             aim: [x, y],
                             facing,
                             origin: [source_pose.position.x, source_pose.position.y],
@@ -225,13 +232,22 @@ impl Animation {
                 template,
                 pose,
                 warhead,
+                ..
             } => {
                 self.shots.remove(&handle);
                 let previous = self.observed.remove(&handle);
                 let Some((def, pose)) = config.definition(template).zip(pose) else {
                     return 0;
                 };
-                if !on_map {
+                let exit = config.exit_layer(&cue.kind);
+                if !on_map
+                    || (exit.is_none() && !config.death_effects.accepts(&cue.kind))
+                    || (exit.is_none()
+                        && config
+                            .animations
+                            .death_replacement(template, warhead)
+                            .is_some())
+                {
                     return 0;
                 }
                 let previous = previous.filter(|sample| sample.entity.template_id == template);
@@ -255,9 +271,15 @@ impl Animation {
                     turret_facing: None,
                     teleport_seq: None,
                 };
-                let Some((action, duration)) =
+                let Some((action, duration)) = (if let Some(i) = exit {
+                    let strip = config.layers(template)[i].visual.idle;
+                    Some((
+                        None,
+                        u64::from(strip.frames) * u64::from(strip.ticks_per_frame),
+                    ))
+                } else {
                     super::infantry::death_selection(host, water, def, &entity, warhead)
-                else {
+                }) else {
                     return 0;
                 };
                 if elapsed >= duration {
@@ -267,6 +289,7 @@ impl Animation {
                     return 1;
                 }
                 self.deaths.push(Death {
+                    exit,
                     entity,
                     frame: cue.frame,
                     warhead,
@@ -280,25 +303,45 @@ impl Animation {
     }
 
     pub fn index_targets(&mut self, frame: &RenderFramePacket) {
+        if self.deaths.iter().any(|d| d.exit.is_some()) {
+            // Bound the index by the number of active exits, not the scene size.
+            let mut vacant: std::collections::BTreeSet<_> = self
+                .deaths
+                .iter()
+                .filter(|d| d.exit.is_some())
+                .map(|d| (d.entity.x, d.entity.y, d.entity.surface_id))
+                .collect();
+            for e in frame.entities.iter().filter(|e| !e.blueprint_pending) {
+                vacant.remove(&(e.x, e.y, e.surface_id));
+                if vacant.is_empty() {
+                    break;
+                }
+            }
+            self.deaths.retain(|d| {
+                d.exit.is_none() || vacant.contains(&(d.entity.x, d.entity.y, d.entity.surface_id))
+            });
+        }
         self.targets.clear();
         self.aims.clear();
-        if self
-            .shots
-            .values()
-            .any(|shot| shot.target.is_some() && frame.frame.saturating_sub(shot.frame) < AIM_TICKS)
-            || !frame.aim_intents.is_empty()
-        {
-            self.targets.extend(
-                frame
-                    .entities
-                    .iter()
-                    .map(|entity| (entity.handle, [entity.x, entity.y])),
-            );
-            self.targets.sort_unstable_by_key(|&(handle, _)| handle);
+        // Resolve only live entity orders, keyed by generation. Shots already
+        // carry a committed bearing and cell orders need no entity lookup.
+        for intent in frame.aim_intents.iter() {
+            if let engine_render_proto::AimTarget::Entity(handle) = intent.target {
+                self.targets.insert(handle, None);
+            }
+        }
+        if !self.targets.is_empty() {
+            for entity in frame.entities.iter() {
+                if let Some(point) = self.targets.get_mut(&entity.handle) {
+                    *point = Some([entity.x, entity.y]);
+                }
+            }
         }
         for intent in frame.aim_intents.iter() {
             let point = match intent.target {
-                engine_render_proto::AimTarget::Entity(handle) => self.target(Some(handle)),
+                engine_render_proto::AimTarget::Entity(handle) => {
+                    self.targets.get(&handle).copied().flatten()
+                }
                 engine_render_proto::AimTarget::Cell { x, y } => Some([
                     (i64::from(x) << 32) + (1_i64 << 31),
                     (i64::from(y) << 32) + (1_i64 << 31),
@@ -335,7 +378,13 @@ impl Animation {
         }
     }
 
-    pub fn sample(&mut self, config: &VisualConfig, mut entity: Entity, now: u64) -> Animated {
+    pub fn sample(
+        &mut self,
+        config: &VisualConfig,
+        mut entity: Entity,
+        now: u64,
+        host: Option<&crate::session::SessionHost>,
+    ) -> Animated {
         let def = config
             .definition(entity.template_id)
             .expect("observed visual definition");
@@ -358,7 +407,9 @@ impl Animation {
             || def.infantry.is_some()
             || def.has_move()
             || def.death_duration().is_some()
-            || layers.iter().any(VisualLayer::has_move);
+            || layers
+                .iter()
+                .any(|layer| layer.has_move() || layer.state.exit_ability.is_some());
         let handle = entity.handle;
         let xy = [entity.x, entity.y];
         let previous = track.then(|| self.observed.get(&handle).copied()).flatten();
@@ -394,16 +445,13 @@ impl Animation {
         let mut moving_since = None;
         let fire = shot.filter(|shot| shot.frame == now);
         let fired = fire.map(|shot| (shot.frame, shot.sequence));
-        let offset_fire_aim = fire
-            .filter(|shot| turret && shot.offset_launch.is_some())
-            .map(|shot| heading(shot.origin, shot.aim).unwrap_or(shot.facing));
-        let aim = offset_fire_aim
-            .or_else(|| self.aims.get(&handle).and_then(|&point| heading(xy, point)))
-            .or_else(|| {
-                fire.map(|shot| {
-                    heading(xy, self.target(shot.target).unwrap_or(shot.aim)).unwrap_or(shot.facing)
-                })
-            });
+        let snapshot_axis = entity.turret_facing.is_some();
+        // Sample the physical axis first. A purely visual mount uses the
+        // committed shot on its firing frame, even if the order has moved on.
+        let aim = entity
+            .turret_facing
+            .or_else(|| fire.map(|shot| heading(shot.origin, shot.aim).unwrap_or(shot.facing)))
+            .or_else(|| self.aims.get(&handle).and_then(|&point| heading(xy, point)));
         let motion = self
             .vehicle_motion
             .sample(&entity, now, def.vehicle_motion, aim, fired);
@@ -426,56 +474,56 @@ impl Animation {
                     .or_else(|| continuous.map(|last| last.entity.facing))
                     .unwrap_or(logical_facing);
             }
-            if turret && let Some(turret) = offset_fire_aim.or(motion.turret) {
-                entity.turret_facing = Some(turret);
-            } else if turret && entity.turret_facing.is_none() {
-                let desired = self
-                    .aims
-                    .get(&handle)
-                    .and_then(|&point| heading(xy, point))
-                    .or_else(|| {
-                        shot.filter(|shot| now.saturating_sub(shot.frame) < AIM_TICKS)
-                            .and_then(|shot| {
-                                heading(xy, self.target(shot.target).unwrap_or(shot.aim))
-                            })
-                    })
-                    .or(move_heading)
-                    .unwrap_or(logical_facing);
-                let yaw = continuous
-                    .and_then(|old| old.entity.turret_facing)
-                    .unwrap_or(logical_facing);
-                entity.turret_facing = Some(turn(
-                    yaw,
-                    desired,
-                    continuous.map_or(1, |old| now - old.frame),
-                ));
+            if turret && entity.turret_facing.is_none() {
+                // An unpowered visual attachment has no independent simulation axis.
+                entity.turret_facing = aim.or(move_heading).or(Some(logical_facing));
             }
-            let hurt = continuous.and_then(|old| {
-                if old
-                    .entity
-                    .health
-                    .zip(entity.health)
-                    .is_some_and(|(before, after)| after.current < before.current)
-                {
-                    Some(now)
-                } else {
-                    old.hurt
-                }
-            });
-            let idle_since = continuous
-                .filter(|_| moving_since.is_none() && fired.is_none())
+            // Only transitions seen in consecutive authorized observations have
+            // a start frame. Reappearing in cover starts in the settled pose.
+            let prone = def
+                .prone_tag
+                .is_some_and(|tag| super::observe::has_tag(host, &entity, tag));
+            let stance = (
+                prone,
+                continuous.and_then(|old| {
+                    if old.stance.0 != prone {
+                        Some(now)
+                    } else {
+                        old.stance.1
+                    }
+                }),
+            );
+            let mut idle_since = continuous
+                .filter(|old| moving_since.is_none() && fired.is_none() && old.stance.0 == prone)
                 .map_or(now, |old| old.idle_since);
+            let mut cheering = false;
             if let Some(seq) = &def.infantry
                 && def.action_tags.is_empty()
             {
                 reaction = super::infantry::reaction(
                     seq,
                     now,
-                    hurt,
+                    stance,
                     idle_since,
                     moving_since,
                     shot.map(|s| s.frame),
                 );
+                if !prone
+                    && moving_since.is_none()
+                    && !self.aims.contains_key(&handle)
+                    && reaction.is_none_or(|pose| {
+                        matches!(pose, VisualPose::Action { action: 9 | 10, .. })
+                    })
+                    && shot.is_none_or(|s| {
+                        now.saturating_sub(s.frame)
+                            >= config.fire_duration(entity.template_id).unwrap_or_default()
+                    })
+                    && let Some(pose) = self.gestures.pose(seq, &entity, continuous, now, host)
+                {
+                    idle_since = now;
+                    cheering = true;
+                    reaction = Some(pose);
+                }
             }
             self.observed.insert(
                 handle,
@@ -483,7 +531,8 @@ impl Animation {
                     entity,
                     frame: now,
                     move_heading,
-                    hurt,
+                    stance,
+                    cheering,
                     idle_since,
                     moving_since,
                 },
@@ -499,7 +548,7 @@ impl Animation {
                 .then(|| adjacent.map(|old| old.entity.facing))
                 .flatten(),
             previous_turret_facing: adjacent
-                .filter(|_| offset_fire_aim.is_none())
+                .filter(|_| snapshot_axis || fire.is_none())
                 .and_then(|old| old.entity.turret_facing),
             firing_since: shot.map(|shot| shot.frame),
             moving_since,
@@ -507,20 +556,12 @@ impl Animation {
         }
     }
 
-    fn target(&self, target: Option<Handle>) -> Option<[i64; 2]> {
-        let handle = target?;
-        let index = self
-            .targets
-            .binary_search_by_key(&handle, |&(target, _)| target)
-            .ok()?;
-        Some(self.targets[index].1)
-    }
-
     /// Use the rendered muzzle direction for the newest shot. Queued earlier
     /// cues keep their committed origin and use their own captured aim.
     /// The committed projectile origin includes the chassis pivot and the burst side.
     pub fn muzzle(&self, config: &VisualConfig, cue: &Cue, now: u64) -> Option<Point> {
-        let CueKind::WeaponFired { source, .. } = cue.kind else {
+        let (CueKind::Assisted { source, .. } | CueKind::WeaponFired { source, .. }) = cue.kind
+        else {
             return None;
         };
         if let Some(shot) = self.shots.get(&source)
@@ -534,17 +575,30 @@ impl Animation {
     }
 
     pub fn muzzle_facing(&self, config: &VisualConfig, cue: &Cue, now: u64) -> Option<u16> {
-        let CueKind::WeaponFired {
+        let (CueKind::Assisted {
             source,
             source_template,
             source_pose,
+            ability,
+            destination: aim,
+            ..
+        }
+        | CueKind::WeaponFired {
+            source,
+            source_template,
+            source_pose,
+            ability,
             aim,
             ..
-        } = cue.kind
+        }) = cue.kind
         else {
             return None;
         };
-        if config.definition(source_template)?.infantry.is_some() {
+        // A directional strip and its offset must face the same target, even
+        // when the host has no independently turning visual layer.
+        if config.animations.directional_flash(ability)
+            || config.definition(source_template)?.infantry.is_some()
+        {
             return heading(
                 [source_pose.position.x, source_pose.position.y],
                 [aim.position.x, aim.position.y],
@@ -591,20 +645,31 @@ impl Animation {
             if !assets.has_template(entity.template_id) {
                 continue;
             }
-            let resolved = assets.resolve_frame(
-                config,
-                entity,
-                death.action.map_or(
-                    VisualPose::DeathByWarhead {
-                        elapsed_frames: now - death.frame,
-                        warhead: death.warhead,
+            let resolved = if let Some(index) = death.exit {
+                assets.resolve_layer(
+                    config,
+                    entity,
+                    index,
+                    VisualPose::Idle {
+                        elapsed_frames: death.duration - 1 - (now - death.frame),
                     },
-                    |action| VisualPose::Action {
-                        action,
-                        elapsed_frames: now - death.frame,
-                    },
-                ),
-            )?;
+                )?
+            } else {
+                assets.resolve_frame(
+                    config,
+                    entity,
+                    death.action.map_or(
+                        VisualPose::DeathByWarhead {
+                            elapsed_frames: now - death.frame,
+                            warhead: death.warhead,
+                        },
+                        |action| VisualPose::Action {
+                            action,
+                            elapsed_frames: now - death.frame,
+                        },
+                    ),
+                )?
+            };
             let _ = super::shadow::append(
                 scene,
                 entity,
@@ -630,7 +695,7 @@ impl Animation {
                 lighting: [1.0; 4],
                 primary: false,
                 pickable: false,
-                pick_through: false,
+                pick_through: death.exit.is_some(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             });
@@ -641,15 +706,15 @@ impl Animation {
 
 #[cfg(test)]
 mod tests {
-    use super::{turn, turn_by};
+    use super::turn_by;
 
     #[test]
     fn turning_across_zero_takes_the_short_arc_without_skipping_a_frame_limit() {
-        assert_eq!(turn(65_000, 500, 1), 500);
-        assert_eq!(turn(500, 65_000, 1), 65_000);
-        assert_eq!(turn(65_000, 8_000, 1), 3_560);
-        assert_eq!(turn(65_000, 8_000, 0), 65_000);
-        assert_eq!(turn(65_000, 8_000, u64::MAX), 8_000);
+        assert_eq!(turn_by(65_000, 500, 1, 4096), 500);
+        assert_eq!(turn_by(500, 65_000, 1, 4096), 65_000);
+        assert_eq!(turn_by(65_000, 8_000, 1, 4096), 3_560);
+        assert_eq!(turn_by(65_000, 8_000, 0, 4096), 65_000);
+        assert_eq!(turn_by(65_000, 8_000, u64::MAX, 4096), 8_000);
         assert_eq!(turn_by(65_000, 8_000, 1, 1_024), 488);
     }
 }

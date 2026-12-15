@@ -12,6 +12,7 @@ pub(crate) fn actor_inputs_available(
 ) -> bool {
     match condition {
         Condition::HasStatus(actor, _)
+        | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor)
         | Condition::HasTag { actor, .. }
         | Condition::TriggeredTimesGte(actor, ..) => available(actor),
@@ -22,9 +23,10 @@ pub(crate) fn actor_inputs_available(
                 ValueInput::Counter(actor, _) => available(actor),
                 ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|expr| {
                     expr.ops.iter().all(|op| match *op {
-                        ValueOp::Hp(actor) | ValueOp::MaxHp(actor) | ValueOp::Counter(actor, _) => {
-                            available(actor)
-                        }
+                        ValueOp::Contributors(actor)
+                        | ValueOp::Hp(actor)
+                        | ValueOp::MaxHp(actor)
+                        | ValueOp::Counter(actor, _) => available(actor),
                         ValueOp::Distance(a, b) => available(a) && available(b),
                         _ => true,
                     })

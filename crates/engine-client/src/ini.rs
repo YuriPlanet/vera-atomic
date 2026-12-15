@@ -160,6 +160,39 @@ pub(crate) fn number<T: std::str::FromStr>(
     }
 }
 
+impl crate::presentation::RemovalFilter {
+    pub(crate) fn parse(
+        fields: &mut Fields,
+        source: &str,
+        section: &str,
+        symbols: &engine_schema::Symbols,
+    ) -> Result<Self, IniError> {
+        let Some((line, names)) = fields.remove("IgnoreDestroyedBy") else {
+            return Ok(Self::default());
+        };
+        let mut ids = Vec::new();
+        for name in names.split(',').map(str::trim) {
+            let id = symbols.ability(name).ok_or_else(|| {
+                diagnostic(
+                    source,
+                    section,
+                    line,
+                    format!("unknown ability in IgnoreDestroyedBy: {name}"),
+                )
+            })?;
+            ids.push(id.0);
+        }
+        Self::from_ids(ids).ok_or_else(|| {
+            diagnostic(
+                source,
+                section,
+                line,
+                "duplicate ability in IgnoreDestroyedBy",
+            )
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

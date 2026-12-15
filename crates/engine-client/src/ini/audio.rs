@@ -11,7 +11,8 @@ use std::{collections::BTreeMap, ops::RangeInclusive};
 
 mod bindings;
 
-const MAX_SOUNDS: usize = 256;
+const MAX_SOUNDS: usize = 1024;
+const MAX_TRACKS: usize = 256;
 const MAX_SECTIONS: usize = 4096;
 
 struct Reader<'a> {
@@ -104,11 +105,19 @@ impl AudioConfig {
             let name = section.name.clone();
             let mut reader = Reader { source, section };
             if name == "Audio" {
+                config.removals = crate::presentation::RemovalFilter::parse(
+                    &mut reader.section.fields,
+                    source,
+                    &name,
+                    symbols,
+                )?;
                 startup_music = reader.section.fields.remove("StartupMusic");
                 config.spatial_range =
                     reader.number("SpatialRange", Some(config.spatial_range), 1..=1024)?;
                 config.pan_limit = reader.number("PanLimit", Some(config.pan_limit), 0..=99)?;
                 config.effect_limit = reader.number("Limit", Some(config.effect_limit), 1..=256)?;
+                config.sample_cache_mib =
+                    reader.number("SampleCacheMiB", Some(config.sample_cache_mib), 1..=128)?;
                 config.eva_queue = reader.number("EVAQueue", Some(config.eva_queue), 0..=64)?;
                 if let Some((line, name)) = reader.section.fields.remove("PowerCounter") {
                     config.power_counter = Some(
@@ -179,12 +188,19 @@ impl AudioConfig {
             let event = match kind {
                 "Select" => AudioEvent::Select,
                 "Move" => AudioEvent::Move,
+                "MoveLoop" => AudioEvent::MoveLoop,
+                "Ambient" => AudioEvent::Ambient,
                 "MoveStart" => AudioEvent::MoveStart,
                 "Attack" => AudioEvent::Attack,
                 "Building" => AudioEvent::Building,
                 "Ready" => AudioEvent::Ready,
                 "Funds" => AudioEvent::Funds,
                 "LowPower" => AudioEvent::LowPower,
+                "HarvesterUnderAttack" => AudioEvent::HarvesterUnderAttack,
+                "Cheer" => AudioEvent::Cheer,
+                "CreditUp" => AudioEvent::CreditUp,
+                "CreditDown" => AudioEvent::CreditDown,
+                "UnitLost" => AudioEvent::UnitLost,
                 "BaseUnderAttack" => AudioEvent::BaseUnderAttack,
                 "Cloak" => AudioEvent::Cloak,
                 "Decloak" => AudioEvent::Decloak,
@@ -199,10 +215,17 @@ impl AudioConfig {
                 ),
                 None => None,
             };
-            if event == AudioEvent::MoveStart && template.is_none() {
+            if matches!(
+                event,
+                AudioEvent::MoveStart | AudioEvent::MoveLoop | AudioEvent::Ambient
+            ) && template.is_none()
+            {
                 return Err(
                     reader.error(reader.section.line, "MoveStart requires an entity template")
                 );
+            }
+            if event == AudioEvent::Cheer && template.is_some() {
+                return Err(reader.error(reader.section.line, "Cheer is a house-wide event"));
             }
             if matches!(event, AudioEvent::Cloak | AudioEvent::Decloak) {
                 let template = template.ok_or_else(|| {
@@ -219,6 +242,16 @@ impl AudioConfig {
                 .get(&sound)
                 .copied()
                 .ok_or_else(|| reader.error(line, format!("unknown sound {sound}")))?;
+            let sound = &config.sounds[id as usize];
+            if matches!(event, AudioEvent::Ambient | AudioEvent::MoveLoop)
+                && (!matches!(sound.control, AudioControl::Loop(..))
+                    || sound.channel != AudioChannel::Effect)
+            {
+                return Err(reader.error(
+                    line,
+                    "continuous events require Control=loop and Channel=Effect",
+                ));
+            }
             if event == AudioEvent::MoveStart
                 && config.sounds[id as usize].channel != AudioChannel::Effect
             {
@@ -302,9 +335,50 @@ fn read_sound(reader: &mut Reader<'_>) -> Result<AudioSound, IniError> {
     let control = reader.choice(
         "Control",
         AudioControl::Random,
-        &[("random", AudioControl::Random), ("all", AudioControl::All)],
+        &[
+            ("random", AudioControl::Random),
+            ("all", AudioControl::All),
+            ("radio", AudioControl::Radio(0, 0)),
+            ("loop", AudioControl::Loop(0, 0)),
+        ],
     )?;
+    let control = if matches!(control, AudioControl::Loop(..) | AudioControl::Radio(..)) {
+        let min = if matches!(control, AudioControl::Loop(..)) {
+            0
+        } else {
+            1
+        };
+        let attack = reader.number("Attack", None, min..=62)?;
+        let decay = reader.number("Decay", None, min..=62)?;
+        if usize::from(attack + decay) >= names.len() {
+            return Err(reader.error(reader.section.line, "missing sustain variants"));
+        }
+        if matches!(control, AudioControl::Loop(..)) {
+            AudioControl::Loop(attack as u8, decay as u8)
+        } else {
+            AudioControl::Radio(attack as u8, decay as u8)
+        }
+    } else {
+        control
+    };
+    use crate::presentation::audio::{Policy, SourceMode};
+    let pan = reader.number("PanLimit", Some(101), 0..=100)?;
     Ok(AudioSound {
+        volume: reader.number("Volume", Some(100), 0..=100)?,
+        spatial: Policy {
+            mode: reader.choice(
+                "Source",
+                SourceMode::Screen,
+                &[
+                    ("Screen", SourceMode::Screen),
+                    ("Local", SourceMode::Local),
+                    ("Global", SourceMode::Global),
+                ],
+            )?,
+            range: reader.number("Range", Some(0), 0..=512)?,
+            min_volume: reader.number("MinVolume", Some(0), 0..=100)?,
+            pan: (pan != 101).then_some(pan),
+        },
         asset: names[0].clone(),
         variants: names,
         control,
@@ -337,6 +411,12 @@ fn read_sound(reader: &mut Reader<'_>) -> Result<AudioSound, IniError> {
 
 fn cue_key(name: &str, symbols: &Symbols) -> Option<AudioKey> {
     let (kind, subject) = name.split_once(':')?;
+    if kind == "Assist" {
+        return symbols.ability(subject).map(|id| AudioKey::Assist(id.0));
+    }
+    if kind == "Charge" {
+        return symbols.ability(subject).map(|id| AudioKey::Charge(id.0));
+    }
     if kind == "Weapon" {
         return symbols.ability(subject).map(|id| AudioKey::Weapon(id.0));
     }
@@ -451,6 +531,24 @@ mod tests {
         });
         assert!(tracker.observe(0, &frame, &config, |_, _| true).is_empty());
         assert!(tracker.observe(1, &frame, &config, |_, _| true).is_empty());
+    }
+
+    #[test]
+    fn authoring_capacity_is_independent_from_resident_memory_and_voice_limits() {
+        let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
+        let mut ini = String::from("[Audio]\nSampleCacheMiB=64\nLimit=3\n");
+        for i in 0..MAX_SOUNDS {
+            ini.push_str(&format!("[Sound:S{i}]\nSounds=clip\nDuration=1\n"));
+        }
+        let config = AudioConfig::compile("audio.ini", &ini, &symbols).unwrap();
+        assert_eq!(config.sounds.len(), MAX_SOUNDS);
+        assert_eq!((config.sample_cache_mib, config.effect_limit), (64, 3));
+        for invalid in ["0", "129", "-1"] {
+            let invalid = ini.replace("MiB=64", &format!("MiB={invalid}"));
+            assert!(AudioConfig::compile("audio.ini", &invalid, &symbols).is_err());
+        }
+        ini.push_str("[Sound:Beyond]\nSounds=clip\nDuration=1\n");
+        assert!(AudioConfig::compile("audio.ini", &ini, &symbols).is_err());
     }
 
     #[test]

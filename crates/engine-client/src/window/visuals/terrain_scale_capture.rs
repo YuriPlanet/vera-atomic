@@ -130,6 +130,7 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
                 frame: 0,
                 sequence: i as u32,
                 kind: CueKind::EntityDestroyed {
+                    ability: None,
                     entity: Handle(i as u64 + 100_000),
                     template,
                     pose: Some(Pose {
@@ -162,6 +163,61 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
         MARKS
     );
     let selected = BTreeSet::new();
+    if mixed {
+        let fx=VisualConfig::compile("scale-animations","[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Animation:Strip]\nImage=practice.shp\nPalette=practice.pal\nAnchor=5,5\nFrames=12\nTicksPerFrame=1\nLoopEnd=3\nLoopCount=5\n[AnimationBinding:Death]\nSubject=Unit\nTrigger=EntityDestroyed\nAnimList=Strip\n",&rules.rules,&rules.symbols).unwrap();
+        let mut animated = SceneVisuals::load(fx, &Practice, bounds(-64, 63)).unwrap();
+        let mut peak = 0;
+        for tick in 0..=10 {
+            let sample = packet(tick, &entities);
+            let mut batch = Vec::new();
+            if tick == 0 {
+                batch.clone_from(&cues);
+            }
+            let dropped = animated
+                .update_with_terrain(&sample, &batch, &[], Some(&index), None)
+                .unwrap();
+            assert_eq!(dropped, 0);
+            peak = peak.max(animated.sprites.instances.len());
+        }
+        assert_eq!(peak, COUNT + MARKS);
+        let mut base_pixels = None;
+        for (label, scene) in [("off", &baseline), ("on", &animated)] {
+            let geo = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &cached,
+                (&frame, &[], &scene.sprites),
+                &selected,
+                None,
+                &[],
+            );
+            let data = pollster::block_on(crate::gpu::profile_offscreen_cycle(
+                &camera, &cached, &geo, SAMPLES, false,
+            ))
+            .unwrap();
+            let mut times: Vec<_> = data
+                .frame_times
+                .iter()
+                .map(|t| t.as_secs_f64() * 1000.)
+                .collect();
+            times.sort_by(f64::total_cmp);
+            assert_eq!(data.sprite_counts.omitted, 0);
+            println!(
+                "strip={label} adapter={} peak={} drops={} draws={:?} p50_ms={:.3} p95_ms={:.3}",
+                data.adapter_name,
+                scene.sprites.instances.len(),
+                data.sprite_counts.omitted,
+                data.draw_calls,
+                times[29],
+                times[56]
+            );
+            if let Some(pixels) = base_pixels.take() {
+                assert_ne!(data.rgba, pixels);
+            } else {
+                base_pixels = Some(data.rgba);
+            }
+        }
+    }
     let a = geometry::build_with_sprites(
         &camera,
         &index,
@@ -329,6 +385,7 @@ fn retail_smudge_body_frames_draw_in_each_theater() {
                 frame: 0,
                 sequence: 0,
                 kind: CueKind::EntityDestroyed {
+                    ability: None,
                     entity: Handle(1),
                     template,
                     pose: Some(Pose {

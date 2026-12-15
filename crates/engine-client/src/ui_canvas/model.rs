@@ -76,6 +76,7 @@ pub struct Geometry {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImageMode {
+    Native,
     Image,
     TileX,
     /// Horizontal tiling ending before the right inset.
@@ -109,6 +110,7 @@ pub enum LabelMode {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
+    Unavailable,
     RequestAbility(NamedId<AbilityId>),
     SwitchPanel(String),
     ToggleOverlay(NodeId),
@@ -141,6 +143,7 @@ pub struct SlotGrid {
     pub pitch: [u32; 2],
     pub max_slots: u16,
     pub clock_overlay: Option<ImageSpec>,
+    pub disabled_overlay: Option<ImageSpec>,
     pub hold_badge: Option<ImageSpec>,
     pub row_chrome: Option<ImageSpec>,
 }
@@ -164,6 +167,7 @@ pub enum TextVAlign {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CounterText {
+    pub ticker: bool,
     pub value: TextValue,
     pub compare: Option<NamedId<CounterId>>,
     pub align: TextAlign,
@@ -203,6 +207,8 @@ pub struct CounterBar {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SegmentStyle {
+    pub flash_frame: u32,
+    pub flash_steps: u8,
     pub frames: [u32; 4],
     pub art_height: u32,
     pub scale_max: u32,
@@ -263,7 +269,7 @@ pub enum Widget {
     Container,
     Image(ImageSpec),
     Button(Button),
-    SlotGrid(SlotGrid),
+    SlotGrid(Box<SlotGrid>),
     CounterText(CounterText),
     CounterBar(CounterBar),
     Minimap(Minimap),

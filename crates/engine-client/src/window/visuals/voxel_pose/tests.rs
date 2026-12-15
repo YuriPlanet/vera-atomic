@@ -503,7 +503,7 @@ fn configured_tumbling_debris_settles_and_expires() {
     use engine_render_proto::{Cell, TerrainPacket};
     let c = engine_schema::compile_ini("rules", "[Entity:Tree]\n[Entity:Part]\n[Entity:Wreck]\n")
         .unwrap();
-    let text = "[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\nDebris.Count=1\nDebris.Ticks=45\nDebris.Speed=16\nDebris.Tumble=yes\nDebris.SettleTicks=40\nDebris.SettleVisual=Wreck\n[Visual:Part]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n[Visual:Wreck]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
+    let text = "[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\nDebris.Count=1\nDebris.Motion=Spin\nDebris.Tumble=yes\nDebris.SettleTicks=40\nDebris.SettleVisual=Wreck\n[FragmentMotion:Spin]\nSpread=Radial\nHorizontal=16\nVertical=19.84,35.84\nGravity=7.68\nTicks=45\n[Visual:Part]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n[Visual:Wreck]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
     let config = VisualConfig::compile("v", text, &c.rules, &c.symbols).unwrap();
     let cells: Vec<_> = (-8..=8)
         .flat_map(|x| {
@@ -549,6 +549,7 @@ fn configured_tumbling_debris_settles_and_expires() {
         frame: 1,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            ability: None,
             entity: Handle(11),
             template: c.symbols.template("Tree").unwrap().0,
             pose: Some(pose),
@@ -649,4 +650,54 @@ fn voxel_hva() -> Vec<u8> {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes
+}
+
+#[test]
+fn flight_tilt_uses_strict_speed_heading_wrap_and_contiguous_observations() {
+    let c = engine_schema::compile_ini("rules", "[Entity:Plane]\n").unwrap();
+    let id = c.symbols.template("Plane").unwrap().0;
+    let compile = |options: &str| {
+        VisualConfig::compile(
+            "visual",
+            &format!(
+                "[Visual:Plane]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nVoxelSlerp=yes\n{options}"
+            ),
+            &c.rules,
+            &c.symbols,
+        )
+    };
+    for bad in [
+        "FlightRoll=95",
+        "FlightPitch=1\nFlightTiltSpeed=NaN",
+        "FlightPitch=4\nVoxelVelocity=yes",
+    ] {
+        assert!(compile(bad).is_err());
+    }
+    let config = compile("FlightTiltSpeed=8\nFlightPitch=10\nFlightRoll=30").unwrap();
+    let mut tracker = VoxelTracker::default();
+    let mut unit = actor(1, id, 0, 0, 0, 0);
+    let mut step = |frame: u64, x: i64, facing: u16, layer: Layer| {
+        unit.x = x;
+        unit.facing = facing;
+        unit.layer = layer;
+        tracker.observe(
+            &config,
+            &RenderFramePacket {
+                frame,
+                entities: vec![unit],
+                ..Default::default()
+            },
+            &[],
+        );
+        let (_, pitch, roll) = tracker.orientation(unit.handle, 1.).unwrap();
+        (pitch, roll)
+    };
+    let d = 1_i64 << 29;
+    assert_eq!(step(1, 0, 64000, Layer::Air), (0, 0));
+    assert_eq!(step(2, d, 65000, Layer::Air), (0, 0));
+    let (pitch, roll) = step(3, 3 * d, 100, Layer::Air);
+    assert!(pitch > 0 && roll > 0);
+    assert_eq!(step(4, 5 * d, 65000, Layer::Air), (pitch, -roll));
+    assert_eq!(step(5, 7 * d, 0, Layer::Ground), (0, 0));
+    assert_eq!(step(7, 9 * d, 1000, Layer::Air), (0, 0));
 }

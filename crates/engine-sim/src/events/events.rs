@@ -66,7 +66,7 @@ impl Event {
 enum EffectOrigin {
     Event(EventId),
     Ability(AbilityId, SlotHandle),
-    Cast(CastId, u16),
+    Cast(CastId, u16, AbilityId),
 }
 
 type BucketResult<T = ()> = Result<T, (EffectOrigin, DiagnosticKind)>;
@@ -184,6 +184,9 @@ impl Sim {
                 _ => false,
             },
             Condition::Ref(id) => conditions::evaluate(self, event, id),
+            Condition::NavigationIdle(actor) => {
+                matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.navigation_idle(id))
+            }
             Condition::EntityAlive(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id))
             }
@@ -286,7 +289,7 @@ impl Sim {
                 kind: error.1,
             }),
             EffectOrigin::Ability(_, source) => self.reject_weapon_effect(source, error.1),
-            EffectOrigin::Cast(cast, stage) => {
+            EffectOrigin::Cast(cast, stage, _) => {
                 let reason = AbilityDiagnosticKind::EffectFailure(error.1);
                 self.reject_ability(reason);
                 if TRACE {

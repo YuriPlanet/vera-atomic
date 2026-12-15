@@ -10,8 +10,9 @@ impl Sim {
         entity: SlotHandle,
         template: TemplateId,
         offset: (i32, i32),
+        inherit: engine_schema::TransformInherit,
     ) -> Option<SpatialPose> {
-        let pose = self.transform_geometry_pose(entity, template, offset)?;
+        let pose = self.transform_geometry_pose(entity, template, offset, inherit)?;
         let mut leases = lease::LeaseTransaction::new(self, &[entity]);
         let house = self.owner_slot(entity)?;
         let placed = self.rules.templates()[template.0 as usize].blueprint;
@@ -33,6 +34,7 @@ impl Sim {
         entity: SlotHandle,
         template: TemplateId,
         offset: (i32, i32),
+        inherit: engine_schema::TransformInherit,
     ) -> Option<SpatialPose> {
         let mut pose = self.spatial_pose_slot(entity)?;
         if pose.layer != Layer::Ground
@@ -43,8 +45,15 @@ impl Sim {
                 .get(entity.slot)
                 .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Projectile)
             || self.topology_state(entity).parent.is_some()
-            || self.has_children(entity)
-            || self.rules.templates().get(template.0 as usize).is_none()
+            || !self.attachment_children(entity).is_empty()
+        {
+            return None;
+        }
+        let target = self.rules.templates().get(template.0 as usize)?;
+        let count = self.container_children(entity).len();
+        if count > 0
+            && (!inherit.contains(engine_schema::TransformInherit::CONTENTS)
+                || count > target.container_capacity? as usize)
         {
             return None;
         }
@@ -191,6 +200,22 @@ impl Sim {
             self.set_topology_state(entity, TopologyState::default());
         }
     }
+    /// Transfer the existing reverse index in place. Passengers remain suspended:
+    /// a host replacement is neither a boarding event nor a spatial transition.
+    pub(crate) fn adopt_passengers(&mut self, host: SlotHandle, mut index: TopologyChildren) {
+        for &passenger in &index.children {
+            let state = self
+                .entities
+                .topology
+                .get_mut(passenger.slot)
+                .expect("contained passenger");
+            debug_assert_eq!(state.parent, Some(Parent::Container(index.host)));
+            state.parent = Some(Parent::Container(host));
+        }
+        index.host = host;
+        self.entities.container_children.insert(host.slot, index);
+    }
+
     pub(crate) fn container_children(&self, host: SlotHandle) -> &[SlotHandle] {
         self.entities
             .container_children
@@ -278,6 +303,11 @@ impl Sim {
     fn activate_plan(&mut self, entity: SlotHandle, position: Position) {
         let i = entity.slot as usize;
         self.set_topology_state(entity, TopologyState::default());
+        if self.rules.templates()[self.entities.templates[i].0 as usize]
+            .production_requires_placement
+        {
+            self.auto_production.wake_local(entity);
+        }
         self.fog_sight(
             self.entities.owners[i],
             self.entities.templates[i],
@@ -296,6 +326,7 @@ impl Sim {
             let entity = op.entity();
             match op {
                 TopologyOp::Enter { host, .. } => {
+                    self.entities.network.disconnect(entity);
                     self.suspend_entity_operations(entity);
                     self.remove_spatial_membership(entity);
                     self.release_topology_occupancy(entity);
@@ -343,13 +374,7 @@ impl Sim {
                     let pose = pose.expect("prepared pose");
                     self.activate_plan(entity, pose.position);
                     self.occupy_cells(entity, pose.position, &cells, lease);
-                    if self.presentation.is_some() {
-                        self.record_presentation(crate::PresentationEvent::BlueprintPlaced {
-                            entity: self.registry.id(entity).expect("placed entity"),
-                            template: self.entities.templates[entity.slot as usize],
-                            pose,
-                        });
-                    }
+                    self.presentation_placed(entity, pose);
                 }
                 TopologyOp::PlaceAt { .. } => {
                     let pose = pose.expect("prepared pose");
@@ -360,13 +385,7 @@ impl Sim {
                     if moved {
                         self.presentation_teleport(entity);
                     }
-                    if self.presentation.is_some() {
-                        self.record_presentation(crate::PresentationEvent::BlueprintPlaced {
-                            entity: self.registry.id(entity).expect("placed entity"),
-                            template: self.entities.templates[entity.slot as usize],
-                            pose,
-                        });
-                    }
+                    self.presentation_placed(entity, pose);
                 }
             }
         }

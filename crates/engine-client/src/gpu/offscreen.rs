@@ -82,12 +82,7 @@ pub async fn render_offscreen(
         1,
         false,
         1.0,
-        ProfileStyle {
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            alternate_fog: None,
-            cycle: None,
-            cycle_step: false,
-        },
+        ProfileStyle::STANDARD,
     )
     .await?
     .rgba)
@@ -108,10 +103,8 @@ pub(crate) async fn render_offscreen_cycle(
         false,
         1.0,
         ProfileStyle {
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            alternate_fog: None,
             cycle,
-            cycle_step: false,
+            ..ProfileStyle::STANDARD
         },
     )
     .await?
@@ -127,9 +120,6 @@ pub async fn profile_offscreen(
     geometry: &Geometry<'_>,
     samples: usize,
 ) -> Result<OffscreenProfile, Box<dyn Error>> {
-    if !(1..=10_000).contains(&samples) {
-        return Err("offscreen samples must be in 1..=10000".into());
-    }
     render_profile(
         camera,
         terrain,
@@ -137,12 +127,7 @@ pub async fn profile_offscreen(
         samples,
         true,
         1.0,
-        ProfileStyle {
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            alternate_fog: None,
-            cycle: None,
-            cycle_step: false,
-        },
+        ProfileStyle::STANDARD,
     )
     .await
 }
@@ -155,9 +140,6 @@ pub(crate) async fn profile_offscreen_cycle(
     samples: usize,
     enabled: bool,
 ) -> Result<OffscreenProfile, Box<dyn Error>> {
-    if !(1..=10_000).contains(&samples) {
-        return Err("offscreen samples must be in 1..=10000".into());
-    }
     render_profile(
         camera,
         terrain,
@@ -166,10 +148,9 @@ pub(crate) async fn profile_offscreen_cycle(
         true,
         1.0,
         ProfileStyle {
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            alternate_fog: None,
             cycle: enabled.then_some((240, 246, 0)),
             cycle_step: enabled,
+            ..ProfileStyle::STANDARD
         },
     )
     .await
@@ -184,8 +165,8 @@ pub(crate) async fn profile_offscreen_fog_changes(
     alternate: &crate::geometry::FogRender,
     samples: usize,
 ) -> Result<OffscreenProfile, Box<dyn Error>> {
-    if !(1..=10_000).contains(&samples) || geometry.fog.is_none() {
-        return Err("fog profiling requires a fog view and 1..=10000 samples".into());
+    if geometry.fog.is_none() {
+        return Err("fog profiling requires a fog view".into());
     }
     render_profile(
         camera,
@@ -195,44 +176,36 @@ pub(crate) async fn profile_offscreen_fog_changes(
         true,
         1.0,
         ProfileStyle {
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             alternate_fog: Some(alternate),
-            cycle: None,
-            cycle_step: false,
+            ..ProfileStyle::STANDARD
         },
     )
     .await
 }
 
 struct ProfileStyle<'a> {
+    #[cfg(test)]
+    context: Option<&'a Context>,
     format: wgpu::TextureFormat,
     alternate_fog: Option<&'a crate::geometry::FogRender>,
     cycle: Option<(u8, u8, u32)>,
     cycle_step: bool,
 }
 
-async fn render_profile(
-    camera: &Camera,
-    terrain: &StaticGeometry,
-    geometry: &Geometry<'_>,
-    samples: usize,
-    warm: bool,
-    clear_alpha: f64,
-    style: ProfileStyle<'_>,
-) -> Result<OffscreenProfile, Box<dyn Error>> {
-    let format = style.format;
-    let [width, height] = camera.size;
-    if !width.is_finite()
-        || !height.is_finite()
-        || !(1.0..=4096.0).contains(&width)
-        || !(1.0..=4096.0).contains(&height)
-        || width.fract() != 0.0
-        || height.fract() != 0.0
-    {
-        return Err("offscreen camera must have an integral size from 1 to 4096".into());
-    }
-    let width = width as u32;
-    let height = height as u32;
+impl ProfileStyle<'_> {
+    const STANDARD: Self = Self {
+        #[cfg(test)]
+        context: None,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        alternate_fog: None,
+        cycle: None,
+        cycle_step: false,
+    };
+}
+
+type Context = (wgpu::AdapterInfo, wgpu::Device, wgpu::Queue);
+
+async fn request_context() -> Result<Context, Box<dyn Error>> {
     let instance = wgpu::Instance::default();
     #[cfg(test)]
     let adapter = if std::env::var_os("VERA_M54_GPU_PROFILE").is_some()
@@ -252,9 +225,43 @@ async fn render_profile(
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor::default())
         .await?;
+    Ok((adapter_info, device, queue))
+}
+
+async fn render_profile(
+    camera: &Camera,
+    terrain: &StaticGeometry,
+    geometry: &Geometry<'_>,
+    samples: usize,
+    warm: bool,
+    clear_alpha: f64,
+    style: ProfileStyle<'_>,
+) -> Result<OffscreenProfile, Box<dyn Error>> {
+    if !(1..=10_000).contains(&samples) {
+        return Err("offscreen samples must be in 1..=10000".into());
+    }
+    let format = style.format;
+    let [width, height] = camera.size;
+    if !width.is_finite()
+        || !height.is_finite()
+        || !(1.0..=4096.0).contains(&width)
+        || !(1.0..=4096.0).contains(&height)
+        || width.fract() != 0.0
+        || height.fract() != 0.0
+    {
+        return Err("offscreen camera must have an integral size from 1 to 4096".into());
+    }
+    let width = width as u32;
+    let height = height as u32;
+    #[cfg(test)]
+    let (adapter_info, device, queue) = match style.context {
+        Some(c) => c.clone(),
+        None => request_context().await?,
+    };
+    #[cfg(not(test))]
+    let (adapter_info, device, queue) = request_context().await?;
     let (camera_buffer, camera_layout, camera_bind_group) = camera_bindings(&device);
     let mut fog = fog::FogGpu::new(&device, &queue, format);
-    fog.update(&device, &queue, geometry.fog.as_ref())?;
     let pipeline = colored_pipeline(
         &device,
         &camera_layout,
@@ -320,8 +327,6 @@ async fn render_profile(
     }
     let terrain_fog_buffer = fog_coordinate_buffer(&device, terrain);
     let mut sprites = sprite::Sprites::new(&device, &camera_layout, &fog.layout, format);
-    sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
-    sprites.prepare_overlays(&device, &queue, &geometry.textures)?;
     let static_data = if textured.is_some() {
         &[][..]
     } else {
@@ -348,7 +353,6 @@ async fn render_profile(
         geometry.depth_range[0] - 1.0,
         1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
     ];
-    queue.write_buffer(&camera_buffer, 0, bytemuck::cast_slice(&uniform));
     let size = wgpu::Extent3d {
         width,
         height,
@@ -429,7 +433,7 @@ async fn render_profile(
             mark = Some(Instant::now());
         }
         sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
-        sprites.prepare_overlays(&device, &queue, &geometry.textures)?;
+        sprites.prepare_overlays(&device, &queue, geometry)?;
         #[cfg(test)]
         if let Some(start) = mark {
             segment.sprite_prepare = start.elapsed();
@@ -611,6 +615,52 @@ fn vertex_buffer(device: &wgpu::Device, data: &[u8], label: &str) -> wgpu::Buffe
             contents: data,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         })
+    }
+}
+
+// One test owns the device, never the scene, materials, targets or readback.
+#[cfg(test)]
+pub(crate) struct TestRenderer(Context);
+
+#[cfg(test)]
+impl TestRenderer {
+    pub(crate) fn new() -> Self {
+        Self(pollster::block_on(request_context()).unwrap())
+    }
+    pub(crate) fn render(
+        &self,
+        camera: &Camera,
+        terrain: &StaticGeometry,
+        geometry: &Geometry,
+    ) -> Vec<u8> {
+        let style = ProfileStyle {
+            context: Some(&self.0),
+            ..ProfileStyle::STANDARD
+        };
+        pollster::block_on(render_profile(
+            camera, terrain, geometry, 1, false, 1., style,
+        ))
+        .unwrap()
+        .rgba
+    }
+    pub(crate) fn sprites(
+        &self,
+        camera: &Camera,
+        index: &crate::terrain::TerrainIndex,
+        terrain: &StaticGeometry,
+        sprites: &crate::sprite::SpriteScene,
+    ) -> Vec<u8> {
+        let frame = engine_render_proto::RenderFramePacket::default();
+        let geometry = crate::geometry::build_with_sprites(
+            camera,
+            index,
+            terrain,
+            (&frame, &[], sprites),
+            &Default::default(),
+            None,
+            &[],
+        );
+        self.render(camera, terrain, &geometry)
     }
 }
 

@@ -22,22 +22,27 @@ fn vehicle_motion_ini_is_opt_in_bounded_and_primary_voxel_only() {
             .vehicle_motion
             .is_none()
     );
-    let configured = compile(&format!("{base}HullRockScale=0.5\nHullRockDamping=0\nTurretReturnDelayFrames=12\nTurretReturnRate=2048\n")).unwrap();
+    let surface = compile(&format!("{base}GroundSampleRadius=0.25\n")).unwrap();
+    assert_eq!(
+        surface
+            .definition(template)
+            .unwrap()
+            .vehicle_motion
+            .unwrap()
+            .ground_sample_radius,
+        1 << 30
+    );
+    let configured = compile(&format!("{base}HullRockScale=0.5\nHullRockDamping=0\n")).unwrap();
     let motion = configured
         .definition(template)
         .unwrap()
         .vehicle_motion
         .unwrap();
-    assert_eq!(
-        (
-            motion.rock_scale,
-            motion.rock_damping,
-            motion.return_delay,
-            motion.return_rate
-        ),
-        (0.5, 0.0, 12, 2048)
-    );
+    assert_eq!((motion.rock_scale, motion.rock_damping), (0.5, 0.0));
     for invalid in [
+        "GroundSampleRadius=0.51",
+        "GroundSampleRadius=NaN",
+        "GroundSampleRadius=-1",
         "HullRockScale=-0.1",
         "HullRockScale=NaN",
         "HullRockDamping=1.1",
@@ -366,6 +371,7 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         pose: None,
     };
     let death = CueKind::EntityDestroyed {
+        ability: None,
         template,
         entity,
         pose: None,

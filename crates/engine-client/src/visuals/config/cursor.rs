@@ -42,7 +42,7 @@ macro_rules! cursor_states {
 cursor_states! {
     Default, Select, Move, NoMove, Attack, ForceAttack, AttackMove, Guard, Deploy, NoDeploy,
     Enter, Capture, Repair, NoRepair, Sell, NoSell, Gather, Rally,
-    ScrollN, ScrollNE, ScrollE, ScrollSE, ScrollS, ScrollSW, ScrollW, ScrollNW,
+    ScrollN, ScrollNE, ScrollE, ScrollSE, ScrollS, ScrollSW, ScrollW, ScrollNW,BlockedN,BlockedNE,BlockedE,BlockedSE,BlockedS,BlockedSW,BlockedW,BlockedNW,MiniDefault,MiniMove,MiniAttack,MiniGuard,MiniEnter,MiniBlocked,AttackFar,FogMove,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

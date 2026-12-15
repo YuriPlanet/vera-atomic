@@ -1,0 +1,126 @@
+Kind,ID,Access,Scope,Declaration
+Building,AMRADR,基础可用,美国四机位与雷达，伞兵待 M10,production declared
+Building,ATESLA,基础可用,28 帧蓄能与最多八路协作,production declared
+Building,GAAIRC,基础可用,非美国盟军四机位与雷达,production declared
+Building,GACSPH,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,GADEPT,前置可用,基地车重造前置，车辆维修待接,production declared
+Building,GAFWLL,基础可用,连接墙体与损毁,production declared
+Building,GAGAP,基础可用,周期重盖探索，持续遮蔽待 M10,production declared
+Building,GAOREP,待开放,精炼增益待 M10，满足基础条件只读预览,preview only
+Building,GAPILE,基础可用,步兵训练，兵种未齐,production declared
+Building,GAPILL,基础可用,地面防御,production declared
+Building,GAPOWR,基础可用,基础供电与受损出力,production declared
+Building,GAREFN,基础可用,附赠矿车、交矿,production declared
+Building,GAROBO,基础可用,遥控载具供电及设施前置,production declared
+Building,GASPYSAT,待开放,全图揭幕待 M10，满足基础条件只读预览,preview only
+Building,GATECH,前置可用,高级建筑前置，科技线未齐,production declared
+Building,GAWALL,基础可用,阻挡，连接与破坏另验,production declared
+Building,GAWEAP,基础可用,车辆训练与完工后放行，车型未齐,production declared
+Building,GAWEAT,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,GAYARD,待开放,水域落位与出港待 M9，满足基础条件只读预览,preview only
+Building,GTGCAN,基础可用,法国专属，最低距离与区域效果,production declared
+Building,NABNKR,待开放,步兵驻防待 M10，满足基础条件只读预览,preview only
+Building,NACLON,待开放,克隆待 M10，满足基础条件只读预览,preview only
+Building,NADEPT,前置可用,基地车重造前置，车辆维修待接,production declared
+Building,NAFLAK,基础可用,基础防空与供电,production declared
+Building,NAHAND,基础可用,步兵训练，兵种未齐,production declared
+Building,NAINDP,待开放,工业折扣待 M10，满足基础条件只读预览,preview only
+Building,NAIRON,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,NALASR,基础可用,地面防御,production declared
+Building,NAMISL,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,NANRCT,基础可用,发电，摧毁爆炸待接,production declared
+Building,NAPOWR,基础可用,基础供电与受损出力,production declared
+Building,NAPSIS,基础可用,尤里可建，雷达和范围圈，意图探测待 M10,production declared
+Building,NARADR,基础可用,供电雷达,production declared
+Building,NAREFN,基础可用,附赠矿车、交矿,production declared
+Building,NASAM,基础可用,地面设施防空与供电,production declared
+Building,NATBNK,待开放,载具进驻待 M10，满足基础条件只读预览,preview only
+Building,NATECH,前置可用,高级建筑前置，科技线未齐,production declared
+Building,NAWALL,基础可用,阻挡，连接与破坏另验,production declared
+Building,NAWEAP,基础可用,车辆训练与完工后放行，车型未齐,production declared
+Building,NAYARD,待开放,水域落位与出港待 M9，满足基础条件只读预览,preview only
+Building,TESLA,基础可用,28 帧蓄能与有电和缺电两档协作,production declared
+Building,YABRCK,基础可用,尤里兵营与步兵出口,production declared
+Building,YAGGUN,基础可用,地空防御，持续加速待 M10,production declared
+Building,YAGNTC,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,YAGRND,前置可用,重造基地车的前置，回收待 M10,production declared
+Building,YAPOWR,基础可用,供电、维修和变卖，驻军增压待 M10,production declared
+Building,YAPPET,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,YAPSYT,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
+Building,YAREFN,基础可用,五名独立矿工、装卸与迁矿,production declared
+Building,YATECH,前置可用,高级设计前置,production declared
+Building,YAWEAP,基础可用,载具生产与完工放行,production declared
+Building,YAYARD,待开放,水域落位与出港待 M9，满足基础条件只读预览,preview only
+Infantry,ADOG,基础可用,人员近战，侦测伪装待 M10,production declared
+Infantry,BORIS,基础可用,单人上限，呼叫支援待 M10,production declared
+Infantry,BRUTE,基础可用,对人员和载具区分近战,production declared
+Infantry,CCOMAND,待开放,偷科技待 M10，满足基础条件只读预览,preview only
+Infantry,CIVAN,待开放,偷科技待 M10，满足基础条件只读预览,preview only
+Infantry,CLEG,待开放,时空抹除待 M10，满足基础条件只读预览,preview only
+Infantry,DESO,基础可用,伊拉克专属，区域部署待 M10,production declared
+Infantry,DOG,基础可用,人员近战，侦测伪装待 M10,production declared
+Infantry,E1,基础可用,地面步兵，受击伏地，欢呼未接,production declared
+Infantry,E2,基础可用,地面步兵，受击伏地，欢呼未接,production declared
+Infantry,ENGINEER,基础可用,按国家训练，可维修与占领,production declared
+Infantry,FLAKT,基础可用,地空独立攻击,production declared
+Infantry,GGI,基础可用,部署近防与空地攻击，保留经验,production declared
+Infantry,GHOST,基础可用,常规攻击，游泳与爆破待后续,production declared
+Infantry,INIT,基础可用,步兵与常规攻击,production declared
+Infantry,IVAN,待开放,定时附着待 M10，满足基础条件只读预览,preview only
+Infantry,JUMPJET,基础可用,升空、移动及空地攻击,production declared
+Infantry,PTROOP,待开放,偷科技待 M10，满足基础条件只读预览,preview only
+Infantry,SENGINEER,基础可用,按国家训练，可维修与占领,production declared
+Infantry,SHK,基础可用,常规电弧与邻近同主设施充能,production declared
+Infantry,SNIPE,基础可用,英国专属，远程射击,production declared
+Infantry,SPY,待开放,间谍渗透待 M10，满足基础条件只读预览,preview only
+Infantry,TANY,基础可用,单人上限，游泳与爆破待后续,production declared
+Infantry,TERROR,基础可用,古巴专属，单次死亡效果,production declared
+Infantry,VIRUS,基础可用,常规攻击，毒云待 M10,production declared
+Infantry,YADOG,基础可用,尤里持有盟军兵营，侦测伪装待 M10,production declared
+Infantry,YDOG,基础可用,尤里持有苏军兵营，侦测伪装待 M10,production declared
+Infantry,YENGINEER,基础可用,按国家训练，可维修与占领,production declared
+Infantry,YURI,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
+Infantry,YURIPR,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
+Vehicle,AEGIS,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,AMCV,基础可用,展开、收起，重造要求维修厂,production declared
+Vehicle,APOC,基础可用,地空攻击，自愈待后续,production declared
+Vehicle,BFRT,基础可用,运输与基础攻击，乘员开火待 M10,production declared
+Vehicle,BSUB,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,CAOS,待开放,混乱状态待 M10，满足基础条件只读预览,preview only
+Vehicle,CARRIER,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,CMIN,基础可用,混仓、交矿，泊位姿态待 M9,production declared
+Vehicle,DEST,待开放,海军产线待 M9，满足基础条件只读预览,preview only
+Vehicle,DISK,基础可用,空中移动和攻击，吸能待 M10,production declared
+Vehicle,DLPH,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,DRED,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,DRON,待开放,寄生待 M10，满足基础条件只读预览,preview only
+Vehicle,DTRUCK,基础可用,利比亚专属，单次死亡效果，持续污染待 M10,production declared
+Vehicle,FV,基础可用,基础武装，乘员换装未接,production declared
+Vehicle,HARV,基础可用,混仓、交矿，泊位姿态待 M9,production declared
+Vehicle,HTK,基础可用,对地与防空，运输未接,production declared
+Vehicle,HTNK,基础可用,基础攻击，独立转向轴待接,production declared
+Vehicle,HYD,待开放,海军产线待 M9，满足基础条件只读预览,preview only
+Vehicle,LCRF,待开放,海军产线待 M9，满足基础条件只读预览,preview only
+Vehicle,LTNK,基础可用,基础装甲载具,production declared
+Vehicle,MGTK,基础可用,常规攻击，伪装待 M10,production declared
+Vehicle,MIND,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
+Vehicle,MTNK,基础可用,基础攻击，独立转向轴待接,production declared
+Vehicle,PCV,基础可用,展开与收车，需重工和回收站重造,production declared
+Vehicle,ROBO,基础可用,控制中心断电停机，水陆移动待 M9,production declared
+Vehicle,SAPC,待开放,海军产线待 M9，满足基础条件只读预览,preview only
+Vehicle,SCHP,基础可用,空中移动与攻击，部署待 M10,production declared
+Vehicle,SHAD,基础可用,空运与基础攻击，空投待后续,production declared
+Vehicle,SMCV,基础可用,展开、收起，重造要求维修厂,production declared
+Vehicle,SMIN,基础可用,携员迁移及矿场部署,production declared
+Vehicle,SQD,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,SREF,基础可用,光束直击，折射待 M10,production declared
+Vehicle,SUB,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,TELE,待开放,磁力抬升待 M10，满足基础条件只读预览,preview only
+Vehicle,TNKD,基础可用,德国专属，反装甲载具,production declared
+Vehicle,TTNK,基础可用,苏俄专属，常规电弧攻击,production declared
+Vehicle,V3,待开放,独立子弹体与再装填待 M10，满足基础条件只读预览,preview only
+Vehicle,YHVR,待开放,海军产线待 M9，满足基础条件只读预览,preview only
+Vehicle,YTNK,基础可用,地空攻击，持续加速待 M10,production declared
+Vehicle,ZEP,基础可用,空中移动与对地，紧急加速待 M10,production declared
+Aircraft,BEAG,基础可用,国家互斥、出击、补给,production declared
+Aircraft,ORCA,基础可用,国家互斥、出击、补给,production declared

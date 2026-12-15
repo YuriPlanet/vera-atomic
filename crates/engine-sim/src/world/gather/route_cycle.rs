@@ -8,6 +8,7 @@ use crate::{CellCoord, EntityId, HouseId, MAX_ENTITIES, Sim, SlotHandle, SlotTar
 use engine_schema::TileResourceId;
 
 mod entity;
+mod observation;
 mod search;
 
 const TASKS_PER_FRAME: usize = 256;
@@ -58,48 +59,6 @@ impl Sim {
         for &entity in entities {
             self.gather.remove(entity);
         }
-    }
-    pub fn gather_resource(&self, entity: EntityId) -> Option<TileResourceId> {
-        let handle = self.registry.get(entity)?;
-        self.gather
-            .tasks
-            .get(handle.slot as usize)?
-            .as_ref()
-            .filter(|t| t.owner == handle)
-            .and_then(|t| match t.source {
-                TaskSource::Resource(resource) => Some(resource),
-                TaskSource::Entity => None,
-            })
-    }
-    /// Current depot of a returning route and whether its mover has reached the dock.
-    pub fn route_delivery(&self, entity: EntityId) -> Option<(EntityId, bool)> {
-        let actor = self.registry.get(entity)?;
-        let task = self.gather.tasks.get(actor.slot as usize)?.as_ref()?;
-        if task.owner != actor || !task.returning {
-            return None;
-        }
-        let depot = task.depot?;
-        if self.owner_slot(depot) != Some(task.house) {
-            return None;
-        }
-        Some((
-            self.registry.id(depot)?,
-            self.position(entity)?.cell_floor() == task.destination?,
-        ))
-    }
-    /// Elapsed contact time at a validated destination, for visible delivery art.
-    pub fn route_service_ticks(&self, entity: EntityId) -> Option<u64> {
-        let (_, true) = self.route_delivery(entity)? else {
-            return None;
-        };
-        let actor = self.registry.get(entity)?;
-        Some(
-            self.frame.saturating_sub(
-                self.gather.tasks[actor.slot as usize]
-                    .as_ref()?
-                    .service_since?,
-            ),
-        )
     }
     pub(crate) fn scheduled_pickup(&self, actor: SlotHandle, resource: TileResourceId) -> bool {
         self.template_slot(actor)
@@ -311,17 +270,31 @@ impl Sim {
                 continue;
             };
             let counter_def = &self.rules.counters()[counter.0 as usize];
-            let has_any = cycle.counters.iter().any(|&id| {
-                self.counter_slot(SlotTarget::Entity(task.owner), id)
-                    .is_some_and(|v| v > self.rules.counters()[id.0 as usize].min)
-            });
+            let has_any = self.route_carries_load(task.owner, &cycle.counters);
             let period = cycle.period;
-            let depot_filter = cycle.depot_filter;
+            let depot_filter = Some(cycle.depot.filter);
             let filter_work = depot_filter
                 .and_then(|id| gather.filter_costs.get(id.0 as usize))
                 .copied()
                 .unwrap_or(0);
             let signal = cycle.signal;
+            let sortie = cycle.depot.sortie_radius;
+            let mut recalled = false;
+            if sortie.is_some() {
+                let Some(source) = cycle
+                    .depot
+                    .link
+                    .and_then(|id| self.active_link_source(task.owner, id))
+                    .filter(|source| self.owner_slot(*source) == Some(task.house))
+                else {
+                    // An orphaned assignment never silently becomes a free harvester.
+                    continue;
+                };
+                recalled = cycle
+                    .depot
+                    .recall_tag
+                    .is_some_and(|id| self.has_tag_slot(SlotTarget::Entity(source), id));
+            }
             let full = value >= counter_def.max
                 || self
                     .route_cargo_space(SlotTarget::Entity(task.owner), counter, None, 1, |_| None)
@@ -332,7 +305,9 @@ impl Sim {
                     .amount(cell, resource)
                     .is_none_or(|n| n <= 0)
             });
-            if !task.returning && (full || (mined_out && has_any && cycle.continue_radius == 0)) {
+            if !task.returning
+                && (recalled || full || (mined_out && has_any && cycle.continue_radius == 0))
+            {
                 task.service_since = None;
                 task.returning = true;
                 task.destination = None;
@@ -359,8 +334,9 @@ impl Sim {
             // when a legal filter consumes its complete atomic allowance.
             let mut work = budget.min(WORK_PER_TASK.max(filter_work.saturating_add(2)));
             let before = work;
+            let carrying_or_recalled = has_any || sortie.is_some();
             let at_destination = task.returning
-                && has_any
+                && carrying_or_recalled
                 && task.destination == Some(current)
                 && task.depot.is_some_and(|depot| {
                     self.spatial_pose_slot(depot)
@@ -368,7 +344,7 @@ impl Sim {
                         && self.template_slot(depot) == task.depot_template
                 });
             let depot_valid = if task.returning
-                && has_any
+                && carrying_or_recalled
                 && (!at_destination || cycle.unload_ticks > 0)
             {
                 if let Some(depot) = task.depot {
@@ -389,7 +365,7 @@ impl Sim {
                 false
             };
             if task.returning {
-                if !has_any {
+                if !carrying_or_recalled {
                     task.service_since = None;
                     task.returning = false;
                     task.issued = None;
@@ -525,8 +501,9 @@ impl Sim {
                     replan = true;
                 }
                 if task.mine.is_none() {
-                    let radius =
-                        (has_any && cycle.continue_radius != 0).then_some(cycle.continue_radius);
+                    let radius = (has_any && cycle.continue_radius != 0)
+                        .then_some(cycle.continue_radius)
+                        .or(sortie);
                     let alternatives = if cycle.mix_resources {
                         resources.as_slice()
                     } else {

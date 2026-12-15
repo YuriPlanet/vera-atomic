@@ -70,9 +70,15 @@ DashLength=5
 GapLength=3
 ";
 
+mod feedback;
+
 fn fixture() -> (SessionHost, SceneVisuals, Camera) {
-    let rules = compile_ini("r", RULES).unwrap();
-    let config = VisualConfig::compile("v", VISUAL, &rules.rules, &rules.symbols).unwrap();
+    fixture_with(RULES, VISUAL)
+}
+
+fn fixture_with(rules: &str, visual: &str) -> (SessionHost, SceneVisuals, Camera) {
+    let rules = compile_ini("r", rules).unwrap();
+    let config = VisualConfig::compile("v", visual, &rules.rules, &rules.symbols).unwrap();
     let scene = SceneVisuals::load(config, &Practice, None).unwrap();
     let map = StaticMap::from_cells(
         (0..8)
@@ -207,7 +213,7 @@ fn badge_and_meter_follow_selection_fog_and_cloak() {
                 &scene.sprites,
                 (hidden, Some((&scene, &host))),
                 &[],
-                (selection, None),
+                (selection, None, None),
             );
             geometry.textures
         };
@@ -269,7 +275,7 @@ fn gpu_tactical_synthetic_pixels_and_rally_clip() {
         &scene.sprites,
         (&BTreeSet::new(), Some((&scene, &host))),
         &[],
-        (&selected, None),
+        (&selected, None, None),
     );
     append_rally_points(
         &mut geometry,
@@ -328,24 +334,26 @@ fn retail_tactical_cursor_and_status_sheet() {
     .unwrap();
     let keys = config.cursors.clips.keys().copied().collect::<Vec<_>>();
     let mut scene = SceneVisuals::load(config, &source, None).unwrap();
+    let height = (keys.len().div_ceil(6) + 1) as f32 * 96.;
+    let half = height * 0.5;
     let camera = Camera {
         center: [0.; 2],
-        size: [768., 480.],
+        size: [768., height],
         zoom: 1.,
     };
     let sprites = SpriteScene::default();
     let mut geo = Geometry::empty(&sprites);
     let now = std::time::Instant::now();
-    geo.set_world_clip([0., 0., 768., 480.]);
+    geo.set_world_clip([0., 0., 768., height]);
     // The retail empty Pip is black. Check against a non-black backdrop.
     geo.append_overlay(
         &[
-            [-384., -240.],
-            [384., -240.],
-            [-384., 240.],
-            [-384., 240.],
-            [384., -240.],
-            [384., 240.],
+            [-384., -half],
+            [384., -half],
+            [-384., half],
+            [-384., half],
+            [384., -half],
+            [384., half],
         ]
         .map(|position| crate::geometry::Vertex {
             position,
@@ -376,7 +384,7 @@ fn retail_tactical_cursor_and_status_sheet() {
     {
         let frame = scene.overlay_frame(art, index).unwrap().clone();
         let x = -60. + i as f32 * 80.;
-        let y = 180.;
+        let y = half - 48.;
         let (w, h) = (frame.width as f32, frame.height as f32);
         geo.append_texture(crate::geometry::OverlayTexture {
             frame,
@@ -390,6 +398,7 @@ fn retail_tactical_cursor_and_status_sheet() {
         let [l, t, r, b] = texture.rect;
         let [x, y] = camera.screen([l, t]);
         let [end, bottom] = camera.screen([r, b]);
+        assert!(x >= 0. && y >= 0. && end <= 768. && bottom <= height);
         assert!(
             (y as usize..bottom as usize).any(|row| (x as usize..end as usize).any(|col| {
                 let start = (row * 768 + col) * 4;
@@ -401,7 +410,7 @@ fn retail_tactical_cursor_and_status_sheet() {
     if let Some(path) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
         let file = std::fs::File::create(std::path::Path::new(&path).join("tactical-feedback.png"))
             .unwrap();
-        let mut encoder = png::Encoder::new(file, 768, 480);
+        let mut encoder = png::Encoder::new(file, 768, height as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder

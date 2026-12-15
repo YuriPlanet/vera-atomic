@@ -330,6 +330,28 @@ fn entity_queue_fallback_keeps_factory_identity_for_pause_and_resume() {
     sidebar
         .refresh(host, &host.snapshot(), &empty, viewport)
         .unwrap();
+    // A second order is unaffordable, but pausing the existing one remains legal.
+    let funds = host.symbols().counter("Funds").unwrap();
+    host.step(&[Command::AddCounter {
+        target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
+        counter: funds,
+        delta: -90,
+    }])
+    .unwrap();
+    sidebar
+        .refresh(host, &host.snapshot(), &empty, viewport)
+        .unwrap();
+    let point = button(&sidebar, "Build");
+    assert!(sidebar.click(point, host).is_none());
+    assert!(
+        sidebar
+            .layout
+            .as_ref()
+            .unwrap()
+            .tooltip(point)
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text{text,..} if text=="Insufficient funds"))
+    );
     let hold = sidebar.right_click(button(&sidebar, "Build")).unwrap();
     assert!(
         matches!(&hold, Command::SetOperationHold { operation: OperationId::EntityProduction { entity, .. }, held: true, .. } if *entity == caster)

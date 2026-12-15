@@ -13,7 +13,15 @@ const COMBAT_WORK_PER_FRAME: usize = 65_536;
 const COMBAT_WORK_PER_ENTITY: usize = 2_048;
 
 impl Sim {
-    pub(crate) fn presentation_combat_target(&self, entity: SlotHandle) -> Option<SlotHandle> {
+    /// A guard holding its post can take a passive action. Movement, a live
+    /// attack order or a target being pursued take precedence.
+    pub(crate) fn idle_at_post(&self, entity: SlotHandle) -> bool {
+        self.navigation_idle(entity)
+            && self.force_attack_target(entity).is_none()
+            && self.live_combat_target(entity).is_none()
+    }
+
+    pub(crate) fn live_combat_target(&self, entity: SlotHandle) -> Option<SlotHandle> {
         self.movement
             .units
             .get(entity.slot)?

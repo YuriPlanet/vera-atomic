@@ -72,7 +72,7 @@
    - `M5-P2`–`P4`、`M6-6b` 与 `M6-7a/b` **已交付**：多层可组合 `[StateTint:*]`、按致死弹头切换死亡动画（`DeathWarhead.*`）、建筑多格延时爆炸（`Footprint=yes`/`DelayStep`）、渐淡弹道/单位轨迹（`Trail.*`）、战术闪光与震屏（`Flash.*`/`ImpactShake`）、`Electric`/`Laser`/`Radiation` 光束、体素碎片、战术光标、军衔/载荷格、集结线及多曲目 BGM/声像/阵营 EVA。
    - **仍待按需补充**：GPU 管线 `Springy` 缩放 + 2D 剪切 + 振幅渐变 + 影子同步、开火挂载原点选择与持续 `Spin`。
 6. **面向 Mod 作者的高层 `@Preset` 成品库与独立编译前端（路线 A）**（`engine-schema` 展开层 + 独立前端，**零内核膨胀**）
-   - 结合 [路线图](../roadmap.md) 的 `M6-4` `yr-core` 基础真预设库与 `M6-8` 外部编译前端（`rulesmd`/`artmd`/`soundmd` → Atomic 包 / `.vrules`），沉淀 `DamageControl`、`Vampire`、`Revenge`、`GiftBox`、`AttackBeacon`、`StackExplode`、`AutoDestroy`、`BroadcastStatus`、`CrushLevel` 等开箱预设配方。
+   - 结合 [路线图](../roadmap.md) 的 `M6-4` `yr-core` 基础真预设库与 [M11-3 离线前端扩展](../roadmap.md#offline-migration)（`rulesmd`/`artmd`/`soundmd` → Atomic 包 / `.vrules`），沉淀 `DamageControl`、`Vampire`、`Revenge`、`GiftBox`、`AttackBeacon`、`StackExplode`、`AutoDestroy`、`BroadcastStatus`、`CrushLevel` 等开箱预设配方。
 
 ---
 
@@ -89,4 +89,4 @@
 
 1. **批次 A · 纯客户端操控与剩余扩展视效（零升版）**：`Tab` 切子组、全局/本地多面板与循环键、导航栈、槽位候选合并、施法预览与 Tooltip、`DisplayInfo` 浮标、GPU `Springy`（缩放/2D 剪切/振幅渐变/影子同步）与 `Spin` 等。
 2. **批次 B · `engine-sim` 元逻辑补强（单次集中升版）**：`Status` 叠层/来源追踪/复制、动态授技与改写冷却充能、`Eff_TransformEntity` 乘客继承、通用数值等级比较与武器覆写/禁武、`ForceAttack`/`Scatter`、`Retarget`/`Bounce`/发射者归属过滤与伤害上下文条件。
-3. **批次 C · 零内核膨胀 `@Preset` 成品配方库与路线 A 前端对接**：依托 `M6-4` `yr-core` 与 `M6-8` 独立编译前端，沉淀高频标准 `@Preset` 与纯 INI 配方回归。
+3. **批次 C · 零内核膨胀 `@Preset` 成品配方库与路线 A 前端对接**：依托 `M6-4` `yr-core` 与 [M11-3 离线前端扩展](../roadmap.md#offline-migration)，沉淀高频标准 `@Preset` 与纯 INI 配方回归。

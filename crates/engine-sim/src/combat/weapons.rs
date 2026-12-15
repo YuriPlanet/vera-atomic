@@ -1,6 +1,10 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
+mod axis;
+mod network;
+pub(crate) use axis::AxisState;
+pub(crate) use network::Network;
 mod collector;
 mod fire;
 mod gate;
@@ -60,6 +64,23 @@ struct FireIntent {
     automatic: bool,
 }
 
+impl FireIntent {
+    fn trigger(self) -> crate::operation_store::WeaponTrigger {
+        crate::operation_store::WeaponTrigger {
+            shooter: self.source,
+            target: self.target,
+            target_owner: self.target_owner,
+            automatic: self.automatic,
+        }
+    }
+}
+
+enum WeaponObservation {
+    Threat(SlotHandle, Option<SlotHandle>),
+    Track(crate::operation_store::WeaponTrigger),
+    Release(SlotHandle),
+}
+
 struct WeaponSelection {
     shot: Option<FireIntent>,
     threat: Option<SlotHandle>,
@@ -103,7 +124,7 @@ pub(crate) struct Weapons {
     cursor: Option<u32>,
     diagnostics: Vec<WeaponDiagnostic>,
     shots: Vec<FireIntent>,
-    observations: Vec<(SlotHandle, Option<SlotHandle>)>,
+    observations: Vec<WeaponObservation>,
     expired_orders: Vec<SlotHandle>,
     operations: operations::WeaponOperations,
     interrupted: DenseSparseSet<u32>,
@@ -255,6 +276,15 @@ impl Sim {
 }
 
 pub(crate) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_map: bool) -> bool {
+    if let Some(policy) = entity.assistance
+        && (!has_map
+            || !rules
+                .search_areas
+                .get(policy.area.0 as usize)
+                .is_some_and(|&area| area_effects::supported(rules, area)))
+    {
+        return false;
+    }
     weapon_abilities(rules, entity).all(|(_, ability)| {
         has_map
             && (1..=256).contains(&ability.burst)

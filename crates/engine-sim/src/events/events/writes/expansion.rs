@@ -80,10 +80,15 @@ impl Sim {
         // Area queries consume shared frame work. Their order must not follow
         // event IDs, which change when a rule section is renamed. Ordinary
         // leaves run afterwards and retain the existing independent budgets.
-        let has_area = writes
-            .leaves
-            .iter()
-            .any(|(_, op, _)| matches!(op, Effect::SearchArea(..) | Effect::SearchCells(..)));
+        let has_area = writes.leaves.iter().any(|(_, op, _)| {
+            matches!(
+                op,
+                Effect::VisitContents(..)
+                    | Effect::VisitLinks(..)
+                    | Effect::SearchArea(..)
+                    | Effect::SearchCells(..)
+            )
+        });
         if has_area {
             writes
                 .leaves
@@ -110,7 +115,18 @@ impl Sim {
                         };
                         (1, actor, query.0, child.0, event.caster_house, event.source)
                     }
-                    _ => (2, 0, 0, 0, event.caster_house, event.source),
+                    Effect::VisitLinks(actor, id, child) => (
+                        2,
+                        actor as u8,
+                        id.0,
+                        child.0,
+                        event.caster_house,
+                        event.source,
+                    ),
+                    Effect::VisitContents(actor, child) => {
+                        (3, actor as u8, 0, child.0, event.caster_house, event.source)
+                    }
+                    _ => (4, 0, 0, 0, event.caster_house, event.source),
                 });
         }
         // Complete all area and Set expansion before charging leaf budgets.
@@ -131,6 +147,49 @@ impl Sim {
                             }
                             let selected = self.choose_weighted(event, id, rule, budget)?;
                             stack.push((event, Effect::Ref(selected), depth + 1, rebound));
+                        }
+                        Effect::VisitLinks(actor, _, child)
+                        | Effect::VisitContents(actor, child) => {
+                            if depth >= effects::MAX_REFERENCE_NODES {
+                                return Err((rule, DiagnosticKind::EffectWorkLimit));
+                            }
+                            let Some(SlotTarget::Entity(parent)) = self.actor_target(event, actor)
+                            else {
+                                continue;
+                            };
+                            let Some(center) = self.position_slot(parent) else {
+                                continue;
+                            };
+                            let targets = if let Effect::VisitLinks(_, id, _) = effect {
+                                self.spatial_link_targets(parent, id, &mut budget.effects)
+                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?
+                            } else {
+                                let children = self.container_children(parent);
+                                budget.effects = budget
+                                    .effects
+                                    .checked_sub(children.len())
+                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
+                                children.to_vec()
+                            };
+                            for target in targets.into_iter().rev() {
+                                // Suspended members are located at the host for area expressions.
+                                let pos = self.position_slot(target).unwrap_or(center);
+                                let dx = u128::from(pos.x.to_bits().abs_diff(center.x.to_bits()));
+                                let dy = u128::from(pos.y.to_bits().abs_diff(center.y.to_bits()));
+                                let distance = (dx * dx)
+                                    .saturating_add(dy * dy)
+                                    .isqrt()
+                                    .min(i64::MAX as u128);
+                                stack.push((
+                                    Event {
+                                        target: Some(target),
+                                        ..event
+                                    },
+                                    Effect::Ref(child),
+                                    depth + 1,
+                                    Some(distance as i64),
+                                ));
+                            }
                         }
                         Effect::SearchArea(actor, id, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {

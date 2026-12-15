@@ -25,14 +25,9 @@ pub struct LightStyle {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DebrisStyle {
     trigger: Trigger,
-    pub template: u32,
     pub count: u8,
-    pub ticks: u16,
-    pub speed: u16,
-    pub tumble: bool,
-    pub settle_ticks: u16,
-    pub settle_template: Option<u32>,
-    pub scale_percent: u16,
+    pub(crate) min_count: u8,
+    pub(crate) choices: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,57 +72,20 @@ pub(super) fn debris(
     section: &str,
     line: usize,
     symbols: &Symbols,
+    catalog: &mut super::fragments::Catalog,
 ) -> Result<Option<DebrisStyle>, IniError> {
     if !fields.keys().any(|key| key.starts_with("Debris.")) {
         return Ok(None);
     }
     let trigger = effects::trigger(fields, source, section, line, "Debris.Trigger")?;
-    let at = fields.get("Debris.Visual").map_or(line, |(at, _)| *at);
-    let name = required(fields, source, section, line, "Debris.Visual")?;
-    let template = symbols
-        .template(&name)
-        .ok_or_else(|| diagnostic(source, section, at, "unknown Debris.Visual template"))?
-        .0;
-    let tumble = match fields.remove("Debris.Tumble") {
-        None => false,
-        Some((_, value)) if value == "yes" => true,
-        Some((_, value)) if value == "no" => false,
-        Some((at, _)) => {
-            return Err(diagnostic(
-                source,
-                section,
-                at,
-                "Debris.Tumble must be yes or no",
-            ));
-        }
-    };
-    let settle_ticks = effects::bounded(fields, source, section, "Debris.SettleTicks", 0, 0..=600)?;
-    let settle_template = fields
-        .remove("Debris.SettleVisual")
-        .map(|(at, name)| {
-            if settle_ticks == 0 {
-                return Err(diagnostic(
-                    source,
-                    section,
-                    at,
-                    "Debris.SettleVisual requires positive Debris.SettleTicks",
-                ));
-            }
-            symbols.template(&name).map(|id| id.0).ok_or_else(|| {
-                diagnostic(source, section, at, "unknown Debris.SettleVisual template")
-            })
-        })
-        .transpose()?;
+    let choices = catalog.bind(fields, source, section, line, symbols)?;
+    let count = effects::bounded(fields, source, section, "Debris.Count", 2, 1..=64)?;
+    let min_count = effects::bounded(fields, source, section, "Debris.MinCount", count, 0..=count)?;
     Ok(Some(DebrisStyle {
         trigger,
-        template,
-        count: effects::bounded(fields, source, section, "Debris.Count", 2, 1..=8)?,
-        ticks: effects::bounded(fields, source, section, "Debris.Ticks", 30, 1..=300)?,
-        speed: effects::bounded(fields, source, section, "Debris.Speed", 16, 1..=128)?,
-        tumble,
-        settle_ticks,
-        settle_template,
-        scale_percent: effects::bounded(fields, source, section, "Debris.Scale", 100, 1..=400)?,
+        count,
+        min_count,
+        choices,
     }))
 }
 

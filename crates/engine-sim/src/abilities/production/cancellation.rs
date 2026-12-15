@@ -56,6 +56,27 @@ impl Sim {
     ) -> bool {
         self.remove_production_order(handle, id, true, true)
     }
+    pub(super) fn take_order(
+        &mut self,
+        handle: LaneHandle,
+        id: ProductionOrderId,
+    ) -> Option<(OperationHandle, Lane)> {
+        self.production.registry.key(handle)?;
+        let index = handle.slot as usize;
+        let pos = self
+            .production
+            .lanes
+            .get(index)?
+            .as_ref()?
+            .orders
+            .iter()
+            .position(|order| order.queue(&self.operation_store).id == id)?;
+        let mut lane = self.production.lanes[index].take()?;
+        self.unschedule_production_lane(&lane);
+        let order = lane.orders.remove(pos).expect("validated production order");
+        Some((order, lane))
+    }
+
     pub(super) fn remove_production_order(
         &mut self,
         handle: LaneHandle,
@@ -63,23 +84,9 @@ impl Sim {
         refund: bool,
         cancel_session: bool,
     ) -> bool {
-        if self.production.registry.key(handle).is_none() {
-            return false;
-        }
-        let index = handle.slot as usize;
-        let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
+        let Some((order, lane)) = self.take_order(handle, id) else {
             return false;
         };
-        let Some(pos) = lane
-            .orders
-            .iter()
-            .position(|order| order.queue(&self.operation_store).id == id)
-        else {
-            self.production.lanes[index] = Some(lane);
-            return false;
-        };
-        self.unschedule_production_lane(&lane);
-        let order = lane.orders.remove(pos).expect("validated production order");
         let queue = order.queue(&self.operation_store);
         if queue.casting() && cancel_session {
             self.cancel_queued_cast(order);

@@ -39,7 +39,7 @@ pub(super) struct DrawContext<'a> {
     pub extras: &'a BTreeMap<NodeId, Vec<SidebarDraw>>,
 }
 
-fn counter(host: &SessionHost, id: Option<engine_schema::CounterId>) -> Option<i64> {
+pub(super) fn counter(host: &SessionHost, id: Option<engine_schema::CounterId>) -> Option<i64> {
     host.sim().counter(ScopeTarget::House(LOCAL_HOUSE), id?)
 }
 
@@ -268,9 +268,11 @@ pub(super) fn canvas_draws(
                     TextValue::MatchTime => None,
                 };
                 let displayed = raw_value.map(|n| {
-                    context
-                        .motion
-                        .values(node.id, [n, 0], node.transition_ticks)[0]
+                    if !value.ticker {
+                        n
+                    } else {
+                        context.motion.ticker(node.id, n)
+                    }
                 });
                 let value_text = match &value.value {
                     TextValue::Counter(_) => {
@@ -324,13 +326,7 @@ pub(super) fn canvas_draws(
                         }
                         _ => None,
                     };
-                    let deficit = values.is_some_and(|(s, d)| d > s);
-                    let values = values.map(|(s, d)| {
-                        let [s, d] = context
-                            .motion
-                            .values(node.id, [s, d], node.transition_ticks);
-                        (s, d)
-                    });
+
                     out.extend(super::power_bar::draw(
                         bar,
                         placed,
@@ -338,7 +334,7 @@ pub(super) fn canvas_draws(
                         assets,
                         budget,
                         values,
-                        deficit && super::motion::pulse(context.frame.frame, node.pulse_ticks),
+                        (node.pulse_ticks, Some((context.motion, node.id))),
                     ));
                 } else {
                     let ratio = match &bar.value {

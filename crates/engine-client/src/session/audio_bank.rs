@@ -11,7 +11,6 @@ use engine_assets::{
 use std::{cell::OnceCell, path::Path, sync::Arc};
 // Music cannot evict gameplay voices. Limit decoded stereo PCM independently.
 const MUSIC_BYTES: usize = 96 * 1024 * 1024;
-const CACHE_BYTES: usize = 32 * 1024 * 1024;
 const BAG_BYTES: usize = 256 * 1024 * 1024;
 const WAVE_BYTES: usize = 16 * 1024 * 1024;
 pub(super) type ClipBank = Vec<Vec<Option<Arc<AudioClip>>>>;
@@ -71,6 +70,7 @@ pub(super) fn preload(base: &Path, source: &impl ArchiveSource, config: &AudioCo
         ))
     };
     let pair = pair(source).or_else(|| mix.as_ref().and_then(|archive| pair(archive)));
+    let sample_budget = usize::from(config.sample_cache_mib) * 1024 * 1024;
     let mut used = 0usize;
     let mut music_used = 0usize;
     let mut cache = std::collections::BTreeMap::<(String, bool), Option<Arc<AudioClip>>>::new();
@@ -180,7 +180,7 @@ pub(super) fn preload(base: &Path, source: &impl ArchiveSource, config: &AudioCo
                             let (budget, total) = if is_music {
                                 (MUSIC_BYTES, &mut music_used)
                             } else {
-                                (CACHE_BYTES, &mut used)
+                                (sample_budget, &mut used)
                             };
                             if size > budget.saturating_sub(*total) {
                                 return None;

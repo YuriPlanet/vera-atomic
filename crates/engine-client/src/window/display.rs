@@ -4,6 +4,25 @@
 use super::*;
 use engine_render_proto::fx::{Cue, CueKind};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Alert {
+    Combat,
+    Base,
+    Collector,
+}
+pub(super) fn attack_class(rules: &engine_schema::Rules, template: u32) -> Alert {
+    let Some(def) = rules.templates().get(template as usize) else {
+        return Alert::Combat;
+    };
+    if def.route_cycle.is_some() {
+        Alert::Collector
+    } else if def.locomotor.is_none() && !def.footprint.is_empty() {
+        Alert::Base
+    } else {
+        Alert::Combat
+    }
+}
+
 const SHAKE_TIME: Duration = Duration::from_millis(180);
 
 pub(super) fn tactical_edge(
@@ -293,6 +312,7 @@ impl App {
     }
 
     pub(super) fn queue_selection_voice(&mut self) {
+        self.controls.tactical.confirm(self.frame.frame);
         let Some(audio) = &mut self.audio else {
             return;
         };
@@ -316,31 +336,86 @@ impl App {
         }
     }
 
-    pub(super) fn note_tactical_event(&mut self, cues: &[Cue]) {
-        let owned = |entity: Handle| {
-            EntityId::from_wire(entity.0).is_some_and(|id| {
-                match self.session.host.sim().owner(id) {
-                    Some(owner) => owner == LOCAL_HOUSE,
-                    None => self
-                        .previous_frame
-                        .entities
-                        .iter()
-                        .any(|actor| actor.handle == entity && actor.house == LOCAL_HOUSE.0),
-                }
-            })
-        };
-        if let Some(point) = cues.iter().rev().find_map(|cue| {
-            let (entity, position) = match cue.kind {
-                CueKind::UnitProduced { entity, pose, .. } => (entity, pose.position),
-                CueKind::EntityDestroyed { entity, pose, .. }
-                | CueKind::DamageApplied { entity, pose, .. } => (entity, pose?.position),
-                CueKind::WeaponFired { source, aim, .. } => (source, aim.position),
-                _ => return None,
-            };
-            owned(entity).then_some(position)
-        }) {
-            self.controls.last_event = Some(project_point(point));
+    pub(super) fn tactical_events(&mut self, cues: &[Cue]) -> Vec<Cue> {
+        if self.frame.observer != self.previous_frame.observer
+            || self.frame.observer.is_some_and(|o| o != LOCAL_HOUSE.0)
+        {
+            self.controls.events = Default::default();
+            return Vec::new();
         }
+        let style = self.visuals.config().and_then(|cfg| cfg.tactical.as_ref());
+        let mut before = None;
+        let mut events = Vec::new();
+        for &cue in cues {
+            let (id, p) = match cue.kind {
+                CueKind::UnitProduced { entity, pose, .. }
+                | CueKind::BlueprintPlaced { entity, pose, .. }
+                | CueKind::EntityDestroyed {
+                    entity,
+                    pose: Some(pose),
+                    ..
+                }
+                | CueKind::DamageApplied {
+                    entity,
+                    pose: Some(pose),
+                    ..
+                } => (entity, pose.position),
+                CueKind::WeaponFired {
+                    source,
+                    source_pose,
+                    ..
+                } => (source, source_pose.position),
+                _ => continue,
+            };
+            let Some(handle) = EntityId::from_wire(id.0) else {
+                continue;
+            };
+            let owned = self.session.host.sim().owner(handle).map_or_else(
+                || {
+                    before
+                        .get_or_insert_with(|| {
+                            self.previous_frame
+                                .entities
+                                .iter()
+                                .filter(|e| e.house == LOCAL_HOUSE.0 && !e.blueprint_pending)
+                                .map(|e| e.handle)
+                                .collect::<std::collections::HashSet<_>>()
+                        })
+                        .contains(&id)
+                },
+                |o| o == LOCAL_HOUSE,
+            );
+            if !owned || !super::minimap::point_visible(self.frame.fog.as_ref(), p) {
+                continue;
+            }
+            if let Some(s) = style {
+                let alert = match cue.kind {
+                    CueKind::DamageApplied { template, .. } => {
+                        Some(attack_class(self.session.host.rules(), template))
+                    }
+                    CueKind::WeaponFired { .. } => Some(Alert::Combat),
+                    _ => None,
+                };
+                if let Some(class) = alert
+                    && !self.controls.events.accept(
+                        cue.frame,
+                        class,
+                        [(p.x >> 32) as i32, (p.y >> 32) as i32],
+                        s.suppress_ticks,
+                        s.radius,
+                    )
+                {
+                    continue;
+                }
+            }
+            if style.is_none_or(|s| s.removals.accepts(&cue.kind))
+                && self.session.host.sim().is_blueprint_pending(handle) != Some(true)
+            {
+                self.controls.events.push(project_point(p));
+            }
+            events.push(cue);
+        }
+        events
     }
 }
 

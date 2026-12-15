@@ -20,15 +20,24 @@ impl Sim {
                 center,
                 radius,
                 duration_frames,
-            } => Some((center, radius, duration_frames, None)),
+                beneficiary,
+                if_hidden,
+            } => Some((
+                center,
+                radius,
+                duration_frames,
+                None,
+                beneficiary,
+                if_hidden,
+            )),
             Effect::ShroudArea {
                 center,
                 radius,
                 relation,
-            } => Some((center, radius, 0, Some(relation))),
+            } => Some((center, radius, 0, Some(relation), None, false)),
             _ => None,
         };
-        if let Some((selector, radius, duration, relation)) = fog {
+        if let Some((selector, radius, duration, relation, beneficiary, if_hidden)) = fog {
             if self.fog_mode().is_none() {
                 return Ok(());
             }
@@ -38,9 +47,27 @@ impl Sim {
             if self.map.as_ref().and_then(|map| map.cell(center)).is_none() {
                 return Ok(());
             }
-            let Some(owner) = event.house(self).or(event.caster_house) else {
+            let recipient = match beneficiary {
+                None => event.house(self).or(event.caster_house),
+                // OnFire is dispatched after damage. Use the committed owner even
+                // if that shot destroyed its victim. Area bindings take precedence.
+                Some(ActorSelector::Target) => match (bound_target, event.bucket) {
+                    (None, Some(Bucket::Fire(owner))) => owner,
+                    _ => bound_target
+                        .or(event.target)
+                        .and_then(|id| self.owner_slot(id)),
+                },
+                Some(actor) => match self.actor_target(event, actor) {
+                    Some(SlotTarget::Entity(id)) => self.owner_slot(id),
+                    _ => None,
+                },
+            };
+            let Some(owner) = recipient else {
                 return Ok(());
             };
+            if if_hidden && self.fog_at(owner, center) == Some(crate::FogCell::Visible) {
+                return Ok(());
+            }
             let house_mask = if let Some(relation) = relation {
                 self.house_setup
                     .iter()
@@ -149,6 +176,20 @@ impl Sim {
                 event,
                 damage_origin: None,
             });
+            return Ok(());
+        }
+        if let Effect::MoveTo(actor, engine_schema::DestinationSelector::TargetCell) = effect {
+            if let Some(SlotTarget::Entity(unit)) = self.actor_target(event, actor)
+                && let Some(cell) = event.target_cell
+            {
+                writes.push(PendingWrite {
+                    target: SlotTarget::Entity(unit),
+                    op: Write::Move(cell),
+                    rule,
+                    event,
+                    damage_origin: None,
+                });
+            }
             return Ok(());
         }
         if let Effect::MoveTo(
@@ -424,7 +465,14 @@ impl Sim {
                 };
                 (
                     actor,
-                    Write::Counter(counter, CounterWrite { amount, set: None }),
+                    Write::Counter(
+                        counter,
+                        CounterWrite {
+                            attributable: true,
+                            amount,
+                            set: None,
+                        },
+                    ),
                 )
             }
             Effect::SetCounter(actor, counter, value) => {
@@ -437,6 +485,7 @@ impl Sim {
                     Write::Counter(
                         counter,
                         CounterWrite {
+                            attributable: false,
                             amount: 0,
                             set: Some(value),
                         },
@@ -448,6 +497,7 @@ impl Sim {
                 Write::Counter(
                     counter,
                     CounterWrite {
+                        attributable: false,
                         amount: 0,
                         set: Some(self.rules.counters()[counter.0 as usize].initial),
                     },

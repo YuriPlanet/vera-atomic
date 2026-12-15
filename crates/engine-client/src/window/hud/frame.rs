@@ -129,14 +129,35 @@ pub(crate) fn draw_for_frame(
                         sidebar.canvas_grid_visuals(node.id, ctx.frame.frame, ctx.selection)
                     {
                         for visual in visuals {
+                            if !visual.enabled && !visual.ready {
+                                if let Some(mask) = &grid.disabled_overlay {
+                                    draws.extend(state.assets.draw_budgeted(
+                                        mask,
+                                        None,
+                                        visual.rect,
+                                        visual.clip,
+                                        layout.scale,
+                                        &mut budget,
+                                    ));
+                                } else if budget.take(1) > 0 {
+                                    draws.push(SidebarDraw::Rect {
+                                        rect: crate::ui_canvas::layout::intersect(
+                                            visual.rect,
+                                            visual.clip,
+                                        ),
+                                        color: [0., 0., 0., 0.55],
+                                    });
+                                }
+                            }
                             if let (Some(spec), Some(progress)) =
                                 (&grid.clock_overlay, visual.progress)
                             {
                                 let count = state.assets.frame_count(spec);
                                 if count > 0 {
-                                    let frame = (progress.clamp(0.0, 1.0) * (count - 1) as f32)
-                                        .round()
+                                    let stage = (progress.clamp(0., 1.)
+                                        * count.saturating_sub(1) as f32)
                                         as u32;
+                                    let frame = (stage + 1).min(count as u32 - 1);
                                     draws.extend(state.assets.draw_budgeted(
                                         spec,
                                         Some(frame),
@@ -160,6 +181,28 @@ pub(crate) fn draw_for_frame(
                                 ));
                             }
                             draws.extend_from_slice(&visual.overlay_draws);
+                            if hover == Some(node.id)
+                                && contains(visual.rect, ctx.cursor)
+                                && contains(visual.clip, ctx.cursor)
+                                && budget.take(4) == 4
+                            {
+                                let [x, y, r, b] = visual.rect;
+                                for edge in [
+                                    [x, y, r, y + 1.],
+                                    [x, b - 1., r, b],
+                                    [x, y + 1., x + 1., b - 1.],
+                                    [r - 1., y + 1., r, b - 1.],
+                                ] {
+                                    let rect =
+                                        crate::ui_canvas::layout::intersect(edge, visual.clip);
+                                    if rect[2] > rect[0] && rect[3] > rect[1] {
+                                        draws.push(SidebarDraw::Rect {
+                                            rect,
+                                            color: [1.; 4],
+                                        });
+                                    }
+                                }
+                            }
                         }
                     }
                     if budget.remaining() > 0
@@ -264,6 +307,49 @@ pub(crate) fn draw_for_frame(
     );
     if let Some(id) = hover {
         budget.enter(id);
+    }
+    let now = std::time::Instant::now();
+    if state.motion.hover.map(|v| v.0) != hover {
+        state.motion.hover = hover.map(|id| (id, now));
+    }
+    if let Some((id, start)) = state.motion.hover
+        && let Some(node) = state.config.node(id)
+    {
+        let style = ctx.visuals.and_then(|v| v.config()?.tactical.as_ref());
+        let elapsed = now.duration_since(start).as_millis() as u64;
+        let delay = if tooltip.is_empty() {
+            style.map_or(1000, |s| s.delay_ms)
+        } else {
+            0
+        };
+        if elapsed >= delay + style.map_or(10000, |s| s.duration_ms) {
+            tooltip.clear()
+        } else if elapsed >= delay
+            && tooltip.is_empty()
+            && let Some(style) = style
+        {
+            let text = match &node.widget {
+                Widget::Button(b) if !b.label.is_empty() => Some(b.label.clone()),
+                Widget::CounterBar(bar) => match &bar.value {
+                    crate::ui_canvas::BarValue::SupplyDemand { supply, demand } => {
+                        super::draw::counter(ctx.host, supply.id)
+                            .zip(super::draw::counter(ctx.host, demand.id))
+                            .map(|(s, d)| format!("{d} / {s}"))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(text) = text {
+                crate::window::controls::tactical::append_tip(
+                    style,
+                    &mut tooltip,
+                    ctx.cursor,
+                    &text,
+                    [0., 0., ctx.camera.size[0], ctx.camera.size[1]],
+                );
+            }
+        }
     }
     for draw in tooltip {
         match draw {

@@ -87,6 +87,28 @@ impl Sim {
                         .is_some_and(|&order| !self.operation_store.record(order).held)
             })
     }
+    /// First product physically being released by this executor. An occupied
+    /// exit stays open while its original cast waits for a legal birth.
+    pub fn releasing_product(&self, factory: EntityId) -> Option<TemplateId> {
+        let actor = self.registry.get(factory)?;
+        self.operation_store
+            .casts
+            .iter_caster(actor)
+            .filter_map(|order| {
+                let record = self.operation_store.record(order);
+                let queue = record.queue?;
+                if record.held || !queue.releasing() || queue.factory != Some(actor) {
+                    return None;
+                }
+                let ability = &self.rules.abilities[record.ability.0 as usize];
+                ability
+                    .uses_exits()
+                    .then_some((queue.id, ability.produce_entity?))
+            })
+            .min_by_key(|&(id, _)| id)
+            .map(|(_, product)| product)
+    }
+
     pub fn production_queue_is_empty(&self, factory: EntityId) -> bool {
         let Some(factory) = self.registry.get(factory) else {
             return true;

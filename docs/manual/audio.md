@@ -37,6 +37,8 @@ Sound=ConscriptAttack  ; 声音名称
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
 ```ini
 [Audio]
+SampleCacheMiB=64              ; 实战包解码缓存，支持 1 至 128 MiB
+IgnoreDestroyedBy=SellBuilding
 Limit=32                        ; 普通音效上限，默认 32
 EVAQueue=4                      ; 待播放的 EVA 数量上限，默认 16
 PowerCounter=PowerSupply        ; 供电计数器
@@ -46,11 +48,13 @@ PanLimit=85                     ; 远侧声道最大衰减百分比，默认 85
 ```
 
 - **素材来源**：支持配置所在目录相对路径 `.wav`，或已加载资产源（`.mix` / `audio.bag`+`audio.idx`）逻辑名；解码支持 8/16 位 PCM 与块式 IMA ADPCM（单声道/立体声）。
+- `IgnoreDestroyedBy` 接受逗号分隔的技能名。只跳过这些技能直接移除实体时的销毁音效，变卖提示音仍可独立触发。省略时不排除任何技能。
 - **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）、`StartupMusic=<Sound名>`（开局播放单曲一次，与 `[MusicPlaylist]` 互斥）。
 - **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，用于普通音效和 EVA 的调度，播放列表按实际采样长度换曲），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=Effect|EVA|Music`（默认 `Effect`）。
 - **事件映射**：`[Cue:<事件>:<对象>]`（`Weapon` 填 Ability 名，`ProjectileLaunch`/`ProjectileArrival`/`EntityDestroyed`/`DamageApplied`/`UnitProduced`/`BlueprintPlaced` 填实体模板名）；`[Event:Select|Move|Attack:<模板名>]`（支持不带模板名全局回退）、`[Event:Cloak|Decloak:<模板名>]`（必填 `Tag=<标签名>` 触发隐形/显形语音），以及 `Building`、`Ready[:<模板名>]`、`Funds`、`LowPower`、`BaseUnderAttack`。
+- 蓄能和协作分别绑定 `[Cue:Charge:技能名]`、`[Cue:Assist:技能名]`。开始蓄能、发起支援和实际提交是三个独立时点。协作两端都须可见，打断不补播发射音。欢呼用 `[Event:Cheer]`，本方一次信号仅播放一次。见[示例](../../crates/engine-client/scenarios/skirmish-pack/audio.ini)。
 - `[Event:MoveStart:<模板名>]` 的 `Sound` 指向一个 Effect 音效。在连续观察中，对象从静止开始水平位移时播放一次，持续移动期间保持静默，下次起步可以再次播放。`[Event:Move:<模板名>]` 仍用于接收移动命令的语音。
-- `[AnimationSound:动画名]` 在动画首次出现和结束时用 `Start`、`Stop` 触发已有的 `[Sound:名]`。两个字段可以只配置其一，声音沿用场景的并发和调度规则。
+- `[AnimationSound:动画名]` 在动画首次出现和结束时用 `Start`、`Stop` 触发已有的 `[Sound:名]`。两个字段可以只配置其一，声音沿用场景的并发和调度规则。碎片落地片段仅派发 `Start`，同一逻辑帧重绘不会重播。
 
 ## 阵营播报
 
@@ -89,6 +93,14 @@ Side.5..8=SovietEVALowPower  ; 编号范围包含两端
 
 ## 背景音乐
 
+### 声源、连续声音与播报
+
+[实战音频](../../crates/engine-client/scenarios/skirmish-pack/audio.ini)中的 `FlightEngine`、`BeaconHum` 和战机语音分别演示飞行、环境和电台。按事件与模板绑定 `MoveLoop` 或 `Ambient`。声音使用 `Control=loop` 时，`Attack` 与 `Decay` 表示开头、结尾各占多少候选素材，中间须至少保留一项。电台 `Control=radio` 以相同方式划分前缀、应答、后缀。
+
+- 带位置的效果音用 `Source=Screen` 按视口边缘衰减，`Local` 从中心衰减，`Global` 不随镜头变化。单条 `Range` 为 0–512，0 沿用全局范围。`MinVolume`、`PanLimit` 为 0–100 的百分值，作用半径外不播放。
+- `HarvesterUnderAttack`、`BaseUnderAttack` 和 `UnitLost` 复用按 Side 路由。实际混音完成后留 500 ms 间隔，关键播报可打断低优先级播报。单位应答以代际句柄去重，不同请求只留最新待播。
+- `CreditUp` 和 `CreditDown` 随显示余额增减播放，首次初始化不响。实际成交金额另见[战术反馈](06-visuals-audio-ui.md#m7-feedback)。
+
 ### 播放列表
 
 - 在 `[MusicPlaylist]` 中按播放顺序填写曲目。要在最后一首播放完毕后停止音乐，设置 `Loop=no`。
@@ -107,7 +119,7 @@ Channel=Music                   ; 音乐通道
 Duration=1                      ; 播放列表按实际音频长度换曲
 ```
 
-- `[MusicPlaylist]` 用 `Tracks` 按顺序列出 1–256 个声音名，逗号分隔。每项必须声明为 `Channel=Music` 且只有一个素材。`Loop=yes` 为默认值，设为 `no` 则末曲播完停止。声音名未定义时编译报错。启动时跳过缺失、解码失败或超出缓存预算的素材并输出诊断，全部不可用时保持静音。音乐解码缓存为 96 MiB，效果音与 EVA 共用独立的 32 MiB。同一音乐素材重复引用只解码一次。
+- `[MusicPlaylist]` 用 `Tracks` 按顺序列出 1–256 个声音名，逗号分隔。每项必须声明为 `Channel=Music` 且只有一个素材。`Loop=yes` 为默认值，设为 `no` 则末曲播完停止。声音名未定义时编译报错。启动时跳过缺失、解码失败或超出缓存预算的素材并输出诊断，全部不可用时保持静音。音乐解码缓存为 96 MiB，效果音与 EVA 共用 `[Audio] SampleCacheMiB` 声明的独立解码预算（1–128 MiB，默认 32，三阵营包 64）。最多登记 1024 个声音定义，播放列表、并发声道上限各自独立。同一音乐素材重复引用只解码一次。
 
 ### 音量和声像
 

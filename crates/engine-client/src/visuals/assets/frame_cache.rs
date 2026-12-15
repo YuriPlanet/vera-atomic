@@ -13,6 +13,7 @@ pub(super) enum CacheKey {
     TerrainShadow(u32, u32),
     IndependentShadow(u32, String, u32),
     VoxelShadow {
+        frame: u32,
         material: u32,
         heading: u16,
         section: u32,

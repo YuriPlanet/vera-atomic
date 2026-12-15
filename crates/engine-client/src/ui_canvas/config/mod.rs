@@ -8,6 +8,7 @@ mod images;
 mod tests;
 mod validate;
 mod values;
+mod variants;
 mod widgets;
 
 use self::values::*;
@@ -58,7 +59,11 @@ impl CanvasConfig {
         if text.len() > MAX_BYTES {
             return Err(fail(source, "", 0, "canvas INI exceeds size limit"));
         }
-        let sections = ini::sections(source, text, MAX_SECTIONS)?;
+        let sections = variants::expand(
+            source,
+            ini::sections(source, text, MAX_SECTIONS)?,
+            text.len(),
+        )?;
         let mut names = BTreeMap::new();
         let mut count = 0usize;
         for section in &sections {
@@ -348,14 +353,7 @@ impl CanvasConfig {
                     ));
                 }
                 let meter = matches!(&widget,Widget::CounterBar(b) if b.segment_style.is_some());
-                let transition_ticks = if meter
-                    || matches!(
-                        &widget,
-                        Widget::CounterText(CounterText {
-                            value: TextValue::Counter(_),
-                            ..
-                        }) | Widget::Minimap(_)
-                    ) {
+                let transition_ticks = if matches!(&widget, Widget::Minimap(_)) {
                     integer(&mut fields, source, &section.name, "TransitionTicks", 0u16)?
                 } else {
                     0

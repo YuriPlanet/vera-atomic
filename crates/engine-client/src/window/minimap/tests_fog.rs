@@ -209,6 +209,7 @@ fn offline_and_observer_changes_clear_pulses_and_hide_live_dots() {
         frame: 1,
         sequence: 0,
         kind: CueKind::BlueprintPlaced {
+            factory: None,
             entity: Handle(1),
             template: 0,
             pose: Pose {
@@ -225,6 +226,7 @@ fn offline_and_observer_changes_clear_pulses_and_hide_live_dots() {
             ..Default::default()
         },
         &frame,
+        None,
     );
     assert_eq!(map.pulses.len(), 1);
     frame.fog = Some(view(0, &[1, 1, 0]));
@@ -252,6 +254,7 @@ fn offline_and_observer_changes_clear_pulses_and_hide_live_dots() {
             ..Default::default()
         },
         &frame,
+        None,
     );
     assert!(map.pulses.is_empty());
     frame.radar_enabled = true;
@@ -263,6 +266,7 @@ fn offline_and_observer_changes_clear_pulses_and_hide_live_dots() {
             ..Default::default()
         },
         &frame,
+        None,
     );
     assert!(map.pulses.is_empty());
     let draws = map.draws(rect, rect, [0.0; 4], &camera, &frame);

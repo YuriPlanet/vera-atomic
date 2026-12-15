@@ -310,7 +310,7 @@ fn draw(
     );
     append_footprint(&mut geometry, &capture.preview);
     append_sidebar(&mut geometry, &camera, &capture.sidebar);
-    outcome::append(&mut geometry, &camera, capture.outcome);
+    outcome::append(&mut geometry, &camera, capture.outcome, false, false);
     let prepare_ms = sample.elapsed().as_secs_f64() * 1000.0;
     let mut profile =
         pollster::block_on(profile_offscreen(&camera, terrain, &geometry, 30)).unwrap();

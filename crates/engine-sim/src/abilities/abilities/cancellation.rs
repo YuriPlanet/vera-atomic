@@ -47,6 +47,7 @@ impl Sim {
             .casts
             .remove(operation, record.ability)
             .expect("live cast");
+        self.observe_charge_transition(session.caster, operation, crate::ChargePhase::Interrupted);
         if session.approach.is_some() && self.is_alive_slot(session.caster) {
             self.cancel_combat_movement(session.caster);
         }
@@ -106,10 +107,17 @@ impl Sim {
             .collect()
     }
 
-    pub(crate) fn remove_ability_entity(&mut self, entity: SlotHandle) {
+    pub(crate) fn remove_ability_entity(
+        &mut self,
+        entity: SlotHandle,
+        retained: &[OperationHandle],
+    ) {
         let affected = self.affected_casts(&[entity]);
         let mut refunds = Vec::new();
         for operation in affected {
+            if retained.binary_search(&operation).is_ok() {
+                continue;
+            }
             let Some(session) = self
                 .operation_store
                 .casts

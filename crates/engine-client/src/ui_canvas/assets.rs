@@ -80,10 +80,15 @@ impl CanvasAssets {
             || config.nodes.iter().any(|node| match &node.widget {
                 Widget::Image(spec) => named(spec),
                 Widget::Button(button) => button.image.as_ref().is_some_and(named),
-                Widget::SlotGrid(grid) => [&grid.row_chrome, &grid.clock_overlay, &grid.hold_badge]
-                    .into_iter()
-                    .flatten()
-                    .any(named),
+                Widget::SlotGrid(grid) => [
+                    &grid.row_chrome,
+                    &grid.clock_overlay,
+                    &grid.hold_badge,
+                    &grid.disabled_overlay,
+                ]
+                .into_iter()
+                .flatten()
+                .any(named),
                 Widget::CounterBar(bar) => bar.image.as_ref().is_some_and(named),
                 Widget::Minimap(map) => map.mask.as_ref().is_some_and(named),
                 _ => false,
@@ -105,9 +110,14 @@ impl CanvasAssets {
                     }
                 }
                 Widget::SlotGrid(grid) => {
-                    for spec in [&grid.row_chrome, &grid.clock_overlay, &grid.hold_badge]
-                        .into_iter()
-                        .flatten()
+                    for spec in [
+                        &grid.row_chrome,
+                        &grid.clock_overlay,
+                        &grid.hold_badge,
+                        &grid.disabled_overlay,
+                    ]
+                    .into_iter()
+                    .flatten()
                     {
                         assets.preload_image(source, spec);
                     }
@@ -332,6 +342,21 @@ impl CanvasAssets {
             };
         };
         match spec.mode {
+            ImageMode::Native => {
+                if budget.take(1) == 0 {
+                    return Vec::new();
+                }
+                vec![SidebarDraw::Texture {
+                    rect: [
+                        rect[0],
+                        rect[1],
+                        rect[0] + image.width as f32 * pixel_scale,
+                        rect[1] + image.height as f32 * pixel_scale,
+                    ],
+                    clip: intersect(clip, rect),
+                    image,
+                }]
+            }
             ImageMode::Image => {
                 let scale = ((rect[2] - rect[0]) / image.width as f32)
                     .min((rect[3] - rect[1]) / image.height as f32);
@@ -562,14 +587,7 @@ impl CanvasAssets {
     }
 }
 
-fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [
-        a[0].max(b[0]),
-        a[1].max(b[1]),
-        a[2].min(b[2]),
-        a[3].min(b[3]),
-    ]
-}
+use super::layout::intersect;
 
 fn fallback(rect: [f32; 4], clip: [f32; 4], color: Option<[u8; 4]>) -> Vec<SidebarDraw> {
     let rect = intersect(rect, clip);

@@ -257,7 +257,7 @@ impl Sim {
             Bucket::PostHeal(_) => EventKind::PostHeal,
             Bucket::OwnerChanged(_) => EventKind::OwnerChanged,
             Bucket::CellEntered => EventKind::CellEntered,
-            Bucket::Fire => EventKind::Fire,
+            Bucket::Fire(_) => EventKind::Fire,
             Bucket::StatusExpired(id) => EventKind::StatusExpired(id),
             Bucket::Counter(counter) => EventKind::CounterChanged(counter),
             Bucket::HouseDefeated => EventKind::HouseDefeated,

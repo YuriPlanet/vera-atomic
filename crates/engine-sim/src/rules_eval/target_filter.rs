@@ -13,6 +13,9 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
         }) && match op {
             Condition::Always
             | Condition::Chance { .. }
+            | Condition::NavigationIdle(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+            )
             | Condition::EntityAlive(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             )

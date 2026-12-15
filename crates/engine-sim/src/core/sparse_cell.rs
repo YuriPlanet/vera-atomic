@@ -7,6 +7,7 @@ const PAGE_SIZE: usize = 256;
 
 struct Page<T> {
     cells: [Vec<T>; PAGE_SIZE],
+    populated: [u64; PAGE_SIZE / 64],
     len: usize,
 }
 
@@ -95,6 +96,7 @@ impl<T> SparseCellGrid<T> {
         let page = self.pages[page_index].get_or_insert_with(|| {
             Box::new(Page {
                 cells: std::array::from_fn(|_| Vec::new()),
+                populated: [0; PAGE_SIZE / 64],
                 len: 0,
             })
         });
@@ -105,6 +107,7 @@ impl<T> SparseCellGrid<T> {
                 let entry = insert();
                 debug_assert!(key_of(&entry) == key);
                 entries.insert(at, entry);
+                page.populated[index % PAGE_SIZE / 64] |= 1 << (index % 64);
                 self.len += 1;
                 page.len += 1;
                 (&mut entries[at], true)
@@ -123,12 +126,58 @@ impl<T> SparseCellGrid<T> {
         let entries = &mut page.cells[index % PAGE_SIZE];
         let at = entries.binary_search_by_key(&key, key_of).ok()?;
         let entry = entries.remove(at);
+        if entries.is_empty() {
+            page.populated[index % PAGE_SIZE / 64] &= !(1 << (index % 64));
+        }
         self.len -= 1;
         page.len -= 1;
         if page.len == 0 {
             *slot = None;
         }
         Some(entry)
+    }
+
+    /// Visit populated cells in a clipped square, charging one probe per
+    /// 64-bit mask and one per hit. The masks are derived from the cell lists.
+    pub(crate) fn window(
+        &self,
+        center: CellCoord,
+        radius: u16,
+        remaining: &mut usize,
+        mut visit: impl FnMut(CellCoord, &[T]) -> bool,
+    ) -> Result<(), ()> {
+        let Some(bounds) = self.bounds else {
+            return Ok(());
+        };
+        let Some(origin) = self.index(center) else {
+            return Ok(());
+        };
+        let w = bounds.width();
+        let (cx, cy) = (origin % w, origin / w);
+        let radius = usize::from(radius);
+        for y in cy.saturating_sub(radius)..=(cy + radius).min(bounds.height() - 1) {
+            let start = y * w + cx.saturating_sub(radius);
+            let end = y * w + (cx + radius).min(w - 1);
+            for word in start / 64..=end / 64 {
+                *remaining = remaining.checked_sub(1).ok_or(())?;
+                let base = word * 64;
+                let Some(page) = self.pages.get(base / PAGE_SIZE).and_then(Option::as_ref) else {
+                    continue;
+                };
+                let mut mask = page.populated[base % PAGE_SIZE / 64]
+                    & (u64::MAX << start.saturating_sub(base))
+                    & (u64::MAX >> (base + 63).saturating_sub(end));
+                while mask != 0 {
+                    *remaining = remaining.checked_sub(1).ok_or(())?;
+                    let i = base + mask.trailing_zeros() as usize;
+                    if !visit(self.cell(i), self.entries(i)) {
+                        return Ok(());
+                    }
+                    mask &= mask - 1;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (usize, &[T])> {
@@ -191,7 +240,30 @@ mod tests {
         assert!(grid.pages[1].is_none());
 
         assert_eq!(grid.remove(255, 3, key), Some(3));
+        let mut probes = 0;
+        assert!(
+            grid.window(last_in_first_page, 2, &mut probes, |_, _| true)
+                .is_err()
+        );
+        let mut hits = Vec::new();
+        grid.window(last_in_first_page, 26, &mut 200, |cell, entries| {
+            hits.push((cell, entries[0]));
+            true
+        })
+        .unwrap();
+        assert_eq!(
+            hits,
+            [
+                (first, 2),
+                (last_in_first_page, 4),
+                (first_in_third_page, 1)
+            ]
+        );
         assert_eq!(grid.remove(255, 4, key), Some(4));
+        grid.window(last_in_first_page, 3, &mut 32, |_, _| {
+            panic!("stale occupancy")
+        })
+        .unwrap();
         assert_eq!(grid.get(0, 2, key), Some(&2));
         assert_eq!(grid.remove(0, 2, key), Some(2));
         assert!(grid.pages[0].is_none());
