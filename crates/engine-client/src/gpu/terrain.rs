@@ -61,7 +61,7 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(v.fog_owner))) == 0u) {
         out.color = vec4<f32>(fog_uniform.color_opacity.rgb, out.color.a);
     } else {
-        out.color = fog_ground(out.color, v.fog_pos);
+        out.color = fog_ground(out.color, v.fog_pos, v.position.xy);
     }
     if (out.color.a == 0.0) { discard; }
     // TMP Z grows away from the viewer; the flat 30-row diamond centre is 15.

@@ -182,6 +182,7 @@ impl VisualAssets {
         let mut out = Self {
             shroud_mask: None,
             fog_mask: None,
+            alpha_masks: BTreeMap::new(),
             asset_profile: config.asset_profile.clone(),
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
@@ -643,13 +644,46 @@ impl VisualAssets {
                     fog.asset_error(is_shroud, error(name, "fog frame exceeds size budget"))
                 );
             }
-            let mask = super::fog::decode(name, &out.shps[&key], limits, &mut pixels_left)
+            let mask = super::fog::decode(name, &out.shps[&key], limits, &mut pixels_left, 0xfe)
                 .map_err(|issue| fog.asset_error(is_shroud, issue))?;
             if is_shroud {
                 out.shroud_mask = Some(mask);
             } else {
                 out.fog_mask = Some(mask);
             }
+        }
+        for def in config.alpha_images.values() {
+            let key = &def.image;
+            if out.alpha_masks.contains_key(key)
+                || (def.optional
+                    && !read_optional_asset(
+                        source,
+                        key,
+                        &mut raw,
+                        &mut source_left,
+                        limits.max_asset_bytes,
+                    )?)
+            {
+                continue;
+            }
+            load_shp(
+                &mut out,
+                source,
+                key,
+                &mut raw,
+                &mut source_left,
+                &mut pixels_left,
+                &mut bad_shp_frames,
+            )?;
+            let shape = &out.shps[key];
+            if bad_shp_frames.contains_key(key) || !shape.frames.len().is_power_of_two() {
+                return Err(error(
+                    key,
+                    "AlphaImage requires 1, 2, 4, …, 256 valid directional frames",
+                ));
+            }
+            let mask = super::fog::decode(key, shape, limits, &mut pixels_left, 127)?;
+            out.alpha_masks.insert(key.clone(), mask);
         }
         let (overlay_count, overlay_bytes) = super::overlay::load(
             &mut out,

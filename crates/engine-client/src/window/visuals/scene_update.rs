@@ -323,6 +323,7 @@ impl SceneVisuals {
                         None,
                     )
                 };
+                let parts_start = self.sprites.instances.len();
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
@@ -536,11 +537,6 @@ impl SceneVisuals {
                     depth_offset,
                     ignore_fog: false,
                 });
-                if def.is_fog_memory_building() {
-                    let body = self.sprites.instances.last().expect("building body");
-                    let shadow = shadow_index.and_then(|index| self.sprites.instances.get(index));
-                    self.fog_memory.observe(frame, entity, body, shadow);
-                }
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
@@ -673,6 +669,10 @@ impl SceneVisuals {
                         depth_offset,
                         ignore_fog: false,
                     });
+                }
+                if def.is_fog_memory_building() {
+                    self.fog_memory
+                        .observe(frame, entity, &self.sprites.instances[parts_start..]);
                 }
                 self.authored_sprites += 1;
                 continue;

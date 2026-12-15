@@ -136,6 +136,7 @@ impl VisualConfig {
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
             fog_visual: super::fog::FogVisual::default(),
+            alpha_images: BTreeMap::new(),
             state_styles,
             animations,
             emitters,
@@ -283,6 +284,12 @@ impl VisualConfig {
                     name,
                     &mut result.resource_art,
                 )?);
+            } else if let Some(name) = section.strip_prefix("AlphaImage:") {
+                let id = symbols
+                    .template(name)
+                    .ok_or_else(|| error(source, section, line, "unknown AlphaImage template"))?;
+                let image = super::fog::alpha_image(fields, source, section, line, rules, symbols)?;
+                result.alpha_images.insert(id.0, image);
             } else if let Some(name) = section.strip_prefix("Illumination:") {
                 let template = symbols
                     .template(name)

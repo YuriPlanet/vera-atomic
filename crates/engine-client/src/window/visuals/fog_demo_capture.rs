@@ -15,18 +15,11 @@ fn draw(
     sprites: &SpriteScene,
     visuals: &SceneVisuals,
 ) -> Vec<u8> {
-    let mut sprites = sprites.clone();
-    crate::sprite::apply_fog_fade_with_masks(
-        &mut sprites,
-        frame.fog.as_ref(),
-        visuals.shroud_mask().map(|mask| mask.as_ref()),
-        visuals.fog_mask().map(|mask| mask.as_ref()),
-    );
     let mut geometry = geometry::build_with_sprites(
         camera,
         index,
         terrain,
-        (frame, &[], &sprites),
+        (frame, &[], sprites),
         &BTreeSet::new(),
         None,
         &[],
@@ -317,6 +310,14 @@ fn retail_fog_demo_retail_ghost_pixels_and_reobserve() {
         cleared_changed > 0,
         "re-observation must clear destroyed building pixels"
     );
+    for (name, image) in [
+        ("01-observed", &live_pixels),
+        ("02-remembered", &ghost_pixels),
+        ("03-revealed", &again_pixels),
+        ("04-cleared", &cleared_pixels),
+    ] {
+        crate::window::visuals::capture::png("visibility", name, [960, 640], image);
+    }
     save("fog-demo-live.ppm", &live_pixels);
     save("fog-demo-memory.ppm", &ghost_pixels);
     save("fog-demo-memory-control.ppm", &control);

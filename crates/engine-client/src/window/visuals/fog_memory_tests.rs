@@ -85,7 +85,7 @@ fn frozen_body_and_resource_only_use_last_observed_values() {
     let body = sprite(50);
     let shadow = sprite(8);
     memory.begin(&visible);
-    memory.observe(&visible, &entity(), &body, Some(&shadow));
+    memory.observe(&visible, &entity(), &[shadow, body.clone()]);
     memory.buildings.get_mut(&Handle(42)).unwrap().tint = [0.5, 0.75, 1.0];
     memory.buildings.get_mut(&Handle(42)).unwrap().brightness = 0.5;
     let hidden = frame(2, 0, [2, 1, 0], vec![]);
@@ -119,7 +119,7 @@ fn observer_alliance_and_anchor_visibility_control_memory() {
     let mut memory = Memory::default();
     let visible = frame(1, 0, [2, 2, 2], vec![]);
     memory.begin(&visible);
-    memory.observe(&visible, &entity(), &sprite(1), None);
+    memory.observe(&visible, &entity(), &[sprite(1)]);
     memory.begin(&frame(2, 0, [2, 1, 2], vec![]));
     assert_eq!(
         memory.buildings().count(),
@@ -133,13 +133,13 @@ fn observer_alliance_and_anchor_visibility_control_memory() {
         "a visible empty anchor clears the record"
     );
     memory.begin(&visible);
-    memory.observe(&visible, &entity(), &sprite(1), None);
+    memory.observe(&visible, &entity(), &[sprite(1)]);
     let mut allied = frame(2, 0, [2, 1, 0], vec![]);
     allied.fog.as_mut().unwrap().allied_houses |= 1 << 1;
     memory.begin(&allied);
     assert_eq!(memory.buildings().count(), 0);
     memory.begin(&visible);
-    memory.observe(&visible, &entity(), &sprite(1), None);
+    memory.observe(&visible, &entity(), &[sprite(1)]);
     memory.begin(&frame(2, 1, [2, 1, 0], vec![]));
     assert_eq!(
         memory.buildings().count(),
@@ -153,7 +153,7 @@ fn admitted_live_identity_supersedes_ghost_even_when_ownership_changed_in_fog() 
     let mut memory = Memory::default();
     let visible = frame(1, 0, [2, 2, 0], vec![]);
     memory.begin(&visible);
-    memory.observe(&visible, &entity(), &sprite(1), None);
+    memory.observe(&visible, &entity(), &[sprite(1)]);
     let mut hidden = frame(2, 0, [2, 1, 0], vec![]);
     let mut transferred = entity();
     transferred.house = 0;
@@ -171,14 +171,14 @@ fn count_and_byte_caps_refuse_new_observations() {
     let visible = frame(1, 0, [2, 2, 0], vec![]);
     memory.begin(&visible);
     memory.bytes = MAX_BUILDING_BYTES;
-    memory.observe(&visible, &entity(), &sprite(1), None);
+    memory.observe(&visible, &entity(), &[sprite(1)]);
     assert!(memory.buildings.is_empty());
     memory.bytes = 0;
     let picture = sprite(1);
     for n in 0..=MAX_BUILDINGS {
         let mut e = entity();
         e.handle = Handle(n as u64);
-        memory.observe(&visible, &e, &picture, None);
+        memory.observe(&visible, &e, std::slice::from_ref(&picture));
     }
     assert_eq!(memory.buildings.len(), MAX_BUILDINGS);
 }
@@ -218,4 +218,60 @@ fn scene_uses_building_depth_and_f5_drops_hidden_memory() {
     reloaded.copy_transients(&visuals);
     reloaded.update(&hidden, &[], &[]).unwrap();
     assert_eq!(reloaded.remembered_buildings().count(), 0);
+}
+
+#[test]
+fn whole_foundation_body_and_door_freeze_together_until_reveal_or_seek() {
+    use crate::window::visuals::{SceneVisuals, runtime_tests::Practice};
+    let compiled = engine_schema::compile_ini("b", "[Entity:B]\nFootprint=Rect(8,1)").unwrap();
+    let ini = "[Visual:B]
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+DepthMode=Building
+[Layer:B:Base]
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+Order=Behind
+Idle.Start=3
+[Layer:B:Door]
+Kind=SHP
+Image=practice.shp
+Palette=practice.pal
+Idle.Start=5
+Idle.Frames=4
+When.HealthAtMost=50
+";
+    let config =
+        crate::visuals::VisualConfig::compile("test", ini, &compiled.rules, &compiled.symbols)
+            .unwrap();
+    let mut visuals = SceneVisuals::load(config, &Practice, None).unwrap();
+    let mut visible = frame(20, 0, [2, 2, 2], vec![]);
+    let mut b = entity();
+    b.template_id = compiled.symbols.template("B").unwrap().0;
+    b.health = Some(engine_render_proto::Gauge {
+        current: 50,
+        maximum: 100,
+    });
+    visible.entities.push(b);
+    visuals.update(&visible, &[], &[]).unwrap();
+    let parts = visuals.sprites.instances.clone();
+    assert_eq!(parts.len(), 3);
+    assert!(parts[1].primary);
+    for tick in [21, 22, 65] {
+        visuals
+            .update(&frame(tick, 0, [2, 1, 0], vec![]), &[], &[])
+            .unwrap();
+        assert_eq!(visuals.sprites.instances.len(), parts.len());
+        for (part, saved) in visuals.sprites.instances.iter().zip(&parts) {
+            assert!(Arc::ptr_eq(&part.frame, &saved.frame));
+            assert_eq!(part.position, saved.position);
+            assert!(part.pick_through && !part.primary && !part.pickable);
+        }
+    }
+    visuals
+        .update(&frame(19, 0, [2, 1, 0], vec![]), &[], &[])
+        .unwrap();
+    assert!(visuals.sprites.instances.is_empty());
 }

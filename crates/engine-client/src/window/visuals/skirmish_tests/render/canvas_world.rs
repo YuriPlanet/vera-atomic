@@ -64,12 +64,7 @@ pub(super) fn prepare(
             .any(|sprite| sprite.lighting != [1.0; 4]),
         "map lighting must reach world sprites"
     );
-    sprite::apply_fog_fade_with_masks(
-        &mut sprites,
-        frame.fog.as_ref(),
-        visuals.shroud_mask().map(AsRef::as_ref),
-        visuals.fog_mask().map(AsRef::as_ref),
-    );
+
     if frame
         .entities
         .iter()

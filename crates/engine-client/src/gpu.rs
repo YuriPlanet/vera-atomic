@@ -365,8 +365,12 @@ impl Gpu {
             geometry.depth_range[0] - 1.0,
             1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
         ];
-        self.fog
-            .update(&self.device, &self.queue, geometry.fog.as_ref())?;
+        self.fog.update(
+            &self.device,
+            &self.queue,
+            geometry.fog.as_ref(),
+            &geometry.light_stamps,
+        )?;
         if geometry.fog.is_some() {
             let coordinates = marker_coordinates(geometry);
             let bytes = bytemuck::cast_slice(&coordinates);

@@ -16,7 +16,7 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var depth_picture: texture_2d<f32>;
 struct OverlayInput { @location(0) rect: vec4<f32>, @location(1) uv: vec4<f32> };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32, @location(7) @interpolate(flat) vertical: vec3<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32, @location(7) @interpolate(flat) vertical: vec3<f32>, @location(8) @interpolate(flat) cell: vec2<f32> };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 fn quad_corner(index: u32) -> vec2<bool> {
     let corner = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u)[index];
@@ -49,13 +49,10 @@ struct InstanceInput {
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
     o.uv = select(vec2<f32>(0.0), vec2<f32>(1.0), corner);
     o.depth = v.depth_opacity.x; o.opacity = v.depth_opacity.y; o.tint = v.tint; o.lighting = v.lighting;
-    if (v.fog.z > 1.5) {
-        let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
-        let dy = (position.y - v.anchor.y) / __HALF_HEIGHT__;
-        o.fog_pos = vec2<f32>(v.fog.x + (dx + dy) * 0.5, v.fog.y + (dy - dx) * 0.5);
-    } else {
-        o.fog_pos = v.fog.xy;
-    }
+    let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
+    let dy = (position.y - v.anchor.y) / __HALF_HEIGHT__;
+    o.fog_pos = v.fog.xy + vec2<f32>(dx + dy, dy - dx) * 0.5;
+    o.cell = v.fog.xy;
     o.fog_kind = v.fog.z; o.vertical = v.vertical;
     return o;
 }
@@ -79,11 +76,15 @@ fn sample_sprite(v: Output) -> Fragment {
             mix(textureLoad(picture, vec2<i32>(lo.x,hi.y), 0).a, textureLoad(picture, hi, 0).a, weight.x),
             weight.y);
     }
-    o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
-    if (v.fog_kind > 1.5) { o.color = fog_ground(o.color, v.fog_pos); }
-    else if (v.fog_kind > 0.0) { o.color = fog_sprite(o.color, v.fog_pos); }
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
+    o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
+    // A live sprite explicitly admitted in shroud (e.g. the observer's own
+    // unit) remains selectable. Ground details and memories never bypass fog.
+    if (v.fog_kind > 0.0 && (v.fog_kind > 1.5 || fog_uniform.options.x == 0u ||
+        fog_state(vec2<i32>(floor(v.cell))) != 0u)) {
+        o.color = fog_ground(o.color, v.fog_pos, v.position.xy);
+    }
     var local = textureLoad(depth_picture, at, 0).r;
     if (v.vertical.z < 0.0) {
         // Match the terrain raster's integer world row even at fractional zoom.

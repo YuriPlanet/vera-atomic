@@ -27,8 +27,9 @@ pub(crate) struct RememberedBuilding {
 
 struct Building {
     info: RememberedBuilding,
-    body: SpriteInstance,
-    shadow: Option<SpriteInstance>,
+    // Preserve submission order and each resolved material. Never consult a live
+    // entity or advance an attachment clock when drawing a memory.
+    parts: Box<[SpriteInstance]>,
     bytes: usize,
     observed: u64,
     tint: [f32; 3],
@@ -38,6 +39,7 @@ struct Building {
 #[derive(Default)]
 pub(super) struct Memory {
     observer: Option<u32>,
+    last_frame: u64,
     view: Option<FogView>,
     buildings: BTreeMap<Handle, Building>,
     resources: BTreeMap<(i32, i32, u32), ResourceCell>,
@@ -51,7 +53,7 @@ impl Memory {
             .fog
             .as_ref()
             .filter(|view| frame.observer == Some(view.observer));
-        if view.map(|v| v.observer) != self.observer {
+        if view.map(|v| v.observer) != self.observer || frame.frame < self.last_frame {
             *self = Self::default();
         }
         let Some(view) = view else {
@@ -59,6 +61,7 @@ impl Memory {
             return;
         };
         self.observer = Some(view.observer);
+        self.last_frame = frame.frame;
         self.view = Some(view.clone());
         self.styles.clear();
         self.buildings.retain(|_, item| {
@@ -103,8 +106,7 @@ impl Memory {
         &mut self,
         frame: &RenderFramePacket,
         entity: &Entity,
-        body: &SpriteInstance,
-        shadow: Option<&SpriteInstance>,
+        parts: &[SpriteInstance],
     ) {
         let Some(view) = &self.view else {
             return;
@@ -118,14 +120,19 @@ impl Memory {
         {
             return;
         }
-        let size = |sprite: &SpriteInstance| {
-            sprite
-                .frame
-                .rgba()
-                .len()
-                .saturating_add(sprite.frame.depth().len().saturating_mul(4))
+        let Some(body) = parts.iter().find(|part| part.primary) else {
+            return;
         };
-        let bytes = size(body).saturating_add(shadow.map_or(0, size));
+        // Charge each frozen surface at full size even if its Arc is currently
+        // shared with the frame cache. Evicting a material must not grow memory.
+        let bytes = parts
+            .iter()
+            .fold(std::mem::size_of::<Building>(), |sum, part| {
+                sum.saturating_add(std::mem::size_of::<SpriteInstance>())
+                    .saturating_add(std::mem::size_of::<crate::sprite::SpriteFrame>())
+                    .saturating_add(part.frame.rgba().len())
+                    .saturating_add(std::mem::size_of_val(part.frame.depth()))
+            });
         if let Some(previous) = self.buildings.remove(&entity.handle) {
             self.bytes -= previous.bytes;
         }
@@ -150,8 +157,7 @@ impl Memory {
                     house: entity.house,
                     position: body.position,
                 },
-                body: clone_part(body),
-                shadow: shadow.map(clone_part),
+                parts: parts.iter().map(clone_part).collect(),
                 bytes,
                 observed: frame.frame,
                 tint: [1.0; 3],
@@ -186,12 +192,13 @@ impl Memory {
             .values()
             .filter(|item| view.get(item.info.cell[0], item.info.cell[1]) == FogCell::Fog)
         {
-            if let Some(shadow) = &item.shadow {
-                sprites.instances.push(shadow.clone());
+            for part in &item.parts {
+                if !part.frame.darken() {
+                    self.styles
+                        .push((sprites.instances.len(), item.tint, item.brightness));
+                }
+                sprites.instances.push(part.clone());
             }
-            self.styles
-                .push((sprites.instances.len(), item.tint, item.brightness));
-            sprites.instances.push(item.body.clone());
         }
     }
 

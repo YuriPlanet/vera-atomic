@@ -98,6 +98,8 @@ impl<'a> Geometry<'a> {
                 depth_mode: self.depth_mode,
                 world_clip: self.world_clip.map(|(rect, _)| (rect, mapped_boundary)),
                 fog: self.fog.clone(),
+                light_stamps: self.light_stamps.clone(),
+                dropped_stamps: self.dropped_stamps,
                 fog_markers,
                 world_effect_vertices,
             },

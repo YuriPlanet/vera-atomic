@@ -418,6 +418,7 @@ pub struct VisualConfig {
     pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) fog_visual: FogVisual,
+    pub(crate) alpha_images: BTreeMap<u32, fog::AlphaImage>,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
     pub(crate) animations: animations::Animations,
     pub(crate) emitters: Vec<Vec<EmitterStyle>>,

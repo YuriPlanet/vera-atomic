@@ -135,12 +135,7 @@ impl App {
             .apply(&self.terrain_index, &mut display_sprites);
         self.visuals
             .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
-        crate::sprite::apply_fog_fade_with_masks(
-            &mut display_sprites,
-            display_frame.fog.as_ref(),
-            self.visuals.shroud_mask().map(AsRef::as_ref),
-            self.visuals.fog_mask().map(AsRef::as_ref),
-        );
+
         let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical) else {
             return;
         };
@@ -278,6 +273,12 @@ impl App {
                     fog_mask: self.visuals.fog_mask().cloned(),
                 }));
             }
+            self.visuals.append_light_stamps(
+                &mut draws,
+                camera,
+                &display_frame,
+                Some(&self.session.host),
+            );
             append_effects_interpolated(
                 &mut draws,
                 camera,

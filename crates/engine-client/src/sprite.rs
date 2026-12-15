@@ -5,10 +5,6 @@
 use engine_render_proto::Handle;
 use std::sync::Arc;
 pub(crate) mod depth;
-mod fog;
-pub use fog::apply_fog_fade;
-#[cfg(feature = "app")]
-pub use fog::apply_fog_fade_with_masks;
 
 pub(crate) const MAX_SPRITE_FRAME_EXTENT: u32 = 2048;
 

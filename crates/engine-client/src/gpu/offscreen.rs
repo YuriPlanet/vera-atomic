@@ -412,7 +412,7 @@ async fn render_profile(
         };
         #[cfg(test)]
         let fog_started = Instant::now();
-        fog.update(&device, &queue, current_fog)?;
+        fog.update(&device, &queue, current_fog, &geometry.light_stamps)?;
         #[cfg(test)]
         if let Some(start) = mark {
             segment.fog = start.elapsed();

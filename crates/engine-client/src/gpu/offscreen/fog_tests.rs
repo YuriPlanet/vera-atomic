@@ -616,3 +616,107 @@ fn gpu_fog_diamond_has_no_bright_seam_or_missing_diagonal() {
         assert_eq!(leaks, 0, "zoom={zoom} diagonal={diagonal}");
     }
 }
+
+#[test]
+#[ignore = "requires a working hardware or software GPU adapter"]
+fn gpu_fog_live_layer_matches_ground_edge_and_light_cannot_lift_fog() {
+    let packet = TerrainPacket {
+        cells: vec![Cell {
+            x: 0,
+            y: 0,
+            height: 0,
+            blocked: false,
+        }],
+    };
+    let art = TerrainArt {
+        palette: None,
+        cells: vec![0],
+        tiles: vec![TileImage {
+            indices: vec![],
+            ramp: None,
+            width: 60,
+            height: 30,
+            offset_x: 0,
+            offset_y: 0,
+            rgba: [112, 112, 112, 255].repeat(1800),
+            depth: vec![15; 1800],
+        }],
+    };
+    let ground = StaticGeometry::with_art(&packet, &art, &CacheStats::default()).unwrap();
+    let index = TerrainIndex::with_art(&packet, &art).unwrap();
+    let camera = Camera {
+        center: crate::project_cell(0, 0, 0),
+        zoom: 1.,
+        size: [80.; 2],
+    };
+    let sprite = SpriteInstance {
+        entity: Handle(5),
+        frame: Arc::new(SpriteFrame::new(
+            80,
+            8,
+            -40,
+            -4,
+            [112, 112, 112, 255].repeat(640),
+            vec![35.; 640],
+        )),
+        position: [0.5, 0.5, 0.],
+        opacity: 1.,
+        tint: [1.; 3],
+        lighting: [1.; 4],
+        primary: false,
+        pickable: false,
+        pick_through: false,
+        depth_offset: 0.,
+        ignore_fog: false,
+    };
+    let render = |layer: bool, glow: bool| {
+        let sprites = SpriteScene {
+            instances: layer.then(|| sprite.clone()).into_iter().collect(),
+        };
+        let mut scene = geometry::build_with_sprites(
+            &camera,
+            &index,
+            &ground,
+            (&RenderFramePacket::default(), &[], &sprites),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        let mut cells = vec![2; 9];
+        cells[5] = 1;
+        scene.set_fog(Some(FogRender::new(
+            FogView {
+                observer: 0,
+                allied_houses: 1,
+                mode: FogMode::ShroudAndFog,
+                min: [-1, -1],
+                width: 3,
+                height: 3,
+                cells: cells.into(),
+            },
+            [0; 3],
+            0.75,
+        )));
+        if glow {
+            scene.stamp(geometry::LightStamp {
+                origin: [0, 12],
+                size: [40, 8],
+                indices: vec![218; 320].into(),
+            });
+        }
+        pollster::block_on(render_offscreen(&camera, &ground, &scene)).unwrap()
+    };
+    let flat = render(false, false);
+    let layer = render(true, false);
+    let lit = render(true, true);
+    let pixel = |image: &[u8], x: usize| image[(40 * 80 + x) * 4];
+    for x in 40..69 {
+        assert!(pixel(&flat, x).abs_diff(pixel(&layer, x)) <= 1, "x={x}");
+    }
+    assert!(pixel(&layer, 68) < pixel(&layer, 40));
+    assert!(pixel(&lit, 40) > pixel(&layer, 40));
+    assert_eq!(pixel(&lit, 39), pixel(&layer, 39));
+    // One row lower: the diamond to the east, not its visible NE neighbour.
+    let dim = (41 * 80 + 72) * 4;
+    assert_eq!(lit[dim], layer[dim]);
+}

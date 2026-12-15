@@ -3,6 +3,69 @@
 
 //! Strict presentation-only fog styles and optional edge artwork.
 use crate::ini::{Fields, IniError, diagnostic};
+use engine_schema::{CounterId, Rules, Symbols, TagId};
+
+/// Palette-independent masks can follow a template without replacing its artwork.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AlphaImage {
+    pub image: String,
+    pub optional: bool,
+    pub offset: [i16; 2],
+    pub facing_offset: u16,
+    pub excluded: Option<TagId>,
+    pub power: Option<(CounterId, CounterId, bool)>,
+}
+
+pub(super) fn alpha_image(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    rules: &Rules,
+    symbols: &Symbols,
+) -> Result<AlphaImage, IniError> {
+    use crate::ini::{number, required};
+    let image = required(fields, source, section, line, "Image")?;
+    if !image.to_ascii_lowercase().ends_with(".shp") {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "AlphaImage requires an indexed .shp mask",
+        ));
+    }
+    let excluded = fields
+        .remove("When.NotTag")
+        .map(|(at, name)| {
+            symbols
+                .tag(&name)
+                .ok_or_else(|| diagnostic(source, section, at, "unknown When.NotTag"))
+        })
+        .transpose()?;
+    Ok(AlphaImage {
+        image: image.to_ascii_lowercase(),
+        optional: match fields.remove("Optional") {
+            None => false,
+            Some((_, v)) if v.eq_ignore_ascii_case("yes") => true,
+            Some((_, v)) if v.eq_ignore_ascii_case("no") => false,
+            Some((at, _)) => {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    "Optional requires yes or no",
+                ));
+            }
+        },
+        offset: [
+            number(fields, source, section, "OffsetX", 0)?,
+            number(fields, source, section, "OffsetY", 0)?,
+        ],
+        facing_offset: number(fields, source, section, "FacingOffset", 0)?,
+        excluded,
+        power: super::building::comparison(fields, source, section, line, rules, symbols, "When")?,
+    })
+}
 
 #[derive(Clone, Debug)]
 pub struct FogVisual {

@@ -126,6 +126,7 @@ struct FrameKey {
 pub struct VisualAssets {
     shroud_mask: Option<Arc<FogMask>>,
     fog_mask: Option<Arc<FogMask>>,
+    pub(crate) alpha_masks: BTreeMap<String, Arc<FogMask>>,
     asset_profile: Option<super::config::discovery::AssetProfile>,
     shps: BTreeMap<String, ShpFile>,
     vxls: BTreeMap<String, VxlFile>,

@@ -29,6 +29,8 @@ mod building;
 mod building_event_tests;
 #[cfg(test)]
 mod building_tests;
+#[cfg(test)]
+mod capture;
 mod cloak;
 mod connectivity;
 mod cue_effects;
@@ -43,6 +45,7 @@ mod ground_pose;
 mod illumination;
 mod impact;
 mod infantry;
+mod light_stamps;
 mod map_overlays;
 mod markers;
 mod observe;

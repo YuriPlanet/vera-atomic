@@ -7,7 +7,7 @@ use crate::sprite::MAX_SPRITE_FRAME_EXTENT;
 use engine_assets::shp_file::ShpFile;
 use std::sync::Arc;
 
-/// Full-canvas brightness frames. Outside each SHP subframe is 0xFE (no sample).
+/// Full-canvas index frames. Padding is transparent for fog and neutral for light.
 #[derive(Clone, Debug)]
 pub struct FogMask {
     pub width: u32,
@@ -20,6 +20,7 @@ pub(super) fn decode(
     shape: &ShpFile,
     limits: AssetLimits,
     remaining: &mut usize,
+    padding: u8,
 ) -> Result<Arc<FogMask>, VisualError> {
     let (width, height) = (usize::from(shape.width), usize::from(shape.height));
     let frame_size = width
@@ -40,7 +41,7 @@ pub(super) fn decode(
         .ok_or_else(|| error(name, "decoded fog mask budget exhausted"))?;
     let mut frames = Vec::with_capacity(shape.frames.len());
     for frame in &shape.frames {
-        let mut canvas = vec![0xFE; frame_size];
+        let mut canvas = vec![padding; frame_size];
         let (fw, fh) = (
             usize::from(frame.frame_width),
             usize::from(frame.frame_height),

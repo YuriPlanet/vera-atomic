@@ -150,6 +150,15 @@ pub struct OverlayTexture {
     pub rect: [f32; 4],
     pub uv: [f32; 4],
 }
+/// World-pixel intensity stamp. 127 is neutral and zero is black.
+#[cfg(feature = "window")]
+#[derive(Clone)]
+pub(crate) struct LightStamp {
+    pub origin: [i32; 2],
+    pub size: [u32; 2],
+    pub indices: std::sync::Arc<[u8]>,
+}
+
 pub struct Geometry<'a> {
     pub vertices: Vec<Vertex>,
     pub commands: Vec<Draw>,
@@ -159,6 +168,10 @@ pub struct Geometry<'a> {
     pub(crate) depth_mode: crate::sprite::DepthMode,
     pub(crate) world_clip: Option<([f32; 4], usize)>,
     pub(crate) fog: Option<FogRender>,
+    #[cfg(feature = "window")]
+    pub(crate) light_stamps: Vec<LightStamp>,
+    #[cfg(feature = "window")]
+    pub dropped_stamps: usize,
     #[cfg(feature = "window")]
     pub(crate) fog_markers: Vec<[f32; 3]>,
     #[cfg(feature = "window")]
@@ -212,9 +225,22 @@ impl<'a> Geometry<'a> {
             world_clip: None,
             fog: None,
             #[cfg(feature = "window")]
+            light_stamps: Vec::new(),
+            #[cfg(feature = "window")]
+            dropped_stamps: 0,
+            #[cfg(feature = "window")]
             fog_markers: Vec::new(),
             #[cfg(feature = "window")]
             world_effect_vertices: 0,
+        }
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn stamp(&mut self, stamp: LightStamp) {
+        if self.light_stamps.len() < 512 {
+            self.light_stamps.push(stamp);
+        } else {
+            self.dropped_stamps += 1;
         }
     }
 
@@ -556,6 +582,10 @@ fn build_inner<'a>(
         textures: Vec::new(),
         world_clip: None,
         fog: None,
+        #[cfg(feature = "window")]
+        light_stamps: Vec::new(),
+        #[cfg(feature = "window")]
+        dropped_stamps: 0,
         #[cfg(feature = "window")]
         fog_markers,
         #[cfg(feature = "window")]
