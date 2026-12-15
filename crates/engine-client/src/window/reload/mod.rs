@@ -723,7 +723,7 @@ impl App {
             self.audio_feedback = Default::default();
             if reset {
                 self.audio_feedback
-                    .prime_initial(audio.config(), &self.frame);
+                    .prime_initial(audio.config(), &self.frame, &self.session.host);
             }
             self.audio = Some(audio);
         }

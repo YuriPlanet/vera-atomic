@@ -4,6 +4,7 @@
 //! Optional bounded software mixer and native audio output.
 
 mod score;
+mod sources;
 #[cfg(test)]
 use super::audio_bank::valid_asset_name;
 use super::audio_bank::{ClipBank, preload};
@@ -24,9 +25,10 @@ use std::{
 
 const VOICES: usize = 256;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Request {
     spatial: crate::presentation::audio::Policy,
+    grant: Option<Arc<AtomicBool>>,
     volume: u16,
     follow: Option<u64>,
     sustain: Option<usize>,
@@ -39,9 +41,18 @@ struct Request {
     source: Option<[f32; 2]>,
 }
 
+impl Request {
+    fn authorized(&self) -> bool {
+        self.grant
+            .as_ref()
+            .is_none_or(|g| g.load(Ordering::Acquire))
+    }
+}
+
 enum Message {
     Follow(Request),
-    End(u64, bool),
+    End(u64),
+    Clear,
     Start(Request),
     View(Listener),
 }
@@ -67,6 +78,31 @@ struct Mixer {
 }
 
 impl Mixer {
+    fn discard_revoked(&mut self) {
+        self.voices.retain(|v| v.request.authorized());
+    }
+
+    fn receive(&mut self, receiver: &mpsc::Receiver<Message>) {
+        self.discard_revoked();
+        for _ in 0..VOICES {
+            let Ok(message) = receiver.try_recv() else {
+                break;
+            };
+            match message {
+                Message::Follow(r) | Message::Start(r) if !r.authorized() => continue,
+                Message::Follow(r) => self.follow(r),
+                Message::End(id) => self.end(id),
+                Message::Start(r) => self.start(r),
+                Message::View(v) => self.update_listener(v),
+                Message::Clear => {
+                    self.voices.clear();
+                    self.gap = 0;
+                }
+            }
+        }
+        self.discard_revoked();
+    }
+
     fn with_levels(clips: Arc<ClipBank>, sample_rate: u32, levels: Arc<[AtomicU8; 3]>) -> Self {
         Self {
             voices: Vec::with_capacity(VOICES),
@@ -112,7 +148,7 @@ impl Mixer {
         {
             if v.request.sound != r.sound {
                 // A changed loop binding starts a new attack, never the old decay.
-                self.end(id, false);
+                self.voices.retain(|v| v.request.follow != Some(id));
                 return self.start(r);
             }
             v.request.source = r.source;
@@ -123,14 +159,12 @@ impl Mixer {
             self.start(r)
         }
     }
-    fn end(&mut self, id: u64, visible: bool) {
+    fn end(&mut self, id: u64) {
         self.voices.retain_mut(|v| {
             if v.request.follow != Some(id) {
                 return true;
             }
-            if !visible {
-                return false;
-            }
+
             let Some(exit) = v.request.decay.take() else {
                 return false;
             };
@@ -176,9 +210,9 @@ impl Mixer {
             }
             self.voices.push(Voice {
                 next: None,
+                current: request.variant,
                 request,
                 gains,
-                current: request.variant,
                 position: 0,
             });
         } else if request.channel == AudioChannel::Eva {
@@ -284,8 +318,8 @@ impl Mixer {
                 return true;
             }
             if let Some(next) = v.next.take() {
-                v.request = next;
                 v.current = next.variant;
+                v.request = next;
                 v.position = 0;
                 return true;
             }
@@ -300,7 +334,8 @@ pub struct AudioPlayer {
     clips: Arc<ClipBank>,
     controls: Vec<AudioControl>,
     mix: Vec<(u16, crate::presentation::audio::Policy)>,
-    tracking: Vec<u64>,
+    sources: sources::Sources,
+    reset_pending: bool,
     channels: Vec<AudioChannel>,
     sender: Option<SyncSender<Message>>,
     stream: Option<cpal::Stream>,
@@ -332,7 +367,8 @@ impl AudioPlayer {
                 .iter()
                 .map(|s| (s.volume, s.spatial))
                 .collect(),
-            tracking: Vec::new(),
+            sources: Default::default(),
+            reset_pending: false,
             controls: config.sounds.iter().map(|sound| sound.control).collect(),
             sender: None,
             stream: None,
@@ -397,10 +433,14 @@ impl AudioPlayer {
         self.eva.load(Ordering::Acquire) != 0
     }
     pub fn submit(&mut self, batch: &AudioBatch) {
+        // A standalone player has no per-frame follow_motion pass.
+        if !batch.starts.is_empty() {
+            self.sources.reclaim_finished();
+        }
         self.submit_voice(batch, None)
     }
     pub(crate) fn submit_voice(&mut self, batch: &AudioBatch, speaker: Option<(u32, u64)>) {
-        if self.levels.iter().all(|v| v.load(Ordering::Relaxed) == 0) {
+        if self.reset_pending || self.levels.iter().all(|v| v.load(Ordering::Relaxed) == 0) {
             return;
         }
         if !self.attempted
@@ -447,6 +487,23 @@ impl AudioPlayer {
                         let speaker = speaker
                             .filter(|(seq, _)| *seq == start.trigger.sequence)
                             .map(|(_, id)| id);
+                        let source = if speaker.is_some() {
+                            None
+                        } else {
+                            spatial::source(start.trigger, *channel)
+                        };
+                        let grant = if source.is_some() {
+                            let Some(g) = self.sources.bind(
+                                None,
+                                spatial::cell(start.trigger.position),
+                                self.mix[index].1.visibility,
+                            ) else {
+                                continue;
+                            };
+                            Some(g)
+                        } else {
+                            None
+                        };
                         let previous = (*channel == AudioChannel::Eva)
                             .then(|| self.eva.swap(1, Ordering::AcqRel));
                         if sender
@@ -461,11 +518,8 @@ impl AudioPlayer {
                                 variant,
                                 all: *control == AudioControl::All,
                                 channel: *channel,
-                                source: if speaker.is_some() {
-                                    None
-                                } else {
-                                    spatial::source(start.trigger, *channel)
-                                },
+                                source,
+                                grant,
                             }))
                             .is_err()
                             && let Some(value) = previous
@@ -478,111 +532,6 @@ impl AudioPlayer {
         }
     }
 
-    pub(crate) fn follow_motion(
-        &mut self,
-        config: &AudioConfig,
-        previous: &engine_render_proto::RenderFramePacket,
-        frame: &engine_render_proto::RenderFramePacket,
-    ) {
-        use crate::presentation::audio::AudioEvent::{Ambient, MoveLoop};
-        if !config
-            .events
-            .keys()
-            .any(|(k, _)| matches!(k, MoveLoop | Ambient))
-        {
-            return;
-        }
-        let mut active = Vec::new();
-        let mut counts = std::collections::HashMap::<u32, u16>::new();
-        let mut visible = Vec::new();
-        if frame.observer == previous.observer {
-            let old: std::collections::HashMap<_, _> = previous
-                .entities
-                .iter()
-                .filter(|e| config.events.contains_key(&(MoveLoop, Some(e.template_id))))
-                .map(|e| (e.handle, e))
-                .collect();
-            for e in &frame.entities {
-                let ambient = config.events.get(&(Ambient, Some(e.template_id)));
-                let Some(&sound) =
-                    ambient.or_else(|| config.events.get(&(MoveLoop, Some(e.template_id))))
-                else {
-                    continue;
-                };
-                if e.blueprint_pending
-                    || frame.fog.as_ref().is_some_and(|f| {
-                        Some(f.observer) != frame.observer
-                            || f.get((e.x >> 32) as i32, (e.y >> 32) as i32)
-                                != engine_render_proto::fog::FogCell::Visible
-                    })
-                {
-                    continue;
-                }
-                let id = e.handle.0;
-                visible.push(id);
-                if active.len() >= VOICES / 2
-                    || ambient.is_none()
-                        && !old
-                            .get(&e.handle)
-                            .is_some_and(|o| (o.x, o.y, o.z) != (e.x, e.y, e.z))
-                {
-                    continue;
-                }
-                let count = counts.entry(sound).or_default();
-                if *count >= config.sounds[sound as usize].limit {
-                    continue;
-                }
-                let sound = sound as usize;
-                let Some(&AudioControl::Loop(a, d)) = self.controls.get(sound) else {
-                    continue;
-                };
-                let (a, d) = (usize::from(a), usize::from(d));
-                let n = self.clips[sound].len();
-                let source = Some(crate::project_entity(e));
-                if self
-                    .listener
-                    .is_some_and(|l| l.mix(source, self.mix[sound].1).is_none())
-                {
-                    continue;
-                }
-                if !self.attempted {
-                    self.open();
-                }
-                let seed = id as usize;
-                let request = Request {
-                    spatial: self.mix[sound].1,
-                    volume: self.mix[sound].0,
-                    follow: Some(id),
-                    speaker: None,
-                    sound,
-                    variant: seed % if a == 0 { n - d } else { a },
-                    sustain: Some(a + seed % (n - a - d)),
-                    decay: (d != 0).then(|| n - d + seed % d),
-                    all: false,
-                    channel: AudioChannel::Effect,
-                    source,
-                };
-                if let Some(tx) = &self.sender
-                    && tx.try_send(Message::Follow(request)).is_ok()
-                {
-                    *count += 1;
-                    active.push(id);
-                }
-            }
-        }
-        if let Some(tx) = &self.sender {
-            for &id in &self.tracking {
-                if !active.contains(&id)
-                    && tx
-                        .try_send(Message::End(id, visible.contains(&id)))
-                        .is_err()
-                {
-                    active.push(id);
-                }
-            }
-        }
-        self.tracking = active;
-    }
     fn open(&mut self) {
         let levels = self.levels.clone();
         let paused = self.paused.clone();
@@ -659,17 +608,7 @@ where
         .build_output_stream(
             config,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                for _ in 0..VOICES {
-                    let Ok(request) = receiver.try_recv() else {
-                        break;
-                    };
-                    match request {
-                        Message::Follow(r) => mixer.follow(r),
-                        Message::End(id, show) => mixer.end(id, show),
-                        Message::Start(request) => mixer.start(request),
-                        Message::View(view) => mixer.update_listener(view),
-                    }
-                }
+                mixer.receive(&receiver);
                 write_output(data, channels, &mut mixer);
             },
             |_| {},

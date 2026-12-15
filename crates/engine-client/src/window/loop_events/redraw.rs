@@ -78,6 +78,7 @@ impl App {
         ) {
             bounds.clamp(camera, layout.tactical);
         }
+        self.refresh_audio_view();
         let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
         let now = Instant::now();
         self.shake.advance(now);

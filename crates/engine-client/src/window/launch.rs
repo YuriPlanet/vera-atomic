@@ -378,7 +378,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .map(crate::presentation::audio::AudioScheduler::new);
     let mut audio_feedback = audio::AudioFeedback::default();
     if let Some(audio) = &audio {
-        audio_feedback.prime_initial(audio.config(), &frame);
+        audio_feedback.prime_initial(audio.config(), &frame, &session.host);
     }
     let mut audio_player = audio.as_ref().map(|schedule| {
         audio::player(

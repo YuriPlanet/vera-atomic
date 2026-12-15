@@ -110,6 +110,11 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 - 合成 GPU 校验水侧增亮、陆地不变。实战包直接读入 `XMP03T4`，岸波开关在四个采样相位各改变 2889、6394、11053、13854 个像素。60 帧 PNG 与接入前同参数的独立叠加样例逐字节相同。参照 `src/app/presentation/instances/overlays.rs`，在《The Alamo》同高矿格输入 12→0→12 的受控观察量。两种矿图均随量换帧，采空无残留。该夹具不更改开采或宝石再生规则。
 - 基础方向遮罩保留，零售档案未找到 `ALPHATST.SHP`。探照灯与扩展投影统一在 [M10-12](../roadmap.md#m10-12) 验收。本节不代表 M8 全量门禁或真人复测通过。
 
+## E23 · 声源权限与界面复测
+
+- 只读核对 VERA `src/audio/{sfx,vox,voice_queue,arbiter}.rs`、`src/app/match_audio.rs`、`src/app/match_runtime/sound_dispatch.rs`、`src/sim/vision/mod.rs`、`src/render/radar/{tracker,events,minimap}.rs` 与 `src/app/presentation/render/build_instances.rs`。在已有事件权限上，带位置的效果音可再限制为当前可见或已探索。按实际地表可视位核对 `soundmd.ini` 的 `PsychicAmplifierLoop`，未探索区域静音。静音不影响已授权的单位应答。
+- 50 项本地音频测试通过。含循环声源开头、移动和收尾，暂停时相机移动，销毁、迷雾、观察方切换、消息通道已满时的撤销，重新进入观察和无声卡解码。实战三阵营分别核对 022、023、057、058、079 号胜、败、维修、出售和晋升语音。出售只用获准的移除事件，失去该格视野时不会越权补播。隐形探测在合成 INI 中使用真实可见性与雷达条件验证，未假造零售 EVA 或潜地事件。
+
 ## 前序基线验收
 
 本地 `pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont` 退出码为 0。GPU 54 项、字体 1 项、零售 40 项（38 + 1 + 1）通过。依赖隔离、许可、格式、Clippy、锁定依赖全仓测试均通过，包括 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`、`fog_targets` 的 8 个用例、`exit_delay_is_owned_by_one_completed_order_through_hold_block_and_cancel`、步兵连续受击与恢复测试。客户端库 806 项常规测试通过。独立运行 Release 客户端及无头构建通过。静态表负例验证费用与工时不符、缺项、重复、音效引用缺失、失效从属对象与多义大小写引用均拒绝。

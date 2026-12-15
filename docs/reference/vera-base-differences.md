@@ -51,7 +51,7 @@
    - 维修和变卖模式在 [窗口更新](../../crates/engine-client/src/window/mod.rs) 已检查最后一个合法对象并清理模式。仍需验证局内提示与指针同步。
    - 缺 **`TogglePower` / `NoTogglePower` 单体关电指针**（依赖单体关电状态）、工程师修桥、信标及超武指针，亦无 Ares `[MouseCursors]` 数据表与 `SmoothSidebar` (xBR) / `HdRadar` 选项（归 M11-4）。
 5. **音频残余细节**：
-   - `audio.rs` 尚不支持 `Type=SHROUD` 类声效按本地迷雾可见性静音。现有 `set_listener` 和 `follow_motion` 已更新声像，需单独验证暂停时的刷新；未拆出战机击毁坠落“高空呼啸 + 触地爆炸”两段独立声音事件及发现隐形单位时的 `AnnounceDetected` EVA 播报。
+   - E23 已通过可见格与已探索格音效、暂停期间镜头更新、声源失效和观察方切换回归。实战包补齐三方维修、出售、晋升和胜败语音。`Detected` 只在独立隐形与探测配置下验证，原版 `evamd.ini` 没有同名播报。战机高空坠落与触地的独立声音仍需真实事件源。
 
 ---
 

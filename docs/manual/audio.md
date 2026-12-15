@@ -98,7 +98,10 @@ Side.5..8=SovietEVALowPower  ; 编号范围包含两端
 [实战音频](../../crates/engine-client/scenarios/skirmish-pack/audio.ini)中的 `FlightEngine`、`BeaconHum` 和战机语音分别演示飞行、环境和电台。按事件与模板绑定 `MoveLoop` 或 `Ambient`。声音使用 `Control=loop` 时，`Attack` 与 `Decay` 表示开头、结尾各占多少候选素材，中间须至少保留一项。电台 `Control=radio` 以相同方式划分前缀、应答、后缀。
 
 - 带位置的效果音用 `Source=Screen` 按视口边缘衰减，`Local` 从中心衰减，`Global` 不随镜头变化。单条 `Range` 为 0–512，0 沿用全局范围。`MinVolume`、`PanLimit` 为 0–100 的百分值，作用半径外不播放。
+- `Visibility=Visible` 为带位置的 Effect 默认值。设为 `Explored` 可在已探索的临时雾内继续播放获准的声音，如 `BeaconHum`。未探索区域始终静音，选择与下令应答不随镜头衰减。该选项不能获取视野外的新对象或事件。切换观察方时清空旧声源。
 - `HarvesterUnderAttack`、`BaseUnderAttack` 和 `UnitLost` 复用按 Side 路由。实际混音完成后留 500 ms 间隔，关键播报可打断低优先级播报。单位应答以代际句柄去重，不同请求只留最新待播。
+- `[Event:TagEntered:标签]` 监听己方标签从无到有，每包最多 64 个标签。首次观察、重新进入视野或换主时只建立基线。`[Event:RemovedBy:技能]` 响应获准的实际移除，优先于 `UnitLost`。可在同一包中分别配置维修、晋升和变卖。
+- `[Event:Victory]` 和 `[Event:Defeat]` 只响应本方结局切换。`[Event:Detected]` 需要在线雷达和当前观察包中实际被探测到的敌方隐形实体，可指定模板。这些播报均要求 `Channel=EVA`，可用 `Side.*` 覆写。
 - `CreditUp` 和 `CreditDown` 随显示余额增减播放，首次初始化不响。实际成交金额另见[战术反馈](06-visuals-audio-ui.md#m7-feedback)。
 
 ### 播放列表

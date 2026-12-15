@@ -75,6 +75,11 @@ pub(super) fn side_voices(
                 | AudioEvent::LowPower
                 | AudioEvent::HarvesterUnderAttack
                 | AudioEvent::UnitLost
+                | AudioEvent::Detected
+                | AudioEvent::Victory
+                | AudioEvent::Defeat
+                | AudioEvent::TagEntered(_)
+                | AudioEvent::RemovedBy(_)
                 | AudioEvent::BaseUnderAttack
                 | AudioEvent::Funds
                 | AudioEvent::Select
