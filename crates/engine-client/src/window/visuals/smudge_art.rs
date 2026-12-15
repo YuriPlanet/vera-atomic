@@ -287,7 +287,7 @@ mod tests {
             offset_y,
             rgba: color.repeat(16),
             depth: (0..16).map(|i| if i % 4 < 2 { 15 } else { 14 }).collect(),
-            indices: Vec::new(),
+            indices: None,
         };
         let cell = |x| Cell {
             x,

@@ -13,6 +13,9 @@ pub(crate) use offscreen::TestRenderer;
 mod scissor_tests;
 mod sprite;
 mod terrain;
+#[cfg(feature = "app")]
+pub(crate) use terrain::ShorePhase;
+pub(crate) use terrain::TerrainPhase;
 mod wave;
 use crate::{
     Camera,
@@ -82,13 +85,13 @@ pub struct Gpu {
 impl Gpu {
     /// Update only a tiny uniform; terrain atlas and geometry stay resident.
     #[cfg(feature = "app")]
-    pub(crate) fn update_terrain_animation(&self, cycle: Option<(u8, u8, u32)>) {
+    pub(crate) fn update_terrain_animation(&self, cycle: Option<TerrainPhase>) {
         if let Some(terrain) = &self.terrain_texture {
             terrain.set_cycle(&self.queue, cycle);
         }
     }
     #[cfg(feature = "app")]
-    pub(crate) fn terrain_cycle(&self) -> Option<(u8, u8, u32)> {
+    pub(crate) fn terrain_cycle(&self) -> Option<TerrainPhase> {
         self.terrain_texture
             .as_ref()
             .and_then(terrain::TexturedTerrain::cycle)

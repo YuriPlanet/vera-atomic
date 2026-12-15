@@ -29,7 +29,7 @@ fn gpu_terrain_and_sprite_apply_independent_intensity_and_tint() {
         palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp: None,
             width: 60,
             height: 30,

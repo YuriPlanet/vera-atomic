@@ -15,7 +15,7 @@ use std::time::Instant;
 fn gpu_twenty_thousand_cold_slope_support_cpu() {
     const COUNT: usize = 20_000;
     let tile = |ramp| TileImage {
-        indices: Vec::new(),
+        indices: None,
         ramp: Some(ramp),
         width: 60,
         height: 30,

@@ -358,7 +358,7 @@ mod tests {
             palette: None,
             cells: vec![0],
             tiles: vec![TileImage {
-                indices: Vec::new(),
+                indices: None,
                 width: 60,
                 height: 30,
                 offset_x: 0,

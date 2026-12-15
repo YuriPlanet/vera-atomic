@@ -139,7 +139,7 @@ fn gpu_terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
         palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp: None,
             width: 60,
             height: 30,
@@ -441,7 +441,7 @@ fn gpu_fractional_zoom_uses_the_same_tile_pixels_as_cpu_picking() {
         palette: None,
         cells: vec![0; terrain.cells.len()],
         tiles: vec![TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp: None,
             width: 60,
             height: 30,

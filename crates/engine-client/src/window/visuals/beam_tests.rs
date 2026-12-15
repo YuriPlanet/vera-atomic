@@ -592,7 +592,7 @@ fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
             offset_y: 0,
             rgba: [32, 32, 32, 255].repeat(60 * 30),
             depth: vec![15; 60 * 30],
-            indices: Vec::new(),
+            indices: None,
         }],
     };
     let terrain = TerrainIndex::with_art(&packet, &art).unwrap();

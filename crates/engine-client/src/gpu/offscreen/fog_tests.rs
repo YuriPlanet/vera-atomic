@@ -29,7 +29,7 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
         palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp: None,
             width: 60,
             height: 30,
@@ -266,7 +266,7 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
         cells: vec![0, 1],
         tiles: vec![
             TileImage {
-                indices: Vec::new(),
+                indices: None,
                 ramp: None,
                 width: 90,
                 height: 45,
@@ -276,7 +276,7 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
                 depth: vec![15; 90 * 45],
             },
             TileImage {
-                indices: Vec::new(),
+                indices: None,
                 ramp: None,
                 width: 60,
                 height: 30,
@@ -548,7 +548,7 @@ fn gpu_fog_diamond_has_no_bright_seam_or_missing_diagonal() {
         palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp: None,
             width: 60,
             height: 30,
@@ -669,7 +669,7 @@ fn gpu_fog_live_layer_matches_ground_edge_and_light_cannot_lift_fog() {
         palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
-            indices: vec![],
+            indices: None,
             ramp: None,
             width: 60,
             height: 30,

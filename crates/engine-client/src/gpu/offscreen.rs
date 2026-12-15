@@ -93,7 +93,7 @@ pub(crate) async fn render_offscreen_cycle(
     camera: &Camera,
     terrain: &StaticGeometry,
     geometry: &Geometry<'_>,
-    cycle: Option<(u8, u8, u32)>,
+    cycle: Option<TerrainPhase>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(render_profile(
         camera,
@@ -148,7 +148,7 @@ pub(crate) async fn profile_offscreen_cycle(
         true,
         1.0,
         ProfileStyle {
-            cycle: enabled.then_some((240, 246, 0)),
+            cycle: enabled.then_some(TerrainPhase::rotating(240, 246, 0)),
             cycle_step: enabled,
             ..ProfileStyle::STANDARD
         },
@@ -188,7 +188,7 @@ struct ProfileStyle<'a> {
     context: Option<&'a Context>,
     format: wgpu::TextureFormat,
     alternate_fog: Option<&'a crate::geometry::FogRender>,
-    cycle: Option<(u8, u8, u32)>,
+    cycle: Option<TerrainPhase>,
     cycle_step: bool,
 }
 
@@ -385,13 +385,18 @@ async fn render_profile(
     for frame in 0..samples + usize::from(warm) {
         let started = Instant::now();
         if style.cycle_step
-            && let (Some(textured), Some((start, end, phase))) = (&textured, style.cycle)
+            && let (Some(textured), Some(mut motion)) = (&textured, style.cycle)
         {
-            let span = u32::from(end) - u32::from(start) + 1;
-            textured.set_cycle(
-                &queue,
-                Some((start, end, phase.wrapping_add(frame as u32) % span)),
-            );
+            if let Some((start, end, step)) = &mut motion.palette {
+                let span = u32::from(*end) - u32::from(*start) + 1;
+                *step = step.wrapping_add(frame as u32) % span;
+            }
+            if let Some(shore) = &mut motion.shore {
+                let ms = (frame as u64 * 1000).div_ceil(15);
+                shore.time_ms =
+                    ((u64::from(shore.time_ms) + ms) % u64::from(shore.period_ms)) as u16;
+            }
+            textured.set_cycle(&queue, Some(motion));
         }
         #[cfg(test)]
         let mut segment = OffscreenSegments::default();
@@ -630,7 +635,7 @@ impl TestRenderer {
         camera: &Camera,
         terrain: &StaticGeometry,
         geometry: &Geometry,
-        cycle: Option<(u8, u8, u32)>,
+        cycle: Option<TerrainPhase>,
     ) -> Vec<u8> {
         let style = ProfileStyle {
             context: Some(&self.0),

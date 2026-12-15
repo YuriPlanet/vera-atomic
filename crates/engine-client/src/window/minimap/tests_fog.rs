@@ -132,7 +132,7 @@ fn same_texel_last_writer_owns_visibility_and_mask_is_cached() {
     // Textured terrain can overlap at elevated cells as well. Its final
     // colour and visibility must both belong to the same last writer.
     let tile = || engine_render_proto::terrain_art::TileImage {
-        indices: Vec::new(),
+        indices: None,
         ramp: None,
         width: 1,
         height: 1,

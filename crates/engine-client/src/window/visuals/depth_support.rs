@@ -372,7 +372,7 @@ mod tests {
             ],
         };
         let tile = |ramp| TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp,
             width: 1,
             height: 1,

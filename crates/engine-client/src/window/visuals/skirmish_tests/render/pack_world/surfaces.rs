@@ -131,3 +131,149 @@ fn retail_skirmish_surface_coast() {
     eprintln!("water pixels changed {changed} at {:?}", w.camera.center);
     assert!(changed > 0);
 }
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_skirmish_optional_shore_wave() {
+    // Optional art direction on a stock mixed bank, not an inferred stock flag.
+    let mut w = World::map_view(
+        "xmp03t4.map",
+        "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
+        "SMCV",
+        "DeploySoviet",
+        "NACNST",
+        |ini| {
+            *ini = ini.replace(
+                "[TerrainAnimation]",
+                "[TerrainAnimation]\nShore.PeriodMs=2000\nShore.Reach=10\nShore.Gain=28",
+            );
+        },
+    );
+    let recording = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
+    w.camera.center = shore(&w);
+    w.camera.center[0] -= 220.;
+    w.camera.zoom = 1.5;
+    let mut phases = Vec::new();
+    for i in 0..if recording { 60 } else { 16 } {
+        w.frame = w.host.snapshot();
+        let on = w.draw("shore", &format!("{i:03}"));
+        if i % 5 == 0 && i <= 15 {
+            let mut style = w.visuals.config().unwrap().terrain_animation().unwrap();
+            let motion = style.shore.take().expect("compiled shore settings");
+            w.visuals.assets.as_mut().unwrap().0.terrain_animation = Some(style);
+            let off = w.render_scene();
+            style.shore = Some(motion);
+            w.visuals.assets.as_mut().unwrap().0.terrain_animation = Some(style);
+            let mut lit = Vec::new();
+            for (n, (before, after)) in off
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(on.as_chunks::<4>().0)
+                .enumerate()
+            {
+                if before != after {
+                    assert_eq!(before[3], after[3]);
+                    assert!(before.iter().zip(after).all(|(a, b)| a <= b));
+                    lit.push(n);
+                }
+            }
+            phases.push(lit);
+            if recording {
+                capture::png(
+                    "still",
+                    &format!("{i:03}"),
+                    w.camera.size.map(|v| v as u32),
+                    &off,
+                );
+            }
+        }
+        w.host.step(&[]).unwrap();
+    }
+    eprintln!(
+        "Bank motion on XMP03T4: {:?} changing samples across phases",
+        phases.iter().map(Vec::len).collect::<Vec<_>>()
+    );
+    assert!(phases.iter().any(|s| !s.is_empty()));
+    assert!(phases.windows(2).any(|s| s[0] != s[1]));
+}
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_skirmish_density_changes_use_current_cell_without_lag() {
+    use std::sync::Arc;
+    let mut w = World::alamo();
+    w.frame = w.host.snapshot();
+    // Pick a level patch of the real resource field. Drive both types with
+    // the same observed quantities to isolate frame selection from economy.
+    let first = *w
+        .frame
+        .resources
+        .iter()
+        .find(|r| {
+            w.index.ramp(r.x, r.y) == Some(0)
+                && w.frame.resources.iter().any(|other| {
+                    other.x == r.x + 1
+                        && other.y == r.y - 1
+                        && other.height == r.height
+                        && w.index.ramp(other.x, other.y) == Some(0)
+                })
+        })
+        .unwrap();
+    w.camera.center = project_cell(first.x, first.y, first.height);
+    w.camera.center[0] += 30.;
+    w.camera.size = [360., 148.];
+    w.camera.zoom = 2.;
+    let mut cells = [first; 2];
+    cells[1].x += 1;
+    cells[1].y -= 1;
+    for (cell, name) in cells.iter_mut().zip(["OreField", "GemField"]) {
+        cell.resource = w
+            .host
+            .symbols()
+            .iter()
+            .find(|s| s.kind == engine_schema::RuleKind::TileResource && s.name == name)
+            .unwrap()
+            .id;
+        cell.capacity = 12;
+    }
+    let mut previous = [None, None];
+    let mut counts = [0, 0];
+    for (step, amount) in ((0..=12).rev().chain(1..=12)).enumerate() {
+        w.frame.frame += 1;
+        for c in &mut cells {
+            c.amount = amount;
+        }
+        w.frame.resources = cells.to_vec().into();
+        w.draw("density", &format!("{step:02}"));
+        let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
+        for (k, c) in cells.iter().enumerate() {
+            let expected = assets
+                .resolve_resource_at(cfg, c.resource, amount, 12, [c.x, c.y], 0)
+                .unwrap()
+                .map(|v| v.frame);
+            assert_eq!(expected.is_none(), amount == 0);
+            let here = |sprite: &&crate::sprite::SpriteInstance| {
+                sprite.position[0] == c.x as f32 + 0.5 && sprite.position[1] == c.y as f32 + 0.5
+            };
+            let matches = |frame: &Arc<_>| {
+                w.visuals
+                    .sprites
+                    .instances
+                    .iter()
+                    .filter(here)
+                    .filter(|s| Arc::ptr_eq(&s.frame, frame))
+                    .count()
+            };
+            if let Some(old) = &previous[k] {
+                assert_eq!(matches(old), 0, "stale stage at {step}/{k}");
+            }
+            if let Some(frame) = &expected {
+                assert_eq!(matches(frame), 1, "density {amount}/{k}");
+                counts[k] += 1;
+            }
+            previous[k] = expected;
+        }
+    }
+    assert_eq!(counts, [24, 24]);
+}

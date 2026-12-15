@@ -6,7 +6,7 @@
 use super::{err, need};
 use engine_assets::{ArchiveSource, pal_file::Palette, tmp_file::TmpFile};
 use engine_map::{CellCoord, MapError, retail::LoadedMap};
-use engine_render_proto::terrain_art::{TerrainArt, TileImage};
+use engine_render_proto::terrain_art::{SurfaceIndices, SurfaceKind, TerrainArt, TileImage};
 use std::collections::BTreeMap;
 
 const MAX_TMP_BYTES: usize = 16 * 1024 * 1024;
@@ -14,12 +14,19 @@ const MAX_TMP_PIXELS: usize = 4 * 1024 * 1024;
 const MAX_TERRAIN_PIXELS: usize = 4096 * 4096;
 type TerrainWithRadar = (TerrainArt, Vec<[[u8; 3]; 2]>);
 
-fn water_indices(terrain_type: u8, pixels: &[u8]) -> Vec<u8> {
-    if terrain_type == 9 {
-        pixels.to_vec()
-    } else {
-        Vec::new()
+fn surface_kind(code: u8) -> Option<SurfaceKind> {
+    match code {
+        9 => Some(SurfaceKind::Water),
+        10 => Some(SurfaceKind::Bank),
+        _ => None,
     }
+}
+
+fn surface_indices(terrain_type: u8, pixels: &[u8]) -> Option<SurfaceIndices> {
+    Some(SurfaceIndices {
+        kind: surface_kind(terrain_type)?,
+        pixels: pixels.to_vec(),
+    })
 }
 
 fn at_cell(asset: &str, cell: CellCoord, reason: impl Into<String>) -> MapError {
@@ -127,7 +134,8 @@ pub(super) fn decode_terrain_with_radar(
                                 || image.pixel_height != base.height
                                 || image.offset_x != base.offset_x
                                 || image.offset_y != base.offset_y
-                                || (image.terrain_type == 9) == base.indices.is_empty()
+                                || surface_kind(image.terrain_type)
+                                    != base.indices.as_ref().map(|samples| samples.kind)
                         })
                 })
             {
@@ -216,7 +224,7 @@ fn material(
 
     Ok((
         TileImage {
-            indices: water_indices(image.terrain_type, &image.pixels),
+            indices: surface_indices(image.terrain_type, &image.pixels),
             ramp: cell.ramp,
             width: image.pixel_width,
             height: image.pixel_height,
@@ -259,7 +267,11 @@ mod tests {
     #[test]
     fn only_water_headers_retain_cycling_indices() {
         let identical_source = [240, 246];
-        assert_eq!(water_indices(9, &identical_source), identical_source);
-        assert!(water_indices(0, &identical_source).is_empty());
+        for (code, kind) in [(9, SurfaceKind::Water), (10, SurfaceKind::Bank)] {
+            let surface = surface_indices(code, &identical_source).unwrap();
+            assert_eq!(surface.kind, kind);
+            assert_eq!(surface.pixels, identical_source);
+        }
+        assert!(surface_indices(0, &identical_source).is_none());
     }
 }

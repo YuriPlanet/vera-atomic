@@ -521,7 +521,7 @@ mod tests {
                 palette: None,
                 cells: vec![0],
                 tiles: vec![TileImage {
-                    indices: Vec::new(),
+                    indices: None,
                     ramp: None,
                     width: 3,
                     height: 1,

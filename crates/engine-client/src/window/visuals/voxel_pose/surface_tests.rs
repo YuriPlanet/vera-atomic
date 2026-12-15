@@ -80,7 +80,7 @@ fn upper_surface_uses_its_own_ramp_for_body_and_shadow() {
         palette: None,
         cells: vec![0],
         tiles: vec![TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp: Some(3),
             width: 1,
             height: 1,

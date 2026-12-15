@@ -2,11 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Application-decoded, map-lifetime artwork; no asset paths or decoders.
+/// Palette cycling and shoreline motion have different receivers. A bank
+/// may contain both wet and dry pixels, and must never rotate as open water.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceKind {
+    Water,
+    Bank,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceIndices {
+    pub kind: SurfaceKind,
+    pub pixels: Vec<u8>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileImage {
     /// Optional original palette index per pixel, used only for presentation.
-    pub indices: Vec<u8>,
+    pub indices: Option<SurfaceIndices>,
     /// Source TMP ramp type, when available for this terrain artwork.
     pub ramp: Option<u8>,
     pub width: u32,

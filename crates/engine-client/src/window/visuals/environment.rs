@@ -197,11 +197,21 @@ impl SceneVisuals {
             tick.saturating_mul(1000).div_ceil(15)
         }
     }
-    pub(in crate::window) fn surface_cycle(&self, tick: u64) -> Option<(u8, u8, u32)> {
-        let a = self.config()?.terrain_animation()?;
-        let ticks = self.surface_ms(tick).saturating_mul(15) / 1000;
-        let span = u64::from(a.end) - u64::from(a.start) + 1;
-        Some((a.start, a.end, ((ticks / u64::from(a.ticks)) % span) as u32))
+    pub(in crate::window) fn surface_cycle(&self, tick: u64) -> Option<crate::gpu::TerrainPhase> {
+        let animation = self.config()?.terrain_animation()?;
+        let ms = self.surface_ms(tick);
+        let palette = animation.water.map(|a| {
+            let ticks = ms.saturating_mul(15) / 1000;
+            let span = u64::from(a.end) - u64::from(a.start) + 1;
+            (a.start, a.end, ((ticks / u64::from(a.ticks)) % span) as u32)
+        });
+        let shore = animation.shore.map(|s| crate::gpu::ShorePhase {
+            time_ms: (ms % u64::from(s.period_ms)) as u16,
+            period_ms: s.period_ms,
+            reach: s.reach,
+            gain: s.gain,
+        });
+        Some(crate::gpu::TerrainPhase { palette, shore })
     }
     pub(in crate::window) fn advance_environment(&mut self, now: Instant, paused: bool) {
         let env = &mut self.environment;

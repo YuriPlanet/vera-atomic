@@ -6,6 +6,48 @@ use crate::geometry::{StaticGeometry, TextureVertex};
 use std::error::Error;
 use wgpu::util::DeviceExt;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct TerrainPhase {
+    pub palette: Option<(u8, u8, u32)>,
+    pub shore: Option<ShorePhase>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ShorePhase {
+    pub time_ms: u16,
+    pub period_ms: u16,
+    pub reach: u8,
+    pub gain: u8,
+}
+
+impl TerrainPhase {
+    #[cfg(test)]
+    pub(crate) fn rotating(start: u8, end: u8, step: u32) -> Self {
+        Self {
+            palette: Some((start, end, step)),
+            shore: None,
+        }
+    }
+    fn uniform(self) -> [u32; 8] {
+        let mut data = [0u32; 8];
+        if let Some((start, end, step)) = self.palette {
+            data[0..4].copy_from_slice(&[u32::from(start), u32::from(end), step, 1]);
+        }
+        if let Some(style) = self.shore {
+            data[4..8].copy_from_slice(
+                &[
+                    style.time_ms,
+                    style.period_ms,
+                    u16::from(style.reach),
+                    u16::from(style.gain),
+                ]
+                .map(u32::from),
+            );
+        }
+        data
+    }
+}
+
 const SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -13,7 +55,8 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(1) var terrain_depth: texture_2d<f32>;
 @group(1) @binding(2) var terrain_indices: texture_2d<u32>;
 @group(1) @binding(3) var terrain_palette: texture_2d<f32>;
-@group(1) @binding(4) var<uniform> water_cycle: vec4<u32>;
+struct SurfaceMotion { cycle:vec4<u32>, shore:vec4<u32> };
+@group(1) @binding(4) var<uniform> motion: SurfaceMotion;
 struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) lighting: vec4<f32>, @location(4) fog_pos: vec2<f32>, @location(5) fog_owner: vec2<f32> };
 struct Output {
     @builtin(position) position: vec4<f32>,
@@ -46,9 +89,23 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     let offset = vec2<i32>(round(v.anchor_uv * atlas_size - v.anchor_world));
     let texel = vec2<i32>(floor(world)) + offset;
     out.color = textureLoad(terrain, texel, 0);
-    if (water_cycle.w != 0u) {
+    let water_cycle=motion.cycle;
+    let wave=motion.shore;
+    if (water_cycle.w != 0u || wave.y != 0u) {
       let encoded = textureLoad(terrain_indices, texel, 0).r;
-      if (encoded != 0u) {
+        if (encoded>256u) {
+            let distance=encoded-256u;
+            if(distance<=wave.z && wave.y!=0u) {
+                // Only the wet side of a mixed bank has a distance. Move a
+                // narrow crest towards land and let it break at the edge.
+                let path = f32(distance) / f32(wave.z);
+                let drift = sin(dot(world,vec2<f32>(0.054,0.081))) * 0.075;
+                let t = fract(f32(wave.x)/f32(wave.y) + drift);
+                let v = 1.0 - smoothstep(0.0,0.35,abs(path+t*1.35-1.2));
+                let gain = (f32(wave.w)*0.01)*v*sin(3.14159265*t);
+                out.color=vec4<f32>(world_light(out.color.rgb,vec3<f32>(1.0+gain)),out.color.a);
+            }
+        } else if (water_cycle.w!=0u && encoded != 0u) {
         let index = encoded - 1u;
         if (index >= water_cycle.x && index <= water_cycle.y) {
             let span = water_cycle.y - water_cycle.x + 1u;
@@ -76,7 +133,7 @@ pub(super) struct TexturedTerrain {
     pub bind_group: wgpu::BindGroup,
     pub buffer: wgpu::Buffer,
     cycle_buffer: wgpu::Buffer,
-    last_cycle: std::cell::Cell<Option<(u8, u8, u32)>>,
+    last_cycle: std::cell::Cell<Option<TerrainPhase>>,
     has_indices: bool,
 }
 
@@ -238,7 +295,7 @@ impl TexturedTerrain {
         let palette_view = palette.create_view(&Default::default());
         let cycle_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain water cycle"),
-            contents: bytemuck::cast_slice(&[0_u32; 4]),
+            contents: bytemuck::cast_slice(&[0_u32; 8]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -392,20 +449,18 @@ impl TexturedTerrain {
         }))
     }
 
-    pub(super) fn set_cycle(&self, queue: &wgpu::Queue, cycle: Option<(u8, u8, u32)>) {
+    pub(super) fn set_cycle(&self, queue: &wgpu::Queue, cycle: Option<TerrainPhase>) {
         let cycle = if self.has_indices { cycle } else { None };
         if self.last_cycle.get() == cycle {
             return;
         }
-        let values = cycle.map_or([0; 4], |(start, end, phase)| {
-            [u32::from(start), u32::from(end), phase, 1]
-        });
+        let values = cycle.unwrap_or_default().uniform();
         queue.write_buffer(&self.cycle_buffer, 0, bytemuck::cast_slice(&values));
         self.last_cycle.set(cycle);
     }
 
     #[cfg(feature = "app")]
-    pub(super) fn cycle(&self) -> Option<(u8, u8, u32)> {
+    pub(super) fn cycle(&self) -> Option<TerrainPhase> {
         self.last_cycle.get()
     }
 }
