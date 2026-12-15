@@ -303,7 +303,7 @@ impl crate::window::App {
                 house: crate::window::sidebar::LOCAL_HOUSE,
                 entities: vec![entity],
                 target,
-                append: false,
+                append: self.shift,
             });
         }
         if commands.is_empty() {

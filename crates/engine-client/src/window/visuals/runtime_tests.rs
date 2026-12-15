@@ -34,10 +34,11 @@ fn authored_muzzle_animation_uses_displayed_turret_heading() {
     let config =
         VisualConfig::compile("visuals.ini", &text, &compiled.rules, &compiled.symbols).unwrap();
     let mut visuals = SceneVisuals::load(config, &Practice, bounds).unwrap();
-    let shooter = entity(1, tank, CELL / 2, CELL / 2);
+    let mut shooter = entity(1, tank, CELL / 2, CELL / 2);
     let target = entity(7, scout, shooter.x, shooter.y + 2 * CELL);
     let original_aim = entity(8, scout, shooter.x + 2 * CELL, shooter.y);
     update(&mut visuals, 1, &[shooter, target], &[]);
+    shooter.turret_facing = Some(4_096);
     update(
         &mut visuals,
         2,
@@ -74,10 +75,8 @@ fn offset_projectile_uses_committed_turret_heading_on_the_launch_frame() {
     let mut animation = super::animation::Animation::default();
     let tank = entity(1, compiled.symbols.template("Tank").unwrap().0, CELL, CELL);
     let target = entity(7, 0, 0, CELL);
-    assert_eq!(
-        animation.sample(&config, tank, 1).entity.turret_facing,
-        Some(0)
-    );
+    let initial = animation.sample(&config, tank, 1, None);
+    assert_eq!(initial.entity.turret_facing, Some(0));
     let fire = fire(2, tank, None, target);
     let source_pose = pose(tank);
     let mut muzzle = source_pose;
@@ -98,7 +97,7 @@ fn offset_projectile_uses_committed_turret_heading_on_the_launch_frame() {
     };
     animation.capture(&config, &fire, 2, true, None, None);
     animation.observe_offset_launches(&[launch, fire], 2);
-    let animated = animation.sample(&config, tank, 2);
+    let animated = animation.sample(&config, tank, 2, None);
     assert_eq!(animated.entity.turret_facing, Some(32_768));
     assert_eq!(animated.previous_turret_facing, None);
     let facing = animation.muzzle_facing(&config, &fire, 2);
@@ -296,6 +295,7 @@ fn destroy(frame: u64, entity: Entity) -> Cue {
         frame,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            ability: None,
             entity: entity.handle,
             template: entity.template_id,
             pose: Some(pose(entity)),
@@ -404,16 +404,16 @@ fn authored_subframe_facing_requires_adjacent_observations() {
     let mut animation = super::animation::Animation::default();
     let mut tank = entity(1, compiled.symbols.template("Tank").unwrap().0, 0, 0);
     tank.turret_facing = Some(0);
-    animation.sample(&config, tank, 1);
+    animation.sample(&config, tank, 1, None);
     tank.facing = 16_384;
     tank.turret_facing = Some(16_384);
-    let gap = animation.sample(&config, tank, 3);
+    let gap = animation.sample(&config, tank, 3, None);
     assert_eq!(gap.entity.facing, 8_192); // Authored rate still advances over both ticks.
     assert_eq!(gap.previous_body_facing, None);
     assert_eq!(gap.previous_turret_facing, None);
     tank.facing = 24_576;
     tank.turret_facing = Some(24_576);
-    let adjacent = animation.sample(&config, tank, 4);
+    let adjacent = animation.sample(&config, tank, 4, None);
     assert_eq!(adjacent.previous_body_facing, Some(8_192));
     assert_eq!(adjacent.previous_turret_facing, Some(16_384));
 }
@@ -430,9 +430,9 @@ fn default_voxel_turns_per_tick_and_zero_override_is_immediate() {
     );
     let mut tank = entity(1, template, 0, 0);
     let mut animation = super::animation::Animation::default();
-    animation.sample(&config, tank, 1);
+    animation.sample(&config, tank, 1, None);
     tank.facing = 16_384;
-    let turned = animation.sample(&config, tank, 2);
+    let turned = animation.sample(&config, tank, 2, None);
     assert_eq!(turned.entity.facing, 4096);
     assert_eq!(turned.previous_body_facing, Some(0));
     let immediate = VisualConfig::compile(
@@ -444,204 +444,14 @@ fn default_voxel_turns_per_tick_and_zero_override_is_immediate() {
     .unwrap();
     let mut animation = super::animation::Animation::default();
     tank.facing = 0;
-    animation.sample(&immediate, tank, 1);
+    animation.sample(&immediate, tank, 1, None);
     tank.facing = 16_384;
-    let turned = animation.sample(&immediate, tank, 2);
+    let turned = animation.sample(&immediate, tank, 2, None);
     assert_eq!(turned.entity.facing, 16_384);
     assert_eq!(turned.previous_body_facing, None);
 }
 
-#[test]
-fn subframe_body_turn_uses_cached_sprites_without_rotating_turret() {
-    let compiled = compile_ini(
-        "practice",
-        "[Entity:Scout]\n[Entity:Tank]\nAbilities=Gun\n[Ability:Gun]\n",
-    )
-    .unwrap();
-    let text = INI.replace(
-        "[Visual:Tank]",
-        "[Visual:Tank]\nBodyTurnPerTick=16384\nIdle.Start=1\nIdle.Facings=8",
-    );
-    let config =
-        VisualConfig::compile("visual", &text, &compiled.rules, &compiled.symbols).unwrap();
-    let mut visuals = SceneVisuals::load(config, &Practice, None).unwrap();
-    let mut tank = entity(1, compiled.symbols.template("Tank").unwrap().0, 0, 0);
-    update(&mut visuals, 1, &[tank], &[]);
-    tank.facing = 16384;
-    update(&mut visuals, 2, &[tank], &[]);
-    let mut start = visuals.sprites.clone();
-    let mut middle = visuals.sprites.clone();
-    let mut end = visuals.sprites.clone();
-    let mut denied = visuals.sprites.clone();
-    visuals.interpolate_facing(&mut start, 0.0).unwrap();
-    visuals.interpolate_facing(&mut middle, 0.5).unwrap();
-    visuals.interpolate_facing(&mut end, 1.0).unwrap();
-    visuals
-        .interpolate_facing_with_snaps(
-            &mut denied,
-            0.0,
-            &std::collections::HashSet::from([tank.handle]),
-        )
-        .unwrap();
-    assert!(Arc::ptr_eq(
-        &denied.instances[0].frame,
-        &end.instances[0].frame
-    ));
-    let mut nonfinite = visuals.sprites.clone();
-    visuals
-        .interpolate_facing(&mut nonfinite, f32::NAN)
-        .unwrap();
-    assert!(Arc::ptr_eq(
-        &nonfinite.instances[0].frame,
-        &end.instances[0].frame
-    ));
-    assert!(!Arc::ptr_eq(
-        &start.instances[0].frame,
-        &middle.instances[0].frame
-    ));
-    assert!(!Arc::ptr_eq(
-        &middle.instances[0].frame,
-        &end.instances[0].frame
-    ));
-    assert!(Arc::ptr_eq(
-        &start.instances[1].frame,
-        &end.instances[1].frame
-    ));
-}
-
-#[test]
-fn turret_tracks_a_live_target_at_a_bounded_rate_and_only_the_barrel_recoils() {
-    let Fixture {
-        mut visuals,
-        tank,
-        scout,
-        ..
-    } = fixture();
-    let mut shooter = entity(1, tank, CELL / 2, CELL / 2);
-    let target = entity(7, scout, shooter.x, shooter.y + 2 * CELL);
-    let original_aim = entity(8, scout, shooter.x + 2 * CELL, shooter.y);
-    update(&mut visuals, 1, &[shooter, target], &[]);
-    let hull = image(&visuals, shooter, 0);
-    let idle_turret = image(&visuals, shooter, 1);
-
-    update(
-        &mut visuals,
-        2,
-        &[shooter, target],
-        &[fire(2, shooter, Some(target.handle), original_aim)],
-    );
-    assert!(Arc::ptr_eq(&part(&visuals, shooter, 1).frame, &idle_turret));
-    let pivot = part(&visuals, shooter, 0).position;
-    assert_eq!(part(&visuals, shooter, 1).position, pivot);
-    let length = |[x, y, _]: [f32; 3]| (x - pivot[0]).hypot(y - pivot[1]);
-    let kick = length(part(&visuals, shooter, 2).position);
-    assert!(kick > 0.18 && kick < 0.19);
-    let muzzle = visuals
-        .effects()
-        .iter()
-        .find_map(|effect| match effect.shape {
-            Shape::Flare { center, .. } => Some(center),
-            _ => None,
-        })
-        .unwrap();
-    assert!(
-        muzzle[1] > 0.63 && muzzle[1] < 0.65,
-        "FLH follows the bounded turret yaw"
-    );
-
-    update(&mut visuals, 3, &[shooter, target], &[]);
-    assert!(!Arc::ptr_eq(
-        &part(&visuals, shooter, 1).frame,
-        &idle_turret
-    ));
-    assert!(Arc::ptr_eq(&part(&visuals, shooter, 0).frame, &hull));
-    assert!(length(part(&visuals, shooter, 2).position) < kick);
-    assert_eq!(shooter.turret_facing, None);
-
-    shooter.x += CELL;
-    shooter.teleport_seq = Some(1);
-    update(&mut visuals, 4, &[shooter, target], &[]);
-    assert!(Arc::ptr_eq(&part(&visuals, shooter, 1).frame, &idle_turret));
-    assert_eq!(
-        part(&visuals, shooter, 2).position,
-        part(&visuals, shooter, 0).position
-    );
-
-    // New identity in the same slot has neither the shot nor the old motion sample.
-    let stale = fire(4, shooter, Some(target.handle), target);
-    shooter.handle = Handle(shooter.handle.0 + (1 << 32));
-    update(&mut visuals, 5, &[shooter, target], &[stale]);
-    assert!(Arc::ptr_eq(&part(&visuals, shooter, 1).frame, &idle_turret));
-
-    shooter.y += CELL / 8;
-    update(&mut visuals, 6, &[shooter, target], &[]);
-    shooter.y += CELL / 8;
-    update(&mut visuals, 7, &[shooter, target], &[]);
-    assert!(!Arc::ptr_eq(
-        &part(&visuals, shooter, 1).frame,
-        &idle_turret
-    ));
-}
-
-#[test]
-fn committed_target_rotates_turret_before_any_shot_and_interpolates() {
-    let Fixture {
-        mut visuals,
-        tank,
-        scout,
-        ..
-    } = fixture();
-    let shooter = entity(1, tank, CELL / 2, CELL / 2);
-    let target = entity(7, scout, shooter.x, shooter.y + 2 * CELL);
-    update(&mut visuals, 1, &[shooter, target], &[]);
-    let idle = image(&visuals, shooter, 1);
-    let mut frame = packet(2, &[shooter, target]);
-    frame.aim_intents = vec![engine_render_proto::AimIntent {
-        source: shooter.handle,
-        target: engine_render_proto::AimTarget::Entity(target.handle),
-    }]
-    .into();
-    visuals.update(&frame, &[], &[]).unwrap();
-    let first_turn = visuals
-        .body_samples
-        .iter()
-        .find(|sample| sample.turret && sample.layer == Some(0))
-        .unwrap();
-    assert_eq!(first_turn.previous, 0);
-    assert_eq!(first_turn.entity.turret_facing, Some(4_096));
-    // This eight-facing SHP uses 8,192 turn units per sprite frame.
-    assert!(Arc::ptr_eq(&image(&visuals, shooter, 1), &idle));
-
-    frame.frame = 3;
-    visuals.update(&frame, &[], &[]).unwrap();
-    let second_turn = visuals
-        .body_samples
-        .iter()
-        .find(|sample| sample.turret && sample.layer == Some(0))
-        .unwrap();
-    assert_eq!(second_turn.previous, 4_096);
-    assert_eq!(second_turn.entity.turret_facing, Some(8_192));
-    let advanced = image(&visuals, shooter, 1);
-    assert!(!Arc::ptr_eq(&advanced, &idle));
-    let mut early = visuals.sprites.clone();
-    visuals.interpolate_facing(&mut early, 0.0).unwrap();
-    let part = early
-        .instances
-        .iter()
-        .filter(|item| item.entity == shooter.handle)
-        .nth(1)
-        .unwrap();
-    assert!(Arc::ptr_eq(&part.frame, &idle));
-    let mut late = visuals.sprites.clone();
-    visuals.interpolate_facing(&mut late, 1.0).unwrap();
-    let part = late
-        .instances
-        .iter()
-        .filter(|item| item.entity == shooter.handle)
-        .nth(1)
-        .unwrap();
-    assert!(Arc::ptr_eq(&part.frame, &advanced));
-}
+mod aim;
 
 #[test]
 fn infantry_uses_motion_fire_and_a_non_interactive_death_clip_after_slot_reuse() {
@@ -691,9 +501,10 @@ fn infantry_uses_motion_fire_and_a_non_interactive_death_clip_after_slot_reuse()
 #[test]
 #[ignore = "requires a working hardware or software GPU adapter"]
 fn gpu_presentation_effects_render_offscreen() {
+    let gpu = TestRenderer::new();
     use crate::{
         geometry::{self, CacheStats, StaticGeometry},
-        gpu::render_offscreen,
+        gpu::TestRenderer,
         project_cell,
     };
     use std::io::Write;
@@ -754,9 +565,9 @@ fn gpu_presentation_effects_render_offscreen() {
         None,
         &[],
     );
-    let before = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
+    let before = gpu.render(&camera, &cached, &geometry);
     append_effects(&mut geometry, &camera, &index, &visuals, frame.frame);
-    let after = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
+    let after = gpu.render(&camera, &cached, &geometry);
 
     let [x, y] = camera
         .screen(project_cell(-3, 0, 0))

@@ -7,6 +7,12 @@ use super::{Task, TaskSource};
 use crate::{CellCoord, Event, Sim, SlotHandle, SlotTarget};
 use engine_schema::FilterId;
 
+enum DepotScope {
+    Any,
+    Bound(SlotHandle),
+    Missing,
+}
+
 fn distance(a: CellCoord, b: CellCoord) -> u64 {
     u64::from(a.x.abs_diff(b.x)) + u64::from(a.y.abs_diff(b.y))
 }
@@ -127,10 +133,10 @@ impl Sim {
         let &cost = self
             .gather
             .filter_costs
-            .get(route.depot_filter?.0 as usize)?;
+            .get(route.depot.filter.0 as usize)?;
         let mut work = cost;
         if !self
-            .valid_depot(worker, depot, route.depot_filter, cost, &mut work)
+            .valid_depot(worker, depot, Some(route.depot.filter), cost, &mut work)
             .ok()?
         {
             return None;
@@ -203,6 +209,30 @@ impl Sim {
             crate::movement::terrain_allows(self.rules.locomotors.get(profile.0 as usize), terrain)
         }) && self.movement.cell_available_to(Some(map), cell, entity)
     }
+    // A bound return has at most one candidate. A missing source must never
+    // silently widen the search to the other depots of the same owner.
+    fn depot_scope(&self, worker: SlotHandle) -> DepotScope {
+        let link = self
+            .template_slot(worker)
+            .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
+            .and_then(|cycle| cycle.depot.link);
+        match link {
+            None => DepotScope::Any,
+            Some(id) => self
+                .active_link_source(worker, id)
+                .map_or(DepotScope::Missing, DepotScope::Bound),
+        }
+    }
+
+    pub(super) fn permitted_depot(&self, worker: SlotHandle, depot: SlotHandle) -> bool {
+        self.owner_slot(worker) == self.owner_slot(depot)
+            && match self.depot_scope(worker) {
+                DepotScope::Any => true,
+                DepotScope::Bound(source) => depot == source,
+                DepotScope::Missing => false,
+            }
+    }
+
     pub(super) fn valid_depot(
         &self,
         worker: SlotHandle,
@@ -224,7 +254,7 @@ impl Sim {
         same_house: bool,
     ) -> Result<bool, ()> {
         if !self.is_alive_slot(depot)
-            || (same_house && self.owner_slot(worker) != self.owner_slot(depot))
+            || (same_house && !self.permitted_depot(worker, depot))
             || worker == depot
             || self.spatial_pose_slot(depot).is_none()
             || self.topology_blueprint_pending(depot)
@@ -275,10 +305,30 @@ impl Sim {
             .template_slot(task.owner)
             .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
             .and_then(|c| c.dock_offset);
-        let len = self.entities.live.len();
+        let scope = if same_house {
+            self.depot_scope(task.owner)
+        } else {
+            DepotScope::Any
+        };
+        let len = match scope {
+            DepotScope::Any => self.entities.live.len(),
+            DepotScope::Bound(_) => 1,
+            DepotScope::Missing => {
+                *work = work.saturating_sub(1);
+                task.cursor = 0;
+                task.subcursor = 0;
+                task.best = None;
+                task.best_anchor = None;
+                task.best_template = None;
+                return;
+            }
+        };
         while task.cursor < len && *work > 0 {
             *work -= 1;
-            let i = task.cursor;
+            let i = match scope {
+                DepotScope::Bound(source) => source.slot as usize,
+                _ => task.cursor,
+            };
             if !self.entities.live[i] {
                 task.cursor += 1;
                 task.subcursor = 0;
@@ -367,6 +417,7 @@ impl Sim {
         }
         if task.cursor == len {
             if let Some((_, cell, depot)) = task.best.take()
+                && (!same_house || self.permitted_depot(task.owner, depot))
                 && self
                     .spatial_pose_slot(depot)
                     .is_some_and(|pose| Some(pose.position.cell_floor()) == task.best_anchor)

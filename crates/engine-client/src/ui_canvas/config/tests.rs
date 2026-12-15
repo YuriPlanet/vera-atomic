@@ -31,6 +31,27 @@ const UI: &str = "[UiLayouts]\nDefault=Main\nSide1=Other\nScaleMode=Fixed\nFixed
 [UiWidget:Volume]\nType=Slider\nTarget=FxVolume\nMin=0\nMax=100\nStep=5\n";
 
 #[test]
+fn ticker_is_specific_to_counter_text_and_has_no_transition_alias() {
+    let rules = rules();
+    let parse =
+        |s: &str| CanvasConfig::compile("ui", &UI.replace("Value=Money", s), &rules.symbols);
+    let layout = parse("Value=Money\nCreditTicker=yes").unwrap();
+    assert!(
+        layout
+            .nodes
+            .iter()
+            .any(|n| matches!(&n.widget,Widget::CounterText(t) if t.ticker))
+    );
+    for bad in [
+        "Value=Money\nTransitionTicks=8",
+        "Value=MatchTime\nCreditTicker=yes",
+        "Value=Money\nCreditTicker=2",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn compiles_shared_layout_tree_and_explicit_widget_fields() {
     let compiled = rules();
     let config = CanvasConfig::compile("ui.ini", UI, &compiled.symbols).unwrap();

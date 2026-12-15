@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 #[path = "gather/delivery_guard.rs"]
 mod delivery_guard;
+mod linked_depot;
+mod passengers;
+mod retention;
 mod route_search;
 
 const RULES: &str = "\

@@ -5,7 +5,7 @@
 
 use super::super::error;
 use super::super::parse::Reader;
-use super::super::typed::{RouteCycleDef, RouteCycleSource, TileResourceId};
+use super::super::typed::{DepotSelector, RouteCycleDef, RouteCycleSource, TileResourceId};
 use crate::CounterId;
 
 pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
@@ -17,7 +17,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
     let source_filter = reader.optional("RouteCycle.SourceFilter");
     let source_signal = reader.optional("RouteCycle.SourceSignal");
     let counters: Vec<CounterId> = reader.required("RouteCycle.Counters").unwrap_or_default();
-    let depot_filter = reader.required("RouteCycle.DepotFilter");
+    let depot = DepotSelector {
+        filter: reader.required("RouteCycle.DepotFilter")?,
+        link: reader.optional("RouteCycle.DepotLink"),
+        sortie_radius: reader.optional("RouteCycle.SortieRadius"),
+        recall_tag: reader.optional("RouteCycle.RecallTag"),
+    };
     let signal = reader.required("RouteCycle.Signal");
     let period = reader.required("RouteCycle.Period").unwrap_or(0u64);
     let auto_start = reader.optional("RouteCycle.AutoStart").unwrap_or(false);
@@ -39,7 +44,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
     let cycle = RouteCycleDef {
         source: source.unwrap_or_else(|| RouteCycleSource::TileResources(Vec::new())),
         counters,
-        depot_filter,
+        depot,
         signal,
         period,
         auto_start,
@@ -55,7 +60,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
     if !cycle.valid_service() {
         reader.errors.push(error(
             &s.location.source, &s.location.section, s.location.line,
-            "RouteCycle service requires Resources, DockOffset axes in -64..=64 and a positive SharedCapacity if specified",
+            "RouteCycle service requires Resources, DockOffset axes in -64..=64 a positive SharedCapacity if specified, and RecallTag requires a positive SortieRadius with DepotLink",
         ));
     }
     Some(cycle)

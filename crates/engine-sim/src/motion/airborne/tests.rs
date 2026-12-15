@@ -88,7 +88,7 @@ fn kick(sim: &mut Sim, source: EntityId, unit: EntityId) {
     let unit = sim.registry.get(unit).unwrap();
     sim.drain::<false>(
         Event {
-            bucket: Some(Bucket::Fire),
+            bucket: Some(Bucket::Fire(None)),
             subject: SlotTarget::Entity(unit),
             source: Some(source),
             caster_house: Some(HouseId(0)),

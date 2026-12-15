@@ -43,6 +43,8 @@ fn ordinary(effect: Effect) -> Effect {
             counter,
             delta,
         },
+        Effect::VisitContents(a, effect) => Effect::VisitContents(actor(a), effect),
+        Effect::VisitLinks(a, id, effect) => Effect::VisitLinks(actor(a), id, effect),
         Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),
         Effect::SearchCells(a, id, effect) => Effect::SearchCells(cell_selector(a), id, effect),
         Effect::EnqueueAbility(a, id) => Effect::EnqueueAbility(actor(a), id),
@@ -55,10 +57,14 @@ fn ordinary(effect: Effect) -> Effect {
         }
         Effect::ApplyTileEffect(a, id) => Effect::ApplyTileEffect(cell_selector(a), id),
         Effect::RevealArea {
+            if_hidden,
+            beneficiary,
             center,
             radius,
             duration_frames,
         } => Effect::RevealArea {
+            if_hidden,
+            beneficiary: beneficiary.map(actor),
             center: cell_selector(center),
             radius,
             duration_frames,

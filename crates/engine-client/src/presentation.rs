@@ -9,6 +9,8 @@ use engine_render_proto::{
 };
 
 pub mod audio;
+mod removals;
+pub(crate) use removals::RemovalFilter;
 pub mod tag_edges;
 pub mod timing;
 
@@ -133,6 +135,8 @@ impl Handoff {
 /// A presentation-owned lookup key, independent of simulation behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AudioKey {
+    Assist(u32),
+    Charge(u32),
     Weapon(u32),
     ProjectileLaunch(u32),
     ProjectileArrival(u32),
@@ -157,17 +161,28 @@ pub fn audio_triggers(cues: &[Cue], rules: &[AudioRule]) -> Vec<AudioTrigger> {
     for rule in rules {
         by_key.entry(rule.key).or_insert(rule.sound);
     }
-    mapped_audio_triggers(cues, |key| by_key.get(&key).copied())
+    mapped_audio_triggers(cues.iter(), |key| by_key.get(&key).copied())
 }
 
-fn mapped_audio_triggers(
-    cues: &[Cue],
+fn mapped_audio_triggers<'a>(
+    cues: impl Iterator<Item = &'a Cue>,
     lookup: impl Fn(AudioKey) -> Option<u32>,
 ) -> Vec<AudioTrigger> {
     let mut result = Vec::new();
     for cue in cues {
         let (key, position) = match cue.kind {
-            CueKind::EntityTransformed { .. } => continue,
+            CueKind::Assisted {
+                ability,
+                source_pose,
+                ..
+            } => (AudioKey::Assist(ability), source_pose.position),
+            CueKind::Charge {
+                ability,
+                source_pose,
+                phase: engine_render_proto::fx::ChargePhase::Started,
+                ..
+            } => (AudioKey::Charge(ability), source_pose.position),
+            CueKind::Charge { .. } | CueKind::EntityTransformed { .. } => continue,
             CueKind::WeaponFired {
                 ability,
                 source_pose,

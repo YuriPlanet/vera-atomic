@@ -5,12 +5,12 @@
 use super::SessionHost;
 use engine_map::CellCoord;
 use engine_render_proto::{
-    Entity, Handle, RenderFramePacket,
+    AimIntent, AimTarget, Entity, Handle, RenderFramePacket,
     fog::{FogCell, FogMode, FogView},
     fx::{Cue, CueKind, Point, Pose},
 };
 use engine_sim::HouseId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn invalid_view(host: &SessionHost, observer: HouseId) -> Option<FogView> {
     let bounds = host.map().playable_bounds()?;
@@ -65,7 +65,10 @@ pub(super) fn view(host: &SessionHost, observer: HouseId, mask: u32) -> Option<F
     })
 }
 
-fn point_visible(view: &FogView, point: Point) -> bool {
+fn point_visible(view: Option<&FogView>, point: Point) -> bool {
+    let Some(view) = view else {
+        return true;
+    };
     let x = point.x >> 32;
     let y = point.y >> 32;
     i32::try_from(x)
@@ -73,56 +76,84 @@ fn point_visible(view: &FogView, point: Point) -> bool {
         .zip(i32::try_from(y).ok())
         .is_some_and(|(x, y)| view.get(x, y) == FogCell::Visible)
 }
-fn pose_visible(view: &FogView, pose: Pose) -> bool {
+fn pose_visible(view: Option<&FogView>, pose: Pose) -> bool {
     point_visible(view, pose.position)
 }
 
 /// Disclose a cue only when all identities and all points can be observed now.
-pub(super) fn retain_cues(
+pub(super) fn retain_feedback(
     cues: &mut Vec<Cue>,
+    aims: &mut Vec<AimIntent>,
     entities: &[Entity],
     previous: Option<&RenderFramePacket>,
-    view: &FogView,
-    allow_old: impl Fn(&Entity) -> bool,
+    view: Option<&FogView>,
+    safe_without_current_view: impl Fn(u32) -> bool,
 ) {
+    if cues.is_empty() && aims.is_empty() {
+        return;
+    }
+    // Lookup only. Preserve the original packet order. Share one current index
+    // between commands and effects, and only consult history on removals.
+    let current: HashMap<_, _> = entities.iter().map(|e| (e.handle, e)).collect();
+    aims.retain(|intent| {
+        current.contains_key(&intent.source)
+            && match intent.target {
+                AimTarget::Entity(target) => current.contains_key(&target),
+                AimTarget::Cell { x, y } => {
+                    view.is_none_or(|fog| fog.get(x, y) == FogCell::Visible)
+                }
+            }
+    });
     if cues.is_empty() {
         return;
     }
-    let current: BTreeMap<_, _> = entities
-        .iter()
-        .map(|entity| (entity.handle, entity))
-        .collect();
-    let old: BTreeMap<_, _> = previous
+    let need_history = cues.iter().any(|c| {
+        matches!(
+            c.kind,
+            CueKind::EntityDestroyed { .. } | CueKind::EntityTransformed { .. }
+        )
+    });
+    let old: HashMap<_, _> = previous
+        .filter(|_| need_history)
         .into_iter()
         .flat_map(|frame| &frame.entities)
-        .filter(|entity| allow_old(entity))
+        .filter(|entity| safe_without_current_view(entity.template_id))
         .map(|entity| (entity.handle, entity))
         .collect();
-    let destroyed: BTreeSet<_> = cues
+    // Disabling the cell mask does not disclose cloaked actors, blueprints
+    // or hidden target handles. A no-map event need not have a position.
+    let permitted =
+        |pose: Option<Pose>| view.is_none() || pose.is_some_and(|p| pose_visible(view, p));
+    let destroyed: HashSet<_> = cues
         .iter()
         .filter_map(|cue| match cue.kind {
-            CueKind::EntityDestroyed {
-                entity,
-                pose: Some(pose),
-                ..
-            } if old.contains_key(&entity) && pose_visible(view, pose) => Some(entity),
+            CueKind::EntityDestroyed { entity, pose, .. }
+                if old.contains_key(&entity) && permitted(pose) =>
+            {
+                Some(entity)
+            }
             _ => None,
         })
         .collect();
     let known = |id: Handle| current.contains_key(&id) || destroyed.contains(&id);
     let target_known = |target: Option<Handle>| target.is_none_or(known);
-    let launched: BTreeSet<_> = cues
+    let launched: HashSet<_> = cues
         .iter()
         .filter_map(|cue| match cue.kind {
+            // A short-lived projectile can leave the world before the snapshot.
+            // A cloak-capable one requires its own observed identity, even when
+            // shooter, destination and the entire flight path are visible.
             CueKind::ProjectileLaunched {
                 projectile,
+                template,
                 source,
                 source_pose,
                 pose,
                 aim,
                 target,
                 ..
-            } if known(source)
+            } if (known(projectile) || safe_without_current_view(template))
+                && known(source)
                 && target_known(target)
                 && pose_visible(view, source_pose)
                 && pose_visible(view, pose)
@@ -134,6 +165,23 @@ pub(super) fn retain_cues(
         })
         .collect();
     cues.retain(|cue| match cue.kind {
+        CueKind::Assisted {
+            source,
+            source_pose,
+            receiver,
+            destination,
+            ..
+        } => {
+            known(source)
+                && known(receiver)
+                && pose_visible(view, source_pose)
+                && pose_visible(view, destination)
+        }
+        CueKind::Charge {
+            source,
+            source_pose,
+            ..
+        } => known(source) && pose_visible(view, source_pose),
         CueKind::WeaponFired {
             source,
             source_pose,
@@ -158,9 +206,7 @@ pub(super) fn retain_cues(
                 && pose_visible(view, pose)
         }
         CueKind::EntityDestroyed { entity, pose, .. }
-        | CueKind::DamageApplied { entity, pose, .. } => {
-            known(entity) && pose.is_some_and(|pose| pose_visible(view, pose))
-        }
+        | CueKind::DamageApplied { entity, pose, .. } => known(entity) && permitted(pose),
         CueKind::UnitProduced {
             entity,
             factory,
@@ -186,20 +232,28 @@ pub(super) fn retain_cues(
                 && source.is_some()
                 && old_pose.is_some_and(|old_pose| {
                     previous.is_some_and(|frame| {
-                        if frame.observer != Some(view.observer)
+                        let Some(mask) = view else {
+                            return true;
+                        };
+                        if frame.observer != Some(mask.observer)
                             || frame.frame.checked_add(1) != Some(cue.frame)
                         {
                             return false;
                         }
                         frame.fog.as_ref().is_some_and(|old_view| {
-                            old_view.observer == view.observer && pose_visible(old_view, old_pose)
+                            old_view.observer == mask.observer
+                                && pose_visible(Some(old_view), old_pose)
                         }) && pose_visible(view, old_pose)
                             && pose_visible(view, new_pose)
                     })
                 })
         }
     });
-    for cue in cues {
+    for (sequence, cue) in cues.iter_mut().enumerate() {
+        cue.sequence = sequence as u32;
+        if let CueKind::BlueprintPlaced { factory, .. } = &mut cue.kind {
+            *factory = factory.filter(|id| current.contains_key(id));
+        }
         if let CueKind::EntityTransformed {
             old_entity,
             old_pose,
@@ -264,6 +318,90 @@ mod tests {
         }
     }
     #[test]
+    fn illumination_never_substitutes_for_an_observable_attack_or_support_endpoint() {
+        use crate::presentation::{AudioKey, AudioRule, audio_triggers};
+        use engine_render_proto::fx::ChargePhase;
+        let mask = FogView {
+            observer: 0,
+            allied_houses: 1,
+            mode: FogMode::ShroudAndFog,
+            min: [0, 0],
+            width: 3,
+            height: 1,
+            cells: vec![2, 2, 0].into(),
+        };
+        let charge = |id| CueKind::Charge {
+            source: Handle(id),
+            source_template: 0,
+            source_pose: pose(0),
+            ability: 0,
+            phase: ChargePhase::Started,
+        };
+        let assist = |id, receiver, x| CueKind::Assisted {
+            source: Handle(id),
+            source_template: 0,
+            source_pose: pose(0),
+            ability: 0,
+            facing: 0,
+            receiver: Handle(receiver),
+            destination: pose(x),
+        };
+        let audio = [
+            AudioRule {
+                key: AudioKey::Charge(0),
+                sound: 1,
+            },
+            AudioRule {
+                key: AudioKey::Assist(0),
+                sound: 2,
+            },
+            AudioRule {
+                key: AudioKey::Weapon(0),
+                sound: 3,
+            },
+        ];
+        for view in [None, Some(&mask)] {
+            let mut cues = vec![
+                cue(0, charge(9)),
+                cue(1, charge(1)),
+                cue(2, assist(9, 2, 1)),
+                cue(3, assist(1, 9, 1)),
+                cue(4, assist(1, 2, 1)),
+                cue(5, shot(1, Some(Handle(9)), 1)),
+                cue(6, shot(1, Some(Handle(2)), 1)),
+                cue(
+                    7,
+                    CueKind::UnitProduced {
+                        entity: Handle(1),
+                        template: 0,
+                        factory: Handle(9),
+                        pose: pose(0),
+                    },
+                ),
+            ];
+            if view.is_some() {
+                cues.push(cue(8, assist(1, 2, 2)));
+            }
+            retain_feedback(
+                &mut cues,
+                &mut Vec::new(),
+                &[entity(1), entity(2)],
+                None,
+                view,
+                |_| true,
+            );
+            assert_eq!(cues.len(), 3);
+            assert_eq!(
+                audio_triggers(&cues, &audio)
+                    .iter()
+                    .map(|t| (t.sequence, t.sound))
+                    .collect::<Vec<_>>(),
+                [(0, 1), (1, 2), (2, 3)]
+            );
+        }
+    }
+
+    #[test]
     fn cues_require_all_endpoints_and_ids_to_be_disclosable() {
         let view = FogView {
             observer: 0,
@@ -319,6 +457,7 @@ mod tests {
             cue(
                 6,
                 CueKind::EntityDestroyed {
+                    ability: None,
                     entity: Handle(3),
                     template: 0,
                     pose: Some(pose(2)),
@@ -345,17 +484,85 @@ mod tests {
             cue(
                 9,
                 CueKind::BlueprintPlaced {
+                    factory: None,
                     entity: Handle(2),
                     template: 0,
                     pose: pose(2),
                 },
             ),
         ];
-        retain_cues(&mut cues, &visible, Some(&old), &view, |_| true);
+        let mut placements = vec![
+            cue(
+                10,
+                CueKind::BlueprintPlaced {
+                    factory: Some(Handle(9)),
+                    entity: Handle(2),
+                    template: 0,
+                    pose: pose(1),
+                },
+            ),
+            cue(
+                11,
+                CueKind::BlueprintPlaced {
+                    factory: Some(Handle(1)),
+                    entity: Handle(2),
+                    template: 0,
+                    pose: pose(1),
+                },
+            ),
+        ];
+        retain_feedback(
+            &mut placements,
+            &mut Vec::new(),
+            &visible,
+            Some(&old),
+            Some(&view),
+            |_| true,
+        );
+        assert!(matches!(
+            placements[0].kind,
+            CueKind::BlueprintPlaced { factory: None, .. }
+        ));
+        assert!(matches!(
+            placements[1].kind,
+            CueKind::BlueprintPlaced {
+                factory: Some(Handle(1)),
+                ..
+            }
+        ));
+        retain_feedback(
+            &mut cues,
+            &mut Vec::new(),
+            &visible,
+            Some(&old),
+            Some(&view),
+            |_| true,
+        );
         assert_eq!(
             cues.iter().map(|cue| cue.sequence).collect::<Vec<_>>(),
-            [0, 3, 4]
+            [0, 1, 2]
         );
+        assert!(matches!(
+            cues[0].kind,
+            CueKind::WeaponFired {
+                target: Some(Handle(2)),
+                ..
+            }
+        ));
+        assert!(matches!(
+            cues[1].kind,
+            CueKind::ProjectileLaunched {
+                projectile: Handle(4),
+                ..
+            }
+        ));
+        assert!(matches!(
+            cues[2].kind,
+            CueKind::ProjectileArrived {
+                projectile: Handle(4),
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -408,13 +615,22 @@ mod tests {
             transform(5, 3, 99, 0, 2, 1),
             transform(6, 4, 4, 0, 5, 1),
         ];
-        retain_cues(&mut cues, &[target, transferred], Some(&old), &view, |_| {
-            true
-        });
+        retain_feedback(
+            &mut cues,
+            &mut Vec::new(),
+            &[target, transferred],
+            Some(&old),
+            Some(&view),
+            |_| true,
+        );
         assert_eq!(
             cues.iter().map(|cue| cue.sequence).collect::<Vec<_>>(),
-            [0, 6]
+            [0, 1]
         );
+        for (cue, expected) in cues.iter().zip([target.handle, transferred.handle]) {
+            assert!(matches!(cue.kind,
+                CueKind::EntityTransformed { new_entity, .. } if expected == new_entity));
+        }
         assert!(cues.iter().all(|cue| matches!(
             cue.kind,
             CueKind::EntityTransformed {
@@ -426,12 +642,24 @@ mod tests {
         let mut wrong_observer = old.clone();
         wrong_observer.observer = Some(1);
         let mut cues = vec![transform(0, 3, 4, 0, 2, 1)];
-        retain_cues(&mut cues, &[target], Some(&wrong_observer), &view, |_| true);
+        retain_feedback(
+            &mut cues,
+            &mut Vec::new(),
+            &[target],
+            Some(&wrong_observer),
+            Some(&view),
+            |_| true,
+        );
         assert!(cues.is_empty());
         let mut hidden = vec![transform(0, 3, 4, 0, 2, 1)];
-        retain_cues(&mut hidden, &[target], Some(&old), &view, |entity| {
-            entity.house == 0
-        });
+        retain_feedback(
+            &mut hidden,
+            &mut Vec::new(),
+            &[target],
+            Some(&old),
+            Some(&view),
+            |template| template != enemy.template_id,
+        );
         assert!(
             hidden.is_empty(),
             "hidden source template must not be exposed"

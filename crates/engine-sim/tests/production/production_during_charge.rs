@@ -117,6 +117,10 @@ fn setup(scope: &str, initial: i64) -> Case {
 }
 
 fn setup_rules(ini: &str) -> Case {
+    setup_houses(ini, 1)
+}
+
+fn setup_houses(ini: &str, count: u8) -> Case {
     let c = compile_ini("production-during-charge.ini", ini).unwrap();
     let factory_type = c.symbols.template("Factory").unwrap();
     let host_type = c.symbols.template("Host").unwrap();
@@ -146,10 +150,12 @@ fn setup_rules(ini: &str) -> Case {
         .collect();
     let mut sim = Sim::try_new_on_map(
         c.rules,
-        vec![HouseSetup {
-            side: 0,
-            alliance: 0,
-        }],
+        (0..count)
+            .map(|side| HouseSetup {
+                side: side.into(),
+                alliance: side.into(),
+            })
+            .collect(),
         Arc::new(StaticMap::from_cells(cells).unwrap()),
     )
     .unwrap();
@@ -649,4 +655,82 @@ fn three_hundred_charging_factories_are_not_throttled_by_exit_budget() {
     s.sim.step(&[]).unwrap();
     assert_eq!(money(&s), 27000);
     assert_eq!(s.sim.production_work().attempts, 0);
+}
+
+mod handoff;
+
+fn opening_case() -> Case {
+    let ini =
+        RULES.replace("SCOPE", "Entity").replace("INITIAL", "100") + "ProductPlacement=Exit(3)\n";
+    for value in ["Exit(-1)", "Exit(65536)", "Exit(1,2)", "Target(3)"] {
+        assert!(compile_ini("invalid.ini", &ini.replace("Exit(3)", value)).is_err());
+    }
+    let mut s = setup_rules(&ini);
+    s.sim
+        .step(&[
+            spawn(s.host_type, 5, 5),
+            spawn(s.host_type, 4, 6),
+            request(&s),
+        ])
+        .unwrap();
+    for _ in 0..4 {
+        assert!(s.sim.releasing_product(s.factory).is_none());
+        s.sim.step(&[]).unwrap();
+    }
+    assert!(s.sim.releasing_product(s.factory).is_some());
+    assert_eq!(money(&s), 60);
+    assert_eq!(units(&s), 0);
+    s
+}
+#[test]
+fn exit_delay_is_owned_by_one_completed_order_through_hold_block_and_cancel() {
+    let mut s = opening_case();
+    let operation = OperationId::EntityProduction {
+        entity: s.factory,
+        order: s.sim.production_queue(s.factory)[0].id,
+    };
+    let hold = |held| Command::SetOperationHold {
+        house: HouseId(0),
+        operation,
+        held,
+    };
+    s.sim.step(&[hold(true)]).unwrap();
+    for _ in 0..6 {
+        s.sim.step(&[]).unwrap();
+        assert!(s.sim.releasing_product(s.factory).is_none());
+    }
+    s.sim.step(&[hold(false)]).unwrap();
+    let deadline = s.sim.production_queue(s.factory)[0].due_frame.unwrap();
+    assert_eq!(deadline, s.sim.frame() + 2);
+    for _ in 0..5 {
+        assert!(s.sim.releasing_product(s.factory).is_some());
+        assert_eq!(units(&s), 0);
+        assert_eq!(money(&s), 60);
+        s.sim.step(&[]).unwrap();
+    }
+    let entity = s
+        .sim
+        .entities()
+        .find(|&id| s.sim.template(id) == Some(s.host_type))
+        .unwrap();
+    s.sim.step(&[Command::Despawn { entity }]).unwrap();
+    assert_eq!(units(&s), 1);
+    assert_eq!(money(&s), 60);
+    assert!(s.sim.releasing_product(s.factory).is_none());
+    assert!(s.sim.production_queue_is_empty(s.factory));
+
+    let mut s = opening_case();
+    let operation = OperationId::EntityProduction {
+        entity: s.factory,
+        order: s.sim.production_queue(s.factory)[0].id,
+    };
+    s.sim
+        .step(&[Command::CancelOperation {
+            house: HouseId(0),
+            operation,
+        }])
+        .unwrap();
+    assert_eq!(money(&s), 100);
+    assert!(s.sim.releasing_product(s.factory).is_none());
+    assert!(s.sim.production_queue_is_empty(s.factory));
 }

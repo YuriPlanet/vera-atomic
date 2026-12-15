@@ -42,7 +42,24 @@ impl Encode for EntityDef {
             y.encode(out);
         }
         self.footprint_surfaces.encode(out);
-        self.blueprint.encode(out);
+        let flags = u8::from(self.blueprint)
+            | (u8::from(self.production_limit.is_some()) << 1)
+            | (u8::from(self.production_requires_placement) << 2)
+            | (u8::from(self.aim.is_some()) << 3)
+            | (u8::from(self.assistance.is_some()) << 4);
+        flags.encode(out);
+        if let Some(limit) = self.production_limit {
+            limit.encode(out);
+        }
+        if let Some(axis) = self.aim {
+            axis.turn_rate.encode(out);
+            axis.tolerance.encode(out);
+            axis.hold_frames.encode(out);
+            axis.return_rate.encode(out);
+        }
+        if let Some(assist) = self.assistance {
+            assist.encode(out);
+        }
         self.placement.is_some().encode(out);
         if let Some((tag, range)) = self.placement {
             tag.encode(out);
@@ -56,10 +73,42 @@ impl Encode for EntityDef {
         self.vision_radius.encode(out);
     }
 }
+impl Encode for DepotSelector {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match (self.link, self.sortie_radius) {
+            (None, _) => 1u8,
+            (Some(_), None) => 2,
+            (Some(_), Some(_)) => 3,
+        }
+        .encode(out);
+        self.filter.encode(out);
+        if let Some(link) = self.link {
+            link.encode(out);
+            if let Some(radius) = self.sortie_radius {
+                radius.encode(out);
+                self.recall_tag.encode(out);
+            }
+        }
+    }
+}
+impl Decode for DepotSelector {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let kind = u8::decode(r)?;
+        if !matches!(kind, 1..=3) {
+            return Err("invalid depot selector");
+        }
+        Ok(Self {
+            filter: Decode::decode(r)?,
+            link: (kind >= 2).then(|| DataLinkId::decode(r)).transpose()?,
+            sortie_radius: (kind == 3).then(|| u16::decode(r)).transpose()?,
+            recall_tag: if kind == 3 { Decode::decode(r)? } else { None },
+        })
+    }
+}
 record!(RouteCycleDef {
     source,
     counters,
-    depot_filter,
+    depot,
     signal,
     period,
     auto_start,
@@ -157,6 +206,14 @@ impl Encode for AreaPriorityDef {
         }
     }
 }
+record!(Assistance {
+    area,
+    source_ability,
+    while_charging,
+    depth,
+    cooldown,
+    interval
+});
 record!(UiBindingDef {
     source,
     visual_slot
@@ -170,12 +227,40 @@ record!(CastStepDef {
     target_filter,
     effects
 });
-record!(DataLinkDef {
-    on_source_lost,
-    transfer_filter,
-    conditions,
-    apply_to_child
-});
+// One discriminant for the two disjoint link attachment policies.
+impl Encode for DataLinkDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.on_source_lost.encode(out);
+        if let Some(queue) = self.retain_queue {
+            2u8.encode(out);
+            queue.encode(out);
+            self.reuse_delay.encode(out);
+        } else {
+            self.transfer_filter.encode(out);
+        }
+        self.conditions.encode(out);
+        self.apply_to_child.encode(out);
+    }
+}
+impl Decode for DataLinkDef {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let on_source_lost = Decode::decode(r)?;
+        let (transfer_filter, retain_queue, reuse_delay) = match u8::decode(r)? {
+            0 => (None, None, 0),
+            1 => (Some(FilterId::decode(r)?), None, 0),
+            2 => (None, Some(QueueManagerId::decode(r)?), u32::decode(r)?),
+            _ => return Err("invalid data link policy"),
+        };
+        Ok(Self {
+            on_source_lost,
+            transfer_filter,
+            retain_queue,
+            reuse_delay,
+            conditions: Decode::decode(r)?,
+            apply_to_child: Decode::decode(r)?,
+        })
+    }
+}
 impl Encode for (i32, i32) {
     fn encode(&self, out: &mut Vec<u8>) {
         self.0.encode(out);

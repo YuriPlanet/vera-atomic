@@ -11,11 +11,7 @@ use crate::window::{
     sidebar::LOCAL_HOUSE,
     visuals::{append_effects_interpolated, append_meters_excluding, append_target_indicator},
 };
-use crate::{
-    geometry,
-    presentation::timing,
-    sidebar_render::{append_footprint, append_sidebar_with_font},
-};
+use crate::{geometry, presentation::timing, sidebar_render::append_sidebar_with_font};
 use engine_render_proto::Handle;
 use std::time::Instant;
 use winit::event_loop::ActiveEventLoop;
@@ -63,6 +59,17 @@ impl App {
         if let Err(error) = self.refresh_canvas() {
             self.fail(event_loop, error);
             return;
+        }
+        if let Some(id) = self.controls.follow {
+            if let Some(e) = self.frame.entities.iter().find(|e| {
+                e.handle == id
+                    && e.house == LOCAL_HOUSE.0
+                    && !self.visuals.hidden_entities().contains(&id)
+            }) {
+                self.center_tactical(crate::project_entity(e));
+            } else {
+                self.controls.follow = None;
+            }
         }
         if let (Some(bounds), Some(camera), Some(layout)) = (
             self.camera_bounds,
@@ -227,6 +234,18 @@ impl App {
         if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
             self.terrain_shadows
                 .append_visible(camera, &mut display_sprites);
+            let mut generic_selection = self.selected.clone();
+            if let Some(config) = self
+                .visuals
+                .config()
+                .filter(|c| !c.insignia.health.is_empty())
+            {
+                for entity in &display_frame.entities {
+                    if config.insignia.health.contains_key(&entity.template_id) {
+                        generic_selection.remove(&entity.handle);
+                    }
+                }
+            }
             let mut draws = geometry::build_with_sprites_and_hidden(
                 camera,
                 &self.terrain_index,
@@ -237,7 +256,7 @@ impl App {
                     &display_sprites,
                     self.visuals.hidden_entities(),
                 ),
-                &self.selected,
+                &generic_selection,
                 self.world_pressed
                     .as_ref()
                     .filter(|press| !matches!(press, WorldPress::Formation { .. }))
@@ -270,6 +289,30 @@ impl App {
             self.visuals.append_trails(&mut draws, self.frame.frame);
             self.visuals
                 .append_impact_flash(&mut draws, camera, tactical, &self.frame);
+            let mut feedback = self
+                .visuals
+                .config()
+                .and_then(|cfg| cfg.tactical.as_ref())
+                .map(|style| controls::tactical::Hud {
+                    style,
+                    frame: &display_frame,
+                    groups: &self.groups,
+                    hidden: self.visuals.hidden_entities(),
+                    clip: tactical,
+                    draws: Vec::new(),
+                });
+            if let Some(hud) = &feedback {
+                self.controls.tactical.append_lines(
+                    &mut draws,
+                    camera,
+                    hud,
+                    controls::tactical::Orders {
+                        sim: self.session.host.sim(),
+                        terrain: &self.terrain_index,
+                        selection: &self.selected,
+                    },
+                );
+            }
             append_meters_excluding(
                 &mut draws,
                 camera,
@@ -280,7 +323,7 @@ impl App {
                     Some((&self.visuals, &self.session.host)),
                 ),
                 &self.meter_colors,
-                (&self.selected, hovered),
+                (&self.selected, hovered, feedback.as_mut()),
             );
             append_rally_points(
                 &mut draws,
@@ -300,18 +343,62 @@ impl App {
             if let Some(WorldPress::Formation { preview, .. }) = &self.world_pressed {
                 append_formation_preview(&mut draws, camera, preview);
             }
-            append_order_flash(&mut draws, camera, &self.controls, now);
+            append_order_flash(
+                self.visuals.config().and_then(|v| v.tactical.as_ref()),
+                &mut draws,
+                camera,
+                &self.controls,
+                now,
+            );
             append_shortcuts(&mut draws, camera, &self.hotkeys);
             if let Some(sidebar) = &self.sidebar {
                 if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                     append_target_indicator(&mut draws, &display_frame, entity);
                 }
                 if let Some((_, _, _, cells)) = &placement_preview {
-                    append_footprint(&mut draws, cells);
+                    self.visuals.placement_cells(&mut draws, cells);
                 }
             }
+            if let Some(hud) = &mut feedback {
+                self.controls.tactical.append_amounts(hud, camera);
+                if let Some(config) = self.visuals.config() {
+                    hud.append_ranges(
+                        &mut draws,
+                        (camera, &self.terrain_index),
+                        &self.selected,
+                        self.target_mode.is_some(),
+                        placement_preview.as_ref().map(|(id, (x, y), _, _)| {
+                            (
+                                engine_render_proto::Handle(id.to_wire()),
+                                [*x as f32 + 0.5, *y as f32 + 0.5],
+                            )
+                        }),
+                        config
+                            .representative_color(LOCAL_HOUSE.0)
+                            .unwrap_or(hud.style.moves),
+                    );
+                }
+                let target = hovered.filter(|_| {
+                    self.focused && self.world_pressed.is_none() && !self.canvas.modal()
+                });
+                self.controls
+                    .tactical
+                    .append_text(hud, now, self.cursor, target);
+                append_sidebar_with_font(
+                    &mut draws,
+                    camera,
+                    &hud.draws,
+                    self.sidebar.as_ref().and_then(|s| s.font_path()),
+                );
+            }
             draws.set_world_clip(tactical);
-            outcome::append(&mut draws, camera, outcome);
+            outcome::append(
+                &mut draws,
+                camera,
+                outcome,
+                self.overlay.paused,
+                self.recording,
+            );
             append_sidebar_with_font(
                 &mut draws,
                 camera,
@@ -326,11 +413,50 @@ impl App {
                     camera,
                     "MATCH CONTROLS",
                     [
-                        "F3 Inspector   F5 Reload   F6/F7 Speed",
+                        "Alt+F3 Inspector   F5 Reload   F6/F7 Speed",
                         "Esc closes or cancels the active tool",
                     ],
                     false,
                 );
+            }
+            if let Some(lines) = self.hotkeys.instructions() {
+                inspector::append_lines(&mut draws, camera, "HOTKEYS", lines, false);
+            } else if self.controls.confirm_exit {
+                inspector::append_lines(
+                    &mut draws,
+                    camera,
+                    "LEAVE MATCH?",
+                    ["Enter: leave     Esc: cancel"],
+                    false,
+                );
+            } else if self.controls.diplomacy {
+                let lines = self
+                    .session
+                    .host
+                    .houses()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, house)| {
+                        let allied = self
+                            .session
+                            .host
+                            .sim()
+                            .houses_are_allied(LOCAL_HOUSE, engine_sim::HouseId(i as u32))
+                            == Some(true);
+                        format!(
+                            "Player {}   Side {}    {}",
+                            i + 1,
+                            house.side,
+                            if LOCAL_HOUSE.0 == i as u32 {
+                                "Local"
+                            } else if allied {
+                                "Ally"
+                            } else {
+                                "Opponent"
+                            }
+                        )
+                    });
+                inspector::append_lines(&mut draws, camera, "DIPLOMACY   Tab / Esc", lines, false);
             }
             if let Some(notice) = &self.reload_notice {
                 let title = if notice.failed {
@@ -406,6 +532,9 @@ impl App {
                         sidebar.commit_canvas_presented(&self.selected);
                     }
                     self.display_camera = self.camera;
+                    if !self.overlay.paused {
+                        self.controls.tactical.advance_amounts();
+                    }
                     self.display_frame = display_frame;
                     self.display_sprites = display_sprites;
                 }

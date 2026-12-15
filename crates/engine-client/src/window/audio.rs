@@ -1,10 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{path::Path, time::Instant};
 
 use engine_assets::{ArchiveSource, AssetError, SharedBytes};
 
@@ -28,7 +25,6 @@ use engine_sim::{AbilityDiagnosticKind, Command, EntityId, ProductionDiagnosticK
 
 use super::sidebar::LOCAL_HOUSE;
 
-const VOICE_INTERVAL: Duration = Duration::from_millis(250);
 const UI_SEQUENCE: u32 = u32::MAX - 7;
 const CENTER: Point = Point { x: 0, y: 0, z: 0 };
 
@@ -57,6 +53,7 @@ pub(super) fn player(
 
 #[derive(Clone, Copy)]
 struct Prompt {
+    actor: Option<u64>,
     event: AudioEvent,
     template: Option<u32>,
     position: Point,
@@ -66,6 +63,7 @@ impl Prompt {
     fn for_entity(event: AudioEvent, entity: &Entity) -> Self {
         Self {
             event,
+            actor: Some(entity.handle.0),
             template: Some(entity.template_id),
             position: Point {
                 x: entity.x,
@@ -78,6 +76,7 @@ impl Prompt {
     fn global(event: AudioEvent) -> Self {
         Self {
             event,
+            actor: None,
             template: None,
             position: CENTER,
         }
@@ -117,7 +116,7 @@ pub(super) struct AudioFeedback {
     selection: Option<Handle>,
     order: Option<Prompt>,
     eva: Option<Prompt>,
-    last_voice: Option<Instant>,
+    speaker: Option<u64>,
     low_power: bool,
     tag_edges: TagEdges,
     movement: MovementAudio,
@@ -192,7 +191,7 @@ impl AudioFeedback {
         previous: &RenderFramePacket,
         current: &RenderFramePacket,
         cues: &[Cue],
-        now: Instant,
+        _now: Instant,
     ) -> Vec<AudioTrigger> {
         let side = host
             .houses()
@@ -206,12 +205,8 @@ impl AudioFeedback {
             .order
             .take()
             .or_else(|| selected.map(|entity| Prompt::for_entity(AudioEvent::Select, entity)));
-        let voice = voice
-            .filter(|_| voice_ready(self.last_voice, now))
-            .and_then(|prompt| prompt.trigger(config, side, current.frame, 0));
-        if voice.is_some() {
-            self.last_voice = Some(now);
-        }
+        self.speaker = voice.and_then(|v| v.actor);
+        let voice = voice.and_then(|prompt| prompt.trigger(config, side, current.frame, 0));
         let low_power = std::mem::replace(&mut self.low_power, low_power(config, host));
         let low_power =
             (!low_power && self.low_power).then_some(Prompt::global(AudioEvent::LowPower));
@@ -226,25 +221,25 @@ impl AudioFeedback {
             }),
             _ => None,
         });
-        let under_attack = cues.iter().find_map(|cue| match cue.kind {
-            CueKind::DamageApplied { entity, .. } => owned(current, entity)
-                .or_else(|| owned(previous, entity))
-                .filter(|entity| {
-                    !entity.blueprint_pending
-                        && entity.health.is_some()
-                        && host.rules().templates()[entity.template_id as usize]
-                            .locomotor
-                            .is_none()
-                })
-                .and_then(|entity| {
-                    Prompt::for_entity(AudioEvent::BaseUnderAttack, entity).trigger(
-                        config,
-                        side,
-                        current.frame,
-                        4,
+        let alerts = cues.iter().filter_map(|cue| {
+            let (t, event) = match cue.kind {
+                CueKind::DamageApplied { template, .. } => {
+                    use super::display::{Alert, attack_class};
+                    (
+                        template,
+                        match attack_class(host.rules(), template) {
+                            Alert::Collector => AudioEvent::HarvesterUnderAttack,
+                            Alert::Base => AudioEvent::BaseUnderAttack,
+                            Alert::Combat => return None,
+                        },
                     )
-                }),
-            _ => None,
+                }
+                CueKind::EntityDestroyed { template, .. } if config.removals.accepts(&cue.kind) => {
+                    (template, AudioEvent::UnitLost)
+                }
+                _ => return None,
+            };
+            config.trigger_for_side(event, Some(t), side, current.frame, UI_SEQUENCE + 4, CENTER)
         });
         let edges = self
             .tag_edges
@@ -261,11 +256,11 @@ impl AudioFeedback {
                 .and_then(|prompt| prompt.trigger(config, side, current.frame, 1)),
             ready,
             low_power.and_then(|prompt| prompt.trigger(config, side, current.frame, 3)),
-            under_attack,
         ]
         .into_iter()
         .flatten()
         .collect();
+        triggers.extend(alerts);
         triggers.extend(tag_edges::audio_triggers(current.frame, &edges, config));
         triggers.extend(self.movement.observe(config, previous, current));
         triggers
@@ -286,20 +281,42 @@ impl super::App {
                 audio.config(),
             )
         });
-        let admitted = audio.advance_in_view(self.frame.frame, cues, extra, listener);
+        audio.playback(
+            self.audio_player
+                .as_ref()
+                .is_some_and(AudioPlayer::eva_busy),
+        );
+        let mut prompts = extra.to_vec();
+        if self.visuals.take_cheer_sound()
+            && let Some(t) =
+                Prompt::global(AudioEvent::Cheer).trigger(audio.config(), None, self.frame.frame, 0)
+        {
+            prompts.push(t);
+        }
+        if let Some(up) = self.canvas.take_credit_step()
+            && let Some(t) = Prompt::global(if up {
+                AudioEvent::CreditUp
+            } else {
+                AudioEvent::CreditDown
+            })
+            .trigger(audio.config(), None, self.frame.frame, 0)
+        {
+            prompts.push(t)
+        }
+        let admitted = audio.advance_in_view(self.frame.frame, cues, &prompts, listener);
         self.audio_started = self.audio_started.saturating_add(admitted.starts.len());
         self.audio_dropped = self.audio_dropped.saturating_add(admitted.dropped);
         if let Some(player) = &mut self.audio_player {
             if let Some(view) = listener {
                 player.set_listener(view);
             }
-            player.submit(&admitted);
+            player.follow_motion(audio.config(), &self.previous_frame, &self.frame);
+            player.submit_voice(
+                &admitted,
+                self.audio_feedback.speaker.map(|h| (UI_SEQUENCE, h)),
+            );
         }
     }
-}
-
-fn voice_ready(last: Option<Instant>, now: Instant) -> bool {
-    last.is_none_or(|last| now.saturating_duration_since(last) >= VOICE_INTERVAL)
 }
 
 fn order_voice(frame: &RenderFramePacket, event: AudioEvent, ids: &[EntityId]) -> Option<Prompt> {
@@ -322,14 +339,6 @@ fn low_power(config: &AudioConfig, host: &SessionHost) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn voice_cooldown_follows_wall_time() {
-        let now = Instant::now();
-        assert!(voice_ready(None, now));
-        assert!(!voice_ready(Some(now), now + Duration::from_millis(249)));
-        assert!(voice_ready(Some(now), now + Duration::from_millis(250)));
-    }
 
     #[test]
     #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
@@ -389,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn pack_routes_each_eva_prompt_and_template_for_both_side_ranges() {
+    fn pack_routes_each_eva_prompt_and_template_for_all_sides() {
         let (_, config) = pack_audio();
         let mut unique = std::collections::BTreeSet::new();
         let mut templates = 0;
@@ -400,11 +409,14 @@ mod tests {
                     | AudioEvent::Ready
                     | AudioEvent::Funds
                     | AudioEvent::LowPower
+                    | AudioEvent::HarvesterUnderAttack
+                    | AudioEvent::UnitLost
                     | AudioEvent::BaseUnderAttack
             ) {
                 continue;
             }
             let prompt = Prompt {
+                actor: None,
                 event,
                 template,
                 position: CENTER,
@@ -417,15 +429,19 @@ mod tests {
             }
             assert_eq!(sound(None), default);
             assert_eq!(sound(Some(99)), default);
-            unique.extend([default, other]);
+            let third = sound(Some(9));
+            assert_ne!(third, default);
+            assert_ne!(third, other);
+            assert_eq!(sound(Some(10)), default);
+            unique.extend([default, other, third]);
             if template.is_some() {
                 assert_eq!(event, AudioEvent::Ready);
                 assert_ne!(default, config.events[&(event, None)]);
                 templates += 1;
             }
         }
-        assert_eq!(templates, 18);
-        assert_eq!(unique.len(), 12);
+        assert_eq!(templates, 38);
+        assert_eq!(unique.len(), 24);
     }
 
     #[test]

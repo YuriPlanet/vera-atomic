@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$TargetDir,
-    [string]$Pack = (Join-Path $PSScriptRoot '../crates/engine-client/scenarios/skirmish-pack')
+    [string]$Pack = (Join-Path $PSScriptRoot '../crates/engine-client/scenarios/skirmish-pack'),
+    [switch]$AllTech
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,10 @@ $stagedExe = Join-Path $destination "vera-client-staging-$id.exe"
 $previousPack = Join-Path $destination "atomic-pack-previous-$id"
 $previousExe = Join-Path $destination "vera-client-previous-$id.exe"
 $copyPack = $sourcePack -ine $installedPack
+$testProfile = Join-Path $sourcePack 'testing/all-tech.ini'
+if ($AllTech -and (-not $copyPack -or -not (Test-Path -LiteralPath $testProfile -PathType Leaf))) {
+    throw 'AllTech requires a separate source pack with testing/all-tech.ini.'
+}
 $separator = [IO.Path]::DirectorySeparatorChar
 if ($copyPack -and ($destination.StartsWith($sourcePack.TrimEnd($separator) + $separator, [StringComparison]::OrdinalIgnoreCase) -or
                    $destination -ieq $sourcePack -or
@@ -64,6 +69,12 @@ try {
     Copy-Item -LiteralPath (Join-Path $buildOutput 'release/vera-client.exe') -Destination $stagedExe
     if ($copyPack) {
         Copy-Item -LiteralPath $sourcePack -Destination $stagedPack -Recurse
+        if ($AllTech) {
+            $manifest = Join-Path $stagedPack 'skirmish.ini'
+            $override = [IO.File]::ReadAllText($testProfile)
+            [IO.File]::AppendAllText($manifest, [Environment]::NewLine + $override, [Text.UTF8Encoding]::new($false))
+            Write-Host 'All-tech profile active. Choose the USA in the lobby to use the test faction.'
+        }
         if (Test-Path -LiteralPath $installedPack) {
             Move-Item -LiteralPath $installedPack -Destination $previousPack
             $savedPack = $true

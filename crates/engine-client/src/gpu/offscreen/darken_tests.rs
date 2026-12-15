@@ -87,10 +87,8 @@ fn gpu_darken_multiplies_masked_destination_and_respects_depth() {
             false,
             0.4,
             ProfileStyle {
-                cycle: None,
-                cycle_step: false,
                 format,
-                alternate_fog: None,
+                ..ProfileStyle::STANDARD
             },
         ))
         .unwrap()

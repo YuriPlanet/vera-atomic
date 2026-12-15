@@ -27,7 +27,7 @@ impl Decode for TransformInherit {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         {
             let flags = u16::decode(r)?;
-            if flags & !1 != 0 {
+            if flags & !Self::MASK != 0 {
                 return Err("invalid inheritance flags");
             }
             Ok(Self(flags, Decode::decode(r)?))
@@ -95,7 +95,25 @@ impl Decode for EntityDef {
         let attachment_offset = Decode::decode(r)?;
         let footprint = Decode::decode(r)?;
         let footprint_surfaces = Decode::decode(r)?;
-        let blueprint = Decode::decode(r)?;
+        let flags = u8::decode(r)?;
+        if flags & !31 != 0 {
+            return Err("invalid entity production flags");
+        }
+        let blueprint = flags & 1 != 0;
+        let production_limit = (flags & 2 != 0).then(|| u16::decode(r)).transpose()?;
+        let aim = if flags & 8 != 0 {
+            Some(crate::AimAxis {
+                turn_rate: u8::decode(r)?,
+                tolerance: u8::decode(r)?,
+                hold_frames: u16::decode(r)?,
+                return_rate: u8::decode(r)?,
+            })
+        } else {
+            None
+        };
+        let assistance = (flags & 16 != 0)
+            .then(|| crate::Assistance::decode(r))
+            .transpose()?;
         let placement = if bool::decode(r)? {
             Some((Decode::decode(r)?, Decode::decode(r)?))
         } else {
@@ -124,6 +142,10 @@ impl Decode for EntityDef {
             footprint,
             footprint_surfaces,
             blueprint,
+            production_limit,
+            aim,
+            assistance,
+            production_requires_placement: flags & 4 != 0,
             placement,
             visibility_hidden_tag,
             visibility_detector_tag,

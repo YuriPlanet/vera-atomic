@@ -23,6 +23,7 @@ pub(super) struct Projection {
 }
 
 struct ShadowProjection {
+    frame: u32,
     airborne: bool,
     ramp: Option<u8>,
     ground_gradient: Option<[i16; 2]>,
@@ -477,12 +478,11 @@ impl VisualAssets {
                     material_id,
                     key.heading,
                     ShadowProjection {
+                        frame,
                         airborne,
                         ramp,
                         ground_gradient,
-                        voxel_pose: entity
-                            .filter(|e| e.layer == engine_render_proto::Layer::Ground)
-                            .and(key.voxel_pose),
+                        voxel_pose: key.voxel_pose,
                     },
                 )?,
             })
@@ -553,12 +553,14 @@ impl VisualAssets {
         projection: ShadowProjection,
     ) -> Result<Arc<SpriteFrame>, VisualError> {
         let ShadowProjection {
+            frame,
             airborne,
             ramp,
             ground_gradient,
             voxel_pose,
         } = projection;
         let key = CacheKey::VoxelShadow {
+            frame,
             material,
             heading,
             section: def.shadow_index,
@@ -583,7 +585,10 @@ impl VisualAssets {
         let image = voxel::rasterize_shadow_with_pose(
             vxl,
             hva,
-            def.shadow_index,
+            voxel::ShadowSection {
+                frame,
+                index: def.shadow_index,
+            },
             heading,
             ground_gradient.map_or_else(
                 || voxel::ShadowSlope::from_ramp(ramp),

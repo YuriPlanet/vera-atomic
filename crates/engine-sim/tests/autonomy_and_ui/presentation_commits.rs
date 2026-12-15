@@ -111,7 +111,7 @@ fn lethal_damage_and_death_hook_emit_once_at_their_actual_commits() {
     assert_eq!(observed.state_hash(), plain.state_hash());
     assert!(matches!(observed.presentation_events(), [
         PresentationEvent::DamageApplied { entity: damaged, template: dt, pose: Some(_) },
-        PresentationEvent::EntityDestroyed { entity: removed, template: rt, pose: Some(_), warhead: Some(warhead) },
+        PresentationEvent::EntityDestroyed { entity: removed, template: rt, pose: Some(_), warhead: Some(warhead), .. },
     ] if *damaged == entity && *removed == entity && *dt == template && *rt == template && warhead.0 == 0));
     assert!(!observed.is_alive(entity));
     assert!(plain.presentation_events().is_empty());
@@ -150,7 +150,7 @@ fn produced_cue_precedes_spawn_effect_destruction_and_is_not_replayed() {
     assert_eq!(observed.state_hash(), plain.state_hash());
     assert!(matches!(observed.presentation_events(), [
         PresentationEvent::UnitProduced { entity, template, factory: source, pose },
-        PresentationEvent::EntityDestroyed { entity: removed, template: removed_type, pose: Some(_), warhead: None },
+        PresentationEvent::EntityDestroyed { entity: removed, template: removed_type, pose: Some(_), warhead: None, .. },
     ] if entity == removed && *template == child_type && removed_type == template && *source == factory && pose.position == position(1)));
     observed.step(&[]).unwrap();
     plain.step(&[]).unwrap();
@@ -197,4 +197,33 @@ fn absorbed_damage_transform_and_controlled_despawn_do_not_report_destruction() 
         && *new_entity == new && *new_template == replacement && new_pose.position == position(0)));
     sim.step(&[Command::Despawn { entity: new }]).unwrap();
     assert!(sim.presentation_events().is_empty());
+}
+
+#[test]
+fn active_self_removal_has_commit_provenance_without_hash_changes() {
+    let c=compile_ini("retire.ini","[Entity:Subject]\nAbilities=Retire\n[Ability:Retire]\nTriggerMode=Active\nEffects=Eff_DestroyEntity(Self)\n").unwrap();
+    let template = c.symbols.template("Subject").unwrap();
+    let ability = c.symbols.ability("Retire").unwrap();
+    let mut observed = world(c.rules.clone());
+    let mut plain = world(c.rules);
+    observed.set_presentation_enabled(true);
+    let spawn = [Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(0),
+    }];
+    observed.step(&spawn).unwrap();
+    plain.step(&spawn).unwrap();
+    let caster = observed.entities().next().unwrap();
+    let cmd = [Command::RequestAbility {
+        caster,
+        house: HouseId(0),
+        ability,
+    }];
+    observed.step(&cmd).unwrap();
+    plain.step(&cmd).unwrap();
+    assert_eq!(observed.state_hash(), plain.state_hash());
+    assert!(
+        matches!(observed.presentation_events(),[PresentationEvent::EntityDestroyed{ability:Some(id),entity,..}] if *id==ability && *entity==caster)
+    );
 }

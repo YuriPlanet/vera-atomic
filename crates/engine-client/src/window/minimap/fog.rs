@@ -7,7 +7,10 @@ use crate::sprite::SpriteFrame;
 use engine_render_proto::fog::{FogCell, FogView};
 use std::sync::Arc;
 
-pub(super) fn point_visible(view: Option<&FogView>, point: engine_render_proto::fx::Point) -> bool {
+pub(in crate::window) fn point_visible(
+    view: Option<&FogView>,
+    point: engine_render_proto::fx::Point,
+) -> bool {
     view.is_none_or(|view| {
         view.get((point.x >> 32) as i32, (point.y >> 32) as i32) == FogCell::Visible
     })

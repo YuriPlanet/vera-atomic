@@ -177,7 +177,6 @@ fn infantry(
         ));
     }
     let idle_interval = number(fields, source, section, "IdleInterval", 0u32)?;
-    let prone_ticks = number(fields, source, section, "ProneTicks", 0u32)?;
     if idle_interval > 0 && actions[9].is_none() {
         return Err(error(
             source,
@@ -186,17 +185,8 @@ fn infantry(
             "IdleInterval requires Action.Idle1",
         ));
     }
-    if prone_ticks > 0 && [2, 5, 6, 7, 8].iter().any(|&i| actions[i].is_none()) {
-        return Err(error(
-            source,
-            section,
-            line,
-            "ProneTicks requires Prone, Down, Crawl, Up and FireProne",
-        ));
-    }
     Ok(Some(Arc::new(InfantrySequence {
         idle_interval,
-        prone_ticks,
         actions,
         facing_map,
     })))

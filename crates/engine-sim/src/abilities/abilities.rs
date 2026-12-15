@@ -304,7 +304,8 @@ impl Sim {
 
     /// A target-acquiring ability shares its in-flight operation across triggers.
     pub(crate) fn ability_in_flight(&self, caster: SlotHandle, ability: AbilityId) -> bool {
-        self.weapon_operation(caster, ability).is_some()
+        self.lending_to(caster, ability).is_some()
+            || self.weapon_operation(caster, ability).is_some()
             || self
                 .operation_store
                 .casts
@@ -319,7 +320,9 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         crate::spatial::spend(budget)?;
-        if self.weapon_operation(caster, ability).is_some() {
+        if self.lending_to(caster, ability).is_some()
+            || self.weapon_operation(caster, ability).is_some()
+        {
             return Ok(true);
         }
         let mut found = false;
@@ -380,7 +383,9 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return None;
         }
-        if self.targeted_ability_disabled(caster, ability) {
+        if self.targeted_ability_disabled(caster, ability)
+            || self.product_order_capacity(house, ability) == 0
+        {
             self.abilities.reject(AbilityDiagnosticKind::Disabled);
             return None;
         }

@@ -54,6 +54,33 @@ pub struct DebugPathStep {
 }
 
 impl Sim {
+    /// Current and queued command destinations, without the internal path,
+    /// yielding manoeuvres or temporary reservations. True marks attack-move.
+    pub fn movement_destinations(
+        &self,
+        id: EntityId,
+    ) -> impl Iterator<Item = (CellCoord, bool)> + '_ {
+        self.registry
+            .get(id)
+            .filter(|&slot| self.is_alive_slot(slot))
+            .and_then(|slot| self.movement.units.get(slot.slot))
+            .into_iter()
+            .flat_map(|unit| &unit.orders)
+            .filter(|order| {
+                matches!(
+                    order.kind,
+                    OrderKind::Move | OrderKind::AttackMove | OrderKind::Patrol | OrderKind::Guard
+                )
+            })
+            .flat_map(|order| {
+                order
+                    .points
+                    .iter()
+                    .skip(order.index)
+                    .map(move |&point| (point, order.kind == OrderKind::AttackMove))
+            })
+    }
+
     /// Inspect a live entity's ground movement without modifying the simulation.
     pub fn debug_movement(&self, id: EntityId) -> Option<DebugMovement> {
         let entity = self.registry.get(id)?;

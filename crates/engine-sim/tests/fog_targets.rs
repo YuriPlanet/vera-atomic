@@ -14,7 +14,7 @@ const RULES: &str = "[FogOfWar]\nEnabled=yes\nShareAllianceVision=no\n\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n[Tag:Marked]\n\
 [Entity:Caster]\nAbilities=Cast,CellCast\n\
 [Entity:Scout]\nVision.Radius=1\n[Entity:Victim]\nVitality.MaxHP=100\n\
-[Entity:Shooter]\nAbilities=Fire\n\
+[Event:Expose]\nEvent=OnFire\nEffect=Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)\n[Entity:Shooter]\nEvents=Expose\nAbilities=Fire\n\
 [Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCastSteps=Pick\n\
 [CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Marked,true)\n\
 [Ability:CellCast]\nTriggerMode=Active\nCastSteps=Ground\n\
@@ -35,7 +35,12 @@ fn setup_with(fog: bool, cloak: bool) -> (Sim, Symbols, [EntityId; 4]) {
     if cloak {
         ini = ini.replace("[Entity:Victim]\n", "[Tag:Hidden]\n[Tag:Detector]\n[Entity:Victim]\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n");
     }
-    let compiled = compile_ini("fog-targets.ini", &ini).unwrap();
+    let (sim, symbols, ids) = scenario(&ini);
+    (sim, symbols, ids.try_into().unwrap())
+}
+
+fn scenario(ini: &str) -> (Sim, Symbols, Vec<EntityId>) {
+    let compiled = compile_ini("fog-targets.ini", ini).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
             (0..8)
@@ -55,7 +60,8 @@ fn setup_with(fog: bool, cloak: bool) -> (Sim, Symbols, [EntityId; 4]) {
         )
         .unwrap(),
     );
-    let houses = (0..2)
+    let houses = [0, 1, 1, 2]
+        .into_iter()
         .map(|alliance| HouseSetup { side: 0, alliance })
         .collect();
     let mut sim = Sim::try_new_on_map(compiled.rules, houses, map).unwrap();
@@ -75,7 +81,7 @@ fn setup_with(fog: bool, cloak: bool) -> (Sim, Symbols, [EntityId; 4]) {
     ])
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
-    (sim, compiled.symbols, ids.try_into().unwrap())
+    (sim, compiled.symbols, ids)
 }
 
 #[test]
@@ -272,4 +278,151 @@ fn blind_cell_ability_and_fog_disabled_entity_selection_still_work() {
         Some(AbilityTarget::Entity(victim_disabled))
     );
     let _ = victim;
+}
+
+#[test]
+fn committed_shot_gives_the_target_one_frame_of_sight_and_then_memory() {
+    let (mut sim, _, _) = setup(true);
+    let at = |sim: &Sim, house, x| sim.fog_at(HouseId(house), CellCoord { x, y: 0 }).unwrap();
+    assert_eq!(at(&sim, 1, 1), FogCell::Visible);
+    assert_eq!(at(&sim, 1, 4), FogCell::Visible);
+    assert_eq!(at(&sim, 1, 5), FogCell::Unexplored);
+    assert_eq!(at(&sim, 0, 1), FogCell::Unexplored);
+    sim.step(&[]).unwrap();
+    assert_eq!(at(&sim, 1, 1), FogCell::Fog);
+    for arg in ["Global", "OwnerHouse", "Target,Beneficiary=Self"] {
+        assert!(
+            compile_ini(
+                "fog-invalid.ini",
+                &RULES.replace("Beneficiary=Target", &format!("Beneficiary={arg}"))
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn lethal_fire_retains_only_the_authorized_target_side() {
+    for shared in [true, false] {
+        let ini = RULES
+            .replace("MaxHP=100", "MaxHP=1")
+            .replace("Vision=no", if shared { "Vision=yes" } else { "Vision=no" });
+        let (sim, _, _) = scenario(&ini);
+        assert_eq!(sim.entities().count(), 3);
+        for (owner, visible) in [(0, false), (1, true), (2, shared), (3, false)] {
+            assert_eq!(
+                sim.fog_at(HouseId(owner), CellCoord { x: 1, y: 0 }) == Some(FogCell::Visible),
+                visible
+            );
+        }
+    }
+}
+
+#[test]
+fn fire_at_a_cell_has_no_recipient() {
+    let ini = RULES
+        .replace("Vision.Radius=1", "Vision.Radius=0")
+        .replace("Eff_DealDamage(Target,1)", "Eff_Heal(Self,1)")
+        .replace("Abilities=Fire", "Vitality.MaxHP=10\nAbilities=Fire");
+    let (mut sim, _, ids) = scenario(&ini);
+    let shooter = ids[1];
+    let cell = CellCoord { x: 5, y: 0 };
+    sim.step(&[Command::ForceAttack {
+        house: HouseId(0),
+        entities: vec![shooter],
+        target: AbilityTarget::Cell(cell),
+    }])
+    .unwrap();
+    assert_eq!(aim(&sim, shooter), Some(RenderAimTarget::Cell(cell)));
+    for owner in 0..4 {
+        assert_eq!(
+            sim.fog_at(HouseId(owner), CellCoord { x: 1, y: 0 }),
+            Some(FogCell::Unexplored)
+        );
+    }
+}
+
+#[test]
+fn visible_firing_position_does_not_grant_extra_sight() {
+    let (sim, _, _) =
+        scenario(&RULES.replace("Vitality.MaxHP=100", "Vision.Radius=4\nVitality.MaxHP=100"));
+    assert_eq!(
+        sim.fog_at(HouseId(1), CellCoord { x: 1, y: 0 }),
+        Some(FogCell::Visible)
+    );
+    assert_eq!(
+        sim.fog_at(HouseId(1), CellCoord { x: 0, y: 0 }),
+        Some(FogCell::Unexplored)
+    );
+}
+
+#[test]
+fn repeated_disclosure_tracks_successful_shots_and_current_alliance_only() {
+    let ini = RULES
+        .replace("Cooldown=30", "Cooldown=1")
+        .replace("Vision=no", "Vision=yes");
+    let (mut sim, _, ids) = scenario(&ini);
+    let at = |sim: &Sim, house| {
+        sim.fog_at(HouseId(house), CellCoord { x: 1, y: 0 })
+            .unwrap()
+    };
+    for n in 1..=5 {
+        assert_eq!(sim.health(ids[3]).unwrap().0, 100 - n);
+        assert_eq!(at(&sim, 1), FogCell::Visible);
+        assert_eq!(
+            at(&sim, 2),
+            if n < 3 {
+                FogCell::Visible
+            } else {
+                FogCell::Unexplored
+            }
+        );
+        assert_eq!(at(&sim, 3), FogCell::Unexplored);
+        if n == 5 {
+            break;
+        }
+        if n == 2 {
+            sim.step(&[Command::SetAlliance {
+                house: HouseId(2),
+                alliance: 2,
+            }])
+            .unwrap();
+        } else {
+            sim.step(&[]).unwrap();
+        }
+    }
+    sim.step(&[Command::Despawn { entity: ids[1] }]).unwrap();
+    assert_eq!(at(&sim, 1), FogCell::Fog);
+    assert_eq!(at(&sim, 2), FogCell::Unexplored);
+    assert_eq!(sim.entities().count(), 3);
+}
+
+#[test]
+fn firing_reveals_terrain_but_does_not_override_concealment_or_a_later_shroud() {
+    let ini = RULES.replace("[Entity:Shooter]\n", "[Tag:Hidden]\n[Tag:Detector]\n[Entity:Shooter]\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n")
+        + "\n[Entity:Mask]\nEvents=Mask\n[Event:Mask]\nEvent=OnSpawn\nEffect=Eff_ShroudArea(Self,3,Enemy)\n";
+    let (mut sim, s, ids) = scenario(&ini);
+    let seen = |sim: &Sim| sim.fog_at(HouseId(1), CellCoord { x: 1, y: 0 }).unwrap();
+    assert_eq!(seen(&sim), FogCell::Visible);
+    assert_eq!(sim.visible_to(HouseId(1), ids[1], &mut 1000), Ok(false));
+    assert_eq!(sim.visible_to(HouseId(0), ids[1], &mut 1000), Ok(true));
+    sim.step(&[]).unwrap();
+    assert_eq!(seen(&sim), FogCell::Fog);
+    sim.step(&[Command::Spawn {
+        template: s.template("Mask").unwrap(),
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits((2 << 32) + (1 << 31)),
+            y: SimFixed::from_bits(1 << 31),
+        },
+    }])
+    .unwrap();
+    assert_eq!(seen(&sim), FogCell::Unexplored);
+    for _ in 0..27 {
+        sim.step(&[]).unwrap();
+        assert_eq!(seen(&sim), FogCell::Unexplored);
+    }
+    sim.step(&[]).unwrap();
+    assert_eq!(seen(&sim), FogCell::Visible);
+    assert_eq!(sim.visible_to(HouseId(1), ids[1], &mut 1000), Ok(false));
 }

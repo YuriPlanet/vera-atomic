@@ -198,11 +198,19 @@ impl Sim {
         let def = &self.rules.abilities[ability.0 as usize];
         let mut record = OperationRecord::new(ability, initiator_house, payer, def.payment, clock);
         record.burst_remaining = def.burst;
+        self.change_reserved_products(initiator_house, ability, i32::from(record.burst_remaining));
         self.operation_store.insert(record)
     }
 
     pub(crate) fn release_operation(&mut self, operation: OperationHandle) {
-        self.operation_store.release(operation);
+        // A cast and its lane may release the same operation in either order.
+        if let Some(record) = self.operation_store.release(operation) {
+            self.change_reserved_products(
+                record.initiator_house,
+                record.ability,
+                -i32::from(record.burst_remaining),
+            );
+        }
     }
 
     pub(crate) fn queue_operation_funds(&mut self, payer: PayerAccount, counter: CounterId) {
@@ -349,7 +357,12 @@ impl Sim {
         self.resume_ability(entity);
     }
 
-    pub(crate) fn retire_entity_operations(&mut self, entity: SlotHandle, refund: bool) {
+    pub(crate) fn retire_entity_operations(
+        &mut self,
+        entity: SlotHandle,
+        refund: bool,
+        retained: &[OperationHandle],
+    ) {
         let retiring = std::mem::take(&mut self.retiring_accounts);
         self.cancel_payer_queued_operations(entity, refund, &retiring);
         self.cancel_payer_cast_operations(entity, refund, &retiring);
@@ -358,7 +371,7 @@ impl Sim {
         self.cancel_gather(&[entity]);
         self.unmount_house_factory(entity);
         self.remove_factory_production(entity, refund);
-        self.remove_ability_entity(entity);
+        self.remove_ability_entity(entity, retained);
     }
 
     pub(crate) fn drain_operation_counters<const TRACE: bool>(

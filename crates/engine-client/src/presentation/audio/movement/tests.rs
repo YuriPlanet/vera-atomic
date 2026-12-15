@@ -11,6 +11,8 @@ fn fixture() -> (AudioConfig, u32, u32) {
         config.sounds.push(AudioSound {
             asset: asset.into(),
             variants: vec![asset.into()],
+            volume: 100,
+            spatial: Default::default(),
             control: AudioControl::Random,
             channel: AudioChannel::Effect,
             duration: 15,

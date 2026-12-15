@@ -71,6 +71,13 @@ impl Default for ControlGroups {
     }
 }
 impl ControlGroups {
+    pub(super) fn number(&self, handle: Handle) -> Option<usize> {
+        self.groups
+            .iter()
+            .position(|g| g.contains(&handle))
+            .map(|i| (i + 1) % 10)
+    }
+
     pub(super) fn apply(
         &mut self,
         index: usize,

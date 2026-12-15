@@ -46,6 +46,9 @@ mod infantry;
 mod map_overlays;
 mod markers;
 mod observe;
+#[cfg(test)]
+mod parity_tests;
+mod phase;
 mod pointer;
 #[cfg(test)]
 mod retail_shadow_assets_tests;
@@ -65,6 +68,7 @@ mod shadow;
 mod skirmish_tests;
 mod smudge_art;
 mod state_tints;
+mod strips;
 mod subframe;
 #[cfg(test)]
 mod tactical_tests;
@@ -77,7 +81,8 @@ use effects::{Effect, Shape, Smudges};
 pub(crate) use fog_memory::RememberedBuilding;
 #[cfg(test)]
 pub use gauges::append_meters;
-pub use gauges::{append_meters_excluding, meter_colors};
+pub(in crate::window) use gauges::append_meters_excluding;
+pub use gauges::meter_colors;
 pub(super) use illumination::SceneLighting;
 
 const MAX_ACTIVE_EFFECTS: usize = 2_048;
@@ -86,6 +91,7 @@ const Q32: f64 = 4_294_967_296.0;
 #[derive(Default)]
 pub struct SceneVisuals {
     assets: Option<(VisualConfig, VisualAssets)>,
+    strips: strips::Strips,
     pointer: Option<(crate::visuals::CursorState, std::time::Instant)>,
     bounds: Option<CellBounds>,
     markers: markers::MarkerFrames,
@@ -195,9 +201,26 @@ impl SceneVisuals {
     }
 
     pub(super) fn set_animation_rate(&mut self, tps: u32) {
-        self.building.rate = crate::presentation::timing::RATES
+        let rate = crate::presentation::timing::RATES
             .iter()
             .position(|&v| v == tps);
+        self.apply_animation_rate(rate);
+    }
+
+    fn apply_animation_rate(&mut self, rate: Option<usize>) {
+        if self.building.rate != rate {
+            if let Some((cfg, _)) = &mut self.assets {
+                let now = self.last_effect_observation.map_or(0, |(_, frame)| frame);
+                self.building.retime(cfg, now, rate);
+                self.animation_pool.retime(cfg, now, rate);
+                self.debris.retime(cfg, now, rate);
+                for clip in &mut cfg.animations.clips {
+                    clip.set_rate(rate);
+                }
+                self.debris.refresh_landing_durations(cfg);
+            }
+            self.building.rate = rate;
+        }
     }
     pub fn new(bounds: Option<CellBounds>) -> Self {
         Self {
@@ -213,6 +236,7 @@ impl SceneVisuals {
     ) -> Result<Self, VisualError> {
         let assets = VisualAssets::load(&config, source, AssetLimits::default())?;
         Ok(Self {
+            strips: strips::Strips::load(&config, &assets),
             assets: Some((config, assets)),
             ..Self::new(bounds)
         })
@@ -275,18 +299,19 @@ impl SceneVisuals {
         self.animation.copy_transients(&previous.animation);
         self.voxel_tracker.clone_from(&previous.voxel_tracker);
         self.ground_poses.clone_from(&previous.ground_poses);
-        if self
-            .config()
-            .zip(previous.config())
-            .is_some_and(|(a, b)| a.animations == b.animations)
-        {
-            self.animation_pool.copy_from(&previous.animation_pool);
-        }
+        self.apply_animation_rate(previous.building.rate);
         self.building =
             building::Slots::compatible(&previous.building, previous.config(), self.config());
+        let same_clips = self
+            .config()
+            .zip(previous.config())
+            .is_some_and(|(a, b)| a.animations == b.animations);
+        if same_clips {
+            self.animation_pool.copy_from(&previous.animation_pool);
+        }
+        self.debris.copy_transients(&previous.debris, same_clips);
         self.cloak.clone_from(&previous.cloak);
         self.state_tints.clone_from(&previous.state_tints);
-        self.debris.copy_transients(&previous.debris);
         self.effects.clone_from(&previous.effects);
         self.last_effect_observation = previous.last_effect_observation;
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());

@@ -12,7 +12,7 @@ pub(crate) enum TriggerContext {
     Weapon(WeaponTrigger),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct WeaponTrigger {
     pub(crate) shooter: SlotHandle,
     pub(crate) target: ForceTarget,
@@ -33,7 +33,7 @@ impl TriggerContext {
         !matches!(self, Self::Manual)
     }
 
-    pub(super) fn hash(self, h: &mut Fnv) {
+    pub(crate) fn hash(self, h: &mut Fnv) {
         match self {
             Self::Manual => h.u8(0),
             Self::Auto => h.u8(1),

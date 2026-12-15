@@ -405,7 +405,7 @@ pub(super) fn compile(
                 || (animation.infantry.is_some() && !directional_transition),
         )?;
     }
-    let (action_tags, inf_death_warheads) = bindings::actions(
+    let (prone_tag, action_tags, inf_death_warheads) = bindings::actions(
         fields,
         bindings::ActionInput {
             source,
@@ -452,7 +452,9 @@ pub(super) fn compile(
         index,
         layer_name.is_some(),
     )?;
-    if beams.keys().any(|ability| fire_beam.contains(ability)) {
+    if beams.keys().any(|(ability, kind)| {
+        *kind == super::super::beam::Binding::Fire && fire_beam.contains(ability)
+    }) {
         return Err(error(
             source,
             section,
@@ -481,7 +483,14 @@ pub(super) fn compile(
     let light = extended::light(fields, source, section, line)?;
     let flash = super::super::impact::flash(fields, source, section, line)?;
     let trail = super::super::impact::trail(fields, source, section)?;
-    let debris = extended::debris(fields, source, section, line, symbols)?;
+    let debris = extended::debris(
+        fields,
+        source,
+        section,
+        line,
+        symbols,
+        &mut result.animations.fragments,
+    )?;
     if layer_name.is_some()
         && (state_tint.is_some()
             || light.is_some()
@@ -509,6 +518,7 @@ pub(super) fn compile(
             )),
         }
     };
+    let fallback_flash = layer_name.is_none() && primary_flag(fields, "FallbackFlash", true)?;
     let (pickable, pick_through, hide_pending_blueprint) = if layer_name.is_none() {
         let hide_pending = match fields.remove("PendingBlueprint") {
             None => false,
@@ -644,6 +654,7 @@ pub(super) fn compile(
         shadow_frame,
         idle: animation.idle,
         infantry: animation.infantry,
+        prone_tag,
         action_tags,
         body_turn_per_tick,
         vehicle_motion,
@@ -660,6 +671,7 @@ pub(super) fn compile(
         inf_death_warheads,
         remap,
         alpha,
+        fallback_flash,
         fire_pivot,
         fire_flh,
         fire_beam,

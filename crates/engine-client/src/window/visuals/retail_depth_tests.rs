@@ -9,17 +9,19 @@ use crate::{
         scenario::{SceneFile, load_scenario_map_with_art},
         session::{RuleLayerFile, ScenarioSession},
     },
-    geometry::{self, CacheStats, StaticGeometry},
+    geometry::{CacheStats, StaticGeometry},
+    gpu::TestRenderer,
     sprite::SpriteScene,
     terrain::TerrainIndex,
 };
 use engine_assets::ArchiveSource;
 use engine_render_proto::{Cell, RenderFramePacket, TerrainPacket, terrain_art::TerrainArt};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::path::PathBuf;
 
 #[test]
 #[ignore = "requires installed retail assets and a GPU adapter"]
 fn retail_slope_voxels_keep_every_opaque_body_pixel() {
+    let gpu = TestRenderer::new();
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
     let scene = SceneFile::read(&dir.join("scene.ini")).unwrap();
@@ -179,7 +181,7 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                 mask.frame = resolved.shadow.unwrap();
                 mask.primary = false;
                 mask.pickable = false;
-                check_shadow_frames(mask, camera, &index, &cached);
+                check_shadow_frames(&gpu, mask, camera, &index, &cached);
             }
             let mut sprites = SpriteScene {
                 instances: vec![instance.clone()],
@@ -202,18 +204,7 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                 let mut camera = camera;
                 camera.center[0] += shift;
                 camera.center[1] += shift;
-                let geometry = geometry::build_with_sprites(
-                    &camera,
-                    &index,
-                    &cached,
-                    (&RenderFramePacket::default(), &[], &sprites),
-                    &BTreeSet::new(),
-                    None,
-                    &[],
-                );
-                let image =
-                    pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geometry))
-                        .unwrap();
+                let image = gpu.sprites(&camera, &index, &cached, &sprites);
                 let mut checked = 0;
                 for (pixel, rgba) in instance.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
                     if rgba[3] != 255 {
@@ -258,6 +249,7 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
 // Isolate shadow coverage from terrain colour. The reference changes only
 // test-mask depth, leaving texture, camera, TMP and blend identical.
 fn check_shadow_frames(
+    gpu: &TestRenderer,
     mut mask: crate::sprite::SpriteInstance,
     mut camera: Camera,
     index: &TerrainIndex,
@@ -271,18 +263,7 @@ fn check_shadow_frames(
         support.support_surface(&mut mask, index);
         let draw = |instances| {
             let sprites = SpriteScene { instances };
-            let frame = RenderFramePacket::default();
-            let selection = BTreeSet::new();
-            let geometry = geometry::build_with_sprites(
-                &camera,
-                index,
-                cached,
-                (&frame, &[], &sprites),
-                &selection,
-                None,
-                &[],
-            );
-            pollster::block_on(crate::gpu::render_offscreen(&camera, cached, &geometry)).unwrap()
+            gpu.sprites(&camera, index, cached, &sprites)
         };
         let mut reference = mask.clone();
         reference.depth_offset = 128.;

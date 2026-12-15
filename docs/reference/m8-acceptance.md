@@ -1,0 +1,145 @@
+# M8 本地验收记录
+
+最初基线 `925b9925`。本次 [D 批次](#m8-d) 以 `df23b01f` 为起点。本页按实际证据记录进度，范围与未完成工作见 [M8 路线图](../roadmap.md#m8-world)。原始对照与后续差异见[差异总表](vera-base-differences.md)。Rules V46、State Hash V60、Replay V60、.vrules V3、VAMAP V2。
+
+## 科技树盘点
+
+运行 [离线核对脚本](../../scripts/check-yr-roster.py)，将含有原版 rulesmd.ini、artmd.ini、soundmd.ini 的只读目录作为唯一位置参数。加 `--print-matrix` 可输出候选表供复核。另以 `--print-forms` 复查[附属对象与形态](m8-forms.csv)。24 条记录包含免费附赠、部署、收起、随从、生成、卸货及部署开火，同一目标可从多个宿主到达。该工具只做审计。客户端仍从原生包载入规则。
+
+[登记表](m8-roster.csv)按注册类别和原名精确匹配，避免误把步兵 VIRUS 当作弹头 Virus。原版 TechLevel 1–10 共 52 建筑、30 步兵、41 载具及舰船、2 飞机。保留原始统计分母，派生形态和非生产对象另验。原始登记不构成向玩家开放的依据。
+
+[逐项开放范围](m8-access.csv)按类别和注册名与原始表一一对应。脚本检查缺项、重复、空说明、公开绑定以及说明与声明是否相符。`Access` 表示开放状态，`Declaration` 单独记录并校验静态声明。当前为 78 项基础可用、6 项前置可用、41 项只作预览。未对任何对象作“完整还原”结论。新增对象必须同步更新开放范围并提供独立运行测试。
+
+离线脚本另验六个前置组的建筑成员、替代载具与各对象的国家及前置引用。原表中 12 个正限额对象均限制为 1。当前实战中 `TANY` 和 `BORIS` 已声明 `ProductionLimit=1`。其余条目不根据登记表推断准入。
+
+| 证据 | 范围 | 限制 |
+| --- | --- | --- |
+| 静态审计 | 125 条参考记录，84 个声明生产入口，41 个仅预览，另核 24 条附属关系 | 不能由生产声明推断全部前置可达 |
+| 费用与工时 | 84 项声明全部匹配，按原版造价、基础速率、工时倍率与围墙倍率，用有理数复算 54 个阶段 | 工厂出口等待另计。多厂加速、低电及实扣资金另验 |
+| 参考引用 | 88 个武器节、60 个弹头、29 个弹体、23 组步兵序列、75 组活动动画、274 组音效列表可解析 | 仅核对主副项、活动及损伤动画、选择/移动/攻击/死亡/移动音/创建声的声明，未验全部实体素材 |
+| 零售素材 | `retail_roster_cameos_decode` 解码 125 项 Cameo | 不代表全部本体、动画及语音可用 |
+| 空指部 | 美方 AMRADR 与其余盟军 GAAIRC 互斥，共用四槽，韩国仍使用 BEAG | 伞兵未接 |
+| 科技前置 | GADEPT、NADEPT 控制基地车重造，NATECH 控制 NANRCT。核电站满血供电 2000，出售、摧毁撤销 | 维修厂不提供车辆维修，核电站缺少特殊爆炸 |
+| 工程师 | 三种招募条件在本国及异阵营兵营验证，共享 YRFieldService | 生产资格和战场技能分别验证 |
+| 战斗与放行 | 已接独立瞄准、两塔蓄能和协作。三方车厂完工后开门 | 自动化与待验边界见 [D 批次](#m8-d) |
+
+## 调用链与范围
+
+只读参考 VERA `2b49b6823`、词典及 YR 1.001 的 rulesmd.ini、artmd.ini、soundmd.ini。原始规则与参考目录同名文件 SHA-256 一致。这里列出此次使用的相对路径。
+
+- `src/ui/tooltips.rs`、`src/app/presentation/sidebar_build.rs` 与 `src/audio/arbiter.rs`。经典生产卡显示名称和价格，移除重复状态底板。专用血条的实体由窗口入口排除通用选框，未重复加过滤器。回退条复用血量阈值。
+- `src/sim/production/production_queue_tests.rs` 和 `src/sim/world/techno_ai/building_missions.rs`。国家条件与设施条件分开。新增 [ProductPlacement](../manual/05-abilities-and-econ.md) 的出口等待参数，普通时间到达后由原施法会话占住订单和工位，等待后再尝试落位。阻塞、暂停与撤单由现有队列处理。此阶段尚无产品实体。
+- `src/render/vxl_shadow.rs`。按现代渲染要求使用相同姿态和 HVA 采样时钟，覆盖地面和空中两帧合成夹具。未据此推断所有零售活动影帧均可用。
+- `src/sim/movement/slope_transition.rs`、`src/app/presentation/instances/units.rs` 和 `src/app/presentation/instances/unit_body_draw_tests.rs`。沿用 Atomic 逻辑帧间姿态平滑，新增有限接触面，半径 0.25 格为本包的视觉选择。参考飞行采用严格速度阈值与转向符号。两型战机均为速度 14、PitchSpeed 1.1、PitchAngle 0，折算门槛 15.4，常规巡航保持平飞。高于门槛时采用默认 30 度横滚。
+- `src/sim/infantry.rs`、`src/rules/warhead_type.rs`。12 个实战步兵模板复用计数器、计时状态与伤害钩子。伏地由授权标签驱动，退出视野后重新出现不补播旧动作。部署 GI 未挂该组合。
+- `src/sim/combat/world_fire.rs`、`src/sim/vision/cell_reveal.rs`。提交后通过 `OnFire` 揭雾，目标房屋取提交时的值。已可见的中心不增加额外视野。6 格与 4 格边界刷新不作为揭雾半径。当前按逻辑房屋和共享权限处理，未引入按本机玩家身份影响仿真的分支。
+- `src/sim/slave_manager.rs` 对应的五人采矿与 `Side=9` 发展链由前序批次提供。D 批次验证同一套规则可重复编译，沿用原生产和采集回归。
+
+<a id="m8-d"></a>
+
+## D 批次 · 战斗与出厂
+
+只读核对 VERA `2b49b6823`、YR 1.001 的 `rulesmd.ini`、`artmd.ini`、`soundmd.ini`、`keyboardmd.ini`，并对照全局、单位、武器和 ART 词典。逐项字段见[原版对照](skirmish-pack-yr-parity.md#m8-瞄准协作步兵与视野)。本批不更改格式号。新的命令和规则布局按发布前合同原位校验，未建立旧格式读取分支。
+
+| 实战行为 | VERA 相对调用路径与边界 | 本地行为证据 |
+| --- | --- | --- |
+| D14 独立瞄准与蓄能 | `src/sim/movement/turret.rs`、`src/sim/combat/fire_error.rs`、`src/sim/world/techno_ai/building_missions.rs`、`src/app/presentation/instances/units.rs`。瞄准按帧推进。蓄能就绪不保证发射 | [瞄准轴](../../crates/engine-sim/src/combat/weapons/tests/axis.rs)验证共用转角预算、冷却跟踪、代际失效与回正。[并行采集](../../crates/engine-sim/src/combat/weapons/targeting_determinism_tests.rs)对比 1、4、8 个工作线程的预算、游标、诊断及逐帧哈希。实战[弹体发射](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)按发射轴校验偏移。[两塔动作](../../crates/engine-client/src/window/visuals/building_event_tests/charge.rs)从真实工作量取帧，打断无发射 |
+| D15 共享协作 | `src/sim/tesla_charging.rs`、`src/sim/world/techno_ai/ares_prism_forwarding.rs` 与上述建筑任务。实战单层，夹具验证多级。按确定性顺序选唯一来源，不复刻旧遍历顺序 | [协作原语](../../crates/engine-sim/src/combat/weapons/tests/cooperation.rs)验证防环、占用、门槛、断链、代际与 256 个接收方争用 256 个来源的预算续查。[实战边界](../../crates/engine-client/tests/yr_core_equivalence/networks.rs)验证相邻警戒可用、远处子格排除和供电切换 |
+| D16 姿态与欢呼 | `src/sim/infantry.rs`、`src/sim/movement/infantry_action.rs`、`src/rules/warhead_type.rs`、`src/app/input/commands.rs`、`src/sim/world/world_commands/records.rs`。受击姿态影响玩法，欢呼仅影响表现 | [姿态与受击](../../crates/engine-client/src/app/skirmish/yr_sandbox_behavior/skirmish_pack_tests/technology.rs)核对资格、恐惧衰减和弹头。行动、易主或失去视野中止旧欢呼。[八向片段、复按和观测开关](../../crates/engine-client/src/window/visuals/animation.rs#L17)（`gestures::tests`）含逐帧哈希比较。游泳只验动作，水陆资格归 M9 |
+| D17 出厂与易主 | `src/sim/production/production_queue.rs`、`production_spawn.rs`、`src/sim/door.rs`、`src/sim/world/techno_ai/factory_unload_tests.rs`、`src/app/presentation/instances/shp.rs`。等待期沿用同一已结清订单 | [易主与堵塞](../../crates/engine-sim/tests/production/production_during_charge.rs#L660)（`handoff`）核验期限、撤单、限额、重入和资金。[三厂六条出口](../../crates/engine-client/src/window/visuals/building_event_tests.rs#L477)（`handoff`）验地面门和顶棚互斥。[兵营](../../crates/engine-client/src/window/visuals/building_event_tests.rs)按三阵营分别比对出门像素与拾取 |
+| D18 开火与信息权限 | `src/sim/combat/world_fire.rs`、`src/sim/vision/mod.rs`。按实体目标归属与房间授权提供短暂视野。裸地格没有受害方，边界刷新不扩大半径 | [授权边界](../../crates/engine-sim/tests/fog_targets.rs)验连续射击、隐形、重盖、射手消失和共享切换。[观察方快照](../../crates/engine-client/src/session/snapshot/tests_fog.rs)过滤隐藏端点、未公开意图与失效句柄。[三路实战](../../crates/engine-client/tests/yr_core_equivalence/skirmish.rs#L6)（`battle`）比对开火、隐蔽射击、断电后重蓄能与出厂期间的归属转移 |
+
+### D 批次门禁与自审
+
+本地 `test.ps1 -Tier ci` 通过。锁定依赖全仓测试共 2,793 项通过，另列 96 项专项。依赖边界、许可证、无头依赖隔离、格式、严格 Clippy、仿真禁用项、文档链接均通过。Release 客户端和无头程序已构建。从本批起点算起，120 个改动或新增的 Rust 文件均有许可头，最长 799 行。
+
+| 场景 | 复验帧数 | 末帧哈希 | 完整录像 SHA-256 |
+| --- | ---: | --- | --- |
+| `movement-lifecycle` | 500 | `32265c7d0eba294e` | `bbe15d6da3ed30e27c2c00a506631b965d96a9e8aa99c4f7f67a14d9dd871959` |
+| `combat` | 500 | `a63fdb791edbee4e` | `bed117ddb83ce5dce872ee3129928e78c30053832304583d9d0e8cda982118ac` |
+
+Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和复验，三份结果均与[原基准](../../.github/baselines/scale-hashes.json)一致，未刷新黄金文件。新瞄准与协作状态只挂在声明相应能力的模板上。[明文编译、挂载预设包后编译、加载另一进程独立导出的运行包](../../crates/engine-client/tests/yr_core_equivalence.rs)三路逐帧对比一致，另验观察开关不影响仿真哈希。注册核查覆盖 125 项及 24 条附属关系，其中有生产声明的 84 项与仅预览的 41 项分开统计。
+
+本地完整执行 `pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont`，退出码 0。专项通过 GPU 54 项、字体 1 项、正版素材 40 项（38 + 1 + 1）。余下的 `scale` 留在远端执行。兵营出场使用正版素材逐帧检查 `GAPILE → GI`、`NAHAND → E2`、`YABRCK → INIT`，各检查出场起连续 12 帧的非透明像素拾取。首帧另做离屏图像差分，三方门前步兵被建筑遮掉的像素均为 0，同一建筑仍可遮住身后的步兵。
+
+集成显卡，Vulkan，1920 × 1080。[战斗效果开关对照](../../crates/engine-client/src/window/visuals/fx_scale_capture.rs)采用同一构建、20,000 个精灵、8 道光束、4 处冲击和 8 条拖尾，每段 60 次采样。P95 为 CPU 提交至 GPU 完成的墙钟时间，不含场景更新、光照网格、几何生成或读回。四段均无精灵漏绘。
+
+| 顺序 | 关闭 A1 | 开启 B1 | 开启 B2 | 关闭 A2 |
+| --- | ---: | ---: | ---: | ---: |
+| 绘制批次 | 3 | 6 | 6 | 3 |
+| P95（ms） | 39.818 | 38.253 | 39.358 | 38.209 |
+
+此项只比较效果开关。跨提交的三轮性能对照和新增世界画面专项仍留 M8 整体验收。
+
+### D 批次五维自审
+
+1. **屎山审查**。旧客户端在开火后 12 帧重复给可见对象排序。现在仅按当前实体目标收集坐标，地格命令和已提交的发射免查。协作来源复用空间索引和预算，超限时记录首个未完成的接收者，下一帧从该处继续。
+2. **项目初心**。瞄准、贡献、导航空闲和完工交接均有原生 INI 回归。交接沿用原订单和支付结果，接收方队列已满仍保留两件已付清的产物。迷雾测试覆盖两端可见而中间对象隐形的情况，待执行命令仅向所属方公开。
+3. **原版行为**。复核出厂、卧倒、蓄能、支援与揭雾的实际触发点。灰熊连续向西射击时，纠正了冷却中提前回正导致第二发延至第 102 帧的偏差。现于第 24、84 帧发射。[无独立轴的视觉挂件](../../crates/engine-client/src/window/visuals/runtime_tests/aim.rs)在发射当帧采用已提交方向，下一帧再跟随可见命令。
+4. **历史包袱**。删除被取代的客户端转向推算、重复观察过滤与 `Train.Release` 配置。仅维护当前命令和规则编码。欢呼可随命令流重播，不增加仿真状态。
+5. **UX 与预设**。用 `YRCrawl`、`YRBay` 和 `YREmplacement` 封装重复参数。六种固定阵位把四个轴参数收为一项，封装前后的运行规则包均为 84,736 字节，逐字节一致。三方兵营按真实出口检查首段画面和拾取。
+
+真人复测、远端 Windows/Linux 规模流和 E 批次世界画面验收仍单列。
+
+## 前序基线验收
+
+本地 `pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont` 退出码为 0。GPU 54 项、字体 1 项、零售 40 项（38 + 1 + 1）通过。依赖隔离、许可、格式、Clippy、锁定依赖全仓测试均通过，包括 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`、`fog_targets` 的 8 个用例、`exit_delay_is_owned_by_one_completed_order_through_hold_block_and_cancel`、步兵连续受击与恢复测试。客户端库 806 项常规测试通过。独立运行 Release 客户端及无头构建通过。静态表负例验证费用与工时不符、缺项、重复、音效引用缺失、失效从属对象与多义大小写引用均拒绝。
+
+两个 500 帧无头场景末帧分别为 `32265c7d0eba294e`、`a63fdb791edbee4e`。出口延迟只影响显式声明的命令，在途状态计入哈希。原黄金场景未启用该参数，无需重录。实战包配置变化由三路编译对照单独检验。
+
+上段为起始基线的历史证据。国家准入、尤里开局、矿业和战斗进度以页首现状为准。逐像素雾边、建筑残影、动态影、受击摇摆、波纹、粒子与环境动效仍归 E 批次。
+
+## 生产与交货来源增量验证
+
+以 `82a17632` 为本次增量基线。对照 `src/sim/production/can_build.rs` 与 `src/sim/slave_manager.rs`、`src/sim/slave_deposit.rs`，分别验证生产资格与工作成员的交货关系。现有场景和纯 INI 夹具分开计数。
+
+- [生产限额](../../crates/engine-sim/tests/production/product_limit.rs)覆盖跨厂竞争、同桶不同技能、连发中断、主动技能与队列互斥、易主、变形、取消、槽位复用和剥离包往返。名额从现有实体及操作记录派生，订单与施法共享同一预留。待放时禁止派工由工厂预设显式启用，仍允许其他预设在待放时生产。
+- [侧栏](../../crates/engine-client/src/sidebar/tests/canvas_grid.rs)覆盖禁用原因、无技能条目的显隐与点击。参考 `src/app/presentation/sidebar_build.rs` 和 `src/ui/tooltips.rs`。实战包补充两座维修厂与核电站说明，未将仅登记条目批量变为生产按钮。
+- [绑定交货](../../crates/engine-sim/tests/production/gather/linked_depot.rs)覆盖两组各五名成员分别返回各自来源、手动拒绝错误交货点、宿主销毁及原位重建时保货、错误引用与剥离往返。筛选只能回答候选是否合格，关联身份复用产物现有 `DataLink`，绑定后只检查一个来源，可用于采集、补给和回收路线。无效关联不得退回全场择优。`OnSourceLost=FollowTransform` 只接受同一变形事务中的替代来源。夹具在返程时收起宿主，30 帧内库存、资金不变，展开后按原载荷精确入账。普通销毁重建不会接管。另一组夹具由命令派出两组成员，未覆盖自动补员、迁矿和经济开局。`YRDispatch` 将产物关联与交货来源一起绑定，[静态对照](../../crates/engine-client/tests/yr_core_equivalence.rs)验证裸键、显式预设、原语写法的规则字节相同。
+
+### 增量门禁
+
+本地全档运行通过 CI、54 项 GPU、40 项零售、1 项字体测试。随后加入变形配对和单厂侧栏修正，在 `b482f88c` 重跑 CI，含 139 项生产测试、三路独立编译逐帧等价、格式、严格 Clippy、依赖隔离和许可门禁。两份 500 帧回放复验末帧为 `32265c7d0eba294e`、`a63fdb791edbee4e`，未重录。Release 客户端与无头程序均构建成功。
+
+末次修正后侧栏筛选通过 63 项常规测试，另跑 7 项离屏、字体和零售专项，包含经典画布、图标解码、小数缩放裁剪及不同国家的画布截图。经典侧栏保持固定宽度，每行两枚生产图标。未重新执行其余忽略项。真人及远端验收待后续安排。以上范围不代表 M8 整体验收通过。
+
+### 增量自审
+
+- 生产限额索引仅为有限额的模板分配。绑定交货检查单个代际句柄，变形配对只查看本次事务新增的转交项，复用转交的预算、同属校验和防环机制。
+- 显式的来源延续策略可用于移动收货点、变形增益源和收放服务设施。普通筛选与标签无法证明新旧实体的身份对应。策略复用数据链，不依赖对象名或旧程序的槽位复用行为。
+- 删除侧栏自行推断部分准入结果的路径。无技能的说明项不发命令。没有增加旧格式读取分支，未改变版本号。
+- 预设将派工与返程所需的两处关联收为一个参数。禁用提示与已有订单操作分别检查，实际使用体验仍待真人确认。
+
+### 与 `82a17632` 同机对照
+
+`gpu_twenty_thousand_visible_entities_gpu_profile`，集成显卡、Vulkan、Debug、1920×1080。每轮 60 次提交，表内均为三轮 P95 的中位数，单位 ms。前后均请求 20,000 个精灵，遗漏 0，批次数相同。末列按不透明、透明、纹理批次计数。
+
+| 场景 | 基线 | 首测 | 首测变化 | 独立复测 | 复测变化 | 批次 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 不透明 | 9.886 | 10.989 | +11.16% | 10.140 | +2.57% | 1/0/0 |
+| 九成不透明 | 20.902 | 20.827 | −0.36% | 20.884 | −0.09% | 1/1/0 |
+| 载荷格 | 18.712 | 18.585 | −0.68% | 18.381 | −1.77% | 1/0/2 |
+| 满血条 | 12.129 | 12.569 | +3.63% | 12.499 | +3.05% | 1/0/1 |
+
+首测不透明场景超过 5% 门槛，三轮为 11.085、10.989、9.722。检查提交路径和渲染参数后，在无并行构建下完整复测四项，不透明场景为 10.213、9.246、10.140。未修改渲染实现、可见数量或效果，超线未复现，不能据此归因。这四项不测生产准入、从属采集、协作网络或新增世界特效的成本。
+
+## 同机离屏复测
+
+基线 `925b9925` 与本轮姿态改动，均为 集成显卡、Vulkan、Debug、1920×1080。运行 `gpu_twenty_thousand_visible_entities_gpu_profile` 各三轮，每轮 60 个样本，取各轮 P95 的中位数。计时从提交至完成，不含场景构建、读回或仿真。12 对 PPM 用 SHA-256 对比，全部相同。各例均请求 20,000 个精灵，遗漏 0。
+
+| 场景 | 基线三轮 P95（ms） | 当前三轮 P95（ms） | 中位数变化（ms） | 幅度 | 绘制批次 |
+| --- | --- | --- | --- | --- | --- |
+| 不透明 | 10.431 / 9.737 / 10.095 | 10.376 / 10.548 / 10.464 | 10.095 → 10.464 | +3.66% | 精灵 1 |
+| 九成不透明 | 20.929 / 20.584 / 19.991 | 20.948 / 20.353 / 21.399 | 20.584 → 20.948 | +1.77% | 精灵 2 |
+| 载荷 Pip | 17.495 / 17.135 / 17.040 | 16.665 / 16.738 / 19.041 | 17.135 → 16.738 | −2.32% | 精灵 1、纹理 2 |
+| 17 格血条 | 12.356 / 12.104 / 12.058 | 11.596 / 11.236 / 12.182 | 12.104 → 11.596 | −4.20% | 精灵 1、纹理 1 |
+
+上述四项均未触发 5% 阻断线。尚无大规模粒子、动态影、逐像素雾和协作网络的专项对照。不能据固定场景推断新增机制的帧耗时。
+
+## 本批自审
+
+1. **维护与确定性**。放行截止帧进入原队列的操作哈希，暂停保存余量，堵门沿用同一订单。目标归属保存在瞬时开火事件内，区域绑定优先。未引入独立计费或第二套战争迷雾。
+2. **项目边界**。离线表使用类别和原始注册名，引用先精确匹配，仅在唯一候选时接受大小写差异。技能和视野无国家或对象字面量分支。客户端不读取原版规则。
+3. **可观察行为**。按真实受击标签和完工帧触发，视觉倾转按速度阈值，保留现代插值。未把历史边界刷新当额外视野。
+4. **清理**。移除提前开门、靠扣血时间猜伏地以及固定首帧阴影的动态路径。未另加旧规则加载器。
+5. **使用体验**。基础用法封装在训练、步兵、工程师及载具预设内。登记表列出未开放原因。局内仍缺完整禁用原因、尤里独立界面和人机交互复测。

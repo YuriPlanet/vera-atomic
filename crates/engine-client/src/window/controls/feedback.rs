@@ -28,9 +28,15 @@ pub enum CursorKind {
 #[derive(Default)]
 pub struct ControlFeedback {
     pub(super) last_click: Option<(Handle, Instant)>,
+    pub(super) navigation: super::navigation::Navigation,
     pub(super) last_type: Option<u32>,
     pub flash: Option<([f32; 2], CursorKind, Instant)>,
-    pub last_event: Option<[f32; 2]>,
+    pub(in crate::window) tactical: super::tactical::Feedback,
+    pub events: EventHistory,
+    pub bookmarks: [Option<[f32; 2]>; 4],
+    pub follow: Option<Handle>,
+    pub diplomacy: bool,
+    pub confirm_exit: bool,
 }
 
 impl ControlFeedback {
@@ -288,4 +294,91 @@ impl super::super::App {
         }
         kind
     }
+}
+
+#[derive(Default)]
+pub struct EventHistory {
+    recent: std::collections::VecDeque<(u64, super::super::display::Alert, [i32; 2])>,
+    points: std::collections::VecDeque<[f32; 2]>,
+    last: Option<Instant>,
+    index: usize,
+}
+impl EventHistory {
+    pub(in crate::window) fn accept(
+        &mut self,
+        tick: u64,
+        class: super::super::display::Alert,
+        cell: [i32; 2],
+        ttl: u64,
+        radius: u16,
+    ) -> bool {
+        if ttl == 0 || radius == 0 {
+            return true;
+        }
+        while self
+            .recent
+            .front()
+            .is_some_and(|&(at, _, _)| tick.checked_sub(at).is_none_or(|age| age >= ttl))
+        {
+            self.recent.pop_front();
+        }
+        if self.recent.iter().any(|&(_, other, [x, y])| {
+            other == class
+                && (i128::from(x) - i128::from(cell[0])).pow(2)
+                    + (i128::from(y) - i128::from(cell[1])).pow(2)
+                    < i128::from(radius).pow(2)
+        }) {
+            return false;
+        }
+        if self.recent.len() == 128 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back((tick, class, cell));
+        true
+    }
+    pub fn push(&mut self, p: [f32; 2]) {
+        if self.points.len() == 8 {
+            self.points.pop_back();
+        }
+        self.points.push_front(p);
+        self.last = None;
+    }
+    pub fn cycle(&mut self, now: Instant) -> Option<[f32; 2]> {
+        if self.points.is_empty() {
+            return None;
+        }
+        self.index = if self
+            .last
+            .replace(now)
+            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(1600))
+        {
+            (self.index + 1) % self.points.len()
+        } else {
+            0
+        };
+        self.points.get(self.index).copied()
+    }
+}
+#[test]
+fn events_only_suppress_nearby_matching_classes_during_the_window() {
+    use super::super::display::Alert;
+    let mut h = EventHistory::default();
+    assert!(h.accept(1, Alert::Base, [0, 0], 400, 8));
+    assert!(h.accept(1, Alert::Collector, [0, 0], 400, 8));
+    assert!(!h.accept(400, Alert::Base, [7, 0], 400, 8));
+    assert!(h.accept(400, Alert::Base, [8, 0], 400, 8));
+    assert!(h.accept(401, Alert::Base, [0, 0], 400, 8));
+}
+#[test]
+fn event_history_wrap_and_timeout() {
+    let mut h = EventHistory::default();
+    let t = Instant::now();
+    for i in 0..9 {
+        h.push([i as f32, 0.]);
+    }
+    for i in (1..=8).rev() {
+        assert_eq!(h.cycle(t).unwrap()[0], i as f32)
+    }
+    assert_eq!(h.cycle(t + Duration::from_millis(1599)).unwrap()[0], 8.);
+    assert_eq!(h.cycle(t + Duration::from_millis(3199)).unwrap()[0], 8.);
 }

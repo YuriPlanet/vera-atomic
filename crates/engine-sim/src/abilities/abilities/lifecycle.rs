@@ -116,6 +116,7 @@ impl Sim {
             },
             ability,
         );
+        self.observe_charge_transition(caster, operation, crate::ChargePhase::Started);
         Ok(id)
     }
 
@@ -137,7 +138,7 @@ impl Sim {
             }
             return Some(operation);
         }
-        if self.abilities.exhausted {
+        if self.abilities.exhausted || self.product_order_capacity(house, ability) == 0 {
             return None;
         }
         let payer = self.resolve_operation_payer(trigger.shooter, house, cost)?;
@@ -176,6 +177,7 @@ impl Sim {
         {
             self.operation_counter_events.push(event);
         }
+        self.recruit_on_charge(trigger.shooter, ability);
         self.schedule_charge(operation);
         Some(operation)
     }
@@ -231,6 +233,7 @@ impl Sim {
     }
 
     pub(crate) fn cancel_weapon_operations(&mut self, shooter: SlotHandle) -> bool {
+        self.release_aim(shooter);
         let operations: Vec<_> = self.weapon_operations(shooter).collect();
         let any = !operations.is_empty();
         for operation in operations {
@@ -377,6 +380,7 @@ impl Sim {
         current.refund_committed = false;
         current.charge_complete = true;
         current.charge_due = None;
+        self.change_reserved_products(record.initiator_house, record.ability, -1);
         self.set_cast_capture(operation, Vec::new())
             .expect("empty capture fits");
         let session = self

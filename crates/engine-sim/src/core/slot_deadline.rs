@@ -36,6 +36,24 @@ impl SlotDeadline for OperationHandle {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct EntityDeadline {
+    pub(crate) due: u64,
+    pub(crate) owner: SlotHandle,
+}
+impl SlotDeadline for EntityDeadline {
+    type Owner = SlotHandle;
+
+    fn owner(self) -> SlotHandle {
+        self.owner
+    }
+}
+impl InlineDeadline for EntityDeadline {
+    fn frame(self) -> u64 {
+        self.due
+    }
+}
+
 /// One deadline per owner slot, with the full handle checked on cancellation.
 pub(crate) struct SlotDeadlineHeap<T> {
     items: Vec<T>,

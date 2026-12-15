@@ -94,7 +94,13 @@ fn clip(rate: u32, channels: u16, samples: &[i16]) -> Arc<AudioClip> {
 }
 fn request(sound: usize, variant: usize, all: bool, eva: bool) -> Request {
     Request {
+        spatial: Default::default(),
         sound,
+        speaker: None,
+        volume: 100,
+        follow: None,
+        sustain: None,
+        decay: None,
         variant,
         all,
         source: None,
@@ -196,11 +202,14 @@ fn unavailable_device_is_silent_and_not_retried() {
     let mut player = AudioPlayer {
         clips: Arc::new(vec![]),
         controls: vec![],
+        mix: vec![],
+        tracking: vec![],
         channels: vec![],
         sender: None,
         stream: None,
         attempted: false,
         paused: Arc::default(),
+        eva: Arc::default(),
         score: Score::default(),
         listener: None,
         levels: Arc::new([AtomicU8::new(100), AtomicU8::new(100), AtomicU8::new(100)]),
@@ -249,4 +258,98 @@ fn camera_moves_rebalance_and_then_release_an_active_effect() {
     mixer.update_listener(view(-1200.));
     assert_eq!(mixer.next_frame(), [0, 0]);
     assert!(mixer.voices.is_empty());
+}
+
+#[test]
+fn playback_receipt_tracks_real_samples_gaps_and_speaker_generations() {
+    let clips = Arc::new(vec![
+        vec![Some(clip(100, 1, &[1, 2]))],
+        vec![Some(clip(100, 1, &[5]))],
+    ]);
+    let mut m = Mixer::new(clips, 100);
+    m.start(request(0, 0, false, true));
+    m.next_frame();
+    assert_eq!(m.eva.load(Ordering::Acquire), 2);
+    m.next_frame();
+    for _ in 0..49 {
+        m.next_frame();
+    }
+    assert_eq!(m.eva.load(Ordering::Acquire), 3);
+    m.next_frame();
+    assert_eq!(m.eva.load(Ordering::Acquire), 0);
+    let a = Request {
+        speaker: Some(1),
+        ..request(0, 0, false, false)
+    };
+    m.start(a);
+    m.start(a);
+    m.start(Request { sound: 1, ..a });
+    m.start(Request {
+        speaker: Some(1 + (1 << 32)),
+        ..a
+    });
+    assert_eq!(m.voices.len(), 2);
+    m.next_frame();
+    m.next_frame();
+    assert_eq!(m.next_frame(), [5, 5]);
+}
+
+#[test]
+fn flight_cycles_until_stop_and_hidden_sources_do_not_play_release() {
+    let clips = Arc::new(vec![vec![
+        Some(clip(100, 1, &[1])),
+        Some(clip(100, 1, &[2])),
+        Some(clip(100, 1, &[3])),
+    ]]);
+    let mut m = Mixer::new(clips, 100);
+    let a = Request {
+        follow: Some(1),
+        sustain: Some(1),
+        decay: Some(2),
+        ..request(0, 0, false, false)
+    };
+    m.follow(a);
+    assert_eq!(m.next_frame(), [1, 1]);
+    m.follow(a);
+    assert_eq!(m.next_frame(), [2, 2]);
+    assert_eq!(m.next_frame(), [2, 2]);
+    m.end(1, true);
+    assert_eq!(m.next_frame(), [3, 3]);
+    assert!(m.voices.is_empty());
+    m.follow(a);
+    m.end(1, false);
+    assert_eq!(m.next_frame(), [0, 0]);
+}
+
+#[test]
+fn paused_world_audio_keeps_sample_position_but_menu_plays_and_sources_can_be_revoked() {
+    let clips = Arc::new(vec![
+        vec![Some(clip(100, 1, &[1, 2, 3]))],
+        vec![Some(clip(100, 1, &[10]))],
+    ]);
+    let mut m = Mixer::new(clips, 100);
+    let tracked = Request {
+        follow: Some(17),
+        sustain: Some(0),
+        source: Some([1., 2.]),
+        ..request(0, 0, false, false)
+    };
+    m.follow(tracked);
+    assert_eq!(m.next_frame(), [1; 2]);
+    m.paused.store(true, Ordering::Relaxed);
+    m.start(request(1, 0, false, false));
+    assert_eq!(m.next_frame(), [10; 2]);
+    assert_eq!(m.next_frame(), [0; 2]);
+    m.paused.store(false, Ordering::Relaxed);
+    assert_eq!(m.next_frame(), [2; 2]);
+    m.follow(Request {
+        sound: 1,
+        ..tracked
+    });
+    assert_eq!(m.next_frame(), [10; 2]);
+    m.paused.store(true, Ordering::Relaxed);
+    m.end(17, false);
+    m.paused.store(false, Ordering::Relaxed);
+    assert_eq!(m.next_frame(), [0; 2]);
+    assert!(m.voices.is_empty());
 }

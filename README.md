@@ -8,6 +8,14 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**
 
+**本地进展** · [M8 三阵营基础与战斗反馈](docs/reference/m8-acceptance.md) 正在分项验证。[D 批次](docs/reference/m8-acceptance.md#m8-d)已接入独立瞄准、蓄能协作、步兵姿态、三阵营工厂放行与开火暴露。世界画面专项与真人复测另验。 [M7 局内 HUD、操控与音频](docs/roadmap.md#m7-client) 已接入分格血条、事件轮巡、语音调度、快捷键编辑及实际收入提示。[自动化与待复测范围](docs/reference/m7-acceptance.md) · [现有基线总差异](docs/reference/vera-base-differences.md) · [三阵营科技树差异](docs/reference/vera-base-differences.md#tech-gaps) · [任务归属](docs/roadmap.md#gap-routing) · [旧编号对照](docs/roadmap.md#renumber)
+
+[M6-6d 画面对照](docs/reference/skirmish-pack-visual-audit.md#m66d) 已修正命中动画、导弹线尾和爆炸淡出。碎片运动可独立配置，战术名称可复用生产按钮文字。离屏测试覆盖原版素材取帧、碎片落地、建筑损伤与变卖，真人验收留待集中复测。
+
+[M6-7c 战术反馈](docs/manual/06-visuals-audio-ui.md#tactical-feedback) 已接入本地明文遭遇战包。Shift 点空地追加移动，绿线显示剩余路径点，红线显示攻击目标。悬停可见单位一秒显示名称，编队号在血条左上方。待原版表现集中手测。
+
+[M6-6c 战斗与建筑动画](docs/reference/skirmish-pack-visual-audit.md#m66c) 已接入明文遭遇战包。蓝图落地后原建造厂播放吊臂动作，维修、变卖与战斗摧毁分别显示扳手、逆向收起与金属碎片。盟苏实机复测待完成。
+
 [M6-5h 遭遇战](docs/reference/m6-5h-audit.md)加入建造邻接、持续维修、工程师趋近、按造价晋升、矿石再生、超时空返厂和四槽机场。按住 `Ctrl` 点击地面或友军可强制攻击。
 
 [M6-5h 现场复验](docs/reference/m6-5h-field.md) 核对出击返航、部署开火、追踪目标失效、矿格密度、移动阴影与兵营和战车厂出厂显示。旧录像输入差分与重新导图验收分开记录。
@@ -27,7 +35,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 ./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
 ```
 
-默认同步仓库里的明文包。要安装自己生成的包，给同步命令加上 `-Pack '<生成包目录>'`。在 CnCNet 中选择地图进入遭遇战。当前支持 `-SPAWN` 启动。局外大厅、选图和房间由外部客户端提供，锁步联机仍在[规划中](docs/roadmap.md#cncnet-l2)。
+默认同步仓库里的明文包。要安装自己生成的包，给同步命令加上 `-Pack '<生成包目录>'`。在 CnCNet 中选择地图进入遭遇战。当前支持 `-SPAWN` 启动。局外大厅、选图和房间由外部客户端提供，锁步联机列入 [M12](docs/roadmap.md#cncnet-l2)。
 
 ### 在沙盒中试验
 
@@ -38,7 +46,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 ./scripts/play.ps1
 ```
 
-进入局内后，尝试[修改初始资金](docs/manual/01-quickstart.md#在沙盒中修改初始资金)。按 `F3` 查看事件，`F4` 显示路径和占格，`F5` 重新加载配置，`F9` 保存问题现场。可用 `./scripts/play.ps1 -Record` 录制并在退出后校验对局。
+进入局内后，尝试[修改初始资金](docs/manual/01-quickstart.md#在沙盒中修改初始资金)。按 `Alt+F3` 查看事件，`Shift+F4` 显示路径和占格，`F5` 重新加载配置，`F9` 保存问题现场。可用 `./scripts/play.ps1 -Record` 录制并在退出后校验对局。
 
 ## 修改 Mod
 

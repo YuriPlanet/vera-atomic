@@ -119,6 +119,10 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
             engine_schema::CellSelector::Actor(actor) => bound(actor),
             engine_schema::CellSelector::TargetCell => true,
         },
+        Effect::RevealArea {
+            beneficiary: Some(actor),
+            ..
+        } if !bound(actor) => false,
         Effect::RevealArea { center, .. } | Effect::ShroudArea { center, .. } => match center {
             engine_schema::CellSelector::Actor(actor) => bound(actor),
             engine_schema::CellSelector::TargetCell => true,

@@ -7,6 +7,8 @@ use crate::ini::{Fields, IniError, diagnostic as error, number};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VoxelPoseConfig {
     pub velocity: bool,
+    /// Horizontal threshold in Q32.32 cells per frame, then pitch and roll in degrees.
+    pub flight_tilt: Option<(i64, i16, i16)>,
     pub slerp: bool,
     pub firers_palette: bool,
     pub turret_offset: [i16; 3],
@@ -20,6 +22,7 @@ impl Default for VoxelPoseConfig {
     fn default() -> Self {
         Self {
             velocity: false,
+            flight_tilt: None,
             slerp: false,
             firers_palette: false,
             turret_offset: [0; 3],
@@ -28,6 +31,12 @@ impl Default for VoxelPoseConfig {
             pitch: 0,
             scale_percent: 100,
         }
+    }
+}
+
+impl VoxelPoseConfig {
+    pub(crate) fn tracks_orientation(self) -> bool {
+        self.velocity || self.flight_tilt.is_some()
     }
 }
 
@@ -88,7 +97,10 @@ pub(super) fn compile(
     vxl: bool,
     layer: bool,
 ) -> Result<Option<VoxelPoseConfig>, IniError> {
-    const KEYS: [&str; 8] = [
+    const KEYS: [&str; 11] = [
+        "FlightTiltSpeed",
+        "FlightPitch",
+        "FlightRoll",
         "VoxelVelocity",
         "VoxelSlerp",
         "FirersPalette",
@@ -104,7 +116,35 @@ pub(super) fn compile(
     if !vxl {
         return Err(error(source, section, line, "voxel pose requires VXL"));
     }
+    let flight_tilt = if ["FlightTiltSpeed", "FlightPitch", "FlightRoll"]
+        .iter()
+        .any(|key| fields.contains_key(*key))
+    {
+        let speed: f64 = number(fields, source, section, "FlightTiltSpeed", 0.0)?;
+        let pitch: i16 = number(fields, source, section, "FlightPitch", 0)?;
+        let roll: i16 = number(fields, source, section, "FlightRoll", 0)?;
+        if !(0.0..=65535.0).contains(&speed)
+            || !(-90..=90).contains(&pitch)
+            || !(0..=90).contains(&roll)
+            || (pitch == 0 && roll == 0)
+        {
+            return Err(error(
+                source,
+                section,
+                line,
+                "invalid flight tilt speed or angles",
+            ));
+        }
+        Some((
+            (speed * ((1_i64 << 32) as f64 / 64.0)).round() as i64,
+            pitch,
+            roll,
+        ))
+    } else {
+        None
+    };
     let value = VoxelPoseConfig {
+        flight_tilt,
         velocity: flag(fields, source, section, "VoxelVelocity")?,
         slerp: flag(fields, source, section, "VoxelSlerp")?,
         firers_palette: flag(fields, source, section, "FirersPalette")?,
@@ -122,12 +162,20 @@ pub(super) fn compile(
             "voxel pitch or scale outside supported range",
         ));
     }
-    if layer && (value.velocity || value.firers_palette) {
+    if value.velocity && value.flight_tilt.is_some() {
         return Err(error(
             source,
             section,
             line,
-            "VoxelVelocity and FirersPalette require a primary Visual",
+            "flight tilt conflicts with VoxelVelocity",
+        ));
+    }
+    if layer && (value.tracks_orientation() || value.firers_palette) {
+        return Err(error(
+            source,
+            section,
+            line,
+            "motion tracking and FirersPalette require a primary Visual",
         ));
     }
     Ok(Some(value))

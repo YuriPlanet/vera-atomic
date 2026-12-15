@@ -88,6 +88,9 @@ impl Parse for ConditionOp {
                 let salt = args.get(1).map_or(Ok(0), |salt| u64::parse(salt, i))?;
                 Self::Chance { pct, salt }
             }
+            ("Cond_NavigationIdle", [a]) => {
+                Self::NavigationIdle(ActorSelector::parse(a, i)?.entity_subject()?)
+            }
             ("Cond_EntityAlive", [a0]) => Self::EntityAlive(ActorSelector::parse(a0, i)?),
             ("Cond_HasStatus", [actor, status]) => {
                 Self::HasStatus(ActorSelector::parse(actor, i)?, StatusId::parse(status, i)?)
@@ -149,9 +152,24 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
-            ("Eff_RevealArea", [center, radius, duration]) => {
+            ("Eff_RevealArea", [center, radius, duration, rest @ ..]) => {
                 let radius = u16::parse(radius, i)?;
+                let mut beneficiary = None;
+                let mut if_hidden = None;
+                for option in rest {
+                    match option.split_once('=') {
+                        Some(("Beneficiary", value)) if beneficiary.is_none() => {
+                            beneficiary = Some(ActorSelector::parse(value.trim(), i)?)
+                        }
+                        Some(("IfHidden", value)) if if_hidden.is_none() => {
+                            if_hidden = Some(bool::parse(value.trim(), i)?)
+                        }
+                        _ => return Err("invalid or duplicate RevealArea option".into()),
+                    }
+                }
                 Self::RevealArea {
+                    beneficiary,
+                    if_hidden: if_hidden.unwrap_or(false),
                     center: CellSelector::parse(center, i)?,
                     radius,
                     duration_frames: u32::parse(duration, i)?,
@@ -253,8 +271,23 @@ impl Parse for EffectOp {
                         .split_once('=')
                         .ok_or("expected TransformEntity option")?;
                     match key.trim() {
-                        "Inherit" if !seen_inherit && value.trim() == "HealthRatio" => {
-                            inherit.0 = TransformInherit::LIFE_RATIO.0;
+                        "Inherit" if !seen_inherit => {
+                            for part in value.split('|') {
+                                let flag = match part.trim() {
+                                    "HealthRatio" => TransformInherit::LIFE_RATIO,
+                                    "Contents" => TransformInherit::CONTENTS,
+                                    "TargetCell" => TransformInherit::TARGET_CELL,
+                                    _ => {
+                                        return Err(
+                                            "expected HealthRatio, Contents or TargetCell".into()
+                                        );
+                                    }
+                                };
+                                if inherit.contains(flag) {
+                                    return Err("duplicate TransformEntity inheritance".into());
+                                }
+                                inherit.0 |= flag.0;
+                            }
                             seen_inherit = true;
                         }
                         "Counter" if inherit.1.is_none() => {
@@ -280,6 +313,14 @@ impl Parse for EffectOp {
                     offset,
                 )
             }
+            ("Eff_VisitContents", [actor, child]) => {
+                Self::VisitContents(ActorSelector::parse(actor, i)?, EffectId::parse(child, i)?)
+            }
+            ("Eff_VisitLinks", [actor, link, child]) => Self::VisitLinks(
+                ActorSelector::parse(actor, i)?,
+                DataLinkId::parse(link, i)?,
+                EffectId::parse(child, i)?,
+            ),
             ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(
                 ActorSelector::parse(actor, i)?,
                 SearchAreaId::parse(area, i)?,
@@ -422,6 +463,19 @@ pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
         return Err("modifier factor must be nonnegative");
     }
     match op {
+        EffectOp::RevealArea {
+            beneficiary: Some(actor),
+            ..
+        } if !matches!(
+            actor,
+            ActorSelector::Self_
+                | ActorSelector::Source
+                | ActorSelector::Target
+                | ActorSelector::Child
+        ) =>
+        {
+            return Err("RevealArea beneficiary must select an entity");
+        }
         EffectOp::RevealArea { radius, .. } if *radius > 64 => {
             return Err("RevealArea radius must be between 0 and 64");
         }

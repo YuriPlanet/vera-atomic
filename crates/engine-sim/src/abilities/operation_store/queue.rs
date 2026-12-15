@@ -11,13 +11,22 @@ use crate::{ScopeTarget, Sim, SlotHandle};
 pub(crate) enum QueuePhase {
     Charging,
     AwaitExecutor(u64),
+    /// Absolute deadline while running, ticks remaining while held.
+    Releasing(u64),
     Casting,
     WaitingExit,
 }
 
 impl QueueOperation {
+    pub(crate) fn releasing(self) -> bool {
+        matches!(
+            self.phase,
+            QueuePhase::Releasing(_) | QueuePhase::WaitingExit
+        )
+    }
+
     pub(crate) fn casting(self) -> bool {
-        matches!(self.phase, QueuePhase::Casting | QueuePhase::WaitingExit)
+        self.releasing() || self.phase == QueuePhase::Casting
     }
 }
 
@@ -68,7 +77,9 @@ impl OperationHandle {
         }
         match self.queue(store).phase {
             QueuePhase::AwaitExecutor(due) => Some(due),
-            QueuePhase::Casting | QueuePhase::WaitingExit if record.charge_complete => {
+            QueuePhase::Releasing(_) | QueuePhase::Casting | QueuePhase::WaitingExit
+                if record.charge_complete =>
+            {
                 store.casts.get(self)?.ready_due
             }
             _ => {

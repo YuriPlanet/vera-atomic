@@ -11,7 +11,7 @@ mod factory_exit;
 mod replacements;
 use crate::{
     session::SessionHost,
-    visuals::{Playback, VisualConfig, VisualLayer, VisualPose},
+    visuals::{Placement, Playback, VisualConfig, VisualLayer, VisualPose},
 };
 use engine_render_proto::{
     Entity, Handle, RenderFramePacket,
@@ -21,19 +21,66 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct Clock {
+    phase: super::phase::Phase,
     elapsed: u64,
     last: u64,
     paused: bool,
     epoch: u64,
 }
 
+impl Clock {
+    fn new(now: u64) -> Self {
+        Self {
+            phase: Default::default(),
+            elapsed: 0,
+            last: now,
+            paused: false,
+            epoch: 0,
+        }
+    }
+
+    fn advance(&mut self, now: u64, pause: bool, epoch: u64) -> u64 {
+        if !self.paused {
+            self.elapsed = self.elapsed.saturating_add(now.saturating_sub(self.last));
+        }
+        self.last = now;
+        self.paused = pause;
+        self.epoch = epoch;
+        self.phase.elapsed(self.elapsed)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Cadence {
+    Cycle([u16; 6]),
+    Delay([u16; 6], u32),
+}
+impl Cadence {
+    fn of(layer: &VisualLayer) -> Option<Self> {
+        layer.state.cycles.map(Self::Cycle).or_else(|| {
+            layer
+                .state
+                .ticks_by_rate
+                .map(|t| Self::Delay(t, layer.visual.idle.ticks_per_frame))
+        })
+    }
+    fn at(self, rate: Option<usize>) -> u64 {
+        match self {
+            Self::Cycle(t) => u64::from(t[rate.unwrap_or(2)]),
+            Self::Delay(t, default) => rate.map_or(u64::from(default), |i| u64::from(t[i])),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Slots {
+    // Global loops share a phase across all entities with the same timing.
+    loops: BTreeMap<(Cadence, u64), super::phase::Phase>,
     clocks: BTreeMap<(Handle, u32, usize), Clock>,
     epoch: u64,
     replacements: replacements::Observations,
     event_frame: Option<(u64, Option<u32>)>,
-    event_starts: BTreeSet<(Handle, u32)>,
+    event_starts: BTreeSet<(Handle, Option<u32>)>,
     deliveries: delivery::Services,
     exits: factory_exit::Exits,
     pub rate: Option<usize>,
@@ -112,11 +159,24 @@ impl Slots {
     ) -> Self {
         let mut result = Self {
             epoch: previous.epoch,
+            rate: previous.rate,
             replacements: previous.replacements.clone(),
             event_frame: previous.event_frame,
             ..Self::default()
         };
         if let (Some(old), Some(new)) = (old, new) {
+            let active: BTreeSet<_> = new
+                .layers
+                .iter()
+                .flatten()
+                .filter_map(Cadence::of)
+                .collect();
+            result.loops.extend(
+                previous
+                    .loops
+                    .iter()
+                    .filter_map(|(&key, &phase)| active.contains(&key.0).then_some((key, phase))),
+            );
             for (&(handle, template, index), &clock) in &previous.clocks {
                 let Some(layer) = old.layers(template).get(index) else {
                     continue;
@@ -150,11 +210,31 @@ impl Slots {
             .pose(entity)
             .or_else(|| self.exits.pose(entity, now))
     }
+    pub fn retime(&mut self, cfg: &VisualConfig, now: u64, rate: Option<usize>) {
+        for (&(_, template, index), clock) in &mut self.clocks {
+            let layer = &cfg.layers(template)[index];
+            if let Some(cadence) = Cadence::of(layer) {
+                clock
+                    .phase
+                    .retime(clock.elapsed, cadence.at(self.rate), cadence.at(rate));
+            }
+        }
+        for (&(cadence, offset), phase) in &mut self.loops {
+            let now = now.saturating_add(offset);
+            let (old, new) = (cadence.at(self.rate), cadence.at(rate));
+            match cadence {
+                Cadence::Cycle(_) => phase.retime_cycle(now, old, new),
+                Cadence::Delay(..) => phase.retime(now, old, new),
+            }
+        }
+    }
     fn delay(&self, layer: &VisualLayer) -> u64 {
-        self.rate.zip(layer.state.ticks_by_rate).map_or(
-            u64::from(layer.visual.idle.ticks_per_frame),
-            |(index, delays)| u64::from(delays[index]),
-        )
+        layer
+            .state
+            .ticks_by_rate
+            .map_or(u64::from(layer.visual.idle.ticks_per_frame), |t| {
+                Cadence::Delay(t, layer.visual.idle.ticks_per_frame).at(self.rate)
+            })
     }
     pub fn begin(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -195,6 +275,7 @@ impl Slots {
                 .event_frame
                 .is_some_and(|(last, observer)| observer != frame.observer || frame.frame < last);
         if reset || config.is_none() {
+            self.loops.clear();
             self.exits = Default::default();
         }
         if valid && let Some(config) = config {
@@ -206,7 +287,7 @@ impl Slots {
                 config
                     .layers(template)
                     .get(index)
-                    .is_none_or(|layer| !layer.state.on_blueprint_placed)
+                    .is_none_or(|layer| layer.state.event.is_none())
             });
         }
         // Remember rejected snapshots too, so correcting fog on the same frame
@@ -232,9 +313,15 @@ impl Slots {
             if cue.frame == frame.frame {
                 match cue.kind {
                     CueKind::BlueprintPlaced {
-                        entity, template, ..
+                        entity,
+                        factory,
+                        template,
+                        ..
                     } => {
-                        self.event_starts.insert((entity, template));
+                        self.event_starts.insert((entity, Some(template)));
+                        if let Some(id) = factory {
+                            self.event_starts.insert((id, None));
+                        }
                     }
                     CueKind::EntityTransformed {
                         old_template,
@@ -264,15 +351,38 @@ impl Slots {
         let mut groups = BTreeMap::<&str, (i32, usize)>::new();
         let mut replacement: Option<(i32, usize)> = None;
         let mut producing = None;
+        let progress = |ability| {
+            host?
+                .sim()
+                .charge_elapsed(engine_sim::EntityId::from_wire(entity.handle.0)?, ability)
+        };
         for (index, layer) in layers.iter().enumerate() {
+            if layer.state.allies_only
+                && let Some((_, Some(observer))) = self.event_frame
+                && observer != entity.house
+                && !host.is_some_and(|h| {
+                    h.sim().houses_are_allied(
+                        engine_sim::HouseId(observer),
+                        engine_sim::HouseId(entity.house),
+                    ) == Some(true)
+                })
+            {
+                continue;
+            }
+            if let Some([i, count, phase]) = layer.state.variant
+                && entity.handle.0.wrapping_add(u64::from(phase)) % u64::from(count) != u64::from(i)
+            {
+                continue;
+            }
             if entity.blueprint_pending && !layer.show_blueprint {
                 continue;
             }
-            if layer
-                .state
-                .unloading
-                .is_some_and(|expected| expected != self.exits.unloading(entity.handle))
-            {
+            if layer.state.unloading.is_some_and(|filter| {
+                !filter.matches(self.exits.unloading(entity.handle), host.map(|h| h.rules()))
+            }) {
+                continue;
+            }
+            if layer.state.charging.is_some_and(|a| progress(a).is_none()) {
                 continue;
             }
             if let Some(expected) = layer.state.producing {
@@ -296,40 +406,38 @@ impl Slots {
             {
                 continue;
             }
-            if !matches(layer, entity, host) {
-                continue;
-            }
             if layer.state.playback == Playback::OnceThenHide {
                 let key = (entity.handle, entity.template_id, index);
+                let triggered = layer.state.event.is_some_and(|event| {
+                    self.event_starts.contains(&(
+                        entity.handle,
+                        (event == Placement::Blueprint).then_some(entity.template_id),
+                    ))
+                });
+                if triggered {
+                    self.clocks.remove(&key);
+                }
                 if !self.clocks.contains_key(&key)
                     && !layer
                         .state
                         .replaces
                         .is_some_and(|source| self.replacements.starts(source.0, entity))
-                    && !(layer.state.on_blueprint_placed
-                        && self
-                            .event_starts
-                            .contains(&(entity.handle, entity.template_id)))
+                    && !triggered
                 {
                     continue;
                 }
                 let duration = u64::from(layer.visual.idle.frames) * self.delay(layer);
                 let pause = paused(layer, entity, host);
-                let clock = self.clocks.entry(key).or_insert(Clock {
-                    elapsed: 0,
-                    last: now,
-                    paused: pause,
-                    epoch: self.epoch,
-                });
-                if !clock.paused {
-                    clock.elapsed = clock.elapsed.saturating_add(now.saturating_sub(clock.last));
-                }
-                clock.last = now;
-                clock.paused = pause;
-                if clock.elapsed >= duration {
+                let clock = self.clocks.entry(key).or_insert_with(|| Clock::new(now));
+                if clock.advance(now, pause, self.epoch) >= duration {
+                    self.clocks.remove(&key);
                     continue;
                 }
-                clock.epoch = self.epoch;
+            }
+            // The trigger owns the start time. Switching a visible variant does not
+            // create a second start or rewind an already running strip.
+            if !matches(layer, entity, host) {
+                continue;
             }
             if layer.state.replace_body {
                 if replacement.is_none_or(|(priority, _)| layer.state.priority > priority) {
@@ -363,39 +471,57 @@ impl Slots {
                 }
                 let delay = self.delay(layer);
                 let layout = layer.visual.idle;
+                if let Some(ability) = layer.state.charging {
+                    let end = u64::from(layout.frames.saturating_sub(1))
+                        * u64::from(layout.ticks_per_frame);
+                    return Some(VisualPose::Idle {
+                        elapsed_frames: progress(ability)?.min(end),
+                    });
+                }
                 let scaled = |elapsed: u64| {
                     (elapsed / delay).saturating_mul(u64::from(layout.ticks_per_frame))
                 };
                 let has_pause =
                     layer.state.pause_tag.is_some() || layer.state.pause_compare.is_some();
                 if layer.state.playback == Playback::Loop && !has_pause {
-                    let time = if layer.state.ticks_by_rate.is_some() {
-                        scaled(now)
+                    // Include the seeded stagger in the clock so a change in rate
+                    // preserves each variant's progress, even while paused.
+                    let offset = layer.state.variant.map_or(0, |[_, _, offset]| {
+                        let seed = entity
+                            .handle
+                            .0
+                            .wrapping_mul(0x9e3779b97f4a7c15)
+                            .rotate_left(21);
+                        seed.wrapping_add(u64::from(offset) * 17) % u64::from(layout.frames.max(1))
+                    });
+                    let now = now.saturating_add(offset);
+                    let time = if let Some(cadence) = Cadence::of(layer) {
+                        let phase = self.loops.entry((cadence, offset)).or_default();
+                        match cadence {
+                            Cadence::Cycle(_) => {
+                                phase.cycle_frame(
+                                    now,
+                                    cadence.at(self.rate),
+                                    u64::from(layout.frames),
+                                ) * u64::from(layout.ticks_per_frame)
+                            }
+                            Cadence::Delay(..) => scaled(phase.elapsed(now)),
+                        }
                     } else {
                         now
                     };
                     return Some(layer.pose_with_motion(time, firing, moving));
                 }
                 let pause = paused(layer, entity, host);
-                let clock = self
+                let elapsed = self
                     .clocks
                     .entry((entity.handle, entity.template_id, index))
-                    .or_insert(Clock {
-                        elapsed: 0,
-                        last: now,
-                        paused: pause,
-                        epoch: self.epoch,
-                    });
-                if !clock.paused {
-                    clock.elapsed = clock.elapsed.saturating_add(now.saturating_sub(clock.last));
-                }
-                clock.last = now;
-                clock.paused = pause;
-                clock.epoch = self.epoch;
+                    .or_insert_with(|| Clock::new(now))
+                    .advance(now, pause, self.epoch);
                 let elapsed = if layer.state.ticks_by_rate.is_some() {
-                    scaled(clock.elapsed)
+                    scaled(elapsed)
                 } else {
-                    clock.elapsed
+                    elapsed
                 };
                 let end =
                     u64::from(layout.frames.saturating_sub(1)) * u64::from(layout.ticks_per_frame);

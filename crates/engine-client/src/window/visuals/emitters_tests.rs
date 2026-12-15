@@ -290,6 +290,7 @@ fn turret_offset_uses_the_displayed_turret_yaw() {
         .update_with_terrain(&packet, &[], &[], None, None)
         .unwrap();
     packet.frame = 2;
+    packet.entities[0].turret_facing = Some(4096);
     packet.aim_intents = vec![AimIntent {
         source: shooter.handle,
         target: AimTarget::Entity(target.handle),
@@ -301,7 +302,7 @@ fn turret_offset_uses_the_displayed_turret_yaw() {
     assert!(
         matches!(scene.effects.last().unwrap().shape, Shape::Particle { origin, .. }
         if (origin[0] - 0.9238795).abs() < 0.001 && (origin[1] - 0.3826834).abs() < 0.001),
-        "the second particle follows sampled 4096-turn turret yaw, not packet yaw None"
+        "the second particle follows the authorized 4096-turn axis despite a conflicting intent"
     );
 }
 

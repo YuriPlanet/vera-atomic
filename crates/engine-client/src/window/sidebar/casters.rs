@@ -50,6 +50,7 @@ pub(super) fn entity_factory_focus(
         .map(|(_, _, id)| id)
 }
 
+#[cfg(test)]
 pub(super) fn house_casters(
     host: &SessionHost,
     frame: &RenderFramePacket,
@@ -58,11 +59,52 @@ pub(super) fn house_casters(
     house_casters_bounded(host, frame, abilities, MAX_PRODUCTION_ADMISSION_WORK)
 }
 
+#[cfg(test)]
 pub(super) fn house_casters_bounded(
     host: &SessionHost,
     frame: &RenderFramePacket,
     abilities: &[AbilityId],
+    budget: usize,
+) -> Vec<(Handle, u32)> {
+    collect_casters(host, frame, abilities, budget, &mut BTreeMap::new())
+}
+
+pub(super) fn panel_casters(
+    host: &SessionHost,
+    frame: &RenderFramePacket,
+    house: &[AbilityId],
+    focus: Option<EntityId>,
+    production: &[AbilityId],
+    denied: &mut BTreeMap<AbilityId, engine_sim::ProductionDiagnosticKind>,
+) -> Vec<(Handle, u32)> {
+    let mut budget = MAX_PRODUCTION_ADMISSION_WORK;
+    if let Some(factory) = focus {
+        for &ability in production {
+            let reason = match host.sim().observe_production_denial(
+                LOCAL_HOUSE,
+                factory,
+                ability,
+                &mut budget,
+            ) {
+                Ok(None) => continue,
+                Ok(Some(reason)) => reason,
+                Err(UiObservationError::BudgetExceeded) => {
+                    engine_sim::ProductionDiagnosticKind::AdmissionWorkLimit
+                }
+                Err(_) => engine_sim::ProductionDiagnosticKind::InvalidFactory,
+            };
+            denied.insert(ability, reason);
+        }
+    }
+    collect_casters(host, frame, house, budget, denied)
+}
+
+fn collect_casters(
+    host: &SessionHost,
+    frame: &RenderFramePacket,
+    abilities: &[AbilityId],
     mut production_budget: usize,
+    denied: &mut BTreeMap<AbilityId, engine_sim::ProductionDiagnosticKind>,
 ) -> Vec<(Handle, u32)> {
     if abilities.is_empty() {
         return Vec::new();
@@ -95,14 +137,23 @@ pub(super) fn house_casters_bounded(
                     continue;
                 }
                 let rank = if def.queue_manager.is_some() {
-                    match host.sim().observe_production_admission(
+                    match host.sim().observe_production_denial(
                         LOCAL_HOUSE,
                         id,
                         *ability,
                         &mut production_budget,
                     ) {
-                        Ok(true) => 1,
-                        Ok(false) | Err(_) => continue,
+                        Ok(None) => {
+                            denied.remove(ability);
+                            1
+                        }
+                        Ok(Some(reason)) => {
+                            if caster.is_none() {
+                                denied.entry(*ability).or_insert(reason);
+                            }
+                            continue;
+                        }
+                        Err(_) => continue,
                     }
                 } else {
                     let Ok(view) = host.sim().observe_ability(LOCAL_HOUSE, id, *ability) else {

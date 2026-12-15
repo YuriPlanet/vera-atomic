@@ -212,7 +212,7 @@ fn presentation_and_rule_location_edits_keep_the_recording_frame() {
             rules: rule(&format!("; line moved\n{BASE}")),
             sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
             visuals: file("sandbox-visuals.ini", HOUSE_COLORS),
-            hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=U\n"),
+            hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=U\nHealth=S\n"),
             ..Default::default()
         },
     )

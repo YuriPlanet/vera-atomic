@@ -304,6 +304,7 @@ impl App {
                 self.release_radar(capture.node, capture.button == MouseButton::Right)
             }
             Widget::Button(button) if capture.button == MouseButton::Left => match button.action {
+                Action::Unavailable => {}
                 Action::ToggleOverlay(id) => self.canvas_toggle(id),
                 Action::SwitchPanel(panel) => {
                     let switched = self.sidebar.as_mut().is_some_and(|sidebar| {
@@ -442,7 +443,7 @@ impl App {
     pub(crate) fn canvas_toggle(&mut self, id: crate::ui_canvas::NodeId) {
         let closing = self.canvas.open.contains(&id);
         self.canvas.toggle(id);
-        if closing {
+        if closing && !self.canvas.modal() {
             self.overlay.paused = false;
             self.apply_audio_levels();
             self.overlay.help = false;
@@ -484,6 +485,9 @@ impl App {
                         }
                     }
                 }
+                LocalAction::EditKeys => self.hotkeys.edit(),
+                LocalAction::Diplomacy => self.controls.diplomacy = !self.controls.diplomacy,
+                LocalAction::Exit => self.controls.confirm_exit = true,
                 LocalAction::Continue => {
                     if let Some(id) = self.canvas.escape_overlay() {
                         self.overlay.paused = false;
@@ -514,7 +518,7 @@ impl App {
                         LocalAction::Inspector => OverlayAction::Inspector,
                         LocalAction::Reload => OverlayAction::Reload,
                         LocalAction::Help => OverlayAction::Help,
-                        LocalAction::Exit => OverlayAction::Exit,
+
                         _ => return,
                     };
                     self.overlay_action(action, event_loop);

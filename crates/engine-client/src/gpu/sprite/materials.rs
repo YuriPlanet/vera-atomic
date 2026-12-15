@@ -19,6 +19,7 @@ pub(super) struct Materials {
     pub(super) max_bytes: usize,
     pub(super) max_entries: usize,
     protected: HashSet<usize>,
+    last_key: Option<usize>,
 }
 
 impl Default for Materials {
@@ -29,6 +30,7 @@ impl Default for Materials {
             max_bytes: MATERIAL_BYTES,
             max_entries: MATERIAL_FRAMES,
             protected: HashSet::new(),
+            last_key: None,
         }
     }
 }
@@ -36,8 +38,15 @@ impl Default for Materials {
 impl Materials {
     pub(super) fn begin_frame<'a>(&mut self, frames: impl Iterator<Item = &'a Arc<SpriteFrame>>) {
         self.protected.clear();
-        self.protected
-            .extend(frames.map(|frame| Arc::as_ptr(frame) as usize));
+        self.last_key = None;
+        let mut previous = None;
+        for frame in frames {
+            let key = Arc::as_ptr(frame) as usize;
+            if previous != Some(key) {
+                self.protected.insert(key);
+                previous = Some(key);
+            }
+        }
     }
 
     pub(super) fn prepare(
@@ -64,7 +73,14 @@ impl Materials {
         upload: impl FnOnce(Arc<SpriteFrame>) -> Material,
     ) -> Result<usize, Box<dyn Error>> {
         let key = Arc::as_ptr(frame) as usize;
+        // A successful lookup pins this frame until the next distinct request.
+        // Invalidate before any eviction, including a failed admission.
+        if self.last_key == Some(key) {
+            return Ok(key);
+        }
+        self.last_key = None;
         if self.entries.contains_key(&key) {
+            self.last_key = Some(key);
             return Ok(key);
         }
         if !frame.valid() {
@@ -96,6 +112,7 @@ impl Materials {
             return Err("sprite GPU cache budget exhausted".into());
         }
         self.entries.insert(key, upload(Arc::clone(frame)));
+        self.last_key = Some(key);
         self.bytes += size;
         Ok(key)
     }

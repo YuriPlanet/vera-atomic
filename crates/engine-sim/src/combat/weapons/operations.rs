@@ -6,6 +6,7 @@ use super::*;
 use crate::operation_store::OperationHandle;
 
 pub(crate) struct WeaponCommit {
+    target_owner: Option<HouseId>,
     rate: i64,
     observation: Option<PresentationEvent>,
 }
@@ -187,6 +188,7 @@ impl Sim {
             .map(ForceTarget::Entity)
             .or_else(|| event.target_cell.map(ForceTarget::Cell));
         Some(WeaponCommit {
+            target_owner: event.target.and_then(|id| self.owner_slot(id)),
             rate: self.combined_modifier(shooter, ModifierKind::AttackSpeed),
             observation: if let Some(target) = target {
                 self.capture_weapon_observation(shooter, record.ability, target, None)
@@ -214,6 +216,7 @@ impl Sim {
         aim: SpatialPose,
     ) -> WeaponCommit {
         WeaponCommit {
+            target_owner: shot.target_owner,
             rate: 0,
             observation: self.capture_weapon_observation(
                 shot.source,
@@ -255,7 +258,15 @@ impl Sim {
             let valid = self.validate_weapon_operation(operation, &mut work);
             budget -= allowance - work;
             self.weapons.operations.cursor = Some((slot, weapon));
-            if matches!(valid, Ok(false)) {
+            if matches!(valid, Ok(true)) {
+                if let Some(trigger) = self
+                    .operation_store
+                    .get(operation)
+                    .and_then(|r| r.trigger.weapon())
+                {
+                    self.follow_aim(trigger);
+                }
+            } else if matches!(valid, Ok(false)) {
                 self.cancel_weapon_operation(operation);
             } else if valid.is_err() {
                 let shooter = self
@@ -373,6 +384,7 @@ impl Sim {
             return;
         }
         let template = self.entities.templates[shooter.slot as usize];
+        self.commit_contributors(shooter, ability);
         let cooldown = match finish {
             WeaponFinish::Immediate(shot, _) => Some(shot.cooldown),
             WeaponFinish::Operation(_, _) => {
@@ -387,13 +399,27 @@ impl Sim {
                 }
             }
         };
-        if let Some(delay) = cooldown.filter(|&delay| delay > 0) {
+        let delay = cooldown.filter(|&delay| delay > 0);
+        if let Some(delay) = delay {
             self.set_ability_cooldown(shooter, ability, delay);
+        }
+        if let Some(state) = self.entities.aim_axes.get_mut(shooter.slot) {
+            let axis = self.rules.templates()[template.0 as usize]
+                .aim
+                .expect("mounted axis");
+            state.return_at = self.frame.saturating_add(u64::from(axis.hold_frames));
+            state.tracking = delay.and_then(|_| {
+                let trigger = match finish {
+                    WeaponFinish::Immediate(shot, _) => shot.trigger(),
+                    WeaponFinish::Operation(_, _) => operation?.trigger.weapon()?,
+                };
+                Some((ability, trigger))
+            });
         }
         if self.event_rules.accepts_fire(template) {
             self.drain::<TRACE>(
                 Event {
-                    bucket: Some(events::Bucket::Fire),
+                    bucket: Some(events::Bucket::Fire(commit.target_owner)),
                     ..event
                 },
                 &[],
@@ -442,6 +468,9 @@ impl Sim {
         ability: AbilityId,
         operation: OperationHandle,
     ) {
+        if self.weapon_operation(shooter, ability) == Some(operation) {
+            self.release_on_charge(shooter, ability);
+        }
         self.weapons
             .operations
             .remove(shooter, ability.0, operation);

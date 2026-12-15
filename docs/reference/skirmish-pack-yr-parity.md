@@ -14,12 +14,25 @@
 
 | 可观察行为 | 对照路径 | Atomic 实现和验收边界 |
 | --- | --- | --- |
-| 建造场吊臂与常驻灯光 | `src/sim/world/building_anim.rs` → `src/app/presentation/instances/shp.rs` | 工作层每次进入生产状态播放一次并停在末帧，退出生产恢复闲置。灯光仍循环。连续排单没有空闲间隔时不会重新触发。 |
-| 兵营、战车厂出厂 | `src/sim/production/production_spawn.rs`、`src/app/presentation/instances/shp.rs` 的地面卸载分支 | 兵营首选相对格 (1,2)，战车厂 (5,1)。保留堵门备用格。兵营出门用 6 帧，步兵按参考深度前移 12 像素，另按门口至足迹前缘的深度差渐退。战车厂用 39 帧开门、39 帧出厂显示过渡、39 帧关门，沿用 `_2` 主体和 `_1` 门下层。开门与生产末段重叠，保持原队列结算。受损时取第 1 帧。当前车厂无空中出厂产品，未启用顶棚出口。 |
+| 建造场吊臂与常驻灯光 | `src/sim/production/production_placement.rs` → `src/sim/radio/receive.rs` | 蓝图成功落位后原建造场动作播放一次，连续落位重新起播，常驻灯光独立循环。 |
+| 兵营、战车厂出厂 | `src/sim/production/production_spawn.rs`、`src/sim/door.rs`、`src/app/presentation/instances/shp.rs` | 兵营从实际出口偏移衔接 6 帧。三阵营车厂 `DeployTime=.044` 分钟，按完整逻辑帧取 39。完工后等待开门，成功放行才有产品实体，出门显示过渡与关门各 39 帧。地面使用 `_1`、`_2`，空中使用 `_3`、`_4` 并按阵营调整层次。已付清产品随厂交接，堵门持续占用本单。 |
 | 哨戒炮、油井、苏军精炼厂 | `src/app/presentation/instances/shp.rs` 的建筑绘制点、附属层与炮塔提交 | 炮塔在主体绘制点下移 10 像素，单独处理深度。油井补充抽油机及旗帜。按原图修正精炼厂和苏军车厂深度蒙版位置，主体与附属层在同高度地面上保留可见像素。斜坡、高台遮挡和出厂过渡仍需实机观察。 |
 | 矿石、宝石与阵营色 | `src/render/overlay_atlas.rs` → `src/map/theater.rs`、`src/rules/color_scheme.rs` → `src/rules/house_colors.rs` | 按战区指定资源色板，矿层测试场景深度并在移动实体之前绘制。八组 16 色队色按 HSV 明度和饱和度分级，保留地图照明。测试覆盖色板、队色和单位重叠处的绘制与拾取。 |
 | 同号地形变化 | `src/map/theater.rs` → `src/map/tile_variant_selector.rs` | 在地图装配时按连续字母后缀查找同尺寸 TMP，按模板原点和编号稳定选图，雷达与地形同索引。变体与必需图共享预算，优先保留必需图。图案不要求与原版随机序列逐格相同。 |
 | 动画与生产计时 | `src/rules/art_data.rs` → `src/sim/game_options.rs`、`src/sim/animation.rs`、`src/app/match_runtime/frame_pacer.rs`、`src/sim/production/factory.rs` | 建筑常驻及工作层按原图 Rate 和 Normalized 换算档位延迟。客户端 0、1 档统一以 60 TPS 为上限，短时落后时在重绘前补逻辑帧。下表为满电单工厂配置帧数，实际墙钟耗时受客户端负载影响。 |
+
+## M7 覆盖设施与服务
+
+以原版 `rulesmd.ini`、`artmd.ini` 和本包 [建筑声明](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 为据。四者均为 Wood。表中造价指规则对照值，地图对象不提供生产按钮。
+
+| 注册名 | 造价 / 生命 | 电力 / 视野 | 占地 | 当前入口与效果 |
+| --- | --- | --- | --- | --- |
+| GATECH | 2000 / 500 | −100 / 6 | 3×2 | 盟军主建筑队列 1242 帧，要求建造厂、战车厂和雷达。可维修、出售及占领。 |
+| GAGAP | 1000 / 600 | −100 / 5 | 1×1 | 盟军防御队列 594 帧，要求建造厂与实验室。不可占领。落位并通电时重盖敌方探索，以 120 帧为周期复查。 |
+| NAPSIS | 1000 / 750 | −50 / 10 | 2×2 | 地图预置，供电雷达和 15 格展示圈。没有开放苏军生产，也不读取敌方意图。 |
+| NAPSYB | 1000 / 750 | −100 / 10 | 2×2 | 地图预置、用电和环境音。无正半径，保持无圈。 |
+
+实验室和裂缝产生器复用既有建筑服务，预置设施共用 `YRMapService`，跳过蓝图。裂缝产生器 10 格范围内的实时视野仍然优先，停电后停止重盖，先前被清除的探索记录不自动恢复。参考实现 `src/rules/effect_asset_catalog.rs` 与零售素材中没有可用的 GAGAP_A，不补造循环层。持续计数、充能、供电控制的特殊探测及战役效果见 [M10](../roadmap.md#m10)。
 
 ## YR-Core 规则来源
 
@@ -33,14 +46,16 @@
 
 | 对象 | YR 规则或素材 | Atomic 包中的行为及边界 |
 | --- | --- | --- |
-| 光棱塔 `ATESLA` | `Image=GAPRIS`、600 生命、钢甲、1500 费用、−75 电力；`PrismShot` 伤害 120、射程 8、ROF 45、`InvisibleHigh`、`PrismWarhead` | 建造技能走独立 `DefenseQueue`（可与主建筑 `BuildingQueue` 并行），需电厂和空指；放置后只有电力充足才自动攻击。开启 `Remap=House` 与受创换帧；伤害和 11 类护甲倍率照原值，直接效果对应无形弹体；光束使用固定颜色的纯表现，暂不实现原版阵营色与塔间支援。 |
-| 磁暴线圈 `TESLA` | `Image=NATSLA`、600 生命、钢甲、1500 费用、−75 电力；`CoilBolt` 伤害 200、射程 7、ROF 80、`Invisible`、`Electric` | 建造技能走独立 `DefenseQueue`，需电厂与雷达；放置后仅在有电时攻击。开启 `Remap=House` 与受创换帧；伤害与护甲倍率照原值，电弧为表现层；磁暴步兵充能和加强射击未实现。 |
+| 光棱塔 `ATESLA` | `Image=GAPRIS`、600 生命、钢甲、1500 费用、−75 电力；`PrismShot` 伤害 120、射程 8、ROF 45、`InvisibleHigh`、`PrismWarhead` | 建造技能走独立 `DefenseQueue`（可与主建筑 `BuildingQueue` 并行），需电厂和空指；放置后只有电力充足才自动攻击。开启 `Remap=House` 与受创换帧；伤害和 11 类护甲倍率照原值，直接效果对应无形弹体；支援来源在实际提交后冷却，支援光线单独绑定。阵营色精调归 E 批次。 |
+| 磁暴线圈 `TESLA` | `Image=NATSLA`、600 生命、钢甲、1500 费用、−75 电力；`CoilBolt` 伤害 200、射程 7、ROF 80、`Invisible`、`Electric` | 建造技能走独立 `DefenseQueue`，需电厂与雷达；有电或至少两名合格来源时可用。开启 `Remap=House` 与受创换帧；伤害与护甲倍率照原值，电弧为表现层；一名来源可在有电时强化，缺电时需要三名。 |
 | 两种防御的启动动画 | GAPRIS / NATSLA 的 `SpecialAnim` 是开火前摇，零售 `DelayedFireDelay=28` | 现有武器开火 cue 在实际发射时提交，当前配置不伪装为原版前摇；供电中的常态附件使用真实零售 SHP，`Active` 层已补齐 `Pickable=yes`。 |
-| 飞弹与防空弹 | `AAHeatSeeker2` 使用 `DRAGON`；地面 `FlakTProj` 使用 `120MM`，对空 `FlakProj` 为 `Image=none` / `Inviso=yes` | IFV 保留导弹素材和线性拖尾：零售 `DRAGON` 的 `LineTrailColor=216,216,255` 提供颜色依据，Atomic 使用一像素宽线段，间距、寿命与衰减仍是近似；地面弹保留 `120MM`，防空弹视觉为透明，着弹动画仍按配置播放。零售主炮的 `Bright=yes` 与本包已移除的着弹橙色点光不是同一机制。 |
-| 建筑碎片与残迹 | 常见建筑的 `DebrisAnims=DBRIS*` 指向 SHP；零售 `VoxelAnims` 另注册 `PIECE` | 使用 `PIECE` 作为多建筑共用的纯表现碎片近似；多格建筑启用 `Footprint=yes` + `DelayStep=2` 分格连环爆破并留存焦痕，不继承零售碎片实体伤害。 |
-| 基地建筑施工与苏军吊臂 | 14 种非围墙建筑的 `*MK` 在温带资源中可读，普通主体帧位于成对阴影帧之前；`NACNST_C` 是闲置吊臂，`NACNST_B` 是生产动画 | `PendingBlueprint=Hide` 配合光标预放置幽灵预览；`BlueprintPlaced` 或基地车替换触发一次施工层；施工完成显示正常主体。苏军建造厂按 `When.Producing` 在闲置与工作吊臂之间切换，两者都有受损变体。缺失特定战区版本时回退已核对的温带 MK。 |
+| 飞弹与防空弹 | `AAHeatSeeker2` 使用 `DRAGON`；地面 `FlakTProj` 使用 `120MM`，对空 `FlakProj` 为 `Image=none` / `Inviso=yes` | IFV 和两种战机按 `DRAGON` 的 `LineTrailColor=216,216,255` 与 `LineTrailColorDecrement=16` 使用单像素线尾，按逻辑帧采样，未附加 SHP 烟尾。地面弹保留 `120MM`，防空弹视觉为透明，着弹动画仍按配置播放。零售主炮的 `Bright=yes` 与本包已移除的着弹橙色点光不是同一机制。 |
+| 建筑碎片与残迹 | DebrisAnims 与 MetallicDebris 共 20 种零售 SHP | 16 种建筑使用各自的候选表与数量范围。保留分格连环爆破和焦痕，碎片不派生伤害。 |
+| 步兵死亡 | SA、SSA、HARVWH 为 1，HE 为 2，AP、ORCAAP、FlakWH、FlakTWH 为 3，Electric、PrismWarhead 为 5 | 前两档用步兵自身片段，后两档分别使用 S_BANG34 和 ELECTRO。FLAMEGUY 单独验收。 |
+| 建筑受损与维修 | DamageFireOffset、FIRE01/02/03、WRENCH | 普通建筑半血起火，修复超过半血后停止。可维修建筑按友方维修状态显示扳手。 |
+| 建筑施工与出售 | `*MK` 主体与影帧，BuildupTime=.06 | 蓝图落地、基地车展开播放施工层。16 种建筑变卖按原片段逆播。收车和战损不触发逆播。缺少战区图时沿用温带回退。 |
 
-原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。原版动画的整数帧节拍、28 帧前摇、棱镜转发网络及磁暴充能均不属于本批声称的行为。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)
+原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。两塔通过 `ChargeTime=28` 等待，发射时复验供电和目标。已接蓄能动画、光棱转发与磁暴充能。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)
 
 `skirmish-pack` 是以 Atomic 原生 INI 编写的盟苏基础遭遇战包。建造与生产使用技能及队列，经济、电力、占领、战争迷雾和雷达使用已有规则。通过 CnCNet `-SPAWN` 启动，`0..4` 使用盟军、`5..8` 使用苏联，其他编号使用盟军开局。 [规则入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini) · [开局与地图绑定](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini)
 
@@ -73,7 +88,11 @@
 | GAPILE | 500 | 500 | Steel | 5 | −10 | 3×2 | 270 |
 | NAHAND | 500 | 500 | Steel | 6 | −10 | 2×2 | 270 |
 | GAWEAP、NAWEAP | 2000 | 1000 | Wood | 4 | −25 | 5×3 | 1242 |
-| GAAIRC | 1000 | 600 | Steel | 5 | −50 | 3×2 | 594 |
+| GAAIRC / AMRADR | 1000 | 600 | Steel | 5 | −50 | 3×2 | 594 |
+| GADEPT | 800 | 1200 | Wood | 5 | −25 | 3×3 | 486 |
+| NADEPT | 800 | 1200 | Wood | 5 | −20 | 4×3 | 486 |
+| NATECH | 2000 | 500 | Wood | 6 | −100 | 3×3 | 1242 |
+| NANRCT | 1000 | 1000 | Concrete | 5 | +2000 | 4×4 | 594 |
 | NARADR | 1000 | 1000 | Wood | 10 | −50 | 2×2 | 594 |
 | GAPILL、NALASR | 500 | 400 | Steel | 7 | 0 | 1×1 | 270 |
 | GAWALL、NAWALL | 100 | 300 | Concrete | 1 | 0 | 1×1 | 162 |
@@ -94,7 +113,7 @@
 - **高地与斜坡**：本包不再配置虚构的高差伤害、射程倍率或统一上下坡倍率。零售高差射程是仅对指定抛射体生效、带上限的射程增量；Atomic 的全局倍率表无法准确表达。原版下坡处理还受移动器与速度上限影响，本包现未作等价实现。
 - **载具受创与树木**：本包保留八种载具（包括战车、基地车与矿车）50% 血量移速 ×0.75；原版参考实现将该倍率用于 Drive/Ship 的受损移动器（`src/sim/pathfinding/terrain_speed.rs`）。Atomic 的状态覆盖范围与原版各移动器尚未逐项验证。22 种地图树木保留可受伤的障碍物，不再因任意伤害自动燃烧。四组 `HTNK`、`NACNST`、`GAWEAP`、`NAWEAP` 烟雾点粒子仅按零售偏移近似；其他对象也可能有原版烟雾，尚未逐项还原。
 - **三阶老兵晋升与 FFA 胜负结算**。受训对象按敌方资产标准造价累计 `CombatXP`，自身成本的 3 倍与 6 倍为晋级线。允许跨级，GI 部署与收起继承经验。友军、树木与中立装饰不给分。可训练的碾压者按接触结算一次，塔、工程师及超时空矿车不挂晋升。`NeutralHouse` 以外持有 `MatchAsset` 的参战方通过 `LivingHouses` 统计，支持基地车或起始单位开局，在仅余一家时触发 `Victory`。
-- **并队列、集结点与科技排序**：建筑页区分 `BuildingQueue` 与 `DefenseQueue` 并行建造；兵营/战车厂配置默认集结点偏移与 `Eff_MoveTo(Child,RallyPoint)` 出厂；27 个生产按钮（`production.ini` 中 25 个及防御规则中 2 个）配置 `SortWeight` 分层排序；HE 的 InfDeath=2 使用对应步兵 Die2（起始帧 149、15 帧，节拍近似）；AP/FlakTWH 的 InfDeath=3 和 Electric/PrismWarhead 的 InfDeath=5 暂回退默认帧。
+- **并队列、集结点与科技排序**：建筑页区分 `BuildingQueue` 与 `DefenseQueue` 并行建造；兵营/战车厂配置默认集结点偏移与 `Eff_MoveTo(Child,RallyPoint)` 出厂；27 个生产按钮（`production.ini` 中 25 个及防御规则中 2 个）配置 `SortWeight` 分层排序。
 
 ## 武器与弹头
 
@@ -159,8 +178,8 @@
 - 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。27 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（静态展示，外交操作尚未接入）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分双方 EVA 完成语音、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
 - 局内参考核对：`vera-mod-base/src/app/input/gadget_input.rs` → `src/app/input/dispatch/sidebar.rs` 中外交按钮请求外交界面；`src/sim/combat/projectile_delivery.rs` → `src/app/match_runtime/sim_tick.rs` 创建导弹线性拖尾；`src/sim/particles/spawn.rs` 按对象和受损状态维护烟雾；`src/app/match_runtime/eva_producers.rs` → `src/app/match_runtime/sound_dispatch.rs` 派发 EVA。只读核查零售规则和美术数据确认 `DRAGON` 拖尾色及步兵 Die2 帧，自动化覆盖双方画布配置、命中、表现配置与正版素材解码，不等同真人操作或音频设备播放验收。
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
-- 基地车重造由战车厂完成，原版还要求对应维修厂。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用基础武装。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
-- 两种基地车部署播放有零售来源的建造厂展开。其他建筑落地使用已绑定的建筑主体及附层，方向性机枪动画、建筑展开和体素碎片的完整表现仍有差异。双方工程师共用原版盟军工程师语音；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
+- 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站尚未接毁灭爆炸。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用基础武装。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
+- [M6-6c 实战绑定、夹具和验收范围](skirmish-pack-visual-audit.md#m66c)单列记录。[M6-6d 离屏核对](skirmish-pack-visual-audit.md#m66d)覆盖四组八向机枪、单图火光、双发偏移、碎片落地与死亡动画。[实战对象接线表](skirmish-pack-visual-audit.md#live-bindings)列出按弹头选取的瞄准点动画、`TIRE`、电厂专用爆炸、战机语音和矿厂储量档位的边界。三种工程师共享服务预设，招募和语音按国家区分；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
 - 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
 
 ### `vera20k` 侧栏调用链复核
@@ -173,3 +192,11 @@
 - 生产槽按可用窗口高度排满整行。整数缩放下，`640 × 480`、`1160 × 620` 和 `1920 × 1080` 分别可见 `4`、`7` 和 `16` 行。空生产页签保持原位并禁用；当项目出现或仍关联订单、待放蓝图时可切换进入。 [窗口布局源码](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/mod.rs) · [生产页签来源](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
 - 根据 `src/ui/sidebar/layout_spec.rs` 与 `src/app/presentation/sidebar_build.rs` 核对右栏的 168 逻辑像素宽度及生产槽后的页脚顺序。Atomic 两个阵营的右栏在整数 1 倍时均占 168 屏幕像素，底栏连接到右栏外缘。资金和电力直接读取本地玩家计数器，放置与选目标提示显示在战术区左下。页脚左按钮翻到后续行，右按钮返回前序行，当前方向没有可滚动行时显示禁用并拒绝输入。 [右栏尺寸](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/layout_spec.rs) · [页脚绘制与按钮状态](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L234)
 - 同图截图核对采用零售 `(2) The Alamo`、苏军俄罗斯、`1160 × 620` 和逻辑第 90 帧，分别采集基地车部署后命令栏的展开与收起画面。Atomic 离屏图使用观察者的迷雾。两套程序的启动条件、镜头和局内状态各有差异，像素统计使用固定的 HUD 区域。 [零售截图测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_capture.rs)
+
+### M8 瞄准、协作、步兵与视野
+
+GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复用 `YRCrawl`。恐惧不足 100 时受击置 100，否则按剩余生命分档追加 12、25 或 50，上限 300。移动时仍每帧减 1，至少 50 且导航空闲时开始卧倒，低于 50 起身。匍匐移速系数 0.666667。部署 GI 不挂此组合。`ProneDamage` 显式覆盖 18 项，其余沿用 100%。`C` 发出欢呼信号，最短间隔 300 帧，动作逐个核对 `Cheer`，本方一次播放 `ucheer`。
+
+瞄准轴共用实际 `ROT` 和可配置开火容差。西向静止目标的实战夹具中，灰熊在第 24、84 帧各发射一次。冷却期间保持对有效目标的瞄准，失去目标后才允许回正。两塔均在 28 帧蓄能成功后结算，光棱基础值 120，最多 8 个唯一来源各增加 180，支援冷却 45 帧。[支援连线](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)持续 15 帧，接收点高度为 420 leptons。磁暴正常供电时 1 人强化，缺电时 2 人维持基础输出、3 人强化。实战以 1.5 格方形按实际子格位置判定充能范围。见[D 批次核对记录](m8-acceptance.md#m8-d)。
+
+实体目标的受害方在射手中心尚不可见时获得 3 格、1 帧临时视野，保留探索。纯地格不指定受害方。`AWP`、`Virusgun`、`MirageGun` 的 `RevealOnFire=no` 在当前包由使用这些武器的三个模板声明。此选择不赋予隐形，也不替代授权探测。见[战斗手册](../manual/04-combat-and-status.md)。

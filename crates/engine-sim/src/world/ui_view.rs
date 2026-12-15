@@ -451,7 +451,7 @@ impl Sim {
                 ValueInput::Counter(a, _) => actor(a),
                 ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|expr| {
                     expr.ops.iter().all(|op| match *op {
-                        ValueOp::Hp(a) | ValueOp::MaxHp(a) => entity(a),
+                        ValueOp::Contributors(a) | ValueOp::Hp(a) | ValueOp::MaxHp(a) => entity(a),
                         ValueOp::Side(a) | ValueOp::Counter(a, _) => actor(a),
                         ValueOp::Distance(a, b) => entity(a) && entity(b),
                         _ => true,
@@ -464,7 +464,7 @@ impl Sim {
                 true
             }
             Condition::HasTag { actor: a, .. } => actor(a),
-            Condition::EntityAlive(a) => entity(a),
+            Condition::NavigationIdle(a) | Condition::EntityAlive(a) => entity(a),
             Condition::HasStatus(a, status) => {
                 entity(a) && rules.statuses.get(status.0 as usize).is_some()
             }

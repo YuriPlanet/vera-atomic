@@ -34,8 +34,16 @@ impl Sim {
         self.weapons.cursor = cursor;
         self.weapons.diagnostics = diagnostics;
         crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::WeaponCommit, stats);
-        for (shooter, target) in observations.drain(..) {
-            self.combat_move_observe(shooter, target);
+        for observation in observations.drain(..) {
+            match observation {
+                WeaponObservation::Threat(shooter, target) => {
+                    self.combat_move_observe(shooter, target)
+                }
+                WeaponObservation::Track(trigger) => {
+                    self.follow_aim(trigger);
+                }
+                WeaponObservation::Release(shooter) => self.release_aim(shooter),
+            }
         }
         self.weapons.observations = observations;
         for shooter in expired_orders.drain(..) {
@@ -123,7 +131,6 @@ impl Sim {
                 depth: 0,
                 sequence_parent: None,
             };
-            let ability = &self.rules.abilities[shot.ability.0 as usize];
             if recheck_shooter != Some(shot.source) {
                 recheck_shooter = Some(shot.source);
                 recheck_remaining = PER_SHOOTER;
@@ -143,6 +150,11 @@ impl Sim {
             if !mounted {
                 continue;
             }
+            if !self.steer_axis(shot.source, source_pose.position, aim.position) {
+                finished_shooter = Some(shot.source);
+                continue;
+            }
+            let ability = &self.rules.abilities[shot.ability.0 as usize];
             let readiness = self.ability_in_flight_bounded(shot.source, shot.ability, &mut work);
             let immediate = match readiness {
                 Ok(false) => self.weapon_is_immediate(shot.source, shot.ability),
@@ -176,12 +188,7 @@ impl Sim {
                 }
             };
             if !immediate {
-                let trigger = crate::operation_store::WeaponTrigger {
-                    shooter: shot.source,
-                    target: shot.target,
-                    target_owner: shot.target_owner,
-                    automatic: shot.automatic,
-                };
+                let trigger = shot.trigger();
                 let valid = self
                     .validate_mounted_weapon_trigger(
                         trigger,

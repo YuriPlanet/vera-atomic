@@ -42,7 +42,8 @@ impl Sim {
             .ok_or(UiObservationError::InvalidReference)?;
         let mut available = capacity
             .saturating_sub(used)
-            .min(self.production_global_slots());
+            .min(self.production_global_slots())
+            .min(self.product_order_capacity(observer, ability));
         if let Some(cost) = candidate.cost
             && cost.amount > 0
         {

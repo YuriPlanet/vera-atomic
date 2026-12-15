@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Client-only projection of one HVA frame-zero section onto the ground.
+//! Client-only projection of one sampled HVA section onto the ground.
 use super::{
     Canvas, DECODE_LIMITS, HEADING, MAX_COORDINATE, MAX_PIXEL_WORK, MAX_SIDE, Point, VoxelError,
     VoxelFrame, facing_index, project, section_name_matches, valid,
@@ -52,8 +52,14 @@ impl ShadowSlope {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct ShadowSection {
+    pub frame: u32,
+    pub index: u32,
+}
+
 /// Rasterize the transformed occupied voxels of one section as a darken mask.
-/// The HVA pose is always frame zero. Airborne masks use half model scale.
+/// For static previews, sample the first frame. Airborne masks use half model scale.
 pub fn rasterize_shadow(
     vxl: &VxlFile,
     hva: &HvaFile,
@@ -62,14 +68,25 @@ pub fn rasterize_shadow(
     slope: ShadowSlope,
     airborne: bool,
 ) -> Result<VoxelFrame, VoxelError> {
-    rasterize_shadow_with_pose(vxl, hva, shadow_index, facing, slope, airborne, None)
+    rasterize_shadow_with_pose(
+        vxl,
+        hva,
+        ShadowSection {
+            index: shadow_index,
+            frame: 0,
+        },
+        facing,
+        slope,
+        airborne,
+        None,
+    )
 }
 
 /// Project a posed ground attachment with its pivot and body-relative offset.
 pub fn rasterize_shadow_with_pose(
     vxl: &VxlFile,
     hva: &HvaFile,
-    shadow_index: u32,
+    sample: ShadowSection,
     facing: u16,
     slope: ShadowSlope,
     airborne: bool,
@@ -84,13 +101,13 @@ pub fn rasterize_shadow_with_pose(
     {
         return Err(VoxelError::SectionMismatch);
     }
-    let index = shadow_index as usize;
+    let index = sample.index as usize;
     let limb = vxl.limbs.get(index).ok_or(VoxelError::SectionMismatch)?;
     if !section_name_matches(vxl, hva, index) {
         return Err(VoxelError::SectionMismatch);
     }
     let matrix = hva
-        .get_transform(0, shadow_index)
+        .get_transform(sample.frame, sample.index)
         .ok_or(VoxelError::InvalidFrame)?;
     let scale = vxl.limbs[0].scale;
     if !valid(scale)

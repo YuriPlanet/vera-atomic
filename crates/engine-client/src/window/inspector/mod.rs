@@ -174,7 +174,13 @@ impl Inspector {
                 .take(PAGE)
                 .map(|record| describe(symbols, record)),
         );
-        append_lines(geometry, camera, "RULE INSPECTOR | F3 CLOSE", lines, false);
+        append_lines(
+            geometry,
+            camera,
+            "RULE INSPECTOR | ALT+F3 CLOSE",
+            lines,
+            false,
+        );
     }
 }
 

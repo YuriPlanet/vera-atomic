@@ -18,6 +18,8 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LocalAction {
+    Diplomacy,
+    EditKeys,
     Continue,
     TogglePause,
     ToggleFxMute,
@@ -35,6 +37,8 @@ pub(super) enum LocalAction {
 impl LocalAction {
     pub fn parse(name: &str) -> Option<Self> {
         [
+            ("Diplomacy", Self::Diplomacy),
+            ("EditKeys", Self::EditKeys),
             ("Continue", Self::Continue),
             ("TogglePause", Self::TogglePause),
             ("ToggleFxMute", Self::ToggleFxMute),
@@ -148,6 +152,9 @@ impl CanvasState {
         })
     }
 
+    pub(in crate::window) fn take_credit_step(&mut self) -> Option<bool> {
+        self.motion.step.take()
+    }
     pub fn modal(&self) -> bool {
         self.layout.as_ref().is_some_and(|layout| {
             layout.nodes.iter().any(|placed| {
@@ -356,6 +363,7 @@ impl CanvasState {
                                 && !view.suspended
                         });
                 }
+                Action::Unavailable => return false,
                 Action::SwitchPanel(panel) => return panel_available(panel, sidebar),
                 Action::ScrollSlotGrid { grid, delta } => {
                     return sidebar
@@ -555,6 +563,7 @@ impl CanvasState {
                                 }
                             })
                         }),
+                        Action::Unavailable => true,
                         Action::SwitchPanel(panel) => !panel_available(panel, sidebar),
                         Action::ScrollSlotGrid { grid, delta } => sidebar
                             .is_none_or(|sidebar| !sidebar.canvas_grid_can_scroll(*grid, *delta)),

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Stage every changed configuration before replacing a running sandbox.
+mod visual_bindings;
 use super::*;
 use crate::{
     ini,
@@ -192,18 +193,22 @@ impl ConfigFiles {
             .transpose()
     }
 
+    fn string_table(&self) -> Result<StringTable, crate::ini::IniError> {
+        StringTable::compile(
+            self.csf.clone(),
+            self.strings
+                .as_ref()
+                .map(|file| (file.name.as_str(), file.text.as_str())),
+        )
+    }
+
     pub fn sidebar(
         &self,
         rules: &Rules,
         symbols: &Symbols,
         previous: Option<&WindowSidebar>,
     ) -> Result<Option<WindowSidebar>, Box<dyn Error>> {
-        let strings = StringTable::compile(
-            self.csf.clone(),
-            self.strings
-                .as_ref()
-                .map(|file| (file.name.as_str(), file.text.as_str())),
-        )?;
+        let strings = self.string_table()?;
         Ok(self
             .sidebar
             .as_ref()
@@ -213,32 +218,6 @@ impl ConfigFiles {
                 )
             })
             .transpose()?)
-    }
-
-    #[cfg(test)]
-    pub fn visual_config(
-        &self,
-        rules: &Rules,
-        symbols: &Symbols,
-    ) -> Result<Option<VisualConfig>, crate::ini::IniError> {
-        self.visuals
-            .as_ref()
-            .map(|file| VisualConfig::compile(&file.name, &file.text, rules, symbols))
-            .transpose()
-    }
-
-    pub fn visual_config_for_theater(
-        &self,
-        rules: &Rules,
-        symbols: &Symbols,
-        theater: Option<&str>,
-    ) -> Result<Option<VisualConfig>, crate::ini::IniError> {
-        self.visuals
-            .as_ref()
-            .map(|file| {
-                VisualConfig::compile_for_theater(&file.name, &file.text, rules, symbols, theater)
-            })
-            .transpose()
     }
 
     pub fn hotkeys(&self) -> io::Result<Hotkeys> {
@@ -459,9 +438,18 @@ impl SandboxReload {
                 viewport,
             )?;
         }
-        let visuals = if reset || files.visuals != self.accepted.visuals {
-            let config =
-                files.visual_config_for_theater(host.rules(), names, self.theater.as_deref())?;
+        let visuals = if reset
+            || files.visuals != self.accepted.visuals
+            || files.sidebar != self.accepted.sidebar
+            || files.strings != self.accepted.strings
+            || files.csf != self.accepted.csf
+        {
+            let config = files.visual_config_for_theater(
+                host.rules(),
+                names,
+                self.theater.as_deref(),
+                sidebar.as_ref().or(current.sidebar),
+            )?;
             if let (Some(config), Some(plan)) = (&config, &self.retail_plan) {
                 config.validate_damage_stages(&plan.damage_stages(names)?)?;
             }
@@ -699,6 +687,7 @@ impl App {
             self.shown_title = None;
         }
         if let Some(visuals) = next.visuals {
+            self.controls.tactical = Default::default();
             self.visual_alpha = visuals
                 .config()
                 .map_or_else(Vec::new, |config| config.marker_alphas());
@@ -724,7 +713,7 @@ impl App {
         self.visuals.observe_cloak(&self.frame, &self.session.host);
         self.display_camera = None;
         if let Some(hotkeys) = next.hotkeys {
-            self.hotkeys = hotkeys;
+            self.hotkeys = hotkeys.with_user();
         }
         if let Some(audio) = next.audio {
             self.audio_player = audio_player;

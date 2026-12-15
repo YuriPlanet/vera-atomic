@@ -1,0 +1,207 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+fn test_yard(sim: &mut Sim, s: &Symbols) -> EntityId {
+    sim.step(&[spawn(s, PLAYER, "AMCV", 11, 11)]).unwrap();
+    let mcv = unit(sim, s, "AMCV");
+    request(sim, s, mcv, "Deploy");
+    unit(sim, s, "GACNST")
+}
+
+fn go(sim: &mut Sim, id: EntityId, x: i32, y: i32) {
+    sim.step(&[Command::Move {
+        house: PLAYER,
+        entities: vec![id],
+        target: CellCoord { x, y },
+        append: false,
+    }])
+    .unwrap();
+    tick(sim, 25);
+}
+
+#[test]
+fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
+    let (mut sim, s) = economy(10, 20000, &[]);
+    let base = test_yard(&mut sim, &s);
+    sim.step(&[spawn(&s, PLAYER, "ROBO", 30, 30)]).unwrap();
+    let robot = unit(&sim, &s, "ROBO");
+    let start = sim.position(robot);
+    let plant = build(&mut sim, &s, base, "GAPOWR", 15, 10);
+    let control = order(&mut sim, &s, base, "BuildGAROBO", "GAROBO");
+    go(&mut sim, robot, 36, 30);
+    assert_eq!(sim.position(robot), start);
+    place(&mut sim, &s, control, 11, 15);
+    go(&mut sim, robot, 36, 30);
+    assert_ne!(sim.position(robot), start);
+    request(&mut sim, &s, plant, "SellBuilding");
+    assert_eq!(
+        sim.counter(
+            ScopeTarget::House(PLAYER),
+            s.counter("PowerSupply").unwrap()
+        ),
+        Some(0)
+    );
+    tick(&mut sim, 4);
+    let powerless = sim.position(robot);
+    go(&mut sim, robot, 40, 30);
+    assert_eq!(sim.position(robot), powerless);
+    build(&mut sim, &s, base, "GAPOWR", 15, 10);
+    go(&mut sim, robot, 41, 30);
+    assert_ne!(sim.position(robot), powerless);
+    request(&mut sim, &s, control, "SellBuilding");
+    tick(&mut sim, 4);
+    let stranded = sim.position(robot);
+    go(&mut sim, robot, 45, 30);
+    assert_eq!(sim.position(robot), stranded);
+}
+
+#[test]
+fn approach_board_unload_and_hero_limit_survive_live_orders() {
+    let (mut sim, s) = economy(10, 20000, &[]);
+    let base = test_yard(&mut sim, &s);
+    build(&mut sim, &s, base, "GAPOWR", 15, 10);
+    let barracks = build(&mut sim, &s, base, "GAPILE", 11, 15);
+    let hero = order(&mut sim, &s, barracks, "TrainTANY", "TANY");
+    tick(&mut sim, 30);
+    let balance = funds(&sim, &s);
+    request(&mut sim, &s, barracks, "TrainTANY");
+    assert_eq!(balance, funds(&sim, &s));
+    assert!(sim.production_queue(barracks).is_empty());
+    sim.step(&[spawn(&s, PLAYER, "BFRT", 18, 20)]).unwrap();
+    let vehicle = unit(&sim, &s, "BFRT");
+    request(&mut sim, &s, hero, "EmbarkCarrier");
+    sim.step(&[Command::SelectAbilityTarget {
+        house: PLAYER,
+        caster: hero,
+        cast: sim.cast_sessions(hero)[0].id,
+        target: AbilityTarget::Entity(vehicle),
+    }])
+    .unwrap();
+    tick(&mut sim, 180);
+    assert_eq!(
+        sim.container_templates(vehicle).count(),
+        1,
+        "{:?}",
+        sim.diagnostics()
+    );
+    request(&mut sim, &s, barracks, "TrainTANY");
+    assert!(sim.production_queue(barracks).is_empty());
+    request(&mut sim, &s, vehicle, "ExitCarrier");
+    tick(&mut sim, 3);
+    assert_eq!(sim.container_templates(vehicle).count(), 0);
+    assert!(sim.position(hero).is_some());
+    sim.step(&[Command::Despawn { entity: hero }]).unwrap();
+    request(&mut sim, &s, barracks, "TrainTANY");
+    assert!(!sim.production_queue(barracks).is_empty());
+}
+
+#[test]
+fn deployed_guard_and_both_defense_lines_have_real_air_interactions() {
+    for (unit_name, target) in [
+        ("GGI_Deployed", "ZEP"),
+        ("FLAKT", "JUMPJET"),
+        ("APOC", "SHAD"),
+        ("SHAD", "ZEP"),
+        ("ZEP", "AMCV"),
+        ("MGTK", "SMCV"),
+        ("TTNK", "AMCV"),
+        ("SREF", "SMCV"),
+        ("SHK", "AMCV"),
+        ("BRUTE", "AMCV"),
+        ("BRUTE", "ENGINEER"),
+        ("VIRUS", "ENGINEER"),
+        ("YTNK", "ZEP"),
+        ("YTNK", "AMCV"),
+        ("DISK", "SMCV"),
+        ("YADOG", "ENGINEER"),
+        ("YDOG", "ENGINEER"),
+    ] {
+        let (mut sim, s) = economy(10, 0, &[]);
+        sim.step(&[
+            // The first shared slot is west of center. The short contact action
+            // needs the near neighbor. Ranged actions require minimum separation.
+            spawn(
+                &s,
+                HouseId(1),
+                target,
+                if unit_name == "BRUTE" { 13 } else { 15 },
+                12,
+            ),
+        ])
+        .unwrap();
+        let victim = sim
+            .entities()
+            .find(|&e| sim.owner(e) == Some(HouseId(1)))
+            .unwrap();
+        let hp = sim.health(victim).unwrap().0;
+        sim.step(&[spawn(&s, PLAYER, unit_name, 14, 12)]).unwrap();
+        let coords = [
+            sim.position(unit(&sim, &s, unit_name)),
+            sim.position(victim),
+        ];
+        tick(&mut sim, 170);
+        assert!(
+            sim.health(victim).is_none_or(|(now, _)| now < hp),
+            "{unit_name} -> {target} {coords:?} {:?}",
+            sim.diagnostics()
+        );
+    }
+}
+
+#[test]
+fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
+    for (side, who) in [(7, "TERROR"), (5, "DTRUCK")] {
+        let mut observed = Vec::new();
+        for early in [false, true] {
+            let (mut sim, s) = economy(side, 0, &[]);
+            sim.step(&[
+                spawn(&s, PLAYER, who, 20, 20),
+                spawn(&s, HouseId(1), "AMCV", 21, 20),
+            ])
+            .unwrap();
+            let source = unit(&sim, &s, who);
+            let near = sim
+                .entities()
+                .find(|&e| sim.owner(e) == Some(HouseId(1)))
+                .unwrap();
+            tick(&mut sim, 30);
+            assert!(sim.is_alive(source), "passive trigger {who}");
+            let before = sim.health(near).unwrap().0;
+            if early {
+                sim.step(&[spawn(&s, HouseId(1), "MGTK", 16, 20)]).unwrap();
+            } else {
+                let skill = sim.context_cast(PLAYER, source, near).expect("context");
+                assert_eq!(s.ability(&format!("{who}Primary")), Some(skill));
+                sim.step(&[Command::RequestAbility {
+                    house: PLAYER,
+                    caster: source,
+                    ability: skill,
+                }])
+                .unwrap();
+                let select = Command::SelectAbilityTarget {
+                    house: PLAYER,
+                    caster: source,
+                    cast: sim.cast_sessions(source)[0].id,
+                    target: AbilityTarget::Entity(near),
+                };
+                sim.step(&[select.clone(), select]).unwrap();
+            }
+            tick(&mut sim, 195);
+            assert!(
+                !sim.is_alive(source),
+                "{who} {early} {:?}",
+                sim.diagnostics()
+            );
+            let delta = before - sim.health(near).unwrap().0;
+            assert!(
+                delta > 0,
+                "no payload {who} {early} {:?}",
+                sim.diagnostics()
+            );
+            observed.push(delta);
+        }
+        assert_eq!(observed[0], observed[1], "double payload {who}");
+    }
+}

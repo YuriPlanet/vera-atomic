@@ -46,7 +46,12 @@ struct Snapshot {
     hidden_health: Option<(i64, i64)>,
 }
 
-fn run(workers: usize, fog: bool, trace: bool) -> (Vec<Snapshot>, Vec<(u64, u64, u64)>) {
+fn run(
+    workers: usize,
+    fog: bool,
+    trace: bool,
+    track: bool,
+) -> (Vec<Snapshot>, Vec<(u64, u64, u64)>) {
     let rules = format!(
         "[FogOfWar]\nEnabled={}\nShareAllianceVision=no\n\
 [Tag:Hidden]\n[Tag:Detector]\n\
@@ -59,6 +64,16 @@ fn run(workers: usize, fog: bool, trace: bool) -> (Vec<Snapshot>, Vec<(u64, u64,
 TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
         if fog { "yes" } else { "no" }
     );
+    let rules = if track {
+        rules
+            .replace(
+                "Abilities=Fire",
+                "Abilities=Fire\nAim.TurnRate=8\nAim.ReturnRate=4",
+            )
+            .replace("Cooldown=1", "Cooldown=5")
+    } else {
+        rules
+    };
     let compiled = compile_ini("targeting-parity.ini", &rules).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
@@ -113,6 +128,15 @@ TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
     SIGHT_CALLS.with(|count| count.set(0));
     sim.step_observed(&commands, &mut observer).unwrap();
     let ids: Vec<_> = sim.entities().collect();
+    if track {
+        assert!(
+            sim.entities
+                .aim_axes
+                .values
+                .iter()
+                .any(|axis| axis.tracking.is_some())
+        );
+    }
     let detected = ids[SHOOTERS + 1];
     let hidden = ids[SHOOTERS + 2];
     let fogged = *ids.last().unwrap();
@@ -167,10 +191,10 @@ TriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,1)\n",
 #[test]
 fn capped_target_scans_roll_over_and_match_across_worker_counts() {
     for fog in [false, true] {
-        let (reference, serial_metrics) = run(1, fog, false);
+        let (reference, serial_metrics) = run(1, fog, false, false);
         assert!(serial_metrics.iter().all(|&metrics| metrics == (0, 0, 0)));
         for workers in [4, 8] {
-            let (parallel, metrics) = run(workers, fog, false);
+            let (parallel, metrics) = run(workers, fog, false, false);
             assert_eq!(parallel, reference, "workers={workers}, fog={fog}");
             assert!(
                 metrics.iter().any(|&(batches, shooters, peak)| batches > 0
@@ -179,7 +203,7 @@ fn capped_target_scans_roll_over_and_match_across_worker_counts() {
                 "must execute real parallel selection for workers={workers}"
             );
         }
-        let (traced, trace_metrics) = run(8, fog, true);
+        let (traced, trace_metrics) = run(8, fog, true, false);
         assert_eq!(traced, reference, "trace must retain serial semantics");
         assert!(
             trace_metrics.iter().all(|&metrics| metrics == (0, 0, 0)),
@@ -234,4 +258,20 @@ fn capped_target_scans_roll_over_and_match_across_worker_counts() {
             1_000_000
         );
     }
+}
+
+#[test]
+fn cooling_axes_spend_the_same_bounded_selection_work_across_workers() {
+    let (reference, _) = run(1, true, false, true);
+    assert!(
+        reference
+            .iter()
+            .all(|row| row.work - row.recheck <= PER_FRAME as u64)
+    );
+    for workers in [4, 8] {
+        let (observed, metrics) = run(workers, true, false, true);
+        assert_eq!(reference, observed);
+        assert!(metrics.iter().any(|&(_, _, peak)| peak == workers as u64));
+    }
+    assert_eq!(run(8, true, true, true).0, reference);
 }

@@ -11,6 +11,7 @@ enum Debit {
 }
 
 struct ProjectedCounter {
+    attributable: bool,
     key: CounterKey,
     before: i64,
     value: i64,
@@ -74,6 +75,7 @@ impl Sim {
                     .or_else(|| self.counter_slot(key.0, key.1))
                     .expect("validated transfer counter target");
                 ProjectedCounter {
+                    attributable: true,
                     key,
                     before,
                     value: before,
@@ -105,6 +107,7 @@ impl Sim {
                 unreachable!()
             };
             let at = index(&ledger, (write.target, id));
+            ledger[at].attributable = false;
             ledger[at].value = counter.amount as i64;
         }
         transfers.sort_unstable_by_key(|write| {
@@ -155,6 +158,13 @@ impl Sim {
                     .map(|i| ledger[i].value)
                     .or_else(|| self.damage.stage_counter(target, id))
             });
+            let origin = ledger[to].origin;
+            ledger[to].attributable &= origin.rule == write.rule
+                && origin.event.subject == write.event.subject
+                && matches!(write.op, Write::Transfer(..));
+            if let Debit::Counter(i) = from {
+                ledger[i].attributable = false;
+            }
             let free = i128::from(self.rules.counters()[destination.0 as usize].max)
                 - i128::from(ledger[to].value);
             let amount = available
@@ -220,6 +230,7 @@ impl Sim {
                 op: Write::Counter(
                     entry.key.1,
                     CounterWrite {
+                        attributable: entry.attributable,
                         amount: i128::from(entry.value),
                         set: None,
                     },

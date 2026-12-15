@@ -1,0 +1,157 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+fn place_lab(host: &mut crate::session::SessionHost, name: &str) {
+    use engine_map::CellCoord;
+    use engine_sim::{AbilityTarget, Command, HouseId, Position};
+    let house = HouseId(0);
+    let template = host.symbols().template(name).unwrap();
+    host.step(&[Command::Spawn {
+        house,
+        template,
+        position: Position {
+            x: engine_math::SimFixed::from_bits(1 << 31),
+            y: engine_math::SimFixed::from_bits(1 << 31),
+        },
+    }])
+    .unwrap();
+    let caster = host
+        .sim()
+        .entities()
+        .find(|&id| host.sim().template(id) == Some(template))
+        .unwrap();
+    host.step(&[Command::RequestAbility {
+        house,
+        caster,
+        ability: host.symbols().ability("PlaceBuilding").unwrap(),
+    }])
+    .unwrap();
+    let cast = host.sim().cast_sessions(caster)[0].id;
+    host.step(&[Command::SelectAbilityTarget {
+        house,
+        caster,
+        cast,
+        target: AbilityTarget::Cell(CellCoord { x: 5, y: 10 }),
+    }])
+    .unwrap();
+}
+
+#[test]
+fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
+    use engine_sim::{Command, HouseId, ScopeTarget};
+    for (building, yard, side, train, hatch) in [
+        ("GAWEAP", "GACNST", 0, "TrainGTNK", false),
+        ("GAWEAP", "GACNST", 0, "TrainSHAD", true),
+        ("NAWEAP", "NACNST", 5, "TrainHTNK", false),
+        ("NAWEAP", "NACNST", 5, "TrainZEP", true),
+        ("YAWEAP", "YACNST", 9, "TrainLTNK", false),
+        ("YAWEAP", "YACNST", 9, "TrainDISK", true),
+    ] {
+        let (mut host, config, factory) = placed_building(building, yard, side);
+        let house = HouseId(0);
+        if hatch && side != 0 {
+            place_lab(&mut host, if side == 5 { "NATECH" } else { "YATECH" });
+        }
+        let credit = |name: &str| Command::AddCounter {
+            target: ScopeTarget::House(house),
+            counter: host.symbols().counter(name).unwrap(),
+            delta: 10000,
+        };
+        host.step(&[credit("Money"), credit("PowerSupply")])
+            .unwrap();
+        let ability = host.symbols().ability(train).unwrap();
+        let def = &host.rules().abilities[ability.0 as usize];
+        let product = def.produce_entity.unwrap();
+        let cost = def.payment.unwrap().cost;
+        let balance = |host: &crate::session::SessionHost| {
+            host.sim()
+                .counter(ScopeTarget::House(house), cost.counter)
+                .unwrap()
+        };
+        let paid = balance(&host) - cost.amount;
+        host.step(&[Command::RequestAbility {
+            house,
+            caster: factory,
+            ability,
+        }])
+        .unwrap();
+        let charged = host.sim().production_queue(factory)[0].due_frame.unwrap();
+        let mut slots = Slots::default();
+        let mut ticks = Vec::new();
+        let mut born = None;
+        for _ in 0..1500 {
+            host.step(&[]).unwrap();
+            let frame = host.snapshot();
+            let producer = frame
+                .entities
+                .iter()
+                .find(|x| x.template_id == host.symbols().template(building).unwrap().0)
+                .unwrap();
+            slots.begin();
+            slots.observe_cues(Some(&config), &frame, &frame.transient_fx.cues);
+            slots.index_deliveries(Some(&host), &frame, Some(&config));
+            for cue in &frame.transient_fx.cues {
+                if let CueKind::UnitProduced { factory, .. } = cue.kind
+                    && factory == producer.handle
+                {
+                    assert_eq!(born.replace(frame.frame), None, "duplicate birth {train}");
+                }
+            }
+            if frame.frame >= charged {
+                assert_eq!(balance(&host), paid, "{train} debited after completion");
+                assert_eq!(
+                    frame
+                        .entities
+                        .iter()
+                        .filter(|e| e.template_id == product.0)
+                        .count(),
+                    usize::from(born.is_some()),
+                    "unexpected spawn {train}"
+                );
+                assert_eq!(
+                    host.sim().production_queue_is_empty(factory),
+                    born.is_some()
+                );
+            }
+            let selection = slots.select(
+                config.layers(producer.template_id),
+                producer,
+                Some(&host),
+                frame.frame,
+                None,
+                None,
+            );
+            if let Some(layer) = selection.replacement {
+                let layers = config.layers(producer.template_id);
+                assert_eq!(
+                    layers[layer].name,
+                    if hatch { "Roof" } else { "Exit" },
+                    "{train} at {}",
+                    frame.frame
+                );
+                for (index, name) in layers.iter().map(|l| l.name.as_str()).enumerate() {
+                    if ["UnderDoor", "UnderRoof"].contains(&name) {
+                        assert_eq!(
+                            selection.poses[index].is_some(),
+                            (name == "UnderRoof") == hatch
+                        );
+                    }
+                }
+                ticks.push(frame.frame);
+            }
+            slots.finish();
+            if born.is_some_and(|b| frame.frame > b + 80) {
+                break;
+            }
+        }
+        let b = born.unwrap();
+        assert_eq!(b, charged + 39, "{building}");
+        assert_eq!(
+            ticks,
+            (b - 39..b + 39 + 39).collect::<Vec<_>>(),
+            "{building}"
+        );
+    }
+}

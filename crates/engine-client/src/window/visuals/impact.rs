@@ -320,12 +320,7 @@ impl Impacts {
             if geometry.world_effect_remaining() < 6 {
                 break;
             }
-            for (index, a) in trail
-                .samples
-                .iter()
-                .take(trail.samples.len().saturating_sub(1))
-                .enumerate()
-            {
+            for (index, newer) in trail.samples.iter().skip(1).enumerate() {
                 if geometry.world_effect_remaining() < 6 {
                     break;
                 }
@@ -347,9 +342,12 @@ impl Impacts {
                     [q[0] + n[0], q[1] + n[1]],
                 ];
                 let rgb = trail.style.color.map(|c| f32::from(c) / 255.0);
-                let alpha = (1.0
-                    - now.saturating_sub(a.frame) as f32 / f32::from(trail.style.ticks))
-                .clamp(0.0, 1.0);
+                // Fade the segment with its newer endpoint, including the first
+                // decrement on admission. A 16-tick trail starts at 239/255.
+                let age = now.saturating_sub(newer.frame);
+                let steps = age.saturating_add(1).min(u64::from(trail.style.ticks));
+                let loss = steps * 256 / u64::from(trail.style.ticks);
+                let alpha = 255u64.saturating_sub(loss) as f32 / 255.;
                 let depths = [geometry.depth_at(from), geometry.depth_at(to)];
                 let indices = [0, 1, 2, 0, 2, 3];
                 let vertices = indices.map(|i| Vertex {

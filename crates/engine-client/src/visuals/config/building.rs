@@ -96,14 +96,19 @@ pub(crate) struct LayerState {
     pub priority: i32,
     pub replace_body: bool,
     pub replaces: Option<TemplateId>,
-    pub on_blueprint_placed: bool,
+    pub event: Option<Placement>,
+    pub exit_ability: Option<u32>,
     pub tag: Option<TagId>,
     pub not_tag: Option<TagId>,
     pub health_at_most: Option<u8>,
     pub health_above: Option<u8>,
     pub owner_compare: Option<(CounterId, CounterId, bool)>,
+    pub allies_only: bool,
+    pub variant: Option<[u8; 3]>,
+    pub cycles: Option<[u16; 6]>,
+    pub charging: Option<engine_schema::AbilityId>,
     pub producing: Option<bool>,
-    pub unloading: Option<bool>,
+    pub unloading: Option<ExitFilter>,
     pub servicing: Option<bool>,
     pub ticks_by_rate: Option<[u16; 6]>,
     pub delivery: Option<bool>,
@@ -111,6 +116,27 @@ pub(crate) struct LayerState {
     pub pause_compare: Option<(CounterId, CounterId, bool)>,
     pub sync_body: bool,
     pub playback: Playback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ExitFilter {
+    Closed,
+    Open,
+    Product { tag: TagId, required: bool },
+}
+
+#[cfg(feature = "window")]
+impl ExitFilter {
+    pub(crate) fn matches(self, product: Option<u32>, rules: Option<&Rules>) -> bool {
+        match self {
+            Self::Closed => product.is_none(),
+            Self::Open => product.is_some(),
+            Self::Product { tag, required } => rules
+                .zip(product)
+                .and_then(|(r, id)| r.templates().get(id as usize))
+                .is_some_and(|unit| unit.tags.contains(&tag) == required),
+        }
+    }
 }
 
 pub(super) fn validate_replacement(
@@ -333,6 +359,8 @@ pub(super) fn compile(
     };
     let tag = tag_field("When.Tag")?;
     let not_tag = tag_field("When.NotTag")?;
+    let exit_tag = tag_field("When.ExitTag")?;
+    let not_exit_tag = tag_field("When.NotExitTag")?;
     if tag.is_some() && tag == not_tag {
         return Err(diagnostic(
             source,
@@ -402,15 +430,16 @@ pub(super) fn compile(
                 .ok_or_else(|| diagnostic(source, section, at, "unknown When.Replaces template"))
         })
         .transpose()?;
-    let on_blueprint_placed = match fields.remove("When.Event") {
-        None => false,
-        Some((_, value)) if value == "BlueprintPlaced" => true,
+    let event = match fields.remove("When.Event") {
+        None => None,
+        Some((_, value)) if value == "BlueprintPlaced" => Some(Placement::Blueprint),
+        Some((_, value)) if value == "ProductPlaced" => Some(Placement::Producer),
         Some((at, _)) => {
             return Err(diagnostic(
                 source,
                 section,
                 at,
-                "When.Event must be BlueprintPlaced",
+                "When.Event must be BlueprintPlaced or ProductPlaced",
             ));
         }
     };
@@ -429,7 +458,7 @@ pub(super) fn compile(
             ));
         }
     };
-    if replaces.is_some() && on_blueprint_placed {
+    if replaces.is_some() && event.is_some() {
         return Err(diagnostic(
             source,
             section,
@@ -437,7 +466,7 @@ pub(super) fn compile(
             "When.Event and When.Replaces are mutually exclusive",
         ));
     }
-    if (playback == Playback::OnceThenHide) != (replaces.is_some() || on_blueprint_placed) {
+    if (playback == Playback::OnceThenHide) != (replaces.is_some() || event.is_some()) {
         return Err(diagnostic(
             source,
             section,
@@ -460,8 +489,70 @@ pub(super) fn compile(
             }
         })
     };
+    let exit_ability = fields
+        .remove("ReverseOnAbility")
+        .map(|(at, name)| {
+            if !replace_body
+                || playback != Playback::OnceThenHide
+                || fields.contains_key("Idle.TicksByRate")
+            {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    "ReverseOnAbility requires a fixed-rate OnceThenHide body replacement",
+                ));
+            }
+            symbols
+                .ability(&name)
+                .map(|id| id.0)
+                .ok_or_else(|| diagnostic(source, section, at, "unknown removal ability"))
+        })
+        .transpose()?;
+    let charging = fields
+        .remove("When.Charging")
+        .map(|(at, name)| {
+            let id = symbols
+                .ability(&name)
+                .ok_or_else(|| diagnostic(source, section, at, "unknown charging ability"))?;
+            let ability = &rules.abilities[id.0 as usize];
+            if ability.queue_manager.is_some()
+                || ability.charge_time.unwrap_or(0) <= 0
+                || playback != Playback::Once
+                || pause_tag.is_some()
+                || pause_compare.is_some()
+                || fields.contains_key("Idle.TicksByRate")
+            {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    "When.Charging requires a direct charged ability and fixed-tick Playback=Once",
+                ));
+            }
+            Ok(id)
+        })
+        .transpose()?;
     let producing = flag(fields, "When.Producing")?;
-    let unloading = flag(fields, "When.Unloading")?;
+    let unloading = match (flag(fields, "When.Unloading")?, exit_tag, not_exit_tag) {
+        (None, None, None) => None,
+        (Some(false), None, None) => Some(ExitFilter::Closed),
+        (Some(true), None, None) => Some(ExitFilter::Open),
+        (Some(true), Some(tag), None) | (Some(true), None, Some(tag)) => {
+            Some(ExitFilter::Product {
+                tag,
+                required: exit_tag.is_some(),
+            })
+        }
+        _ => {
+            return Err(diagnostic(
+                source,
+                section,
+                line,
+                "When.ExitTag or When.NotExitTag requires When.Unloading=yes and cannot be combined",
+            ));
+        }
+    };
     let delivery = match fields.remove("When.Delivery") {
         None => None,
         Some((_, v)) if v == "Docked" => Some(true),
@@ -475,38 +566,80 @@ pub(super) fn compile(
             ));
         }
     };
+    let cycles = fields
+        .remove("Idle.CycleByRate")
+        .map(|(at, text)| {
+            let err = || {
+                diagnostic(
+                    source,
+                    section,
+                    at,
+                    "expected six cycle durations >=2 for a looping layer",
+                )
+            };
+            let values: [u16; 6] = text
+                .split(',')
+                .map(|s| s.trim().parse())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| err())?
+                .try_into()
+                .map_err(|_| err())?;
+            if values.iter().any(|&v| v < 2)
+                || playback != Playback::Loop
+                || fields.contains_key("Idle.TicksByRate")
+                || pause_tag.is_some()
+                || pause_compare.is_some()
+            {
+                return Err(err());
+            }
+            Ok(values)
+        })
+        .transpose()?;
+    let variant = fields
+        .remove("When.Variant")
+        .map(|(at, text)| {
+            let err = || {
+                diagnostic(
+                    source,
+                    section,
+                    at,
+                    "invalid layer variant index,count,phase",
+                )
+            };
+            let parts: [u8; 3] = text
+                .split(',')
+                .map(|s| s.trim().parse())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| err())?
+                .try_into()
+                .map_err(|_| err())?;
+            if parts[0] >= parts[1] {
+                return Err(err());
+            }
+            Ok(parts)
+        })
+        .transpose()?;
     Ok(LayerState {
+        allies_only: flag(fields, "When.Allied")?.unwrap_or(false),
+        variant,
+        cycles,
+        charging,
         producing,
         unloading,
         servicing: flag(fields, "When.Servicing")?,
-        ticks_by_rate: fields
-            .remove("Idle.TicksByRate")
-            .map(|(at, text)| {
-                let invalid = || {
-                    diagnostic(
-                        source,
-                        section,
-                        at,
-                        "Idle.TicksByRate requires six positive frame delays",
-                    )
-                };
-                let values = text
-                    .split(',')
-                    .map(|v| v.trim().parse::<u16>())
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| invalid())?;
-                if values.contains(&0) {
-                    return Err(invalid());
-                }
-                values.try_into().map_err(|_| invalid())
-            })
-            .transpose()?,
+        ticks_by_rate: super::animations::frame_delays(
+            fields,
+            source,
+            section,
+            "Idle.TicksByRate",
+        )?,
         delivery,
         slot,
         priority,
         replace_body,
         replaces,
-        on_blueprint_placed,
+        event,
+        exit_ability,
         tag,
         not_tag,
         health_at_most,
@@ -517,4 +650,10 @@ pub(super) fn compile(
         sync_body,
         playback,
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Placement {
+    Blueprint,
+    Producer,
 }

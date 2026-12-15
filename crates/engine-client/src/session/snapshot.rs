@@ -1,13 +1,13 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(test)]
+use engine_render_proto::fx::{Cue, CueKind};
 use engine_render_proto::{
     AimIntent, AimTarget, Entity, EntityMeter, Gauge, Handle, Layer, MeterError, RenderFramePacket,
     ResourceCell,
-    fx::{Cue, CueKind},
 };
 use engine_sim::{HouseId, UiObservationError};
-use std::collections::{BTreeMap, BTreeSet};
 
 use super::SessionHost;
 use crate::presentation::{AudioRule, audio_triggers};
@@ -56,64 +56,7 @@ impl SessionHost {
             frame.radar_enabled = false;
             return;
         }
-        self.snapshot_observed_into(&[], 65_536, Some(observer), frame);
-        if let Some(view) = &frame.fog {
-            let previous = previous.filter(|previous| {
-                previous.observer == Some(observer.0)
-                    && previous.frame.checked_add(1) == Some(frame.frame)
-            });
-            let allow_old = |entity: &Entity| {
-                self.rules
-                    .templates()
-                    .get(entity.template_id as usize)
-                    .is_some_and(|def| def.visibility_hidden_tag.is_none())
-            };
-            fog::retain_cues(
-                &mut frame.transient_fx.cues,
-                &frame.entities,
-                previous,
-                view,
-                allow_old,
-            );
-            frame.transient_fx.dropped = 0;
-            for (sequence, cue) in frame.transient_fx.cues.iter_mut().enumerate() {
-                cue.sequence = sequence as u32;
-            }
-            frame.transient_fx.audio_triggers.clear();
-        } else if !frame.transient_fx.cues.is_empty()
-            && (frame
-                .transient_fx
-                .cues
-                .iter()
-                .any(|cue| matches!(cue.kind, CueKind::EntityTransformed { .. }))
-                || self
-                    .rules
-                    .templates()
-                    .iter()
-                    .any(|def| def.visibility_hidden_tag.is_some()))
-        {
-            let previous = previous.filter(|old| {
-                old.observer == Some(observer.0) && old.frame.checked_add(1) == Some(frame.frame)
-            });
-            let allow_old = |entity: &Entity| {
-                self.rules
-                    .templates()
-                    .get(entity.template_id as usize)
-                    .is_some_and(|def| def.visibility_hidden_tag.is_none())
-            };
-            let transforms_only = !self
-                .rules
-                .templates()
-                .iter()
-                .any(|def| def.visibility_hidden_tag.is_some());
-            retain_observed_cues(
-                &mut frame.transient_fx.cues,
-                &frame.entities,
-                previous,
-                transforms_only,
-                allow_old,
-            );
-        }
+        self.snapshot_observed_into(&[], 65_536, Some((observer, previous)), frame);
     }
 
     pub(super) fn snapshot_with_budget(
@@ -130,9 +73,10 @@ impl SessionHost {
         &self,
         audio: &[AudioRule],
         mut meter_budget: usize,
-        observer: Option<HouseId>,
+        pov: Option<(HouseId, Option<&RenderFramePacket>)>,
         frame: &mut RenderFramePacket,
     ) {
+        let observer = pov.map(|(observer, _)| observer);
         let mut entities = std::mem::take(&mut frame.entities);
         let mut meters = std::mem::take(&mut frame.meters);
         let mut meter_errors = std::mem::take(&mut frame.meter_errors);
@@ -205,7 +149,11 @@ impl SessionHost {
                 return;
             }
             let handle = Handle(view.entity.to_wire());
-            if let Some(target) = view.aim_target() {
+            // Visible orientation is physical. An outstanding order is private,
+            // including when both endpoints are lit by an allied observer.
+            if observer.is_none_or(|house| house == view.owner)
+                && let Some(target) = view.aim_target()
+            {
                 let target = match target {
                     engine_sim::RenderAimTarget::Entity(id) => {
                         AimTarget::Entity(Handle(id.to_wire()))
@@ -234,7 +182,7 @@ impl SessionHost {
                 health: view
                     .health
                     .map(|(current, maximum)| Gauge { current, maximum }),
-                turret_facing: None,
+                turret_facing: view.aim_facing,
                 teleport_seq: view.teleport_seq,
             });
             if meter_budget_exhausted {
@@ -265,18 +213,27 @@ impl SessionHost {
             }
         });
         let mut transient_fx = self.presentation_frame();
-        if observer.is_some() {
-            retain_observed_aims(&mut aim_intents, &entities);
-            if let Some(fog) = &fog {
-                aim_intents.retain(|intent| match intent.target {
-                    AimTarget::Cell { x, y } => {
-                        fog.get(x, y) == engine_render_proto::fog::FogCell::Visible
-                    }
-                    AimTarget::Entity(_) => true,
-                });
-            }
-        }
-        if observer.is_none() {
+        if let Some((house, previous)) = pov {
+            let previous = previous.filter(|old| {
+                old.observer == Some(house.0) && old.frame.checked_add(1) == Some(self.sim.frame())
+            });
+            fog::retain_feedback(
+                &mut transient_fx.cues,
+                &mut aim_intents,
+                &entities,
+                previous,
+                fog.as_ref(),
+                |template| {
+                    self.rules
+                        .templates()
+                        .get(template as usize)
+                        .is_some_and(|def| def.visibility_hidden_tag.is_none())
+                },
+            );
+            // Neither event counts nor a precomputed sound may disclose a redaction.
+            transient_fx.dropped = 0;
+            transient_fx.audio_triggers.clear();
+        } else {
             transient_fx.audio_triggers = audio_triggers(&transient_fx.cues, audio);
         }
         *frame = RenderFramePacket {
@@ -308,112 +265,6 @@ fn clear_packet(frame: &mut RenderFramePacket) {
         meter_errors,
         ..Default::default()
     };
-}
-
-fn retain_observed_aims(aims: &mut Vec<AimIntent>, entities: &[Entity]) {
-    if aims.is_empty() {
-        return;
-    }
-    let visible: BTreeSet<_> = entities.iter().map(|entity| entity.handle).collect();
-    aims.retain(|intent| {
-        visible.contains(&intent.source)
-            && match intent.target {
-                AimTarget::Entity(target) => visible.contains(&target),
-                AimTarget::Cell { .. } => true,
-            }
-    });
-}
-
-fn retain_observed_cues(
-    cues: &mut Vec<Cue>,
-    entities: &[Entity],
-    previous: Option<&RenderFramePacket>,
-    transforms_only: bool,
-    allow_old: impl Fn(&Entity) -> bool,
-) {
-    let visible: BTreeMap<_, _> = entities
-        .iter()
-        .map(|entity| (entity.handle, entity))
-        .collect();
-    let previous_handles: BTreeMap<_, _> = previous
-        .into_iter()
-        .flat_map(|frame| &frame.entities)
-        .map(|entity| (entity.handle, entity))
-        .collect();
-    let launched: BTreeSet<_> = cues
-        .iter()
-        .filter_map(|cue| match cue.kind {
-            CueKind::ProjectileLaunched {
-                projectile, source, ..
-            } if visible.contains_key(&source) => Some(projectile),
-            _ => None,
-        })
-        .collect();
-    let destroyed: BTreeSet<_> = cues
-        .iter()
-        .filter_map(|cue| match cue.kind {
-            CueKind::EntityDestroyed { entity, .. } if previous_handles.contains_key(&entity) => {
-                Some(entity)
-            }
-            _ => None,
-        })
-        .collect();
-    cues.retain(|cue| {
-        if transforms_only && !matches!(cue.kind, CueKind::EntityTransformed { .. }) {
-            return true;
-        }
-        match cue.kind {
-            CueKind::WeaponFired { source, .. } | CueKind::ProjectileLaunched { source, .. } => {
-                visible.contains_key(&source)
-            }
-            CueKind::ProjectileArrived {
-                projectile, target, ..
-            } => {
-                previous_handles.contains_key(&projectile)
-                    || launched.contains(&projectile)
-                    || target.is_some_and(|target| {
-                        visible.contains_key(&target) || destroyed.contains(&target)
-                    })
-            }
-            CueKind::EntityDestroyed { entity, .. } => {
-                destroyed.contains(&entity) || visible.contains_key(&entity)
-            }
-            CueKind::DamageApplied { entity, .. } => {
-                visible.contains_key(&entity) || destroyed.contains(&entity)
-            }
-            CueKind::UnitProduced { entity, .. } | CueKind::BlueprintPlaced { entity, .. } => {
-                visible.contains_key(&entity)
-            }
-            CueKind::EntityTransformed {
-                old_entity,
-                old_template,
-                new_entity,
-                new_template,
-                ..
-            } => {
-                visible
-                    .get(&new_entity)
-                    .is_some_and(|entity| entity.template_id == new_template)
-                    && old_entity
-                        .and_then(|id| previous_handles.get(&id))
-                        .is_some_and(|entity| {
-                            entity.template_id == old_template && allow_old(entity)
-                        })
-            }
-        }
-    });
-    for (sequence, cue) in cues.iter_mut().enumerate() {
-        cue.sequence = sequence as u32;
-        if let CueKind::EntityTransformed {
-            old_entity,
-            old_pose,
-            ..
-        } = &mut cue.kind
-        {
-            *old_entity = None;
-            *old_pose = None;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -464,13 +315,20 @@ mod tests {
             },
         };
         let mut cues = vec![transform];
-        retain_observed_cues(&mut cues, &[target], Some(&previous), true, |_| false);
+        fog::retain_feedback(
+            &mut cues,
+            &mut Vec::new(),
+            &[target],
+            Some(&previous),
+            None,
+            |_| false,
+        );
         assert!(
             cues.is_empty(),
             "target transferred to observer cannot authorize a hidden source"
         );
         let mut cues = vec![transform];
-        retain_observed_cues(&mut cues, &[target], None, true, |_| true);
+        fog::retain_feedback(&mut cues, &mut Vec::new(), &[target], None, None, |_| true);
         assert!(
             cues.is_empty(),
             "a current target cannot prove an unseen former source"
@@ -479,21 +337,32 @@ mod tests {
             frame: 2,
             sequence: 1,
             kind: CueKind::BlueprintPlaced {
+                factory: Some(old.handle),
                 entity: target.handle,
                 template: 5,
                 pose,
             },
         };
         let mut cues = vec![transform, other];
-        retain_observed_cues(&mut cues, &[target], None, true, |_| true);
+        fog::retain_feedback(&mut cues, &mut Vec::new(), &[target], None, None, |_| true);
         assert_eq!(cues.len(), 1);
         assert_eq!(
             cues[0].sequence, 0,
             "filtered frames must remain valid for the cue handoff"
         );
-        assert!(matches!(cues[0].kind, CueKind::BlueprintPlaced { .. }));
+        assert!(matches!(
+            cues[0].kind,
+            CueKind::BlueprintPlaced { factory: None, .. }
+        ));
         let mut cues = vec![transform];
-        retain_observed_cues(&mut cues, &[target], Some(&previous), true, |_| true);
+        fog::retain_feedback(
+            &mut cues,
+            &mut Vec::new(),
+            &[target],
+            Some(&previous),
+            None,
+            |_| true,
+        );
         assert_eq!(cues.len(), 1);
         assert!(matches!(
             cues[0].kind,
@@ -540,7 +409,14 @@ mod tests {
                 target: AimTarget::Cell { x: 3, y: 4 },
             },
         ];
-        retain_observed_aims(&mut aims, &[entity(1), entity(2)]);
+        fog::retain_feedback(
+            &mut Vec::new(),
+            &mut aims,
+            &[entity(1), entity(2)],
+            None,
+            None,
+            |_| true,
+        );
         assert_eq!(aims.len(), 2);
         assert_eq!(aims[0].target, AimTarget::Entity(Handle(2)));
         assert_eq!(aims[1].target, AimTarget::Cell { x: 3, y: 4 });
@@ -582,6 +458,7 @@ mod tests {
                 frame: 2,
                 sequence: 1,
                 kind: CueKind::EntityDestroyed {
+                    ability: None,
                     entity: hidden,
                     template: 0,
                     pose: None,
@@ -601,6 +478,7 @@ mod tests {
                 frame: 2,
                 sequence: 3,
                 kind: CueKind::EntityDestroyed {
+                    ability: None,
                     entity: formerly_seen,
                     template: 0,
                     pose: None,
@@ -608,7 +486,14 @@ mod tests {
                 },
             },
         ];
-        retain_observed_cues(&mut cues, &[], Some(&previous), false, |_| true);
+        fog::retain_feedback(
+            &mut cues,
+            &mut Vec::new(),
+            &[],
+            Some(&previous),
+            None,
+            |_| true,
+        );
         assert_eq!(
             cues.iter().map(|cue| cue.sequence).collect::<Vec<_>>(),
             [0, 1]

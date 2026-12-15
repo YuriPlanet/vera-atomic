@@ -3,6 +3,7 @@
 
 //! Client-owned sidebar presentation and hit testing over read-only UI packets.
 
+pub(crate) mod bitmap;
 mod config;
 pub mod hud_layout;
 mod layout;
@@ -94,6 +95,14 @@ impl Sidebar {
             .or_else(|| generic.map(|button| (button, None)))
     }
 
+    #[cfg(feature = "window")]
+    pub(crate) fn product_labels(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.config.buttons.iter().filter_map(|b| {
+            matches!(b.action, config::Action::RequestAbility(_)).then_some(())?;
+            Some((b.output?, b.label.as_str()))
+        })
+    }
+
     pub fn production_outputs(&self) -> Vec<(AbilityId, u32)> {
         self.config
             .buttons
@@ -151,27 +160,45 @@ impl Sidebar {
     pub fn load_cameos(&mut self, source: &impl engine_assets::ArchiveSource) {
         use engine_assets::{pal_file::Palette, shp_file::ShpFile};
         self.cameos.clear();
-        let Some(palette) = source
+        let palette = source
             .read("cameo.pal", 768)
             .ok()
             .flatten()
-            .and_then(|bytes| Palette::from_bytes(&bytes).ok())
-        else {
-            return;
-        };
+            .and_then(|bytes| Palette::from_bytes(&bytes).ok());
         let mut pixels_left = 1024 * 1024usize;
-        for name in self
-            .config
-            .buttons
-            .iter()
-            .filter_map(|button| button.cameo.as_ref())
-        {
+        for name in self.config.buttons.iter().flat_map(|button| {
+            button
+                .cameo
+                .iter()
+                .chain(button.alt_cameo.iter().map(|(f, _)| f))
+        }) {
             if self.cameos.contains_key(name) {
                 continue;
             }
             let Some(bytes) = source.read(name, 4 * 1024 * 1024).ok().flatten() else {
                 continue;
             };
+            if name.to_ascii_lowercase().ends_with(".pcx") {
+                if let Some(image) = engine_assets::hud::pcx(&bytes, pixels_left)
+                    .filter(|i| i.width <= 256 && i.height <= 256)
+                {
+                    let size = image.rgba.len() / 4;
+                    pixels_left -= size;
+                    self.cameos.insert(
+                        name.clone(),
+                        Arc::new(Cameo::new(
+                            image.width,
+                            image.height,
+                            0,
+                            0,
+                            image.rgba,
+                            vec![0.; size],
+                        )),
+                    );
+                }
+                continue;
+            }
+            let Some(palette) = &palette else { continue };
             let Ok(shp) = ShpFile::from_bytes_bounded(&bytes, pixels_left) else {
                 continue;
             };
@@ -192,7 +219,7 @@ impl Sidebar {
             let Some(left) = pixels_left.checked_sub(size) else {
                 break;
             };
-            let Ok(rgba) = shp.frame_to_rgba(0, &palette) else {
+            let Ok(rgba) = shp.frame_to_rgba(0, palette) else {
                 continue;
             };
             let mut canvas = vec![0; size * 4];
@@ -272,7 +299,7 @@ impl Sidebar {
             }
             match button.action {
                 config::Action::RequestAbility(id) => Some((button.rule_button, id)),
-                config::Action::PreviewBlueprint(_) => None,
+                config::Action::PreviewBlueprint(_) | config::Action::Unavailable => None,
             }
         })
     }

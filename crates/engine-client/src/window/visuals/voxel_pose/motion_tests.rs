@@ -48,10 +48,10 @@ fn moving_visual_reacts_to_acceleration_and_braking_only_when_enabled() {
 }
 
 #[test]
-fn live_aim_interrupts_idle_turret_return_in_display_packet() {
+fn live_direction_and_shot_cannot_override_a_simulation_axis() {
     use engine_render_proto::{AimIntent, AimTarget};
     let rules = engine_schema::compile_ini("rules", "[Entity:Tank]\n").unwrap();
-    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nTurretReturnDelayFrames=2\nTurretReturnRate=4096\n[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFacing=Turret\n";
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFacing=Turret\n";
     let config = VisualConfig::compile("v", ini, &rules.rules, &rules.symbols).unwrap();
     let mut visuals = SceneVisuals::load(config, &PoseSource, None).unwrap();
     let mut tank = actor(
@@ -70,9 +70,10 @@ fn live_aim_interrupts_idle_turret_return_in_display_packet() {
     };
     visuals.update(&frame, &[], &[]).unwrap();
     frame.frame = 2;
+    frame.entities[0].turret_facing = Some(16384);
     frame.aim_intents = vec![AimIntent {
         source: tank.handle,
-        target: AimTarget::Cell { x: 0, y: 2 },
+        target: AimTarget::Cell { x: 2, y: 0 },
     }]
     .into();
     visuals.update(&frame, &[], &[]).unwrap();
@@ -90,9 +91,11 @@ fn live_aim_interrupts_idle_turret_return_in_display_packet() {
     frame.frame = 3;
     visuals.update(&frame, &[], &[]).unwrap();
     frame.frame = 4;
+    frame.entities[0].turret_facing = Some(12288);
     visuals.update(&frame, &[], &[]).unwrap();
     assert_eq!(turret(&visuals), Some(12288));
     frame.frame = 5;
+    frame.entities[0].turret_facing = Some(32768);
     frame.aim_intents = vec![AimIntent {
         source: tank.handle,
         target: AimTarget::Cell { x: -2, y: 0 },
@@ -103,9 +106,9 @@ fn live_aim_interrupts_idle_turret_return_in_display_packet() {
 }
 
 #[test]
-fn vehicle_fire_changes_hull_pixels_and_turret_returns_then_snaps_to_new_aim() {
+fn vehicle_recoil_and_stateless_unmounted_aim_use_the_committed_event() {
     let rules = engine_schema::compile_ini("rules", "[Entity:Tank]\n").unwrap();
-    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRockScale=1\nHullRockDamping=0\nTurretReturnDelayFrames=2\nTurretReturnRate=4096\n[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFacing=Turret\n";
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRockScale=1\nHullRockDamping=0\n[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFacing=Turret\n";
     let config = VisualConfig::compile("v", ini, &rules.rules, &rules.symbols).unwrap();
     let mut visuals = SceneVisuals::load(config, &PoseSource, None).unwrap();
     let mut tank = actor(
@@ -171,15 +174,16 @@ fn vehicle_fire_changes_hull_pixels_and_turret_returns_then_snaps_to_new_aim() {
         Arc::ptr_eq(&baseline, &visuals.sprites.instances[0].frame),
         "zero damping settles on the next idle frame"
     );
+    assert_eq!(turret(&visuals), Some(tank.facing));
     visuals.update(&frame(4), &[], &[]).unwrap();
-    assert_eq!(turret(&visuals), Some(12288));
+    assert!(!visuals.body_samples.iter().any(|sample| sample.turret));
     visuals
         .update(&frame(5), &[fire(5, tank.x - (2_i64 << 32), tank.y)], &[])
         .unwrap();
     assert_eq!(
         turret(&visuals),
         Some(32768),
-        "new fire immediately overrides the idle return"
+        "an attachment without an axis follows the committed bearing"
     );
     let mut colocated = fire(6, tank.x, tank.y);
     if let CueKind::WeaponFired { ref mut facing, .. } = colocated.kind {
@@ -206,7 +210,7 @@ fn enabled_vehicle_presentation_leaves_simulation_hash_unchanged() {
     use engine_sim::{Command, HouseId, HouseSetup, Position};
     let rules = engine_schema::compile_ini("rules", "[Entity:Tank]\n").unwrap();
     let template = rules.symbols.template("Tank").unwrap();
-    let config = VisualConfig::compile("v", "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRockScale=1\nHullRockDamping=0.5\nTurretReturnRate=4096\n", &rules.rules, &rules.symbols).unwrap();
+    let config = VisualConfig::compile("v", "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRockScale=1\nHullRockDamping=0.5\n", &rules.rules, &rules.symbols).unwrap();
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {

@@ -5,7 +5,11 @@
 use super::*;
 use engine_schema::TagId;
 
-type ActionBindings = (Vec<(u8, TagId)>, BTreeMap<u32, crate::visuals::FrameLayout>);
+type ActionBindings = (
+    Option<TagId>,
+    Vec<(u8, TagId)>,
+    BTreeMap<u32, crate::visuals::FrameLayout>,
+);
 type WeaponBindings = (BTreeMap<u32, [i32; 3]>, BTreeSet<u32>);
 
 pub(super) struct ActionInput<'a> {
@@ -91,7 +95,30 @@ pub(super) fn actions(
             })?;
         inf_death_warheads.insert(warhead.id, layout);
     }
-    Ok((action_tags, inf_death_warheads))
+    let prone_tag = if let Some((at, tag)) = fields.remove("ProneTag") {
+        if !action_tags.is_empty()
+            || is_layer
+            || animation
+                .infantry
+                .as_ref()
+                .is_none_or(|seq| [2, 5, 6, 7, 8].iter().any(|&i| seq.layout(i).is_none()))
+        {
+            return Err(error(
+                source,
+                section,
+                at,
+                "ProneTag requires primary Prone, Down, Crawl, Up and FireProne actions without ActionTag",
+            ));
+        }
+        Some(
+            symbols
+                .tag(&tag)
+                .ok_or_else(|| error(source, section, at, format!("unknown tag {tag}")))?,
+        )
+    } else {
+        None
+    };
+    Ok((prone_tag, action_tags, inf_death_warheads))
 }
 
 pub(super) fn weapons(

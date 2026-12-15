@@ -11,11 +11,22 @@ pub enum RouteCycleSource {
     EntityFilter { filter: FilterId, signal: EventId },
 }
 
+/// A return trip always checks a depot filter. A bound trip additionally
+/// requires an active source of this exact data link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DepotSelector {
+    pub filter: FilterId,
+    pub link: Option<DataLinkId>,
+    /// A short outbound search ends at home even without a payload.
+    pub sortie_radius: Option<u16>,
+    pub recall_tag: Option<TagId>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteCycleDef {
     pub source: RouteCycleSource,
     pub counters: Vec<CounterId>,
-    pub depot_filter: Option<FilterId>,
+    pub depot: DepotSelector,
     pub signal: Option<EventId>,
     pub period: u64,
     pub auto_start: bool,
@@ -35,6 +46,11 @@ impl RouteCycleDef {
             .dock_offset
             .is_some_and(|(x, y)| x.unsigned_abs() > 64 || y.unsigned_abs() > 64)
             || self.shared_capacity == Some(0)
+            || self
+                .depot
+                .sortie_radius
+                .is_some_and(|r| r == 0 || self.depot.link.is_none())
+            || self.depot.recall_tag.is_some() && self.depot.sortie_radius.is_none()
             || self.return_motion.is_some() != (self.transfer_range > 0)
             || self.return_motion.is_some() && self.dock_offset.is_none()
         {
@@ -43,11 +59,34 @@ impl RouteCycleDef {
         matches!(self.source, RouteCycleSource::TileResources(_))
             || (self.load_ticks == 0
                 && self.unload_ticks == 0
+                && self.depot.sortie_radius.is_none()
                 && self.continue_radius == 0
                 && !self.mix_resources
                 && self.shared_capacity.is_none()
                 && self.dock_offset.is_none())
     }
+}
+
+/// One independently turning gameplay axis in 1/256 turns. Shared by mounted
+/// target acquisitions. A zero return rate holds the last direction indefinitely.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AimAxis {
+    pub turn_rate: u8,
+    pub tolerance: u8,
+    pub hold_frames: u16,
+    pub return_rate: u8,
+}
+
+/// A bounded tree of other actors lending a mounted ability to this receiver.
+/// SearchArea owns both edge selection and the global source limit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Assistance {
+    pub area: SearchAreaId,
+    pub source_ability: AbilityId,
+    pub while_charging: Option<AbilityId>,
+    pub depth: u8,
+    pub cooldown: u16,
+    pub interval: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -76,6 +115,11 @@ pub struct EntityDef {
     /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
     pub footprint_surfaces: Option<SurfaceMask>,
     pub blueprint: bool,
+    pub aim: Option<AimAxis>,
+    pub assistance: Option<Assistance>,
+    /// Maximum owned instances plus outstanding queued products, per house.
+    pub production_limit: Option<u16>,
+    pub production_requires_placement: bool,
     pub placement: Option<(TagId, u16)>,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
@@ -121,7 +165,72 @@ impl EntityDef {
         &self,
         controllers: &[LocomotorDef],
         statuses: &[StatusDef],
+        abilities: &[AbilityDef],
+        areas: &[SearchAreaDef],
     ) -> Option<&'static str> {
+        if let Some(a) = self.assistance {
+            let Some(area) = areas.get(a.area.0 as usize) else {
+                return Some("invalid Assist.Area");
+            };
+            if !(1..=32).contains(&area.max_targets)
+                || area.radius <= 0
+                || !(1..=8).contains(&a.depth)
+                || u16::from(a.depth) > area.max_targets
+            {
+                return Some(
+                    "Assist needs positive radius, 1..32 MaxTargets and Depth 1..8 up to MaxTargets",
+                );
+            }
+            if abilities.get(a.source_ability.0 as usize).is_none() {
+                return Some("unknown Assist.SourceAbility");
+            }
+            if let Some(id) = a.while_charging {
+                if !self.abilities.contains(&id)
+                    || !abilities.get(id.0 as usize).is_some_and(|d| {
+                        d.charge_time.unwrap_or(0) > 0
+                            && d.queue_manager.is_none()
+                            && d.search_area.is_some()
+                            && d.burst == 1
+                    })
+                {
+                    return Some(
+                        "Assist.WhileCharging needs a mounted single direct charged search ability",
+                    );
+                }
+                if a.interval.is_some() {
+                    return Some("Assist.Interval applies to standing links only");
+                }
+            } else if a.cooldown != 0 || a.interval == Some(0) {
+                return Some("standing links allow a positive Assist.Interval and no cooldown");
+            }
+        }
+        if let Some(axis) = self.aim {
+            if !(1..=128).contains(&axis.turn_rate)
+                || axis.return_rate > 128
+                || axis.tolerance > 128
+            {
+                return Some("Aim requires TurnRate 1..128, ReturnRate and Tolerance 0..128");
+            }
+            if axis.return_rate == 0 && axis.hold_frames != 0 {
+                return Some("Aim.HoldFrames needs a nonzero Aim.ReturnRate");
+            }
+            if !self.abilities.iter().any(|id| {
+                abilities
+                    .get(id.0 as usize)
+                    .is_some_and(|a| a.search_area.is_some())
+            }) {
+                return Some("Aim requires a mounted target-acquiring ability");
+            }
+        }
+        if self.production_requires_placement && !self.blueprint {
+            return Some("ProductionRequiresPlacement requires Blueprint");
+        }
+        if self
+            .production_limit
+            .is_some_and(|n| !(1..=20_000).contains(&n))
+        {
+            return Some("ProductionLimit must be in 1..=20000");
+        }
         if self
             .placement
             .is_some_and(|(_, r)| !self.blueprint || !(1..=32).contains(&r))

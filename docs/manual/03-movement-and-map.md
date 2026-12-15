@@ -124,7 +124,7 @@ CornerMode=Loose       ; Loose、TerrainOnly 或 Strict
 
 1. 在 `yr-sandbox` 寻路区观察格内紧弯。用 `CornerArc=CellArc` 开启格内转向。子格数在 [Entity](02-entities-and-world.md) 声明。
 2. 框选数辆地面载具，依次移动到同一个空地点、障碍格和狭窄通道另一侧。观察成员是否各自取得有效落点，以及通道内等待时原命令是否继续执行。
-3. 在弯中停止，再点一侧相邻格。用 `F4` 对照车辆当前位置与目标，观察离开格心的车是否先对准实际行驶方向。再让第二辆车通过刚刚腾出的格。对照场景可使用 `pathfinding-low-strict.ini` 在 `Strict` 下检查侧格限制。默认窗口按每个仿真帧显示车身 `facing`，另开 `-SubframeInterpolation` 可观察渲染侧插值。
+3. 在弯中停止，再点一侧相邻格。用 `Shift+F4` 对照车辆当前位置与目标，观察离开格心的车是否先对准实际行驶方向。再让第二辆车通过刚刚腾出的格。对照场景可使用 `pathfinding-low-strict.ini` 在 `Strict` 下检查侧格限制。默认窗口按每个仿真帧显示车身 `facing`，另开 `-SubframeInterpolation` 可观察渲染侧插值。
 
 ## 地形与通行
 

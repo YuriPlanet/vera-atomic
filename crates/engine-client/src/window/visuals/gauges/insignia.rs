@@ -6,28 +6,76 @@ use super::*;
 use crate::{
     geometry::OverlayTexture,
     session::SessionHost,
-    visuals::{OverlayArt, Pips},
+    visuals::{OverlayArt, PipSource, Pips},
     window::visuals::{SceneVisuals, observe},
 };
-use engine_render_proto::{Entity, fog::FogCell};
+use engine_render_proto::Entity;
 use engine_sim::{EntityId, ScopeTarget};
 
-// Bound a full scene of badges and five cargo slots per entity.
-const MAX_OVERLAYS: usize = engine_sim::MAX_ENTITIES * 6;
+// Cap the actual overlay quads, including boards, health, badges and cargo.
+const MAX_OVERLAYS: usize = engine_sim::MAX_ENTITIES * 24;
 
+type Material<'a> = (&'a OverlayArt, u16, i16, u8);
 #[derive(Default)]
 pub(super) struct Batches<'a> {
     // Stable material order, contiguous quads and one submission per distinct frame.
-    groups: std::collections::BTreeMap<(&'a OverlayArt, u16), Vec<[f32; 2]>>,
+    groups: std::collections::BTreeMap<Material<'a>, Vec<[f32; 2]>>,
     count: usize,
 }
 
 impl<'a> Batches<'a> {
     fn add(&mut self, art: &'a OverlayArt, frame: u16, point: [f32; 2]) {
         if self.count < MAX_OVERLAYS {
-            self.groups.entry((art, frame)).or_default().push(point);
+            self.groups
+                .entry((art, frame, 0, 1))
+                .or_default()
+                .push(point);
             self.count += 1;
         }
+    }
+    pub(super) fn health(
+        &mut self,
+        scene: &SceneVisuals,
+        b: &'a crate::visuals::HealthBar,
+        [x, y]: [f32; 2],
+        hp: i64,
+        max: i64,
+    ) -> bool {
+        let (filled, frame) = b.fill(hp, max);
+        if scene.overlay_frame(&b.art, frame).is_none() {
+            return false;
+        }
+        if let Some((art, i, [dx, dy])) = &b.board {
+            if scene.overlay_frame(art, *i).is_none() {
+                return false;
+            }
+            self.add(art, *i, [x + f32::from(*dx), y + f32::from(*dy)]);
+        }
+        let [step, dy] = b.spacing;
+        let run = (frame, step, filled);
+        if dy == 0 && b.empty.is_none() && scene.strips.get(&b.art, run).is_some() {
+            if self.count < MAX_OVERLAYS {
+                self.groups
+                    .entry((&b.art, frame, step, filled))
+                    .or_default()
+                    .push([x + f32::from(b.offset[0]), y + f32::from(b.offset[1])]);
+                self.count += 1;
+            }
+            return true;
+        }
+        for i in 0..b.slots {
+            let Some(index) = (if i < filled { Some(frame) } else { b.empty }) else {
+                break;
+            };
+            self.add(
+                &b.art,
+                index,
+                std::array::from_fn(|k| {
+                    [x, y][k] + f32::from(b.offset[k]) + f32::from(i) * f32::from(b.spacing[k])
+                }),
+            );
+        }
+        true
     }
     pub(super) fn observe(
         &mut self,
@@ -41,11 +89,7 @@ impl<'a> Batches<'a> {
         let Some(config) = scene.config() else {
             return;
         };
-        if entity.blueprint_pending
-            || frame.fog.as_ref().is_some_and(|fog| {
-                fog.get((entity.x >> 32) as i32, (entity.y >> 32) as i32) != FogCell::Visible
-            })
-        {
+        if !crate::window::controls::tactical::disclosed(frame, entity) {
             return;
         }
         let layout = &config.insignia;
@@ -68,9 +112,12 @@ impl<'a> Batches<'a> {
             && let Some(style) = layout.pips.get(&entity.template_id)
             && let Some(id) = EntityId::from_wire(entity.handle.0)
         {
-            self.cargo(style, point(style.offset), |counter| {
-                host.sim().counter(ScopeTarget::Entity(id), counter)
-            });
+            self.cargo(
+                style,
+                point(style.offset),
+                |counter| host.sim().counter(ScopeTarget::Entity(id), counter),
+                host.sim().container_templates(id),
+            );
         }
     }
     fn cargo(
@@ -78,24 +125,40 @@ impl<'a> Batches<'a> {
         p: &'a Pips,
         base: [f32; 2],
         value: impl Fn(engine_schema::CounterId) -> Option<i64>,
+        occupants: impl Iterator<Item = engine_schema::TemplateId>,
     ) {
         let mut frames = [p.empty; 64];
-        let mut used = 0;
-        for &(counter, min, max, frame) in p.counters.iter().rev() {
-            let Some(amount) = value(counter) else {
-                return;
-            };
-            let range = i128::from(max) - i128::from(min);
-            let amount = i128::from(amount.clamp(min, max)) - i128::from(min);
-            let count = ((amount * i128::from(p.slots) + range / 2) / range) as usize;
-            let end = (used + count).min(p.slots as usize);
-            frames[used..end].fill(frame);
-            used = end;
+        match &p.source {
+            PipSource::Passengers {
+                fallback,
+                frames: art,
+            } => {
+                for (slot, passenger) in frames.iter_mut().take(p.slots as usize).zip(occupants) {
+                    *slot = Some(*art.get(&passenger.0).unwrap_or(fallback));
+                }
+            }
+            PipSource::Counters(counters) => {
+                let mut used = 0;
+                for &(counter, min, max, frame) in counters.iter().rev() {
+                    let Some(amount) = value(counter) else {
+                        return;
+                    };
+                    let range = i128::from(max) - i128::from(min);
+                    let amount = i128::from(amount.clamp(min, max)) - i128::from(min);
+                    let count = ((amount * i128::from(p.slots) + range / 2) / range) as usize;
+                    let end = (used + count).min(p.slots as usize);
+                    frames[used..end].fill(Some(frame));
+                    used = end;
+                }
+            }
         }
         for i in 0..p.slots {
+            let Some(frame) = frames[i as usize] else {
+                continue;
+            };
             self.add(
                 &p.art,
-                frames[i as usize],
+                frame,
                 [
                     base[0] + f32::from(i % p.columns) * f32::from(p.step[0]),
                     base[1] + f32::from(i / p.columns) * f32::from(p.step[1]),
@@ -104,13 +167,18 @@ impl<'a> Batches<'a> {
         }
     }
     pub(super) fn submit(self, geometry: &mut Geometry<'_>, scene: &SceneVisuals) {
-        for ((art, index), points) in self.groups {
-            let Some(frame) = scene.overlay_frame(art, index) else {
+        for ((art, index, step, count), points) in self.groups {
+            let Some(frame) = (if count == 1 {
+                scene.overlay_frame(art, index)
+            } else {
+                scene.strips.get(art, (index, step, count))
+            }) else {
                 continue;
             };
             let (w, h) = (frame.width as f32, frame.height as f32);
             for [x, y] in points {
-                let l = (x - w / 2.).round();
+                let first_width = w - f32::from(step) * f32::from(count - 1);
+                let l = (x - first_width / 2.).round();
                 let t = (y - h / 2.).round();
                 geometry.append_texture(OverlayTexture {
                     frame: frame.clone(),
@@ -123,13 +191,13 @@ impl<'a> Batches<'a> {
 }
 
 #[cfg(test)]
-pub(in crate::window::visuals) fn append_scale_pips(geometry: &mut Geometry<'_>) {
+pub(in crate::window::visuals) fn append_scale_pips(geometry: &mut Geometry<'_>, health: bool) {
     use crate::{visuals::VisualConfig, window::visuals::runtime_tests::Practice};
     let rules = engine_schema::compile_ini(
         "r", "[Counter:Stock]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n[Entity:Hauler]\nCounters=Stock\n",
     ).unwrap();
     let config = VisualConfig::compile(
-        "v", "[Pips:Hauler]\nCounter=Stock\nImage=practice.shp\nPalette=practice.pal\nSlots=5\nOffset=0,0\nSpacing=4,5\nFullFrames=2\n",
+        "v", "[Pips:Hauler]\nCounter=Stock\nImage=practice.shp\nPalette=practice.pal\nSlots=5\nOffset=0,0\nSpacing=4,5\nFullFrames=2\n[HealthBar:Health]\nTemplates=Hauler\nImage=practice.shp\nPalette=practice.pal\nOffset=-16,-6\nSpacing=2,0\nBracket=17,15\nSlots=17\nGreenFrame=1\nYellowFrame=2\nRedFrame=0\n",
         &rules.rules, &rules.symbols,
     ).unwrap();
     let scene = SceneVisuals::load(config, &Practice, None).unwrap();
@@ -141,10 +209,25 @@ pub(in crate::window::visuals) fn append_scale_pips(geometry: &mut Geometry<'_>)
         .values()
         .next()
         .unwrap();
+    let bar = scene
+        .config()
+        .unwrap()
+        .insignia
+        .health
+        .values()
+        .next()
+        .unwrap();
     let mut batches = Batches::default();
     for i in 0..20_000 {
         let point = [(i % 200) as f32 * 9. - 904., (i / 200) as f32 * 10. - 507.];
-        batches.cargo(style, point, |_| Some(i % 21));
+        if health {
+            assert!(batches.health(&scene, bar, point, 100, 100));
+        } else {
+            batches.cargo(style, point, |_| Some(i % 21), std::iter::empty());
+        }
+    }
+    if health {
+        assert_eq!(batches.count, 20_000);
     }
     batches.submit(geometry, &scene);
 }
@@ -156,7 +239,7 @@ mod tests {
     fn twenty_thousand_selected_loads_batch_by_material() {
         let sprites = SpriteScene::default();
         let mut geometry = Geometry::empty(&sprites);
-        append_scale_pips(&mut geometry);
+        append_scale_pips(&mut geometry, false);
         assert_eq!(geometry.textures.len(), 100_000);
         assert_eq!(geometry.commands.len(), 2);
         geometry.set_world_clip([0., 0., 100., 100.]);

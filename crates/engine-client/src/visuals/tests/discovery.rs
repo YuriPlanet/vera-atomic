@@ -17,41 +17,8 @@ fn skirmish_pack() -> Compilation {
 }
 
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
-const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
-    "ORCA",
-    "BEAG",
-    "MaverickRound",
-    "Maverick2Round",
-    "AMCV",
-    "SMCV",
-    "CMIN",
-    "HARV",
-    "GI",
-    "GI_Deployed",
-    "E2",
-    "ENGINEER",
-    "GTNK",
-    "HTNK",
-    "FV",
-    "HTK",
-    "GACNST",
-    "NACNST",
-    "GAPOWR",
-    "NAPOWR",
-    "GAREFN",
-    "NAREFN",
-    "GAPILE",
-    "NAHAND",
-    "GAWEAP",
-    "NAWEAP",
-    "GAAIRC",
-    "NARADR",
-    "GAPILL",
-    "NALASR",
-    "GAWALL",
-    "NAWALL",
-    "CAOILD",
-];
+mod roster;
+use roster::SKIRMISH_UNITS_AND_BUILDINGS;
 
 #[test]
 fn automatic_profiles_choose_theater_and_expand_unit_palette() {
@@ -144,21 +111,78 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             assert_eq!(visual.palette, palette);
             assert!(!visual.writes_depth);
         }
-        assert_eq!(config.cursors.clips.len(), 26);
+        assert_eq!(config.cursors.clips.len(), 40);
         assert_eq!(
             config.ability_cursor(compiled.symbols.ability("CaptureBuilding").unwrap()),
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 2);
-        assert_eq!(config.insignia.pips.len(), 4);
+        assert_eq!(config.insignia.pips.len(), 6);
+        for name in ["SHAD", "BFRT"] {
+            let pip = &config.insignia.pips[&compiled.symbols.template(name).unwrap().0];
+            assert_eq!((pip.empty, pip.slots), (Some(0), 5));
+        }
+        let style = config.tactical.as_ref().unwrap();
+        assert_eq!(
+            (style.names.len(), style.line_ticks, style.limit),
+            (SKIRMISH_UNITS_AND_BUILDINGS.len() - 2, 25, 6)
+        );
+        for name in ["ORCA", "BEAG"] {
+            let id = compiled.symbols.template(name).unwrap();
+            let p = &config.insignia.pips[&id.0];
+            assert_eq!((p.empty, p.slots), (None, 1));
+        }
         assert!(config.rally.is_some());
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
+            if !matches!(*name, "MaverickRound" | "Maverick2Round") {
+                assert!(style.names.contains_key(&template.0), "{theater} {name}");
+            }
         }
-        assert!(config.has_state_tints(), "{theater}");
+        assert!(!config.has_state_tints(), "{theater}");
         for name in [
-            "HTNK", "NACNST", "GAWEAP", "NAWEAP", "GTNK", "FV", "HTK", "GAPOWR", "NARADR",
+            "GACNST", "NACNST", "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAWEAP", "NAWEAP",
+            "GAPILE", "NAHAND", "GAAIRC", "AMRADR", "NARADR", "GAPILL", "NALASR", "ATESLA",
+            "TESLA",
+        ] {
+            let layers = config.layers(compiled.symbols.template(name).unwrap().0);
+            let icon = layers.iter().find(|l| l.name == "RepairIcon").unwrap();
+            assert_eq!(icon.visual.idle.frames, 7);
+            assert_eq!(icon.visual.anchor, [27, 36]);
+            if name == "GACNST" {
+                // FIRE01 half-canvas plus the building lift minus ART point (-24, -1).
+                let first = layers.iter().find(|l| l.name == "Fires_0_0").unwrap();
+                assert_eq!(first.visual.anchor, [45, 56]);
+            }
+            assert!(icon.state.allies_only && !icon.pickable);
+            assert_eq!(
+                layers.iter().any(|l| l.state.variant.is_some()),
+                name != "GAPILL"
+            );
+        }
+        for name in [
+            "GI",
+            "GI_Deployed",
+            "E2",
+            "ENGINEER",
+            "SENGINEER",
+            "YENGINEER",
+        ] {
+            let id = compiled.symbols.template(name).unwrap().0;
+            assert_eq!(
+                config
+                    .animations
+                    .bindings
+                    .iter()
+                    .filter(|b| b.subject == id && b.warhead.is_some())
+                    .count(),
+                16
+            );
+        }
+        for name in [
+            "HTNK", "NACNST", "GAWEAP", "NAWEAP", "GTNK", "FV", "HTK", "GAPOWR", "NARADR", "TESLA",
+            "AMCV", "SMCV", "CMIN", "HARV", "ORCA", "BEAG",
         ] {
             assert_eq!(
                 config
@@ -168,11 +192,18 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 "{theater} {name}"
             );
         }
-        for name in ["GI", "E2", "TESLA"] {
+        for name in ["GI", "E2", "GAPILL", "NALASR"] {
             assert!(
                 config
                     .emitters(compiled.symbols.template(name).unwrap().0)
                     .is_empty(),
+                "{theater} {name}"
+            );
+        }
+        for name in ["E2", "FV", "ORCA", "BEAG"] {
+            let id = compiled.symbols.template(name).unwrap().0;
+            assert!(
+                !config.definition(id).unwrap().fallback_flash,
                 "{theater} {name}"
             );
         }
@@ -182,6 +213,8 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             "FlakGroundShell",
             "FlakAirShell",
             "IFVMissile",
+            "MaverickRound",
+            "Maverick2Round",
         ] {
             let template = compiled.symbols.template(name).unwrap();
             let visual = config.definition(template.0).unwrap();
@@ -190,12 +223,13 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             assert!(visual.flash.is_none(), "{theater} {name}");
             assert_eq!(
                 visual.trail.is_some(),
-                name == "IFVMissile",
+                matches!(name, "IFVMissile" | "MaverickRound" | "Maverick2Round"),
                 "{theater} {name}"
             );
             if let Some(trail) = visual.trail {
                 assert_eq!(trail.color, [216, 216, 255]);
                 assert_eq!(trail.width, 1);
+                assert_eq!(trail.ticks, 16);
             }
         }
     }
@@ -262,6 +296,8 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
         .unwrap();
         let mut assets = VisualAssets::load(&config, &source, AssetLimits::default())
             .unwrap_or_else(|error| panic!("{theater}: {error}"));
+        #[cfg(feature = "window")]
+        bindings::check_materials(&config, &mut assets, theater);
         for (art, index) in config.overlay_frames() {
             assert!(
                 assets.overlay_frame(art, index).is_some(),
@@ -310,6 +346,48 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             }
         }
 
+        for (i, clip) in config.animations.clips.iter().enumerate() {
+            for tick in 0..clip.duration() {
+                assets
+                    .resolve_animation(&config, i, tick)
+                    .unwrap_or_else(|e| panic!("{theater} {} tick {tick}: {e}", clip.name));
+            }
+        }
+        for name in [
+            "GACNST", "NACNST", "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAWEAP", "NAWEAP",
+            "GAPILE", "NAHAND", "GAAIRC", "AMRADR", "NARADR", "GAPILL", "NALASR", "ATESLA",
+            "TESLA",
+        ] {
+            let e = entity(compiled.symbols.template(name).unwrap().0, false);
+            for (i, l) in config
+                .layers(e.template_id)
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| {
+                    l.state.exit_ability.is_some()
+                        || l.name.starts_with("Crane")
+                        || l.state.variant.is_some()
+                        || l.name == "RepairIcon"
+                })
+            {
+                let layout = l.visual.idle;
+                for n in 0..layout.frames {
+                    let v = assets
+                        .resolve_layer(
+                            &config,
+                            &e,
+                            i,
+                            VisualPose::Idle {
+                                elapsed_frames: u64::from(n) * u64::from(layout.ticks_per_frame),
+                            },
+                        )
+                        .unwrap_or_else(|err| panic!("{theater} {name} {} {n}: {err}", l.name));
+                    if l.visual.shadow {
+                        assert!(v.shadow.is_some(), "{theater} {name} {} {n}", l.name);
+                    }
+                }
+            }
+        }
         let radar = entity(compiled.symbols.template("NARADR").unwrap().0, false);
         for (name, start) in [("Activity", 0), ("ActivityDamaged", 46)] {
             let layers = config.layers(compiled.symbols.template("NARADR").unwrap().0);
@@ -612,7 +690,7 @@ fn skirmish_infantry_walk_uses_all_eight_authored_directions() {
 fn yr_visual_library_is_independent_of_unit_names_and_rule_encoding() {
     let compiled = compile_ini(
         "sample",
-        "[Entity:Flight]\n[Entity:Worker]\n[Entity:Guard]\n",
+        "[Entity:Flight]\n[Entity:Worker]\n[Entity:Guard]\n[Warhead:TerrorBombWH]\n[Warhead:DemobombWH]\n[Warhead:FlakGuyWH]\n[Warhead:Shock]\n[Warhead:ApocAP]\n[Warhead:SAMWH]\n[Warhead:GUARDWH]\n[Warhead:UltraAP]\n[Warhead:MirageWH]\n[Warhead:SAFlame]\n[Warhead:AP]\n[Warhead:ORCAAP]\n[Warhead:FlakWH]\n[Warhead:FlakTWH]\n[Warhead:Electric]\n[Warhead:PrismWarhead]\n",
     )
     .unwrap();
     let original = compiled.rules.fingerprint();
@@ -667,3 +745,5 @@ When.Replaces=Guard
     assert_eq!(reverse.frame(ready, 32768, 1), Some(279));
     assert_eq!(compiled.rules.fingerprint(), original);
 }
+
+mod bindings;

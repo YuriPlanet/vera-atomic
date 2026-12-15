@@ -133,9 +133,10 @@ impl ScenarioSession {
                 .find(|(name, _)| name == "bases")
                 .is_none_or(|(_, v)| *v);
             let mut names = Vec::new();
-            if bases && let Some(base) = &side.base {
-                names.push(base.as_str());
+            if bases {
+                names.extend(side.base.iter().map(String::as_str));
             }
+            let base_count = names.len();
             if config.unit_count > 0
                 && (side.units.is_empty() || side.units.iter().any(String::is_empty))
             {
@@ -146,7 +147,7 @@ impl ScenarioSession {
             }
             spawn_count = checked_spawn_count(spawn_count, names.len())?;
             let origin = starts[house];
-            let mut candidates = Vec::new();
+            let mut candidates: Vec<CellCoord> = Vec::new();
             let bounds = map
                 .bounds()
                 .ok_or_else(|| io::Error::other("map has no bounds"))?;
@@ -185,6 +186,11 @@ impl ScenarioSession {
                     if map.is_playable(cell) == Some(true)
                         && map.cell(cell).is_some_and(|t| t.allows_surface(1))
                         && !occupied.contains(&cell)
+                        && (side.base_spacing == 1
+                            || candidates.iter().take(base_count).all(|other| {
+                                other.x.abs_diff(cell.x).max(other.y.abs_diff(cell.y))
+                                    >= side.base_spacing
+                            }))
                     {
                         candidates.push(cell);
                     }
@@ -396,6 +402,60 @@ mod tests {
             sim.position(unit).unwrap().cell_floor(),
             CellCoord { x: 1, y: 1 }
         );
+    }
+
+    #[test]
+    fn all_tech_profile_rebinds_only_the_selected_country_and_spaces_starts() {
+        let source = Pack::read(&sample(), "", 1).unwrap();
+        let mut config = cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=1\n", "").unwrap();
+        source.assign_sides(&mut config);
+        assert_eq!(config.players[0].side, 0);
+        let mut guest = config.players[0].clone();
+        guest.side = 9;
+        config.players.push(guest);
+        let bytes = export_runtime_rules(&source.compiled, StripMode::Bindings).unwrap();
+        let dir = std::env::temp_dir().join(format!("vera-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("runtime.vrules"), bytes).unwrap();
+        let stock = std::fs::read_to_string(sample().join("skirmish.ini")).unwrap();
+        let overlay = std::fs::read_to_string(sample().join("testing/all-tech.ini")).unwrap();
+        let profile = |s: &str| {
+            std::fs::write(dir.join("skirmish.ini"), format!("{stock}\n{s}")).unwrap();
+            Pack::read(&dir, "", 1)
+        };
+        for invalid in ["0=99", "1=0\n0=10", "0=0", "x=10", "01=10"] {
+            assert!(profile(&format!("[SideAliases]\n{invalid}")).is_err());
+        }
+        let pack = profile(&overlay).unwrap();
+        pack.assign_sides(&mut config);
+        assert_eq!(config.players[0].side, 10);
+        assert_eq!(config.players.pop().unwrap().side, 9);
+        let mut imported = super::super::retail_scene::tests::fixture();
+        let terrain = imported.map.cells().next().unwrap().1;
+        let cells = (0..40)
+            .flat_map(|y| (0..40).map(move |x| (CellCoord { x, y }, terrain)))
+            .collect();
+        imported.map = StaticMap::from_cells(cells).unwrap();
+        let parts = map::extract(b"[Waypoints]\n0=20020\n").unwrap();
+        let session = ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
+        let sim = session.host.sim();
+        let mut seen = Vec::<CellCoord>::new();
+        for name in ["AMCV", "SMCV", "PCV", "GTNK"] {
+            let template = session.host.symbols().template(name).unwrap();
+            let unit = sim
+                .entities()
+                .find(|&e| sim.owner(e) == Some(HouseId(0)) && sim.template(e) == Some(template))
+                .unwrap();
+            let pos = sim.position(unit).unwrap().cell_floor();
+            for p in &seen {
+                assert!(p.x.abs_diff(pos.x).max(p.y.abs_diff(pos.y)) >= 5);
+            }
+            seen.push(pos);
+        }
+        for file in ["runtime.vrules", "skirmish.ini"] {
+            std::fs::remove_file(dir.join(file)).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

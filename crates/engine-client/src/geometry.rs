@@ -58,7 +58,7 @@ fn vertex(world: [f32; 2], color: [f32; 4]) -> Vertex {
     }
 }
 
-fn polygon(out: &mut Vec<Vertex>, points: &[[f32; 2]], color: [f32; 4]) {
+pub(crate) fn polygon(out: &mut Vec<Vertex>, points: &[[f32; 2]], color: [f32; 4]) {
     for i in 1..points.len() - 1 {
         for p in [points[0], points[i], points[i + 1]] {
             out.push(vertex(p, color));
@@ -66,7 +66,7 @@ fn polygon(out: &mut Vec<Vertex>, points: &[[f32; 2]], color: [f32; 4]) {
     }
 }
 
-fn line(out: &mut Vec<Vertex>, a: [f32; 2], b: [f32; 2], width: f32, color: [f32; 4]) {
+pub(crate) fn line(out: &mut Vec<Vertex>, a: [f32; 2], b: [f32; 2], width: f32, color: [f32; 4]) {
     let d = [b[0] - a[0], b[1] - a[1]];
     let length = d[0].hypot(d[1]).max(0.001);
     let n = [-d[1] / length * width / 2.0, d[0] / length * width / 2.0];
@@ -529,8 +529,8 @@ fn build_inner<'a>(
                 &mut vertices,
                 corners[j],
                 corners[(j + 1) % 4],
-                1.5 / camera.zoom,
-                [0.9, 1.0, 0.4, 1.0],
+                1.0 / camera.zoom,
+                [1.0; 4],
             );
         }
     }

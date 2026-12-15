@@ -71,7 +71,7 @@ impl Sim {
         claims.extend_from_slice(external_cells);
         claims.extend(self.topology_ground_destinations(topology));
         for w in writes.iter() {
-            if let (SlotTarget::Entity(entity), Write::Transform(template, _, offset)) =
+            if let (SlotTarget::Entity(entity), Write::Transform(template, inherit, offset)) =
                 (w.target, w.op)
             {
                 budget.spend_topology(
@@ -82,7 +82,7 @@ impl Sim {
                     w.rule,
                 )?;
                 if let Some(cells) = self
-                    .transform_pose(entity, template, offset)
+                    .transform_pose(entity, template, offset, inherit)
                     .and_then(|pose| self.template_cells(template, pose.position.cell_floor()))
                 {
                     claims.extend(cells);

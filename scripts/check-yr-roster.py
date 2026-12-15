@@ -1,0 +1,258 @@
+# Copyright (c) 2026 VERA Atomic Contributors
+# SPDX-License-Identifier: GPL-3.0-only
+"""Read-only comparison against a locally supplied YR 1.001 reference directory."""
+
+import argparse
+import csv
+import io
+import re
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACK = ROOT / "crates/engine-client/scenarios/skirmish-pack"
+MATRIX = ROOT / "docs/reference/m8-roster.csv"
+KINDS = ("Building", "Infantry", "Vehicle", "Aircraft")
+# Atomic names already published by the pack.
+ALIASES = {("Infantry", "E1"): "GI", ("Vehicle", "MTNK"): "GTNK"}
+FIELDS = ("TechLevel", "Cost", "Strength", "Armor", "Sight", "Speed", "ROT", "Power",
+          "BuildLimit", "RequiredHouses", "ForbiddenHouses", "Prerequisite")
+
+
+def read(path):
+    # Keep section names case sensitive. VIRUS is infantry, Virus is a warhead.
+    sections = {}
+    section = {}
+    for raw in path.read_bytes().decode("latin-1").splitlines():
+        line = raw.partition(";")[0].strip()
+        if header := re.match(r"^\[([^\]]+)\]", line):
+            section = sections.setdefault(header[1], {})
+        elif "=" in line:
+            key, value = line.split("=", 1)
+            section[key.strip().lower()] = value.strip()
+    return sections
+
+
+def roster(rules, art):
+    for kind in KINDS:
+        for name in sorted(set(rules[kind + "Types"].values())):
+            obj = rules.get(name, {})
+            if not 1 <= int(obj.get("techlevel", -1)) <= 10:
+                continue
+            image = obj.get("image", name)
+            sprite = art.get(image, {})
+            yield [kind, name, ALIASES.get((kind, name), name),
+                   *(obj.get(key.lower(), "") for key in FIELDS),
+                   obj.get("primary") or obj.get("weapon1", ""),
+                   obj.get("secondary") or obj.get("weapon2", ""),
+                   image, sprite.get("cameo", ""), sprite.get("foundation", "")]
+
+
+def check_reference_links(rows, rules, art, sounds):
+    """Check declaration edges only. Physical file decoding is a separate gate."""
+    def resolve(table, key, owner):
+        if key in table:
+            return key
+        # Only fall back to a unique case-folded spelling on a reference.
+        matches = [k for k in table if k.casefold() == key.casefold()]
+        if len(matches) != 1:
+            raise SystemExit(f"{owner}: missing or ambiguous reference {key!r}")
+        return matches[0]
+
+    effects = set()
+    voices = set()
+    sequences = set()
+    animations = set()
+    for kind, name, *fields in rows:
+        primary, secondary, image, cameo, _ = fields[-5:]
+        sprite = art[resolve(art, image, name)]
+        if not cameo:
+            raise SystemExit(f"{name}: no reference Cameo")
+        if kind == "Infantry":
+            sequences.add(resolve(art, sprite.get("sequence", ""), name))
+        for key, value in sprite.items():
+            if re.fullmatch(r"activeanim(two|three|four)?(damaged)?", key):
+                animations.add(resolve(art, value, name))
+        for ref in (primary, secondary):
+            if ref and ref.casefold() != "none":
+                effects.add(resolve(rules, ref, name))
+        for key in ("voiceselect", "voicemove", "voiceattack", "diesound", "movesound", "createsound"):
+            ref = rules[name].get(key)
+            if ref:
+                voices.add(resolve(sounds, ref, name))
+    for sound in sorted(voices):
+        if not sounds[sound].get("sounds"):
+            raise SystemExit(f"{sound}: no sound list")
+    for key in ("warhead", "projectile"):
+        refs = {resolve(rules, rules[effect].get(key, ""), effect) for effect in sorted(effects)}
+        print(f"Reference {key}: {len(refs)}")
+    print(f"Reference weapons: {len(effects)}, sequences: {len(sequences)}, "
+          f"active animations: {len(animations)}, sound lists: {len(voices)}")
+
+
+def related_forms(rows, rules):
+    # A reference to a second object is not another technology entry.
+    yield ["Kind", "ID", "Relation", "Reference", "ReferenceType", "TechLevel", "Image"]
+    categories = {}
+    for kind in KINDS:
+        for name in rules[kind + "Types"].values():
+            categories.setdefault(name, set()).add(kind)
+    for kind, name, *_ in rows:
+        obj = rules[name]
+        for prop in ("FreeUnit", "DeploysInto", "UndeploysInto", "Enslaves", "Spawns", "UnloadingClass"):
+            target = obj.get(prop.lower())
+            if not target:
+                continue
+            kinds = categories.get(target, set())
+            if len(kinds) != 1 or target not in rules:
+                raise SystemExit(f"{kind} {name}.{prop}: invalid reference {target}")
+            child = rules[target]
+            yield [kind, name, prop, target, next(iter(kinds)), child.get("techlevel", ""), child.get("image", target)]
+        if obj.get("deployfire", "").lower() == "yes":
+            yield [kind, name, "DeployFire", name, "Mode", "", obj.get("image", name)]
+
+
+def access_matrix(rows):
+    # Require a reviewed disposition, even for reference-only entries. Do not infer
+    # playability from a Cameo, a public name, or an unused production declaration.
+    with MATRIX.with_name("m8-access.csv").open(encoding="utf-8", newline="") as stream:
+        records = list(csv.DictReader(stream))
+    key_order = [(entry["Kind"], entry["ID"]) for entry in records]
+    if key_order != [(kind, name) for kind, name, *_ in rows] or len(set(key_order)) != len(records):
+        raise SystemExit("Access matrix must match the registry exactly once in registry order")
+    for entry in records:
+        if not entry["Scope"].strip():
+            raise SystemExit(f"Empty scope for {entry['Kind']} {entry['ID']}")
+    return {key: (entry["Access"], entry["Declaration"]) for key, entry in zip(key_order, records)}
+
+
+def check_training(definitions, rows, rules):
+    # Reference work is 54 stages of 1..255 frames each. Exit time is separate.
+    general = rules["General"]
+    rate = Fraction(general["buildspeed"]) * 900 / 1000
+    wall = Fraction(general["wallbuildspeedcoefficient"])
+    originals = {template: rules[name] for _, name, template, *_ in rows}
+    products = set()
+    for section, options in definitions.items():
+        if not section.startswith("Ability:"):
+            continue
+        for route in ("train.", "build.", "servicetrain."):
+            template = options.get(route + "product")
+            if not template or template not in originals:
+                continue
+            obj = originals[template]
+            cost = int(obj["cost"])
+            multiplier = Fraction(obj.get("buildtimemultiplier", "1"))
+            if obj.get("wall", "").lower() == "yes":
+                multiplier *= wall
+            frames = 54 * min(255, max(1, rate * cost * multiplier // 54))
+            for key, expected in (("cost", cost), ("frames", frames)):
+                if options.get(route + key) != str(expected):
+                    raise SystemExit(f"{section} {template}: expected {route}{key}={expected}")
+            products.add(template)
+    print(f"Matched direct costs and training times: {len(products)}")
+    return products
+
+
+def inventory(rows, rules):
+    """Report declarations only. Admission and successful production require runtime tests."""
+    definitions = {}
+    for path in sorted((PACK / "rules").glob("*.ini")):
+        definitions.update(read(path))
+    products = check_training(definitions, rows, rules)
+    # Validate country and prerequisite references against the supplied registry.
+    countries = set(rules["Countries"].values())
+    buildings = set(rules["BuildingTypes"].values())
+    groups = {}
+    for group in ("power", "factory", "barracks", "radar", "tech", "proc"):
+        members = rules["General"]["prerequisite" + group].split(",")
+        groups[group] = {member.strip() for member in members}
+        if not groups[group] <= buildings:
+            raise SystemExit(f"Invalid prerequisite group {group}: {groups[group] - buildings}")
+    alternate = rules["General"]["prerequisiteprocalternate"]
+    if alternate not in rules["VehicleTypes"].values():
+        raise SystemExit(f"Unknown alternative resource provider {alternate}")
+    for kind, name, *_ in rows:
+        obj = rules[name]
+        for key in ("requiredhouses", "forbiddenhouses", "prerequisite"):
+            for value in filter(None, map(str.strip, obj.get(key, "").split(","))):
+                if key == "prerequisite":
+                    if value in buildings or value.lower() in groups:
+                        continue
+                elif value in countries:
+                    continue
+                raise SystemExit(f"{kind} {name}: unknown {key} reference {value}")
+    access = access_matrix(rows)
+    sidebar = read(PACK / "sidebar.ini")
+    allowed = {
+        "preview only": {"待开放"},
+        "production declared": {"前置可用", "基础可用", "完整可用"},
+    }
+    groups = {}
+    for kind, name, template, *_, row_cameo, _footprint in rows:
+        entity = definitions.get(f"Entity:{template}")
+        card = f"Locked{template}"
+        preview = sidebar.get(f"Button:{card}", {})
+        if entity is None:
+            gate = definitions.get(f"UiButton:{card}", {})
+            if (preview.get("action") != "Unavailable" or not preview.get("note")
+                    or preview.get("rulebutton") != card or "ability" in preview
+                    or not gate.get("visiblecondition") or gate.get("@publicbinding") != "yes"
+                    or preview.get("cameo", "").lower() != f"{row_cameo}.shp".lower()):
+                raise SystemExit(f"Missing checked preview of {kind} {template}")
+            group = "preview only"
+        elif preview:
+            raise SystemExit(f"Live template {template} still has a disabled duplicate")
+        elif entity.get("@publicbinding", "").lower() not in {"yes", "true"}:
+            raise SystemExit(f"Missing public binding for {kind} {template}")
+        elif template in products:
+            group = "production declared"
+        else:
+            raise SystemExit(f"No production declaration for {template}")
+        level, expected = access[kind, name]
+        if expected != group or level not in allowed[group]:
+            raise SystemExit(f"{kind} {name}: review {level!r} against {group!r}")
+        groups.setdefault(group, []).append(name)
+    for label, names in sorted(groups.items()):
+        print(f"{label} ({len(names)}): {', '.join(names)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path, help="Original INI directory, outside the project")
+    report = parser.add_mutually_exclusive_group()
+    report.add_argument("--print-matrix", action="store_true", help="Print the reference CSV")
+    report.add_argument("--print-forms", action="store_true", help="Print attached objects and deployed modes")
+    args = parser.parse_args()
+    rules = read(args.reference / "rulesmd.ini")
+    art = read(args.reference / "artmd.ini")
+    rows = list(roster(rules, art))
+    forms = list(related_forms(rows, rules))
+    if args.print_forms:
+        csv.writer(sys.stdout, lineterminator="\n").writerows(forms)
+        return
+    table = io.StringIO()
+    writer = csv.writer(table, lineterminator="\n")
+    writer.writerow(["Kind", "ID", "Atomic", *FIELDS, "Primary", "Secondary", "Image", "Cameo", "Foundation"])
+    writer.writerows(rows)
+    if args.print_matrix:
+        print(table.getvalue(), end="")
+        return
+    expected = list(csv.reader(MATRIX.read_text(encoding="utf-8").splitlines()))
+    actual = list(csv.reader(table.getvalue().splitlines()))
+    if expected != actual:
+        raise SystemExit("Registry differs. Compare --print-matrix with " + MATRIX.name)
+    for kind in KINDS:
+        names = [row[1] for row in rows if row[0] == kind]
+        print(f"{kind}: {len(names)}")
+    other = MATRIX.with_name("m8-forms.csv")
+    if list(csv.reader(other.read_text(encoding="utf-8").splitlines())) != forms:
+        raise SystemExit("Auxiliary references differ. Compare --print-forms with " + other.name)
+    print(f"Related forms: {len(forms) - 1}")
+    check_reference_links(rows, rules, art, read(args.reference / "soundmd.ini"))
+    inventory(rows, rules)
+
+
+if __name__ == "__main__":
+    main()

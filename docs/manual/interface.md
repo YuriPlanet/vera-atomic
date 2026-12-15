@@ -14,6 +14,7 @@
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini -->
 ```ini
 [Panel:Construction]
+LabelKey=Tip:Tab1      ; 本地化表没有对应条目时使用 Label
 Context=House          ; House 或 Entity
 RequireItems=yes       ; 无可显示项目时隐藏面板
 Label=Build
@@ -58,8 +59,17 @@ Label=Allied Power     ; 按钮文字
 Default=Allied              ; 默认布局名称
 Faction.Allied=0,1,2,3,4    ; 共用 Allied 布局的国家编号
 Faction.Soviet=5,6,7,8      ; 共用 Soviet 布局的国家编号
+Faction.Yuri=9
 ScaleMode=Integer           ; Fit、Integer 或 Fixed
 IntegerMinViewport=520,360  ; 宽,高
+
+[UiVariant:Yuri]
+Source=Soviet
+Archive=sidec02md.mix,sidec02.mix
+Image.RadarArt=radary.shp
+Palette.RadarArt=radaryuri.pal
+Image.RadarOffline=radary.shp
+Palette.RadarOffline=radaryuri.pal
 
 [UiLayout:Allied]
 Roots=AlliedSide,CommandBar,Field,SettingsOverlay
@@ -71,6 +81,8 @@ Roots=SovietSide,SovietCommandBar,Field,SettingsOverlay
 Width=800                   ; 逻辑宽度
 Height=600                  ; 逻辑高度
 ```
+
+同一几何布局换一套档案时使用 `[UiVariant:新前缀]`，`Source` 指向显式声明的布局。以该布局名开头的节点、图片和内部引用一同改用新前缀，共享战场、设置浮层、规则符号和按钮文字保持原样。`Archive` 仅替换原有档案列表，`Image.图片后缀`、`Palette.图片后缀` 只覆写对应图片。变体不得递归，重名和不存在的覆写目标在编译时拒绝。展开结果受同一容量限制。实战包在 `Faction.Yuri=9` 上使用这一写法，参见[三套布局的离屏验证](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_capture.rs)。
 
 窗口通过 `--ui-layout` 加载声明式画布（内置两套开箱预设：[现代矢量预设](../../crates/engine-client/src/window/hud/ui-modern-default.ini) 与 [YR 经典美术预设](../../crates/engine-client/src/window/hud/ui-yr-classic.ini)）。
 
@@ -101,8 +113,8 @@ H=110
 
 ### 资金、电力和页签闪烁
 
-- 在 `CounterText` 和 `CounterBar` 上指定 `TransitionTicks` 可以让数值逐渐变化。交易仍按玩家实际余额结算。
-- `PulseTicks` 指定闪烁时每隔多少帧改变一次显示。下例中电力表用 8 帧追上新读数，缺电时每 5 帧切换一次。未选中的生产页签也可以用它提示有可放置的建筑。两项都默认关闭。
+- 在显示计数器的 `CounterText` 上用 `CreditTicker=yes` 开启资金跳字。分段电力柱按墙钟逐格移动，`TransitionTicks` 仅用于小地图开合。交易仍按玩家实际余额结算。
+- `PulseTicks` 指定闪烁时每隔多少帧改变一次显示。下例的原生分段电力表每 16 ms 追一格，闪动间隔 48 ms，共 10 步。未选中的生产页签也可以用它提示有可放置的建筑。两项都默认关闭。
 
 **在 [ui-layout.ini](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) 中** · 原稿节选
 
@@ -110,8 +122,9 @@ H=110
 ```ini
 [UiWidget:AlliedPowerBar]
 Type=CounterBar
-TransitionTicks=8   ; 过渡帧数
-PulseTicks=5        ; 闪烁间隔，逻辑帧
+PulseTicks=3        ; 分段柱以 16 ms 为间隔单位
+FlashFrame=4
+FlashSteps=10
 Optional=yes
 Supply=PowerSupply  ; 供电计数器
 Demand=PowerDemand  ; 用电计数器
@@ -129,9 +142,29 @@ Orientation=Vertical
 - `Slider` 的 `Target` 可填 `FxVolume`、`EvaVolume` 或 `ScoreVolume`，可选 `Label`、`Min`、`Max` 和 `Step`。
 - `SidebarReadout` 支持 `FallbackMoney`、`FallbackSupply` 和 `FallbackDemand`。`HintsOnly=yes` 时只显示放置、选目标和操作反馈。
 - `Minimap` 支持 `DisabledWhen=Condition(名)`。禁用或离线时，`Mask` 在组件外框绘制。可选 `ContentInsets=左,上,右,下` 按逻辑像素缩进在线小地图的绘制和拖动范围，默认四边为 `0`。缩进耗尽内容区时，小地图没有可拖动区域。
-- `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileXInset|TileY|NineSlice|SplitStretchX`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
+- `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|Native|TileX|TileXInset|TileY|NineSlice|SplitStretchX`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
 
 ## 鼠标与键盘
+
+### M7 局内设置和用户覆盖
+
+经典底栏默认依次是编队 1、编队 2、选择同类、部署、警戒、规划。缺少可执行命令时用 `Action=Unavailable` 和提示说明原因。战场下令方式保持不变。
+
+| 按键 | 用途 | 可改动作 |
+| --- | --- | --- |
+| M / N | 前后选择 | `NextUnit` / `PreviousUnit` |
+| P / Y / U | 战斗单位、军衔、血量筛选 | `Combat` / `Rank` / `Health` |
+| V / A | 跟随、攻击移动 | `Follow` / `AttackMove` |
+| Space | 从最近事件向前轮巡，空闲 1600 ms 后重置 | `Event` |
+| Tab | 查看玩家和关系，不提交结盟 | 固定 |
+| F1 至 F4 | 调用视角书签，按住 Ctrl 保存 | 固定 |
+| Alt+F1 / Alt+F3 / Shift+F4 | 帮助、检查器、路径叠层 | 固定 |
+
+P 优先选择屏内战斗单位，再按扩展到全图。Y、U 在初次选区内轮换已有类别，无选区时取屏内对象。Shift 可追加，已死亡或换代的单位不再入选。
+
+在设置中选择按键编辑，或按 Ctrl+K。上下键选动作，字母或空格试改，冲突时保留原绑定。Backspace 将草稿恢复到包内默认值。Enter 保存，Esc 放弃。用户文件为应用配置目录下的 `VERA-Atomic/hotkeys.ini`，不写入包或原版 INI。
+
+生产按钮的 `Cameo` 可用 SHP 或 PCX。备用图用 `AltCameo` 与可公开观察的 `AltCameoStatus` 成对声明。经典布局的 `DisabledOverlay` 用 `Mode=Native` 按原尺寸裁剪，时钟跳过第 0 帧。分段电力柱用 `PulseTicks` 指定闪动间隔（16 ms 一档），`FlashFrame` 选顶部帧，`FlashSteps` 限定次数。完整签名及嵌套菜单见[实战布局](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)。
 
 ### 鼠标操作
 
@@ -146,6 +179,7 @@ Orientation=Vertical
 | :--- | :--- | :--- |
 | 停止 / 就地警戒 / 散开 | `S` / `G` / `X` | `Stop` / `Guard` / `Scatter` |
 | 部署 / 维修 / 变卖 / 巡逻草稿 | `D` / `K` / `L` / `Z` | `Deploy` / `Repair` / `Sell` / `Route` |
+| [空闲单位欢呼](06-visuals-audio-ui.md#combat-feedback) | `C` | `Cheer` |
 | 四大侧栏页签 | `Q` / `W` / `E` / `R` | `Structure` / `Defense` / `Infantry` / `Unit` |
 | 选屏内/全图同类 / 回基地 / 跳事件 | `T` / `H` / `Space` | `SelectType` / `Home` / `Event` |
 | 拖线 / 方阵编队 & 锁定队形 | **`F` 拖左键（+`Shift` 方阵）** / **`O`** | `FormationLine` / `FormationLock` |

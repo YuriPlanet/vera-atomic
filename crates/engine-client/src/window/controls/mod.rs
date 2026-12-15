@@ -17,10 +17,12 @@ mod groups;
 mod hotkeys;
 mod keyboard;
 mod movement;
+mod navigation;
 mod overlay;
 mod radar;
 mod rally;
 mod selection;
+pub(super) mod tactical;
 pub use feedback::{ControlFeedback, CursorKind};
 pub use groups::ControlGroups;
 #[cfg(test)]
@@ -28,7 +30,8 @@ use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
 pub(super) use hotkeys::{Action, WindowKey};
 pub(super) use hotkeys::{action_named, command_named};
-pub use overlay::{append_formation_preview, append_order_flash, append_shortcuts};
+pub(crate) use overlay::append_order_flash;
+pub use overlay::{append_formation_preview, append_shortcuts};
 pub use rally::append_rally_points;
 pub(super) use selection::clipped_drag;
 pub(crate) use selection::is_drag;
@@ -189,8 +192,12 @@ fn attack_order(entities: Vec<EntityId>, target: EntityId) -> Option<Command> {
 }
 
 fn command_key_allowed(code: WindowKey, control: bool, shift: bool, alt: bool) -> bool {
-    !matches!(code, WindowKey::Action(action) if action != Action::Route)
-        || !(control || shift || alt)
+    match code {
+        WindowKey::Action(Action::Route) => true,
+        WindowKey::Action(Action::Combat | Action::Rank | Action::Health) => !control && !alt,
+        WindowKey::Action(_) => !(control || shift || alt),
+        _ => true,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -614,6 +621,7 @@ impl super::App {
                             .controls
                             .double_click(handle, std::time::Instant::now())
                         {
+                            self.controls.navigation = Default::default();
                             self.controls.last_type = None;
                             self.select_same_type(&camera, handle, false);
                             return;
@@ -656,6 +664,7 @@ impl super::App {
                     BTreeSet::new()
                 };
                 let previous_selection = self.selected.clone();
+                self.controls.navigation = Default::default();
                 self.controls.last_type = None;
                 if !self.shift {
                     self.selected.clear();
@@ -673,8 +682,12 @@ impl super::App {
                     }
                     self.selected.insert(handle);
                 }
-                if self.selected != previous_selection && !self.selected.is_empty() {
-                    self.queue_selection_voice();
+                if !self.selected.is_empty() {
+                    if self.selected != previous_selection {
+                        self.queue_selection_voice();
+                    } else {
+                        self.controls.tactical.confirm(self.frame.frame);
+                    }
                 }
             }
             (MouseButton::Right, ElementState::Pressed) => {

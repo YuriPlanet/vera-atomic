@@ -45,6 +45,7 @@ pub(super) fn parse(
         return Err(fail(source, section, at, "Frame exceeds limit"));
     }
     let mode = match value(fields, "Mode", "Image").as_str() {
+        "Native" => ImageMode::Native,
         "Image" => ImageMode::Image,
         "TileX" => ImageMode::TileX,
         "TileXInset" => ImageMode::TileXInset,

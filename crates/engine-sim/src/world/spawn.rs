@@ -113,11 +113,20 @@ impl Sim {
         let entity = self.entities.allocate(template, house, pose)?;
         self.movement.register_entity_slot(entity.slot);
         self.registry.insert(entity).expect("capacity checked");
+        self.change_product_count(house, template, 1);
         self.mount_template_statuses(entity, template);
 
         let def = &self.rules.templates()[template.0 as usize];
         let has_weapon = self.template_has_weapon(template);
         self.weapons.spawn(entity, usize::from(has_weapon));
+        if def.assistance.is_some_and(|a| a.while_charging.is_none()) {
+            self.entities.network.listen(entity.slot);
+        }
+        if def.aim.is_some() {
+            self.entities
+                .aim_axes
+                .insert(entity.slot, Default::default());
+        }
         if let Some(max_hp) = def.max_hp {
             self.entities.health.insert(entity.slot, max_hp);
         }

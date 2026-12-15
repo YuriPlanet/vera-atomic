@@ -45,6 +45,7 @@
 | `Attachment`、`Blueprint`、`Container` | [运输、挂点和变形](02-entities-and-world.md#运输挂点和变形) |
 | `Audio`、`Cue`、`Sound` | [播放设置](audio.md#播放设置) |
 | `AutoNameTag`、`EntityDefaults` | [自动添加同名标签](02-entities-and-world.md#自动添加同名标签) |
+| `TacticalFeedback`、`PassengerFrame`、`EmptyFrame` | [指令线、名称、消息与载荷](06-visuals-audio-ui.md#tactical-feedback) |
 | `Badge`、`Cursor`、`Pips`、`RallyLine` | [战术光标、军衔、载荷与集结点](06-visuals-audio-ui.md#战术光标军衔载荷与集结点) |
 | `BeamVisual` | [程序光束与地表染色](06-visuals-audio-ui.md#程序光束与地表染色) |
 | `Button`、`Panel`、`Sidebar` | [侧栏按钮](interface.md#侧栏按钮) |

@@ -378,6 +378,17 @@ impl Sim {
         let mut refund_operations = Vec::with_capacity(affected_operations.len());
         for (operation, origin) in affected_operations {
             budget.spend_topology(1, origin.rule)?;
+            // The refund origin may identify another invalidated actor. Look
+            // up the release's own executor before deciding its disposition.
+            if let Some(executor) = self.transferable_release(operation)
+                && let Ok(i) = refundable.binary_search_by_key(&executor, |&(entity, _)| entity)
+                && matches!(
+                    refundable[i].1.op,
+                    Write::TransferOwner(_) | Write::RestoreOwner
+                )
+            {
+                continue;
+            }
             refund_operations.push(operation);
             self.append_operation_refund(writes, operation, origin, &retired);
         }

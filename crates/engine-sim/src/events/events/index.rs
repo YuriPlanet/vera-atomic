@@ -19,7 +19,7 @@ pub(crate) enum Bucket {
     Contact,
     CellContact,
     CellEntered,
-    Fire,
+    Fire(Option<HouseId>),
     Counter(CounterId),
     HouseDefeated,
     HouseTagLost(TagId),
@@ -52,6 +52,7 @@ impl Buckets {
 
     pub(super) fn get(&self, bucket: Bucket) -> &[usize] {
         let bucket = match bucket {
+            Bucket::Fire(_) => Bucket::Fire(None),
             Bucket::PostHeal(_) => Bucket::PostHeal(0),
             Bucket::OwnerChanged(_) => Bucket::OwnerChanged(None),
             other => other,
@@ -113,7 +114,7 @@ impl EventRules {
                     result.tracks_cell_entries |= rule.global || !rule.templates.is_empty();
                     Bucket::CellEntered
                 }
-                EventKind::Fire => Bucket::Fire,
+                EventKind::Fire => Bucket::Fire(None),
                 EventKind::StatusExpired(status) => Bucket::StatusExpired(status),
                 EventKind::CounterChanged(id) => Bucket::Counter(id),
                 EventKind::HouseDefeated => Bucket::HouseDefeated,
@@ -184,6 +185,6 @@ impl EventRules {
     }
 
     pub(crate) fn accepts_fire(&self, template: TemplateId) -> bool {
-        self.listens(Bucket::Fire, template)
+        self.listens(Bucket::Fire(None), template)
     }
 }

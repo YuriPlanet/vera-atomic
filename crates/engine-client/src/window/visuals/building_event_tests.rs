@@ -21,6 +21,7 @@ fn placement(frame: u64, id: u64, template: u32) -> Cue {
         frame,
         sequence: 0,
         kind: CueKind::BlueprintPlaced {
+            factory: None,
             entity: Handle(id),
             template,
             pose: Pose {
@@ -47,6 +48,15 @@ fn factory_handoff_uses_visible_birth_once_and_expires() {
         text.replace("128,6", "128,6\nFactoryDoorTicks=0"),
         text.replace("128,6", "128,6\nFactoryExitDepthBias=129"),
         text.replace("When.Unloading=yes", "When.Unloading=bad"),
+        text.replace("When.Unloading=yes", "When.ExitTag=A"),
+        text.replace(
+            "When.Unloading=yes",
+            "When.Unloading=yes\nWhen.ExitTag=NoSuchTag",
+        ),
+        text.replace(
+            "When.Unloading=yes",
+            "When.Unloading=yes\nWhen.ExitTag=A\nWhen.NotExitTag=B",
+        ),
         text.replace("5,7", "5,0"),
         text.replace("FactoryExit=256,128,6", ""),
     ] {
@@ -281,7 +291,7 @@ fn blueprint_event_requires_a_single_valid_once_then_hide_trigger() {
     }
 }
 
-fn placed_building(
+pub(super) fn placed_building(
     name: &str,
     yard: &str,
     side: u32,
@@ -464,73 +474,7 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
     );
 }
 
-#[test]
-fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
-    use engine_sim::{Command, HouseId, ScopeTarget};
-    for (building, yard, side, train) in [
-        ("GAWEAP", "GACNST", 0, "TrainGTNK"),
-        ("NAWEAP", "NACNST", 5, "TrainHTNK"),
-    ] {
-        let (mut host, config, factory) = placed_building(building, yard, side);
-        let house = HouseId(0);
-        let credit = |name: &str| Command::AddCounter {
-            target: ScopeTarget::House(house),
-            counter: host.symbols().counter(name).unwrap(),
-            delta: 10000,
-        };
-        host.step(&[credit("Money"), credit("PowerSupply")])
-            .unwrap();
-        host.step(&[Command::RequestAbility {
-            house,
-            caster: factory,
-            ability: host.symbols().ability(train).unwrap(),
-        }])
-        .unwrap();
-        let mut slots = Slots::default();
-        let mut ticks = Vec::new();
-        let mut born = None;
-        for _ in 0..1200 {
-            host.step(&[]).unwrap();
-            let frame = host.snapshot();
-            let producer = frame
-                .entities
-                .iter()
-                .find(|x| x.template_id == host.symbols().template(building).unwrap().0)
-                .unwrap();
-            slots.begin();
-            slots.observe_cues(Some(&config), &frame, &frame.transient_fx.cues);
-            slots.index_deliveries(Some(&host), &frame, Some(&config));
-            for cue in &frame.transient_fx.cues {
-                if let CueKind::UnitProduced { factory, .. } = cue.kind
-                    && factory == producer.handle
-                {
-                    born = Some(frame.frame);
-                }
-            }
-            let selection = slots.select(
-                config.layers(producer.template_id),
-                producer,
-                Some(&host),
-                frame.frame,
-                None,
-                None,
-            );
-            if selection.replacement.is_some() {
-                ticks.push(frame.frame);
-            }
-            slots.finish();
-            if born.is_some_and(|b| frame.frame > b + 80) {
-                break;
-            }
-        }
-        let b = born.unwrap();
-        assert_eq!(
-            ticks,
-            (b - 39..b + 39 + 39).collect::<Vec<_>>(),
-            "{building}"
-        );
-    }
-}
+mod handoff;
 
 #[test]
 #[ignore = "requires the installed retail art and a GPU adapter"]
@@ -555,9 +499,10 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
         zoom: 1.,
         size: [160.; 2],
     };
-    for (building, yard, side, train) in [
-        ("GAPILE", "GACNST", 0, "TrainGI"),
-        ("NAHAND", "NACNST", 5, "TrainE2"),
+    for (building, yard, side, train, product) in [
+        ("GAPILE", "GACNST", 0, "TrainGI", "GI"),
+        ("NAHAND", "NACNST", 5, "TrainE2", "E2"),
+        ("YABRCK", "YACNST", 9, "TrainINIT", "INIT"),
     ] {
         let (mut host, config, factory) = placed_building(building, yard, side);
         let mut visuals = super::SceneVisuals::load(config, &source, host.map().bounds()).unwrap();
@@ -582,14 +527,7 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
             let Some(child) = frame
                 .entities
                 .iter()
-                .find(|e| {
-                    e.template_id
-                        == host
-                            .symbols()
-                            .template(if side == 0 { "GI" } else { "E2" })
-                            .unwrap()
-                            .0
-                })
+                .find(|e| e.template_id == host.symbols().template(product).unwrap().0)
                 .map(|e| e.handle)
             else {
                 continue;
@@ -704,3 +642,6 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
         assert_eq!(age, 12);
     }
 }
+
+mod charge;
+mod lifecycle;

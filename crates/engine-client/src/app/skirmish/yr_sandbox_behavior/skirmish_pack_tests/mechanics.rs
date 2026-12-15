@@ -253,7 +253,14 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
         let mut sim = skirmish_with_side(&compiled, 2, side);
         spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
         place_building(&mut sim, s, "GAPOWR", PLAYER, 10, 15);
-        let host = place_building(&mut sim, s, "GAAIRC", PLAYER, 15, 10);
+        let host = place_building(
+            &mut sim,
+            s,
+            if side == 0 { "AMRADR" } else { "GAAIRC" },
+            PLAYER,
+            15,
+            10,
+        );
         assert_eq!(sim.is_blueprint_pending(host), Some(false));
         let money = s.counter("Money").unwrap();
         sim.step(&[Command::AddCounter {
@@ -355,14 +362,23 @@ fn skirmish_pack_country_gate_sortie_and_rearm() {
         if side == 4 {
             let aa = spawn_template(&mut sim, s, "HTK", HouseId(1), 19, 11);
             let hp = sim.health(id).unwrap().0;
+            let axis = sim.aim_facing(aa).unwrap();
             sim.step(&[Command::Attack {
                 house: HouseId(1),
                 entities: vec![aa],
                 target: id,
             }])
             .unwrap();
-            for _ in 0..18 {
+            // The mounted axis starts facing away. One ROT step, no instant damage.
+            let turned = sim.aim_facing(aa).unwrap().wrapping_sub(axis) as i16;
+            assert_eq!(turned.unsigned_abs(), 5 << 8);
+            assert_eq!(sim.health(id).unwrap().0, hp);
+            // At most a half-turn at ROT 5 plus a range-10 flight at 63.75/64.
+            for _ in 0..128_u32.div_ceil(5) + 11 {
                 sim.step(&[]).unwrap();
+                if sim.health(id).unwrap().0 < hp {
+                    break;
+                }
             }
             assert!(
                 sim.health(id).unwrap().0 < hp,
@@ -440,8 +456,8 @@ fn skirmish_pack_force_fire_accepts_allied_entities_and_empty_cells_without_auto
             if name == "GI" {
                 assert_eq!(
                     sim.health(ally).unwrap().0,
-                    hp - 30,
-                    "single direct hit per cooldown"
+                    hp - 15 - 10,
+                    "one hit per cooldown, second hit uses the prone SA factor"
                 );
             }
             let mut fired = false;
@@ -585,4 +601,174 @@ fn skirmish_pack_long_return_waits_for_a_real_bay_and_an_intact_depot() {
         assert_eq!(sim.counter(ScopeTarget::Entity(id), cargo), Some(20));
     }
     assert_eq!(sim.counter(house, money), balance);
+}
+
+#[test]
+fn skirmish_pack_completed_blueprint_reports_the_original_yard_only_on_placement() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(&compiled, 2);
+    sim.set_presentation_enabled(true);
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::House(PLAYER),
+        counter: s.counter("Money").unwrap(),
+        delta: 10_000,
+    }])
+    .unwrap();
+    let yard = spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    let _other = spawn_template(&mut sim, s, "GACNST", PLAYER, 24, 24);
+    sim.step(&[request(s, yard, "BuildGAPOWR")]).unwrap();
+    let mut child = None;
+    for _ in 0..600 {
+        sim.step(&[]).unwrap();
+        assert!(
+            !sim.presentation_events()
+                .iter()
+                .any(|e| matches!(e, engine_sim::PresentationEvent::BlueprintPlaced { .. }))
+        );
+        child = sim
+            .entities()
+            .find(|&id| sim.template(id) == s.template("GAPOWR"));
+        if child.is_some() {
+            break;
+        }
+    }
+    let id = child.unwrap();
+    sim.step(&[request(s, id, "PlaceBuilding")]).unwrap();
+    let cast = sim.cast_sessions(id)[0].id;
+    sim.step(&[Command::SelectAbilityTarget {
+        house: PLAYER,
+        caster: id,
+        cast,
+        target: AbilityTarget::Cell(CellCoord { x: 15, y: 10 }),
+    }])
+    .unwrap();
+    assert!(sim.presentation_events().iter().any(|e| matches!(
+        e, engine_sim::PresentationEvent::BlueprintPlaced { entity, factory: Some(owner), .. }
+        if *owner == yard && *entity == id
+    )));
+    sim.step(&[request(s, id, "SellBuilding")]).unwrap();
+    let sale = s.ability("SellBuilding").unwrap();
+    assert!(sim.presentation_events().iter().any(|e| matches!(
+        e, engine_sim::PresentationEvent::EntityDestroyed { entity, ability: Some(origin), pose: Some(_), .. }
+        if *entity == id && *origin == sale
+    )));
+}
+
+#[test]
+fn skirmish_pack_air_command_is_country_exclusive_even_for_direct_orders() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    for side in 0..5 {
+        let mut sim = skirmish_with_side(&compiled, 2, side);
+        let yard = spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+        place_building(&mut sim, s, "GAPOWR", PLAYER, 10, 15);
+        place_building(&mut sim, s, "GAREFN", PLAYER, 15, 10);
+        let money = s.counter("Money").unwrap();
+        let target = ScopeTarget::House(PLAYER);
+        sim.step(&[Command::AddCounter {
+            target,
+            counter: money,
+            delta: 5000,
+        }])
+        .unwrap();
+        for (name, allowed) in [("BuildGAAIRC", side != 0), ("BuildAMRADR", side == 0)] {
+            let ability = s.ability(name).unwrap();
+            assert_eq!(
+                sim.observe_production_admission(PLAYER, yard, ability, &mut 4096)
+                    .unwrap(),
+                allowed,
+                "{side} {name}"
+            );
+            if !allowed {
+                let before = sim.counter(target, money);
+                sim.step(&[request(s, yard, name)]).unwrap();
+                assert_eq!(sim.counter(target, money), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn skirmish_pack_cross_technology_requires_an_owned_active_provider() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = skirmish_with_side(&compiled, 2, 0);
+    let yard = spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::House(PLAYER),
+        counter: s.counter("Money").unwrap(),
+        delta: 5000,
+    }])
+    .unwrap();
+    let can = |sim: &engine_sim::Sim| {
+        sim.observe_production_admission(PLAYER, yard, s.ability("BuildGAPILE").unwrap(), &mut 4096)
+            .unwrap()
+    };
+    let pending = spawn_template(&mut sim, s, "NAPOWR", PLAYER, 18, 18);
+    assert_eq!(sim.is_blueprint_pending(pending), Some(true));
+    assert!(!can(&sim));
+    let provider = place_building(&mut sim, s, "NAPOWR", PLAYER, 15, 10);
+    assert!(can(&sim));
+    sim.step(&[Command::Despawn { entity: provider }]).unwrap();
+    assert!(!can(&sim));
+}
+
+#[test]
+fn skirmish_pack_replacement_mcv_requires_its_own_depot() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    for (side, base, factory, service, order) in [
+        (0, "GACNST", "GAWEAP", "GADEPT", "TrainAMCV"),
+        (5, "NACNST", "NAWEAP", "NADEPT", "TrainSMCV"),
+    ] {
+        let mut sim = skirmish_with_side(&compiled, 2, side);
+        spawn_template(&mut sim, s, base, PLAYER, 10, 10);
+        let plant = place_building(&mut sim, s, factory, PLAYER, 15, 10);
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("Money").unwrap(),
+            delta: 10000,
+        }])
+        .unwrap();
+        let can = |sim: &engine_sim::Sim| {
+            sim.observe_production_admission(PLAYER, plant, s.ability(order).unwrap(), &mut 4096)
+                .unwrap()
+        };
+        assert!(!can(&sim));
+        let depot = place_building(&mut sim, s, service, PLAYER, 10, 15);
+        assert!(can(&sim));
+        sim.step(&[Command::Despawn { entity: depot }]).unwrap();
+        assert!(!can(&sim));
+    }
+}
+
+#[test]
+fn skirmish_pack_reactor_removes_the_full_output_on_loss() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = skirmish_with_side(&compiled, 2, 5);
+    spawn_template(&mut sim, s, "NACNST", PLAYER, 10, 10);
+    let reactor = place_building(&mut sim, s, "NANRCT", PLAYER, 15, 10);
+    let output = s.counter("PowerSupply").unwrap();
+    assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(2000));
+    sim.step(&[request(s, reactor, "SellBuilding")]).unwrap();
+    assert!(sim.health(reactor).is_none());
+    assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(0));
+    let reactor = place_building(&mut sim, s, "NANRCT", PLAYER, 15, 10);
+    let hostile = spawn_template(&mut sim, s, "HTNK", HouseId(1), 20, 11);
+    sim.step(&[Command::Attack {
+        house: HouseId(1),
+        entities: vec![hostile],
+        target: reactor,
+    }])
+    .unwrap();
+    for _ in 0..2400 {
+        if sim.health(reactor).is_none() {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert!(sim.health(reactor).is_none());
+    assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(0));
 }

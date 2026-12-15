@@ -2,15 +2,92 @@
 
 [文档目录](../README.md) · [单位外观](../manual/06-visuals-audio-ui.md) · [阵营布局](../manual/interface.md#阵营布局) · [数值对照](skirmish-pack-yr-parity.md)
 
+<a id="m66d"></a>
+## M6-6d · 枪火、线尾与碎片的逐帧核对
+
+先查本地词典中 `Anim`、`Burst`、FLH、`Rate`、`DamageFireOffset`、`TrailerAnim` 和线尾递减字段，再比对 YR 1.001 的 `rulesmd.ini`、`artmd.ini`、零售 SHP 及 VERA `2b49b6823` 的实际调用顺序。下表的画面读数来自 Atomic 明文包与本机正版素材的[离屏回归](../../crates/engine-client/src/window/visuals/parity_tests.rs)。参考端按源码和原始配置复核，未做 VERA 双进程同帧截图比对。
+
+| 核对项 | VERA 源码与原始声明 | Atomic 观察与处理 |
+|---|---|---|
+| 八向闪光 | `src/sim/combat/world_fire.rs` → `src/sim/combat/fire_coord.rs` → `src/util/direction_tables/quantize.rs`。M60、Para、Vulcan、Vulcan2 的 `Anim` 各有八个方向 | GI 两形态、碉堡、哨戒炮已有绑定。每向 MGUN 有 6 帧，亮帧为 0、2、4。原配置只取前 3 帧，且固定碉堡的火点不随枪口转动。改为六帧完整播放，按瞄准方向同时选图和旋转偏移。512×512 夹具第 5 拍上方 280 行的非黑像素由 0 增至 375，第 6 拍回到 0。HTK 两个武器仍用单图 GUNFIRE。M1Carbine 只声明驻军专用 OccupantAnim。野外 E2、FV、ORCA 和 BEAG 无独立枪口动画，关闭多余的通用色块，保留单位自身开火帧。 |
+| 连射与线尾 | `src/util/flh_transform.rs`、`src/sim/combat/projectile_delivery.rs` → `src/app/match_runtime/sim_tick.rs` → `src/app/presentation/line_trails.rs`、`src/render/line_trail.rs` | FV 向地图 +X 发射，测试第 2、6 帧两弹从 (10.75, 10.3125, 0.703125) 和 (10.75, 10.6875, 0.703125) 出生，已按 ±48 lepton 换边。保留发射逻辑，去掉多余的黄色菱形。DRAGON 三条 D8D8FF 线尾按每拍减 16 调整，首段 239/255，末段 15/255。以逻辑帧计，未复刻显示刷新率差异。SHP 烟尾仅在[独立夹具](../../crates/engine-client/src/window/visuals/animation_pool/tests/smoke.ini)启用。 |
+| 分段淡出 | `src/sim/anim_class.rs`、`src/rules/art_data.rs`、`src/app/presentation/instances/overlays.rs`。`Translucent=yes` 优先于 `Translucency=50` | 旧版的步兵爆炸及防空烟团固定半透明，多处命中与摧毁动画保持全亮。统一用当前 SHP 图号和有效帧数计算四档不透明度。12 种命中、死亡与碎片落地片段各取四个阶段，验证 1、0.75、0.5、0.25。ELECTRO 仍沿用原有循环。 |
+| 碎片与节拍 | `src/sim/anim_class/ai.rs`、`src/sim/anim_class/bounce.rs`、`src/sim/game_options.rs`。SMOKEY2 与 FIRE01 至 FIRE03 未开启 `Normalized`，TWLT026 与 TWLT036 开启 | 三种带烟碎片按绝对帧号间隔放烟，悬空碎片与落地闪光共用取帧和淡出。没有地表采样时，以触发位置的高度作为落地面，起抛的 10 lepton 偏移只作用于空中轨迹。火点每图固定 2 拍。落地爆炸在 60 TPS 每图 2 拍，其余五档 1 拍。同一电厂摧毁样本发出 4 枚碎片，第 85 拍碎片和动画池均为空。另用沙盒的三块 VXL 验证空中翻滚和触地静止，实战建筑继续使用金属 SHP。 |
+| 保持原行为 | `src/sim/building_art.rs`、`src/sim/anim_class/damage_fire.rs`、`src/app/presentation/ui_overlays.rs`、`src/sim/building_construction.rs` | GACNST、GAPOWR、NAPOWR 半血活动段分别从 3、8、19 开始。GAPOWR 在 51% 无火，50%、26%、25% 各两处，恢复后消失。30 TPS 核对维修扳手七帧。该建筑展开第 0、24、49 拍分别与变卖第 49、24、0 拍离屏 RGBA 相同，变卖第 50 拍无残影。 |
+
+M6-6d 初次验收时，Windows 本地 `ci` 通过 2676 项，`gpu` 通过 54 项，`retail` 通过 38 项，含本次新增的 6 项正版素材回归。六战区视觉绑定、精简规则包、三路逐帧等价与无头依赖隔离通过。两套 500 帧录像复验末帧仍为 `32265c7d0eba294e` 和 `a63fdb791edbee4e`。客户端和无头程序均已完成 Release 构建。
+
+测试按真实开火事件、受控提示与固定镜头分项验证。未覆盖全部地图遮挡、全场景叠色或真人观感。与 M6-6c、M6-7c 一起安排集中手测，离线生成包留到稳定版本。
+
+<a id="live-bindings"></a>
+### 实战对象接线复核
+
+范围为明文 `skirmish-pack`。对照 VERA `2b49b6823`、词典与 YR 1.001 的规则、美术、音频和 CSF。下表中的数量来自本包静态声明，不能推导出真人观感。
+
+| 范围 | 参考源码与接入结果 |
+|---|---|
+| 对象与 HUD | `src/app/input/tooltips.rs`、`src/app/presentation/sidebar_render.rs`。65 个模板中，40 个常规视觉与 24 个可选视觉覆盖除开局自移除标记外的全部对象。35 个战术名称逐项核对 `UIName`，29 个生产按钮核对 `Cameo`。未指定战术名称时，启动和重载复用已本地化的生产标签。资金、四个页签、部署和维修保留英文回退。载荷与弹药沿用四组 Pip，当前无载客模板。 |
+| 变卖与时钟 | `src/sim/production/production_sell.rs`、`src/sim/game_options.rs`、`src/sim/anim_class/ai.rs`。按提交技能分别筛选战损特效、提示和音频，移除逆播层不会解禁死亡播报。蓝图与生产者落位事件使用相同的起播逻辑，完好与受损片段从同一帧计时。切速时保存片段当前进度，烟尾按间隔序号轮换，覆盖重复绘制与间隔、候选数均为 2 的情形。 |
+| 命中 | `src/sim/combat/detonation_anim.rs`、`src/sim/projectile.rs`。SA、SSA、HARVWH 的六个开火源在瞄准点播 PIFFPIFF，磁暴攻击播 TSTIMPCT。两种空射弹在抵达时播 S_CLSN58 并使用弹坑配置。三种 DRAGON 继续保留淡蓝线尾，无额外烟雾。未给没有火焰弹头的单位安排烧死动画。 |
+| 破坏与烟雾 | `src/sim/combat/techno_death.rs`、`src/sim/particles/spawn.rs`、`src/rules/object_type/reader.rs`。战机、围墙和地图墙补上爆炸，电厂各增加一个候选。24 个受损烟雾发射器中新增两种基地车、超时空矿车、两种战机和磁暴线圈。移动对象的小灰烟采用 10 帧间隔、80 帧寿命和垂直初速 9。点发射器只近似烟雾，未模拟粒子系统的风和加速度。 |
+| 碎片 | `src/sim/voxel_anim.rs`、`src/sim/anim_class/bounce.rs`。16 种原有建筑之外，油井使用自身列表，两种基地车、灰熊及战机使用金属组，两种矿车使用 TIRE。独立体素组与 SHP 组共用运动采样，轮胎未复刻弹性碰撞。原参考读取区分 `Maxdebris` 与 `MaxDebris`，犀牛、IFV 和防空履带车不强开碎片。移除仅用于显示的占位实体后，实战包规则指纹改变，使用二进制包时需要重新导出。仿真格式与黄金场景保持原值。 |
+| 声音 | `src/sim/world/crash.rs` 与原版 `Report`、`DieSound`、`CrashingSound`。11 个动画音效按实际播放的片段触发，建筑无专用损毁声时不再固定叠放一次 Explosion14。电厂使用 PowerPlantDie，战机在移除时播放各自坠毁声。两机型补齐选中、移动及攻击的语音候选和黑鹰第二个发射音。当前音频事件不区分坠落和触地，也未模拟电台前后缀、循环飞行声、采矿口令和传送专用声。两种矿车保留移动语音，不再借用其他车辆的起步声。 |
+| 蓄能动画 | `src/sim/world/techno_ai/building_missions.rs` 将两座塔的 SpecialAnim 和充能报告绑定在延迟开火的开始。当前包没有这条前摇事件，保留活动层与实际开火效果，充能层留待 [M8-5](../roadmap.md#m8-world)，避免开火后倒播前摇。 |
+| 矿厂 | `src/sim/building_art_storage.rs`、`src/rules/effect_asset_catalog.rs`。按建筑库存选择 L1 至 L4 互斥层，分界为容量的 25%、50%、75%。盟军第四档有声明，零售素材中未找到。Atomic 交矿直接入账，矿厂没有独立库存，维持最低档与单独卸货动作，不按玩家资金或矿车载荷冒充建筑库存。 |
+
+**核对证据**
+
+- 静态对照 189 项。35 个名称键、29 个图标、9 个侧栏文字键、42 组命令语音候选、15 组开火音效候选、11 个动画音效名、24 组碎片上下限与来源一致。语音只比对语音候选集合，不含电台前后缀、音量和随机频率。
+- Windows 本地 `ci` 通过 2685 项。精简绑定与三路逐帧测试通过，两套 500 帧录像末帧仍为 `32265c7d0eba294e`、`a63fdb791edbee4e`。Release 客户端和无头程序构建通过。Release 无头程序分别从明文及挂载预设导出的规则包 SHA-256 同为 `58bb716cb6709b674bf38316fdc7433b3986e3747e128365613e355686387715`。
+- `gpu` 通过 54 项。RTX 5060、Vulkan、1920×1080 的两万实体合成动画夹具，关闭及开启 128 个独立片段的 P50 分别为 14.803 和 14.639 ms，P95 分别为 16.154 和 16.297 ms。地形均 1 批，不透明精灵由 1 批变为 2 批，峰值实例 20000 和 20128，均无丢弃。此次并行运行本地门禁，数值仅描述这次采样，不代表实战帧率。
+- `retail` 通过 38 项，覆盖六战区解析、独立轮胎体素实际出图与音频解码。《The Alamo》第 90 帧盟苏命令栏展开与折叠共四张整图与本地 M6-6d 基线逐字节一致。这里比较的是同机前后版本，真人复测与远端双平台门禁待验。
+- 对照本地 M6-6d 的 38 张同名离屏图，37 张逐字节一致。动员兵瞄准点新增 9 个像素，未增加枪口火光。七帧枪口独立截图不变。另存的首帧合成图在 32 个瞄准点共新增 288 个像素。
+
+<a id="m67c"></a>
+## M6-7c · 指令与 HUD 反馈
+
+只读核对 VERA `2b49b6823`、YR 1.001 原版 `rulesmd.ini`、`artmd.ini` 与单位、全局词典。下表区分原版可观察行为与 Atomic 选择。运行时仅用[原生配置](../manual/06-visuals-audio-ui.md#tactical-feedback)与已有素材读取通道。
+
+| 对照路径 | 核对结果和接入边界 |
+| --- | --- |
+| `src/app/input/context_order/orders.rs`、`src/app/input/dispatch/selection.rs`、`src/app/presentation/target_lines.rs`、`src/app/presentation/render/build_instances.rs` | 选中与下令启动 25 逻辑帧计时。普通确认线为实线，两端带 3×3 标记。Atomic 用一像素宽和可配 RGB，攻击优先读取当前观察帧的瞄准意图，移动折线只读剩余命令点。Shift 通过已有 `append` 位追加移动。 |
+| `src/app/presentation/ui_overlays.rs` | VERA 按选中或悬停状态显示编队，步兵与建筑使用不同投影偏移。Atomic 以实际血条左上角统一定位，用现有字体绘制 1–9，避开右侧军衔和下方货格。 |
+| `src/app/input/tooltips.rs`、`src/ui/tooltips.rs` | 战术拾取后再次检查可见性，延迟 1000 毫秒，显示 10000 毫秒。明文包为 35 个模板配置名称，GI 两形态、灰熊和黑鹰分别对应 `Name:E1`、`Name:MTNK`、`Name:BEAGLE`。不向隐藏蓝图、已离开视野或隐形的实体提供名称。 |
+| `src/app/input/messages.rs`、`src/ui/messages.rs` | 原版 `MessageDelay=.6`，VERA 用 16 毫秒时间单位换算为 8640 毫秒，左侧内缩 3 像素，行距 19，通常最多展示 6 行。Atomic 选用本方出厂、落位、损失及命令被拒四类通知。只保留有限行数，不新增聊天协议。 |
+| `src/rules/ini_value.rs`、`src/rules/object_type/queries.rs`、`src/app/presentation/ui_overlays.rs` | `PipScale=Ammo` 对应移动单位 `PIPS2` 第 13 帧（零基），空弹不留轮廓。两种战机均为一发。矿车维持五格。原版 FV、HTK 可分别载 1、5 名，E1/E2 的白色及工程师的蓝色对应帧 3、5。Atomic 明文包尚未挂载这些容器，载客格用实际容器进出机制中的入舱夹具验证。没有引入按乘员尺寸折算容量的规则。 |
+
+本地自动化验证覆盖六战区配置、精简规则绑定、代际句柄、目标消失、迷雾、跨帧倒计时、容器与计数器、离屏线条和文字裁剪。三路规则等价及两套 500 帧黄金回放沿用原基准。本地 `ci` 通过 2672 项，`gpu` 通过 54 项，`retail` 通过 32 项。未改动离线生成包。与 M6-6c、M6-6d 一同留待集中手测，验收清单见[集中复测](../roadmap.md#playtest-batch)。
+
+<a id="m66c"></a>
+## M6-6c · 战斗与建筑动画
+
+本节记录明文遭遇战包的表现配置。参考 VERA `2b49b6823` 的调用路径、YR 1.001 的规则与美术声明，并用本机零售档案核对图像。原生入口见 [SHP 生命周期](../manual/06-visuals-audio-ui.md#shp-lifecycle)。本轮不做离线前端生成包适配，待版本稳定再验。
+
+| 项目与参考源码 | 可观察行为与本包边界 |
+|---|---|
+| 步兵死亡 · `src/sim/world/infantry_death.rs`、`src/sim/anim_class/ai.rs`、`src/sim/anim_class/flaming_guy.rs` | GI 两形态、E2、ENGINEER 共用死亡映射。InfDeath 1、2 留在各自的 Die1、Die2。3 使用 13 帧 S_BANG34，5 使用 15 帧 ELECTRO，先将前 3 帧播放 5 次再收尾。4 的 FLAMEGUY 共 216 帧，前半为主体，仅在独立夹具验证八方向跑动和结束片段，不给实战弹头添加烧死效果。 |
+| 火点与扳手 · `src/sim/anim_class/damage_fire.rs`、`src/app/presentation/ui_overlays.rs`、`src/render/selection_overlay.rs` | 依据 `src/sim/movement/ground_pose.rs` 的建筑投影，火点与扳手统一锚定西北起点格的北角，比格心高 15 像素。采用 ART 的 DamageFireOffset，跳过终止标记，无点位的 GAPILL 不补点。普通建筑生命不高于 50% 时轮换 FIRE01/02/03（30、64、30 帧）。可驻军建筑的 25% 口径仅作分段测试。16 种可维修建筑使用 MOUSEPAL 下 55×43 的 7 帧 WRENCH，以友方可见的维修状态驱动。 |
+| 金属碎片 · `src/sim/combat/techno_death.rs`、`src/sim/voxel_anim.rs`、`src/sim/anim_class/bounce.rs` | 使用逐建筑 MinDebris、MaxDebris 和 DebrisAnims，缺省列表取 MetallicDebris。大、小各十种，序号十的拼写为 DBRS10LG、DBRS10SM。后者原图 30 帧，其他 15 帧，按 ART 只播前 15 帧。大、小落地分别用 TWLT036、TWLT026，仅 DBRIS1LG、DBRIS5LG、DBRIS8LG 带 SMOKEY2。客户端用初速与重力近似落地过程，不结算伤害。 |
+| 变卖 · `src/rules/buildup_asset_catalog.rs`、`src/sim/building_construction.rs` | 直接销毁提交的技能命中 SellBuilding 后，按最后可见姿态反播所在战区的建造主体和对应影帧。普通摧毁效果、损失提示和销毁音效分别由各自的来源过滤器关闭。BuildupTime=.06 分钟按 15 TPS 折为 54 帧，用主体图数整除求每图驻留，最少 1 帧。逆播只留图像，退款、占格和拾取随逻辑实体移除。 |
+| 生产吊臂 · `src/sim/production/production_placement.rs` → `src/sim/radio/receive.rs` → `src/sim/building_art.rs` | 成功放置后只触发原生产者，生产完成、等待选址、取消都不触发。GACNST 完好 0–19、受损 20–39，NACNST 完好 0–20、受损 22–41。Rate=200，按播放速率换算节拍，结束恢复闲置。 |
+| 飞行尾迹 · `src/sim/projectile.rs` | 夹具在连续可见的逻辑帧按间隔从前一位置释放 SHP，后续独立播放。实战三种 DRAGON 弹体 IFVMissile、MaverickRound、Maverick2Round 仍只用 D8D8FF 线尾。 |
+
+### 本地验收口径
+
+- 自动化按可见性、来源代际、生命边界、动画取帧、池回收及六战区素材解码分别检查。素材解码不能证明每个火点在实战中的遮挡都正确。
+- 20,000 实体同屏固定场景，单独运行 `gpu_twenty_thousand_water_and_smudges_gpu_ab`。独立显卡（Vulkan），1920×1080，每组离屏采样 60 帧。关闭动画时 P50 / P95 为 13.704 / 15.485 ms，地形与不透明精灵各 1 批。开启 128 个合成片段后为 13.154 / 15.943 ms，地形 1 批、不透明精灵 2 批。峰值实例数 20,000 / 20,128，丢弃均为零。按 CPU 墙钟计到 GPU 完成本帧提交，不含仿真、动画采集、场景构建及回读。单轮 P95 增加 0.458 ms（约 3.0%），不作整场性能承诺。
+- 2026 年 12 月 13 日本地通过 CI 2,664 项、GPU 53 项、零售 32 项。对最终火点与扳手锚点、烧死与尾迹原稿以及盟苏画布另做定向复验。剥离绑定通过，明文、挂载预设和加载运行规则三路逐帧相同。两套 500 帧黄金录像末帧仍为 `32265c7d0eba294e`、`a63fdb791edbee4e`。
+- 远端双平台与真人手测待验。用《The Alamo》盟苏各至少两分钟，复查建造厂与防御并行落位、半血起火与维修恢复、出售与战损互斥、步兵死亡和碎片落地，异常保留 F9 现场。
+
 ## 当前实现与验证
 
 下文第 1 至 5 节保留修改前的对照读数。当前行为以 [视觉预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)、[宿主绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 和 [HUD 布局](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) 为准。
 
 | 项目 | 当前行为 | 验证边界 |
 |---|---|---|
-| 雷达与建筑 | NARADR 的活动层有独立影帧，生命值不高于 50% 时切到 46–90，缺电暂停。地基层随主体切帧，建造厂按工位切换吊车，工厂出口按生产状态显示。矿场按空闲、回程、抵达显示灯光 | 六战区读取天线完好与受损的首帧、末帧、回绕影帧并断言非空。SHP 和 VPL 的共享解码上限从 16 MiB 调到 160 MiB，本包观测峰值 19,932,929 个像素或表字节。出口和灯光分别是生产与交货提示，未模拟逐门机械行程或每座矿场的四档库存 |
+| 雷达与建筑 | NARADR 的活动层有独立影帧，生命值不高于 50% 时切到 46–90，缺电暂停。地基层随主体切帧，建造厂按所属蓝图成功落位触发吊臂，工厂出口按生产状态显示。矿场按空闲、回程、抵达显示灯光 | 六战区读取天线完好与受损的首帧、末帧、回绕影帧并断言非空。SHP 和 VPL 的共享解码上限从 16 MiB 调到 160 MiB，本包观测峰值 19,932,929 个像素或表字节。出口和灯光分别是生产与交货提示，未模拟逐门机械行程或每座矿场的四档库存 |
 | 步兵 | 共享八向行走表，每帧保持 3 拍。工程师覆盖三处起帧。GI 收展通过替换动画和有向起身段表现。可见受伤触发卧倒、匍匐与恢复，站定后播放交替闲置动作 | 八向逐拍回归覆盖 GI、E2、ENGINEER。受伤表现仅依赖连续可见观测，未赋予减伤或减速 |
-| 战车 | HTK 和 HARV 显式炮塔位移。发射原点先沿车身偏移，再按目标方向计算 FLH。火光优先取同次弹体出生位置。FV 首两发横向偏移为 +48 和 −48。另接入八向枪火、受损烟雾和多种销毁图像 | [弹体用例](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)覆盖自动开火、移动目标、地形与连射。HARV 为即击。战机预设通过临时模板编译，未向对战科技树增兵 |
+| 战车 | HTK 和 HARV 显式炮塔位移。发射原点先沿车身偏移，再按目标方向计算 FLH。火光优先取同次弹体出生位置。FV 首两发横向偏移为 +48 和 −48。另接入八向枪火、受损烟雾和多种销毁图像 | [弹体用例](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)覆盖自动开火、移动目标、地形与连射。HARV 为即击。ORCA 和 BEAG 已接入明文遭遇战包，弹体沿用独立线尾 |
 | 灰熊和犀牛 | 平地 5 格由 20 帧降至 14 帧，峰值由 352 降至回归要求的 185–210 lepton 范围。可选地面提前量按朝向、速度修饰和当前加速比例估计 | 不预测转向、未来路径或地表变化。4 格射程下 1–3 级孤立脊可越过，4、8 级陡坎会拦截。测试另含高差目标 |
 | 迷雾边缘 | 八邻域去掉已被边覆盖的角，再选单边、复合边或角帧。上传完整菱形时扩展上沿两侧，保留自定义透明区 | 256 种邻域选帧对照通过。合成全暗菱形在 1 倍下格内有 30 个漏亮像素，修复后 1 倍、1.25 倍均为 0。未将所有地图白线都归因于此 |
 
@@ -47,6 +124,8 @@
 雷达离线图像对照 `src/render/sidebar_chrome.rs`、`src/render/radar/anim.rs` 和 `src/app/presentation/render/build_instances.rs`。第 0 帧为离线端点，第 32 帧为在线端点。过渡行为见[HUD 与遮罩](#hud-与遮罩)。
 
 ## 修改前的对照基线
+
+以下第 1 至 5 节为历史测量记录。复查当前版本请先看[M6-6d](#m66d)，避免将旧版本缺项重复写入场景。
 
 2026-12-12，Atomic `833f9623`（与探针运行时的 `653205b7` 文件树一致），对照只读的 `vera-mod-base`（下称 Base）`2b49b6823`。范围为 [skirmish-pack](../../crates/engine-client/scenarios/skirmish-pack/) 已接入单位与建筑。单位注册名、数值和其他取舍见[规则对照](skirmish-pack-yr-parity.md)。
 
@@ -134,7 +213,7 @@ YR `[MTNK] Image=GTNK` 对应包内 `GTNK`。应查 ART 的 `[GTNK]`，两车均
 - Base 的 `src/sim/combat/world_fire.rs::fireat_launch_aim` → `src/sim/projectile/launch.rs::weapon_launch_speed` → `src/util/native_ballistics.rs`。此类 `ROT=0` 的弹体按炮口至目标的水平距离、重力和 1.2 系数求速，不能直接套武器的 `Speed=40`。普通平地由 `high_arc_root` 和 `fireat_arc_pitch` 选低弧。以同样 5 格、炮口前伸 150、高 100、落点高 0 作连续曲线估算，水平距离 1,130，初速约 90，约 13.5 帧到达，最高 Z 约 191。该估算未模拟 Base 的查表、离散更新和碰撞。
 - 另有移动目标差异。Base `src/sim/combat/aim_coord.rs` 对满足条件的移动载具提前瞄准。Atomic 的非追踪炮弹瞄准发射时的位置。HTK 对地也复用同类高弧解，5 格实测 21 帧、最高 Z 449.7，另缺 `FlakTProj` 的散布。
 
-应先验证现有显式飞行时间能否覆盖近远距离。若需要按距离选低弧，让通用运动器接受可配置的求解参数，由预设给值。单独压低绘制高度会让弹体、落点、越障与实际伤害脱节。缩短飞行也可能改变移动目标命中和越岭结果，需单独做确定性与回放验收。
+以上为旧版的高弧线读数。现行预设已使用按距离求解的低弧，见[当前实现](#当前实现与验证)。单独压低绘制高度会让弹体、落点、越障与实际伤害脱节。缩短飞行也可能改变移动目标命中和越岭结果，需单独做确定性与回放验收。
 
 ## 4. HTK、HARV 的转轴和出火位置
 
@@ -147,18 +226,18 @@ Base 的 `src/app/presentation/instances/units.rs` → `src/render/vxl_raster.rs
 
 **温带单层光栅化对照。** 保留自动发现，用同图显式层给出上表整数近似值。车身和炮塔朝向均为 0 时，HTK 车身像素重心保持 (−4.6, −8.7)，炮塔从 (1.3, −22.8) 到 (−7.9, −27.4)，炮管从 (6.3, −15.0) 到 (−2.8, −19.6)。单独转车身 90° 后，平移随车身转动。HARV 炮塔从 (0.2, −21.8) 到 (5.9, −19.0)。这是相对实体锚点的像素重心，用于验证位移方向，不代表最终贴合精度。
 
-**还要对齐两个位置。** Base `src/sim/combat/fire_coord.rs::fire_coordinate` → `src/util/flh_transform.rs` 先沿车身移转轴，再沿炮塔叠加 FLH。Atomic 的 `visuals/config.rs::muzzle_facing` 按一个方向算火光，`combat/projectile.rs::projectile_origin` 另按目标方向算弹体起点，均未叠加车身偏移。横射时两条轴不同，不能把 −80 直接加到 65 上。模型试值只验证转轴。实际改变弹体出生点须按仿真语义处理。
+**旧版的两个位置偏差。** Base `src/sim/combat/fire_coord.rs::fire_coordinate` → `src/util/flh_transform.rs` 先沿车身移转轴，再沿炮塔叠加 FLH。Atomic 的 `visuals/config.rs::muzzle_facing` 按一个方向算火光，`combat/projectile.rs::projectile_origin` 另按目标方向算弹体起点，均未叠加车身偏移。横射时两条轴不同，不能把 −80 直接加到 65 上。模型试值只验证转轴。当前实现已分离转轴与 FLH，存在同次弹体时直接采用已提交的出生点。
 
 ## 5. 其他已定位差异
 
 | 现象 | YR 与 Base 依据 | Atomic 状态 |
 |---|---|---|
-| FV 连射不换边 | `Weapon1FLH=64,48,180`，`src/util/flh_transform.rs::flh_lateral_for_burst` 按连射序号翻转横向量 | 平地朝 −X 射击，首两发在第 1、5 帧，实测相对坐标均为 (−64,+48)。`MissileShot` 只有一组偏移 |
-| 枪口闪光 | `M60`、`Para`、`Vulcan`、`Vulcan2` 指定八向 MGUN，`src/sim/combat/fire_coord.rs::muzzle_anim_name` 按方向选择 | GI 两形态、GAPILL、NALASR 未绑定八向序列。HTK 对地有 Gunfire，对空未绑定。未绑定时仍可能走 `window/visuals/cue_effects.rs` 通用闪光 |
+| FV 连射偏移 | `Weapon1FLH=64,48,180`，`src/util/flh_transform.rs::flh_lateral_for_burst` 按连射序号翻转横向量 | 旧测两发横向相同。现行 `MirrorBurst` 已交替横向量，表现复用弹体起点 |
+| 枪口闪光 | `M60`、`Para`、`Vulcan`、`Vulcan2` 指定八向 MGUN | 旧版缺绑定。当前四组均绑定，HTK 对地与对空均用单图 GUNFIRE |
 | 命中特效 | `src/sim/combat/detonation_anim.rs` 在普通陆地按伤害分档，另有水面分支 | 两车固定 S_CLSN22，普通陆地基础伤害 65、90 本来也选这一档。FV 的 HE 已有 IFVImpact 绑定 xgrysml2.shp，另验水面和低伤害 |
-| 建筑受损仍播放完好动画 | `ActiveAnimDamaged` 等变体由 `src/sim/building_art.rs` 管理 | 除雷达、兵营和空指部，GACNST、GAPOWR、NAPOWR 的受损活动段分别从 3、8、19 起，当前未切段。两座建造厂还缺生产时的 B 动画 |
+| 建筑受损活动段 | `ActiveAnimDamaged` 等变体由 `src/sim/building_art.rs` 管理 | 现行 GACNST、GAPOWR、NAPOWR 已在半血切至 3、8、19 起帧。吊臂触发见 [M6-6c](#m66c) |
 | 矿场灯与库存脱节 | `src/sim/building_art_storage.rs` 依据可用库存档选择活动槽，YR 两座矿场都有四个槽 | 应先核对当前经济规则有没有相应库存读数，不能把全局现金当成建筑储量 |
-| 受损烟火与摧毁表现重复 | YR 雷达有 `DamageSmokeOffset=220,390,150` 和多种损伤粒子，另有爆炸候选 | 包中专用受损烟雾只见 HTNK、NACNST、GAWEAP、NAWEAP。雷达配置了摧毁碎片，多种建筑和车辆共用 S_CLSN58 |
+| 受损烟火与摧毁表现重复 | YR 雷达有 `DamageSmokeOffset=220,390,150` 和多种损伤粒子，另有爆炸候选 | 旧版只有四组专用受损烟雾。当前按建筑分别配置火点、烟雾、爆炸和碎片组，遮挡效果仍需真人验证 |
 
 ## 复验清单（基线排查时制定）
 

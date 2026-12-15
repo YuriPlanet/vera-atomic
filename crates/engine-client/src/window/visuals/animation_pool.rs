@@ -11,26 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_ANIMATIONS: usize = 2048;
 const CELL: f64 = 4_294_967_296.0;
 
-fn opacity(base: u8, steps: bool, stage: u64, frames: u64) -> f32 {
-    let fade = if steps {
-        let progress = stage * 5;
-        if progress > frames * 3 {
-            0.25
-        } else if progress > frames * 2 {
-            0.5
-        } else if progress > frames {
-            0.75
-        } else {
-            1.0
-        }
-    } else {
-        1.0
-    };
-    f32::from(base) / 100.0 * fade
-}
-
 #[derive(Clone)]
 struct Instance {
+    phase: super::phase::Phase,
     clip: usize,
     start: u64,
     position: [f32; 3],
@@ -61,12 +44,52 @@ pub(super) struct Input<'a> {
 pub(super) struct Pool {
     instances: Vec<Instance>,
     sounds: Vec<SoundEvent>,
+    previous: BTreeMap<Handle, (u32, [i64; 3])>,
+    last_frame: Option<(Option<u32>, u64)>,
     replaced: BTreeSet<(u64, u32)>,
 }
 
 impl Pool {
+    pub(super) fn emit(
+        &mut self,
+        clip: usize,
+        start: u64,
+        position: [f32; 3],
+        sequence: u32,
+    ) -> usize {
+        if self.instances.len() >= MAX_ANIMATIONS {
+            return 1;
+        }
+        self.instances.push(Instance {
+            phase: Default::default(),
+            clip,
+            start,
+            position,
+            owner: None,
+            offset: [0.; 3],
+            attached: None,
+            started: false,
+            sequence,
+        });
+        0
+    }
+    pub fn retime(&mut self, cfg: &VisualConfig, now: u64, rate: Option<usize>) {
+        for item in &mut self.instances {
+            if let Some(age) = now.checked_sub(item.start) {
+                item.phase
+                    .retime_clip(age, &cfg.animations.clips[item.clip], rate);
+            }
+        }
+    }
+
     pub fn copy_from(&mut self, old: &Self) {
         self.instances.clone_from(&old.instances);
+        self.previous.clone_from(&old.previous);
+        self.last_frame = old.last_frame;
+    }
+
+    pub(super) fn start_clip(&mut self, name: &str, now: u64, sequence: u32, position: [f32; 3]) {
+        queue_start(&mut self.sounds, name, now, sequence, position);
     }
 
     pub fn take_sounds(&mut self) -> Vec<SoundEvent> {
@@ -97,6 +120,14 @@ impl Pool {
             return Ok(0);
         }
         let now = frame.frame;
+        if self
+            .last_frame
+            .is_some_and(|(who, t)| who != frame.observer || now < t)
+        {
+            self.instances.clear();
+            self.sounds.clear();
+            self.previous.clear();
+        }
         let needs_entities = self.instances.iter().any(|item| item.owner.is_some())
             || defs
                 .bindings
@@ -132,8 +163,11 @@ impl Pool {
                 let pos = [entity.x, entity.y, entity.z].map(|v| (v as f64 / CELL) as f32);
                 item.position = std::array::from_fn(|axis| pos[axis] + item.offset[axis]);
             }
-            let duration = u64::from(clip.visual.idle.frames) * u64::from(clip.ticks);
-            if item.attached.is_none() && now >= item.start && now - item.start >= duration {
+            let duration = clip.duration();
+            if item.attached.is_none()
+                && now >= item.start
+                && item.phase.elapsed(now - item.start) >= duration
+            {
                 if item.started && sounds.len() < MAX_ANIMATIONS * 2 {
                     sounds.push(sound(
                         clip.name.clone(),
@@ -148,6 +182,68 @@ impl Pool {
             true
         });
         let mut dropped = 0;
+        if self.last_frame != Some((frame.observer, now)) {
+            if defs
+                .by_key
+                .range(
+                    (AnimationTrigger::FlightTrail, 0)..=(AnimationTrigger::FlightTrail, u32::MAX),
+                )
+                .next()
+                .is_some()
+            {
+                if !self
+                    .last_frame
+                    .is_some_and(|(_, t)| t.checked_add(1) == Some(now))
+                {
+                    self.previous.clear();
+                }
+                let mut next = BTreeMap::new();
+                for e in &frame.entities {
+                    let Some(ids) = defs
+                        .by_key
+                        .get(&(AnimationTrigger::FlightTrail, e.template_id))
+                    else {
+                        continue;
+                    };
+                    let current = [e.x, e.y, e.z];
+                    next.insert(e.handle, (e.template_id, current));
+                    let Some(&(template, old)) = self.previous.get(&e.handle) else {
+                        continue;
+                    };
+                    if template != e.template_id
+                        || old == current
+                        || !in_bounds(
+                            bounds,
+                            Point {
+                                x: old[0],
+                                y: old[1],
+                                z: old[2],
+                            },
+                        )
+                    {
+                        continue;
+                    }
+                    for &i in ids {
+                        let b = &defs.bindings[i];
+                        let Some((every, offset)) = b.trail else {
+                            continue;
+                        };
+                        if now.is_multiple_of(u64::from(every)) {
+                            let position = std::array::from_fn(|j| {
+                                (old[j] as f64 / CELL) as f32 + f32::from(offset[j]) / 256.
+                            });
+                            // The clock of the binding advances once per emission slot.
+                            let slot = now / u64::from(every);
+                            let clip = b.clips
+                                [(e.handle.0.wrapping_add(slot) % b.clips.len() as u64) as usize];
+                            dropped += self.emit(clip, now, position, e.handle.0 as u32);
+                        }
+                    }
+                }
+                self.previous = next;
+            }
+            self.last_frame = Some((frame.observer, now));
+        }
         let mut attached: BTreeSet<_> = self
             .instances
             .iter()
@@ -176,6 +272,7 @@ impl Pool {
                     }
                     let clip = binding.clips[entity.handle.0 as usize % binding.clips.len()];
                     self.instances.push(Instance {
+                        phase: Default::default(),
                         clip,
                         start: now,
                         position: [entity.x, entity.y, entity.z].map(|v| (v as f64 / CELL) as f32),
@@ -202,24 +299,42 @@ impl Pool {
                 }
                 _ => continue,
             };
+            let replacement = match cue.kind {
+                CueKind::EntityDestroyed {
+                    template, warhead, ..
+                } => defs.death_replacement(template, warhead),
+                _ => None,
+            };
+            if replacement.is_some() {
+                // Even at capacity, do not turn the replacement into a generic explosion.
+                self.replaced.insert((cue.frame, cue.sequence));
+            }
             for &binding_id in defs.by_key.get(&key).into_iter().flatten() {
+                if replacement.is_some_and(|id| id != binding_id) {
+                    continue;
+                }
                 let binding = &defs.bindings[binding_id];
                 let (point, owner) = match cue.kind {
                     CueKind::WeaponFired {
                         source,
                         ability,
+                        aim,
                         source_pose,
                         ..
                     } if binding.trigger == AnimationTrigger::WeaponFired
                         && ability == binding.subject
                         && in_bounds(bounds, source_pose.position) =>
                     {
-                        (
-                            *muzzles
-                                .get(&(cue.frame, cue.sequence))
-                                .unwrap_or(&source_pose.position),
-                            Some(source),
-                        )
+                        if binding.at_aim {
+                            (aim.position, None)
+                        } else {
+                            (
+                                *muzzles
+                                    .get(&(cue.frame, cue.sequence))
+                                    .unwrap_or(&source_pose.position),
+                                Some(source),
+                            )
+                        }
                     }
                     CueKind::ProjectileArrived { template, pose, .. }
                         if binding.trigger == AnimationTrigger::ProjectileArrived
@@ -319,12 +434,12 @@ impl Pool {
                     let start = cue
                         .frame
                         .saturating_add(index as u64 * u64::from(binding.delay));
-                    let duration = u64::from(defs.clips[clip].visual.idle.frames)
-                        * u64::from(defs.clips[clip].ticks);
+                    let duration = defs.clips[clip].duration();
                     if now >= start && now - start >= duration {
                         continue;
                     }
                     self.instances.push(Instance {
+                        phase: Default::default(),
                         clip,
                         start,
                         position,
@@ -338,39 +453,50 @@ impl Pool {
                 }
             }
         }
-        for item in &mut self.instances {
-            let Some(clip) = defs.clips.get(item.clip) else {
+        self.draw_from(0, now, config, assets, scene)?;
+        Ok(dropped)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.instances.len()
+    }
+
+    // Fragment trails are emitted after cue processing. Draw only the new suffix
+    // so that frame zero is visible even when one render equals one logic tick.
+    pub(super) fn draw_from(
+        &mut self,
+        first: usize,
+        now: u64,
+        config: &VisualConfig,
+        assets: &mut VisualAssets,
+        scene: &mut SpriteScene,
+    ) -> Result<(), VisualError> {
+        for item in &mut self.instances[first..] {
+            let Some(clip) = config.animations.clips.get(item.clip) else {
                 continue;
             };
-            let elapsed = now.saturating_sub(item.start);
+            let elapsed = item.phase.elapsed(now.saturating_sub(item.start));
             if now < item.start {
                 continue;
             }
             if !item.started {
-                if self.sounds.len() < MAX_ANIMATIONS * 2 {
-                    self.sounds.push(sound(
-                        clip.name.clone(),
-                        true,
-                        now,
-                        item.sequence,
-                        item.position,
-                    ));
-                }
+                queue_start(
+                    &mut self.sounds,
+                    &clip.name,
+                    now,
+                    item.sequence,
+                    item.position,
+                );
                 item.started = true;
             }
-            let visual = assets.resolve_animation(config, item.clip, elapsed)?;
-            let stage = (elapsed / u64::from(clip.ticks)) % u64::from(clip.visual.idle.frames);
-            let opacity = opacity(
-                clip.opacity,
-                clip.opacity_steps,
-                stage,
-                u64::from(clip.visual.idle.frames),
-            );
+            let (stage, point) = clip.sample(elapsed, item.sequence, item.position);
+            let visual = assets.animation_frame(config, item.clip, stage)?;
+            let opacity = visual.opacity;
             if let Some(shadow) = &visual.shadow {
                 scene.instances.push(SpriteInstance {
                     entity: item.owner.unwrap_or(Handle(u64::MAX)),
                     frame: shadow.clone(),
-                    position: item.position,
+                    position: point,
                     opacity,
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
@@ -397,7 +523,7 @@ impl Pool {
                 1
             };
             for row in 0..count {
-                let mut position = item.position;
+                let mut position = point;
                 let rise = f32::from(row) * height as f32;
                 position[0] -= rise / 30.0;
                 position[1] -= rise / 30.0;
@@ -416,7 +542,19 @@ impl Pool {
                 });
             }
         }
-        Ok(dropped)
+        Ok(())
+    }
+}
+
+fn queue_start(
+    sounds: &mut Vec<SoundEvent>,
+    name: &str,
+    now: u64,
+    sequence: u32,
+    position: [f32; 3],
+) {
+    if sounds.len() < MAX_ANIMATIONS * 2 {
+        sounds.push(sound(name.to_owned(), true, now, sequence, position));
     }
 }
 

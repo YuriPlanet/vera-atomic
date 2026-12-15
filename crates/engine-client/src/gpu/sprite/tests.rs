@@ -27,9 +27,7 @@ fn instance(shade: u8) -> SpriteInstance {
     }
 }
 
-#[test]
-#[ignore = "requires a graphics adapter"]
-fn gpu_reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
+fn setup() -> (wgpu::Device, wgpu::Queue, Sprites) {
     let adapter = pollster::block_on(
         wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
     )
@@ -38,12 +36,20 @@ fn gpu_reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let (_, layout, _) = camera_bindings(&device);
     let fog = crate::gpu::fog::FogGpu::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
-    let mut sprites = Sprites::new(
+    let sprites = Sprites::new(
         &device,
         &layout,
         &fog.layout,
         wgpu::TextureFormat::Rgba8UnormSrgb,
     );
+
+    (device, queue, sprites)
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn gpu_reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
+    let (device, queue, mut sprites) = setup();
 
     let old = instance(50);
     let old_frame = Arc::downgrade(&old.frame);
@@ -87,20 +93,7 @@ fn gpu_reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
 #[test]
 #[ignore = "requires a graphics adapter"]
 fn gpu_materials_evict_idle_frames_but_keep_the_whole_current_draw() {
-    let adapter = pollster::block_on(
-        wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
-    )
-    .unwrap();
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
-    let (_, layout, _) = camera_bindings(&device);
-    let fog = crate::gpu::fog::FogGpu::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
-    let mut sprites = Sprites::new(
-        &device,
-        &layout,
-        &fog.layout,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-    );
+    let (device, queue, mut sprites) = setup();
     sprites.materials.max_bytes = 16;
     let a = instance(50);
     let b = instance(100);

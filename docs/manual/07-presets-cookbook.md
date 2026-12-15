@@ -78,11 +78,13 @@ Arc.Frames=4  ; 逻辑帧
 | 从哪里开始 | 作者写法与约束 |
 | --- | --- |
 | [基地车](../../crates/engine-client/scenarios/skirmish-pack/rules/yards.ini)和[步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) | `YRTransform` 使用 `Transform.Into`，格偏移 `Transform.X` / `Transform.Y` 缺省为零。展开与收起独立给出目标和偏移，保留生命比例。 |
-| [建造与训练](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | `YRBuild` 和 `YRTrain` 分别以 `Build.*` 和 `Train.*` 声明产物、队列、价格、帧数。两者均绑定 `ChargeModifier=BuildSpeed` 和 `ProductPlacement=Exit`。训练额外向集结点移动。`YRGrant` 用于免费赠车。科技前置及按钮顺序由宿主指定。 |
+| [建造与训练](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | `YRBuild` 和 `YRTrain` 分别以 `Build.*` 和 `Train.*` 声明产物、队列、价格、帧数。两者均绑定 `ChargeModifier=BuildSpeed`。有出口的队列默认按出口放行。三阵营车厂在 `Train.*` 之外加 `@Preset=YRBay()`，统一[完工后等待 39 帧与易主交接](05-abilities-and-econ.md#product-handoff)，出厂后向集结点移动。`YRGrant` 用于免费赠车。科技前置及按钮顺序由宿主指定。 |
 | [建造厂](../../crates/engine-client/scenarios/skirmish-pack/yr-core/yards.ini)和[建筑](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini) | `YRYard` 生成独立建筑与防御队列。`YRFactory` 生成训练队列和出口。同名队列通过 `Ensure=yes` 复用，几何冲突会报错。`YRPlant` 计算受损发电量，产线用 `@Preset=YRLowPower()` 绑定[低电降速](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)。 |
 | [建筑实例](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)和[防御实例](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini) | `YRRefinery` 绑定并发起赠车技能，`YRRadar` 落地后提供雷达标签。`YRDefense` 与 `YRPoweredDefense` 区分耗电。`YRWall` 是可建造蓝图，`YRMapWall` 只提供地图围墙的几何与耐久。 |
+| [从属派工](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) | 在生产技能填写 `Dispatch.Product`、`Dispatch.Queue`、`Dispatch.Frames`、`Dispatch.Link`，或显式使用 `YRDispatch`。同一条链同时用于产物关联与返程绑定。产物须有同名标签和完整的采集路线，交货点仍须通过 `RouteCycle.DepotFilter`。单次派工用 `YRDispatch`。自动补员用 `YRWorkforce`，填写 `Workforce.Product`、`Workforce.Queue`、`Workforce.Delay`。队列容量决定总人数，损失后等待 `Delay` 帧再生产，`Workforce.Frames` 缺省一帧，来源变形保留成员与等待时间。见[三种写法的静态等价测试](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
 | [采矿与油井](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) | `YRMiner` 用 `Miner.Capacity` 设置矿石与宝石共用的容量，另由 `RouteCycle.MixResources=yes` 允许续采其他矿种。默认每 19 帧采一份，续采 6 格，停靠 29 帧。用 `Miner.LoadTicks`、`Miner.ContinueRadius`、`Miner.UnloadTicks` 修改。入口相对偏移由 `Miner.DockX` 和 `Miner.DockY` 指定，默认分别为 4 和 1。`YROil` 将 `Oil.Award`、`Oil.Income`、`Oil.Period` 分别用于首次占领奖励、周期收入和间隔。 |
 | [共享晋升](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) | `YRRank` 以 `Rank.Counter` 指定经验计数器，累计敌方目标标准造价达到自身造价的 3 / 6 倍晋升，`RankTransform.Counter` 指定继承的计数器。军衔标签及状态由[宿主](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)公开。 |
+| [姿态与协作](04-combat-and-status.md#协作与来源占用) | 可卧倒的单位挂 `@Preset=YRCrawl()`。移动单位用 `Turret.*`，固定阵位只需 `Emplacement.ROT`，协作接收者使用 `Relay.*`。三者独立选用，参见[实战防御配置](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)。 |
 | [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) | 通过视觉入口单独装配，支持步兵、工程师、部署、载具、建筑与战机。见[视觉配置](06-visuals-audio-ui.md)。 |
 | [移动器](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini) | `YRDrive` 提供紧弯和速度、转向裸键。`YRCannon` 用 `Calc` 将偏移和重力按每格 256 单位换算，仍由原生运动器求解。`Cannon.TimeScale`、`Cannon.Lead`、`Cannon.Pivot` 和 `Cannon.TerrainStep` 缺省为 0.70、1、0 和 4。转轴用 lepton，陡坎用地形级。裸键、显式调用和原语的等价示例见[测试原稿](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
 
@@ -418,3 +420,5 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 ## 机场与单位价值
 
 [生产库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)的 `YRServiceTrain` 与普通训练共享造价、工时、费用和产物。通过 `ServiceTrain.Product`、`ServiceTrain.Queue`、`ServiceTrain.Cost`、`ServiceTrain.Frames` 指定服务产物与队列。生产预设按产物绑定出生计价事件，初始单位和赠送矿车也按标准价格计算。变形映射明确引用原型的计价事件，避免用实付费用作为价值。
+
+[遭遇战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/library.ini)中，三种工程师通过 `YRFieldService` 共享服务，招募条件独立。发电量由 `Plant.Supply` 指定，受损时按现有生命比例更新，当前包支持到 2000。

@@ -39,7 +39,11 @@ fn graph(t: &TypedTables) -> Graph {
         let mut targets = e.sequence.clone();
         targets.extend_from_slice(&e.set);
         if let Some(
-            EffectOp::Ref(x) | EffectOp::SearchArea(_, _, x) | EffectOp::SearchCells(_, _, x),
+            EffectOp::Ref(x)
+            | EffectOp::VisitContents(_, x)
+            | EffectOp::VisitLinks(_, _, x)
+            | EffectOp::SearchArea(_, _, x)
+            | EffectOp::SearchCells(_, _, x),
         ) = e.op
         {
             targets.push(x);

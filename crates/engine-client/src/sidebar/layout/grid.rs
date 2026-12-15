@@ -2,6 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use engine_sim::ProductionDiagnosticKind;
+pub(super) type Denials = std::collections::BTreeMap<AbilityId, ProductionDiagnosticKind>;
+
+fn denial_text(sidebar: &Sidebar, reason: ProductionDiagnosticKind) -> &str {
+    use ProductionDiagnosticKind as D;
+    let (key, fallback) = match reason {
+        D::ProductLimit => ("UI:PRODUCTLIMIT", "Production limit reached"),
+        D::QueueFull | D::WorldQueueFull => ("UI:QUEUEFULL", "Queue full"),
+        D::ServiceFull => ("UI:SERVICEFULL", "No free service slots"),
+        D::InsufficientFunds => ("UI:INSUFFICIENTFUNDS", "Insufficient funds"),
+        D::ConditionDenied => ("UI:PREREQUISITE", "Requirements not met"),
+        _ => ("UI:BUTTONUNAVAILABLE", "Unavailable"),
+    };
+    sidebar.text(key, fallback)
+}
 use crate::sidebar::UiPanelId;
 use crate::ui_canvas::layout::PlacedSlot;
 use engine_sim::{EntityId, HouseId, UiButtonContext};
@@ -40,6 +55,7 @@ pub struct GridView<'a> {
     pub visible_rows: usize,
     pub scroll_rows: &'a mut usize,
     pub house_abilities: &'a [(Handle, u32)],
+    pub denied: &'a Denials,
     pub pending_blueprints: &'a [Handle],
     pub background: bool,
 }
@@ -190,6 +206,7 @@ impl Sidebar {
             view.visible_rows,
             view.scroll_rows,
             view.house_abilities,
+            view.denied,
             view.pending_blueprints,
             view.background,
         );
@@ -208,6 +225,7 @@ impl Sidebar {
         visible_rows: usize,
         scroll_rows: &mut usize,
         house_abilities: &[(Handle, u32)],
+        denied: &Denials,
         pending_blueprints: &[Handle],
         background: bool,
     ) {
@@ -285,7 +303,7 @@ impl Sidebar {
                 Action::RequestAbility(ability) => {
                     self.ready.iter().find(|(id, _, _)| *id == ability).copied()
                 }
-                Action::PreviewBlueprint(_) => None,
+                Action::Unavailable | Action::PreviewBlueprint(_) => None,
             };
             let mut operation_ready = ready.is_some();
             let action = if let Some((_, entity, ability)) = ready {
@@ -294,6 +312,10 @@ impl Sidebar {
                 Some(SidebarAction::PreviewBlueprint { entity, ability })
             } else {
                 match def.action {
+                    Action::Unavailable => {
+                        enabled = false;
+                        None
+                    }
                     Action::PreviewBlueprint(ability) => {
                         let entity = focused.filter(|entity| {
                             self.config
@@ -343,6 +365,7 @@ impl Sidebar {
                         status_caster = caster;
                         enabled &= caster.is_some();
                         if def.manager.is_some() {
+                            enabled &= !denied.contains_key(&ability);
                             enabled &= queue.is_some_and(|queue| {
                                 queue.orders.len() < usize::from(queue.capacity)
                             });
@@ -469,7 +492,22 @@ impl Sidebar {
             } else {
                 [0.17, 0.17, 0.17, 1.0]
             };
-            let cameo = def.cameo.as_ref().and_then(|name| self.cameos.get(name));
+            let cameo = def
+                .alt_cameo
+                .as_ref()
+                .and_then(|(file, status)| {
+                    let selected = packet
+                        .selected
+                        .iter()
+                        .find(|unit| Some(unit.entity) == status_caster)?;
+                    selected
+                        .statuses
+                        .iter()
+                        .any(|s| s.status == status.0)
+                        .then(|| self.cameos.get(file))
+                        .flatten()
+                })
+                .or_else(|| def.cameo.as_ref().and_then(|name| self.cameos.get(name)));
             let full_cameo = !background && cameo.is_some();
             if let Some(visible) = if !full_cameo {
                 rect(&mut out.draws, body_bounds, button_rect, color)
@@ -528,29 +566,32 @@ impl Sidebar {
                     } else {
                         status.clone()
                     };
-                let mut details = vec![def.label.clone()];
-                if let Some((name, amount)) = &def.cost {
-                    details.push(format!("{}: {}", name, amount));
+                let mut details = if full_cameo {
+                    let name = def.cost.as_ref().map_or_else(
+                        || def.label.clone(),
+                        |(_, amount)| format!("{} ${amount}", def.label),
+                    );
+                    vec![name]
                 } else {
-                    details.push("COST: NONE".to_owned());
-                }
-                details.push(if combined_status.is_empty() {
-                    if enabled { "AVAILABLE" } else { "UNAVAILABLE" }.to_owned()
-                } else {
-                    combined_status.clone()
-                });
-                details.push(format!(
-                    "UI CONDITIONS: {}",
-                    if can_rule {
-                        "MET"
-                    } else {
-                        "NOT MET OR UNKNOWN"
+                    let mut lines = vec![def.label.clone()];
+                    if let Some((name, amount)) = &def.cost {
+                        lines.push(format!("{name}: {amount}"));
                     }
-                ));
-                if def.conditions.is_empty() {
-                    details.push("REQUIREMENTS: NONE".to_owned());
-                } else {
-                    details.extend(def.conditions.iter().take(6).cloned());
+                    if !combined_status.is_empty() {
+                        lines.push(combined_status.clone());
+                    }
+                    lines.extend(def.conditions.iter().take(6).cloned());
+                    lines
+                };
+                if let Some(note) = &def.note {
+                    details.push(note.clone());
+                }
+                if !enabled
+                    && ready.is_none()
+                    && (def.note.is_none() || can_rule)
+                    && let Some(reason) = def.ability().and_then(|id| denied.get(&id))
+                {
+                    details.push(denial_text(self, *reason).to_owned());
                 }
                 out.details.push((visible, details, batch_limit));
                 if let Some((key, order, held)) = production_hit {
@@ -589,37 +630,18 @@ impl Sidebar {
                     );
                 } else {
                     let overlay = &mut out.grid_visuals.last_mut().unwrap().overlay_draws;
-                    if !enabled && !operation_ready {
-                        rect(overlay, visible, button_rect, [0.0, 0.0, 0.0, 0.55]);
-                    }
                     if !status.is_empty() {
-                        rect(
-                            overlay,
-                            visible,
-                            [x, top, x + cell_width, top + 12.0],
-                            [0.0, 0.0, 0.0, 0.7],
-                        );
                         text(overlay, visible, [x + 2.0, top + 2.0], &status, foreground);
                     }
                     if let Some(count) = queue_caption
                         .as_deref()
                         .filter(|_| production_hit.is_some())
                     {
-                        rect(
-                            overlay,
-                            visible,
-                            [x, top + 12.0, x + cell_width, top + 24.0],
-                            [0.0, 0.0, 0.0, 0.7],
-                        );
                         text(overlay, visible, [x + 2.0, top + 14.0], count, foreground);
                     }
                 }
-                if let Some(ratio) = ratio {
-                    let draws = if full_cameo {
-                        &mut out.grid_visuals.last_mut().unwrap().overlay_draws
-                    } else {
-                        &mut out.draws
-                    };
+                if let Some(ratio) = ratio.filter(|_| !full_cameo) {
+                    let draws = &mut out.draws;
                     let bar = [
                         x + 3.0,
                         top + row_height - 7.0,

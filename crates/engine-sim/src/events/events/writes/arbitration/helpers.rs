@@ -17,7 +17,14 @@ impl Sim {
         };
         writes.push(PendingWrite {
             target: payer.target(),
-            op: Write::Counter(counter, CounterWrite { amount, set: None }),
+            op: Write::Counter(
+                counter,
+                CounterWrite {
+                    attributable: false,
+                    amount,
+                    set: None,
+                },
+            ),
             rule: origin.rule,
             event: origin.event,
             damage_origin: None,

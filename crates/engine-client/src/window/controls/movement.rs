@@ -73,7 +73,7 @@ impl super::super::App {
         else {
             return false;
         };
-        let commands = self.movement_target_commands(target, walkable);
+        let mut commands = self.movement_target_commands(target, walkable);
         if commands.is_empty() {
             return false;
         }
@@ -100,9 +100,19 @@ impl super::super::App {
                 return result;
             }
         }
+        set_append(&mut commands, self.shift);
         self.orders.push_back(PendingInput::Moves(commands));
         self.controls
             .flash(camera.world(self.cursor), CursorKind::Move);
         true
+    }
+}
+
+// Routing decides the surface and membership. The input chord decides queuing.
+pub(super) fn set_append(commands: &mut [Command], shift: bool) {
+    for command in commands {
+        if let Command::Move { append, .. } | Command::MoveOnSurface { append, .. } = command {
+            *append = shift;
+        }
     }
 }

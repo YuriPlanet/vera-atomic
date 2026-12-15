@@ -21,6 +21,8 @@ fn defaults_and_native_fog_are_typed_and_order_independent() {
     assert_eq!(compiled.rules.entities[0].vision_radius, 64);
     assert!(compiled.rules.effects.iter().any(|e| e.op
         == Some(EffectOp::RevealArea {
+            beneficiary: None,
+            if_hidden: false,
             center: CellSelector::TargetCell,
             radius: 64,
             duration_frames: 0

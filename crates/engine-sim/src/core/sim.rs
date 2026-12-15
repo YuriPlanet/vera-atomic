@@ -160,6 +160,7 @@ impl Sim {
                         .filter_map(|entity| entity.visibility_detector_tag),
                 ),
         );
+        let production = production::Production::new(&rules, house_count as usize);
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -213,7 +214,7 @@ impl Sim {
             spatial,
             fog,
             visibility_detector_radius,
-            production: production::Production::default(),
+            production,
             queue_automatic_inputs,
             abilities: abilities::Abilities::default(),
             operation_store: operation_store::OperationStore::new(counter_count),
@@ -239,21 +240,23 @@ impl Sim {
         entity: SlotHandle,
         refund: bool,
     ) {
-        self.remove_entity::<TRACE>(entity, refund, false);
+        self.remove_entity::<TRACE>(entity, refund, false, None);
     }
     pub(crate) fn destroy_entity_with_refund<const TRACE: bool>(
         &mut self,
         entity: SlotHandle,
         refund: bool,
     ) {
-        self.remove_entity::<TRACE>(entity, refund, true);
+        self.remove_entity::<TRACE>(entity, refund, true, None);
     }
     pub(crate) fn remove_entity<const TRACE: bool>(
         &mut self,
         entity: SlotHandle,
         refund: bool,
         destroyed: bool,
+        ability: Option<engine_schema::AbilityId>,
     ) {
+        self.forget_producer(entity, false);
         let owns_retirement = self.retiring_accounts.is_empty();
         if owns_retirement {
             // Topology has a single, acyclic parent; each descendant occurs once.
@@ -274,16 +277,17 @@ impl Sim {
             self.set_data_link_retirements(&[]);
         }
         let observation = if destroyed {
-            self.capture_presentation_entity_event(entity, true)
+            self.capture_presentation_entity_event(entity, true, ability)
         } else {
             None
         };
-        self.retire_entity_operations(entity, refund);
+        self.retire_entity_operations(entity, refund, &[]);
         self.operation_store.detach_entity_payer(entity);
         self.despawn_topology_children::<TRACE>(entity, refund, destroyed);
         self.remove_data_links(entity);
         let slot = entity.slot;
         let house = self.entities.owners[slot as usize];
+        self.change_product_count(house, self.entities.templates[slot as usize], -1);
         self.auto_production.unmount(house, entity);
         for &tag in &self.entities.entity_components[slot as usize].tags {
             self.house_tags.change(house, TagId(tag), false);

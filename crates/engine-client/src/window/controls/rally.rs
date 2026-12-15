@@ -39,7 +39,7 @@ fn endpoint(host: &SessionHost, id: EntityId, origin: CellCoord) -> Option<CellC
     })
 }
 
-fn rgba(rgb: [u8; 3]) -> [f32; 4] {
+pub(super) fn rgba(rgb: [u8; 3]) -> [f32; 4] {
     let [r, g, b] = rgb.map(|v| {
         let c = f32::from(v) / 255.;
         if c <= 0.04045 {

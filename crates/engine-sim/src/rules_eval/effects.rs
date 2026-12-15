@@ -73,7 +73,9 @@ impl EventValidation {
         for &effect in effects.iter().rev() {
             match effect {
                 Effect::Ref(root) => stack.push((root, false, false, false, false)),
-                Effect::SearchArea(_, _, child) => {
+                Effect::VisitContents(_, child)
+                | Effect::VisitLinks(_, _, child)
+                | Effect::SearchArea(_, _, child) => {
                     if !primitive(effect, false, false) {
                         return Some(UnsupportedEffect {
                             operation: effect,
@@ -126,7 +128,11 @@ impl EventValidation {
                 let mut longest = 0;
                 let child = match def.op {
                     Some(Effect::Ref(child)) => Some((child, in_area, 0)),
-                    Some(Effect::SearchArea(_, _, child)) => Some((child, true, 1)),
+                    Some(
+                        Effect::VisitContents(_, child)
+                        | Effect::VisitLinks(_, _, child)
+                        | Effect::SearchArea(_, _, child),
+                    ) => Some((child, true, 1)),
                     _ => None,
                 };
                 if let Some((child, child_area, extra)) = child {
@@ -209,7 +215,9 @@ impl EventValidation {
             if let Some(op) = def.op {
                 match op {
                     Effect::Ref(child) => stack.push((child, child_staged, in_area, in_set, false)),
-                    Effect::SearchArea(_, _, child) => {
+                    Effect::VisitContents(_, child)
+                    | Effect::VisitLinks(_, _, child)
+                    | Effect::SearchArea(_, _, child) => {
                         if !primitive(op, child_staged, in_area) {
                             return Some(UnsupportedEffect {
                                 operation: op,
@@ -259,7 +267,10 @@ impl EventValidation {
             }
         }
         for &effect in effects {
-            if let Effect::SearchArea(_, _, child) = effect {
+            if let Effect::VisitContents(_, child)
+            | Effect::VisitLinks(_, _, child)
+            | Effect::SearchArea(_, _, child) = effect
+            {
                 let index = child.0 as usize * 8 + 2;
                 if lengths
                     .get(index)

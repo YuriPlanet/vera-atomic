@@ -32,9 +32,15 @@ fn position(x: i32, y: i32) -> Position {
     }
 }
 
+#[path = "product_limit.rs"]
+mod product_limit;
+
 fn scenario() -> Scenario {
-    let compiled =
-        compile_ini("production.ini", include_str!("../fixtures/production.ini")).unwrap();
+    scenario_from(include_str!("../fixtures/production.ini"))
+}
+
+fn scenario_from(ini: &str) -> Scenario {
+    let compiled = compile_ini("production.ini", ini).unwrap();
     let symbols = &compiled.symbols;
     let factory = symbols.template("Factory").unwrap();
     let abilities = compiled.rules.entities[factory.0 as usize]

@@ -10,6 +10,7 @@ use winit::keyboard::{Key, KeyCode};
 pub(crate) enum Action {
     Stop,
     Scatter,
+    Cheer,
     Guard,
     Deploy,
     Repair,
@@ -24,11 +25,19 @@ pub(crate) enum Action {
     Event,
     FormationLine,
     FormationLock,
+    NextUnit,
+    PreviousUnit,
+    Combat,
+    Rank,
+    Health,
+    Follow,
+    AttackMove,
 }
 
-const ACTIONS: [(Action, &str, char); 16] = [
+const ACTIONS: [(Action, &str, char); 24] = [
     (Action::Stop, "Stop", 'S'),
     (Action::Scatter, "Scatter", 'X'),
+    (Action::Cheer, "Cheer", 'C'),
     (Action::Guard, "Guard", 'G'),
     (Action::Deploy, "Deploy", 'D'),
     (Action::Repair, "Repair", 'K'),
@@ -43,8 +52,14 @@ const ACTIONS: [(Action, &str, char); 16] = [
     (Action::Event, "Event", ' '),
     (Action::FormationLine, "FormationLine", 'F'),
     (Action::FormationLock, "FormationLock", 'O'),
+    (Action::NextUnit, "NextUnit", 'M'),
+    (Action::PreviousUnit, "PreviousUnit", 'N'),
+    (Action::Combat, "Combat", 'P'),
+    (Action::Rank, "Rank", 'Y'),
+    (Action::Health, "Health", 'U'),
+    (Action::Follow, "Follow", 'V'),
+    (Action::AttackMove, "AttackMove", 'A'),
 ];
-const LEGACY_ACTIONS: usize = 14;
 
 /// Resolve a presentation command; held-only bindings are not click actions.
 pub(crate) fn action_named(name: &str) -> Option<Action> {
@@ -84,7 +99,11 @@ pub(crate) fn command_named(name: &str) -> Option<WindowKey> {
     })
 }
 
+#[path = "hotkeys_editor.rs"]
+mod editor;
 pub struct Hotkeys {
+    defaults: Option<[Option<char>; ACTIONS.len()]>,
+    editor: Option<editor::Draft>,
     bindings: [Option<char>; ACTIONS.len()],
     edge_scroll: bool,
 }
@@ -92,6 +111,8 @@ pub struct Hotkeys {
 impl Default for Hotkeys {
     fn default() -> Self {
         Self {
+            defaults: None,
+            editor: None,
             bindings: ACTIONS.map(|(_, _, key)| Some(key)),
             edge_scroll: false,
         }
@@ -169,17 +190,6 @@ impl Hotkeys {
         if section_line == 0 {
             return Err(invalid(0, "hotkeys INI requires [Hotkeys]"));
         }
-        // Existing explicit bindings keep their meaning when upgrading an old
-        // INI; only an implicit new default is removed to resolve that clash.
-        for index in LEGACY_ACTIONS..ACTIONS.len() {
-            if binding_lines[index] == 0
-                && (0..LEGACY_ACTIONS).any(|old| {
-                    binding_lines[old] != 0 && result.bindings[old] == result.bindings[index]
-                })
-            {
-                result.bindings[index] = None;
-            }
-        }
         for index in 0..result.bindings.len() {
             let Some(key) = result.bindings[index] else {
                 continue;
@@ -206,8 +216,7 @@ impl Hotkeys {
     }
 
     pub(super) fn letter(&self, action: Action) -> char {
-        self.binding(action)
-            .expect("displayed legacy shortcut is bound")
+        self.binding(action).expect("displayed shortcut is bound")
     }
 
     pub(crate) fn edge_scroll(&self) -> bool {
@@ -267,7 +276,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formation_defaults_and_legacy_explicit_bindings_are_compatible() {
+    fn formation_defaults_reject_conflicts_unless_explicitly_rebound() {
         let resolve = |keys: &Hotkeys, character: &str| {
             keys.resolve(KeyCode::KeyA, &Key::Character(character.into()))
         };
@@ -283,15 +292,7 @@ mod tests {
         assert_eq!(action_named("formationline"), None);
         assert_eq!(action_named("FormationLock"), Some(Action::FormationLock));
 
-        let legacy = Hotkeys::parse("legacy.ini", "[Hotkeys]\nStop=F\nGuard=O\n").unwrap();
-        assert_eq!(resolve(&legacy, "f"), Some(WindowKey::Action(Action::Stop)));
-        assert_eq!(
-            resolve(&legacy, "o"),
-            Some(WindowKey::Action(Action::Guard))
-        );
-        assert_eq!(legacy.binding(Action::FormationLine), None);
-        assert_eq!(legacy.binding(Action::FormationLock), None);
-
+        assert!(Hotkeys::parse("conflict", "[Hotkeys]\nStop=F\nGuard=O").is_err());
         let custom = Hotkeys::parse(
             "custom.ini",
             "[Hotkeys]\nStop=F\nGuard=O\nFormationLine=J\nFormationLock=I\n",
@@ -329,8 +330,11 @@ mod tests {
             Hotkeys::default().resolve(KeyCode::KeyX, &Key::Character("x".into())),
             Some(WindowKey::Action(Action::Scatter))
         );
-        let keys =
-            Hotkeys::parse("keys.ini", "\u{feff}[Hotkeys]\r\nStop=Y\r\nGuard=S\r\n").unwrap();
+        let keys = Hotkeys::parse(
+            "keys.ini",
+            "\u{feff}[Hotkeys]\r\nStop=Y\r\nRank=G\r\nGuard=S\r\n",
+        )
+        .unwrap();
         assert_eq!(
             keys.resolve(KeyCode::KeyQ, &Key::Character("y".into())),
             Some(WindowKey::Action(Action::Stop))
@@ -372,7 +376,7 @@ mod tests {
     fn navigation_and_edge_scrolling_can_be_overridden_without_conflicts() {
         let keys = Hotkeys::parse(
             "keys.ini",
-            "[Hotkeys]\nEvent=V\nHome=Space\nSelectType=H\nEdgeScroll=yes\n",
+            "[Hotkeys]\nEvent=V\nFollow=T\nHome=Space\nSelectType=H\nEdgeScroll=yes\n",
         )
         .unwrap();
         assert!(keys.edge_scroll());

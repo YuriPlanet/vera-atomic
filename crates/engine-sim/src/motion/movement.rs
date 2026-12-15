@@ -597,6 +597,41 @@ impl Sim {
         }
     }
 
+    /// No pending destination or committed motion. A stationary guard or
+    /// forced hold is not a trip, even though its order remains installed.
+    pub(crate) fn navigation_idle(&self, entity: SlotHandle) -> bool {
+        if !self.is_alive_slot(entity)
+            || !self.is_spatial(entity)
+            || self.topology_blueprint_pending(entity)
+            || self.air_movement_status(entity).is_some_and(|m| !m.ready)
+            || self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| {
+                    let v = body.motion.velocity;
+                    [v.x, v.y, v.z] != [0; 3]
+                })
+        {
+            return false;
+        }
+        self.movement.units.get(entity.slot).is_none_or(|unit| {
+            unit.reserved().is_none()
+                && unit.request.is_none()
+                && unit.chase_destination.is_none()
+                && unit.orders.front().is_none_or(|order| match order.kind {
+                    OrderKind::ForceHold => true,
+                    OrderKind::Guard => {
+                        self.movement.anchors[entity.slot as usize]
+                            .as_ref()
+                            .and_then(Anchor::cell)
+                            == order.points.get(order.index).copied()
+                    }
+                    _ => false,
+                })
+        })
+    }
+
     pub fn movement_status(&self, id: EntityId) -> Option<MovementStatus> {
         let entity = self.registry.get(id)?;
         if let Some(status) = self.air_movement_status(entity) {

@@ -90,11 +90,14 @@ impl SceneVisuals {
             && let Some(point) = cue_point(cue.kind).filter(|&point| self.in_map(point))
         {
             if let Some(style) = config.debris(&cue.kind)
-                && age < u64::from(style.ticks)
+                && (age == 0
+                    || config.animations.fragments.choices[style.choices]
+                        .iter()
+                        .any(|part| age < u64::from(part.motion.ticks)))
             {
                 let allowance =
                     MAX_ACTIVE_EFFECTS.saturating_sub(self.effects.len() + self.debris.count());
-                dropped += self.debris.capture(cue, point, style, allowance);
+                dropped += self.debris.capture(cue, point, style, config, allowance);
             }
             if let Some(style) = config.particles(&cue.kind)
                 && age < u64::from(style.ticks)
@@ -140,18 +143,29 @@ impl SceneVisuals {
             })
         };
         match cue.kind {
-            CueKind::WeaponFired {
-                source_pose, aim, ..
+            CueKind::Assisted {
+                source_pose,
+                source_template,
+                destination: aim,
+                ..
+            }
+            | CueKind::WeaponFired {
+                source_pose,
+                source_template,
+                aim,
+                ..
             } => {
                 if !self.in_map(source_pose.position) {
                     return None;
                 }
                 let muzzle = muzzle.unwrap_or(source_pose.position);
                 if let Some(style) = config.and_then(|config| config.beam(&cue.kind)) {
+                    let mut to = world(aim.position);
+                    to[2] += f32::from(style.target_height) / 256.;
                     return (self.in_map(muzzle) && self.in_map(aim.position)).then(|| Effect {
                         shape: Shape::StyledBeam {
                             from: world(muzzle),
-                            to: world(aim.position),
+                            to,
                             style,
                             seed: cue.frame ^ u64::from(cue.sequence).rotate_left(32),
                         },
@@ -159,6 +173,9 @@ impl SceneVisuals {
                         frame: cue.frame,
                         duration: u64::from(style.ticks),
                     });
+                }
+                if matches!(cue.kind, CueKind::Assisted { .. }) {
+                    return None;
                 }
                 if config.is_some_and(|config| config.is_beam(&cue.kind))
                     && self.in_map(aim.position)
@@ -172,6 +189,11 @@ impl SceneVisuals {
                         frame: cue.frame,
                         duration: 3,
                     })
+                } else if config
+                    .and_then(|cfg| cfg.definition(source_template))
+                    .is_some_and(|def| !def.fallback_flash)
+                {
+                    None
                 } else {
                     flare(muzzle, 7.0, [1.0, 0.78, 0.25], 2)
                 }
@@ -186,6 +208,7 @@ impl SceneVisuals {
                 flare(pose?.position, 15.0, [1.0, 0.38, 0.1], DEATH_TICKS)
             }
             CueKind::UnitProduced { .. }
+            | CueKind::Charge { .. }
             | CueKind::EntityTransformed { .. }
             | CueKind::BlueprintPlaced { .. }
             | CueKind::ProjectileLaunched { .. } => None,
@@ -205,7 +228,13 @@ impl SceneVisuals {
 pub(super) fn cue_point(cue: CueKind) -> Option<Point> {
     use CueKind::*;
     match cue {
-        WeaponFired {
+        Assisted {
+            source_pose: pose, ..
+        }
+        | Charge {
+            source_pose: pose, ..
+        }
+        | WeaponFired {
             source_pose: pose, ..
         }
         | ProjectileLaunched { pose, .. }

@@ -14,7 +14,7 @@ fn skirmish_pack_layout_uses_available_height() {
     let config = CanvasConfig::compile("ui-layout.ini", &text, &rules.symbols).unwrap();
     assert_eq!(config.scale_mode, ScaleMode::Integer);
     assert_eq!(config.integer_min_viewport, Some([520, 360]));
-    for (side, theme) in [(0, "Allied"), (8, "Soviet")] {
+    for (side, theme) in [(0, "Allied"), (8, "Soviet"), (9, "Yuri")] {
         let node = |name: &str| {
             config
                 .nodes
@@ -91,7 +91,7 @@ fn skirmish_pack_layout_uses_available_height() {
             let diplomacy = node(&format!("{theme}Diplomacy"));
             assert!(matches!(
                 config.node(diplomacy).unwrap().widget,
-                Widget::Image(_)
+                Widget::Button(_)
             ));
             let placed = layout.node(diplomacy).unwrap();
             assert_eq!(placed.rect[2] - placed.rect[0], 72.0);
@@ -104,7 +104,7 @@ fn skirmish_pack_layout_uses_available_height() {
                     config.node(other).unwrap().widget,
                     Widget::Button(_)
                 )),
-                None
+                Some(diplomacy)
             );
             let id = node(&format!("{theme}Options"));
             let Widget::Button(button) = &config.node(id).unwrap().widget else {
@@ -165,6 +165,12 @@ fn skirmish_pack_layout_uses_available_height() {
         assert!((small.scale - 200.0 / 360.0).abs() < 0.0001);
         for name in [
             "Continue",
+            "PlayPage",
+            "AudioPage",
+            "DeveloperPage",
+            "AudioBack",
+            "PlayBack",
+            "DeveloperBack",
             "Pause",
             "Slower",
             "Faster",
@@ -180,6 +186,19 @@ fn skirmish_pack_layout_uses_available_height() {
             "Orders",
         ] {
             let id = node(name);
+            let pane = match name {
+                "Pause" | "Slower" | "Faster" | "Orders" | "PlayBack" => Some("PlayPane"),
+                "ToggleFx" | "ToggleEva" | "FxVolume" | "EvaVolume" | "ScoreVolume"
+                | "AudioBack" => Some("AudioPane"),
+                "Inspector" | "Reload" | "DeveloperBack" => Some("DeveloperPane"),
+                _ => None,
+            };
+            let small = CanvasLayout::resolve_filtered(&config, [320, 200], side, |id| {
+                !["PlayPane", "AudioPane", "DeveloperPane"]
+                    .iter()
+                    .any(|&key| node(key) == id && Some(key) != pane)
+            })
+            .unwrap();
             let placed = small.node(id).unwrap();
             assert_eq!(placed.rect, placed.clip, "{theme} {name}");
             assert!(
@@ -210,7 +229,7 @@ fn skirmish_pack_layout_uses_available_height() {
             CanvasLayout::resolve_filtered(&config, [420, 360], side, |id| id != settings_id)
                 .unwrap();
         assert!((compact.scale - 420.0 / 520.0).abs() < 0.0001);
-        let prefix = if side == 0 { "" } else { "Soviet" };
+        let prefix = if side == 0 { "" } else { theme };
         let rail_id = node(&format!("{prefix}CommandRailArt"));
         let rail = compact.node(rail_id).unwrap();
         let Widget::Image(image) = &config.node(rail_id).unwrap().widget else {

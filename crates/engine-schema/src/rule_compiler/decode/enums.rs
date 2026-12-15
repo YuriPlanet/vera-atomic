@@ -103,6 +103,9 @@ impl Decode for ConditionOp {
             }),
             2 => Ok(Self::Ref(Decode::decode(r)?)),
             3 => Ok(Self::Always),
+            17 => Ok(Self::NavigationIdle(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             4 => Ok(Self::EntityAlive(Decode::decode(r)?)),
             16 => Ok(Self::SameAlliance(Decode::decode(r)?, Decode::decode(r)?)),
             13 => Ok(Self::SameOwner(Decode::decode(r)?, Decode::decode(r)?)),
@@ -131,10 +134,14 @@ impl Decode for ConditionOp {
 impl Decode for EffectOp {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let value = match u8::decode(r)? {
-            68 => Ok(Self::RevealArea {
+            code @ (68 | 70..=72) => Ok(Self::RevealArea {
                 center: Decode::decode(r)?,
                 radius: Decode::decode(r)?,
                 duration_frames: Decode::decode(r)?,
+                if_hidden: code >= 71,
+                beneficiary: matches!(code, 70 | 72)
+                    .then(|| Decode::decode(r))
+                    .transpose()?,
             }),
             69 => Ok(Self::ShroudArea {
                 center: Decode::decode(r)?,
@@ -159,6 +166,12 @@ impl Decode for EffectOp {
                 delta: Decode::decode(r)?,
             }),
             2 => Ok(Self::Ref(Decode::decode(r)?)),
+            74 => Ok(Self::VisitContents(Decode::decode(r)?, Decode::decode(r)?)),
+            73 => Ok(Self::VisitLinks(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             30 => Ok(Self::SearchArea(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -321,6 +334,9 @@ impl Decode for ValueOp {
             18 => Ok(Self::Integer(Decode::decode(r)?)),
             20 => Ok(Self::HealAmount),
             21 => Ok(Self::Side(Decode::decode(r)?)),
+            22 => Ok(Self::Contributors(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             19 => Ok(Self::AreaDistance),
             _ => Err("invalid ValueOp discriminant"),
         }
@@ -343,6 +359,7 @@ impl Decode for CellResourceFilter {
             1 => Ok(Self::Empty),
             2 => Ok(Self::Absent(Decode::decode(r)?)),
             3 => Ok(Self::Present(Decode::decode(r)?)),
+            4 => Ok(Self::PresentAny),
             _ => Err("invalid CellResourceFilter discriminant"),
         }
     }

@@ -40,9 +40,10 @@ function Get-IgnoredTests([switch] $Scale) {
 
 function Invoke-IgnoredTests(
     [ValidateSet('gpu','retail','scale')] [string] $Tier,
+    [object[]] $Inventory = $(Get-IgnoredTests -Scale:($Tier -eq 'scale')),
     [switch] $IncludeFont
 ) {
-    $tests = @(Get-IgnoredTests -Scale:($Tier -eq 'scale') | Where-Object {
+    $tests = @($Inventory | Where-Object {
         $_.Tier -eq $Tier -or ($IncludeFont -and $_.Tier -eq 'font')
     })
     if (!$tests.Count) { throw "No ignored tests selected for $Tier" }

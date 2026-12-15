@@ -90,10 +90,8 @@ fn gpu_water_palette_rotation_preserves_land_and_terrain_batch() {
             false,
             1.0,
             ProfileStyle {
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                alternate_fog: None,
                 cycle: Some((240, 246, phase)),
-                cycle_step: false,
+                ..ProfileStyle::STANDARD
             },
         ))
         .unwrap()
@@ -144,10 +142,8 @@ fn gpu_water_palette_rotation_preserves_land_and_terrain_batch() {
             false,
             1.0,
             ProfileStyle {
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                alternate_fog: None,
                 cycle: Some((240, 246, phase)),
-                cycle_step: false,
+                ..ProfileStyle::STANDARD
             },
         ))
         .unwrap()

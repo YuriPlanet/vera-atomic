@@ -31,6 +31,7 @@ fn gpu_twenty_thousand_visible_entities_gpu_profile() {
     measure("opaque", false, false);
     measure("mixed-90-10", true, false);
     measure("opaque-pips", false, true);
+    measure("opaque-health", false, false);
 }
 
 fn measure(label: &str, mixed: bool, pips: bool) {
@@ -92,13 +93,17 @@ fn measure(label: &str, mixed: bool, pips: bool) {
         None,
         &[],
     );
-    if pips {
-        super::gauges::append_scale_pips(&mut geometry);
+    let health = label == "opaque-health";
+    if pips || health {
+        super::gauges::append_scale_pips(&mut geometry, health);
     }
     let profile =
         pollster::block_on(profile_offscreen(&camera, &cached, &geometry, SAMPLES)).unwrap();
     assert_eq!(profile.sprite_counts.requested, COUNT);
-    assert_eq!(profile.draw_calls.textures, if pips { 2 } else { 0 });
+    assert_eq!(
+        profile.draw_calls.textures,
+        if pips { 2 } else { usize::from(health) }
+    );
     assert_eq!(
         profile.sprite_counts.opaque,
         if mixed { 18_000 } else { COUNT }

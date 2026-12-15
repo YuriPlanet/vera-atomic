@@ -8,6 +8,8 @@ mod fog;
 mod light;
 mod offscreen;
 #[cfg(test)]
+pub(crate) use offscreen::TestRenderer;
+#[cfg(test)]
 mod scissor_tests;
 mod sprite;
 mod terrain;
@@ -411,7 +413,7 @@ impl Gpu {
             geometry.depth_mode,
         )?;
         self.sprites
-            .prepare_overlays(&self.device, &self.queue, &geometry.textures)?;
+            .prepare_overlays(&self.device, &self.queue, geometry)?;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

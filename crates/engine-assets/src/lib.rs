@@ -7,6 +7,7 @@ pub mod audio;
 mod blowfish;
 pub mod csf_file;
 pub mod error;
+pub mod hud;
 pub mod hva_file;
 pub mod mix_archive;
 pub mod mix_crypto;

@@ -7,14 +7,36 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProductPlacement {
     Target,
-    Exit,
+    Exit { delay: u16, transfer: bool },
 }
 
 impl AbilityDef {
     pub fn uses_exits(&self) -> bool {
-        self.product_placement == ProductPlacement::Exit
+        matches!(self.product_placement, ProductPlacement::Exit { .. })
     }
+    pub fn transfers_release(&self) -> bool {
+        matches!(
+            self.product_placement,
+            ProductPlacement::Exit { transfer: true, .. }
+        )
+    }
+
     pub fn valid_placement(&self, queues: &[QueueManagerDef]) -> bool {
+        // A handoff has one finished product and no unresolved target or debit.
+        if let ProductPlacement::Exit {
+            delay,
+            transfer: true,
+        } = self.product_placement
+            && (delay == 0
+                || self.burst != 1
+                || !self.cast_steps.is_empty()
+                || self.search_area.is_some()
+                || self
+                    .payment
+                    .is_some_and(|payment| payment.mode == CostMode::PayOnCast))
+        {
+            return false;
+        }
         !self.uses_exits()
             || (self.produce_entity.is_some()
                 && self

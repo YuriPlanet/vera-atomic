@@ -97,7 +97,7 @@ pub(crate) fn value_supported_in_area(
             {
                 0
             }
-            ValueOp::Hp(actor) | ValueOp::MaxHp(actor)
+            ValueOp::Contributors(actor) | ValueOp::Hp(actor) | ValueOp::MaxHp(actor)
                 if entity_actor(actor) && actor_ok(actor) =>
             {
                 0
@@ -360,6 +360,12 @@ impl Sim {
             let value = match op {
                 ValueOp::Integer(value) => integer_bits(value),
                 ValueOp::Constant(bits) => i128::from(bits),
+                ValueOp::Contributors(actor) => {
+                    let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
+                        return None;
+                    };
+                    integer_bits(i64::from(self.contribution_count(entity)))
+                }
                 ValueOp::Hp(actor) | ValueOp::MaxHp(actor) => {
                     let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
                         return None;
@@ -374,14 +380,19 @@ impl Sim {
                 }
                 ValueOp::Counter(actor, id) => integer_bits(self.eval_counter(event, actor, id)?),
                 ValueOp::Distance(first, second) => {
-                    let (SlotTarget::Entity(a), SlotTarget::Entity(b)) = (
-                        self.actor_target(event, first)?,
-                        self.actor_target(event, second)?,
-                    ) else {
-                        return None;
+                    // A point order supplies a target position even when no unit was picked.
+                    // Entity-only operations (e.g. HP) still require a live actor.
+                    let location = |actor| {
+                        if actor == ActorSelector::Target && event.target.is_none() {
+                            return event.target_cell.map(crate::Position::at_cell_center);
+                        }
+                        let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
+                            return None;
+                        };
+                        self.position_slot(entity)
                     };
-                    let a = self.position_slot(a)?;
-                    let b = self.position_slot(b)?;
+                    let a = location(first)?;
+                    let b = location(second)?;
                     let dx = (i128::from(a.x.to_bits()) - i128::from(b.x.to_bits())).unsigned_abs();
                     let dy = (i128::from(a.y.to_bits()) - i128::from(b.y.to_bits())).unsigned_abs();
                     let squared = (dx * dx).saturating_add(dy * dy);

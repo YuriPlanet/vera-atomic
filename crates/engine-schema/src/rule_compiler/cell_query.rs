@@ -48,6 +48,7 @@ pub enum CellOccupancyFilter {
 pub enum CellResourceFilter {
     Any,
     Empty,
+    PresentAny,
     Absent(TileResourceId),
     Present(TileResourceId),
 }
@@ -75,6 +76,7 @@ impl Parse for CellResourceFilter {
             ("Any", []) => Ok(Self::Any),
             ("Empty", []) => Ok(Self::Empty),
             ("Absent", [id]) => Ok(Self::Absent(TileResourceId::parse(id, index)?)),
+            ("PresentAny", []) => Ok(Self::PresentAny),
             ("Present", [id]) => Ok(Self::Present(TileResourceId::parse(id, index)?)),
             _ => Err(format!("invalid resource filter {s}")),
         }
@@ -82,7 +84,16 @@ impl Parse for CellResourceFilter {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellSite {
+    pub template: crate::TemplateId,
+    pub radius: u16,
+    pub keep_within: u16,
+    pub min_gain: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellQueryDef {
+    pub site: Option<CellSite>,
     pub radius: u16,
     pub shape: CellQueryShape,
     pub include_center: bool,
@@ -94,6 +105,22 @@ pub struct CellQueryDef {
     pub max_targets: u16,
     pub order: CellPlacementOrder,
     pub seed: u64,
+}
+
+impl CellQueryDef {
+    pub fn valid_site(&self) -> bool {
+        self.site.is_none_or(|site| {
+            (1..=8).contains(&site.radius)
+                && site.keep_within < self.radius
+                && site.min_gain < self.radius
+                && self.max_targets == 1
+                && self.order == CellPlacementOrder::RowMajor
+                && matches!(
+                    self.resource_filter,
+                    CellResourceFilter::Present(_) | CellResourceFilter::PresentAny
+                )
+        })
+    }
 }
 
 pub(super) fn compile(r: &mut Reader<'_>) -> CellQueryDef {
@@ -117,7 +144,14 @@ pub(super) fn compile(r: &mut Reader<'_>) -> CellQueryDef {
             r.report(field, message);
         }
     }
-    CellQueryDef {
+    let site = r.optional("Site.Template").map(|template| CellSite {
+        template,
+        radius: r.required("Site.Radius").unwrap_or(0),
+        keep_within: r.optional("Site.KeepWithin").unwrap_or(0),
+        min_gain: r.optional("Site.MinGain").unwrap_or(0),
+    });
+    let query = CellQueryDef {
+        site,
         radius,
         shape: r.required("Shape").unwrap_or(CellQueryShape::Square),
         include_center: r.required("IncludeCenter").unwrap_or(false),
@@ -131,5 +165,11 @@ pub(super) fn compile(r: &mut Reader<'_>) -> CellQueryDef {
         max_targets,
         order: r.required("Order").unwrap_or(CellPlacementOrder::RowMajor),
         seed: r.required("Seed").unwrap_or(0),
+    };
+    if !query.valid_site()
+        && let Some(field) = r.section.fields.get("Site.Template")
+    {
+        r.report(field, "Site needs Present or PresentAny, RowMajor, MaxTargets=1, Site.Radius=1..8 and thresholds smaller than Radius");
     }
+    query
 }

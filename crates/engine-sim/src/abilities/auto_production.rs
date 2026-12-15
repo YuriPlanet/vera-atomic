@@ -240,6 +240,16 @@ impl AutoProduction {
         }
     }
 
+    pub(crate) fn wake_local(&mut self, factory: SlotHandle) {
+        if self
+            .slots
+            .get(factory.slot as usize)
+            .is_some_and(|entry| entry.is_some_and(|m| m.factory == factory))
+        {
+            self.local.wake(factory);
+        }
+    }
+
     pub(crate) fn wake_factory(&mut self, factory: SlotHandle) {
         if let Some(entry) = self.slots.get(factory.slot as usize).copied().flatten()
             && entry.factory == factory

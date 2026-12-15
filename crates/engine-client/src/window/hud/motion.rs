@@ -10,23 +10,21 @@ pub(super) fn pulse(now: u64, period: u16) -> bool {
 }
 
 struct Transition {
-    start: [i64; 2],
-    target: [i64; 2],
+    start: i64,
+    target: i64,
     since: u64,
     ticks: u64,
 }
 
 impl Transition {
-    fn sample(&self, now: u64) -> [i64; 2] {
+    fn sample(&self, now: u64) -> i64 {
         let elapsed = now.saturating_sub(self.since);
         if elapsed >= self.ticks {
             return self.target;
         }
-        std::array::from_fn(|i| {
-            let start = i128::from(self.start[i]);
-            let delta = i128::from(self.target[i]) - start;
-            (start + delta * i128::from(elapsed) / i128::from(self.ticks)) as i64
-        })
+        let start = i128::from(self.start);
+        let delta = i128::from(self.target) - start;
+        (start + delta * i128::from(elapsed) / i128::from(self.ticks)) as i64
     }
 }
 
@@ -34,19 +32,23 @@ impl Transition {
 pub(super) struct Motion {
     frame: u64,
     side: u32,
+    credit: BTreeMap<NodeId, (i64, u64)>,
+    pub(super) step: Option<bool>,
+    pub(super) hover: Option<(NodeId, std::time::Instant)>,
+    pub(super) power: BTreeMap<NodeId, super::power_bar::Bands>,
     entries: BTreeMap<NodeId, Transition>,
 }
 
 impl Motion {
     pub fn begin(&mut self, frame: u64, side: u32) {
         if self.side != side || frame < self.frame {
-            self.entries.clear();
+            *self = Self::default();
         }
         self.frame = frame;
         self.side = side;
     }
 
-    fn advance(&mut self, id: NodeId, target: [i64; 2], ticks: u16, span: Option<u32>) -> [i64; 2] {
+    fn advance(&mut self, id: NodeId, target: i64, ticks: u16, span: u32) -> i64 {
         if ticks == 0 {
             return target;
         }
@@ -58,10 +60,7 @@ impl Motion {
         });
         let current = entry.sample(self.frame);
         if target != entry.target {
-            let mut duration = u64::from(ticks);
-            if let Some(full) = span {
-                duration = (duration * current[0].abs_diff(target[0])).div_ceil(u64::from(full));
-            }
+            let duration = (u64::from(ticks) * current.abs_diff(target)).div_ceil(u64::from(span));
             *entry = Transition {
                 start: current,
                 target,
@@ -72,8 +71,20 @@ impl Motion {
         current
     }
 
-    pub fn values(&mut self, id: NodeId, target: [i64; 2], ticks: u16) -> [i64; 2] {
-        self.advance(id, target, ticks, None)
+    pub fn ticker(&mut self, id: NodeId, target: i64) -> i64 {
+        let (value, last) = self.credit.entry(id).or_insert((target, self.frame));
+        for _ in 0..self.frame.saturating_sub(*last).min(256) {
+            if target == *value {
+                break;
+            }
+            let delta = (*value).abs_diff(target);
+            let amount = (delta / 8).clamp(1, 143) as i64;
+            let up = target > *value;
+            *value += if up { amount } else { -amount };
+            self.step = Some(up);
+        }
+        *last = self.frame;
+        *value
     }
 
     pub fn radar(
@@ -86,7 +97,7 @@ impl Motion {
     ) -> Option<u32> {
         let end = u32::from(end);
         let target = if online { end } else { start };
-        let frame = self.advance(id, [i64::from(target), 0], ticks, Some(end - start))[0] as u32;
+        let frame = self.advance(id, i64::from(target), ticks, end - start) as u32;
         (!online || frame != end).then_some(frame)
     }
 }
@@ -102,7 +113,7 @@ mod tests {
             m.begin(t, 1);
             (
                 m.radar(NodeId(0), 0, 32, 32, online),
-                m.values(NodeId(1), [amount, 100], 8)[0],
+                m.advance(NodeId(1), amount, 8, 80),
             )
         };
         assert_eq!(tick(&mut motion, 0, false, 100), (Some(0), 100));
@@ -117,6 +128,22 @@ mod tests {
         assert!(pulse(10, 10));
         assert!(!pulse(20, 10));
         motion.begin(1, 2);
-        assert_eq!(motion.values(NodeId(1), [500, 100], 8), [500, 100]);
+        assert_eq!(motion.advance(NodeId(1), 500, 8, 80), 500);
     }
+}
+
+#[test]
+fn credit_steps_use_displayed_delta_once_per_tick() {
+    let mut m = Motion::default();
+    let id = NodeId(1);
+    assert_eq!(m.ticker(id, 20), 20);
+    assert_eq!(m.step, None);
+    m.begin(1, 0);
+    assert_eq!(m.ticker(id, 1020), 145);
+    assert_eq!(m.ticker(id, 1020), 145);
+    m.begin(2, 0);
+    assert_eq!(m.ticker(id, 50000), 288);
+    m.begin(3, 0);
+    assert_eq!(m.ticker(id, 287), 287);
+    assert_eq!(m.step, Some(false));
 }

@@ -479,6 +479,8 @@ mod tests {
                     PresentationEvent::EntityDestroyed { .. }
                     | PresentationEvent::EntityTransformed { .. }
                     | PresentationEvent::UnitProduced { .. }
+                    | PresentationEvent::Assisted { .. }
+                    | PresentationEvent::Charge { .. }
                     | PresentationEvent::BlueprintPlaced { .. } => {}
                 }
             }

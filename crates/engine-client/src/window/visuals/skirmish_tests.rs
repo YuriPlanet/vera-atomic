@@ -358,8 +358,15 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
     assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
     refresh(sidebar, host, &[factory]);
     let point = label(sidebar, "Tank 75");
-    let unaffordable = sidebar.click(point, host).unwrap();
-    host.step(&[unaffordable]).unwrap();
+    assert!(sidebar.click(point, host).is_none());
+    // The interface suppresses the request. Direct input must still be rejected by the simulation.
+    let ability = host.symbols().ability("TrainTank").unwrap();
+    host.step(&[Command::RequestAbility {
+        house: PLAYER,
+        caster: factory,
+        ability,
+    }])
+    .unwrap();
     assert_eq!(money(host), 0);
     assert!(
         host.sim()

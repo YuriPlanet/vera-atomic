@@ -207,7 +207,7 @@ impl OperationStore {
             .expect("operation owner overflow");
     }
 
-    pub fn release(&mut self, handle: OperationHandle) {
+    pub fn release(&mut self, handle: OperationHandle) -> Option<OperationRecord> {
         let slot = &self.slots[handle.slot as usize];
         assert_eq!(slot.generation, handle.generation);
         assert!(slot.record.is_some() && slot.owners > 0);
@@ -222,12 +222,14 @@ impl OperationStore {
         let slot = &mut self.slots[handle.slot as usize];
         slot.owners -= 1;
         if slot.owners == 0 {
-            slot.record = None;
+            let record = slot.record.take();
             if let Some(generation) = slot.generation.checked_add(1) {
                 slot.generation = generation;
                 self.free.push(handle.slot);
             }
+            return record;
         }
+        None
     }
 
     pub(crate) fn block_funds(&mut self, handle: OperationHandle) {
@@ -254,6 +256,16 @@ impl OperationStore {
         visit: impl FnMut(OperationHandle),
     ) {
         self.payers.visit_entity(entity, visit);
+    }
+
+    /// A fully paid release changes hands without transferring any right to
+    /// debit or refund the old payer, including a factory-local account.
+    pub(crate) fn settle_payment(&mut self, handle: OperationHandle) {
+        let payer = self.record_mut(handle).payer.take();
+        self.payers.unregister(handle, payer);
+        let record = self.record_mut(handle);
+        record.payment = None;
+        record.paid = 0;
     }
 
     pub(crate) fn detach_entity_payer(&mut self, entity: SlotHandle) {
@@ -311,6 +323,10 @@ impl OperationStore {
                     }
                     QueuePhase::Casting => h.u8(2),
                     QueuePhase::WaitingExit => h.u8(3),
+                    QueuePhase::Releasing(time) => {
+                        h.u8(4);
+                        h.u64(time);
+                    }
                 }
                 h.u32(queue.lane.slot);
                 h.u32(queue.lane.generation);

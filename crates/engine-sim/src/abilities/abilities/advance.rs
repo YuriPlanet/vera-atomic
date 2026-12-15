@@ -122,11 +122,15 @@ impl Sim {
         if attack_rate == Some(0) {
             return CastProgress::Settled;
         }
-        if operation.trigger.weapon().is_some() {
+        if let Some(trigger) = operation.trigger.weapon() {
             let mut budget = self.area_work_remaining;
             let valid = self.validate_weapon_operation(handle, &mut budget);
             self.area_work_remaining = budget;
             match valid {
+                Ok(true) if !self.follow_aim(trigger) => {
+                    self.set_cast_ready(handle, self.frame.saturating_add(1));
+                    return CastProgress::Settled;
+                }
                 Ok(true) => {}
                 Ok(false) => {
                     self.cancel_weapon_operation(handle);
@@ -424,10 +428,9 @@ impl Sim {
                 Some(
                     crate::weapons::ForceTarget::Entity(entity)
                     | crate::weapons::ForceTarget::HostileEntity(entity),
-                ) => (
-                    Some(entity),
-                    self.position_slot(entity).map(Position::cell_floor),
-                ),
+                    // A latched entity order has exactly the same subject as
+                    // an immediate shot. Only a point order binds TargetCell.
+                ) => (Some(entity), None),
                 Some(crate::weapons::ForceTarget::Cell(cell)) => (None, Some(cell)),
                 None => (None, None),
             }

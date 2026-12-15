@@ -111,6 +111,11 @@ impl Sim {
                     && self.is_spatial(caster)
             }),
             busy: direct.is_some()
+                || def.queue_manager.is_none()
+                    && def.produce_entity.is_some()
+                    && self
+                        .owner_slot(caster)
+                        .is_some_and(|house| self.product_order_capacity(house, ability) == 0)
                 || def.search_area.is_some() && self.ability_in_flight(caster, ability),
         }
     }

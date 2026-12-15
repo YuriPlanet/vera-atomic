@@ -18,6 +18,7 @@ pub(super) struct GridObservation {
     pub packet: UiBindingPacket,
     pub focus: Option<EntityId>,
     pub candidates: Vec<(Handle, u32)>,
+    pub denied: BTreeMap<AbilityId, engine_sim::ProductionDiagnosticKind>,
     pub pending: Vec<Handle>,
     pub blueprint_ready: bool,
 }
@@ -500,7 +501,15 @@ impl WindowSidebar {
             });
             selected.or_else(|| entity_factory_focus(host, frame, &production))
         };
-        let candidates = house_casters(host, frame, &self.sidebar.house_abilities_for(panel));
+        let mut denied = BTreeMap::new();
+        let candidates = panel_casters(
+            host,
+            frame,
+            &self.sidebar.house_abilities_for(panel),
+            focus,
+            &production,
+            &mut denied,
+        );
         let mut selected = Vec::new();
         if let Some(id) = focus {
             selected.push(id);
@@ -532,6 +541,7 @@ impl WindowSidebar {
             packet,
             focus,
             candidates,
+            denied,
             pending,
             blueprint_ready: frame
                 .entities
@@ -625,6 +635,7 @@ impl WindowSidebar {
                 visible_rows: placed.grid.map_or(0, |grid| usize::from(grid.full_rows)),
                 scroll_rows: &mut state.scroll_rows,
                 house_abilities: &observation.candidates,
+                denied: &observation.denied,
                 pending_blueprints: &observation.pending,
                 background: grid.row_chrome.is_none(),
             };

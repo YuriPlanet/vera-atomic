@@ -8,11 +8,13 @@ mod advance;
 mod birth;
 pub(crate) mod cancellation;
 mod charge;
+mod handoff;
 mod hold;
 mod house;
 mod payer;
 mod query;
 mod queued_cast;
+mod quota;
 mod registry;
 mod request;
 mod validation;
@@ -118,6 +120,7 @@ pub(crate) struct Production {
     charge_started: bool,
     next_id: u64,
     exhausted: bool,
+    limits: quota::ProductCounts,
     count: usize,
     produced_notice: Option<ProducedNotice>,
     work: ProductionWork,
@@ -135,6 +138,9 @@ pub enum ProductionDiagnosticKind {
     NotOwner,
     AbilityNotMounted,
     QueueFull,
+    ProductLimit,
+    ServiceFull,
+    ConditionDenied,
     InsufficientFunds,
     InvalidOrder,
     Unsupported,

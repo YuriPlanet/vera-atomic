@@ -87,7 +87,7 @@ fn wet(host: Option<&SessionHost>, water: Option<&WaterIndex>, entity: &Entity) 
 pub(super) fn reaction(
     seq: &crate::visuals::InfantrySequence,
     now: u64,
-    hurt: Option<u64>,
+    stance: (bool, Option<u64>),
     idle_since: u64,
     moving: Option<u64>,
     firing: Option<u64>,
@@ -96,28 +96,31 @@ pub(super) fn reaction(
     let fire = firing
         .and_then(|start| now.checked_sub(start))
         .filter(|&elapsed| elapsed < duration(4).max(duration(29)));
-    if seq.prone_ticks > 0
-        && let Some(age) = hurt.and_then(|start| now.checked_sub(start))
     {
-        let down = duration(5);
-        let stand = down + u64::from(seq.prone_ticks);
-        if age < stand
-            && let Some(elapsed) = fire
-        {
-            return seq.action_pose(8, elapsed);
-        }
-        if age < down {
-            return seq.action_pose(5, age);
-        }
-        if age < stand {
+        let (prone, since) = stance;
+        let age = since.map_or(now.saturating_add(duration(5).max(duration(7))), |start| {
+            now.saturating_sub(start)
+        });
+        if prone {
+            let down = duration(5);
+            if age < down {
+                return seq.action_pose(5, age);
+            }
+            if let Some(elapsed) = firing
+                .filter(|&start| since.is_none_or(|change| start >= change))
+                .and_then(|start| now.checked_sub(start))
+                .filter(|&n| n < duration(8))
+            {
+                return seq.action_pose(8, elapsed);
+            }
             return if let Some(start) = moving {
                 seq.action_pose(6, (age - down).min(now.saturating_sub(start)))
             } else {
                 seq.action_pose(2, age - down)
             };
         }
-        if age - stand < duration(7) && fire.is_none() {
-            return seq.action_pose(7, age - stand);
+        if age < duration(7) {
+            return seq.action_pose(7, age);
         }
     }
     let delay = u64::from(seq.idle_interval);
@@ -161,7 +164,27 @@ pub(super) fn pose(
             .into_iter()
             .any(|action| sequence.layout(action).is_some())
     });
-    def.pose_on_surface(now, firing, moving, uses_water && wet(host, water, entity))
+    let base = def.pose_on_surface(now, firing, moving, uses_water && wet(host, water, entity));
+    if let Some(seq) = &def.infantry
+        && (seq.layout(38).is_some() || seq.layout(39).is_some())
+        && let Some(host) = host
+        && let Some(id) = engine_sim::EntityId::from_wire(entity.handle.0)
+        && let Some((loading, loaded)) = host.sim().route_activity(id)
+    {
+        match base {
+            VisualPose::Action { action: 0 | 1, .. } if loading.is_some() => {
+                return seq
+                    .action_pose(38, loading.unwrap_or_default())
+                    .unwrap_or(base);
+            }
+            VisualPose::Action {
+                action: 3,
+                elapsed_frames,
+            } if loaded => return seq.action_pose(39, elapsed_frames).unwrap_or(base),
+            _ => {}
+        }
+    }
+    base
 }
 
 pub(super) fn death_selection(
@@ -211,6 +234,31 @@ mod tests {
             turret_facing: None,
             teleport_seq: None,
         }
+    }
+
+    #[test]
+    fn posture_changes_play_transitions_only_when_observed() {
+        let compiled = compile_ini("rules", "[Tag:Cover]\n[Entity:Actor]").unwrap();
+        let raw = "[Visual:Actor]\nKind=SHP\nImage=x.shp\nPalette=x.pal\nSequence=Pose\nProneTag=Cover\n[Sequence:Pose]\nAction.Ready.Start=0\nAction.Down.Start=1\nAction.Up.Start=2\nAction.Crawl.Start=3\nAction.Prone.Start=4\nAction.FireProne.Start=5\n";
+        let parse = |ini: &str| {
+            crate::visuals::VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols)
+        };
+        assert!(parse(&raw.replace("Tag=Cover", "Tag=Unknown")).is_err());
+        assert!(parse(&raw.replace("Action.Up.Start=2\n", "")).is_err());
+        let cfg = parse(raw).unwrap();
+        let seq = cfg.definition(0).unwrap().infantry.as_ref().unwrap();
+        let check = |stance, moving, fire| match reaction(seq, 10, stance, 0, moving, fire) {
+            Some(VisualPose::Action { action, .. }) => Some(action),
+            _ => None,
+        };
+        assert_eq!(check((true, Some(10)), None, Some(10)), Some(5));
+        assert_eq!(check((false, Some(10)), None, Some(10)), Some(7));
+        assert_eq!(check((true, Some(10)), None, None), Some(5));
+        assert_eq!(check((true, None), None, None), Some(2));
+        assert_eq!(check((true, None), Some(9), None), Some(6));
+        assert_eq!(check((true, None), None, Some(10)), Some(8));
+        assert_eq!(check((false, Some(10)), None, None), Some(7));
+        assert_eq!(check((false, None), None, None), None);
     }
 
     #[test]
@@ -271,7 +319,7 @@ mod tests {
                 if elapsed == 0 {
                     animation.capture(&cfg, &cue, now, true, None, None);
                 }
-                let sample = animation.sample(&cfg, actor, now);
+                let sample = animation.sample(&cfg, actor, now, None);
                 let expected = i as u16 * 8192;
                 assert_eq!(sample.entity.facing, expected);
                 assert_eq!(animation.muzzle_facing(&cfg, &cue, now), Some(expected));
@@ -495,6 +543,7 @@ mod tests {
             frame: 4,
             sequence: 0,
             kind: CueKind::EntityDestroyed {
+                ability: None,
                 entity: actor.handle,
                 template: actor.template_id,
                 pose: Some(at),
@@ -564,6 +613,7 @@ mod tests {
             frame: 2,
             sequence: 0,
             kind: CueKind::EntityDestroyed {
+                ability: None,
                 entity: dry.handle,
                 template: dry.template_id,
                 pose: Some(Pose {

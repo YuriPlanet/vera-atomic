@@ -12,12 +12,16 @@ pub(crate) mod beam;
 pub(crate) mod building;
 mod connectivity;
 mod cursor;
+pub(crate) mod fragments;
 mod insignia;
 #[cfg(feature = "window")]
-pub(crate) use insignia::Pips;
+pub(crate) use insignia::{HealthBar, PipSource, Pips};
 mod rally;
+mod tactical;
 pub use cursor::{CursorState, OverlayArt};
 pub use rally::RallyStyle;
+#[cfg(feature = "window")]
+pub(crate) use tactical::TacticalStyle;
 pub(crate) mod discovery;
 mod effects;
 mod emitter;
@@ -334,6 +338,7 @@ pub struct VisualDef {
     pub shadow_frame: u32,
     pub idle: FrameLayout,
     pub infantry: Option<std::sync::Arc<InfantrySequence>>,
+    pub(crate) prone_tag: Option<engine_schema::TagId>,
     pub(crate) action_tags: Vec<(u8, engine_schema::TagId)>,
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
@@ -352,6 +357,7 @@ pub struct VisualDef {
     pub(crate) inf_death_warheads: BTreeMap<u32, FrameLayout>,
     pub remap: Remap,
     pub alpha: Option<f32>,
+    pub(crate) fallback_flash: bool,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
     pub fire_pivot: i32,
     pub fire_flh: BTreeMap<u32, [i32; 3]>,
@@ -405,9 +411,11 @@ impl VisualLayer {
 pub struct VisualConfig {
     pub(crate) cursors: cursor::Cursors,
     pub(crate) insignia: insignia::Insignia,
+    pub(crate) tactical: Option<tactical::TacticalStyle>,
+    pub(crate) death_effects: crate::presentation::RemovalFilter,
     pub(crate) rally: Option<RallyStyle>,
     pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
-    pub(crate) beam_bindings: Vec<BTreeMap<u32, String>>,
+    pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) fog_visual: FogVisual,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
@@ -436,6 +444,9 @@ pub struct VisualConfig {
 impl VisualConfig {
     pub(crate) fn overlay_frames(&self) -> Vec<(&OverlayArt, u16)> {
         let mut frames = self.insignia.frames();
+        if let Some(art) = self.tactical.as_ref().and_then(|s| s.placement.as_ref()) {
+            frames.extend([(art, 0), (art, 2)])
+        }
         for clip in self.cursors.clips.values() {
             frames.extend((0..clip.frames).map(|i| (&clip.art, clip.start + i)));
         }
@@ -447,18 +458,20 @@ impl VisualConfig {
     }
     #[cfg(feature = "window")]
     pub(crate) fn beam(&self, cue: &CueKind) -> Option<beam::BeamStyle> {
-        let CueKind::WeaponFired {
-            source_template,
-            ability,
-            ..
-        } = *cue
-        else {
-            return None;
+        let (template, key) = match *cue {
+            CueKind::WeaponFired {
+                source_template,
+                ability,
+                ..
+            } => (source_template, (ability, beam::Binding::Fire)),
+            CueKind::Assisted {
+                source_template,
+                ability,
+                ..
+            } => (source_template, (ability, beam::Binding::Assist)),
+            _ => return None,
         };
-        let name = self
-            .beam_bindings
-            .get(source_template as usize)?
-            .get(&ability)?;
+        let name = self.beam_bindings.get(template as usize)?.get(&key)?;
         self.beam_styles.get(name).copied()
     }
     pub fn terrain_animation(&self) -> Option<TerrainAnimation> {
@@ -500,7 +513,7 @@ impl VisualConfig {
     pub(crate) fn needs_voxel_tracking(&self) -> bool {
         self.defs.iter().flatten().any(|def| {
             def.voxel_pose
-                .is_some_and(|pose| pose.velocity || pose.firers_palette)
+                .is_some_and(|pose| pose.tracks_orientation() || pose.firers_palette)
         })
     }
 
@@ -609,6 +622,21 @@ impl VisualConfig {
                     .any(|action| sequence.layout(action).is_some())
             })
     }
+    #[cfg(feature = "window")]
+    pub(crate) fn exit_layer(&self, kind: &CueKind) -> Option<usize> {
+        let CueKind::EntityDestroyed {
+            template,
+            ability: Some(id),
+            ..
+        } = *kind
+        else {
+            return None;
+        };
+        self.layers(template)
+            .iter()
+            .position(|l| l.state.exit_ability == Some(id))
+    }
+
     pub fn layers(&self, template: u32) -> &[VisualLayer] {
         self.layers
             .get(template as usize)
@@ -628,7 +656,7 @@ impl VisualConfig {
                     .and_then(|def| def.infantry.as_ref())
                     .into_iter()
                     .flat_map(|sequence| {
-                        [4, 22, 29]
+                        [4, 8, 22, 29]
                             .into_iter()
                             .filter_map(|action| sequence.layout(action))
                     }),
@@ -722,13 +750,20 @@ impl VisualConfig {
 
     /// Use the observed presentation facing when an independent turret is available.
     pub fn muzzle_facing(&self, cue: &CueKind, facing_override: Option<u16>) -> Option<Point> {
-        let CueKind::WeaponFired {
+        let (CueKind::Assisted {
             source_template,
             ability,
             source_pose,
             facing,
             ..
-        } = *cue
+        }
+        | CueKind::WeaponFired {
+            source_template,
+            ability,
+            source_pose,
+            facing,
+            ..
+        }) = *cue
         else {
             return None;
         };

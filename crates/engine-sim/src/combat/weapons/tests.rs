@@ -124,7 +124,12 @@ TriggerMode=Auto\nCooldown=3\nEffects=Eff_Heal(Target,10)\n";
     }
 }
 
+mod axis;
+mod cooperation;
 fn setup(rules: &str, allied: bool) -> (Sim, Vec<EntityId>) {
+    setup_at(rules, allied, 1)
+}
+fn setup_at(rules: &str, allied: bool, x: i32) -> (Sim, Vec<EntityId>) {
     let compiled = compile_ini("ordered-attack.ini", rules).unwrap();
     let tower = compiled.symbols.template("Tower").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();
@@ -167,7 +172,7 @@ fn setup(rules: &str, allied: bool) -> (Sim, Vec<EntityId>) {
             y: SimFixed::from_bits(1 << 31),
         },
     };
-    sim.step(&[spawn(tower, 0, 1), spawn(victim, 1, 3), spawn(worker, 0, 5)])
+    sim.step(&[spawn(tower, 0, x), spawn(victim, 1, 3), spawn(worker, 0, 5)])
         .unwrap();
     let ids = sim.entities().collect();
     (sim, ids)

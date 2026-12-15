@@ -85,7 +85,8 @@ fn validate_cast_fields_for(
             "TargetFilter without CastSteps",
         ),
         (
-            ability.data_links.len() <= 16
+            ability.valid_retained_birth(&rules.data_links)
+                && ability.data_links.len() <= 16
                 && ability
                     .data_links
                     .iter()

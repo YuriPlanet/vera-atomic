@@ -9,17 +9,15 @@ use crate::{
         scenario::{SceneFile, load_scenario_map_with_art},
         session::{RuleLayerFile, ScenarioSession},
     },
-    geometry::{self, CacheStats, StaticGeometry},
+    geometry::{CacheStats, StaticGeometry},
+    gpu::TestRenderer,
     sprite::SpriteScene,
     terrain::TerrainIndex,
     visuals::VisualPose,
 };
 use engine_assets::ArchiveSource;
 use engine_render_proto::{Handle, RenderFramePacket};
-use std::{
-    collections::{BTreeSet, HashMap},
-    path::PathBuf,
-};
+use std::{collections::HashMap, path::PathBuf};
 
 #[test]
 #[ignore = "requires installed retail assets and a GPU adapter"]
@@ -82,23 +80,8 @@ fn retail_voxel_is_occluded_by_high_cliff_and_building() {
         zoom: 1.0,
         size: [256.0; 2],
     };
-    let render = |scene: SpriteScene| {
-        let geometry = geometry::build_with_sprites(
-            &camera,
-            &empty_index,
-            &empty_geometry,
-            (&RenderFramePacket::default(), &[], &scene),
-            &BTreeSet::new(),
-            None,
-            &[],
-        );
-        pollster::block_on(crate::gpu::render_offscreen(
-            &camera,
-            &empty_geometry,
-            &geometry,
-        ))
-        .unwrap()
-    };
+    let gpu = TestRenderer::new();
+    let render = |scene: SpriteScene| gpu.sprites(&camera, &empty_index, &empty_geometry, &scene);
     let mut low_unit = unit.clone();
     low_unit.position = [0.0; 3];
     low_unit.depth_offset = 0.0;
@@ -274,17 +257,7 @@ fn retail_voxel_is_occluded_by_high_cliff_and_building() {
         &index,
         None,
     );
-    let geometry = geometry::build_with_sprites(
-        &camera,
-        &index,
-        &cached,
-        (&RenderFramePacket::default(), &[], &sprites),
-        &BTreeSet::new(),
-        None,
-        &[],
-    );
-    let image =
-        pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &geometry)).unwrap();
+    let image = gpu.sprites(&camera, &index, &cached, &sprites);
     let offset = (y as usize * 256 + x as usize) * 4;
     assert_ne!(
         &image[offset..offset + 3],

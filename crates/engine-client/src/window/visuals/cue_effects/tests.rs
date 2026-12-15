@@ -193,6 +193,7 @@ fn fake_death(frame: u64, entity: u64, pose: Pose) -> Cue {
         frame,
         sequence: 101,
         kind: CueKind::EntityDestroyed {
+            ability: None,
             entity: Handle(entity),
             template: 1,
             pose: Some(pose),

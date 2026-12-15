@@ -144,6 +144,31 @@ pub fn compile(
                 if blueprint && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
                 }
+                let assistance = if s.fields.keys().any(|k| k.starts_with("Assist.")) {
+                    let area = r.required("Assist.Area");
+                    let role = r.required("Assist.SourceAbility");
+                    area.zip(role).map(|(area, source_ability)| Assistance {
+                        area,
+                        source_ability,
+                        while_charging: r.optional("Assist.WhileCharging"),
+                        depth: r.optional("Assist.Depth").unwrap_or(1),
+                        cooldown: r.optional("Assist.Cooldown").unwrap_or(0),
+                        interval: r.optional("Assist.Interval"),
+                    })
+                } else {
+                    None
+                };
+                let aim = if s.fields.keys().any(|k| k.starts_with("Aim.")) {
+                    let turn_rate = r.optional::<u8>("Aim.TurnRate").unwrap_or(0);
+                    Some(AimAxis {
+                        turn_rate,
+                        tolerance: r.optional("Aim.Tolerance").unwrap_or(0),
+                        hold_frames: r.optional("Aim.HoldFrames").unwrap_or(0),
+                        return_rate: r.optional("Aim.ReturnRate").unwrap_or(turn_rate),
+                    })
+                } else {
+                    None
+                };
                 let provider = r.optional::<TagId>("Placement.ProviderTag");
                 let range = r.optional::<u16>("Placement.Range");
                 if provider.is_some() != range.is_some()
@@ -194,6 +219,12 @@ pub fn compile(
                     footprint,
                     footprint_surfaces,
                     blueprint,
+                    aim,
+                    assistance,
+                    production_limit: r.optional("ProductionLimit"),
+                    production_requires_placement: r
+                        .optional("ProductionRequiresPlacement")
+                        .unwrap_or(false),
                     placement: provider.zip(range),
                     tags: r.optional("Tags").unwrap_or_default(),
                     max_hp: r.optional("Vitality.MaxHP"),
@@ -406,6 +437,8 @@ pub fn compile(
             Kind::DataLink => tables.data_links.push(DataLinkDef {
                 on_source_lost: r.required("OnSourceLost"),
                 transfer_filter: r.optional("TransferFilter"),
+                retain_queue: r.optional("RetainQueue"),
+                reuse_delay: r.optional("ReuseDelay").unwrap_or(0),
                 conditions: r.optional("Condition").unwrap_or_default(),
                 apply_to_child: r.optional("ApplyToChild").unwrap_or_default(),
             }),
@@ -557,6 +590,17 @@ pub fn compile(
         }
         r.finish();
     }
+    for (link, section) in tables
+        .data_links
+        .iter()
+        .zip(ordered.iter().filter(|s| s.kind == "DataLink"))
+    {
+        if !link.valid_retention(&tables.queue_managers) {
+            let loc = &section.location;
+            errors.push(error(&loc.source, &loc.section, loc.line,
+                "ReuseDelay requires RetainQueue with entity scope, no service and no transfer to unrelated sources"));
+        }
+    }
     for (ability, section) in tables
         .abilities
         .iter_mut()
@@ -569,14 +613,17 @@ pub fn compile(
                 .and_then(|id| tables.queue_managers.get(id.0 as usize))
                 .is_some_and(|q| !q.exit_offsets.is_empty())
         {
-            ability.product_placement = ProductPlacement::Exit;
+            ability.product_placement = ProductPlacement::Exit {
+                delay: 0,
+                transfer: false,
+            };
         }
         if !ability.valid_placement(&tables.queue_managers) {
             errors.push(error(
                 &section.location.source,
                 &section.location.section,
                 section.location.line,
-                "ProductPlacement=Exit requires QueueManager.ExitOffsets",
+                "ProductPlacement=Exit requires QueueManager.ExitOffsets. Transfer requires positive delay, one product, no targeting steps and no PayOnCast",
             ));
         }
         let mut has_previous_selection = false;
@@ -605,6 +652,15 @@ pub fn compile(
                 .map_or(&section.location, |f| &f.location);
             errors.push(error(&loc.source, &loc.section, loc.line, message));
         }
+        if !ability.valid_retained_birth(&tables.data_links) {
+            let loc = &section.location;
+            errors.push(error(
+                &loc.source,
+                &loc.section,
+                loc.line,
+                "RetainQueue requires a single linked product and the matching QueueManager",
+            ));
+        }
         if !ability.valid_payment(&tables.counters) {
             let loc = &section.fields["Cost"].location;
             errors.push(error(
@@ -623,7 +679,12 @@ pub fn compile(
         .iter()
         .zip(ordered.iter().filter(|s| s.kind == "Entity"))
     {
-        if let Some(message) = entity.invalid_component(&tables.locomotors, &tables.statuses) {
+        if let Some(message) = entity.invalid_component(
+            &tables.locomotors,
+            &tables.statuses,
+            &tables.abilities,
+            &tables.search_areas,
+        ) {
             errors.push(error(
                 &section.location.source,
                 &section.location.section,
