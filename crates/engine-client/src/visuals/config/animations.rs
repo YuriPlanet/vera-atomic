@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Atomic-authored SHP animation clips and typed cue bindings.
+mod hit;
+mod opacity;
 mod sampling;
 
 use super::{VisualDef, resources};
@@ -28,7 +30,7 @@ pub(crate) struct Clip {
     reverse: bool,
     run: Option<Run>,
     pub opacity: u8,
-    pub opacity_steps: bool,
+    opacity_at: Box<[(u32, u8)]>,
     pub mode: Mode,
     pub tiles: u8,
 }
@@ -48,6 +50,7 @@ pub(crate) struct Binding {
     pub trigger: Trigger,
     pub subject: u32,
     pub warhead: Option<u32>,
+    pub hit: hit::HitPattern,
     pub replaces_body: bool,
     pub by_facing: bool,
     pub at_aim: bool,
@@ -180,18 +183,7 @@ pub(super) fn compile(
             ticks_by_rate.map_or(1, |rates| rates[2]),
         )?;
         let opacity: u8 = number(&mut section.fields, source, &section.name, "Opacity", 100)?;
-        let opacity_steps = match section.fields.remove("OpacityFade") {
-            None => false,
-            Some((_, value)) if value == "Steps" => true,
-            Some((line, _)) => {
-                return Err(error(
-                    source,
-                    &section.name,
-                    line,
-                    "OpacityFade must be Steps",
-                ));
-            }
-        };
+
         let tiles: u8 = number(&mut section.fields, source, &section.name, "Tiles", 16)?;
         let y_sort: i32 = number(&mut section.fields, source, &section.name, "YSortAdjust", 0)?;
         let z: i32 = number(&mut section.fields, source, &section.name, "ZAdjust", 0)?;
@@ -234,7 +226,16 @@ pub(super) fn compile(
             section.line,
             &name,
         )?;
+        let opacity_at = opacity::parse(
+            &mut section.fields,
+            source,
+            &section.name,
+            visual.idle.frames,
+        )?;
         visual.y_sort = y_sort;
+        // Transient clips test against scenery but never become opaque scenery.
+        // Equal-position impact art then follows its victim in painter order.
+        visual.writes_depth = false;
         if mode != Mode::Normal && visual.shadow {
             return Err(error(
                 source,
@@ -297,7 +298,7 @@ pub(super) fn compile(
             reverse,
             run,
             opacity,
-            opacity_steps,
+            opacity_at,
             mode,
             tiles,
         });
@@ -371,12 +372,12 @@ pub(super) fn compile(
             .fields
             .remove("Warhead")
             .map(|(line, value)| {
-                if trigger != Trigger::EntityDestroyed {
+                if !matches!(trigger, Trigger::EntityDestroyed | Trigger::DamageApplied) {
                     return Err(error(
                         source,
                         &section.name,
                         line,
-                        "Warhead requires EntityDestroyed",
+                        "Warhead requires DamageApplied or EntityDestroyed",
                     ));
                 }
                 symbols
@@ -433,12 +434,12 @@ pub(super) fn compile(
         let follow = match section.fields.remove("Follow") {
             None => false,
             Some((line, value)) => {
-                if trigger != Trigger::WeaponFired {
+                if !matches!(trigger, Trigger::WeaponFired | Trigger::DamageApplied) {
                     return Err(error(
                         source,
                         &section.name,
                         line,
-                        "Follow requires WeaponFired",
+                        "Follow requires WeaponFired or DamageApplied",
                     ));
                 }
                 match value.as_str() {
@@ -478,7 +479,8 @@ pub(super) fn compile(
             .as_deref()
             .unwrap_or("no")
         {
-            "yes" if trigger == Trigger::EntityDestroyed => rules.templates()[subject as usize]
+            "yes" if matches!(trigger, Trigger::EntityDestroyed | Trigger::DamageApplied) => rules
+                .templates()[subject as usize]
                 .footprint
                 .iter()
                 .map(|p| (p.0, p.1))
@@ -489,7 +491,7 @@ pub(super) fn compile(
                     source,
                     &section.name,
                     section.line,
-                    "Footprint requires EntityDestroyed and yes or no",
+                    "Footprint requires DamageApplied or EntityDestroyed and yes or no",
                 ));
             }
         };
@@ -545,6 +547,7 @@ pub(super) fn compile(
         } else {
             None
         };
+        let hit = hit::HitPattern::read(trigger, &mut section, source)?;
         unknown(source, &section)?;
         result
             .by_key
@@ -555,6 +558,7 @@ pub(super) fn compile(
             trigger,
             subject,
             warhead,
+            hit,
             replaces_body,
             by_facing,
             at_aim,

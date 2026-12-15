@@ -34,13 +34,10 @@ fn gpu_twenty_thousand_visible_entities_gpu_profile() {
     measure("opaque-health", false, false);
 }
 
-fn measure(label: &str, mixed: bool, pips: bool) {
-    const COUNT: usize = 20_000;
-    const SAMPLES: usize = 60;
-    let rules = compile_ini("rules.ini", "[Entity:Unit]\n[Entity:Ghost]\n").unwrap();
-    let config = VisualConfig::compile("visuals.ini", "[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Visual:Ghost]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nAlpha=50%\n", &rules.rules, &rules.symbols).unwrap();
-    let template = rules.symbols.template("Unit").unwrap().0;
-    let ghost = rules.symbols.template("Ghost").unwrap().0;
+#[path = "particle_scale_capture.rs"]
+mod particle_scale;
+const COUNT: usize = 20_000;
+fn grid(template: u32, ghost: u32, mixed: bool) -> (Camera, Vec<engine_render_proto::Entity>) {
     let camera = Camera {
         center: [0.0, 0.0],
         zoom: 1.0,
@@ -63,6 +60,15 @@ fn measure(label: &str, mixed: bool, pips: bool) {
             (f64::from(y) * 4_294_967_296.0) as i64,
         ));
     }
+    (camera, entities)
+}
+fn measure(label: &str, mixed: bool, pips: bool) {
+    const SAMPLES: usize = 60;
+    let rules = compile_ini("rules.ini", "[Entity:Unit]\n[Entity:Ghost]\n").unwrap();
+    let config = VisualConfig::compile("visuals.ini", "[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Visual:Ghost]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nAlpha=50%\n", &rules.rules, &rules.symbols).unwrap();
+    let template = rules.symbols.template("Unit").unwrap().0;
+    let ghost = rules.symbols.template("Ghost").unwrap().0;
+    let (camera, entities) = grid(template, ghost, mixed);
     let frame = packet(0, &entities);
     let mut visuals = SceneVisuals::load(config, &Practice, None).unwrap();
     visuals.update(&frame, &[], &[]).unwrap();

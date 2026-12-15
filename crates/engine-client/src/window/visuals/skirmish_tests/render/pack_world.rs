@@ -9,6 +9,8 @@ use crate::{
 };
 use engine_assets::ArchiveSource;
 use engine_render_proto::fog::FogCell;
+mod beams;
+mod impacts;
 mod motion;
 
 impl World {
@@ -59,6 +61,24 @@ struct World {
 
 impl World {
     fn alamo() -> Self {
+        Self::match_view(
+            "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
+            "SMCV",
+            "DeploySoviet",
+            "NACNST",
+        )
+    }
+    fn match_view(settings: &str, mobile: &str, deploy: &str, yard: &str) -> Self {
+        Self::with_visuals(settings, mobile, deploy, yard, |_| {})
+    }
+
+    fn with_visuals(
+        settings: &str,
+        mobile: &str,
+        deploy: &str,
+        yard: &str,
+        edit: impl FnOnce(&mut String),
+    ) -> Self {
         let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
         let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
         let map = retail::open_visual_sources(&root)
@@ -71,25 +91,27 @@ impl World {
             .read("xmp29u2.map", 16 * 1024 * 1024)
             .unwrap()
             .unwrap();
-        let config = cncnet::parse("[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n", "").unwrap();
+        let config = cncnet::parse(settings, "").unwrap();
         let (_, session, art) =
             cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
         let mut host = session.host;
-        let mcv = one(&host, PLAYER, "SMCV");
+        let mcv = one(&host, PLAYER, mobile);
         host.step(&[Command::RequestAbility {
             house: PLAYER,
             caster: mcv,
-            ability: host.symbols().ability("DeploySoviet").unwrap(),
+            ability: host.symbols().ability(deploy).unwrap(),
         }])
         .unwrap();
         while host.sim().frame() < 90 {
             host.step(&[]).unwrap();
         }
-        let yard = one(&host, PLAYER, "NACNST");
+        let yard = one(&host, PLAYER, yard);
         let anchor = host.sim().position(yard).unwrap().cell_floor();
         let frame = host.snapshot_for(PLAYER, None);
         let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
-        let visual_ini = VisualConfig::read(pack.join("visuals.ini")).unwrap();
+        let mut visual_ini = VisualConfig::read(pack.join("visuals.ini")).unwrap();
+        visual_ini.push('\n');
+        edit(&mut visual_ini);
         let (terrain, visuals, _) =
             super::canvas_world::prepare(&host, &frame, &art, &index, &visual_ini);
         let lighting = SceneLighting::from_map(visuals.config(), art.lighting);
@@ -113,6 +135,24 @@ impl World {
     }
 
     fn draw(&mut self, group: &str, name: &str) -> Vec<u8> {
+        self.visuals
+            .update_with_terrain(
+                &self.frame,
+                &self.frame.transient_fx.cues,
+                &[],
+                Some(&self.index),
+                Some(&self.host),
+            )
+            .unwrap();
+        let pixels = self.render_scene();
+        capture::png(group, name, self.camera.size.map(|v| v as u32), &pixels);
+        pixels
+    }
+
+    fn render_scene(&mut self) -> Vec<u8> {
+        self.render_with_lights(true)
+    }
+    fn render_with_lights(&mut self, show_lights: bool) -> Vec<u8> {
         let Self {
             host,
             frame,
@@ -123,15 +163,6 @@ impl World {
             camera,
             ..
         } = self;
-        visuals
-            .update_with_terrain(
-                frame,
-                &frame.transient_fx.cues,
-                &[],
-                Some(index),
-                Some(host),
-            )
-            .unwrap();
         let mut sprites = visuals.sprites.clone();
         lighting.update(frame, visuals.config());
         lighting.relight(terrain, host.terrain());
@@ -155,14 +186,27 @@ impl World {
                 fog_mask: visuals.fog_mask().cloned(),
             }));
         }
-        let pixels = self.gpu.render(camera, terrain, &geom);
-        capture::png(group, name, camera.size.map(|v| v as u32), &pixels);
-        pixels
+        if show_lights {
+            visuals.append_light_stamps(&mut geom, camera, frame, Some(host));
+        }
+        crate::window::visuals::append_effects_interpolated(
+            &mut geom,
+            camera,
+            index,
+            visuals,
+            frame.frame,
+            1.,
+        );
+        visuals.append_trails(&mut geom, frame.frame);
+        self.gpu.render(camera, terrain, &geom)
     }
 
     fn mask(&mut self, left: FogCell, right: FogCell) {
+        self.boundary(left, right, 1);
+    }
+    fn boundary(&mut self, left: FogCell, right: FogCell, offset: i32) {
         let view = self.frame.fog.as_mut().unwrap();
-        let cut = self.anchor.x - self.anchor.y + 1;
+        let cut = self.anchor.x - self.anchor.y + offset;
         let width = view.width as i32;
         for (i, cell) in std::sync::Arc::make_mut(&mut view.cells)
             .iter_mut()
@@ -173,6 +217,51 @@ impl World {
             *cell = if x - y >= cut { right } else { left } as u8;
         }
     }
+}
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_skirmish_fog_sweep() {
+    use FogCell::{Fog, Unexplored, Visible};
+    let mut w = World::alamo();
+    w.frame
+        .entities
+        .iter_mut()
+        .find(|e| e.handle == w.yard)
+        .unwrap()
+        .house = 1;
+    let record = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
+    let mut darkest = usize::MAX;
+    let mut last_fog = None;
+    // Reveal the yard, then withdraw live vision. Only move the observer mask.
+    for i in 0..=32 {
+        if !record && ![0, 8, 16, 24, 32].contains(&i) {
+            continue;
+        }
+        w.frame.frame += 1;
+        let (hidden, offset) = if i <= 16 {
+            (Unexplored, i - 8)
+        } else {
+            (Fog, 24 - i)
+        };
+        w.boundary(Visible, hidden, offset);
+        let pixels = w.draw("sweep", &format!("{i:02}"));
+        let black = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[..3] == [0; 3])
+            .count();
+        if i <= 16 {
+            assert!(black <= darkest);
+            darkest = black;
+        } else {
+            assert!(black < 560 * 340 / 4);
+            last_fog = Some(pixels);
+        }
+    }
+    assert!(darkest < 560 * 340 / 4);
+    assert!(last_fog.is_some());
 }
 
 #[test]

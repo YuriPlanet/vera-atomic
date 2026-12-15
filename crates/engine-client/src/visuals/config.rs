@@ -24,7 +24,7 @@ pub use rally::RallyStyle;
 pub(crate) use tactical::TacticalStyle;
 pub(crate) mod discovery;
 mod effects;
-mod emitter;
+pub(crate) mod emitter;
 mod extended;
 mod fog;
 mod illumination;
@@ -43,7 +43,7 @@ pub use connectivity::Connectivity;
 use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
 pub use emitter::{EmitterMode, EmitterStyle, OffsetFacing};
-pub use extended::{DebrisStyle, LightStyle, StateTint};
+pub use extended::{DebrisStyle, LightShape, LightStyle, StateTint};
 pub use fog::FogVisual;
 pub use illumination::Illumination;
 pub use impact::{FlashPulse, FlashStyle, ImpactStyle, Rock, Shake, TrailStyle};
@@ -360,8 +360,11 @@ pub struct VisualDef {
     pub(crate) fallback_flash: bool,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
     pub fire_pivot: i32,
-    pub fire_flh: BTreeMap<u32, [i32; 3]>,
+    pub(crate) fire_flh: BTreeMap<u32, beam::FireMount>,
     pub fire_beam: BTreeSet<u32>,
+    pub(crate) assist_fire: BTreeSet<u32>,
+    /// Align the start of a firing strip with an existing operation's charge clock.
+    pub(crate) charge_action: Option<(engine_schema::AbilityId, u64)>,
     particle: Option<Triggered<ParticleStyle>>,
     smudge: Option<Triggered<SmudgeStyle>>,
     pub(crate) hide_pending_blueprint: bool,
@@ -418,6 +421,7 @@ pub struct VisualConfig {
     pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) fog_visual: FogVisual,
+    pub(crate) damage_flash: bool,
     pub(crate) alpha_images: BTreeMap<u32, fog::AlphaImage>,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
     pub(crate) animations: animations::Animations,
@@ -459,6 +463,10 @@ impl VisualConfig {
     }
     #[cfg(feature = "window")]
     pub(crate) fn beam(&self, cue: &CueKind) -> Option<beam::BeamStyle> {
+        self.beam_styles.get(self.beam_name(cue)?).copied()
+    }
+    #[cfg(feature = "window")]
+    pub(crate) fn beam_name(&self, cue: &CueKind) -> Option<&str> {
         let (template, key) = match *cue {
             CueKind::WeaponFired {
                 source_template,
@@ -472,8 +480,10 @@ impl VisualConfig {
             } => (source_template, (ability, beam::Binding::Assist)),
             _ => return None,
         };
-        let name = self.beam_bindings.get(template as usize)?.get(&key)?;
-        self.beam_styles.get(name).copied()
+        self.beam_bindings
+            .get(template as usize)?
+            .get(&key)
+            .map(String::as_str)
     }
     pub fn terrain_animation(&self) -> Option<TerrainAnimation> {
         self.terrain_animation
@@ -497,9 +507,16 @@ impl VisualConfig {
             .get(template as usize)
             .map_or(&[], Vec::as_slice)
     }
+    #[cfg(any(feature = "window", test))]
+    pub(crate) fn periodic_emitters(&self, template: u32) -> &[EmitterStyle] {
+        let all = self.emitters(template);
+        &all[..all.partition_point(EmitterStyle::periodic)]
+    }
     #[cfg(feature = "window")]
     pub(crate) fn has_emitters(&self) -> bool {
-        self.emitters.iter().any(|entries| !entries.is_empty())
+        self.emitters
+            .iter()
+            .any(|entries| entries.first().is_some_and(EmitterStyle::periodic))
     }
 
     #[cfg(feature = "window")]
@@ -768,22 +785,12 @@ impl VisualConfig {
         else {
             return None;
         };
-        let def = self.definition(source_template)?;
-        let &[forward, left, height] = def.fire_flh.get(&ability)?;
-        let body = f64::from(facing) * std::f64::consts::TAU / 65536.0;
-        let pivot = f64::from(def.fire_pivot);
-        let angle = f64::from(facing_override.unwrap_or(facing)) * std::f64::consts::TAU / 65_536.0;
-        let (sin, cos) = angle.sin_cos();
-        let scale = (1_u64 << 24) as f64;
-        let dx = ((pivot * body.cos() + f64::from(forward) * cos + f64::from(left) * sin) * scale)
-            .round() as i64;
-        let dy = ((pivot * body.sin() + f64::from(forward) * sin - f64::from(left) * cos) * scale)
-            .round() as i64;
-        let dz = i64::from(height) * (1_i64 << 24);
-        Some(Point {
-            x: source_pose.position.x.saturating_add(dx),
-            y: source_pose.position.y.saturating_add(dy),
-            z: source_pose.position.z.saturating_add(dz),
-        })
+        self.firing_point(
+            source_template,
+            ability,
+            source_pose.position,
+            facing,
+            facing_override,
+        )
     }
 }

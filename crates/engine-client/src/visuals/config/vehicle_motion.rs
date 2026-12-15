@@ -8,6 +8,7 @@ use crate::ini::{Fields, IniError, diagnostic as error, number};
 pub(crate) struct VehicleMotionConfig {
     pub ground_sample_radius: i64,
     pub rock_scale: f32,
+    pub fire_kick: u16,
     pub rock_damping: f32,
     pub weight: Option<f32>,
 }
@@ -19,9 +20,10 @@ pub(super) fn compile(
     line: usize,
     primary_vxl: bool,
 ) -> Result<Option<VehicleMotionConfig>, IniError> {
-    const KEYS: [&str; 4] = [
+    const KEYS: [&str; 5] = [
         "GroundSampleRadius",
         "HullRockScale",
+        "HullRecoil",
         "HullRockDamping",
         "HullWeight",
     ];
@@ -57,6 +59,7 @@ pub(super) fn compile(
     }
     let ground_sample_radius = (radius * (1_i64 << 32) as f64).round() as i64;
     let rock_scale: f32 = number(fields, source, section, "HullRockScale", 0.0)?;
+    let fire_kick = super::effects::bounded(fields, source, section, "HullRecoil", 0, 0..=2048)?;
     let rock_damping: f32 = number(fields, source, section, "HullRockDamping", 0.0)?;
     if !rock_scale.is_finite()
         || !(0.0..=1.0).contains(&rock_scale)
@@ -71,13 +74,13 @@ pub(super) fn compile(
         ));
     }
     Ok(
-        (ground_sample_radius > 0 || rock_scale != 0.0 || weight.is_some()).then_some(
-            VehicleMotionConfig {
+        (ground_sample_radius > 0 || rock_scale != 0.0 || fire_kick != 0 || weight.is_some())
+            .then_some(VehicleMotionConfig {
                 weight,
                 ground_sample_radius,
                 rock_scale,
+                fire_kick,
                 rock_damping,
-            },
-        ),
+            }),
     )
 }

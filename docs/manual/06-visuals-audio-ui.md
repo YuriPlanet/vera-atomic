@@ -93,7 +93,7 @@ When.Replaces=GI_Deployed  ; 变形前的单位名称
 ### 载具和炮塔
 
 - `TurretOffset3D` 在车身的模型坐标中移动炮塔图层。炮管另有图层时，请同时检查它的偏移。
-- `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。
+- `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。 `FireOrigin` 在转动前平移世界坐标原点，`FirePixelOffset.<技能名>` 把屏幕像素偏移投回世界平面，`FireFacing.<技能名>=Aim` 使用已观察的瞄准方向。用 `ChargeAction` 指定已挂载的蓄能技能，使步兵先表演开火序列的前段，提交后续播。充能时间必须小于片段长度。
 - 下例中 HTK 的炮塔向车尾偏移 13 个模型单位。调整美术时，请分别核对转轴和图层所用的单位。
 
 **在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
@@ -211,17 +211,24 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `Flash.PulseColor` 可额外产生一次亮光。例如设为 `FFFFFF` 时，首帧会闪白。设 `Flash.PulseAt=2` 可改在第三帧闪亮。
   - `Flash.PulseAt` 默认 0，`Flash.PulseTicks` 默认 1。两者之和不能超过 `Flash.Ticks`。
   - `Flash.PulseStrength` 为亮光强度，默认 100%。
-- 用 `Trail.Color`、`Trail.Ticks`（1 至 120 帧）、`Trail.Width`（1 至 16）、`Trail.Spacing`（1 至 1024 lepton）设置渐淡的运动轨迹。需要至少两个连续样本才能连线。以线段较新端点的逻辑帧为起点，当帧就衰减一次，透明度按 8 位刻度计算。取 16 帧时第一段从 239/255 开始，每拍减少 16/255。实体消失后余迹按原时钟清空，暂停或重复绘制不再扣减。
+- 用 `Trail.Color`、`Trail.Ticks`（1 至 120 帧）、`Trail.Width`（1 至 16）、`Trail.Spacing`（1 至 1024 lepton）设置渐淡的运动轨迹。需要至少两个连续样本才能连线。以线段较新端点的逻辑帧为起点，当帧就衰减一次，透明度按 8 位刻度计算。取 16 帧时第一段从 239/255 开始，每拍减少 16/255。实体消失后余迹按原时钟清空，暂停或重复绘制不再扣减。 `Trail.DepthBias` 在深度测试前施加 −256 至 256 的局部偏置。实战包的 `YRDragon` 使用 32 点、1 像素宽的渐淡线尾。
+- `Light.Trigger` 可配 `Light.Size`（1 至 63）和 `Light.Curve`（1 至 16 个 0 至 64 的逗号分隔样本，至少一个非零），用逐帧变化的椭圆遮罩照亮接触点。与持续点光的半径、强度和寿命参数分开使用。`WeaponFired` 才能写 `Light.Origin=Aim`。光束定义可直接配遮罩，曲线须在束的寿命内结束。
 - 两种效果默认关闭，且只在观察者的视野内显示。
 
 ## 动画与特效
 
 ### 独立 SHP 动画与持续发射器
 
-- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和每图驻留帧数。固定节拍用 `TicksPerFrame`，按游戏速度换算用 `TicksByRate`，两者互斥。后者依次对应 10、12、15、20、30、60 TPS，须填六个 1 至 600 的整数。省略两项时每图 1 帧。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityFade=Steps` 在帧进度超过 20%、超过 40%、达到 60% 时，将基准不透明度依次乘以 0.75、0.50、0.25。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
+- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和每图驻留帧数。固定节拍用 `TicksPerFrame`，按游戏速度换算用 `TicksByRate`，两者互斥。后者依次对应 10、12、15、20、30、60 TPS，须填六个 1 至 600 的整数。省略两项时每图 1 帧。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityAt` 最多列出 16 个 `片段内图像索引:不透明度`，用逗号分隔。索引从 1 起严格递增，每段切换为指定的 0 至 100% 绝对值。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
 - `[AnimationBinding:名称]` 用 `Trigger`、`Subject` 和 `AnimList` 把片段绑定至已提交的表现提示。`WeaponFired` 使用 Ability 名，可设置 `Follow=yes` 跟随开火者。`Selection=Facing` 要求八个从屏幕正北顺时针排列的片段，按当次瞄准方向选择，并用同一方向旋转未提供实际发射点的火光偏移；`ProjectileArrived` 使用弹体模板，`DamageApplied`、`EntityDestroyed`、`Attached` 使用实体模板。`Attached` 始终跟随所属实体。仅 `EntityDestroyed` 提供可选 `Warhead` 过滤。摧毁时可用 `Footprint=yes` 与 `DelayStep` 按建筑占格延时播放。
 - 客户端会合并同帧中完整句柄、位置与顺序均匹配的内置命中闪光。偏离目标锚点的碰撞、没有目标的溅射和关联含糊的多次命中会各自保留表现提示。自定义 SHP 和粒子、音效、光照沿用独立绑定。把沙盒初始重型坦克移到敌军的开火距离内，可以看到原生 `ProjectileArrived` 绑定的 SHP 爆炸。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `[Emitter:模板:名称]` 配置持续的 `Mode=Point` 或 `Mode=Aim` 发射。用 `Tag` 或 `HealthBelow` 控制开启，用 `Period`、`Count`、`Lifetime` 定义出生节奏和寿命。`Period` 和 `Lifetime` 的单位是逻辑帧，`Offset` 的单位是 leptons，`Velocity` 的单位是每帧 leptons。`OffsetFacing` 决定起点的参考方向，瞄准模式可用 `Speed` 和 `Along` 控制沿目标线的速度及千分比发射区间。目标离场后停止对应持续发射，已出现的粒子按各自寿命消失。
+- 需要包含血量边界时用 `HealthAtLeast` 和 `HealthAtMost`。`VariantGroup` 让同一宿主上具有相同条件的一组发射器稳定择一，`Chance` 和 `Limit` 分别控制产生概率和存活上限。
+- 单次发射使用 `OnBeam` 绑定宿主已挂载的光束名，或用 `OnDeathWarhead` 匹配已观察到的致死弹头。两者均不使用周期和宿主状态门限。后者只接受点发射，可用 `Delay` 延后 0 至 600 帧。绑定的规则符号应公开。
+- `Animation` 引用有自身调色板和帧率的动画，`RepeatAnimation=yes` 令片段在粒子寿命内重复。`Lifetime` 至 `LifetimeMax` 均为 1 至 3600 帧。可选 `TailAnimation` 在循环到期后从首图开始，`TailTicks` 指定最短和最长时长，片段到尾即清理。点发射可设 `SurfaceHeight` 沿地面保持固定高度，此时不再叠加垂直运动或反弹。`Drift` 的三个正整数依次是单轴最大漂移步长、步进间隔、每步改变方向的概率分母。[YRCloud 的零售用例](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)只产生表现，不写入伤害。
+- 无贴图时可用 `ColorList`、`ColorRate` 和 `Size` 控制彩点。`SpawnRadius`、`SpawnLift`、`Scatter`、`Wind` 控制出生散布与运动。`Gravity`、`Deceleration` 按百分之一 lepton 每帧平方计，`Drag` 以千分比计。`Bounces` 和 `Restitution` 控制反弹次数与速度保留百分比。`ChildAnimation` 配 `ChildInterval` 生成间歇子片，`ImpactAnimation` 用于触地。派生片段不能再次产生粒子。
+- 瞄准线可按 `Spacing` 等距发射，用 `SpiralRadius`、`Twist`、`RadialSpeed`、`RadialScatter`、`DirectionScatter`、`Spread` 调整绕轴半径、扭转和离散。参考 [实战包上的轨迹与火流夹具](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/impacts.rs)。
+- 受击动画绑定可用 `CrossBelow` 选择越过的血量百分比，配合 `Chance`、`Footprint`、`ScatterRadius`、`Follow` 选择火点和维修停止条件。常驻半血火点继续由建筑图层控制。弹痕使用 `Smudge.Ticks=0` 时保留至同格替换或容量淘汰。
 - **沙盒手测**。点击 `Sample Yellow HP`，观察示例坦克受伤后持续冒烟。将光束演示单位移动到装甲靶车附近，按住 `Ctrl` 指定强攻靶车，观察沿瞄准线持续出现的浅蓝粒子。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 <a id="shp-lifecycle"></a>
@@ -265,10 +272,11 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 程序光束与地表染色
 
-`[BeamVisual:名称]` 声明 `Kind=Electric|Laser|Radiation`。在主视觉 `[Visual:模板]` 用 `FireEffect.<Ability>=名称` 绑定已装配技能。光束沿 `FireFLH` 与开火事件目标投影，同一技能只接受一种光束绑定。`Ticks` 为 1–600 个逻辑帧，`Width` 为 1–16 个原始投影像素，`Segments` 为 1–32 段，`Amplitude` 为 0–512 个投影像素。
+`[BeamVisual:名称]` 声明 `Kind=Electric|Laser|Radiation|Refraction`。在主视觉 `[Visual:模板]` 用 `FireEffect.<Ability>=名称` 绑定已装配技能。光束沿 `FireFLH` 与开火事件目标投影，同一技能只接受一种光束绑定。`Ticks` 为 1–600 个逻辑帧，`FollowSource=yes` 可跟随可见发射端，`StartDelay` 和 `Fade` 控制启动与淡出。普通激光和辐射束的 `Width` 为 1–16 个原始投影像素，`Segments` 为 1–32 段，`Amplitude` 为 0–512 个投影像素。
 
-- `Electric` 用 `Strands` 设置 1–8 股，缺省 3 股。`Color` 和 `CoreColor` 分别控制外股和光芯。
-- `Laser` 用 `InnerColor` 和 `OuterColor` 设置双芯与外晕。可用 `OuterSpread` 设置外晕每通道的亮色波动范围。分段折点按表现事件确定，光束随寿命收窄和淡出。
+- `Electric` 用 `Strands` 设置 1–8 股，缺省 3 股。`Color` 和 `CoreColor` 分别控制外股和光芯。 `SpacingLeptons`、`Displacement` 和 `Coupling` 控制折线细分、侧移和股间联动，替代 `Segments` 与 `Amplitude`。`AlternateWhen` 与 `AlternateColor` 配对选择条件色。
+- `Laser` 用 `InnerColor` 和 `OuterColor` 设置双芯与外晕。可用 `OuterSpread` 设置外晕每通道的亮色波动范围。分段折点按表现事件确定，光束随寿命收窄和淡出。 `HouseColor` 可使用来源阵营色，`SupportedWidth` 可指定受支援时的宽度。
+- `Refraction` 对已获准展示的背景作屏幕偏移。宽度 1 至 128、振幅 1 至 48，用 `Cycles`、`Tint` 和 `Tapered` 控制波数、着色与收尖。遮挡和未探索区域不允许跨边界采样。
 - `Radiation` 用 `Color` 和 `CoreColor` 设置波束颜色。可选 `GroundRadius`（1–8 格）、`GroundTicks`（1–3600 帧）、`GroundColor` 与 `GroundOpacity`（1–100%）在目标附近逐格染色，颜色按距离和寿命衰减，受坡面和观察者迷雾遮罩约束。省略半径时只有波束。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 - `Selection=Facing` 按屏幕正北起顺时针选用八张方向动画。
 
@@ -438,4 +446,4 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 
 ### 协作表现
 
-在来源主视觉用 `AssistEffect.能力名` 绑定 `[BeamVisual:名称]`。端点使用接收者位置，`TargetHeight` 可再抬高 0–4096 个 1/256 格单位。来源使用同能力的 `FireFLH`，音频用 `[Cue:Assist:能力名]`。协作事件 `Assisted` 要求两端均可见，普通开火事件不代替该事件。与接收者同步蓄能的来源用 `When.Charging` 读取同一时钟。[运行配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)与[协作原语](04-combat-and-status.md#协作与来源占用)。
+在来源主视觉用 `AssistEffect.能力名` 绑定 `[BeamVisual:名称]`。`TargetMuzzle` 可引用接收者公开技能的发射点，默认端点使用接收者位置，`TargetHeight` 可再抬高 0–4096 个 1/256 格单位。来源使用同能力的 `FireFLH`，音频用 `[Cue:Assist:能力名]`。协作事件 `Assisted` 要求两端均可见，普通开火事件不代替该事件。与接收者同步蓄能的来源用 `When.Charging` 读取同一时钟。[运行配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)与[协作原语](04-combat-and-status.md#协作与来源占用)。

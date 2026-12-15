@@ -23,16 +23,19 @@ impl SceneVisuals {
         let Some((config, assets)) = &self.assets else {
             return;
         };
-        if config.alpha_images.is_empty()
-            || frame
-                .fog
-                .as_ref()
-                .is_some_and(|view| Some(view.observer) != frame.observer)
+        if frame
+            .fog
+            .as_ref()
+            .is_some_and(|view| Some(view.observer) != frame.observer)
         {
             return;
         }
         let min = camera.world([0.; 2]);
         let max = camera.world(camera.size);
+        self.impact.stamp(geometry, frame, min, max);
+        if config.alpha_images.is_empty() {
+            return;
+        }
         for e in &frame.entities {
             let Some(def) = config.alpha_images.get(&e.template_id) else {
                 continue;
@@ -82,4 +85,36 @@ impl SceneVisuals {
             });
         }
     }
+}
+
+/// Finite atlas of contact flashes. The factor multiplies the authorized
+/// scene before fogging. A black surface stays black under a white pulse.
+pub(super) fn pulse(g: &mut Geometry<'_>, [x, y, z]: [f32; 3], index: u8) {
+    use std::sync::{Arc, OnceLock};
+    static BANK: [OnceLock<Arc<[u8]>>; 64] = [const { OnceLock::new() }; 64];
+    let Some(slot) = BANK.get(usize::from(index)) else {
+        return;
+    };
+    let r = 2 * i32::from(index) + 1;
+    let indices = slot.get_or_init(|| {
+        let mut pixels = Vec::with_capacity(((2 * r + 1) * r) as usize);
+        for y in -(r / 2)..=(r / 2) {
+            for x in -r..=r {
+                let d = (x * x + 4 * y * y).isqrt();
+                let mask = if d > r {
+                    0
+                } else {
+                    (12 + 4 * ((r - d) / 2)).min(255)
+                };
+                pixels.push((127 + ((mask * 127 + 128) / 256)) as u8);
+            }
+        }
+        pixels.into()
+    });
+    let [sx, sy] = crate::project(x, y, z);
+    g.stamp(LightStamp {
+        origin: [sx.round() as i32 - r, sy.round() as i32 - r / 2],
+        size: [(2 * r + 1) as u32, r as u32],
+        indices: indices.clone(),
+    });
 }

@@ -5,6 +5,7 @@
 mod bindings;
 mod depth;
 mod motion;
+mod shadow;
 use super::animation::{Clips, clips};
 use crate::{
     ini::{Fields, IniError, Section, diagnostic as error, number, required},
@@ -222,20 +223,7 @@ pub(super) fn compile(
         ));
     }
     let vxl = matches!(kind, VisualKind::Vxl { .. });
-    let shadow_offset = if let Some((at, value)) = fields.remove("ShadowOffset") {
-        let offset: [i32; 2] = array(source, section, at, "ShadowOffset", &value)?;
-        if !vxl || offset.iter().any(|v| v.unsigned_abs() > 256) {
-            return Err(error(
-                source,
-                section,
-                at,
-                "ShadowOffset requires a VXL and pixel offsets within +/-256",
-            ));
-        }
-        offset
-    } else {
-        [0, 0]
-    };
+
     let voxel_pose = super::super::voxel_pose::compile(
         fields,
         source,
@@ -268,52 +256,21 @@ pub(super) fn compile(
         vxl,
         &rules.templates()[index].footprint,
     )?;
-    let shadow = match fields
-        .remove("Shadow")
-        .as_ref()
-        .map(|(_, value)| value.as_str())
-        .unwrap_or("no")
-    {
-        "yes" => true,
-        "no" => false,
-        _ => {
-            return Err(error(source, section, line, "Shadow must be yes or no"));
-        }
-    };
-    let no_shadow = match fields
-        .remove("NoShadow")
-        .as_ref()
-        .map(|(_, value)| value.as_str())
-        .unwrap_or("no")
-    {
-        "yes" => true,
-        "no" => false,
-        _ => return Err(error(source, section, line, "NoShadow must be yes or no")),
-    };
-    let no_shadow = no_shadow || primary.is_some_and(|def| def.no_shadow);
-    let shadow = shadow && !no_shadow;
-    let shadow_index: u32 = number(fields, source, section, "ShadowIndex", 0)?;
-    if shadow_index >= 64 || (!vxl && shadow_index != 0) {
-        return Err(error(
-            source,
-            section,
-            line,
-            "ShadowIndex requires a VXL section below 64",
-        ));
-    }
-    let shadow_image = fields.remove("ShadowImage").map(|(_, image)| image);
-    let shadow_frame: u32 = number(fields, source, section, "ShadowFrame", 1)?;
-    if shadow_image.as_ref().is_some_and(|image| image.is_empty())
-        || (shadow_image.is_some() && vxl)
-    {
-        return Err(error(
-            source,
-            section,
-            line,
-            "ShadowImage requires a nonempty SHP filename on an SHP visual",
-        ));
-    }
-    let shadow_image = if no_shadow { None } else { shadow_image };
+    let shadow::Shadow {
+        shadow,
+        no_shadow,
+        shadow_index,
+        shadow_offset,
+        shadow_image,
+        shadow_frame,
+    } = shadow::compile(
+        fields,
+        source,
+        section,
+        line,
+        vxl,
+        primary.is_some_and(|def| def.no_shadow),
+    )?;
     if layer_name.is_some() && fields.contains_key("BodyTurnPerTick") {
         return Err(error(
             source,
@@ -426,7 +383,42 @@ pub(super) fn compile(
         .remove("Alpha")
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
-    let (fire_flh, fire_beam) = bindings::weapons(fields, source, section, rules, symbols, index)?;
+    let (fire_flh, fire_beam, assist_fire) =
+        bindings::weapons(fields, source, section, rules, symbols, index)?;
+    let charge_action = if let Some((at, name)) = fields.remove("ChargeAction") {
+        let id = symbols
+            .ability(&name)
+            .filter(|id| rules.templates()[index].abilities.contains(id))
+            .ok_or_else(|| {
+                error(
+                    source,
+                    section,
+                    at,
+                    format!("ChargeAction requires a mounted ability {name}"),
+                )
+            })?;
+        let ticks = rules.abilities[id.0 as usize]
+            .charge_time
+            .and_then(|n| u64::try_from(n).ok())
+            .unwrap_or_default();
+        if ticks == 0
+            || animation
+                .infantry
+                .as_ref()
+                .and_then(|s| s.layout(4))
+                .is_none_or(|l| ticks >= l.duration())
+        {
+            return Err(error(
+                source,
+                section,
+                at,
+                "ChargeAction requires a positive ChargeTime shorter than the FireUp strip",
+            ));
+        }
+        Some((id, ticks))
+    } else {
+        None
+    };
     let fire_pivot: i32 = number(fields, source, section, "FirePivot", 0)?;
     if fire_pivot != 0 && (fire_flh.is_empty() || fire_pivot.unsigned_abs() > 16384) {
         return Err(error(
@@ -674,13 +666,20 @@ pub(super) fn compile(
         fallback_flash,
         fire_pivot,
         fire_flh,
+        assist_fire,
+        charge_action,
         fire_beam,
         particle,
         smudge,
         hide_pending_blueprint,
     };
     if let Some(layer_name) = layer_name {
-        if visual.alpha.is_some() || !visual.fire_flh.is_empty() || !visual.fire_beam.is_empty() {
+        if visual.charge_action.is_some()
+            || !visual.assist_fire.is_empty()
+            || visual.alpha.is_some()
+            || !visual.fire_flh.is_empty()
+            || !visual.fire_beam.is_empty()
+        {
             return Err(error(
                 source,
                 section,

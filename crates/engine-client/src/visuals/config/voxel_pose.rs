@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Explicit Atomic presentation settings for a voxel part or projectile.
+use super::effects::flag;
 use crate::ini::{Fields, IniError, diagnostic as error, number};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,22 +72,6 @@ fn vector(
         ));
     }
     Ok(values)
-}
-
-fn flag(fields: &mut Fields, source: &str, section: &str, key: &str) -> Result<bool, IniError> {
-    let Some((line, value)) = fields.remove(key) else {
-        return Ok(false);
-    };
-    match value.as_str() {
-        "yes" => Ok(true),
-        "no" => Ok(false),
-        _ => Err(error(
-            source,
-            section,
-            line,
-            format!("{key} must be yes or no"),
-        )),
-    }
 }
 
 pub(super) fn compile(

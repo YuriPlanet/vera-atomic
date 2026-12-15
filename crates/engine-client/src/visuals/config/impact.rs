@@ -35,6 +35,7 @@ pub struct TrailStyle {
     pub ticks: u16,
     pub width: u8,
     pub spacing: u16,
+    pub depth_bias: i16,
 }
 
 pub(super) fn flash(
@@ -110,6 +111,7 @@ pub(super) fn trail(
         ticks: effects::bounded(fields, source, section, "Trail.Ticks", 12, 1..=120)?,
         width: effects::bounded(fields, source, section, "Trail.Width", 2, 1..=16)?,
         spacing: effects::bounded(fields, source, section, "Trail.Spacing", 64, 1..=1024)?,
+        depth_bias: effects::bounded(fields, source, section, "Trail.DepthBias", 0, -256..=256)?,
     }))
 }
 

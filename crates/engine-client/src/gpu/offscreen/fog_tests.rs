@@ -72,12 +72,15 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
         }],
     };
     let frame = RenderFramePacket::default();
+    let mut own = sprites.clone();
+    own.instances[0].ignore_fog = true;
     let render = |state: Option<u8>, color: [u8; 3]| {
+        let sprites = if state == Some(0) { &own } else { &sprites };
         let mut geo = geometry::build_with_sprites(
             &camera,
             &index,
             &terrain,
-            (&frame, &[], &sprites),
+            (&frame, &[], sprites),
             &BTreeSet::new(),
             None,
             &[],

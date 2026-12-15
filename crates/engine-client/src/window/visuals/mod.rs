@@ -51,6 +51,7 @@ mod markers;
 mod observe;
 #[cfg(test)]
 mod parity_tests;
+mod particles;
 mod phase;
 mod pointer;
 mod reaction;
@@ -76,6 +77,7 @@ mod strips;
 mod subframe;
 #[cfg(test)]
 mod tactical_tests;
+mod transient;
 mod vehicle_motion;
 mod voxel_pose;
 #[cfg(test)]
@@ -322,6 +324,17 @@ impl SceneVisuals {
         self.cloak.clone_from(&previous.cloak);
         self.state_tints.clone_from(&previous.state_tints);
         self.effects.clone_from(&previous.effects);
+        if !same_clips {
+            self.effects.retain(|e| {
+                !matches!(
+                    e.shape,
+                    Shape::Particle {
+                        motion: Some(_),
+                        ..
+                    }
+                )
+            });
+        }
         self.last_effect_observation = previous.last_effect_observation;
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(

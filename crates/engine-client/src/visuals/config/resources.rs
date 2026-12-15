@@ -150,6 +150,8 @@ pub(super) fn compile(
         fallback_flash: false,
         fire_pivot: 0,
         fire_flh: BTreeMap::new(),
+        assist_fire: BTreeSet::new(),
+        charge_action: None,
         fire_beam: BTreeSet::new(),
         particle: None,
         smudge: None,

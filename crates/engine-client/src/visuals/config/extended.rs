@@ -16,10 +16,18 @@ pub struct StateTint {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LightStyle {
     trigger: Trigger,
-    pub radius: u16,
     pub ticks: u16,
-    pub color: [u8; 3],
-    pub intensity: u16,
+    pub(crate) at_aim: bool,
+    pub shape: LightShape,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LightShape {
+    Grid {
+        radius: u16,
+        color: [u8; 3],
+        intensity: u16,
+    },
+    Mask([u8; 16]),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,13 +65,98 @@ pub(super) fn light(
     if !fields.keys().any(|key| key.starts_with("Light.")) {
         return Ok(None);
     }
+    let trigger = effects::trigger(fields, source, section, line, "Light.Trigger")?;
+    let at_aim = match fields.remove("Light.Origin") {
+        None => false,
+        Some((_, v)) if v == "Aim" && trigger == Trigger::WeaponFired => true,
+        Some((at, _)) => {
+            return Err(diagnostic(
+                source,
+                section,
+                at,
+                "Light.Origin=Aim requires WeaponFired",
+            ));
+        }
+    };
+    let (shape, ticks) = if let Some((mask, ticks)) = mask_curve(fields, source, section, line)? {
+        (LightShape::Mask(mask), ticks)
+    } else {
+        (
+            LightShape::Grid {
+                radius: effects::bounded(fields, source, section, "Light.Radius", 256, 1..=1024)?,
+                color: effects::color(fields, source, section, "Light.Color", [255, 180, 80])?,
+                intensity: effects::bounded(
+                    fields,
+                    source,
+                    section,
+                    "Light.Intensity",
+                    25,
+                    0..=200,
+                )?,
+            },
+            effects::bounded(fields, source, section, "Light.Ticks", 8, 1..=600)?,
+        )
+    };
     Ok(Some(LightStyle {
-        trigger: effects::trigger(fields, source, section, line, "Light.Trigger")?,
-        radius: effects::bounded(fields, source, section, "Light.Radius", 256, 1..=1024)?,
-        ticks: effects::bounded(fields, source, section, "Light.Ticks", 8, 1..=600)?,
-        color: effects::color(fields, source, section, "Light.Color", [255, 180, 80])?,
-        intensity: effects::bounded(fields, source, section, "Light.Intensity", 25, 0..=200)?,
+        trigger,
+        at_aim,
+        shape,
+        ticks,
     }))
+}
+
+pub(super) fn mask_curve(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<Option<([u8; 16], u16)>, IniError> {
+    if !fields.contains_key("Light.Size") && !fields.contains_key("Light.Curve") {
+        return Ok(None);
+    }
+    let curve = required(fields, source, section, line, "Light.Curve")?;
+    let size: u16 = effects::bounded(fields, source, section, "Light.Size", 0, 0..=63)?;
+    if size == 0 {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "Light.Curve requires Light.Size=1..63",
+        ));
+    }
+    let mut mask = [0u8; 16];
+    let mut ticks = 0;
+    for (index, value) in curve.split(',').enumerate() {
+        let Some(slot) = mask.get_mut(index) else {
+            return Err(diagnostic(
+                source,
+                section,
+                line,
+                "Light.Curve exceeds 16 frames",
+            ));
+        };
+        let Some(v) = value.trim().parse::<u16>().ok().filter(|v| *v <= 64) else {
+            return Err(diagnostic(
+                source,
+                section,
+                line,
+                "Light.Curve samples must be 0..64",
+            ));
+        };
+        if v > 0 {
+            *slot = 1 + ((v * size) / 64) as u8;
+        }
+        ticks += 1;
+    }
+    if mask == [0; 16] {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "Light.Curve has no light samples",
+        ));
+    }
+    Ok(Some((mask, ticks)))
 }
 
 pub(super) fn debris(

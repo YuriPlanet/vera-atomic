@@ -244,7 +244,7 @@ pub struct SpriteInstance {
     pub band: DisplayBand,
     /// Presentation-only depth adjustment for mobile artwork.
     pub depth_offset: f32,
-    /// Placement previews bypass terrain/sprite fog and shroud darkening.
+    /// Placement previews and observer-owned units admitted in shroud may bypass fog.
     pub ignore_fog: bool,
 }
 
@@ -252,17 +252,6 @@ impl SpriteInstance {
     /// Matches the GPU's material-wide blending classification.
     pub(crate) fn transparent(&self) -> bool {
         self.frame.blend != SpriteBlend::Color || self.frame.transparent || self.opacity < 1.0
-    }
-
-    #[cfg_attr(not(feature = "window"), allow(dead_code))]
-    pub(crate) fn fog_kind(&self) -> f32 {
-        if self.ignore_fog {
-            0.0
-        } else if self.entity.0 == u64::MAX || self.frame.darken() {
-            2.0
-        } else {
-            1.0
-        }
     }
 }
 

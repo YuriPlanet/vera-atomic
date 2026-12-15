@@ -11,10 +11,12 @@ use crate::{
 };
 use engine_math::mix_u64;
 
+mod electric;
 #[derive(Clone, Copy)]
 struct Point {
     screen: [f32; 2],
     world: [f32; 3],
+    lift: f32,
 }
 
 /// Invert a screen-space offset at the endpoint's height for fog sampling.
@@ -25,7 +27,7 @@ pub(super) fn fog_corner(world: [f32; 3], corner: [f32; 2]) -> [f32; 2] {
     [world[0] + (dx + dy) * 0.5, world[1] + (dy - dx) * 0.5]
 }
 
-/// Conservative projected bounds; bends cannot exceed twice amplitude.
+/// Conservative bounds account for a dynamic discharge or a fixed spread.
 fn visible(camera: &Camera, from: [f32; 2], to: [f32; 2], padding: f32) -> bool {
     if !camera.zoom.is_finite()
         || camera.zoom <= 0.0
@@ -48,10 +50,25 @@ fn visible(camera: &Camera, from: [f32; 2], to: [f32; 2], padding: f32) -> bool 
         || a[1].min(b[1]) - padding >= camera.size[1])
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Segment {
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+    pub lift: [f32; 2],
+}
+impl From<([f32; 3], [f32; 3])> for Segment {
+    fn from((from, to): ([f32; 3], [f32; 3])) -> Self {
+        Self {
+            from,
+            to,
+            lift: [0.; 2],
+        }
+    }
+}
 pub(super) fn draw_in_view(
     geometry: &mut Geometry<'_>,
     camera: &Camera,
-    (from, to): ([f32; 3], [f32; 3]),
+    ray: impl Into<Segment>,
     style: BeamStyle,
     seed: u64,
     age: u64,
@@ -60,15 +77,22 @@ pub(super) fn draw_in_view(
     if geometry.world_effect_remaining() < 6 {
         return;
     }
+    let ray = ray.into();
+    let Segment { from, to, .. } = ray;
     let a = project(from[0], from[1], from[2]);
     let b = project(to[0], to[1], to[2]);
     if visible(
         camera,
         a,
         b,
-        f32::from(style.amplitude) * 2.0 + f32::from(style.width) * 4.0,
+        (if style.kind == BeamKind::Electric {
+            electric::padding(ray, style)
+        } else {
+            f32::from(style.amplitude) * 2. + f32::from(style.width) * 4.
+        })
+        .max(f32::from(style.contact.iter().copied().max().unwrap_or(0)) * 2.),
     ) {
-        draw(geometry, from, to, style, seed, age, opacity);
+        draw_segment(geometry, ray, style, seed, age, opacity);
     }
 }
 
@@ -100,6 +124,7 @@ pub(super) fn legacy(
             Point {
                 screen: project(world[0], world[1], world[2]),
                 world,
+                lift: 0.,
             }
         })
         .collect();
@@ -162,12 +187,23 @@ fn polyline(
                     from_screen[1] + delta[1] * t + normal[1] * shift,
                 ],
                 world,
+                lift: 0.,
             }
         })
         .collect()
 }
 
 fn line(geometry: &mut Geometry<'_>, points: &[Point], color: [f32; 4], width: f32, offset: f32) {
+    strip(geometry, points, color, width, offset, false)
+}
+fn strip(
+    geometry: &mut Geometry<'_>,
+    points: &[Point],
+    color: [f32; 4],
+    width: f32,
+    offset: f32,
+    emission: bool,
+) {
     for pair in points.windows(2) {
         if geometry.world_effect_remaining() < 6 {
             break;
@@ -198,7 +234,7 @@ fn line(geometry: &mut Geometry<'_>, points: &[Point], color: [f32; 4], width: f
             ],
         ];
         let indices = [0, 1, 2, 0, 2, 3];
-        let depths = [geometry.depth_at(a.world), geometry.depth_at(b.world)];
+        let depths = [a, b].map(|p| geometry.depth_at(p.world) + p.lift);
         let vertices = indices.map(|i| Vertex {
             position: corners[i],
             color,
@@ -208,10 +244,15 @@ fn line(geometry: &mut Geometry<'_>, points: &[Point], color: [f32; 4], width: f
             let point = if i < 2 { a } else { b };
             fog_corner(point.world, corners[i])
         });
-        geometry.append_world_effect(&vertices, &fog);
+        if emission {
+            geometry.append_emission(&vertices, &fog)
+        } else {
+            geometry.append_world_effect(&vertices, &fog)
+        }
     }
 }
 
+#[cfg(test)]
 pub(super) fn draw(
     geometry: &mut Geometry<'_>,
     from: [f32; 3],
@@ -221,6 +262,25 @@ pub(super) fn draw(
     age: u64,
     opacity: f32,
 ) {
+    draw_segment(geometry, (from, to).into(), style, seed, age, opacity);
+}
+
+fn draw_segment(
+    geometry: &mut Geometry<'_>,
+    ray: Segment,
+    style: BeamStyle,
+    seed: u64,
+    age: u64,
+    opacity: f32,
+) {
+    let Segment { from, to, lift } = ray;
+    let sampled = |age, strand| {
+        let mut points = polyline(from, to, style, seed, age, strand);
+        for (i, p) in points.iter_mut().enumerate() {
+            p.lift = lift[0] + (lift[1] - lift[0]) * i as f32 / f32::from(style.segments);
+        }
+        points
+    };
     if geometry.world_effect_remaining() < 6 {
         return;
     }
@@ -233,24 +293,44 @@ pub(super) fn draw(
         ]
     };
     let width = f32::from(style.width);
+    if let Some(&step) = style.contact.get(age as usize).filter(|&&s| s > 0) {
+        super::light_stamps::pulse(geometry, to, step - 1);
+    }
     match style.kind {
-        BeamKind::Electric => {
-            for strand in 0..style.strands {
-                if geometry.world_effect_remaining() < 6 {
-                    break;
-                }
-                let points = polyline(from, to, style, seed, age, strand);
-                let color = if strand + 1 == style.strands {
-                    style.core
-                } else {
-                    style.color
-                };
-                line(geometry, &points, rgb(style.color, 0.3), width * 1.25, 0.0);
-                line(geometry, &points, rgb(color, 1.0), width * 0.5, 0.0);
-            }
-        }
+        BeamKind::Refraction => refraction(geometry, from, to, style, age, opacity),
+        BeamKind::Electric => electric::draw(geometry, ray, style, seed, age, opacity),
         BeamKind::Laser => {
-            let points = polyline(from, to, style, seed, 0, 0);
+            let points = sampled(0, 0);
+            if style.house_color {
+                let boosted = style.supported_width.is_some();
+                let mut color = if boosted {
+                    style.core.map(|v| v.saturating_mul(2))
+                } else {
+                    style.core
+                };
+                strip(geometry, &points, rgb(color, 1.), 0.5, 0., true);
+                for distance in 1..=style.supported_width.unwrap_or(style.width) {
+                    color = match (boosted, distance) {
+                        (true, 1) => color,
+                        (true, 2) => style.core,
+                        _ => color.map(|v| v / 2),
+                    };
+                    if color.iter().all(|v| f32::from(*v) * opacity < 8.) {
+                        break;
+                    }
+                    for side in [-1., 1.] {
+                        strip(
+                            geometry,
+                            &points,
+                            rgb(color, 1.),
+                            0.5,
+                            side * f32::from(distance),
+                            true,
+                        );
+                    }
+                }
+                return;
+            }
             let outer = std::array::from_fn(|channel| {
                 let spread = i32::from(style.spread[channel]);
                 let random = mix_u64(seed ^ age.rotate_left(13) ^ channel as u64);
@@ -275,10 +355,63 @@ pub(super) fn draw(
             );
         }
         BeamKind::Radiation => {
-            let points = polyline(from, to, style, seed, age, 0);
+            let points = sampled(age, 0);
             line(geometry, &points, rgb(style.color, 0.5), width, 0.0);
             line(geometry, &points, rgb(style.core, 1.0), width * 0.4, 0.0);
         }
+    }
+}
+
+fn refraction(
+    g: &mut Geometry<'_>,
+    from: [f32; 3],
+    to: [f32; 3],
+    style: BeamStyle,
+    age: u64,
+    opacity: f32,
+) {
+    use crate::geometry::wave::Sample;
+    let a = project(from[0], from[1], from[2]);
+    let b = project(to[0], to[1], to[2]);
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let len = dx.hypot(dy);
+    if len < 1. || opacity <= 0. {
+        return;
+    }
+    let n = [-dy / len, dx / len];
+    let [sx, sy] = n.map(|x| x * f32::from(style.amplitude));
+    let [u, v] = fog_corner([0.; 3], [sx, sy]);
+    let [r, g1, b] = style.color.map(|c| f32::from(c) / 255.);
+    let end = if style.tapered {
+        (f32::from(style.width) * 0.5 / len).min(0.5)
+    } else {
+        0.
+    };
+    let vertex = |t: f32, side: f32| {
+        let world: [f32; 3] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
+        let off = side * f32::from(style.width) * 0.5;
+        let pos = [a[0] + dx * t + n[0] * off, a[1] + dy * t + n[1] * off];
+        let [x, y] = fog_corner(world, pos);
+        let phase = std::f32::consts::TAU
+            * (t * f32::from(style.cycles) - age as f32 / f32::from(style.ticks));
+        Sample {
+            pos: [pos[0], pos[1], g.depth_at(world), side],
+            fog_phase: [x, y, phase, opacity],
+            displacement: [sx, sy, u, v],
+            tint: [r, g1, b, f32::from(style.tint) / 100.],
+        }
+    };
+    let [p, q, r, s] = [
+        vertex(end, -1.),
+        vertex(end, 1.),
+        vertex(1. - end, 1.),
+        vertex(1. - end, -1.),
+    ];
+    if style.tapered {
+        g.append_wave(&[vertex(0., 0.), q, p, p, q, r, p, r, s, s, r, vertex(1., 0.)]);
+    } else {
+        g.append_wave(&[p, q, r, p, r, s]);
     }
 }
 
@@ -399,3 +532,6 @@ pub(super) fn ground(
 #[cfg(test)]
 #[path = "beam_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "wave_tests.rs"]
+mod wave_tests;

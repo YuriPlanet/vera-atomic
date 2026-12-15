@@ -36,8 +36,41 @@ pub(super) fn scissor(rect: [f32; 4], extent: [u32; 2]) -> Option<[u32; 4]> {
     }
 }
 
+fn begin<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    clear: wgpu::Color,
+    load: wgpu::LoadOp<f32>,
+) -> wgpu::RenderPass<'e> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("world and overlays"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
+}
+
 pub(super) fn draw_geometry(
-    pass: &mut wgpu::RenderPass<'_>,
+    encoder: &mut wgpu::CommandEncoder,
+    mut target: wave::Target<'_>,
     geometry: &Geometry,
     resources: DrawResources<'_>,
 ) {
@@ -57,14 +90,26 @@ pub(super) fn draw_geometry(
         sprites,
         extent,
     } = resources;
-    pass.set_bind_group(0, camera, &[]);
-    pass.set_bind_group(2, fog, &[]);
+
     let (clip, end) = geometry.world_clip.unwrap_or((
         [0.0, 0.0, extent[0] as f32, extent[1] as f32],
         geometry.commands.len(),
     ));
     let (world, overlay) = geometry.commands.split_at(end.min(geometry.commands.len()));
-    if let Some([x, y, width, height]) = scissor(clip, extent) {
+    let rect = scissor(clip, extent);
+    let capture = target.prepare(extent, rect, &geometry.waves);
+    let wave_cache = target.cache.as_ref().filter(|_| capture);
+    let start_view = wave_cache.map_or(target.view, |c| &c.view);
+    let mut pass = begin(
+        encoder,
+        start_view,
+        target.depth,
+        target.clear,
+        wgpu::LoadOp::Clear(1.0),
+    );
+    pass.set_bind_group(0, camera, &[]);
+    pass.set_bind_group(2, fog, &[]);
+    if let Some([x, y, width, height]) = rect {
         pass.set_scissor_rect(x, y, width, height);
         for command in world {
             if let Draw::Terrain(range) = command {
@@ -97,10 +142,23 @@ pub(super) fn draw_geometry(
                 pass.draw(range.clone(), 0..1);
             }
         }
-        sprites.draw_terrain_shadows(pass, camera);
-        sprites.draw(pass, camera);
+        sprites.draw_terrain_shadows(&mut pass, camera);
+        sprites.draw(&mut pass, camera);
+        if let Some(cache) = wave_cache {
+            drop(pass);
+            pass = begin(
+                encoder,
+                target.view,
+                target.depth,
+                target.clear,
+                wgpu::LoadOp::Load,
+            );
+            pass.set_bind_group(0, camera, &[]);
+            pass.set_bind_group(2, fog, &[]);
+            cache.draw(&mut pass, [x, y, width, height], geometry.waves.len());
+        }
         draw_dynamic(
-            pass,
+            &mut pass,
             &geometry.textures,
             world,
             DynamicResources {
@@ -111,16 +169,15 @@ pub(super) fn draw_geometry(
                 dynamic_buffer,
                 sprites,
                 world_fog: geometry
-                    .fog
-                    .as_ref()
-                    .map(|_| (marker_pipeline, marker_buffer)),
+                    .needs_markers()
+                    .then_some((marker_pipeline, marker_buffer)),
                 fog,
             },
         );
     }
     pass.set_scissor_rect(0, 0, extent[0], extent[1]);
     draw_dynamic(
-        pass,
+        &mut pass,
         &geometry.textures,
         overlay,
         DynamicResources {

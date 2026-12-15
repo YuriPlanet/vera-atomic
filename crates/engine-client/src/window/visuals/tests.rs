@@ -41,6 +41,12 @@ fn draws_only_cues_inside_the_snapshot_bounds() {
             }
         } else {
             CueKind::DamageApplied {
+                hit: engine_render_proto::fx::Hit {
+                    warhead: None,
+                    previous: 10,
+                    current: 9,
+                    maximum: 10,
+                },
                 entity,
                 template,
                 pose,

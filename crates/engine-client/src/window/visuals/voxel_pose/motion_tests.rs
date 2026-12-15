@@ -108,7 +108,7 @@ fn live_direction_and_shot_cannot_override_a_simulation_axis() {
 #[test]
 fn vehicle_recoil_and_stateless_unmounted_aim_use_the_committed_event() {
     let rules = engine_schema::compile_ini("rules", "[Entity:Tank]\n").unwrap();
-    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRockScale=1\nHullRockDamping=0\n[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFacing=Turret\n";
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRecoil=1024\nHullRockDamping=0\n[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFacing=Turret\n";
     let config = VisualConfig::compile("v", ini, &rules.rules, &rules.symbols).unwrap();
     let mut visuals = SceneVisuals::load(config, &PoseSource, None).unwrap();
     let mut tank = actor(
@@ -210,7 +210,7 @@ fn enabled_vehicle_presentation_leaves_simulation_hash_unchanged() {
     use engine_sim::{Command, HouseId, HouseSetup, Position};
     let rules = engine_schema::compile_ini("rules", "[Entity:Tank]\n").unwrap();
     let template = rules.symbols.template("Tank").unwrap();
-    let config = VisualConfig::compile("v", "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRockScale=1\nHullRockDamping=0.5\n", &rules.rules, &rules.symbols).unwrap();
+    let config = VisualConfig::compile("v", "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nHullRockScale=1\nHullRecoil=1024\nHullRockDamping=0.5\n", &rules.rules, &rules.symbols).unwrap();
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {

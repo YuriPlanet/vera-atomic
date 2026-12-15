@@ -21,6 +21,8 @@ pub(crate) struct Motion {
     pub gravity: f32,
     pub lift: u16,
     pub ticks: u16,
+    pub elasticity: f32,
+    pub rest_speed: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,7 +101,15 @@ fn motion(source: &str, mut s: Section) -> Result<Motion, IniError> {
     {
         return Err(bad());
     }
+    let elasticity = bounded(fields, source, section, "Elasticity", 0.0_f32, 0.0..=1.0)?;
+    let rest_speed = if elasticity > 0. {
+        bounded(fields, source, section, "RestSpeed", 0.0_f32, 0.0..=600.0)?
+    } else {
+        0.
+    };
     let motion = Motion {
+        elasticity,
+        rest_speed,
         spread,
         vertical,
         horizontal: bounded(fields, source, section, "Horizontal", 0, 0..=600)?,
@@ -107,6 +117,14 @@ fn motion(source: &str, mut s: Section) -> Result<Motion, IniError> {
         lift: bounded(fields, source, section, "Lift", 0, 0..=600)?,
         ticks: bounded(fields, source, section, "Ticks", 30, 1..=600)?,
     };
+    if elasticity > 0. && motion.gravity == 0. {
+        return Err(diagnostic(
+            source,
+            section,
+            s.line,
+            "Elasticity requires positive Gravity",
+        ));
+    }
     if let Some((key, (at, _))) = fields.first_key_value() {
         return Err(diagnostic(
             source,

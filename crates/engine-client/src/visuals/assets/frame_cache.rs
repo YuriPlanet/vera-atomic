@@ -41,6 +41,10 @@ pub(super) struct FrameCache {
 }
 
 impl FrameCache {
+    #[cfg(all(test, feature = "window"))]
+    pub(super) fn usage(&self) -> (usize, usize) {
+        (self.entries.len(), self.bytes)
+    }
     pub(super) fn new(max_frames: usize, max_bytes: usize) -> Self {
         Self {
             entries: BTreeMap::new(),

@@ -153,6 +153,10 @@ pub struct VisualAssets {
 }
 
 impl VisualAssets {
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn frame_cache_usage(&self) -> (usize, usize) {
+        self.cache.usage()
+    }
     pub fn shroud_mask(&self) -> Option<&Arc<FogMask>> {
         self.shroud_mask.as_ref()
     }

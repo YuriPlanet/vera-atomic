@@ -33,20 +33,28 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
     o.color = v.color; o.fog_pos = v.fog_pos; return o;
 }
+fn premul(c:vec4<f32>)->vec4<f32>{return vec4<f32>(c.rgb*c.a,c.a);}
 @fragment fn fs_main(v: Output) -> @location(0) vec4<f32> {
-    if (v.fog_pos.z == 0.0) { return v.color; }
+    if (v.fog_pos.z == 0.0) { return premul(v.color); }
     if (v.fog_pos.z > 1.5) {
-        if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 0u) { discard; }
-        let coverage = fog_weight(v.fog_pos.xy);
+        var coverage=vec2<f32>(0.);
+        if (fog_uniform.options.x!=0u){
+            if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 0u) { discard; }
+            coverage=fog_weight(v.fog_pos.xy);
+        }
         let color=brightness(v.color,v.position.xy,v.fog_pos.xy);
-        return vec4<f32>(world_light(color.rgb,vec3<f32>(1.0 - fog_uniform.color_opacity.a * coverage.y)),v.color.a * (1.0-coverage.x));
+        let lit=world_light(color.rgb,vec3<f32>(1.0 - fog_uniform.color_opacity.a * coverage.y));
+        let alpha=v.color.a * (1.0-coverage.x);
+        // Emitted light fades without attenuating the destination.
+        return vec4<f32>(lit*alpha,select(alpha,0.0,v.fog_pos.z>2.5));
     }
+    if(fog_uniform.options.x==0u){return premul(v.color);}
     var color = fog_sprite(brightness(v.color, v.position.xy, v.fog_pos.xy), v.fog_pos.xy);
     if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 2u) {
         let coverage = fog_weight(v.fog_pos.xy);
         color.a *= clamp(1.0 - 0.5 * (coverage.x + coverage.y), 0.5, 1.0);
     }
-    return color;
+    return premul(color);
 }
 "#;
 
@@ -70,7 +78,7 @@ fn brightness(color: vec4<f32>, screen: vec2<f32>, pos: vec2<f32>) -> vec4<f32> 
     if (any(uv < vec2<i32>(0)) || any(uv >= bounds.zw)) { return color; }
     if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(pos))) != 2u) { return color; }
     let weight = f32(textureLoad(stamp_pixels, uv, 0).r) / 127.0;
-    return vec4<f32>(color.rgb * weight, color.a);
+    return vec4<f32>(world_light(color.rgb,vec3<f32>(weight)),color.a);
 }
 fn fog_state(cell: vec2<i32>) -> u32 {
     let at = cell - fog_uniform.bounds.xy;

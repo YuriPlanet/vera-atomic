@@ -71,6 +71,10 @@ pub enum PresentationEvent {
         entity: EntityId,
         template: TemplateId,
         pose: Option<SpatialPose>,
+        warhead: Option<WarheadId>,
+        previous: i64,
+        current: i64,
+        maximum: i64,
     },
     UnitProduced {
         entity: EntityId,
@@ -327,14 +331,24 @@ impl Sim {
     pub(crate) fn presentation_damage_applied(
         &mut self,
         entity: SlotHandle,
-        lethal_warhead: Option<WarheadId>,
+        warhead: Option<WarheadId>,
+        previous: i64,
+        current: i64,
+        maximum: i64,
     ) {
-        if let Some(capture) = &mut self.presentation {
-            capture.lethal_hit = lethal_warhead.map(|warhead| (entity, warhead));
-        }
-        if let Some(event) = self.capture_presentation_entity_event(entity, false, None) {
-            self.record_presentation(event);
-        }
+        let Some(capture) = &mut self.presentation else {
+            return;
+        };
+        capture.lethal_hit = warhead.filter(|_| current == 0).map(|id| (entity, id));
+        self.record_presentation(PresentationEvent::DamageApplied {
+            entity: self.registry.id(entity).expect("live observed entity"),
+            template: self.entities.templates[entity.slot as usize],
+            pose: self.spatial_pose_slot(entity),
+            warhead,
+            previous,
+            current,
+            maximum,
+        });
     }
 
     pub(crate) fn finish_presentation_hit(&mut self) {
@@ -344,33 +358,25 @@ impl Sim {
     }
 
     /// Capture before topology teardown; emission can follow recursive cleanup.
-    pub(crate) fn capture_presentation_entity_event(
+    pub(crate) fn capture_presentation_destruction(
         &self,
         entity: SlotHandle,
-        destroyed: bool,
+
         ability: Option<AbilityId>,
     ) -> Option<PresentationEvent> {
         let capture = self.presentation.as_ref()?;
         let entity_id = self.registry.id(entity).expect("live observed entity");
         let template = self.entities.templates[entity.slot as usize];
         let pose = self.spatial_pose_slot(entity);
-        Some(if destroyed {
-            PresentationEvent::EntityDestroyed {
-                ability,
-                entity: entity_id,
-                template,
-                pose,
-                warhead: capture.lethal_hit.and_then(|(target, warhead)| {
-                    (entity == target && self.entities.health.get(entity.slot) == Some(&0))
-                        .then_some(warhead)
-                }),
-            }
-        } else {
-            PresentationEvent::DamageApplied {
-                entity: entity_id,
-                template,
-                pose,
-            }
+        Some(PresentationEvent::EntityDestroyed {
+            ability,
+            entity: entity_id,
+            template,
+            pose,
+            warhead: capture.lethal_hit.and_then(|(target, warhead)| {
+                (entity == target && self.entities.health.get(entity.slot) == Some(&0))
+                    .then_some(warhead)
+            }),
         })
     }
 

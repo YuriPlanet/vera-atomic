@@ -26,6 +26,7 @@ struct Fragment {
     settle_phase: super::phase::Phase,
     part: Part,
     origin: [f32; 3],
+    position: [f32; 3],
     velocity: [f32; 3],
     frame: u64,
     facing: u16,
@@ -160,10 +161,14 @@ impl Debris {
                 Landing::Rest { ticks, .. } => ticks,
                 Landing::Clip(id) => config.animations.clips[id].duration() as u16,
             };
+            let origin = super::world(point);
+            let mut position = origin;
+            position[2] += f32::from(part.motion.lift) / 256.;
             self.0.push(Fragment {
                 settle_phase: Default::default(),
                 part,
-                origin: super::world(point),
+                origin,
+                position,
                 velocity: launch(part.motion, seed),
                 frame: cue.frame,
                 facing: seed as u16,
@@ -194,71 +199,55 @@ impl Debris {
             host,
         } = context;
         if self.1.is_none()
-            && self
-                .0
-                .iter()
-                .any(|entry| entry.settle_ticks != 0 && entry.surface != 0)
+            && self.0.iter().any(|entry| entry.surface != 0)
             && let Some(host) = host
         {
             self.1 = Some(SurfaceIndex::new(host));
         }
         for entry in &mut self.0 {
             let elapsed = frame.saturating_sub(entry.frame);
-            if (entry.settle_ticks != 0 || entry.part.trail.is_some()) && entry.landing.is_none() {
+            if entry.landing.is_none() {
                 let until =
                     elapsed.min(u64::from(entry.part.motion.ticks.saturating_sub(1))) as u16;
-                if entry.settle_ticks != 0 {
-                    entry.landing =
-                        (entry.checked_tick.saturating_add(1)..=until).find_map(|tick| {
-                            let mut position = flight(entry, f32::from(tick));
-                            let floor = floor_height(
-                                host,
-                                self.1.as_ref(),
-                                terrain,
-                                entry.surface,
-                                entry.origin,
-                                position,
-                            );
-                            (position[2] <= floor).then(|| {
-                                position[2] = floor;
-                                (tick, position)
+                let surface = entry.surface;
+                let origin = entry.origin;
+                for tick in (entry.checked_tick + 1)..=until {
+                    entry.checked_tick = tick;
+                    if entry.step(|position| {
+                        floor_height(host, self.1.as_ref(), terrain, surface, origin, position)
+                    }) {
+                        entry.landing = Some((tick, entry.position));
+                        if let Landing::Clip(id) = entry.part.landing
+                            && elapsed - u64::from(tick) < u64::from(entry.settle_ticks)
+                            && bounds.is_some_and(|area| {
+                                area.index(CellCoord {
+                                    x: entry.position[0].floor() as i32,
+                                    y: entry.position[1].floor() as i32,
+                                })
+                                .is_some()
                             })
-                        });
-                }
-                if let (Some((tick, point)), Landing::Clip(id)) =
-                    (entry.landing, entry.part.landing)
-                    && elapsed - u64::from(tick) < u64::from(entry.settle_ticks)
-                    && bounds.is_some_and(|area| {
-                        area.index(CellCoord {
-                            x: point[0].floor() as i32,
-                            y: point[1].floor() as i32,
-                        })
-                        .is_some()
-                    })
-                {
-                    pool.start_clip(
-                        &config.animations.clips[id].name,
-                        frame,
-                        u32::from(entry.facing),
-                        point,
-                    );
-                }
-                if let Some((clip, interval)) = entry.part.trail {
-                    let end = entry.landing.map_or(until, |(t, _)| t - 1);
-                    for time in (entry.checked_tick + 1)..=end {
-                        if (entry.frame + u64::from(time)).is_multiple_of(u64::from(interval))
-                            && elapsed - u64::from(time) < config.animations.clips[clip].duration()
                         {
-                            drops += pool.emit(
-                                clip,
-                                entry.frame + u64::from(time),
-                                flight(entry, f32::from(time)),
+                            pool.start_clip(
+                                &config.animations.clips[id].name,
+                                frame,
                                 u32::from(entry.facing),
+                                entry.position,
                             );
                         }
+                        break;
+                    }
+                    if let Some((clip, interval)) = entry.part.trail
+                        && (entry.frame + u64::from(tick)).is_multiple_of(u64::from(interval))
+                        && elapsed - u64::from(tick) < config.animations.clips[clip].duration()
+                    {
+                        drops += pool.emit(
+                            clip,
+                            entry.frame + u64::from(tick),
+                            entry.position,
+                            u32::from(entry.facing),
+                        );
                     }
                 }
-                entry.checked_tick = until;
             }
             let landed = entry
                 .landing
@@ -272,17 +261,7 @@ impl Debris {
             if landed.is_none() && elapsed >= u64::from(entry.part.motion.ticks) {
                 continue;
             }
-            let t = elapsed as f32;
-            let position = landed.map_or_else(
-                || {
-                    let mut position = flight(entry, t);
-                    if entry.settle_ticks == 0 {
-                        position[2] = position[2].max(entry.origin[2]);
-                    }
-                    position
-                },
-                |(_, position)| position,
-            );
+            let position = entry.position;
             if bounds.is_none_or(|bounds| {
                 bounds
                     .index(CellCoord {
@@ -361,7 +340,7 @@ impl Debris {
                 position,
                 opacity: resolved.opacity
                     * if entry.settle_ticks == 0 {
-                        1.0 - t / f32::from(entry.part.motion.ticks)
+                        1.0 - elapsed as f32 / f32::from(entry.part.motion.ticks)
                     } else {
                         1.0
                     },
@@ -432,16 +411,18 @@ fn launch(motion: Motion, seed: u64) -> [f32; 3] {
     velocity.map(|v| v / 256.)
 }
 
-fn flight(entry: &Fragment, t: f32) -> [f32; 3] {
-    // Keep the landing plane separate. Gravity is applied before each step.
-    let motion = entry.part.motion;
-    let lift = f32::from(motion.lift) / 256.;
-    let fall = motion.gravity / 256. * t * (t + 1.) / 2.;
-    [
-        entry.origin[0] + entry.velocity[0] * t,
-        entry.origin[1] + entry.velocity[1] * t,
-        entry.origin[2] + lift + entry.velocity[2] * t - fall,
-    ]
+impl Fragment {
+    fn step(&mut self, floor: impl FnOnce([f32; 3]) -> f32) -> bool {
+        let m = self.part.motion;
+        super::particles::integrate(
+            &mut self.position,
+            &mut self.velocity,
+            m.gravity,
+            m.elasticity,
+            m.rest_speed,
+            floor,
+        ) == super::particles::Contact::Landed
+    }
 }
 
 fn floor_height(
@@ -645,14 +626,38 @@ mod tests {
         assert_ne!(sheet.part.image, voxel.part.image);
         assert_eq!(sheet.part.landing, voxel.part.landing);
         assert_eq!(sheet.part.trail, voxel.part.trail);
-        assert_eq!(flight(sheet, 0.)[2], 10. / 256.);
-        for t in 0..120 {
-            assert_eq!(flight(sheet, t as f32), flight(voxel, t as f32));
+        let (mut sheet, mut voxel) = (*sheet, *voxel);
+        assert_eq!(sheet.position[2], 10. / 256.);
+        for _ in 0..120 {
+            assert_eq!(sheet.step(|_| 0.), voxel.step(|_| 0.));
+            assert_eq!(sheet.position, voxel.position);
         }
+        let mut wheel = sheet;
+        wheel.position = [0., 0., 10. / 256.];
+        wheel.velocity = [6. / 256., 0., 30. / 256.];
+        wheel.part.motion.elasticity = 0.8;
+        wheel.part.motion.rest_speed = 2.5;
+        let mut contacts = 0;
+        for _ in 0..150 {
+            let done = wheel.step(|_| 0.);
+            assert!(wheel.position[2] >= 0.);
+            if done {
+                break;
+            }
+            if wheel.position[2] == 0. {
+                assert!(wheel.velocity[2] > 0.);
+                contacts += 1;
+            }
+        }
+        assert!(contacts >= 2);
+        assert!(wheel.velocity[0] < 6. / 256.);
         for (key, bad) in [
             ("Spread=Axes", "Spread=Invalid"),
             ("Vertical=25,44", "Vertical=0,NaN"),
             ("Gravity=1.4", "Gravity=-1"),
+            ("Gravity=1.4", "Gravity=0\nElasticity=0.8"),
+            ("Gravity=1.4", "Gravity=1.4\nElasticity=1.1"),
+            ("Gravity=1.4", "Gravity=1.4\nRestSpeed=2.5"),
             ("Ticks=120", "Ticks=0"),
             ("Debris.Set=Metal", "Debris.Set=Part"),
             ("Debris.Motion=Common", "Debris.Motion=Missing"),
@@ -705,7 +710,10 @@ mod tests {
         }
         assert_eq!(debris.count(), MAX_DEBRIS);
         for part in &debris.0 {
-            assert!(flight(part, 1.)[2] > 0. && flight(part, 70.)[2] < 0.);
+            let mut flying = *part;
+            assert!(!flying.step(|_| 0.) && flying.position[2] > 0.);
+            assert!((1..70).any(|_| flying.step(|_| 0.)));
+            assert_eq!(flying.position[2], 0.);
             assert!(part.part.trail.is_some());
         }
         debris.retain_at(320);

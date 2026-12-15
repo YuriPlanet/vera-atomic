@@ -6,6 +6,8 @@ mod lighting;
 #[cfg(feature = "window")]
 mod limit;
 mod terrain_geometry;
+#[cfg(feature = "window")]
+pub(crate) mod wave;
 use crate::terrain::TerrainIndex;
 use crate::{
     Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, facing_direction, project_cell, project_entity,
@@ -177,6 +179,10 @@ pub struct Geometry<'a> {
     pub(crate) fog_markers: Vec<[f32; 3]>,
     #[cfg(feature = "window")]
     pub(crate) world_effect_vertices: usize,
+    #[cfg(feature = "window")]
+    pub(crate) waves: Vec<wave::Sample>,
+    #[cfg(feature = "window")]
+    pub dropped_waves: usize,
 }
 
 /// Shared per-frame upper bound for authored world effect geometry.
@@ -234,6 +240,10 @@ impl<'a> Geometry<'a> {
             fog_markers: Vec::new(),
             #[cfg(feature = "window")]
             world_effect_vertices: 0,
+            #[cfg(feature = "window")]
+            waves: Vec::new(),
+            #[cfg(feature = "window")]
+            dropped_waves: 0,
         }
     }
 
@@ -341,25 +351,28 @@ impl<'a> Geometry<'a> {
 
     #[cfg(feature = "window")]
     pub(crate) fn append_world_effect(&mut self, vertices: &[Vertex], fog: &[[f32; 2]]) {
-        if vertices.is_empty()
-            || vertices.len() > self.world_effect_remaining()
-            || vertices.len() != fog.len()
-            || vertices.iter().any(|v| !v.depth.is_finite())
-            || fog.iter().flatten().any(|v| !v.is_finite())
-        {
-            return;
-        }
-        let start = self.vertices.len();
-        self.append_depth_vertices(vertices.iter().copied(), Draw::WorldEffect);
-        self.world_effect_vertices += vertices.len();
-        self.fog_markers.resize(start, [0.0; 3]);
-        self.fog_markers
-            .extend(fog.iter().map(|p| [p[0], p[1], 2.0]));
+        self.world_triangles(vertices, fog, Draw::WorldEffect, false);
     }
-
-    /// Surface variant retains each vertex's sampled terrain depth.
+    #[cfg(feature = "window")]
+    pub(crate) fn append_emission(&mut self, vertices: &[Vertex], fog: &[[f32; 2]]) {
+        self.world_triangles(vertices, fog, Draw::WorldEffect, true);
+    }
     #[cfg(feature = "window")]
     pub(crate) fn append_world_surface_effect(&mut self, vertices: &[Vertex], fog: &[[f32; 2]]) {
+        self.world_triangles(vertices, fog, Draw::WorldSurfaceEffect, false);
+    }
+    #[cfg(feature = "window")]
+    pub(crate) fn needs_markers(&self) -> bool {
+        self.fog.is_some() || self.world_effect_vertices > 0
+    }
+    #[cfg(feature = "window")]
+    fn world_triangles(
+        &mut self,
+        vertices: &[Vertex],
+        fog: &[[f32; 2]],
+        draw: fn(std::ops::Range<u32>) -> Draw,
+        emission: bool,
+    ) {
         if vertices.is_empty()
             || vertices.len() > self.world_effect_remaining()
             || vertices.len() != fog.len()
@@ -369,11 +382,13 @@ impl<'a> Geometry<'a> {
             return;
         }
         let start = self.vertices.len();
-        self.append_depth_vertices(vertices.iter().copied(), Draw::WorldSurfaceEffect);
+        self.append_depth_vertices(vertices.iter().copied(), draw);
         self.world_effect_vertices += vertices.len();
         self.fog_markers.resize(start, [0.0; 3]);
+        // Marker shader uses 2 for normal coverage, 3 for additive light.
+        let blend = if emission { 3. } else { 2. };
         self.fog_markers
-            .extend(fog.iter().map(|p| [p[0], p[1], 2.0]));
+            .extend(fog.iter().map(|p| [p[0], p[1], blend]));
     }
 
     /// Append a depth-tested surface effect whose vertices carry sampled depth.
@@ -614,6 +629,10 @@ fn build_inner<'a>(
         fog_markers,
         #[cfg(feature = "window")]
         world_effect_vertices: 0,
+        #[cfg(feature = "window")]
+        waves: Vec::new(),
+        #[cfg(feature = "window")]
+        dropped_waves: 0,
         sprites,
         depth_range: terrain.depth_range,
         highest_band: Default::default(),

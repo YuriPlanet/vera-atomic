@@ -83,7 +83,7 @@ impl VisualConfig {
         let (beam_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("BeamVisual:"));
-        let beam_styles = super::beam::compile(source, beam_sections)?;
+        let beam_styles = super::beam::compile(source, beam_sections, symbols)?;
         let (animation_sections, sections): (Vec<_>, Vec<_>) =
             sections.into_iter().partition(|entry| {
                 entry.name.starts_with("Animation:") || entry.name.starts_with("AnimationBinding:")
@@ -105,7 +105,8 @@ impl VisualConfig {
         let (emitter_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("Emitter:"));
-        let emitters = super::emitter::compile(source, emitter_sections, rules, symbols)?;
+        let emitters =
+            super::emitter::compile(source, emitter_sections, rules, symbols, &animations.clips)?;
         let (mut state_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("StateTint:"));
@@ -136,6 +137,7 @@ impl VisualConfig {
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
             fog_visual: super::fog::FogVisual::default(),
+            damage_flash: true,
             alpha_images: BTreeMap::new(),
             state_styles,
             animations,
@@ -183,6 +185,9 @@ impl VisualConfig {
             } else if section == "RallyLine" {
                 result.rally = Some(super::rally::parse(source, entry.fields)?);
                 continue;
+            } else if section == "EffectFallbacks" {
+                result.damage_flash = !fields.contains_key("DamageFlash")
+                    || super::effects::flag(fields, source, section, "DamageFlash")?;
             } else if section == "FogOfWar" {
                 result.fog_visual = super::fog::compile(fields, source, section)?;
             } else if section == "TerrainAnimation" {
@@ -391,7 +396,7 @@ impl VisualConfig {
                 ));
             }
         }
-        for bindings in &result.beam_bindings {
+        for (id, bindings) in result.beam_bindings.iter().enumerate() {
             for name in bindings.values() {
                 if !result.beam_styles.contains_key(name) {
                     return Err(error(
@@ -399,6 +404,18 @@ impl VisualConfig {
                         "BeamVisual",
                         0,
                         format!("unknown FireEffect style {name}"),
+                    ));
+                }
+            }
+            for style in &result.emitters[id] {
+                if let Some(key) = style.beam()
+                    && !bindings.values().any(|name| name == key)
+                {
+                    return Err(error(
+                        source,
+                        "Emitter",
+                        0,
+                        format!("OnBeam {key} needs a matching beam on its host"),
                     ));
                 }
             }

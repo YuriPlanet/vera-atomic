@@ -189,13 +189,36 @@ impl Sim {
         condition: engine_schema::ConditionId,
         budget: &mut usize,
     ) -> Result<bool, UiObservationError> {
+        self.observe_subject_condition(house, None, condition, budget)
+    }
+
+    /// Evaluate a presentation predicate in the same restricted context as
+    /// an owned button. Never resolve private counters for a foreign actor.
+    pub fn observe_entity_condition(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        condition: engine_schema::ConditionId,
+        budget: &mut usize,
+    ) -> Result<bool, UiObservationError> {
+        let subject = self.ui_owned(observer, entity)?;
+        self.observe_subject_condition(observer, Some(subject), condition, budget)
+    }
+
+    fn observe_subject_condition(
+        &self,
+        house: HouseId,
+        entity: Option<SlotHandle>,
+        condition: engine_schema::ConditionId,
+        budget: &mut usize,
+    ) -> Result<bool, UiObservationError> {
         self.ui_house(house)?;
         if self.rules.conditions.get(condition.0 as usize).is_none() {
             return Err(UiObservationError::InvalidReference);
         }
         let op = Condition::Ref(condition);
         conditions::supported_list_bounded(&self.rules, &[op], budget, &|item| {
-            Self::ui_condition_supported(&self.rules, item, false)
+            Self::ui_condition_supported(&self.rules, item, entity.is_some())
         })
         .map_err(|exhausted| {
             if exhausted {
@@ -206,7 +229,7 @@ impl Sim {
         })?;
         let event = Event {
             bucket: None,
-            subject: SlotTarget::House(house),
+            subject: entity.map_or(SlotTarget::House(house), SlotTarget::Entity),
             source: None,
             caster_house: Some(house),
             target: None,

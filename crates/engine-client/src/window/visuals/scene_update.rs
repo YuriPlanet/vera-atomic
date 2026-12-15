@@ -42,6 +42,7 @@ impl SceneVisuals {
         self.last_effect_observation = Some((frame.observer, now));
         if discontinuity {
             self.effects.clear();
+            self.emitters = Default::default();
             self.impact.reset();
             self.animation = Default::default();
             self.animation_pool = Default::default();
@@ -223,6 +224,11 @@ impl SceneVisuals {
             });
             let x = entity.x.div_euclid(1_i64 << 32) as i32;
             let y = entity.y.div_euclid(1_i64 << 32) as i32;
+            // An owned unit may be observed even if it grants no sight.
+            let ignore_fog = frame.fog.as_ref().is_some_and(|f| {
+                f.observer == entity.house
+                    && f.get(x, y) == engine_render_proto::fog::FogCell::Unexplored
+            });
             let ramp = if entity.layer == engine_render_proto::Layer::Ground {
                 if let Some(host) = host {
                     host.map()
@@ -261,7 +267,7 @@ impl SceneVisuals {
                     .flatten();
                 let ground_slope = ground_pose.map(|(_, current)| current);
                 let body_rock = sprite.rock.map(|(_, current)| current);
-                if !config.emitters(entity.template_id).is_empty() {
+                if !config.periodic_emitters(entity.template_id).is_empty() {
                     self.emitters.record_pose(entity);
                 }
                 let started = sprite.firing_since;
@@ -458,7 +464,7 @@ impl SceneVisuals {
                         pick_through: def.pick_through,
                         band,
                         depth_offset,
-                        ignore_fog: false,
+                        ignore_fog,
                     });
                 }
                 let shadow_index = shadow::append(
@@ -540,7 +546,7 @@ impl SceneVisuals {
                     pick_through: def.pick_through,
                     band,
                     depth_offset,
-                    ignore_fog: false,
+                    ignore_fog,
                 });
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
@@ -673,7 +679,7 @@ impl SceneVisuals {
                         pick_through: def.pick_through,
                         band,
                         depth_offset,
-                        ignore_fog: false,
+                        ignore_fog,
                     });
                 }
                 if def.is_fog_memory_building() {
@@ -708,81 +714,14 @@ impl SceneVisuals {
                     pick_through: policy.is_some_and(|def| def.pick_through),
                     band: Default::default(),
                     depth_offset: 0.0,
-                    ignore_fog: false,
+                    ignore_fog,
                 });
             }
         }
         self.building.finish();
         self.ground_poses.retain_frame(now);
         self.animation.finish(now);
-        let muzzles: BTreeMap<_, _> =
-            self.assets
-                .as_ref()
-                .filter(|(config, _)| {
-                    config.animations.bindings.iter().any(|binding| {
-                        binding.trigger == crate::visuals::AnimationTrigger::WeaponFired
-                    })
-                })
-                .map(|(config, _)| {
-                    cues.iter()
-                        .filter_map(|cue| {
-                            self.animation
-                                .muzzle(config, cue, now)
-                                .map(|point| ((cue.frame, cue.sequence), point))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-        if let Some((config, assets)) = &mut self.assets {
-            dropped += self.animation_pool.update(
-                config,
-                assets,
-                &mut self.sprites,
-                animation_pool::Input {
-                    frame,
-                    cues,
-                    muzzles: &muzzles,
-                    bounds: self.bounds,
-                },
-            )?;
-        }
-        dropped += self.apply_cue_effects(cues, now);
-        if let (Some((config, assets)), Some(terrain)) = (&mut self.assets, terrain) {
-            self.smudges.append_art(
-                config,
-                assets,
-                &mut self.sprites,
-                terrain,
-                now,
-                frame.fog.as_ref(),
-            )?;
-        }
-        dropped += self.emitters.update(
-            emitters::Observation {
-                frame,
-                config: self.assets.as_ref().map(|(config, _)| config),
-                assets: self.assets.as_ref().map(|(_, assets)| assets),
-                host,
-                terrain,
-                alpha: visual_alpha,
-            },
-            &mut self.effects,
-            MAX_ACTIVE_EFFECTS.saturating_sub(self.debris.count()),
-        );
-        if let Some((config, assets)) = &mut self.assets {
-            dropped += self.debris.append(
-                config,
-                assets,
-                &mut self.sprites,
-                extended::DrawContext {
-                    bounds: self.bounds,
-                    frame: now,
-                    terrain,
-                    host,
-                },
-                &mut self.animation_pool,
-            )?;
-        }
+        dropped += self.update_transient(frame, cues, visual_alpha, terrain, host)?;
         if let (Some((config, _)), Some(terrain)) = (&self.assets, terrain) {
             depth_support::apply(
                 &mut self.depth_support,

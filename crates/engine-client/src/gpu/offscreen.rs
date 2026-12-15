@@ -381,6 +381,7 @@ async fn render_profile(
     let mut segments = Vec::with_capacity(if diagnostic { samples } else { 0 });
     #[cfg(test)]
     let mut fog_update_times = Vec::with_capacity(samples);
+    let mut refraction = None;
     for frame in 0..samples + usize::from(warm) {
         let started = Instant::now();
         if style.cycle_step
@@ -440,36 +441,22 @@ async fn render_profile(
             label: Some("offscreen frame"),
         });
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("offscreen scene"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.0,
-                            g: 0.0,
-                            b: 0.0,
-                            a: clear_alpha,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &scene_depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
             draw_geometry(
-                &mut pass,
+                &mut encoder,
+                wave::Target {
+                    device: &device,
+                    queue: &queue,
+                    format,
+                    view: &view,
+                    depth: &scene_depth,
+                    clear: wgpu::Color {
+                        a: clear_alpha,
+                        ..wgpu::Color::BLACK
+                    },
+                    camera_layout: &camera_layout,
+                    fog_layout: &fog.layout,
+                    cache: &mut refraction,
+                },
                 geometry,
                 DrawResources {
                     pipeline: &pipeline,
@@ -530,6 +517,12 @@ async fn render_profile(
     let mut draw_calls = OffscreenDrawCalls {
         opaque_sprites,
         transparent_sprites,
+        effects: usize::from(
+            !geometry.waves.is_empty()
+                && geometry
+                    .world_clip
+                    .is_none_or(|(r, _)| draw::scissor(r, [width, height]).is_some()),
+        ) * 2,
         ..Default::default()
     };
     for command in &geometry.commands {

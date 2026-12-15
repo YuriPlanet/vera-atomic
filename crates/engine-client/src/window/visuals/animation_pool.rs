@@ -18,6 +18,7 @@ struct Instance {
     start: u64,
     position: [f32; 3],
     owner: Option<Handle>,
+    until_healed: u8,
     offset: [f32; 3],
     attached: Option<usize>,
     started: bool,
@@ -68,6 +69,7 @@ impl Pool {
             owner: None,
             offset: [0.; 3],
             attached: None,
+            until_healed: 0,
             started: false,
             sequence,
         });
@@ -148,7 +150,10 @@ impl Pool {
                 return false;
             };
             if let Some(owner) = item.owner {
-                let Some(entity) = entities.get(&owner) else {
+                let Some(entity) = entities
+                    .get(&owner)
+                    .filter(|e| below(e.health, item.until_healed))
+                else {
                     if item.started && sounds.len() < MAX_ANIMATIONS * 2 {
                         sounds.push(sound(
                             clip.name.clone(),
@@ -279,6 +284,7 @@ impl Pool {
                         owner: Some(entity.handle),
                         offset: [0.0; 3],
                         attached: Some(binding_id),
+                        until_healed: 0,
                         started: false,
                         sequence: 0,
                     });
@@ -314,6 +320,7 @@ impl Pool {
                     continue;
                 }
                 let binding = &defs.bindings[binding_id];
+                let mut threshold = 0;
                 let (point, owner) = match cue.kind {
                     CueKind::WeaponFired {
                         source,
@@ -343,14 +350,21 @@ impl Pool {
                         (pose.position, None)
                     }
                     CueKind::DamageApplied {
+                        entity,
                         template,
                         pose: Some(pose),
-                        ..
+                        hit,
                     } if binding.trigger == AnimationTrigger::DamageApplied
-                        && template == binding.subject =>
+                        && template == binding.subject
+                        && binding.warhead.is_none_or(|id| Some(id) == hit.warhead) =>
                     {
-                        (pose.position, None)
+                        let Some(crossed) = binding.hit.crossing(hit) else {
+                            continue;
+                        };
+                        threshold = crossed;
+                        (pose.position, Some(entity))
                     }
+
                     CueKind::EntityDestroyed {
                         template,
                         pose: Some(pose),
@@ -366,7 +380,12 @@ impl Pool {
                 };
                 if cue.frame > now
                     || !in_bounds(bounds, point)
-                    || (binding.follow && owner.is_some_and(|id| !entities.contains_key(&id)))
+                    || (binding.follow
+                        && owner.is_some_and(|id| {
+                            entities
+                                .get(&id)
+                                .is_none_or(|e| !below(e.health, threshold))
+                        }))
                 {
                     continue;
                 }
@@ -389,13 +408,32 @@ impl Pool {
                 } else {
                     cue.sequence as usize % binding.clips.len()
                 };
-                let clip = binding.clips[choice];
+
                 let points: &[(i32, i32)] = if binding.footprint.is_empty() {
                     &[(0, 0)]
                 } else {
                     &binding.footprint
                 };
                 for (index, &(x, y)) in points.iter().enumerate() {
+                    let mut choice = choice;
+                    let mut jitter = [0.; 2];
+                    if binding.trigger == AnimationTrigger::DamageApplied
+                        && (!binding.footprint.is_empty()
+                            || binding.hit.chance < 100
+                            || binding.hit.scatter != 0)
+                    {
+                        let entropy = engine_math::mix_u64(
+                            cue.frame ^ (u64::from(cue.sequence) << 32) ^ index as u64,
+                        );
+                        if entropy % 100 >= u64::from(binding.hit.chance) {
+                            continue;
+                        }
+                        choice = (entropy >> 8) as usize % binding.clips.len();
+                        let angle = ((entropy >> 48) as f32) * std::f32::consts::TAU / 65536.;
+                        let r = f32::from(binding.hit.scatter) / 256.;
+                        jitter = [angle.cos() * r, angle.sin() * r];
+                    }
+                    let clip = binding.clips[choice];
                     let Some(cell_x) = ((point.x >> 32) as i32).checked_add(x) else {
                         continue;
                     };
@@ -416,12 +454,14 @@ impl Pool {
                         dropped += 1;
                         continue;
                     }
-                    let position = [
+                    let mut position = [
                         point.x as f64 / CELL + f64::from(x),
                         point.y as f64 / CELL + f64::from(y),
                         point.z as f64 / CELL,
                     ]
                     .map(|v| v as f32);
+                    position[0] += jitter[0];
+                    position[1] += jitter[1];
                     let owner = if binding.follow { owner } else { None };
                     let offset =
                         owner
@@ -446,6 +486,7 @@ impl Pool {
                         owner,
                         offset,
                         attached: None,
+                        until_healed: threshold,
                         started: false,
                         sequence: cue.sequence,
                     });
@@ -572,6 +613,14 @@ fn sound(name: String, start: bool, frame: u64, sequence: u32, position: [f32; 3
             z: (f64::from(position[2]) * CELL) as i64,
         },
     }
+}
+
+fn below(health: Option<engine_render_proto::Gauge>, threshold: u8) -> bool {
+    threshold == 0
+        || health.is_some_and(|hp| {
+            hp.current > 0
+                && i128::from(hp.current) * 100 < i128::from(threshold) * i128::from(hp.maximum)
+        })
 }
 
 fn in_bounds(bounds: Option<CellBounds>, point: Point) -> bool {

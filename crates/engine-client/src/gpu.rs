@@ -13,6 +13,7 @@ pub(crate) use offscreen::TestRenderer;
 mod scissor_tests;
 mod sprite;
 mod terrain;
+mod wave;
 use crate::{
     Camera,
     geometry::{CacheStats, Draw, Geometry, StaticGeometry, Vertex},
@@ -71,6 +72,8 @@ pub struct Gpu {
     terrain_texture: Option<terrain::TexturedTerrain>,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    camera_layout: wgpu::BindGroupLayout,
+    refraction: Option<wave::Cache>,
     depth_view: wgpu::TextureView,
     sprites: sprite::Sprites,
     warned_dynamic_limit: bool,
@@ -278,6 +281,8 @@ impl Gpu {
             fog,
             terrain_texture,
             camera_buffer,
+            camera_layout,
+            refraction: None,
             camera_bind_group,
             depth_view,
             sprites,
@@ -362,7 +367,7 @@ impl Gpu {
             geometry.fog.as_ref(),
             &geometry.light_stamps,
         )?;
-        if geometry.fog.is_some() {
+        if geometry.needs_markers() {
             let coordinates = marker_coordinates(geometry);
             let bytes = bytemuck::cast_slice(&coordinates);
             if bytes.len() as u64 > self.marker_capacity {
@@ -417,31 +422,19 @@ impl Gpu {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
             draw_geometry(
-                &mut pass,
+                &mut encoder,
+                wave::Target {
+                    device: &self.device,
+                    queue: &self.queue,
+                    format: self.config.format,
+                    view: &view,
+                    depth: &self.depth_view,
+                    clear: wgpu::Color::BLACK,
+                    camera_layout: &self.camera_layout,
+                    fog_layout: &self.fog.layout,
+                    cache: &mut self.refraction,
+                },
                 geometry,
                 DrawResources {
                     pipeline: &self.pipeline,
@@ -604,7 +597,11 @@ fn colored_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(if marker {
+                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                } else {
+                    wgpu::BlendState::ALPHA_BLENDING
+                }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),

@@ -52,7 +52,7 @@ fn gpu_twenty_thousand_beam_impact_and_trail_gpu_abba() {
     let rocket = rules.symbols.template("Rocket").unwrap().0;
     let gun = rules.symbols.ability("Gun").unwrap().0;
     let base = "[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Visual:Rocket]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n";
-    let configured = "[BeamVisual:Electric]\nKind=Electric\nColor=509CFF\nCoreColor=FFFFFF\nTicks=8\nWidth=2\nSegments=8\nAmplitude=24\nStrands=3\n[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFireFLH.Gun=0,0,0\nFireEffect.Gun=Electric\n[Visual:Rocket]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nTrail.Color=D8D8FF\nTrail.Ticks=12\nTrail.Width=2\nTrail.Spacing=64\nLight.Trigger=ProjectileArrived\nLight.Radius=256\nLight.Ticks=4\nLight.Color=FFB450\nLight.Intensity=15\nFlash.Trigger=ProjectileArrived\nFlash.Color=FFB450\nFlash.Ticks=2\nFlash.Strength=4\n";
+    let configured = "[BeamVisual:Electric]\nKind=Electric\nColor=509CFF\nCoreColor=FFFFFF\nTicks=8\nWidth=2\nSpacingLeptons=64\nDisplacement=23\nStrands=3\n[Visual:Unit]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFireFLH.Gun=0,0,0\nFireEffect.Gun=Electric\n[Visual:Rocket]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nTrail.Color=D8D8FF\nTrail.Ticks=12\nTrail.Width=2\nTrail.Spacing=64\nLight.Trigger=ProjectileArrived\nLight.Radius=256\nLight.Ticks=4\nLight.Color=FFB450\nLight.Intensity=15\nFlash.Trigger=ProjectileArrived\nFlash.Color=FFB450\nFlash.Ticks=2\nFlash.Strength=4\n";
     let compile =
         |text| VisualConfig::compile("fx-scale.ini", text, &rules.rules, &rules.symbols).unwrap();
     let camera = Camera {

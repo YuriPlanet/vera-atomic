@@ -102,6 +102,8 @@ impl<'a> Geometry<'a> {
                 light_stamps: self.light_stamps.clone(),
                 dropped_stamps: self.dropped_stamps,
                 fog_markers,
+                waves: self.waves.clone(),
+                dropped_waves: self.dropped_waves,
                 world_effect_vertices,
             },
             truncated,

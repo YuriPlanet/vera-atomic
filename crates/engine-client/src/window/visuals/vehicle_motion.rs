@@ -41,7 +41,8 @@ impl VehicleMotion {
         shot: Option<(u64, u32)>,
     ) -> Sample {
         let Some(config) = config.filter(|c| {
-            entity.layer == Layer::Ground && (c.rock_scale != 0.0 || c.weight.is_some())
+            entity.layer == Layer::Ground
+                && (c.rock_scale != 0.0 || c.fire_kick != 0 || c.weight.is_some())
         }) else {
             return Sample::default();
         };
@@ -59,6 +60,7 @@ impl VehicleMotion {
             .weight
             .map_or([0.; 2], |w| self.grid.impulse(entity, w));
         if config.rock_scale == 0.
+            && config.fire_kick == 0
             && ix == 0.
             && iy == 0.
             && old.is_none_or(|s| s.displayed == [0; 2] && s.previous == [0; 2])
@@ -88,16 +90,25 @@ impl VehicleMotion {
         let aim = active_aim.unwrap_or(entity.facing);
         let angle = f32::from(aim.wrapping_sub(entity.facing)) * std::f32::consts::TAU / 65536.0;
         let (shot_side, shot_forward) = angle.sin_cos();
-        let kick = if fired { 1024.0 } else { 0.0 };
+        let kick = if fired {
+            f32::from(config.fire_kick)
+        } else {
+            0.0
+        };
         let prior = old.map_or([0.0; 2], |old| old.rock);
         let damping = if same_frame { 1.0 } else { config.rock_damping };
 
+        // Positive pitch raises model +X. Model +Y points left, so roll
+        // has the opposite sign from a clockwise world bearing. The end
+        // facing the shot rises as the gun travels back along that axis.
         let rock = [
             prior[0] * damping
-                + (forward * 32768.0 - kick * shot_forward) * config.rock_scale
+                + forward * 32768.0 * config.rock_scale
+                + kick * shot_forward
                 + cos * ix
                 + sin * iy,
-            prior[1] * damping + (lateral * 32768.0 - kick * shot_side) * config.rock_scale
+            prior[1] * damping + lateral * 32768.0 * config.rock_scale
+                - kick * shot_side
                 - sin * ix
                 + cos * iy,
         ]
@@ -159,6 +170,7 @@ mod tests {
             ground_sample_radius: 0,
             weight: None,
             rock_scale: 1.0,
+            fire_kick: 1024,
             rock_damping: 0.0,
         }
     }
@@ -195,7 +207,7 @@ mod tests {
             .rock
             .unwrap()
             .1;
-        assert!(shot[0] < 0);
+        assert!(shot[0] > 0);
         assert_eq!(
             motion
                 .sample(&unit, 6, Some(config()), None, None)
@@ -213,6 +225,7 @@ mod tests {
         motion.sample(&unit, 1, None, Some(16384), Some((1, 0)));
         let passive = VehicleMotionConfig {
             rock_scale: 0.,
+            fire_kick: 0,
             weight: Some(2.),
             ..config()
         };
@@ -227,6 +240,28 @@ mod tests {
         assert_eq!(sample.rock, Some(([0, 0], [0, 0])));
         motion.finish(3);
         assert_eq!(motion.entries.len(), 1);
+    }
+
+    #[test]
+    fn acceleration_never_implies_fire_kick_and_explicit_kick_tracks_the_mount() {
+        let at = |yaw, kick| {
+            let c = VehicleMotionConfig {
+                fire_kick: kick,
+                ..config()
+            };
+            VehicleMotion::default()
+                .sample(&unit(), 1, Some(c), Some(yaw), Some((1, 1)))
+                .rock
+                .unwrap()
+                .1
+        };
+        for yaw in [0, 16384, 32768, 49152] {
+            assert_eq!(at(yaw, 0), [0; 2]);
+        }
+        assert_eq!(at(0, 256), [256, 0]);
+        assert_eq!(at(16384, 256), [0, -256]);
+        assert_eq!(at(32768, 256), [-256, 0]);
+        assert_eq!(at(49152, 256), [0, 256]);
     }
 
     #[test]

@@ -39,11 +39,14 @@ fn vehicle_motion_ini_is_opt_in_bounded_and_primary_voxel_only() {
         .vehicle_motion
         .unwrap();
     assert_eq!((motion.rock_scale, motion.rock_damping), (0.5, 0.0));
+    assert_eq!(motion.fire_kick, 0);
     for invalid in [
         "GroundSampleRadius=0.51",
         "GroundSampleRadius=NaN",
         "GroundSampleRadius=-1",
         "HullRockScale=-0.1",
+        "HullRecoil=2049",
+        "HullRecoil=-1",
         "HullRockScale=NaN",
         "HullRockDamping=1.1",
         "TurretReturnRate=32769",
@@ -366,6 +369,12 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
     let template = compiled.symbols.template("Tank").unwrap().0;
     let entity = Handle(99);
     let impact = CueKind::DamageApplied {
+        hit: engine_render_proto::fx::Hit {
+            warhead: None,
+            previous: 10,
+            current: 9,
+            maximum: 10,
+        },
         template,
         entity,
         pose: None,
@@ -378,6 +387,12 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         warhead: None,
     };
     let unrelated = CueKind::DamageApplied {
+        hit: engine_render_proto::fx::Hit {
+            warhead: None,
+            previous: 10,
+            current: 9,
+            maximum: 10,
+        },
         template: u32::MAX,
         entity,
         pose: None,

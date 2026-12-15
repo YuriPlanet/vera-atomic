@@ -81,6 +81,24 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 
 真人复测、远端 Windows/Linux 规模流和 E 批次世界画面验收仍单列。
 
+<a id="m8-e21"></a>
+## E21 · 真实触发与战损
+
+本地实战包及其零售离屏夹具使用《The Alamo》。下列帧号从各夹具起点算。规则基准 15 TPS，`GameSpeed=2` 播放 30 TPS。绝对帧间隔与客户端调速分开核对。
+
+| 侧重 | 只读参考及实测结果 |
+|---|---|
+| 光棱 | `src/sim/combat/fire_coord.rs`、`src/util/pixel_conversion.rs` 和 `src/sim/world/techno_ai/building_missions.rs`。塔身原点、`PrimaryFirePixelOffset=0,-4` 及高度 378 合成，参考坐标 (3200,3200,0) 对应 (3038,3038,378)。支援瞄准接收方发射点。按 `src/sim/combat/laser.rs` 与 `src/render/laser.rs` 取普通宽度 3、加强宽度 5。支援实测第 28 帧目标 400 → 100。 |
+| 电流 | `src/sim/movement/infantry_action.rs`、`src/sim/combat/world_fire.rs`、`src/app/presentation/electric_bolts.rs`、`src/render/electric_bolt.rs`。原版 `ConSequence` 六幅开火，`FireUp=2`。遭遇战包 `SHKPrimary` 使用既有 `ChargeTime=2`，改变该包实际提交时机。实测第 6–11 帧动作，8–24 帧电流，目标 400 → 350。充能支援见第 14 帧，塔在第 28 帧提交。接触点使用 14 帧 `TSTIMPCT` 和 3–5 颗火花。 |
+| 车身与弹着 | `src/sim/game_entity/voxel_recoil.rs`、`src/rules/recoil.rs`。犀牛原版未开启炮塔回缩，实战包按需求增强车身与炮管回弹，向后射击时反转倾角。转速保持 5，接受帧量化细差。`src/sim/combat/detonation_anim.rs` 普通地面按基础伤害选片，爆点不因老兵倍率动态换片。犀牛第 5 帧开火，第 19 帧击中，目标 1000 → 910。零售 `S_CLSN22` 13 幅均可见，逐幅撤片对照变化 2,289 至 6,672 像素。按 `src/app/presentation/combat_lights.rs`、`src/render/combat_light.rs` 对齐十拍光斑，报告音为 `Explosion14`。 |
+| 毒云 | `src/sim/world/infantry_death.rs`、`src/sim/anim_class/ai.rs`、`src/sim/particles/{virus_tests,gas,mod}.rs`。人形死亡 `VIRUSD` 共 35 幅，第 17 号图生成三个 `TXGASG` 云团，犬类直接一个。每团使用 20 幅、每幅 4 拍，贴地漂移，独立到期并续播收尾。实战人形夹具在第 5 帧死亡、第 22 帧生成，三个抽样帧差 1,877、6,904、6,189 像素。每 15 拍复查，至第 2,040 帧全部释放。仅表现，区域伤害留 M10。 |
+| 碎片和烟火 | `src/sim/particles/{spawn,smoke,spark_spawn}.rs`、`src/sim/{bounce,voxel_anim}.rs`、`src/app/presentation/instances/particles.rs`。常驻火点、伤损烟迹与过阈受击分开触发。原版全局 `OnFire` 为空，过阈触发只测夹具。弹痕最多保留 512 格。 |
+| 独立视觉验证 | `src/sim/wave.rs`、`src/render/wave_geometry.rs`、`src/sim/particles/{railgun,fire,gas}.rs`。实战包上替换表现验证背景折射、轨迹螺旋、火流和云片。单次螺旋峰值 128 个彩点，实测像素差 681。未给实战对象添加不存在的能力。 |
+
+20,000 个主体与相位更新的 20,000 道阴影共同提交。20,000 个并发发射请求接纳 2,048，拒绝 17,952，最终 42,048 个精灵在 GPU 无漏画。帧缓存 6 项共 6,160 字节，主批 1、透明 24，1920×1080 Debug 离屏完成提交 60 样本 P95 55.785 ms。此为故意饱和的组合场景，不能与仅主体耗时直接相比。
+
+详见[实战攻击测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/impacts.rs)、[光束与充能测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/beams.rs)和[组合压力测试](../../crates/engine-client/src/window/visuals/particle_scale_capture.rs)。
+
 ## 前序基线验收
 
 本地 `pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont` 退出码为 0。GPU 54 项、字体 1 项、零售 40 项（38 + 1 + 1）通过。依赖隔离、许可、格式、Clippy、锁定依赖全仓测试均通过，包括 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`、`fog_targets` 的 8 个用例、`exit_delay_is_owned_by_one_completed_order_through_hold_block_and_cancel`、步兵连续受击与恢复测试。客户端库 806 项常规测试通过。独立运行 Release 客户端及无头构建通过。静态表负例验证费用与工时不符、缺项、重复、音效引用缺失、失效从属对象与多义大小写引用均拒绝。
