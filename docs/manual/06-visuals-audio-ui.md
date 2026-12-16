@@ -183,7 +183,8 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `[Visual:模板]` | 用 `Kind=SHP` 或 `VXL` 选择素材类型。`Image` 指定图像，`Palette` 指定色板。文件名可以含 `{ext}` 或 `{theater}`，例如 `unit{ext}.pal`。VXL 需要对应的 `HVA`，可选 `VPL` 光照表。 |
 | `[OptionalVisual:模板]` | 规则中缺少该模板时跳过此节。`Optional=yes` 则允许缺少相应素材。 |
 | `Anchor`、`Remap`、`Alpha` | `Anchor=x,y` 指定图像锚点。`Remap` 可选 `House` 或 `None`。`Alpha` 接受 0 至 1 或 0% 至 100%。 |
-| `DepthMode`、`Shadow` | `Vertical`、`Flat`、`Ground` 或 `Building`。建筑可用 `BUILDNGZ.SHA` 和 `ZShapePointMove`。`Shadow=yes` 读取 SHP 后半段阴影。 |
+| `DepthMode`、`Shadow` | `Vertical`、`Flat`、`Ground` 或 `Building`。`Shadow=yes` 读取 SHP 后半段阴影。 |
+| `ZShapePointMove` | `Building` 主体的 `BUILDNGZ.SHA` 采样偏移，按像素填写 X、Y，各轴范围 −8192 至 8192，默认 `0,0`。只影响遮挡和拾取，不移动图像。建筑深度图层沿用主体值，只有 `Role=ReplaceBody` 可单独覆写。受损主体默认继承，`YRBuildUp` 和 `YRDeployStructure` 用 `0,0` 复位，逆播沿用同一图层。 |
 | `Pickable`、`PickThrough` | 主体默认 `Pickable=yes`、`PickThrough=no`。 |
 | `PendingBlueprint` | 默认 `Show`。`Hide` 隐藏待放实体，放置时在光标处显示 50% 透明、不可选中的预览。黑幕不会盖黑预览，非法位置显示红色。 |
 | `[Layer:模板:部件]` | `Facing` 取 `Body` 或 `Turret`，`Order` 取 `Behind` 或 `Above`。可单独指定 `Pickable` 和 `Blueprint=Show` 或 `Hide`，后者默认隐藏。 |

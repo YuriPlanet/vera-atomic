@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::visuals::config::ShpDepthMode;
 
 #[test]
 #[ignore = "requires installed retail YR assets in VERA_ASSET_ROOT"]
@@ -49,7 +50,10 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .any(|pixel| pixel[3] != 0),
                 "{theater} {name} body"
             );
-            if matches!(*name, "NAWEAP" | "GAWEAP" | "NAREFN" | "CAOILD") {
+            if matches!(
+                config.definition(unit.template_id).unwrap().depth_mode,
+                ShpDepthMode::Building(_)
+            ) {
                 let frame = &visual.frame;
                 for (i, depth) in frame.depth().iter().enumerate() {
                     if depth.is_finite() {
@@ -83,12 +87,12 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .unwrap_or_else(|e| panic!("{theater} {} tick {tick}: {e}", clip.name));
             }
         }
-        for name in [
-            "GACNST", "NACNST", "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAWEAP", "NAWEAP",
-            "GAPILE", "NAHAND", "GAAIRC", "AMRADR", "NARADR", "GAPILL", "NALASR", "ATESLA",
-            "TESLA",
-        ] {
-            let e = entity(compiled.symbols.template(name).unwrap().0, false);
+        for def in config.defs.iter().flatten() {
+            let ShpDepthMode::Building(_) = def.depth_mode else {
+                continue;
+            };
+            let name = &def.template_name;
+            let e = entity(def.template_id, false);
             for (i, l) in config
                 .layers(e.template_id)
                 .iter()
@@ -97,7 +101,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     l.state.exit_ability.is_some()
                         || l.name.starts_with("Crane")
                         || l.state.variant.is_some()
-                        || l.name == "RepairIcon"
+                        || matches!(l.name.as_str(), "RepairIcon" | "BuildUp" | "DamagedBody")
                 })
             {
                 let layout = l.visual.idle;

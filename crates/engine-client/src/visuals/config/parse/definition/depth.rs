@@ -65,17 +65,6 @@ pub(super) fn compile(
             "VXL depth requires Vertical or Flat",
         ));
     }
-    let point_move = fields.remove("ZShapePointMove");
-    if let Some((at, _)) = &point_move
-        && (depth_text != "Building" || is_layer)
-    {
-        return Err(error(
-            source,
-            section,
-            *at,
-            "ZShapePointMove requires a primary Building depth",
-        ));
-    }
     let depth_mode = match depth_text {
         "Vertical" => ShpDepthMode::Vertical,
         "Flat" => ShpDepthMode::Flat,
@@ -109,24 +98,9 @@ pub(super) fn compile(
                         let max = footprint.iter().map(|&(x, _)| x).max().unwrap_or(0);
                         i64::from(max) - i64::from(min) < 7
                     },
-                    point_move: point_move
-                        .map(|(at, value)| array(source, section, at, "ZShapePointMove", &value))
-                        .transpose()?
-                        .unwrap_or([0, 0]),
+                    point_move: [0, 0],
                 }
             };
-            if alignment
-                .point_move
-                .iter()
-                .any(|value| value.unsigned_abs() > 8192)
-            {
-                return Err(error(
-                    source,
-                    section,
-                    depth_line,
-                    "ZShapePointMove is outside the supported range",
-                ));
-            }
             ShpDepthMode::Building(alignment)
         }
         _ => {
@@ -138,14 +112,34 @@ pub(super) fn compile(
             ));
         }
     };
-    let depth_mode = if fields
-        .get("Role")
-        .is_some_and(|(_, value)| value == "ReplaceBody")
-    {
-        primary.expect("replacement is a layer").depth_mode
-    } else {
-        depth_mode
-    };
+    let replacement = primary.filter(|_| {
+        fields
+            .get("Role")
+            .is_some_and(|(_, role)| role == "ReplaceBody")
+    });
+    let mut depth_mode = replacement.map_or(depth_mode, |body| body.depth_mode);
+    if let Some((at, value)) = fields.remove("ZShapePointMove") {
+        if let ShpDepthMode::Building(ref mut alignment) = depth_mode
+            && (!is_layer || replacement.is_some())
+        {
+            alignment.point_move = array(source, section, at, "ZShapePointMove", &value)?;
+            if alignment.point_move.iter().any(|v| v.unsigned_abs() > 8192) {
+                return Err(error(
+                    source,
+                    section,
+                    at,
+                    "ZShapePointMove is outside the supported range",
+                ));
+            }
+        } else {
+            return Err(error(
+                source,
+                section,
+                at,
+                "ZShapePointMove requires a Building primary or its ReplaceBody layer",
+            ));
+        }
+    }
     let body_half = match fields.remove("BodyHalf") {
         None => !is_layer && matches!(depth_mode, ShpDepthMode::Building(_)),
         Some((_, value)) if value == "yes" && !vxl && !is_layer => true,
@@ -161,13 +155,6 @@ pub(super) fn compile(
     };
     let depth_bias =
         crate::visuals::config::building::depth_bias(fields, source, section, primary)?;
-    let depth_bias = if fields
-        .get("Role")
-        .is_some_and(|(_, value)| value == "ReplaceBody")
-    {
-        primary.expect("replacement is a layer").depth_bias
-    } else {
-        depth_bias
-    };
+    let depth_bias = replacement.map_or(depth_bias, |body| body.depth_bias);
     Ok((depth_mode, body_half, depth_bias))
 }

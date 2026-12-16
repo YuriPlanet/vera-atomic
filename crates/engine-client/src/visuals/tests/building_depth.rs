@@ -101,6 +101,46 @@ fn building_zshape_aligns_footprint_and_layers_and_changes_pick_per_pixel() {
 }
 
 #[test]
+fn building_zshape_replacement_can_reset_the_mask_without_moving_the_sprite() {
+    let (_, source, _) = fixture();
+    let compiled = compile_ini("r", "[Entity:B]\nFootprint=Rect(2,1)").unwrap();
+    let body = "Kind=SHP\nImage=body.shp\nPalette=unit.pal\n";
+    let compile = |role: &str, offset: &str| {
+        let text = format!(
+            "[Visual:B]\n{body}DepthMode=Building\nZShapePointMove=-168,-425\n\
+             [Layer:B:Alternate]\n{body}{role}\nZShapePointMove={offset}\n\
+             [Layer:B:Damage]\n{body}Role=ReplaceBody\nPriority=1\n"
+        );
+        VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols)
+    };
+    let invalid =
+        format!("[Visual:B]\n{body}DepthMode=Building\nRole=ReplaceBody\nZShapePointMove=0,0");
+    assert!(VisualConfig::compile("v", &invalid, &compiled.rules, &compiled.symbols).is_err());
+    assert!(compile("DepthMode=Building", "0,0").is_err());
+    assert!(compile("Role=ReplaceBody", "0,-8193").is_err());
+    let config = compile("Role=ReplaceBody", "0,0").unwrap();
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let b = entity(compiled.symbols.template("B").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let primary = assets.resolve_frame(&config, &b, pose).unwrap().frame;
+    assert_eq!(primary.depth(), [34.0, 1.0, 2.0, 2.0]);
+    assert_eq!(config.layers(b.template_id).len(), 2);
+    for (i, layer) in config.layers(b.template_id).iter().enumerate() {
+        let image = assets.resolve_layer(&config, &b, i, pose).unwrap().frame;
+        assert_eq!(image.rgba(), primary.rgba());
+        assert_eq!(
+            (image.offset_x, image.offset_y),
+            (primary.offset_x, primary.offset_y)
+        );
+        if layer.name == "Alternate" {
+            assert_eq!(image.depth(), [2.0; 4]);
+        } else {
+            assert_eq!(image.depth(), primary.depth());
+        }
+    }
+}
+
+#[test]
 fn building_zshape_checks_pixel_budget_and_payload_before_decoding() {
     let (config, mut source, _) = fixture();
     let limits = AssetLimits {

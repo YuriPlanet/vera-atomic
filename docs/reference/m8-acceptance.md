@@ -208,6 +208,12 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 - [实战包](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)为两座空指部补齐 `ZShapePointMove=60,30`。只改这一项，原测试中 0 号位从 188 提高到 307 像素。温带素材按两种机场、完好与半血、两种机型、四个机位和 32 个朝向检查，机场写入深度最多领先机身 10 行。两种战机以 `DepthBias=11` 留一行余量。这是 Atomic 的机身深度校准值，作用于机型全部姿态。坐标、投影、影子、天空分层和通用建筑公式保持不变。
 - [四机坪离屏测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_world/pads.rs)在《The Alamo》的地形上构造四机停放画面。保留同一组飞机和地形，仅移除机场作为参照，逐像素验证机身颜色和拾取。完好 `GAAIRC` 四个机位分别保留 532、666、581、803 个像素，半血 `AMRADR` 对调机型并取第 28 个朝向（从 0 计）后分别保留 751、587、809、595 个像素。两组均与参照完全一致，0 号位都达到同机型 2 号位的 90% 以上。机翼互相遮挡仍会造成机位间数量不同。六战区验证配置，真人起降复测待验。
 
+### 建筑深度图偏移复查
+
+- YR 1.001 原始 `artmd.ini` 与 VERA `2b49b6823` 的同名文件 SHA-256 一致。[注册表核对脚本](../../scripts/check-yr-roster.py)按 `rulesmd.ini` 的 `Image` 查 ART，覆盖实战包 44 个建筑主视觉（含可选和地图模板）。其中三方战车厂、三方矿厂均为 `30,15`，两座空指部与盟军维修厂 `GADEPT` 为 `60,30`，苏联维修厂 `NADEPT` 为 `65,35`。其余 34 项为零。此次补齐两座维修厂。原版 `NATBNK` 的条目已注释，`CASANF09` 和借用 `GADEPT` 美术的 `YADEPT` 没有实战建筑模板。
+- 只读核对 ART 词典和 VERA 的 `src/rules/art_data.rs`、`src/app/presentation/instances/{shp,building_sale_draw_tests}.rs` 与 `src/render/native_z.rs`。正常和受损主体使用 ART 偏移，建造与变卖期间归零。[YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)在建造和部署预设显式复位，保持原有图像位置、地基及深度种子。
+- [合成用例](../../crates/engine-client/src/visuals/tests/building_depth.rs)验证同图替换时只改变深度采样，受损层仍继承主体。[六战区配置检查](../../crates/engine-client/src/visuals/tests/discovery.rs)覆盖主体、建造和附着层。[六战区正版素材回归](../../crates/engine-client/src/visuals/tests/discovery/retail.rs)已通过，检查建筑主体不沉入地表，解析建造与受损图层的实际帧。另通过 GPU 深度与拾取、兵营出厂、变卖、悬崖遮挡和四机同停定向回归。真人遮挡复测待验。
+
 <a id="m8-vxl-gpu"></a>
 
 ## M8 复验 · 动态 VXL 与阴影缓存

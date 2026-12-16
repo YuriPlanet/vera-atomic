@@ -94,11 +94,10 @@ impl BuildingDepth {
         let [x, y] = alignment.far_cell;
         let far_corner = [(x - y) * HALF_WIDTH as i32, (x + y) * HALF_HEIGHT as i32];
         let center = [i32::from(body.width / 2), i32::from(body.height / 2)];
+        // Keep the common origin unshifted. A replacement body may select
+        // its own mask alignment while sharing the original footprint and seed.
         let origin = std::array::from_fn(|axis| {
-            center[axis] - anchor[axis] + far_corner[axis]
-                - DRAW_POINT[axis]
-                - alignment.point_move[axis]
-                - shape.offset[axis]
+            center[axis] - anchor[axis] + far_corner[axis] - DRAW_POINT[axis] - shape.offset[axis]
         });
         // The first nonempty body frame fixes the seed across animation layouts
         // and independently cropped attachments.
@@ -107,6 +106,12 @@ impl BuildingDepth {
             origin,
             seed: bottom - anchor[1] + 1,
         })
+    }
+
+    pub(super) fn shifted(mut self, [x, y]: [i32; 2]) -> Self {
+        self.origin[0] -= x;
+        self.origin[1] -= y;
+        self
     }
 
     pub(super) fn at(self, shape: &DepthShape, x: i32, y: i32) -> f32 {

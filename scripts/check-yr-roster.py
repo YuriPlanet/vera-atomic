@@ -155,6 +155,32 @@ def check_training(definitions, rows, rules):
     return products
 
 
+def check_building_offsets(rules, art):
+    """Audit primary declarations. The client tests also verify expanded layer inheritance."""
+    buildings = set(rules["BuildingTypes"].values())
+    root = PACK / "visuals.ini"
+    files = [root, *(PACK / name for name in read(root)["#include"].values())]
+    checked = shifted = 0
+    for path in files:
+        for section, fields in read(path).items():
+            kind, _, names = section.partition(":")
+            if kind not in ("Visual", "OptionalVisual"):
+                continue
+            for template in names.split(","):
+                name = template.strip().removeprefix("Map")
+                if name not in buildings:
+                    continue
+                image = rules[name].get("image", name)
+                expected = art[image].get("zshapepointmove", "0,0")
+                actual = fields.get("zshapepointmove", "0,0")
+                if tuple(map(int, actual.split(","))) != tuple(map(int, expected.split(","))):
+                    raise SystemExit(f"{path.name} [{section}] ZShapePointMove={actual}, "
+                                     f"expected {expected} from ART [{image}]")
+                checked += 1
+                shifted += expected != "0,0"
+    print(f"Matched building ZShapePointMove: {checked} ({shifted} shifted)")
+
+
 def inventory(rows, rules):
     """Report declarations only. Admission and successful production require runtime tests."""
     definitions = {}
@@ -251,6 +277,7 @@ def main():
         raise SystemExit("Auxiliary references differ. Compare --print-forms with " + other.name)
     print(f"Related forms: {len(forms) - 1}")
     check_reference_links(rows, rules, art, read(args.reference / "soundmd.ini"))
+    check_building_offsets(rules, art)
     inventory(rows, rules)
 
 

@@ -34,7 +34,13 @@ impl VisualAssets {
                 let offset_y = i32::from(frame.frame_y as i16) - def.anchor[1];
                 let width = usize::from(frame.frame_width);
                 let bottom = offset_y as f32 + f32::from(frame.frame_height) - 1.0;
-                let building_depth = material.building_depth.zip(self.building_shape.as_ref());
+                let building_depth = match def.depth_mode {
+                    ShpDepthMode::Building(alignment) => material
+                        .building_depth
+                        .map(|depth| depth.shifted(alignment.point_move))
+                        .zip(self.building_shape.as_ref()),
+                    _ => None,
+                };
                 let depth = rgba
                     .as_chunks::<4>()
                     .0

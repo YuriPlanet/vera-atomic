@@ -174,15 +174,55 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             (style.names.len(), style.line_ticks, style.limit),
             (SKIRMISH_UNITS_AND_BUILDINGS.len() - 2, 25, 6)
         );
-        for name in ["GAAIRC", "AMRADR"] {
-            let id = compiled.symbols.template(name).unwrap();
-            let crate::visuals::config::ShpDepthMode::Building(shape) =
-                config.definition(id.0).unwrap().depth_mode
-            else {
-                panic!("{theater} {name} has no building depth");
+        // YR 1.001 ART. AMRADR shares GAAIRC, while the two depots differ.
+        use crate::visuals::config::ShpDepthMode::Building;
+        let mut offsets = BTreeMap::from([
+            ("GAWEAP", [30, 15]),
+            ("NAWEAP", [30, 15]),
+            ("YAWEAP", [30, 15]),
+            ("GAREFN", [30, 15]),
+            ("NAREFN", [30, 15]),
+            ("YAREFN", [30, 15]),
+            ("GAAIRC", [60, 30]),
+            ("AMRADR", [60, 30]),
+            ("GADEPT", [60, 30]),
+            ("NADEPT", [65, 35]),
+        ]);
+        for def in config.defs.iter().flatten() {
+            let Building(shape) = def.depth_mode else {
+                continue;
             };
-            assert_eq!(shape.point_move, [60, 30], "{theater} {name}");
+            let name = def.template_name.as_str();
+            let expected = offsets.remove(name).unwrap_or_default();
+            assert_eq!(shape.point_move, expected, "{theater} {name}");
+            let layers = config.layers(def.template_id);
+            if expected != [0, 0] {
+                assert!(
+                    layers.iter().any(|l| l.name == "BuildUp"),
+                    "{theater} {name}"
+                );
+            }
+            for layer in layers {
+                let expected = if layer.name == "BuildUp" {
+                    [0, 0]
+                } else {
+                    expected
+                };
+                if let Building(depth) = layer.visual.depth_mode {
+                    assert_eq!(
+                        depth.point_move, expected,
+                        "{theater} {name} {}",
+                        layer.name
+                    );
+                } else {
+                    assert!(!matches!(layer.name.as_str(), "BuildUp" | "DamagedBody"));
+                }
+            }
         }
+        assert!(
+            offsets.is_empty(),
+            "{theater} missing building depth: {offsets:?}"
+        );
         for name in ["ORCA", "BEAG"] {
             let id = compiled.symbols.template(name).unwrap();
             let visual = config.definition(id.0).unwrap();
