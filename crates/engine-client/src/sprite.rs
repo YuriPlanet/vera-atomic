@@ -50,6 +50,7 @@ pub struct SpriteFrame {
     sort_adjust: i32,
     pub(crate) facing_order: i8,
     vertical_depth: bool,
+    pub(crate) depth_only: bool,
     writes_depth: bool,
     /// Keep semantic palette colours independent of world and owner tint.
     pub(crate) unlit: bool,
@@ -87,6 +88,7 @@ impl SpriteFrame {
             sort_adjust: 0,
             facing_order: 0,
             vertical_depth: false,
+            depth_only: false,
             writes_depth: true,
             unlit: false,
             width,

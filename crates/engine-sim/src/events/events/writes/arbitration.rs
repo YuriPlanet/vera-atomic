@@ -45,12 +45,12 @@ impl Sim {
                 unreachable!("surface-only writes");
             };
             if enabled != self.surface_passability.span_enabled(id) {
-                let span = &self.rules.surface_spans[id.0 as usize];
-                let width = (i64::from(span.to.0) - i64::from(span.from.0) + 1) as usize;
-                let height = (i64::from(span.to.1) - i64::from(span.from.1) + 1) as usize;
-                // Charge node updates and the link scan before allocating or committing.
+                let span = self.surface_passability.section(id);
+                let width = (i64::from(span.last.x) - i64::from(span.first.x) + 1) as usize;
+                let height = (i64::from(span.last.y) - i64::from(span.first.y) + 1) as usize;
+                // Charge node updates and incident endpoints before allocating or committing.
                 budget.spend_topology(
-                    width * height + self.rules.surface_links.len() * 2,
+                    width * height + self.surface_passability.neighbors(id).len(),
                     origin.rule,
                 )?;
             }

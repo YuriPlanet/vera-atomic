@@ -234,18 +234,19 @@ impl Sim {
                 children.children.insert(i, entity);
             }
         }
-        if state.parent.is_none() && !state.blueprint {
+        if !self.in_transit(entity) && state.parent.is_none() && !state.blueprint {
             self.entities.topology.remove(entity.slot);
         } else {
             self.entities.topology.insert(entity.slot, state);
         }
     }
     pub(crate) fn is_spatial(&self, entity: SlotHandle) -> bool {
-        !self
-            .entities
-            .topology
-            .get(entity.slot)
-            .is_some_and(|state| matches!(state.parent, Some(Parent::Container(_))))
+        !self.in_transit(entity)
+            && !self
+                .entities
+                .topology
+                .get(entity.slot)
+                .is_some_and(|state| matches!(state.parent, Some(Parent::Container(_))))
     }
     pub(crate) fn topology_blueprint_pending(&self, entity: SlotHandle) -> bool {
         self.topology_state(entity).blueprint
@@ -261,6 +262,9 @@ impl Sim {
         }
     }
     pub(crate) fn can_move_topology(&self, entity: SlotHandle) -> bool {
+        if self.in_transit(entity) {
+            return false;
+        }
         let state = self.topology_state(entity);
         state.parent.is_none()
             && !state.blueprint

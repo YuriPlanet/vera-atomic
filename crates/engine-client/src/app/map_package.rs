@@ -74,10 +74,20 @@ impl Layers {
     }
 }
 
+/// Offline terrain-to-portal mapping. Offsets are in map cells.
+#[derive(Clone, Debug)]
+pub struct PortalMapping {
+    pub cover: String,
+    pub subtile: u8,
+    pub inward: [i32; 2],
+    pub max_approach: u8,
+}
+
 /// Read only pack mappings. Do not resolve country, house or template IDs here.
 pub struct Mapping {
     pub fingerprint: String,
     pub projection: ProjectionOptions,
+    pub portals: BTreeMap<String, PortalMapping>,
     pub structures: BTreeMap<String, String>,
     pub terrain: BTreeMap<String, String>,
     pub resources: BTreeSet<String>,
@@ -87,6 +97,7 @@ pub fn mapping(dir: Option<&Path>) -> io::Result<Mapping> {
     let mut m = Mapping {
         fingerprint: String::new(),
         projection: Default::default(),
+        portals: BTreeMap::new(),
         structures: BTreeMap::new(),
         terrain: BTreeMap::new(),
         resources: BTreeSet::new(),
@@ -101,6 +112,7 @@ pub fn mapping(dir: Option<&Path>) -> io::Result<Mapping> {
             m.projection = config.projection();
             // A playable anchor can have a footprint that extends into the map border.
             m.projection.retain_outside_playable = true;
+            m.portals = config.portals;
             m.structures = config.structures;
             m.terrain = config.trees;
             m.resources = config

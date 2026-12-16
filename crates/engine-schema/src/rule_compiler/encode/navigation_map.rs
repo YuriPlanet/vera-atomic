@@ -25,7 +25,8 @@ impl Encode for super::super::SurfaceSpanDef {
 record!(super::super::SurfaceLinkDef {
     from,
     to,
-    entry_mask
+    entry_mask,
+    transit_ticks
 });
 plain_enum!(super::super::BlockedGoal { super::super::BlockedGoal::Adjacent => 0, super::super::BlockedGoal::Fail => 1 });
 plain_enum!(super::super::UnreachableGoal { super::super::UnreachableGoal::Stop => 0, super::super::UnreachableGoal::Project => 1 });

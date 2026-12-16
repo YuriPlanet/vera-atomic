@@ -71,6 +71,7 @@ mod sandbox_capture;
 #[cfg(test)]
 mod scale_capture;
 mod scene_update;
+mod shade;
 mod shadow;
 #[cfg(test)]
 mod skirmish_tests;
@@ -106,7 +107,7 @@ pub struct SceneVisuals {
     bounds: Option<CellBounds>,
     markers: markers::MarkerFrames,
     map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
-    map_overlay_cache: Option<Vec<SpriteInstance>>,
+    map_overlay_cache: Option<Vec<map_overlays::Cached>>,
     pub sprites: SpriteScene,
     pub hidden_entities: BTreeSet<Handle>,
     pub authored_sprites: usize,

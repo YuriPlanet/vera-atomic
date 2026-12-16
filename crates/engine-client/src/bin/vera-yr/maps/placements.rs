@@ -21,7 +21,7 @@ pub(super) fn collect(
     for s in sections {
         if !matches!(
             s.name.as_str(),
-            "Terrain" | "Structures" | "Resources" | "Overlays"
+            "Terrain" | "Structures" | "Resources" | "Overlays" | "Decorations"
         ) {
             rest.push(s);
             continue;
@@ -86,6 +86,22 @@ pub(super) fn collect(
                         wall,
                         crate_type,
                         entity_selected: Some(if wall { Wall } else { Crate }),
+                    });
+                }
+                "Decorations"
+                    if !id.is_empty()
+                        && id.len() <= 64
+                        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+                {
+                    map.objects.overlays.push(OverlayRecord {
+                        cell,
+                        id: 255,
+                        name: Some(name.into()),
+                        data: Some(data.unwrap_or("0").parse()?),
+                        wall: false,
+                        tiberium: false,
+                        crate_type: false,
+                        entity_selected: None,
                     });
                 }
                 "Resources" if mapping.resources.contains(&id) => {

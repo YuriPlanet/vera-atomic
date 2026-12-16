@@ -396,7 +396,7 @@ fn neighbors(c: C) -> [C; 4] {
         y: c.y + dy,
     })
 }
-fn refresh_edges(map: &mut StaticMap, changed: &BTreeSet<C>) -> Result<()> {
+pub(super) fn refresh_edges(map: &mut StaticMap, changed: &BTreeSet<C>) -> Result<()> {
     for &c in changed {
         let mut cell = map.cell(c).unwrap();
         for (bit, n) in neighbors(c).into_iter().cycle().skip(1).take(4).enumerate() {

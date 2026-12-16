@@ -77,6 +77,7 @@ fn directed_links_are_conservative_and_budget_exhaustion_is_unknown() {
         from: node(0, 0),
         to: node(1, 31),
         entry_mask: 1,
+        transit_ticks: 0,
     }]);
     let profile = SearchProfile {
         surfaces: 1,

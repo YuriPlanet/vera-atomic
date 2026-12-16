@@ -174,6 +174,7 @@ pub(super) fn assemble(
                     from: node(link.from),
                     to: node(link.to),
                     entry_mask: link.entry_mask,
+                    transit_ticks: link.transit_ticks,
                 },
             )
         })
@@ -366,6 +367,7 @@ mod tests {
                         cell: CellCoord { x: 1, y: 0 },
                     },
                     entry_mask: u8::MAX,
+                    transit_ticks: 0,
                 }],
             )
             .unwrap();

@@ -118,7 +118,17 @@ pub(super) fn compile(
         anchor,
         center_anchor: false,
         depth_mode,
-        writes_depth: depth_mode != ShpDepthMode::Ground,
+        depth_only: false,
+        writes_depth: match fields
+            .remove("WriteDepth")
+            .as_ref()
+            .map(|(_, v)| v.as_str())
+        {
+            Some("yes") => true,
+            Some("no") => false,
+            None => depth_mode != ShpDepthMode::Ground,
+            _ => return Err(error(source, section, line, "WriteDepth must be yes or no")),
+        },
         air_bands: None,
         slope_depth_bias: 0,
         cliff_depth_bias: 0,

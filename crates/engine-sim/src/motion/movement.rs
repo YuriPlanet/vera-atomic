@@ -36,6 +36,7 @@ mod subcell_motion;
 #[cfg(test)]
 mod subcell_tests;
 mod surface_motion;
+pub(crate) use surface_motion::Crossing;
 #[cfg(test)]
 mod travel_facing_tests;
 mod yielding;

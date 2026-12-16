@@ -358,6 +358,7 @@ impl RetailPlan {
                         ))
                     })?,
                 ),
+                RetailSpawnKind::Structure(256) if max.is_none() => None,
                 RetailSpawnKind::Structure(fraction) => {
                     if !(1..=256).contains(&fraction) {
                         return Err(io::Error::other("structure health must be 1..=256"));

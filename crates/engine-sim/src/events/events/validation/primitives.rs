@@ -111,7 +111,9 @@ fn condition_supported_with_target(
         Condition::Always | Condition::Chance { .. } => true,
         Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
         Condition::OwnerHasEntityWithTag(_) => true,
-        Condition::NavigationIdle(actor) | Condition::EntityAlive(actor) => actor_ok(actor),
+        Condition::LinkedSurface(actor, _)
+        | Condition::NavigationIdle(actor)
+        | Condition::EntityAlive(actor) => actor_ok(actor),
         Condition::HasStatus(actor, status) => {
             actor_ok(actor) && rules.statuses.get(status.0 as usize).is_some()
         }
@@ -398,6 +400,7 @@ pub(in crate::events_domain::events) fn effect_supported(
                             }))
                 })
         }
+        Effect::SetLinkedSurface(actor, ..) => bound_entity(actor),
         Effect::SetSurfaceSpan(id, _, _) => {
             context.has_map && rules.surface_spans.get(id.0 as usize).is_some()
         }

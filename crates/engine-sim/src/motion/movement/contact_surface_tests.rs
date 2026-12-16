@@ -147,6 +147,7 @@ fn occupied_link_target_rechecks_heading_before_dispatch() {
                 from: origin,
                 to: destination,
                 entry_mask: 1,
+                transit_ticks: 0,
             }],
         )
         .unwrap();

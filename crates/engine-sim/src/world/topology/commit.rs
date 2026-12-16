@@ -254,7 +254,7 @@ impl Sim {
     pub(super) fn has_children(&self, host: SlotHandle) -> bool {
         !self.container_children(host).is_empty() || !self.attachment_children(host).is_empty()
     }
-    pub(super) fn remove_spatial_membership(&mut self, entity: SlotHandle) {
+    pub(crate) fn remove_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
         let i = entity.slot as usize;
         self.fog_sight(
@@ -269,7 +269,7 @@ impl Sim {
             spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some()),
         );
     }
-    pub(super) fn insert_spatial_membership(&mut self, entity: SlotHandle) {
+    pub(crate) fn insert_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
         let i = entity.slot as usize;
         self.fog_sight(

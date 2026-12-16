@@ -306,6 +306,7 @@ impl Sim {
                 spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some());
             self.spatial.remove(entity, pose.position, membership);
         }
+        self.surface_passability.crossings.remove(entity.slot);
         self.spatial.clear_tags(entity);
         self.weapons.despawn(entity);
         self.timers.remove_entity(entity);

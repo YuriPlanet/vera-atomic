@@ -174,6 +174,14 @@ To=83,54,0
 
 - **`[SurfaceSpan:名称]`**：`SurfaceId` 取 `1..65535`（`0` 保留给基础地形），每轴跨度 `1..512`。同格不同表面独立维护占用、租赁与接触。
 - **`[SurfaceLink:名称]`**：声明有向连接 `X,Y,SurfaceId`。双向桥端写两条反向 `SurfaceLink`；`EntryDirections` 默认 `Any`，可限定 `E,S,W,N,SE,SW,NW,NE`（`E`=+X，`S`=+Y）——用于限制隧道入向或特定斜坡接入。
+
+**定时通行**。规则 `SurfaceLink.TransitTicks` 缺省为 0，相邻正交通行边连续步进。非零时先取得出口租约，再离开普通空间，计时结束恢复。入口或出口无效时不入洞。在途移动或停止指令留到出洞处理，销毁释放预约。纯 INI 回归见 [surface_link_motion.rs](../../crates/engine-sim/tests/topology_and_objects/surface_link_motion.rs)。
+
+[实战包示例](../../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)使用 `[Deck:名称]` 从 `From` 到 `To` 沿递增正交轴生成桥面。设 `Height`、奇数宽度 `Width`（1、3、5）、`Image` 与竖线分隔的 `Controls`。一条 `[Passage:名称]` 只表达一个方向，`Entry` 限制入向，`Ticks` 为正逻辑帧数。洞顶后退一格的入口或出口可用 `FromInset`、`ToInset` 指定相邻的高地坐标，往返两条连接共用高地下的通行格。计时只包括隐藏段。
+
+旧地图转换时，[实战包](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini)用 `[RetailPortal:地块文件名主干]` 声明洞口。`Cover` 引用地图覆盖图层，`Subtile` 是挂接子格，`Inward` 取 `+X`、`-X`、`+Y` 或 `-Y`。`MaxApproach` 限制洞口记录后允许继续步进的同高道路格数，紧接山壁时填 0。只在范围内找到更高地形时才延长明路，每一格从隐藏段扣除对应通行时间。
+
+桥段的非排他静态锚点可以落在已关联分段的不可通行中心。这不会改变底层通行性或给普通单位开放落位。
 - **断桥与修桥**：在事件内调用 `Eff_SetSurfaceSpan(NorthBridge, false, Destroy|Reject)` 或 `true`：
   - `Reject`：桥面上仍有占用实体时拒绝整桶写入；
   - `Destroy`：按统一销毁事务清理桥面残留单位与租赁；

@@ -3,6 +3,7 @@
 
 //! Offline-only legacy input adapter. stdout in pipe mode is a binary stream.
 mod audit;
+mod crossings;
 mod paint;
 mod placements;
 mod tiles;
@@ -86,6 +87,7 @@ impl Converter {
             let catalog = paint::registry(&layers.registry)?;
             let (mut map, layer, default) =
                 paint::native(std::str::from_utf8(bytes)?, &mut parts, &catalog)?;
+            let (layer, crossings) = crossings::native(layer)?;
             let layer = placements::collect(&mut map, layer, &self.mapping)?;
             paint::apply(
                 &mut map,
@@ -96,7 +98,9 @@ impl Converter {
                 &reads,
                 &mut receipt,
             )?;
-            (map, audit::Report::default())
+            let mut report = audit::Report::default();
+            crossings.install(&mut map, &mut report, &mut receipt)?;
+            (map, report)
         } else {
             let mut original = None;
             let mut loaded = project_for_conversion(
@@ -137,7 +141,7 @@ impl Converter {
                     &mut receipt,
                 )?;
             }
-            let report = audit::report(
+            let mut report = audit::report(
                 bytes,
                 original.unwrap(),
                 &loaded,
@@ -146,6 +150,26 @@ impl Converter {
                 &mut receipt,
                 out.is_some(),
             )?;
+            let mut routes = std::mem::take(&mut report.routes);
+            routes.project(&mut loaded, &self.mapping)?;
+            if self.mapping.structures.contains_key("cabhut") {
+                // A preplaced single-cell control may stand on a cliff. Keep
+                // the substrate blocked even if the controller is removed.
+                let anchors: Vec<_> = loaded
+                    .objects
+                    .structures
+                    .iter()
+                    .filter(|s| s.type_id.eq_ignore_ascii_case("CABHUT"))
+                    .map(|s| s.cell)
+                    .filter(|&at| {
+                        loaded.map.cell(at).is_some_and(|t| t.blocked)
+                            && loaded.map.is_playable(at) == Some(true)
+                            && !loaded.map.fixture_anchor(at)
+                    })
+                    .collect();
+                loaded.map = std::mem::take(&mut loaded.map).with_fixture_anchors(&anchors)?;
+            }
+            routes.install(&mut loaded, &mut report, &mut receipt)?;
             (loaded, report)
         };
         if out.is_some() {

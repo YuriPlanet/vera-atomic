@@ -9,7 +9,7 @@ use std::fmt;
 mod ramp;
 mod topology;
 pub use ramp::{RampSample, matching_edge, sample_ramp};
-pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode};
+pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode, SurfaceSection};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CellCoord {

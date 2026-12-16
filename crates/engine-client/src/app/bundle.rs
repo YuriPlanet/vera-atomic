@@ -64,6 +64,18 @@ pub(crate) fn encode_map(map: &StaticMap) -> io::Result<Vec<u8>> {
     put_u32(&mut out, cells.len())?;
     put_u32(&mut out, surfaces.len())?;
     put_u32(&mut out, links.len())?;
+    put_u32(&mut out, map.sections().len())?;
+    put_u32(&mut out, map.controls().len())?;
+    for section in map.sections() {
+        out.extend_from_slice(&section.surface.0.to_le_bytes());
+        put_coord(&mut out, section.first);
+        put_coord(&mut out, section.last);
+        out.push(u8::from(section.enabled));
+    }
+    for (cell, surface) in map.controls() {
+        put_coord(&mut out, *cell);
+        out.extend_from_slice(&surface.0.to_le_bytes());
+    }
     for (coord, terrain) in cells {
         put_coord(&mut out, coord);
         put_terrain(&mut out, terrain);
@@ -81,6 +93,7 @@ pub(crate) fn encode_map(map: &StaticMap) -> io::Result<Vec<u8>> {
         put_node(&mut out, link.from);
         put_node(&mut out, link.to);
         out.push(link.entry_mask);
+        out.extend_from_slice(&link.transit_ticks.to_le_bytes());
     }
     if out.len() > LIMIT {
         return Err(invalid("map snapshot exceeds size limit"));
@@ -147,16 +160,39 @@ pub(crate) fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
     let count = u32_value(&mut r)? as usize;
     let surface_count = u32_value(&mut r)? as usize;
     let link_count = u32_value(&mut r)? as usize;
+    let section_count = u32_value(&mut r)? as usize;
+    let control_count = u32_value(&mut r)? as usize;
     let expected = count
         .checked_mul(15)
+        .and_then(|n| n.checked_add(section_count.checked_mul(19)?))
+        .and_then(|n| n.checked_add(control_count.checked_mul(10)?))
         .and_then(|n| n.checked_add(surface_count.checked_mul(16)?))
-        .and_then(|n| n.checked_add(link_count.checked_mul(21)?))
+        .and_then(|n| n.checked_add(link_count.checked_mul(23)?))
         .ok_or_else(|| invalid("map snapshot size overflow"))?;
     if expected != bytes.len().saturating_sub(r.position() as usize)
         || count > 512 * 512
         || surface_count > 512 * 512
+        || section_count > surface_count
+        || control_count > count
     {
         return Err(invalid("invalid map snapshot length or count"));
+    }
+    let mut sections = Vec::with_capacity(section_count);
+    for _ in 0..section_count {
+        sections.push(engine_map::SurfaceSection {
+            surface: SurfaceId(u16_value(&mut r)?),
+            first: coord(&mut r)?,
+            last: coord(&mut r)?,
+            enabled: match u8_value(&mut r)? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid("invalid section state")),
+            },
+        });
+    }
+    let mut controls = Vec::with_capacity(control_count);
+    for _ in 0..control_count {
+        controls.push((coord(&mut r)?, SurfaceId(u16_value(&mut r)?)));
     }
     let mut cells = Vec::with_capacity(count);
     let mut clipped = Vec::new();
@@ -189,6 +225,7 @@ pub(crate) fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
             from: node(&mut r)?,
             to: node(&mut r)?,
             entry_mask: u8_value(&mut r)?,
+            transit_ticks: u16_value(&mut r)?,
         });
     }
     let map = if retained {
@@ -202,6 +239,8 @@ pub(crate) fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
         .with_fixture_anchors(&fixtures)
         .map_err(io::Error::other)?
         .with_topology(surfaces, links)
+        .map_err(io::Error::other)?
+        .with_sections(sections, controls)
         .map_err(io::Error::other)?;
     if map.fingerprint() != fingerprint {
         return Err(invalid("map snapshot fingerprint mismatch"));
@@ -278,6 +317,7 @@ mod tests {
                 from: extra,
                 to: ground,
                 entry_mask: 255,
+                transit_ticks: 12,
             }],
         )
         .unwrap()

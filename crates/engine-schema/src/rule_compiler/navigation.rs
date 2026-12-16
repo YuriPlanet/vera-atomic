@@ -33,6 +33,8 @@ pub struct SurfaceLinkDef {
     pub to: SurfacePoint,
     /// Entry headings in order E, S, W, N, SE, SW, NW, NE.
     pub entry_mask: u8,
+    /// Logical ticks out of world space while holding the exit lease.
+    pub transit_ticks: u16,
 }
 
 #[derive(PartialEq)]
@@ -169,5 +171,6 @@ pub(super) fn link(reader: &mut Reader<'_>) -> SurfaceLinkDef {
         from,
         to,
         entry_mask,
+        transit_ticks: reader.optional("TransitTicks").unwrap_or(0),
     }
 }

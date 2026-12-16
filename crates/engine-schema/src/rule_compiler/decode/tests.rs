@@ -49,8 +49,8 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
             bytes[1] = 39;
         }
     });
-    check_variants::<ConditionOp>(12, |_, _| {});
-    check_variants::<EffectOp>(52, |v, bytes| {
+    check_variants::<ConditionOp>(13, |_, _| {});
+    check_variants::<EffectOp>(53, |v, bytes| {
         if [22, 23, 24, 26, 66].contains(&v) {
             bytes[6] = 1;
         }

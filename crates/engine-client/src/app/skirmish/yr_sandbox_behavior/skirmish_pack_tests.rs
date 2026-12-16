@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod crossings;
 mod ecology;
 use super::*;
 use crate::sidebar::{TacticalAbility, TacticalTab};

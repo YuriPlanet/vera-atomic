@@ -2,7 +2,7 @@
 
 [路线图](../roadmap.md#m9-map) · [架构规格](../atomic-engine-spec.md) · [差异清单](vera-base-differences.md#sim-map-physics) · [验收流程](cncnet-and-testing.md#test-flow)
 
-**M9-1、M9-1b 和 M9-2 已接入转换、装配与本地回归，M9-3 至 M9-5 尚待实施。** 本文分列实测与目标，作者入口见[说明书](../manual/README.md)。
+**M9-1、M9-1b 和 M9-2 已接入转换、装配与本地回归，M9-3 已接入本地样图与转换回归，M9-4 和 M9-5 待实施。** 本文分列实测与目标，作者入口见[说明书](../manual/README.md)。
 
 玩家从 CnCNet 选图，进入一张能同时容纳雪山、温带河谷、沙漠和城市的地图。车队通过桥隧，断桥后提前改道，工程师修复后恢复通行。玩家在岸边建造船厂，用运输船将部队送往另一片陆地。Mod 作者用纯 INI 组合这些能力，也能只取其中一项。
 
@@ -47,7 +47,7 @@
 | --- | --- |
 | 注册与素材 | 78 种地形、250 种覆盖物，分别有 62、106 种出现在档案地图。素材表的 1 仅表示对应扩展名可读取，0 表示未命中。`template` 表示当前对象映射，资源层独立绑定 |
 | 地图内容 | 113,841 个地形对象、195,927 格覆盖物，154 张图含 15,228 格桥梁标识。显式 `[Tubes]` 为 0，单向和错误端点用合成测试验证 |
-| 可选内容 | 12,215 条建筑、1,238 条载具、1,022 条步兵、3 条飞机、1,885 条弹痕和 8,935 个路径点。未映射的单位、弹痕与脚本只报告，M9-1 当时把未映射地形作为静态阻挡，当前处理见 [M9-2](#m9-2)。桥隧拓扑与动态通行留 M9-3 |
+| 可选内容 | 12,215 条建筑、1,238 条载具、1,022 条步兵、3 条飞机、1,885 条弹痕和 8,935 个路径点。未映射的单位、弹痕与脚本只报告，M9-1 当时把未映射地形作为静态阻挡，当前处理见 [M9-2](#m9-2)。当前桥隧拓扑与动态通行见 [M9-3](#m9-3) |
 | 地块校验 | 注册表 `TilesInSet=o` 按零项继续读取。修正后新城区无需回退。两个温带条目 `1D555268`、`B00A1790` 各有一格 (77,161) 引用废弃的 `hyte01.tem`，使用 `ClearTile` 并保留高度。缺失有效必需素材仍失败 |
 | 开局探测 | 全部通过地块素材和场景往返。`skirmish-pack` 单人、默认起点、`UnitCount=0` 实际装配通过 265 条。以下 5 条保留失败诊断，整批检查返回非零。结果不代表多人生效或已验收画面 |
 
@@ -97,7 +97,7 @@
 
 ### M9-1b 本地验收
 
-[作者指南](../manual/02-entities-and-world.md#mixed-tiles)给出完整输入和运行方式。以[实战包样图](../../crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)为基础，只替换地块来源与外观生成全温带对照图。样图故意用直线分区，便于观察边界。桥头验证多格图形及深度，桥面的上下两层通行留 M9-3。
+[作者指南](../manual/02-entities-and-world.md#mixed-tiles)给出完整输入和运行方式。以[实战包样图](../../crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)为基础，只替换地块来源与外观生成全温带对照图。样图故意用直线分区，便于观察边界。桥头验证多格图形及深度，上下两层通行另见 [M9-3](#m9-3)。
 
 **核对依据**。只读核对 VERA `2b49b6823` 的 `src/map/theater.rs`、`src/map/lat.rs`、`src/map/resolved_terrain/build.rs`、`src/rules/terrain_asset_catalog.rs`、`src/render/entity_atlas_growth.rs` 与 `src/render/overlay_atlas.rs`。词典核对战区、美术、覆盖物及 `NoUseTileLandType`。对照 YR 1.001 `rulesmd.ini` 的地表通行、`artmd.ini` 的 NewTheater 和 `temperatmd.ini`、`snowmd.ini`、`urbanmd.ini`、`urbannmd.ini`、`desertmd.ini`、`lunarmd.ini`。六套表的 ClearTile、RampBase、WaterSet、ShorePieces 分别指向 0、9、21、12，雪地 SandTile=62，其他五套为 33。月球水面和岸线集合长度均为 0。VERA 以全图战区为缺省来源，具名跨集和区域外观为 Atomic 扩展。
 
@@ -161,7 +161,7 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 
 - Release 转换器重扫 270 条档案记录，**266 条通过单人开局预检，4 条明确拒绝**，批处理按设计返回非零。两份 `MP32MW` 的油井与矿柱占格冲突，`ARENA33FOREVER` 的油井与树占格冲突，`RETURNTOFORESTFIRES` 缺开局点。保留原图坐标，不自动删移。原 `XAMAZON01` 水边树已通过。
 - 素材索引保留可读标记，新增 `decoded` 列表示成功解码且至少一帧含非透明像素的扩展名。78 种地形登记中 63 种绑定实物，共 349 个战区文件。54 种覆盖六战区，`TREE29..36` 仅有新城区、沙漠及月球，`SPKR01` 仅有城区且官方图未用。其余 `BOXES01..09`、`ICE01..05`、`VEINTREE` 未找到原版图像，保留登记，不捏造外观或阻挡。通过预检的图覆盖 62 种地形及 236 个类型与战区组合，均有对应图像。
-- 实际出现的 106 种覆盖物包含 48 种资源、8 种墙、2 种预置箱、10 种岩石和 1 种残骸。另 37 种桥梁标识留 M9-3，包含未解码的 `LOBRDG27/28`。不将档案命中当作桥面可通行或完整美术验收。
+- 实际出现的 106 种覆盖物包含 48 种资源、8 种墙、2 种预置箱、10 种岩石和 1 种残骸。另 37 种桥梁标识按 M9-3 分类，包含未解码的 `LOBRDG27/28`。不将档案命中当作桥面可通行或完整美术验收。
 - [实战包回归](../../crates/engine-client/src/app/skirmish/yr_sandbox_behavior/skirmish_pack_tests/ecology.rs)验证矿车采空后复产、矿柱等待、不覆盖宝石、不可用邻格、毁障后进入原格、满额拒领和同帧竞争。[三路规则验证](../../crates/engine-client/tests/yr_core_equivalence.rs)以相同指令逐帧比较明文、挂载库、运行包，包括预置箱、围栏及矿柱。另验 The Alamo、Anytown 的墙帧和原生样图离屏渲染。
 - 使用 Release 命令行转换样图，并逐个注入六种非法输入。超出素材段数、超过四位、未映射对象、给箱子指定损伤段、陆箱落水、与资源重叠均被拒绝。
 - 本地通过工作区 CI、60 项 GPU、67 项正版素材和 1 项字体测试。Release 客户端、无头端和地图转换器构建通过。遭遇战包的规则指纹随模板变化，格式版本保持不变。两套 500 帧黄金录像逐帧验证通过，末帧仍为 `32265c7d0eba294e`、`a63fdb791edbee4e`，未重录。
@@ -178,6 +178,18 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 <a id="m9-3"></a>
 
 ## M9-3 · 高低桥、断修与隧道
+
+**本地验证范围**。用官方遭遇战图转换 270 张，266 张通过场景装配。既有四项拒绝仍是两张 MP32MW 的矿柱、ARENA33FOREVER 的树木占位冲突和 RETURNTOFORESTFIRES 起点不足。成功图中 149 张报告桥梁拓扑，含 6,862 个分段（329 段初始关闭）、7,368 条有向连接和 1,165 处控制位置。另有 8 处控制点未在邻近桥端匹配，报告警告。统计仅代表转换与装配，不证明每座桥均可从道路驶入。该批地图无显式 `[Tubes]`。
+
+- [实战包样图](../../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)使用原版温带两端桥头、跨层交会、双向隧道、两端洞顶和侧件。`retail_skirmish_crossings` 检查桥上逐帧位移、桥下独立占位、受影差异、进出洞明暗和通道隐藏总帧数。两次隐藏各 30 逻辑帧，前洞口内侧仍沿普通路径步进。车辆穿过洞口时由地形和洞顶逐像素遮挡。
+- `timed_crossing_reserves_exit_hides_and_obeys_new_order` 检查堵口、改令、在途空间隔离和销毁释放。[断修用例](../../crates/engine-client/src/app/skirmish/yr_sandbox_behavior/skirmish_pack_tests/crossings.rs)用实战包复验两轮断桥及修复。仅在地图提供关联时，`Cond_LinkedSurface` 和 `Eff_SetLinkedSurface` 才能按位置解析到受控分段，复用表面开闭事务。关闭 `BridgeDestroy` 后不再放置可受损的桥段控制实体。
+- 另用本地新城市参考图 `sov06lmd.map`（SHA-256 前缀 `0304575995fe`，与档案同名图分开）和实战包执行双向入洞、高低桥通行与岸波离屏检查，未运行任务脚本。启用桥梁破坏时 37 段均有非排他受击实体，含初始关闭的 6 段。底层不可通行的 8 处也能建立关联，不放宽单位通行。桥身按覆盖物中心定位，高桥相对地面抬升四级并保留一像素接缝余量。新城市洞顶只用跨战区轮廓写深度，保留原 TMP 色彩。洞顶绑定与入口方向来自实战包 `RetailPortal`。背向洞口的地块只保留一列，通道端点到山壁之间有两格可见路面。转换时先沿连续路面找到山壁，车辆走到遮蔽段后才隐藏。这段双向通道各隐藏 40 逻辑帧。用同一空路面做像素差分，背面入洞检查第 40–49 帧逐帧减少，出洞检查第 111–119 帧逐帧增加，正面外墙检查第 51–61 帧不受车影污染。
+- 核对 `src/sim/world/object_turn.rs`、`src/map/resolved_terrain.rs` 与 `src/app/presentation/instances/units.rs` 的格坡度与姿态。这段低桥及其两端采样为高度 2、坡度 0，桥头画面起伏不派生额外车身倾角。
+- 实战包 `[CastShadows]` 的 `UnitDarkening` 控制地面单位受阴影影响的强度，`EntranceDarkening` 控制出入口暗化，按百分比取最强贡献。静态 SHP 共用世界像素采样基准，VXL 投影保留滤波。直连洞口只在入口格内渐暗，带内侧通行格的洞口在遮蔽段保持暗色，车辆投影随遮蔽减弱。遮光来自可展示的掩码，不影响视野与仿真。
+
+**只读核对**。VERA `2b49b6823` 的 `src/map/bridge_facts.rs`、`src/sim/map/bridge_topology.rs`、`src/sim/bridge_state/ordinary.rs`、`ordinary_damage.rs`、`ordinary_repair.rs` 和 `occupants.rs` 对应高桥方向、四级高度、断修与乘员处理。对照 `src/app/presentation/instances/bridges.rs`、`overlays.rs` 与 `src/render/bridge_atlas.rs` 核对方向帧及成对影帧。原版 `rulesmd.ini` 的 `BridgeStrength=1500`、`CABHUT` 的维修与免疫资格、`artmd.ini` 的单格地基及词典中的桥梁开关用于实战包。隧道参考 `src/map/tubes.rs`、`src/map/resolved_terrain/tubes.rs`、`src/sim/movement/tube_movement.rs` 以及 `temperatmd.ini` 的 Tunnel Floor 和 Tunnel Side。旧图路径校验方向与终点，按正交 256、斜行 362 的长度和每帧 32 的步幅向上取整，属于离线时间近似。原生作者直接声明时长，详见[运动手册](../manual/03-movement-and-map.md)。
+
+**剩余验收边界**。完整桥坡变体、桥头关联逐图复核、双向拥挤和车辆混战仍需专项验证。车船交会随海军接入，真人复验与双平台规模验收单列。以下为完整验收目标。
 
 - **桥面**。将高低桥、桥坡、桥头及初始断口投影为 `SurfaceSpan` 和有向 `SurfaceLink`。分离桥体占用与底层水陆通行，清除已投影桥段的永久阻挡。移动、编队、接触、弹体、阴影和拾取保留表面身份，验证车船同格上下通过及跨战区桥头。
 - **断修**。地图显式关联桥段、表面和维修小屋。把已解析的 `BridgeDestroy` 传给玩法准入，工程师通过通用技能与 `CABHUT` 交互。复用 `Eff_SetSurfaceSpan` 的拒绝或销毁事务。关闭时清理受影响表面的占位、预约和路径，保留桥下实体。验证开关、重复断修、并发维修、代际复用和失败不消耗工程师。

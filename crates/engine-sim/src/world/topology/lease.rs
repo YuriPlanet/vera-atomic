@@ -194,10 +194,33 @@ impl Sim {
             // The ordinary transaction still arbitrates every exclusive claim.
             let center = position.cell_floor();
             let def = &self.rules.templates()[template.0 as usize];
-            if placed
+            let fixture = placed
                 && !def.blueprint
                 && def.locomotor.is_none()
-                && def.footprint.as_slice() == [(0, 0)]
+                && (def.footprint.is_empty() || def.footprint.as_slice() == [(0, 0)]);
+            // A non-occupying map fixture can be anchored to the section even
+            // when its substrate is impassable. It stays outside deck eviction
+            // so the same handle receives later repair and damage events.
+            if fixture
+                && self.nonexclusive_template(template)
+                && let Some(map) = self.map.as_ref()
+                && let Some(mut substrate) = map.cell(center).filter(|t| t.blocked)
+                && self
+                    .surface_passability
+                    .linked(center)
+                    .any(|id| self.surface_passability.section(id).center() == center)
+            {
+                substrate.blocked = false;
+                return substrate
+                    .allows_surface(
+                        def.footprint_surfaces
+                            .unwrap_or(engine_schema::SurfaceMask::GROUND)
+                            .0,
+                    )
+                    .then_some(None)
+                    .ok_or(());
+            }
+            if fixture
                 && !self.nonexclusive_template(template)
                 && let Some(map) = self.map.as_ref().filter(|m| m.fixture_anchor(center))
                 && let Some(mut substrate) = map.cell(center)

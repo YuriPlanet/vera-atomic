@@ -42,6 +42,7 @@ impl SceneVisuals {
             .is_some_and(|(observer, previous)| observer != frame.observer || now < previous);
         self.last_effect_observation = Some((frame.observer, now));
         if discontinuity {
+            self.map_overlay_cache = None;
             self.effects.clear();
             self.emitters = Default::default();
             self.impact.reset();
@@ -110,12 +111,14 @@ impl SceneVisuals {
                 &self.map_overlays,
                 self.assets.as_mut(),
                 terrain,
+                host,
             )?);
         }
         map_overlays::append(
-            self.map_overlay_cache.as_deref(),
+            self.map_overlay_cache.as_deref_mut(),
             frame.fog.as_ref(),
             &mut self.sprites,
+            host,
         );
         self.body_samples.clear();
         self.air_shadow_samples.clear();
@@ -236,7 +239,9 @@ impl SceneVisuals {
         }
         self.emitters.begin_observation();
         for (entity_index, entity) in frame.entities.iter().enumerate() {
-            if entity.blueprint_pending
+            if self.assets.as_ref().is_some_and(|(cfg, _)| {
+                cfg.map_only.get(entity.template_id as usize) == Some(&true)
+            }) || entity.blueprint_pending
                 && self
                     .assets
                     .as_ref()
@@ -762,6 +767,7 @@ impl SceneVisuals {
         self.animation.finish(now);
         dropped += self.update_transient(frame, cues, visual_alpha, terrain, host)?;
         if let (Some((config, _)), Some(terrain)) = (&self.assets, terrain) {
+            shade::apply(&mut self.sprites, frame, config, host.map(|h| h.map()));
             depth_support::apply(
                 &mut self.depth_support,
                 &mut self.sprites,

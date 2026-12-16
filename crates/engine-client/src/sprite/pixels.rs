@@ -176,6 +176,7 @@ impl SpriteFrame {
             sort_adjust: 0,
             facing_order: 0,
             vertical_depth: false,
+            depth_only: false,
             writes_depth: true,
             unlit: false,
             transparent: false,

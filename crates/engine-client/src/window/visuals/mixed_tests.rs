@@ -300,3 +300,306 @@ fn retail_skirmish_pack_ecology_scene() {
 
     capture::png("m9-2", "ecology", [1200, 650], &out.rgba);
 }
+
+#[test]
+#[ignore = "requires installed MIX data, converter and GPU"]
+fn retail_skirmish_crossings() {
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    // Optional field capture on the NEWURBAN reference map, without mission scripts.
+    let source = std::env::var_os("VERA_CROSSING_MAP");
+    let real = source.is_some();
+    let map = std::fs::read(
+        source
+            .map(PathBuf::from)
+            .unwrap_or_else(|| pack.join("examples/crossings.amap")),
+    )
+    .unwrap();
+    use engine_map::CellCoord;
+    use engine_math::SimFixed;
+    use engine_sim::{Command, HouseId, Position};
+
+    let options = cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=0\n", "").unwrap();
+    let (_, mut session, art) =
+        cncnet::load_session_with_art_from_inputs(&root, options, &map, Some(&pack)).unwrap();
+    let host = &mut session.host;
+    let cfg = VisualConfig::compile_for_map(
+        "visuals.ini",
+        &VisualConfig::read(pack.join("visuals.ini")).unwrap(),
+        host.rules(),
+        host.symbols(),
+        &art.theater,
+        &art.biomes,
+    )
+    .unwrap();
+    let mut scene = SceneVisuals::load(cfg, art.source(), host.map().playable_bounds()).unwrap();
+    scene.set_map_overlays(art.map_overlays.clone());
+    let cached =
+        StaticGeometry::with_art(host.terrain(), &art.terrain, &CacheStats::default()).unwrap();
+    let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
+    let renderer = gpu::TestRenderer::new();
+    let center = |i: i32| SimFixed::from_bits((i64::from(i) << 32) + (1 << 31));
+    let house = HouseId(0);
+    let routes = if real {
+        &[
+            ("HTNK", 105, 223, 112, 223),
+            ("FV", 136, 240, 119, 240),
+            ("GTNK", 119, 239, 136, 239),
+            ("HTNK", 99, 197, 119, 197),
+        ][..]
+    } else {
+        &[
+            ("HTNK", 9, 12, 22, 12),
+            ("GTNK", 15, 6, 15, 18),
+            ("FV", 22, 27, 9, 27),
+        ][..]
+    };
+    let mut moves = Vec::new();
+    let mut ids = Vec::new();
+    for &(name, x, y, tx, ty) in routes {
+        let template = host.symbols().template(name).unwrap();
+        host.step(&[Command::Spawn {
+            house,
+            template,
+            position: Position {
+                x: center(x),
+                y: center(y),
+            },
+        }])
+        .unwrap();
+        let id = host
+            .sim()
+            .entities()
+            .find(|&id| {
+                host.sim().template(id) == Some(template)
+                    && host
+                        .sim()
+                        .position(id)
+                        .is_some_and(|p| p.cell_floor() == CellCoord { x, y })
+            })
+            .unwrap();
+        moves.push(Command::Move {
+            house,
+            entities: vec![id],
+            target: CellCoord { x: tx, y: ty },
+            append: false,
+        });
+        ids.push(id);
+    }
+    let mut hidden = 0;
+    let mut on_deck = 0;
+    let record = std::env::var_os("VERA_CROSSING_FRAMES").is_some();
+    let mut prev = None;
+    let back = [Command::Move {
+        house,
+        entities: vec![ids[2]],
+        target: CellCoord { x: 22, y: 27 },
+        append: false,
+    }];
+    let mut wall = None;
+    let mut road = Vec::new();
+    let mut remaining = 0;
+    let mut counters = [0usize; 4];
+    let anchor = host.symbols().template("SectionAnchor").unwrap();
+    assert_eq!(
+        host.sim()
+            .entities()
+            .filter(|&id| host.sim().template(id) == Some(anchor))
+            .count(),
+        host.map().sections().len()
+    );
+    if real {
+        assert_eq!(host.map().sections().len(), 37);
+        for y in 222..=224 {
+            assert!(
+                host.map()
+                    .additional_surface_cells_at(CellCoord { x: 107, y })
+                    .next()
+                    .is_some()
+            );
+        }
+    }
+    let focus = std::env::var("VERA_CROSSING_VIEW").ok();
+    for tick in 0..=250 {
+        host.step(if tick == 4 {
+            &moves
+        } else if !real && tick == 118 {
+            &back
+        } else {
+            &[]
+        })
+        .unwrap();
+        let poses: Vec<_> = ids
+            .iter()
+            .map(|&id| {
+                host.sim().spatial_pose(id).map(|p| {
+                    (
+                        p.position.cell_floor().x,
+                        p.position.cell_floor().y,
+                        p.surface_id,
+                    )
+                })
+            })
+            .collect();
+        if real {
+            for (i, p) in poses.iter().enumerate() {
+                let crossing = if matches!(i, 1 | 2) {
+                    p.is_none()
+                } else {
+                    p.is_some_and(|p| p.2 != 0)
+                };
+                if crossing {
+                    counters[i] += 1;
+                }
+            }
+            if tick % 10 == 0 {
+                eprintln!("probe {tick} {poses:?}");
+            }
+            if !record
+                && !matches!(tick, 0 | 30 | 40..=49 | 51..=61 | 69 | 106..=119 | 125 | 143 | 215)
+            {
+                continue;
+            }
+        } else {
+            let x = host.sim().position(ids[0]).unwrap().x.to_bits();
+            if let Some(previous) = prev {
+                assert!(x.abs_diff(previous) < 1 << 31, "jump at tick {tick}");
+            }
+            prev = Some(x);
+            if tick % 12 == 0 {
+                eprintln!("{tick}: {poses:?}");
+            }
+            if poses[0].is_some_and(|p| p.2 != 0) {
+                on_deck += 1;
+            }
+            assert_eq!(poses[1].unwrap().2, 0);
+            if poses[2].is_none() {
+                hidden += 1;
+            }
+            if !record && !matches!(tick, 0 | 54..=62 | 79 | 94 | 105 | 190..=201) {
+                continue;
+            }
+        }
+        let frame = host.snapshot();
+        scene
+            .update_with_terrain(&frame, &[], &[], Some(&index), Some(host))
+            .unwrap();
+        let shade = |i: usize| {
+            scene
+                .sprites
+                .instances
+                .iter()
+                .find(|s| s.entity.0 == ids[i].to_wire() && s.primary)
+                .unwrap()
+                .tint[0]
+        };
+        if real && tick == 30 {
+            assert!(
+                shade(2) > 0.98,
+                "open road shaded before entry: {}",
+                shade(2)
+            );
+        }
+        if !real && tick == 79 {
+            assert!(
+                shade(1) < 0.9 && shade(0) > 0.95,
+                "bridge above {} below {}",
+                shade(0),
+                shade(1)
+            );
+        }
+        if !real && matches!(tick, 54..=58) {
+            assert!(shade(2) < 0.45, "mouth flash at {tick}: {}", shade(2));
+        }
+        let views = if real {
+            &[
+                ("field-bridge", 109., 223.5, 106., 1.5, 110),
+                ("field-tunnel", 128., 240., 46., 1.4, 205),
+                ("field-low", 109.5, 197.5, 42., 1.12, 250),
+            ][..]
+        } else {
+            &[
+                ("bridge", 15.5, 12.5, 40., 1.5, 150),
+                ("tunnel", 15.5, 27.5, 15., 1.5, 238),
+            ][..]
+        };
+        for &(name, x, y, lift, zoom, end) in views {
+            if focus.as_ref().is_some_and(|v| v != name)
+                || tick > end
+                || (record && name == "tunnel" && tick < 24)
+            {
+                continue;
+            }
+            let [width, height] = if real { [840, 490] } else { [760, 440] };
+            let camera = Camera {
+                center: [(x - y) * 30., (x + y) * 15. - lift],
+                zoom,
+                size: [width as f32, height as f32],
+            };
+            let geo = geometry::build_with_sprites_and_hidden(
+                &camera,
+                &index,
+                &cached,
+                (&frame, &[], &scene.sprites, scene.hidden_entities()),
+                &BTreeSet::new(),
+                None,
+                &[],
+            );
+            let cycle = scene.surface_cycle(frame.frame);
+            let rgba = renderer.render_cycle(&camera, &cached, &geo, cycle);
+            if name == "field-tunnel" {
+                // Compare against the same empty road. Require a progressive
+                // silhouette on both crossings, including the final handoff.
+                if matches!(tick,0 | 40..=49 | 111..=119) {
+                    let pixels = (90..255)
+                        .flat_map(|y| (160..400).map(move |x| (840 * y + x) * 4))
+                        .map(|i| &rgba[i..i + 4]);
+                    if tick == 0 {
+                        road = pixels.map(|p| <[u8; 4]>::try_from(p).unwrap()).collect();
+                    } else {
+                        let n = pixels.zip(&road).filter(|(a, b)| *a != *b).count();
+                        match tick {
+                            40 => assert!(n > 0),
+                            41..=48 => assert!(n > 0 && n < remaining),
+                            49 | 111 => assert_eq!(n, 0),
+                            _ => assert!(n > remaining),
+                        }
+                        remaining = n;
+                    }
+                }
+                let wall_pixels: Vec<_> = (328..=337)
+                    .flat_map(|y| (566..=576).map(move |x| (840 * y + x) * 4))
+                    .chain((345..=355).flat_map(|y| (529..=544).map(move |x| (840 * y + x) * 4)))
+                    .flat_map(|i| &rgba[i..i + 4])
+                    .copied()
+                    .collect();
+                if tick == 0 {
+                    wall = Some(wall_pixels);
+                } else if (51..=61).contains(&tick) {
+                    assert_eq!(wall.as_ref(), Some(&wall_pixels), "front wall at {tick}");
+                }
+            }
+            capture::png("m9-3", &format!("{name}-{tick:03}"), [width, height], &rgba);
+        }
+    }
+    if real {
+        eprintln!("bridge and tunnel ticks {counters:?}");
+        for (&id, &(_, _, _, x, y)) in ids.iter().zip(routes) {
+            assert_eq!(
+                host.sim().position(id).unwrap().cell_floor(),
+                CellCoord { x, y }
+            );
+        }
+        assert!(counters[0] > 0 && counters[3] > 0);
+        assert_eq!(&counters[1..3], &[40, 40]);
+        return;
+    }
+    assert!(on_deck > 0);
+    assert_eq!(hidden, 60);
+    for (&id, (x, y)) in ids.iter().zip([(22, 12), (15, 18), (22, 27)]) {
+        assert_eq!(
+            host.sim().position(id).unwrap().cell_floor(),
+            CellCoord { x, y }
+        );
+    }
+}

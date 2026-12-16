@@ -8,20 +8,98 @@ use engine_map::{CellCoord, StaticMap, SurfaceId, SurfaceNode};
 use engine_schema::SurfaceSpanId;
 
 pub(crate) struct SurfacePassability {
+    pub(crate) crossings: crate::storage::DenseSparseSet<crate::movement::Crossing>,
+    sections: Vec<engine_map::SurfaceSection>,
+    controls: Vec<(CellCoord, std::ops::Range<usize>)>,
+    endpoints: Vec<Vec<SurfaceNode>>,
     spans: Vec<bool>,
     enabled_nodes: Vec<bool>,
 }
 
 impl SurfacePassability {
     pub(crate) fn new(rules: &Rules, map: Option<&StaticMap>) -> Self {
-        Self {
-            spans: vec![true; rules.surface_spans.len()],
-            enabled_nodes: if rules.surface_spans.is_empty() {
+        let mut sections: Vec<_> = rules
+            .surface_spans
+            .iter()
+            .map(|span| engine_map::SurfaceSection {
+                surface: SurfaceId(span.surface_id),
+                first: CellCoord {
+                    x: span.from.0,
+                    y: span.from.1,
+                },
+                last: CellCoord {
+                    x: span.to.0,
+                    y: span.to.1,
+                },
+                enabled: true,
+            })
+            .collect();
+        let offset = sections.len();
+        let mut controls = Vec::new();
+        if let Some(map) = map {
+            sections.extend_from_slice(map.sections());
+            for (i, section) in map.sections().iter().enumerate() {
+                for node in section.nodes() {
+                    controls.push((node.cell, offset + i..offset + i + 1));
+                }
+            }
+            for &(cell, surface) in map.controls() {
+                let first = map.sections().partition_point(|s| s.surface < surface);
+                let end = map.sections().partition_point(|s| s.surface <= surface);
+                controls.push((cell, offset + first..offset + end));
+            }
+        }
+        controls.sort_by_key(|v| v.0);
+        let mut this = Self {
+            crossings: Default::default(),
+            spans: sections.iter().map(|s| s.enabled).collect(),
+            enabled_nodes: if sections.is_empty() {
                 Vec::new()
             } else {
                 vec![true; map.map_or(0, StaticMap::node_slots)]
             },
+            controls,
+            endpoints: vec![vec![]; sections.len()],
+            sections,
+        };
+        if !this.sections.is_empty()
+            && let Some(map) = map
+        {
+            let mut by_node = vec![None; map.node_slots()];
+            for (i, section) in this.sections.iter().enumerate() {
+                for node in section.nodes() {
+                    let k = map.node_index(node).unwrap().as_usize();
+                    this.enabled_nodes[k] = section.enabled;
+                    by_node[k] = Some(i);
+                }
+            }
+            for link in map.links() {
+                for (n, other) in [(link.from, link.to), (link.to, link.from)] {
+                    if let Some(i) = by_node[map.node_index(n).unwrap().as_usize()] {
+                        this.endpoints[i].push(other);
+                    }
+                }
+            }
         }
+        this
+    }
+
+    pub(crate) fn section(&self, id: SurfaceSpanId) -> engine_map::SurfaceSection {
+        self.sections[id.0 as usize]
+    }
+    pub(crate) fn neighbors(&self, id: SurfaceSpanId) -> &[SurfaceNode] {
+        &self.endpoints[id.0 as usize]
+    }
+    pub(crate) fn linked(&self, cell: CellCoord) -> impl Iterator<Item = SurfaceSpanId> + use<> {
+        self.controls
+            .partition_point(|v| v.0 <= cell)
+            .checked_sub(1)
+            .and_then(|i| {
+                let (key, range) = &self.controls[i];
+                (*key == cell).then(|| range.clone())
+            })
+            .unwrap_or_default()
+            .map(|i| SurfaceSpanId(i as u32))
     }
 
     pub(crate) fn enabled(&self, map: &StaticMap, node: SurfaceNode) -> bool {
@@ -38,15 +116,25 @@ impl SurfacePassability {
         self.spans[span.0 as usize]
     }
 
-    pub(crate) fn set(&mut self, rules: &Rules, map: &StaticMap, id: SurfaceSpanId, enabled: bool) {
+    pub(crate) fn set(&mut self, map: &StaticMap, id: SurfaceSpanId, enabled: bool) {
         self.spans[id.0 as usize] = enabled;
-        for node in span_nodes(rules, id) {
+        for node in self.section(id).nodes() {
             let index = map.node_index(node).expect("validated surface span");
             self.enabled_nodes[index.as_usize()] = enabled;
         }
     }
 
     pub(crate) fn hash(&self, hash: &mut Fnv) {
+        if !self.crossings.slots.is_empty() {
+            hash.u64(u64::MAX);
+            hash.u64(self.crossings.slots.len() as u64);
+            for transit in &self.crossings.values {
+                let handle = transit.entity;
+                hash.u32(handle.slot);
+                hash.u32(handle.generation);
+                transit.hash(hash);
+            }
+        }
         hash.u64(self.spans.len() as u64);
         for enabled in &self.spans {
             hash.u8(u8::from(*enabled));
@@ -54,21 +142,8 @@ impl SurfacePassability {
     }
 }
 
-pub(crate) fn span_nodes(
-    rules: &Rules,
-    id: SurfaceSpanId,
-) -> impl Iterator<Item = SurfaceNode> + '_ {
-    let span = &rules.surface_spans[id.0 as usize];
-    (span.from.1..=span.to.1).flat_map(move |y| {
-        (span.from.0..=span.to.0).map(move |x| SurfaceNode {
-            surface: SurfaceId(span.surface_id),
-            cell: CellCoord { x, y },
-        })
-    })
-}
-
 impl Sim {
-    pub(crate) fn surface_enabled(&self, node: SurfaceNode) -> bool {
+    pub fn surface_enabled(&self, node: SurfaceNode) -> bool {
         self.map
             .as_deref()
             .is_none_or(|map| self.surface_passability.enabled(map, node))
@@ -97,13 +172,9 @@ impl Sim {
             .is_some()
     }
 
-    /// Terrain admission on base ground for a specific mover. Dynamic occupancy
+    /// Terrain admission on an explicit surface for a specific mover. Dynamic occupancy
     /// and reachability remain command-time decisions.
-    pub fn ground_surface_accepts_move_target(
-        &self,
-        entity: crate::EntityId,
-        cell: CellCoord,
-    ) -> bool {
+    pub fn surface_accepts_move_target(&self, entity: crate::EntityId, node: SurfaceNode) -> bool {
         let Some(entity) = self.registry.get(entity) else {
             return false;
         };
@@ -125,20 +196,17 @@ impl Sim {
         let Some(map) = self.map.as_deref() else {
             return false;
         };
-        let node = SurfaceNode {
-            surface: SurfaceId(0),
-            cell,
-        };
-        map.surface_cell(node).is_some_and(|terrain| {
-            crate::movement::terrain_allows(Some(profile), terrain)
-                && (profile.nav_clearance <= 1 || map.clearance(node) >= profile.nav_clearance)
-        })
+        self.surface_enabled(node)
+            && map.surface_cell(node).is_some_and(|terrain| {
+                crate::movement::terrain_allows(Some(profile), terrain)
+                    && (profile.nav_clearance <= 1 || map.clearance(node) >= profile.nav_clearance)
+            })
     }
 
     /// Both in-flight leases and nonexclusive or footprint occupants are included.
     pub(crate) fn surface_span_occupants(&self, span: SurfaceSpanId) -> Vec<SlotHandle> {
         let mut occupants = Vec::new();
-        for node in span_nodes(&self.rules, span) {
+        for node in self.surface_passability.section(span).nodes() {
             occupants.extend(self.movement.occupants_node(node).into_iter().flatten());
             occupants.extend_from_slice(self.nonexclusive.entries(node));
         }

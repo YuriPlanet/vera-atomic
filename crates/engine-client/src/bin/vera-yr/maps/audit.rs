@@ -141,6 +141,7 @@ pub(super) fn map_names(source: &impl ArchiveSource) -> Result<BTreeMap<i32, Str
 pub(super) struct Report {
     pub stats: BTreeMap<String, BTreeMap<String, usize>>,
     pub records: Vec<Value>,
+    pub routes: super::crossings::Routes,
 }
 impl Report {
     pub(super) fn bind(
@@ -169,7 +170,7 @@ impl Report {
         }
     }
 
-    fn count(&mut self, kind: &str, name: &str) {
+    pub(super) fn count(&mut self, kind: &str, name: &str) {
         *self
             .stats
             .entry(kind.into())
@@ -204,7 +205,11 @@ fn bridge_stamp(id: u8, anchor: CellCoord, loaded: &LoadedMap, line: usize) -> R
     Ok(())
 }
 
-fn tube(raw: &str, map: &engine_map::StaticMap, line: usize) -> Result<Value> {
+fn tube(
+    raw: &str,
+    map: &engine_map::StaticMap,
+    line: usize,
+) -> Result<(Value, engine_map::SurfaceLink)> {
     let f = raw
         .split(',')
         .map(|s| s.trim().parse::<i32>())
@@ -229,9 +234,12 @@ fn tube(raw: &str, map: &engine_map::StaticMap, line: usize) -> Result<Value> {
             return Err(format!("[Tubes] line {line}: invalid endpoint {c:?}").into());
         }
     }
-    Ok(
-        json!({"section":"tubes","line":line,"entry":&f[..2],"exit":&f[3..5],"direction":f[2],"path":&f[5..5+end],"status":"reported-only"}),
-    )
+    let link = super::crossings::tube(&f[..5 + end])
+        .map_err(|err| format!("[Tubes] line {line}: {err}"))?;
+    Ok((
+        json!({"section":"tubes","line":line,"entry":&f[..2],"exit":&f[3..5],"direction":f[2],"path":&f[5..5+end],"ticks":link.transit_ticks,"status":"projected"}),
+        link,
+    ))
 }
 fn warn(receipt: &mut Receipt, kind: &str) {
     *receipt.warnings.entry(kind.into()).or_default() += 1;
@@ -284,9 +292,10 @@ pub(super) fn report(
                 structure_lines.insert(key.to_ascii_lowercase(), line);
             }
             "tubes" => {
-                let record = tube(value, &loaded.map, line)?;
+                let (record, link) = tube(value, &loaded.map, line)?;
+                report.routes.links.push(link);
                 report.count("tubes", "explicit");
-                warn(receipt, "tunnel traversal deferred");
+
                 if detail {
                     report.records.push(record);
                 }
@@ -426,7 +435,6 @@ pub(super) fn report(
                 report.count("bridge", name);
                 if loaded.playable_area_contains(c) {
                     bridge_stamp(id, c, loaded, pack_line)?;
-                    warn(receipt, "bridge topology deferred");
                 }
             } else if item.is_some()
                 && !entity
@@ -437,7 +445,7 @@ pub(super) fn report(
             }
             if detail {
                 report.records.push(json!({"section":"overlaypack","line":pack_line,"index":index,"dataLine":data_line,"data":data,"x":c.x,"y":c.y,"name":name,"id":id,
-                "authority":if item.is_none(){"outside"}else if entity{"entity"}else if resource{"tile-resource"}else if blocked{"static"}else{"map"},
+                "authority":if item.is_none(){"outside"}else if is_bridge_overlay(id){"surface"}else if entity{"entity"}else if resource{"tile-resource"}else if blocked{"static"}else{"map"},
                 "template":mapping.overlays.get(&key),"damage":if entity{"rules"}else{"none"},
                 "blocked":blocked,"land":loaded.map.cell(c).map(|t|t.land_type),"presentation":if resource||entity{"pack"}else{"map"}}));
             }
@@ -579,7 +587,11 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        assert!(tube("0,0,2,2,0,2,2,-1", &map, 7).is_ok());
+        let full = tube("0,0,2,2,0,2,2,-1", &map, 7).unwrap().1;
+        let interior = tube("0,0,2,2,0,2,-1", &map, 7).unwrap().1;
+        assert_eq!(full, interior);
+        assert_eq!(full.transit_ticks, 16);
+        assert!(tube("0,0,2,2,0,6,-1", &map, 7).is_err());
         for raw in [
             "0,0,2,3,0,2,-1",
             "0,0,2,0,0,2,-1",

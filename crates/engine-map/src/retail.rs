@@ -382,15 +382,15 @@ fn project(
         {
             overlay_materials[id] = overlay_material(&overlay_land);
         }
-        overlay_blocked[id] = is_bridge_overlay(id as u8)
-            || enabled(native::value(rules, typ, "wall"), false)
-            || enabled(native::value(rules, typ, "isarock"), false)
-            || (uses_overlay
-                && (matches!(overlay_land.as_str(), "water" | "rock" | "wall" | "tunnel")
-                    || !passable
-                        .get(overlay_land.as_str())
-                        .copied()
-                        .unwrap_or(false)));
+        overlay_blocked[id] = !is_bridge_overlay(id as u8)
+            && (enabled(native::value(rules, typ, "wall"), false)
+                || enabled(native::value(rules, typ, "isarock"), false)
+                || (uses_overlay
+                    && (matches!(overlay_land.as_str(), "water" | "rock" | "wall" | "tunnel")
+                        || !passable
+                            .get(overlay_land.as_str())
+                            .copied()
+                            .unwrap_or(false))));
     }
     let mut cache = BTreeMap::new();
     let mut translated_tiles = BTreeMap::new();
@@ -520,11 +520,10 @@ fn project(
                     });
                 }
                 let obstacle = overlay_blocked[usize::from(overlay)] && entity_selected.is_none();
-                // Rocks and reserved bridge cells are substrate. A fixture above them
+                // Rocks remain part of the substrate. A fixture above them
                 // must not grant a route through the substrate when it is removed.
                 if anchor
                     && obstacle
-                    && !is_bridge_overlay(overlay)
                     && !typ.is_some_and(|ty| enabled(native::value(rules, ty, "isarock"), false))
                 {
                     return Err(MapError::new(

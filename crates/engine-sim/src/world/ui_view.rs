@@ -487,7 +487,9 @@ impl Sim {
                 true
             }
             Condition::HasTag { actor: a, .. } => actor(a),
-            Condition::NavigationIdle(a) | Condition::EntityAlive(a) => entity(a),
+            Condition::LinkedSurface(a, _)
+            | Condition::NavigationIdle(a)
+            | Condition::EntityAlive(a) => entity(a),
             Condition::HasStatus(a, status) => {
                 entity(a) && rules.statuses.get(status.0 as usize).is_some()
             }

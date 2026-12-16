@@ -253,6 +253,7 @@ impl Manifest {
                 "RetailTerrain:",
                 "RetailStructure:",
                 "RetailOwner:",
+                "RetailPortal:",
             ]
             .iter()
             .any(|p| name.starts_with(p))

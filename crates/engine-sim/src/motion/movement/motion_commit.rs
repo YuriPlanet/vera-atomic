@@ -163,6 +163,11 @@ impl Sim {
             self.movement.moved_this_frame.set(i, true);
             let mut pose = self.spatial_pose_slot(entity).expect("active unit");
             let destination_cell = position.cell_floor();
+            if let MotionAction::Travel { lease, .. } = &action
+                && destination_cell == lease.cell
+            {
+                pose.surface_id = lease.surface.0;
+            }
             let entered_cell =
                 pose.position.cell_floor() != destination_cell && pose.layer == Layer::Ground;
             pose.z = self

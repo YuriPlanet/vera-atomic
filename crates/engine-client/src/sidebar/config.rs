@@ -612,6 +612,9 @@ impl SidebarConfig {
                                 .map_or("UNIT", |entry| entry.name.as_str());
                             format!("REQUIRES {name}")
                         }
+                        engine_schema::ConditionOp::LinkedSurface(_, state) => {
+                            format!("SURFACE ENABLED {state}")
+                        }
                         engine_schema::ConditionOp::Always => "ALWAYS".to_owned(),
                         engine_schema::ConditionOp::HasStatus(_, status) => {
                             let name = symbols

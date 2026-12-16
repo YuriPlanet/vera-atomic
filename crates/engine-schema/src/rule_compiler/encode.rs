@@ -277,6 +277,7 @@ impl Encode for ConditionOp {
             } => variant!(out, 0, actor, tag, present),
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
+            Self::LinkedSurface(a, b) => variant!(out, 18, a, b),
             Self::NavigationIdle(a) => variant!(out, 17, a),
             Self::EntityAlive(a) => variant!(out, 4, a),
             Self::SameAlliance(a, b) => variant!(out, 16, a, b),
@@ -345,6 +346,13 @@ impl Encode for EffectOp {
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
             Self::DealDamage(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::Heal(a, v) => variant!(out, 47, a, v),
+            Self::SetLinkedSurface(a, b, c) => variant!(
+                out,
+                75,
+                a,
+                b,
+                u8::from(matches!(c, super::OccupiedSurfacePolicy::Destroy))
+            ),
             Self::SetSurfaceSpan(span, enabled, policy) => {
                 67_u8.encode(out);
                 span.encode(out);

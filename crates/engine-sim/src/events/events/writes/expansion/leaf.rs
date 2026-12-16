@@ -158,6 +158,33 @@ impl Sim {
             });
             return Ok(());
         }
+        if let Effect::SetLinkedSurface(actor, enabled, policy) = effect {
+            let Some(cell) = self.resolve_cell_selector(
+                event,
+                engine_schema::CellSelector::Actor(actor),
+                bound_target,
+            ) else {
+                return Err((rule, DiagnosticKind::InvalidTopology));
+            };
+            let start = writes.len();
+            for id in self.surface_passability.linked(cell) {
+                if self.surface_passability.span_enabled(id) == enabled {
+                    continue;
+                }
+                spend_effect_work(&mut budget.effects, 1, rule)?;
+                writes.push(PendingWrite {
+                    target: SlotTarget::Global,
+                    op: Write::SurfaceSpan(id, enabled, policy),
+                    rule,
+                    event,
+                    damage_origin: None,
+                });
+            }
+            if writes.len() == start {
+                return Err((rule, DiagnosticKind::InvalidTopology));
+            }
+            return Ok(());
+        }
         if let Effect::SetSurfaceSpan(id, enabled, policy) = effect {
             writes.push(PendingWrite {
                 target: SlotTarget::Global,

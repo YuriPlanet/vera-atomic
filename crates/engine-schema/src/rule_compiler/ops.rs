@@ -88,6 +88,10 @@ impl Parse for ConditionOp {
                 let salt = args.get(1).map_or(Ok(0), |salt| u64::parse(salt, i))?;
                 Self::Chance { pct, salt }
             }
+            ("Cond_LinkedSurface", [a, state]) => Self::LinkedSurface(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                bool::parse(state, i)?,
+            ),
             ("Cond_NavigationIdle", [a]) => {
                 Self::NavigationIdle(ActorSelector::parse(a, i)?.entity_subject()?)
             }
@@ -183,15 +187,23 @@ impl Parse for EffectOp {
                     relation: Relation::parse(relation, i)?,
                 }
             }
-            ("Eff_SetSurfaceSpan", [span, enabled, policy]) => Self::SetSurfaceSpan(
-                SurfaceSpanId::parse(span, i)?,
-                bool::parse(enabled, i)?,
-                match *policy {
+            (kind @ ("Eff_SetSurfaceSpan" | "Eff_SetLinkedSurface"), [span, enabled, policy]) => {
+                let enabled = bool::parse(enabled, i)?;
+                let policy = match *policy {
                     "Reject" => OccupiedSurfacePolicy::Reject,
                     "Destroy" => OccupiedSurfacePolicy::Destroy,
                     _ => return Err("occupied surface policy must be Reject or Destroy".into()),
-                },
-            ),
+                };
+                if kind == "Eff_SetSurfaceSpan" {
+                    Self::SetSurfaceSpan(SurfaceSpanId::parse(span, i)?, enabled, policy)
+                } else {
+                    Self::SetLinkedSurface(
+                        ActorSelector::parse(span, i)?.entity_subject()?,
+                        enabled,
+                        policy,
+                    )
+                }
+            }
             ("Eff_SearchCells", [center, query, child]) => Self::SearchCells(
                 CellSelector::parse(center, i)?,
                 CellQueryId::parse(query, i)?,

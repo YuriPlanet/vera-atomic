@@ -55,7 +55,7 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     for i in 0..c.rules.entities.len() as u32 {
         assert_eq!(
             cfg.definition(i).is_some(),
-            i != id("NeutralMarker"),
+            i != id("NeutralMarker") && i != id("SectionAnchor"),
             "template {i}"
         );
     }

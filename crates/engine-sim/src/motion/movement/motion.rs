@@ -77,7 +77,12 @@ impl Sim {
                 let mut residual_prop_speed = 0_i128;
                 let action = if let Some(step) = unit.path.front_step() {
                     let to = step.node.cell;
-                    if step.via_link {
+                    // A neighboring plane change uses the same speed, turn and
+                    // two-lease handoff as an ordinary ground step.
+                    if step.via_link
+                        && placement.node() != step.node
+                        && !self.walks_link(placement.node(), step.node)
+                    {
                         let action = self.plan_surface_link(
                             entity,
                             placement,
@@ -95,7 +100,8 @@ impl Sim {
                     };
                     let locomotor_id = locomotor;
                     let locomotor = &self.rules.locomotors[locomotor.0 as usize];
-                    if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                    if !step.via_link
+                        && locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
                         && unit.reserved().is_none()
                     {
                         self.plan_teleport_motion(motion_teleport::TeleportMotion {
@@ -230,14 +236,26 @@ impl Sim {
                     };
                     let in_cell = unit.reserved().is_none() && placement.node() == step.node;
                     let invalid_transition = !in_cell
-                        && handoff::invalid_transition(
-                            self,
-                            entity,
-                            placement,
-                            step.node,
-                            unit.straight(),
-                            locomotor,
-                        );
+                        && if step.via_link {
+                            !self.surface_link_valid(
+                                entity,
+                                placement,
+                                CellLease {
+                                    surface: step.node.surface,
+                                    cell: to,
+                                    slot: placement.slot,
+                                },
+                            )
+                        } else {
+                            handoff::invalid_transition(
+                                self,
+                                entity,
+                                placement,
+                                step.node,
+                                unit.straight(),
+                                locomotor,
+                            )
+                        };
                     let from_allowed = if placement.surface.0 == 0 {
                         allows(from)
                     } else {
@@ -405,7 +423,7 @@ impl Sim {
                         placement,
                         to,
                         locomotor,
-                        !shared && !nonexclusive,
+                        !shared && !nonexclusive && !step.via_link,
                     );
                     let current = self.entities.positions[i];
                     let target =
@@ -429,7 +447,7 @@ impl Sim {
                         .occupied_node(&self.movement.occupancy, step.node)
                     {
                         Some(CellLease {
-                            surface: placement.surface,
+                            surface: step.node.surface,
                             cell: to,
                             slot: SubSlot::Whole,
                         })
@@ -512,7 +530,7 @@ impl Sim {
                         });
                         continue;
                     };
-                    residual_speed = speed;
+                    residual_speed = if step.via_link { 0 } else { speed };
                     residual_prop_speed = prop_speed;
                     let side_blocked = (self.rules.pathfinding.corner_mode
                         == engine_schema::CornerMode::Strict
@@ -539,7 +557,7 @@ impl Sim {
                             Ok(Some(targets)) => MotionAction::Contact {
                                 targets,
                                 node: step.node,
-                                via_link: false,
+                                via_link: step.via_link,
                             },
                             Err(()) => {
                                 contact_exhausted = true;
@@ -626,7 +644,11 @@ impl Sim {
                         }
                         let attachments_fit = self.attachment_fits_motion(
                             entity,
-                            placement.surface,
+                            if position.cell_floor() == to {
+                                lease.surface
+                            } else {
+                                placement.surface
+                            },
                             position,
                             facing,
                         );

@@ -133,26 +133,13 @@ pub(super) fn compile(
     }).transpose()?;
     let kind = required(fields, source, section, line, "Kind")?;
     let image = required(fields, source, section, line, "Image")?;
-    let discovery_line = fields.get("ImageDiscovery").map_or(line, |(at, _)| *at);
-    let discovery = super::super::discovery::mode(fields, source, section)?;
-    if let Some(mode) = discovery {
-        let profile = result.asset_profile.as_ref().ok_or_else(|| {
-            error(
-                source,
-                section,
-                discovery_line,
-                "ImageDiscovery requires SelectedProfile",
-            )
-        })?;
-        if !profile.supports(mode) {
-            return Err(error(
-                source,
-                section,
-                discovery_line,
-                "ImageDiscovery requires an Extension in the selected profile",
-            ));
-        }
-    }
+    let discovery = super::super::discovery::validated_mode(
+        fields,
+        source,
+        section,
+        line,
+        result.asset_profile.as_ref(),
+    )?;
     let palette = required(fields, source, section, line, "Palette")?;
     let kind = match kind.as_str() {
         "SHP" => VisualKind::Shp,
@@ -624,6 +611,7 @@ pub(super) fn compile(
         anchor,
         center_anchor: !vxl && effects::flag(fields, source, section, "CenterAnchor")?,
         depth_mode,
+        depth_only: false,
         writes_depth,
         air_bands,
         slope_depth_bias,

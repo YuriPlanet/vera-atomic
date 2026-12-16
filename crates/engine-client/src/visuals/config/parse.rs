@@ -210,6 +210,8 @@ impl VisualConfig {
             smudge_art: Vec::new(),
             smudge_catalog: BTreeMap::new(),
             smudge_bindings: vec![None; rules.templates().len()],
+            map_only: vec![false; rules.templates().len()],
+            cast_shadows: [0, 0],
             map_overlays: BTreeMap::new(),
             meter_colors: vec![None; rules.ui_slots.len()],
             houses: [None; 32],
@@ -248,6 +250,26 @@ impl VisualConfig {
                     .environment
                     .parse(source, entry, symbols, &result.animations.clips)?;
                 continue;
+            } else if let Some(name) = section.strip_prefix("MapOnly:") {
+                let id = symbols
+                    .template(name)
+                    .ok_or_else(|| error(source, section, line, "unknown map template"))?;
+                result.map_only[id.0 as usize] = true;
+            } else if section == "CastShadows" {
+                for (key, dst) in ["UnitDarkening", "EntranceDarkening"]
+                    .into_iter()
+                    .zip(&mut result.cast_shadows)
+                {
+                    *dst = ini::number(fields, source, section, key, 0)?;
+                    if *dst > 100 {
+                        return Err(error(
+                            source,
+                            section,
+                            line,
+                            format!("{key} must be 0..100"),
+                        ));
+                    }
+                }
             } else if section == "TerrainAnimation" {
                 result.terrain_animation = Some(super::terrain_animation::compile(
                     fields, source, section, line,
@@ -287,13 +309,38 @@ impl VisualConfig {
                     return Err(error(source, section, line, "invalid map overlay name"));
                 }
                 let mut visual = super::resources::compile(fields, source, section, line, name)?;
+                visual.discovery = super::discovery::validated_mode(
+                    fields,
+                    source,
+                    section,
+                    line,
+                    result.asset_profile.as_ref(),
+                )?;
+                visual.depth_only = match fields.remove("DepthOnly") {
+                    None => false,
+                    Some((_, v)) if v == "no" => false,
+                    Some((_, v)) if v == "yes" && visual.writes_depth && !visual.shadow => true,
+                    Some((at, _)) => {
+                        return Err(error(
+                            source,
+                            section,
+                            at,
+                            "DepthOnly requires yes/no and masks require depth writes without shadows",
+                        ));
+                    }
+                };
                 visual.optional = true;
-                if result
-                    .map_overlays
-                    .insert(name.to_ascii_lowercase(), visual)
-                    .is_some()
-                {
-                    return Err(error(source, section, line, "duplicate map overlay visual"));
+                for alias in name.split(',').map(str::trim) {
+                    if alias.is_empty() {
+                        return Err(error(source, section, line, "empty map overlay name"));
+                    }
+                    let key = alias.to_ascii_lowercase();
+                    let mut def = visual.clone();
+                    def.template_name = alias.into();
+                    def.image = visual.image.replace("{name}", &key);
+                    if result.map_overlays.insert(key, def).is_some() {
+                        return Err(error(source, section, line, "duplicate map overlay visual"));
+                    }
                 }
             } else if let Some(name) = section.strip_prefix("SmudgeVisual:") {
                 if name.is_empty() || name.contains(':') {

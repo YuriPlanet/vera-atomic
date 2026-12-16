@@ -452,6 +452,7 @@ impl VisualAssets {
                 }
             });
         let key = FrameKey {
+            depth_only: def.depth_only,
             writes_depth: def.writes_depth,
             material: material_id,
             frame,
@@ -477,6 +478,7 @@ impl VisualAssets {
                     // it in the painter pass would multiply mounted parts whose
                     // independent sort row precedes their host.
                     let ground_mask = entity.is_none()
+                        || def.writes_depth
                         || matches!(
                             def.depth_mode,
                             ShpDepthMode::Building(_) | ShpDepthMode::Mounted(..)
@@ -556,6 +558,7 @@ impl VisualAssets {
             let span = end.wrapping_sub(start) & 31;
             sprite.facing_order = if relative < span { 1 } else { -1 };
         }
+        sprite.depth_only = key.depth_only;
         sprite.unlit = material.palette_style.unlit;
         if !sprite.valid() {
             return Err(error(
