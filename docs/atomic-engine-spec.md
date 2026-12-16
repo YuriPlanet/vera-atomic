@@ -38,7 +38,7 @@
 
 [M6-5h 现场复验](reference/m6-5h-field.md) 核对出击返航、部署开火、追踪目标失效、矿格密度、移动阴影与兵营和战车厂出厂显示。旧录像输入差分与重新导图验收分开记录。
 
-**[M6-8a 离线前端](manual/yr-compiler.md)**。`engine-client` 的独立 `vera-yr` 目标按基础包、YR 差异、Atomic 原生补丁的顺序生成文件，复用原生规则、开局和客户端配置校验。工具独占三份 YR 差异文件的语法和注册名映射。运行时不解析差异文件，仿真与格式版本不变。稳定版本后，[M11-3](roadmap.md#offline-migration) 计划扩展到 Ares、Phobos、AI、战区与旧地图内联规则。
+**[M6-8a 离线前端](manual/yr-compiler.md)**。`engine-client` 的独立 `vera-yr` 目标按基础包、YR 差异、Atomic 原生补丁的顺序生成文件，复用原生规则、开局和客户端配置校验。工具独占三份 YR 差异文件的语法和注册名映射。运行时不解析差异文件，仿真与格式版本不变。[M9-1](reference/m9-plan.md#m9-1) 计划先在独立工具中完成遭遇战地图与地块素材投影。[M11-3](roadmap.md#offline-migration) 继续扩展 Ares、Phobos、AI、战区扩展项与旧地图内联规则迁移。
 
 **表现素材**。只读核对 `vera-mod-base` 的 `2b49b6823`。在 `src/assets/asset_manager.rs` 中，`from_roots` 登记 Mod 散装文件并保留安装副本，`mod_asset_candidates` 经 `presentation_asset_candidates` 按来源选择候选。Atomic 在 CnCNet 导入地图后，使用 `RetailSources` 将包内 `assets/` 放在安装档案前，供单位、图标与声音使用。只验证散装素材优先级与安装源隔离，不挂载作者的 MIX 或改变地图投影。
 
@@ -198,7 +198,7 @@ flowchart TD
     M5 --> M6["M6 预设、遭遇战与局内表现基线"]
     M6 --> M7["M7 HUD、操控与音频"]
     M7 --> M8["M8 三阵营基础、战场画面与战斗反馈"]
-    M8 --> M9["M9 地图、桥隧、海军与寻路"]
+    M8 --> M9["M9 统一 Theater、地图生态、桥隧、寻路与基础海军"]
     M9 --> M10["M10 高阶玩法、运动与三阵营科技树"]
     M10 --> M11["M11 AI、存档与离线迁移"]
     M11 --> M12["M12 CnCNet L2 与联机终验"]
@@ -209,3 +209,9 @@ flowchart TD
 图中箭头表示规划顺序。[未完成工作](roadmap.md#pending)包括集中真人复测、远端规模门禁与 M9 起的后续计划。优先按 YR 和 Ares 的实际游戏行为验收，VERA 独有增强另列。[M7](reference/m7-acceptance.md) 通过既有 INI 原语组合四栋建筑，收支从已提交的计数器差额单向投影。采集开关不改变结算、状态哈希或回放格式，M8 起涉及新规则的反馈须先有可验证的事件来源。[开火暴露](roadmap.md#m8-7)由仿真决定可见性，画面和声音服从观察权限。[生产准入](roadmap.md#m8-tech)在仿真侧校验，侧栏只读查询手动下单结果。按 House、产物模板统计的在场与待生产数由实体和技能操作派生，操作最后一个持有者释放剩余名额。指定交货来源时复用 `DataLink` 代际关联，缺少来源不扩大搜索范围。生产完成后的出口等待沿用同一订单的施法调度，显式允许交接时只转移已完工订单。仿真维护独立瞄准轴、蓄能操作、协作来源及其预算进度。客户端读取已授权的轴向、动作和放行产物，其他玩家的待执行目标不参与投影。欢呼通过可回放的 `SignalUi` 传递，不写入玩法状态。见 [M8 D 批次](reference/m8-acceptance.md#m8-d)。详见[差异与排期](roadmap.md#gap-routing)、[新旧编号对照](roadmap.md#renumber)与[现有基线差异总表](reference/vera-base-differences.md)。
 
 **M8 的表现边界**。技能准入由仿真提供。侧栏、热键及指针复用同一检查，`PickSelf` 只确定施法者。维修、出售和切换单栋供电复用已有机制，不在客户端维护费用与供电账本。观察权限先于图标配对、声音和缓存更新。建筑只记忆最后可见的组合层，世界绘制共享逐像素雾权重。帧缓存、音频与光效都不参与状态哈希。见[三路对照及离屏验收](reference/m8-acceptance.md#m8-f)。
+
+### M9 地图与表现边界（计划）
+
+- **地图输入**。外部 CnCNet 完成选图，启动薄适配在开局前调用独立 `vera-yr` 转换旧图。原生输入与转换结果共用装配和校验流程。新增旧格式解析留在离线工具，F9 复验只依赖已装配的原生数据。
+- **[统一 Theater](reference/m9-plan.md#m9-1b)**。地块素材集合、逻辑地表和区域外观分别配置。单图可同时使用六战区及自定义素材。`engine-map` 提供静态地格、表面与连接。`engine-client` 通过 `engine-render-proto` 使用按素材绑定的色板和地块索引。等价外观替换不影响通行、逻辑指纹或逐帧哈希。
+- **[动态通行](reference/m9-plan.md#m9-3)**。`engine-sim` 统一持有表面启闭、在途状态、占格与出口预约。三级 Zone 在已有连通块上派生，按拓扑变化增量更新，长途前瞻共用移动预算。船厂和运输沿用生产与容器事务。详见[分项验收](reference/m9-plan.md#m9-4)。
