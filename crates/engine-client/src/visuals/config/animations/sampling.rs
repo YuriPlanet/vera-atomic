@@ -38,7 +38,7 @@ impl Clip {
         }
         (u64::from(self.visual.idle.frames) + self.extra()) * u64::from(ticks)
     }
-    #[cfg(feature = "window")]
+    #[cfg(any(feature = "window", test))]
     pub(crate) fn stage(&self, elapsed: u64) -> u64 {
         if let Some(r) = self.run {
             let age = elapsed % self.duration();

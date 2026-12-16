@@ -123,7 +123,23 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
                 .iter()
                 .any(|l| l.name == "ActiveDamaged" && l.pickable)
         );
-        assert_eq!(visuals.emitters(id).len(), 1, "smoke {defense}");
+        assert_eq!(
+            visuals.periodic_emitters(id).len(),
+            2,
+            "smoke alternatives {defense}"
+        );
+        assert_eq!(
+            visuals
+                .emitters(id)
+                .iter()
+                .filter_map(|style| style.beam())
+                .collect::<Vec<_>>(),
+            if defense == "TESLA" {
+                vec!["tesladefense"]
+            } else {
+                vec![]
+            }
+        );
     }
     let nacnst = symbols.template("NACNST").unwrap().0;
     assert!(!visuals.layers(nacnst).iter().any(|l| l.name == "Activity"));

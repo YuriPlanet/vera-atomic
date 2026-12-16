@@ -467,6 +467,12 @@ mod tests {
             cue(
                 7,
                 CueKind::DamageApplied {
+                    hit: engine_render_proto::fx::Hit {
+                        warhead: None,
+                        previous: 10,
+                        current: 9,
+                        maximum: 10,
+                    },
                     entity: Handle(3),
                     template: 0,
                     pose: Some(pose(1)),

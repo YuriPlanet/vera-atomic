@@ -39,11 +39,14 @@ fn vehicle_motion_ini_is_opt_in_bounded_and_primary_voxel_only() {
         .vehicle_motion
         .unwrap();
     assert_eq!((motion.rock_scale, motion.rock_damping), (0.5, 0.0));
+    assert_eq!(motion.fire_kick, 0);
     for invalid in [
         "GroundSampleRadius=0.51",
         "GroundSampleRadius=NaN",
         "GroundSampleRadius=-1",
         "HullRockScale=-0.1",
+        "HullRecoil=2049",
+        "HullRecoil=-1",
         "HullRockScale=NaN",
         "HullRockDamping=1.1",
         "TurretReturnRate=32769",
@@ -366,6 +369,12 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
     let template = compiled.symbols.template("Tank").unwrap().0;
     let entity = Handle(99);
     let impact = CueKind::DamageApplied {
+        hit: engine_render_proto::fx::Hit {
+            warhead: None,
+            previous: 10,
+            current: 9,
+            maximum: 10,
+        },
         template,
         entity,
         pose: None,
@@ -378,6 +387,12 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         warhead: None,
     };
     let unrelated = CueKind::DamageApplied {
+        hit: engine_render_proto::fx::Hit {
+            warhead: None,
+            previous: 10,
+            current: 9,
+            maximum: 10,
+        },
         template: u32::MAX,
         entity,
         pose: None,
@@ -484,6 +499,22 @@ fn ini_depth_write_follows_mobility_and_flat_voxel_family() {
     assert!(config.definition(tree).unwrap().writes_depth);
     assert!(compile(&ini.replace("DepthMode=Flat", "DepthMode=Flat\nDepthWrite=yes")).is_err());
     assert!(compile(&ini.replace("CliffDepthHeight=5", "CliffDepthHeight=0")).is_err());
+    let with_bands =
+        |v: &str| compile(&ini.replace("DepthBias=7", &format!("DepthBias=7\nAirBands={v}")));
+    assert_eq!(
+        with_bands("208,500")
+            .unwrap()
+            .definition(moving)
+            .unwrap()
+            .air_bands,
+        Some([208, 500])
+    );
+    assert!(with_bands("0,0").is_ok());
+    for text in ["-1,3", "4,3", "500", "208,65536", "0,1,2"] {
+        assert!(with_bands(text).is_err(), "{text}");
+    }
+    assert!(compile(&format!("{ini}AirBands=1,2\n")).is_err());
+    assert!(compile(&ini.replace("Image=turret.vxl", "Image=turret.vxl\nAirBands=1,2")).is_err());
 }
 
 #[test]

@@ -10,13 +10,15 @@ mod layout;
 mod panels;
 pub(crate) mod power_meter;
 mod strings;
+mod tool;
 
-pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};
+pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalTab};
 pub use layout::{
     GridView, GridVisual, PresentedGridHits, SidebarAction, SidebarDraw, SidebarHit, SidebarLayout,
 };
 pub use panels::PanelInfo;
 pub use strings::{MAX_STRING_INI_BYTES, StringTable};
+pub use tool::{TacticalAbility, ToolName};
 
 use crate::session::ui::UiRequest;
 use engine_render_proto::Handle;
@@ -286,22 +288,29 @@ impl Sidebar {
 
     /// Configured action candidates across panels; the caller evaluates each rule for its entity.
     pub fn tactical_bindings(&self, role: TacticalAbility) -> Vec<(UiButtonId, AbilityId)> {
-        self.iter_tactical_bindings(role).collect()
+        self.config
+            .buttons
+            .iter()
+            .filter(|b| b.tactical_action == Some(role))
+            .filter_map(|b| Some((b.rule_button, b.ability()?)))
+            .collect()
     }
 
-    pub(crate) fn iter_tactical_bindings(
+    #[cfg(feature = "window")]
+    pub(crate) fn mounted_tactical_bindings(
         &self,
+        template: usize,
         role: TacticalAbility,
     ) -> impl Iterator<Item = (UiButtonId, AbilityId)> {
-        self.config.buttons.iter().filter_map(move |button| {
-            if button.tactical_action != Some(role) {
-                return None;
-            }
-            match button.action {
-                config::Action::RequestAbility(id) => Some((button.rule_button, id)),
-                config::Action::PreviewBlueprint(_) | config::Action::Unavailable => None,
-            }
-        })
+        self.config
+            .tactical_buttons
+            .get(template)
+            .into_iter()
+            .flatten()
+            .filter_map(move |i| {
+                let b = &self.config.buttons[*i];
+                (b.tactical_action == Some(role)).then_some((b.rule_button, b.ability()?))
+            })
     }
 
     /// Returns true if the role is configured, including when its page is already active.

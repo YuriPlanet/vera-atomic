@@ -113,12 +113,15 @@ fn retail_directional_flashes_and_translucency() {
                         "{row} {dir} tick {tick}"
                     );
                 }
-                // A fixed foundation faces zero. Its FLH still follows the selected strip.
+                // The foundation origin is half a cell before the cell center.
+                // GAPILL adds (0, 10) screen pixels to its directional FLH,
+                // i.e. 85 leptons on both world axes after inverse projection.
+                let mount = (-128. + 85.) / 256.;
                 let [px, py, z] = parts[16 + i].position;
                 let norm = (x as f32).hypot(y as f32);
                 let forward = 90. / 256. / norm;
-                assert!((px - (14 + i) as f32 - x as f32 * forward).abs() < 0.001);
-                assert!((py - (21 - i) as f32 - y as f32 * forward).abs() < 0.001);
+                assert!((px - (14 + i) as f32 - mount - x as f32 * forward).abs() < 0.001);
+                assert!((py - (21 - i) as f32 - mount - y as f32 * forward).abs() < 0.001);
                 assert_eq!(z, 40. / 256.);
             }
         }

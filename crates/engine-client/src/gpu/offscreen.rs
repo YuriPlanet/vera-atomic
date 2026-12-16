@@ -93,7 +93,7 @@ pub(crate) async fn render_offscreen_cycle(
     camera: &Camera,
     terrain: &StaticGeometry,
     geometry: &Geometry<'_>,
-    cycle: Option<(u8, u8, u32)>,
+    cycle: Option<TerrainPhase>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(render_profile(
         camera,
@@ -148,7 +148,7 @@ pub(crate) async fn profile_offscreen_cycle(
         true,
         1.0,
         ProfileStyle {
-            cycle: enabled.then_some((240, 246, 0)),
+            cycle: enabled.then_some(TerrainPhase::rotating(240, 246, 0)),
             cycle_step: enabled,
             ..ProfileStyle::STANDARD
         },
@@ -188,7 +188,7 @@ struct ProfileStyle<'a> {
     context: Option<&'a Context>,
     format: wgpu::TextureFormat,
     alternate_fog: Option<&'a crate::geometry::FogRender>,
-    cycle: Option<(u8, u8, u32)>,
+    cycle: Option<TerrainPhase>,
     cycle_step: bool,
 }
 
@@ -222,9 +222,7 @@ async fn request_context() -> Result<Context, Box<dyn Error>> {
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
     let adapter_info = adapter.get_info();
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
-        .await?;
+    let (device, queue) = adapter.request_device(&device_descriptor()).await?;
     Ok((adapter_info, device, queue))
 }
 
@@ -343,16 +341,7 @@ async fn render_profile(
         bytemuck::cast_slice(&geometry.vertices),
         "offscreen dynamic geometry",
     );
-    let uniform = [
-        camera.center[0],
-        camera.center[1],
-        camera.zoom,
-        0.0,
-        camera.size[0],
-        camera.size[1],
-        geometry.depth_range[0] - 1.0,
-        1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
-    ];
+    let uniform = geometry.camera_uniform(camera);
     let size = wgpu::Extent3d {
         width,
         height,
@@ -390,16 +379,22 @@ async fn render_profile(
     let mut segments = Vec::with_capacity(if diagnostic { samples } else { 0 });
     #[cfg(test)]
     let mut fog_update_times = Vec::with_capacity(samples);
+    let mut refraction = None;
     for frame in 0..samples + usize::from(warm) {
         let started = Instant::now();
         if style.cycle_step
-            && let (Some(textured), Some((start, end, phase))) = (&textured, style.cycle)
+            && let (Some(textured), Some(mut motion)) = (&textured, style.cycle)
         {
-            let span = u32::from(end) - u32::from(start) + 1;
-            textured.set_cycle(
-                &queue,
-                Some((start, end, phase.wrapping_add(frame as u32) % span)),
-            );
+            if let Some((start, end, step)) = &mut motion.palette {
+                let span = u32::from(*end) - u32::from(*start) + 1;
+                *step = step.wrapping_add(frame as u32) % span;
+            }
+            if let Some(shore) = &mut motion.shore {
+                let ms = (frame as u64 * 1000).div_ceil(15);
+                shore.time_ms =
+                    ((u64::from(shore.time_ms) + ms) % u64::from(shore.period_ms)) as u16;
+            }
+            textured.set_cycle(&queue, Some(motion));
         }
         #[cfg(test)]
         let mut segment = OffscreenSegments::default();
@@ -412,7 +407,7 @@ async fn render_profile(
         };
         #[cfg(test)]
         let fog_started = Instant::now();
-        fog.update(&device, &queue, current_fog)?;
+        fog.update(&device, &queue, current_fog, &geometry.light_stamps)?;
         #[cfg(test)]
         if let Some(start) = mark {
             segment.fog = start.elapsed();
@@ -432,7 +427,13 @@ async fn render_profile(
             segment.dynamic_upload = start.elapsed();
             mark = Some(Instant::now());
         }
-        sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
+        sprites.prepare(
+            &device,
+            &queue,
+            geometry.sprites,
+            geometry.depth_mode,
+            geometry.depth_stride(),
+        )?;
         sprites.prepare_overlays(&device, &queue, geometry)?;
         #[cfg(test)]
         if let Some(start) = mark {
@@ -442,37 +443,25 @@ async fn render_profile(
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("offscreen frame"),
         });
+        #[cfg(feature = "app")]
+        sprites.encode_voxels(&queue, &mut encoder);
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("offscreen scene"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.0,
-                            g: 0.0,
-                            b: 0.0,
-                            a: clear_alpha,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &scene_depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
             draw_geometry(
-                &mut pass,
+                &mut encoder,
+                wave::Target {
+                    device: &device,
+                    queue: &queue,
+                    format,
+                    view: &view,
+                    depth: &scene_depth,
+                    clear: wgpu::Color {
+                        a: clear_alpha,
+                        ..wgpu::Color::BLACK
+                    },
+                    camera_layout: &camera_layout,
+                    fog_layout: &fog.layout,
+                    cache: &mut refraction,
+                },
                 geometry,
                 DrawResources {
                     pipeline: &pipeline,
@@ -533,6 +522,12 @@ async fn render_profile(
     let mut draw_calls = OffscreenDrawCalls {
         opaque_sprites,
         transparent_sprites,
+        effects: usize::from(
+            !geometry.waves.is_empty()
+                && geometry
+                    .world_clip
+                    .is_none_or(|(r, _)| draw::scissor(r, [width, height]).is_some()),
+        ) * 2,
         ..Default::default()
     };
     for command in &geometry.commands {
@@ -633,8 +628,18 @@ impl TestRenderer {
         terrain: &StaticGeometry,
         geometry: &Geometry,
     ) -> Vec<u8> {
+        self.render_cycle(camera, terrain, geometry, None)
+    }
+    pub(crate) fn render_cycle(
+        &self,
+        camera: &Camera,
+        terrain: &StaticGeometry,
+        geometry: &Geometry,
+        cycle: Option<TerrainPhase>,
+    ) -> Vec<u8> {
         let style = ProfileStyle {
             context: Some(&self.0),
+            cycle,
             ..ProfileStyle::STANDARD
         };
         pollster::block_on(render_profile(

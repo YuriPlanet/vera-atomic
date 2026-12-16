@@ -40,7 +40,9 @@ Label=Allied Power     ; 按钮文字
 - `[PowerMeter]`：`SupplyCounter`、`DemandCounter`；`[Resource:名]`：`Counter`、`Label`/`LabelKey`。
 - `[Panel:名]`：`Context=House|Entity`、`TacticalTab=Structure|Defense|Infantry|Unit`。画布的具名网格和 `SwitchPanel(名)` 引用这里的名称；面板分组由客户端维护，规则中的 `[UiButton:名]` 仍提供排序和显隐/启用条件。
 - 带 `TacticalTab` 的 House 生产面板可选 `RequireItems=yes`。没有可见项目、关联订单或待放蓝图时，该页签禁用。配置画布按钮的 `DisabledFrame` 可为此状态指定贴图帧。
-- `[Button:名]`：`Panel`、`RuleButton`、`Ability`、`Action=RequestAbility|PreviewBlueprint`、`TacticalAction=Deploy|Repair|Sell`、`Cameo`（读取 `cameo.pal` 60×48 图标）、`TimerStatus`、`Label`/`LabelKey`。左键排队/恢复，**`Shift+左键`** 批量排队（最多 5 次），**右键**暂停进行中订单、**再右键**取消退款。
+- `[Button:名]`：`Panel`、`RuleButton`、`Ability`、`Action=RequestAbility|PreviewBlueprint`、`TacticalAction=Deploy|PickSelf`、`Cameo`（读取 `cameo.pal` 60×48 图标）、`TimerStatus`、`Label`/`LabelKey`。左键排队/恢复，**`Shift+左键`** 批量排队（最多 5 次），**右键**暂停进行中订单、**再右键**取消退款。
+- `Deploy` 处理选中对象的上下文操作。`PickSelf` 先进入点选模式，点击的己方实体就是施法者。需要 `Context=Entity`、`Action=RequestAbility` 和无需再点选目标的主动技能。热键和画布都引用同一个按钮名，限 1–32 个 ASCII 字母、数字、下划线或连字符。指针和点击共用技能准入，实际命令仍由仿真复验。可操作对象全部失效时退出模式。
+- 实战包用 [侧栏按钮](../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini) 绑定技能。例如 `CommandAction(Tool.RepairBuilding)` 与 [热键](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini) `Tool.RepairBuilding=K` 选择同一工具。自定义布局或热键引用了不存在的工具时拒绝加载。
 
 ### 字符串本地化（`--strings` / `--csf`）
 - `--strings <INI>` 读取 UTF-8 `[Strings]` 表；`--csf <PATH>` 读取 RA2/YR 二进制 `.csf` 表；侧栏 `LabelKey` 优先查本地化串，缺失回退 `Label`。
@@ -133,7 +135,7 @@ Orientation=Vertical
 
 ### 控件
 
-- `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。
+- `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。 `AccentColor=R,G,B,A` 指定生产图标悬停边框色。图像按钮使用 `LabelMode=Fallback` 时，仅缺图才绘制文字。
 - `CounterText` 用 `Value=MatchTime|Counter(名)` 和包含 `{value}` 的 `Format`、`Align=Left|Center|Right`、`VAlign=Top|Center|Bottom`、`TextScale`。可选 `Compare=Counter(名)` 提供 `{other}`，两个计数器都可读且主值小于比较值时使用 `BelowColor`（RGBA）。
 - `CounterBar` 可以使用 `Supply` 和 `Demand` 比较供需，或使用 `Counter` 和 `Max` 显示进度。
   - `Orientation` 可选 `Horizontal` 或 `Vertical`。使用 `Segments`、`ScaleMax`、`Reserve` 和 `EndAtGrid` 调整分段、刻度与占用空间。
@@ -178,7 +180,8 @@ P 优先选择屏内战斗单位，再按扩展到全图。Y、U 在初次选区
 | 功能 | 默认按键 | `[Hotkeys]` 覆盖键名 |
 | :--- | :--- | :--- |
 | 停止 / 就地警戒 / 散开 | `S` / `G` / `X` | `Stop` / `Guard` / `Scatter` |
-| 部署 / 维修 / 变卖 / 巡逻草稿 | `D` / `K` / `L` / `Z` | `Deploy` / `Repair` / `Sell` / `Route` |
+| 部署 / 巡逻草稿 | `D` / `Z` | `Deploy` / `Route` |
+| 实战包维修 / 变卖 / 切换单栋供电 | `K` / `L` / `B` | `Tool.RepairBuilding` / `Tool.SellBuilding` / `Tool.TogglePower` |
 | [空闲单位欢呼](06-visuals-audio-ui.md#combat-feedback) | `C` | `Cheer` |
 | 四大侧栏页签 | `Q` / `W` / `E` / `R` | `Structure` / `Defense` / `Infantry` / `Unit` |
 | 选屏内/全图同类 / 回基地 / 跳事件 | `T` / `H` / `Space` | `SelectType` / `Home` / `Event` |
@@ -187,7 +190,7 @@ P 优先选择屏内战斗单位，再按扩展到全图。Y、U 在初次选区
 | 编组 1–0 | `Ctrl+数字` 保存、`数字` 选中、`Shift+数字` 追加、`Alt+数字` 或双按居中 | 固定 |
 | 贴边滚屏 | 默认关闭 | `EdgeScroll=yes` |
 
-快捷键取值为单个 ASCII 字母或 `Space`，不能重复。`EdgeScroll` 接受布尔值。文件大小不能超过 65,536 字节。
+快捷键取值为单个 ASCII 字母或 `Space`，不能重复。`EdgeScroll` 接受布尔值。文件大小不能超过 65,536 字节。 快捷键编辑器只修改包内声明的工具。实战包主动将切换供电绑定到 `B`，没有增加常驻侧栏按钮。
 
 [← 音效与 EVA](audio.md) · [说明书目录](README.md) · [预设与实例 →](07-presets-cookbook.md)
 

@@ -25,6 +25,15 @@ pub enum ChargePhase {
     Ready,
     Interrupted,
 }
+/// One committed hit, with both sides of the health transition. Never infer
+/// threshold crossings from two frames (healing and several hits can interleave).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub warhead: Option<u32>,
+    pub previous: i64,
+    pub current: i64,
+    pub maximum: i64,
+}
 
 /// Logical events carry identities and poses, never asset or audio decisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +100,7 @@ pub enum CueKind {
         entity: Handle,
         template: u32,
         pose: Option<Pose>,
+        hit: Hit,
     },
     UnitProduced {
         entity: Handle,

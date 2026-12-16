@@ -117,7 +117,7 @@ pub fn capture(
     camera: &Camera,
     terrain: &StaticGeometry,
     geometry: &mut Geometry<'_>,
-    cycle: Option<(u8, u8, u32)>,
+    cycle: Option<crate::gpu::TerrainPhase>,
 ) -> Result<Screenshot, String> {
     let bounded = capture_camera(camera)?;
     let clip = geometry.world_clip;

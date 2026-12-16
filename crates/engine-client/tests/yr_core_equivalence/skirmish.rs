@@ -7,6 +7,8 @@ use super::*;
 mod battle;
 #[path = "field.rs"]
 mod field;
+#[path = "links.rs"]
+mod links;
 #[path = "networks.rs"]
 mod networks;
 

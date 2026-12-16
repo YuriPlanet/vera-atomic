@@ -29,6 +29,8 @@ mod building;
 mod building_event_tests;
 #[cfg(test)]
 mod building_tests;
+#[cfg(test)]
+mod capture;
 mod cloak;
 mod connectivity;
 mod cue_effects;
@@ -36,6 +38,7 @@ mod depth_bias;
 mod depth_support;
 mod effects;
 mod emitters;
+mod environment;
 mod extended;
 mod fog_memory;
 mod gauges;
@@ -43,13 +46,16 @@ mod ground_pose;
 mod illumination;
 mod impact;
 mod infantry;
+mod light_stamps;
 mod map_overlays;
 mod markers;
 mod observe;
 #[cfg(test)]
 mod parity_tests;
+mod particles;
 mod phase;
 mod pointer;
+mod reaction;
 #[cfg(test)]
 mod retail_shadow_assets_tests;
 #[cfg(test)]
@@ -72,6 +78,7 @@ mod strips;
 mod subframe;
 #[cfg(test)]
 mod tactical_tests;
+mod transient;
 mod vehicle_motion;
 mod voxel_pose;
 #[cfg(test)]
@@ -109,6 +116,7 @@ pub struct SceneVisuals {
     cloak: cloak::CloakFades,
     state_tints: state_tints::StateTints,
     fog_memory: fog_memory::Memory,
+    environment: environment::Environment,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
     air_shadow_samples: Vec<(usize, (i32, i32))>,
@@ -179,6 +187,11 @@ impl SceneVisuals {
         &self.hidden_entities
     }
 
+    pub(super) fn camera_impacts(
+        &self,
+    ) -> impl Iterator<Item = (Point, crate::visuals::Shake, u32)> + '_ {
+        self.impact.feedback.shakes()
+    }
     pub(super) fn impact_lights(
         &self,
         frame: &RenderFramePacket,
@@ -313,6 +326,17 @@ impl SceneVisuals {
         self.cloak.clone_from(&previous.cloak);
         self.state_tints.clone_from(&previous.state_tints);
         self.effects.clone_from(&previous.effects);
+        if !same_clips {
+            self.effects.retain(|e| {
+                !matches!(
+                    e.shape,
+                    Shape::Particle {
+                        motion: Some(_),
+                        ..
+                    }
+                )
+            });
+        }
         self.last_effect_observation = previous.last_effect_observation;
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Resolved, presentation-only badge and cargo bindings.
-use super::{OverlayArt, effects::bounded};
+use super::{
+    OverlayArt,
+    effects::{bounded, flag},
+};
 use crate::ini::{self, IniError, Section, diagnostic};
 use engine_schema::{CounterId, Rules, Symbols, TagId};
 use std::collections::BTreeMap;
@@ -24,6 +27,8 @@ pub(crate) struct Pips {
     pub slots: u8,
     pub columns: u8,
     pub source: PipSource,
+    pub show_on_hover: bool,
+    pub include_allies: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,8 +50,71 @@ pub(crate) struct HealthBar {
     pub offset: [i16; 2],
     pub spacing: [i16; 2],
     pub slots: u8,
-    pub bracket: [i16; 2],
+    /// Extents of the footprint in the local ground plane, projected once
+    /// when resolving each template. Corners are back, right, left, front.
+    pub bracket: Option<[[i16; 2]; 4]>,
+    pub rise: i16,
+    pub shift: i16,
+    pub group_offset: Option<[i16; 2]>,
+    pub badge_anchor: Option<[i16; 2]>,
 }
+impl HealthBar {
+    fn project_bounds(&mut self, cells: &[(i32, i32)], edge: bool) -> Option<()> {
+        let (mut west, mut north) = *cells.first()?;
+        let (mut east, mut south) = (west, north);
+        for &(x, y) in cells {
+            west = west.min(x);
+            north = north.min(y);
+            east = east.max(x);
+            south = south.max(y);
+        }
+        let mut ground = [[0i16; 2]; 4];
+        for (i, p) in ground.iter_mut().enumerate() {
+            let x = if i & 1 == 0 {
+                west as f32 - 0.5
+            } else {
+                east as f32 + 0.5
+            };
+            let y = if i & 2 == 0 {
+                north as f32 - 0.5
+            } else {
+                south as f32 + 0.5
+            };
+            let point = crate::project(x, y, 0.);
+            if point.iter().any(|n| n.abs() > 4096.) {
+                return None;
+            }
+            *p = point.map(|n| n as i16);
+        }
+        if edge {
+            let span = ground[2][1] - ground[0][1];
+            let [sx, sy] = self.spacing;
+            if sx >= 0
+                || sy <= 0
+                || i32::from(sx) * crate::HALF_HEIGHT as i32
+                    != -i32::from(sy) * crate::HALF_WIDTH as i32
+            {
+                return None;
+            }
+            let slots = span / sy;
+            if !(1..=96).contains(&slots) {
+                return None;
+            }
+            self.slots = slots as u8;
+            for (i, base) in [ground[2][0], ground[2][1] - self.rise]
+                .into_iter()
+                .enumerate()
+            {
+                self.offset[i] = base
+                    .checked_sub(self.spacing[i].checked_mul(slots)?)?
+                    .checked_add(self.offset[i])?;
+            }
+        }
+        self.bracket = Some(ground);
+        Some(())
+    }
+}
+
 #[cfg(any(feature = "window", test))]
 impl HealthBar {
     pub fn category(bar: Option<&Self>, hp: i64, max: i64) -> usize {
@@ -126,11 +194,26 @@ impl Insignia {
         if kind == "HealthBar" {
             let templates = ini::required(fields, source, section, line, "Templates")?;
             let spacing = point(ini::required(fields, source, section, line, "Spacing")?)?;
-            let bracket = point(ini::required(fields, source, section, line, "Bracket")?)?;
-            let slots = bounded(fields, source, section, "Slots", 8u8, 1..=96)?;
+            let rise = if fields.contains_key("BracketLevels") {
+                bounded(fields, source, section, "BracketLevels", 1i16, 1..=64)?
+                    * crate::HEIGHT_STEP as i16
+            } else {
+                0
+            };
+            let shift = bounded(fields, source, section, "ShiftY", 0i16, -512..=512)?;
+            let edge = fields.get("Slots").is_some_and(|(_, v)| v == "Edge");
+            let slots = if edge {
+                fields.remove("Slots");
+                if rise == 0 {
+                    return Err(error("Slots=Edge requires BracketLevels"));
+                }
+                1
+            } else {
+                bounded(fields, source, section, "Slots", 8u8, 1..=96)?
+            };
             let yellow = bounded(fields, source, section, "Yellow", 50u8, 1..=99)?;
             let red = bounded(fields, source, section, "Red", 25u8, 0..=yellow - 1)?;
-            if spacing == [0, 0] || bracket.iter().any(|&x| !(1..=1024).contains(&x)) {
+            if spacing == [0, 0] {
                 return Err(error("invalid health geometry"));
             }
             let mut frame = |key| {
@@ -170,13 +253,29 @@ impl Insignia {
                 offset,
                 spacing,
                 slots,
-                bracket,
+                bracket: None,
+                rise,
+                shift,
+                group_offset: fields
+                    .remove("GroupOffset")
+                    .map(|(_, s)| point(s))
+                    .transpose()?,
+                badge_anchor: fields
+                    .remove("BadgeAnchor")
+                    .map(|(_, raw)| point(raw))
+                    .transpose()?,
             };
             for name in templates.split(',') {
                 let id = symbols
                     .template(name.trim())
                     .ok_or_else(|| error("unknown health template"))?;
-                if self.health.insert(id.0, bar.clone()).is_some() {
+                let mut style = bar.clone();
+                if rise > 0 {
+                    style
+                        .project_bounds(&rules.templates()[id.0 as usize].footprint, edge)
+                        .ok_or_else(|| error("invalid bracket footprint or edge spacing"))?;
+                }
+                if self.health.insert(id.0, style).is_some() {
                     return Err(error("duplicate health template"));
                 }
             }
@@ -202,6 +301,8 @@ impl Insignia {
                 .template(name)
                 .ok_or_else(|| error("unknown Pips template"))?;
             let def = &rules.templates()[template.0 as usize];
+            let show_on_hover = flag(fields, source, section, "ShowOnHover")?;
+            let include_allies = flag(fields, source, section, "IncludeAllies")?;
             let passengers = fields.remove("PassengerFrame");
             let slots = if passengers.is_some() {
                 def.container_capacity
@@ -285,6 +386,8 @@ impl Insignia {
             self.pips.insert(
                 template.0,
                 Pips {
+                    show_on_hover,
+                    include_allies,
                     art,
                     offset,
                     step,
@@ -308,10 +411,61 @@ impl Insignia {
 }
 
 #[test]
+fn projected_bar_uses_template_bounds_and_checks_geometry() {
+    let rules = engine_schema::compile_ini(
+        "r",
+        "[Entity:A]\nFootprint=Rect(5,3)\n[Entity:B]\nFootprint=Rect(1,1)\n[Entity:C]\n",
+    )
+    .unwrap();
+    let parse =
+        |src: &str| crate::visuals::VisualConfig::compile("v", src, &rules.rules, &rules.symbols);
+    let ini = "[HealthBar:Box]\nTemplates=A,B\nImage=p.shp\nPalette=p.pal\nSlots=Edge\nOffset=3,4\nSpacing=-4,2\nGroupOffset=0,7\nBracketLevels=4\nGreenFrame=1\nYellowFrame=2\nRedFrame=4\n";
+    let cfg = parse(ini).unwrap();
+    let bar = |s: &str| &cfg.insignia.health[&rules.symbols.template(s).unwrap().0];
+    assert_eq!(
+        bar("A").bracket,
+        Some([[0, -15], [150, 60], [-90, 30], [60, 105]])
+    );
+    assert_eq!((bar("A").slots, bar("B").slots), (22, 7));
+    for (old, new) in [
+        ("A,B", "C"),
+        ("-4,2", "0,0"),
+        ("-4,2", "1,2"),
+        ("BracketLevels=4", "BracketLevels=0"),
+        ("BracketLevels=4", "Bracket=40,30"),
+        ("BracketLevels=4", "ShiftY=0"),
+        ("GroupOffset=0,7", "ShiftY=513"),
+    ] {
+        assert!(parse(&ini.replace(old, new)).is_err(), "{new}");
+    }
+}
+
+#[test]
 fn segmented_health_uses_inclusive_thresholds_and_floor() {
     let rules = engine_schema::compile_ini("r", "[Entity:A]\n").unwrap();
-    let cfg=crate::visuals::VisualConfig::compile("v","[HealthBar:a]\nImage=p.shp\nPalette=p.pal\nTemplates=A\nOffset=0,0\nSpacing=2,0\nBracket=10,15\nSlots=8\nGreenFrame=16\nYellowFrame=17\nRedFrame=18\n",&rules.rules,&rules.symbols).unwrap();
+    let input = "[HealthBar:a]\nImage=p.shp\nPalette=p.pal\nTemplates=A\nOffset=0,0\nSpacing=2,0\nSlots=8\nGreenFrame=16\nYellowFrame=17\nRedFrame=18\n";
+    let parse =
+        |src: &str| crate::visuals::VisualConfig::compile("v", src, &rules.rules, &rules.symbols);
+    let cfg = parse(input).unwrap();
+    let shifted = parse(&format!("{input}BadgeAnchor=-3,6\n")).unwrap();
+    assert_eq!(
+        shifted
+            .insignia
+            .health
+            .values()
+            .next()
+            .unwrap()
+            .badge_anchor,
+        Some([-3, 6])
+    );
+    for bad in ["", "2", "1,1,3", "-99999,0"] {
+        assert!(
+            parse(&format!("{input}BadgeAnchor={bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
     let bar = cfg.insignia.health.values().next().unwrap();
+    assert!(bar.badge_anchor.is_none());
     for (hp, n, i) in [
         (100, 8, 16),
         (51, 4, 16),

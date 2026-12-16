@@ -62,6 +62,7 @@ fn update(
 ) -> usize {
     emitter.update(
         Observation {
+            cues: &[],
             frame,
             config: Some(config),
             assets: None,
@@ -147,7 +148,7 @@ fn aim_line_moves_with_visible_target_and_respects_shared_budget() {
     );
     assert_eq!(effects.len(), 2);
     assert!(
-        matches!(effects[0].shape, Shape::Particle { origin, velocity } if origin[0] == 0.5 && velocity[0] == 0.5)
+        matches!(effects[0].shape, Shape::Particle { origin, velocity, .. } if origin[0] == 0.5 && velocity[0] == 0.5)
     );
     assert!(matches!(effects[1].shape, Shape::Particle { origin, .. } if origin[0] == 2.25));
     current.frame = 2;
@@ -307,6 +308,47 @@ fn turret_offset_uses_the_displayed_turret_yaw() {
 }
 
 #[test]
+fn span_spacing_uses_true_distance_and_helix_keeps_a_perpendicular_radius() {
+    let config = visual(
+        "[Emitter:Tank:Stream]\nMode=Aim\nSpacing=10\nSpiralRadius=6\nTwist=35\nRadialSpeed=40\nVelocity=0,0,0\nSize=1\n",
+    );
+    let mut current = frame(
+        1,
+        vec![unit(1, 0, 100), unit(2, 4, 100)],
+        Some(AimTarget::Entity(Handle(2))),
+    );
+    for vertical in [false, true] {
+        if vertical {
+            current.entities[1].x = 0;
+            current.entities[1].z = 4 << 32;
+        }
+        let mut output = Vec::new();
+        let lost = update(
+            &mut Emitters::default(),
+            &current,
+            &config,
+            &[],
+            &mut output,
+            90,
+        );
+        assert_eq!((output.len(), lost), (90, 12));
+        for (i, v) in output.iter().enumerate() {
+            let Shape::Particle {
+                origin, velocity, ..
+            } = v.shape
+            else {
+                unreachable!()
+            };
+            let distance = if vertical { origin[2] } else { origin[0] };
+            assert!((distance - 4. * i as f32 / 102.).abs() < 0.0001);
+            let normal = if vertical { 0 } else { 2 };
+            assert!((origin[normal].hypot(origin[1]) * 256. - 6.).abs() < 0.001);
+            assert!((velocity[normal].hypot(velocity[1]) * 256. - 0.4).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
 fn native_emitter_config_rejects_invalid_values() {
     let rules = compile_ini("rules.ini", "[Entity:Tank]\n[Tag:Active]\n").unwrap();
     let compile =
@@ -323,6 +365,11 @@ fn native_emitter_config_rejects_invalid_values() {
         "Mode=Point\nSpeed=1",
         "Mode=Point\nAlong=0,1000",
         "Mode=Point\nUnknown=1",
+        "Mode=Point\nSpacing=1",
+        "Mode=Aim\nSpacing=4\nMinCount=1",
+        "Mode=Aim\nSpacing=0",
+        "Mode=Aim\nSpacing=10\nTwist=10",
+        "Mode=Aim\nSpacing=5\nDirectionScatter=20",
     ] {
         let ini = format!("[Emitter:Tank:Smoke]\n{field}\n");
         assert!(compile(&ini).is_err(), "accepted {field}");
@@ -389,6 +436,7 @@ fn sandbox_emitters_follow_real_health_and_aim_observations() {
             .count();
         emitters.update(
             Observation {
+                cues: &[],
                 frame: &packet,
                 config: Some(&config),
                 assets: None,
@@ -422,4 +470,67 @@ fn sandbox_emitters_follow_real_health_and_aim_observations() {
         stream_observations >= 4,
         "BeamStation did not sustain the stream (aim: {observed_aims}, stream: {stream_observations})"
     );
+}
+
+#[test]
+fn typed_particles_respect_health_boundaries_variant_identity_and_limit() {
+    let text = "[Emitter:Tank:First]\nMode=Point\nHealthAtLeast=25\nHealthAtMost=50\nPeriod=1\nCount=3\nLimit=2\nVariantGroup=One\nColorList=FFFFFF,000000\nColorRate=25\nSize=1\nWind=1,2,0\nScatter=16,16,8\nSpawnLift=10\nSpawnRadius=4\nVelocity=1,1,7\nDrag=10\nGravity=1\nBounces=1\nRestitution=80\n";
+    let ini = format!("{text}{}", text.replace(":First", ":Second"));
+    let config = visual(&ini);
+    for (health, n) in [(51, 0), (50, 2), (25, 2), (24, 0)] {
+        let mut emitter = Emitters::default();
+        let mut output = Vec::new();
+        let mut packet = frame(1, vec![unit(14, 3, health)], None);
+        let count = update(&mut emitter, &packet, &config, &[], &mut output, 8);
+        assert_eq!(count, usize::from(n != 0));
+        assert_eq!(output.len(), n);
+        packet.frame += 1;
+        assert_eq!(
+            update(&mut emitter, &packet, &config, &[], &mut output, 8),
+            0
+        );
+        assert_eq!(output.len(), n);
+        for e in &output {
+            let Shape::Particle {
+                origin,
+                motion: Some(ref state),
+                ..
+            } = e.shape
+            else {
+                panic!("expected a particle")
+            };
+            assert_eq!(origin[2], 10. / 256.);
+            assert_eq!(state.tint(0), Some([1.; 3]));
+            assert_eq!(state.tint(2), Some([0.5; 3]));
+            assert_eq!(state.tint(11), Some([0.; 3]));
+        }
+    }
+    let rules = compile_ini("r", "[Entity:Tank]\n").unwrap();
+    for (from, to) in [
+        ("VariantGroup=One", "VariantGroup=Single"),
+        ("Bounces=1", "Bounces=0"),
+        ("Restitution=80", "Restitution=101"),
+        ("Wind=1", "Wind=-257"),
+        ("Drag=10", "Drag=1001"),
+        ("Gravity=1", "Gravity=257"),
+        ("HealthAtLeast=25", "HealthAtLeast=51"),
+        ("Count=3", "Count=3\nMinCount=4"),
+        ("ColorList=FFFFFF,000000", "ColorList=FFFFFF"),
+        ("ColorRate=25", "ColorRate=0"),
+        ("SpawnRadius=4", "SpawnRadius=4097"),
+        ("Size=1", "Size=17"),
+        ("Limit=2", "Limit=0"),
+        ("Mode=Point", "Mode=Point\nOnBeam=Arc"),
+    ] {
+        assert!(
+            VisualConfig::compile(
+                "v",
+                &ini.replacen(from, to, 1),
+                &rules.rules,
+                &rules.symbols
+            )
+            .is_err(),
+            "{to}"
+        );
+    }
 }

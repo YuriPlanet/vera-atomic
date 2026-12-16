@@ -147,19 +147,22 @@ pub fn velocity_orientation(from: [i64; 3], to: [i64; 3]) -> Option<Quaternion> 
 
 /// HVA first, scale around the local model pivot, barrel pitch, turret rotation,
 /// then the body-relative turret attachment offset.
-pub(super) struct PreparedPose {
-    pose: VoxelPose,
-    pitch: (f32, f32),
-    roll: (f32, f32),
-    yaw: (f32, f32),
-    body: (f32, f32),
-    rock_pitch: (f32, f32),
-    rock_roll: (f32, f32),
+pub(crate) struct PreparedPose {
+    pub(crate) pose: VoxelPose,
+    pub(crate) pitch: (f32, f32),
+    pub(crate) roll: (f32, f32),
+    pub(crate) yaw: (f32, f32),
+    pub(crate) body: (f32, f32),
+    pub(crate) rock_pitch: (f32, f32),
+    pub(crate) rock_roll: (f32, f32),
+    pub(crate) normal: [f32; 3],
 }
 
 impl PreparedPose {
     pub(super) fn new(pose: VoxelPose) -> Self {
         let rotation = |value: i32| (value as f32 * TAU / 65536.0).sin_cos();
+        let [gx, gy] = pose.ground_gradient.map(|v| f32::from(v) / 8192.0);
+        let length = (1.0 + gx * gx + gy * gy).sqrt();
         Self {
             pose,
             pitch: rotation(i32::from(pose.pitch)),
@@ -168,17 +171,14 @@ impl PreparedPose {
             body: rotation(i32::from(pose.body_yaw)),
             rock_pitch: rotation(i32::from(pose.body_rock[0])),
             rock_roll: rotation(i32::from(pose.body_rock[1])),
+            normal: [-gx / length, -gy / length, 1.0 / length],
         }
     }
 
+    #[inline(always)]
     pub(super) fn model_point(&self, p: [f32; 3], hva: &[f32; 12], hva_scale: f32) -> [f32; 3] {
         let pose = self.pose;
-        let mut p = std::array::from_fn::<_, 3, _>(|i| {
-            hva[i * 4] * p[0]
-                + hva[i * 4 + 1] * p[1]
-                + hva[i * 4 + 2] * p[2]
-                + hva[i * 4 + 3] * hva_scale
-        });
+        let mut p = super::apply_hva(p, hva, hva_scale);
         let factor = f32::from(pose.scale_percent) / 100.0;
         for (i, value) in p.iter_mut().enumerate() {
             let pivot = f32::from(pose.scale_pivot[i]);
@@ -216,10 +216,7 @@ impl PreparedPose {
             x = body_cos * pitched_x + body_sin * rolled_y;
             y = -body_sin * pitched_x + body_cos * rolled_y;
         }
-        let gx = f32::from(pose.ground_gradient[0]) / 8192.0;
-        let gy = f32::from(pose.ground_gradient[1]) / 8192.0;
-        let length = (1.0 + gx * gx + gy * gy).sqrt();
-        let (nx, ny, nz) = (-gx / length, -gy / length, 1.0 / length);
+        let [nx, ny, nz] = self.normal;
         let tangent = (nx * x + ny * y) / (1.0 + nz);
         [
             x - nx * tangent + nx * z,

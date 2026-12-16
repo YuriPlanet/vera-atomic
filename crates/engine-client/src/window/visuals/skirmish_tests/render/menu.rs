@@ -36,6 +36,7 @@ pub(super) fn check(state: &mut CanvasState, mut ctx: FrameContext<'_>) {
                     volumes: ctx.volumes,
                     side: ctx.side,
                     target: None,
+                    tactical: None,
                 },
             )
             .unwrap()
@@ -71,4 +72,5 @@ pub(super) fn check(state: &mut CanvasState, mut ctx: FrameContext<'_>) {
         assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, .. } | SidebarDraw::Text { text, .. } if text.contains(label))),"{label}");
         state.toggle(pane);
     }
+    state.toggle(menu);
 }

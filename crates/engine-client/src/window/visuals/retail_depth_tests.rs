@@ -231,7 +231,7 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                         &rgba[..3],
                         instance.depth_offset,
                         (instance.position[0] + instance.position[1]) * 15.0
-                            + instance.frame.depth[pixel]
+                            + instance.frame.depth()[pixel]
                             + instance.depth_offset,
                         index.visible_depth(&camera, [x as f32 + 0.5, y as f32 + 0.5]),
                         index.pick_cell(&camera, [x as f32 + 0.5, y as f32 + 0.5]),

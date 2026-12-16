@@ -281,6 +281,10 @@ pub(super) fn parse(
                 columns,
                 pitch,
                 max_slots,
+                accent_color: field(fields, "AccentColor")
+                    .map(|(line, raw)| tuple(&raw, source, section, line, "AccentColor"))
+                    .transpose()?
+                    .unwrap_or([255; 4]),
                 clock_overlay: images::image_ref(
                     fields,
                     "ClockOverlay",

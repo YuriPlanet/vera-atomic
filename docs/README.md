@@ -4,11 +4,17 @@
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**
 
-[里程碑总览](roadmap.md#里程碑总览) · [未完成工作](roadmap.md#pending) · [旧编号对照](roadmap.md#renumber) · [M7 局内体验](roadmap.md#m7-client) · [M7 验收与差异](reference/m7-acceptance.md) · [M8 科技树与战斗反馈](roadmap.md#m8-world) · [M8 本地验收](reference/m8-acceptance.md) · [M9 地图与海军](roadmap.md#m9-map) · [M10 高阶玩法](roadmap.md#m10) · [三阵营基础](roadmap.md#m8-tech) · [M11 单机闭环](roadmap.md#m11)
+[里程碑总览](roadmap.md#里程碑总览) · [未完成工作](roadmap.md#pending) · [旧编号对照](roadmap.md#renumber) · [M7 局内体验](roadmap.md#m7-client) · [M7 验收与差异](reference/m7-acceptance.md) · [M8 科技树与战斗反馈](roadmap.md#m8-world) · [M8 本地验收](reference/m8-acceptance.md) · [M9 统一战区与陆海通行](roadmap.md#m9-map) · [M10 高阶玩法](roadmap.md#m10) · [三阵营基础](roadmap.md#m8-tech) · [M11 单机闭环](roadmap.md#m11)
+
+**[M9 完整实施与验收计划](reference/m9-plan.md)** · [选图自动转换](reference/m9-plan.md#m9-1) · [统一 Theater 与同图混排](reference/m9-plan.md#m9-1b) · [地形生态](reference/m9-plan.md#m9-2) · [桥隧](reference/m9-plan.md#m9-3) · [三级 Zone 与驾驶](reference/m9-plan.md#m9-4) · [基础海军](reference/m9-plan.md#m9-5)
 
 ## 当前实现与待复测项
 
-M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集路线与宿主绑定](manual/05-abilities-and-econ.md)和[按钮说明](manual/06-visuals-audio-ui.md#生产按钮说明)可单独使用。实战接入状态见[开放矩阵](reference/m8-access.csv)与[兵种与能力全景文档](reference/skirmish-pack-roster.md)。 [M8 D 批次](reference/m8-acceptance.md#m8-d)串联[独立瞄准与协作](manual/04-combat-and-status.md#协作与来源占用)、[出口交接](manual/05-abilities-and-econ.md#product-handoff)、[欢呼与门层](manual/06-visuals-audio-ui.md#combat-feedback)和观察权限。
+[动态 VXL 与阴影](reference/m8-acceptance.md#m8-vxl-gpu)记录同一份 F9 输入的逐帧校验、GPU 与 CPU 像素对照、移动段耗时及复测限制。
+
+M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集路线与宿主绑定](manual/05-abilities-and-econ.md)和[按钮说明](manual/06-visuals-audio-ui.md#生产按钮说明)可单独使用。实战接入状态见[开放矩阵](reference/m8-access.csv)与[兵种与能力全景文档](reference/skirmish-pack-roster.md)。
+
+[M8 D 批次](reference/m8-acceptance.md#m8-d)串联[独立瞄准与协作](manual/04-combat-and-status.md#协作与来源占用)、[出口交接](manual/05-abilities-and-econ.md#product-handoff)、[欢呼与门层](manual/06-visuals-audio-ui.md#combat-feedback)和观察权限。 [E 批次](reference/m8-acceptance.md#m8-e)核对雾边、深度、战损、岸波、音频和 HUD。维修、变卖、手动断电共用[点选技能](reference/m8-acceptance.md#m8-e23-tools)。[本地收口](reference/m8-acceptance.md#m8-f)记录门禁、回放、20,000 实体对照及待验项。
 
 [M6-6d 枪火与碎片](roadmap.md#m6-6d) · [逐项离屏核对](reference/skirmish-pack-visual-audit.md#m66d) · [命中位置、动画节拍与碎片配置](manual/06-visuals-audio-ui.md#动画与特效)
 

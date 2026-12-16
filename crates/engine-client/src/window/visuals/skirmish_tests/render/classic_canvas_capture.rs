@@ -64,6 +64,7 @@ pub(super) fn capture(
                 volumes: [100; 3],
                 side,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();

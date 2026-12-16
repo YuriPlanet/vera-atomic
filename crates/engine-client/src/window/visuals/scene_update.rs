@@ -42,10 +42,12 @@ impl SceneVisuals {
         self.last_effect_observation = Some((frame.observer, now));
         if discontinuity {
             self.effects.clear();
+            self.emitters = Default::default();
             self.impact.reset();
             self.animation = Default::default();
             self.animation_pool = Default::default();
             self.debris = Default::default();
+            self.environment.reset_view();
         } else {
             self.effects.retain(|effect| effect.opacity(now) > 0.0);
         }
@@ -81,7 +83,7 @@ impl SceneVisuals {
             .observe_cues(self.assets.as_ref().map(|(config, _)| config), frame, cues);
         self.building
             .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
-        let mut dropped = 0;
+        let mut dropped = self.animation.accept_reactions(&self.impact.feedback);
         if let Some((config, _)) = &self.assets {
             for cue in original {
                 let death_on_map = matches!(cue.kind, CueKind::EntityDestroyed { pose: Some(pose), .. }
@@ -120,6 +122,9 @@ impl SceneVisuals {
         self.authored_sprites = 0;
         self.fog_memory.begin(frame);
         self.fog_memory.append(&mut self.sprites);
+        let surface_styles = self.assets.as_ref().map(|(cfg, _)| &cfg.environment);
+        self.environment.begin(host, surface_styles);
+
         for resource in frame
             .resources
             .iter()
@@ -166,6 +171,7 @@ impl SceneVisuals {
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    band: Default::default(),
                     depth_offset: 0.0,
                     ignore_fog: false,
                 });
@@ -183,6 +189,7 @@ impl SceneVisuals {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             };
@@ -190,6 +197,29 @@ impl SceneVisuals {
                 self.depth_support.support_surface(&mut sprite, index);
             }
             self.sprites.instances.push(sprite);
+            if let Some((config, assets)) = &mut self.assets
+                && let Some((initial, elapsed)) = self.environment.resource(resource, config, now)
+            {
+                let v = assets.resolve_animation(config, initial.clip, elapsed)?;
+                let mut point = position;
+                point[2] = terrain
+                    .and_then(|t| t.ground_height([point[0], point[1]]))
+                    .unwrap_or(position[2]);
+                self.sprites.instances.push(SpriteInstance {
+                    entity: Handle(u64::MAX),
+                    frame: v.frame,
+                    position: point,
+                    opacity: v.opacity,
+                    tint: [1.; 3],
+                    lighting: [1.; 4],
+                    primary: false,
+                    pickable: false,
+                    pick_through: true,
+                    band: Default::default(),
+                    depth_offset: 0.,
+                    ignore_fog: false,
+                });
+            }
         }
         self.animation.index_targets(frame);
         let connected = self
@@ -221,6 +251,11 @@ impl SceneVisuals {
             });
             let x = entity.x.div_euclid(1_i64 << 32) as i32;
             let y = entity.y.div_euclid(1_i64 << 32) as i32;
+            // An owned unit may be observed even if it grants no sight.
+            let ignore_fog = frame.fog.as_ref().is_some_and(|f| {
+                f.observer == entity.house
+                    && f.get(x, y) == engine_render_proto::fog::FogCell::Unexplored
+            });
             let ramp = if entity.layer == engine_render_proto::Layer::Ground {
                 if let Some(host) = host {
                     host.map()
@@ -241,6 +276,7 @@ impl SceneVisuals {
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
             {
+                let band = depth_bias::band(entity, def, terrain);
                 let sprite = self.animation.sample(config, *entity, now, host);
                 let entity = &sprite.entity;
                 let depth_offset = depth_bias::for_entity(entity, def, host, terrain)
@@ -258,7 +294,7 @@ impl SceneVisuals {
                     .flatten();
                 let ground_slope = ground_pose.map(|(_, current)| current);
                 let body_rock = sprite.rock.map(|(_, current)| current);
-                if !config.emitters(entity.template_id).is_empty() {
+                if !config.periodic_emitters(entity.template_id).is_empty() {
                     self.emitters.record_pose(entity);
                 }
                 let started = sprite.firing_since;
@@ -323,6 +359,7 @@ impl SceneVisuals {
                         None,
                     )
                 };
+                let parts_start = self.sprites.instances.len();
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
@@ -360,6 +397,9 @@ impl SceneVisuals {
                         ramp,
                         ground_pose::with_ground(Default::default(), ground_slope, body_rock),
                     )?;
+                    let position = selection
+                        .as_ref()
+                        .map_or(position, |s| s.origin(layers, index, position));
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,
@@ -452,8 +492,9 @@ impl SceneVisuals {
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
+                        band,
                         depth_offset,
-                        ignore_fog: false,
+                        ignore_fog,
                     });
                 }
                 let shadow_index = shadow::append(
@@ -533,14 +574,10 @@ impl SceneVisuals {
                     primary: true,
                     pickable: def.pickable,
                     pick_through: def.pick_through,
+                    band,
                     depth_offset,
-                    ignore_fog: false,
+                    ignore_fog,
                 });
-                if def.is_fog_memory_building() {
-                    let body = self.sprites.instances.last().expect("building body");
-                    let shadow = shadow_index.and_then(|index| self.sprites.instances.get(index));
-                    self.fog_memory.observe(frame, entity, body, shadow);
-                }
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
@@ -578,6 +615,9 @@ impl SceneVisuals {
                         ramp,
                         ground_pose::with_ground(Default::default(), ground_slope, body_rock),
                     )?;
+                    let position = selection
+                        .as_ref()
+                        .map_or(position, |s| s.origin(layers, index, position));
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,
@@ -670,9 +710,14 @@ impl SceneVisuals {
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
+                        band,
                         depth_offset,
-                        ignore_fog: false,
+                        ignore_fog,
                     });
+                }
+                if def.is_fog_memory_building() {
+                    self.fog_memory
+                        .observe(frame, entity, &self.sprites.instances[parts_start..]);
                 }
                 self.authored_sprites += 1;
                 continue;
@@ -700,82 +745,19 @@ impl SceneVisuals {
                     primary: true,
                     pickable: policy.is_none_or(|def| def.pickable),
                     pick_through: policy.is_some_and(|def| def.pick_through),
+                    band: Default::default(),
                     depth_offset: 0.0,
-                    ignore_fog: false,
+                    ignore_fog,
                 });
             }
         }
         self.building.finish();
+        self.environment
+            .mark_occupied(frame, &self.hidden_entities, &self.cloak);
+        dropped += self.environment.dropped;
         self.ground_poses.retain_frame(now);
         self.animation.finish(now);
-        let muzzles: BTreeMap<_, _> =
-            self.assets
-                .as_ref()
-                .filter(|(config, _)| {
-                    config.animations.bindings.iter().any(|binding| {
-                        binding.trigger == crate::visuals::AnimationTrigger::WeaponFired
-                    })
-                })
-                .map(|(config, _)| {
-                    cues.iter()
-                        .filter_map(|cue| {
-                            self.animation
-                                .muzzle(config, cue, now)
-                                .map(|point| ((cue.frame, cue.sequence), point))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-        if let Some((config, assets)) = &mut self.assets {
-            dropped += self.animation_pool.update(
-                config,
-                assets,
-                &mut self.sprites,
-                animation_pool::Input {
-                    frame,
-                    cues,
-                    muzzles: &muzzles,
-                    bounds: self.bounds,
-                },
-            )?;
-        }
-        dropped += self.apply_cue_effects(cues, now);
-        if let (Some((config, assets)), Some(terrain)) = (&mut self.assets, terrain) {
-            self.smudges.append_art(
-                config,
-                assets,
-                &mut self.sprites,
-                terrain,
-                now,
-                frame.fog.as_ref(),
-            )?;
-        }
-        dropped += self.emitters.update(
-            emitters::Observation {
-                frame,
-                config: self.assets.as_ref().map(|(config, _)| config),
-                assets: self.assets.as_ref().map(|(_, assets)| assets),
-                host,
-                terrain,
-                alpha: visual_alpha,
-            },
-            &mut self.effects,
-            MAX_ACTIVE_EFFECTS.saturating_sub(self.debris.count()),
-        );
-        if let Some((config, assets)) = &mut self.assets {
-            dropped += self.debris.append(
-                config,
-                assets,
-                &mut self.sprites,
-                extended::DrawContext {
-                    bounds: self.bounds,
-                    frame: now,
-                    terrain,
-                    host,
-                },
-                &mut self.animation_pool,
-            )?;
-        }
+        dropped += self.update_transient(frame, cues, visual_alpha, terrain, host)?;
         if let (Some((config, _)), Some(terrain)) = (&self.assets, terrain) {
             depth_support::apply(
                 &mut self.depth_support,

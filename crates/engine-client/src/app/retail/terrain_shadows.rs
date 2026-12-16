@@ -144,6 +144,7 @@ impl TerrainShadows {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             });
@@ -357,7 +358,7 @@ mod tests {
             palette: None,
             cells: vec![0],
             tiles: vec![TileImage {
-                indices: Vec::new(),
+                indices: None,
                 width: 60,
                 height: 30,
                 offset_x: 0,

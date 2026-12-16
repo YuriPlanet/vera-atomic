@@ -351,7 +351,7 @@ fn retail_anytown_art_and_anchors() {
             palette: None,
             cells: vec![0],
             tiles: vec![TileImage {
-                indices: Vec::new(),
+                indices: None,
                 ramp: None,
                 width: u32::from(frame.frame_width),
                 height: u32::from(frame.frame_height),

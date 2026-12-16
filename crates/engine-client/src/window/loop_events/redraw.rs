@@ -78,9 +78,11 @@ impl App {
         ) {
             bounds.clamp(camera, layout.tactical);
         }
+        self.refresh_audio_view();
         let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
         let now = Instant::now();
         self.shake.advance(now);
+        self.visuals.advance_environment(now, self.overlay.paused);
         let world_camera = self.world_camera();
         if let Some(camera) = self.display_camera {
             self.refresh_formation_preview(&camera, now);
@@ -135,12 +137,7 @@ impl App {
             .apply(&self.terrain_index, &mut display_sprites);
         self.visuals
             .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
-        crate::sprite::apply_fog_fade_with_masks(
-            &mut display_sprites,
-            display_frame.fog.as_ref(),
-            self.visuals.shroud_mask().map(AsRef::as_ref),
-            self.visuals.fog_mask().map(AsRef::as_ref),
-        );
+
         let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical) else {
             return;
         };
@@ -186,6 +183,7 @@ impl App {
                     volumes: [self.overlay.fx, self.overlay.eva, self.overlay.music],
                     side,
                     target: self.canvas_cast.current(&self.session.host),
+                    tactical: self.tactical_mode,
                 },
             ) {
                 Ok(draws) => draws,
@@ -234,18 +232,9 @@ impl App {
         if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
             self.terrain_shadows
                 .append_visible(camera, &mut display_sprites);
-            let mut generic_selection = self.selected.clone();
-            if let Some(config) = self
+            let generic_selection = self
                 .visuals
-                .config()
-                .filter(|c| !c.insignia.health.is_empty())
-            {
-                for entity in &display_frame.entities {
-                    if config.insignia.health.contains_key(&entity.template_id) {
-                        generic_selection.remove(&entity.handle);
-                    }
-                }
-            }
+                .fallback_selection(&display_frame, &self.selected);
             let mut draws = geometry::build_with_sprites_and_hidden(
                 camera,
                 &self.terrain_index,
@@ -278,6 +267,12 @@ impl App {
                     fog_mask: self.visuals.fog_mask().cloned(),
                 }));
             }
+            self.visuals.append_light_stamps(
+                &mut draws,
+                camera,
+                &display_frame,
+                Some(&self.session.host),
+            );
             append_effects_interpolated(
                 &mut draws,
                 camera,
@@ -287,6 +282,12 @@ impl App {
                 alpha,
             );
             self.visuals.append_trails(&mut draws, self.frame.frame);
+            self.visuals.append_environment(
+                &mut draws,
+                camera,
+                &display_frame,
+                &self.terrain_index,
+            );
             self.visuals
                 .append_impact_flash(&mut draws, camera, tactical, &self.frame);
             let mut feedback = self
@@ -482,11 +483,7 @@ impl App {
             let software_pointer =
                 self.visuals
                     .append_pointer(&mut draws, camera, self.cursor, pointer, now);
-            gpu.update_terrain_animation(
-                self.visuals
-                    .config()
-                    .and_then(|config| config.terrain_animation()),
-            );
+            gpu.update_terrain_animation(self.visuals.surface_cycle(display_frame.frame));
             if self.bug_report_pending {
                 self.bug_report_pending = false;
                 let screenshot = crate::window::bug_report::capture(

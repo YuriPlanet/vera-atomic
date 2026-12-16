@@ -19,6 +19,7 @@ mod diagnostic_tests;
 mod display;
 mod formation_line;
 mod formation_lock;
+mod hover;
 mod hud;
 mod input;
 mod inspector;
@@ -64,6 +65,7 @@ struct TitleState {
     patrol_points: Option<usize>,
     order_rejected: bool,
     sidebar_hint: &'static str,
+    tactical_tool: Option<crate::sidebar::TacticalAbility>,
     target_mode: Option<TargetMode>,
     outcome: Option<engine_sim::HouseOutcome>,
 }
@@ -229,14 +231,10 @@ impl App {
         }
 
         if let Some(role) = self.tactical_mode
-            && !self.sidebar.as_ref().is_some_and(|s| {
-                self.frame.entities.iter().any(|e| {
-                    e.house == LOCAL_HOUSE.0
-                        && !e.blueprint_pending
-                        && engine_sim::EntityId::from_wire(e.handle.0)
-                            .is_some_and(|id| s.can_tactical_ability(&self.session.host, id, role))
-                })
-            })
+            && !self
+                .sidebar
+                .as_ref()
+                .is_some_and(|s| s.has_tool_target(&self.session.host, &self.frame, role))
         {
             self.tactical_mode = None;
         }
@@ -267,7 +265,7 @@ impl App {
                 Instant::now(),
             );
         }
-        self.note_heavy_impacts(&batch.cues);
+        self.note_heavy_impacts();
         let mut animation_audio = self.visuals.take_animation_audio(
             self.audio.as_ref().map(|audio| audio.config()),
             self.frame.frame,

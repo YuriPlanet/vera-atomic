@@ -39,17 +39,7 @@ fn endpoint(host: &SessionHost, id: EntityId, origin: CellCoord) -> Option<CellC
     })
 }
 
-pub(super) fn rgba(rgb: [u8; 3]) -> [f32; 4] {
-    let [r, g, b] = rgb.map(|v| {
-        let c = f32::from(v) / 255.;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    });
-    [r, g, b, 1.]
-}
+pub(super) use crate::geometry::linear_rgba as rgba;
 
 pub fn append_rally_points(
     geometry: &mut Geometry<'_>,

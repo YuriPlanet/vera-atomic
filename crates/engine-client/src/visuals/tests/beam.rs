@@ -82,3 +82,72 @@ fn electric_strands_and_laser_colors_are_explicit_and_kind_checked() {
     assert!(compile(&format!("{laser}Strands=2\n")).is_err());
     assert!(compile(&format!("{electric}OuterColor=FF0000\n")).is_err());
 }
+
+#[test]
+fn discharge_requires_explicit_assist_action_valid_strip_and_public_predicate() {
+    let rules=compile_ini("rules.ini","[Entity:Actor]\nAbilities=Link\n[Ability:Link]\nChargeTime=2\n[Condition:Boost]\nOp=Cond_ValueGTE(Contributors(Self),1)\n").unwrap();
+    let ini = "[Sequence:Body]
+Action.Ready.Start=0
+Action.FireUp.Start=8
+Action.FireUp.Frames=6
+Action.FireUp.Stride=6
+[Visual:Actor]
+Kind=SHP
+Image=test.shp
+Palette=x.pal
+Sequence=Body
+FireFLH.Link=100,-25,135
+FireFacing.Link=Aim
+AssistAction.Link=Fire
+ChargeAction=Link
+AssistEffect.Link=Arc
+[BeamVisual:Arc]
+Kind=Electric
+Fade=no
+Width=1
+Color=5050FC
+CoreColor=FCFCFC
+ForkColor=1010AA
+AlternateWhen=Boost
+AlternateColor=FCFC54
+Strands=3
+Displacement=23
+SpacingLeptons=64
+Coupling=102
+Ticks=17
+StartDelay=2
+Light.Size=15
+Light.Curve=5,45,63,55,47,39,31,23,15,7
+
+";
+    let parse = |s: &str| VisualConfig::compile("visuals.ini", s, &rules.rules, &rules.symbols);
+    let arc = parse(ini).unwrap().beam_styles["arc"];
+    assert_eq!(
+        (arc.width, arc.ticks, arc.delay, arc.fade),
+        (1, 17, 2, false)
+    );
+    assert_eq!(arc.fork, [16, 16, 170]);
+    assert_eq!(&arc.contact[..11], &[2, 11, 15, 13, 12, 10, 8, 6, 4, 2, 0]);
+    for (from, to) in [
+        ("Light.Size=15", "Light.Size=0"),
+        ("Light.Curve=5", "Light.Curve=65"),
+        ("Light.Curve=5", "Light.Curve=,,,,,5"),
+        ("Ticks=17", "Ticks=9"),
+        ("Light.Size=15", "Light.Size=64"),
+        ("Light.Size=15\n", ""),
+        ("SpacingLeptons=64", "SpacingLeptons=0"),
+        ("Displacement=23", "Displacement=129"),
+        ("Coupling=102", "Coupling=256"),
+        ("StartDelay=2", "StartDelay=121"),
+        ("AssistAction.Link=Fire", "AssistAction.Link=Move"),
+        ("AssistAction.Link", "AssistAction.Unmounted"),
+        ("AlternateWhen=Boost", "AlternateWhen=Missing"),
+        ("AlternateColor=FCFC54\n", ""),
+        ("FireFacing.Link=Aim", "FireFacing.Link=Invalid"),
+        ("Kind=Electric", "Kind=Radiation"),
+        ("Kind=Electric", "Kind=Electric\nSegments=10"),
+        ("ChargeAction=Link", "ChargeAction=Absent"),
+    ] {
+        assert!(parse(&ini.replace(from, to)).is_err(), "accepted {to}");
+    }
+}

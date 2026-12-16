@@ -6,6 +6,13 @@ use super::{FrameLayout, Remap, ShpDepthMode, VisualDef, VisualKind};
 use crate::ini::{Fields, IniError, diagnostic as error, number, required};
 use std::collections::{BTreeMap, BTreeSet};
 
+impl super::VisualConfig {
+    pub fn resource_definition(&self, resource: u32) -> Option<&VisualDef> {
+        let set = self.resources.get(resource as usize)?.as_ref()?;
+        self.resource_art.get(set.index([0, 0], 0))
+    }
+}
+
 pub(super) fn compile(
     fields: &mut Fields,
     source: &str,
@@ -87,6 +94,7 @@ pub(super) fn compile(
         dock_motion: None,
         // Ground decals test terrain and structures, then yield to every
         // mobile sprite, including those straddling a neighbouring cell.
+        front_arc: None,
         y_sort: if depth_mode == ShpDepthMode::Ground {
             i32::MIN
         } else {
@@ -99,6 +107,7 @@ pub(super) fn compile(
         discovery: None,
         voxel_parts: Default::default(),
         palette,
+        palette_style: Default::default(),
         optional: false,
         pickable: false,
         pick_through: true,
@@ -109,6 +118,7 @@ pub(super) fn compile(
         anchor,
         depth_mode,
         writes_depth: depth_mode != ShpDepthMode::Ground,
+        air_bands: None,
         slope_depth_bias: 0,
         cliff_depth_bias: 0,
         cliff_depth_height: 4,
@@ -133,7 +143,7 @@ pub(super) fn compile(
         action_tags: Vec::new(),
         body_turn_per_tick: 0,
         vehicle_motion: None,
-        impact_shake: 0,
+        impact: None,
         cloak_fade: None,
         state_tint: None,
         light: None,
@@ -149,6 +159,8 @@ pub(super) fn compile(
         fallback_flash: false,
         fire_pivot: 0,
         fire_flh: BTreeMap::new(),
+        assist_fire: BTreeSet::new(),
+        charge_action: None,
         fire_beam: BTreeSet::new(),
         particle: None,
         smudge: None,

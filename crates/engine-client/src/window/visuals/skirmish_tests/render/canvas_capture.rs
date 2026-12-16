@@ -8,6 +8,8 @@ use crate::window::hud::{CanvasState, FrameContext, draw_for_frame};
 use crate::window::minimap::Minimap;
 use engine_assets::ArchiveSource;
 
+#[path = "hud_cycle.rs"]
+mod hud_cycle;
 #[path = "menu.rs"]
 mod menu;
 
@@ -155,6 +157,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 volumes: [100; 3],
                 side: actual_side,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();
@@ -319,6 +322,7 @@ fn retail_skirmish_pack_canvas_countries() {
                     volumes: [100; 3],
                     side: actual_side,
                     target: None,
+                    tactical: None,
                 },
             )
             .unwrap();
@@ -412,6 +416,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 volumes: [100; 3],
                 side: actual_side,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();
@@ -659,6 +664,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 volumes: [100; 3],
                 side: actual_side,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();
@@ -745,6 +751,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 volumes: [100; 3],
                 side: actual_side,
                 target: None,
+                tactical: None,
             },
         )
         .unwrap();
@@ -765,21 +772,17 @@ fn retail_skirmish_pack_canvas_countries() {
                 Some(node_name.as_str())
             );
         }
-        menu::check(
-            &mut state,
-            FrameContext {
-                host,
-                frame: &frame,
-                selection: &selected,
-                camera: &camera,
-                sidebar: Some(&mut sidebar),
-                minimap: Some(&mut minimap),
-                visuals: Some(&visuals),
-                cursor: [-1.0, -1.0],
-                volumes: [100; 3],
-                side: actual_side,
-                target: None,
-            },
-        );
+        hud_cycle::Review {
+            host,
+            state,
+            sidebar,
+            minimap,
+            camera,
+            visuals: &visuals,
+            terrain: &terrain,
+            name,
+            side,
+        }
+        .check();
     }
 }

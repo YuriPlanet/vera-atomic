@@ -149,6 +149,7 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
             primary: true,
             pickable: true,
             pick_through: false,
+            band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
         }],

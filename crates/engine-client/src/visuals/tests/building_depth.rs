@@ -70,6 +70,7 @@ fn scene() -> (Camera, sprite::SpriteScene) {
         primary,
         pickable: true,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
     };
@@ -97,6 +98,117 @@ fn building_zshape_aligns_footprint_and_layers_and_changes_pick_per_pixel() {
         POINTS.map(|point| sprite::pick(&camera, &terrain, &scene, point)),
         [Some(Handle(1)), Some(Handle(2)), Some(Handle(2))],
     );
+}
+
+#[test]
+fn building_zshape_replacement_can_reset_the_mask_without_moving_the_sprite() {
+    let (_, source, _) = fixture();
+    let compiled = compile_ini("r", "[Entity:B]\nFootprint=Rect(2,1)").unwrap();
+    let body = "Kind=SHP\nImage=body.shp\nPalette=unit.pal\n";
+    let compile = |role: &str, offset: &str| {
+        let text = format!(
+            "[Visual:B]\n{body}DepthMode=Building\nZShapePointMove=-168,-425\n\
+             [Layer:B:Alternate]\n{body}{role}\nZShapePointMove={offset}\n\
+             [Layer:B:Damage]\n{body}Role=ReplaceBody\nPriority=1\n"
+        );
+        VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols)
+    };
+    let invalid =
+        format!("[Visual:B]\n{body}DepthMode=Building\nRole=ReplaceBody\nZShapePointMove=0,0");
+    assert!(VisualConfig::compile("v", &invalid, &compiled.rules, &compiled.symbols).is_err());
+    assert!(compile("DepthMode=Building", "0,0").is_err());
+    assert!(compile("Role=ReplaceBody", "0,-8193").is_err());
+    let config = compile("Role=ReplaceBody", "0,0").unwrap();
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let b = entity(compiled.symbols.template("B").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let primary = assets.resolve_frame(&config, &b, pose).unwrap().frame;
+    assert_eq!(primary.depth(), [34.0, 1.0, 2.0, 2.0]);
+    assert_eq!(config.layers(b.template_id).len(), 2);
+    for (i, layer) in config.layers(b.template_id).iter().enumerate() {
+        let image = assets.resolve_layer(&config, &b, i, pose).unwrap().frame;
+        assert_eq!(image.rgba(), primary.rgba());
+        assert_eq!(
+            (image.offset_x, image.offset_y),
+            (primary.offset_x, primary.offset_y)
+        );
+        if layer.name == "Alternate" {
+            assert_eq!(image.depth(), [2.0; 4]);
+        } else {
+            assert_eq!(image.depth(), primary.depth());
+        }
+    }
+}
+
+#[test]
+fn building_overlay_sorting_is_independent_of_depth_and_door_bias() {
+    let (_, source, _) = fixture();
+    let compiled = compile_ini("r", "[Entity:B]\nFootprint=Rect(2,1)").unwrap();
+    let body = "Kind=SHP\nImage=body.shp\nPalette=unit.pal\n";
+    let compile = |options: &str| {
+        let text = format!(
+            "[Visual:B]\n{body}DepthMode=Building\nZShapePointMove=-168,-425\n\
+             [Layer:B:Overlay]\n{body}{options}\n\
+             [Layer:B:Door]\n{body}Role=ReplaceBody\nDepthBias=20\n"
+        );
+        VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols)
+    };
+    for invalid in [
+        "DepthWrite=maybe",
+        "DepthMode=Mounted",
+        "DepthMode=Mounted\nDepthWrite=no\nFrontArc=28,12",
+        "DepthMode=Mounted\nDepthWrite=yes",
+        "DepthWrite=no\nYSortAdjust=8193",
+        "DepthWrite=yes\nYSortAdjust=4",
+        "DepthWrite=no\nRole=ReplaceBody",
+    ] {
+        assert!(compile(invalid).is_err(), "{invalid}");
+    }
+    let (camera, mut scene) = scene();
+    let config = compile("DepthMode=Mounted\nDepthWrite=no\nDepthBias=8").unwrap();
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let b = entity(compiled.symbols.template("B").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let i = config
+        .layers(b.template_id)
+        .iter()
+        .position(|l| l.name == "Overlay")
+        .unwrap();
+    let mounted = assets.resolve_layer(&config, &b, i, pose).unwrap().frame;
+    assert_eq!(mounted.depth(), [34.0, 8.0, 8.0, 8.0]);
+    assert_eq!(crate::sprite::depth::mounted(-6., 0.), 2.);
+    assert!(!mounted.writes_depth());
+    let reordered =
+        compile("DepthMode=Mounted\nDepthWrite=no\nDepthBias=8\nYSortAdjust=4").unwrap();
+    assert!(assets.resolve_layer(&reordered, &b, i, pose).is_err());
+    // A moving sprite with lower local depth can paint over an earlier
+    // animation, but still loses to the depth-writing body at the first pixel.
+    let unit = &mut scene.instances[0];
+    unit.frame = Arc::new((*unit.frame).clone().with_world_depth(false, false));
+    let terrain = TerrainIndex::new(&TerrainPacket::default());
+    for (sort, winner) in [(-1, 2), (1, 1)] {
+        let config = compile(&format!("DepthWrite=no\nDepthBias=8\nYSortAdjust={sort}")).unwrap();
+        let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+        let mut layer = |name: &str| {
+            let i = config
+                .layers(b.template_id)
+                .iter()
+                .position(|l| l.name == name)
+                .unwrap();
+            assets.resolve_layer(&config, &b, i, pose).unwrap().frame
+        };
+        let overlay = layer("Overlay");
+        let door = layer("Door");
+        assert!(door.writes_depth());
+        assert_eq!(door.depth(), [54.0, 21.0, 22.0, 22.0]);
+        assert!(!overlay.writes_depth());
+        assert_eq!(overlay.depth(), [8.0; 4]);
+        scene.instances[2].frame = overlay;
+        assert_eq!(
+            POINTS.map(|point| sprite::pick(&camera, &terrain, &scene, point)),
+            [Some(Handle(1)), Some(Handle(winner)), Some(Handle(winner))],
+        );
+    }
 }
 
 #[test]

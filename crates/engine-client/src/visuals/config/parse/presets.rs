@@ -51,7 +51,16 @@ pub(super) fn expand(source: &str, entries: Vec<Section>) -> Result<Vec<Section>
             || name.trim() != name
             || !matches!(
                 host.as_str(),
-                "Visual" | "Layer" | "Sequence" | "HealthBar" | "Cursor"
+                "Visual"
+                    | "Layer"
+                    | "Sequence"
+                    | "HealthBar"
+                    | "Pips"
+                    | "Cursor"
+                    | "Emitter"
+                    | "BeamVisual"
+                    | "Animation"
+                    | "VisualEffects"
             )
             || entry.fields.is_empty()
             || entry.fields.keys().any(|k| k.starts_with('@'))

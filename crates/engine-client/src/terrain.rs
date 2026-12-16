@@ -335,7 +335,7 @@ mod tests {
     fn tile(width: u32, height: u32, offset_x: i32, offset_y: i32, alpha: &[u8]) -> TileImage {
         let rgba = alpha.iter().flat_map(|&a| [30, 60, 90, a]).collect();
         TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp: None,
             width,
             height,

@@ -11,6 +11,12 @@ impl Sim {
     /// Read-only local clock for a visible actor. No target, cost or command state.
     /// Queued operations have their own factory presentation.
     pub fn charge_elapsed(&self, id: EntityId, ability: AbilityId) -> Option<u64> {
+        self.charge_action(id, ability).map(|(elapsed, _)| elapsed)
+    }
+
+    /// Presentation sample for a visible actor. Only its bearing is public.
+    /// No order, target identity, coordinate or predicted hit is exposed.
+    pub fn charge_action(&self, id: EntityId, ability: AbilityId) -> Option<(u64, Option<u16>)> {
         let caster = self.registry.get(id)?;
         let (caster, ability) = self
             .charge_owner(caster, ability)
@@ -25,7 +31,13 @@ impl Sim {
                 }
                 let clock = r.clock?;
                 (clock.duration() > 0).then(|| {
-                    (clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME) as u64
+                    let elapsed =
+                        (clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME) as u64;
+                    let bearing = r.trigger.weapon().and_then(|t| {
+                        let (from, to) = self.weapon_bearing_points(t)?;
+                        (from != to).then(|| crate::movement::straight::facing(from, to))
+                    });
+                    (elapsed, bearing)
                 })
             })
     }

@@ -81,7 +81,10 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
             .collect(),
         tiles: vec![
             TileImage {
-                indices,
+                indices: Some(engine_render_proto::terrain_art::SurfaceIndices {
+                    kind: engine_render_proto::terrain_art::SurfaceKind::Water,
+                    pixels: indices,
+                }),
                 rgba,
                 depth: vec![15; 1800],
                 ramp: None,
@@ -91,7 +94,7 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
                 offset_y: 0,
             },
             TileImage {
-                indices: Vec::new(),
+                indices: None,
                 rgba: [28, 100, 42, 255].repeat(1800),
                 depth: vec![15; 1800],
                 ramp: None,

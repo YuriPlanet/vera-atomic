@@ -288,16 +288,19 @@ impl Sidebar {
             let mut batch_limit = 1;
             // Right-click controls the live order independently of whether the
             // left-click action is currently a completed blueprint preview.
-            let queue_caption =
-                queue.map(|queue| format!("{}/{}", queue.orders.len(), queue.capacity));
-            let production_hit = match (def.action, queue) {
-                (Action::RequestAbility(ability), Some(queue)) => queue
-                    .orders
-                    .iter()
-                    .find(|order| order.ability == ability.0)
-                    .map(|order| (queue.key, order.id, order.held)),
+            let production = match (def.action, queue) {
+                (Action::RequestAbility(ability), Some(queue)) => {
+                    let mut matches = queue
+                        .orders
+                        .iter()
+                        .filter(|order| order.ability == ability.0);
+                    matches
+                        .next()
+                        .map(|order| (queue.key, order, 1 + matches.count()))
+                }
                 _ => None,
             };
+            let production_hit = production.map(|(key, order, _)| (key, order.id, order.held));
             let mut resume = None;
             let ready = match def.action {
                 Action::RequestAbility(ability) => {
@@ -374,9 +377,7 @@ impl Sidebar {
                                     .saturating_sub(queue.orders.len())
                                     .min(5);
                                 status.clear();
-                                if let Some(order) =
-                                    queue.orders.iter().find(|order| order.ability == ability.0)
-                                {
+                                if let Some((_, order, _)) = production {
                                     waiting_for_funds = order.waiting_for_funds;
                                     operation_ready |= order.phase == ProductionPhase::Ready;
                                     if order.held {
@@ -395,7 +396,10 @@ impl Sidebar {
                                         production_phase(self, order.phase)
                                     }
                                     .to_owned();
-                                    ratio = order.progress.and_then(progress);
+                                    if order.phase != ProductionPhase::Queued && !operation_ready {
+                                        ratio =
+                                            Some(order.progress.and_then(progress).unwrap_or(0.));
+                                    }
                                 }
                             } else {
                                 status = self.text("UI:QUEUEUNKNOWN", "QUEUE UNKNOWN").into();
@@ -514,6 +518,21 @@ impl Sidebar {
             } else {
                 crate::sidebar::hud_layout::HudLayout::clip(button_rect, body_bounds)
             } {
+                let quantity = production.and_then(|(_, order, count)| {
+                    (full_cameo && (count > 1 || order.phase == ProductionPhase::Queued))
+                        .then_some(count)
+                });
+                let show_status = full_cameo
+                    && !status.is_empty()
+                    && (operation_ready
+                        || production.is_none_or(|(_, order, _)| {
+                            order.held
+                                || order.waiting_for_funds
+                                || !matches!(
+                                    order.phase,
+                                    ProductionPhase::Charging | ProductionPhase::Queued
+                                )
+                        }));
                 out.grid_visuals.push(GridVisual {
                     index: slot.index,
                     button: def.rule_button,
@@ -525,7 +544,8 @@ impl Sidebar {
                     waiting_for_funds,
                     ready: operation_ready,
                     enabled,
-                    overlay_draws: Vec::new(),
+                    caption: show_status.then(|| status.clone()),
+                    quantity,
                 });
                 let icon_width = if cameo.is_some() {
                     (row_height - 8.0).max(0.0).min(cell_width / 2.0)
@@ -556,6 +576,9 @@ impl Sidebar {
                         image: std::sync::Arc::clone(image),
                     });
                 }
+                let queue_caption = queue
+                    .filter(|_| !full_cameo)
+                    .map(|queue| format!("{}/{}", queue.orders.len(), queue.capacity));
                 let combined_status =
                     if ready.is_none() && matches!(def.action, Action::RequestAbility(_)) {
                         match queue_caption.as_deref() {
@@ -628,17 +651,6 @@ impl Sidebar {
                             [0.68, 0.68, 0.68, 1.0]
                         },
                     );
-                } else {
-                    let overlay = &mut out.grid_visuals.last_mut().unwrap().overlay_draws;
-                    if !status.is_empty() {
-                        text(overlay, visible, [x + 2.0, top + 2.0], &status, foreground);
-                    }
-                    if let Some(count) = queue_caption
-                        .as_deref()
-                        .filter(|_| production_hit.is_some())
-                    {
-                        text(overlay, visible, [x + 2.0, top + 14.0], count, foreground);
-                    }
                 }
                 if let Some(ratio) = ratio.filter(|_| !full_cameo) {
                     let draws = &mut out.draws;

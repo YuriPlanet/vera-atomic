@@ -109,8 +109,10 @@ pub struct GridVisual {
     pub waiting_for_funds: bool,
     pub ready: bool,
     pub enabled: bool,
-    /// Overlay primitives derived from the same observation, drawn after the clock.
-    pub overlay_draws: Vec<SidebarDraw>,
+    /// A full-size icon only needs an actionable label. A queue fraction belongs to a card.
+    pub caption: Option<String>,
+    /// Orders for this button, including the active copy when more than one is queued.
+    pub quantity: Option<usize>,
 }
 
 #[derive(Clone, Copy)]

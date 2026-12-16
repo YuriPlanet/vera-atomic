@@ -86,7 +86,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 **L1 · PR 自动检查**
 
-[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 [movement_manual](../../crates/engine-schema/tests/movement_manual.rs)，编译独立 INI 示例并逐行核对配置节选。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 750 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
+[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 [movement_manual](../../crates/engine-schema/tests/movement_manual.rs)，编译独立 INI 示例并逐行核对配置节选。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 1302 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
 
 **L2 · 本机专项回归**
 

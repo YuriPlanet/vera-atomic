@@ -128,7 +128,26 @@ impl EdgeTexture {
             return Err("fog edge image exceeds GPU limits or has invalid frames".into());
         }
         let texture = Self::create(device, size, layers);
+        // Frame 15 is the surrounded diamond. Its constant brightness can
+        // be above zero (especially in the translucent sheet). Rebase only
+        // uniform opaque fills so its edge meets the configured interior.
+        let floor = mask
+            .frames
+            .get(15)
+            .and_then(|fill| {
+                let mut values = fill.iter().copied().filter(|&n| n != 254);
+                let first = values.next()?;
+                (first < 127 && values.all(|n| n == first)).then_some(first)
+            })
+            .unwrap_or(0);
         for (i, frame) in mask.frames.iter().enumerate() {
+            let mut data = diamond_upload(frame, size[0] as usize, size[1] as usize);
+            if floor != 0 {
+                for v in data.to_mut().iter_mut().filter(|v| **v <= 127) {
+                    let span = u16::from(127 - floor);
+                    *v = ((u16::from(v.saturating_sub(floor)) * 127 + span / 2) / span) as u8;
+                }
+            }
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
@@ -140,7 +159,7 @@ impl EdgeTexture {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                &diamond_upload(frame, size[0] as usize, size[1] as usize),
+                &data,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(size[0]),

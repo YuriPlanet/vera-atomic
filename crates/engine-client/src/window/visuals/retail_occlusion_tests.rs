@@ -186,7 +186,8 @@ fn retail_voxel_is_occluded_by_high_cliff_and_building() {
                 {
                     continue;
                 }
-                let depth = (item.position[0] + item.position[1]) * 15.0 + item.frame.depth[pixel];
+                let depth =
+                    (item.position[0] + item.position[1]) * 15.0 + item.frame.depth()[pixel];
                 if index.visible_depth(&camera, p).is_some_and(|d| d > depth) {
                     found = Some((
                         item.clone(),

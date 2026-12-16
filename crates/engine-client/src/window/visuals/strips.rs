@@ -57,7 +57,7 @@ impl Strips {
 fn repeat(src: &SpriteFrame, width: u32, step: usize, count: u8) -> SpriteFrame {
     let size = (width * src.height) as usize;
     let mut rgba = vec![0; size * 4];
-    for (i, pixel) in src.rgba.as_chunks::<4>().0.iter().enumerate() {
+    for (i, pixel) in src.rgba().as_chunks::<4>().0.iter().enumerate() {
         if pixel[3] == 0 {
             continue;
         }
@@ -87,7 +87,7 @@ fn adjacent_masks_preserve_transparency_and_left_to_right_overlap() {
     );
     let full = repeat(&src, 7, 2, 3);
     assert_eq!(
-        full.rgba
+        full.rgba()
             .as_chunks::<4>()
             .0
             .iter()

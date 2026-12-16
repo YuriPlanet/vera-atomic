@@ -35,6 +35,7 @@ fn gpu_trail_pixels_fade_and_obey_world_clip() {
                 ticks: 10,
                 width: 6,
                 spacing: 64,
+                depth_bias: 0,
             },
             samples: VecDeque::from([point(-1), point(1)]),
             teleport_seq: None,

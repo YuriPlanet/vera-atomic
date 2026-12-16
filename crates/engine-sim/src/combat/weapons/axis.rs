@@ -71,14 +71,21 @@ impl Sim {
         if self.entities.aim_axes.get(trigger.shooter.slot).is_none() {
             return true;
         }
-        let Some(pose) = self.spatial_pose_slot(trigger.shooter) else {
-            return false;
-        };
-        let target = match trigger.target {
+        self.weapon_bearing_points(trigger)
+            .is_some_and(|(from, to)| self.steer_axis(trigger.shooter, from, to))
+    }
+
+    pub(crate) fn weapon_bearing_points(
+        &self,
+        trigger: WeaponTrigger,
+    ) -> Option<(Position, Position)> {
+        let from = self.spatial_pose_slot(trigger.shooter)?.position;
+        let to = match trigger.target {
             ForceTarget::Cell(cell) => self.ground_pose_at_cell(cell),
             ForceTarget::Entity(id) | ForceTarget::HostileEntity(id) => self.spatial_pose_slot(id),
-        };
-        target.is_some_and(|to| self.steer_axis(trigger.shooter, pose.position, to.position))
+        }?
+        .position;
+        Some((from, to))
     }
 
     pub(crate) fn release_aim(&mut self, shooter: SlotHandle) {

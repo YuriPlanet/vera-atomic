@@ -277,7 +277,7 @@ impl Sim {
             self.set_data_link_retirements(&[]);
         }
         let observation = if destroyed {
-            self.capture_presentation_entity_event(entity, true, ability)
+            self.capture_presentation_destruction(entity, ability)
         } else {
             None
         };

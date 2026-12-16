@@ -142,6 +142,18 @@ impl SessionHost {
         &self.setup
     }
 
+    /// Immutable scenario seeds, never current amounts or unseen state.
+    #[cfg(feature = "window")]
+    pub(crate) fn resource_origins(
+        &self,
+    ) -> impl Iterator<Item = (engine_map::CellCoord, u32)> + '_ {
+        self.initial_scene
+            .resources
+            .iter()
+            .filter(|r| r.amount > 0)
+            .map(|r| (r.cell, r.resource.0))
+    }
+
     pub fn terrain(&self) -> &TerrainPacket {
         &self.terrain
     }

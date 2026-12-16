@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+mod authority;
 
 struct AudioSource;
 
@@ -95,6 +96,7 @@ fn clip(rate: u32, channels: u16, samples: &[i16]) -> Arc<AudioClip> {
 fn request(sound: usize, variant: usize, all: bool, eva: bool) -> Request {
     Request {
         spatial: Default::default(),
+        grant: None,
         sound,
         speaker: None,
         volume: 100,
@@ -203,7 +205,8 @@ fn unavailable_device_is_silent_and_not_retried() {
         clips: Arc::new(vec![]),
         controls: vec![],
         mix: vec![],
-        tracking: vec![],
+        sources: Default::default(),
+        reset_pending: false,
         channels: vec![],
         sender: None,
         stream: None,
@@ -281,9 +284,12 @@ fn playback_receipt_tracks_real_samples_gaps_and_speaker_generations() {
         speaker: Some(1),
         ..request(0, 0, false, false)
     };
-    m.start(a);
-    m.start(a);
-    m.start(Request { sound: 1, ..a });
+    m.start(a.clone());
+    m.start(a.clone());
+    m.start(Request {
+        sound: 1,
+        ..a.clone()
+    });
     m.start(Request {
         speaker: Some(1 + (1 << 32)),
         ..a
@@ -308,16 +314,21 @@ fn flight_cycles_until_stop_and_hidden_sources_do_not_play_release() {
         decay: Some(2),
         ..request(0, 0, false, false)
     };
-    m.follow(a);
+    m.follow(a.clone());
     assert_eq!(m.next_frame(), [1, 1]);
-    m.follow(a);
+    m.follow(a.clone());
     assert_eq!(m.next_frame(), [2, 2]);
     assert_eq!(m.next_frame(), [2, 2]);
-    m.end(1, true);
+    m.end(1);
     assert_eq!(m.next_frame(), [3, 3]);
     assert!(m.voices.is_empty());
-    m.follow(a);
-    m.end(1, false);
+    let permission = Arc::new(AtomicBool::new(true));
+    m.follow(Request {
+        grant: Some(permission.clone()),
+        ..a
+    });
+    permission.store(false, Ordering::Release);
+    m.discard_revoked();
     assert_eq!(m.next_frame(), [0, 0]);
 }
 
@@ -334,7 +345,7 @@ fn paused_world_audio_keeps_sample_position_but_menu_plays_and_sources_can_be_re
         source: Some([1., 2.]),
         ..request(0, 0, false, false)
     };
-    m.follow(tracked);
+    m.follow(tracked.clone());
     assert_eq!(m.next_frame(), [1; 2]);
     m.paused.store(true, Ordering::Relaxed);
     m.start(request(1, 0, false, false));
@@ -348,7 +359,7 @@ fn paused_world_audio_keeps_sample_position_but_menu_plays_and_sources_can_be_re
     });
     assert_eq!(m.next_frame(), [10; 2]);
     m.paused.store(true, Ordering::Relaxed);
-    m.end(17, false);
+    m.end(17);
     m.paused.store(false, Ordering::Relaxed);
     assert_eq!(m.next_frame(), [0; 2]);
     assert!(m.voices.is_empty());

@@ -145,10 +145,20 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             entity,
             template,
             pose: place,
+            warhead,
+            previous,
+            current,
+            maximum,
         } => CueKind::DamageApplied {
             entity: handle(entity),
             template: template.0,
             pose: place.map(pose),
+            hit: engine_render_proto::fx::Hit {
+                warhead: warhead.map(|id| id.0),
+                previous,
+                current,
+                maximum,
+            },
         },
         PresentationEvent::UnitProduced {
             entity,

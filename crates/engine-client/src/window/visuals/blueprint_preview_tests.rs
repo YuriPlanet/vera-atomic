@@ -368,13 +368,6 @@ fn blueprint_preview_sets_ignore_fog_and_uses_elevated_terrain_height() {
     );
     let ghost = &sprites.instances[0];
     assert_eq!(ghost.position, [4.5, 5.5, 3.0 * (13.0 / 32.0)]);
-    assert_eq!(ghost.fog_kind(), 0.0);
-
-    let mut ground_overlay = ghost.clone();
-    ground_overlay.ignore_fog = false;
-    assert_eq!(ground_overlay.fog_kind(), 2.0);
-
-    let mut world_unit = ground_overlay;
-    world_unit.entity = Handle(42);
-    assert_eq!(world_unit.fog_kind(), 1.0);
+    assert!(ghost.ignore_fog);
+    assert_eq!(ghost.entity, Handle(u64::MAX));
 }

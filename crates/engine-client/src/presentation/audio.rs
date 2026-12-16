@@ -19,8 +19,17 @@ pub(crate) enum SourceMode {
     Global,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SourceVisibility {
+    /// Only while inside the listener's current field of view.
+    #[default]
+    Visible,
+    /// An already authorized source may finish over explored terrain.
+    Explored,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Policy {
     pub mode: SourceMode,
+    pub visibility: SourceVisibility,
     pub range: u16,
     pub min_volume: u16,
     pub pan: Option<u16>,
@@ -109,6 +118,14 @@ pub enum AudioEvent {
     UnitLost,
     Cloak,
     Decloak,
+    /// First authorized sighting while hidden from unaided observers.
+    Detected,
+    /// A local entity gained an authored tag after its initial observation.
+    TagEntered(u32),
+    /// Committed entity removal by the selected ability.
+    RemovedBy(u32),
+    Victory,
+    Defeat,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +138,7 @@ pub struct AudioConfig {
     pub(crate) rules: BTreeMap<AudioKey, u32>,
     pub(crate) events: BTreeMap<(AudioEvent, Option<u32>), u32>,
     pub(crate) tag_edges: BTreeMap<(u32, AudioEvent), u32>,
+    pub(crate) watched_tags: Vec<u32>,
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
     pub(crate) animation_sounds: BTreeMap<String, (Option<u32>, Option<u32>)>,
@@ -141,6 +159,7 @@ impl Default for AudioConfig {
             rules: BTreeMap::new(),
             events: BTreeMap::new(),
             tag_edges: BTreeMap::new(),
+            watched_tags: Vec::new(),
             power_counter: None,
             power_demand_counter: None,
             animation_sounds: BTreeMap::new(),
@@ -322,6 +341,15 @@ impl AudioScheduler {
             live: false,
             pending: Vec::new(),
         }
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn reset_observer(&mut self) {
+        self.last_frame = None;
+        self.effects.clear();
+        self.sounds.fill(SoundState::default());
+        self.pending.clear();
+        self.eva = None;
     }
 
     #[cfg(feature = "window")]

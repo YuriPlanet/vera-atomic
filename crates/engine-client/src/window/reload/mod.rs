@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Stage every changed configuration before replacing a running sandbox.
+mod tools;
 mod visual_bindings;
 use super::*;
 use crate::{
@@ -174,6 +175,7 @@ impl ConfigFiles {
         );
         crate::ui_canvas::CanvasConfig::compile(source, text, symbols)
     }
+
     pub fn ai(
         &self,
         host: &SessionHost,
@@ -606,6 +608,11 @@ impl App {
         });
         let panel_ids = candidate_sidebar.map(|sidebar| sidebar.panel_info());
         canvas_config.validate_context(next_host.rules(), panel_ids.as_deref())?;
+        next.files.validate_tools(
+            next.hotkeys.as_ref().unwrap_or(&self.hotkeys),
+            &canvas_config,
+            candidate_sidebar,
+        )?;
         let canvas_assets = if crate::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config)
         {
             let source = source.cameo_source().ok();
@@ -723,7 +730,7 @@ impl App {
             self.audio_feedback = Default::default();
             if reset {
                 self.audio_feedback
-                    .prime_initial(audio.config(), &self.frame);
+                    .prime_initial(audio.config(), &self.frame, &self.session.host);
             }
             self.audio = Some(audio);
         }

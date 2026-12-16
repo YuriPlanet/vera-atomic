@@ -34,7 +34,7 @@ pub(super) struct Motion {
     side: u32,
     credit: BTreeMap<NodeId, (i64, u64)>,
     pub(super) step: Option<bool>,
-    pub(super) hover: Option<(NodeId, std::time::Instant)>,
+    pub(super) hover: crate::window::hover::Hover<(NodeId, Option<engine_schema::UiButtonId>)>,
     pub(super) power: BTreeMap<NodeId, super::power_bar::Bands>,
     entries: BTreeMap<NodeId, Transition>,
 }

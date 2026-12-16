@@ -104,7 +104,7 @@
 - **泊位**。对照 `src/sim/miner/miner_dock.rs`、`src/sim/miner/refinery_dock.rs` 和 `src/app/input/context_order_retail_entry_tests.rs`。CMIN 离入口 50 格以内尝试占位传送，超距先驶近。HARV 地面驶回。选中有货的矿车，指向己方可接收矿厂会显示进入光标，可以提前交货。自动调度使用同一入口的占格与重试，未实现严格先到先服务。入口在矿厂锚点偏移 `(4,1)`，车头朝外，车身用 10 帧倒至 `(3,1)`，逻辑占格留在入口，卸货后向前驶出让出泊位。
 - **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。含倒车合计 29 帧。货物在结算时直接转为资金。
 - **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。没有模拟 200 份仓储或 Ares 经济模式。
-- **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比到第 1300 帧。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
+- **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比至第 1300 帧核对交货，第 1301、1302 帧额外核对兵营的断电与恢复。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
 
 低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
 
@@ -166,16 +166,17 @@
 
 | 项目 | 零售素材与参考实现 | 遭遇战包实际接入 |
 | --- | --- | --- |
-| 光标 | `mouse.sha` 是 SHP 格式，配 `mousepal.pal`。选择从第 18 帧起，移动 31，攻击 53，采集 58，部署 110，八向滚屏 2–9 | 26 个状态。动画每 64 ms 一帧。强制攻击复用攻击，集结复用移动。工程师占领与维修反馈跟随已有技能选目标流程。`Enter` 提供可绑定的图案，包中未新增上车命令。 |
-| 军衔 | `pips.shp` 的 14 / 15 帧，配 `palette.pal`。参考实现按实体类型定位 | `Veteran` / `Elite` 绑定公开标签，按血条中心偏移 `16,4`，隐藏或被迷雾遮挡时不画。 |
-| 矿车载荷 | `pips2.shp` 的 0 / 2 / 5 帧分别为空格、矿石、宝石，配 `palette.pal` | `CMIN` 和 `HARV` 复用采集循环已编译的计数器。选中后展示一排五格，间距 4 像素，宝石优先。 |
+| 光标 | `mouse.sha` 配 `mousepal.pal`。选择 18，移动 31，攻击 53，采集 58，部署 110，八向滚屏 2–9 | 实战包声明 43 个片段，独立绑定工程师维修 150–169、按钮修理 170–189、变卖 129–138。修理和变卖每帧 64 ms。允许或禁止切换供电分别用静态 339、384。 |
+| 单栋供电 | `Power`、`Powered`、`TogglePower` 与 Ares 命令 | 按 `B` 后点选本方可控建筑，再次操作恢复。已付订单暂停并保留，易主恢复接电，新旧两方各结算一次。图标颜色和权限见 [E23](m8-acceptance.md#m8-e23-tools)。 |
+| 军衔 | `pips.shp` 的 14 / 15 帧，配 `palette.pal`。参考实现按实体类型定位 | `Veteran` / `Elite` 绑定公开标签，车体中心偏移 `(10,6)`，步兵中心偏移 `(5,2)`。迷雾遮挡时不展示。 |
+| 矿车载荷 | `pips2.shp` 的 0 / 2 / 5 帧分别为空格、矿石、宝石，配 `palette.pal` | `CMIN` 和 `HARV` 复用采集循环已编译的计数器。以车体中心偏移 `(-15,10)` 为首格，选中或悬停己方及可见盟友时显示五格，间距 4 像素，宝石优先。 |
 | 集结点 | 本方选中工厂显示所属方颜色虚线 | 兵营和战车厂显示默认出口目标，重设后取最新目标。取消选择、目标不可见或工厂销毁即撤下。旗标尺寸与线型在 `[RallyLine]` 中声明。 |
 
 默认左键选择及下令，右键退出当前工具或取消选择。显式启用 `--right-click-orders` 才用右键下达普通命令和重设集结点。两种模式均保留右拖平移。参考源码路径、离屏测试和手测记录见[路线图](../roadmap.md#m6-7a)。
 
 ## 局内表现与验收范围
 
-- 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。27 个生产图标均使用原版 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（静态展示，外交操作尚未接入）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分双方 EVA 完成语音、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
+- 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。生产图标优先使用零售 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（查看关系）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分三方 EVA 完成语音、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
 - 局内参考核对：`vera-mod-base/src/app/input/gadget_input.rs` → `src/app/input/dispatch/sidebar.rs` 中外交按钮请求外交界面；`src/sim/combat/projectile_delivery.rs` → `src/app/match_runtime/sim_tick.rs` 创建导弹线性拖尾；`src/sim/particles/spawn.rs` 按对象和受损状态维护烟雾；`src/app/match_runtime/eva_producers.rs` → `src/app/match_runtime/sound_dispatch.rs` 派发 EVA。只读核查零售规则和美术数据确认 `DRAGON` 拖尾色及步兵 Die2 帧，自动化覆盖双方画布配置、命中、表现配置与正版素材解码，不等同真人操作或音频设备播放验收。
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
 - 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站尚未接毁灭爆炸。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用基础武装。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
@@ -187,10 +188,10 @@
 - 在 `vera20k` 主分支 `41076a0f` 与 `vera-mod-base` `2b49b6823` 核对本地阵营到布局的选择路径。`sidebar_layout_spec` 先选阵营主题和构件尺寸，再应用 `veraui.ini` 与玩家列数。一个阵营可以选择自己的边缘、命令栏位置与额外生产网格。 [主题与布局选择](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_render.rs#L244) · [阵营布局示例](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/docs/examples/veraui.ini)
 - `sidebar_chrome` 解析阵营档案中的雷达、页签和框体纹理。`sidebar_build` 组装生产槽背景、图标、表盘和电力条，输入分派独立处理页签、生产和滚动。上游实验六页还要求选项打开、匹配的美术与横向页签。本遭遇战包的验收范围为四个基础生产分类。 [阵营素材查找](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/render/sidebar_chrome.rs#L133) · [侧栏绘制](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L48) · [侧栏输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/sidebar.rs#L872)
 - `vera20k` 的底部 `CommandBar` 有独立的横向轨道、端盖、槽面和收放按钮。零售遭遇战 `ButtonList` 的顺序为编队一、编队二、同类选择、部署、警戒、规划模式。本包以原生画布接入开合和前五项。编队按钮沿用同一组成员，左键按当前成员和选择赋组、召回或居中，右键清除。规划模式仍是上游与 Atomic 的差异。 [默认槽位](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_command_bar.rs#L325) · [收放与输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/command_bar_input.rs#L170) · [编队命令](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/control_groups.rs#L86)
-- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军或苏联主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，顶栏外交图标仅展示，设置按钮打开 Atomic 设置；Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/interface.md#阵营布局)
+- `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军、苏联或尤里主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，顶栏外交图标打开关系面板，设置按钮打开 Atomic 设置；Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/interface.md#阵营布局)
 - 生产项的科技前置条件决定入栏时机。失去前置后，已接单项目仍可暂停、取消或完成，已完成蓝图仍可放置。新下单按当前前置重新检查，资金不足的已接单项目保留进度。离线雷达徽记使用完整外框，在线地图的绘制与拖动使用同一个缩进后的内容区。 [生产项目成员规则](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/sim/production/construction_options_tests.rs) · [生产视图](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
 - 生产槽按可用窗口高度排满整行。整数缩放下，`640 × 480`、`1160 × 620` 和 `1920 × 1080` 分别可见 `4`、`7` 和 `16` 行。空生产页签保持原位并禁用；当项目出现或仍关联订单、待放蓝图时可切换进入。 [窗口布局源码](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/mod.rs) · [生产页签来源](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
-- 根据 `src/ui/sidebar/layout_spec.rs` 与 `src/app/presentation/sidebar_build.rs` 核对右栏的 168 逻辑像素宽度及生产槽后的页脚顺序。Atomic 两个阵营的右栏在整数 1 倍时均占 168 屏幕像素，底栏连接到右栏外缘。资金和电力直接读取本地玩家计数器，放置与选目标提示显示在战术区左下。页脚左按钮翻到后续行，右按钮返回前序行，当前方向没有可滚动行时显示禁用并拒绝输入。 [右栏尺寸](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/layout_spec.rs) · [页脚绘制与按钮状态](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L234)
+- 根据 `src/ui/sidebar/layout_spec.rs` 与 `src/app/presentation/sidebar_build.rs` 核对右栏的 168 逻辑像素宽度及生产槽后的页脚顺序。Atomic 三个阵营的右栏在整数 1 倍时均占 168 屏幕像素，底栏连接到右栏外缘。资金和电力直接读取本地玩家计数器，放置与选目标提示显示在战术区左下。页脚左按钮翻到后续行，右按钮返回前序行，当前方向没有可滚动行时显示禁用并拒绝输入。 [右栏尺寸](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/layout_spec.rs) · [页脚绘制与按钮状态](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L234)
 - 同图截图核对采用零售 `(2) The Alamo`、苏军俄罗斯、`1160 × 620` 和逻辑第 90 帧，分别采集基地车部署后命令栏的展开与收起画面。Atomic 离屏图使用观察者的迷雾。两套程序的启动条件、镜头和局内状态各有差异，像素统计使用固定的 HUD 区域。 [零售截图测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_capture.rs)
 
 ### M8 瞄准、协作、步兵与视野

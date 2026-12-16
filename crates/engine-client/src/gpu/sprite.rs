@@ -6,6 +6,8 @@ use super::*;
 use crate::sprite::{DepthMode, SpriteFrame, SpriteInstance, SpriteScene};
 mod materials;
 mod overlay;
+#[cfg(feature = "app")]
+mod voxel;
 #[cfg(test)]
 use materials::MATERIAL_BYTES;
 use materials::{Material, Materials};
@@ -48,14 +50,13 @@ struct InstanceInput {
     let p = (position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
     o.uv = select(vec2<f32>(0.0), vec2<f32>(1.0), corner);
-    o.depth = v.depth_opacity.x; o.opacity = v.depth_opacity.y; o.tint = v.tint; o.lighting = v.lighting;
-    if (v.fog.z > 1.5) {
-        let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
-        let dy = (position.y - v.anchor.y) / __HALF_HEIGHT__;
-        o.fog_pos = vec2<f32>(v.fog.x + (dx + dy) * 0.5, v.fog.y + (dy - dx) * 0.5);
-    } else {
-        o.fog_pos = v.fog.xy;
-    }
+    o.depth = v.depth_opacity.x;
+    o.opacity = clamp(v.depth_opacity.y, 0.0, 1.0);
+    o.tint = clamp(v.tint, vec3<f32>(0.0), vec3<f32>(1.0));
+    o.lighting = clamp(v.lighting, vec4<f32>(0.0), vec4<f32>(2.0));
+    let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
+    let dy = (position.y - v.anchor.y) / __HALF_HEIGHT__;
+    o.fog_pos = v.fog.xy + vec2<f32>(dx + dy, dy - dx) * 0.5;
     o.fog_kind = v.fog.z; o.vertical = v.vertical;
     return o;
 }
@@ -79,11 +80,13 @@ fn sample_sprite(v: Output) -> Fragment {
             mix(textureLoad(picture, vec2<i32>(lo.x,hi.y), 0).a, textureLoad(picture, hi, 0).a, weight.x),
             weight.y);
     }
-    o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
-    if (v.fog_kind > 1.5) { o.color = fog_ground(o.color, v.fog_pos); }
-    else if (v.fog_kind > 0.0) { o.color = fog_sprite(o.color, v.fog_pos); }
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
+    o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
+    // Visibility is explicit. An unexplored anchor cannot exempt a whole building.
+    if (v.fog_kind > 0.0) {
+        o.color = fog_ground(o.color, v.fog_pos, v.position.xy);
+    }
     var local = textureLoad(depth_picture, at, 0).r;
     if (v.vertical.z < 0.0) {
         // Match the terrain raster's integer world row even at fractional zoom.
@@ -140,8 +143,9 @@ struct Prepared {
     material: usize,
     transparent: bool,
     writes_depth: bool,
-    terrain_darken: bool,
+    layer: u16,
     order: f32,
+    facing_order: i8,
 }
 
 struct Batch {
@@ -159,6 +163,8 @@ pub(super) struct Sprites {
     darken: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
     materials: Materials,
+    #[cfg(feature = "app")]
+    voxels: voxel::Cache,
     overlay_cache: Materials,
     buffer: wgpu::Buffer,
     capacity: u64,
@@ -348,6 +354,8 @@ impl Sprites {
             darken: pipeline(false, wgpu::CompareFunction::LessEqual, true, false, false),
             overlay: pipeline(false, wgpu::CompareFunction::Always, false, true, false),
             materials: Materials::default(),
+            #[cfg(feature = "app")]
+            voxels: voxel::Cache::default(),
             overlay_cache: Materials::default(),
             buffer,
             capacity,
@@ -415,6 +423,7 @@ impl Sprites {
         queue: &wgpu::Queue,
         scene: &SpriteScene,
         mode: DepthMode,
+        depth_stride: f32,
     ) -> Result<(), Box<dyn Error>> {
         // Preserve the historical 384-byte-per-sprite admission limit on constrained devices.
         let max_instances = (device.limits().max_buffer_size / 384) as usize;
@@ -453,8 +462,15 @@ impl Sprites {
             let prepared = if item.frame.width > max || item.frame.height > max {
                 Err("sprite texture exceeds device dimension limit".into())
             } else {
-                self.materials
-                    .prepare(item, |frame| Self::material(device, queue, layout, frame))
+                self.materials.prepare(item, |frame| {
+                    Self::upload(device, queue, layout, frame, |_frame, _color, _depth| {
+                        #[cfg(feature = "app")]
+                        if let Some(image) = _frame.voxel_request() {
+                            return self.voxels.enqueue(device, queue, image, _color, _depth);
+                        }
+                        false
+                    })
+                })
             };
             let key = match prepared {
                 Ok(Some(key)) => key,
@@ -480,8 +496,20 @@ impl Sprites {
                 material: key,
                 transparent,
                 writes_depth: writes,
-                terrain_darken: item.frame.terrain_darken(),
+                // Terrain decals precede depth writers, then painters. Compute
+                // this prefix once per sprite, not once per sort comparison.
+                layer: u16::from_be_bytes([
+                    if item.frame.terrain_darken() {
+                        0
+                    } else if writes {
+                        1
+                    } else {
+                        2
+                    },
+                    item.band as u8,
+                ]),
                 order: sort_key,
+                facing_order: item.frame.facing_order,
             });
         }
         if !material_failure {
@@ -489,11 +517,11 @@ impl Sprites {
         }
         // Original index makes this a total order, including equal-depth attachments.
         self.prepared.sort_unstable_by(|a, b| {
-            b.terrain_darken
-                .cmp(&a.terrain_darken)
-                .then(b.writes_depth.cmp(&a.writes_depth))
+            a.layer
+                .cmp(&b.layer)
                 .then_with(|| a.order.total_cmp(&b.order))
-                .then(a.index.cmp(&b.index))
+                .then_with(|| a.facing_order.cmp(&b.facing_order))
+                .then_with(|| a.index.cmp(&b.index))
         });
         for &Prepared {
             index,
@@ -513,18 +541,24 @@ impl Sprites {
                 min[0] + item.frame.width as f32,
                 min[1] + item.frame.height as f32,
             ];
-            let kind = item.fog_kind();
+            let kind = if item.ignore_fog { 0.0 } else { 1.0 };
             let start = self.world_instances.len() as u32;
             self.world_instances.push(WorldInstance {
                 rect: [min[0], min[1], max[0], max[1]],
                 anchor: position,
                 fog: [item.position[0], item.position[1], kind],
                 depth_opacity: [
-                    mode.at(item.position) + item.depth_offset,
-                    item.opacity.clamp(0.0, 1.0),
+                    mode.at(item.position)
+                        + item.depth_offset
+                        + item.band as u8 as f32 * depth_stride,
+                    item.opacity,
                 ],
-                tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
-                lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
+                tint: if item.frame.unlit { [1.; 3] } else { item.tint },
+                lighting: if item.frame.unlit {
+                    [1.; 4]
+                } else {
+                    item.lighting
+                },
                 vertical: if item.frame.projected_shadow() {
                     [0., position[1], -1.]
                 } else {
@@ -584,11 +618,34 @@ impl Sprites {
         Ok(())
     }
 
+    #[cfg(feature = "app")]
+    pub(super) fn warm_voxels(&self, device: &wgpu::Device) {
+        self.voxels.warm(device);
+    }
+
+    #[cfg(feature = "app")]
+    pub(super) fn encode_voxels(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        self.voxels.encode(queue, encoder);
+    }
+
     fn material(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         frame: Arc<SpriteFrame>,
+    ) -> Material {
+        Self::upload(device, queue, layout, frame, |_, _, _| false)
+    }
+    fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        frame: Arc<SpriteFrame>,
+        generate: impl FnOnce(&SpriteFrame, &wgpu::Texture, &wgpu::Texture) -> bool,
     ) -> Material {
         let dimensions = wgpu::Extent3d {
             width: frame.width,
@@ -609,30 +666,32 @@ impl Sprites {
         };
         let color = texture(wgpu::TextureFormat::Rgba8UnormSrgb);
         let depth = texture(wgpu::TextureFormat::R32Float);
-        let upload = |target: &wgpu::Texture, data: &[u8]| {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: target,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(frame.width * 4),
-                    rows_per_image: Some(frame.height),
-                },
-                dimensions,
-            )
-        };
-        upload(&color, &frame.rgba);
-        let local: Vec<f32> = frame
-            .depth
-            .iter()
-            .map(|&z| if z.is_finite() { z } else { 0.0 })
-            .collect();
-        upload(&depth, bytemuck::cast_slice(&local));
+        if !generate(&frame, &color, &depth) {
+            let upload = |target: &wgpu::Texture, data: &[u8]| {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: target,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(frame.width * 4),
+                        rows_per_image: Some(frame.height),
+                    },
+                    dimensions,
+                )
+            };
+            upload(&color, frame.rgba());
+            let local: Vec<f32> = frame
+                .depth()
+                .iter()
+                .map(|&z| if z.is_finite() { z } else { 0.0 })
+                .collect();
+            upload(&depth, bytemuck::cast_slice(&local));
+        }
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {

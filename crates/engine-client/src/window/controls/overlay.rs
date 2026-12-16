@@ -31,7 +31,7 @@ fn feedback_color(
             style.map_or([0.2, 1.0, 0.2, alpha], |s| tint(s.moves))
         }
         CursorKind::Blocked | CursorKind::NoDeploy => [1.0, 0.2, 0.2, alpha],
-        CursorKind::Deploy | CursorKind::Repair | CursorKind::Sell => [1.0, 0.8, 0.15, alpha],
+        CursorKind::Deploy | CursorKind::Tool => [1.0, 0.8, 0.15, alpha],
         CursorKind::Select | CursorKind::Skill => [0.2, 1.0, 1.0, alpha],
     }
 }
@@ -154,13 +154,15 @@ pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &
         SidebarDraw::Text {
             origin: [4.0, 2.0],
             text: format!(
-                "{} STOP  {} SCATTER  {} GUARD  {} DEPLOY  {} REPAIR  {} SELL  {} ROUTE",
+                "{} STOP  {} SCATTER  {} GUARD  {} DEPLOY{}  {} ROUTE",
                 hotkeys.letter(Action::Stop),
                 hotkeys.letter(Action::Scatter),
                 hotkeys.letter(Action::Guard),
                 hotkeys.letter(Action::Deploy),
-                hotkeys.letter(Action::Repair),
-                hotkeys.letter(Action::Sell),
+                hotkeys
+                    .tools()
+                    .map(|(tool, key)| format!("  {key} {}", tool.as_str()))
+                    .collect::<String>(),
                 hotkeys.letter(Action::Route)
             ),
             color,

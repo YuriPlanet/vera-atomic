@@ -153,6 +153,32 @@ fn authored_ini_resolves_docks_and_grid_without_code_authored_geometry() {
         .unwrap()
         .symbols;
     let c = CanvasConfig::compile("ui.ini", input, &symbols).unwrap();
+    let Widget::SlotGrid(grid) = &c
+        .nodes
+        .iter()
+        .find(|node| node.name == "Grid")
+        .unwrap()
+        .widget
+    else {
+        panic!()
+    };
+    assert_eq!(grid.accent_color, [255; 4]);
+    let themed = format!("{input}AccentColor=164,210,255,255\n");
+    let themed = CanvasConfig::compile("ui.ini", &themed, &symbols).unwrap();
+    let Widget::SlotGrid(grid) = &themed
+        .nodes
+        .iter()
+        .find(|node| node.name == "Grid")
+        .unwrap()
+        .widget
+    else {
+        panic!()
+    };
+    assert_eq!(grid.accent_color, [164, 210, 255, 255]);
+    for invalid in ["1,2,3", "1,2,3,256", "r,0,0,1"] {
+        let bad = format!("{input}AccentColor={invalid}\n");
+        assert!(CanvasConfig::compile("ui.ini", &bad, &symbols).is_err());
+    }
     let layout = CanvasLayout::resolve(&c, [800, 600], 0).unwrap();
     assert_eq!(layout.tactical, [0.0, 0.0, 632.0, 568.0]);
     let id = c.nodes.iter().find(|node| node.name == "Grid").unwrap().id;
@@ -360,6 +386,7 @@ fn native_slot_grid_and_scaled_hits_share_geometry() {
             columns: 2,
             pitch: [pitch, 50],
             max_slots: 100,
+            accent_color: [255; 4],
             clock_overlay: None,
             disabled_overlay: None,
             hold_badge: None,
@@ -394,6 +421,7 @@ fn footer_follows_grid_complete_rows_even_when_declared_first() {
         columns: 2,
         pitch: [63, 50],
         max_slots: 100,
+        accent_color: [255; 4],
         clock_overlay: None,
         disabled_overlay: None,
         hold_badge: None,
@@ -429,6 +457,7 @@ fn fill_after_grid_stops_at_the_parent_bottom() {
         columns: 2,
         pitch: [63, 50],
         max_slots: 100,
+        accent_color: [255; 4],
         clock_overlay: None,
         disabled_overlay: None,
         hold_badge: None,

@@ -426,9 +426,13 @@ fn group_digits_follow_assignment_clear_and_full_generation() {
 
 impl ControlGroups {
     pub(in crate::window) fn with_member(member: Handle) -> Self {
+        Self::with_number(member, 8)
+    }
+
+    pub(in crate::window) fn with_number(member: Handle, index: usize) -> Self {
         let mut groups = Self::default();
         groups.apply(
-            8,
+            index,
             GroupAction::Assign,
             &mut BTreeSet::from([member]),
             |_| true,

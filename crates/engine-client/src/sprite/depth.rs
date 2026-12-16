@@ -11,12 +11,19 @@ pub(crate) fn vertical(row: f32, bottom: f32) -> f32 {
     bottom - ((bottom - row) / 3.0).floor()
 }
 
+/// Building attachments use the bottom-seeded +1 Z walk *down* the
+/// blit. World depth increases toward the camera, reversing the native sign.
+pub(crate) fn mounted(row: f32, bottom: f32) -> f32 {
+    bottom + ((bottom - row) / 3.0).floor()
+}
+
 pub(crate) fn bottom(item: &SpriteInstance) -> f32 {
     item.frame.offset_y as f32 + item.frame.height as f32 - 1.0
 }
 
-/// Primary image feet serve all parts; terrain and standalone art use their own.
-pub(crate) struct References(HashMap<Handle, (Option<f32>, [f32; 3], f32)>);
+/// Only moving assemblies share a bottom and a painter key. Overlays on
+/// depth-writing scenery use their own frame bounds and sort adjustment.
+pub(crate) struct References(HashMap<Handle, (f32, [f32; 3], f32)>);
 impl References {
     pub(crate) fn new(scene: &SpriteScene) -> Self {
         // Most scenes have only primary sprites. Avoid allocating an entry per
@@ -32,9 +39,9 @@ impl References {
             return Self(primary);
         }
         for item in &scene.instances {
-            if item.primary && attached.contains(&item.entity) {
+            if item.primary && !item.frame.writes_depth() && attached.contains(&item.entity) {
                 let y = crate::project(item.position[0], item.position[1], item.position[2])[1];
-                let world_bottom = Some(y + bottom(item));
+                let world_bottom = y + bottom(item);
                 primary.entry(item.entity).or_insert((
                     world_bottom,
                     item.position,
@@ -45,16 +52,13 @@ impl References {
         Self(primary)
     }
     pub(crate) fn bottom(&self, item: &SpriteInstance) -> f32 {
-        self.0
-            .get(&item.entity)
-            .and_then(|(bottom, _, _)| *bottom)
-            .map_or_else(
-                || bottom(item),
-                |world_bottom| {
-                    world_bottom
-                        - crate::project(item.position[0], item.position[1], item.position[2])[1]
-                },
-            )
+        self.0.get(&item.entity).map_or_else(
+            || bottom(item),
+            |&(world_bottom, _, _)| {
+                world_bottom
+                    - crate::project(item.position[0], item.position[1], item.position[2])[1]
+            },
+        )
     }
     pub(crate) fn sort_key(&self, item: &SpriteInstance, mode: super::DepthMode) -> f32 {
         self.0.get(&item.entity).map_or_else(
@@ -117,6 +121,7 @@ mod tests {
             primary,
             pickable: true,
             pick_through: false,
+            band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
         };

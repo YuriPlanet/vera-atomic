@@ -111,13 +111,60 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             assert_eq!(visual.palette, palette);
             assert!(!visual.writes_depth);
         }
-        assert_eq!(config.cursors.clips.len(), 40);
+        let clips = &config.cursors;
+        let ability_clip = |name: &str| {
+            let id = compiled.symbols.ability(name).unwrap();
+            &clips.clips[&config.ability_cursor(id).unwrap()]
+        };
+        for (name, start) in [("RepairBuilding", 170), ("EngineerRepair", 150)] {
+            let clip = ability_clip(name);
+            assert_eq!((clip.start, clip.frames), (start, 20));
+            assert_eq!(
+                [0, 63, 64, 1279, 1280].map(|ms| clip.frame(std::time::Duration::from_millis(ms))),
+                [start, start, start + 1, start + 19, start]
+            );
+        }
+        let repair = compiled.symbols.ability("RepairBuilding").unwrap().0;
+        assert_eq!(clips.clips[&clips.denied[&repair]].start, 190);
+        let power = compiled.symbols.ability("TogglePower").unwrap();
+        let on = ability_clip("TogglePower");
+        assert_eq!((on.start, on.frames), (339, 1));
+        assert_eq!(clips.clips[&clips.denied[&power.0]].start, 384);
+        assert_eq!(clips.clips.len(), 43);
+        for (i, def) in compiled.rules.templates().iter().enumerate() {
+            let marker = config
+                .layers(i as u32)
+                .iter()
+                .find(|l| l.name == "PowerIcon");
+            assert_eq!(
+                marker.is_some(),
+                def.abilities.contains(&power),
+                "template {i}"
+            );
+            if let Some(marker) = marker {
+                assert_eq!(
+                    marker.state.audience,
+                    crate::visuals::config::building::Audience::Owner
+                );
+                assert_eq!(marker.visual.idle.frames, 7);
+                assert!(!marker.pickable);
+            }
+        }
         assert_eq!(
             config.ability_cursor(compiled.symbols.ability("CaptureBuilding").unwrap()),
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 2);
-        assert_eq!(config.insignia.pips.len(), 6);
+        assert_eq!(config.insignia.pips.len(), 7);
+        for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
+            assert!(
+                config
+                    .insignia
+                    .pips
+                    .contains_key(&compiled.symbols.template(unit).unwrap().0),
+                "{unit}"
+            );
+        }
         for name in ["SHAD", "BFRT"] {
             let pip = &config.insignia.pips[&compiled.symbols.template(name).unwrap().0];
             assert_eq!((pip.empty, pip.slots), (Some(0), 5));
@@ -127,8 +174,68 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             (style.names.len(), style.line_ticks, style.limit),
             (SKIRMISH_UNITS_AND_BUILDINGS.len() - 2, 25, 6)
         );
+        // YR 1.001 ART. AMRADR shares GAAIRC, while the two depots differ.
+        use crate::visuals::config::ShpDepthMode::{Building, Mounted};
+        let mut mounted = [0; 2];
+        let mut offsets = BTreeMap::from([
+            ("GAWEAP", [30, 15]),
+            ("NAWEAP", [30, 15]),
+            ("YAWEAP", [30, 15]),
+            ("GAREFN", [30, 15]),
+            ("NAREFN", [30, 15]),
+            ("YAREFN", [30, 15]),
+            ("GAAIRC", [60, 30]),
+            ("AMRADR", [60, 30]),
+            ("GADEPT", [60, 30]),
+            ("NADEPT", [65, 35]),
+        ]);
+        for def in config.defs.iter().flatten() {
+            let Building(shape) = def.depth_mode else {
+                continue;
+            };
+            let name = def.template_name.as_str();
+            let expected = offsets.remove(name).unwrap_or_default();
+            assert_eq!(shape.point_move, expected, "{theater} {name}");
+            let layers = config.layers(def.template_id);
+            if expected != [0, 0] {
+                assert!(
+                    layers.iter().any(|l| l.name == "BuildUp"),
+                    "{theater} {name}"
+                );
+            }
+            for layer in layers {
+                let expected = if layer.name == "BuildUp" {
+                    [0, 0]
+                } else {
+                    expected
+                };
+                if matches!(layer.visual.depth_mode, Mounted(..)) {
+                    assert!(!layer.visual.writes_depth);
+                    mounted[usize::from(matches!(
+                        layer.visual.kind,
+                        crate::visuals::VisualKind::Vxl { .. }
+                    ))] += 1;
+                }
+                if let Some(depth) = layer.visual.depth_mode.alignment() {
+                    assert_eq!(
+                        depth.point_move, expected,
+                        "{theater} {name} {}",
+                        layer.name
+                    );
+                } else {
+                    assert!(!matches!(layer.name.as_str(), "BuildUp" | "DamagedBody"));
+                }
+            }
+        }
+        assert_eq!(mounted, [91, 7], "{theater} SHP/VXL building mounts");
+        assert!(
+            offsets.is_empty(),
+            "{theater} missing building depth: {offsets:?}"
+        );
         for name in ["ORCA", "BEAG"] {
             let id = compiled.symbols.template(name).unwrap();
+            let visual = config.definition(id.0).unwrap();
+            assert_eq!(visual.air_bands, Some([0, 0]), "{theater} {name}");
             let p = &config.insignia.pips[&id.0];
             assert_eq!((p.empty, p.slots), (None, 1));
         }
@@ -155,7 +262,11 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 let first = layers.iter().find(|l| l.name == "Fires_0_0").unwrap();
                 assert_eq!(first.visual.anchor, [45, 56]);
             }
-            assert!(icon.state.allies_only && !icon.pickable);
+            assert_eq!(
+                icon.state.audience,
+                crate::visuals::config::building::Audience::Allies
+            );
+            assert!(!icon.pickable);
             assert_eq!(
                 layers.iter().any(|l| l.state.variant.is_some()),
                 name != "GAPILL"
@@ -177,25 +288,65 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                     .iter()
                     .filter(|b| b.subject == id && b.warhead.is_some())
                     .count(),
-                16
+                17
             );
+        }
+        let virus = compiled
+            .symbols
+            .iter()
+            .find(|s| s.name == "Virus" && s.kind == engine_schema::RuleKind::Warhead)
+            .unwrap()
+            .id;
+        for (name, expected) in [
+            ("GI", Some("InfVirus")),
+            ("SENGINEER", Some("InfVirus")),
+            ("JUMPJET", Some("InfBlast")),
+            ("DOG", None),
+            ("ADOG", None),
+        ] {
+            let entity = compiled.symbols.template(name).unwrap().0;
+            let selected = config
+                .animations
+                .bindings
+                .iter()
+                .find(|b| b.subject == entity && b.replaces_body && b.warhead == Some(virus))
+                .map(|b| config.animations.clips[b.clips[0]].name.as_str());
+            assert_eq!(selected, expected, "{theater} {name}");
+        }
+        for (names, expected) in [
+            (
+                "HTNK GTNK FV HTK AMCV SMCV CMIN HARV ORCA BEAG TNKD ROBO SREF BFRT TTNK APOC ZEP SCHP SHAD LTNK YTNK DISK PCV SMIN DTRUCK YAGRND",
+                1,
+            ),
+            (
+                "NACNST GAWEAP NAWEAP NARADR TESLA ATESLA NAPSIS NAPSYB GAPILE YABRCK AMRADR NAPOWR NADEPT NANRCT YAWEAP",
+                2,
+            ),
+        ] {
+            for name in names.split_ascii_whitespace() {
+                let items = config.emitters(compiled.symbols.template(name).unwrap().0);
+                let (burst, smoke): (Vec<_>, Vec<_>) =
+                    items.iter().partition(|e| e.beam().is_some());
+                assert_eq!(
+                    burst.len(),
+                    usize::from(matches!(name, "TTNK" | "TESLA")),
+                    "{theater} {name}"
+                );
+                assert_eq!(smoke.len(), expected, "{theater} {name}");
+                for item in smoke {
+                    assert!(item.motion.as_ref().unwrap().animation.is_some());
+                    assert_eq!(item.health_at_most, Some(50));
+                    assert_eq!(item.variant.is_some(), expected == 2);
+                }
+            }
         }
         for name in [
-            "HTNK", "NACNST", "GAWEAP", "NAWEAP", "GTNK", "FV", "HTK", "GAPOWR", "NARADR", "TESLA",
-            "AMCV", "SMCV", "CMIN", "HARV", "ORCA", "BEAG",
+            "GI", "E2", "GAPILL", "NALASR", "MGTK", "GAPOWR", "GACNST", "GAAIRC", "YAPOWR",
+            "YACNST", "NAHAND", "NAREFN", "GAREFN", "YAREFN", "YATECH", "GAROBO",
         ] {
-            assert_eq!(
-                config
-                    .emitters(compiled.symbols.template(name).unwrap().0)
-                    .len(),
-                1,
-                "{theater} {name}"
-            );
-        }
-        for name in ["GI", "E2", "GAPILL", "NALASR"] {
             assert!(
                 config
-                    .emitters(compiled.symbols.template(name).unwrap().0)
+                    .periodic_emitters(compiled.symbols.template(name).unwrap().0)
                     .is_empty(),
                 "{theater} {name}"
             );
@@ -218,8 +369,20 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
         ] {
             let template = compiled.symbols.template(name).unwrap();
             let visual = config.definition(template.0).unwrap();
-            assert_eq!(visual.impact_shake, 0, "{theater} {name}");
-            assert!(visual.light.is_none(), "{theater} {name}");
+            assert!(
+                visual.impact.and_then(|v| v.shake).is_none(),
+                "{theater} {name}"
+            );
+            if matches!(name, "GrizzlyShell" | "RhinoShell") {
+                let light = visual.light.unwrap();
+                let super::super::LightShape::Mask(curve) = light.shape else {
+                    panic!("expected contact mask")
+                };
+                assert_eq!(light.ticks, 10);
+                assert_eq!(curve[2], if name == "RhinoShell" { 22 } else { 21 });
+            } else {
+                assert!(visual.light.is_none(), "{theater} {name}");
+            }
             assert!(visual.flash.is_none(), "{theater} {name}");
             assert_eq!(
                 visual.trail.is_some(),
@@ -274,159 +437,7 @@ fn spawn_colors_follow_dense_house_order() {
     assert_eq!(*config.house_colors(1).unwrap(), ai);
 }
 
-#[test]
-#[ignore = "requires installed retail YR assets in VERA_ASSET_ROOT"]
-fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
-    let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
-    let compiled = skirmish_pack();
-    let text = &VisualConfig::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/scenarios/skirmish-pack/visuals.ini"
-    ))
-    .unwrap();
-    let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
-    for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
-        let config = VisualConfig::compile_for_theater(
-            "visuals.ini",
-            text,
-            &compiled.rules,
-            &compiled.symbols,
-            Some(theater),
-        )
-        .unwrap();
-        let mut assets = VisualAssets::load(&config, &source, AssetLimits::default())
-            .unwrap_or_else(|error| panic!("{theater}: {error}"));
-        #[cfg(feature = "window")]
-        bindings::check_materials(&config, &mut assets, theater);
-        for (art, index) in config.overlay_frames() {
-            assert!(
-                assets.overlay_frame(art, index).is_some(),
-                "{theater} missing {art:?} frame {index}"
-            );
-        }
-        for name in SKIRMISH_UNITS_AND_BUILDINGS {
-            let unit = entity(compiled.symbols.template(name).unwrap().0, false);
-            let visual = assets
-                .resolve_frame(&config, &unit, VisualPose::Idle { elapsed_frames: 0 })
-                .unwrap_or_else(|error| panic!("{theater} {name}: {error}"));
-            assert!(
-                visual
-                    .frame
-                    .rgba()
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel[3] != 0),
-                "{theater} {name} body"
-            );
-            if matches!(*name, "NAWEAP" | "GAWEAP" | "NAREFN" | "CAOILD") {
-                let frame = &visual.frame;
-                for (i, depth) in frame.depth().iter().enumerate() {
-                    if depth.is_finite() {
-                        assert!(
-                            *depth > (frame.offset_y + (i / frame.width as usize) as i32) as f32,
-                            "{theater} {name} buried pixel"
-                        );
-                    }
-                }
-            }
-            if ["AMCV", "HTNK", "GTNK", "GI", "HTK", "NARADR"].contains(name) {
-                let shadow = visual
-                    .shadow
-                    .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
-                assert!(
-                    shadow
-                        .rgba()
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .any(|pixel| pixel[3] != 0),
-                    "{theater} {name} shadow empty"
-                );
-            }
-        }
-
-        for (i, clip) in config.animations.clips.iter().enumerate() {
-            for tick in 0..clip.duration() {
-                assets
-                    .resolve_animation(&config, i, tick)
-                    .unwrap_or_else(|e| panic!("{theater} {} tick {tick}: {e}", clip.name));
-            }
-        }
-        for name in [
-            "GACNST", "NACNST", "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAWEAP", "NAWEAP",
-            "GAPILE", "NAHAND", "GAAIRC", "AMRADR", "NARADR", "GAPILL", "NALASR", "ATESLA",
-            "TESLA",
-        ] {
-            let e = entity(compiled.symbols.template(name).unwrap().0, false);
-            for (i, l) in config
-                .layers(e.template_id)
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| {
-                    l.state.exit_ability.is_some()
-                        || l.name.starts_with("Crane")
-                        || l.state.variant.is_some()
-                        || l.name == "RepairIcon"
-                })
-            {
-                let layout = l.visual.idle;
-                for n in 0..layout.frames {
-                    let v = assets
-                        .resolve_layer(
-                            &config,
-                            &e,
-                            i,
-                            VisualPose::Idle {
-                                elapsed_frames: u64::from(n) * u64::from(layout.ticks_per_frame),
-                            },
-                        )
-                        .unwrap_or_else(|err| panic!("{theater} {name} {} {n}: {err}", l.name));
-                    if l.visual.shadow {
-                        assert!(v.shadow.is_some(), "{theater} {name} {} {n}", l.name);
-                    }
-                }
-            }
-        }
-        let radar = entity(compiled.symbols.template("NARADR").unwrap().0, false);
-        for (name, start) in [("Activity", 0), ("ActivityDamaged", 46)] {
-            let layers = config.layers(compiled.symbols.template("NARADR").unwrap().0);
-            let index = layers.iter().position(|l| l.name == name).unwrap();
-            let idle = layers[index].visual.idle;
-            assert_eq!(
-                (idle.start, idle.frames, idle.ticks_per_frame),
-                (start, 45, 4)
-            );
-            for elapsed_frames in [0, 176, 180] {
-                let pose = VisualPose::Idle { elapsed_frames };
-                let resolved = assets.resolve_layer(&config, &radar, index, pose).unwrap();
-                let shadow = resolved.shadow.unwrap();
-                assert!(
-                    shadow.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
-                    "{theater} {name} {elapsed_frames}"
-                );
-            }
-        }
-        for name in ["GrizzlyShell", "RhinoShell"] {
-            let mut shell = entity(compiled.symbols.template(name).unwrap().0, false);
-            shell.layer = engine_render_proto::Layer::Air;
-            let shadow = assets
-                .resolve_frame(&config, &shell, VisualPose::Idle { elapsed_frames: 0 })
-                .unwrap_or_else(|error| panic!("{theater} {name}: {error}"))
-                .shadow
-                .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
-            assert!(
-                shadow
-                    .rgba()
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel[3] != 0),
-                "{theater} {name} shadow empty"
-            );
-        }
-    }
-}
+mod retail;
 
 #[test]
 fn candidates_choose_profile_then_generic_then_literal_and_share_materials() {
@@ -690,7 +701,7 @@ fn skirmish_infantry_walk_uses_all_eight_authored_directions() {
 fn yr_visual_library_is_independent_of_unit_names_and_rule_encoding() {
     let compiled = compile_ini(
         "sample",
-        "[Entity:Flight]\n[Entity:Worker]\n[Entity:Guard]\n[Warhead:TerrorBombWH]\n[Warhead:DemobombWH]\n[Warhead:FlakGuyWH]\n[Warhead:Shock]\n[Warhead:ApocAP]\n[Warhead:SAMWH]\n[Warhead:GUARDWH]\n[Warhead:UltraAP]\n[Warhead:MirageWH]\n[Warhead:SAFlame]\n[Warhead:AP]\n[Warhead:ORCAAP]\n[Warhead:FlakWH]\n[Warhead:FlakTWH]\n[Warhead:Electric]\n[Warhead:PrismWarhead]\n",
+        "[Locomotor:Flight]\nMode=Flight\nSpeed=14\n[Entity:Flight]\nLocomotor=Flight\n[Entity:Worker]\n[Entity:Guard]\n[Warhead:TerrorBombWH]\n[Warhead:DemobombWH]\n[Warhead:FlakGuyWH]\n[Warhead:Shock]\n[Warhead:ApocAP]\n[Warhead:SAMWH]\n[Warhead:GUARDWH]\n[Warhead:UltraAP]\n[Warhead:MirageWH]\n[Warhead:SAFlame]\n[Warhead:AP]\n[Warhead:ORCAAP]\n[Warhead:FlakWH]\n[Warhead:FlakTWH]\n[Warhead:Electric]\n[Warhead:Virus]\n[Warhead:PrismWarhead]\n",
     )
     .unwrap();
     let original = compiled.rules.fingerprint();

@@ -90,6 +90,20 @@ pub(crate) enum Playback {
     Reverse,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Audience {
+    #[default]
+    All,
+    Allies,
+    Owner,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PairOffset {
+    pub group: String,
+    pub pixels: [i16; 2],
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LayerState {
     pub slot: Option<String>,
@@ -103,7 +117,8 @@ pub(crate) struct LayerState {
     pub health_at_most: Option<u8>,
     pub health_above: Option<u8>,
     pub owner_compare: Option<(CounterId, CounterId, bool)>,
-    pub allies_only: bool,
+    pub audience: Audience,
+    pub pair_offset: Option<PairOffset>,
     pub variant: Option<[u8; 3]>,
     pub cycles: Option<[u16; 6]>,
     pub charging: Option<engine_schema::AbilityId>,
@@ -190,7 +205,7 @@ pub(super) fn validate_replacement(
     for (key, (line, _)) in fields {
         if matches!(
             key.as_str(),
-            "Order" | "Pickable" | "Facing" | "DepthMode" | "DepthBias" | "DepthOffset"
+            "Order" | "Pickable" | "Facing" | "DepthMode" | "DepthOffset"
         ) || key.starts_with("Recoil.")
         {
             return Err(diagnostic(
@@ -620,7 +635,51 @@ pub(super) fn compile(
         })
         .transpose()?;
     Ok(LayerState {
-        allies_only: flag(fields, "When.Allied")?.unwrap_or(false),
+        audience: match fields.remove("When.Audience") {
+            None => Audience::All,
+            Some((_, value)) if value == "All" => Audience::All,
+            Some((_, value)) if value == "Owner" => Audience::Owner,
+            Some((_, value)) if value == "Allies" => Audience::Allies,
+            Some((at, _)) => {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    "When.Audience requires All, Allies or Owner",
+                ));
+            }
+        },
+        pair_offset: fields
+            .remove("PairOffset")
+            .map(|(at, v)| {
+                let invalid = || {
+                    diagnostic(
+                        source,
+                        section,
+                        at,
+                        "PairOffset requires group,x,y with offsets in -1024..1024",
+                    )
+                };
+                let mut items = v.split(',').map(str::trim);
+                let group = items
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(invalid)?
+                    .to_owned();
+                let mut offset = || {
+                    items
+                        .next()?
+                        .parse::<i16>()
+                        .ok()
+                        .filter(|value| (-1024..=1024).contains(value))
+                };
+                let pixels = [offset().ok_or_else(invalid)?, offset().ok_or_else(invalid)?];
+                if items.next().is_some() {
+                    return Err(invalid());
+                }
+                Ok(PairOffset { group, pixels })
+            })
+            .transpose()?,
         variant,
         cycles,
         charging,

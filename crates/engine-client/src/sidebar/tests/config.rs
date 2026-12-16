@@ -87,7 +87,7 @@ fn tactical_bindings_are_explicit_validated_and_tabs_are_unique() {
     assert_eq!(sidebar.tactical_bindings(TacticalAbility::Deploy).len(), 1);
     assert!(
         sidebar
-            .tactical_bindings(TacticalAbility::Repair)
+            .tactical_bindings(TacticalAbility::pick("Repair").unwrap())
             .is_empty()
     );
     assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
@@ -104,7 +104,7 @@ fn tactical_bindings_are_explicit_validated_and_tabs_are_unique() {
     assert!(SidebarConfig::compile("ui", &bad_action, &c.rules, &c.symbols).is_err());
     let preview = source.replace(
         "Action=PreviewBlueprint",
-        "TacticalAction=Sell\nAction=PreviewBlueprint",
+        "TacticalAction=PickSelf\nAction=PreviewBlueprint",
     );
     assert!(SidebarConfig::compile("ui", &preview, &c.rules, &c.symbols).is_err());
     let c = compiled(HOUSE);

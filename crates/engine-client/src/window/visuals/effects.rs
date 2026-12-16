@@ -11,9 +11,18 @@ use crate::{
 };
 use engine_math::mix_u64;
 use engine_render_proto::fx::{Cue, Point};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SMUDGES: usize = 512;
+
+#[derive(Clone, Copy)]
+pub(super) struct Source {
+    pub handle: engine_render_proto::Handle,
+    pub template: u32,
+    pub ability: u32,
+    pub previous: [f32; 3],
+    pub last: u64,
+}
 
 #[derive(Clone)]
 pub(super) enum Shape {
@@ -29,6 +38,8 @@ pub(super) enum Shape {
         from: [f32; 3],
         to: [f32; 3],
         style: crate::visuals::BeamStyle,
+        source: Option<Source>,
+        lift: [f32; 2],
         seed: u64,
     },
     GroundTint {
@@ -38,6 +49,7 @@ pub(super) enum Shape {
     Particle {
         origin: [f32; 3],
         velocity: [f32; 3],
+        motion: Option<super::particles::State>,
     },
 }
 
@@ -63,6 +75,7 @@ impl Effect {
         Self {
             shape: Shape::Particle {
                 origin: world(point),
+                motion: None,
                 velocity: [cos * speed, sin * speed, speed * (0.5 + variation)],
             },
             color: style.color.map(|channel| f32::from(channel) / 255.0),
@@ -84,13 +97,18 @@ struct Smudge {
 }
 
 #[derive(Default)]
-pub(super) struct Smudges(BTreeMap<(i32, i32), Smudge>, super::smudge_art::Materials);
+pub(super) struct Smudges {
+    cells: BTreeMap<(i32, i32), Smudge>,
+    materials: super::smudge_art::Materials,
+    oldest: BTreeSet<(u64, u32, (i32, i32))>,
+}
 
 impl Smudges {
     pub fn copy_from(&mut self, previous: &Self, config: Option<&crate::visuals::VisualConfig>) {
-        self.0.clone_from(&previous.0);
-        self.1.clear();
-        for smudge in self.0.values_mut() {
+        self.cells.clone_from(&previous.cells);
+        self.oldest.clone_from(&previous.oldest);
+        self.materials.clear();
+        for smudge in self.cells.values_mut() {
             let name = config.and_then(|config| config.smudge_art_name(smudge.template));
             if smudge.art_name.as_deref() != name {
                 smudge.depth = 0;
@@ -101,9 +119,14 @@ impl Smudges {
     }
 
     pub fn retain_at(&mut self, now: u64) {
-        self.0
-            .retain(|_, smudge| now.saturating_sub(smudge.frame) < u64::from(smudge.style.ticks));
-        self.1.retain_live();
+        self.cells.retain(|&cell, mark| {
+            if mark.style.opacity(now.saturating_sub(mark.frame)) > 0. {
+                return true;
+            }
+            self.oldest.remove(&(mark.frame, mark.sequence, cell));
+            false
+        });
+        self.materials.retain_live();
     }
 
     pub fn insert(
@@ -115,17 +138,15 @@ impl Smudges {
         art_name: Option<&str>,
     ) -> bool {
         let cell = ((point.x >> 32) as i32, (point.y >> 32) as i32);
-        if self.0.len() >= MAX_SMUDGES && !self.0.contains_key(&cell) {
-            return false;
-        }
+
         if self
-            .0
+            .cells
             .get(&cell)
             .is_some_and(|old| (cue.frame, cue.sequence) <= (old.frame, old.sequence))
         {
             return true;
         }
-        let depth = self.0.get(&cell).map_or(0, |old| {
+        let depth = self.cells.get(&cell).map_or(0, |old| {
             if (art_name.is_some() && old.art_name.as_deref() == art_name)
                 || (art_name.is_none() && old.art_name.is_none() && old.template == template)
             {
@@ -134,7 +155,17 @@ impl Smudges {
                 0
             }
         });
-        self.0.insert(
+        let mut dropped = false;
+        if let Some(old) = self.cells.get(&cell) {
+            self.oldest.remove(&(old.frame, old.sequence, cell));
+        } else if self.cells.len() == MAX_SMUDGES
+            && let Some((_, _, old_cell)) = self.oldest.pop_first()
+        {
+            self.cells.remove(&old_cell);
+            dropped = true;
+        }
+        self.oldest.insert((cue.frame, cue.sequence, cell));
+        self.cells.insert(
             cell,
             Smudge {
                 frame: cue.frame,
@@ -146,7 +177,7 @@ impl Smudges {
                 image: None,
             },
         );
-        true
+        !dropped
     }
 
     pub fn append_art(
@@ -159,13 +190,13 @@ impl Smudges {
         fog: Option<&engine_render_proto::fog::FogView>,
     ) -> Result<(), crate::visuals::VisualError> {
         let mut pixels: usize = self
-            .0
+            .cells
             .values()
             .filter_map(|smudge| smudge.image.as_ref())
             .map(|image| image.width as usize * image.height as usize)
             .sum();
         let mut work = 4_000_000usize;
-        for (&(x, y), smudge) in &mut self.0 {
+        for (&(x, y), smudge) in &mut self.cells {
             if fog
                 .is_some_and(|view| view.get(x, y) == engine_render_proto::fog::FogCell::Unexplored)
             {
@@ -180,7 +211,7 @@ impl Smudges {
                     usize::from(smudge.style.width) * usize::from(smudge.style.height),
                 );
                 if pixels.saturating_add(count) <= 4_000_000 && cost <= work {
-                    smudge.image = Some(self.1.intern(super::smudge_art::on_surface(
+                    smudge.image = Some(self.materials.intern(super::smudge_art::on_surface(
                         &resolved.frame,
                         terrain,
                         (x, y),
@@ -196,14 +227,13 @@ impl Smudges {
                     entity: engine_render_proto::Handle(u64::MAX),
                     frame: std::sync::Arc::clone(image),
                     position,
-                    opacity: (1.0
-                        - now.saturating_sub(smudge.frame) as f32 / f32::from(smudge.style.ticks))
-                    .max(0.0),
+                    opacity: smudge.style.opacity(now.saturating_sub(smudge.frame)),
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
                     primary: false,
                     pickable: false,
                     pick_through: true,
+                    band: Default::default(),
                     depth_offset: 0.0,
                     ignore_fog: false,
                 });
@@ -238,7 +268,7 @@ pub fn append_effects_interpolated(
     } else {
         1.0
     };
-    for (&cell, smudge) in &visuals.smudges.0 {
+    for (&cell, smudge) in &visuals.smudges.cells {
         if smudge.image.is_none() {
             draw_smudge(geometry, camera, terrain, cell, smudge, frame);
         }
@@ -246,6 +276,9 @@ pub fn append_effects_interpolated(
     let mut ground_cells = 0;
     for effect in &visuals.effects {
         let [r, g, b] = effect.color;
+        if frame < effect.frame {
+            continue;
+        }
         let color = [r, g, b, effect.opacity(frame)];
         match effect.shape {
             Shape::Flare {
@@ -260,15 +293,23 @@ pub fn append_effects_interpolated(
                 from,
                 to,
                 style,
+                source,
+                lift,
                 seed,
             } => super::beam::draw_in_view(
                 geometry,
                 camera,
-                (from, to),
+                super::beam::Segment {
+                    from: source.map_or(from, |s| {
+                        std::array::from_fn(|i| s.previous[i] + alpha * (from[i] - s.previous[i]))
+                    }),
+                    to,
+                    lift,
+                },
                 style,
                 seed,
                 frame.saturating_sub(effect.frame),
-                color[3],
+                if style.fade { color[3] } else { 1. },
             ),
             Shape::GroundTint { cell, style } => super::beam::ground(
                 geometry,
@@ -279,16 +320,53 @@ pub fn append_effects_interpolated(
                 color[3],
                 &mut ground_cells,
             ),
-            Shape::Particle { origin, velocity } => {
-                let position =
-                    particle_position(origin, velocity, frame.saturating_sub(effect.frame), alpha);
-                draw_diamond(
-                    geometry,
-                    project(position[0], position[1], position[2]),
-                    2.0,
-                    color,
-                    geometry.depth_at(position),
-                );
+            Shape::Particle {
+                origin,
+                velocity,
+                ref motion,
+            } => {
+                let (point, size) = if let Some(state) = motion {
+                    if state.spec.animation.is_some() {
+                        continue;
+                    }
+                    let age = frame.saturating_sub(effect.frame);
+                    let tint = state.tint(age).unwrap_or([r, g, b]);
+                    let opacity = if state.spec.colors.is_empty() {
+                        color[3]
+                    } else {
+                        1.
+                    };
+                    let p = std::array::from_fn(|i| {
+                        state.previous[i] + (origin[i] - state.previous[i]) * alpha
+                    });
+                    (
+                        (p, [tint[0], tint[1], tint[2], opacity]),
+                        f32::from(state.spec.size),
+                    )
+                } else {
+                    (
+                        (
+                            particle_position(
+                                origin,
+                                velocity,
+                                frame.saturating_sub(effect.frame),
+                                alpha,
+                            ),
+                            color,
+                        ),
+                        2.,
+                    )
+                };
+                let (p, c) = point;
+                let a = project(p[0], p[1], p[2]);
+                let corners = [[0., -size], [size, 0.], [0., size], [-size, 0.]];
+                let vertices = [0, 1, 2, 0, 2, 3].map(|i| Vertex {
+                    position: [a[0] + corners[i][0], a[1] + corners[i][1]],
+                    color: c,
+                    depth: geometry.depth_at(p),
+                });
+                let fog = vertices.map(|v| super::beam::fog_corner(p, v.position));
+                geometry.append_world_effect(&vertices, &fog);
             }
         }
     }
@@ -337,7 +415,7 @@ fn draw_smudge(
     {
         return;
     }
-    let age = now.saturating_sub(smudge.frame) as f32 / f32::from(smudge.style.ticks);
+
     let [r, g, b] = smudge
         .style
         .color
@@ -349,7 +427,10 @@ fn draw_smudge(
             depth: depth + 0.05,
         })
     };
-    let Some(inside) = vertex(center, (1.0 - age).max(0.0) * 0.82) else {
+    let Some(inside) = vertex(
+        center,
+        smudge.style.opacity(now.saturating_sub(smudge.frame)) * 0.82,
+    ) else {
         return;
     };
     let [sx, sy] = center;
@@ -415,6 +496,12 @@ mod light_tests {
             frame: 1,
             sequence: 1,
             kind: CueKind::DamageApplied {
+                hit: engine_render_proto::fx::Hit {
+                    warhead: None,
+                    previous: 10,
+                    current: 9,
+                    maximum: 10,
+                },
                 entity: Handle(1),
                 template: 0,
                 pose: None,
@@ -423,17 +510,44 @@ mod light_tests {
         let mut marks = Smudges::default();
         assert!(marks.insert(point, &cue, style, 0, None));
         assert!(marks.insert(point, &cue, style, 0, None));
-        assert_eq!(marks.0[&(0, 0)].depth, 0);
+        assert_eq!(marks.cells[&(0, 0)].depth, 0);
         cue.sequence += 1;
         assert!(marks.insert(point, &cue, style, 0, None));
-        assert_eq!(marks.0[&(0, 0)].depth, 1);
+        assert_eq!(marks.cells[&(0, 0)].depth, 1);
         cue.frame = 2;
         assert!(marks.insert(point, &cue, style, 1, None));
-        assert_eq!(marks.0[&(0, 0)].depth, 0);
+        assert_eq!(marks.cells[&(0, 0)].depth, 0);
         marks.retain_at(6);
-        assert_eq!(marks.0.len(), 1);
+        assert_eq!(marks.cells.len(), 1);
         marks.retain_at(7);
-        assert!(marks.0.is_empty());
+        assert!(marks.cells.is_empty());
+        assert!(marks.oldest.is_empty());
+        let style = SmudgeStyle { ticks: 0, ..style };
+        for i in 0..MAX_SMUDGES {
+            cue.frame += 1;
+            assert!(marks.insert(
+                Point {
+                    x: (i as i64) << 32,
+                    ..point
+                },
+                &cue,
+                style,
+                0,
+                None
+            ));
+        }
+        marks.retain_at(u64::MAX);
+        assert_eq!(marks.cells.len(), MAX_SMUDGES);
+        assert_eq!(style.opacity(u64::MAX), 1.);
+        cue.frame += 1;
+        assert!(marks.insert(point, &cue, style, 0, None));
+        cue.frame += 1;
+        assert!(!marks.insert(Point { x: -1, ..point }, &cue, style, 0, None));
+        assert_eq!(marks.cells.len(), MAX_SMUDGES);
+        assert_eq!(marks.oldest.len(), MAX_SMUDGES);
+        assert_eq!(marks.cells[&(0, 0)].depth, 1);
+        assert!(!marks.cells.contains_key(&(1, 0)));
+        assert!(marks.cells.contains_key(&(-1, 0)));
     }
 
     #[test]

@@ -41,6 +41,28 @@ fn tower_network_validates_supply_range_and_cancels_when_a_source_leaves() {
         let (mut sim, s, tower, victim) = test_site(n, powered, 10 + d);
         let hit = |sim: &Sim| 400 - sim.health(victim).map_or(0, |t| t.0);
         assert_eq!(sim.contributors(tower), Some(n as u32));
+        let enhanced = engine_schema::ConditionId(
+            s.iter()
+                .find(|v| v.kind == engine_schema::RuleKind::Condition && v.name == "CoilEnhanced")
+                .unwrap()
+                .id,
+        );
+        let before = sim.state_hash();
+        let mut work = engine_sim::MAX_UI_BUTTON_CONDITION_WORK;
+        let actual = sim
+            .observe_entity_condition(PLAYER, tower, enhanced, &mut work)
+            .unwrap();
+        assert_eq!(actual, damage == 300);
+        assert!(work < engine_sim::MAX_UI_BUTTON_CONDITION_WORK);
+        assert!(
+            sim.observe_entity_condition(HouseId(1), tower, enhanced, &mut work)
+                .is_err()
+        );
+        assert!(
+            sim.observe_entity_condition(PLAYER, tower, enhanced, &mut 0)
+                .is_err()
+        );
+        assert_eq!(before, sim.state_hash());
         tick(&mut sim, 27);
         assert_eq!(hit(&sim), 0);
         tick(&mut sim, 1);

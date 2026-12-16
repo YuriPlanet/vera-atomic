@@ -121,6 +121,12 @@ impl CloakFades {
         });
     }
 
+    pub(super) fn suppressed(&self, handle: engine_render_proto::Handle) -> bool {
+        self.tracked
+            .get(&handle)
+            .is_some_and(|fade| fade.phase != Phase::Visible)
+    }
+
     pub(super) fn apply(&self, sprites: &mut SpriteScene, frame: u64, alpha: f32) {
         if self.tracked.is_empty() {
             return;

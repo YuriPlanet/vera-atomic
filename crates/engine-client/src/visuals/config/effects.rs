@@ -5,6 +5,27 @@ use crate::ini::{Fields, IniError, diagnostic, required};
 use engine_render_proto::fx::CueKind;
 use std::str::FromStr;
 
+pub(super) fn flag(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    key: &str,
+) -> Result<bool, IniError> {
+    let Some((line, value)) = fields.remove(key) else {
+        return Ok(false);
+    };
+    match value.as_str() {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        _ => Err(diagnostic(
+            source,
+            section,
+            line,
+            format!("{key} must be yes or no"),
+        )),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Recoil {
     pub distance_leptons: u16,
@@ -26,6 +47,17 @@ pub struct SmudgeStyle {
     pub color: [u8; 3],
     pub width: u8,
     pub height: u8,
+}
+
+#[cfg(feature = "window")]
+impl SmudgeStyle {
+    pub(crate) fn opacity(self, age: u64) -> f32 {
+        if self.ticks == 0 {
+            1.0
+        } else {
+            (1.0 - age as f32 / f32::from(self.ticks)).max(0.0)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -209,7 +241,7 @@ pub(super) fn smudge(
     let trigger = trigger(fields, source, section, line, "Smudge.Trigger")?;
     let style = SmudgeStyle {
         radius_leptons: bounded(fields, source, section, "Smudge.Radius", 36, 1..=125)?,
-        ticks: bounded(fields, source, section, "Smudge.Ticks", 60, 1..=3600)?,
+        ticks: bounded(fields, source, section, "Smudge.Ticks", 60, 0..=3600)?,
         color: color(fields, source, section, "Smudge.Color", [40, 32, 24])?,
         width: bounded(fields, source, section, "Smudge.Width", 1, 1..=8)?,
         height: bounded(fields, source, section, "Smudge.Height", 1, 1..=8)?,

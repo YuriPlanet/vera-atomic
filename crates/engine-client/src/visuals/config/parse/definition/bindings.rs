@@ -10,7 +10,24 @@ type ActionBindings = (
     Vec<(u8, TagId)>,
     BTreeMap<u32, crate::visuals::FrameLayout>,
 );
-type WeaponBindings = (BTreeMap<u32, [i32; 3]>, BTreeSet<u32>);
+use crate::visuals::config::beam::FireMount;
+type WeaponBindings = (BTreeMap<u32, FireMount>, BTreeSet<u32>, BTreeSet<u32>);
+
+fn mount_offset(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    key: &str,
+) -> Result<[i32; 2], IniError> {
+    let Some((at, text)) = fields.remove(key) else {
+        return Ok([0; 2]);
+    };
+    let xy = array::<2>(source, section, at, key, &text)?;
+    if xy.iter().any(|n| n.unsigned_abs() > 16384) {
+        return Err(error(source, section, at, format!("{key} out of range")));
+    }
+    Ok(xy)
+}
 
 pub(super) struct ActionInput<'a> {
     pub source: &'a str,
@@ -130,19 +147,21 @@ pub(super) fn weapons(
     index: usize,
 ) -> Result<WeaponBindings, IniError> {
     let mut fire_flh = BTreeMap::new();
+    let [x, y] = mount_offset(fields, source, section, "FireOrigin")?;
     let mut fire_beam = BTreeSet::new();
+    let mut assist_fire = BTreeSet::new();
     let keys: Vec<_> = fields
         .keys()
-        .filter(|key| key.starts_with("FireFLH.") || key.starts_with("FireBeam."))
+        .filter(|key| {
+            key.starts_with("AssistAction.")
+                || key.starts_with("FireFLH.")
+                || key.starts_with("FireBeam.")
+        })
         .cloned()
         .collect();
     for key in keys {
         let (at, value) = fields.remove(&key).unwrap();
-        let (is_beam, ability_name) = if let Some(name) = key.strip_prefix("FireBeam.") {
-            (true, name)
-        } else {
-            (false, key.strip_prefix("FireFLH.").unwrap())
-        };
+        let (operation, ability_name) = key.split_once('.').expect("binding key");
         let ability = symbols
             .iter()
             .find(|symbol| symbol.kind == RuleKind::Ability && symbol.name == ability_name)
@@ -166,7 +185,12 @@ pub(super) fn weapons(
                 format!("ability {ability_name} is not mounted"),
             ));
         }
-        if is_beam {
+        if operation == "AssistAction" {
+            if value != "Fire" {
+                return Err(error(source, section, at, "AssistAction requires Fire"));
+            }
+            assist_fire.insert(ability.id);
+        } else if operation == "FireBeam" {
             match value.as_str() {
                 "yes" => {
                     fire_beam.insert(ability.id);
@@ -177,8 +201,20 @@ pub(super) fn weapons(
                 }
             }
         } else {
-            fire_flh.insert(ability.id, array(source, section, at, &key, &value)?);
+            let flh = array(source, section, at, &key, &value)?;
+            let key = format!("FirePixelOffset.{ability_name}");
+            let [u, v] = mount_offset(fields, source, section, &key)?;
+            // Inverse isometric projection, expressed once in the mount's world axes.
+            let origin = [x + (u + 2 * v) * 256 / 60, y + (2 * v - u) * 256 / 60];
+            let aim = match fields.remove(&format!("FireFacing.{ability_name}")) {
+                None => false,
+                Some((_, v)) if v == "Aim" => true,
+                Some((line, _)) => {
+                    return Err(error(source, section, line, "FireFacing requires Aim"));
+                }
+            };
+            fire_flh.insert(ability.id, FireMount { origin, flh, aim });
         }
     }
-    Ok((fire_flh, fire_beam))
+    Ok((fire_flh, fire_beam, assist_fire))
 }

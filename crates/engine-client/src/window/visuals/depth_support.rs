@@ -143,7 +143,7 @@ fn calculate(
         .collect();
     let mut required = f32::NEG_INFINITY;
     let mut interval_queries = 0_usize;
-    for (row, span) in item.frame.support_rows.iter().enumerate() {
+    for (row, span) in item.frame.support_rows().iter().enumerate() {
         let Some((start, end, depth)) = *span else {
             continue;
         };
@@ -171,9 +171,7 @@ fn calculate(
 impl Cache {
     /// Derive support only from connected TMP faces, never an unrelated cliff.
     pub(super) fn support_surface(&mut self, item: &mut SpriteInstance, terrain: &TerrainIndex) {
-        if item.frame.support_rows.is_empty()
-            || terrain.depth_mode() != crate::sprite::DepthMode::Art
-        {
+        if !item.frame.has_support() || terrain.depth_mode() != crate::sprite::DepthMode::Art {
             return;
         }
         let x = item.position[0].floor() as i32;
@@ -296,7 +294,7 @@ pub(super) fn apply(
     // Shadows follow the displayed receiver, independently of hull depth or flight altitude.
     for mask in sprites.instances.iter_mut().filter(|item| {
         item.frame.darken()
-            && !item.frame.support_rows.is_empty()
+            && item.frame.has_support()
             && only.is_none_or(|ids| ids.contains(&item.entity))
     }) {
         cache.support_surface(mask, terrain);
@@ -372,7 +370,7 @@ mod tests {
             ],
         };
         let tile = |ramp| TileImage {
-            indices: Vec::new(),
+            indices: None,
             ramp,
             width: 1,
             height: 1,

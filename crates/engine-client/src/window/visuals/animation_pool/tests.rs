@@ -80,7 +80,7 @@ fn pose(x: i64, y: i64) -> Pose {
 
 #[test]
 fn authored_stepped_opacity_drives_sprite_and_rejects_invalid_value() {
-    let text = CONFIG.replace("Opacity=75", "Opacity=100\nOpacityFade=Steps");
+    let text = CONFIG.replace("Opacity=75", "Opacity=100\nOpacityAt=1:50");
     let (config, mut assets, bounds, shell, _) = fixture(&text);
     let mut pool = animation_pool::Pool::default();
     let cue = Cue {
@@ -114,9 +114,12 @@ fn authored_stepped_opacity_drives_sprite_and_rejects_invalid_value() {
         assert_eq!(scene.instances[0].opacity, expected);
     }
     let rules = compile_ini("rules.ini", RULES).unwrap();
-    let bad = text.replace("OpacityFade=Steps", "OpacityFade=invalid");
-    let err = VisualConfig::compile("visuals.ini", &bad, &rules.rules, &rules.symbols).unwrap_err();
-    assert!(err.to_string().contains("OpacityFade must be Steps"));
+    for bad in ["0:50", "1:101", "1:50,1:25", "not-an-offset", "2:25"] {
+        let input = text.replace("1:50", bad);
+        let err =
+            VisualConfig::compile("visuals.ini", &input, &rules.rules, &rules.symbols).unwrap_err();
+        assert!(err.to_string().contains("OpacityAt"), "{err}");
+    }
 }
 
 #[test]
@@ -234,7 +237,7 @@ fn animation_config_rejects_ignored_fields_and_unobservable_warhead_at_field_lin
             .unwrap_err();
         assert_eq!(
             (error.line, error.message.as_str()),
-            (11, "Follow requires WeaponFired")
+            (11, "Follow requires WeaponFired or DamageApplied")
         );
     }
     let fired = CONFIG.replace(
@@ -273,6 +276,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
                 owner: None,
                 offset: [0.0; 3],
                 attached: None,
+                until_healed: 0,
                 started: true,
                 sequence: 0,
             })
@@ -789,3 +793,6 @@ fn session_host_committed_weapon_and_arrival_start_authored_animations() {
 }
 
 mod clips;
+mod hits;
+
+mod bursts;

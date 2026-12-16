@@ -4,6 +4,27 @@
 //! Parse sprite depth alignment and building body selection.
 use super::*;
 
+pub(super) fn air_bands(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    invalid_host: bool,
+) -> Result<Option<[u16; 2]>, IniError> {
+    let Some((line, text)) = fields.remove("AirBands") else {
+        return Ok(None);
+    };
+    let [air, top] = array(source, section, line, "AirBands", &text)?;
+    if invalid_host || air < 0 || air > top || top > u16::MAX as i32 {
+        return Err(error(
+            source,
+            section,
+            line,
+            "AirBands requires a mobile primary and 0 <= air <= top <= 65535 leptons",
+        ));
+    }
+    Ok(Some([air as u16, top as u16]))
+}
+
 pub(super) struct Input<'a> {
     pub source: &'a str,
     pub section: &'a str,
@@ -36,29 +57,39 @@ pub(super) fn compile(
     let (depth_line, depth_text) = depth_field
         .as_ref()
         .map_or((line, default_mode), |(at, value)| (*at, value.as_str()));
-    if vxl && !matches!(depth_text, "Vertical" | "Flat") {
+    if vxl && !matches!(depth_text, "Vertical" | "Flat" | "Mounted") {
         return Err(error(
             source,
             section,
             depth_line,
-            "VXL depth requires Vertical or Flat",
-        ));
-    }
-    let point_move = fields.remove("ZShapePointMove");
-    if let Some((at, _)) = &point_move
-        && (depth_text != "Building" || is_layer)
-    {
-        return Err(error(
-            source,
-            section,
-            *at,
-            "ZShapePointMove requires a primary Building depth",
+            "VXL depth requires Vertical, Flat or Mounted",
         ));
     }
     let depth_mode = match depth_text {
         "Vertical" => ShpDepthMode::Vertical,
         "Flat" => ShpDepthMode::Flat,
         "Ground" => ShpDepthMode::Ground,
+        "Mounted" => {
+            let Some(body) =
+                primary.filter(|_| fields.get("DepthWrite").is_some_and(|(_, v)| v == "no"))
+            else {
+                return Err(error(
+                    source,
+                    section,
+                    depth_line,
+                    "Mounted requires an overlay with DepthWrite=no",
+                ));
+            };
+            let ShpDepthMode::Building(alignment) = body.depth_mode else {
+                return Err(error(
+                    source,
+                    section,
+                    depth_line,
+                    "Mounted requires Building depth on the primary",
+                ));
+            };
+            ShpDepthMode::Mounted(alignment, body.depth_bias)
+        }
         "Building" => {
             let alignment = if let Some(parent) = primary {
                 let ShpDepthMode::Building(alignment) = parent.depth_mode else {
@@ -88,24 +119,9 @@ pub(super) fn compile(
                         let max = footprint.iter().map(|&(x, _)| x).max().unwrap_or(0);
                         i64::from(max) - i64::from(min) < 7
                     },
-                    point_move: point_move
-                        .map(|(at, value)| array(source, section, at, "ZShapePointMove", &value))
-                        .transpose()?
-                        .unwrap_or([0, 0]),
+                    point_move: [0, 0],
                 }
             };
-            if alignment
-                .point_move
-                .iter()
-                .any(|value| value.unsigned_abs() > 8192)
-            {
-                return Err(error(
-                    source,
-                    section,
-                    depth_line,
-                    "ZShapePointMove is outside the supported range",
-                ));
-            }
             ShpDepthMode::Building(alignment)
         }
         _ => {
@@ -113,18 +129,38 @@ pub(super) fn compile(
                 source,
                 section,
                 depth_line,
-                "DepthMode must be Vertical, Flat, Ground or Building",
+                "DepthMode must be Vertical, Flat, Ground, Building or Mounted",
             ));
         }
     };
-    let depth_mode = if fields
-        .get("Role")
-        .is_some_and(|(_, value)| value == "ReplaceBody")
-    {
-        primary.expect("replacement is a layer").depth_mode
-    } else {
-        depth_mode
-    };
+    let replacement = primary.filter(|_| {
+        fields
+            .get("Role")
+            .is_some_and(|(_, role)| role == "ReplaceBody")
+    });
+    let mut depth_mode = replacement.map_or(depth_mode, |body| body.depth_mode);
+    if let Some((at, value)) = fields.remove("ZShapePointMove") {
+        if let ShpDepthMode::Building(ref mut alignment) = depth_mode
+            && (!is_layer || replacement.is_some())
+        {
+            alignment.point_move = array(source, section, at, "ZShapePointMove", &value)?;
+            if alignment.point_move.iter().any(|v| v.unsigned_abs() > 8192) {
+                return Err(error(
+                    source,
+                    section,
+                    at,
+                    "ZShapePointMove is outside the supported range",
+                ));
+            }
+        } else {
+            return Err(error(
+                source,
+                section,
+                at,
+                "ZShapePointMove requires a Building primary or its ReplaceBody layer",
+            ));
+        }
+    }
     let body_half = match fields.remove("BodyHalf") {
         None => !is_layer && matches!(depth_mode, ShpDepthMode::Building(_)),
         Some((_, value)) if value == "yes" && !vxl && !is_layer => true,
@@ -138,15 +174,95 @@ pub(super) fn compile(
             ));
         }
     };
-    let depth_bias =
-        crate::visuals::config::building::depth_bias(fields, source, section, primary)?;
-    let depth_bias = if fields
-        .get("Role")
-        .is_some_and(|(_, value)| value == "ReplaceBody")
-    {
-        primary.expect("replacement is a layer").depth_bias
-    } else {
-        depth_bias
+    let depth_bias = match (replacement, fields.get("DepthBias")) {
+        (Some(body), None) => body.depth_bias,
+        (Some(body), Some((at, _))) if !matches!(body.depth_mode, ShpDepthMode::Building(_)) => {
+            return Err(error(
+                source,
+                section,
+                *at,
+                "DepthBias on ReplaceBody requires Building depth",
+            ));
+        }
+        _ => crate::visuals::config::building::depth_bias(fields, source, section, primary)?,
     };
     Ok((depth_mode, body_half, depth_bias))
+}
+
+/// A separately sorted overlay tests the host and terrain without becoming an
+/// occluder. Moving assemblies keep sharing their primary's sort key and feet.
+pub(super) fn submission(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    primary: Option<&VisualDef>,
+    static_body: bool,
+) -> Result<(bool, i32), IniError> {
+    let writes = primary.map_or(static_body, |body| body.writes_depth);
+    if let Some((at, value)) = fields.remove("DepthWrite") {
+        if !primary.is_some_and(|body| body.writes_depth)
+            || fields
+                .get("Role")
+                .is_some_and(|(_, role)| role == "ReplaceBody")
+        {
+            return Err(error(
+                source,
+                section,
+                at,
+                "DepthWrite requires an overlay on a depth-writing primary",
+            ));
+        }
+        match value.as_str() {
+            "no" => {
+                let sort: i32 = number(fields, source, section, "YSortAdjust", 0)?;
+                if sort.unsigned_abs() > 8192 {
+                    return Err(error(
+                        source,
+                        section,
+                        at,
+                        "YSortAdjust is outside the supported range",
+                    ));
+                }
+                return Ok((false, sort));
+            }
+            "yes" => {}
+            _ => return Err(error(source, section, at, "DepthWrite must be yes or no")),
+        }
+    }
+    if let Some((at, _)) = fields.get("YSortAdjust") {
+        return Err(error(
+            source,
+            section,
+            *at,
+            "YSortAdjust requires DepthWrite=no",
+        ));
+    }
+    Ok((writes, 0))
+}
+
+pub(super) fn front_arc(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    vxl: bool,
+    mode: ShpDepthMode,
+) -> Result<Option<[u8; 2]>, IniError> {
+    let Some((line, text)) = fields.remove("FrontArc") else {
+        return Ok(None);
+    };
+    let [start, end] = array(source, section, line, "FrontArc", &text)?;
+    if !vxl
+        || !matches!(mode, ShpDepthMode::Mounted(..))
+        || !(0..32).contains(&start)
+        || !(0..32).contains(&end)
+        || start == end
+    {
+        return Err(error(
+            source,
+            section,
+            line,
+            "FrontArc requires a mounted VXL and two distinct 0..31 facings",
+        ));
+    }
+    Ok(Some([start as u8, end as u8]))
 }

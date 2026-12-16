@@ -25,7 +25,7 @@ use engine_sim::{AbilityDiagnosticKind, Command, EntityId, ProductionDiagnosticK
 
 use super::sidebar::LOCAL_HOUSE;
 
-const UI_SEQUENCE: u32 = u32::MAX - 7;
+const UI_SEQUENCE: u32 = spatial::UNIT_PROMPT;
 const CENTER: Point = Point { x: 0, y: 0, z: 0 };
 
 struct NoArchives;
@@ -118,13 +118,57 @@ pub(super) struct AudioFeedback {
     eva: Option<Prompt>,
     speaker: Option<u64>,
     low_power: bool,
+    result: Option<engine_sim::HouseOutcome>,
     tag_edges: TagEdges,
     movement: MovementAudio,
 }
 
 impl AudioFeedback {
-    pub(super) fn prime_initial(&mut self, config: &AudioConfig, frame: &RenderFramePacket) {
+    pub(super) fn prime_initial(
+        &mut self,
+        config: &AudioConfig,
+        frame: &RenderFramePacket,
+        host: &SessionHost,
+    ) {
         self.movement.prime(config, frame);
+        self.result = host.sim().house_outcome(LOCAL_HOUSE);
+        self.watch_tags(config, host, frame);
+    }
+
+    fn watch_tags(
+        &mut self,
+        config: &AudioConfig,
+        host: &SessionHost,
+        frame: &RenderFramePacket,
+    ) -> Vec<tag_edges::TagEdge> {
+        let has = |handle: Handle, tag| {
+            EntityId::from_wire(handle.0).is_some_and(|id| {
+                host.sim()
+                    .has_tag(ScopeTarget::Entity(id), engine_schema::TagId(tag))
+            })
+        };
+        self.tag_edges.observe(
+            LOCAL_HOUSE.0,
+            frame,
+            config,
+            |e| {
+                // snapshot_for already enforced target visibility (including the
+                // detector test). Only inspect a granted, still concealed enemy.
+                let houses = host.houses();
+                frame.observer == Some(LOCAL_HOUSE.0)
+                    && houses
+                        .get(e.house as usize)
+                        .zip(houses.get(LOCAL_HOUSE.0 as usize))
+                        .is_some_and(|(owner, local)| owner.alliance != local.alliance)
+                    && host
+                        .rules()
+                        .templates()
+                        .get(e.template_id as usize)
+                        .and_then(|d| d.visibility_hidden_tag)
+                        .is_some_and(|tag| has(e.handle, tag.0))
+            },
+            has,
+        )
     }
 
     pub(super) fn selected(&mut self, handle: Option<Handle>) {
@@ -234,23 +278,42 @@ impl AudioFeedback {
                         },
                     )
                 }
-                CueKind::EntityDestroyed { template, .. } if config.removals.accepts(&cue.kind) => {
+                CueKind::EntityDestroyed {
+                    template, ability, ..
+                } => {
+                    if let Some(t) = ability.and_then(|id| {
+                        config.trigger_for_side(
+                            AudioEvent::RemovedBy(id),
+                            None,
+                            side,
+                            current.frame,
+                            UI_SEQUENCE + 4,
+                            CENTER,
+                        )
+                    }) {
+                        return Some(t);
+                    }
+                    if !config.removals.accepts(&cue.kind) {
+                        return None;
+                    }
                     (template, AudioEvent::UnitLost)
                 }
                 _ => return None,
             };
             config.trigger_for_side(event, Some(t), side, current.frame, UI_SEQUENCE + 4, CENTER)
         });
-        let edges = self
-            .tag_edges
-            .observe(LOCAL_HOUSE.0, current, config, |handle, tag| {
-                EntityId::from_wire(handle.0).is_some_and(|id| {
-                    host.sim()
-                        .has_tag(ScopeTarget::Entity(id), engine_schema::TagId(tag))
-                })
-            });
+        let edges = self.watch_tags(config, host, current);
+        let result = host.sim().house_outcome(LOCAL_HOUSE);
+        let old = std::mem::replace(&mut self.result, result);
+        use engine_sim::HouseOutcome::*;
+        let end = match (old, result) {
+            (Some(Active), Some(Defeated)) => Some(AudioEvent::Defeat),
+            (Some(Active), Some(Victorious)) => Some(AudioEvent::Victory),
+            _ => None,
+        };
         let mut triggers: Vec<_> = [
             voice,
+            end.and_then(|event| Prompt::global(event).trigger(config, side, current.frame, 5)),
             self.eva
                 .take()
                 .and_then(|prompt| prompt.trigger(config, side, current.frame, 1)),
@@ -261,26 +324,46 @@ impl AudioFeedback {
         .flatten()
         .collect();
         triggers.extend(alerts);
-        triggers.extend(tag_edges::audio_triggers(current.frame, &edges, config));
+        triggers.extend(tag_edges::audio_triggers(
+            current.frame,
+            &edges,
+            config,
+            side,
+        ));
         triggers.extend(self.movement.observe(config, previous, current));
         triggers
     }
 }
 
 impl super::App {
+    pub(super) fn refresh_audio_view(&mut self) -> Option<Listener> {
+        let c = self.camera.as_ref()?;
+        let rect = self
+            .hud_layout()
+            .map_or([0., 0., c.size[0], c.size[1]], |l| l.tactical);
+        let view = Listener::new(c, rect, self.audio.as_ref()?.config())?;
+        if let Some(player) = &mut self.audio_player {
+            player.set_listener(view);
+        }
+        Some(view)
+    }
+
     pub(super) fn play_audio(&mut self, cues: &[Cue], extra: &[AudioTrigger]) {
-        let camera = self.camera.as_ref();
-        let rect = self.hud_layout().map(|l| l.tactical);
+        let listener = self.refresh_audio_view();
         let Some(audio) = &mut self.audio else {
             return;
         };
-        let listener = camera.and_then(|c| {
-            Listener::new(
-                c,
-                rect.unwrap_or([0., 0., c.size[0], c.size[1]]),
-                audio.config(),
-            )
-        });
+        let reset = spatial::listener_changed(&self.previous_frame, &self.frame);
+        if let Some(player) = &mut self.audio_player {
+            player.follow_motion(audio.config(), &self.previous_frame, &self.frame);
+        }
+        if reset {
+            audio.reset_observer();
+            self.audio_feedback = AudioFeedback::default();
+            self.audio_feedback
+                .prime_initial(audio.config(), &self.frame, &self.session.host);
+            return;
+        }
         audio.playback(
             self.audio_player
                 .as_ref()
@@ -303,14 +386,10 @@ impl super::App {
         {
             prompts.push(t)
         }
-        let admitted = audio.advance_in_view(self.frame.frame, cues, &prompts, listener);
+        let admitted = audio.advance_in_view(&self.frame, cues, &prompts, listener);
         self.audio_started = self.audio_started.saturating_add(admitted.starts.len());
         self.audio_dropped = self.audio_dropped.saturating_add(admitted.dropped);
         if let Some(player) = &mut self.audio_player {
-            if let Some(view) = listener {
-                player.set_listener(view);
-            }
-            player.follow_motion(audio.config(), &self.previous_frame, &self.frame);
             player.submit_voice(
                 &admitted,
                 self.audio_feedback.speaker.map(|h| (UI_SEQUENCE, h)),
@@ -335,6 +414,9 @@ fn low_power(config: &AudioConfig, host: &SessionHost) -> bool {
         .and_then(value)
         .is_some_and(|supply| supply < config.power_demand_counter().and_then(value).unwrap_or(0))
 }
+
+#[cfg(test)]
+mod observed_tests;
 
 #[cfg(test)]
 mod tests {
@@ -411,6 +493,10 @@ mod tests {
                     | AudioEvent::LowPower
                     | AudioEvent::HarvesterUnderAttack
                     | AudioEvent::UnitLost
+                    | AudioEvent::RemovedBy(_)
+                    | AudioEvent::TagEntered(_)
+                    | AudioEvent::Victory
+                    | AudioEvent::Defeat
                     | AudioEvent::BaseUnderAttack
             ) {
                 continue;
@@ -441,7 +527,7 @@ mod tests {
             }
         }
         assert_eq!(templates, 38);
-        assert_eq!(unique.len(), 24);
+        assert_eq!(unique.len(), 39);
     }
 
     #[test]

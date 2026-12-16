@@ -1,6 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "window")]
+mod cache;
+
 use super::{Source, entity, rules};
 use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
 use std::{collections::BTreeMap, sync::Arc};
@@ -560,7 +563,7 @@ fn voxel_vpl_is_explicit_bounded_shared_and_part_of_frame_cache_key() {
     assert!(Arc::ptr_eq(&a.frame, &same.frame));
     assert!(!Arc::ptr_eq(&a.frame, &b.frame));
     assert!(!Arc::ptr_eq(&a.frame, &unlit.frame));
-    assert_ne!(a.frame.rgba, b.frame.rgba);
+    assert_ne!(a.frame.rgba(), b.frame.rgba());
     let swapped = VisualConfig::compile(
         "v",
         &(body.replace("A.VPL", "b.vpl") + part + other),

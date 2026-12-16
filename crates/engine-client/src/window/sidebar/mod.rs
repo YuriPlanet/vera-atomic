@@ -119,13 +119,13 @@ impl WindowSidebar {
                     .is_ok_and(|view| view.visible && view.enabled);
                 let idle = placement.is_none_or(|placement| {
                     host.sim()
-                        .observe_ability(LOCAL_HOUSE, id, placement)
-                        .is_ok_and(|view| {
-                            view.phase == UiAbilityPhase::Idle
-                                && view.upfront_affordable
-                                && !view.busy
-                                && !view.suspended
-                        })
+                        .observe_ability_admission(
+                            LOCAL_HOUSE,
+                            id,
+                            placement,
+                            &mut placement_budget,
+                        )
+                        .unwrap_or(false)
                 });
                 if allowed && idle {
                     ready.push((ability, entity, placement));
@@ -406,9 +406,28 @@ impl WindowSidebar {
         );
     }
 
-    /// Whether any button declares this tactical action.
-    pub fn has_tactical_ability(&self, role: TacticalAbility) -> bool {
-        self.sidebar.iter_tactical_bindings(role).next().is_some()
+    pub(crate) fn has_tool_target(
+        &self,
+        host: &SessionHost,
+        frame: &RenderFramePacket,
+        role: TacticalAbility,
+    ) -> bool {
+        self.preview.is_none()
+            && frame.entities.iter().any(|e| {
+                e.house == LOCAL_HOUSE.0
+                    && !e.blueprint_pending
+                    && self
+                        .sidebar
+                        .mounted_tactical_bindings(e.template_id as usize, role)
+                        .next()
+                        .is_some()
+                    && EntityId::from_wire(e.handle.0)
+                        .is_some_and(|id| self.can_tactical_ability(host, id, role))
+            })
+    }
+
+    pub(crate) fn tool(&self, name: crate::sidebar::ToolName) -> Option<(AbilityId, &str)> {
+        self.sidebar.tool(name)
     }
 
     pub(crate) fn panel_id(&self, name: &str) -> Option<crate::sidebar::UiPanelId> {
@@ -450,15 +469,12 @@ impl WindowSidebar {
         role: TacticalAbility,
     ) -> bool {
         host.sim().owner(entity) == Some(LOCAL_HOUSE)
-            && host
-                .sim()
-                .template(entity)
-                .and_then(|id| host.rules().templates().get(id.0 as usize))
-                .is_some_and(|template| {
-                    self.sidebar
-                        .iter_tactical_bindings(role)
-                        .any(|(_, ability)| template.abilities.contains(&ability))
-                })
+            && host.sim().template(entity).is_some_and(|id| {
+                self.sidebar
+                    .mounted_tactical_bindings(id.0 as usize, role)
+                    .next()
+                    .is_some()
+            })
     }
 
     pub fn can_tactical_ability(
@@ -481,14 +497,14 @@ impl WindowSidebar {
             return None;
         }
         let template = host.sim().template(entity)?;
-        let mounted = &host.rules().templates().get(template.0 as usize)?.abilities;
+
         let mut condition_budget = MAX_TACTICAL_CONDITION_WORK;
         let mut production_budget = MAX_PRODUCTION_ADMISSION_WORK;
         let mut found = None;
-        for (button, ability) in self.sidebar.iter_tactical_bindings(role) {
-            if !mounted.contains(&ability) {
-                continue;
-            }
+        for (button, ability) in self
+            .sidebar
+            .mounted_tactical_bindings(template.0 as usize, role)
+        {
             let view = host
                 .sim()
                 .observe_ui_button(
@@ -501,26 +517,10 @@ impl WindowSidebar {
             if !view.visible || !view.enabled {
                 continue;
             }
-            let def = host.rules().abilities.get(ability.0 as usize)?;
-            let ready = if def.queue_manager.is_some() {
-                host.sim()
-                    .observe_production_admission(
-                        LOCAL_HOUSE,
-                        entity,
-                        ability,
-                        &mut production_budget,
-                    )
-                    .ok()?
-            } else {
-                let state = host
-                    .sim()
-                    .observe_ability(LOCAL_HOUSE, entity, ability)
-                    .ok()?;
-                state.phase == UiAbilityPhase::Idle
-                    && state.upfront_affordable
-                    && !state.busy
-                    && !state.suspended
-            };
+            let ready = host
+                .sim()
+                .observe_ability_admission(LOCAL_HOUSE, entity, ability, &mut production_budget)
+                .ok()?;
             if ready {
                 if found.is_some_and(|existing| existing != ability) {
                     return None;

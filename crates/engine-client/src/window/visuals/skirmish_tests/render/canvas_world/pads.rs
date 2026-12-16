@@ -56,19 +56,7 @@ pub(super) fn check(
         zoom: 1.,
         size: [320., 256.],
     };
-    let render = |s: &sprite::SpriteScene| {
-        let g = geometry::build_with_sprites(
-            &camera,
-            index,
-            terrain,
-            (&packet, &[], s),
-            &BTreeSet::new(),
-            None,
-            &[],
-        );
-        pollster::block_on(crate::gpu::render_offscreen(&camera, terrain, &g)).unwrap()
-    };
-    let combined = render(scene);
+    let render = |s: &sprite::SpriteScene| draw(&packet, s, index, terrain, &camera);
     let mut alone = scene.clone();
     alone.instances.retain(|s| s.entity == deck.handle);
     let empty = render(&alone);
@@ -116,6 +104,65 @@ pub(super) fn check(
             "shadow flicker during climb"
         );
     }
+    check_coverage(&packet, scene, index, terrain, &camera);
+    // Reverse the aircraft types on the damaged alternate deck. Heading
+    // 28/32 has the smallest vertical separation above the northern pad.
+    let mut alternate = packet.clone();
+    alternate.frame += 1;
+    alternate.entities[0].template_id = id("AMRADR");
+    alternate.entities[0].health = Some(engine_render_proto::Gauge {
+        current: 300,
+        maximum: 600,
+    });
+    for e in &mut alternate.entities[1..] {
+        e.template_id = if e.template_id == id("ORCA") {
+            id("BEAG")
+        } else {
+            id("ORCA")
+        };
+        e.facing = 28 * 2048;
+    }
+    visuals
+        .update_with_terrain(&alternate, &[], &[], Some(index), None)
+        .unwrap();
+    check_coverage(&alternate, &visuals.sprites, index, terrain, &camera);
+}
+
+fn draw(
+    packet: &RenderFramePacket,
+    s: &sprite::SpriteScene,
+    index: &TerrainIndex,
+    terrain: &StaticGeometry,
+    camera: &Camera,
+) -> Vec<u8> {
+    let g = geometry::build_with_sprites(
+        camera,
+        index,
+        terrain,
+        (packet, &[], s),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    pollster::block_on(crate::gpu::render_offscreen(camera, terrain, &g)).unwrap()
+}
+
+fn check_coverage(
+    packet: &RenderFramePacket,
+    scene: &sprite::SpriteScene,
+    index: &TerrainIndex,
+    terrain: &StaticGeometry,
+    camera: &Camera,
+) {
+    let combined = draw(packet, scene, index, terrain, camera);
+    // Preserve aircraft-to-aircraft occlusion and terrain. Only remove the
+    // host, so a different wing overlap on another pad cannot skew the test.
+    let mut planes = scene.clone();
+    planes
+        .instances
+        .retain(|s| s.entity != packet.entities[0].handle);
+    let reference = draw(packet, &planes, index, terrain, camera);
+    let mut coverage = Vec::new();
     for e in &packet.entities[1..] {
         let item = scene
             .instances
@@ -130,11 +177,15 @@ pub(super) fn check(
         );
         let [x, y, z] = item.position;
         let [u, v] = camera.screen(project(x, y, z));
+        assert_eq!(item.band, sprite::DisplayBand::Ground);
+        let mut opaque = 0usize;
+        let mut expected = 0;
         let mut visible = 0;
         for (i, px) in item.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
             if px[3] != 255 {
                 continue;
             }
+            opaque += 1;
             let sx =
                 u.round() as i32 + item.frame.offset_x + (i % item.frame.width as usize) as i32;
             let sy =
@@ -143,25 +194,35 @@ pub(super) fn check(
                 continue;
             }
             let j = (sy * 320 + sx) as usize * 4;
-            if combined[j..j + 3] != empty[j..j + 3]
-                && combined[j..j + 3]
+            let point = [sx as f32 + 0.5, sy as f32 + 0.5];
+            if sprite::pick(camera, index, &planes, point) != Some(e.handle) {
+                continue;
+            }
+            expected += 1;
+            if combined[j..j + 3] == reference[j..j + 3]
+                && reference[j..j + 3]
                     .iter()
                     .zip(px)
                     .all(|(a, b)| a.abs_diff(*b) <= 1)
-                && sprite::pick(&camera, index, scene, [sx as f32 + 0.5, sy as f32 + 0.5])
-                    == Some(e.handle)
+                && sprite::pick(camera, index, scene, point) == Some(e.handle)
             {
                 visible += 1;
             }
         }
-        assert!(
-            visible > 0,
-            "pad {:?} was not visible and pickable",
+        coverage.push(visible);
+        println!(
+            "retail pad {:?} visible pickable pixels={visible}/{expected}",
             e.handle
         );
-        println!(
-            "retail pad {:?} visible pickable pixels={visible}",
+        assert!(
+            expected * 2 > opaque && visible == expected,
+            "pad {:?}: deck changed aircraft pixels or intercepted picks",
             e.handle
         );
     }
+    // Pads 0 and 2 carry the same model and heading on both decks.
+    assert!(
+        coverage[0] * 10 >= coverage[2] * 9,
+        "north pad clipped: {coverage:?}"
+    );
 }

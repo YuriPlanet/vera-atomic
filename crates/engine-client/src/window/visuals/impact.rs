@@ -30,7 +30,7 @@ struct Impact {
     frame: u64,
     sequence: u32,
     flash: Option<crate::visuals::FlashStyle>,
-    light: Option<crate::visuals::LightStyle>,
+    light: Option<(crate::visuals::LightStyle, Point)>,
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +47,7 @@ struct Trail {
 
 #[derive(Default)]
 pub(super) struct Impacts {
+    pub(super) feedback: super::reaction::Feedback,
     impacts: Vec<Impact>,
     trails: BTreeMap<Handle, Trail>,
 }
@@ -83,6 +84,7 @@ fn composite_flash(accumulated: &mut [f32; 4], rgb: [u8; 3], alpha: f32) {
 
 impl Impacts {
     pub fn reset(&mut self) {
+        self.feedback = Default::default();
         self.impacts.clear();
         self.trails.clear();
     }
@@ -95,15 +97,17 @@ impl Impacts {
         bounds: Option<CellBounds>,
     ) {
         let now = frame.frame;
+        self.feedback.begin(now);
         self.impacts.retain(|item| {
             let ticks = item
                 .flash
                 .map_or(0, |s| s.ticks)
-                .max(item.light.map_or(0, |s| s.ticks));
+                .max(item.light.map_or(0, |(s, _)| s.ticks));
             now.checked_sub(item.frame)
                 .is_some_and(|age| age < u64::from(ticks))
         });
         let Some(config) = config else {
+            self.feedback = Default::default();
             self.impacts.clear();
             self.trails.clear();
             return;
@@ -122,11 +126,24 @@ impl Impacts {
             {
                 continue;
             }
+            if cue.frame == now
+                && let Some(style) = config.reaction(&cue.kind)
+            {
+                self.feedback.push(*cue, style);
+            }
             let flash = config.flash(&cue.kind);
-            let light = config.light(&cue.kind);
+            let light = config.light(&cue.kind).and_then(|style| {
+                let p = match cue.kind {
+                    engine_render_proto::fx::CueKind::WeaponFired { aim, .. } if style.at_aim => {
+                        aim.position
+                    }
+                    _ => point,
+                };
+                visible(frame.fog.as_ref(), p).then_some((style, p))
+            });
             let ticks = flash
                 .map_or(0, |style| style.ticks)
-                .max(light.map_or(0, |style| style.ticks));
+                .max(light.map_or(0, |(style, _)| style.ticks));
             if now - cue.frame < u64::from(ticks)
                 && self.impacts.len() < MAX_CUES
                 && !self
@@ -239,26 +256,65 @@ impl Impacts {
         self.trails.retain(|_, trail| !trail.samples.is_empty());
     }
 
+    pub fn stamp(
+        &self,
+        g: &mut Geometry<'_>,
+        frame: &RenderFramePacket,
+        min: [f32; 2],
+        max: [f32; 2],
+    ) {
+        for item in &self.impacts {
+            let Some((style, point)) = item.light else {
+                continue;
+            };
+            let crate::visuals::LightShape::Mask(curve) = style.shape else {
+                continue;
+            };
+            let Some(age) = frame.frame.checked_sub(item.frame) else {
+                continue;
+            };
+            let Some(&step) = curve.get(age as usize).filter(|&&v| v > 0) else {
+                continue;
+            };
+            if !visible(frame.fog.as_ref(), point) {
+                continue;
+            }
+            let p = world(point);
+            let center = project(p[0], p[1], p[2]);
+            let radius = f32::from(step) * 2.;
+            if (0..2).all(|i| center[i] + radius >= min[i] && center[i] - radius < max[i]) {
+                super::light_stamps::pulse(g, p, step - 1);
+            }
+        }
+    }
+
     pub fn lights(&self, frame: &RenderFramePacket) -> Vec<((u64, u32), PointLight)> {
         self.impacts
             .iter()
             .filter_map(|item| {
-                let style = item.light?;
+                let (style, point) = item.light?;
+                let crate::visuals::LightShape::Grid {
+                    radius,
+                    intensity,
+                    color,
+                } = style.shape
+                else {
+                    return None;
+                };
                 let age = frame.frame.checked_sub(item.frame)?;
-                if age >= u64::from(style.ticks) || !visible(frame.fog.as_ref(), item.point) {
+                if age >= u64::from(style.ticks) || !visible(frame.fog.as_ref(), point) {
                     return None;
                 }
                 let fade = 1.0 - age as f32 / f32::from(style.ticks);
-                let p = world(item.point);
+                let p = world(point);
                 Some((
                     (item.frame, item.sequence),
                     PointLight {
                         position: [p[0], p[1]],
-                        visibility: f32::from(style.radius),
-                        intensity: f32::from(style.intensity) / 100.0 * fade,
-                        tint: style.color.map(|c| {
-                            f32::from(c) / 255.0 * f32::from(style.intensity) / 100.0 * fade
-                        }),
+                        visibility: f32::from(radius),
+                        intensity: f32::from(intensity) / 100.0 * fade,
+                        tint: color
+                            .map(|c| f32::from(c) / 255.0 * f32::from(intensity) / 100.0 * fade),
                     },
                 ))
             })
@@ -342,17 +398,20 @@ impl Impacts {
                     [q[0] + n[0], q[1] + n[1]],
                 ];
                 let rgb = trail.style.color.map(|c| f32::from(c) / 255.0);
-                // Fade the segment with its newer endpoint, including the first
-                // decrement on admission. A 16-tick trail starts at 239/255.
-                let age = now.saturating_sub(newer.frame);
-                let steps = age.saturating_add(1).min(u64::from(trail.style.ticks));
-                let loss = steps * 256 / u64::from(trail.style.ticks);
-                let alpha = 255u64.saturating_sub(loss) as f32 / 255.;
-                let depths = [geometry.depth_at(from), geometry.depth_at(to)];
+                // Both endpoints fade independently. Apply the first decrement
+                // on admission and let the rasterizer interpolate strength and Z.
+                let strength = |tick| {
+                    let steps = (now.saturating_sub(tick) + 1).min(u64::from(trail.style.ticks));
+                    let loss = steps * 256 / u64::from(trail.style.ticks);
+                    255u64.saturating_sub(loss) as f32 / 255.
+                };
+                let alpha = [strength(trail.samples[index].frame), strength(newer.frame)];
+                let depths =
+                    [from, to].map(|p| geometry.depth_at(p) + f32::from(trail.style.depth_bias));
                 let indices = [0, 1, 2, 0, 2, 3];
                 let vertices = indices.map(|i| Vertex {
                     position: corners[i],
-                    color: [rgb[0], rgb[1], rgb[2], alpha],
+                    color: [rgb[0], rgb[1], rgb[2], alpha[usize::from(i >= 2)]],
                     depth: depths[usize::from(i >= 2)],
                 });
                 let fog = indices

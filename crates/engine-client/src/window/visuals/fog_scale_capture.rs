@@ -139,13 +139,7 @@ fn gpu_twenty_thousand_visible_entities_with_fog_gpu_profile() {
         }),
         "every measured sprite must be fully inside the viewport"
     );
-    let mut fade_times = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
-        let started = std::time::Instant::now();
-        crate::sprite::apply_fog_fade_with_masks(&mut visuals.sprites, Some(fog), None, None);
-        fade_times.push(started.elapsed().as_secs_f64() * 1000.0);
-    }
-    fade_times.sort_by(f64::total_cmp);
+
     let diagnostic = std::env::var_os("VERA_M54_GPU_PROFILE").is_some();
     let terrain = host.terrain();
     assert_eq!(terrain.cells.len(), 128 * 128);
@@ -213,14 +207,7 @@ fn gpu_twenty_thousand_visible_entities_with_fog_gpu_profile() {
                 .unwrap();
             let scene = started.elapsed();
             assert_eq!(assembled.sprites.instances.len(), COUNT);
-            let started = std::time::Instant::now();
-            crate::sprite::apply_fog_fade_with_masks(
-                &mut assembled.sprites,
-                observed.fog.as_ref(),
-                None,
-                None,
-            );
-            let fade = started.elapsed();
+
             let started = std::time::Instant::now();
             let mut draws = geometry::build_with_sprites(
                 &camera,
@@ -237,7 +224,7 @@ fn gpu_twenty_thousand_visible_entities_with_fog_gpu_profile() {
                 0.5,
             )));
             std::hint::black_box(draws);
-            frontend.push([snapshot, scene, fade, started.elapsed()]);
+            frontend.push([snapshot, scene, started.elapsed()]);
         }
     }
     assert_eq!(profile.sprite_counts.requested, COUNT);
@@ -270,7 +257,7 @@ fn gpu_twenty_thousand_visible_entities_with_fog_gpu_profile() {
         .collect::<Vec<_>>();
     update_times.sort_by(f64::total_cmp);
     let report = format!(
-        "scenario=fog-mixed-90-10\nadapter={}\nbackend={}\nresolution=1920x1080 zoom={}\nsamples={SAMPLES}\nterrain_cells={} fog_unexplored={} fog_explored={} fog_visible={}\nin_camera_unexplored={} in_camera_fog={} in_camera_visible={}\ndistinct_terrain_anchors={} nonoccupying_entities_overlap=true\nrequested={} opaque={} transparent={} omitted={} materials={}\nworld_sprite_upload_bytes={} changed_world_sprite_upload_bytes={}\ndraws={:?}\nwarm_p50_ms={:.3} warm_p95_ms={:.3} warm_max_ms={:.3}\nchanged_p50_ms={:.3} changed_p95_ms={:.3} changed_max_ms={:.3}\nchanged_fog_enqueue_p50_ms={:.3} changed_fog_enqueue_p95_ms={:.3}\nfade_cpu_p50_ms={:.3} fade_cpu_p95_ms={:.3}\npercentiles=nearest-rank\ntiming=CPU wall through completed submission; scene construction and readback excluded; changed alternates one cell and uploads the full texture; fog enqueue excludes GPU completion; fade is a separate 20k-sprite CPU pass\n",
+        "scenario=fog-mixed-90-10\nadapter={}\nbackend={}\nresolution=1920x1080 zoom={}\nsamples={SAMPLES}\nterrain_cells={} fog_unexplored={} fog_explored={} fog_visible={}\nin_camera_unexplored={} in_camera_fog={} in_camera_visible={}\ndistinct_terrain_anchors={} nonoccupying_entities_overlap=true\nrequested={} opaque={} transparent={} omitted={} materials={}\nworld_sprite_upload_bytes={} changed_world_sprite_upload_bytes={}\ndraws={:?}\nwarm_p50_ms={:.3} warm_p95_ms={:.3} warm_max_ms={:.3}\nchanged_p50_ms={:.3} changed_p95_ms={:.3} changed_max_ms={:.3}\nchanged_fog_enqueue_p50_ms={:.3} changed_fog_enqueue_p95_ms={:.3}\npercentiles=nearest-rank\ntiming=CPU wall through completed submission; scene construction and readback excluded; changed alternates one cell and uploads the full texture; fog enqueue excludes GPU completion; fog is evaluated per fragment in the world passes\n",
         profile.adapter_name,
         profile.backend,
         camera.zoom,
@@ -298,8 +285,6 @@ fn gpu_twenty_thousand_visible_entities_with_fog_gpu_profile() {
         changed_times[SAMPLES - 1],
         update_times[(SAMPLES * 50_usize).div_ceil(100) - 1],
         update_times[(SAMPLES * 95_usize).div_ceil(100) - 1],
-        fade_times[(SAMPLES * 50_usize).div_ceil(100) - 1],
-        fade_times[(SAMPLES * 95_usize).div_ceil(100) - 1]
     );
     print!("{report}");
     if let Some(path) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
@@ -324,18 +309,17 @@ fn gpu_twenty_thousand_visible_entities_with_fog_gpu_profile() {
             )
             .unwrap();
             let mut csv = String::from(
-                "sample,snapshot_ns,scene_ns,fade_ns,geometry_ns,stable_fog_ns,stable_dynamic_upload_ns,stable_sprite_prepare_ns,stable_encode_ns,stable_submit_ns,stable_wait_ns,stable_complete_ns,changed_fog_ns,changed_dynamic_upload_ns,changed_sprite_prepare_ns,changed_encode_ns,changed_submit_ns,changed_wait_ns,changed_complete_ns\n",
+                "sample,snapshot_ns,scene_ns,geometry_ns,stable_fog_ns,stable_dynamic_upload_ns,stable_sprite_prepare_ns,stable_encode_ns,stable_submit_ns,stable_wait_ns,stable_complete_ns,changed_fog_ns,changed_dynamic_upload_ns,changed_sprite_prepare_ns,changed_encode_ns,changed_submit_ns,changed_wait_ns,changed_complete_ns\n",
             );
             for (i, sample) in frontend.iter().enumerate() {
                 let a = profile.segments[i];
                 let b = changed.segments[i];
                 writeln!(
                     csv,
-                    "{i},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                    "{i},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                     sample[0].as_nanos(),
                     sample[1].as_nanos(),
                     sample[2].as_nanos(),
-                    sample[3].as_nanos(),
                     a.fog.as_nanos(),
                     a.dynamic_upload.as_nanos(),
                     a.sprite_prepare.as_nanos(),

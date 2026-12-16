@@ -126,18 +126,18 @@ impl ArchiveSource for Practice {
                     bytes.extend_from_slice(&rgb);
                 }
             }
-            "practice.shp" => {
+            "practice.shp" | "paired.shp" => {
                 const SIDE: u16 = 11;
-                const FRAMES: u16 = 23;
-                for word in [0, SIDE, SIDE, FRAMES] {
+                let frames: u16 = if name == "paired.shp" { 22 } else { 23 };
+                for word in [0, SIDE, SIDE, frames] {
                     bytes.extend_from_slice(&word.to_le_bytes());
                 }
-                for frame in 0..u32::from(FRAMES) {
+                for frame in 0..u32::from(frames) {
                     for word in [0, 0, SIDE, SIDE] {
                         bytes.extend_from_slice(&word.to_le_bytes());
                     }
                     bytes.extend_from_slice(&[0; 12]);
-                    let offset = 8 + 24 * u32::from(FRAMES) + frame * u32::from(SIDE).pow(2);
+                    let offset = 8 + 24 * u32::from(frames) + frame * u32::from(SIDE).pow(2);
                     bytes.extend_from_slice(&offset.to_le_bytes());
                 }
                 let directions = [
@@ -150,7 +150,7 @@ impl ArchiveSource for Practice {
                     [1, -1],
                     [1, 0],
                 ];
-                for frame in 0..FRAMES as u8 {
+                for frame in 0..frames as u8 {
                     for y in -5..=5_i32 {
                         for x in -5..=5_i32 {
                             let visible = match frame {

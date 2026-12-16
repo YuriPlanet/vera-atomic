@@ -13,6 +13,10 @@ pub(crate) use offscreen::TestRenderer;
 mod scissor_tests;
 mod sprite;
 mod terrain;
+#[cfg(feature = "app")]
+pub(crate) use terrain::ShorePhase;
+pub(crate) use terrain::TerrainPhase;
+mod wave;
 use crate::{
     Camera,
     geometry::{CacheStats, Draw, Geometry, StaticGeometry, Vertex},
@@ -71,34 +75,23 @@ pub struct Gpu {
     terrain_texture: Option<terrain::TexturedTerrain>,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    camera_layout: wgpu::BindGroupLayout,
+    refraction: Option<wave::Cache>,
     depth_view: wgpu::TextureView,
     sprites: sprite::Sprites,
     warned_dynamic_limit: bool,
-    #[cfg(feature = "app")]
-    terrain_clock: std::time::Instant,
 }
 
 impl Gpu {
     /// Update only a tiny uniform; terrain atlas and geometry stay resident.
     #[cfg(feature = "app")]
-    pub fn update_terrain_animation(&self, animation: Option<crate::visuals::TerrainAnimation>) {
+    pub(crate) fn update_terrain_animation(&self, cycle: Option<TerrainPhase>) {
         if let Some(terrain) = &self.terrain_texture {
-            let cycle = animation
-                .filter(|a| a.start <= a.end && a.ticks > 0)
-                .map(|a| {
-                    let ticks = self.terrain_clock.elapsed().as_millis().saturating_mul(15) / 1000;
-                    let span = u128::from(a.end) - u128::from(a.start) + 1;
-                    (
-                        a.start,
-                        a.end,
-                        ((ticks / u128::from(a.ticks)) % span) as u32,
-                    )
-                });
             terrain.set_cycle(&self.queue, cycle);
         }
     }
     #[cfg(feature = "app")]
-    pub(crate) fn terrain_cycle(&self) -> Option<(u8, u8, u32)> {
+    pub(crate) fn terrain_cycle(&self) -> Option<TerrainPhase> {
         self.terrain_texture
             .as_ref()
             .and_then(terrain::TexturedTerrain::cycle)
@@ -150,9 +143,7 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await?;
+        let (device, queue) = adapter.request_device(&device_descriptor()).await?;
         let size = window.inner_size();
         let config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -243,6 +234,8 @@ impl Gpu {
         );
         let depth_view = depth_view(&device, config.width, config.height);
         let sprites = sprite::Sprites::new(&device, &camera_layout, &fog.layout, config.format);
+        #[cfg(feature = "app")]
+        sprites.warm_voxels(&device);
         let capacity = 256;
         let marker_capacity = 256;
         let marker_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -278,12 +271,12 @@ impl Gpu {
             fog,
             terrain_texture,
             camera_buffer,
+            camera_layout,
+            refraction: None,
             camera_bind_group,
             depth_view,
             sprites,
             warned_dynamic_limit: false,
-            #[cfg(feature = "app")]
-            terrain_clock: std::time::Instant::now(),
         })
     }
 
@@ -355,19 +348,14 @@ impl Gpu {
                 return Err("surface validation failed".into());
             }
         };
-        let uniform = [
-            camera.center[0],
-            camera.center[1],
-            camera.zoom,
-            0.0,
-            camera.size[0],
-            camera.size[1],
-            geometry.depth_range[0] - 1.0,
-            1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
-        ];
-        self.fog
-            .update(&self.device, &self.queue, geometry.fog.as_ref())?;
-        if geometry.fog.is_some() {
+        let uniform = geometry.camera_uniform(camera);
+        self.fog.update(
+            &self.device,
+            &self.queue,
+            geometry.fog.as_ref(),
+            &geometry.light_stamps,
+        )?;
+        if geometry.needs_markers() {
             let coordinates = marker_coordinates(geometry);
             let bytes = bytemuck::cast_slice(&coordinates);
             if bytes.len() as u64 > self.marker_capacity {
@@ -411,6 +399,7 @@ impl Gpu {
             &self.queue,
             geometry.sprites,
             geometry.depth_mode,
+            geometry.depth_stride(),
         )?;
         self.sprites
             .prepare_overlays(&self.device, &self.queue, geometry)?;
@@ -420,32 +409,22 @@ impl Gpu {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        #[cfg(feature = "app")]
+        self.sprites.encode_voxels(&self.queue, &mut encoder);
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
             draw_geometry(
-                &mut pass,
+                &mut encoder,
+                wave::Target {
+                    device: &self.device,
+                    queue: &self.queue,
+                    format: self.config.format,
+                    view: &view,
+                    depth: &self.depth_view,
+                    clear: wgpu::Color::BLACK,
+                    camera_layout: &self.camera_layout,
+                    fog_layout: &self.fog.layout,
+                    cache: &mut self.refraction,
+                },
                 geometry,
                 DrawResources {
                     pipeline: &self.pipeline,
@@ -547,13 +526,14 @@ fn colored_pipeline(
         label: Some("colored geometry"),
         source: wgpu::ShaderSource::Wgsl(if fog_layout.is_some() {
             format!(
-                "{}{}",
+                "{}{}{}",
                 if marker {
                     fog::MARKER_SHADER
                 } else {
                     fog::GROUND_SHADER
                 },
-                fog::SHADER
+                fog::SHADER,
+                light::SHADER
             )
             .into()
         } else {
@@ -607,7 +587,11 @@ fn colored_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(if marker {
+                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                } else {
+                    wgpu::BlendState::ALPHA_BLENDING
+                }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -642,4 +626,14 @@ fn marker_coordinates(geometry: &Geometry<'_>) -> Vec<[f32; 3]> {
     let len = coordinates.len().min(geometry.fog_markers.len());
     coordinates[..len].copy_from_slice(&geometry.fog_markers[..len]);
     coordinates
+}
+
+fn device_descriptor() -> wgpu::DeviceDescriptor<'static> {
+    // The VXL working set is bounded, while new small colour/depth pairs
+    // arrive incrementally. Prefer smaller device allocations to avoid
+    // stalls when the sprite cache crosses a heap boundary during play.
+    wgpu::DeviceDescriptor {
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..Default::default()
+    }
 }

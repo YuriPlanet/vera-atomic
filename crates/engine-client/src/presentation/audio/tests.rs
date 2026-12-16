@@ -57,7 +57,15 @@ fn far_sound_cannot_starve_near_sound_of_its_only_slot() {
         position: Point { x, y: 0, z: 0 },
     };
     let near = trigger(2, 0);
-    let batch = scheduler.advance_in_view(1, &[], &[trigger(1, 100i64 << 32), near], listener);
+    let batch = scheduler.advance_in_view(
+        &engine_render_proto::RenderFramePacket {
+            frame: 1,
+            ..Default::default()
+        },
+        &[],
+        &[trigger(1, 100i64 << 32), near],
+        listener,
+    );
     assert_eq!(batch.dropped, 1);
     assert_eq!(batch.starts[0].trigger, near);
 }

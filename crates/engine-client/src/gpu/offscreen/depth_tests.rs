@@ -36,6 +36,7 @@ fn gpu_mobile_parts_and_static_occluder_match_gpu_picking() {
         primary,
         pickable: true,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
     };
@@ -73,4 +74,35 @@ fn gpu_mobile_parts_and_static_occluder_match_gpu_picking() {
         sprite.depth_offset = 6.0;
     }
     check(&scene, [0, 0, 255, 255], 1);
+    use crate::sprite::DisplayBand::{Air, Ground, Top};
+    // Deep roofs must still occlude a low body. Higher bands win even
+    // at a smaller Y or a different local depth than the roof.
+    scene.instances[3].depth_offset = 4096.;
+    check(&scene, [255, 255, 255, 255], 3);
+    scene.instances[1].band = Air;
+    check(&scene, [0, 255, 0, 255], 2);
+    scene.instances[0].band = Top;
+    scene.instances[2].band = Top;
+    check(&scene, [0, 0, 255, 255], 1);
+    for s in &mut scene.instances[..3] {
+        s.band = Ground;
+    }
+    check(&scene, [255, 255, 255, 255], 3);
+
+    // A mounted layer can sort either side of a moving object. Its large
+    // depth passes the host but must not become a new depth barrier.
+    let mut mounted = SpriteScene {
+        instances: vec![
+            item(3, [255; 4], 5., true, true, 0),
+            item(2, [0, 255, 0, 255], 10., true, false, 0),
+            item(3, [255, 0, 0, 255], 100., false, false, -1),
+        ],
+    };
+    check(&mounted, [0, 255, 0, 255], 2);
+    mounted.instances[2] = item(3, [255, 0, 0, 255], 100., false, false, 1);
+    check(&mounted, [255, 0, 0, 255], 3);
+    mounted
+        .instances
+        .push(item(4, [0, 0, 255, 255], 101., true, true, 0));
+    check(&mounted, [0, 0, 255, 255], 4);
 }

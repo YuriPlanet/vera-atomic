@@ -16,12 +16,27 @@ use std::collections::BTreeSet;
 
 fn style(kind: BeamKind) -> BeamStyle {
     BeamStyle {
+        contact: [0; 16],
         target_height: 0,
+        target_muzzle: None,
+        supported_width: None,
+        follow: false,
+        house_color: false,
+        tapered: false,
+        cycles: 3,
+        tint: 0,
         kind,
         color: [255, 0, 0],
         core: [255, 255, 255],
         spread: [0; 3],
         strands: 3,
+        spacing: 64,
+        displacement: 23,
+        coupling: 102,
+        fork: [255, 0, 0],
+        delay: 0,
+        fade: true,
+        alternate: None,
         ticks: 12,
         width: 3,
         segments: 8,
@@ -86,8 +101,7 @@ fn electric_strands_and_laser_lifetime_change_geometry() {
 fn maximum_ini_beam_load_respects_shared_frame_budget_and_preserves_hud() {
     use crate::visuals::VisualConfig;
     let rules = engine_schema::compile_ini("rules.ini", "[Entity:Tank]\n").unwrap();
-    let ini =
-        "[BeamVisual:Storm]\nKind=Electric\nStrands=8\nSegments=32\nWidth=16\nAmplitude=512\n";
+    let ini = "[BeamVisual:Storm]\nKind=Electric\nStrands=8\nSpacingLeptons=8\nWidth=16\nDisplacement=128\n";
     let config = VisualConfig::compile("visuals.ini", ini, &rules.rules, &rules.symbols).unwrap();
     let style = config.beam_styles["storm"];
     let camera = Camera {
@@ -578,7 +592,7 @@ fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
             offset_y: 0,
             rgba: [32, 32, 32, 255].repeat(60 * 30),
             depth: vec![15; 60 * 30],
-            indices: Vec::new(),
+            indices: None,
         }],
     };
     let terrain = TerrainIndex::with_art(&packet, &art).unwrap();
@@ -686,6 +700,7 @@ fn gpu_world_effect_depth_interpolates_along_long_segment() {
         primary: true,
         pickable: true,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
         frame: Arc::new(SpriteFrame::new(

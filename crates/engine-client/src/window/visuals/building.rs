@@ -91,6 +91,36 @@ pub(super) struct Selection {
     pub replacement: Option<usize>,
 }
 
+impl Selection {
+    /// Check the final admitted layers. A hidden marker cannot displace a visible one.
+    pub(super) fn origin(
+        &self,
+        layers: &[VisualLayer],
+        index: usize,
+        mut position: [f32; 3],
+    ) -> [f32; 3] {
+        let Some(pair) = &layers[index].state.pair_offset else {
+            return position;
+        };
+        if self.poses.iter().enumerate().any(|(other, pose)| {
+            other != index
+                && pose.is_some()
+                && layers[other]
+                    .state
+                    .pair_offset
+                    .as_ref()
+                    .is_some_and(|p| p.group == pair.group)
+        }) {
+            let [x, y] = pair.pixels;
+            let dx = f32::from(x) / (2. * crate::HALF_WIDTH);
+            let dy = f32::from(y) / (2. * crate::HALF_HEIGHT);
+            position[0] += dy + dx;
+            position[1] += dy - dx;
+        }
+        position
+    }
+}
+
 fn matches(layer: &VisualLayer, entity: &Entity, host: Option<&SessionHost>) -> bool {
     let state = &layer.state;
     if (state.tag.is_some() || state.not_tag.is_some()) && host.is_none() {
@@ -357,17 +387,25 @@ impl Slots {
                 .charge_elapsed(engine_sim::EntityId::from_wire(entity.handle.0)?, ability)
         };
         for (index, layer) in layers.iter().enumerate() {
-            if layer.state.allies_only
-                && let Some((_, Some(observer))) = self.event_frame
+            if let Some((_, Some(observer))) = self.event_frame
                 && observer != entity.house
-                && !host.is_some_and(|h| {
-                    h.sim().houses_are_allied(
-                        engine_sim::HouseId(observer),
-                        engine_sim::HouseId(entity.house),
-                    ) == Some(true)
-                })
             {
-                continue;
+                use crate::visuals::Audience;
+                match layer.state.audience {
+                    Audience::All => {}
+                    Audience::Owner => continue,
+                    Audience::Allies
+                        if !host.is_some_and(|h| {
+                            h.sim().houses_are_allied(
+                                engine_sim::HouseId(observer),
+                                engine_sim::HouseId(entity.house),
+                            ) == Some(true)
+                        }) =>
+                    {
+                        continue;
+                    }
+                    Audience::Allies => {}
+                }
             }
             if let Some([i, count, phase]) = layer.state.variant
                 && entity.handle.0.wrapping_add(u64::from(phase)) % u64::from(count) != u64::from(i)

@@ -85,7 +85,7 @@ fn skirmish_pack_defenses_charge_before_damage_and_recheck_power_and_target() {
     let (compiled, _) = compile_skirmish_pack();
     let s = &compiled.symbols;
     for tower in ["ATESLA", "TESLA"] {
-        for interruption in ["none", "power", "target"] {
+        for interruption in ["none", "power", "manual", "target"] {
             let mut sim = skirmish_with_side(&compiled, 2, 0);
             sim.set_presentation_enabled(true);
             spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
@@ -106,6 +106,9 @@ fn skirmish_pack_defenses_charge_before_damage_and_recheck_power_and_target() {
             let before = sim.health(victim).unwrap();
             for elapsed in 1..=28 {
                 match (elapsed, interruption) {
+                    (10, "manual") => sim
+                        .step(&[mechanics::request(s, shooter, "TogglePower")])
+                        .unwrap(),
                     (10, "power") => sim
                         .step(&[mechanics::request(s, plant, "SellBuilding")])
                         .unwrap(),

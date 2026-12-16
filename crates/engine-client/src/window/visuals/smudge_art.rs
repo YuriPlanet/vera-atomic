@@ -287,7 +287,7 @@ mod tests {
             offset_y,
             rgba: color.repeat(16),
             depth: (0..16).map(|i| if i % 4 < 2 { 15 } else { 14 }).collect(),
-            indices: Vec::new(),
+            indices: None,
         };
         let cell = |x| Cell {
             x,
@@ -333,6 +333,7 @@ mod tests {
                         primary: false,
                         pickable: false,
                         pick_through: true,
+                        band: Default::default(),
                         depth_offset: 0.0,
                         ignore_fog: false,
                     }]
@@ -393,6 +394,7 @@ mod tests {
                 primary: false,
                 pickable: false,
                 pick_through: true,
+                band: Default::default(),
                 depth_offset: 0.0,
                 ignore_fog: false,
             };

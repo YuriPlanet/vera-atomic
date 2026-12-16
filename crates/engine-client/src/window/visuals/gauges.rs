@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod brackets;
 mod insignia;
 #[cfg(test)]
 pub(super) use insignia::append_scale_pips;
@@ -10,6 +11,32 @@ use crate::{Camera, geometry::Geometry, project, sprite::SpriteScene};
 use engine_render_proto::{Handle, RenderFramePacket, fx::Point};
 
 use super::{effects::append_quad, world};
+
+impl super::SceneVisuals {
+    /// Only the fallback renderer draws a generic selection diamond. Share
+    /// the empty/unskinned set and avoid copying the full army on select-all.
+    pub(in crate::window) fn fallback_selection<'a>(
+        &self,
+        frame: &RenderFramePacket,
+        selected: &'a BTreeSet<Handle>,
+    ) -> std::borrow::Cow<'a, BTreeSet<Handle>> {
+        let Some(health) = self
+            .config()
+            .map(|c| &c.insignia.health)
+            .filter(|health| !selected.is_empty() && !health.is_empty())
+        else {
+            return std::borrow::Cow::Borrowed(selected);
+        };
+        std::borrow::Cow::Owned(
+            frame
+                .entities
+                .iter()
+                .filter(|e| !health.contains_key(&e.template_id) && selected.contains(&e.handle))
+                .map(|e| e.handle)
+                .collect(),
+        )
+    }
+}
 
 #[derive(Clone, Copy)]
 struct BarAnchor {
@@ -93,12 +120,12 @@ pub(in crate::window) fn append_meters_excluding(
         let health = entity.health.filter(|gauge| {
             gauge.maximum > 0
                 && (bar.is_none() && gauge.current < gauge.maximum
-                    || selected.contains(&entity.handle)
+                    || chosen
                     || hovered == Some(entity.handle))
         });
         let meters = meter_anchors.get_mut(&entity.handle);
         let show_group = hud.as_ref().is_some_and(|hud| hud.style.groups)
-            && (selected.contains(&entity.handle) || hovered == Some(entity.handle));
+            && (chosen || hovered == Some(entity.handle));
         if meters.is_none() && health.is_none() && status.is_none() && !show_group {
             continue;
         }
@@ -117,50 +144,69 @@ pub(in crate::window) fn append_meters_excluding(
             point: [x, y + offset - 5.0],
             depth: geometry.depth_at(position) - offset + 2.0,
         };
+        let bar_y = y + bar.map_or(0., |(_, style)| f32::from(style.shift));
         if let Some((_, style)) = bar {
-            anchor.point = [x, y + f32::from(style.offset[1])];
+            anchor.point = [x, bar_y + f32::from(style.offset[1])];
         }
-        let [sx, sy] = camera.screen(anchor.point);
-        if sx < -24.0 || sx > camera.size[0] + 24.0 || sy < -24.0 || sy > camera.size[1] + 24.0 {
+        let [sx, sy] = camera.screen([x, y]);
+        let [rx, ry] = bar.map_or([24.; 2], |(_, style)| {
+            let extents = style.bracket.map_or([0., 0.], |corners| {
+                corners.iter().fold([0f32; 2], |[w, h], [a, b]| {
+                    [w.max(f32::from(*a).abs()), h.max(f32::from(*b).abs())]
+                })
+            });
+            [
+                (extents[0] + 32.) * camera.zoom,
+                (extents[1] + 32. + f32::from(style.rise) + f32::from(style.shift).abs())
+                    * camera.zoom,
+            ]
+        });
+        if sx < -rx || sx > camera.size[0] + rx || sy < -ry || sy > camera.size[1] + ry {
             continue;
         }
         if show_group && let Some(hud) = hud.as_deref_mut() {
-            hud.number(camera, entity, anchor.point);
+            hud.number(
+                camera,
+                entity,
+                bar.filter(|(_, b)| b.bracket.is_some())
+                    .map_or([x, bar_y], |(_, b)| {
+                        std::array::from_fn(|k| {
+                            [x, bar_y][k]
+                                + f32::from(b.offset[k])
+                                + f32::from(b.slots - 1) * f32::from(b.spacing[k])
+                        })
+                    }),
+                bar.and_then(|(_, style)| style.group_offset),
+            );
         }
         if let Some((scene, host)) = status {
+            let badge = bar
+                .and_then(|(_, style)| style.badge_anchor)
+                .map_or(anchor.point, |[dx, dy]| {
+                    [x + f32::from(dx), y + f32::from(dy)]
+                });
             badges.observe(
                 scene,
                 host,
                 frame,
                 entity,
-                anchor.point,
-                selected.contains(&entity.handle),
+                ([x, y], badge),
+                (chosen, hovered == Some(entity.handle)),
             );
         }
         if let Some(gauge) = health {
             if let Some((scene, style)) = bar {
-                if chosen {
-                    brackets.clear();
-                    for dx in [-1., 1.] {
-                        for dy in [-1., 1.] {
-                            let q = [
-                                x + dx * f32::from(style.bracket[0]),
-                                y + dy * f32::from(style.bracket[1]),
-                            ];
-                            for to in [[q[0] - dx * 5., q[1]], [q[0], q[1] - dy * 5.]] {
-                                crate::geometry::line(
-                                    &mut brackets,
-                                    q,
-                                    to,
-                                    1. / camera.zoom,
-                                    [1.; 4],
-                                );
-                            }
-                        }
-                    }
-                    geometry.append_overlay(&brackets);
+                if chosen && let Some(corners) = style.bracket {
+                    let base = geometry.depth_at(position);
+                    brackets::append(geometry, &mut brackets, [x, y], base, corners, style.rise);
                 }
-                if badges.health(scene, style, [x, y], gauge.current, gauge.maximum) {
+                if badges.health(
+                    scene,
+                    style,
+                    [x, bar_y],
+                    (gauge.current, gauge.maximum),
+                    chosen,
+                ) {
                     drawn += 1;
                     if let Some(m) = meters {
                         *m = Some(anchor)

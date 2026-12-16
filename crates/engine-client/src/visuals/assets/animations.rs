@@ -6,6 +6,7 @@ use super::{ResolvedVisual, VisualAssets, error, resolve::Projection};
 use crate::visuals::{VisualConfig, VisualError, VisualPose};
 
 impl VisualAssets {
+    #[cfg(feature = "window")]
     pub(crate) fn resolve_fragment(
         &mut self,
         config: &VisualConfig,
@@ -86,46 +87,7 @@ impl VisualAssets {
                 overrides: super::VoxelOverrides::default(),
             },
         )?;
-        resolved.opacity *= opacity(
-            clip.opacity,
-            clip.opacity_steps,
-            stage,
-            u64::from(clip.visual.idle.frames),
-        );
+        resolved.opacity *= clip.opacity_at(stage);
         Ok(resolved)
     }
-}
-
-fn opacity(base: u8, steps: bool, stage: u64, frames: u64) -> f32 {
-    let fade = if steps {
-        let progress = stage * 5;
-        if progress >= frames * 3 {
-            0.25
-        } else if progress > frames * 2 {
-            0.5
-        } else if progress > frames {
-            0.75
-        } else {
-            1.0
-        }
-    } else {
-        1.0
-    };
-    f32::from(base) / 100.0 * fade
-}
-
-#[test]
-fn stepped_fade_boundaries_and_constant_alpha() {
-    assert_eq!(
-        (
-            opacity(100, true, 0, 13),
-            opacity(100, true, 3, 13),
-            opacity(100, true, 6, 13),
-            opacity(100, true, 8, 13)
-        ),
-        (1.0, 0.75, 0.5, 0.25)
-    );
-    assert_eq!(opacity(75, false, 8, 13), 0.75);
-    assert_eq!(opacity(100, true, 11, 20), 0.50);
-    assert_eq!(opacity(100, true, 12, 20), 0.25);
 }

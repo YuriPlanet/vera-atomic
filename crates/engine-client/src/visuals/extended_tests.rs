@@ -36,6 +36,12 @@ Debris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=3\nDebris.Mot
         surface_id: 0,
     };
     let damage = CueKind::DamageApplied {
+        hit: engine_render_proto::fx::Hit {
+            warhead: None,
+            previous: 10,
+            current: 9,
+            maximum: 10,
+        },
         entity: Handle(1),
         template: tree,
         pose: Some(pose),
@@ -47,7 +53,10 @@ Debris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=3\nDebris.Mot
         pose: Some(pose),
         warhead: None,
     };
-    assert_eq!(config.light(&damage).unwrap().radius, 256);
+    assert!(matches!(
+        config.light(&damage).unwrap().shape,
+        super::LightShape::Grid { radius: 256, .. }
+    ));
     assert!(config.light(&death).is_none());
     assert_eq!(config.debris(&death).unwrap().count, 3);
     assert!(config.debris(&damage).is_none());

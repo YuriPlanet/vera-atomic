@@ -23,12 +23,7 @@ pub enum PanelContext {
     House,
     Entity,
 }
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum TacticalAbility {
-    Deploy,
-    Repair,
-    Sell,
-}
+use super::{TacticalAbility, ToolName};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum TacticalTab {
     Structure,
@@ -101,6 +96,10 @@ pub struct SidebarConfig {
     pub(super) power_meter: Option<super::power_meter::PowerMeterConfig>,
     pub(super) blueprint: Vec<bool>,
     pub(super) mounted_abilities: Vec<Vec<AbilityId>>,
+    pub(super) tools: BTreeMap<ToolName, usize>,
+    /// Indices into buttons, filtered once per template at compile/reload time.
+    #[cfg(feature = "window")]
+    pub(super) tactical_buttons: Vec<Vec<usize>>,
 }
 
 type Sections = BTreeMap<String, (usize, Fields)>;
@@ -389,6 +388,7 @@ impl SidebarConfig {
             });
         }
         let mut buttons = Vec::new();
+        let mut tools = BTreeMap::new();
         let mut resources = Vec::new();
         let mut seen_buttons = BTreeSet::new();
         let mut seen_counters = BTreeSet::new();
@@ -509,30 +509,17 @@ impl SidebarConfig {
                         return Err(err(source, &section, line, "unsupported Action"));
                     }
                 };
-                let tactical_action = fields
-                    .remove("TacticalAction")
-                    .map(|(at, value)| {
-                        let role = match value.as_str() {
-                            "Deploy" => TacticalAbility::Deploy,
-                            "Repair" => TacticalAbility::Repair,
-                            "Sell" => TacticalAbility::Sell,
-                            _ => {
-                                return Err(err(source, &section, at, "invalid TacticalAction"));
-                            }
-                        };
-                        if panels[panel].context != PanelContext::Entity
-                            || !matches!(action, Action::RequestAbility(_))
-                        {
-                            return Err(err(
-                                source,
-                                &section,
-                                at,
-                                "TacticalAction requires Entity context and RequestAbility",
-                            ));
-                        }
-                        Ok(role)
-                    })
-                    .transpose()?;
+                let tactical_action = TacticalAbility::read(
+                    &mut fields,
+                    source,
+                    &section,
+                    panels[panel].context,
+                    &action,
+                    rules,
+                )?;
+                if let Some(TacticalAbility::PickSelf(name)) = tactical_action {
+                    tools.insert(name, buttons.len());
+                }
                 let timer_status = fields
                     .remove("TimerStatus")
                     .map(|(at, name)| {
@@ -737,7 +724,28 @@ impl SidebarConfig {
         if buttons.len() > MAX_ITEMS || seen_counters.len() > MAX_ITEMS {
             return Err(err(source, "Sidebar", at, "sidebar item limit exceeded"));
         }
+        #[cfg(feature = "window")]
+        let tactical_buttons = {
+            let bindings: Vec<_> = buttons
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.tactical_action.is_some())
+                .filter_map(|(index, b)| Some((index, b.ability()?)))
+                .collect();
+            rules
+                .templates()
+                .iter()
+                .map(|template| {
+                    bindings
+                        .iter()
+                        .filter_map(|(index, id)| template.abilities.contains(id).then_some(*index))
+                        .collect()
+                })
+                .collect()
+        };
         Ok(Self {
+            #[cfg(feature = "window")]
+            tactical_buttons,
             strings: strings.clone(),
             font,
             width,
@@ -747,6 +755,7 @@ impl SidebarConfig {
             row_height,
             panels,
             buttons,
+            tools,
             resources,
             power_meter,
             blueprint: rules

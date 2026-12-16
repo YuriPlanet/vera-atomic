@@ -17,7 +17,7 @@
 Visuals=yr-core/visuals.ini  ; 相对于当前文件的视觉库路径
 ```
 
-- `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer` 或 `Sequence`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
+- `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer`、`Sequence`、`HealthBar`、`Pips`、`Cursor`、`Emitter`、`BeamVisual`、`Animation` 或 `VisualEffects`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
 - 视觉预设不使用参数括号。导出 `.vrules` 时，请另外分发 [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 及其入口文件。
 - SHP 与 VPL 共用 160 MiB 解码预算。单个文件、帧数和图像尺寸仍有各自的限制。
 
@@ -93,7 +93,7 @@ When.Replaces=GI_Deployed  ; 变形前的单位名称
 ### 载具和炮塔
 
 - `TurretOffset3D` 在车身的模型坐标中移动炮塔图层。炮管另有图层时，请同时检查它的偏移。
-- `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。
+- `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。 `FireOrigin` 在转动前平移世界坐标原点，`FirePixelOffset.<技能名>` 把屏幕像素偏移投回世界平面，`FireFacing.<技能名>=Aim` 使用已观察的瞄准方向。用 `ChargeAction` 指定已挂载的蓄能技能，使步兵先表演开火序列的前段，提交后续播。充能时间必须小于片段长度。
 - 下例中 HTK 的炮塔向车尾偏移 13 个模型单位。调整美术时，请分别核对转轴和图层所用的单位。
 
 **在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
@@ -144,6 +144,8 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 [Layer:NARADR:Activity]
 @Preset=YRPoweredActivity
 Image=ngradr_a.shp
+DepthBias=52                    ; 附着层局部深度
+YSortAdjust=6                   ; 绘制顺序比主体原点靠后 6 行
 Idle.Frames=45                  ; 帧数
 Idle.Ticks=4                    ; 缺省帧间隔
 Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
@@ -152,6 +154,8 @@ When.HealthAbove=50             ; 生命值百分比，不含端点
 [Layer:NARADR:ActivityDamaged]
 @Preset=YRPoweredActivity
 Image=ngradr_a.shp
+DepthBias=52                    ; 附着层局部深度
+YSortAdjust=6                   ; 绘制顺序比主体原点靠后 6 行
 Idle.Start=46                   ; 零基起帧
 Idle.Frames=45                  ; 帧数
 Idle.Ticks=4                    ; 缺省帧间隔
@@ -183,7 +187,12 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `[Visual:模板]` | 用 `Kind=SHP` 或 `VXL` 选择素材类型。`Image` 指定图像，`Palette` 指定色板。文件名可以含 `{ext}` 或 `{theater}`，例如 `unit{ext}.pal`。VXL 需要对应的 `HVA`，可选 `VPL` 光照表。 |
 | `[OptionalVisual:模板]` | 规则中缺少该模板时跳过此节。`Optional=yes` 则允许缺少相应素材。 |
 | `Anchor`、`Remap`、`Alpha` | `Anchor=x,y` 指定图像锚点。`Remap` 可选 `House` 或 `None`。`Alpha` 接受 0 至 1 或 0% 至 100%。 |
-| `DepthMode`、`Shadow` | `Vertical`、`Flat`、`Ground` 或 `Building`。建筑可用 `BUILDNGZ.SHA` 和 `ZShapePointMove`。`Shadow=yes` 读取 SHP 后半段阴影。 |
+| `DepthMode`、`Shadow` | `Vertical`、`Flat`、`Ground` 或 `Building`。建筑附着层另可用 `Mounted`。`Shadow=yes` 读取 SHP 后半段阴影。 |
+| `DepthBias` | 局部测试深度，单位为像素，正值靠近镜头。建筑 `ReplaceBody` 默认继承主体，可单独填写绝对值，例如工厂开门期间。 |
+| `DepthWrite`、`YSortAdjust` | 仅写深度主体的普通附着层可选 `DepthWrite=no`，保留遮挡测试但不写入深度。此时可用 `YSortAdjust` 单独调整绘制及拾取顺序，单位为投影行，范围 −8192 至 8192，默认 0，较大者后画。它不移动图像，也不改变遮挡测试。 |
+| `DepthMode=Mounted` | 要求 `Building` 主体及 `DepthWrite=no`。从附着图像底行向上每三行增加一个深度单位。SHP 和 VXL 附着件以主体深度图为下限，拾取和 GPU 共用同一表面。建筑主体及贴面层的配对 SHP 阴影先画在地面上。参见 [YR-Core 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 的 `YRBuildingLayer` 和 `YRBuildingTurret`。 |
+| `FrontArc=28,12` | 仅供 `Mounted` VXL 使用。按 32 向划分，起点包含、终点不含，允许跨零，端点须不同。此例在 28–31 和 0–11 方向排在同排序值的普通部件前景，其余方向排在后景，不修改像素深度。 |
+| `ZShapePointMove` | `Building` 主体的 `BUILDNGZ.SHA` 采样偏移，按像素填写 X、Y，各轴范围 −8192 至 8192，默认 `0,0`。只影响遮挡和拾取，不移动图像。建筑深度图层沿用主体值，只有 `Role=ReplaceBody` 可单独覆写。受损主体默认继承，`YRBuildUp` 和 `YRDeployStructure` 用 `0,0` 复位，逆播沿用同一图层。 |
 | `Pickable`、`PickThrough` | 主体默认 `Pickable=yes`、`PickThrough=no`。 |
 | `PendingBlueprint` | 默认 `Show`。`Hide` 隐藏待放实体，放置时在光标处显示 50% 透明、不可选中的预览。黑幕不会盖黑预览，非法位置显示红色。 |
 | `[Layer:模板:部件]` | `Facing` 取 `Body` 或 `Turret`，`Order` 取 `Behind` 或 `Above`。可单独指定 `Pickable` 和 `Blueprint=Show` 或 `Hide`，后者默认隐藏。 |
@@ -191,10 +200,12 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `Recoil.Distance`、`Recoil.Ticks` | 范围均为 1 至 256，默认分别为 24 和 3。 |
 | `Connectivity.*` | 仅限单格接地主 SHP 视觉的围墙自动拼段：`Connectivity.Group`（组名，必填后两键才可用）、`Connectivity.DamageStages`（默认 `1`）、`Connectivity.Start`（默认 `0`）。 |
 | `[Sequence:名]` | 步兵/SHP 帧布局 `Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`。配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`。主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画。 |
-| 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=0..=4`（默认 `0`，重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
+| 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`CloakFade`（引用渐隐/显形标签与帧数） |
 | 地面 VXL 接触面 | 主视觉 `GroundSampleRadius` 为 0 到半格，默认 0 取中心切面。`YRVehicle` 以 0.25 格半径在两轴上量取高度差，只沿同表面且两端等高的公共边延伸，碰到悬崖或缺格就在边缘停止。此半径是表现选项，不改变坡面通行或占格 |
 | 空中 VXL 转弯 | `FlightTiltSpeed` 使用 1/64 格每帧，水平速度严格超过门槛才应用 `FlightPitch`（−90 到 90 度）和 `FlightRoll`（0 到 90 度，按航向变化取符号）。两者至少一个非零，限主视觉，与按三维速度定向的 `VoxelVelocity` 互斥。无连续采样、停机或着陆时回正。可配 `VoxelSlerp` 插值 |
-| 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。两项缺省为 `0`。`Facing=Turret` 的部件读取实体 `Aim` 轴的实际朝向。转速、对准容差、保持与回正由规则声明。 |
+| 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。两项缺省为 `0`。接受外部冲击的车体另配正数 `HullWeight`（0.001–10000），不填则不接收。`Facing=Turret` 的部件读取实体 `Aim` 轴的实际朝向。转速、对准容差、保持与回正由规则声明。 |
+| 可见冲击 | 主体的 `Impact.Trigger` 选取有坐标的事件，常用 `ProjectileArrived`。可单配摇摆或震屏。用 `Impact.Radians` 给出正角度（最多 2 弧度），`Impact.Cells` 为同表面方格半径 0–8，`Impact.Falloff` 为每格线性衰减比例，`Impact.CenterOffset` 为命中方向的偏移格数 0–1。除以车重后，低于 `Impact.Minimum` 的冲击忽略，超过 `Impact.Limit` 的截断。方向只取连续可见的位置，最后与起停和后坐合成。|
+| 震屏 | `Impact.ShakeX`、`Impact.ShakeY` 各为 0–32 像素的单值或范围，至少一轴非零。持续 `Impact.Ticks` 和周期 `Impact.Period` 各为 1–120 个展示帧，默认 6 和 2。`Impact.Decay` 是剩余时长比例的幂，0.125–8，默认 1。仅战术视口内的可见事件移动世界画面。[纯 INI 验收](../../crates/engine-client/src/window/visuals/impact_tests.rs)覆盖方向、重量、表面隔离、去重和双轴幅度。 |
 | 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FallbackFlash=no`（主视觉可关闭未绑定动画时的默认闪光，缺省开启，保留独立光束与粒子）、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunched`、`ProjectileArrived`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`——注意 `audio.ini` 的 `[Cue:*]` 对应写法为 `ProjectileLaunch` / `ProjectileArrival`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[Meter:UiSlot名]` | 将 `[UiSlot:名]` 的世界空间血条/计量条颜色覆盖为 `Color=Blue \| Red \| Green \| Yellow \| White` |
 | `[ResourceVisual:资源]` | 瓦片矿石视觉：`Image` 或 `Images`、可选 `SlopeImages`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode=Flat \| Ground \| Vertical`、`DepthBias`（默认 `12`）、`Shadow=yes \| no` |
@@ -209,17 +220,24 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `Flash.PulseColor` 可额外产生一次亮光。例如设为 `FFFFFF` 时，首帧会闪白。设 `Flash.PulseAt=2` 可改在第三帧闪亮。
   - `Flash.PulseAt` 默认 0，`Flash.PulseTicks` 默认 1。两者之和不能超过 `Flash.Ticks`。
   - `Flash.PulseStrength` 为亮光强度，默认 100%。
-- 用 `Trail.Color`、`Trail.Ticks`（1 至 120 帧）、`Trail.Width`（1 至 16）、`Trail.Spacing`（1 至 1024 lepton）设置渐淡的运动轨迹。需要至少两个连续样本才能连线。以线段较新端点的逻辑帧为起点，当帧就衰减一次，透明度按 8 位刻度计算。取 16 帧时第一段从 239/255 开始，每拍减少 16/255。实体消失后余迹按原时钟清空，暂停或重复绘制不再扣减。
+- 用 `Trail.Color`、`Trail.Ticks`（1 至 120 帧）、`Trail.Width`（1 至 16）、`Trail.Spacing`（1 至 1024 lepton）设置渐淡的运动轨迹。需要至少两个连续样本才能连线。以线段较新端点的逻辑帧为起点，当帧就衰减一次，透明度按 8 位刻度计算。取 16 帧时第一段从 239/255 开始，每拍减少 16/255。实体消失后余迹按原时钟清空，暂停或重复绘制不再扣减。 `Trail.DepthBias` 在深度测试前施加 −256 至 256 的局部偏置。实战包的 `YRDragon` 使用 32 点、1 像素宽的渐淡线尾。
+- `Light.Trigger` 可配 `Light.Size`（1 至 63）和 `Light.Curve`（1 至 16 个 0 至 64 的逗号分隔样本，至少一个非零），用逐帧变化的椭圆遮罩照亮接触点。与持续点光的半径、强度和寿命参数分开使用。`WeaponFired` 才能写 `Light.Origin=Aim`。光束定义可直接配遮罩，曲线须在束的寿命内结束。
 - 两种效果默认关闭，且只在观察者的视野内显示。
 
 ## 动画与特效
 
 ### 独立 SHP 动画与持续发射器
 
-- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和每图驻留帧数。固定节拍用 `TicksPerFrame`，按游戏速度换算用 `TicksByRate`，两者互斥。后者依次对应 10、12、15、20、30、60 TPS，须填六个 1 至 600 的整数。省略两项时每图 1 帧。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityFade=Steps` 在帧进度超过 20%、超过 40%、达到 60% 时，将基准不透明度依次乘以 0.75、0.50、0.25。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
+- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和每图驻留帧数。固定节拍用 `TicksPerFrame`，按游戏速度换算用 `TicksByRate`，两者互斥。后者依次对应 10、12、15、20、30、60 TPS，须填六个 1 至 600 的整数。省略两项时每图 1 帧。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityAt` 最多列出 16 个 `片段内图像索引:不透明度`，用逗号分隔。索引从 1 起严格递增，每段切换为指定的 0 至 100% 绝对值。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
 - `[AnimationBinding:名称]` 用 `Trigger`、`Subject` 和 `AnimList` 把片段绑定至已提交的表现提示。`WeaponFired` 使用 Ability 名，可设置 `Follow=yes` 跟随开火者。`Selection=Facing` 要求八个从屏幕正北顺时针排列的片段，按当次瞄准方向选择，并用同一方向旋转未提供实际发射点的火光偏移；`ProjectileArrived` 使用弹体模板，`DamageApplied`、`EntityDestroyed`、`Attached` 使用实体模板。`Attached` 始终跟随所属实体。仅 `EntityDestroyed` 提供可选 `Warhead` 过滤。摧毁时可用 `Footprint=yes` 与 `DelayStep` 按建筑占格延时播放。
 - 客户端会合并同帧中完整句柄、位置与顺序均匹配的内置命中闪光。偏离目标锚点的碰撞、没有目标的溅射和关联含糊的多次命中会各自保留表现提示。自定义 SHP 和粒子、音效、光照沿用独立绑定。把沙盒初始重型坦克移到敌军的开火距离内，可以看到原生 `ProjectileArrived` 绑定的 SHP 爆炸。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `[Emitter:模板:名称]` 配置持续的 `Mode=Point` 或 `Mode=Aim` 发射。用 `Tag` 或 `HealthBelow` 控制开启，用 `Period`、`Count`、`Lifetime` 定义出生节奏和寿命。`Period` 和 `Lifetime` 的单位是逻辑帧，`Offset` 的单位是 leptons，`Velocity` 的单位是每帧 leptons。`OffsetFacing` 决定起点的参考方向，瞄准模式可用 `Speed` 和 `Along` 控制沿目标线的速度及千分比发射区间。目标离场后停止对应持续发射，已出现的粒子按各自寿命消失。
+- 需要包含血量边界时用 `HealthAtLeast` 和 `HealthAtMost`。`VariantGroup` 让同一宿主上具有相同条件的一组发射器稳定择一，`Chance` 和 `Limit` 分别控制产生概率和存活上限。
+- 单次发射使用 `OnBeam` 绑定宿主已挂载的光束名，或用 `OnDeathWarhead` 匹配已观察到的致死弹头。两者均不使用周期和宿主状态门限。后者只接受点发射，可用 `Delay` 延后 0 至 600 帧。绑定的规则符号应公开。
+- `Animation` 引用有自身调色板和帧率的动画，`RepeatAnimation=yes` 令片段在粒子寿命内重复。`Lifetime` 至 `LifetimeMax` 均为 1 至 3600 帧。可选 `TailAnimation` 在循环到期后从首图开始，`TailTicks` 指定最短和最长时长，片段到尾即清理。点发射可设 `SurfaceHeight` 沿地面保持固定高度，此时不再叠加垂直运动或反弹。`Drift` 的三个正整数依次是单轴最大漂移步长、步进间隔、每步改变方向的概率分母。[YRCloud 的零售用例](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)只产生表现，不写入伤害。
+- 无贴图时可用 `ColorList`、`ColorRate` 和 `Size` 控制彩点。`SpawnRadius`、`SpawnLift`、`Scatter`、`Wind` 控制出生散布与运动。`Gravity`、`Deceleration` 按百分之一 lepton 每帧平方计，`Drag` 以千分比计。`Bounces` 和 `Restitution` 控制反弹次数与速度保留百分比。`ChildAnimation` 配 `ChildInterval` 生成间歇子片，`ImpactAnimation` 用于触地。派生片段不能再次产生粒子。
+- 瞄准线可按 `Spacing` 等距发射，用 `SpiralRadius`、`Twist`、`RadialSpeed`、`RadialScatter`、`DirectionScatter`、`Spread` 调整绕轴半径、扭转和离散。参考 [实战包上的轨迹与火流夹具](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/impacts.rs)。
+- 受击动画绑定可用 `CrossBelow` 选择越过的血量百分比，配合 `Chance`、`Footprint`、`ScatterRadius`、`Follow` 选择火点和维修停止条件。常驻半血火点继续由建筑图层控制。弹痕使用 `Smudge.Ticks=0` 时保留至同格替换或容量淘汰。
 - **沙盒手测**。点击 `Sample Yellow HP`，观察示例坦克受伤后持续冒烟。将光束演示单位移动到装甲靶车附近，按住 `Ctrl` 指定强攻靶车，观察沿瞄准线持续出现的浅蓝粒子。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 <a id="shp-lifecycle"></a>
@@ -230,7 +248,8 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - [共享动画与附层](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 中，`LoopStart` 含起帧，`LoopEnd` 不含终帧，缺省覆盖整段。`LoopCount` 是总遍数（1–256）。前导和收尾各播一次。`Playback=Reverse` 反向选取帧。主 SHP 的 `DeathWarhead.<弹头>=Animation(<片段>)` 把对应死亡交给独立动画池，跳过原序列和同次销毁的其他动画绑定。单独的 `AnimationBinding` 只按弹头筛选时可与原序列叠加。引用弹头和技能须公开给剥离绑定包。
 - [八向奔跑夹具](../../crates/engine-client/src/window/visuals/animation_pool/tests/burn.ini) 的 `RunFrames` 表示每方向帧数，`RunTicks` 为每帧驻留时长，`RunSpeed` 是每逻辑帧 leptons，`RunDuration` 后停在末位置，从 `TailStart` 起播放收尾。奔跑与循环重复、逆播互斥。
 - `[LayerSet:模板:组名]` 的 `Presets` 是逗号分隔的 Layer 预设。每个预设须声明自己的图像锚点。`Points` 用竖线分隔各组 x,y 屏幕像素偏移，向右、向下为正。按句柄选初始图，后续点轮换并错开相位。用 `When.HealthAtMost` 和 `When.HealthAbove` 划分闭上界与开下界。同一模板最多 64 个图层，展开的候选也计入。
-- `When.Allied=yes` 限制玩家视图中的友方附层。`Idle.CycleByRate` 按 10、12、15、20、30、60 TPS 填六个至少为 2 的完整循环时长，首尾均能取到。与每图驻留的 `Idle.TicksByRate` 互斥。
+- `When.Audience=Owner|Allies|All` 限制可见对象的附层，分别表示本方、含盟友和所有人，默认 `All`。全局观察视图可见。`PairOffset=组名,x,y` 仅在同组另一个附层也通过条件与可见性检查时生效，按投影像素偏移，每轴 −1024 至 1024。`Idle.CycleByRate` 按 10、12、15、20、30、60 TPS 填六个至少为 2 的完整循环时长，首尾均能取到。与每图驻留的 `Idle.TicksByRate` 互斥。
+- SHP 主体和附层可用 `Unlit=yes` 保留标记颜色，不受地图光照和状态调色影响，仍遵守深度、可见性和透明度。`PaletteRamp.i=RRGGBB` 覆写单个色号，`PaletteRamp.i..j=RRGGBB,RRGGBB` 在闭区间内逐通道线性插值。区间满足 1 ≤ i < j ≤ 255，不能交叠，0 永远透明。使用 `Remap=House` 时保留 16–31。实战包的 `YRPowerIcon` 只调整自身色阶，不改共享色板。
 - `ReverseOnAbility` 在使用固定节拍的 SHP 主体替换层上指定退出技能。直接销毁命中时，按最后可见姿态反向播放这一层，保留阵营色和影帧。单位已从仿真移除，片段不可拾取，不会延迟退款。
 - `ReverseOnAbility` 只选退出画面。`visuals.ini` 的 `[DeathEffects]`、`[TacticalFeedback]` 和 `audio.ini` 的 `[Audio]` 可分别设置 `IgnoreDestroyedBy`，填逗号分隔的技能名，依次控制普通战损特效、战术损失提示和销毁音效。省略时接收所有销毁事件。没有来源技能的战损始终通过。名称未知、重复或留空均报错。实战包三处都排除 `SellBuilding`，删掉逆播层也不会误报战损。
 
@@ -263,10 +282,11 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 程序光束与地表染色
 
-`[BeamVisual:名称]` 声明 `Kind=Electric|Laser|Radiation`。在主视觉 `[Visual:模板]` 用 `FireEffect.<Ability>=名称` 绑定已装配技能。光束沿 `FireFLH` 与开火事件目标投影，同一技能只接受一种光束绑定。`Ticks` 为 1–600 个逻辑帧，`Width` 为 1–16 个原始投影像素，`Segments` 为 1–32 段，`Amplitude` 为 0–512 个投影像素。
+`[BeamVisual:名称]` 声明 `Kind=Electric|Laser|Radiation|Refraction`。在主视觉 `[Visual:模板]` 用 `FireEffect.<Ability>=名称` 绑定已装配技能。光束沿 `FireFLH` 与开火事件目标投影，同一技能只接受一种光束绑定。`Ticks` 为 1–600 个逻辑帧，`FollowSource=yes` 可跟随可见发射端，`StartDelay` 和 `Fade` 控制启动与淡出。普通激光和辐射束的 `Width` 为 1–16 个原始投影像素，`Segments` 为 1–32 段，`Amplitude` 为 0–512 个投影像素。
 
-- `Electric` 用 `Strands` 设置 1–8 股，缺省 3 股。`Color` 和 `CoreColor` 分别控制外股和光芯。
-- `Laser` 用 `InnerColor` 和 `OuterColor` 设置双芯与外晕。可用 `OuterSpread` 设置外晕每通道的亮色波动范围。分段折点按表现事件确定，光束随寿命收窄和淡出。
+- `Electric` 用 `Strands` 设置 1–8 股，缺省 3 股。`Color` 和 `CoreColor` 分别控制外股和光芯。 `SpacingLeptons`、`Displacement` 和 `Coupling` 控制折线细分、侧移和股间联动，替代 `Segments` 与 `Amplitude`。`AlternateWhen` 与 `AlternateColor` 配对选择条件色。
+- `Laser` 用 `InnerColor` 和 `OuterColor` 设置双芯与外晕。可用 `OuterSpread` 设置外晕每通道的亮色波动范围。分段折点按表现事件确定，光束随寿命收窄和淡出。 `HouseColor` 可使用来源阵营色，`SupportedWidth` 可指定受支援时的宽度。
+- `Refraction` 对已获准展示的背景作屏幕偏移。宽度 1 至 128、振幅 1 至 48，用 `Cycles`、`Tint` 和 `Tapered` 控制波数、着色与收尖。遮挡和未探索区域不允许跨边界采样。
 - `Radiation` 用 `Color` 和 `CoreColor` 设置波束颜色。可选 `GroundRadius`（1–8 格）、`GroundTicks`（1–3600 帧）、`GroundColor` 与 `GroundOpacity`（1–100%）在目标附近逐格染色，颜色按距离和寿命衰减，受坡面和观察者迷雾遮罩约束。省略半径时只有波束。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 - `Selection=Facing` 按屏幕正北起顺时针选用八张方向动画。
 
@@ -276,7 +296,9 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 - 零售场景 `[Retail]` 的 `DensityLevels=12` 将有数据的资源格按密度字节加一并限幅。缺失时使用包内初始量。资源视觉的 `Images` 用逗号列出平地图片，`SlopeImages` 按坡型 1–4 顺序等分为四组，其他坡型沿用平地组。组内按坐标乘积取模选图，图内按余量选择帧。
 - 在 `[AssetProfile:名称]` 用 `ResourcePalette` 指定本战区的资源色板，在 `[ResourceVisual:资源]` 写 `Palette={resourcePalette}` 引用它。`DepthMode=Ground` 将资源贴地绘制，不向深度缓冲写入，移动单位从上方经过时仍可见。
-- `[TerrainAnimation]` 的 `WaterCycleStart` 和 `WaterCycleEnd` 是包含端点的 `0..=255` 色板索引，`WaterCycleTicks` 是正整数，每一步以标称 15 Hz 的客户端时钟计数。省略该节时水面静止。只有带 Water TMP 索引的瓦片参与轮转，保持同一地形绘制批次。
+- `[TerrainAnimation]` 的 `WaterCycleStart` 和 `WaterCycleEnd` 是包含端点的 `0..=255` 色板索引，`WaterCycleTicks` 是正整数，每一步以标称 15 Hz 的客户端时钟计数。省略这三个键时不轮转。只有带 Water TMP 索引的瓦片参与轮转，保持同一地形绘制批次。
+- 同节的 `Shore.PeriodMs`（周期 1–65535 毫秒）、`Shore.Reach`（水侧宽度 1–255 个投影横向像素）和 `Shore.Gain`（峰值增亮 1–100%）成组提供，可与水色轮转分开启用。遭遇战包选用 `2000 / 10 / 28`。停用岸波时一起删去三个 `Shore.*` 键。两种效果都不用时省略整节。
+- 岸波是 Atomic 的可选表现。生成图集时，从本图过半数开阔水瓦片上出现的色位估计混合岸格的水侧。没有参考水面、没有有效的水陆交界或没有索引时保持静止。自制图若水陆共用同一色位，建议先离屏复核。
 - `[SmudgeVisual:名称]` 的 `Images` 按从浅到深列出 1 至 16 个 SHP 文件，每个文件使用第 0 帧。用 `Palette` 指定色板，`Anchor=x,y` 指定画布锚点，文件名可用 `{ext}` / `{theater}`。在 `[Visual:模板]` 用 `Smudge.Art=名称` 共享图库，用 `Smudge.Trigger` 与 `Smudge.Ticks` 指定事件与寿命，`Smudge.Width`、`Smudge.Height` 各取 `1..=8` 格；无可用图库时的纯色回退痕迹还可用 `Smudge.Radius`（`1..=125` leptons，默认 `36`）与 `Smudge.Color`（RGB 十六进制，默认 `282018`）。相同图库的同格后续事件推进阶段，最后一阶段封顶。未绑定或缺少所需素材时沿用纯色痕迹。
 - 遭遇战包实际编译原稿开启 `240..=246` 色位循环，并绑定 AP、HE、FlakTWH 弹体到达及建筑、载具销毁的 SHP 痕迹。局部贴地深度和迷雾仍按地图格处理。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 
@@ -288,14 +310,17 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 - Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。该节存在时完整覆盖地图光照；省略时使用既有零售地图导入的 `[Lighting]` 表现参数，地图也缺少该节时保持中性白光。地图参数夹限在 `-2..=2`；地图节存在但键缺失时，`Ambient` 与 RGB 默认 `1`，`Ground` 默认 `.05`，`Level` 默认 `.008`。局部光源和对象附加亮度仍可单独配置。这些参数不进入仿真或录像哈希。
 - `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
-- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
+- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 当前 HVA 动画帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
 ### 移动精灵与地形遮挡
 
+动态 VXL 自动使用设备支持的绘制路径，沿用现有姿态、部件、光照和阴影配置，无需新增键。相同模型、HVA 片段、姿态和投影条件可跨阵营色复用阴影。姿态或承影面变化时重新投影。精确拾取、坡面支撑及 GPU 无法处理的图像由 CPU 按需计算。详见[动态绘制验证](../reference/m8-acceptance.md#m8-vxl-gpu)。
+
 - VXL 内部仍用体素深度光栅化。世界深度默认用 `DepthMode=Vertical` 的底部扫描线，每向上三行递减一个深度单位。同一移动实体的主件和附着件以主件真实底边为共同参考。SHP 的 `DepthMode=Vertical` 使用同一规则。`DepthBias` 在 VXL 和 SHP 上均可设置。
 - 地形、建筑和静态覆盖物写入硬件深度。具移动定义的精灵只测深度，按实体世界 Y 和同实体的层序绘制，附件继承主体的深度写入行为。CPU 拾取沿用相同顺序与深度。
 - 地面移动型主视觉可用 `SlopeDepthBias`、`CliffDepthBias`（`-256..=256`，默认 `1`）和 `CliffDepthHeight`（`1..=32767`，默认 `4`）微调坡面与崖脚的测试深度（`[Layer:*]` 未单独覆写时继承主视觉）。崖脚检测沿东南方向检查第一、第二格的高度差。
+- 移动主体用 `AirBands=208,500` 配置进入空中层和高空层的离地高度，单位为 leptons。要求 `0 ≤ 空中 ≤ 高空 ≤ 65535`，离地高度为正且达到阈值（含）才换层。`0,0` 表示离地即进高空层。不配置时沿用当前地面深度。附件与主图同步换层，影子仍投在接收面。绘制和拾取均在层内比较深度。
 - `[ResourceVisual:*]` 的 `DepthBias` 缺省为 `12`；遭遇战包对 `OreField` 与 `GemField` 显式设为 `1`，补偿 TMP 与贴图的采样行误差。素材包作者可按各自图片的锚点和深度选择其值。
 
 ### 战争迷雾、建筑残影与雷达
@@ -319,9 +344,13 @@ FogImage=fog.shp        ; 已探索区域的迷雾边缘图像
 | `FogImage` | 省略 | 使用资产源中的二进制 SHP 覆盖程序化迷雾边缘，可填 `FOG.SHP` |
 | `RadarOfflineColor` | `101820` | 六位十六进制 RGB，雷达离线小地图的休眠色 |
 
-该节采用严格校验。两个素材字段接受二进制 `.shp` 名称，声明后须能从当前资产源解码。省略素材或素材缺少当前方向的帧时，使用程序化边缘。 八邻域组合边缘按 47 帧布局选段。完全符合菱形轮廓的帧在上传时补齐上沿采样，带透明孔的帧保留原样。
+该节采用严格校验。两个素材字段接受二进制 `.shp` 名称，声明后须能从当前资产源解码。省略素材或素材缺少当前方向的帧时，使用程序化边缘。八邻域组合边缘按 47 帧布局选段。完全符合菱形轮廓的帧在上传时补齐上沿采样，带透明孔的帧保留原样。边缘按遮罩亮度在可见侧渐暗，临时雾内侧保持完整 `FogOpacity`。地面、建筑和移动精灵使用同一套逐像素权重。已授权的己方单位在未探索地格保持可见，落地阴影和残影不能画到黑幕上。
 
-对 `DepthMode=Building` 的敌方 SHP 主体，客户端保存最后可见的素材帧、位置、朝向、阵营色和受损样貌。撤出视野后，已探索雾格继续显示静态残影。同一格复见时，以当前观察结果替换或清除。残影没有实时血条与点选目标。切换观察方、重载视觉配置或开始新对局后，客户端按当前可见画面重新建立记录。雾中的资源地格可继续显示最后观察到的图像阶段。
+`[AlphaImage:模板]` 用 `Image` 指定无调色板 SHP。索引 127 保持原亮度，低于 127 压暗，高于 127 提亮。画布中心跟随实体，`OffsetX`、`OffsetY` 为有符号像素偏移。图像可有 1 至 256 帧，帧数须为二的幂，按主体朝向加 `FacingOffset`（一圈 65536）选择。可用 `When.NotTag`、`When.OwnerCounter` 配对 `When.OwnerAtLeast` 或 `When.OwnerBelow` 限制显示。未观察到的来源、待放蓝图和隐形对象不能发光。设置 `Optional=yes` 时缺图跳过，损坏图仍报错。零售 `TSTLAMP` 引用的 `ALPHATST.SHP` 未随游戏发行，参见[合成方向遮罩与缺图验收](../../crates/engine-client/src/window/visuals/light_stamps/tests.rs)。
+
+`[WaterGlint]` 和 `[ResourceGlint:资源名,资源名]` 采用六位 RGB 的 `BaseColor` 与 `PeakColor`。用 `Rate=下限,上限` 指定每毫秒亮度步长（1–4096，4096 表示到达峰值），`WaitMs` 控制最大等待时间，`Noise` 控制峰值各通道的最大随机减量。暂停冻结显示时钟。资源节可另设 `InitialAnimation` 引用动画，`Chance` 为开局抽样分母，`Delay` 为重播间隔的最小、最大逻辑帧数。参见[实战配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)和[零售离屏用例](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/surfaces.rs)。
+
+对 `DepthMode=Building` 的敌方建筑，客户端按提交顺序冻结最后可见的地基、主体、门、附着层和对应影帧，保留姿态、阵营色与受损样貌。每个观察方最多记住 8192 栋建筑，按完整图像和深度数据计费，上限 64 MiB。撤出视野后，已探索雾格继续显示静态残影。同一格复见时，以当前观察结果替换或清除。残影没有实时血条与点选目标。切换观察方、重载视觉配置或开始新对局后，客户端按当前可见画面重新建立记录。雾中的资源地格可继续显示最后观察到的图像阶段。
 
 当前观察方最多保留 8,192 条建筑记录、64 MiB 的主体及阴影像素与深度数据，以及 65,536 条资源格记录。容量用尽时优先保留已记下的记录。
 
@@ -370,11 +399,11 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | --- | --- |
 | `[CursorAssets]` | 共用 `Image` 和 `Palette`。单个光标也可成对指定这两个字段。 |
 | `[Cursor:状态]` | `Start` 为零基帧号，`Frames` 为 1–256，`Ticks` 为每帧持续的 16 ms 单位数，后两项默认 1。切换状态从首帧开始。`Hotspot=x,y` 每轴可填非负像素、`Center` 或 `Far`（画布远边）。热点按窗口物理像素计算。未绑定、资源缺失、帧或热点无效时显示系统指针。 |
-| `[Badge:名称]` | `When.Tag` 指定公开标签，`Image`、`Palette`、`Frame` 指定图像。最多 32 个不同标签，只绘制首个命中的徽章。`Offset=x,y` 以血条上沿中心为原点，定位图像中心。 |
-| `[Pips:模板]` | `Image`、`Palette`、`Offset` 同上。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0，填 `None` 时跳过空格。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。只展示本地选中单位的载荷。 |
+| `[Badge:名称]` | `When.Tag` 指定公开标签，`Image`、`Palette`、`Frame` 指定图像。最多 32 个不同标签，只绘制首个命中的徽章。`Offset=x,y` 默认以血条上沿中心为原点，填写 `HealthBar.BadgeAnchor` 后以单位中心加该偏移为原点，定位图像中心。 |
+| `[Pips:模板]` | `Image`、`Palette` 同上，`Offset` 从实体投影中心量到首格中心。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0，填 `None` 时跳过空格。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。默认只展示本方选中单位。`ShowOnHover=yes` 允许悬停，`IncludeAllies=yes` 包含可见盟友，敌方载荷始终隐藏。 |
 | `[RallyLine]` | `Color=House` 或十六进制 RGB，另有 `FallbackColor` 和 `OutlineColor`。`DashLength`、`GapLength`、`LineWidth`、`OutlineWidth`、`FlagHeight`、`FlagWidth`、`PoleWidth` 使用投影像素，`PhaseStep` 控制每逻辑帧的相位步长。只有选中的本方工厂显示，起终点须可见。优先读取已设置的集结点，缺省时使用明确执行出厂集结的队列共有的 `RallyOffset`。 |
 
-状态名支持 `Default`、`Select`、`Move`、`NoMove`、`Attack`、`ForceAttack`、`AttackMove`、`Guard`、`Deploy`、`NoDeploy`、`Enter`、`Capture`、`Repair`、`NoRepair`、`Sell`、`NoSell`、`Gather`、`Rally` 和 `ScrollN` 起顺时针八方向。滚屏使用 `hotkeys.ini` 的 `EdgeScroll`。可选 `Abilities` 以逗号分隔已公开的技能名，在已有施法选目标阶段切换图案。每个技能只能绑定一个光标。图案本身不会创建命令。用名字引用的规则符号需设 `@PublicBinding=yes`。
+状态名支持 `Default`、`Select`、`Move`、`NoMove`、`Attack`、`ForceAttack`、`AttackMove`、`Guard`、`Deploy`、`NoDeploy`、`Enter`、`Capture`、`Repair`、`NoRepair`、`Sell`、`NoSell`、`Gather`、`Rally` 和 `ScrollN` 起顺时针八方向。滚屏使用 `hotkeys.ini` 的 `EdgeScroll`。`Abilities` 和 `DeniedAbilities` 分别声明可执行图案和点选工具不可执行时的图案，两者都用逗号分隔技能名。每个技能每种结果只允许一个绑定。`[Cursor:Ability.标识]` 为自定义片段，至少绑定一项技能。工程师修复用独立片段，和工具栏的修理按钮分开。图案本身不会创建命令。用名字引用的规则符号需设 `@PublicBinding=yes`。
 
 <a id="tactical-feedback"></a>
 ### 指令、编队、名称与战术消息
@@ -391,7 +420,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `MessageLines`、`MessageDurationMs` | 左上角保留 1–14 行，默认 6 行。每条保留 1–60000 毫秒，默认 8640 毫秒。超量淘汰最早消息，每行最多 111 个字符，按战术视口裁切。 |
 | `Message.Ready`、`Message.Placed`、`Message.Lost`、`Message.Rejected` | 分别配置本方出厂、落位、损失的文字前缀和下令被拒时的完整提示。省略的事件不提示。前三项还要求能解析实体名称并在相应观察帧可见。静音时仍显示。 |
 
-**载客与弹药**。`[Pips:模板]` 通过 `PassengerFrame` 选择载客显示，按需用 `PassengerFrame.乘客模板` 覆写帧号。槽数取 `Container.Capacity`（1–64），每名乘员占一格，按容器顺序排布，附着物不计入。此模式不再填写 `Slots`、`Counter` 或 `FullFrames`。只有选中的本方容器能显示乘员。可直接查看[含入舱操作的 INI 回归](../../crates/engine-client/src/window/visuals/tactical_tests/feedback.rs)。
+**载客与弹药**。`[Pips:模板]` 通过 `PassengerFrame` 选择载客显示，按需用 `PassengerFrame.乘客模板` 覆写帧号。槽数取 `Container.Capacity`（1–64），每名乘员占一格，按容器顺序排布，附着物不计入。此模式不再填写 `Slots`、`Counter` 或 `FullFrames`。可见性与计数器 Pip 共用。可直接查看[含入舱操作的 INI 回归](../../crates/engine-client/src/window/visuals/tactical_tests/feedback.rs)。
 
 单发弹药采用计数器模式。遭遇战包的 `ORCA` 与 `BEAG` 配置 `Counter=Payload`、`Slots=1`、`FullFrames=13` 和 `EmptyFrame=None`，补弹后恢复显示。矿车继续用采集路线的两种货物计数器。
 
@@ -401,7 +430,9 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 
 ### 分格血条与战术反馈
 
-复用 [YR-Core 视觉预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)的 `YRMobileBar` 或 `YRStructureBar`。在 `[HealthBar:名称]` 中以 `Templates` 指定适用对象，`Slots` 指定总格数，`Spacing` 支持斜排，`Offset`、`Bracket`、`BoardOffset` 调整位置和边界。血量向下取整，存活时至少一格。默认预设在 50% 及以下变黄、25% 及以下变红。
+复用 [YR-Core 视觉预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)的 `YRMobileBar` 或 `YRStructureBar`。在 `[HealthBar:名称]` 中以 `Templates` 指定适用对象，`Slots` 指定总格数，`Spacing` 支持斜排。`Offset` 定首格，`BoardOffset` 定选中时的边框。`ShiftY` 统一移动血条、边框与编队标签，负数上移。`GroupOffset` 覆写编队号字形原点。血量向下取整，存活时至少一格。默认预设在 50% 及以下变黄、25% 及以下变红。
+
+建筑填写 `BracketLevels`（1–64）即可按模板实际占地和高度画立体选框，`Slots=Edge` 按左上边长度与斜向间距计算格数。此时 `Offset` 相对沿屋顶左端逆推一排后的起点，`GroupOffset` 相对最末格。血条、编队、军衔和载荷共用世界缩放。
 
 以下字段都属于 [实战原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 的 `[TacticalFeedback]`。已用实战包编译和剥离绑定测试核对。模板、计数器、技能及区域须公开绑定。
 
@@ -411,7 +442,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `Amount.模板` | 计数器与来源用逗号分隔。选择 `Route`（路线交付）或 `Pulse`（周期收益）。`AmountInterval` 默认汇总 18 逻辑帧，`AmountTicks` 默认显示 75 个展示帧。`AmountCredit`、`AmountDebit` 分别着色。 |
 | `RadarVisible`、`RadarSuppress`、`RadarDistance` | 分别指定显示帧数、同类告警抑制帧数和距离。`RadarRotationMilli` 和 `RadarColor` 控制旋转、颜色。 |
 | `LineWidth`、`EndpointSize`、`ClickDurationMs`、`ClickStart`、`ClickEnd` | 指令线宽、端点尺寸和点击波纹的时长与起止半径。时长为零关闭波纹。 |
-| `GroupX`、`GroupY`、`TipX`、`TipY`、`TipScale` | 编队号与提示位置，字号用百分比。`TipFill`、`TipBorder`、`TipText` 定义提示颜色。 |
+| `GroupX`、`GroupY`、`TipX`、`TipY`、`TipScale` | 编队号与提示位置，字号用百分比。`GroupColor` 控制编队字形和边框，`GroupFill` 定底色。`TipFill`、`TipBorder`、`TipText` 定义提示颜色。 |
 
 可按需声明 `FogMove`、`MiniMove`、`MiniGuard`、`MiniEnter` 和 `MiniBlocked`。`AttackFar` 只对单选单位生效，采用已声明搜索区域的最大半径作为提示，实际攻击仍由技能判定。鼠标图案采用 `[Cursor:状态]` 的独立片段和热点。实战包区分 `BlockedN` 至 `BlockedNW`、`AttackFar`、`MiniDefault`、`MiniAttack` 等，放置图用 `PlaceImage` 与 `PlacePalette`。判定继续由操作和落位预检提供。
 
@@ -433,4 +464,4 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 
 ### 协作表现
 
-在来源主视觉用 `AssistEffect.能力名` 绑定 `[BeamVisual:名称]`。端点使用接收者位置，`TargetHeight` 可再抬高 0–4096 个 1/256 格单位。来源使用同能力的 `FireFLH`，音频用 `[Cue:Assist:能力名]`。协作事件 `Assisted` 要求两端均可见，普通开火事件不代替该事件。与接收者同步蓄能的来源用 `When.Charging` 读取同一时钟。[运行配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)与[协作原语](04-combat-and-status.md#协作与来源占用)。
+在来源主视觉用 `AssistEffect.能力名` 绑定 `[BeamVisual:名称]`。`TargetMuzzle` 可引用接收者公开技能的发射点，默认端点使用接收者位置，`TargetHeight` 可再抬高 0–4096 个 1/256 格单位。来源使用同能力的 `FireFLH`，音频用 `[Cue:Assist:能力名]`。协作事件 `Assisted` 要求两端均可见，普通开火事件不代替该事件。与接收者同步蓄能的来源用 `When.Charging` 读取同一时钟。[运行配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)与[协作原语](04-combat-and-status.md#协作与来源占用)。

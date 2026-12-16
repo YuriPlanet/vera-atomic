@@ -75,7 +75,7 @@ Infantry,SNIPE,基础可用,英国专属，远程射击,production declared
 Infantry,SPY,待开放,间谍渗透待 M10，满足基础条件只读预览,preview only
 Infantry,TANY,基础可用,单人上限，游泳与爆破待后续,production declared
 Infantry,TERROR,基础可用,古巴专属，单次死亡效果,production declared
-Infantry,VIRUS,基础可用,常规攻击，毒云待 M10,production declared
+Infantry,VIRUS,基础可用,常规攻击，毒云可见，持续伤害待 M10,production declared
 Infantry,YADOG,基础可用,尤里持有盟军兵营，侦测伪装待 M10,production declared
 Infantry,YDOG,基础可用,尤里持有苏军兵营，侦测伪装待 M10,production declared
 Infantry,YENGINEER,基础可用,按国家训练，可维修与占领,production declared

@@ -2,11 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! A listener in projected map pixels. Zoom and the sidebar affect the view, not the range.
-use super::{AudioChannel, AudioConfig, AudioTrigger};
+use super::{AudioChannel, AudioConfig, AudioTrigger, SourceVisibility};
 use crate::{Camera, HALF_WIDTH};
+use engine_render_proto::{RenderFramePacket, fog::FogCell, fx::Point};
 
 // Global prompts own this reserved UI sequence. A source at world (0,0) is still positional.
 pub(crate) const GLOBAL_PROMPT: u32 = u32::MAX;
+// Selection and orders are acknowledged even if the issuing unit is off-screen.
+pub(crate) const UNIT_PROMPT: u32 = GLOBAL_PROMPT - 7;
+pub(crate) fn listener_changed(previous: &RenderFramePacket, frame: &RenderFramePacket) -> bool {
+    frame.observer != previous.observer
+        || frame.frame < previous.frame
+        || [previous, frame].iter().any(|packet| {
+            packet
+                .fog
+                .as_ref()
+                .is_some_and(|fog| Some(fog.observer) != packet.observer)
+        })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Listener {
@@ -17,12 +30,31 @@ pub(crate) struct Listener {
 }
 
 pub(crate) fn source(trigger: AudioTrigger, channel: AudioChannel) -> Option<[f32; 2]> {
-    if channel != AudioChannel::Effect || trigger.sequence == GLOBAL_PROMPT {
+    if channel != AudioChannel::Effect || matches!(trigger.sequence, GLOBAL_PROMPT | UNIT_PROMPT) {
         return None;
     }
     let p = trigger.position;
     let cell = |v: i64| (v as f64 / crate::Q32) as f32;
     Some(crate::project(cell(p.x), cell(p.y), cell(p.z)))
+}
+
+pub(crate) fn cell(p: Point) -> [i32; 2] {
+    [(p.x >> 32) as i32, (p.y >> 32) as i32]
+}
+
+/// This is an additional listener restriction on an observed event. Neither
+/// policy grants permission to access entities outside the render packet.
+impl SourceVisibility {
+    pub(crate) fn allows(self, view: &RenderFramePacket, [x, y]: [i32; 2]) -> bool {
+        view.fog.as_ref().is_none_or(|f| {
+            Some(f.observer) == view.observer
+                && match f.get(x, y) {
+                    FogCell::Visible => true,
+                    FogCell::Fog => self == Self::Explored,
+                    FogCell::Unexplored => false,
+                }
+        })
+    }
 }
 
 use super::{Policy, SourceMode};
@@ -83,16 +115,18 @@ impl super::AudioScheduler {
     /// Discard distant effects before they can reserve logical voices or start cooldowns.
     pub(crate) fn advance_in_view(
         &mut self,
-        frame: u64,
+        frame: &RenderFramePacket,
         cues: &[engine_render_proto::fx::Cue],
         extra: &[AudioTrigger],
         listener: Option<Listener>,
     ) -> super::AudioBatch {
-        self.advance_filtered(frame, cues, extra, |config, t| {
-            listener.is_none_or(|view| {
-                config
-                    .sound(t.sound)
-                    .is_none_or(|s| view.mix(source(*t, s.channel), s.spatial).is_some())
+        self.advance_filtered(frame.frame, cues, extra, |config, t| {
+            config.sound(t.sound).is_some_and(|s| {
+                let Some(p) = source(*t, s.channel) else {
+                    return true;
+                };
+                s.spatial.visibility.allows(frame, cell(t.position))
+                    && listener.is_none_or(|view| view.mix(Some(p), s.spatial).is_some())
             })
         })
     }
@@ -134,11 +168,13 @@ mod tests {
         for ch in [AudioChannel::Music, AudioChannel::Eva] {
             assert_eq!(view.gains(source(trigger, ch)), Some([1.; 2]));
         }
-        trigger.sequence = GLOBAL_PROMPT;
-        assert_eq!(
-            view.gains(source(trigger, AudioChannel::Effect)),
-            Some([1.; 2])
-        );
+        for seq in [GLOBAL_PROMPT, UNIT_PROMPT] {
+            trigger.sequence = seq;
+            assert_eq!(
+                view.gains(source(trigger, AudioChannel::Effect)),
+                Some([1.; 2])
+            );
+        }
         let zoom = Listener::new(
             &Camera { zoom: 2., ..camera },
             [0., 0., 800., 600.],

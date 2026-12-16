@@ -69,7 +69,7 @@
 4. **实体级操控 UX、技能面板与世界空间信息浮标**（`engine-client` **零规则升版**）
    - 混编选集 `Tab` 切子组、全局/本地多面板与循环键、单位上下文面板与导航栈（`PushPanel` / `PopPanel`）、槽位候选合并、主动技能施法范围/落点预览、技能 `xN` 角标与 Tooltip、基于 [gauges.rs](../../crates/engine-client/src/window/visuals/gauges.rs) 扩展头顶 `DisplayInfo`（倒计时/叠层数字/伤害飘字）。
 5. **表现层视觉特效生产力**（`engine-client` **零规则升版**）
-   - `M5-P2`–`P4`、`M6-6b` 与 `M6-7a/b` **已交付**：多层可组合 `[StateTint:*]`、按致死弹头切换死亡动画（`DeathWarhead.*`）、建筑多格延时爆炸（`Footprint=yes`/`DelayStep`）、渐淡弹道/单位轨迹（`Trail.*`）、战术闪光与震屏（`Flash.*`/`ImpactShake`）、`Electric`/`Laser`/`Radiation` 光束、体素碎片、战术光标、军衔/载荷格、集结线及多曲目 BGM/声像/阵营 EVA。
+   - `M5-P2`–`P4`、`M6-6b` 与 `M6-7a/b` **已交付**：多层可组合 `[StateTint:*]`、按致死弹头切换死亡动画（`DeathWarhead.*`）、建筑多格延时爆炸（`Footprint=yes`/`DelayStep`）、渐淡弹道/单位轨迹（`Trail.*`）、战术闪光与震屏（`Flash.*`/`Impact.*`）、`Electric`/`Laser`/`Radiation` 光束、体素碎片、战术光标、军衔/载荷格、集结线及多曲目 BGM/声像/阵营 EVA。
    - **仍待按需补充**：GPU 管线 `Springy` 缩放 + 2D 剪切 + 振幅渐变 + 影子同步、开火挂载原点选择与持续 `Spin`。
 6. **面向 Mod 作者的高层 `@Preset` 成品库与独立编译前端（路线 A）**（`engine-schema` 展开层 + 独立前端，**零内核膨胀**）
    - 结合 [路线图](../roadmap.md) 的 `M6-4` `yr-core` 基础真预设库与 [M11-3 离线前端扩展](../roadmap.md#offline-migration)（`rulesmd`/`artmd`/`soundmd` → Atomic 包 / `.vrules`），沉淀 `DamageControl`、`Vampire`、`Revenge`、`GiftBox`、`AttackBeacon`、`StackExplode`、`AutoDestroy`、`BroadcastStatus`、`CrushLevel` 等开箱预设配方。

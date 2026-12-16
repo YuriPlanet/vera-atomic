@@ -15,7 +15,12 @@ pub(crate) use config::animations::{
 #[cfg(feature = "window")]
 pub(crate) use config::beam::{BeamKind, BeamStyle};
 #[cfg(feature = "window")]
-pub(crate) use config::building::{Placement, Playback};
+pub(crate) use config::building::{Audience, Placement, Playback};
+#[cfg(feature = "window")]
+pub(crate) use config::emitter::ParticleMotion;
+#[cfg(feature = "window")]
+pub(crate) use config::environment::{Glint, Styles as SurfaceStyles, Twinkle};
+
 #[cfg(feature = "window")]
 pub(crate) use config::fragments::{
     Image as FragmentImage, Landing as FragmentLanding, Motion as FragmentMotion,
@@ -27,9 +32,10 @@ pub use crate::ini::IniError as VisualError;
 pub use assets::{AssetLimits, FogMask, ResolvedVisual, VisualAssets, VoxelOverrides};
 pub use config::{
     CloakFade, CursorState, DebrisStyle, EmitterMode, EmitterStyle, FlashPulse, FlashStyle,
-    FogVisual, FrameLayout, Illumination, InfantrySequence, LightStyle, OffsetFacing, OverlayArt,
-    ParticleStyle, RallyStyle, Recoil, Remap, SmudgeStyle, StateTint, TerrainAnimation, TrailStyle,
-    VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
+    FogVisual, FrameLayout, Illumination, ImpactStyle, InfantrySequence, LightShape, LightStyle,
+    OffsetFacing, OverlayArt, ParticleStyle, RallyStyle, Recoil, Remap, Rock, Shake, SmudgeStyle,
+    StateTint, TerrainAnimation, TrailStyle, VisualConfig, VisualDef, VisualKind, VisualLayer,
+    VisualPose,
 };
 #[cfg(feature = "window")]
 pub(crate) use config::{HealthBar, PipSource, Pips, TacticalStyle};

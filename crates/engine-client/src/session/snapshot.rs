@@ -449,6 +449,12 @@ mod tests {
                 frame: 2,
                 sequence: 0,
                 kind: CueKind::DamageApplied {
+                    hit: engine_render_proto::fx::Hit {
+                        warhead: None,
+                        previous: 10,
+                        current: 9,
+                        maximum: 10,
+                    },
                     entity: hidden,
                     template: 0,
                     pose: None,
@@ -469,6 +475,12 @@ mod tests {
                 frame: 2,
                 sequence: 2,
                 kind: CueKind::DamageApplied {
+                    hit: engine_render_proto::fx::Hit {
+                        warhead: None,
+                        previous: 10,
+                        current: 9,
+                        maximum: 10,
+                    },
                     entity: formerly_seen,
                     template: 0,
                     pose: None,

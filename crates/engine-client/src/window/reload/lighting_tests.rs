@@ -33,7 +33,7 @@ fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
     visuals
         .update(&frame, &[], &Vec::<Option<i64>>::new())
         .unwrap();
-    let before = visuals.sprites.instances[1].frame.rgba.clone();
+    let before = visuals.sprites.instances[1].frame.rgba().to_vec();
     let changed = format!("{text}\n[Lighting]\nAmbient=.5\n");
     let candidate = reload
         .prepare(
@@ -60,7 +60,7 @@ fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
         .unwrap();
     assert!(candidate.world.is_none());
     let next = candidate.visuals.unwrap();
-    assert_eq!(next.sprites.instances[1].frame.rgba, before);
+    assert_eq!(next.sprites.instances[1].frame.rgba(), before);
 }
 impl ArchiveSource for EmptySource {
     fn read(&self, _: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {

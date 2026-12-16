@@ -23,6 +23,7 @@ struct State {
 #[derive(Clone, Default)]
 pub(super) struct VehicleMotion {
     entries: HashMap<Handle, State>,
+    pub grid: super::reaction::Grid,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -39,8 +40,10 @@ impl VehicleMotion {
         active_aim: Option<u16>,
         shot: Option<(u64, u32)>,
     ) -> Sample {
-        let Some(config) = config.filter(|c| entity.layer == Layer::Ground && c.rock_scale != 0.0)
-        else {
+        let Some(config) = config.filter(|c| {
+            entity.layer == Layer::Ground
+                && (c.rock_scale != 0.0 || c.fire_kick != 0 || c.weight.is_some())
+        }) else {
             return Sample::default();
         };
         // During one frame, old and replacement generations can coexist until finish().
@@ -53,6 +56,17 @@ impl VehicleMotion {
             old.entity.template_id == entity.template_id && can_interpolate(&old.entity, entity)
         });
         let old = old.filter(|old| old.frame == now || old.frame.checked_add(1) == Some(now));
+        let [ix, iy] = config
+            .weight
+            .map_or([0.; 2], |w| self.grid.impulse(entity, w));
+        if config.rock_scale == 0.
+            && config.fire_kick == 0
+            && ix == 0.
+            && iy == 0.
+            && old.is_none_or(|s| s.displayed == [0; 2] && s.previous == [0; 2])
+        {
+            return Sample::default();
+        }
         let same_frame = old.is_some_and(|old| old.frame == now);
         let fired = shot.is_some_and(|shot| old.is_none_or(|old| old.last_shot != Some(shot)));
         let velocity = old.map_or([0.0; 2], |old| {
@@ -76,20 +90,29 @@ impl VehicleMotion {
         let aim = active_aim.unwrap_or(entity.facing);
         let angle = f32::from(aim.wrapping_sub(entity.facing)) * std::f32::consts::TAU / 65536.0;
         let (shot_side, shot_forward) = angle.sin_cos();
-        let kick = if fired { 1024.0 } else { 0.0 };
+        let kick = if fired {
+            f32::from(config.fire_kick)
+        } else {
+            0.0
+        };
         let prior = old.map_or([0.0; 2], |old| old.rock);
         let damping = if same_frame { 1.0 } else { config.rock_damping };
-        let rock = if config.rock_scale == 0.0 {
-            [0.0; 2]
-        } else {
-            [
-                (prior[0] * damping
-                    + (forward * 32768.0 - kick * shot_forward) * config.rock_scale)
-                    .clamp(-MAX_ROCK, MAX_ROCK),
-                (prior[1] * damping + (lateral * 32768.0 - kick * shot_side) * config.rock_scale)
-                    .clamp(-MAX_ROCK, MAX_ROCK),
-            ]
-        };
+
+        // Positive pitch raises model +X. Model +Y points left, so roll
+        // has the opposite sign from a clockwise world bearing. The end
+        // facing the shot rises as the gun travels back along that axis.
+        let rock = [
+            prior[0] * damping
+                + forward * 32768.0 * config.rock_scale
+                + kick * shot_forward
+                + cos * ix
+                + sin * iy,
+            prior[1] * damping + lateral * 32768.0 * config.rock_scale
+                - kick * shot_side
+                - sin * ix
+                + cos * iy,
+        ]
+        .map(|x| x.clamp(-MAX_ROCK, MAX_ROCK));
         let displayed = rock.map(|angle| ((angle / 64.0).round() as i16) * 64);
         let previous = old.map_or(displayed, |old| {
             if same_frame {
@@ -111,7 +134,7 @@ impl VehicleMotion {
             },
         );
         Sample {
-            rock: (config.rock_scale != 0.0).then_some((previous, displayed)),
+            rock: Some((previous, displayed)),
         }
     }
 
@@ -145,7 +168,9 @@ mod tests {
     fn config() -> VehicleMotionConfig {
         VehicleMotionConfig {
             ground_sample_radius: 0,
+            weight: None,
             rock_scale: 1.0,
+            fire_kick: 1024,
             rock_damping: 0.0,
         }
     }
@@ -182,7 +207,7 @@ mod tests {
             .rock
             .unwrap()
             .1;
-        assert!(shot[0] < 0);
+        assert!(shot[0] > 0);
         assert_eq!(
             motion
                 .sample(&unit, 6, Some(config()), None, None)
@@ -198,6 +223,16 @@ mod tests {
         let mut motion = VehicleMotion::default();
         let mut unit = unit();
         motion.sample(&unit, 1, None, Some(16384), Some((1, 0)));
+        let passive = VehicleMotionConfig {
+            rock_scale: 0.,
+            fire_kick: 0,
+            weight: Some(2.),
+            ..config()
+        };
+        assert_eq!(
+            motion.sample(&unit, 1, Some(passive), None, None).rock,
+            None
+        );
         assert_eq!(motion.entries.capacity(), 0);
         motion.sample(&unit, 2, Some(config()), Some(16384), None);
         unit.handle = Handle((1_u64 << 32) | 1);
@@ -205,6 +240,28 @@ mod tests {
         assert_eq!(sample.rock, Some(([0, 0], [0, 0])));
         motion.finish(3);
         assert_eq!(motion.entries.len(), 1);
+    }
+
+    #[test]
+    fn acceleration_never_implies_fire_kick_and_explicit_kick_tracks_the_mount() {
+        let at = |yaw, kick| {
+            let c = VehicleMotionConfig {
+                fire_kick: kick,
+                ..config()
+            };
+            VehicleMotion::default()
+                .sample(&unit(), 1, Some(c), Some(yaw), Some((1, 1)))
+                .rock
+                .unwrap()
+                .1
+        };
+        for yaw in [0, 16384, 32768, 49152] {
+            assert_eq!(at(yaw, 0), [0; 2]);
+        }
+        assert_eq!(at(0, 256), [256, 0]);
+        assert_eq!(at(16384, 256), [0, -256]);
+        assert_eq!(at(32768, 256), [-256, 0]);
+        assert_eq!(at(49152, 256), [0, 256]);
     }
 
     #[test]

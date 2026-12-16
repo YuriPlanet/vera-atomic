@@ -112,3 +112,21 @@ impl StaticGeometry {
         ranges
     }
 }
+
+#[cfg(feature = "window")]
+pub(crate) fn linear_rgba(rgb: [u8; 3]) -> [f32; 4] {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        std::array::from_fn(|v| {
+            let c = v as f32 / 255.;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    });
+    let [r, g, b] = rgb.map(|channel| table[channel as usize]);
+    [r, g, b, 1.]
+}

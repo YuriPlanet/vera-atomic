@@ -30,6 +30,7 @@ fn gpu_animation_opacity_sort_and_depth_are_independent() {
         primary: true,
         pickable: true,
         pick_through: false,
+        band: Default::default(),
         depth_offset: 0.0,
         ignore_fog: false,
         frame: Arc::new(

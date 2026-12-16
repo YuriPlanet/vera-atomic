@@ -8,7 +8,6 @@ use crate::{
     visuals::{
         FrameLayout, VisualConfig, VisualError, VisualKind,
         building_depth::{self, BuildingDepth, DepthShape},
-        config::ShpDepthMode,
         voxel,
     },
 };
@@ -20,7 +19,7 @@ use engine_assets::{
     vpl_file::{MAX_VPL_BYTES, VplFile},
     vxl_file::VxlFile,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) fn read_asset(
     source: &impl ArchiveSource,
@@ -182,6 +181,7 @@ impl VisualAssets {
         let mut out = Self {
             shroud_mask: None,
             fog_mask: None,
+            alpha_masks: BTreeMap::new(),
             asset_profile: config.asset_profile.clone(),
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
@@ -219,6 +219,7 @@ impl VisualAssets {
         let mut spans_left = limits.max_decoded_spans;
         let mut matrices_left = limits.max_hva_matrices;
         let mut material_ids = BTreeMap::new();
+        let mut shapes = BTreeMap::new();
         let mut bad_shp_frames = BTreeMap::new();
         let primary = config
             .defs
@@ -471,7 +472,8 @@ impl VisualAssets {
                         columns_left = columns_left
                             .checked_sub(work.columns)
                             .ok_or_else(|| error(&def.image, "voxel column budget exhausted"))?;
-                        out.vxls.insert(image.clone(), vxl);
+                        out.vxls
+                            .insert(image.clone(), Arc::new(voxel::Model::new(vxl)));
                     }
                     let name = hva.to_ascii_lowercase();
                     if !out.hvas.contains_key(&name) {
@@ -498,7 +500,7 @@ impl VisualAssets {
                         }
                         out.hvas.insert(name.clone(), parsed);
                     }
-                    let vxl = &out.vxls[&image];
+                    let vxl = out.vxls[&image].file();
                     let animation = &out.hvas[&name];
                     if def.shadow && def.shadow_index as usize >= vxl.limbs.len() {
                         return Err(error(&def.image, "ShadowIndex exceeds VXL section count"));
@@ -538,7 +540,7 @@ impl VisualAssets {
                     return Err(error(name, "shadow frame exceeds size budget"));
                 }
             }
-            let building_depth = if let ShpDepthMode::Building(alignment) = def.depth_mode
+            let building_depth = if let Some(alignment) = def.depth_mode.alignment()
                 && alignment.use_shape
             {
                 let profile = if layer.is_some() {
@@ -572,14 +574,20 @@ impl VisualAssets {
             } else {
                 None
             };
+            let hva = match &def.kind {
+                VisualKind::Shp => None,
+                VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
+            };
+            let next = shapes.len() as u32;
+            let shape_id = *shapes.entry((image.clone(), hva.clone())).or_insert(next);
             let material = MaterialKey {
+                shape_id,
                 y_sort: def.y_sort,
+                front_arc: def.front_arc,
                 image,
                 palette: def.palette.to_ascii_lowercase(),
-                hva: match &def.kind {
-                    VisualKind::Shp => None,
-                    VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
-                },
+                palette_style: def.palette_style.clone(),
+                hva,
                 vpl: def.vpl.as_ref().map(|name| name.to_ascii_lowercase()),
                 anchor: def.anchor,
                 depth_mode: def.depth_mode,
@@ -643,13 +651,46 @@ impl VisualAssets {
                     fog.asset_error(is_shroud, error(name, "fog frame exceeds size budget"))
                 );
             }
-            let mask = super::fog::decode(name, &out.shps[&key], limits, &mut pixels_left)
+            let mask = super::fog::decode(name, &out.shps[&key], limits, &mut pixels_left, 0xfe)
                 .map_err(|issue| fog.asset_error(is_shroud, issue))?;
             if is_shroud {
                 out.shroud_mask = Some(mask);
             } else {
                 out.fog_mask = Some(mask);
             }
+        }
+        for def in config.alpha_images.values() {
+            let key = &def.image;
+            if out.alpha_masks.contains_key(key)
+                || (def.optional
+                    && !read_optional_asset(
+                        source,
+                        key,
+                        &mut raw,
+                        &mut source_left,
+                        limits.max_asset_bytes,
+                    )?)
+            {
+                continue;
+            }
+            load_shp(
+                &mut out,
+                source,
+                key,
+                &mut raw,
+                &mut source_left,
+                &mut pixels_left,
+                &mut bad_shp_frames,
+            )?;
+            let shape = &out.shps[key];
+            if bad_shp_frames.contains_key(key) || !shape.frames.len().is_power_of_two() {
+                return Err(error(
+                    key,
+                    "AlphaImage requires 1, 2, 4, …, 256 valid directional frames",
+                ));
+            }
+            let mask = super::fog::decode(key, shape, limits, &mut pixels_left, 127)?;
+            out.alpha_masks.insert(key.clone(), mask);
         }
         let (overlay_count, overlay_bytes) = super::overlay::load(
             &mut out,

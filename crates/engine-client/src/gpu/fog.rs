@@ -4,6 +4,7 @@
 //! Observer-local visibility texture and shared world shading.
 use crate::geometry::FogRender;
 mod edge;
+mod stamps;
 
 pub(super) const GROUND_SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
@@ -17,7 +18,7 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
     o.color = v.color; o.fog_pos = v.fog_pos; return o;
 }
-@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return fog_ground(v.color, v.fog_pos); }
+@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return fog_ground(v.color, v.fog_pos, v.position.xy); }
 "#;
 
 pub(super) const MARKER_SHADER: &str = r#"
@@ -32,19 +33,28 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
     o.color = v.color; o.fog_pos = v.fog_pos; return o;
 }
+fn premul(c:vec4<f32>)->vec4<f32>{return vec4<f32>(c.rgb*c.a,c.a);}
 @fragment fn fs_main(v: Output) -> @location(0) vec4<f32> {
-    if (v.fog_pos.z == 0.0) { return v.color; }
+    if (v.fog_pos.z == 0.0) { return premul(v.color); }
     if (v.fog_pos.z > 1.5) {
-        if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 0u) { discard; }
-        let coverage = fog_weight(v.fog_pos.xy);
-        return vec4<f32>(v.color.rgb * (1.0 - fog_uniform.color_opacity.a * coverage.y), v.color.a * (1.0 - coverage.x));
+        var coverage=vec2<f32>(0.);
+        if (fog_uniform.options.x!=0u){
+            if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 0u) { discard; }
+            coverage=fog_weight(v.fog_pos.xy);
+        }
+        let color=brightness(v.color,v.position.xy,v.fog_pos.xy);
+        let lit=world_light(color.rgb,vec3<f32>(1.0 - fog_uniform.color_opacity.a * coverage.y));
+        let alpha=v.color.a * (1.0-coverage.x);
+        // Emitted light fades without attenuating the destination.
+        return vec4<f32>(lit*alpha,select(alpha,0.0,v.fog_pos.z>2.5));
     }
-    var color = fog_sprite(v.color, v.fog_pos.xy);
+    if(fog_uniform.options.x==0u){return premul(v.color);}
+    var color = fog_sprite(brightness(v.color, v.position.xy, v.fog_pos.xy), v.fog_pos.xy);
     if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 2u) {
         let coverage = fog_weight(v.fog_pos.xy);
         color.a *= clamp(1.0 - 0.5 * (coverage.x + coverage.y), 0.5, 1.0);
     }
-    return color;
+    return premul(color);
 }
 "#;
 
@@ -53,11 +63,23 @@ struct FogUniform {
     bounds: vec4<i32>,
     color_opacity: vec4<f32>,
     options: vec4<u32>,
+    stamp_bounds: vec4<i32>,
 };
 @group(2) @binding(0) var<uniform> fog_uniform: FogUniform;
 @group(2) @binding(1) var fog_texture: texture_2d<u32>;
 @group(2) @binding(2) var shroud_frames: texture_2d_array<u32>;
 @group(2) @binding(3) var fog_frames: texture_2d_array<u32>;
+@group(2) @binding(4) var stamp_pixels: texture_2d<u32>;
+fn brightness(color: vec4<f32>, screen: vec2<f32>, pos: vec2<f32>) -> vec4<f32> {
+    let bounds = fog_uniform.stamp_bounds;
+    if (bounds.z == 0) { return color; }
+    let world = (screen - camera.size.xy * 0.5) / camera.center_zoom.z + camera.center_zoom.xy;
+    let uv = vec2<i32>(floor(world)) - bounds.xy;
+    if (any(uv < vec2<i32>(0)) || any(uv >= bounds.zw)) { return color; }
+    if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(pos))) != 2u) { return color; }
+    let weight = f32(textureLoad(stamp_pixels, uv, 0).r) / 127.0;
+    return vec4<f32>(world_light(color.rgb,vec3<f32>(weight)),color.a);
+}
 fn fog_state(cell: vec2<i32>) -> u32 {
     let at = cell - fog_uniform.bounds.xy;
     if (any(at < vec2<i32>(0)) || any(at >= fog_uniform.bounds.zw)) { return 0u; }
@@ -106,12 +128,25 @@ fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, 
     if (frame == 255u || frame >= textureNumLayers(frames)) { return vec2<f32>(0.0, 0.0); }
     let dims = vec2<f32>(textureDimensions(frames));
     let uv = vec2<f32>((local.x - local.y) * 0.5 + 0.5, (local.x + local.y) * 0.5);
-    let at = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - 1);
-    let byte = textureLoad(frames, at, i32(frame), 0).r;
-    // FE is the transparent marker; fog blend also skips bytes above 127.
-    if (byte == 254u || (threshold == 2u && byte > 127u)) { return vec2<f32>(0.0, 0.0); }
-    if (byte > 127u) { return vec2<f32>(0.0, 1.0); }
-    return vec2<f32>(1.0 - f32(byte) / 127.0, 1.0);
+    let pos = uv * dims - 0.5;
+    let base = vec2<i32>(floor(pos));
+    let fraction = fract(pos);
+    // FE is a missing sample. Interpolate coverage, never byte indices or
+    // the transparent marker. Stay in the selected diamond and array layer.
+    var total = 0.0;
+    var coverage = 0.0;
+    for (var i=0; i<4; i++) {
+        let delta = vec2<i32>(i&1, i>>1);
+        let at = clamp(base + delta, vec2<i32>(0), vec2<i32>(dims)-1);
+        let byte = textureLoad(frames, at, i32(frame), 0).r;
+        if (byte == 254u || (threshold == 2u && byte > 127u)) { continue; }
+        let taps = select(1.0-fraction, fraction, delta == vec2<i32>(1));
+        let weight = taps.x*taps.y;
+        total += weight;
+        coverage += weight * (1.0 - f32(min(byte,127u)) / 127.0);
+    }
+    if (total <= 0.0) {return vec2<f32>(0.0);}
+    return vec2<f32>(clamp(coverage/total,0.0,1.0),1.0);
 }
 fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
     let cell = vec2<i32>(floor(pos));
@@ -134,24 +169,41 @@ fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
         let value = edge_value(shroud_frames, cell, local, 1u);
         if (value.y != 0.0) { result.x = value.x; }
     }
-    if (fog_uniform.options.w != 0u && state == 2u && fog_uniform.options.y != 1u) {
-        let value = edge_value(fog_frames, cell, local, 2u);
-        if (value.y != 0.0) { result.y = value.x; }
+    if (fog_uniform.options.w != 0u && fog_uniform.options.y != 1u) {
+        // The visible diamond carries the entire transition. Interpolating
+        // back toward its visible neighbour from the already fogged side
+        // would draw a second, bright fringe along each diamond edge.
+        if (state == 1u) {
+            result.y = 1.0;
+        } else {
+            let value = edge_value(fog_frames, cell, local, 2u);
+            if (value.y != 0.0) { result.y = value.x; }
+        }
     }
     return result;
 }
-fn fog_ground(color: vec4<f32>, pos: vec2<f32>) -> vec4<f32> {
+fn fog_ground(color_in: vec4<f32>, pos: vec2<f32>, screen: vec2<f32>) -> vec4<f32> {
+    let color = brightness(color_in, screen, pos);
     if (fog_uniform.options.x == 0u) { return color; }
     let coverage = fog_weight(pos);
-    let dimmed = color.rgb * (1.0 - fog_uniform.color_opacity.a * coverage.y);
-    return vec4<f32>(mix(dimmed, fog_uniform.color_opacity.rgb, coverage.x), color.a);
+    if (all(coverage == vec2<f32>(0.0))) { return color; }
+    if (coverage.x >= 1.0) { return vec4<f32>(fog_uniform.color_opacity.rgb, color.a); }
+    // The masks describe screen brightness. A small nonzero mask in
+    // linear RGB used to reveal a much brighter, serrated strip at black.
+    let level = (1.0 - fog_uniform.color_opacity.a * coverage.y) * (1.0 - coverage.x);
+    let base = world_light(color.rgb, vec3<f32>(level));
+    if (coverage.x == 0.0 || all(fog_uniform.color_opacity.rgb == vec3<f32>(0.0))) {
+        return vec4<f32>(base,color.a);
+    }
+    let shade = world_light(fog_uniform.color_opacity.rgb, vec3<f32>(coverage.x));
+    return vec4<f32>(base + shade, color.a);
 }
 fn fog_sprite(color: vec4<f32>, pos: vec2<f32>) -> vec4<f32> {
     if (fog_uniform.options.x == 0u) { return color; }
     let state = fog_state(vec2<i32>(floor(pos)));
     // Snapshots already filter enemies. Authorized own/allied sprites stay visible.
-    let brightness = select(1.0, 1.0 - fog_uniform.color_opacity.a, state == 1u && fog_uniform.options.y != 1u);
-    return vec4<f32>(color.rgb * brightness, color.a);
+    let strength = select(1.0, 1.0 - fog_uniform.color_opacity.a, state == 1u && fog_uniform.options.y != 1u);
+    return vec4<f32>(world_light(color.rgb, vec3<f32>(strength)), color.a);
 }
 "#;
 
@@ -164,6 +216,7 @@ pub(super) struct FogGpu {
     cells: Vec<u8>,
     shroud: edge::EdgeTexture,
     fog: edge::EdgeTexture,
+    stamps: stamps::Stamps,
     srgb: bool,
 }
 
@@ -173,6 +226,7 @@ struct FogUniform {
     bounds: [i32; 4],
     color_opacity: [f32; 4],
     options: [u32; 4],
+    stamp_bounds: [i32; 4],
 }
 
 impl FogGpu {
@@ -220,18 +274,29 @@ impl FogGpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("fog uniform"),
-            size: 48,
+            size: std::mem::size_of::<FogUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let texture = Self::texture(device, [1, 1]);
         let shroud = edge::EdgeTexture::empty(device, queue);
         let fog = edge::EdgeTexture::empty(device, queue);
-        let bind = Self::bind(device, &layout, &uniform, &texture, &shroud, &fog);
+        let stamps = stamps::Stamps::new(device);
+        let bind = Self::bind(device, &layout, &uniform, &texture, &shroud, &fog, &stamps);
         let mut fog = Self {
             layout,
             bind,
@@ -241,9 +306,10 @@ impl FogGpu {
             cells: Vec::new(),
             shroud,
             fog,
+            stamps,
             srgb: format.is_srgb(),
         };
-        fog.update(device, queue, None)
+        fog.update(device, queue, None, &[])
             .expect("default fog texture");
         fog
     }
@@ -270,6 +336,7 @@ impl FogGpu {
         texture: &wgpu::Texture,
         shroud: &edge::EdgeTexture,
         fog: &edge::EdgeTexture,
+        stamps: &stamps::Stamps,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("observer fog"),
@@ -293,6 +360,12 @@ impl FogGpu {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&fog.view()),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(
+                        &stamps.texture.create_view(&Default::default()),
+                    ),
+                },
             ],
         })
     }
@@ -301,6 +374,7 @@ impl FogGpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         fog: Option<&FogRender>,
+        stamps: &[crate::geometry::LightStamp],
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (size, min, cells, color, opacity, mode, enabled) = if let Some(fog) = fog {
             let view = &fog.view;
@@ -346,7 +420,8 @@ impl FogGpu {
             self.size = size;
             self.cells.clear();
         }
-        if size_changed || edge_changed {
+        let stamp_changed = self.stamps.update(device, queue, stamps);
+        if size_changed || edge_changed || stamp_changed {
             self.bind = Self::bind(
                 device,
                 &self.layout,
@@ -354,6 +429,7 @@ impl FogGpu {
                 &self.texture,
                 &self.shroud,
                 &self.fog,
+                &self.stamps,
             );
         }
         if self.cells != cells {
@@ -392,6 +468,7 @@ impl FogGpu {
             }
         };
         let uniform = FogUniform {
+            stamp_bounds: self.stamps.bounds,
             bounds: [min[0], min[1], size[0] as i32, size[1] as i32],
             color_opacity: [
                 to_linear(color[0]),

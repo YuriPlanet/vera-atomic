@@ -42,7 +42,7 @@ fn build_pair(root: &Path, src: &Path) -> [Compilation; 2] {
 }
 
 #[test]
-fn empty_differences_preserve_every_binding_and_750_frames() {
+fn empty_differences_preserve_every_binding_and_match_frame_by_frame() {
     let out = work("empty");
     let [ini, runtime] = build_pair(&out.0, &out.0.join("src"));
     let original = read_pack_rules(&pack()).unwrap();

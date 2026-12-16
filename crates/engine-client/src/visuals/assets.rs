@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
-#[cfg(feature = "window")]
+// The asset-only tests exercise the same animation inputs without a GPU.
+#[cfg(any(feature = "window", test))]
 mod animations;
 mod building;
 mod fog;
 mod frame_cache;
+#[cfg(test)]
+mod inspection;
 mod load;
 mod overlay;
 mod resolve;
@@ -23,7 +26,6 @@ use engine_assets::{
     pal_file::Palette,
     shp_file::{ShpFile, ShpFrame},
     vpl_file::VplFile,
-    vxl_file::VxlFile,
 };
 pub use fog::FogMask;
 use std::{collections::BTreeMap, sync::Arc};
@@ -82,9 +84,13 @@ pub struct VoxelOverrides {
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct MaterialKey {
+    /// Interned VXL/HVA pair, independent of colour, depth and house remap.
+    shape_id: u32,
     y_sort: i32,
+    front_arc: Option<[u8; 2]>,
     image: String,
     palette: String,
+    palette_style: super::config::palette::PaletteStyle,
     hva: Option<String>,
     vpl: Option<String>,
     anchor: [i32; 2],
@@ -95,7 +101,11 @@ struct MaterialKey {
 
 impl MaterialKey {
     fn matches_shape(&self, def: &VisualDef) -> bool {
-        def.anchor == self.anchor && def.depth_mode == self.depth_mode
+        def.anchor == self.anchor
+            && def.depth_mode == self.depth_mode
+            && def.depth_bias == self.depth_bias
+            && def.y_sort == self.y_sort
+            && def.front_arc == self.front_arc
     }
 }
 
@@ -126,9 +136,10 @@ struct FrameKey {
 pub struct VisualAssets {
     shroud_mask: Option<Arc<FogMask>>,
     fog_mask: Option<Arc<FogMask>>,
+    pub(crate) alpha_masks: BTreeMap<String, Arc<FogMask>>,
     asset_profile: Option<super::config::discovery::AssetProfile>,
     shps: BTreeMap<String, ShpFile>,
-    vxls: BTreeMap<String, VxlFile>,
+    vxls: BTreeMap<String, Arc<super::voxel::Model>>,
     hvas: BTreeMap<String, HvaFile>,
     vpls: BTreeMap<String, VplFile>,
     palettes: BTreeMap<String, Palette>,
@@ -150,6 +161,10 @@ pub struct VisualAssets {
 }
 
 impl VisualAssets {
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn frame_cache_usage(&self) -> (usize, usize) {
+        self.cache.usage()
+    }
     pub fn shroud_mask(&self) -> Option<&Arc<FogMask>> {
         self.shroud_mask.as_ref()
     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Shared bounds, validation and packing for map-lifetime terrain artwork.
+mod shore;
 use crate::{HALF_HEIGHT, HALF_WIDTH, project_cell};
 use engine_render_proto::{
     Cell, TerrainPacket,
@@ -50,8 +51,10 @@ pub(crate) fn validate(terrain: &TerrainPacket, art: &TerrainArt) -> Result<(), 
             || tile.offset_x.unsigned_abs() > MAX_ORIGIN
             || tile.offset_y.unsigned_abs() > MAX_ORIGIN
             || bytes != Some(tile.rgba.len())
-            || (!tile.indices.is_empty() && tile.indices.len() != tile.depth.len())
-            || (!tile.indices.is_empty() && art.palette.as_ref().is_none_or(|p| p.len() != 1024))
+            || tile.indices.as_ref().is_some_and(|samples| {
+                samples.pixels.len() != tile.depth.len()
+                    || art.palette.as_ref().is_none_or(|p| p.len() != 1024)
+            })
             || (tile.width as usize).checked_mul(tile.height as usize) != Some(tile.depth.len())
         {
             return Err(TerrainArtError::InvalidImage { index });
@@ -123,12 +126,15 @@ pub(crate) fn pack(art: &TerrainArt) -> Result<Atlas, TerrainArtError> {
     let height = (y + shelf_height).max(1);
     let mut rgba = vec![0; ATLAS_SIDE as usize * height as usize * 4];
     let mut depth = vec![0; ATLAS_SIDE as usize * height as usize];
-    let mut indices = if art.tiles.iter().any(|tile| !tile.indices.is_empty()) {
+    let mut indices = if art.tiles.iter().any(|tile| tile.indices.is_some()) {
         vec![0; ATLAS_SIDE as usize * height as usize]
     } else {
         Vec::new()
     };
+    let water = shore::water_colors(art);
+    let mut coded = Vec::new();
     for (tile, &[x, y]) in art.tiles.iter().zip(&origins) {
+        shore::encode(tile, &water, &mut coded);
         let row_bytes = tile.width as usize * 4;
         for row in 0..tile.height as usize {
             let source = row * row_bytes;
@@ -138,10 +144,10 @@ pub(crate) fn pack(art: &TerrainArt) -> Result<Atlas, TerrainArtError> {
             let depth_dest = (y as usize + row) * ATLAS_SIDE as usize + x as usize;
             depth[depth_dest..depth_dest + tile.width as usize]
                 .copy_from_slice(&tile.depth[depth_source..depth_source + tile.width as usize]);
-            if !tile.indices.is_empty() {
-                for col in 0..tile.width as usize {
-                    indices[depth_dest + col] = u16::from(tile.indices[depth_source + col]) + 1;
-                }
+            if !coded.is_empty() {
+                let n = tile.width as usize;
+                indices[depth_dest..depth_dest + n]
+                    .copy_from_slice(&coded[depth_source..depth_source + n]);
             }
         }
     }
@@ -165,7 +171,7 @@ mod tests {
         // Packing rejects before copying; actual image-size validation is separate.
         let tiles = (0..50)
             .map(|_| TileImage {
-                indices: Vec::new(),
+                indices: None,
                 ramp: None,
                 width: 512,
                 height: 512,

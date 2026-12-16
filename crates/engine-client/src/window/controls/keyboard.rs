@@ -310,6 +310,26 @@ impl super::super::App {
         if !command_key_allowed(code, self.control, self.shift, self.alt) {
             return;
         }
+        if let WindowKey::Action(action) = code
+            && let Some(role) = action.tool()
+        {
+            if !self.canvas_cast.active() {
+                self.tactical_mode = self
+                    .sidebar
+                    .as_ref()
+                    .filter(|s| {
+                        self.tactical_mode != Some(role)
+                            && s.has_tool_target(&self.session.host, &self.frame, role)
+                    })
+                    .map(|_| role);
+                if self.tactical_mode.is_some() {
+                    self.patrol = None;
+                    self.target_mode = None;
+                    self.world_pressed = None;
+                }
+            }
+            return;
+        }
         match code {
             WindowKey::Action(
                 action @ (Action::NextUnit
@@ -326,6 +346,7 @@ impl super::super::App {
                 }
             }
             WindowKey::Action(Action::AttackMove) => {
+                self.tactical_mode = None;
                 self.target_mode = Some(TargetMode::AttackMove)
             }
             WindowKey::Action(Action::FormationLock) => self.toggle_formation_lock(),
@@ -401,20 +422,7 @@ impl super::super::App {
             WindowKey::Action(Action::Deploy) => {
                 self.tactical_selected(crate::sidebar::TacticalAbility::Deploy)
             }
-            WindowKey::Action(Action::Repair) | WindowKey::Action(Action::Sell) => {
-                let role = if code == WindowKey::Action(Action::Repair) {
-                    crate::sidebar::TacticalAbility::Repair
-                } else {
-                    crate::sidebar::TacticalAbility::Sell
-                };
-                if self.sidebar.as_ref().is_some_and(|sidebar| {
-                    !self.canvas_cast.active()
-                        && sidebar.preview.is_none()
-                        && sidebar.has_tactical_ability(role)
-                }) {
-                    self.tactical_mode = (self.tactical_mode != Some(role)).then_some(role);
-                }
-            }
+
             WindowKey::Action(Action::Structure)
             | WindowKey::Action(Action::Defense)
             | WindowKey::Action(Action::Infantry)
@@ -456,6 +464,7 @@ impl super::super::App {
                 self.patrol = None;
             }
             WindowKey::Action(Action::Route) => {
+                self.tactical_mode = None;
                 self.target_mode = None;
                 if self.patrol.is_some() {
                     self.finish_patrol(false);

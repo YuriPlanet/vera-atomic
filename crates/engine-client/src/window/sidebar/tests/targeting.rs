@@ -101,7 +101,10 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
     let enemy = ids[2];
     assert!(sidebar.mounts_tactical_ability(&host, owned, TacticalAbility::Deploy));
     assert!(!sidebar.mounts_tactical_ability(&host, enemy, TacticalAbility::Deploy));
-    assert!(!sidebar.mounts_tactical_ability(&host, owned, TacticalAbility::Sell));
+    assert!(!sidebar.mounts_tactical_ability(&host, owned, TacticalAbility::pick("Sell").unwrap()));
+    let before = host.snapshot_for(LOCAL_HOUSE, None);
+    assert!(!sidebar.has_tool_target(&host, &before, TacticalAbility::pick("Sell").unwrap()));
+    assert!(!sidebar.has_tool_target(&host, &before, TacticalAbility::pick("Repair").unwrap()));
     assert!(
         sidebar
             .tactical_ability(&host, enemy, TacticalAbility::Deploy)
@@ -109,12 +112,12 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
     );
     assert!(
         sidebar
-            .tactical_ability(&host, owned, TacticalAbility::Repair)
+            .tactical_ability(&host, owned, TacticalAbility::pick("Repair").unwrap())
             .is_none()
     );
     assert!(
         sidebar
-            .tactical_ability(&host, owned, TacticalAbility::Sell)
+            .tactical_ability(&host, owned, TacticalAbility::pick("Sell").unwrap())
             .is_none()
     );
     assert!(
@@ -138,11 +141,26 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
         .find(|&id| host.sim().template(id) == host.symbols().template("Outpost"))
         .unwrap();
     assert!(
-        matches!(sidebar.tactical_ability(&host, outpost, TacticalAbility::Sell), Some(Command::RequestAbility { caster, .. }) if caster == outpost)
+        matches!(sidebar.tactical_ability(&host, outpost, TacticalAbility::pick("Sell").unwrap()), Some(Command::RequestAbility { caster, .. }) if caster == outpost)
     );
     assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
     assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
     assert!(!sidebar.select_tactical_tab(TacticalTab::Defense));
+    let deployed = host.snapshot_for(LOCAL_HOUSE, None);
+    assert!(sidebar.has_tool_target(&host, &deployed, TacticalAbility::pick("Sell").unwrap()));
+    let sell = sidebar
+        .tactical_ability(&host, outpost, TacticalAbility::pick("Sell").unwrap())
+        .unwrap();
+    host.step(&[sell]).unwrap();
+    assert!(!sidebar.has_tool_target(
+        &host,
+        &host.snapshot_for(LOCAL_HOUSE, None),
+        TacticalAbility::pick("Sell").unwrap()
+    ));
+    assert!(
+        !sidebar.has_tool_target(&host, &deployed, TacticalAbility::pick("Sell").unwrap()),
+        "stale handle cannot keep a tool armed"
+    );
 }
 
 #[test]

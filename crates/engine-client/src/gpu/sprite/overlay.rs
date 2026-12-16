@@ -35,7 +35,7 @@ impl Sprites {
             .overlay_cache
             .entries
             .values()
-            .map(|material| material.frame.rgba.len() + material.frame.depth.len() * 4)
+            .map(|material| material.frame.texture_bytes())
             .sum();
         // Protect and resolve each contiguous material once, even for large selections.
         let runs = geometry.commands.iter().filter_map(|draw| match draw {
