@@ -200,6 +200,14 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 - Windows 和 Linux 的 `standard`、`full` 规模流及发布留待后续授权。局部并发测试和 GPU 压力数据不能替代远端仿真规模测试。
 - `XMP20T6` 预置落位失败归 M9。毒云伤害、探照灯与扩展投影等范围见[路线图](../roadmap.md#m10-12)。独立展示片段不作为特殊玩法已开放的证据。
 
+<a id="m8-airfield-depth"></a>
+
+## M8 复验 · 空指部四机同停
+
+- 只读核对 VERA `2b49b6823` 的 `src/sim/world/display_registry.rs`、`src/app/presentation/instances/{units,foot_depth}.rs` 和 `src/render/{native_z,building_zshape}.rs`。固定翼接地在地面层，离地进入高空层。矿车的停靠修正不适用于飞机。词典与 YR 1.001 的 `rulesmd.ini`、`artmd.ini` 确认美国空指部共用 `GAAIRC` 美术，`DockingOffset` 决定机位，`ZShapePointMove` 只调整深度图原点。
+- [实战包](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)为两座空指部补齐 `ZShapePointMove=60,30`。只改这一项，原测试中 0 号位从 188 提高到 307 像素。温带素材按两种机场、完好与半血、两种机型、四个机位和 32 个朝向检查，机场写入深度最多领先机身 10 行。两种战机以 `DepthBias=11` 留一行余量。这是 Atomic 的机身深度校准值，作用于机型全部姿态。坐标、投影、影子、天空分层和通用建筑公式保持不变。
+- [四机坪离屏测试](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_world/pads.rs)在《The Alamo》的地形上构造四机停放画面。保留同一组飞机和地形，仅移除机场作为参照，逐像素验证机身颜色和拾取。完好 `GAAIRC` 四个机位分别保留 532、666、581、803 个像素，半血 `AMRADR` 对调机型并取第 28 个朝向（从 0 计）后分别保留 751、587、809、595 个像素。两组均与参照完全一致，0 号位都达到同机型 2 号位的 90% 以上。机翼互相遮挡仍会造成机位间数量不同。六战区验证配置，真人起降复测待验。
+
 <a id="m8-vxl-gpu"></a>
 
 ## M8 复验 · 动态 VXL 与阴影缓存

@@ -174,8 +174,19 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             (style.names.len(), style.line_ticks, style.limit),
             (SKIRMISH_UNITS_AND_BUILDINGS.len() - 2, 25, 6)
         );
+        for name in ["GAAIRC", "AMRADR"] {
+            let id = compiled.symbols.template(name).unwrap();
+            let crate::visuals::config::ShpDepthMode::Building(shape) =
+                config.definition(id.0).unwrap().depth_mode
+            else {
+                panic!("{theater} {name} has no building depth");
+            };
+            assert_eq!(shape.point_move, [60, 30], "{theater} {name}");
+        }
         for name in ["ORCA", "BEAG"] {
             let id = compiled.symbols.template(name).unwrap();
+            let visual = config.definition(id.0).unwrap();
+            assert_eq!(visual.air_bands, Some([0, 0]), "{theater} {name}");
             let p = &config.insignia.pips[&id.0];
             assert_eq!((p.empty, p.slots), (None, 1));
         }
