@@ -134,6 +134,9 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     if mounted && v.opacity > 0. {
                         let f = &v.frame;
                         assert!(!f.writes_depth());
+                        if name == "YAGGUN" && l.name == "Turret" && matches!(direction, 12 | 28) {
+                            check_housing_axis(f, theater, direction);
+                        }
                         for (j, &z) in f.depth().iter().enumerate() {
                             if !z.is_finite() {
                                 continue;
@@ -195,4 +198,25 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             );
         }
     }
+}
+
+// In profile the crown is the first solid span above the two rotating
+// sections. Ignore single-pixel tips and measure against the fixed SHP pivot.
+fn check_housing_axis(f: &crate::sprite::SpriteFrame, theater: &str, direction: u32) {
+    let (left, right) = f
+        .depth()
+        .chunks_exact(f.width as usize)
+        .find_map(|row| {
+            let left = row
+                .windows(4)
+                .position(|p| p.iter().all(|z| z.is_finite()))?;
+            let width = row[left..].iter().take_while(|z| z.is_finite()).count();
+            Some((left as i32, (left + width) as i32))
+        })
+        .expect("missing housing");
+    let twice_center = 2 * f.offset_x + left + right;
+    assert!(
+        twice_center.abs() <= 4,
+        "{theater} YAGGUN facing {direction}: crown center {twice_center}/2 px"
+    );
 }

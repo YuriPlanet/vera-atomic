@@ -222,6 +222,7 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 - 对照 `src/render/locomotor_visual.rs`、`src/app/presentation/instances/{shp,units}.rs` 的建筑绘制点和部件顺序。VXL 锚点取 `(-TurretAnimX,15-TurretAnimY)`，巨炮两件共用 `-3,-13`，炮管按 `FrontArc=28,12` 切换前后。底座自带的 SHP 影帧原先可能晚于炮塔绘制，在迎面斜向出现暗线。建筑配对影帧改入已有地面投影批次，保留地形深度与迷雾过滤。
 - [实战包离屏回归](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/mounts.rs)在《The Alamo》地形上构造 32 个朝向，检查部件顺序，并每隔四个朝向切换一次底座阴影。首个朝向在 824×360、2 倍缩放下，修复前 11,404 个不透明部件采样中 56 个被压暗，修复后为 0，地面仍有阴影。这里验证的是图层合成，未验收矿场炮塔与个别烟囱之间的局部遮挡。
 - `retail_building_mounts_gallery` 同步改变六栋建筑的炮塔朝向，地基不转。设置 `VERA_TEST_ARTIFACT_DIR` 后从同一次离屏绘制保存 32 张全景和六组分图，检查相邻朝向有可见变化。预览统一每朝向 100 毫秒，仅用于检查遮挡和锚点，不测实战转速。六战区素材加载、建筑与坡面遮挡、GPU 与拾取、机场四槽及回放校验通过。
+- 盖特机炮的独立俯仰。YR 1.001 的 `YAGGUN` 没有覆盖 `FireAngle`，`TurretAnimX/Y=0/15` 与建筑抬升相抵。VERA 的 `src/render/unit_atlas_tests.rs` 将整个模型归入 C0，`src/rules/object_type/reader.rs`、`src/sim/world/lifecycle/reveal.rs` 与 `src/sim/game_entity.rs` 给出初始水平姿态和缺省目标仰角 8/256 圈。`src/app/presentation/instances/shp.rs` 经 `src/render/vxl_raster.rs` 将俯仰作用于整个 C0。实战包在 `YAGGUN` 附着层用 `BarrelPitch=2048` 表达稳定姿态（上仰 11.25°），未模拟落位时从水平转至目标角的短暂过渡。保留两帧 HVA、原锚点与深度，未改共享预设。六组同场离屏图中仅此建筑 32 个朝向发生变化，其余 160 张 PNG 逐字节相同。
 - 范围限于已绑定图层。`src/sim/building_art_storage.rs` 根据实际库存选矿厂灯组，不把另外三组灯同时挂上。维修厂服务阶段动画、无可用素材的 `GAGAP_A` 未当作常驻层补入。
 
 <a id="m8-vxl-gpu"></a>
