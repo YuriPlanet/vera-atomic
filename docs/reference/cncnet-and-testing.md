@@ -56,6 +56,27 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 
 [M6-4 导出示例](../manual/07-presets-cookbook.md#yr-core)说明如何分别从完整明文和单独的宿主目录生成同一运行包。分发时把生成的 `skirmish.vrules` 命名为 `runtime.vrules`，与 `skirmish.ini` 和原生表现文件同放。保留明文调试时请移走该分发文件，避免优先读取旧运行包。
 
+<a id="map-conversion"></a>
+
+### 地图转换与排错
+
+`sync-cncnet.ps1` 同步安装 `vera-client`、`vera-yr` 和 `atomic-pack`。旧地图仍在 CnCNet 中正常选择。窗口与无头端捕获同一份地图内容，首次开局将字节通过标准输入交给同目录的转换器，工具通过标准输出返回原生场景。无头调试需先同时构建两个程序。
+
+```powershell
+cargo build --locked -p engine-client --no-default-features --features app --bin vera-yr --bin vera-headless
+$pack = 'crates/engine-client/scenarios/skirmish-pack'
+$maps = 'target/maps'
+# 单图或目录。目录只读取当前层的 .map、.mpr 和 .yrm
+./target/debug/vera-yr map --input '<地图或目录>' --assets $env:VERA_ASSET_ROOT --pack $pack --output $maps
+# 检查本机档案，保留逐图报告，任意失败时返回非零
+./target/debug/vera-yr map --official --assets $env:VERA_ASSET_ROOT --pack $pack --output target/map-audit
+```
+
+- 普通转换输出 `<原文件名>.vascene`、逐图 `.report.json` 和批次 `index.json`。`--official` 只普查，另存 `terrain.json` 与 `overlay.json`。带包时使用默认单人房间预检，实际开局重新绑定房间。详细报告包含地图对象，不要提交原图或本地报告。
+- 独立调试可将 `.vascene` 与测试用 `spawn.ini` 同放，并在 `Scenario` 指向该文件。使用相同的映射和已安装素材，无需旧地图和转换工具。原生场景含地块、表面、对象、起点和表现引用。仅 `map.vamap` 不能替代完整场景。
+- 旧图缓存目录可由 `VERA_MAP_CACHE` 指定。缺省使用本机应用缓存的 `VERA-Atomic/maps`。按输入字节、转换器二进制及 `skirmish.ini` 摘要定位，再核对实际读取的档案内容和可选文件缺失状态。校验和错误、依赖改变或缺项出现时重转，装配成功才发布。转换器缺失或失败时直接报告。应用不会修改选中的地图、零售文件或房间配置。
+- `presets.vrules` 挂载在宿主 `rules/rules.ini` 前，独立宿主可直接提供 `rules.ini`。`runtime.vrules` 是最终规则，不能再叠加地图内的 Atomic 规则。三条入口共用同一份地图与公开名称。来历不明的旧规则和脚本不会当作 Atomic 规则运行。详见[普查结果与拒绝原因](m9-plan.md#m9-1)。
+
 ### 无头查验命令
 
 ```powershell

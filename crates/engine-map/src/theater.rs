@@ -29,6 +29,12 @@ pub struct Theater {
     extension: String,
     legacy: Vec<(i32, i32)>,
 }
+fn valid_prefix(prefix: &str) -> bool {
+    prefix.len() <= 63
+        && prefix
+            .bytes()
+            .all(|b| (b.is_ascii_graphic() || b == b' ') && !matches!(b, b'/' | b'\\' | b':'))
+}
 impl Theater {
     /// Parse numbered TileSet sections and their legacy index translation.
     pub fn from_ini(source: &str, bytes: &[u8], extension: &str) -> Result<Self, MapError> {
@@ -122,11 +128,7 @@ impl Theater {
             }
             sets.push(tiles.len()..tiles.len() + count);
             let prefix = value(sections, &section, "filename").unwrap_or("");
-            if prefix.len() > 63
-                || !prefix.bytes().all(|b| {
-                    (b.is_ascii_graphic() || b == b' ') && !matches!(b, b'/' | b'\\' | b':')
-                })
-            {
+            if !valid_prefix(prefix) {
                 return Err(MapError::new(
                     source,
                     &section,
@@ -178,6 +180,39 @@ impl Theater {
         }
         Ok(translated)
     }
+    /// A converted scene needs only the material names of referenced tiles.
+    pub fn material_key(&self, tile: usize) -> Option<(&str, usize)> {
+        self.tiles
+            .get(tile)?
+            .as_ref()
+            .map(|(s, i)| (s.as_ref(), *i))
+    }
+    pub fn from_materials(
+        extension: &str,
+        materials: std::collections::BTreeMap<u16, (String, u16)>,
+    ) -> Result<Self, MapError> {
+        Self::validate_extension("materials", extension)?;
+        let mut tiles = vec![];
+        for (id, (prefix, n)) in materials {
+            if n == 0 || id == u16::MAX || prefix.is_empty() || !valid_prefix(&prefix) {
+                return Err(MapError::new(
+                    "map",
+                    "materials",
+                    None,
+                    "invalid tile reference",
+                ));
+            }
+            tiles.resize(usize::from(id) + 1, None);
+            tiles[usize::from(id)] = Some((Arc::from(prefix), usize::from(n)));
+        }
+        Ok(Self {
+            tiles,
+            extension: extension.into(),
+            legacy: vec![],
+            families: vec![],
+            sets: vec![],
+        })
+    }
     pub fn filename(&self, tile: usize) -> Option<String> {
         self.tiles
             .get(tile)?
@@ -191,7 +226,7 @@ impl Theater {
             .unwrap_or(TileFamily::Other)
     }
     /// The already-validated current tile range for a numbered TileSet.
-    pub(crate) fn tile_set(&self, ordinal: usize) -> Option<std::ops::Range<usize>> {
+    pub fn tile_set(&self, ordinal: usize) -> Option<std::ops::Range<usize>> {
         self.sets.get(ordinal).cloned()
     }
     /// The validated theater suffix shared by TMP filenames and ISO palettes.

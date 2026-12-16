@@ -76,7 +76,7 @@ fn classified_material(family: TileFamily, raw: u8) -> Option<u8> {
 }
 // Native reserved overlay identities from VERA20K src/rules/overlay_types.rs
 // `is_bridge_overlay_index`, commit 2b49b6823e1c627791533f2c183bc63c14ee5458.
-fn wall_or_bridge(id: u8) -> bool {
+pub fn is_bridge_overlay(id: u8) -> bool {
     matches!(id,24|25|237|238|74..=101|122..=125|205..=236)
 }
 
@@ -238,7 +238,7 @@ pub fn project_map_with_options(
     sources: &impl ArchiveSource,
     options: &ProjectionOptions,
 ) -> Result<LoadedMap, MapError> {
-    project_map_inner(entry_name, bytes, sources, options, false)
+    project_for_conversion(entry_name, bytes, sources, options, false, |_, _, _| Ok(()))
 }
 
 /// Project a scenario whose sparse authored cells overlay clear playable ground.
@@ -249,15 +249,18 @@ pub fn project_scenario_map(
     sources: &impl ArchiveSource,
     options: &ProjectionOptions,
 ) -> Result<LoadedMap, MapError> {
-    project_map_inner(entry_name, bytes, sources, options, true)
+    project_for_conversion(entry_name, bytes, sources, options, true, |_, _, _| Ok(()))
 }
 
-fn project_map_inner(
+/// Allow an offline compiler to normalize authored records against the resolved
+/// theater before sparse fill. No room state or gameplay IDs participate.
+pub fn project_for_conversion(
     entry_name: &str,
     bytes: &[u8],
     sources: &impl ArchiveSource,
     options: &ProjectionOptions,
     fill: bool,
+    prepare: impl FnOnce(&mut NativeMap, &Theater, &[u8]) -> Result<(), MapError>,
 ) -> Result<LoadedMap, MapError> {
     let map_ini = native::ini(bytes, entry_name)?;
     let mut parsed = native::parse_native_sections(entry_name, &map_ini)?;
@@ -295,6 +298,7 @@ fn project_map_inner(
     };
     let theater_sections = native::ini(&theater_bytes, &ini_name)?;
     let theater = Theater::from_sections(&ini_name, &theater_sections, ext)?;
+    prepare(&mut parsed, &theater, &theater_bytes)?;
     let clear: usize = native::value(&theater_sections, "general", "cleartile")
         .unwrap_or("0")
         .parse()
@@ -369,7 +373,7 @@ fn project(
         let uses_overlay = enabled(native::value(rules, typ, "nousetilelandtype"), true)
             || matches!(overlay_land.as_str(), "wall" | "railroad");
         if uses_overlay
-            && !wall_or_bridge(id as u8)
+            && !is_bridge_overlay(id as u8)
             && !enabled(native::value(rules, typ, "wall"), false)
             && !enabled(native::value(rules, typ, "isarock"), false)
             && !enabled(native::value(rules, typ, "tiberium"), false)
@@ -377,7 +381,7 @@ fn project(
         {
             overlay_materials[id] = overlay_material(&overlay_land);
         }
-        overlay_blocked[id] = wall_or_bridge(id as u8)
+        overlay_blocked[id] = is_bridge_overlay(id as u8)
             || enabled(native::value(rules, typ, "wall"), false)
             || enabled(native::value(rules, typ, "isarock"), false)
             || (uses_overlay
@@ -391,6 +395,7 @@ fn project(
     let mut translated_tiles = BTreeMap::new();
     let mut cells = BTreeMap::new();
     let mut structure_only = Vec::new();
+    let mut fixtures = Vec::new();
     let bounds = playfield(&parsed.header, name)?;
     let dynamic_walls: BTreeSet<_> = options
         .dynamic_walls
@@ -454,6 +459,9 @@ fn project(
                 }) || h.ramp_type > 20
             }
         };
+        let valid_substrate =
+            subheader.is_some_and(|h| h.ramp_type <= 20 && land(h.terrain_type).is_some());
+        let mut anchor = false;
         if let Some(entries) = terrain.get(&cell.coord) {
             for &name in entries {
                 let entity_selected =
@@ -465,6 +473,7 @@ fn project(
                         entity_selected,
                     });
                 }
+                anchor = entity_selected && valid_substrate && entries.len() == 1;
                 blocked |= !entity_selected;
             }
         }
@@ -509,13 +518,30 @@ fn project(
                         entity_selected,
                     });
                 }
-                blocked |= overlay_blocked[usize::from(overlay)] && entity_selected.is_none();
+                let obstacle = overlay_blocked[usize::from(overlay)] && entity_selected.is_none();
+                // A non-targetable rock is part of the substrate, not a second
+                // lease. Preserve its blockage after the placed object is removed.
+                if anchor
+                    && obstacle
+                    && !typ.is_some_and(|ty| enabled(native::value(rules, ty, "isarock"), false))
+                {
+                    return Err(MapError::new(
+                        name,
+                        "Terrain",
+                        Some(cell.coord),
+                        "static overlay conflicts with fixture",
+                    ));
+                }
+                blocked |= obstacle;
                 if entity_selected != Some(OverlayEntityKind::Crate)
                     && let Some(material) = overlay_materials[usize::from(overlay)]
                 {
                     land_type = material;
                 }
             }
+        }
+        if anchor && blocked {
+            fixtures.push(cell.coord);
         }
         if options.retain_outside_playable && outside_structures.contains(&cell.coord) {
             if !blocked {
@@ -605,7 +631,8 @@ fn project(
                     .map(|(coord, cell, _)| (coord, cell))
                     .collect(),
             )?
-        },
+        }
+        .with_fixture_anchors(&fixtures)?,
         header: parsed.header,
         visuals: TerrainVisuals {
             theater,

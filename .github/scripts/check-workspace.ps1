@@ -16,7 +16,7 @@ $optionalNormal = @{
     'engine-map' = @('engine-assets')
 }
 $clientFeatures = @{
-    app = @('ab_glyph', 'engine-assets', 'engine-map', 'engine-net', 'engine-schema', 'engine-sim', 'serde_json')
+    app = @('ab_glyph', 'engine-assets', 'engine-map', 'engine-net', 'engine-schema', 'engine-sim', 'serde_json', 'serde', 'sha2')
     window = @('bytemuck', 'cpal', 'png', 'pollster', 'wgpu', 'winit')
 }
 $clientFeatureDependencies = $clientFeatures.app + $clientFeatures.window
@@ -24,7 +24,7 @@ $development = @{}
 $registryVersions = @{
     'engine-schema' = @{ 'sha2' = '^0.10' }
     'engine-assets' = @{ 'num-bigint' = '^0.4'; 'thiserror' = '^2' }
-    'engine-client' = @{ 'ab_glyph' = '^0.2'; 'wgpu' = '^30'; 'winit' = '^0.30'; 'pollster' = '^0.4'; 'bytemuck' = '^1'; 'cpal' = '^0.17'; 'png' = '^0.18'; 'serde_json' = '^1' }
+    'engine-client' = @{ 'ab_glyph' = '^0.2'; 'wgpu' = '^30'; 'winit' = '^0.30'; 'pollster' = '^0.4'; 'bytemuck' = '^1'; 'cpal' = '^0.17'; 'png' = '^0.18'; 'serde_json' = '^1'; 'serde' = '^1'; 'sha2' = '^0.10' }
 }
 $members = @($metadata.packages | Where-Object { $_.id -in $metadata.workspace_members })
 $actualNames = @($members.name | Sort-Object)
@@ -47,7 +47,7 @@ foreach ($package in $members) {
         $registry = $registryVersions[$package.name]
         if ($null -eq $registry) { $registry = @{} }
         if ($dependency.name -in $registry.Keys) {
-            $expectedFeatures = if ($dependency.name -eq 'bytemuck') { 'derive' } else { '' }
+            $expectedFeatures = if ($dependency.name -in 'bytemuck', 'serde') { 'derive' } else { '' }
             if ($null -ne $dependency.kind -or $dependency.path -or
                 $dependency.source -ne 'registry+https://github.com/rust-lang/crates.io-index' -or
                 $dependency.req -ne $registry[$dependency.name] -or

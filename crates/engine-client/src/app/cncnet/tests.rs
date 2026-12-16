@@ -18,7 +18,7 @@ fn asset_root_is_explicit_and_defaults_to_launch_directory() {
 fn session_reads_launch_from_client_and_assets_from_configured_root() {
     let launch = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cncnet-l1");
     let missing = launch.join("missing-asset-root");
-    let error = match load_session_with_asset_root(&launch, Some(missing.into_os_string())) {
+    let error = match load_session_with_asset_root(&launch, Some(missing.into_os_string()), None) {
         Ok(_) => panic!("missing asset root was accepted"),
         Err(error) => error,
     };
@@ -26,7 +26,7 @@ fn session_reads_launch_from_client_and_assets_from_configured_root() {
         error.to_string().starts_with("asset directory [source]"),
         "{error}"
     );
-    let error = match load_session_with_asset_root(&launch, None) {
+    let error = match load_session_with_asset_root(&launch, None, None) {
         Ok(_) => panic!("fixture has no retail archives"),
         Err(error) => error,
     };

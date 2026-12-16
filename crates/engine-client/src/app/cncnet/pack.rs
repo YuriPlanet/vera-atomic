@@ -9,13 +9,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Side {
     pub base: Vec<String>,
     pub base_spacing: u32,
     pub units: Vec<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Pack {
     pub money: String,
     aliases: BTreeMap<u32, u32>,
@@ -102,6 +103,67 @@ impl Pack {
     }
 
     pub(crate) fn read(dir: &Path, map_layer: &str, neutral: u32) -> io::Result<Self> {
+        let Manifest {
+            money,
+            aliases,
+            sides,
+            retail,
+        } = Manifest::read(dir, neutral)?;
+        let runtime = dir.join("runtime.vrules");
+        let compiled = if runtime.is_file() {
+            if !map_layer.trim().is_empty() {
+                return Err(io::Error::other(
+                    "runtime.vrules is final; compile the Atomic map layer with source rules",
+                ));
+            }
+            let bytes =
+                super::bounded_read(&runtime, engine_schema::vrules::MAX_VRULES_BYTES as u64)?;
+            engine_schema::vrules::read_runtime_rules(&bytes)
+                .map_err(|e| io::Error::other(e.to_string()))?
+        } else {
+            let preset = dir.join("presets.vrules");
+            let paths: Vec<_> = preset.is_file().then_some(preset).into_iter().collect();
+            let presets = crate::app::session::RuleLayerFile::read_presets(&paths)?;
+            let host = dir.join("rules");
+            let base = if !presets.is_empty() && host.join("rules.ini").is_file() {
+                &host
+            } else {
+                dir
+            };
+            compile_rules(base, map_layer, &presets)?
+        };
+        Ok(Self {
+            money,
+            aliases,
+            sides,
+            retail,
+            compiled,
+        })
+    }
+    /// Resolve once, before start assets, simulation and presentation read the house.
+    pub(crate) fn assign_sides(&self, config: &mut super::MatchConfig) {
+        for player in &mut config.players {
+            if let Some(&side) = self.aliases.get(&player.side) {
+                player.side = side;
+            }
+        }
+    }
+    pub(crate) fn side(&self, side: u32) -> io::Result<&Side> {
+        self.sides
+            .get(&side.to_string())
+            .or_else(|| self.sides.get("Default"))
+            .ok_or_else(|| io::Error::other(format!("missing Side:{side} and Side:Default")))
+    }
+}
+
+pub(crate) struct Manifest {
+    money: String,
+    aliases: BTreeMap<u32, u32>,
+    sides: BTreeMap<String, Side>,
+    pub(crate) retail: Option<RetailConfig>,
+}
+impl Manifest {
+    pub(crate) fn read(dir: &Path, neutral: u32) -> io::Result<Self> {
         let path = dir.join("skirmish.ini");
         let text = crate::ini::read(&path, 4 * 1024 * 1024)?;
         let source = path.to_string_lossy();
@@ -228,35 +290,11 @@ impl Pack {
                 )));
             }
         }
-        let runtime = dir.join("runtime.vrules");
-        let compiled = if runtime.is_file() {
-            let bytes =
-                super::bounded_read(&runtime, engine_schema::vrules::MAX_VRULES_BYTES as u64)?;
-            engine_schema::vrules::read_runtime_rules(&bytes)
-                .map_err(|e| io::Error::other(e.to_string()))?
-        } else {
-            compile_rules(dir, map_layer, &[])?
-        };
         Ok(Self {
             money: money.ok_or_else(|| io::Error::other("missing [Skirmish] MoneyCounter"))?,
             sides,
             aliases,
             retail,
-            compiled,
         })
-    }
-    /// Resolve once, before start assets, simulation and presentation read the house.
-    pub(crate) fn assign_sides(&self, config: &mut super::MatchConfig) {
-        for player in &mut config.players {
-            if let Some(&side) = self.aliases.get(&player.side) {
-                player.side = side;
-            }
-        }
-    }
-    pub(crate) fn side(&self, side: u32) -> io::Result<&Side> {
-        self.sides
-            .get(&side.to_string())
-            .or_else(|| self.sides.get("Default"))
-            .ok_or_else(|| io::Error::other(format!("missing Side:{side} and Side:Default")))
     }
 }

@@ -494,3 +494,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod map_tests;

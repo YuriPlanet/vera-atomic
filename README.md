@@ -10,7 +10,7 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 **本地进展** · [M8 本地自动化验收](docs/reference/m8-acceptance.md#m8-f)通过。十国可开局，[125 个原版登记项](docs/reference/m8-access.csv)中 78 项基础可用、6 项提供前置、41 项仅预览。三阵营经济、[战斗时序](docs/reference/m8-acceptance.md#m8-d)、[世界画面](docs/reference/m8-acceptance.md#m8-e)与[建筑操作](docs/reference/m8-acceptance.md#m8-e23-tools)已接入。动态车体、部件和阴影支持 [GPU 绘制与缓存](docs/reference/m8-acceptance.md#m8-vxl-gpu)。真人复测和远端规模测试待验。
 
-**下一阶段** · [M9 完整规划](docs/reference/m9-plan.md)涵盖选图时自动转换旧地图、六战区与自定义素材同图混排、地图生态、桥梁断修、隧道通行、分层寻路和盟苏基础海军。上述能力尚待实施。
+**地图转换** · [M9-1](docs/reference/m9-plan.md#m9-1) 已接入选图后的自动转换和本地缓存。[逐图普查](docs/reference/m9-map-audit.csv)中 270 条记录有 265 条通过单人开局装配，5 条因占格、地表或起点问题被拒绝。[统一战区、地图生态、桥隧、寻路与海军](docs/reference/m9-plan.md#m9-1b)仍在后续阶段。
 
 [M7 局内 HUD、操控与音频](docs/roadmap.md#m7-client) 已接入分格血条、事件轮巡、语音调度、快捷键编辑及实际收入提示。[自动化与待复测范围](docs/reference/m7-acceptance.md) · [现有基线总差异](docs/reference/vera-base-differences.md) · [三阵营科技树差异](docs/reference/vera-base-differences.md#tech-gaps) · [任务归属](docs/roadmap.md#gap-routing) · [旧编号对照](docs/roadmap.md#renumber)
 

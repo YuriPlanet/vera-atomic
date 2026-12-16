@@ -259,7 +259,13 @@ impl ScenarioSession {
         config: &crate::app::cncnet::MatchConfig,
         bytes: &[u8],
     ) -> Result<Self, Box<dyn Error>> {
-        let parts = crate::app::cncnet::map::extract(bytes)?;
+        Self::from_match_parts(map, config, &crate::app::cncnet::map::extract(bytes)?)
+    }
+    pub(crate) fn from_match_parts(
+        map: StaticMap,
+        config: &crate::app::cncnet::MatchConfig,
+        parts: &crate::app::cncnet::map::MapParts,
+    ) -> Result<Self, Box<dyn Error>> {
         if config.players.len() > parts.player_limit {
             return Err(io::Error::other(format!(
                 "map allows {} players, launch has {}",

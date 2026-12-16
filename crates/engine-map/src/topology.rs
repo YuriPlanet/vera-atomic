@@ -175,7 +175,24 @@ impl StaticMap {
         Ok(self)
     }
 
-    /// Whether additional surface cells or directed links are installed.
+    /// Count installed, non-base cells when checking the combined capacity.
+    pub fn additional_surface_count(&self) -> usize {
+        self.topology.cells.len()
+    }
+
+    /// Combine checked map projection and rule additions. Keep the input map
+    /// unchanged for replay. The combined index is built once in canonical order.
+    pub fn with_rule_topology(
+        mut self,
+        mut cells: Vec<SurfaceCell>,
+        mut links: Vec<SurfaceLink>,
+    ) -> Result<Self, MapError> {
+        let original = std::mem::take(&mut self.topology);
+        cells.extend(original.cells);
+        links.extend(original.links);
+        self.with_topology(cells, links)
+    }
+
     pub fn has_topology(&self) -> bool {
         !self.topology.cells.is_empty() || !self.topology.links.is_empty()
     }

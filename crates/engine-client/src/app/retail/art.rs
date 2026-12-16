@@ -159,6 +159,7 @@ pub(super) fn decode_terrain_with_radar(
     let cells = imported
         .map
         .cells()
+        .filter(|(coord, _)| imported.map.is_playable(*coord) == Some(true))
         .map(|(coord, _)| {
             let index = visuals
                 .cells

@@ -66,12 +66,9 @@ pub(super) fn assemble(
             });
         }
     };
-    if map.has_topology() {
-        return Err(NavigationInitError::ExistingTopology);
-    }
     let bounds = map.bounds();
     // Bound the aggregate before allocating or expanding any authored span.
-    let mut total = 0usize;
+    let mut total = map.additional_surface_count();
     for (index, span) in rules.surface_spans.iter().enumerate() {
         let reject = |problem| NavigationInitError::Span { index, problem };
         let Some(bounds) = bounds else {
@@ -128,6 +125,15 @@ pub(super) fn assemble(
                 if map.cell(cell).is_none() {
                     return Err(reject(NavigationProblem::OutsideMap));
                 }
+                if map
+                    .surface_cell(SurfaceNode {
+                        surface: SurfaceId(span.surface_id),
+                        cell,
+                    })
+                    .is_some()
+                {
+                    return Err(NavigationInitError::ExistingTopology);
+                }
                 if seen[slot] {
                     return Err(reject(NavigationProblem::Duplicate));
                 }
@@ -153,7 +159,8 @@ pub(super) fn assemble(
         if node.surface.0 == 0 {
             map.cell(node.cell).is_some_and(|cell| !cell.blocked)
         } else {
-            cells.binary_search_by_key(&node, |cell| cell.node).is_ok()
+            map.surface_cell(node).is_some_and(|v| !v.blocked)
+                || cells.binary_search_by_key(&node, |cell| cell.node).is_ok()
         }
     };
     let mut indexed_links: Vec<_> = rules
@@ -181,6 +188,13 @@ pub(super) fn assemble(
         if !exists(link.from) || !exists(link.to) {
             return Err(reject(NavigationProblem::MissingOrBlockedEndpoint));
         }
+        if map
+            .surface_links(link.from)
+            .iter()
+            .any(|orig| orig.to == link.to)
+        {
+            return Err(NavigationInitError::ExistingTopology);
+        }
         if previous == Some((link.from, link.to)) {
             return Err(reject(NavigationProblem::Duplicate));
         }
@@ -188,7 +202,7 @@ pub(super) fn assemble(
     }
     let links = indexed_links.into_iter().map(|(_, link)| link).collect();
     let map = Arc::try_unwrap(map).unwrap_or_else(|map| (*map).clone());
-    map.with_topology(cells, links)
+    map.with_rule_topology(cells, links)
         .map(Arc::new)
         .map(Some)
         .map_err(|_| NavigationInitError::InvalidTopology)
@@ -319,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_and_existing_map_topology_reject_cleanly() {
+    fn combine_independent_topology_and_reject_duplicate_cells_or_links() {
         let ini = "[SurfaceLink:A]\nFrom=0,0,0\nTo=1,0,1\n";
         let error = Sim::try_new(rules(ini), 1).err().unwrap();
         assert_eq!(
@@ -355,7 +369,34 @@ mod tests {
                 }],
             )
             .unwrap();
-        let error = Sim::try_new_on_map(rules(BRIDGE), house(), Arc::new(existing))
+        let existing = Arc::new(existing);
+        let duplicate = "[SurfaceLink:Same]\nFrom=0,0,0\nTo=1,0,0\n";
+        let error = Sim::try_new_on_map(rules(duplicate), house(), existing.clone())
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.navigation,
+            Some(NavigationInitError::ExistingTopology)
+        );
+        let joined = assemble(&rules(BRIDGE), Some(existing.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(existing.additional_surface_count(), 0);
+        assert_eq!(joined.additional_surface_count(), 2);
+        let start = SurfaceNode {
+            surface: SurfaceId(0),
+            cell: CellCoord { x: 0, y: 0 },
+        };
+        assert_eq!(joined.surface_links(start).len(), 2);
+        let reverse = "[SurfaceLink:Down]\nFrom=0,0,1\nTo=0,0,0\n";
+        assert!(Sim::try_new_on_map(rules(reverse), house(), joined.clone()).is_ok());
+        // A complete second copy exceeds the 3-cell aggregate before expansion.
+        let error = Sim::try_new_on_map(rules(BRIDGE), house(), joined.clone())
+            .err()
+            .unwrap();
+        assert_eq!(error.navigation, Some(NavigationInitError::Capacity));
+        let one = BRIDGE.replace("To=1,0\n", "To=0,0\n");
+        let error = Sim::try_new_on_map(rules(&one), house(), joined)
             .err()
             .unwrap();
         assert_eq!(

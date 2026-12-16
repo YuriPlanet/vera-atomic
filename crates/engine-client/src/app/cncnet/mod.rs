@@ -97,7 +97,7 @@ fn flag(s: &Sections, section: &str, key: &str, default: bool) -> io::Result<boo
         _ => Err(error(format!("[{section}] {key}: invalid boolean"))),
     }
 }
-fn bounded_read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn bounded_read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     use std::io::Read;
     let mut bytes = Vec::new();
     std::fs::File::open(path)
@@ -132,7 +132,10 @@ pub fn read_spawn_inputs(directory: &Path) -> io::Result<(MatchConfig, Vec<u8>, 
     if map_path.parent() != Some(launch_dir.as_path()) {
         return Err(error("[Settings] Scenario must resolve beside spawn.ini"));
     }
-    let map = bounded_read(&map_path, 16 * 1024 * 1024)?;
+    let map = bounded_read(&map_path, super::map_package::LIMIT)?;
+    if map.len() > 16 * 1024 * 1024 && !super::map_package::native(&map) {
+        return Err(error("legacy map exceeds size limit"));
+    }
     Ok((config, launch, map))
 }
 pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
@@ -498,30 +501,17 @@ pub fn load_session_with_pack(
     directory: &Path,
     pack: Option<&Path>,
 ) -> Result<(MatchConfig, crate::app::session::ScenarioSession), Box<dyn std::error::Error>> {
-    let (config, session, ()) = assemble_session(
-        directory,
-        std::env::var_os("VERA_ASSET_ROOT"),
-        pack,
-        |root, name, bytes, options| {
-            if pack.is_some() {
-                crate::app::retail::load_scenario_bytes(root, name, bytes, options)
-            } else {
-                crate::app::retail::load_map_bytes(root, name, bytes)
-            }
-            .map(|map| (map, ()))
-        },
-    )?;
-    Ok((config, session))
+    load_session_with_asset_root(directory, std::env::var_os("VERA_ASSET_ROOT"), pack)
 }
-
-#[cfg(test)]
 fn load_session_with_asset_root(
     directory: &Path,
     configured: Option<OsString>,
-) -> Result<(MatchConfig, crate::app::session::ScenarioSession), Box<dyn std::error::Error>> {
+    pack: Option<&Path>,
+) -> Result<(MatchConfig, super::session::ScenarioSession), Box<dyn std::error::Error>> {
+    let (config, bytes) = read(directory)?;
     let (config, session, ()) =
-        assemble_session(directory, configured, None, |root, name, bytes, _| {
-            crate::app::retail::load_map_bytes(root, name, bytes).map(|map| (map, ()))
+        assemble_captured(directory, configured, config, &bytes, pack, |map, _| {
+            Ok((map, ()))
         })?;
     Ok((config, session))
 }
@@ -573,33 +563,12 @@ pub fn load_session_with_art_from_inputs(
         config,
         bytes,
         pack,
-        |root, name, bytes, options| {
-            if pack.is_some() {
-                crate::app::retail::load_scenario_bytes_with_art(root, name, bytes, options)
-            } else {
-                crate::app::retail::load_map_bytes_with_art(root, name, bytes)
-            }
-        },
+        super::retail::attach_converted,
     )?;
     if let Some(pack) = pack {
         art.sources.mount_pack(pack)?;
     }
     Ok((config, session, art))
-}
-
-fn assemble_session<T>(
-    directory: &Path,
-    configured: Option<OsString>,
-    pack: Option<&Path>,
-    load_map: impl FnOnce(
-        &Path,
-        &str,
-        &[u8],
-        &engine_map::retail::ProjectionOptions,
-    ) -> Result<(engine_map::retail::LoadedMap, T), engine_map::MapError>,
-) -> Result<(MatchConfig, crate::app::session::ScenarioSession, T), Box<dyn std::error::Error>> {
-    let (config, bytes) = read(directory)?;
-    assemble_captured(directory, configured, config, &bytes, pack, load_map)
 }
 
 fn assemble_captured<T>(
@@ -608,37 +577,34 @@ fn assemble_captured<T>(
     config: MatchConfig,
     bytes: &[u8],
     pack: Option<&Path>,
-    load_map: impl FnOnce(
-        &Path,
-        &str,
-        &[u8],
-        &engine_map::retail::ProjectionOptions,
+    attach: impl FnOnce(
+        engine_map::retail::LoadedMap,
+        super::retail::RetailSources,
     ) -> Result<(engine_map::retail::LoadedMap, T), engine_map::MapError>,
-) -> Result<(MatchConfig, crate::app::session::ScenarioSession, T), Box<dyn std::error::Error>> {
-    let asset_root = asset_root(directory, configured)?;
-    let parts = map::extract(bytes)?;
-    let pack = pack
-        .map(|path| pack::Pack::read(path, &parts.typed_layer, config.players.len() as u32))
-        .transpose()?;
-    let options = pack
-        .as_ref()
-        .and_then(|p| p.retail.as_ref())
-        .map_or_else(engine_map::retail::ProjectionOptions::default, |r| {
-            r.projection()
-        });
-    let (imported, art) = load_map(
-        &asset_root,
-        &config.scenario.to_string_lossy(),
-        bytes,
-        &options,
-    )?;
+) -> Result<(MatchConfig, super::session::ScenarioSession, T), Box<dyn std::error::Error>> {
+    let root = asset_root(directory, configured)?;
+    let sources = super::retail::open_visual_sources(&root)?;
+    let (scene, pending) = super::map_package::cache::prepare(&root, pack, bytes, &sources)?;
+    let super::map_package::Scene {
+        loaded,
+        parts,
+        receipt,
+    } = scene;
+    let (imported, art) = attach(loaded, sources)?;
     let mut config = config;
-    let session = if let Some(pack) = pack {
+    let session = if let Some(dir) = pack {
+        let pack = pack::Pack::read(dir, &parts.typed_layer, config.players.len() as u32)?;
         pack.assign_sides(&mut config);
-        crate::app::session::ScenarioSession::from_spawn_pack(imported, &config, &parts, pack)?
+        super::session::ScenarioSession::from_spawn_pack(imported, &config, &parts, pack)?
     } else {
-        crate::app::session::ScenarioSession::from_match(imported.map, &config, bytes)?
+        super::session::ScenarioSession::from_match_parts(imported.map, &config, &parts)?
     };
+    if let Some(pending) = pending {
+        pending.publish()?;
+    }
+    for (cause, count) in receipt.warnings {
+        eprintln!("Atomic map: {cause} ({count})");
+    }
     Ok((config, session, art))
 }
 

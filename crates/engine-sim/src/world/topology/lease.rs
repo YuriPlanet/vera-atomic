@@ -190,6 +190,35 @@ impl Sim {
     ) -> Result<Option<CellLease>, ()> {
         let (position, surface) = location;
         if surface.0 == 0 {
+            // Only trusted initial placements can use an authored fixture anchor.
+            // The ordinary transaction still arbitrates every exclusive claim.
+            let center = position.cell_floor();
+            let def = &self.rules.templates()[template.0 as usize];
+            if placed
+                && !def.blueprint
+                && def.locomotor.is_none()
+                && def.footprint.as_slice() == [(0, 0)]
+                && !self.nonexclusive_template(template)
+                && let Some(map) = self.map.as_ref().filter(|m| m.fixture_anchor(center))
+                && let Some(mut substrate) = map.cell(center)
+            {
+                substrate.blocked = false;
+                if !substrate.allows_surface(
+                    def.footprint_surfaces
+                        .unwrap_or(engine_schema::SurfaceMask::GROUND)
+                        .0,
+                ) {
+                    return Err(());
+                }
+                return transaction
+                    .claim(
+                        center,
+                        self.ground_access_for_template(template, house),
+                        preferred,
+                    )
+                    .map(Some)
+                    .ok_or(());
+            }
             return self.plan_spawn_lease(
                 transaction,
                 template,

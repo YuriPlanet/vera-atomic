@@ -44,6 +44,10 @@ fn put_terrain(out: &mut Vec<u8>, c: TerrainCell) {
 
 /// Write all simulation-relevant static map fields without requiring retail assets.
 pub fn write_map(path: &Path, map: &StaticMap) -> io::Result<()> {
+    fs::write(path, encode_map(map)?)
+}
+
+pub(crate) fn encode_map(map: &StaticMap) -> io::Result<Vec<u8>> {
     let cells: Vec<_> = map.cells().collect();
     let nodes: Vec<_> = (0..map.node_slots())
         .filter_map(|i| map.node_at(NodeIndex::from_usize(i)))
@@ -65,7 +69,8 @@ pub fn write_map(path: &Path, map: &StaticMap) -> io::Result<()> {
         put_terrain(&mut out, terrain);
         out.push(
             u8::from(map.is_playable(coord) == Some(true))
-                | (u8::from(map.clipped_structure_only(coord)) << 1),
+                | (u8::from(map.clipped_structure_only(coord)) << 1)
+                | (u8::from(map.fixture_anchor(coord)) << 2),
         );
     }
     for node in surfaces {
@@ -80,7 +85,7 @@ pub fn write_map(path: &Path, map: &StaticMap) -> io::Result<()> {
     if out.len() > LIMIT {
         return Err(invalid("map snapshot exceeds size limit"));
     }
-    fs::write(path, out)
+    Ok(out)
 }
 
 fn read_array<const N: usize>(r: &mut Cursor<&[u8]>) -> io::Result<[u8; N]> {
@@ -125,7 +130,7 @@ fn terrain(r: &mut Cursor<&[u8]>) -> io::Result<TerrainCell> {
     })
 }
 
-fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
+pub(crate) fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
     if bytes.len() > LIMIT {
         return Err(invalid("map snapshot exceeds size limit"));
     }
@@ -155,12 +160,16 @@ fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
     }
     let mut cells = Vec::with_capacity(count);
     let mut clipped = Vec::new();
+    let mut fixtures = Vec::new();
     for _ in 0..count {
         let c = coord(&mut r)?;
         let t = terrain(&mut r)?;
         let flags = u8_value(&mut r)?;
-        if flags & !3 != 0 || (!retained && flags != 1) || (flags & 2 != 0 && !t.blocked) {
+        if flags & !7 != 0 || (!retained && flags & 3 != 1) || (flags & 2 != 0 && !t.blocked) {
             return Err(invalid("invalid cell flags"));
+        }
+        if flags & 4 != 0 {
+            fixtures.push(c);
         }
         if flags & 2 != 0 {
             clipped.push(c);
@@ -190,6 +199,8 @@ fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
     .map_err(io::Error::other)?;
     let map = map
         .with_clipped_structure_only(&clipped)
+        .with_fixture_anchors(&fixtures)
+        .map_err(io::Error::other)?
         .with_topology(surfaces, links)
         .map_err(io::Error::other)?;
     if map.fingerprint() != fingerprint {

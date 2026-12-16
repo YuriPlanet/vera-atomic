@@ -120,7 +120,7 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 
 - 对照 VERA `src/sim/ore_twinkle.rs`、`src/render/pixel_fx_sparkles.rs`、`src/app/presentation/render/build_instances.rs` 和零售 `OreTwinkle=TWNK1`、`OreTwinkleChance=30`。开局按原始矿格抽样，显示时只消费获准的资源快照。零售 `TWNK1` 共 6 帧，实战包每帧持续 2 个逻辑帧，重播等待 120–300 帧。分格微光独立走展示时钟。
 - [遭遇战包离屏对照](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/surfaces.rs)在《The Alamo》第 140 帧的矿格 (104, 52) 采到全部 6 个阶段。按帧比较像素微光开关，矿区 18 帧累计 111 个像素变化，`XMP03T4` 水岸 10 帧累计 62 个。另验水色轮转、雾边遮罩、缺图和等待间隔，定向共 7 项通过。
-- 另试 `XMP20T6` 时，场景初始化在 `Spawn` 索引 201、地格 (99, 139) 返回 `InvalidFootprint`。该图尚未完成水岸验收，留给 M9 地图普查定位。
+- 另试 `XMP20T6` 时，场景初始化在 `Spawn` 索引 201、地格 (99, 139) 返回 `InvalidFootprint`。[M9-1](m9-plan.md#m9-1) 已定位并修正预置落位，水岸画面仍待真人确认。
 - 零售 `Wake=WAKE1` 用于水上移动。核查 `src/render/tile_atlas.rs`、`src/app/presentation/render/build_instances.rs` 与 `draw_passes.rs` 后未找到静态岸线自动起浪的原版依据。实战包另启用 Atomic 岸波（2000 ms、10 像素、峰值 28%），保持地形单批次。水岸遮罩按混合瓦片和本图开阔水的色位估计，透明填充不作为岸线。
 - 合成 GPU 校验水侧增亮、陆地不变。实战包直接读入 `XMP03T4`，岸波开关在四个采样相位各改变 2889、6394、11053、13854 个像素。60 帧 PNG 与接入前同参数的独立叠加样例逐字节相同。参照 `src/app/presentation/instances/overlays.rs`，在《The Alamo》同高矿格输入 12→0→12 的受控观察量。两种矿图均随量换帧，采空无残留。该夹具不更改开采或宝石再生规则。
 - 基础方向遮罩保留，零售档案未找到 `ALPHATST.SHP`。探照灯与扩展投影统一在 [M10-12](../roadmap.md#m10-12) 验收。本节不代表 M8 全量门禁或真人复测通过。
@@ -198,7 +198,7 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 
 - 真人复测按[集中清单](../roadmap.md#playtest-batch)安排，覆盖十国与三阵营开局、操作习惯、密集战斗、音频、供电与视野切换。此次未覆盖 CnCNet 安装目录。
 - Windows 和 Linux 的 `standard`、`full` 规模流及发布留待后续授权。局部并发测试和 GPU 压力数据不能替代远端仿真规模测试。
-- `XMP20T6` 预置落位失败归 M9。毒云伤害、探照灯与扩展投影等范围见[路线图](../roadmap.md#m10-12)。独立展示片段不作为特殊玩法已开放的证据。
+- `XMP20T6` 的预置落位已由 [M9-1](m9-plan.md#m9-1) 复验。毒云伤害、探照灯与扩展投影等范围见[路线图](../roadmap.md#m10-12)。独立展示片段不作为特殊玩法已开放的证据。
 
 <a id="m8-airfield-depth"></a>
 

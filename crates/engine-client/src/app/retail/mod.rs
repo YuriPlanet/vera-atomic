@@ -310,17 +310,36 @@ pub fn open_visual_sources(asset_dir: &Path) -> Result<RetailSources, MapError> 
     Ok(RetailSources::new(sources))
 }
 
+/// Validate the same referenced material set as the window without a device.
+pub fn validate_materials(map: &LoadedMap, sources: &impl ArchiveSource) -> Result<(), MapError> {
+    art::decode_terrain_with_radar(map, sources).map(|_| ())
+}
+pub(crate) fn attach_converted(
+    imported: LoadedMap,
+    sources: RetailSources,
+) -> Result<(LoadedMap, RetailArt), MapError> {
+    let (terrain, radar) = art::decode_terrain_with_radar(&imported, &sources)?;
+    Ok(assemble_art(imported, sources, terrain, radar))
+}
+
 fn attach_art(
     imported: LoadedMap,
     mut sources: Sources,
 ) -> Result<(LoadedMap, RetailArt), MapError> {
     sources.extend_for_art()?;
-    let (terrain, radar) = art::decode_terrain_with_radar(&imported, &sources)?;
+    attach_converted(imported, RetailSources::new(sources))
+}
+fn assemble_art(
+    imported: LoadedMap,
+    sources: RetailSources,
+    terrain: TerrainArt,
+    radar: Vec<[[u8; 3]; 2]>,
+) -> (LoadedMap, RetailArt) {
     let terrain_shadows = TerrainShadows::from_cells(&imported.visuals.cells);
     let theater = imported.header.theater.clone();
     let lighting = imported.lighting;
     let map_overlays = Arc::from(imported.objects.overlays.as_slice());
-    Ok((
+    (
         imported,
         RetailArt {
             theater,
@@ -329,9 +348,9 @@ fn attach_art(
             terrain,
             radar,
             terrain_shadows,
-            sources: RetailSources::new(sources),
+            sources,
         },
-    ))
+    )
 }
 
 fn project_retail_entry(
@@ -418,10 +437,10 @@ pub fn load_scenario_bytes_with_art(
 }
 
 // The shipped NEWURBAN registry contains `TilesInSet=o` in set 105. The
-// reference registry reader treats that invalid integer as the -1 terminator.
+// reference registry counts a present nonnumeric value as zero and continues.
 // Limit this repair to this exact field and scenario load; other errors stay errors.
-struct ScenarioSources<'a>(&'a Sources);
-impl ArchiveSource for ScenarioSources<'_> {
+pub struct ScenarioSources<'a, S>(pub &'a S);
+impl<S: ArchiveSource> ArchiveSource for ScenarioSources<'_, S> {
     fn read(
         &self,
         name: &str,
@@ -447,7 +466,7 @@ impl ArchiveSource for ScenarioSources<'_> {
                     key.trim().eq_ignore_ascii_case("TilesInSet") && value.trim() == "o"
                 });
             if repair {
-                fixed.push_str("TilesInSet=-1\n");
+                fixed.push_str("TilesInSet=0\n");
                 changed = true;
             } else {
                 fixed.push_str(line);
