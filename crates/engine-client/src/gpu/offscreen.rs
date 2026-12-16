@@ -222,9 +222,7 @@ async fn request_context() -> Result<Context, Box<dyn Error>> {
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
     let adapter_info = adapter.get_info();
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
-        .await?;
+    let (device, queue) = adapter.request_device(&device_descriptor()).await?;
     Ok((adapter_info, device, queue))
 }
 
@@ -445,6 +443,8 @@ async fn render_profile(
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("offscreen frame"),
         });
+        #[cfg(feature = "app")]
+        sprites.encode_voxels(&queue, &mut encoder);
         {
             draw_geometry(
                 &mut encoder,

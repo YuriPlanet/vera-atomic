@@ -4,7 +4,7 @@
 use super::*;
 use engine_render_proto::Handle;
 
-fn instance(shade: u8) -> SpriteInstance {
+pub(super) fn instance(shade: u8) -> SpriteInstance {
     SpriteInstance {
         entity: Handle(1),
         frame: Arc::new(SpriteFrame::new(
@@ -28,13 +28,12 @@ fn instance(shade: u8) -> SpriteInstance {
     }
 }
 
-fn setup() -> (wgpu::Device, wgpu::Queue, Sprites) {
+pub(super) fn setup() -> (wgpu::Device, wgpu::Queue, Sprites) {
     let adapter = pollster::block_on(
         wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
     )
     .unwrap();
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor())).unwrap();
     let (_, layout, _) = camera_bindings(&device);
     let fog = crate::gpu::fog::FogGpu::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
     let sprites = Sprites::new(

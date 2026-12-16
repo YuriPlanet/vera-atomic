@@ -174,9 +174,9 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
                 .iter()
                 .filter(|p| {
                     p.entity == entity.handle
-                        && frames
-                            .iter()
-                            .any(|f| std::sync::Arc::ptr_eq(&p.frame, f) || f.rgba == p.frame.rgba)
+                        && frames.iter().any(|f| {
+                            std::sync::Arc::ptr_eq(&p.frame, f) || f.rgba() == p.frame.rgba()
+                        })
                 })
                 .collect::<Vec<_>>();
             assert_eq!(found.len(), usize::from(expected), "{key} frame {tick}");

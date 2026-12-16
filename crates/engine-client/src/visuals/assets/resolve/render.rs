@@ -89,52 +89,30 @@ impl VisualAssets {
                             .ok_or_else(|| error(name, "VPL was not loaded"))
                     })
                     .transpose()?;
-                let image = voxel::rasterize_with_mode(
-                    vxl,
+                let plan = voxel::Plan::prepare(
+                    vxl.as_ref(),
                     hva,
-                    palette,
                     key.frame,
                     key.heading,
-                    vpl.map(|vpl| (vpl, key.voxel_lighting)),
                     key.voxel_pose,
+                    None,
                 )
                 .map_err(|e| error(&def.image, e.to_string()))?;
-                let pixels = image.width as usize * image.height as usize;
-                if pixels > self.limits.max_frame_pixels {
+                if plan.width * plan.height > self.limits.max_frame_pixels {
                     return Err(error(&def.image, "frame pixel budget exhausted"));
                 }
-                let offset_y = image.offset_y - def.anchor[1];
-                let bottom = offset_y as f32 + image.height as f32 - 1.0;
-                let width = image.width as usize;
-                let depth = image
-                    .rgba
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .enumerate()
-                    .map(|(index, pixel)| {
-                        if pixel[3] == 0 {
-                            f32::NEG_INFINITY
-                        } else {
-                            let depth = match def.depth_mode {
-                                ShpDepthMode::Flat => 0.0,
-                                _ => crate::sprite::depth::vertical(
-                                    (offset_y + (index / width) as i32) as f32,
-                                    bottom,
-                                ),
-                            };
-                            depth + def.depth_bias as f32
-                        }
-                    })
-                    .collect();
-                Ok(SpriteFrame::new(
-                    image.width,
-                    image.height,
-                    image.offset_x - def.anchor[0],
-                    offset_y,
-                    image.rgba,
-                    depth,
-                ))
+                let image = voxel::VoxelImage {
+                    model: Arc::clone(vxl),
+                    offset: std::array::from_fn(|i| plan.origin[i] - def.anchor[i]),
+                    plan,
+                    paint: Some(Box::new(voxel::Paint {
+                        palette: palette.clone(),
+                        lighting: vpl.map(|v| (v.clone(), key.voxel_lighting)),
+                        bias: def.depth_bias as f32,
+                        flat: def.depth_mode == ShpDepthMode::Flat,
+                    })),
+                };
+                SpriteFrame::from_voxel(image).map_err(|e| error(&def.image, e.to_string()))
             }
         }
     }

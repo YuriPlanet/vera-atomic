@@ -5,6 +5,8 @@
 use engine_render_proto::Handle;
 use std::sync::Arc;
 pub(crate) mod depth;
+mod pixels;
+use pixels::{Pixels, Storage};
 
 pub(crate) const MAX_SPRITE_FRAME_EXTENT: u32 = 2048;
 
@@ -55,13 +57,8 @@ pub struct SpriteFrame {
     /// Image origin in pixels relative to the projected entity anchor.
     pub offset_x: i32,
     pub offset_y: i32,
-    pub(crate) rgba: Vec<u8>,
-    /// Local camera depth in pixels. Larger values are closer to the viewer.
-    pub(crate) depth: Vec<f32>,
+    pixels: Storage,
     depth_range: [f32; 2],
-    /// Opaque horizontal bounds and minimum local depth, one per source row.
-    #[cfg(all(feature = "app", feature = "window"))]
-    pub(crate) support_rows: Vec<Option<(u32, u32, f32)>>,
     transparent: bool,
     blend: SpriteBlend,
 }
@@ -94,11 +91,8 @@ impl SpriteFrame {
             height,
             offset_x,
             offset_y,
-            rgba,
-            depth,
+            pixels: Storage::Ready(Pixels::new(rgba, depth)),
             depth_range,
-            #[cfg(all(feature = "app", feature = "window"))]
-            support_rows: Vec::new(),
             transparent,
             blend: SpriteBlend::Color,
         }
@@ -144,7 +138,7 @@ impl SpriteFrame {
     }
 
     pub fn rgba(&self) -> &[u8] {
-        &self.rgba
+        &self.pixels.get().rgba
     }
 
     pub(crate) fn with_world_depth(mut self, vertical: bool, writes: bool) -> Self {
@@ -152,27 +146,7 @@ impl SpriteFrame {
         self.writes_depth = writes;
         #[cfg(all(feature = "app", feature = "window"))]
         if !writes && self.valid() {
-            self.support_rows = vec![None; self.height as usize];
-            for (index, (&local, pixel)) in self
-                .depth
-                .iter()
-                .zip(self.rgba.as_chunks::<4>().0.iter())
-                .enumerate()
-            {
-                if pixel[3] == 0 {
-                    continue;
-                }
-                let row = index / self.width as usize;
-                let column = (index % self.width as usize) as u32;
-                match &mut self.support_rows[row] {
-                    Some((start, end, min)) => {
-                        *start = (*start).min(column);
-                        *end = (*end).max(column + 1);
-                        *min = f32::min(*min, local);
-                    }
-                    entry @ None => *entry = Some((column, column + 1, local)),
-                }
-            }
+            self.pixels.index_rows(self.width, self.height);
         }
         self
     }
@@ -193,7 +167,7 @@ impl SpriteFrame {
     }
 
     pub fn depth(&self) -> &[f32] {
-        &self.depth
+        &self.pixels.get().depth
     }
 
     pub(crate) fn depth_range(&self) -> [f32; 2] {
@@ -201,18 +175,11 @@ impl SpriteFrame {
     }
 
     pub fn valid(&self) -> bool {
-        let pixels = (self.width as usize).checked_mul(self.height as usize);
         self.width > 0
             && self.height > 0
             && self.width <= MAX_SPRITE_FRAME_EXTENT
             && self.height <= MAX_SPRITE_FRAME_EXTENT
-            && pixels == Some(self.depth.len())
-            && pixels.and_then(|n| n.checked_mul(4)) == Some(self.rgba.len())
-            && self
-                .depth
-                .iter()
-                .zip(self.rgba.as_chunks::<4>().0.iter())
-                .all(|(&z, rgba)| rgba[3] == 0 || z.is_finite())
+            && self.pixels.valid(self.width, self.height)
     }
 }
 
@@ -293,12 +260,12 @@ pub fn pick(
             return None;
         }
         let pixel = y as usize * item.frame.width as usize + x as usize;
-        if item.frame.rgba.get(pixel * 4 + 3).copied().unwrap_or(0) == 0 {
+        if item.frame.rgba().get(pixel * 4 + 3).copied().unwrap_or(0) == 0 {
             return None;
         }
         let depth = depth_mode.at(item.position)
             + item.depth_offset
-            + item.frame.depth.get(pixel).copied()?
+            + item.frame.depth().get(pixel).copied()?
             + depth::correction(item, y as usize, references.bottom(item));
         if !depth.is_finite() {
             return None;
@@ -623,12 +590,12 @@ mod tests {
         let invalid = SpriteFrame::new(1, u32::MAX, 0, 0, Vec::new(), Vec::new())
             .with_world_depth(true, false);
         assert!(!invalid.valid());
-        assert!(invalid.support_rows.is_empty());
+        assert!(invalid.support_rows().is_empty());
         let static_frame =
             SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0]).with_world_depth(true, true);
-        assert!(static_frame.support_rows.is_empty());
+        assert!(static_frame.support_rows().is_empty());
         let moving =
             SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0]).with_world_depth(true, false);
-        assert_eq!(moving.support_rows, vec![Some((0, 1, 0.0))]);
+        assert_eq!(moving.support_rows(), vec![Some((0, 1, 0.0))]);
     }
 }

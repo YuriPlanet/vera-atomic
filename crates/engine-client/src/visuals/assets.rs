@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
-#[cfg(feature = "window")]
+// The asset-only tests exercise the same animation inputs without a GPU.
+#[cfg(any(feature = "window", test))]
 mod animations;
 mod building;
 mod fog;
@@ -25,7 +26,6 @@ use engine_assets::{
     pal_file::Palette,
     shp_file::{ShpFile, ShpFrame},
     vpl_file::VplFile,
-    vxl_file::VxlFile,
 };
 pub use fog::FogMask;
 use std::{collections::BTreeMap, sync::Arc};
@@ -84,6 +84,8 @@ pub struct VoxelOverrides {
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct MaterialKey {
+    /// Interned VXL/HVA pair, independent of colour, depth and house remap.
+    shape_id: u32,
     y_sort: i32,
     image: String,
     palette: String,
@@ -132,7 +134,7 @@ pub struct VisualAssets {
     pub(crate) alpha_masks: BTreeMap<String, Arc<FogMask>>,
     asset_profile: Option<super::config::discovery::AssetProfile>,
     shps: BTreeMap<String, ShpFile>,
-    vxls: BTreeMap<String, VxlFile>,
+    vxls: BTreeMap<String, Arc<super::voxel::Model>>,
     hvas: BTreeMap<String, HvaFile>,
     vpls: BTreeMap<String, VplFile>,
     palettes: BTreeMap<String, Palette>,

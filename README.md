@@ -8,7 +8,7 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 > **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**
 
-**本地进展** · [M8 本地自动化验收](docs/reference/m8-acceptance.md#m8-f)通过。十国可开局，[125 个原版登记项](docs/reference/m8-access.csv)中 78 项基础可用、6 项提供前置、41 项仅预览。三阵营经济、[战斗时序](docs/reference/m8-acceptance.md#m8-d)、[世界画面](docs/reference/m8-acceptance.md#m8-e)与[建筑操作](docs/reference/m8-acceptance.md#m8-e23-tools)已接入。真人复测和远端规模测试待验。
+**本地进展** · [M8 本地自动化验收](docs/reference/m8-acceptance.md#m8-f)通过。十国可开局，[125 个原版登记项](docs/reference/m8-access.csv)中 78 项基础可用、6 项提供前置、41 项仅预览。三阵营经济、[战斗时序](docs/reference/m8-acceptance.md#m8-d)、[世界画面](docs/reference/m8-acceptance.md#m8-e)与[建筑操作](docs/reference/m8-acceptance.md#m8-e23-tools)已接入。动态车体、部件和阴影支持 [GPU 绘制与缓存](docs/reference/m8-acceptance.md#m8-vxl-gpu)。真人复测和远端规模测试待验。
 
 [M7 局内 HUD、操控与音频](docs/roadmap.md#m7-client) 已接入分格血条、事件轮巡、语音调度、快捷键编辑及实际收入提示。[自动化与待复测范围](docs/reference/m7-acceptance.md) · [现有基线总差异](docs/reference/vera-base-differences.md) · [三阵营科技树差异](docs/reference/vera-base-differences.md#tech-gaps) · [任务归属](docs/roadmap.md#gap-routing) · [旧编号对照](docs/roadmap.md#renumber)
 

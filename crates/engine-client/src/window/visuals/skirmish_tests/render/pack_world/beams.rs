@@ -368,7 +368,7 @@ fn retail_skirmish_tesla_charge() {
                 poses.push(pose)
             } else if j < 25 {
                 assert!(
-                    poses.iter().all(|p| pose.rgba != p.rgba),
+                    poses.iter().all(|p| pose.rgba() != p.rgba()),
                     "unexpected repeated fire action {i}"
                 );
             }
@@ -501,7 +501,7 @@ fn retail_skirmish_tesla_direct() {
             .clone();
         let idx = poses
             .iter()
-            .position(|s: &std::sync::Arc<crate::sprite::SpriteFrame>| s.rgba == pose.rgba)
+            .position(|s: &std::sync::Arc<crate::sprite::SpriteFrame>| s.rgba() == pose.rgba())
             .unwrap_or_else(|| {
                 poses.push(pose);
                 poses.len() - 1

@@ -130,8 +130,7 @@ impl Memory {
             .fold(std::mem::size_of::<Building>(), |sum, part| {
                 sum.saturating_add(std::mem::size_of::<SpriteInstance>())
                     .saturating_add(std::mem::size_of::<crate::sprite::SpriteFrame>())
-                    .saturating_add(part.frame.rgba().len())
-                    .saturating_add(std::mem::size_of_val(part.frame.depth()))
+                    .saturating_add(part.frame.cached_bytes())
             });
         if let Some(previous) = self.buildings.remove(&entity.handle) {
             self.bytes -= previous.bytes;

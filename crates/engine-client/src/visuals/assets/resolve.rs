@@ -561,21 +561,27 @@ impl VisualAssets {
             ground_gradient,
             voxel_pose,
         } = projection;
+        let material = &self.materials[material as usize];
+        // Both sources are exact multiples of 1/8192. Distinct ramps that
+        // project onto the same receiver can reuse the same shadow.
+        let gradient = ground_gradient.unwrap_or_else(|| {
+            let slope = voxel::ShadowSlope::from_ramp(ramp);
+            [(slope.x * 8192.) as i16, (slope.y * 8192.) as i16]
+        });
+        let offset = std::array::from_fn(|i| def.shadow_offset[i] - def.anchor[i]);
         let key = CacheKey::VoxelShadow {
             frame,
-            material,
-            heading,
+            shape: material.shape_id,
+            heading: if voxel_pose.is_some() { 0 } else { heading },
             section: def.shadow_index,
             airborne,
-            ramp,
-            ground_gradient,
+            gradient,
             voxel_pose,
-            offset: def.shadow_offset,
+            offset,
         };
         if let Some(frame) = self.cache.get(&key) {
             return Ok(frame);
         }
-        let material = &self.materials[material as usize];
         let vxl = self
             .vxls
             .get(&material.image)
@@ -584,39 +590,37 @@ impl VisualAssets {
             .hvas
             .get(material.hva.as_deref().unwrap_or_default())
             .ok_or_else(|| error(&def.image, "HVA was not loaded"))?;
-        let image = voxel::rasterize_shadow_with_pose(
-            vxl,
-            hva,
-            voxel::ShadowSection {
-                frame,
-                index: def.shadow_index,
-            },
-            heading,
-            ground_gradient.map_or_else(
-                || voxel::ShadowSlope::from_ramp(ramp),
-                |[x, y]| voxel::ShadowSlope {
-                    x: f32::from(x) / 8192.0,
-                    y: f32::from(y) / 8192.0,
-                },
-            ),
+        let receiver = voxel::Receiver {
+            index: def.shadow_index as usize,
             airborne,
+            slope: voxel::ShadowSlope {
+                x: f32::from(gradient[0]) / 8192.,
+                y: f32::from(gradient[1]) / 8192.,
+            },
+        };
+        let plan = voxel::Plan::prepare(
+            vxl.as_ref(),
+            hva,
+            frame,
+            heading,
             voxel_pose,
+            Some(receiver),
         )
         .map_err(|e| error(&def.image, e.to_string()))?;
-        if image.width as usize * image.height as usize > self.limits.max_frame_pixels {
+        if plan.width * plan.height > self.limits.max_frame_pixels {
             return Err(error(&def.image, "shadow frame pixel budget exhausted"));
         }
+        let image = voxel::VoxelImage {
+            model: Arc::clone(vxl),
+            offset: std::array::from_fn(|i| plan.origin[i] + offset[i]),
+            plan,
+            paint: None,
+        };
         let frame = Arc::new(
-            SpriteFrame::new(
-                image.width,
-                image.height,
-                image.offset_x - def.anchor[0] + def.shadow_offset[0],
-                image.offset_y - def.anchor[1] + def.shadow_offset[1],
-                image.rgba,
-                image.depth,
-            )
-            .with_world_depth(false, false)
-            .with_projected_shadow(),
+            SpriteFrame::from_voxel(image)
+                .map_err(|e| error(&def.image, e.to_string()))?
+                .with_world_depth(false, false)
+                .with_projected_shadow(),
         );
         self.cache.insert(key, Arc::clone(&frame));
         Ok(frame)

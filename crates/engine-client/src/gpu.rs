@@ -143,9 +143,7 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await?;
+        let (device, queue) = adapter.request_device(&device_descriptor()).await?;
         let size = window.inner_size();
         let config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -236,6 +234,8 @@ impl Gpu {
         );
         let depth_view = depth_view(&device, config.width, config.height);
         let sprites = sprite::Sprites::new(&device, &camera_layout, &fog.layout, config.format);
+        #[cfg(feature = "app")]
+        sprites.warm_voxels(&device);
         let capacity = 256;
         let marker_capacity = 256;
         let marker_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -409,6 +409,8 @@ impl Gpu {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        #[cfg(feature = "app")]
+        self.sprites.encode_voxels(&self.queue, &mut encoder);
         {
             draw_geometry(
                 &mut encoder,
@@ -624,4 +626,14 @@ fn marker_coordinates(geometry: &Geometry<'_>) -> Vec<[f32; 3]> {
     let len = coordinates.len().min(geometry.fog_markers.len());
     coordinates[..len].copy_from_slice(&geometry.fog_markers[..len]);
     coordinates
+}
+
+fn device_descriptor() -> wgpu::DeviceDescriptor<'static> {
+    // The VXL working set is bounded, while new small colour/depth pairs
+    // arrive incrementally. Prefer smaller device allocations to avoid
+    // stalls when the sprite cache crosses a heap boundary during play.
+    wgpu::DeviceDescriptor {
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..Default::default()
+    }
 }

@@ -86,7 +86,7 @@ impl Materials {
         if !frame.valid() {
             return Err("invalid sprite frame".into());
         }
-        let size = frame.rgba.len() + frame.depth.len() * 4;
+        let size = frame.texture_bytes();
         if size > self.max_bytes {
             return Err("sprite GPU cache budget exhausted".into());
         }
@@ -99,7 +99,7 @@ impl Materials {
                 if (bytes > self.max_bytes - size || count >= self.max_entries)
                     && !self.protected.contains(key)
                 {
-                    bytes -= material.frame.rgba.len() + material.frame.depth.len() * 4;
+                    bytes -= material.frame.texture_bytes();
                     count -= 1;
                     false
                 } else {

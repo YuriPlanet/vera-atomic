@@ -14,12 +14,11 @@ pub(super) enum CacheKey {
     IndependentShadow(u32, String, u32),
     VoxelShadow {
         frame: u32,
-        material: u32,
+        shape: u32,
         heading: u16,
         section: u32,
         airborne: bool,
-        ramp: Option<u8>,
-        ground_gradient: Option<[i16; 2]>,
+        gradient: [i16; 2],
         voxel_pose: Option<crate::visuals::voxel::pose::VoxelPose>,
         offset: [i32; 2],
     },
@@ -83,25 +82,9 @@ impl FrameCache {
     }
 
     pub(super) fn insert(&mut self, key: CacheKey, frame: Arc<SpriteFrame>) {
-        // Charge the allocated buffers, including spare capacity. Live Arcs held
-        // by callers after eviction are outside this cache's residency budget.
-        let Some(bytes) = frame
-            .depth
-            .capacity()
-            .checked_mul(size_of::<f32>())
-            .and_then(|depth| depth.checked_add(frame.rgba.capacity()))
-        else {
-            return;
-        };
-        #[cfg(all(feature = "app", feature = "window"))]
-        let Some(bytes) = frame
-            .support_rows
-            .capacity()
-            .checked_mul(size_of::<Option<(u32, u32, f32)>>())
-            .and_then(|rows| bytes.checked_add(rows))
-        else {
-            return;
-        };
+        // Include spare capacity and any CPU data a deferred pick can need.
+        // A caller holding an Arc past eviction owns that memory thereafter.
+        let bytes = frame.cached_bytes();
         if self.max_frames == 0 || bytes > self.max_bytes {
             return;
         }

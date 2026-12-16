@@ -39,7 +39,7 @@ pub(super) fn parse(
     Ok(stops.into_boxed_slice())
 }
 
-#[cfg(feature = "window")]
+#[cfg(any(feature = "window", test))]
 impl super::Clip {
     pub(crate) fn opacity_at(&self, stage: u64) -> f32 {
         sample(self.opacity, &self.opacity_at, stage)

@@ -56,6 +56,12 @@ impl VplFile {
         self.sections.len() / SECTION_BYTES
     }
 
+    /// Contiguous, validated 256-byte rows for a shared device upload.
+    /// Cloning a file preserves the identity of this immutable allocation.
+    pub fn tables(&self) -> &Arc<[u8]> {
+        &self.sections
+    }
+
     /// Return the mapped palette index; an invalid section is not clamped.
     pub fn lookup(&self, section: usize, index: u8) -> Option<u8> {
         if section >= self.section_count() {
@@ -94,7 +100,8 @@ mod tests {
         assert_eq!(parsed.lookup(32, 0), None);
         assert_eq!(parsed.lookup(usize::MAX, 0), None);
         let clone = parsed.clone();
-        assert!(Arc::ptr_eq(&parsed.sections, &clone.sections));
+        assert!(Arc::ptr_eq(parsed.tables(), clone.tables()));
+        assert_eq!(parsed.tables()[31 * 256 + 250], 25);
     }
 
     #[test]

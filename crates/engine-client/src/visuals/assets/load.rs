@@ -20,7 +20,7 @@ use engine_assets::{
     vpl_file::{MAX_VPL_BYTES, VplFile},
     vxl_file::VxlFile,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) fn read_asset(
     source: &impl ArchiveSource,
@@ -220,6 +220,7 @@ impl VisualAssets {
         let mut spans_left = limits.max_decoded_spans;
         let mut matrices_left = limits.max_hva_matrices;
         let mut material_ids = BTreeMap::new();
+        let mut shapes = BTreeMap::new();
         let mut bad_shp_frames = BTreeMap::new();
         let primary = config
             .defs
@@ -472,7 +473,8 @@ impl VisualAssets {
                         columns_left = columns_left
                             .checked_sub(work.columns)
                             .ok_or_else(|| error(&def.image, "voxel column budget exhausted"))?;
-                        out.vxls.insert(image.clone(), vxl);
+                        out.vxls
+                            .insert(image.clone(), Arc::new(voxel::Model::new(vxl)));
                     }
                     let name = hva.to_ascii_lowercase();
                     if !out.hvas.contains_key(&name) {
@@ -499,7 +501,7 @@ impl VisualAssets {
                         }
                         out.hvas.insert(name.clone(), parsed);
                     }
-                    let vxl = &out.vxls[&image];
+                    let vxl = out.vxls[&image].file();
                     let animation = &out.hvas[&name];
                     if def.shadow && def.shadow_index as usize >= vxl.limbs.len() {
                         return Err(error(&def.image, "ShadowIndex exceeds VXL section count"));
@@ -573,15 +575,19 @@ impl VisualAssets {
             } else {
                 None
             };
+            let hva = match &def.kind {
+                VisualKind::Shp => None,
+                VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
+            };
+            let next = shapes.len() as u32;
+            let shape_id = *shapes.entry((image.clone(), hva.clone())).or_insert(next);
             let material = MaterialKey {
+                shape_id,
                 y_sort: def.y_sort,
                 image,
                 palette: def.palette.to_ascii_lowercase(),
                 palette_style: def.palette_style.clone(),
-                hva: match &def.kind {
-                    VisualKind::Shp => None,
-                    VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
-                },
+                hva,
                 vpl: def.vpl.as_ref().map(|name| name.to_ascii_lowercase()),
                 anchor: def.anchor,
                 depth_mode: def.depth_mode,

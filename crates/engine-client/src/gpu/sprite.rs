@@ -6,6 +6,8 @@ use super::*;
 use crate::sprite::{DepthMode, SpriteFrame, SpriteInstance, SpriteScene};
 mod materials;
 mod overlay;
+#[cfg(feature = "app")]
+mod voxel;
 #[cfg(test)]
 use materials::MATERIAL_BYTES;
 use materials::{Material, Materials};
@@ -160,6 +162,8 @@ pub(super) struct Sprites {
     darken: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
     materials: Materials,
+    #[cfg(feature = "app")]
+    voxels: voxel::Cache,
     overlay_cache: Materials,
     buffer: wgpu::Buffer,
     capacity: u64,
@@ -349,6 +353,8 @@ impl Sprites {
             darken: pipeline(false, wgpu::CompareFunction::LessEqual, true, false, false),
             overlay: pipeline(false, wgpu::CompareFunction::Always, false, true, false),
             materials: Materials::default(),
+            #[cfg(feature = "app")]
+            voxels: voxel::Cache::default(),
             overlay_cache: Materials::default(),
             buffer,
             capacity,
@@ -455,8 +461,15 @@ impl Sprites {
             let prepared = if item.frame.width > max || item.frame.height > max {
                 Err("sprite texture exceeds device dimension limit".into())
             } else {
-                self.materials
-                    .prepare(item, |frame| Self::material(device, queue, layout, frame))
+                self.materials.prepare(item, |frame| {
+                    Self::upload(device, queue, layout, frame, |_frame, _color, _depth| {
+                        #[cfg(feature = "app")]
+                        if let Some(image) = _frame.voxel_request() {
+                            return self.voxels.enqueue(device, queue, image, _color, _depth);
+                        }
+                        false
+                    })
+                })
             };
             let key = match prepared {
                 Ok(Some(key)) => key,
@@ -602,11 +615,34 @@ impl Sprites {
         Ok(())
     }
 
+    #[cfg(feature = "app")]
+    pub(super) fn warm_voxels(&self, device: &wgpu::Device) {
+        self.voxels.warm(device);
+    }
+
+    #[cfg(feature = "app")]
+    pub(super) fn encode_voxels(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        self.voxels.encode(queue, encoder);
+    }
+
     fn material(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         frame: Arc<SpriteFrame>,
+    ) -> Material {
+        Self::upload(device, queue, layout, frame, |_, _, _| false)
+    }
+    fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        frame: Arc<SpriteFrame>,
+        generate: impl FnOnce(&SpriteFrame, &wgpu::Texture, &wgpu::Texture) -> bool,
     ) -> Material {
         let dimensions = wgpu::Extent3d {
             width: frame.width,
@@ -627,30 +663,32 @@ impl Sprites {
         };
         let color = texture(wgpu::TextureFormat::Rgba8UnormSrgb);
         let depth = texture(wgpu::TextureFormat::R32Float);
-        let upload = |target: &wgpu::Texture, data: &[u8]| {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: target,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(frame.width * 4),
-                    rows_per_image: Some(frame.height),
-                },
-                dimensions,
-            )
-        };
-        upload(&color, &frame.rgba);
-        let local: Vec<f32> = frame
-            .depth
-            .iter()
-            .map(|&z| if z.is_finite() { z } else { 0.0 })
-            .collect();
-        upload(&depth, bytemuck::cast_slice(&local));
+        if !generate(&frame, &color, &depth) {
+            let upload = |target: &wgpu::Texture, data: &[u8]| {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: target,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(frame.width * 4),
+                        rows_per_image: Some(frame.height),
+                    },
+                    dimensions,
+                )
+            };
+            upload(&color, frame.rgba());
+            let local: Vec<f32> = frame
+                .depth()
+                .iter()
+                .map(|&z| if z.is_finite() { z } else { 0.0 })
+                .collect();
+            upload(&depth, bytemuck::cast_slice(&local));
+        }
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {

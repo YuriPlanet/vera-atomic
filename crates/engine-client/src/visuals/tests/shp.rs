@@ -189,11 +189,11 @@ fn configured_shp_depth_is_in_the_cached_sprite_frame() {
     let vertical = assets.resolve_frame(&config, &tank, pose).unwrap();
     let flat = assets.resolve_frame(&config, &plan, pose).unwrap();
     assert!(!Arc::ptr_eq(&vertical.frame, &flat.frame));
-    assert_eq!(vertical.frame.depth[1], -1.0);
-    assert_eq!(vertical.frame.depth[2], -1.0);
-    assert_eq!(flat.frame.depth[1], 30.0);
-    assert_eq!(flat.frame.depth[2], 30.0);
-    assert!(flat.frame.depth[0].is_infinite() && flat.frame.depth[0].is_sign_negative());
+    assert_eq!(vertical.frame.depth()[1], -1.0);
+    assert_eq!(vertical.frame.depth()[2], -1.0);
+    assert_eq!(flat.frame.depth()[1], 30.0);
+    assert_eq!(flat.frame.depth()[2], 30.0);
+    assert!(flat.frame.depth()[0].is_infinite() && flat.frame.depth()[0].is_sign_negative());
     assert!(Arc::ptr_eq(
         &flat.frame,
         &assets.resolve_frame(&config, &plan, pose).unwrap().frame
@@ -213,7 +213,7 @@ fn configured_shp_depth_is_in_the_cached_sprite_frame() {
             .resolve_frame(&changed, &plan, pose)
             .unwrap()
             .frame
-            .depth[1],
+            .depth()[1],
         -3.0
     );
 }
@@ -236,9 +236,9 @@ fn ground_shp_depth_follows_rows_with_bias_and_keeps_transparency() {
     assert!(!Arc::ptr_eq(&body.frame, &ground.frame));
     assert!(Arc::ptr_eq(&ground.frame, &copy.frame));
     assert_eq!((ground.frame.offset_x, ground.frame.offset_y), (-1, -2));
-    assert_eq!(ground.frame.depth[1], 0.5);
-    assert_eq!(ground.frame.depth[2], 1.5);
-    assert!(ground.frame.depth[0].is_infinite() && ground.frame.depth[0].is_sign_negative());
+    assert_eq!(ground.frame.depth()[1], 0.5);
+    assert_eq!(ground.frame.depth()[2], 1.5);
+    assert!(ground.frame.depth()[0].is_infinite() && ground.frame.depth()[0].is_sign_negative());
     for changed in [
         text.replace("DepthMode=Ground", "DepthMode=Flat"),
         text.replace("DepthBias=2", "DepthBias=3"),
@@ -307,18 +307,18 @@ fn sprite_cache_reuses_frames_and_remaps_only_house_colors() {
     assert!(Arc::ptr_eq(&first.frame, &shared.frame));
     assert_eq!(shared.opacity, 0.5);
     assert_eq!((first.frame.offset_x, first.frame.offset_y), (-1, -2));
-    assert_eq!(&first.frame.rgba[0..4], &[40, 40, 40, 0]);
-    assert_eq!(&first.frame.rgba[4..8], &[255, 0, 0, 255]);
-    assert_eq!(&first.frame.rgba[12..16], &[40, 40, 40, 255]);
+    assert_eq!(&first.frame.rgba()[0..4], &[40, 40, 40, 0]);
+    assert_eq!(&first.frame.rgba()[4..8], &[255, 0, 0, 255]);
+    assert_eq!(&first.frame.rgba()[12..16], &[40, 40, 40, 255]);
     e.house = 1;
     let second = assets
         .resolve_frame(&config, &e, VisualPose::Idle { elapsed_frames: 0 })
         .unwrap();
-    assert_eq!(&second.frame.rgba[4..8], &[0, 255, 0, 255]);
-    assert_eq!(&second.frame.rgba[12..16], &first.frame.rgba[12..16]);
-    assert!(first.frame.depth[0].is_infinite() && first.frame.depth[0].is_sign_negative());
-    assert_eq!(first.frame.depth[1], -1.0);
-    assert_eq!(first.frame.depth[2], -1.0);
+    assert_eq!(&second.frame.rgba()[4..8], &[0, 255, 0, 255]);
+    assert_eq!(&second.frame.rgba()[12..16], &first.frame.rgba()[12..16]);
+    assert!(first.frame.depth()[0].is_infinite() && first.frame.depth()[0].is_sign_negative());
+    assert_eq!(first.frame.depth()[1], -1.0);
+    assert_eq!(first.frame.depth()[2], -1.0);
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn bounded_loading_rejects_oversized_source_but_not_oversized_cached_frame() {
     let pose = VisualPose::Idle { elapsed_frames: 0 };
     let first = assets.resolve_frame(&config, &tank, pose).unwrap();
     let second = assets.resolve_frame(&config, &tank, pose).unwrap();
-    assert_eq!(first.frame.rgba, second.frame.rgba);
+    assert_eq!(first.frame.rgba(), second.frame.rgba());
     assert!(!Arc::ptr_eq(&first.frame, &second.frame));
 }
 
@@ -696,14 +696,14 @@ fn shp_palette_ramps_are_checked_and_local_to_the_cached_material() {
     let pose = VisualPose::Idle { elapsed_frames: 0 };
     let sign = assets.resolve_layer(&config, &actor, 0, pose).unwrap();
     assert!(sign.frame.unlit);
-    assert_eq!(sign.frame.rgba[3], 0);
+    assert_eq!(sign.frame.rgba()[3], 0);
     assert_eq!(
-        &sign.frame.rgba[4..],
+        &sign.frame.rgba()[4..],
         &[128, 25, 5, 255, 40, 40, 40, 255, 2, 19, 20, 255]
     );
     let other = assets.resolve_frame(&config, &actor, pose).unwrap();
     assert!(!other.frame.unlit);
-    assert_eq!(&other.frame.rgba[4..8], &[40, 40, 40, 255]);
+    assert_eq!(&other.frame.rgba()[4..8], &[40, 40, 40, 255]);
     for changed in [
         colors.replace("yes", "no"),
         colors.replace("FB3008", "FF0000"),

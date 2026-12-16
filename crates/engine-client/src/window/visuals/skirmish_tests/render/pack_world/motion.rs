@@ -62,7 +62,7 @@ fn retail_skirmish_flight_clock_and_impact() {
                     crate::sprite::DisplayBand::Ground
                 }
             );
-            let rgba = &s.frame.rgba;
+            let rgba = s.frame.rgba();
             assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
             std::sync::Arc::clone(&s.frame)
         };
@@ -76,23 +76,29 @@ fn retail_skirmish_flight_clock_and_impact() {
     // to cast the shadow. Its pixels must not pulse with the rotor.
     for j in 6..28 {
         assert!(
-            samples[j][0].rgba != samples[j + 1][0].rgba,
+            samples[j][0].rgba() != samples[j + 1][0].rgba(),
             "frozen blades tick {j}"
         );
         assert!(
-            samples[j][0].rgba == samples[j + 2][0].rgba,
+            samples[j][0].rgba() == samples[j + 2][0].rgba(),
             "blade phase drift tick {j}"
         );
         let shadow = |n: usize| &samples[n][1];
         assert!(!std::sync::Arc::ptr_eq(shadow(j), shadow(j + 1)));
         assert!(std::sync::Arc::ptr_eq(shadow(j), shadow(j + 2)));
         assert!(
-            shadow(j).rgba == shadow(j + 1).rgba,
+            shadow(j).rgba() == shadow(j + 1).rgba(),
             "rigid hull flicker tick {j}"
         );
     }
-    assert!(samples[7][2].rgba != samples[8][2].rgba, "no hull response");
-    assert!(samples[7][2].rgba == samples[29][2].rgba, "residual tilt");
+    assert!(
+        samples[7][2].rgba() != samples[8][2].rgba(),
+        "no hull response"
+    );
+    assert!(
+        samples[7][2].rgba() == samples[29][2].rgba(),
+        "residual tilt"
+    );
     assert_eq!(covered, 0, "lost airframe pixels");
 }
 
@@ -120,7 +126,7 @@ fn check_flyover(w: &mut World, handle: Handle, pixels: &[u8]) -> usize {
     let mut drawn = 0;
     let mut missed = 0;
 
-    for (i, rgba) in body.frame.rgba.as_chunks::<4>().0.iter().enumerate() {
+    for (i, rgba) in body.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
         if rgba[3] != 255 {
             continue;
         }

@@ -6,6 +6,7 @@ use super::{ResolvedVisual, VisualAssets, error, resolve::Projection};
 use crate::visuals::{VisualConfig, VisualError, VisualPose};
 
 impl VisualAssets {
+    #[cfg(feature = "window")]
     pub(crate) fn resolve_fragment(
         &mut self,
         config: &VisualConfig,
