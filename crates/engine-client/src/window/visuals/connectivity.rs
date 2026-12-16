@@ -7,7 +7,7 @@ use crate::{
     visuals::{VisualConfig, VisualPose},
 };
 use engine_render_proto::{Entity, Layer, RenderFramePacket};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 type Cell = (i64, i64, u16, u8);
 
@@ -20,13 +20,36 @@ fn cell(entity: &Entity) -> Cell {
     (entity.x >> 32, entity.y >> 32, entity.surface_id, layer)
 }
 
+type Key = (u32, Cell);
+
+#[derive(Default)]
 pub(super) struct Index {
-    cells: BTreeSet<(u32, Cell)>,
+    // The packet is already visibility filtered. Never consult hidden neighbors.
+    cells: BTreeMap<Key, (u32, bool)>,
+    removed: Vec<Key>,
 }
 
 impl Index {
-    pub fn new(config: &VisualConfig, frame: &RenderFramePacket) -> Self {
-        let mut cells = BTreeSet::new();
+    fn links(&mut self, (group, (x, y, surface, layer)): Key, present: bool) -> u32 {
+        let mut mask = 0;
+        for (bit, (dx, dy)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
+            if let Some((neighbor, _)) = self
+                .cells
+                .get_mut(&(group, (x + dx, y + dy, surface, layer)))
+            {
+                let opposite = 1 << (bit ^ 2);
+                if present {
+                    *neighbor |= opposite;
+                    mask |= 1 << bit;
+                } else {
+                    *neighbor &= !opposite;
+                }
+            }
+        }
+        mask
+    }
+
+    pub fn update(&mut self, config: &VisualConfig, frame: &RenderFramePacket) {
         for entity in &frame.entities {
             if entity.blueprint_pending {
                 continue;
@@ -35,10 +58,25 @@ impl Index {
                 .definition(entity.template_id)
                 .and_then(|def| def.connectivity.as_ref())
             {
-                cells.insert((connection.group_id, cell(entity)));
+                let key = (connection.group_id, cell(entity));
+                if let Some((_, seen)) = self.cells.get_mut(&key) {
+                    *seen = true;
+                } else {
+                    let mask = self.links(key, true);
+                    self.cells.insert(key, (mask, true));
+                }
             }
         }
-        Self { cells }
+        self.cells.retain(|key, (_, seen)| {
+            if !std::mem::take(seen) {
+                self.removed.push(*key);
+                return false;
+            }
+            true
+        });
+        while let Some(key) = self.removed.pop() {
+            self.links(key, false);
+        }
     }
 
     pub fn pose(&self, config: &VisualConfig, entity: &Entity) -> Option<VisualPose> {
@@ -49,16 +87,7 @@ impl Index {
             .definition(entity.template_id)?
             .connectivity
             .as_ref()?;
-        let (x, y, surface, layer) = cell(entity);
-        let mut mask = 0;
-        for (bit, (dx, dy)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
-            if self
-                .cells
-                .contains(&(connection.group_id, (x + dx, y + dy, surface, layer)))
-            {
-                mask |= 1 << bit;
-            }
-        }
+        let mask = self.cells.get(&(connection.group_id, cell(entity)))?.0;
         let stage = entity
             .health
             .and_then(|health| stage_from_health(health.current, health.maximum, connection.stages))
@@ -80,7 +109,8 @@ mod tests {
     use std::sync::Arc;
 
     fn poses(config: &VisualConfig, frame: &RenderFramePacket) -> Vec<Option<VisualPose>> {
-        let index = Index::new(config, frame);
+        let mut index = Index::default();
+        index.update(config, frame);
         frame
             .entities
             .iter()
@@ -234,6 +264,14 @@ mod tests {
             pick(&camera, &terrain, &scene.sprites, [10.5, 10.5]),
             Some(Handle(1))
         );
+
+        frame.entities.push(entity(3, wall, 1, 0));
+        scene.update(&frame, &[], &[]).unwrap();
+        assert_eq!(joined.rgba(), scene.sprites.instances[0].frame.rgba());
+        frame.entities[1].surface_id = 1;
+        scene.update(&frame, &[], &[]).unwrap();
+        assert_ne!(joined.rgba(), scene.sprites.instances[0].frame.rgba());
+        frame.entities.pop();
 
         let mut fallback = SceneVisuals::load(config, &Source(false), None).unwrap();
         fallback.update(&frame, &[], &[]).unwrap();

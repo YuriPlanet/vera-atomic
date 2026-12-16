@@ -107,6 +107,15 @@ impl Converter {
                 !receipt.mapping.is_empty(),
                 |map, theater, control| {
                     original = Some(audit::Records::take(map));
+                    // A pack declares its dynamic fixtures explicitly. Keep raw records
+                    // for diagnostics, but don't turn missing art into invisible walls.
+                    if !self.mapping.terrain.is_empty() {
+                        map.terrain.retain(|(_, name)| {
+                            self.mapping
+                                .terrain
+                                .contains_key(&name.to_ascii_lowercase())
+                        });
+                    }
                     replaced = audit::normalize_tiles(map, theater, control, &reads)?;
                     Ok(())
                 },

@@ -37,7 +37,7 @@ pub(super) fn build(
             cell.y as f32 + 0.5,
             f32::from(terrain.height(cell.x, cell.y)) * (13.0 / 32.0),
         ];
-        sprites.push(SpriteInstance {
+        let body = SpriteInstance {
             entity: Handle(u64::MAX),
             frame: visual.frame,
             position,
@@ -50,7 +50,14 @@ pub(super) fn build(
             band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
-        });
+        };
+        if let Some(frame) = visual.shadow {
+            sprites.push(SpriteInstance {
+                frame,
+                ..body.clone()
+            });
+        }
+        sprites.push(body);
     }
     Ok(sprites)
 }
@@ -134,7 +141,7 @@ mod tests {
         assert!(
             VisualConfig::compile(
                 "v",
-                "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nShadow=yes\n",
+                "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nShadow=invalid\n",
                 &rules.rules,
                 &rules.symbols
             )

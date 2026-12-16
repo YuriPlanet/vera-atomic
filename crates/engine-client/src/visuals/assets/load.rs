@@ -179,6 +179,7 @@ impl VisualAssets {
         limits: AssetLimits,
     ) -> Result<Self, VisualError> {
         let mut out = Self {
+            observer: None,
             shroud_mask: None,
             fog_mask: None,
             alpha_masks: BTreeMap::new(),
@@ -587,7 +588,12 @@ impl VisualAssets {
                                 out.building_shape.insert(shape)
                             }
                         };
-                        BuildingDepth::new(alignment, shape, &out.shps[&image], def.anchor)
+                        BuildingDepth::new(
+                            alignment,
+                            shape,
+                            &out.shps[&image],
+                            def.shp_anchor(&out.shps[&image]),
+                        )
                     };
                     Some(profile.ok_or_else(|| {
                         error(
@@ -614,6 +620,7 @@ impl VisualAssets {
                     hva,
                     vpl: def.vpl.as_ref().map(|name| name.to_ascii_lowercase()),
                     anchor: def.anchor,
+                    center_anchor: def.center_anchor,
                     depth_mode: def.depth_mode,
                     depth_bias: def.depth_bias,
                     building_depth,

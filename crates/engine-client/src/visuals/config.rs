@@ -64,6 +64,7 @@ pub enum VisualKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Remap {
     None,
+    Viewer,
     House,
 }
 
@@ -314,6 +315,7 @@ pub struct VisualDef {
     pub voxel_pose: Option<VoxelPoseConfig>,
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
+    pub(crate) center_anchor: bool,
     pub(crate) depth_mode: ShpDepthMode,
     pub(crate) writes_depth: bool,
     pub(crate) air_bands: Option<[u16; 2]>,

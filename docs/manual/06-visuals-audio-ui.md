@@ -304,7 +304,9 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 地图覆盖物
 
-`[MapOverlayVisual:名称]` 将已有地图覆盖物的名称绑定到表现资产：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode`、`DepthBias` 沿用资源素材定义。静态覆盖物以地图数据字节选择零基帧，超出声明范围的帧不绘制。已由资源账本或实体负责的记录不重复绘制。无绑定或可选素材缺失时不绘制该覆盖物。表现不会修改占格或实体状态。[遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
+[地图实体画面](../../crates/engine-client/scenarios/skirmish-pack/visuals-ecology.ini)可用 `CenterAnchor=yes` 将 SHP 的 `Anchor` 设为相对画布中心的偏移，适合不同战区画布尺寸不同的树木。正 Y 使图像向上移动。主体和配对阴影使用相同基点。`Remap=Viewer` 按当前观察方选用队色，无观察方颜色时保留原色。`Remap=House` 按实体所有者选色。两者都保留色板 16–31，不能再用 `PaletteRamp` 覆写。预置墙与建造墙采用相同的 `Connectivity.Group`，按北、东、南、西分配 1、2、4、8 四个位，每个损伤段占 16 帧。
+
+`[MapOverlayVisual:名称]` 将已有地图覆盖物的名称绑定到表现资产：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode`、`DepthBias` 沿用资源素材定义。`Shadow=yes` 同时提交对应影帧。静态覆盖物以地图数据字节选择零基帧，超出声明范围的帧不绘制。已由资源账本或实体负责的记录不重复绘制。无绑定或可选素材缺失时不绘制该覆盖物。表现不会修改占格或实体状态。[遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 
 ### 地图光照与对象阴影
 

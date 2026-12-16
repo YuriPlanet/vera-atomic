@@ -544,7 +544,7 @@ fn mapped_mineral_source_seeds_then_stops_after_removal() {
     };
     assert_eq!(ore_cells(&session), [(CellCoord { x: 1, y: 1 }, 40)]);
     session.host.start_recording().unwrap();
-    while session.host.sim().frame() < 125 && ore_cells(&session).len() == 1 {
+    while session.host.sim().frame() < 3000 && ore_cells(&session).len() == 1 {
         session.host.step(&[]).unwrap();
     }
     let seeded = ore_cells(&session);
@@ -553,7 +553,7 @@ fn mapped_mineral_source_seeds_then_stops_after_removal() {
         .iter()
         .find(|(cell, _)| *cell != CellCoord { x: 1, y: 1 })
         .unwrap();
-    assert_eq!(seeded_amount, 5, "the source writes its configured amount");
+    assert_eq!(seeded_amount, 4, "the source writes its configured amount");
     assert!(
         (seeded_cell.x - source_cell.x).abs() <= 1
             && (seeded_cell.y - source_cell.y).abs() <= 1

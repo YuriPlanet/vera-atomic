@@ -94,6 +94,7 @@ struct MaterialKey {
     hva: Option<String>,
     vpl: Option<String>,
     anchor: [i32; 2],
+    center_anchor: bool,
     depth_mode: ShpDepthMode,
     depth_bias: i32,
     building_depth: Option<BuildingDepth>,
@@ -102,6 +103,7 @@ struct MaterialKey {
 impl MaterialKey {
     fn matches_shape(&self, def: &VisualDef) -> bool {
         def.anchor == self.anchor
+            && def.center_anchor == self.center_anchor
             && def.depth_mode == self.depth_mode
             && def.depth_bias == self.depth_bias
             && def.y_sort == self.y_sort
@@ -145,6 +147,7 @@ struct Bindings {
     material_by_animation: Vec<Option<MaterialBinding>>,
 }
 pub struct VisualAssets {
+    pub(crate) observer: Option<u32>,
     shroud_mask: Option<Arc<FogMask>>,
     fog_mask: Option<Arc<FogMask>>,
     pub(crate) alpha_masks: BTreeMap<String, Arc<FogMask>>,
@@ -284,5 +287,18 @@ impl VisualAssets {
                 index,
             },
         )
+    }
+}
+
+impl VisualDef {
+    pub(crate) fn shp_anchor(&self, shp: &engine_assets::shp_file::ShpFile) -> [i32; 2] {
+        if self.center_anchor {
+            [
+                self.anchor[0] + i32::from(shp.width) / 2,
+                self.anchor[1] + i32::from(shp.height) / 2,
+            ]
+        } else {
+            self.anchor
+        }
     }
 }

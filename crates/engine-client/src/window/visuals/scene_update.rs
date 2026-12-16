@@ -33,7 +33,8 @@ impl SceneVisuals {
             self.infantry_water = Some(infantry::WaterIndex::new(host, needed));
         }
         let now = frame.frame;
-        if let Some((config, _)) = &self.assets {
+        if let Some((config, assets)) = &mut self.assets {
+            assets.observer = frame.observer;
             self.voxel_tracker.observe(config, frame, cues);
         }
         let discontinuity = self
@@ -223,11 +224,12 @@ impl SceneVisuals {
             }
         }
         self.animation.index_targets(frame);
-        let connected = self
-            .assets
-            .as_ref()
-            .filter(|(config, _)| config.has_connectivity())
-            .map(|(config, _)| connectivity::Index::new(config, frame));
+        if let Some((config, _)) = &self.assets
+            && config.has_connectivity()
+        {
+            self.connections.update(config, frame);
+        }
+
         if let Some((config, assets)) = &mut self.assets {
             self.animation
                 .append_deaths(config, assets, &mut self.sprites, now)?;
@@ -305,9 +307,9 @@ impl SceneVisuals {
                     self.building
                         .select(layers, entity, host, now, started, moving)
                 });
-                let pose = connected
-                    .as_ref()
-                    .and_then(|index| index.pose(config, entity))
+                let pose = self
+                    .connections
+                    .pose(config, entity)
                     .or(sprite.reaction)
                     .unwrap_or_else(|| {
                         infantry::pose(

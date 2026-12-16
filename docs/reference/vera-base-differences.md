@@ -87,12 +87,12 @@
 
 ## 四、地图生态、物理运动器与核心玩法差异
 
-1. **零售 `.map` 解析与桥梁/隧道截断**：
-   - [native.rs](../../crates/engine-map/src/native.rs) 仍仅解析地图头、`IsoMapPack5`、`OverlayPack`、`Terrain` 与 `Structures`，**不读地图预置 `[Units]`/`[Infantry]`/`[Aircraft]`/`[Smudges]`/`[Waypoints]`/`[Triggers]`/`[Tags]`/`[Events]`/`[Actions]`/`[CellTags]`/`[Tubes]` 与内嵌 AI 脚本**；
-   - [retail.rs](../../crates/engine-map/src/retail.rs) 仍把全部 `wall_or_bridge` 索引硬标为 `blocked = true`，尚未将高低桥、桥坡、断桥/修桥（`CABHUT`）和双向隧道接入底层已建成的 `[SurfaceSpan]` / `[SurfaceLink]`。
+1. **零售地图解析与桥梁、隧道边界**
+   - [核心解析器](../../crates/engine-map/src/native.rs)读取地图头、地块、覆盖物、地形和建筑。[M9-1 离线工具](m9-plan.md#m9-1)另行审计单位、弹痕、路径点、脚本及隧道记录，未映射脚本不执行。
+   - [M9-2](m9-plan.md#m9-2) 已将预置围墙和可毁地形交给实体，墙体按实时相邻关系和剩余生命选帧。岩石保留静态阻挡。高低桥、桥坡、断修和隧道通行仍待 M9-3。
 2. **高阶单位与战场系统缺项**（M9 / M10 / M11 规划范围）：
    - **海军与贴岸生态**：缺船厂建造、贴岸选址、`Naval=yes` 潜航/反潜与两栖登乘卸载；
-   - **驻军、IFV 换装、乘员逃生、偷车与工具箱**：底层 `Container` 存在，但实包未接建筑物驻军开火、`IFV` 17 槽乘员换装、建筑/载具销毁逃生 `Survivors`、驾驶员移除偷车、激光栅栏通断与完整 `Powerups` 随机箱池；
+   - **驻军、IFV 换装、乘员逃生、偷车与工具箱**。M9-2 已接入地图预置箱的固定资金奖励。完整奖励池、随机刷箱、驻军开火与其他乘员特技仍待 M10。
    - **超武与特殊状态武器**：缺核弹、闪电风暴、铁幕、超时空传送、力场护盾、基因突变、心灵终结等超武（及右下角计时与目标选点），缺心控/寄生/时空抹除状态；状态系统尚缺多实例叠加/来源追踪/复制（`Status Stack/Copy/Trace`）；
    - **矿仓仓储经济与强 AI**：`skirmish-pack` 采用直接入账，缺 200 份仓储容量与 `GAREFN`/`NAREFN` L1–L4 动态仓储灯；缺对接 `-SPAWN` 的多势力主动建造与进攻 AI；[yr-compiler.md](../manual/yr-compiler.md) 前端尚不支持 Ares/Phobos/`aimd.ini`/旧地图触发器投影。
 3. **抛射体、战机 / `Jumpjet` / `Rocket` 与 `Hover` 运动器底座差异**：
@@ -153,7 +153,7 @@
 | Ares 扩展特性 | Base 依据模块 | Atomic `925b9925` 对照状态 |
 |---|---|---|
 | **自定义军衔徽章 (`Insignia`)** & **Shift 左键连造 (`10064520`)** & **`PCX` 读取** & **`[MouseCursors]` 数据表** & **上浮金额 (`DisplayCredits`)** | `selection_overlay.rs`、`dispatch/sidebar.rs`、`sidebar_cameo_atlas.rs`、`cursor_atlas_ares.rs`、`flying_credits.rs` | **已在 M6–M7 落地或原生等价实现**（上浮金额在 Atomic 中支持矿车卸矿与油井提交差额投影，赏金与更多收益来源归 M10） |
-| **围墙阵营染色 (`WallRemap`)** | `src/render/overlay_atlas.rs` (`1005D410`) | 待 M9-2 围墙体系验证 |
+| **围墙阵营染色 (`WallRemap`)** | `src/render/overlay_atlas.rs` (`1005D410`) | [M9-2](m9-plan.md#m9-2) 以 `Remap=Viewer` 表达默认本地色。有明确归属的墙可用 `Remap=House`，无主预置墙保留观察方色。已测观察方切换与缓存隔离 |
 | **两栖载具入水换图 (`WaterType`)** | `src/app/presentation/instances/shp.rs` (`10048190`) | 待 M9-5 海军与两栖接入 |
 | **伊文炸弹定制图 (`IvanBomb.Image`)** & **传感器探测 EVA (`AnnounceDetected`)** | `selection_overlay.rs` (`10057970`)、`radar/events.rs` (`100174F0`) | 待 M10 对应事件与挂件接入 |
 | **粒子帧率与波束着色** | `particles.rs`、`electric_bolt.rs`、`wave_geometry.rs` | `Animation` 选用独立帧率和色板，`Emitter` 可配弹跳和子片段。`BeamVisual` 支持外股、光芯与条件色，折射用独立夹具验证。 |

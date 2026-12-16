@@ -622,6 +622,7 @@ pub(super) fn compile(
         voxel_lighting,
         voxel_pose,
         anchor,
+        center_anchor: !vxl && effects::flag(fields, source, section, "CenterAnchor")?,
         depth_mode,
         writes_depth,
         air_bands,

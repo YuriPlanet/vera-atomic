@@ -30,6 +30,7 @@ $pack = 'crates/engine-client/scenarios/skirmish-pack'
 | `[Paint:X,Y]` | `Tile` 优先于 Fill。省略 `Subtile` 时以该格为原点展开整个 TMP，跳过空子块。重叠、越界、空子块或缺素材会中止转换 |
 | `[Biome:区名]` | `Rect` 和 `TileSet` 只决定对象的区域外观，区域之间不可重叠。实战包使用 `SelectedProfile=Auto` |
 | `[Appearance]` 或 Paint 的 `Appearance` | 前者以 X,Y 为键，后者沿用 Paint 原点。值为集合名，优先于区域和地图默认外观。同一锚点不能重复声明 |
+| `[Overlays]` | [可运行地图样例](../../crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap)以 X,Y 为键，引用包内 `RetailWall` 或 `RetailCrate` 的原名。墙可附逗号和零基损伤段，省略为完好，实际段必须小于 `DamageLevels`。箱子不接受损伤段。与 `[Resources]` 共享格位，重复即报错 |
 | `[Terrain]`、`[Structures]`、`[Resources]` | 原生图以 X,Y 为键，引用遭遇战包已映射的地形对象、中立建筑或资源。资源值还须附逗号与 1–12 的数量。沿用初始场景的落位校验 |
 
 Fill 与 Paint 可用 `Height` 设置绝对高度，`LandType` 覆盖集合默认值。缺省地表来自 TMP 地形码。支持 Clear、Road、Rough、Water、Beach、Rock、Cliff、Ice、Paving。水色随素材，通行随逻辑地格。改变区域不会改变通行资格。
@@ -245,8 +246,10 @@ SurfaceId=7         ; 表面编号，默认 0
 - **初始实体**：`[Spawn:名称]` 声明 `Template`、`House`、`Cell=x,y` 与可选 `SurfaceId`（缺省 `0`）。
 - **`.map` 映射段**（可选，用于把 `.map` 原生覆盖物/地形物/建筑实体化）：
   - `[Retail]`：`OreResource` / `GemResource` / `OreAmount` / `GemAmount`。
-  - `[RetailCrate:原名]`：`Template`、`House`、`Surface=Land|Water`。
+  - `[RetailCrate:原名]`：`Template`、`House`、`Surface=Land|Water|Tile`。前两种严格检查箱址，`Tile` 服从实际地格。实体足迹也须允许对应表面，箱子不会把陆地改成水面。
   - `[RetailWall:原名]`、`[RetailTerrain:原名]`、`[RetailStructure:原名]`、`[RetailOwner:原名]`；建筑占地和玩法字段须在 Atomic 规则 INI 中显式配置。
+
+[YR-Core 地图预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/ecology.ini)复用单格足迹和生命绑定。`YRVegetation` 可传 `Strength`、`Armor`。`YRMineralSource` 绑定起始与释放事件。`YRSupplyBox` 以 `Reward` 指定接触事件。参见[实战事件与地格筛选原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)，更改金额时同步调整收款条件，避免超出计数器上限。矿柱完成动画后重新选格，失败不积存待产数量。地图转换时，若包声明了地形映射，未登记地形只计入离线诊断。
 
 ## 战争迷雾和雷达条件
 

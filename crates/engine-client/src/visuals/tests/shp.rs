@@ -319,6 +319,22 @@ fn sprite_cache_reuses_frames_and_remaps_only_house_colors() {
     assert!(first.frame.depth()[0].is_infinite() && first.frame.depth()[0].is_sign_negative());
     assert_eq!(first.frame.depth()[1], -1.0);
     assert_eq!(first.frame.depth()[2], -1.0);
+    // A viewer remap must not follow the entity's owner or reuse another viewer's palette.
+    let viewer = VisualConfig::compile(
+        "v",
+        &text.replace("Remap=House", "Remap=Viewer"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let mut scene = VisualAssets::load(&viewer, &source, AssetLimits::default()).unwrap();
+    for (observer, want) in [(0, &first), (1, &second), (0, &first)] {
+        scene.observer = Some(observer);
+        let visual = scene
+            .resolve_frame(&viewer, &e, VisualPose::Idle { elapsed_frames: 0 })
+            .unwrap();
+        assert_eq!(visual.frame.rgba(), want.frame.rgba());
+    }
 }
 
 #[test]

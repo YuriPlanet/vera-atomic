@@ -520,10 +520,11 @@ fn project(
                     });
                 }
                 let obstacle = overlay_blocked[usize::from(overlay)] && entity_selected.is_none();
-                // A non-targetable rock is part of the substrate, not a second
-                // lease. Preserve its blockage after the placed object is removed.
+                // Rocks and reserved bridge cells are substrate. A fixture above them
+                // must not grant a route through the substrate when it is removed.
                 if anchor
                     && obstacle
+                    && !is_bridge_overlay(overlay)
                     && !typ.is_some_and(|ty| enabled(native::value(rules, ty, "isarock"), false))
                 {
                     return Err(MapError::new(

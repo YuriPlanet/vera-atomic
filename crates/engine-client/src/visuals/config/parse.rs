@@ -287,14 +287,6 @@ impl VisualConfig {
                     return Err(error(source, section, line, "invalid map overlay name"));
                 }
                 let mut visual = super::resources::compile(fields, source, section, line, name)?;
-                if visual.shadow {
-                    return Err(error(
-                        source,
-                        section,
-                        line,
-                        "MapOverlayVisual does not support Shadow",
-                    ));
-                }
                 visual.optional = true;
                 if result
                     .map_overlays

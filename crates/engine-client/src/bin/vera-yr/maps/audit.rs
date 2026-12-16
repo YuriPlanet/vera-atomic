@@ -14,6 +14,7 @@ pub(super) struct Registry {
     terrain: BTreeSet<String>,
     images: BTreeMap<String, String>,
     overlays: Vec<String>,
+    scenery: BTreeSet<String>,
 }
 impl Registry {
     pub(super) fn load(source: &impl ArchiveSource) -> Result<Self> {
@@ -23,6 +24,7 @@ impl Registry {
         let mut terrain = BTreeSet::new();
         let mut images = BTreeMap::new();
         let mut overlays = Vec::new();
+        let mut scenery = BTreeSet::new();
         let mut section = String::new();
         for row in engine_schema::ini_text::lines(&String::from_utf8_lossy(&ini)) {
             if let Some(s) = row.section() {
@@ -40,6 +42,13 @@ impl Registry {
                             overlays.push(name);
                         }
                     }
+                    _ if matches!(
+                        key.trim().to_ascii_lowercase().as_str(),
+                        "isarock" | "isrubble"
+                    ) && matches!(name.as_str(), "YES" | "TRUE" | "1") =>
+                    {
+                        scenery.insert(section.clone());
+                    }
                     _ if key.trim().eq_ignore_ascii_case("Image") => {
                         images.insert(section.clone(), name);
                     }
@@ -51,6 +60,7 @@ impl Registry {
             terrain,
             images,
             overlays,
+            scenery,
         })
     }
     pub(super) fn catalog(
@@ -68,14 +78,32 @@ impl Registry {
         for name in names {
             let image = self.images.get(name).unwrap_or(name);
             let mut assets = BTreeMap::new();
+            let mut shapes = BTreeMap::new();
             for ext in ["tem", "sno", "urb", "ubn", "des", "lun", "shp"] {
                 let file = format!("{image}.{ext}");
                 if let Some(bytes) = source.read(&file, 16 * 1024 * 1024)? {
                     assets.insert(ext, bytes.len());
+                    if let Ok(shp) = engine_assets::shp_file::ShpFile::from_bytes_bounded(
+                        &bytes,
+                        16 * 1024 * 1024,
+                    ) {
+                        let nonempty = shp
+                            .frames
+                            .iter()
+                            .filter(|frame| frame.pixels.iter().any(|p| *p != 0))
+                            .count();
+                        shapes.insert(
+                            ext,
+                            json!({
+                                "width":shp.width, "height":shp.height,
+                                "frames":shp.frames.len(), "nonempty":nonempty
+                            }),
+                        );
+                    }
                 }
             }
             rows.push(json!({
-                "name":name, "image":image, "assetBytes":assets,
+                "name":name, "image":image, "assetBytes":assets,"shapes":shapes,
                 "template":templates.get(&name.to_ascii_lowercase())
             }));
         }
@@ -325,17 +353,25 @@ pub(super) fn report(
     let tiles: BTreeMap<_, _> = loaded.visuals.cells.iter().map(|t| (t.coord, t)).collect();
     for (cell, name) in raw.terrain {
         report.count("terrain", &name);
+        let inside = loaded.map.is_playable(cell) == Some(true);
         let template = mapping
             .terrain
             .get(&name.to_ascii_lowercase())
-            .filter(|_| tiles.contains_key(&cell));
-        if template.is_none() && tiles.contains_key(&cell) {
-            warn(receipt, "unmapped terrain retained as static obstacle");
+            .filter(|_| inside);
+        if template.is_none() && inside {
+            warn(
+                receipt,
+                if mapping.terrain.is_empty() {
+                    "unmapped terrain retained as static obstacle"
+                } else {
+                    "unmapped terrain omitted"
+                },
+            );
         }
         if detail {
             let line = terrain_lines.get(&(cell.y * legacy + cell.x).to_string());
             report.records.push(json!({"section":"terrain","line":line,"name":name,"x":cell.x,"y":cell.y,
-                "template":template,"authority":if template.is_some(){"entity"}else if tiles.contains_key(&cell){"static"}else{"outside"},
+                "template":template,"authority":if template.is_some(){"entity"}else if !inside{"outside"}else if mapping.terrain.is_empty(){"static"}else{"none"},
                 "art":format!("{}.{}",registry.images.get(&name.to_ascii_uppercase()).unwrap_or(&name),loaded.visuals.theater.extension()),
                 "tile":tiles.get(&cell).and_then(|t|loaded.visuals.theater.filename(t.tile_index as usize)),
                 "land":loaded.map.cell(cell).map(|v|v.land_type),"subtile":tiles.get(&cell).map(|t|t.subtile),"blocked":loaded.map.cell(cell).map(|c|c.blocked),
@@ -392,14 +428,18 @@ pub(super) fn report(
                     bridge_stamp(id, c, loaded, pack_line)?;
                     warn(receipt, "bridge topology deferred");
                 }
-            } else if item.is_some() && !entity && !resource {
+            } else if item.is_some()
+                && !entity
+                && !resource
+                && !registry.scenery.contains(&name.to_ascii_uppercase())
+            {
                 warn(receipt, "unbound overlays retain map projection");
             }
             if detail {
                 report.records.push(json!({"section":"overlaypack","line":pack_line,"index":index,"dataLine":data_line,"data":data,"x":c.x,"y":c.y,"name":name,"id":id,
                 "authority":if item.is_none(){"outside"}else if entity{"entity"}else if resource{"tile-resource"}else if blocked{"static"}else{"map"},
                 "template":mapping.overlays.get(&key),"damage":if entity{"rules"}else{"none"},
-                "blocked":blocked,"presentation":if resource||entity{"pack"}else{"map"}}));
+                "blocked":blocked,"land":loaded.map.cell(c).map(|t|t.land_type),"presentation":if resource||entity{"pack"}else{"map"}}));
             }
         }
     }

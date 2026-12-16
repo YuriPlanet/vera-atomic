@@ -569,28 +569,33 @@ fn retail_anytown_overlay_inventory() {
         println!("{key:?} count={count}");
     }
     let source = crate::app::retail::open_visual_sources(&root).unwrap();
-    let rules = compile_ini("empty", "[Entity:Marker]\n").unwrap();
-    let pack = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/scenarios/skirmish-pack/visuals.ini"
-    ));
+    use engine_schema::{RuleSources, compile_layers};
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let config = VisualConfig::compile_for_theater(
+        "visuals.ini",
+        &VisualConfig::read(pack.join("visuals.ini")).unwrap(),
+        &compiled.rules,
+        &compiled.symbols,
+        Some("TEMPERATE"),
+    )
+    .unwrap();
+    let mut assets = crate::visuals::VisualAssets::load(
+        &config,
+        &source,
+        crate::visuals::AssetLimits::default(),
+    )
+    .unwrap();
     for name in ["CAFNCB", "CAFNCW", "CAKRMW"] {
-        let heading = format!("[MapOverlayVisual:{name}]");
-        let section = pack
-            .split_once(&heading)
-            .unwrap()
-            .1
-            .split_once("\n[")
-            .map_or_else(|| pack.split_once(&heading).unwrap().1, |(s, _)| s);
-        let text = format!("{heading}{section}").replace("{ext}", "tem");
-        let config =
-            VisualConfig::compile("pack-overlay", &text, &rules.rules, &rules.symbols).unwrap();
-        let mut assets = crate::visuals::VisualAssets::load(
-            &config,
-            &source,
-            crate::visuals::AssetLimits::default(),
-        )
-        .unwrap();
+        let template = compiled.symbols.template(&format!("Map{name}")).unwrap().0;
+        let wall = entity(1, template, 0, 0);
+        assert!(
+            assets
+                .resolve_map_overlay(&config, name, 0)
+                .unwrap()
+                .is_none()
+        );
         let records: Vec<_> = map
             .objects
             .overlays
@@ -610,9 +615,14 @@ fn retail_anytown_overlay_inventory() {
         let frames: BTreeSet<_> = records.iter().map(|row| row.data.unwrap_or(0)).collect();
         for &frame in &frames {
             let sprite = assets
-                .resolve_map_overlay(&config, name, frame)
-                .unwrap()
-                .expect("configured art");
+                .resolve_frame(
+                    &config,
+                    &wall,
+                    crate::visuals::VisualPose::Connectivity {
+                        index: u32::from(frame),
+                    },
+                )
+                .unwrap();
             assert!(
                 sprite
                     .frame
@@ -625,7 +635,7 @@ fn retail_anytown_overlay_inventory() {
             );
         }
         println!(
-            "overlay={name} playable={} unowned=true frames={frames:?} validated=nonempty",
+            "overlay={name} playable={} dynamic=true frames={frames:?} validated=nonempty",
             records.len()
         );
     }

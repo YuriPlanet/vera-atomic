@@ -383,17 +383,20 @@ impl VisualAssets {
         let colors = if let Some((_, colors)) = firer {
             Some(colors)
         } else {
-            entity
-                .filter(|_| def.remap == Remap::House)
-                .map(|entity| {
-                    config.house_colors(entity.house).ok_or_else(|| {
-                        error(
-                            &def.image,
-                            format!("missing remap colors for House {}", entity.house),
-                        )
+            match def.remap {
+                Remap::None => None,
+                Remap::Viewer => self.observer.and_then(|house| config.house_colors(house)),
+                Remap::House => entity
+                    .map(|e| {
+                        config.house_colors(e.house).ok_or_else(|| {
+                            error(
+                                &def.image,
+                                format!("missing remap colors for House {}", e.house),
+                            )
+                        })
                     })
-                })
-                .transpose()?
+                    .transpose()?,
+            }
         };
         let remap = colors.map(|colors| {
             let mut bytes = [0; 48];
@@ -715,7 +718,7 @@ impl VisualAssets {
         let anchor = if independent {
             [i32::from(shp.width) / 2, i32::from(shp.height) / 2]
         } else {
-            def.anchor
+            def.shp_anchor(shp)
         };
         let offset_y = i32::from(part.frame_y as i16) - anchor[1];
         let depth: Vec<f32> = part

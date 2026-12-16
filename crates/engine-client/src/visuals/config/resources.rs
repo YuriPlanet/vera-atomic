@@ -116,6 +116,7 @@ pub(super) fn compile(
         voxel_lighting: Default::default(),
         voxel_pose: None,
         anchor,
+        center_anchor: false,
         depth_mode,
         writes_depth: depth_mode != ShpDepthMode::Ground,
         air_bands: None,

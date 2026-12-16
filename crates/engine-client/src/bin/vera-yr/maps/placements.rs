@@ -19,7 +19,10 @@ pub(super) fn collect(
     let mut rest = Vec::new();
     let mut seen = BTreeSet::new();
     for s in sections {
-        if !matches!(s.name.as_str(), "Terrain" | "Structures" | "Resources") {
+        if !matches!(
+            s.name.as_str(),
+            "Terrain" | "Structures" | "Resources" | "Overlays"
+        ) {
             rest.push(s);
             continue;
         }
@@ -30,7 +33,16 @@ pub(super) fn collect(
                 .split_once(',')
                 .map_or((value.as_str(), None), |(n, d)| (n.trim(), Some(d.trim())));
             let id = name.to_ascii_lowercase();
-            if map.map.is_playable(cell) != Some(true) || !seen.insert((s.name.clone(), cell)) {
+            if map.map.is_playable(cell) != Some(true)
+                || !seen.insert((
+                    if s.name == "Resources" {
+                        "Overlays".to_owned()
+                    } else {
+                        s.name.clone()
+                    },
+                    cell,
+                ))
+            {
                 return Err(format!("line {line}: invalid object placement {key}").into());
             }
             match s.name.as_str() {
@@ -49,6 +61,31 @@ pub(super) fn collect(
                         type_id: name.into(),
                         health: 256,
                         facing: 0,
+                    });
+                }
+                "Overlays" if mapping.overlays.contains_key(&id) => {
+                    use engine_map::retail::OverlayEntityKind::{Crate, Wall};
+                    let wall = mapping.projection.dynamic_walls.contains(&id);
+                    let crate_type = mapping.projection.dynamic_crates.contains(&id);
+                    if wall == crate_type || (crate_type && data.is_some()) {
+                        return Err(format!(
+                            "line {line}: ambiguous overlay or invalid damage stage for {name}"
+                        )
+                        .into());
+                    }
+                    let stage = data.unwrap_or("0").parse::<u8>()?;
+                    if stage > 15 {
+                        return Err(format!("line {line}: damage stage exceeds four bits").into());
+                    }
+                    map.objects.overlays.push(OverlayRecord {
+                        cell,
+                        id: 255,
+                        name: Some(name.into()),
+                        data: Some(stage << 4),
+                        tiberium: false,
+                        wall,
+                        crate_type,
+                        entity_selected: Some(if wall { Wall } else { Crate }),
                     });
                 }
                 "Resources" if mapping.resources.contains(&id) => {

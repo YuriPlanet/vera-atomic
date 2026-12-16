@@ -99,6 +99,7 @@ const Q32: f64 = 4_294_967_296.0;
 
 #[derive(Default)]
 pub struct SceneVisuals {
+    connections: connectivity::Index,
     assets: Option<(VisualConfig, VisualAssets)>,
     strips: strips::Strips,
     pointer: Option<(crate::visuals::CursorState, std::time::Instant)>,

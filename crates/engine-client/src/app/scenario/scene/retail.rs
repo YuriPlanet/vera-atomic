@@ -15,6 +15,7 @@ pub(crate) struct WallMapping {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CrateSurface {
+    Tile,
     Land,
     Water,
 }
@@ -164,12 +165,13 @@ impl RetailConfig {
                     {
                         "Land" => CrateSurface::Land,
                         "Water" => CrateSurface::Water,
+                        "Tile" => CrateSurface::Tile,
                         _ => {
                             return Err(invalid(
                                 source,
                                 section,
                                 line,
-                                "Surface must be Land or Water",
+                                "Surface must be Land, Water or Tile",
                             ));
                         }
                     };

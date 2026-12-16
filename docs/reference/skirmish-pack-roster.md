@@ -240,7 +240,9 @@
 | --- | --- | --- |
 | **`CAOILD`** | 科技油井（中立地图构筑物） | **已完整接入**：[economy.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini#L104-L113) 与 [skirmish.ini](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini#L63-L64)，首占 +1000、每 100 帧 +20、带抽油机与占领旗图层、专属死亡事件 |
 | `MapNAPSIS` / `NAPSYB` | 地图预置心灵信标与增幅器 | **地图预置可用**：[buildings.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini#L306-L321) 与 [skirmish.ini](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini#L129-L133)，供电雷达/环境音与展示圈 |
-| `MapGAWALL` / `MapNAWALL` / `TREE01..28` | 地图预置围墙与 22 种树木 | **地图预置可用**：可损伤、可阻挡寻路或作装饰，树木已关闭旧版自动引燃 |
+| `TREE01..36`、路灯、路牌、交通灯、电杆、墓碑和扬声器 | 60 种单格地形 | **地图预置**。独占、可毁，不因受击自动起火。战区可用性见[素材表](m9-map-art.csv) |
+| `TIBTRE01..03` | 3 种矿柱 | **地图预置**。周期触发，邻格为空才产矿 |
+| `MapGAWALL` 等 8 种墙及 `MapCRATE`、`MapWCRATE` | 实体覆盖物 | **地图预置**。四向连接和损伤分段，非排他工具箱只结算基础资金。详见[M9-2](m9-plan.md#m9-2) |
 | **`CAPOWR`** | 秘密发电厂（+200 电力） | **未接入开局包**：原语完全齐全，同 `GAPOWR` 加 `Capturable` 即可接 |
 | **`CAHOSP` / `CATHOSP`** | 科技医院（占领使己方步兵持续自动回血） | **未接入开局包**：可用 `Cond_OwnerHasEntityWithTag` + 步兵周期回血 `Status` 纯 INI 接入 |
 | **`CAMACH`** | 科技机械商店（占领使己方载具持续自动回血） | **未接入开局包**：同 `CAHOSP` 挂载到载具即可纯 INI 接入 |

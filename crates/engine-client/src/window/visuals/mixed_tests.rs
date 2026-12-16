@@ -214,3 +214,89 @@ fn check_memory(
             .any(|s| std::sync::Arc::ptr_eq(&s.frame, &body))
     );
 }
+
+#[test]
+#[ignore = "requires installed MIX data, converter and GPU"]
+fn retail_skirmish_pack_ecology_scene() {
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let map = include_str!("../../../scenarios/skirmish-pack/examples/ecology.amap");
+    let options = cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=0\n", "").unwrap();
+
+    let (_, session, art) =
+        cncnet::load_session_with_art_from_inputs(&root, options, map.as_bytes(), Some(&pack))
+            .unwrap();
+
+    let host = &session.host;
+    let cfg = VisualConfig::compile_for_map(
+        "visuals.ini",
+        &VisualConfig::read(pack.join("visuals.ini")).unwrap(),
+        host.rules(),
+        host.symbols(),
+        &art.theater,
+        &art.biomes,
+    )
+    .unwrap();
+    let mut scene = SceneVisuals::load(cfg, art.source(), host.map().playable_bounds()).unwrap();
+    scene.set_map_overlays(art.map_overlays.clone());
+    let packet = host.terrain();
+    let cached = StaticGeometry::with_art(packet, &art.terrain, &CacheStats::default()).unwrap();
+    let index = TerrainIndex::with_art(packet, &art.terrain).unwrap();
+    let frame = host.snapshot();
+    scene
+        .update_with_terrain(&frame, &[], &[], Some(&index), Some(host))
+        .unwrap();
+
+    for name in [
+        "MapGAWALL",
+        "MapNAWALL",
+        "MapGAFWLL",
+        "MapGASAND",
+        "MapCAFNCP",
+        "MapCAFNCB",
+        "MapCAFNCW",
+        "MapCAKRMW",
+        "MapCRATE",
+        "MapWCRATE",
+        "TIBTRE01",
+        "TIBTRE02",
+        "TIBTRE03",
+        "POLE01",
+        "SIGN01",
+        "TRFF01",
+        "HDSTN01",
+    ] {
+        let id = host.symbols().template(name).unwrap().0;
+        assert!(frame.entities.iter().any(|e| e.template_id == id), "{name}");
+    }
+    let camera = Camera {
+        center: [45., 375.],
+        zoom: 1.25,
+        size: [1200., 650.],
+    };
+    let geo = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&frame, &[], &scene.sprites),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let out = pollster::block_on(gpu::profile_offscreen_cycle(
+        &camera, &cached, &geo, 2, true,
+    ))
+    .unwrap();
+    assert_eq!(out.draw_calls.terrain, 1);
+    assert!(
+        out.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[..3] != [0, 0, 0])
+            .count()
+            > 100_000
+    );
+
+    capture::png("m9-2", "ecology", [1200, 650], &out.rgba);
+}
