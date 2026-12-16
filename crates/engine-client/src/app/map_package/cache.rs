@@ -161,10 +161,12 @@ fn prepare_at(
     let tool = tool()?;
     let build = tool_hash(&tool)?;
     let source = digest(input);
-    let key = digest(format!("{build}:{source}:{mapping}").as_bytes());
+    let layers = super::Layers::read(dir, &source)?.key;
+    let key = digest(format!("{build}:{source}:{mapping}:{layers}").as_bytes());
     let cache = location.join(format!("{key}.vascene"));
     let valid = |scene: &Scene| {
         scene.receipt.source == source
+            && scene.receipt.layers == layers
             && scene.receipt.mapping == mapping
             && matches(&scene.receipt, sources)
     };
@@ -177,7 +179,10 @@ fn prepare_at(
     }
     let bytes = run(&tool, assets, dir, input)?;
     let scene = Scene::decode(&bytes)?;
-    if !valid(&scene) || tool_hash(&tool)? != build {
+    if !valid(&scene)
+        || tool_hash(&tool)? != build
+        || super::Layers::read(dir, &source)?.key != layers
+    {
         return Err(bad("conversion inputs changed; launch again"));
     }
     eprintln!("Atomic map converted {key}");

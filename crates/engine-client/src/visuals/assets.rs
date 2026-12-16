@@ -133,11 +133,21 @@ struct FrameKey {
     palette_id: u32,
 }
 
+#[derive(Default)]
+struct Bindings {
+    asset_profile: Option<super::config::discovery::AssetProfile>,
+    material_by_template: Vec<Option<MaterialBinding>>,
+    material_by_alternate: Vec<Option<MaterialBinding>>,
+    material_by_layer: Vec<Vec<Option<MaterialBinding>>>,
+    material_by_resource: Vec<Option<MaterialBinding>>,
+    material_by_smudge: Vec<Option<MaterialBinding>>,
+    material_by_map_overlay: Vec<Option<MaterialBinding>>,
+    material_by_animation: Vec<Option<MaterialBinding>>,
+}
 pub struct VisualAssets {
     shroud_mask: Option<Arc<FogMask>>,
     fog_mask: Option<Arc<FogMask>>,
     pub(crate) alpha_masks: BTreeMap<String, Arc<FogMask>>,
-    asset_profile: Option<super::config::discovery::AssetProfile>,
     shps: BTreeMap<String, ShpFile>,
     vxls: BTreeMap<String, Arc<super::voxel::Model>>,
     hvas: BTreeMap<String, HvaFile>,
@@ -147,13 +157,8 @@ pub struct VisualAssets {
     palette_names: Vec<String>,
     building_shape: Option<DepthShape>,
     materials: Vec<MaterialKey>,
-    material_by_template: Vec<Option<MaterialBinding>>,
-    material_by_alternate: Vec<Option<MaterialBinding>>,
-    material_by_layer: Vec<Vec<Option<MaterialBinding>>>,
-    material_by_resource: Vec<Option<MaterialBinding>>,
-    material_by_smudge: Vec<Option<MaterialBinding>>,
-    material_by_map_overlay: Vec<Option<MaterialBinding>>,
-    material_by_animation: Vec<Option<MaterialBinding>>,
+    bindings: Bindings,
+    regional: Vec<Bindings>,
     cache: frame_cache::FrameCache,
     overlay_frames: BTreeMap<super::OverlayArt, BTreeMap<u16, Arc<SpriteFrame>>>,
     blank: Option<Arc<SpriteFrame>>,
@@ -173,14 +178,16 @@ impl VisualAssets {
     }
     /// Whether this template's optional or mandatory primary artwork loaded.
     pub fn has_template(&self, template: u32) -> bool {
-        self.material_by_template
+        self.bindings
+            .material_by_template
             .get(template as usize)
             .is_some_and(Option::is_some)
     }
 
     /// Whether an attached layer has a loaded material.
     pub fn has_layer(&self, template: u32, layer: usize) -> bool {
-        self.material_by_layer
+        self.bindings
+            .material_by_layer
             .get(template as usize)
             .and_then(|layers| layers.get(layer))
             .is_some_and(Option::is_some)
@@ -194,7 +201,8 @@ impl VisualAssets {
         frame: u32,
         shadow: bool,
     ) -> bool {
-        self.material_by_layer
+        self.bindings
+            .material_by_layer
             .get(template as usize)
             .and_then(|layers| layers.get(layer))
             .and_then(Option::as_ref)
@@ -221,4 +229,60 @@ fn error(source: &str, message: impl Into<String>) -> VisualError {
 
 fn empty_shp_frame(frame: &ShpFrame) -> bool {
     frame.frame_width == 0 || frame.frame_height == 0
+}
+
+#[cfg(feature = "window")]
+pub(crate) struct Region<'a> {
+    assets: &'a mut VisualAssets,
+    index: Option<usize>,
+}
+#[cfg(feature = "window")]
+impl std::ops::Deref for Region<'_> {
+    type Target = VisualAssets;
+    fn deref(&self) -> &Self::Target {
+        self.assets
+    }
+}
+#[cfg(feature = "window")]
+impl std::ops::DerefMut for Region<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.assets
+    }
+}
+#[cfg(feature = "window")]
+impl Drop for Region<'_> {
+    fn drop(&mut self) {
+        if let Some(i) = self.index {
+            std::mem::swap(&mut self.assets.bindings, &mut self.assets.regional[i]);
+        }
+    }
+}
+#[cfg(feature = "window")]
+impl VisualAssets {
+    /// Scope the binding table to the complete composite. Decoders, remap
+    /// tables and frame caches remain shared, including on early returns.
+    pub(crate) fn at<'a, 'b>(
+        &'a mut self,
+        config: &'b super::VisualConfig,
+        x: i32,
+        y: i32,
+    ) -> (&'b super::VisualConfig, Region<'a>) {
+        let index = config
+            .region_index
+            .get(&engine_map::CellCoord { x, y })
+            .copied();
+        let local = if let Some(i) = index {
+            std::mem::swap(&mut self.bindings, &mut self.regional[i]);
+            &config.regions[i]
+        } else {
+            config
+        };
+        (
+            local,
+            Region {
+                assets: self,
+                index,
+            },
+        )
+    }
 }

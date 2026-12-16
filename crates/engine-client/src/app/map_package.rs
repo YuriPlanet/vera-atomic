@@ -11,7 +11,7 @@ use engine_map::{
     CellCoord,
     native::{MapHeader, StructureRecord},
     retail::*,
-    theater::Theater,
+    theater::{Theater, TileMaterial},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -33,6 +33,45 @@ pub fn digest(bytes: &[u8]) -> String {
 }
 fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
+/// Capture author inputs by map content, independent of room and map filename.
+#[derive(Default)]
+pub struct Layers {
+    pub registry: String,
+    pub patch: String,
+    pub key: String,
+}
+impl Layers {
+    pub fn read(pack: Option<&Path>, hash: &str) -> io::Result<Self> {
+        let Some(root) = pack else {
+            return Ok(Self::default());
+        };
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(bad("invalid source hash"));
+        }
+        let file = |path: &Path| -> io::Result<String> {
+            match super::cncnet::bounded_read(path, 4 * 1024 * 1024) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+                other => String::from_utf8(other?).map_err(|_| bad("map layer requires UTF-8")),
+            }
+        };
+        let registry = file(&root.join("tiles.ini"))?;
+        let patch = file(&root.join("maps").join(format!("{hash}.ini")))?;
+        let key = digest(
+            format!(
+                "{}:{}",
+                digest(registry.as_bytes()),
+                digest(patch.as_bytes())
+            )
+            .as_bytes(),
+        );
+        Ok(Self {
+            registry,
+            patch,
+            key,
+        })
+    }
 }
 
 /// Read only pack mappings. Do not resolve country, house or template IDs here.
@@ -82,11 +121,13 @@ pub fn mapping(dir: Option<&Path>) -> io::Result<Mapping> {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
+    pub layers: String,
     pub source: String,
     pub mapping: String,
     pub dependencies: BTreeMap<String, Option<String>>,
     pub warnings: BTreeMap<String, usize>,
 }
+type Material = (String, String, bool, u32, Option<u32>);
 type Tile = (i32, i32, u32, u8, Option<u8>);
 type Overlay = (
     i32,
@@ -108,7 +149,8 @@ struct Metadata {
     size: [i32; 4],
     local: [i32; 4],
     extension: String,
-    materials: BTreeMap<u16, (String, u16)>,
+    materials: Vec<Material>,
+    biomes: Vec<(i32, i32, String)>,
     lighting: Option<[f32; 6]>,
     tiles: Vec<Tile>,
     terrain: Vec<(i32, i32, String, bool)>,
@@ -132,21 +174,27 @@ impl Scene {
             visuals,
             lighting,
         } = self.loaded;
-        let mut materials = BTreeMap::new();
+        let mut index = BTreeMap::new();
+        let mut materials = Vec::new();
         let mut tiles = Vec::with_capacity(visuals.cells.len());
         for t in visuals.cells {
-            let id = u16::try_from(t.tile_index).map_err(|_| bad("tile index"))?;
-            if let std::collections::btree_map::Entry::Vacant(entry) = materials.entry(id) {
-                let (prefix, n) = visuals
+            let id = *index
+                .entry(t.tile_index)
+                .or_insert_with(|| materials.len() as u32);
+            if id as usize == materials.len() {
+                let art = visuals
                     .theater
-                    .material_key(id as usize)
+                    .material(t.tile_index as usize)
                     .ok_or_else(|| bad("missing material"))?;
-                entry.insert((
-                    prefix.to_owned(),
-                    u16::try_from(n).map_err(|_| bad("material index"))?,
+                materials.push((
+                    art.image.clone(),
+                    art.palette.clone(),
+                    art.variants,
+                    art.seed,
+                    art.shadow,
                 ));
             }
-            tiles.push((t.coord.x, t.coord.y, t.tile_index, t.subtile, t.ramp));
+            tiles.push((t.coord.x, t.coord.y, id, t.subtile, t.ramp));
         }
         let m = Metadata {
             receipt: self.receipt,
@@ -155,6 +203,12 @@ impl Scene {
             local: header.local_size,
             extension: visuals.theater.extension().into(),
             materials,
+            biomes: visuals
+                .theater
+                .biomes
+                .into_iter()
+                .map(|(c, name)| (c.x, c.y, name))
+                .collect(),
             tiles,
             lighting: lighting
                 .map(|l| [l.ambient, l.rgb[0], l.rgb[1], l.rgb[2], l.ground, l.level]),
@@ -229,15 +283,44 @@ impl Scene {
         }
         let map = bundle::decode_map(&bytes[44..44 + n])?;
         let m: Metadata = serde_json::from_slice(&bytes[44 + n..])?;
-        let theater =
-            Theater::from_materials(&m.extension, m.materials).map_err(io::Error::other)?;
+        let mut theater = Theater::from_materials(
+            &m.extension,
+            m.materials
+                .into_iter()
+                .map(|(image, palette, variants, seed, shadow)| TileMaterial {
+                    image,
+                    palette,
+                    variants,
+                    seed,
+                    shadow,
+                })
+                .collect(),
+        )
+        .map_err(io::Error::other)?;
+        let mut profiles = BTreeSet::new();
+        for (x, y, name) in m.biomes {
+            let coord = CellCoord { x, y };
+            profiles.insert(name.clone());
+            if name.is_empty()
+                || name.len() > 63
+                || profiles.len() > 32
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                || map.is_playable(coord) != Some(true)
+                || theater.biomes.insert(coord, name).is_some()
+            {
+                return Err(bad("invalid biome anchor"));
+            }
+        }
         if !(1..=engine_sim::MAX_PLAYERS as usize).contains(&m.player_limit)
             || m.receipt.dependencies.len() > 65536
             || m.theater.is_empty()
+            || m.theater.len() > 63
             || !m
                 .theater
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         {
             return Err(bad("invalid map header"));
         }
@@ -261,7 +344,7 @@ impl Scene {
             let coord = CellCoord { x, y };
             if map.is_playable(coord) != Some(true)
                 || !seen.insert(coord)
-                || theater.material_key(tile_index as usize).is_none()
+                || theater.material(tile_index as usize).is_none()
             {
                 return Err(bad("invalid, duplicate or unresolved material cell"));
             }

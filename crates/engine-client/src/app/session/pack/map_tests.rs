@@ -27,8 +27,17 @@ fn scene(anchor: bool) -> Scene {
     if anchor {
         loaded.map = loaded.map.with_fixture_anchors(&[ANCHOR]).unwrap();
     }
-    loaded.visuals.theater =
-        Theater::from_materials("tem", [(0, ("clear".into(), 1))].into()).unwrap();
+    loaded.visuals.theater = Theater::from_materials(
+        "tem",
+        vec![engine_map::theater::TileMaterial {
+            image: "clear01.tem".into(),
+            palette: "isotem.pal".into(),
+            variants: true,
+            seed: 0,
+            shadow: Some(0),
+        }],
+    )
+    .unwrap();
     loaded.visuals.cells = loaded
         .map
         .cells()

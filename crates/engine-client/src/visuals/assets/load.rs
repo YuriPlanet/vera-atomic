@@ -182,7 +182,6 @@ impl VisualAssets {
             shroud_mask: None,
             fog_mask: None,
             alpha_masks: BTreeMap::new(),
-            asset_profile: config.asset_profile.clone(),
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
             hvas: BTreeMap::new(),
@@ -192,17 +191,8 @@ impl VisualAssets {
             palette_names: Vec::new(),
             building_shape: None,
             materials: Vec::new(),
-            material_by_template: vec![None; config.defs.len()],
-            material_by_alternate: vec![None; config.defs.len()],
-            material_by_layer: config
-                .layers
-                .iter()
-                .map(|layers| vec![None; layers.len()])
-                .collect(),
-            material_by_resource: vec![None; config.resource_art.len()],
-            material_by_smudge: vec![None; config.smudge_art.len()],
-            material_by_map_overlay: vec![None; config.map_overlays.len()],
-            material_by_animation: vec![None; config.animations.clips.len()],
+            bindings: Default::default(),
+            regional: Vec::new(),
             cache: super::frame_cache::FrameCache::new(
                 limits.max_cached_frames,
                 limits.max_cached_bytes,
@@ -221,405 +211,443 @@ impl VisualAssets {
         let mut material_ids = BTreeMap::new();
         let mut shapes = BTreeMap::new();
         let mut bad_shp_frames = BTreeMap::new();
-        let primary = config
-            .defs
-            .iter()
-            .enumerate()
-            .filter_map(|(template, def)| def.as_ref().map(|def| (template, None, def)));
-        let layers = config
-            .layers
-            .iter()
-            .enumerate()
-            .flat_map(|(template, layers)| {
-                layers
+        for config in config.regions.iter().chain(std::iter::once(config)) {
+            out.bindings = super::Bindings {
+                asset_profile: config.asset_profile.clone(),
+                material_by_template: vec![None; config.defs.len()],
+                material_by_alternate: vec![None; config.defs.len()],
+                material_by_layer: config
+                    .layers
+                    .iter()
+                    .map(|layers| vec![None; layers.len()])
+                    .collect(),
+                material_by_resource: vec![None; config.resource_art.len()],
+                material_by_smudge: vec![None; config.smudge_art.len()],
+                material_by_map_overlay: vec![None; config.map_overlays.len()],
+                material_by_animation: vec![None; config.animations.clips.len()],
+            };
+            let primary = config
+                .defs
+                .iter()
+                .enumerate()
+                .filter_map(|(template, def)| def.as_ref().map(|def| (template, None, def)));
+            let layers = config
+                .layers
+                .iter()
+                .enumerate()
+                .flat_map(|(template, layers)| {
+                    layers
+                        .iter()
+                        .enumerate()
+                        .map(move |(index, layer)| (template, Some(index), &layer.visual))
+                });
+            let alternates =
+                config
+                    .alternate_defs
                     .iter()
                     .enumerate()
-                    .map(move |(index, layer)| (template, Some(index), &layer.visual))
-            });
-        let alternates = config
-            .alternate_defs
-            .iter()
-            .enumerate()
-            .filter_map(|(template, def)| {
-                def.as_ref()
-                    .map(|def| (template, Some(usize::MAX - 1), def))
-            });
-        let resources = config
-            .resource_art
-            .iter()
-            .enumerate()
-            .map(|(id, def)| (id, Some(usize::MAX), def));
-        let animations = config
-            .animations
-            .clips
-            .iter()
-            .enumerate()
-            .map(|(id, clip)| (id, Some(usize::MAX - 2), &clip.visual));
-        let smudges = config
-            .smudge_art
-            .iter()
-            .enumerate()
-            .map(|(id, def)| (id, Some(usize::MAX - 3), def));
-        let map_overlays = config
-            .map_overlays
-            .values()
-            .enumerate()
-            .map(|(id, def)| (id, Some(usize::MAX - 4), def));
-        for (template, layer, authored) in primary
-            .chain(alternates)
-            .chain(layers)
-            .chain(resources)
-            .chain(animations)
-            .chain(smudges)
-            .chain(map_overlays)
-        {
-            if layer.is_some_and(|index| {
-                index != usize::MAX
-                    && index != usize::MAX - 2
-                    && index != usize::MAX - 3
-                    && index != usize::MAX - 4
-            }) && out.material_by_template[template].is_none()
+                    .filter_map(|(template, def)| {
+                        def.as_ref()
+                            .map(|def| (template, Some(usize::MAX - 1), def))
+                    });
+            let resources = config
+                .resource_art
+                .iter()
+                .enumerate()
+                .map(|(id, def)| (id, Some(usize::MAX), def));
+            let animations = config
+                .animations
+                .clips
+                .iter()
+                .enumerate()
+                .map(|(id, clip)| (id, Some(usize::MAX - 2), &clip.visual));
+            let smudges = config
+                .smudge_art
+                .iter()
+                .enumerate()
+                .map(|(id, def)| (id, Some(usize::MAX - 3), def));
+            let map_overlays = config
+                .map_overlays
+                .values()
+                .enumerate()
+                .map(|(id, def)| (id, Some(usize::MAX - 4), def));
+            for (template, layer, authored) in primary
+                .chain(alternates)
+                .chain(layers)
+                .chain(resources)
+                .chain(animations)
+                .chain(smudges)
+                .chain(map_overlays)
             {
-                continue;
-            }
-            let mut resolved = authored.clone();
-            if let (Some(profile), Some(mode)) = (&config.asset_profile, authored.discovery) {
-                for candidate in profile.candidates(&authored.image, mode) {
-                    if read_optional_asset(
-                        source,
-                        &candidate,
-                        &mut raw,
-                        &mut source_left,
-                        limits.max_asset_bytes,
-                    )
-                    .map_err(|issue| authored_image_error(issue, &authored.image, &candidate))?
-                    {
-                        resolved.image = candidate;
-                        break;
+                if layer.is_some_and(|index| {
+                    index != usize::MAX
+                        && index != usize::MAX - 2
+                        && index != usize::MAX - 3
+                        && index != usize::MAX - 4
+                }) && out.bindings.material_by_template[template].is_none()
+                {
+                    continue;
+                }
+                let mut resolved = authored.clone();
+                if let (Some(profile), Some(mode)) = (&config.asset_profile, authored.discovery) {
+                    for candidate in profile.candidates(&authored.image, mode) {
+                        if read_optional_asset(
+                            source,
+                            &candidate,
+                            &mut raw,
+                            &mut source_left,
+                            limits.max_asset_bytes,
+                        )
+                        .map_err(|issue| authored_image_error(issue, &authored.image, &candidate))?
+                        {
+                            resolved.image = candidate;
+                            break;
+                        }
                     }
                 }
-            }
-            let def = &resolved;
-            if (layer.is_none()
-                || layer == Some(usize::MAX - 3)
-                || layer == Some(usize::MAX - 4)
-                || def.voxel_parts.generated)
-                && def.optional
-                && (!read_optional_asset(
-                    source,
-                    &def.image,
-                    &mut raw,
-                    &mut source_left,
-                    limits.max_asset_bytes,
-                )? || !read_optional_asset(
-                    source,
-                    &def.palette,
-                    &mut raw,
-                    &mut source_left,
-                    limits.max_asset_bytes.min(768),
-                )?)
-            {
-                continue;
-            }
-            let palette = def.palette.to_ascii_lowercase();
-            if let std::collections::btree_map::Entry::Vacant(entry) = out.palettes.entry(palette) {
-                let bytes = read_asset(
-                    source,
-                    &def.palette,
-                    &mut raw,
-                    &mut source_left,
-                    limits.max_asset_bytes.min(768),
-                )?;
-                entry.insert(
-                    Palette::from_bytes(&bytes).map_err(|e| error(&def.palette, e.to_string()))?,
-                );
-            }
-            let image = def.image.to_ascii_lowercase();
-            if let Some(vpl) = &def.vpl {
-                let name = vpl.to_ascii_lowercase();
-                if let std::collections::btree_map::Entry::Vacant(entry) = out.vpls.entry(name) {
-                    let bytes = read_asset(
-                        source,
-                        vpl,
-                        &mut raw,
-                        &mut source_left,
-                        limits.max_asset_bytes.min(MAX_VPL_BYTES),
-                    )?;
-                    let parsed =
-                        VplFile::from_bytes(&bytes).map_err(|e| error(vpl, e.to_string()))?;
-                    let size = parsed
-                        .section_count()
-                        .checked_mul(256)
-                        .ok_or_else(|| error(vpl, "VPL size overflow"))?;
-                    pixels_left = pixels_left
-                        .checked_sub(size)
-                        .ok_or_else(|| error(vpl, "decoded VPL budget exhausted"))?;
-                    entry.insert(parsed);
-                }
-            }
-            match &def.kind {
-                VisualKind::Shp => {
-                    load_shp(
-                        &mut out,
+                let def = &resolved;
+                if (layer.is_none()
+                    || layer == Some(usize::MAX - 3)
+                    || layer == Some(usize::MAX - 4)
+                    || def.voxel_parts.generated)
+                    && def.optional
+                    && (!read_optional_asset(
                         source,
                         &def.image,
                         &mut raw,
                         &mut source_left,
-                        &mut pixels_left,
-                        &mut bad_shp_frames,
-                    )
-                    .map_err(|issue| authored_image_error(issue, &authored.image, &def.image))?;
-                    let shp = &out.shps[&image];
-                    if def.body_half && shp.frames.is_empty() {
-                        return Err(error(
-                            &def.image,
-                            "building body requires at least one SHP frame",
-                        ));
-                    }
-                    if def.shadow && (shp.frames.is_empty() || !shp.frames.len().is_multiple_of(2))
+                        limits.max_asset_bytes,
+                    )? || !read_optional_asset(
+                        source,
+                        &def.palette,
+                        &mut raw,
+                        &mut source_left,
+                        limits.max_asset_bytes.min(768),
+                    )?)
+                {
+                    continue;
+                }
+                let palette = def.palette.to_ascii_lowercase();
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    out.palettes.entry(palette)
+                {
+                    let bytes = read_asset(
+                        source,
+                        &def.palette,
+                        &mut raw,
+                        &mut source_left,
+                        limits.max_asset_bytes.min(768),
+                    )?;
+                    entry.insert(
+                        Palette::from_bytes(&bytes)
+                            .map_err(|e| error(&def.palette, e.to_string()))?,
+                    );
+                }
+                let image = def.image.to_ascii_lowercase();
+                if let Some(vpl) = &def.vpl {
+                    let name = vpl.to_ascii_lowercase();
+                    if let std::collections::btree_map::Entry::Vacant(entry) = out.vpls.entry(name)
                     {
-                        return Err(error(
-                            &def.image,
-                            "Shadow requires two equal SHP frame halves",
-                        ));
+                        let bytes = read_asset(
+                            source,
+                            vpl,
+                            &mut raw,
+                            &mut source_left,
+                            limits.max_asset_bytes.min(MAX_VPL_BYTES),
+                        )?;
+                        let parsed =
+                            VplFile::from_bytes(&bytes).map_err(|e| error(vpl, e.to_string()))?;
+                        let size = parsed
+                            .section_count()
+                            .checked_mul(256)
+                            .ok_or_else(|| error(vpl, "VPL size overflow"))?;
+                        pixels_left = pixels_left
+                            .checked_sub(size)
+                            .ok_or_else(|| error(vpl, "decoded VPL budget exhausted"))?;
+                        entry.insert(parsed);
                     }
-                    let sync_body = layer
-                        .and_then(|index| config.layers.get(template)?.get(index))
-                        .is_some_and(|layer| layer.state.sync_body);
-                    for layout in def.layouts().filter(|_| !sync_body) {
-                        let end = layout
-                            .max_frame(false)
-                            .ok_or_else(|| error(&def.image, "invalid SHP frame layout"))?;
-                        if !def.body_half && end as usize >= shp.frames.len() {
+                }
+                match &def.kind {
+                    VisualKind::Shp => {
+                        load_shp(
+                            &mut out,
+                            source,
+                            &def.image,
+                            &mut raw,
+                            &mut source_left,
+                            &mut pixels_left,
+                            &mut bad_shp_frames,
+                        )
+                        .map_err(|issue| {
+                            authored_image_error(issue, &authored.image, &def.image)
+                        })?;
+                        let shp = &out.shps[&image];
+                        if def.body_half && shp.frames.is_empty() {
                             return Err(error(
                                 &def.image,
-                                format!("frame {end} exceeds SHP frame count {}", shp.frames.len()),
+                                "building body requires at least one SHP frame",
                             ));
                         }
-                        if def.shadow && !def.body_half && end as usize >= shp.frames.len() / 2 {
-                            return Err(error(&def.image, "visual frame overlaps SHP shadow half"));
+                        if def.shadow
+                            && (shp.frames.is_empty() || !shp.frames.len().is_multiple_of(2))
+                        {
+                            return Err(error(
+                                &def.image,
+                                "Shadow requires two equal SHP frame halves",
+                            ));
                         }
-                        if def.shadow {
-                            let shadow_start = (shp.frames.len() / 2) as u32;
+                        let sync_body = layer
+                            .and_then(|index| config.layers.get(template)?.get(index))
+                            .is_some_and(|layer| layer.state.sync_body);
+                        for layout in def.layouts().filter(|_| !sync_body) {
+                            let end = layout
+                                .max_frame(false)
+                                .ok_or_else(|| error(&def.image, "invalid SHP frame layout"))?;
+                            if !def.body_half && end as usize >= shp.frames.len() {
+                                return Err(error(
+                                    &def.image,
+                                    format!(
+                                        "frame {end} exceeds SHP frame count {}",
+                                        shp.frames.len()
+                                    ),
+                                ));
+                            }
+                            if def.shadow && !def.body_half && end as usize >= shp.frames.len() / 2
+                            {
+                                return Err(error(
+                                    &def.image,
+                                    "visual frame overlaps SHP shadow half",
+                                ));
+                            }
+                            if def.shadow {
+                                let shadow_start = (shp.frames.len() / 2) as u32;
+                                if let Some(invalid) = bad_shp_frames.get(&image)
+                                    && if def.body_half {
+                                        super::building::first_bad(
+                                            layout,
+                                            shp.frames.len(),
+                                            invalid,
+                                            shadow_start as usize,
+                                        )
+                                    } else {
+                                        let shadow_layout = FrameLayout {
+                                            start: layout.start + shadow_start,
+                                            ..layout
+                                        };
+                                        first_bad_shp_frame(
+                                            shadow_layout,
+                                            end as usize + shadow_start as usize,
+                                            invalid,
+                                        )
+                                    }
+                                    .is_some()
+                                {
+                                    return Err(error(
+                                        &def.image,
+                                        "shadow frame exceeds size budget",
+                                    ));
+                                }
+                            }
                             if let Some(invalid) = bad_shp_frames.get(&image)
-                                && if def.body_half {
-                                    super::building::first_bad(
-                                        layout,
-                                        shp.frames.len(),
-                                        invalid,
-                                        shadow_start as usize,
+                                && let Some(index) = if def.body_half {
+                                    super::building::first_bad(layout, shp.frames.len(), invalid, 0)
+                                } else {
+                                    first_bad_shp_frame(layout, end as usize, invalid)
+                                }
+                            {
+                                let frame = &shp.frames[index];
+                                let detail = if frame.pixels.len() > limits.max_frame_pixels {
+                                    format!(
+                                        "frame {index} exceeds frame pixel budget {}",
+                                        limits.max_frame_pixels
                                     )
                                 } else {
-                                    let shadow_layout = FrameLayout {
-                                        start: layout.start + shadow_start,
-                                        ..layout
-                                    };
-                                    first_bad_shp_frame(
-                                        shadow_layout,
-                                        end as usize + shadow_start as usize,
-                                        invalid,
+                                    format!(
+                                        "frame {index} has unsupported SHP dimensions {}x{} (maximum axis {MAX_SPRITE_FRAME_EXTENT})",
+                                        frame.frame_width, frame.frame_height,
                                     )
-                                }
-                                .is_some()
-                            {
-                                return Err(error(&def.image, "shadow frame exceeds size budget"));
+                                };
+                                return Err(error(&def.image, detail));
                             }
                         }
-                        if let Some(invalid) = bad_shp_frames.get(&image)
-                            && let Some(index) = if def.body_half {
-                                super::building::first_bad(layout, shp.frames.len(), invalid, 0)
-                            } else {
-                                first_bad_shp_frame(layout, end as usize, invalid)
-                            }
-                        {
-                            let frame = &shp.frames[index];
-                            let detail = if frame.pixels.len() > limits.max_frame_pixels {
-                                format!(
-                                    "frame {index} exceeds frame pixel budget {}",
-                                    limits.max_frame_pixels
-                                )
-                            } else {
-                                format!(
-                                    "frame {index} has unsupported SHP dimensions {}x{} (maximum axis {MAX_SPRITE_FRAME_EXTENT})",
-                                    frame.frame_width, frame.frame_height,
-                                )
-                            };
-                            return Err(error(&def.image, detail));
-                        }
                     }
-                }
-                VisualKind::Vxl { hva } => {
-                    if !out.vxls.contains_key(&image) {
-                        let bytes = read_asset(
-                            source,
-                            &def.image,
-                            &mut raw,
-                            &mut source_left,
-                            limits.max_asset_bytes,
-                        )?;
-                        let mut decode = voxel::DECODE_LIMITS;
-                        decode.max_voxels = decode.max_voxels.min(voxels_left);
-                        decode.max_columns = decode.max_columns.min(columns_left);
-                        decode.max_spans = decode.max_spans.min(spans_left);
-                        let (vxl, work) = VxlFile::from_bytes_bounded_with_work(&bytes, decode)
-                            .map_err(|e| error(&def.image, e.to_string()))?;
-                        spans_left = spans_left
-                            .checked_sub(work.spans)
-                            .ok_or_else(|| error(&def.image, "voxel span budget exhausted"))?;
-                        voxels_left = voxels_left
-                            .checked_sub(work.voxels)
-                            .ok_or_else(|| error(&def.image, "voxel budget exhausted"))?;
-                        columns_left = columns_left
-                            .checked_sub(work.columns)
-                            .ok_or_else(|| error(&def.image, "voxel column budget exhausted"))?;
-                        out.vxls
-                            .insert(image.clone(), Arc::new(voxel::Model::new(vxl)));
-                    }
-                    let name = hva.to_ascii_lowercase();
-                    if !out.hvas.contains_key(&name) {
-                        let bytes = read_asset(
-                            source,
-                            hva,
-                            &mut raw,
-                            &mut source_left,
-                            limits.max_asset_bytes,
-                        )?;
-                        let matrices = hva_matrix_count(hva, &bytes)?;
-                        matrices_left = matrices_left
-                            .checked_sub(matrices)
-                            .ok_or_else(|| error(hva, "HVA matrix budget exhausted"))?;
-                        let parsed =
-                            HvaFile::from_bytes(&bytes).map_err(|e| error(hva, e.to_string()))?;
-                        if parsed
-                            .transforms
-                            .iter()
-                            .flatten()
-                            .any(|value| !value.is_finite())
-                        {
-                            return Err(error(hva, "HVA matrix contains non-finite value"));
-                        }
-                        out.hvas.insert(name.clone(), parsed);
-                    }
-                    let vxl = out.vxls[&image].file();
-                    let animation = &out.hvas[&name];
-                    if def.shadow && def.shadow_index as usize >= vxl.limbs.len() {
-                        return Err(error(&def.image, "ShadowIndex exceeds VXL section count"));
-                    }
-                    if vxl.limbs.len() != animation.section_names.len()
-                        || (0..vxl.limbs.len())
-                            .any(|index| !voxel::section_name_matches(vxl, animation, index))
-                    {
-                        return Err(error(hva, "HVA sections do not match VXL limbs"));
-                    }
-                    for layout in def.layouts() {
-                        if layout
-                            .max_frame(true)
-                            .is_none_or(|last| last >= animation.frame_count)
-                        {
-                            return Err(error(hva, "configured HVA frame is out of range"));
-                        }
-                    }
-                }
-            }
-            if let Some(name) = &def.shadow_image {
-                let key = name.to_ascii_lowercase();
-                load_shp(
-                    &mut out,
-                    source,
-                    name,
-                    &mut raw,
-                    &mut source_left,
-                    &mut pixels_left,
-                    &mut bad_shp_frames,
-                )?;
-                let frame = out.shps[&key]
-                    .frames
-                    .get(def.shadow_frame as usize)
-                    .ok_or_else(|| error(name, "ShadowFrame is out of range"))?;
-                if !valid_shp_frame(frame, limits.max_frame_pixels) {
-                    return Err(error(name, "shadow frame exceeds size budget"));
-                }
-            }
-            let building_depth = if let Some(alignment) = def.depth_mode.alignment()
-                && alignment.use_shape
-            {
-                let profile = if layer.is_some() {
-                    out.material_by_template[template]
-                        .as_ref()
-                        .and_then(|binding| out.materials[binding.id as usize].building_depth)
-                } else {
-                    let shape = match &out.building_shape {
-                        Some(shape) => shape,
-                        None => {
+                    VisualKind::Vxl { hva } => {
+                        if !out.vxls.contains_key(&image) {
                             let bytes = read_asset(
                                 source,
-                                building_depth::FILE,
+                                &def.image,
                                 &mut raw,
                                 &mut source_left,
                                 limits.max_asset_bytes,
                             )?;
-                            let shape = DepthShape::decode(&bytes, &mut pixels_left)
-                                .map_err(|e| error(building_depth::FILE, e.to_string()))?;
-                            out.building_shape.insert(shape)
+                            let mut decode = voxel::DECODE_LIMITS;
+                            decode.max_voxels = decode.max_voxels.min(voxels_left);
+                            decode.max_columns = decode.max_columns.min(columns_left);
+                            decode.max_spans = decode.max_spans.min(spans_left);
+                            let (vxl, work) = VxlFile::from_bytes_bounded_with_work(&bytes, decode)
+                                .map_err(|e| error(&def.image, e.to_string()))?;
+                            spans_left = spans_left
+                                .checked_sub(work.spans)
+                                .ok_or_else(|| error(&def.image, "voxel span budget exhausted"))?;
+                            voxels_left = voxels_left
+                                .checked_sub(work.voxels)
+                                .ok_or_else(|| error(&def.image, "voxel budget exhausted"))?;
+                            columns_left =
+                                columns_left.checked_sub(work.columns).ok_or_else(|| {
+                                    error(&def.image, "voxel column budget exhausted")
+                                })?;
+                            out.vxls
+                                .insert(image.clone(), Arc::new(voxel::Model::new(vxl)));
                         }
+                        let name = hva.to_ascii_lowercase();
+                        if !out.hvas.contains_key(&name) {
+                            let bytes = read_asset(
+                                source,
+                                hva,
+                                &mut raw,
+                                &mut source_left,
+                                limits.max_asset_bytes,
+                            )?;
+                            let matrices = hva_matrix_count(hva, &bytes)?;
+                            matrices_left = matrices_left
+                                .checked_sub(matrices)
+                                .ok_or_else(|| error(hva, "HVA matrix budget exhausted"))?;
+                            let parsed = HvaFile::from_bytes(&bytes)
+                                .map_err(|e| error(hva, e.to_string()))?;
+                            if parsed
+                                .transforms
+                                .iter()
+                                .flatten()
+                                .any(|value| !value.is_finite())
+                            {
+                                return Err(error(hva, "HVA matrix contains non-finite value"));
+                            }
+                            out.hvas.insert(name.clone(), parsed);
+                        }
+                        let vxl = out.vxls[&image].file();
+                        let animation = &out.hvas[&name];
+                        if def.shadow && def.shadow_index as usize >= vxl.limbs.len() {
+                            return Err(error(&def.image, "ShadowIndex exceeds VXL section count"));
+                        }
+                        if vxl.limbs.len() != animation.section_names.len()
+                            || (0..vxl.limbs.len())
+                                .any(|index| !voxel::section_name_matches(vxl, animation, index))
+                        {
+                            return Err(error(hva, "HVA sections do not match VXL limbs"));
+                        }
+                        for layout in def.layouts() {
+                            if layout
+                                .max_frame(true)
+                                .is_none_or(|last| last >= animation.frame_count)
+                            {
+                                return Err(error(hva, "configured HVA frame is out of range"));
+                            }
+                        }
+                    }
+                }
+                if let Some(name) = &def.shadow_image {
+                    let key = name.to_ascii_lowercase();
+                    load_shp(
+                        &mut out,
+                        source,
+                        name,
+                        &mut raw,
+                        &mut source_left,
+                        &mut pixels_left,
+                        &mut bad_shp_frames,
+                    )?;
+                    let frame = out.shps[&key]
+                        .frames
+                        .get(def.shadow_frame as usize)
+                        .ok_or_else(|| error(name, "ShadowFrame is out of range"))?;
+                    if !valid_shp_frame(frame, limits.max_frame_pixels) {
+                        return Err(error(name, "shadow frame exceeds size budget"));
+                    }
+                }
+                let building_depth = if let Some(alignment) = def.depth_mode.alignment()
+                    && alignment.use_shape
+                {
+                    let profile = if layer.is_some() {
+                        out.bindings.material_by_template[template]
+                            .as_ref()
+                            .and_then(|binding| out.materials[binding.id as usize].building_depth)
+                    } else {
+                        let shape = match &out.building_shape {
+                            Some(shape) => shape,
+                            None => {
+                                let bytes = read_asset(
+                                    source,
+                                    building_depth::FILE,
+                                    &mut raw,
+                                    &mut source_left,
+                                    limits.max_asset_bytes,
+                                )?;
+                                let shape = DepthShape::decode(&bytes, &mut pixels_left)
+                                    .map_err(|e| error(building_depth::FILE, e.to_string()))?;
+                                out.building_shape.insert(shape)
+                            }
+                        };
+                        BuildingDepth::new(alignment, shape, &out.shps[&image], def.anchor)
                     };
-                    BuildingDepth::new(alignment, shape, &out.shps[&image], def.anchor)
+                    Some(profile.ok_or_else(|| {
+                        error(
+                            &def.image,
+                            "Building depth requires a nonempty primary frame",
+                        )
+                    })?)
+                } else {
+                    None
                 };
-                Some(profile.ok_or_else(|| {
-                    error(
-                        &def.image,
-                        "Building depth requires a nonempty primary frame",
-                    )
-                })?)
-            } else {
-                None
-            };
-            let hva = match &def.kind {
-                VisualKind::Shp => None,
-                VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
-            };
-            let next = shapes.len() as u32;
-            let shape_id = *shapes.entry((image.clone(), hva.clone())).or_insert(next);
-            let material = MaterialKey {
-                shape_id,
-                y_sort: def.y_sort,
-                front_arc: def.front_arc,
-                image,
-                palette: def.palette.to_ascii_lowercase(),
-                palette_style: def.palette_style.clone(),
-                hva,
-                vpl: def.vpl.as_ref().map(|name| name.to_ascii_lowercase()),
-                anchor: def.anchor,
-                depth_mode: def.depth_mode,
-                depth_bias: def.depth_bias,
-                building_depth,
-            };
-            let next = out.materials.len() as u32;
-            let id = *material_ids.entry(material.clone()).or_insert_with(|| {
-                out.materials.push(material);
-                next
-            });
-            let binding = MaterialBinding {
-                id,
-                authored_image: authored.image.to_ascii_lowercase(),
-                discovery: authored.discovery,
-            };
-            if layer == Some(usize::MAX) {
-                out.material_by_resource[template] = Some(binding);
-            } else if layer == Some(usize::MAX - 4) {
-                out.material_by_map_overlay[template] = Some(binding);
-            } else if layer == Some(usize::MAX - 3) {
-                out.material_by_smudge[template] = Some(binding);
-            } else if layer == Some(usize::MAX - 2) {
-                out.material_by_animation[template] = Some(binding);
-            } else if layer == Some(usize::MAX - 1) {
-                out.material_by_alternate[template] = Some(binding);
-            } else if let Some(layer) = layer {
-                out.material_by_layer[template][layer] = Some(binding);
-            } else {
-                out.material_by_template[template] = Some(binding);
+                let hva = match &def.kind {
+                    VisualKind::Shp => None,
+                    VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
+                };
+                let next = shapes.len() as u32;
+                let shape_id = *shapes.entry((image.clone(), hva.clone())).or_insert(next);
+                let material = MaterialKey {
+                    shape_id,
+                    y_sort: def.y_sort,
+                    front_arc: def.front_arc,
+                    image,
+                    palette: def.palette.to_ascii_lowercase(),
+                    palette_style: def.palette_style.clone(),
+                    hva,
+                    vpl: def.vpl.as_ref().map(|name| name.to_ascii_lowercase()),
+                    anchor: def.anchor,
+                    depth_mode: def.depth_mode,
+                    depth_bias: def.depth_bias,
+                    building_depth,
+                };
+                let next = out.materials.len() as u32;
+                let id = *material_ids.entry(material.clone()).or_insert_with(|| {
+                    out.materials.push(material);
+                    next
+                });
+                let binding = MaterialBinding {
+                    id,
+                    authored_image: authored.image.to_ascii_lowercase(),
+                    discovery: authored.discovery,
+                };
+                if layer == Some(usize::MAX) {
+                    out.bindings.material_by_resource[template] = Some(binding);
+                } else if layer == Some(usize::MAX - 4) {
+                    out.bindings.material_by_map_overlay[template] = Some(binding);
+                } else if layer == Some(usize::MAX - 3) {
+                    out.bindings.material_by_smudge[template] = Some(binding);
+                } else if layer == Some(usize::MAX - 2) {
+                    out.bindings.material_by_animation[template] = Some(binding);
+                } else if layer == Some(usize::MAX - 1) {
+                    out.bindings.material_by_alternate[template] = Some(binding);
+                } else if let Some(layer) = layer {
+                    out.bindings.material_by_layer[template][layer] = Some(binding);
+                } else {
+                    out.bindings.material_by_template[template] = Some(binding);
+                }
             }
+            super::building::validate_sync(&out, config, &bad_shp_frames)?;
+            out.regional.push(std::mem::take(&mut out.bindings));
         }
+        out.bindings = out.regional.pop().unwrap();
         let fog = config.fog_visual();
         for (is_shroud, name) in [(true, &fog.shroud_image), (false, &fog.fog_image)] {
             let Some(name) = name else { continue };
@@ -712,7 +740,6 @@ impl VisualAssets {
             .enumerate()
             .map(|(id, name)| (name.clone(), id as u32))
             .collect();
-        super::building::validate_sync(&out, config, &bad_shp_frames)?;
         Ok(out)
     }
 }

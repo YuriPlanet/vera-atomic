@@ -7,7 +7,32 @@ use crate::{
     native::{Sections, ini, value},
 };
 use engine_assets::{ArchiveSource, tmp_file::TmpFile};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+
+/// One resolved tile family. Never used by the movement or hashing paths.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct TileMaterial {
+    pub image: String,
+    pub palette: String,
+    pub variants: bool,
+    pub seed: u32,
+    /// Resolved binding in the visual shadow namespace, independent of the family-local seed.
+    pub shadow: Option<u32>,
+}
+impl TileMaterial {
+    pub fn valid(&self) -> bool {
+        [&self.image, &self.palette].iter().all(|s| {
+            valid_prefix(s)
+                && s.rsplit_once('.').is_some_and(|(stem, ext)| {
+                    !stem.is_empty()
+                        && !ext.is_empty()
+                        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+        })
+    }
+}
+/// Index by anchor only. One object never changes profile inside its footprint.
+pub type Biomes = BTreeMap<crate::CellCoord, String>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubtileHeader {
@@ -23,14 +48,15 @@ pub(crate) enum TileFamily {
 }
 #[derive(Clone, Debug)]
 pub struct Theater {
-    tiles: Vec<Option<(Arc<str>, usize)>>,
+    tiles: Vec<Option<TileMaterial>>,
+    pub biomes: Biomes,
     families: Vec<TileFamily>,
     sets: Vec<std::ops::Range<usize>>,
     extension: String,
     legacy: Vec<(i32, i32)>,
 }
 fn valid_prefix(prefix: &str) -> bool {
-    prefix.len() <= 63
+    prefix.len() <= 95
         && prefix
             .bytes()
             .all(|b| (b.is_ascii_graphic() || b == b' ') && !matches!(b, b'/' | b'\\' | b':'))
@@ -128,7 +154,7 @@ impl Theater {
             }
             sets.push(tiles.len()..tiles.len() + count);
             let prefix = value(sections, &section, "filename").unwrap_or("");
-            if !valid_prefix(prefix) {
+            if prefix.len() > 63 || !valid_prefix(prefix) {
                 return Err(MapError::new(
                     source,
                     &section,
@@ -136,7 +162,7 @@ impl Theater {
                     format!("invalid or oversized tile filename prefix: {prefix:?}"),
                 ));
             }
-            let prefix: Arc<str> = Arc::from(prefix);
+
             let mut family = TileFamily::Other;
             for &(set, candidate) in &family_sets {
                 if set == ordinal {
@@ -152,12 +178,19 @@ impl Theater {
                 }
             }
             for i in 1..=count {
-                tiles.push((!prefix.is_empty()).then(|| (prefix.clone(), i)));
+                tiles.push((!prefix.is_empty()).then(|| TileMaterial {
+                    image: format!("{prefix}{i:02}.{extension}"),
+                    palette: format!("iso{extension}.pal"),
+                    variants: true,
+                    seed: tiles.len() as u32,
+                    shadow: Some(tiles.len() as u32),
+                }));
                 families.push(family);
             }
         }
         Ok(Self {
             tiles,
+            biomes: Default::default(),
             families,
             sets,
             legacy,
@@ -181,43 +214,30 @@ impl Theater {
         Ok(translated)
     }
     /// A converted scene needs only the material names of referenced tiles.
-    pub fn material_key(&self, tile: usize) -> Option<(&str, usize)> {
-        self.tiles
-            .get(tile)?
-            .as_ref()
-            .map(|(s, i)| (s.as_ref(), *i))
+    pub fn material(&self, tile: usize) -> Option<&TileMaterial> {
+        self.tiles.get(tile)?.as_ref()
     }
-    pub fn from_materials(
-        extension: &str,
-        materials: std::collections::BTreeMap<u16, (String, u16)>,
-    ) -> Result<Self, MapError> {
+    pub fn from_materials(extension: &str, materials: Vec<TileMaterial>) -> Result<Self, MapError> {
         Self::validate_extension("materials", extension)?;
-        let mut tiles = vec![];
-        for (id, (prefix, n)) in materials {
-            if n == 0 || id == u16::MAX || prefix.is_empty() || !valid_prefix(&prefix) {
-                return Err(MapError::new(
-                    "map",
-                    "materials",
-                    None,
-                    "invalid tile reference",
-                ));
-            }
-            tiles.resize(usize::from(id) + 1, None);
-            tiles[usize::from(id)] = Some((Arc::from(prefix), usize::from(n)));
+        if materials.len() > 65535 || materials.iter().any(|m| !m.valid()) {
+            return Err(MapError::new(
+                "map",
+                "materials",
+                None,
+                "invalid tile reference",
+            ));
         }
         Ok(Self {
-            tiles,
+            tiles: materials.into_iter().map(Some).collect(),
             extension: extension.into(),
+            biomes: Default::default(),
             legacy: vec![],
             families: vec![],
             sets: vec![],
         })
     }
     pub fn filename(&self, tile: usize) -> Option<String> {
-        self.tiles
-            .get(tile)?
-            .as_ref()
-            .map(|(prefix, i)| format!("{prefix}{i:02}.{}", self.extension))
+        Some(self.material(tile)?.image.clone())
     }
     pub(crate) fn tile_family(&self, tile: usize) -> TileFamily {
         self.families

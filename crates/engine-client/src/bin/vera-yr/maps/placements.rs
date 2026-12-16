@@ -1,0 +1,81 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Only mapped objects have authority. Use the same initial-scene resolver as converted maps.
+use super::{tiles::pair, *};
+use engine_client::ini::Section;
+use engine_map::{
+    CellCoord,
+    native::StructureRecord,
+    retail::{LoadedMap, OverlayRecord, TerrainRecord},
+};
+use std::collections::BTreeSet;
+
+pub(super) fn collect(
+    map: &mut LoadedMap,
+    sections: Vec<Section>,
+    mapping: &Mapping,
+) -> Result<Vec<Section>> {
+    let mut rest = Vec::new();
+    let mut seen = BTreeSet::new();
+    for s in sections {
+        if !matches!(s.name.as_str(), "Terrain" | "Structures" | "Resources") {
+            rest.push(s);
+            continue;
+        }
+        for (key, (line, value)) in s.fields {
+            let (x, y) = pair(&key)?;
+            let cell = CellCoord { x, y };
+            let (name, data) = value
+                .split_once(',')
+                .map_or((value.as_str(), None), |(n, d)| (n.trim(), Some(d.trim())));
+            let id = name.to_ascii_lowercase();
+            if map.map.is_playable(cell) != Some(true) || !seen.insert((s.name.clone(), cell)) {
+                return Err(format!("line {line}: invalid object placement {key}").into());
+            }
+            match s.name.as_str() {
+                "Terrain" if data.is_none() && mapping.terrain.contains_key(&id) => {
+                    map.objects.terrain.push(TerrainRecord {
+                        cell,
+                        name: name.into(),
+                        entity_selected: true,
+                    });
+                }
+                "Structures" if data.is_none() && mapping.structures.contains_key(&id) => {
+                    map.objects.structures.push(StructureRecord {
+                        cell,
+                        key,
+                        owner: "Neutral".into(),
+                        type_id: name.into(),
+                        health: 256,
+                        facing: 0,
+                    });
+                }
+                "Resources" if mapping.resources.contains(&id) => {
+                    let n = data.ok_or("expected resource,amount")?.parse::<u8>()?;
+                    if !(1..=12).contains(&n) {
+                        return Err(format!("line {line}: expected 1..12").into());
+                    }
+                    map.objects.overlays.push(OverlayRecord {
+                        cell,
+                        id: 255,
+                        name: Some(name.into()),
+                        data: Some(n - 1),
+                        tiberium: true,
+                        wall: false,
+                        crate_type: false,
+                        entity_selected: None,
+                    });
+                }
+                _ => {
+                    return Err(format!(
+                        "[{}] line {line}: unbound object {value} at {key}",
+                        s.name
+                    )
+                    .into());
+                }
+            }
+        }
+    }
+    Ok(rest)
+}

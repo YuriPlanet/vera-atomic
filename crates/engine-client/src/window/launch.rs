@@ -407,10 +407,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     overlay.music = levels[2];
     let bounds = session.host.map().playable_bounds();
     let mut visuals = match (
-        files.visual_config_for_theater(
+        files.visual_config_for_map(
             session.host.rules(),
             session.host.symbols(),
             art.as_ref().map(|art| art.theater.as_str()),
+            art.as_ref().map(|art| &art.biomes),
             sidebar.as_ref(),
         )?,
         &art,

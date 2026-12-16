@@ -21,6 +21,12 @@ pub enum LandType {
 
 impl Parse for LandType {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        s.parse()
+    }
+}
+impl std::str::FromStr for LandType {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
         match s.trim() {
             "Clear" => Ok(Self::Clear),
             "Road" => Ok(Self::Road),

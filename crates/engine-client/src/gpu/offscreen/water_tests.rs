@@ -38,18 +38,36 @@ fn gpu_water_palette_rotation_preserves_land_and_terrain_batch() {
     };
     // Land deliberately has the same RGB as palette entry 240. It has no water
     // index plane, so matching palette colors alone cannot make it animate.
+    palette.resize(2048, 0);
+    for i in 0..7 {
+        palette[(256 + 240 + i) * 4..(256 + 241 + i) * 4].copy_from_slice(&[
+            4,
+            200,
+            10 + i as u8,
+            255,
+        ]);
+    }
     let art = TerrainArt {
         palette: Some(palette),
-        cells: vec![0, 1],
+        cells: vec![0, 1, 2],
         tiles: vec![
             tile(
                 Some(engine_render_proto::terrain_art::SurfaceIndices {
+                    palette_row: 0,
                     kind: engine_render_proto::terrain_art::SurfaceKind::Water,
                     pixels: indices,
                 }),
                 rgba,
             ),
             tile(None, [0, 20, 200, 255].repeat(1800)),
+            tile(
+                Some(engine_render_proto::terrain_art::SurfaceIndices {
+                    palette_row: 1,
+                    kind: engine_render_proto::terrain_art::SurfaceKind::Water,
+                    pixels: vec![240; 1800],
+                }),
+                [4, 200, 10, 255].repeat(1800),
+            ),
         ],
     };
     let packet = TerrainPacket {
@@ -63,6 +81,12 @@ fn gpu_water_palette_rotation_preserves_land_and_terrain_batch() {
             Cell {
                 x: 1,
                 y: 0,
+                height: 0,
+                blocked: false,
+            },
+            Cell {
+                x: 0,
+                y: 1,
                 height: 0,
                 blocked: false,
             },
@@ -119,6 +143,8 @@ fn gpu_water_palette_rotation_preserves_land_and_terrain_batch() {
     }
     assert_eq!(pixel(&before.rgba, 100, 65), [0, 20, 200, 255]);
     assert_eq!(pixel(&after.rgba, 100, 65), [0, 20, 200, 255]);
+    assert_eq!(pixel(&before.rgba, 25, 65), [4, 200, 10, 255]);
+    assert_eq!(pixel(&after.rgba, 25, 65), [4, 200, 11, 255]);
     assert_eq!(before.draw_calls.terrain, 1);
     assert_eq!(after.draw_calls.terrain, 1);
     assert_eq!(stats.builds(), 1);
@@ -127,6 +153,7 @@ fn gpu_water_palette_rotation_preserves_land_and_terrain_batch() {
     // animate even if the caller enables cycling.
     let mut unindexed_art = art.clone();
     unindexed_art.tiles[0].indices = None;
+    unindexed_art.tiles[2].indices = None;
     let unindexed =
         StaticGeometry::with_art(&packet, &unindexed_art, &CacheStats::default()).unwrap();
     assert!(unindexed.texture().unwrap().indices.is_empty());
@@ -178,15 +205,26 @@ fn gpu_shore_moves_only_on_the_wet_side_of_a_mixed_tile() {
     };
     // Identical RGB on both sides and on open water. Only the material and
     // palette index distinguish the wet half of the mixed bank.
+    palette.resize(2048, 0);
+    for i in 0..7 {
+        palette[(256 + 240 + i) * 4..(256 + 241 + i) * 4].copy_from_slice(&[
+            4,
+            200,
+            10 + i as u8,
+            255,
+        ]);
+    }
     let art = TerrainArt {
         palette: Some(palette),
         cells: vec![1],
         tiles: vec![
             tile(Some(SurfaceIndices {
+                palette_row: 0,
                 kind: SurfaceKind::Water,
                 pixels: vec![1; 1800],
             })),
             tile(Some(SurfaceIndices {
+                palette_row: 0,
                 kind: SurfaceKind::Bank,
                 pixels: (0..1800).map(|n| if n % 60 < 30 { 1 } else { 2 }).collect(),
             })),

@@ -10,11 +10,11 @@ use engine_render_proto::terrain_art::{SurfaceKind, TerrainArt, TileImage};
 /// Values above the palette store a distance in projected horizontal pixels.
 pub(super) const BANK_OFFSET: u16 = 256;
 
-pub(super) fn water_colors(art: &TerrainArt) -> [bool; 256] {
+pub(super) fn water_colors(art: &TerrainArt) -> [[bool; 256]; 32] {
     // Exclude incidental shoreline colours on mixed water tiles. A strict
     // majority of sampled open-water tiles must use the entry.
-    let mut counts = [0usize; 256];
-    let mut samples = 0;
+    let mut rows = [[0usize; 256]; 32];
+    let mut totals = [0usize; 32];
     for tile in &art.tiles {
         let Some(indices) = &tile.indices else {
             continue;
@@ -29,13 +29,15 @@ pub(super) fn water_colors(art: &TerrainArt) -> [bool; 256] {
             }
         }
         if seen.iter().any(|&present| present) {
-            samples += 1;
+            let row = indices.palette_row as usize;
+            totals[row] += 1;
+            let counts = &mut rows[row];
             for (count, present) in counts.iter_mut().zip(seen) {
                 *count += usize::from(present);
             }
         }
     }
-    counts.map(|n| n > samples / 2)
+    std::array::from_fn(|i| rows[i].map(|n| n > totals[i] / 2))
 }
 
 pub(super) fn encode(tile: &TileImage, water: &[bool; 256], scratch: &mut Vec<u16>) {

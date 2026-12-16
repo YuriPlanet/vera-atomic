@@ -557,7 +557,7 @@ pub fn load_session_with_art_from_inputs(
     ),
     Box<dyn std::error::Error>,
 > {
-    let (config, session, mut art) = assemble_captured(
+    let (config, session, art) = assemble_captured(
         directory,
         std::env::var_os("VERA_ASSET_ROOT"),
         config,
@@ -565,9 +565,6 @@ pub fn load_session_with_art_from_inputs(
         pack,
         super::retail::attach_converted,
     )?;
-    if let Some(pack) = pack {
-        art.sources.mount_pack(pack)?;
-    }
     Ok((config, session, art))
 }
 
@@ -583,7 +580,10 @@ fn assemble_captured<T>(
     ) -> Result<(engine_map::retail::LoadedMap, T), engine_map::MapError>,
 ) -> Result<(MatchConfig, super::session::ScenarioSession, T), Box<dyn std::error::Error>> {
     let root = asset_root(directory, configured)?;
-    let sources = super::retail::open_visual_sources(&root)?;
+    let mut sources = super::retail::open_visual_sources(&root)?;
+    if let Some(dir) = pack {
+        sources.mount_pack(dir)?;
+    }
     let (scene, pending) = super::map_package::cache::prepare(&root, pack, bytes, &sources)?;
     let super::map_package::Scene {
         loaded,

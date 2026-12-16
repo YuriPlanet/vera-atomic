@@ -84,6 +84,8 @@ impl SceneVisuals {
                 continue;
             }
             let mut entity = sample.entity;
+            let (config, mut assets) =
+                assets.at(config, (entity.x >> 32) as i32, (entity.y >> 32) as i32);
             let def = sample
                 .layer
                 .and_then(|index| {

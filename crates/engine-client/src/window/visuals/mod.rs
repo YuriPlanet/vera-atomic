@@ -49,6 +49,8 @@ mod infantry;
 mod light_stamps;
 mod map_overlays;
 mod markers;
+#[cfg(test)]
+mod mixed_tests;
 mod observe;
 #[cfg(test)]
 mod parity_tests;

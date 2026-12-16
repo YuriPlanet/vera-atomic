@@ -3,6 +3,9 @@
 
 //! Offline-only legacy input adapter. stdout in pipe mode is a binary stream.
 mod audit;
+mod paint;
+mod placements;
+mod tiles;
 use super::Result;
 use engine_assets::{
     ArchiveSource, AssetError, DirectorySource, SharedBytes, mix_archive::MixArchive,
@@ -40,14 +43,21 @@ impl ArchiveSource for Reads<'_> {
     }
 }
 struct Converter {
+    pack: Option<PathBuf>,
     assets: retail::RetailSources,
     mapping: Mapping,
-    registry: audit::Registry,
+    registry: std::cell::OnceCell<audit::Registry>,
     launch: Option<map_package::LaunchCheck>,
     visuals: Option<String>,
     profiles: RefCell<BTreeMap<String, super::VisualConfig>>,
 }
 impl Converter {
+    fn registry(&self) -> Result<&audit::Registry> {
+        if self.registry.get().is_none() {
+            let _ = self.registry.set(audit::Registry::load(&self.assets)?);
+        }
+        Ok(self.registry.get().unwrap())
+    }
     fn convert(
         &self,
         name: &str,
@@ -58,7 +68,8 @@ impl Converter {
         if bytes.len() as u64 > MAX_MAP {
             return Err("legacy map exceeds 16 MiB".into());
         }
-        let parts = cncnet::map::extract(bytes)?;
+        let native = paint::is_native(bytes);
+        let mut parts = cncnet::map::extract(if native { &[] } else { bytes })?;
         let reads = Reads {
             source: &self.assets,
             used: Default::default(),
@@ -68,55 +79,101 @@ impl Converter {
             mapping: self.mapping.fingerprint.clone(),
             ..Default::default()
         };
+        let layers = map_package::Layers::read(self.pack.as_deref(), &receipt.source)?;
+        receipt.layers = layers.key;
         let mut replaced = Vec::new();
-        let mut original = None;
-        let loaded = project_for_conversion(
-            name,
-            bytes,
-            &retail::ScenarioSources(&reads),
-            &self.mapping.projection,
-            !receipt.mapping.is_empty(),
-            |map, theater, control| {
-                original = Some(audit::Records::take(map));
-                replaced = audit::normalize_tiles(map, theater, control, &reads)?;
-                Ok(())
-            },
-        )?;
-        if !replaced.is_empty() {
-            receipt.warnings.insert(
-                "unregistered or retired tiles resolved to ClearTile".into(),
-                replaced.len(),
-            );
-        }
-        let mut report = audit::report(
-            bytes,
-            original.unwrap(),
-            &loaded,
-            &self.mapping,
-            &self.registry,
-            &mut receipt,
-            out.is_some(),
-        )?;
+        let (loaded, mut report) = if native {
+            let catalog = paint::registry(&layers.registry)?;
+            let (mut map, layer, default) =
+                paint::native(std::str::from_utf8(bytes)?, &mut parts, &catalog)?;
+            let layer = placements::collect(&mut map, layer, &self.mapping)?;
+            paint::apply(
+                &mut map,
+                catalog,
+                layer,
+                &layers.patch,
+                Some(&default),
+                &reads,
+                &mut receipt,
+            )?;
+            (map, audit::Report::default())
+        } else {
+            let mut original = None;
+            let mut loaded = project_for_conversion(
+                name,
+                bytes,
+                &retail::ScenarioSources(&reads),
+                &self.mapping.projection,
+                !receipt.mapping.is_empty(),
+                |map, theater, control| {
+                    original = Some(audit::Records::take(map));
+                    replaced = audit::normalize_tiles(map, theater, control, &reads)?;
+                    Ok(())
+                },
+            )?;
+            if !replaced.is_empty() {
+                receipt.warnings.insert(
+                    "unregistered or retired tiles resolved to ClearTile".into(),
+                    replaced.len(),
+                );
+            }
+            if !layers.patch.trim().is_empty() {
+                paint::apply(
+                    &mut loaded,
+                    paint::registry(&layers.registry)?,
+                    vec![],
+                    &layers.patch,
+                    None,
+                    &reads,
+                    &mut receipt,
+                )?;
+            }
+            let report = audit::report(
+                bytes,
+                original.unwrap(),
+                &loaded,
+                &self.mapping,
+                self.registry()?,
+                &mut receipt,
+                out.is_some(),
+            )?;
+            (loaded, report)
+        };
         if out.is_some() {
             report.records.extend(replaced);
             if let Some(launch) = &self.launch
                 && parts.typed_layer.trim().is_empty()
             {
                 let rules = launch.base_rules();
+                let name = &loaded.header.theater;
                 let mut profiles = self.profiles.borrow_mut();
                 if let Some(text) = &self.visuals
-                    && let std::collections::btree_map::Entry::Vacant(entry) =
-                        profiles.entry(loaded.header.theater.clone())
+                    && !loaded.visuals.theater.biomes.is_empty()
                 {
-                    entry.insert(super::VisualConfig::compile_for_theater(
+                    let config = super::VisualConfig::compile_for_map(
                         "visuals.ini",
                         text,
                         &rules.rules,
                         &rules.symbols,
-                        Some(&loaded.header.theater),
-                    )?);
+                        name,
+                        &loaded.visuals.theater.biomes,
+                    )?;
+                    report.bind(rules, Some(&config));
+                } else {
+                    if let Some(text) = &self.visuals
+                        && let std::collections::btree_map::Entry::Vacant(entry) =
+                            profiles.entry(name.clone())
+                    {
+                        entry.insert(super::VisualConfig::compile_for_theater(
+                            "visuals.ini",
+                            text,
+                            &rules.rules,
+                            &rules.symbols,
+                            Some(name),
+                        )?);
+                    }
+                    report.bind(rules, profiles.get(name));
                 }
-                report.bind(rules, profiles.get(&loaded.header.theater));
             }
         }
         let summary = json!({
@@ -182,9 +239,13 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     if official == input.is_some() || pipe == out.is_some() {
         return Err(super::HELP.into());
     }
-    let assets = retail::open_visual_sources(&root)?;
-    let registry = audit::Registry::load(&assets)?;
+    let mut assets = retail::open_visual_sources(&root)?;
+    if let Some(dir) = &pack {
+        assets.mount_pack(dir)?;
+    }
+    let registry = Default::default();
     let converter = Converter {
+        pack: pack.clone(),
         assets,
         mapping: map_package::mapping(pack.as_deref())?,
         profiles: Default::default(),
@@ -239,12 +300,14 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
                 process(&format!("{mix}-{name}"), bytes);
             }
         }
-        let registry = converter
-            .registry
-            .catalog(&converter.assets, &converter.mapping, false)?;
-        let overlays = converter
-            .registry
-            .catalog(&converter.assets, &converter.mapping, true)?;
+        let registry =
+            converter
+                .registry()?
+                .catalog(&converter.assets, &converter.mapping, false)?;
+        let overlays =
+            converter
+                .registry()?
+                .catalog(&converter.assets, &converter.mapping, true)?;
         publish(
             &dest.join("overlay.json"),
             &serde_json::to_vec_pretty(&overlays)?,
@@ -263,7 +326,10 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
                 .filter(|f| {
                     f.is_file()
                         && f.extension().and_then(|s| s.to_str()).is_some_and(|s| {
-                            matches!(s.to_ascii_lowercase().as_str(), "map" | "yrm" | "mpr")
+                            matches!(
+                                s.to_ascii_lowercase().as_str(),
+                                "map" | "yrm" | "mpr" | "amap"
+                            )
                         })
                 })
                 .collect()

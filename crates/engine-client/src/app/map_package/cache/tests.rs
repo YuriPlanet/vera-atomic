@@ -90,6 +90,14 @@ fn retail_map_conversion_cache_three_pack_routes_and_standalone_scene() {
     assert!(!path.exists());
     let cell = engine_map::CellCoord { x: 99, y: 139 };
     assert!(cold.loaded.map.fixture_anchor(cell));
+    let patch_cell = cold
+        .loaded
+        .visuals
+        .cells
+        .iter()
+        .find(|v| v.ramp == Some(0) && cold.loaded.map.is_playable(v.coord) == Some(true))
+        .unwrap()
+        .coord;
     let expected = replay(cold, &pack);
     pending.publish().unwrap();
     let (hit, pending) = convert(bytes, &pack);
@@ -116,6 +124,7 @@ fn retail_map_conversion_cache_three_pack_routes_and_standalone_scene() {
     pending.unwrap().publish().unwrap();
     assert_eq!(native, fs::read(&path).unwrap());
 
+    fs::copy(pack.join("tiles.ini"), dir.join("tiles.ini")).unwrap();
     let manifest = dir.join("skirmish.ini");
     fs::copy(pack.join("skirmish.ini"), &manifest).unwrap();
     let host = dir.join("rules");
@@ -142,9 +151,109 @@ fn retail_map_conversion_cache_three_pack_routes_and_standalone_scene() {
     )
     .unwrap();
     assert_eq!(expected, replay(convert(bytes, &dir).0, &dir));
+    let hash = digest(bytes);
+    fs::create_dir(dir.join("maps")).unwrap();
+    let layer = dir.join(format!("maps/{hash}.ini"));
+    for set in ["Snow", "Desert"] {
+        fs::write(
+            &layer,
+            format!(
+                "[Paint:{},{}]\nTile={set}.Clear\nVisualOnly=yes\nAppearance={set}\n",
+                patch_cell.x, patch_cell.y
+            ),
+        )
+        .unwrap();
+        let (changed, pending) = convert(bytes, &dir);
+        assert_eq!(
+            changed.loaded.visuals.theater.biomes[&patch_cell],
+            set.to_ascii_uppercase()
+        );
+        assert_eq!(expected, replay(changed, &dir));
+        pending.unwrap().publish().unwrap();
+        assert!(convert(bytes, &dir).1.is_none());
+        assert_eq!(digest(bytes), hash);
+    }
     let mut text = fs::read_to_string(&manifest).unwrap();
     text.push_str("\n; mapping changed\n");
     fs::write(&manifest, text).unwrap();
     assert!(convert(bytes, &dir).1.is_some());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires installed MIX data and companion binary"]
+fn retail_mixed_six_profiles_ramps_shores_and_hot_load() {
+    let root = PathBuf::from(env::var_os("VERA_ASSET_ROOT").unwrap());
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let dir = scratch("profiles");
+    let source = retail::open_visual_sources(&root).unwrap();
+    for profile in [
+        "Temperate",
+        "Snow",
+        "Urban",
+        "NewUrban",
+        "Desert",
+        "Lunar",
+        "mixed",
+    ] {
+        let mut input = format!(
+            "[AtomicMap]\nSize=14,14\nDefault={profile}.Clear\nStart.0=2,2\n[Paint:6,6]\nTile={profile}.Slope\nSubtile=0\n"
+        );
+        if profile == "mixed" {
+            input = fs::read_to_string(pack.join("examples/mixed.amap")).unwrap();
+        } else if profile != "Lunar" {
+            input.push_str(&format!("[Paint:7,6]\nTile={profile}.Shore\nSubtile=0\n[Paint:8,6]\nTile={profile}.Water\nSubtile=0\n"));
+        }
+        let convert = || {
+            prepare_at(
+                &root,
+                Some(&pack),
+                input.as_bytes(),
+                &source,
+                &dir,
+                companion,
+            )
+            .unwrap()
+        };
+        let start = std::time::Instant::now();
+        let (cold, pending) = convert();
+        pending.unwrap().publish().unwrap();
+        let elapsed = start.elapsed();
+        let start = std::time::Instant::now();
+        let (hot, none) = convert();
+        eprintln!(
+            "M9 {profile} cold={elapsed:?} hit={:?} materials={} deps={}",
+            start.elapsed(),
+            hot.loaded.visuals.theater.len(),
+            hot.receipt.dependencies.len()
+        );
+        assert!(none.is_none());
+        assert_eq!(cold.loaded.map.fingerprint(), hot.loaded.map.fingerprint());
+        if profile != "mixed" {
+            let at = |x| {
+                hot.loaded
+                    .map
+                    .cell(engine_map::CellCoord { x, y: 6 })
+                    .unwrap()
+            };
+            assert_ne!(at(6).ramp, 0);
+            if profile != "Lunar" {
+                assert_eq!(at(8).land_type, 3);
+            }
+        }
+        let (loaded, art) =
+            retail::attach_converted(hot.loaded, retail::open_visual_sources(&root).unwrap())
+                .unwrap();
+        assert_eq!(art.radar.len(), art.terrain.tiles.len());
+        assert!(art.radar.iter().flatten().any(|rgb| *rgb != [0; 3]));
+        if profile != "mixed" && profile != "Lunar" {
+            assert!(art.terrain.tiles.iter().any(|tile| {
+                tile.indices
+                    .as_ref()
+                    .is_some_and(|idx| idx.palette_row == 0)
+            }));
+        }
+        assert_eq!(replay(cold, &pack), replay(Scene { loaded, ..hot }, &pack));
+    }
     fs::remove_dir_all(dir).unwrap();
 }

@@ -22,8 +22,9 @@ fn surface_kind(code: u8) -> Option<SurfaceKind> {
     }
 }
 
-fn surface_indices(terrain_type: u8, pixels: &[u8]) -> Option<SurfaceIndices> {
+fn surface_indices(terrain_type: u8, pixels: &[u8], palette_row: u8) -> Option<SurfaceIndices> {
     Some(SurfaceIndices {
+        palette_row,
         kind: surface_kind(terrain_type)?,
         pixels: pixels.to_vec(),
     })
@@ -49,10 +50,9 @@ pub(super) fn decode_terrain_with_radar(
     sources: &impl ArchiveSource,
 ) -> Result<TerrainWithRadar, MapError> {
     let visuals = &imported.visuals;
-    let palette_name = format!("iso{}.pal", visuals.theater.extension());
-    let palette = Palette::from_bytes(&need(sources, &palette_name, 768)?)
-        .map_err(|error| err(&palette_name, "terrain art", error.to_string()))?;
-
+    let mut rows = BTreeMap::new();
+    let mut palettes = Vec::<Palette>::new();
+    let mut colors = Vec::new();
     let mut materials: Vec<_> = visuals.cells.iter().collect();
     materials.sort_unstable_by_key(|cell| (cell.tile_index, cell.subtile, cell.coord));
     materials.dedup_by_key(|cell| (cell.tile_index, cell.subtile));
@@ -64,16 +64,47 @@ pub(super) fn decode_terrain_with_radar(
     let mut families = Vec::new();
     for group in materials.chunk_by(|left, right| left.tile_index == right.tile_index) {
         let first = group[0];
-        let name = visuals
+        let family = visuals
             .theater
-            .filename(first.tile_index as usize)
-            .ok_or_else(|| {
-                at_cell(
-                    &palette_name,
-                    first.coord,
-                    format!("tile {} has no TMP name", first.tile_index),
-                )
-            })?;
+            .material(first.tile_index as usize)
+            .ok_or_else(|| at_cell("materials", first.coord, "unresolved tile"))?;
+        let name = family.image.clone();
+        let palette_name = &family.palette;
+        let row = if let Some(&id) = rows.get(palette_name) {
+            id
+        } else {
+            let bytes = need(sources, palette_name, 768)
+                .map_err(|e| at_cell(palette_name, first.coord, e.reason))?;
+            let p = Palette::from_bytes(&bytes)
+                .map_err(|e| at_cell(palette_name, first.coord, e.to_string()))?;
+            let data: Vec<_> = p
+                .colors()
+                .iter()
+                .flat_map(|c| [c.r, c.g, c.b, 255])
+                .collect();
+            let id = if let Some(id) = colors
+                .as_chunks::<1024>()
+                .0
+                .iter()
+                .position(|row| row.as_slice() == data)
+            {
+                id as u8
+            } else {
+                if palettes.len() >= 32 {
+                    return Err(at_cell(
+                        palette_name,
+                        first.coord,
+                        "terrain palette row limit (32)",
+                    ));
+                }
+                let id = palettes.len() as u8;
+                palettes.push(p);
+                colors.extend(data);
+                id
+            };
+            rows.insert(palette_name.clone(), id);
+            id
+        };
         let bytes = need(sources, &name, MAX_TMP_BYTES)
             .map_err(|error| at_cell(&name, first.coord, error.reason))?;
         let requested: Vec<_> = group.iter().map(|cell| usize::from(cell.subtile)).collect();
@@ -92,20 +123,20 @@ pub(super) fn decode_terrain_with_radar(
             remaining = remaining
                 .checked_sub(image.pixels.len())
                 .ok_or_else(|| at_cell(&name, cell.coord, "terrain image budget exhausted"))?;
-            let (tile, colors) = material(&tmp, &palette, &name, cell)?;
+            let (tile, colors) = material(&tmp, &palettes[row as usize], row, &name, cell)?;
             indices.insert((cell.tile_index, cell.subtile), tiles.len() as u32);
             radar.push(colors);
             tiles.push(tile);
         }
-        if !tmp.tiles.iter().flatten().any(|tile| tile.has_damaged_data) {
-            families.push((name, group, [tmp.template_width, tmp.template_height]));
+        if family.variants && !tmp.tiles.iter().flatten().any(|tile| tile.has_damaged_data) {
+            families.push((name, row, group, [tmp.template_width, tmp.template_height]));
         }
     }
 
     // Reserve every required image first. Optional variants may never displace
     // a pristine tile or change its terrain, elevation or ramp classification.
     let mut variants = BTreeMap::new();
-    for (name, group, dimensions) in families {
+    for (name, row, group, dimensions) in families {
         let Some((stem, ext)) = name.rsplit_once('.') else {
             continue;
         };
@@ -143,7 +174,7 @@ pub(super) fn decode_terrain_with_radar(
             }
             starts.push(tiles.len() as u32);
             for &cell in group {
-                let (tile, colors) = material(&tmp, &palette, &sibling, cell)?;
+                let (tile, colors) = material(&tmp, &palettes[row as usize], row, &sibling, cell)?;
                 remaining -= tile.rgba.len() / 4;
                 radar.push(colors);
                 tiles.push(tile);
@@ -164,7 +195,7 @@ pub(super) fn decode_terrain_with_radar(
             let index = visuals
                 .cells
                 .binary_search_by_key(&coord, |cell| cell.coord)
-                .map_err(|_| at_cell(&palette_name, coord, "map cell has no visual descriptor"))?;
+                .map_err(|_| at_cell("materials", coord, "map cell has no visual descriptor"))?;
             let cell = &visuals.cells[index];
             let base = indices[&(cell.tile_index, cell.subtile)];
             if let Some((width, starts)) = variants.get(&cell.tile_index) {
@@ -172,7 +203,11 @@ pub(super) fn decode_terrain_with_radar(
                     coord,
                     cell.subtile,
                     *width,
-                    cell.tile_index,
+                    visuals
+                        .theater
+                        .material(cell.tile_index as usize)
+                        .unwrap()
+                        .seed,
                     starts.len() + 1,
                 );
                 if choice > 0 {
@@ -183,16 +218,11 @@ pub(super) fn decode_terrain_with_radar(
             Ok(base)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let colors = palette
-        .colors()
-        .iter()
-        .flat_map(|c| [c.r, c.g, c.b, 255])
-        .collect();
     Ok((
         TerrainArt {
             cells,
             tiles,
-            palette: Some(colors),
+            palette: (!colors.is_empty()).then_some(colors),
         },
         radar,
     ))
@@ -201,6 +231,7 @@ pub(super) fn decode_terrain_with_radar(
 fn material(
     tmp: &TmpFile,
     palette: &Palette,
+    palette_row: u8,
     name: &str,
     cell: &engine_map::retail::TerrainVisualCell,
 ) -> Result<(TileImage, [[u8; 3]; 2]), MapError> {
@@ -225,7 +256,7 @@ fn material(
 
     Ok((
         TileImage {
-            indices: surface_indices(image.terrain_type, &image.pixels),
+            indices: surface_indices(image.terrain_type, &image.pixels, palette_row),
             ramp: cell.ramp,
             width: image.pixel_width,
             height: image.pixel_height,
@@ -269,10 +300,10 @@ mod tests {
     fn only_water_headers_retain_cycling_indices() {
         let identical_source = [240, 246];
         for (code, kind) in [(9, SurfaceKind::Water), (10, SurfaceKind::Bank)] {
-            let surface = surface_indices(code, &identical_source).unwrap();
+            let surface = surface_indices(code, &identical_source, 0).unwrap();
             assert_eq!(surface.kind, kind);
             assert_eq!(surface.pixels, identical_source);
         }
-        assert!(surface_indices(0, &identical_source).is_none());
+        assert!(surface_indices(0, &identical_source, 0).is_none());
     }
 }

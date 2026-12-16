@@ -142,6 +142,7 @@ impl SceneVisuals {
                 / i128::from(resource.capacity)
                 + 1) as u8;
             let visual = if let Some((config, assets)) = &mut self.assets {
+                let (config, mut assets) = assets.at(config, resource.x, resource.y);
                 assets.resolve_resource_at(
                     config,
                     resource.resource,
@@ -272,7 +273,7 @@ impl SceneVisuals {
             } else {
                 terrain.and_then(|terrain| terrain.ramp(x, y))
             };
-            if let Some((config, assets)) = &mut self.assets
+            if let Some((config, mut assets)) = self.assets.as_mut().map(|(cfg, a)| a.at(cfg, x, y))
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
             {

@@ -6,6 +6,40 @@
 
 步兵、载具、建筑、飞行器和地形物都可以用 `[Entity:名称]` 定义。本页介绍如何设置对象的属性、占地、归属与视野。
 
+<a id="mixed-tiles"></a>
+
+## 同一地图使用多套地块
+
+**可执行样例** · 先看包内的[地块表](../../crates/engine-client/scenarios/skirmish-pack/tiles.ini)和[混排图](../../crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)。地图沿 X 方向每五格换一套外观。坐标 (5,9) 用沙漠道路，按 Road 通行，位于雪地区域。(14,5) 的油井跨越区域边界，整栋显式使用雪地外观。坐标 (22,6) 示范自定义集合复用另一套色板。该图用于小范围验证，启动器是否列出自定义文件由外部客户端决定。
+
+```powershell
+$pack = 'crates/engine-client/scenarios/skirmish-pack'
+./target/debug/vera-yr map --input "$pack/examples/mixed.amap" --assets $env:VERA_ASSET_ROOT --pack $pack --output target/maps
+```
+
+使用[地图转换与排错](../reference/cncnet-and-testing.md#map-conversion)中的构建与启动步骤。地图文本用 UTF-8，坐标按逻辑格 X,Y 书写，矩形按左上格 X,Y、宽、高书写。
+
+### 地块注册与铺设
+
+| 声明位置 | 用法 |
+| --- | --- |
+| 包根 `tiles.ini` 的 `[TileSet:集合]` | `Profile` 引用 `visuals.ini` 中的 AssetProfile，`Palette` 指定 PAL。`Tile.名称` 直接填 TMP 文件名。自制素材放在包内 `assets/`，优先于安装档案。未铺设的素材无需解码 |
+| 同文件 `[Tile:集合.名称]` | 用 `Image` 指定 TMP。与简写二选一。`Number` 为集合内唯一的 0–65535 编号，省略时以限定名派生稳定种子。`Variants` 默认 yes。可指定 `LandType` 和独立的 `Shadow` 引用，后者匹配视觉配置中 TerrainShadow 的 TileIndex，范围 0–65534 |
+| 地图 `[AtomicMap]` | `Size` 为宽、高，各 1–512，原点 (0,0)。`Default` 指向单格 TMP，决定默认铺地和缺省对象外观。`Start.0` 至 `Start.31` 分别指定不重复的开局格 |
+| `[Fill:区名]` | `Rect` 和 `Tile` 批量铺单格素材。多格素材须指定从 0 起的 `Subtile`。区块间不能重叠 |
+| `[Paint:X,Y]` | `Tile` 优先于 Fill。省略 `Subtile` 时以该格为原点展开整个 TMP，跳过空子块。重叠、越界、空子块或缺素材会中止转换 |
+| `[Biome:区名]` | `Rect` 和 `TileSet` 只决定对象的区域外观，区域之间不可重叠。实战包使用 `SelectedProfile=Auto` |
+| `[Appearance]` 或 Paint 的 `Appearance` | 前者以 X,Y 为键，后者沿用 Paint 原点。值为集合名，优先于区域和地图默认外观。同一锚点不能重复声明 |
+| `[Terrain]`、`[Structures]`、`[Resources]` | 原生图以 X,Y 为键，引用遭遇战包已映射的地形对象、中立建筑或资源。资源值还须附逗号与 1–12 的数量。沿用初始场景的落位校验 |
+
+Fill 与 Paint 可用 `Height` 设置绝对高度，`LandType` 覆盖集合默认值。缺省地表来自 TMP 地形码。支持 Clear、Road、Rough、Water、Beach、Rock、Cliff、Ice、Paving。水色随素材，通行随逻辑地格。改变区域不会改变通行资格。
+
+### 过渡与旧图地图层
+
+详细地块声明的 `Group` 指定地貌组，`Connect` 为额外相连的组名，按当前地块一侧判定。不同集合可共用组名。上、右、下、左分别对应 Y−1、X+1、Y+1、X−1，与当前组不连通的方向累加 1、2、4、8。地图外侧不计入。用 `Transition.掩码` 指向另一具名地块，掩码为 1–15。过渡需存在相同子块且坡码一致，不重新推导地表。缺映射会报告数量并保留原图。手铺用 `Transition=Manual`。可直接核对[纯 INI 回归原稿](../../crates/engine-client/src/bin/vera-yr/maps/paint/tests.rs)。
+
+给旧图改外观时，在包根 `maps/` 下建立以原图 SHA-256 小写十六进制摘要命名的 `.ini`，摘要见转换报告。地图层只写 Fill、Paint、Biome 或 Appearance。用 `VisualOnly=yes` 的 Paint 或 Fill 保留原地格，坡码必须吻合，不能同时指定高度或地表。重铺逻辑地格时缺省保留旧图高度和已有阻挡。旧图未覆盖的邻格沿用导入结果，不自动推测具名组。修改底图后须核对坐标并以新摘要绑定。旧图与地图层均不会被写回。
+
 ## 对象属性
 
 ### 生命值和护甲

@@ -6,7 +6,7 @@
 
 [里程碑总览](roadmap.md#里程碑总览) · [未完成工作](roadmap.md#pending) · [旧编号对照](roadmap.md#renumber) · [M7 局内体验](roadmap.md#m7-client) · [M7 验收与差异](reference/m7-acceptance.md) · [M8 科技树与战斗反馈](roadmap.md#m8-world) · [M8 本地验收](reference/m8-acceptance.md) · [M9 统一战区与陆海通行](roadmap.md#m9-map) · [M10 高阶玩法](roadmap.md#m10) · [三阵营基础](roadmap.md#m8-tech) · [M11 单机闭环](roadmap.md#m11)
 
-**[M9 完整实施与验收计划](reference/m9-plan.md)** · [选图自动转换与验收](reference/m9-plan.md#m9-1) · [逐图统计](reference/m9-map-audit.csv) · [六战区素材索引](reference/m9-map-art.csv) · [统一 Theater 与同图混排](reference/m9-plan.md#m9-1b) · [地形生态](reference/m9-plan.md#m9-2) · [桥隧](reference/m9-plan.md#m9-3) · [三级 Zone 与驾驶](reference/m9-plan.md#m9-4) · [基础海军](reference/m9-plan.md#m9-5)
+**[M9 完整实施与验收计划](reference/m9-plan.md)** · [选图自动转换与验收](reference/m9-plan.md#m9-1) · [逐图统计](reference/m9-map-audit.csv) · [六战区素材索引](reference/m9-map-art.csv) · [编写混排地图](manual/02-entities-and-world.md#mixed-tiles) · [M9-1b 验收与边界](reference/m9-plan.md#m9-1b) · [地形生态](reference/m9-plan.md#m9-2) · [桥隧](reference/m9-plan.md#m9-3) · [三级 Zone 与驾驶](reference/m9-plan.md#m9-4) · [基础海军](reference/m9-plan.md#m9-5)
 
 ## 当前实现与待复测项
 

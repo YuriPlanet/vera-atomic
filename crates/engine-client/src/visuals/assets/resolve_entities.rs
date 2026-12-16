@@ -63,7 +63,8 @@ impl VisualAssets {
         })?;
         let selected = alternate
             .then(|| {
-                self.material_by_alternate
+                self.bindings
+                    .material_by_alternate
                     .get(entity.template_id as usize)
                     .and_then(Option::as_ref)
             })
@@ -79,7 +80,8 @@ impl VisualAssets {
         };
         let material = selected
             .or_else(|| {
-                self.material_by_template
+                self.bindings
+                    .material_by_template
                     .get(entity.template_id as usize)
                     .and_then(Option::as_ref)
             })
@@ -142,6 +144,7 @@ impl VisualAssets {
             .ok_or_else(|| error("visual", "unknown layer"))?;
         if layer.visual.depth_mode.alignment().is_some() {
             let primary = self
+                .bindings
                 .material_by_template
                 .get(entity.template_id as usize)
                 .and_then(Option::as_ref);
@@ -164,6 +167,7 @@ impl VisualAssets {
             entity.facing
         };
         let material = self
+            .bindings
             .material_by_layer
             .get(entity.template_id as usize)
             .and_then(|layers| layers.get(index))

@@ -12,6 +12,8 @@ pub enum SurfaceKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SurfaceIndices {
+    /// Row of 256 RGBA entries shared by this tile family.
+    pub palette_row: u8,
     pub kind: SurfaceKind,
     pub pixels: Vec<u8>,
 }
@@ -36,7 +38,7 @@ pub struct TileImage {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TerrainArt {
-    /// Theater palette in RGBA8, shared by indexed terrain tiles.
+    /// Deduplicated RGBA8 rows, 1024 bytes each. Indexed surfaces select a row.
     pub palette: Option<Vec<u8>>,
     pub tiles: Vec<TileImage>,
     /// Index into `tiles` for each corresponding TerrainPacket cell.

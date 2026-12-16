@@ -86,6 +86,7 @@ pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
 }
 
 pub struct RetailArt {
+    pub biomes: engine_map::theater::Biomes,
     pub theater: String,
     pub lighting: Option<engine_map::retail::MapLighting>,
     pub map_overlays: Arc<[engine_map::retail::OverlayRecord]>,
@@ -330,18 +331,33 @@ fn attach_art(
     attach_converted(imported, RetailSources::new(sources))
 }
 fn assemble_art(
-    imported: LoadedMap,
+    mut imported: LoadedMap,
     sources: RetailSources,
     terrain: TerrainArt,
     radar: Vec<[[u8; 3]; 2]>,
 ) -> (LoadedMap, RetailArt) {
-    let terrain_shadows = TerrainShadows::from_cells(&imported.visuals.cells);
+    let mut shadows = Vec::new();
+    for cell in &imported.visuals.cells {
+        if let Some(id) = imported
+            .visuals
+            .theater
+            .material(cell.tile_index as usize)
+            .and_then(|m| m.shadow)
+        {
+            let mut projection = *cell;
+            projection.tile_index = id;
+            shadows.push(projection);
+        }
+    }
+    let terrain_shadows = TerrainShadows::from_cells(&shadows);
+    let biomes = std::mem::take(&mut imported.visuals.theater.biomes);
     let theater = imported.header.theater.clone();
     let lighting = imported.lighting;
     let map_overlays = Arc::from(imported.objects.overlays.as_slice());
     (
         imported,
         RetailArt {
+            biomes,
             theater,
             lighting,
             map_overlays,

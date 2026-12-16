@@ -26,6 +26,7 @@ pub(super) fn build(
         let Some(name) = record.name.as_deref() else {
             continue;
         };
+        let (config, mut assets) = assets.at(config, record.cell.x, record.cell.y);
         let Some(visual) = assets.resolve_map_overlay(config, name, record.data.unwrap_or(0))?
         else {
             continue;

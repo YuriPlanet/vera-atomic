@@ -16,6 +16,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const DIRECTIONS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
+/// N/E/S/W bits set on exposed borders, shared by native and imported LAT.
+pub fn border_mask<T>(neighbors: [T; 4], joins: impl Fn(T) -> bool) -> u32 {
+    neighbors.into_iter().enumerate().fold(
+        0,
+        |mask, (bit, v)| if joins(v) { mask } else { mask | (1 << bit) },
+    )
+}
+
 #[derive(Clone, Debug)]
 struct Group {
     base: u32,
@@ -32,18 +40,9 @@ impl Group {
         if !self.contains(tile) {
             return tile;
         }
-        let mask = neighbors
-            .into_iter()
-            .enumerate()
-            .fold(0, |mask, (bit, other)| {
-                if self.contains(other)
-                    || self.exempt.iter().any(|&(a, b)| (a..=b).contains(&other))
-                {
-                    mask
-                } else {
-                    mask | (1 << bit)
-                }
-            });
+        let mask = border_mask(neighbors, |other| {
+            self.contains(other) || self.exempt.iter().any(|&(a, b)| (a..=b).contains(&other))
+        });
         if mask == 0 {
             self.base
         } else {

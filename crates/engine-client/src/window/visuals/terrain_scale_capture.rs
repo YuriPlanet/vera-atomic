@@ -82,6 +82,7 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
         tiles: vec![
             TileImage {
                 indices: Some(engine_render_proto::terrain_art::SurfaceIndices {
+                    palette_row: 0,
                     kind: engine_render_proto::terrain_art::SurfaceKind::Water,
                     pixels: indices,
                 }),

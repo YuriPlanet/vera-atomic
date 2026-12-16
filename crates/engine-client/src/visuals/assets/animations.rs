@@ -19,11 +19,11 @@ impl VisualAssets {
         let (def, material) = match source {
             FragmentVoxel::Visual(id) => (
                 config.definition(id),
-                self.material_by_template.get(id as usize),
+                self.bindings.material_by_template.get(id as usize),
             ),
             FragmentVoxel::Asset(id) => (
                 config.resource_art.get(id),
-                self.material_by_resource.get(id),
+                self.bindings.material_by_resource.get(id),
             ),
         };
         let def = def.ok_or_else(|| error("fragment", "unknown fragment asset"))?;
@@ -67,6 +67,7 @@ impl VisualAssets {
     ) -> Result<ResolvedVisual, VisualError> {
         let clip = &config.animations.clips[index];
         let material = self
+            .bindings
             .material_by_animation
             .get(index)
             .and_then(Option::as_ref)

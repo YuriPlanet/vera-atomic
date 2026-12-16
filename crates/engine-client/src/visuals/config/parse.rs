@@ -26,6 +26,56 @@ impl VisualConfig {
         Self::compile_for_theater(source, text, rules, symbols, None)
     }
 
+    /// A region changes asset resolution only. Parse each referenced profile
+    /// once. All templates and layers retain the same indices and semantics.
+    pub fn compile_for_map(
+        source: &str,
+        text: &str,
+        rules: &Rules,
+        symbols: &Symbols,
+        theater: &str,
+        biomes: &engine_map::theater::Biomes,
+    ) -> Result<Self, IniError> {
+        let mut root = Self::compile_for_theater(source, text, rules, symbols, Some(theater))?;
+        if biomes.is_empty() {
+            return Ok(root);
+        }
+        let mut known = BTreeMap::new();
+        let declared = ini::sections(source, text, usize::MAX)?
+            .into_iter()
+            .filter_map(|s| {
+                s.name
+                    .strip_prefix("AssetProfile:")
+                    .map(str::to_ascii_uppercase)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        for (&c, name) in biomes {
+            if !known.contains_key(name) {
+                if known.len() >= 32 || !declared.contains(&name.to_ascii_uppercase()) {
+                    return Err(error(
+                        source,
+                        "VisualAssets",
+                        0,
+                        format!("invalid biome profile {name} at {c:?}"),
+                    ));
+                }
+                let region = Self::compile_for_theater(source, text, rules, symbols, Some(name))?;
+                let index = if region.asset_profile == root.asset_profile {
+                    None
+                } else {
+                    let i = root.regions.len();
+                    root.regions.push(region);
+                    Some(i)
+                };
+                known.insert(name, index);
+            }
+            if let Some(i) = known[name] {
+                root.region_index.insert(c, i);
+            }
+        }
+        Ok(root)
+    }
+
     /// Compile presentation assets using the selected map's theater.
     pub fn compile_for_theater(
         source: &str,
@@ -144,6 +194,8 @@ impl VisualConfig {
             animations,
             emitters,
             asset_profile,
+            regions: Vec::new(),
+            region_index: BTreeMap::new(),
             alternate_defs: vec![None; rules.templates().len()],
             terrain_shadows,
             defs: vec![None; rules.templates().len()],

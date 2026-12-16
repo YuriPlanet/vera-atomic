@@ -92,7 +92,8 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     let water_cycle=motion.cycle;
     let wave=motion.shore;
     if (water_cycle.w != 0u || wave.y != 0u) {
-      let encoded = textureLoad(terrain_indices, texel, 0).r;
+      let packed = textureLoad(terrain_indices, texel, 0).r;
+      let encoded=packed & 2047u;
         if (encoded>256u) {
             let distance=encoded-256u;
             if(distance<=wave.z && wave.y!=0u) {
@@ -110,7 +111,7 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
         if (index >= water_cycle.x && index <= water_cycle.y) {
             let span = water_cycle.y - water_cycle.x + 1u;
             let rotated = water_cycle.x + (index - water_cycle.x + water_cycle.z) % span;
-            out.color = vec4<f32>(textureLoad(terrain_palette, vec2<i32>(i32(rotated), 0), 0).rgb, out.color.a);
+            out.color = vec4<f32>(textureLoad(terrain_palette, vec2<i32>(i32(rotated), i32(packed>>11u)), 0).rgb, out.color.a);
         }
       }
     }
@@ -163,7 +164,9 @@ impl TexturedTerrain {
             || expected != atlas.rgba.len() as u64
             || u64::from(atlas.width) * u64::from(atlas.height) != atlas.depth.len() as u64
             || (!atlas.indices.is_empty() && atlas.indices.len() != atlas.depth.len())
-            || atlas.palette.len() != 1024
+            || atlas.palette.is_empty()
+            || !atlas.palette.len().is_multiple_of(1024)
+            || atlas.palette.len() > 32 * 1024
             || terrain.texture_vertices().len() != terrain.terrain_vertex_count()
         {
             return Err("terrain atlas dimensions or geometry do not match the GPU limits".into());
@@ -264,7 +267,7 @@ impl TexturedTerrain {
         let index_view = indices.create_view(&Default::default());
         let palette_size = wgpu::Extent3d {
             width: 256,
-            height: 1,
+            height: (atlas.palette.len() / 1024) as u32,
             depth_or_array_layers: 1,
         };
         let palette = device.create_texture(&wgpu::TextureDescriptor {
@@ -288,7 +291,7 @@ impl TexturedTerrain {
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(1024),
-                rows_per_image: Some(1),
+                rows_per_image: Some(palette_size.height),
             },
             palette_size,
         );

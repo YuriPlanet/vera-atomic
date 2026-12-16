@@ -23,12 +23,28 @@ impl ConfigFiles {
         theater: Option<&str>,
         sidebar: Option<&WindowSidebar>,
     ) -> Result<Option<VisualConfig>, crate::ini::IniError> {
+        self.visual_config_for_map(rules, symbols, theater, None, sidebar)
+    }
+    pub fn visual_config_for_map(
+        &self,
+        rules: &Rules,
+        symbols: &Symbols,
+        theater: Option<&str>,
+        biomes: Option<&engine_map::theater::Biomes>,
+        sidebar: Option<&WindowSidebar>,
+    ) -> Result<Option<VisualConfig>, crate::ini::IniError> {
         self.visuals
             .as_ref()
             .map(|file| {
-                let mut config = VisualConfig::compile_for_theater(
-                    &file.name, &file.text, rules, symbols, theater,
-                )?;
+                let mut config = if let Some((name, zones)) = theater.zip(biomes) {
+                    VisualConfig::compile_for_map(
+                        &file.name, &file.text, rules, symbols, name, zones,
+                    )?
+                } else {
+                    VisualConfig::compile_for_theater(
+                        &file.name, &file.text, rules, symbols, theater,
+                    )?
+                };
                 if let Some(style) = &mut config.tactical {
                     style.localize(&self.string_table()?);
                     if let Some(sidebar) = sidebar {

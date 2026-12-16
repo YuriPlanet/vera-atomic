@@ -51,7 +51,12 @@ impl VisualAssets {
         };
         let index = range.start + (depth as usize).min(range.len() - 1);
         let def = &config.smudge_art[index];
-        let Some(binding) = self.material_by_smudge.get(index).and_then(Option::as_ref) else {
+        let Some(binding) = self
+            .bindings
+            .material_by_smudge
+            .get(index)
+            .and_then(Option::as_ref)
+        else {
             return Ok(None);
         };
         if !binding.matches(def) {
@@ -93,6 +98,7 @@ impl VisualAssets {
             return Ok(None);
         };
         let Some(binding) = self
+            .bindings
             .material_by_map_overlay
             .get(index)
             .and_then(Option::as_ref)
@@ -159,6 +165,7 @@ impl VisualAssets {
             return Ok(None);
         }
         let material = self
+            .bindings
             .material_by_resource
             .get(index)
             .and_then(Option::as_ref);
@@ -210,7 +217,7 @@ impl VisualAssets {
             ramp,
             overrides,
         } = projection;
-        if self.asset_profile != config.asset_profile {
+        if self.bindings.asset_profile != config.asset_profile {
             return Err(error(
                 &def.image,
                 "asset profile differs from loaded assets",
@@ -347,7 +354,11 @@ impl VisualAssets {
             .is_some_and(|settings| settings.firers_palette);
         let firer = if firer_mode {
             overrides.firer.and_then(|(template, house)| {
-                let binding = self.material_by_template.get(template as usize)?.as_ref()?;
+                let binding = self
+                    .bindings
+                    .material_by_template
+                    .get(template as usize)?
+                    .as_ref()?;
                 if !config
                     .definition(template)
                     .is_some_and(|source| binding.matches(source))

@@ -66,7 +66,7 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 cargo build --locked -p engine-client --no-default-features --features app --bin vera-yr --bin vera-headless
 $pack = 'crates/engine-client/scenarios/skirmish-pack'
 $maps = 'target/maps'
-# 单图或目录。目录只读取当前层的 .map、.mpr 和 .yrm
+# 单图或目录。目录只读取当前层的 .map、.mpr、.yrm 和 .amap
 ./target/debug/vera-yr map --input '<地图或目录>' --assets $env:VERA_ASSET_ROOT --pack $pack --output $maps
 # 检查本机档案，保留逐图报告，任意失败时返回非零
 ./target/debug/vera-yr map --official --assets $env:VERA_ASSET_ROOT --pack $pack --output target/map-audit
@@ -74,7 +74,8 @@ $maps = 'target/maps'
 
 - 普通转换输出 `<原文件名>.vascene`、逐图 `.report.json` 和批次 `index.json`。`--official` 只普查，另存 `terrain.json` 与 `overlay.json`。带包时使用默认单人房间预检，实际开局重新绑定房间。详细报告包含地图对象，不要提交原图或本地报告。
 - 独立调试可将 `.vascene` 与测试用 `spawn.ini` 同放，并在 `Scenario` 指向该文件。使用相同的映射和已安装素材，无需旧地图和转换工具。原生场景含地块、表面、对象、起点和表现引用。仅 `map.vamap` 不能替代完整场景。
-- 旧图缓存目录可由 `VERA_MAP_CACHE` 指定。缺省使用本机应用缓存的 `VERA-Atomic/maps`。按输入字节、转换器二进制及 `skirmish.ini` 摘要定位，再核对实际读取的档案内容和可选文件缺失状态。校验和错误、依赖改变或缺项出现时重转，装配成功才发布。转换器缺失或失败时直接报告。应用不会修改选中的地图、零售文件或房间配置。
+- [原生混排图与地图层](../manual/02-entities-and-world.md#mixed-tiles)复用同一转换器。原生文本以 `[AtomicMap]` 开始，允许前置空行和分号注释。独立 `.vascene` 已固化当时的地块选择。改变注册表、地图层或开发版场景布局后，从原始输入重新导出独立场景。
+- 地图缓存目录可由 `VERA_MAP_CACHE` 指定。缺省使用本机应用缓存的 `VERA-Atomic/maps`。按输入字节、转换器二进制、`skirmish.ini`、`tiles.ini` 及同源地图层的内容摘要定位，再核对实际读取的档案内容和可选文件缺失状态。校验和错误、依赖改变或缺项出现时重转，装配成功才发布。转换器缺失或失败时直接报告。应用不会修改选中的地图、零售文件或房间配置。
 - `presets.vrules` 挂载在宿主 `rules/rules.ini` 前，独立宿主可直接提供 `rules.ini`。`runtime.vrules` 是最终规则，不能再叠加地图内的 Atomic 规则。三条入口共用同一份地图与公开名称。来历不明的旧规则和脚本不会当作 Atomic 规则运行。详见[普查结果与拒绝原因](m9-plan.md#m9-1)。
 
 ### 无头查验命令

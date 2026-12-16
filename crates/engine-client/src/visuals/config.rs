@@ -407,6 +407,8 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) region_index: BTreeMap<engine_map::CellCoord, usize>,
+    pub(crate) regions: Vec<VisualConfig>,
     pub(crate) cursors: cursor::Cursors,
     pub(crate) insignia: insignia::Insignia,
     pub(crate) tactical: Option<tactical::TacticalStyle>,
@@ -712,6 +714,9 @@ impl VisualConfig {
 
     /// Map authored color indices onto the active houses in session order.
     pub fn apply_house_color_indices(&mut self, colors: &[u32]) {
+        for region in &mut self.regions {
+            region.apply_house_color_indices(colors);
+        }
         let authored = self.houses;
         for (house, &color) in colors.iter().enumerate().take(self.houses.len()) {
             if let Some(Some(remap)) = authored.get(color as usize) {

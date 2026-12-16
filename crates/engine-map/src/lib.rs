@@ -161,6 +161,29 @@ fn locate(c: CellCoord) -> ((i32, i32), usize) {
     )
 }
 impl StaticMap {
+    /// Apply authored base terrain without erasing playability, fixture or surface metadata.
+    pub fn replace_base(&mut self, coord: CellCoord, cell: TerrainCell) -> Result<(), MapError> {
+        if cell.ramp > 20
+            || cell.edges > 15
+            || cell.land_type > 8
+            || self.cell(coord).is_none()
+            || (self.fixture_anchor(coord) && !cell.blocked)
+        {
+            return Err(MapError::new(
+                "cells",
+                "terrain",
+                Some(coord),
+                "invalid base cell replacement",
+            ));
+        }
+        let (key, index) = locate(coord);
+        let chunk = self.chunk_index(key).unwrap();
+        let slot = &mut self.chunks[chunk].as_mut().unwrap()[index];
+        let flags = slot.flags & !3;
+        *slot = Slot::from_cell(cell);
+        slot.flags |= flags;
+        Ok(())
+    }
     /// Override only height and ramp on existing base cells, retaining map metadata.
     pub fn with_terrain_overrides(
         mut self,

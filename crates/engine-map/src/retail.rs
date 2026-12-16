@@ -12,6 +12,7 @@ use engine_assets::{ArchiveSource, SharedBytes};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod lat;
+pub use lat::border_mask;
 mod lighting;
 pub use lighting::MapLighting;
 
@@ -49,7 +50,7 @@ fn land(raw: u8) -> Option<&'static str> {
 }
 // The TMP categories collapse to the stable simulation material codes. Tunnel
 // remains a hard obstacle until layered navigation exists.
-fn material(raw: u8) -> Option<u8> {
+pub fn material(raw: u8) -> Option<u8> {
     [0, 7, 7, 7, 7, 0, 1, 5, 5, 3, 4, 1, 1, 0, 2, 5]
         .get(usize::from(raw))
         .copied()
