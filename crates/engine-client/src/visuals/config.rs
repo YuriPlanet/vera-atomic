@@ -67,16 +67,7 @@ pub enum Remap {
     House,
 }
 
-/// Local SHP depth in screen-pixel units.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum ShpDepthMode {
-    Vertical,
-    Flat,
-    /// Follow the projected ground plane: lower image rows are nearer.
-    Ground,
-    /// Sample the shared building depth shape relative to the actual footprint.
-    Building(super::building_depth::Alignment),
-}
+pub(crate) use super::building_depth::ShpDepthMode;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameLayout {
@@ -301,6 +292,7 @@ pub struct VisualDef {
     pub(crate) factory_exit: Option<FactoryExit>,
     pub(crate) dock_motion: Option<[i32; 3]>,
     pub(crate) y_sort: i32,
+    pub(crate) front_arc: Option<[u8; 2]>,
     pub template_id: u32,
     pub template_name: String,
     pub kind: VisualKind,

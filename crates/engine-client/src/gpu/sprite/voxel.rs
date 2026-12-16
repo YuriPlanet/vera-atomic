@@ -210,8 +210,14 @@ impl Renderer {
         }
         let ranks = descriptor::ranks(image)?;
         let vpl = match image.light_tables() {
-            Some(tables) => self.arena.vpl(queue, &self.model, tables)? + 1,
+            Some(tables) => self.arena.table(queue, &self.model, tables)? + 1,
             None => 0,
+        };
+        let surface = if let Some(mount) = image.mount() {
+            let address = self.arena.table(queue, &self.model, mount.table())?;
+            mount.descriptor(image.offset, address)
+        } else {
+            [[0; 4]; 2]
         };
         let samples = plan
             .parts
@@ -234,7 +240,7 @@ impl Renderer {
         for ((part, sample), rank) in plan.parts.iter().zip(samples).zip(ranks) {
             let job = self.draws.len() as u32;
             self.draws
-                .push(Draw::new(image, part, sample, vpl, rank, output));
+                .push(Draw::new(image, part, sample, vpl, rank, output, surface));
             for group in 0..sample.count.div_ceil(GROUP_SIZE) {
                 let work = &mut self.groups[self.cell_groups];
                 work[0] = job;

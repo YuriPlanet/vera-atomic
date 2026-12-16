@@ -6,7 +6,7 @@
 // necessary to bind the resulting colour and world-depth textures.
 struct Pose {
     base: vec4f,          // limb minimum, HVA translation scale
-    step: vec4f,          // voxel size, flat world-depth flag
+    step: vec4f,          // voxel size, signed scanline gradient
     hx: vec4f, hy: vec4f, hz: vec4f,
     yaw: vec4f,           // (sin, cos) for part and body
     tilt: vec4f,          // roll and pitch
@@ -23,6 +23,8 @@ struct Draw {
     shape: vec4u,         // grid dimensions, camera-facing XYZ flags and bit 3 (multiple sections)
     image: vec4u,         // first depth word, padded row, width, height
     placement: vec4f,     // projected origin, sprite bottom, depth bias
+    surface: vec4i,       // mask word offset, width (0 disables), height, host seed
+    local: vec4i,         // crop origin in mask, local top, host depth bias
     pages: array<u32, 64>,
     palette: array<u32, 256>,
 }
@@ -231,8 +233,21 @@ fn resolve(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         } else {
             rgba=jobs[job].palette[index];
             depth=placement.w;
-            if jobs[job].pose.step.w==0. {
-                depth+=placement.z - f32((image.w-1u-row)/3u);
+            let gradient = jobs[job].pose.step.w;
+            if gradient != 0. {
+                depth+=placement.z + gradient * f32((image.w-1u-row)/3u);
+            }
+            let surface = jobs[job].surface;
+            if surface.y > 0 {
+                let local = jobs[job].local;
+                let p = local.xy + vec2i(i32(at % image.y), i32(row));
+                var delta = 0i;
+                if all(p >= vec2i(0)) && all(p < surface.yz) {
+                    let idx = u32(p.y * surface.y + p.x);
+                    let word = model[u32(surface.x) + idx/4u];
+                    delta = extractBits(bitcast<i32>(word), (idx % 4u)*8u, 8u);
+                }
+                depth = max(depth, f32(max(surface.w+delta,local.z+i32(row)+1)+local.w));
             }
         }
     }

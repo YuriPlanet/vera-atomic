@@ -94,6 +94,7 @@ pub(super) fn compile(
         dock_motion: None,
         // Ground decals test terrain and structures, then yield to every
         // mobile sprite, including those straddling a neighbouring cell.
+        front_arc: None,
         y_sort: if depth_mode == ShpDepthMode::Ground {
             i32::MIN
         } else {

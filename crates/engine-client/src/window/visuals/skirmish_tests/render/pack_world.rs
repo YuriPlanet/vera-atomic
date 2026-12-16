@@ -12,6 +12,7 @@ use engine_render_proto::fog::FogCell;
 mod beams;
 mod impacts;
 mod motion;
+mod mounts;
 mod selection;
 mod surfaces;
 mod tools;

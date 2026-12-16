@@ -8,7 +8,6 @@ use crate::{
     visuals::{
         FrameLayout, VisualConfig, VisualError, VisualKind,
         building_depth::{self, BuildingDepth, DepthShape},
-        config::ShpDepthMode,
         voxel,
     },
 };
@@ -541,7 +540,7 @@ impl VisualAssets {
                     return Err(error(name, "shadow frame exceeds size budget"));
                 }
             }
-            let building_depth = if let ShpDepthMode::Building(alignment) = def.depth_mode
+            let building_depth = if let Some(alignment) = def.depth_mode.alignment()
                 && alignment.use_shape
             {
                 let profile = if layer.is_some() {
@@ -584,6 +583,7 @@ impl VisualAssets {
             let material = MaterialKey {
                 shape_id,
                 y_sort: def.y_sort,
+                front_arc: def.front_arc,
                 image,
                 palette: def.palette.to_ascii_lowercase(),
                 palette_style: def.palette_style.clone(),

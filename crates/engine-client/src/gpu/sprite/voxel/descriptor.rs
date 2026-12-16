@@ -24,6 +24,7 @@ pub(super) struct Draw {
     shape: [u32; 4],
     image: [u32; 4],
     placement: [f32; 4],
+    surface: [[i32; 4]; 2],
     pages: [u32; 64],
     palette: [u32; 256],
 }
@@ -54,6 +55,7 @@ impl Draw {
         vpl: u32,
         rank: u32,
         output: [u32; 4],
+        surface: [[i32; 4]; 2],
     ) -> Self {
         let plan = &image.plan;
         let [sx, sy, sz] = image.model.shape(part);
@@ -71,6 +73,7 @@ impl Draw {
                 x | y << 1 | z << 2 | u32::from(plan.compound()) << 3,
             ],
             image: output,
+            surface,
             placement: [
                 plan.origin[0] as f32,
                 plan.origin[1] as f32,
@@ -95,7 +98,7 @@ impl Draw {
             d.receiver = [r.slope.x, r.slope.y, r.factor(), f32::from(part.columns)];
         }
         if let Some(paint) = &image.paint {
-            d.step[3] = f32::from(paint.flat);
+            d.step[3] = f32::from(paint.gradient as i8);
             d.placement[3] = paint.bias;
             if let Some(pages) = image.light_pages(part) {
                 d.pages = std::array::from_fn(|i| u32::from_le_bytes(pages.as_chunks::<4>().0[i]));

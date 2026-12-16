@@ -214,6 +214,16 @@ Release 无头程序为每个场景分别以 1、4、8 个工作线程录制和�
 - 只读核对 ART 词典和 VERA 的 `src/rules/art_data.rs`、`src/app/presentation/instances/{shp,building_sale_draw_tests}.rs` 与 `src/render/native_z.rs`。正常和受损主体使用 ART 偏移，建造与变卖期间归零。[YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)在建造和部署预设显式复位，保持原有图像位置、地基及深度种子。
 - [合成用例](../../crates/engine-client/src/visuals/tests/building_depth.rs)验证同图替换时只改变深度采样，受损层仍继承主体。[六战区配置检查](../../crates/engine-client/src/visuals/tests/discovery.rs)覆盖主体、建造和附着层。[六战区正版素材回归](../../crates/engine-client/src/visuals/tests/discovery/retail.rs)已通过，检查建筑主体不沉入地表，解析建造与受损图层的实际帧。另通过 GPU 深度与拾取、兵营出厂、变卖、悬崖遮挡和四机同停定向回归。真人遮挡复测待验。
 
+### 建筑主体与附着图层深度复查
+
+- 对照 YR 1.001 词典、`artmd.ini` 和 `rulesmd.ini`，核查 VERA `2b49b6823` 的 `src/rules/art_data.rs`、`src/sim/building_art.rs`、`src/sim/anim_class/object.rs`、`src/sim/movement/ground_pose.rs`、`src/app/presentation/instances/{shp,helpers}.rs` 与 `src/render/native_z.rs`。[离线核对](../../scripts/check-yr-roster.py)覆盖 44 个建筑主视觉，`NormalZAdjust` 均为零。原版 `GAFSDF=-10` 不在实战包内。建筑主体已有绘制偏移，不能重复加值。
+- 按实际绘制分支核对 125 个图层绑定（含完好、受损及共用图层）。91 个 SHP 槽位取 `DepthBias = 2 − 槽位 ZAdjust`，槽位值为零也覆盖动画自身的值。`YSortAdjust` 单独取 `(槽位 YSort − 256) × 15 / 256` 四舍至投影行。7 个建筑 VXL 部件取 `−TurretAnimZAdjust`，排序原点额外前移 32 leptons，折合 −13 行。光棱塔、磁暴线圈没有走体素炮塔分支，不套用其 −100。12 个开门替换层按门体和顶盖分别取 20、40。其余 15 个地面层中，地基取 3，门下地板取 2，苏军车厂地板不套用 `UnderDoorAnimZAdjust=-45`。
+- [附着层](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)只测试深度，按独立排序键绘制和拾取。Atomic 以更大的世界深度表示靠前，建筑附着件从底边向上每三行增加一级。SHP 和 VXL 均用宿主表面作下限，避免裁剪后的短帧沉入主体。这是对 Atomic 现有深度图的适配。移动单位维持原有共用底边和梯度。
+- 对照 `src/render/locomotor_visual.rs`、`src/app/presentation/instances/{shp,units}.rs` 的建筑绘制点和部件顺序。VXL 锚点取 `(-TurretAnimX,15-TurretAnimY)`，巨炮两件共用 `-3,-13`，炮管按 `FrontArc=28,12` 切换前后。底座自带的 SHP 影帧原先可能晚于炮塔绘制，在迎面斜向出现暗线。建筑配对影帧改入已有地面投影批次，保留地形深度与迷雾过滤。
+- [实战包离屏回归](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/mounts.rs)在《The Alamo》地形上构造 32 个朝向，检查部件顺序，并每隔四个朝向切换一次底座阴影。首个朝向在 824×360、2 倍缩放下，修复前 11,404 个不透明部件采样中 56 个被压暗，修复后为 0，地面仍有阴影。这里验证的是图层合成，未验收矿场炮塔与个别烟囱之间的局部遮挡。
+- `retail_building_mounts_gallery` 同步改变六栋建筑的炮塔朝向，地基不转。设置 `VERA_TEST_ARTIFACT_DIR` 后从同一次离屏绘制保存 32 张全景和六组分图，检查相邻朝向有可见变化。预览统一每朝向 100 毫秒，仅用于检查遮挡和锚点，不测实战转速。六战区素材加载、建筑与坡面遮挡、GPU 与拾取、机场四槽及回放校验通过。
+- 范围限于已绑定图层。`src/sim/building_art_storage.rs` 根据实际库存选矿厂灯组，不把另外三组灯同时挂上。维修厂服务阶段动画、无可用素材的 `GAGAP_A` 未当作常驻层补入。
+
 <a id="m8-vxl-gpu"></a>
 
 ## M8 复验 · 动态 VXL 与阴影缓存

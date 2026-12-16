@@ -155,17 +155,86 @@ def check_training(definitions, rows, rules):
     return products
 
 
+def slot_depth(body, art, image):
+    # Theater discovery replaces the second letter. Damaged art uses the same
+    # slot adjustment, even if the referenced animation has its own ZAdjust.
+    def key(name):
+        return (name[:1] + name[2:]).upper()
+
+    candidates = set()
+    for slot, animation in body.items():
+        if not re.fullmatch(r"(active|special|idle|production)anim(two|three|four)?(damaged)?", slot):
+            continue
+        sprite = art.get(animation, {}).get("image", animation)
+        if key(sprite) == key(Path(image).stem):
+            stem = slot.removesuffix("damaged")
+            candidates.add((int(body.get(stem + "zadjust", 0)), int(body.get(stem + "ysort", 0))))
+    if len(candidates) != 1:
+        raise SystemExit(f"{image}: missing or ambiguous ART slot depths: {candidates}")
+    z, sort = candidates.pop()
+    # The draw point is the NW corner, 256 leptons before the cell's centre
+    # in X+Y. Atomic measures sort adjustments in projected screen rows.
+    return 2 - z, round((sort - 256) * 15 / 256)
+
+
+def check_layer_depths(visuals, buildings, rules, art):
+    counts = {}
+    for section, fields in visuals.items():
+        if not section.startswith("Layer:"):
+            continue
+        _, names, layer = section.split(":")
+        preset = fields.get("@preset", "")
+        effective = visuals.get("VisualPreset:" + preset, {}) | fields
+        for template in names.split(","):
+            name = template.strip().removeprefix("Map")
+            if name not in buildings:
+                continue
+            obj = rules[name]
+            body = art[obj.get("image", name)]
+            # Door bodies and floors use their draw paths, not animation slots.
+            if preset in ("YRBayDoor", "YRBayDamaged"):
+                group = "door"
+                expected = (40 if layer.startswith("Roof") else 20, 0, "Building", "yes")
+            elif preset == "YRBayFloor" or layer == "Bib":
+                group = "floor"
+                expected = (3 if layer == "Bib" else 2, 0, "Ground", "yes")
+            elif effective.get("kind") == "VXL":
+                if obj.get("turretanimisvoxel", "").lower() not in ("yes", "true", "1"):
+                    raise SystemExit(f"[{section}] no voxel turret in rules")
+                # Building art is lifted by half a tile. Anchor is subtracted.
+                anchor = -int(obj.get("turretanimx", 0)), 15 - int(obj.get("turretanimy", 0))
+                if tuple(map(int, effective["anchor"].split(","))) != anchor:
+                    raise SystemExit(f"[{section}] expected Anchor={anchor} from turret draw point")
+                group = "voxel"
+                expected = (-int(obj["turretanimzadjust"]), -13, "Mounted", "no")
+            elif preset in ("YRBuildUp", "YRDeployStructure", "YRDamagedBody",
+                            "YRPowerIcon", "YRRepairIcon"):
+                continue
+            else:
+                group = "animation"
+                expected = (*slot_depth(body, art, effective["image"]), "Mounted", "no")
+            actual = (int(effective.get("depthbias", 0)), int(effective.get("ysortadjust", 0)),
+                      effective.get("depthmode", "Building"), effective.get("depthwrite", "yes"))
+            if actual != expected:
+                raise SystemExit(f"[{section}] depth {actual}, expected {expected}")
+            counts[group] = counts.get(group, 0) + 1
+    print("Matched building layers:", counts)
+
+
 def check_building_offsets(rules, art):
     """Audit primary declarations. The client tests also verify expanded layer inheritance."""
     buildings = set(rules["BuildingTypes"].values())
     root = PACK / "visuals.ini"
     files = [root, *(PACK / name for name in read(root)["#include"].values())]
     checked = shifted = 0
-    for path in files:
-        for section, fields in read(path).items():
+    sources = {path: read(path) for path in files}
+    visuals = {key: value for sections in sources.values() for key, value in sections.items()}
+    for path, sections in sources.items():
+        for section, fields in sections.items():
             kind, _, names = section.partition(":")
             if kind not in ("Visual", "OptionalVisual"):
                 continue
+            fields = visuals.get("VisualPreset:" + fields.get("@preset", ""), {}) | fields
             for template in names.split(","):
                 name = template.strip().removeprefix("Map")
                 if name not in buildings:
@@ -176,9 +245,13 @@ def check_building_offsets(rules, art):
                 if tuple(map(int, actual.split(","))) != tuple(map(int, expected.split(","))):
                     raise SystemExit(f"{path.name} [{section}] ZShapePointMove={actual}, "
                                      f"expected {expected} from ART [{image}]")
+                bias = -int(art[image].get("normalzadjust", 0))
+                if int(fields.get("depthbias", 0)) != bias:
+                    raise SystemExit(f"{path.name} [{section}] expected DepthBias={bias} from ART [{image}]")
                 checked += 1
                 shifted += expected != "0,0"
-    print(f"Matched building ZShapePointMove: {checked} ({shifted} shifted)")
+    check_layer_depths(visuals, buildings, rules, art)
+    print(f"Matched building ZShapePointMove and NormalZAdjust: {checked} ({shifted} shifted)")
 
 
 def inventory(rows, rules):

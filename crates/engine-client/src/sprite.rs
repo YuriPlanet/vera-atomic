@@ -48,6 +48,7 @@ pub(crate) enum SpriteBlend {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpriteFrame {
     sort_adjust: i32,
+    pub(crate) facing_order: i8,
     vertical_depth: bool,
     writes_depth: bool,
     /// Keep semantic palette colours independent of world and owner tint.
@@ -84,6 +85,7 @@ impl SpriteFrame {
         }
         Self {
             sort_adjust: 0,
+            facing_order: 0,
             vertical_depth: false,
             writes_depth: true,
             unlit: false,
@@ -313,6 +315,12 @@ pub fn pick(
                     references
                         .sort_key(&scene.instances[a.1], depth_mode)
                         .total_cmp(&references.sort_key(&scene.instances[b.1], depth_mode))
+                })
+                .then_with(|| {
+                    scene.instances[a.1]
+                        .frame
+                        .facing_order
+                        .cmp(&scene.instances[b.1].frame.facing_order)
                 })
                 .then(a.1.cmp(&b.1))
         });

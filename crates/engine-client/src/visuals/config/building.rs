@@ -205,7 +205,7 @@ pub(super) fn validate_replacement(
     for (key, (line, _)) in fields {
         if matches!(
             key.as_str(),
-            "Order" | "Pickable" | "Facing" | "DepthMode" | "DepthBias" | "DepthOffset"
+            "Order" | "Pickable" | "Facing" | "DepthMode" | "DepthOffset"
         ) || key.starts_with("Recoil.")
         {
             return Err(diagnostic(

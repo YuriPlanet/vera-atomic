@@ -7,11 +7,21 @@ use super::{LightingMode, Model, Plan, VoxelError, VoxelFrame};
 use engine_assets::{pal_file::Palette, vpl_file::VplFile};
 use std::sync::Arc;
 
+/// Signed depth change per three rows above the bottom. Shared with voxel.wgsl.
+#[derive(Clone, Copy)]
+#[repr(i8)]
+pub(crate) enum Gradient {
+    Vertical = -1,
+    Flat = 0,
+    Mounted = 1,
+}
+
 pub(crate) struct Paint {
     pub palette: Palette,
     pub lighting: Option<(VplFile, LightingMode)>,
     pub bias: f32,
-    pub flat: bool,
+    pub gradient: Gradient,
+    pub mount: Option<super::super::building_depth::Mount>,
 }
 
 pub(crate) struct VoxelImage {
@@ -27,13 +37,21 @@ impl VoxelImage {
     pub(crate) fn row_depth(&self, row: usize) -> f32 {
         match self.paint.as_deref() {
             None => (self.plan.origin[1] + row as i32) as f32 + 1.5,
-            Some(p) if p.flat => p.bias,
             Some(p) => {
                 let bottom = self.offset[1] as f32 + self.plan.height as f32 - 1.;
-                crate::sprite::depth::vertical((self.offset[1] + row as i32) as f32, bottom)
-                    + p.bias
+                let y = (self.offset[1] + row as i32) as f32;
+                p.bias
+                    + match p.gradient {
+                        Gradient::Vertical => crate::sprite::depth::vertical(y, bottom),
+                        Gradient::Flat => 0.,
+                        Gradient::Mounted => crate::sprite::depth::mounted(y, bottom),
+                    }
             }
         }
+    }
+
+    pub(crate) fn mount(&self) -> Option<&super::super::building_depth::Mount> {
+        self.paint.as_ref()?.mount.as_ref()
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -49,8 +67,15 @@ impl VoxelImage {
         if self.paint.is_some() {
             for (row, values) in frame.depth.chunks_exact_mut(self.plan.width).enumerate() {
                 let depth = self.row_depth(row);
-                for value in values.iter_mut().filter(|z| z.is_finite()) {
-                    *value = depth;
+                if let Some(mount) = self.mount() {
+                    for (x, z) in values.iter_mut().enumerate().filter(|(_, z)| z.is_finite()) {
+                        *z = depth
+                            .max(mount.at(self.offset[0] + x as i32, self.offset[1] + row as i32));
+                    }
+                } else {
+                    for value in values.iter_mut().filter(|z| z.is_finite()) {
+                        *value = depth;
+                    }
                 }
             }
         }

@@ -22,7 +22,7 @@ use engine_assets::{
     vxl_file::{VxlDecodeLimits, VxlFile},
 };
 pub(crate) use geometry::Model;
-pub(crate) use image::{Paint, VoxelImage};
+pub(crate) use image::{Gradient, Paint, VoxelImage};
 pub use lighting::LightingMode;
 pub(crate) use plan::{Plan, Receiver};
 pub use shadow::{ShadowSection, ShadowSlope, rasterize_shadow, rasterize_shadow_with_pose};

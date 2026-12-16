@@ -30,7 +30,9 @@ impl VisualAssets {
                 if start >= end
                     || end > half
                     || !shp.frames.len().is_multiple_of(2)
-                    || !def.writes_depth
+                    || !cfg
+                        .definition(id as u32)
+                        .is_some_and(|body| body.writes_depth)
                 {
                     continue;
                 }

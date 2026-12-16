@@ -145,6 +145,7 @@ struct Prepared {
     writes_depth: bool,
     layer: u16,
     order: f32,
+    facing_order: i8,
 }
 
 struct Batch {
@@ -508,6 +509,7 @@ impl Sprites {
                     item.band as u8,
                 ]),
                 order: sort_key,
+                facing_order: item.frame.facing_order,
             });
         }
         if !material_failure {
@@ -518,6 +520,7 @@ impl Sprites {
             a.layer
                 .cmp(&b.layer)
                 .then_with(|| a.order.total_cmp(&b.order))
+                .then_with(|| a.facing_order.cmp(&b.facing_order))
                 .then_with(|| a.index.cmp(&b.index))
         });
         for &Prepared {

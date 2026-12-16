@@ -156,10 +156,12 @@ impl SpriteFrame {
         let height = plan.height as u32;
         // Bound every possibly covered row without forcing a CPU image
         // just for view-depth normalization.
-        let depth_range = [
-            image.row_depth(0).min(0.),
-            image.row_depth(plan.height - 1).max(0.),
-        ];
+        let top = image.row_depth(0);
+        let bottom = image.row_depth(plan.height - 1);
+        let mut depth_range = [top.min(bottom).min(0.), top.max(bottom).max(0.)];
+        if let Some(surface) = image.mount() {
+            depth_range[1] = depth_range[1].max(surface.upper(offset_y + height as i32 - 1));
+        }
         let pixels = Storage::Voxel(Arc::new(Deferred {
             image,
             pixels: OnceLock::new(),
@@ -172,6 +174,7 @@ impl SpriteFrame {
             depth_range,
             pixels,
             sort_adjust: 0,
+            facing_order: 0,
             vertical_depth: false,
             writes_depth: true,
             unlit: false,

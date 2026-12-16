@@ -230,7 +230,6 @@ impl VisualAssets {
         if !material.matches_shape(def)
             || !def.palette.eq_ignore_ascii_case(&material.palette)
             || def.palette_style != material.palette_style
-            || def.depth_bias != material.depth_bias
             || !hva_matches
             || !vpl_matches
         {
@@ -460,8 +459,16 @@ impl VisualAssets {
         } else if def.shadow {
             Some(match def.kind {
                 VisualKind::Shp => {
+                    // A building's paired mask belongs on the ground. Drawing
+                    // it in the painter pass would multiply mounted parts whose
+                    // independent sort row precedes their host.
+                    let ground_mask = entity.is_none()
+                        || matches!(
+                            def.depth_mode,
+                            ShpDepthMode::Building(_) | ShpDepthMode::Mounted(..)
+                        );
                     let paired =
-                        self.resolve_shadow(def, material_id, frame, false, entity.is_none())?;
+                        self.resolve_shadow(def, material_id, frame, false, ground_mask)?;
                     if entity.is_some()
                         && def.shadow_image.is_some()
                         && self
@@ -529,6 +536,12 @@ impl VisualAssets {
             .render(def, &key, &palette)?
             .with_sort_adjust(def.y_sort)
             .with_world_depth(def.depth_mode == ShpDepthMode::Vertical, key.writes_depth);
+        if let Some([start, end]) = def.front_arc {
+            let facing = voxel::facing_index(key.heading);
+            let relative = facing.wrapping_sub(start) & 31;
+            let span = end.wrapping_sub(start) & 31;
+            sprite.facing_order = if relative < span { 1 } else { -1 };
+        }
         sprite.unlit = material.palette_style.unlit;
         if !sprite.valid() {
             return Err(error(

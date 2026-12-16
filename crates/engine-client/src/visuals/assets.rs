@@ -87,6 +87,7 @@ struct MaterialKey {
     /// Interned VXL/HVA pair, independent of colour, depth and house remap.
     shape_id: u32,
     y_sort: i32,
+    front_arc: Option<[u8; 2]>,
     image: String,
     palette: String,
     palette_style: super::config::palette::PaletteStyle,
@@ -100,7 +101,11 @@ struct MaterialKey {
 
 impl MaterialKey {
     fn matches_shape(&self, def: &VisualDef) -> bool {
-        def.anchor == self.anchor && def.depth_mode == self.depth_mode
+        def.anchor == self.anchor
+            && def.depth_mode == self.depth_mode
+            && def.depth_bias == self.depth_bias
+            && def.y_sort == self.y_sort
+            && def.front_arc == self.front_arc
     }
 }
 

@@ -88,4 +88,21 @@ fn gpu_mobile_parts_and_static_occluder_match_gpu_picking() {
         s.band = Ground;
     }
     check(&scene, [255, 255, 255, 255], 3);
+
+    // A mounted layer can sort either side of a moving object. Its large
+    // depth passes the host but must not become a new depth barrier.
+    let mut mounted = SpriteScene {
+        instances: vec![
+            item(3, [255; 4], 5., true, true, 0),
+            item(2, [0, 255, 0, 255], 10., true, false, 0),
+            item(3, [255, 0, 0, 255], 100., false, false, -1),
+        ],
+    };
+    check(&mounted, [0, 255, 0, 255], 2);
+    mounted.instances[2] = item(3, [255, 0, 0, 255], 100., false, false, 1);
+    check(&mounted, [255, 0, 0, 255], 3);
+    mounted
+        .instances
+        .push(item(4, [0, 0, 255, 255], 101., true, true, 0));
+    check(&mounted, [0, 0, 255, 255], 4);
 }

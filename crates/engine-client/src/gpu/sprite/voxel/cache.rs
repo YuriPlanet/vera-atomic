@@ -30,14 +30,14 @@ struct Entry<T: ?Sized> {
 #[derive(Default)]
 pub(super) struct Arena {
     geometry: HashMap<(usize, usize, bool), Entry<Model>>,
-    lighting: HashMap<usize, Entry<[u8]>>,
+    tables: HashMap<usize, Entry<[u8]>>,
     next: u32,
     full: bool,
 }
 
 impl Arena {
     fn reserve(&mut self, words: u32) -> Option<u32> {
-        if self.geometry.len() + self.lighting.len() >= MAX_ENTRIES
+        if self.geometry.len() + self.tables.len() >= MAX_ENTRIES
             || u64::from(self.next) + u64::from(words) > BYTES / 4
         {
             self.full = true;
@@ -51,7 +51,7 @@ impl Arena {
     pub(super) fn recycle(&mut self) {
         if self.full {
             self.geometry.clear();
-            self.lighting.clear();
+            self.tables.clear();
             self.next = 0;
             self.full = false;
         }
@@ -88,19 +88,19 @@ impl Arena {
         Some(Samples { offset, count })
     }
 
-    pub(super) fn vpl(
+    pub(super) fn table(
         &mut self,
         queue: &wgpu::Queue,
         buffer: &wgpu::Buffer,
         tables: &Arc<[u8]>,
     ) -> Option<u32> {
         let key = tables.as_ptr() as usize;
-        if let Some(entry) = self.lighting.get(&key) {
+        if let Some(entry) = self.tables.get(&key) {
             return Some(entry.offset);
         }
         let offset = self.reserve((tables.len() / 4) as u32)?;
         queue.write_buffer(buffer, u64::from(offset) * 4, tables);
-        self.lighting.insert(
+        self.tables.insert(
             key,
             Entry {
                 _owner: Arc::downgrade(tables),

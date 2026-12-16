@@ -144,6 +144,8 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 [Layer:NARADR:Activity]
 @Preset=YRPoweredActivity
 Image=ngradr_a.shp
+DepthBias=52                    ; 附着层局部深度
+YSortAdjust=6                   ; 绘制顺序比主体原点靠后 6 行
 Idle.Frames=45                  ; 帧数
 Idle.Ticks=4                    ; 缺省帧间隔
 Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
@@ -152,6 +154,8 @@ When.HealthAbove=50             ; 生命值百分比，不含端点
 [Layer:NARADR:ActivityDamaged]
 @Preset=YRPoweredActivity
 Image=ngradr_a.shp
+DepthBias=52                    ; 附着层局部深度
+YSortAdjust=6                   ; 绘制顺序比主体原点靠后 6 行
 Idle.Start=46                   ; 零基起帧
 Idle.Frames=45                  ; 帧数
 Idle.Ticks=4                    ; 缺省帧间隔
@@ -183,7 +187,11 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `[Visual:模板]` | 用 `Kind=SHP` 或 `VXL` 选择素材类型。`Image` 指定图像，`Palette` 指定色板。文件名可以含 `{ext}` 或 `{theater}`，例如 `unit{ext}.pal`。VXL 需要对应的 `HVA`，可选 `VPL` 光照表。 |
 | `[OptionalVisual:模板]` | 规则中缺少该模板时跳过此节。`Optional=yes` 则允许缺少相应素材。 |
 | `Anchor`、`Remap`、`Alpha` | `Anchor=x,y` 指定图像锚点。`Remap` 可选 `House` 或 `None`。`Alpha` 接受 0 至 1 或 0% 至 100%。 |
-| `DepthMode`、`Shadow` | `Vertical`、`Flat`、`Ground` 或 `Building`。`Shadow=yes` 读取 SHP 后半段阴影。 |
+| `DepthMode`、`Shadow` | `Vertical`、`Flat`、`Ground` 或 `Building`。建筑附着层另可用 `Mounted`。`Shadow=yes` 读取 SHP 后半段阴影。 |
+| `DepthBias` | 局部测试深度，单位为像素，正值靠近镜头。建筑 `ReplaceBody` 默认继承主体，可单独填写绝对值，例如工厂开门期间。 |
+| `DepthWrite`、`YSortAdjust` | 仅写深度主体的普通附着层可选 `DepthWrite=no`，保留遮挡测试但不写入深度。此时可用 `YSortAdjust` 单独调整绘制及拾取顺序，单位为投影行，范围 −8192 至 8192，默认 0，较大者后画。它不移动图像，也不改变遮挡测试。 |
+| `DepthMode=Mounted` | 要求 `Building` 主体及 `DepthWrite=no`。从附着图像底行向上每三行增加一个深度单位。SHP 和 VXL 附着件以主体深度图为下限，拾取和 GPU 共用同一表面。建筑主体及贴面层的配对 SHP 阴影先画在地面上。参见 [YR-Core 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 的 `YRBuildingLayer` 和 `YRBuildingTurret`。 |
+| `FrontArc=28,12` | 仅供 `Mounted` VXL 使用。按 32 向划分，起点包含、终点不含，允许跨零，端点须不同。此例在 28–31 和 0–11 方向排在同排序值的普通部件前景，其余方向排在后景，不修改像素深度。 |
 | `ZShapePointMove` | `Building` 主体的 `BUILDNGZ.SHA` 采样偏移，按像素填写 X、Y，各轴范围 −8192 至 8192，默认 `0,0`。只影响遮挡和拾取，不移动图像。建筑深度图层沿用主体值，只有 `Role=ReplaceBody` 可单独覆写。受损主体默认继承，`YRBuildUp` 和 `YRDeployStructure` 用 `0,0` 复位，逆播沿用同一图层。 |
 | `Pickable`、`PickThrough` | 主体默认 `Pickable=yes`、`PickThrough=no`。 |
 | `PendingBlueprint` | 默认 `Show`。`Hide` 隐藏待放实体，放置时在光标处显示 50% 透明、不可选中的预览。黑幕不会盖黑预览，非法位置显示红色。 |

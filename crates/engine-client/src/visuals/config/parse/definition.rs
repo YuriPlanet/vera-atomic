@@ -515,13 +515,14 @@ pub(super) fn compile(
     } else {
         (true, false, false)
     };
-    let writes_depth = primary.map_or_else(
-        || {
-            rules.templates()[index].locomotor.is_none()
-                || matches!(depth_mode, ShpDepthMode::Building(_))
-        },
-        |def| def.writes_depth,
-    );
+    let (writes_depth, y_sort) = depth::submission(
+        fields,
+        source,
+        section,
+        primary,
+        rules.templates()[index].locomotor.is_none()
+            || matches!(depth_mode, ShpDepthMode::Building(_)),
+    )?;
     let air_bands = depth::air_bands(
         fields,
         source,
@@ -603,7 +604,8 @@ pub(super) fn compile(
             depth_bias: exit_depth_bias,
         }),
         dock_motion,
-        y_sort: 0,
+        y_sort,
+        front_arc: depth::front_arc(fields, source, section, vxl, depth_mode)?,
         template_id: template.0,
         template_name: name.into(),
         kind,

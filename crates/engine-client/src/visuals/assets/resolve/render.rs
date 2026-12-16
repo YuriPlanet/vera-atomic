@@ -12,9 +12,15 @@ impl VisualAssets {
         key: &FrameKey,
         palette: &Palette,
     ) -> Result<SpriteFrame, VisualError> {
+        let material = &self.materials[key.material as usize];
+        let building_depth = def
+            .depth_mode
+            .alignment()
+            .zip(material.building_depth)
+            .map(|(alignment, depth)| depth.shifted(alignment.point_move))
+            .zip(self.building_shape.as_ref());
         match &def.kind {
             VisualKind::Shp => {
-                let material = &self.materials[key.material as usize];
                 let shp = self
                     .shps
                     .get(&material.image)
@@ -34,13 +40,6 @@ impl VisualAssets {
                 let offset_y = i32::from(frame.frame_y as i16) - def.anchor[1];
                 let width = usize::from(frame.frame_width);
                 let bottom = offset_y as f32 + f32::from(frame.frame_height) - 1.0;
-                let building_depth = match def.depth_mode {
-                    ShpDepthMode::Building(alignment) => material
-                        .building_depth
-                        .map(|depth| depth.shifted(alignment.point_move))
-                        .zip(self.building_shape.as_ref()),
-                    _ => None,
-                };
                 let depth = rgba
                     .as_chunks::<4>()
                     .0
@@ -51,19 +50,24 @@ impl VisualAssets {
                             f32::NEG_INFINITY
                         } else {
                             let y = offset_y + (index / width) as i32;
-                            let base = match def.depth_mode {
-                                ShpDepthMode::Vertical => {
-                                    crate::sprite::depth::vertical(y as f32, bottom)
-                                }
-                                ShpDepthMode::Flat => 0.0,
-                                ShpDepthMode::Ground => y as f32 + 0.5,
-                                ShpDepthMode::Building(_) => {
-                                    building_depth.map_or(0.0, |(depth, shape)| {
-                                        depth.at(shape, offset_x + (index % width) as i32, y)
-                                    })
-                                }
+                            let surface = || {
+                                building_depth.map_or(0.0, |(depth, shape)| {
+                                    depth.at(shape, offset_x + (index % width) as i32, y)
+                                })
                             };
-                            base + def.depth_bias as f32
+                            let bias = def.depth_bias as f32;
+                            match def.depth_mode {
+                                ShpDepthMode::Vertical => {
+                                    crate::sprite::depth::vertical(y as f32, bottom) + bias
+                                }
+                                ShpDepthMode::Flat => bias,
+                                ShpDepthMode::Ground => y as f32 + 0.5 + bias,
+                                ShpDepthMode::Building(_) => surface() + bias,
+                                ShpDepthMode::Mounted(_, host_bias) => {
+                                    (crate::sprite::depth::mounted(y as f32, bottom) + bias)
+                                        .max(surface() + host_bias as f32)
+                                }
+                            }
                         }
                     })
                     .collect();
@@ -77,7 +81,6 @@ impl VisualAssets {
                 ))
             }
             VisualKind::Vxl { hva } => {
-                let material = &self.materials[key.material as usize];
                 let vxl = self
                     .vxls
                     .get(&material.image)
@@ -115,7 +118,23 @@ impl VisualAssets {
                         palette: palette.clone(),
                         lighting: vpl.map(|v| (v.clone(), key.voxel_lighting)),
                         bias: def.depth_bias as f32,
-                        flat: def.depth_mode == ShpDepthMode::Flat,
+                        mount: match def.depth_mode {
+                            ShpDepthMode::Mounted(_, bias) => {
+                                building_depth.map(|(profile, shape)| {
+                                    crate::visuals::building_depth::Mount {
+                                        profile,
+                                        shape: shape.clone(),
+                                        bias,
+                                    }
+                                })
+                            }
+                            _ => None,
+                        },
+                        gradient: match def.depth_mode {
+                            ShpDepthMode::Mounted(..) => voxel::Gradient::Mounted,
+                            ShpDepthMode::Flat => voxel::Gradient::Flat,
+                            _ => voxel::Gradient::Vertical,
+                        },
                     })),
                 };
                 SpriteFrame::from_voxel(image).map_err(|e| error(&def.image, e.to_string()))

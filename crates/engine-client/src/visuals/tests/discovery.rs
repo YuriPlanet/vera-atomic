@@ -175,7 +175,8 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             (SKIRMISH_UNITS_AND_BUILDINGS.len() - 2, 25, 6)
         );
         // YR 1.001 ART. AMRADR shares GAAIRC, while the two depots differ.
-        use crate::visuals::config::ShpDepthMode::Building;
+        use crate::visuals::config::ShpDepthMode::{Building, Mounted};
+        let mut mounted = [0; 2];
         let mut offsets = BTreeMap::from([
             ("GAWEAP", [30, 15]),
             ("NAWEAP", [30, 15]),
@@ -208,7 +209,14 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 } else {
                     expected
                 };
-                if let Building(depth) = layer.visual.depth_mode {
+                if matches!(layer.visual.depth_mode, Mounted(..)) {
+                    assert!(!layer.visual.writes_depth);
+                    mounted[usize::from(matches!(
+                        layer.visual.kind,
+                        crate::visuals::VisualKind::Vxl { .. }
+                    ))] += 1;
+                }
+                if let Some(depth) = layer.visual.depth_mode.alignment() {
                     assert_eq!(
                         depth.point_move, expected,
                         "{theater} {name} {}",
@@ -219,6 +227,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 }
             }
         }
+        assert_eq!(mounted, [91, 7], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"

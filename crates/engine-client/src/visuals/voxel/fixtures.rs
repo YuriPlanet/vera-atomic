@@ -48,7 +48,12 @@ impl Sample {
                         _ => Some((self.lighting.clone(), LightingMode::BlinnPhong)),
                     },
                     bias: -3.,
-                    flat: n % 5 == 1,
+                    mount: (n % 5 == 2).then(crate::visuals::building_depth::Mount::fixture),
+                    gradient: match n % 5 {
+                        1 => voxel::Gradient::Flat,
+                        2 => voxel::Gradient::Mounted,
+                        _ => voxel::Gradient::Vertical,
+                    },
                 })
             }),
         };

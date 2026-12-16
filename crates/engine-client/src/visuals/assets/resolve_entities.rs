@@ -3,7 +3,7 @@
 
 //! Resolve entity and attachment visual bindings.
 use super::{ResolvedVisual, VisualAssets, VoxelOverrides, error, resolve::Projection};
-use crate::visuals::{VisualConfig, VisualError, VisualPose, config::ShpDepthMode};
+use crate::visuals::{VisualConfig, VisualError, VisualPose};
 use engine_render_proto::Entity;
 
 impl VisualAssets {
@@ -140,7 +140,7 @@ impl VisualAssets {
             .layers(entity.template_id)
             .get(index)
             .ok_or_else(|| error("visual", "unknown layer"))?;
-        if matches!(layer.visual.depth_mode, ShpDepthMode::Building(_)) {
+        if layer.visual.depth_mode.alignment().is_some() {
             let primary = self
                 .material_by_template
                 .get(entity.template_id as usize)

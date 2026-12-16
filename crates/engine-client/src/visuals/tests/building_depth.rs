@@ -141,6 +141,77 @@ fn building_zshape_replacement_can_reset_the_mask_without_moving_the_sprite() {
 }
 
 #[test]
+fn building_overlay_sorting_is_independent_of_depth_and_door_bias() {
+    let (_, source, _) = fixture();
+    let compiled = compile_ini("r", "[Entity:B]\nFootprint=Rect(2,1)").unwrap();
+    let body = "Kind=SHP\nImage=body.shp\nPalette=unit.pal\n";
+    let compile = |options: &str| {
+        let text = format!(
+            "[Visual:B]\n{body}DepthMode=Building\nZShapePointMove=-168,-425\n\
+             [Layer:B:Overlay]\n{body}{options}\n\
+             [Layer:B:Door]\n{body}Role=ReplaceBody\nDepthBias=20\n"
+        );
+        VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols)
+    };
+    for invalid in [
+        "DepthWrite=maybe",
+        "DepthMode=Mounted",
+        "DepthMode=Mounted\nDepthWrite=no\nFrontArc=28,12",
+        "DepthMode=Mounted\nDepthWrite=yes",
+        "DepthWrite=no\nYSortAdjust=8193",
+        "DepthWrite=yes\nYSortAdjust=4",
+        "DepthWrite=no\nRole=ReplaceBody",
+    ] {
+        assert!(compile(invalid).is_err(), "{invalid}");
+    }
+    let (camera, mut scene) = scene();
+    let config = compile("DepthMode=Mounted\nDepthWrite=no\nDepthBias=8").unwrap();
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let b = entity(compiled.symbols.template("B").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let i = config
+        .layers(b.template_id)
+        .iter()
+        .position(|l| l.name == "Overlay")
+        .unwrap();
+    let mounted = assets.resolve_layer(&config, &b, i, pose).unwrap().frame;
+    assert_eq!(mounted.depth(), [34.0, 8.0, 8.0, 8.0]);
+    assert_eq!(crate::sprite::depth::mounted(-6., 0.), 2.);
+    assert!(!mounted.writes_depth());
+    let reordered =
+        compile("DepthMode=Mounted\nDepthWrite=no\nDepthBias=8\nYSortAdjust=4").unwrap();
+    assert!(assets.resolve_layer(&reordered, &b, i, pose).is_err());
+    // A moving sprite with lower local depth can paint over an earlier
+    // animation, but still loses to the depth-writing body at the first pixel.
+    let unit = &mut scene.instances[0];
+    unit.frame = Arc::new((*unit.frame).clone().with_world_depth(false, false));
+    let terrain = TerrainIndex::new(&TerrainPacket::default());
+    for (sort, winner) in [(-1, 2), (1, 1)] {
+        let config = compile(&format!("DepthWrite=no\nDepthBias=8\nYSortAdjust={sort}")).unwrap();
+        let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+        let mut layer = |name: &str| {
+            let i = config
+                .layers(b.template_id)
+                .iter()
+                .position(|l| l.name == name)
+                .unwrap();
+            assets.resolve_layer(&config, &b, i, pose).unwrap().frame
+        };
+        let overlay = layer("Overlay");
+        let door = layer("Door");
+        assert!(door.writes_depth());
+        assert_eq!(door.depth(), [54.0, 21.0, 22.0, 22.0]);
+        assert!(!overlay.writes_depth());
+        assert_eq!(overlay.depth(), [8.0; 4]);
+        scene.instances[2].frame = overlay;
+        assert_eq!(
+            POINTS.map(|point| sprite::pick(&camera, &terrain, &scene, point)),
+            [Some(Handle(1)), Some(Handle(winner)), Some(Handle(winner))],
+        );
+    }
+}
+
+#[test]
 fn building_zshape_checks_pixel_budget_and_payload_before_decoding() {
     let (config, mut source, _) = fixture();
     let limits = AssetLimits {

@@ -92,20 +92,35 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 continue;
             };
             let name = &def.template_name;
-            let e = entity(def.template_id, false);
+            let mut e = entity(def.template_id, false);
+            let host = assets
+                .resolve_frame(&config, &e, VisualPose::Idle { elapsed_frames: 0 })
+                .unwrap()
+                .frame;
+            let host_depth = host.depth();
             for (i, l) in config
                 .layers(e.template_id)
                 .iter()
                 .enumerate()
                 .filter(|(_, l)| {
-                    l.state.exit_ability.is_some()
+                    matches!(l.visual.depth_mode, ShpDepthMode::Mounted(..))
+                        || l.state.exit_ability.is_some()
                         || l.name.starts_with("Crane")
                         || l.state.variant.is_some()
                         || matches!(l.name.as_str(), "RepairIcon" | "BuildUp" | "DamagedBody")
                 })
             {
                 let layout = l.visual.idle;
-                for n in 0..layout.frames {
+                let mounted = matches!(l.visual.depth_mode, ShpDepthMode::Mounted(..));
+                let facings = if mounted {
+                    u32::from(layout.facings)
+                } else {
+                    1
+                };
+                for (direction, n) in
+                    (0..facings).flat_map(|d| (0..layout.frames).map(move |n| (d, n)))
+                {
+                    e.facing = ((direction << 16) / facings) as u16;
                     let v = assets
                         .resolve_layer(
                             &config,
@@ -116,6 +131,26 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                             },
                         )
                         .unwrap_or_else(|err| panic!("{theater} {name} {} {n}: {err}", l.name));
+                    if mounted && v.opacity > 0. {
+                        let f = &v.frame;
+                        assert!(!f.writes_depth());
+                        for (j, &z) in f.depth().iter().enumerate() {
+                            if !z.is_finite() {
+                                continue;
+                            }
+                            let x = (j % f.width as usize) as i32 + f.offset_x - host.offset_x;
+                            let y = (j / f.width as usize) as i32 + f.offset_y - host.offset_y;
+                            if (x as u32) < host.width && (y as u32) < host.height {
+                                let surface =
+                                    host_depth[y as usize * host.width as usize + x as usize];
+                                assert!(
+                                    z >= surface,
+                                    "{theater} {name} {} facing {direction} frame {n} covered at {x},{y}: {z} < {surface}",
+                                    l.name
+                                );
+                            }
+                        }
+                    }
                     if l.visual.shadow {
                         assert!(v.shadow.is_some(), "{theater} {name} {} {n}", l.name);
                     }
