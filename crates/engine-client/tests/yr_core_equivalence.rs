@@ -604,6 +604,7 @@ Speed=5.5
 TurnRate=6.5
 CornerArc=CellArc
 CornerArcRadius=0.38
+CornerArcCut=0.7
 MoveWhileTurningAngle=0
 CornerSpeedFactor=0.95
 [Locomotor:Arc]

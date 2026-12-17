@@ -615,6 +615,8 @@ pub enum CornerArc {
     #[default]
     None,
     CellArc,
+    /// Q32.32 earliest release after an explicit replacement order.
+    Cut(i64),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

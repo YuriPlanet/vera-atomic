@@ -241,6 +241,7 @@ Effect=Eff_TransferCounterScaled(Self,OreCargo,OwnerHouse,Money,25)
 | `RouteCycle.LoadTicks` | 默认 `0`，按瓦片的 `Interval` 采集。正值表示停在目标格后每隔指定逻辑帧触发一次该资源的 `Pulse`。路过不触发，离格重新计时。 |
 | `RouteCycle.UnloadTicks` | 从有效停靠开始到发送卸货信号的逻辑帧数，默认 `0`。实际触发时间受 `Period` 的检查间隔约束。 |
 | `RouteCycle.DockOffset` | 可选。用 `Offset(4,1)` 指定相对建筑锚点的唯一入口。两轴各允许 −64 到 64，入口须可通行。省略时搜索建筑周边。 |
+| `RouteCycle.ReverseApproach` | 可选。依赖指定入口。取非零八邻格方向，如 `Offset(-1,0)` 表示倒向地图负 X。进站停稳后按移动器转速朝相反方向对正，再计卸货时间。保证移动器可转向。省略时不要求朝向 |
 | `RouteCycle.ContinueRadius` | 本格采尽且已有载荷时继续搜索的曼哈顿距离，单位为格。默认 `0`，直接返程。 |
 | `RouteCycle.SharedCapacity` | 可选正整数。各载荷计数器高于下限的部分合计占用容量。瓦片与计数器转入按同一批次剩余空间限量。仓内互转仅计净增长，直接改计数器仍遵循各自上下限。 |
 | `RouteCycle.MixResources` | 瓦片路线默认 `no`。`yes` 允许续采时搜索其他已声明矿种。与共享容量独立。 |

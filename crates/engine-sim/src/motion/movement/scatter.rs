@@ -118,7 +118,10 @@ impl Sim {
                         let Some(step) = unit.path.front_step() else {
                             return false;
                         };
-                        if step.via_link || step.node.surface != wait.requester_to.surface {
+                        if step.via_link {
+                            return step.node == wait.requester_to;
+                        }
+                        if step.node.surface != wait.requester_to.surface {
                             return false;
                         }
                         let mut next = None;
@@ -225,7 +228,7 @@ impl Sim {
                 None,
                 None,
                 false,
-                Some(wait.destination.cell),
+                Some(wait.destination),
             );
             if !awarded && self.movement.work.yield_modifier_budget_exhausted {
                 self.install_waiting_yield(wait.entity, wait.destination);
@@ -340,7 +343,7 @@ impl Sim {
             let Some(map) = self.map.as_ref().cloned() else {
                 return false;
             };
-            for (dx, dy) in crate::search::NEIGHBORS {
+            for to in super::yielding::yield_neighbors(&map, from, crate::search::NEIGHBORS) {
                 if self.movement.work.yield_candidate_checks
                     + self.movement.work.yield_modifier_checks
                     >= super::yielding::MAX_YIELD_WORK
@@ -349,14 +352,6 @@ impl Sim {
                     return false;
                 }
                 self.movement.work.yield_candidate_checks += 1;
-                let Some((x, y)) = from.cell.x.checked_add(dx).zip(from.cell.y.checked_add(dy))
-                else {
-                    continue;
-                };
-                let to = SurfaceNode {
-                    cell: CellCoord { x, y },
-                    ..from
-                };
                 if forbidden.binary_search(&to.cell).is_ok()
                     || self.movement.occupancy.is_footprint_node(to)
                     || !self.yield_step_open(&map, actor, from, to, &locomotor, true)
@@ -492,20 +487,26 @@ impl Sim {
                             requester_unit.arrivals,
                             requester_unit.cycles,
                         );
-                        let requester_to = direction
-                            .and_then(|(dx, dy)| {
-                                Some(SurfaceNode {
-                                    cell: CellCoord {
-                                        x: requester_source
-                                            .cell
-                                            .x
-                                            .checked_add(i32::try_from(dx).ok()?)?,
-                                        y: requester_source
-                                            .cell
-                                            .y
-                                            .checked_add(i32::try_from(dy).ok()?)?,
-                                    },
-                                    ..requester_source
+                        let requester_to = requester_unit
+                            .path
+                            .front_step()
+                            .filter(|step| step.via_link)
+                            .map(|step| step.node)
+                            .or_else(|| {
+                                direction.and_then(|(dx, dy)| {
+                                    Some(SurfaceNode {
+                                        cell: CellCoord {
+                                            x: requester_source
+                                                .cell
+                                                .x
+                                                .checked_add(i32::try_from(dx).ok()?)?,
+                                            y: requester_source
+                                                .cell
+                                                .y
+                                                .checked_add(i32::try_from(dy).ok()?)?,
+                                        },
+                                        ..requester_source
+                                    })
                                 })
                             })
                             .unwrap_or(blocked);
@@ -671,8 +672,8 @@ impl Sim {
                     || unit.combat_paused()
                     || unit.surface_paused()
                     || unit.arc().is_some()
-                    || step.via_link
-                    || step.node.surface != placement.surface
+                    || (step.via_link && !self.walks_link(placement.node(), step.node))
+                    || (!step.via_link && step.node.surface != placement.surface)
                 {
                     continue;
                 }
@@ -688,11 +689,8 @@ impl Sim {
                     },
                 );
                 let Some(cell) = next else { continue };
-                let blocked = SurfaceNode {
-                    cell,
-                    ..placement.node()
-                };
-                if !self.contact_step_valid(mover, placement, blocked, false) {
+                let blocked = SurfaceNode { cell, ..step.node };
+                if !self.contact_step_valid(mover, placement, blocked, step.via_link) {
                     continue;
                 }
                 let targets = match self.contact_candidates_node(mover, blocked, budget) {

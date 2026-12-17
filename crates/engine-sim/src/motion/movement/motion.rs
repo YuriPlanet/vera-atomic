@@ -26,6 +26,9 @@ impl Sim {
                     slot: i as u32,
                     generation: self.entities.generations[i],
                 };
+                if horizon::look_ahead(self, entity) {
+                    continue;
+                }
                 let previous_fraction = self
                     .movement
                     .units

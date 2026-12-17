@@ -101,7 +101,20 @@ pub(super) fn loose_step(sim: &Sim, travel: DirectTravel) -> DirectProbe {
                 && (sim
                     .movement
                     .reservations
-                    .occupied_node(&sim.movement.occupancy, to_node)
+                    .select_lease_node(
+                        &sim.movement.occupancy,
+                        to_node,
+                        sim.ground_access(travel.entity),
+                        travel.entity,
+                        None,
+                    )
+                    .is_none()
+                    || sim
+                        .movement
+                        .occupants_node(to_node)
+                        .into_iter()
+                        .flatten()
+                        .any(|other| !sim.movement.active.contains(other.slot as usize))
                     || !sim.nonexclusive.entries(to_node).is_empty()))
             || (!sim.rules.pathfinding.passage_rules.is_empty()
                 && !matches!(

@@ -603,3 +603,99 @@ fn retail_skirmish_crossings() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires installed MIX data and map converter"]
+fn retail_skirmish_long_drive() {
+    use engine_assets::ArchiveSource;
+    use engine_sim::{Command, HouseId};
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let source = crate::app::retail::open_visual_sources(&root).unwrap();
+    let mix = source
+        .read("multimd.mix", 1024 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    let map = engine_assets::mix_archive::MixArchive::from_shared(mix)
+        .unwrap()
+        .read("xmp03t4.map", 16 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let options = cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=0\n", "").unwrap();
+    let (_, mut session, _) =
+        cncnet::load_session_with_art_from_inputs(&root, options, &map, Some(&pack)).unwrap();
+    let host = &mut session.host;
+    let house = HouseId(0);
+    let template = host.symbols().template("AMCV").unwrap();
+    let id = host
+        .sim()
+        .entities()
+        .find(|&id| {
+            host.sim().owner(id) == Some(house) && host.sim().template(id) == Some(template)
+        })
+        .unwrap();
+    let start = host.sim().position(id).unwrap().cell_floor();
+    let goal = engine_map::CellCoord { x: 85, y: 81 };
+    host.start_persistent_recording().unwrap();
+    let mut legs = 0;
+    let mut pops = 0;
+    let mut layers = [0usize; 3];
+    eprintln!("Anytown {start:?} -> {goal:?}");
+    for tick in 1..=2000 {
+        if tick == 1 {
+            host.step(&[Command::Move {
+                house,
+                entities: vec![id],
+                target: goal,
+                append: false,
+            }])
+            .unwrap();
+        } else {
+            host.step(&[]).unwrap();
+        }
+        let work = host.sim().movement_work();
+        if work.zones.queries != [0; 3] || work.zones.deferred > 0 {
+            eprintln!("drive frame={tick} stats={:?}", work.zones);
+        }
+        legs += work.zones.legs;
+        pops += work.search_pops;
+        for (l, n) in layers.iter_mut().zip(work.zones.expanded) {
+            *l += n;
+        }
+        if host
+            .sim()
+            .movement_status(id)
+            .is_some_and(|s| s.arrivals == 1)
+        {
+            eprintln!("arrived={tick} legs={legs} expanded={layers:?} pops={pops}");
+            assert_eq!(host.sim().position(id).unwrap().cell_floor(), goal);
+            assert!(legs > 0 && layers.iter().all(|&n| n != 0));
+            let packet = host.snapshot_for(house, None);
+            let dir = crate::window::bug_report::write(
+                host,
+                &crate::Camera {
+                    center: [0., 0.],
+                    zoom: 1.,
+                    size: [640., 480.],
+                },
+                &std::collections::BTreeSet::from([engine_render_proto::Handle(id.to_wire())]),
+                &packet,
+                &packet,
+                Err("headless navigation replay".into()),
+                None,
+            )
+            .unwrap()
+            .path;
+            assert_eq!(
+                crate::app::bundle::verify(&dir).unwrap().last(),
+                Some(&host.sim().state_hash())
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        }
+    }
+    panic!(
+        "position={:?} legs={legs} expanded={layers:?} pops={pops}",
+        host.sim().position(id)
+    );
+}

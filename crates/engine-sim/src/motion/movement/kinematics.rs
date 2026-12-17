@@ -190,6 +190,46 @@ impl Sim {
     }
 }
 
+impl super::Sim {
+    // Keep the access lease while reversing into the service animation.
+    // The building footprint remains occupied by the provider.
+    pub(crate) fn align_for_service(
+        &mut self,
+        entity: super::SlotHandle,
+        (x, y): (i32, i32),
+    ) -> bool {
+        if self.movement.active.contains(entity.slot as usize) {
+            return false;
+        }
+        let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
+            return false;
+        };
+        let desired = super::straight::facing_components(-i128::from(x), -i128::from(y));
+        let Some(current) = self.facing_slot(entity) else {
+            return false;
+        };
+        if current == desired {
+            return true;
+        }
+        let rate = self.rules.locomotors[id.0 as usize].turn_rate;
+        let (next, _, _) = turn_and_speed(current, desired, rate, 0, 0, 0);
+        let Some(pose) = self.spatial_pose_slot(entity) else {
+            return false;
+        };
+        if !super::topology::attachment_positions_representable(
+            &self.rules,
+            &self.entities,
+            entity,
+            pose,
+            next,
+        ) {
+            return false;
+        }
+        self.movement.set_facing(entity, next);
+        next == desired
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::terrain_speed;

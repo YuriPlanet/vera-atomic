@@ -24,9 +24,6 @@ impl Visit {
             |v: i64| (i128::from(v) * i128::from(self.progress) / i128::from(self.ticks)) as i64;
         view.x = view.x.saturating_add(ratio(x));
         view.y = view.y.saturating_add(ratio(y));
-        if let Some(outward) = super::super::animation::heading([x, y], [0, 0]) {
-            view.facing = outward;
-        }
         view
     }
 }
@@ -112,7 +109,8 @@ mod tests {
     use super::*;
     #[test]
     fn backing_preserves_outward_heading_and_leaves_the_logical_pose_unchanged() {
-        let actor = super::super::super::runtime_tests::entity(1, 0, 4 << 32, 1 << 32);
+        let mut actor = super::super::super::runtime_tests::entity(1, 0, 4 << 32, 1 << 32);
+        actor.facing = 16384;
         let mut visit = Visit {
             offset: [-256, 0],
             ticks: 10,
@@ -125,7 +123,7 @@ mod tests {
         for progress in [0, 5, 10, 5, 0] {
             visit.progress = progress;
             let view = visit.pose(&actor);
-            assert_eq!(view.facing, 0);
+            assert_eq!(view.facing, actor.facing);
             assert_eq!(view.x, (4 << 32) - ((progress as i64) << 32) / 10);
             assert_eq!(actor.x, 4 << 32);
         }

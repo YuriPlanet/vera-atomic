@@ -281,11 +281,33 @@ impl Sim {
             self.movement.units.insert(entity.slot, Unit::default());
         }
         let actual = self.entities.positions[entity.slot as usize].cell_floor();
+        let cut = if !append
+            && self
+                .movement
+                .units
+                .get(entity.slot)
+                .is_some_and(|u| u.arc().is_some() && u.reserved().is_none())
+        {
+            self.effective_ground_locomotor(entity)
+                .ok()
+                .flatten()
+                .and_then(|id| match self.rules.locomotors[id.0 as usize].corner_arc {
+                    engine_schema::CornerArc::Cut(t) => Some(t as u64),
+                    _ => None,
+                })
+        } else {
+            None
+        };
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         if !append || unit.orders.is_empty() {
             unit.order_revision = unit.order_revision.wrapping_add(1);
         }
         if !append {
+            unit.guide = None;
+            if let (Some(t), Some(mut arc)) = (cut, unit.arc()) {
+                arc.cut = Some(t);
+                unit.set_arc((arc.t < t).then_some(arc));
+            }
             let finish_arc = matches!(kind, OrderKind::Move | OrderKind::AttackMove)
                 && points.first().is_some_and(|&target| target != actual)
                 && unit.arc().is_some();

@@ -580,6 +580,7 @@ impl Sim {
             movement.active.set(i, false);
             return;
         }
+        unit.guide = None;
         unit.projected_goal = None;
         let last_order = unit.orders.len() == 1;
         let order = unit.orders.front_mut().expect("active unit has an order");

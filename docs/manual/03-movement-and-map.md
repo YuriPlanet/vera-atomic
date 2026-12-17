@@ -53,6 +53,7 @@ DownhillSpeedFactor=1.2            ; 下坡倍率，默认 1
 | `CornerSpeedFactor` | `(0, 1]` | `1` | 转向后仍有偏角且同时推进时的速度倍率。当帧已对齐时按直行速度推进。格内弧与直线共享同一帧的转角预算，弧段也应用此倍率 |
 | `CornerArc` | `None` / `CellArc` | `None` | 独占格地面运动器可在拐点格内连续转弯，跨格余量自动结转，遇到阻挡、接触或预算不足时安全停止 |
 | `CornerArcRadius` | `(0,0.5]` 格 | `0.5` | 仅 `CellArc` 允许显式配置，直腿与斜腿使用相同世界距离 |
+| `CornerArcCut` | Q32.32，严格在 0 和 1 之间 | 走完整弧 | 仅 `CellArc` 可用。改发移动或攻击移动命令时，最早在指定曲线进度按切线离弧。已过该点就地改道，追加路径点不切弧。遭遇战 `YRDrive` 取 0.7 |
 | `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 地面移动在减速区外逐帧以 `Acceleration` 提升速度比例。区内有正 `Deceleration` 时逐帧制动，低于制动下限的起步则按 `Acceleration` 加速至下限。`Acceleration=0` 表示加速立即到位，`Deceleration=0` 表示进入区内立即取制动下限 |
 | `SlowdownDistance` | 非负 Q32.32 格 | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。最后一步夹紧到终点 |
 | `BrakeFloor` | `(0,1]` | `0.3` | 地面制动速度下限占全速的比例。仅在减速区生效，仍叠加地形、坡度与状态倍率 |

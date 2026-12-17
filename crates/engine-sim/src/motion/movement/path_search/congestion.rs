@@ -11,6 +11,33 @@ pub(in crate::motion::movement) fn solve(
     snapshot: Option<&crate::threat::ThreatSnapshot>,
 ) -> PathResult {
     let job = task.job;
+    if let Some(leg) = horizon::leg(sim, job) {
+        let mut partial = job;
+        partial.target = leg.cell;
+        partial.projected = Ok(leg.cell);
+        partial.surface = job.surface.map(|(from, _, dir)| (from, leg, dir));
+        partial.direct = false;
+        partial.probe = None;
+        partial.diagnose_static = false;
+        partial.remaining = job.remaining / 2;
+        let mut short = solve_with_budget(sim, task, search, snapshot, partial, None);
+        if short.result.is_ok() && !short.route.is_empty() {
+            short.job = job;
+            short.remaining += job.remaining - partial.remaining;
+            return short;
+        }
+        let mut whole = job;
+        whole.remaining -= partial.remaining - short.remaining;
+        let mut fallback = solve_with_budget(sim, task, search, snapshot, whole, None);
+        fallback.corridor_fallback = true;
+        fallback.astar_pops += short.astar_pops;
+        fallback.link_checks += short.link_checks;
+        fallback.cost_checks += short.cost_checks;
+        fallback.cache_hits += short.cache_hits;
+        fallback.trace_work += short.trace_work;
+        fallback.smooth_checks += short.smooth_checks;
+        return fallback;
+    }
     if job.urgency != 2
         || job.projected.is_err()
         || job.direct

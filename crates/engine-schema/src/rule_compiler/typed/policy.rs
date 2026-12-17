@@ -99,6 +99,7 @@ impl LocomotorDef {
             && self.nav_clearance > 0
             && (self.corner_arc != CornerArc::None || self.corner_arc_radius == ONE / 2)
             && (1..=ONE / 2).contains(&self.corner_arc_radius)
+            && !matches!(self.corner_arc, CornerArc::Cut(t) if !(1..ONE).contains(&t))
             && self.acceleration >= 0
             && self.deceleration >= 0
             && self.slowdown_distance >= 0

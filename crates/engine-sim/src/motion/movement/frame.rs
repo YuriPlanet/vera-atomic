@@ -482,6 +482,10 @@ impl Sim {
             let mut dynamic_unreachable = false;
             let mut remaining = probe.map_or(goal_budget, |probe| probe.remaining);
             if !nonexclusive
+                && (has_structural
+                    || !horizon::long(start, requested)
+                    || may_project
+                    || self.rules.pathfinding.corridor_retry)
                 && !passage_applies
                 && !map.has_outside_playable_cells()
                 && !probe.is_some_and(|probe| probe.clear)

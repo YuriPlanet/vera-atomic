@@ -22,6 +22,7 @@ pub(super) struct ArcProgress {
     pub t: u64,
     pub cell: CellCoord,
     pub credit: i64,
+    pub cut: Option<u64>,
 }
 
 /// Construct a turn wholly within its control cell. A few fixed-point units
@@ -95,6 +96,7 @@ pub(super) fn candidate(
         t: 0,
         cell: turn,
         credit: 0,
+        cut: None,
     })
 }
 

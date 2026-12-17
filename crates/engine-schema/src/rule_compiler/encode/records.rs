@@ -105,6 +105,7 @@ impl Decode for DepotSelector {
         })
     }
 }
+record!(DockDef { offset, reverse });
 record!(RouteCycleDef {
     source,
     counters,
@@ -112,7 +113,7 @@ record!(RouteCycleDef {
     signal,
     period,
     auto_start,
-    dock_offset,
+    dock,
     load_ticks,
     unload_ticks,
     continue_radius,

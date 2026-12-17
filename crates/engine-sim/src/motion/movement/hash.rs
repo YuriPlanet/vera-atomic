@@ -21,12 +21,20 @@ impl Movement {
             };
             h.u8(1);
             h.u64(unit.order_revision);
+            if let Some(guide) = &unit.guide {
+                guide.hash(h);
+            }
             hash_lease_option(h, unit.reserved());
             h.i64(unit.speed_fraction);
             h.u8(unit.entry_heading.unwrap_or(8));
             h.u8(unit.straight() as u8);
             if let Some(progress) = unit.arc() {
-                h.u8(1);
+                if let Some(t) = progress.cut {
+                    h.u8(2);
+                    h.u64(t);
+                } else {
+                    h.u8(1);
+                }
                 for position in [
                     progress.curve.start,
                     progress.curve.control,

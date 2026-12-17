@@ -170,7 +170,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。切换速度档时，图层和独立动画从当前画面和帧内进度继续播放。已落地的碎片也沿用落地片段的进度。
 - `When.Charging=能力名` 配合 `Playback=Once` 与固定帧间隔，读取可见对象的直接技能工作量。只接受正 `ChargeTime`、无队列的技能，暂停、切换受损片段和重新入镜沿用实际进度。开始、完成蓄能、打断三个表现事件分别为 `ChargeStarted`、`ChargeReady`、`ChargeInterrupted`，只公开来源及可见位置。实际发射仍看 `WeaponFired`。声音用 `[Cue:Charge:能力名]` 绑定一次起播，打断时不产生发射音。实战配置见 [YRPowerUp](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)，[联动回归](../../crates/engine-client/src/window/visuals/building_event_tests/charge.rs)覆盖切换和中断。
 - `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已经完成倒车的矿车。
-- 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格，车头朝外。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
+- 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格。朝向取自仿真。配合 [RouteCycle](05-abilities-and-econ.md) 的 `ReverseApproach=Offset(-1,0)`，车头先朝外对正。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
 - 矿车图层用 `When.Servicing=yes` 配合 `Role=ReplaceBody` 显示卸矿车型。只在普通行驶时保留的图层可写 `When.Servicing=no`。给 `RouteCycle.UnloadTicks` 留出倒车和卸货两段时间，避免动画中断。
 
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。

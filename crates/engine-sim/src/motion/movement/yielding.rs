@@ -25,7 +25,7 @@ pub(super) fn can_yield(unit: &Unit) -> bool {
 }
 
 impl Sim {
-    /// Test one same-surface yield edge against the mover's profile and the
+    /// Test one walking yield edge against the mover's profile and the
     /// destination/diagonal occupancy. This preserves the flat fast path.
     pub(super) fn yield_step_open(
         &self,
@@ -36,7 +36,17 @@ impl Sim {
         locomotor: &engine_schema::LocomotorDef,
         occupied_goal: bool,
     ) -> bool {
-        if !handoff::edge_open(self, map, from, to, locomotor) {
+        if from.surface != to.surface {
+            let lease = |node: SurfaceNode| CellLease {
+                surface: node.surface,
+                cell: node.cell,
+                slot: SubSlot::Whole,
+            };
+            if !self.walks_link(from, to) || !self.surface_link_valid(actor, lease(from), lease(to))
+            {
+                return false;
+            }
+        } else if !handoff::edge_open(self, map, from, to, locomotor) {
             return false;
         }
         if !occupied_goal
@@ -266,7 +276,7 @@ impl Sim {
         blocked: SurfaceNode,
         forbidden: &[CellCoord],
     ) -> bool {
-        if from.surface != to.surface
+        if (from.surface != to.surface && !self.walks_link(from, to))
             || to.surface != blocked.surface
             || self
                 .movement
@@ -472,7 +482,7 @@ impl Sim {
         direction: Option<(i64, i64)>,
         forward: Option<(CellCoord, bool)>,
         allow_enemy: bool,
-        exact: Option<CellCoord>,
+        exact: Option<SurfaceNode>,
     ) -> bool {
         if !self.yield_actor_eligible(requester, entity, blocked, allow_enemy) {
             return false;
@@ -513,65 +523,9 @@ impl Sim {
                 dot * dot * if dx == 0 || dy == 0 { 2 } else { 1 }
             });
         }
-        for (dx, dy) in directions {
-            if allow_enemy
-                && direction.is_some_and(|(forward_x, forward_y)| {
-                    i64::from(dx) * forward_x + i64::from(dy) * forward_y < 0
-                })
-            {
-                continue;
-            }
-            if self.movement.work.yield_candidate_checks + self.movement.work.yield_modifier_checks
-                >= MAX_YIELD_WORK
-            {
-                self.movement.work.yield_modifier_budget_exhausted = true;
-                return false;
-            }
-            self.movement.work.yield_candidate_checks += 1;
-            let Some((x, y)) = blocked
-                .cell
-                .x
-                .checked_add(dx)
-                .zip(blocked.cell.y.checked_add(dy))
-            else {
-                continue;
-            };
-            let cell = CellCoord { x, y };
-            if exact.is_some_and(|destination| destination != cell) {
-                continue;
-            }
-            if forward.is_some_and(|(forward, _)| cell == forward) {
-                continue;
-            }
-            if forbidden.binary_search(&cell).is_err()
-                && self.yield_step_open(
-                    &map,
-                    entity,
-                    blocked,
-                    SurfaceNode {
-                        surface: blocked.surface,
-                        cell,
-                    },
-                    &locomotor,
-                    false,
-                )
-                && self.scatter_passage_open(
-                    entity,
-                    blocked,
-                    SurfaceNode {
-                        surface: blocked.surface,
-                        cell,
-                    },
-                )
-            {
-                destination = Some(cell);
-                break;
-            }
-        }
         let mut used_forward = false;
-        if destination.is_none()
-            && let Some((cell, true)) = forward
-        {
+        let candidates = yield_neighbors(&map, blocked, directions);
+        for node in candidates {
             if self.movement.work.yield_candidate_checks + self.movement.work.yield_modifier_checks
                 >= MAX_YIELD_WORK
             {
@@ -579,25 +533,29 @@ impl Sim {
                 return false;
             }
             self.movement.work.yield_candidate_checks += 1;
-            if self.yield_step_open(
-                &map,
-                entity,
-                blocked,
-                SurfaceNode {
-                    surface: blocked.surface,
-                    cell,
-                },
-                &locomotor,
-                false,
-            ) && self.scatter_passage_open(
-                entity,
-                blocked,
-                SurfaceNode {
-                    surface: blocked.surface,
-                    cell,
-                },
-            ) {
-                destination = Some(cell);
+            if exact.is_some_and(|target| target != node) {
+                continue;
+            }
+            let dx = i64::from(node.cell.x) - i64::from(blocked.cell.x);
+            let dy = i64::from(node.cell.y) - i64::from(blocked.cell.y);
+            if allow_enemy && direction.is_some_and(|(x, y)| dx * x + dy * y < 0) {
+                continue;
+            }
+            let ahead = forward.filter(|(cell, _)| node.cell == *cell);
+            if ahead.is_some_and(|(_, allowed)| !allowed)
+                || ahead.is_none() && forbidden.binary_search(&node.cell).is_ok()
+            {
+                continue;
+            }
+            if self.yield_step_open(&map, entity, blocked, node, &locomotor, false)
+                && self.scatter_passage_open(entity, blocked, node)
+            {
+                if ahead.is_none() {
+                    destination = Some(node);
+                    used_forward = false;
+                    break;
+                }
+                destination = Some(node);
                 used_forward = true;
             }
         }
@@ -622,15 +580,10 @@ impl Sim {
             return false;
         }
         let access = self.ground_access(entity);
-        let Some(lease) = self.movement.select_lease_node(
-            SurfaceNode {
-                surface: blocked.surface,
-                cell: destination,
-            },
-            access,
-            Some(entity),
-            None,
-        ) else {
+        let Some(lease) = self
+            .movement
+            .select_lease_node(destination, access, Some(entity), None)
+        else {
             return false;
         };
         if !self.movement.occupy_lease(entity, access, lease) {
@@ -641,11 +594,13 @@ impl Sim {
         }
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         debug_assert!(can_yield(unit));
-        unit.path.set_single_node(lease.node());
+        unit.path
+            .set_yield_step(lease.node(), destination.surface != blocked.surface);
         unit.orders.push_back(Order {
             threat_avoidance: None,
-            surface: (blocked.surface.0 != 0).then_some(blocked.surface),
-            points: vec![destination],
+            surface: (destination.surface.0 != 0 || blocked.surface.0 != 0)
+                .then_some(destination.surface),
+            points: vec![destination.cell],
             kind: OrderKind::YieldPending,
             index: 0,
             forward_yield_used: false,
@@ -702,4 +657,30 @@ impl Movement {
         self.active.set(entity.slot as usize, false);
         true
     }
+}
+
+// Delayed portals are long trips, never a one-step sidestep. Direction and
+// entry-mask checks remain with the occupant's actual motion policy.
+pub(super) fn yield_neighbors(
+    map: &StaticMap,
+    from: SurfaceNode,
+    directions: [(i32, i32); 8],
+) -> impl Iterator<Item = SurfaceNode> + '_ {
+    directions
+        .into_iter()
+        .filter_map(move |(dx, dy)| {
+            Some(SurfaceNode {
+                cell: CellCoord {
+                    x: from.cell.x.checked_add(dx)?,
+                    y: from.cell.y.checked_add(dy)?,
+                },
+                ..from
+            })
+        })
+        .chain(
+            map.surface_links(from)
+                .iter()
+                .filter(move |l| l.to.surface != from.surface && l.transit_ticks == 0)
+                .map(|l| l.to),
+        )
 }

@@ -5,7 +5,9 @@
 
 use super::super::error;
 use super::super::parse::Reader;
-use super::super::typed::{DepotSelector, RouteCycleDef, RouteCycleSource, TileResourceId};
+use super::super::typed::{
+    DepotSelector, DockDef, RouteCycleDef, RouteCycleSource, TileResourceId,
+};
 use crate::CounterId;
 
 pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
@@ -41,6 +43,16 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
         reader.errors.push(error(&s.location.source, &s.location.section, s.location.line,
             "RouteCycle requires either nonempty Resources matching Counters or SourceFilter and SourceSignal with one Counter, plus positive Period"));
     }
+    let offset = reader.optional("RouteCycle.DockOffset");
+    let reverse = reader.optional("RouteCycle.ReverseApproach");
+    if reverse.is_some() && offset.is_none() {
+        reader.errors.push(error(
+            &s.location.source,
+            &s.location.section,
+            s.location.line,
+            "ReverseApproach requires DockOffset",
+        ));
+    }
     let cycle = RouteCycleDef {
         source: source.unwrap_or_else(|| RouteCycleSource::TileResources(Vec::new())),
         counters,
@@ -48,7 +60,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
         signal,
         period,
         auto_start,
-        dock_offset: reader.optional("RouteCycle.DockOffset"),
+        dock: offset.map(|offset| DockDef { offset, reverse }),
         load_ticks: reader.optional("RouteCycle.LoadTicks").unwrap_or(0),
         unload_ticks: reader.optional("RouteCycle.UnloadTicks").unwrap_or(0),
         continue_radius: reader.optional("RouteCycle.ContinueRadius").unwrap_or(0),
@@ -60,7 +72,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
     if !cycle.valid_service() {
         reader.errors.push(error(
             &s.location.source, &s.location.section, s.location.line,
-            "RouteCycle service requires Resources, DockOffset axes in -64..=64 a positive SharedCapacity if specified, and RecallTag requires a positive SortieRadius with DepotLink",
+            "RouteCycle service requires Resources, DockOffset axes in -64..=64, ReverseApproach a nonzero neighbor offset, a positive SharedCapacity if specified, and RecallTag requires a positive SortieRadius with DepotLink",
         ));
     }
     Some(cycle)

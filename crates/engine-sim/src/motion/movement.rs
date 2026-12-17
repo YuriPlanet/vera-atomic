@@ -13,6 +13,7 @@ mod formation;
 mod frame;
 mod handoff;
 mod hash;
+mod horizon;
 mod kinematics;
 mod motion;
 mod motion_arc;
@@ -74,6 +75,7 @@ pub(crate) fn terrain_allows(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MovementWork {
+    pub zones: crate::search::hierarchy::ZoneStats,
     pub requests: usize,
     pub search_pops: usize,
     pub surface_link_checks: usize,
@@ -186,6 +188,7 @@ struct ProjectedGoal {
 }
 #[derive(Clone, Default)]
 struct Unit {
+    guide: Option<Box<horizon::Guide>>,
     path: route::Route,
     drive: drive_phase::DriveState,
     speed_fraction: i64,
@@ -227,6 +230,10 @@ pub(crate) struct Movement {
     moved_this_frame: BitSet,
     requests: PathQueue,
     zones: ZoneCache,
+    #[cfg(test)]
+    disable_guidance: bool,
+    #[cfg(test)]
+    disable_forecast: bool,
     search_workers: Vec<SearchWorkspace>,
     search_jobs: Vec<path_search::PathTask>,
     search_worker_count: usize,
@@ -549,6 +556,7 @@ impl Sim {
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
+        unit.guide = None;
         let had_arc = unit.take_arc().is_some();
         let projected = unit.projected_goal.take().is_some() || had_arc;
         if unit.orders.is_empty() && unit.chase_destination.is_none() {

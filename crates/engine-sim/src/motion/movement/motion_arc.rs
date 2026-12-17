@@ -115,6 +115,13 @@ impl Sim {
             // The facing budget is exhausted for this frame.
             advanced.remaining = 0;
         }
+        let end = progress.cut.unwrap_or(1_u64 << 32);
+        if advanced.t >= end && progress.cut.is_some() {
+            advanced.t = end;
+            advanced.position = progress.curve.position(end);
+            advanced.facing = progress.curve.facing(end);
+            advanced.remaining = 0;
+        }
         let pose = SpatialPose {
             position: advanced.position,
             z: self
@@ -146,7 +153,7 @@ impl Sim {
             return None;
         }
         progress.t = advanced.t;
-        if advanced.t != 1_u64 << 32 {
+        if advanced.t != end {
             progress.credit = advanced.remaining;
             advanced.remaining = 0;
         }
@@ -155,7 +162,7 @@ impl Sim {
                 position: advanced.position,
                 facing: advanced.facing,
                 progress,
-                arrived: advanced.t == 1_u64 << 32,
+                arrived: advanced.t == end,
             },
             advanced.remaining,
         ))
