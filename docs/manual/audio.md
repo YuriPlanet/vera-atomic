@@ -11,9 +11,9 @@
 - `[Sound:名称]` 定义声音。`Asset` 指定单个素材，`Sounds` 可以指定多个候选素材。`Duration` 指定声音占用播放通道的时间。
 - 在 `[Cue:Weapon:技能名]` 中指定 `Sound`，即可在技能触发时播放。选择单位和下达命令的语音使用 `[Event:事件:单位名]`。
 
-**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+**在 [audio/library.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini -->
 ```ini
 [Sound:ConscriptAttack]
 Sounds=iconatta iconattb iconattc iconattd iconatte iconatte iconattc  ; 素材列表
@@ -22,9 +22,9 @@ Duration=15     ; 正整数，逻辑帧
 Limit=4         ; 同时播放的数量上限
 ```
 
-**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+**在 [audio/orders.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/orders.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/orders.ini -->
 ```ini
 [Cue:Weapon:E2Primary]
 Sound=ConscriptAttack  ; 声音名称
@@ -32,9 +32,9 @@ Sound=ConscriptAttack  ; 声音名称
 
 ### 播放设置
 
-**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+**在 [audio/library.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini -->
 ```ini
 [Audio]
 SampleCacheMiB=64              ; 实战包解码缓存，支持 1 至 128 MiB
@@ -63,9 +63,9 @@ PanLimit=85                     ; 远侧声道最大衰减百分比，默认 85
 - 普通音效、EVA 和背景音乐分别使用 `Effect`、`EVA` 和 `Music` 通道。
 - 下例在玩家电力不足时播放提示。国家编号 5 至 8 使用苏军语音，其余使用默认语音。
 
-**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+**在 [audio/eva.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/eva.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/eva.ini -->
 ```ini
 [Sound:EVALowPower]
 Asset=ceva053                ; 素材名
@@ -108,9 +108,9 @@ Side.5..8=SovietEVALowPower  ; 编号范围包含两端
 
 - 在 `[MusicPlaylist]` 中按播放顺序填写曲目。要在最后一首播放完毕后停止音乐，设置 `Loop=no`。
 
-**在 [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 中** · 原稿节选
+**在 [audio/library.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini -->
 ```ini
 [MusicPlaylist]
 Tracks=Music,Drok,BrainFre,HM2  ; 声音名称列表

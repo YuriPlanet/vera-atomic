@@ -338,6 +338,28 @@ fn sprite_cache_reuses_frames_and_remaps_only_house_colors() {
 }
 
 #[test]
+fn aliases_share_a_decoded_sheet_only_when_all_bytes_match() {
+    let compiled = rules();
+    let cfg = VisualConfig::compile(
+        "v",
+        "[Visual:Tank]\nKind=SHP\nImage=a.shp\nPalette=unit.pal\n[Visual:Plan]\nKind=SHP\nImage=b.shp\nPalette=unit.pal\n",
+        &compiled.rules, &compiled.symbols,
+    ).unwrap();
+    let mut source = Source(BTreeMap::from([
+        ("a.shp".into(), shp()),
+        ("b.shp".into(), shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let limits = AssetLimits {
+        max_decoded_pixels: 4,
+        ..Default::default()
+    };
+    VisualAssets::load(&cfg, &source, limits).unwrap();
+    *source.0.get_mut("b.shp").unwrap().last_mut().unwrap() ^= 1;
+    assert!(VisualAssets::load(&cfg, &source, limits).is_err());
+}
+
+#[test]
 fn bounded_loading_rejects_oversized_source_but_not_oversized_cached_frame() {
     let compiled = rules();
     let config = VisualConfig::compile(

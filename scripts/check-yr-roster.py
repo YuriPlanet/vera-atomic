@@ -34,6 +34,28 @@ def read(path):
     return sections
 
 
+def pack_sources(entry):
+    """Follow only the authored manifest, including nested preset libraries."""
+    root = entry.resolve().parent
+    sources = {}
+
+    def visit(path):
+        path = path.resolve()
+        if not path.is_relative_to(root) or path in sources:
+            raise SystemExit(f"Invalid or repeated pack include: {path.name}")
+        fields = read(path)
+        sources[path] = fields
+        for name in fields.pop("#include", {}).values():
+            visit(path.parent / name)
+
+    visit(entry)
+    return sources
+
+
+def pack_sections(sources):
+    return {key: value for sections in sources.values() for key, value in sections.items()}
+
+
 def roster(rules, art):
     for kind in KINDS:
         for name in sorted(set(rules[kind + "Types"].values())):
@@ -224,11 +246,9 @@ def check_layer_depths(visuals, buildings, rules, art):
 def check_building_offsets(rules, art):
     """Audit primary declarations. The client tests also verify expanded layer inheritance."""
     buildings = set(rules["BuildingTypes"].values())
-    root = PACK / "visuals.ini"
-    files = [root, *(PACK / name for name in read(root)["#include"].values())]
+    sources = pack_sources(PACK / "visuals.ini")
     checked = shifted = 0
-    sources = {path: read(path) for path in files}
-    visuals = {key: value for sections in sources.values() for key, value in sections.items()}
+    visuals = pack_sections(sources)
     for path, sections in sources.items():
         for section, fields in sections.items():
             kind, _, names = section.partition(":")
@@ -256,9 +276,7 @@ def check_building_offsets(rules, art):
 
 def inventory(rows, rules):
     """Report declarations only. Admission and successful production require runtime tests."""
-    definitions = {}
-    for path in sorted((PACK / "rules").glob("*.ini")):
-        definitions.update(read(path))
+    definitions = pack_sections(pack_sources(PACK / "rules.ini"))
     products = check_training(definitions, rows, rules)
     # Validate country and prerequisite references against the supplied registry.
     countries = set(rules["Countries"].values())
@@ -283,7 +301,7 @@ def inventory(rows, rules):
                     continue
                 raise SystemExit(f"{kind} {name}: unknown {key} reference {value}")
     access = access_matrix(rows)
-    sidebar = read(PACK / "sidebar.ini")
+    sidebar = pack_sections(pack_sources(PACK / "sidebar.ini"))
     allowed = {
         "preview only": {"待开放"},
         "production declared": {"前置可用", "基础可用", "完整可用"},

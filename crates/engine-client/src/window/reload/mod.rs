@@ -61,10 +61,22 @@ fn csf(path: &Path) -> io::Result<Arc<CsfFile>> {
 
 impl IniFile {
     fn read(path: Option<&Path>, limit: usize) -> io::Result<Option<Self>> {
+        Self::read_with(path, limit, crate::ini::read)
+    }
+
+    fn bundle(path: Option<&Path>, limit: usize) -> io::Result<Option<Self>> {
+        Self::read_with(path, limit, crate::ini::read_bundle)
+    }
+
+    fn read_with(
+        path: Option<&Path>,
+        limit: usize,
+        read: fn(&Path, usize) -> io::Result<String>,
+    ) -> io::Result<Option<Self>> {
         path.map(|path| {
             Ok(Self {
                 name: path.display().to_string(),
-                text: crate::ini::read(path, limit)?,
+                text: read(path, limit)?,
             })
         })
         .transpose()
@@ -121,8 +133,8 @@ impl ConfigPaths {
                 .as_deref()
                 .map(|path| RuleLayerFile::read_with_presets(path, &self.presets))
                 .transpose()?,
-            sidebar: IniFile::read(self.sidebar.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
-            ui_layout: IniFile::read(self.ui_layout.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
+            sidebar: IniFile::bundle(self.sidebar.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
+            ui_layout: IniFile::bundle(self.ui_layout.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
             visuals: self
                 .visuals
                 .as_deref()
@@ -136,7 +148,7 @@ impl ConfigPaths {
             hotkeys: IniFile::read(self.hotkeys.as_deref(), Hotkeys::MAX_BYTES)?,
             strings: IniFile::read(self.strings.as_deref(), MAX_STRING_INI_BYTES)?,
             csf: self.csf.as_deref().map(csf).transpose()?,
-            audio: IniFile::read(self.audio.as_deref(), AudioConfig::MAX_BYTES)?,
+            audio: IniFile::bundle(self.audio.as_deref(), AudioConfig::MAX_BYTES)?,
             ai: IniFile::read(self.ai.as_deref(), crate::session::ai::MAX_CONFIG_BYTES)?,
         })
     }

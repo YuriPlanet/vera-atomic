@@ -305,8 +305,19 @@ impl Sim {
         }
         let def = &self.rules.templates()[template.0 as usize];
         if def.blueprint && !placed {
+            // The temporary anchor belongs to the producer. The finished
+            // footprint is checked against the requested site on placement.
             return movement::ground_spawn_cell_at_center(position).is_some()
-                && self.template_terrain_cell_allows(template, position.cell_floor(), true);
+                && self
+                    .map
+                    .as_ref()
+                    .and_then(|map| {
+                        map.surface_cell(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell: position.cell_floor(),
+                        })
+                    })
+                    .is_some_and(|t| !t.blocked);
         }
         let clearance_valid = def
             .locomotor

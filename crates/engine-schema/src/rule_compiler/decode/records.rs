@@ -96,9 +96,22 @@ impl Decode for EntityDef {
         let footprint = Decode::decode(r)?;
         let footprint_surfaces = Decode::decode(r)?;
         let flags = u8::decode(r)?;
-        if flags & !31 != 0 {
-            return Err("invalid entity production flags");
-        }
+        let footprint_adjacent = (flags & 32 != 0)
+            .then(|| SurfaceMask::decode(r))
+            .transpose()?;
+        let exit_surfaces = (flags & 64 != 0)
+            .then(|| SurfaceMask::decode(r))
+            .transpose()?;
+        let (cargo_size, container_size_limit) = if flags & 128 != 0 {
+            let size = u16::decode(r)?;
+            let limit = Option::<u16>::decode(r)?;
+            if size == 1 && limit.is_none() {
+                return Err("redundant cargo record");
+            }
+            (size, limit)
+        } else {
+            (1, None)
+        };
         let blueprint = flags & 1 != 0;
         let production_limit = (flags & 2 != 0).then(|| u16::decode(r)).transpose()?;
         let aim = if flags & 8 != 0 {
@@ -138,9 +151,13 @@ impl Decode for EntityDef {
             armor,
             statuses,
             container_capacity,
+            cargo_size,
+            container_size_limit,
+            exit_surfaces,
             attachment_offset,
             footprint,
             footprint_surfaces,
+            footprint_adjacent,
             blueprint,
             production_limit,
             aim,

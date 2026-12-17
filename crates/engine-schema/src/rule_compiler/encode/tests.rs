@@ -338,9 +338,13 @@ fn topology_operations_have_explicit_encodings() {
     EntityDef {
         vision_radius: 64,
         container_capacity: Some(256),
+        cargo_size: 3,
+        container_size_limit: Some(6),
+        exit_surfaces: Some(SurfaceMask(2)),
         attachment_offset: Some((1, -2, 3)),
         footprint: vec![(0, 0)],
         footprint_surfaces: Some(SurfaceMask(3)),
+        footprint_adjacent: Some(SurfaceMask(2)),
         blueprint: true,
         ..EntityDef::default()
     }
@@ -353,7 +357,10 @@ fn topology_operations_have_explicit_encodings() {
     expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
     expected.extend_from_slice(&[0; 8]);
     expected.extend_from_slice(&[1, 3]); // footprint surface policy presence and mask
-    expected.extend_from_slice(&[1, 0]); // blueprint without placement constraint
+    expected.push(0b1110_0001); // blueprint, adjacent, exit, cargo
+    expected.extend_from_slice(&[2, 2]); // adjacent and exit masks
+    expected.extend_from_slice(&[3, 0, 1, 6, 0]); // size 3, present limit 6
+    expected.push(0); // no placement constraint
     expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
     expected.extend_from_slice(&0i64.to_le_bytes()); // collision height
     expected.push(1); // whole cell

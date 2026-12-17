@@ -432,6 +432,11 @@ impl Animation {
         }
     }
 
+    /// Last observed pose for a still-known entity generation, used by sinking art.
+    pub fn observed_entity(&self, handle: Handle) -> Option<Entity> {
+        self.observed.get(&handle).map(|entry| entry.entity)
+    }
+
     pub fn sample(
         &mut self,
         config: &VisualConfig,

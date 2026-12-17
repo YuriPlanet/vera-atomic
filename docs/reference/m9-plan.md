@@ -2,7 +2,7 @@
 
 [路线图](../roadmap.md#m9-map) · [架构规格](../atomic-engine-spec.md) · [差异清单](vera-base-differences.md#sim-map-physics) · [验收流程](cncnet-and-testing.md#test-flow)
 
-**M9-1、M9-1b 和 M9-2 已接入转换、装配与本地回归，M9-3 已接入本地样图与转换回归，M9-4 已接入本地寻路与驾驶回归，M9-5 待实施。** 本文分列实测与目标，作者入口见[说明书](../manual/README.md)。
+**M9-1、M9-1b 和 M9-2 已接入转换、装配与本地回归，M9-3 已接入本地样图与转换回归，M9-4 已接入本地寻路与驾驶回归，M9-5 已接入三阵营基础海军与两栖运输并完成本地仿真/表现回归。** 本文分列实测与目标，作者入口见[说明书](../manual/README.md)。
 
 玩家从 CnCNet 选图，进入一张能同时容纳雪山、温带河谷、沙漠和城市的地图。车队通过桥隧，断桥后提前改道，工程师修复后恢复通行。玩家在岸边建造船厂，用运输船将部队送往另一片陆地。Mod 作者用纯 INI 组合这些能力，也能只取其中一项。
 
@@ -17,7 +17,7 @@
 | [M9-2 地图生态](#m9-2) | 矿柱复产、墙体连通、障碍打通、预置箱拾取 |
 | [M9-3 桥隧](#m9-3) | 桥上桥下独立通行，桥梁可断修，隧道有真实在途过程 |
 | [M9-4 寻路与驾驶](#m9-4) | 三级 Zone、增量剪边和长途前瞻有本地行为与工作量对照，远端规模待验 |
-| [M9-5 基础海军](#m9-5) | 盟苏水域生产、航行、装卸、登陆和沉没可连续操作 |
+| [M9-5 基础海军](#m9-5) | 三阵营水域生产、航行、装卸、登陆和沉没可连续操作 |
 
 <a id="m9-1"></a>
 
@@ -139,7 +139,7 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 
 ## M9-2 · 地图生态与覆盖物
 
-**入口** · [原生样图](../../crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap) · [YR-Core 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/ecology.ini) · [规则原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini) · [视觉绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals-ecology.ini) · [素材索引](m9-map-art.csv) · [逐图记录](m9-map-audit.csv)
+**入口** · [原生样图](../../crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap) · [YR-Core 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/ecology.ini) · [规则原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini) · [视觉绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/ecology.ini) · [素材索引](m9-map-art.csv) · [逐图记录](m9-map-audit.csv)
 
 | 对象 | 组合方式 | 验收结果 |
 | --- | --- | --- |
@@ -258,16 +258,33 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 
 <a id="m9-5"></a>
 
-## M9-5 · 盟苏基础海军与两栖运输
+## M9-5 · 三阵营基础海军与两栖运输
 
 | 实战包 | 船厂 | 水面作战 | 两栖运输 |
 | --- | --- | --- | --- |
-| 盟军 | GAYARD | DEST 驱逐舰 | LCRF |
-| 苏军 | NAYARD | HYD 海蝎 | SAPC |
+| 盟军 | GAYARD | DEST 驱逐舰、AEGIS 神盾巡洋舰 | LCRF |
+| 苏军 | NAYARD | HYD 海蝎、DRED 无畏舰 | SAPC |
+| 尤里 | YAYARD | 暂无 | YHVR |
 
 - **选址与生产**。复用 `Footprint.Surfaces`、邻岸条件和水域出口检查。预览、侧栏、直接命令与落位共用准入。沿用 `Ability`、`QueueManager` 和既有订单账本，验证堵塞等待、放行、取消退款、易主和厂毁。
-- **通行与装卸**。水面与两栖单位沿用通用运动器，接通 GHOST、TANY 游泳和 ROBO 涉水。沿用 `Container`、`Eff_EnterContainer`、`Eff_VisitContents`、`Eff_ExitContainer` 和租约事务。验证登乘资格、容量、靠岸登陆、部分卸载、无空位保留乘员、再次卸载和宿主损毁清理。
+- **通行与装卸**。水面与两栖单位沿用通用运动器，接通 GHOST、TANY 游泳和 ROBO 涉水；游泳按原版 `SpeedType=Amphibious` 表取 Clear/Rough 80%、Road/Water 100%、Beach 60%、Ice 50%，Hover 按原版表取 Clear/Rough 50%、Road 75%、Water 100%、Beach 75%、Ice 100%。沿用 `Container`、`Eff_EnterContainer`、`Eff_VisitContents`、`Eff_ExitContainer` 和租约事务。验证登乘资格、容量、靠岸登陆、部分卸载、无空位保留乘员、再次卸载和宿主损毁清理。
 - **连续表现**。乘员 Pip 来自真实舱位。核对航迹、水花、桥下行驶、按 `WaterType` 配置入水换图与离水恢复。客户端按实体代际记录沉没首帧水线，后续帧裁剪，验证移动镜头和槽位复用。水线历史不进入仿真。
+
+**本地复核与验收（12 月 17 日）**
+
+- **建造和交付**。对照 VERA `2b49b6823` 的 `src/sim/production/production_placement.rs` 和 YR 1.001 的三座船厂。陆地建造厂可以完成待放蓝图。预览和正式落位再检查 4×4 水域、实际占格八邻域临岸以及基地邻接 12。船厂不扩展基地范围。`ExitSurfaces=Water` 还会约束能上岸的运输船。实战包测试从盟苏基地车展开验证至造船，海蝎分支另置雷达作为前置。
+- **载运**。对照 `src/sim/passenger.rs`。运输船总容量 12，单体上限 6。装载、同桶竞争、变形继承和 Pip 都按实际尺寸。载具使用独立的乘员预设，不再为登船获得步兵标签或伏地行为。10 项 `engine-sim` 海军测试覆盖基础生产、阻塞、撤单、易主、乘员、登陆、宿主清理、桥下航行及游泳等路径。
+- **战斗**。核对 `rulesmd.ini`、`artmd.ini`、`soundmd.ini`。驱逐舰接 155mm 和 ARTYHE，海蝎分别接 FlakTrackGun 与 FlakWeapon，炮口、弹体、弹头、命中及声音由实战包配置。[参数表](skirmish-pack-roster.md)列出数值。实战包交火测试断言驱逐舰对海、海蝎对海及对空各自发射正确弹体并造成伤害。舰载反潜机和高级海军仍未开放。
+- **画面**。对照 `src/sim/world/mod.rs`、`src/sim/world/sim_frame_upkeep.rs`、`src/render/sprite_atlas.rs` 和 `src/render/sinking.rs`。使用 WAKE1 原始掩码，舰船每 8 帧（`DestroyerHull`/`SeaScorpionHull`）、气垫每 10 帧（`HoverHull`/`HoverWheels`）在水面移动时发射，参考实现按对象位置发射。`artmd.ini` 的 `Rate=120` 按词典公式换算为 `floor(900/120)=7` 个逻辑帧每图；按 `src/app/presentation/instances/anim_draw.rs` 与 `artmd.ini` 采用贴地动画和 `YSortAdjust=-288`，用 `ZAdjust=-1` 表达平铺动画额外的深度调整，避免水面切掉下半区。泡沫色阶为实战包视觉调整。原版 `ShipSinkingWeight=3.0` 下驱逐舰（重量 3）、神盾巡洋舰和无畏舰（均为 4）在 `Visual` 上启用 `SinkFrames=18`；HYD、LCRF、SAPC、YHVR 的重量不足，不裁剪沉没水线。离屏夹具改为以 DEST 验证水线裁剪、DEST 与 LCRF 验证航迹；已复跑零售离屏水线和航迹上下半区像素测试。
+- **验收边界**。离屏受控轨迹不证明实战寻路或海战手感。真人海战与登陆、远端双平台规模回放待验。
+
+**五维自审**
+
+1. 可维护性与确定性。临岸检查按实际足迹有界枚举。容量读取复用宿主索引。水线、航迹按代际维护，不写入仿真。
+2. 项目初心。船厂、出口和载运限制由原生 INI 声明，沿用技能、运动器和占位事务。
+3. 原版行为。按舰艇各自的基础武器、乘员尺寸与水面运动节拍配置。水陆无独立替换图时沿用同一车体。
+4. 历史包袱。删除几何航迹与重复水陆图层。Rules V46 就地编码，未启用的新字段不追加载荷，不维护旧版读取分支。
+5. 操作与封装。共用 `YRShipyard`、`YRVehiclePassenger` 与 `YRHull`；船厂、舰船与移动器集中在 `rules/naval/roster.ini`，武器与弹药在 `rules/naval/guns.ini` 与 `rules/naval/missiles.ini`，海军视觉集中在 `visuals/naval/`。用实战包验证从陆地生产到水面出港，避免仅靠合成船厂夹具判断可用性。
 
 <a id="acceptance"></a>
 
@@ -289,3 +306,10 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 - **收口**。同步说明书、单位开放清单、差异表、路线图和架构规格，按阶段归档证据。完整 diff 进行五维自审，双平台 CI 和专项门禁通过后合并。
 
 **留待后续**。M10 负责随机箱与奖励池、驻军开火和乘员特技，M11-3 负责完整旧规则、战区扩展、触发器与编组迁移，M13 负责作者工具。区域天气、季节变化、动态地貌、潜艇、舰载反潜、尤里及高级舰种另排。VERA `Ferry` 圈线与自动往返不作为基础运输前提。
+
+### 船厂与远程武器复核
+
+- 在 VERA `src/sim/production/factory_lifecycle_tests.rs` 中，每次单位交付触发一次船厂生产动画并恢复待机。Atomic 使用 `When.Event=UnitProduced` 和共享 `Slot`，与蓝图落位分开。素材依据为 `artmd.ini` 的 `IdleAnim`、`ActiveAnimThree`、`ProductionAnim` 及受损区间。岸边船厂的 `YSort=543` 换算为 `YSortAdjust=17`。`check-yr-roster.py` 沿清单核对 54 个建筑定义，覆盖 111 个动画、15 个地板、12 个门和 7 个体素挂载层。
+- 对照 `src/sim/movement/rocket_movement.rs`、`src/sim/spawn_manager.rs` 与 `rulesmd.ini`。无畏舰命中取 `DMislDamage=300`，V3 取 200。`Medusa` 与 `DredLauncher` 不绑定机炮火光，`SAMWH`、`DMISLWH`、`V3WH` 取各自命中动画表。当前为普通弹体和范围伤害近似，未实现子机式挂载、完整火箭分段飞行和拦截。
+- 对照 `src/sim/bomb.rs` 和 `src/render/selection_overlay.rs`。定时状态配合 `BOMBCURS` 与 `MOUSEPAL` 静态徽章标记可见目标。倒计时动画、拆弹及死亡爆炸未接入。
+- 自动化证据分为 `pack_layout` 的目录与注册闭合检查、`yr_core_equivalence` 中的实际下单及伤害断言、客户端的事件时钟和零售素材检查。演示动图不能替代下单或伤害验证。真人手测另记。

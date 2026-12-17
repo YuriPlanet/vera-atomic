@@ -301,6 +301,8 @@ fn yr_core_skirmish_three_independent_inputs_match_frame_by_frame() {
     exercise(inputs());
 }
 
+#[path = "yr_core_equivalence/pack_layout.rs"]
+mod pack_layout;
 #[path = "yr_compiler/mod.rs"]
 mod yr_compiler;
 

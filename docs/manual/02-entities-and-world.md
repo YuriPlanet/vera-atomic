@@ -79,8 +79,12 @@ Tags=SandboxTarget         ; 标签列表
 | `OccupiesCell` | `yes \| no` | `yes` | `no` 表示非排他占格实体（工具箱、地雷等），不参与排他阻挡，通过 `OnCellContact` 交互 |
 | `Footprint` | `Rect(w,h)` / `Offset(x,y)` 列表 | 单格 `(0,0)` | 静态多格占地；`Offset` 坐标 `-64..64`，`Rect` 最大 `65` 且总格数 ≤ 256，必须含 `Offset(0,0)` |
 | `Footprint.Surfaces` | `Ground \| Water` 组合 | `Ground` | 多格或静态占位允许的地表 |
+| `Footprint.Adjacent` | `Ground \| Water` 组合 | 未设置 | 实际占格的八邻域外环至少需有一格满足该地表（例如船厂 `Ground` 要求临岸），预览、直接命令与落位共用此检查 |
 | `Blueprint` | `yes \| no` | 否 | 设为 `yes` 时须同时提供 `Footprint`；出生为待落位蓝图（默认半透明，客户端可配 `PendingBlueprint=Hide` 配合光标虚影预览），经 `Eff_PlaceBlueprint` / `Eff_PlaceBlueprintAt` 确认落地 |
-| `Container.Capacity` | `1..256` | 无 | 声明离散离图容器容量（运兵车、可驻军建筑、机场等） |
+| `Container.Capacity` | `1..256` | 无 | 声明离图容器的总容量 |
+| `CargoSize` | `1..256` | 1 | 乘员装载时占用的容量，所有容器均按此值计量 |
+| `Container.SizeLimit` | `1..256` | 无 | 需要 `Container.Capacity`。设置后额外限制单体尺寸，省略时只检查剩余容量 |
+| `ExitSurfaces` | 地表集合 | 不额外限制 | 生产者对出口候选的限制，与产物自身通行资格同时生效。船厂使用 `Water`，两栖产物也只能从水域出港 |
 | `Attachment.Offset` | `Offset3(x,y,z)` | 无 | 在图挂点相对宿主的局部 Q32.32 偏移，每轴 `-64..64` |
 | `Collider.Height` | Q32.32 `0..1024` | `0` | 被 `BlockedByTags` 弹道/飞行扫掠检查时从占地格地面起算的碰撞柱体高度 |
 | `Events` | `Event` 列表 | 空 | 挂载规则事件 |
@@ -107,7 +111,7 @@ Tags=SandboxTarget         ; 标签列表
 AutoNameTag=no  ; 布尔值，默认 yes
 ```
 
-`OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`。原地落位与指定位置落位遵守相同规则。
+`OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；需要临岸的建筑同时声明 `Footprint.Adjacent=Ground`。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
 
 ## 标签与计数器
 
@@ -155,7 +159,7 @@ Counters=ShieldCharge  ; 计数器列表
 <!-- ini:rules -->
 ```ini
 [Entity:Transport]
-Container.Capacity=5              ; 整数，可容纳的成员数
+Container.Capacity=5              ; 容量单位总数
 
 [Entity:Component]
 Attachment.Offset=Offset3(0,0,1)  ; 前、侧、高，单位为格

@@ -118,3 +118,63 @@ fn impact_constraints_are_checked_at_compile_time() {
         );
     }
 }
+
+#[test]
+fn shared_damage_animation_filters_on_warhead_without_requiring_a_template_list() {
+    let text = CONFIG.replace(
+        "ProjectileArrived\nSubject=Shell",
+        "DamageApplied\nSubject=*\nWarhead=Blast",
+    );
+    let (config, mut assets, bounds, shell, tank) = fixture(&text);
+    let mut pool = animation_pool::Pool::default();
+    let mut scene = SpriteScene::default();
+    let frame = RenderFramePacket {
+        frame: 4,
+        ..Default::default()
+    };
+    let (&warhead, _) = config
+        .animations
+        .by_damage_warhead
+        .first_key_value()
+        .unwrap();
+    let cues = [(shell, Some(warhead)), (tank, Some(warhead)), (tank, None)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (template, wh))| Cue {
+            frame: 4,
+            sequence: i as u32,
+            kind: CueKind::DamageApplied {
+                entity: Handle(i as u64),
+                template,
+                pose: Some(pose(i as i64, 0)),
+                hit: engine_render_proto::fx::Hit {
+                    warhead: wh,
+                    previous: 10,
+                    current: 5,
+                    maximum: 10,
+                },
+            },
+        })
+        .collect::<Vec<_>>();
+    pool.update(
+        &config,
+        &mut assets,
+        &mut scene,
+        Input {
+            frame: &frame,
+            cues: &cues,
+            muzzles: &BTreeMap::new(),
+            bounds: Some(bounds),
+        },
+    )
+    .unwrap();
+    assert_eq!(scene.instances.len(), 2);
+    let rules = compile_ini("rules.ini", RULES).unwrap();
+    for invalid in [
+        text.replace("Warhead=Blast", ""),
+        text.replace("Subject=*", "Subject=*\nFootprint=yes"),
+        text.replace("DamageApplied", "EntityDestroyed"),
+    ] {
+        assert!(VisualConfig::compile("bad.ini", &invalid, &rules.rules, &rules.symbols).is_err());
+    }
+}

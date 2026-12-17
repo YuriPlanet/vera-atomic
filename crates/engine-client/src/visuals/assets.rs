@@ -152,7 +152,7 @@ pub struct VisualAssets {
     shroud_mask: Option<Arc<FogMask>>,
     fog_mask: Option<Arc<FogMask>>,
     pub(crate) alpha_masks: BTreeMap<String, Arc<FogMask>>,
-    shps: BTreeMap<String, ShpFile>,
+    shps: BTreeMap<String, Arc<ShpFile>>,
     vxls: BTreeMap<String, Arc<super::voxel::Model>>,
     hvas: BTreeMap<String, HvaFile>,
     vpls: BTreeMap<String, VplFile>,

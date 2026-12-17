@@ -18,7 +18,7 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
     let panel = Sidebar::new(
         SidebarConfig::compile(
             "sidebar.ini",
-            &fs::read_to_string(path.join("sidebar.ini")).unwrap(),
+            &crate::ini::read_bundle(&path.join("sidebar.ini"), 1024 * 1024).unwrap(),
             &compiled.rules,
             s,
         )
@@ -60,6 +60,9 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
         "YAGGUN",
         "MapNAPSIS",
         "NAPSYB",
+        "GAYARD",
+        "NAYARD",
+        "YAYARD",
     ];
     assert_eq!(
         compiled

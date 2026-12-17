@@ -457,7 +457,7 @@ mod tests {
         let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
         let rules = crate::app::session::RuleLayerFile::read(&scenario.join("rules.ini")).unwrap();
         let compiled = crate::app::session::compile_demo_rules(Some(&rules)).unwrap();
-        let text = std::fs::read_to_string(scenario.join("audio.ini")).unwrap();
+        let text = crate::ini::read_bundle(&scenario.join("audio.ini"), 1024 * 1024).unwrap();
         let config = AudioConfig::compile("audio.ini", &text, &compiled.symbols).unwrap();
         let expected: usize = engine_schema::ini_text::lines(&text)
             .filter_map(|line| line.pair())
@@ -474,7 +474,7 @@ mod tests {
         let sources = engine_schema::RuleSources::read(&pack.join("rules.ini")).unwrap();
         let compiled =
             engine_schema::compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
-        let text = std::fs::read_to_string(pack.join("audio.ini")).unwrap();
+        let text = crate::ini::read_bundle(&pack.join("audio.ini"), 1024 * 1024).unwrap();
         let config = AudioConfig::compile("audio.ini", &text, &compiled.symbols).unwrap();
         (pack, config)
     }
@@ -526,7 +526,7 @@ mod tests {
                 templates += 1;
             }
         }
-        assert_eq!(templates, 38);
+        assert_eq!(templates, 41);
         assert_eq!(unique.len(), 39);
     }
 

@@ -9,6 +9,8 @@ mod battle;
 mod field;
 #[path = "links.rs"]
 mod links;
+#[path = "naval.rs"]
+mod naval;
 #[path = "networks.rs"]
 mod networks;
 

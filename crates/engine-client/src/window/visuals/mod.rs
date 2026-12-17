@@ -73,6 +73,7 @@ mod scale_capture;
 mod scene_update;
 mod shade;
 mod shadow;
+mod sinking;
 #[cfg(test)]
 mod skirmish_tests;
 mod smudge_art;
@@ -84,6 +85,7 @@ mod tactical_tests;
 mod transient;
 mod vehicle_motion;
 mod voxel_pose;
+mod wake;
 #[cfg(test)]
 pub use effects::append_effects;
 pub use effects::append_effects_interpolated;
@@ -131,6 +133,8 @@ pub struct SceneVisuals {
     impact: impact::Impacts,
     emitters: emitters::Emitters,
     smudges: Smudges,
+    sinking: sinking::Sinking,
+    wake: wake::Wakes,
 }
 
 fn world(point: Point) -> [f32; 3] {
@@ -187,6 +191,16 @@ pub fn selectable_sprites(sprites: &SpriteScene) -> BTreeSet<Handle> {
 }
 
 impl SceneVisuals {
+    #[cfg(test)]
+    pub fn update(
+        &mut self,
+        frame: &RenderFramePacket,
+        cues: &[Cue],
+        visual_alpha: &[Option<i64>],
+    ) -> Result<usize, VisualError> {
+        self.update_with_terrain(frame, cues, visual_alpha, None, None)
+    }
+
     pub fn hidden_entities(&self) -> &BTreeSet<Handle> {
         &self.hidden_entities
     }
@@ -347,6 +361,8 @@ impl SceneVisuals {
             &previous.smudges,
             self.assets.as_ref().map(|(config, _)| config),
         );
+        self.sinking.copy_from(&previous.sinking);
+        self.wake.clone_from(&previous.wake);
     }
 
     pub fn observe_cloak(&mut self, frame: &RenderFramePacket, host: &crate::session::SessionHost) {

@@ -59,6 +59,9 @@ impl Sim {
                 .exit_offsets
                 .as_slice()
         });
+        let exit_mask = self.rules.templates()
+            [self.entities.templates[caster.slot as usize].0 as usize]
+            .exit_surfaces;
         let candidates = || {
             offsets
                 .into_iter()
@@ -67,6 +70,20 @@ impl Sim {
                     Some(CellCoord {
                         x: origin_cell.x.checked_add(dx)?,
                         y: origin_cell.y.checked_add(dy)?,
+                    })
+                })
+                .map(|candidate| {
+                    candidate.filter(|&cell| {
+                        exit_mask.is_none_or(|mask| {
+                            let node = engine_map::SurfaceNode {
+                                surface: engine_map::SurfaceId(0),
+                                cell,
+                            };
+                            self.map
+                                .as_deref()
+                                .and_then(|m| m.surface_cell(node))
+                                .is_some_and(|t| t.allows_surface(mask.0))
+                        })
                     })
                 })
                 .chain(target_cell.filter(|_| offsets.is_none()).map(Some))

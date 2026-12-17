@@ -118,11 +118,16 @@ pub struct EntityDef {
     /// A detector's area, whose radius and shape govern exposure.
     pub visibility_detector_area: Option<SearchAreaId>,
     pub container_capacity: Option<u16>,
+    pub cargo_size: u16,
+    pub container_size_limit: Option<u16>,
+    pub exit_surfaces: Option<SurfaceMask>,
     /// Offset from attachment host in Q32.32 cells.
     pub attachment_offset: Option<(i64, i64, i64)>,
     pub footprint: Vec<(i32, i32)>,
     /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
     pub footprint_surfaces: Option<SurfaceMask>,
+    /// Optional surface types required in the ring adjacent to the footprint.
+    pub footprint_adjacent: Option<SurfaceMask>,
     pub blueprint: bool,
     pub aim: Option<AimAxis>,
     pub assistance: Option<Assistance>,

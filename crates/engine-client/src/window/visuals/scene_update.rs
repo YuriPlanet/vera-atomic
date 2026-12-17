@@ -5,16 +5,6 @@
 use super::*;
 
 impl SceneVisuals {
-    #[cfg(test)]
-    pub fn update(
-        &mut self,
-        frame: &RenderFramePacket,
-        cues: &[Cue],
-        visual_alpha: &[Option<i64>],
-    ) -> Result<usize, VisualError> {
-        self.update_with_terrain(frame, cues, visual_alpha, None, None)
-    }
-
     pub fn update_with_terrain(
         &mut self,
         frame: &RenderFramePacket,
@@ -50,6 +40,8 @@ impl SceneVisuals {
             self.animation_pool = Default::default();
             self.debris = Default::default();
             self.environment.reset_view();
+            self.sinking.reset();
+            self.wake.reset();
         } else {
             self.effects.retain(|effect| effect.opacity(now) > 0.0);
         }
@@ -90,6 +82,17 @@ impl SceneVisuals {
             for cue in original {
                 let death_on_map = matches!(cue.kind, CueKind::EntityDestroyed { pose: Some(pose), .. }
                     if self.in_map(pose.position));
+                if let CueKind::EntityDestroyed {
+                    entity,
+                    pose: Some(pose),
+                    ..
+                } = cue.kind
+                    && death_on_map
+                    && wake::water(host, pose.surface_id, pose.position.x, pose.position.y)
+                {
+                    self.sinking
+                        .observe(config, cue, self.animation.observed_entity(entity), now);
+                }
                 dropped += self.animation.capture(
                     config,
                     cue,
@@ -285,6 +288,14 @@ impl SceneVisuals {
                 && assets.has_template(entity.template_id)
             {
                 let band = depth_bias::band(entity, def, terrain);
+                if let Some(style) = def.wake
+                    && let Some((clip, origin)) =
+                        self.wake.track(entity, host, position, now, style)
+                {
+                    dropped += self
+                        .animation_pool
+                        .emit(clip, now, origin, entity.handle.0 as u32);
+                }
                 let sprite = self.animation.sample(config, *entity, now, host);
                 let entity = &sprite.entity;
                 let depth_offset = depth_bias::for_entity(entity, def, host, terrain)
@@ -760,6 +771,11 @@ impl SceneVisuals {
             }
         }
         self.building.finish();
+        self.wake.retain(now);
+        if let Some((config, assets)) = &mut self.assets {
+            self.sinking
+                .append(config, assets, &mut self.sprites, now)?;
+        }
         self.environment
             .mark_occupied(frame, &self.hidden_entities, &self.cloak);
         dropped += self.environment.dropped;

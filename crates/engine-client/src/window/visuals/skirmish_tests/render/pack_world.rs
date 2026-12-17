@@ -14,6 +14,7 @@ mod impacts;
 mod motion;
 mod mounts;
 mod selection;
+mod showcase;
 mod surfaces;
 mod tools;
 

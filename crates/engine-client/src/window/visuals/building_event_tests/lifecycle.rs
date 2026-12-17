@@ -83,6 +83,11 @@ fn product_placement_restarts_only_the_actual_producer_and_switches_damage_in_ph
 }
 
 #[test]
+fn unit_delivery_uses_only_the_factory_clock() {
+    check_placement_clock("UnitProduced", 5, 1);
+}
+
+#[test]
 fn blueprint_placement_shares_the_same_variant_clock() {
     check_placement_clock("BlueprintPlaced", 1, 5);
 }
@@ -119,6 +124,21 @@ fn check_placement_clock(event: &str, placed: u64, factory_id: u64) {
         } = cue.kind
         {
             *factory = Some(Handle(factory_id));
+        }
+        if event == "UnitProduced"
+            && let CueKind::BlueprintPlaced {
+                entity,
+                template,
+                pose,
+                ..
+            } = cue.kind
+        {
+            cue.kind = CueKind::UnitProduced {
+                entity,
+                template,
+                pose,
+                factory: Handle(factory_id),
+            };
         }
         let p = packet(now, &[producer, other]);
         slots.begin();

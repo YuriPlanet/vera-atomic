@@ -147,6 +147,14 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity
                 .container_capacity
                 .is_some_and(|n| !(1..=256).contains(&n))
+            || !(1..=256).contains(&entity.cargo_size)
+            || entity
+                .container_size_limit
+                .is_some_and(|n| entity.container_capacity.is_none() || !(1..=256).contains(&n))
+            || [entity.footprint_adjacent, entity.exit_surfaces]
+                .into_iter()
+                .flatten()
+                .any(|mask| mask.0 == 0 || mask.0 & !3 != 0)
             || entity
                 .footprint_surfaces
                 .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)

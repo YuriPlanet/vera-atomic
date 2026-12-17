@@ -129,7 +129,7 @@ fn skirmish_pack_group_buttons_compile_and_are_hittable() {
     let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let rules = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
-    let source = std::fs::read_to_string(pack.join("ui-layout.ini")).unwrap();
+    let source = crate::ini::read_bundle(&pack.join("ui-layout.ini"), 1024 * 1024).unwrap();
     let config = CanvasConfig::compile("ui-layout.ini", &source, &rules.symbols).unwrap();
     CanvasState::new(config.clone(), CanvasAssets::default()).unwrap();
     for side in [0, 5] {

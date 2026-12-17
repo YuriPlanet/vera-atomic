@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod area;
+mod armor;
+use armor::check_armor_depth;
 mod locomotor;
 mod route;
 
@@ -124,22 +126,41 @@ pub fn compile(
                 {
                     r.report(field, "Vision.Radius must be between 0 and 64");
                 }
-                let container_capacity: Option<u16> = r.optional("Container.Capacity");
-                if container_capacity.is_some_and(|n| !(1..=256).contains(&n))
-                    && let Some(field) = s.fields.get("Container.Capacity")
-                {
-                    r.report(field, "Container.Capacity must be between 1 and 256");
+                let container_capacity = r.optional::<u16>("Container.Capacity");
+                let container_size_limit = r.optional::<u16>("Container.SizeLimit");
+                let cargo_size = r.optional::<u16>("CargoSize").unwrap_or(1);
+                for (key, size) in [
+                    ("Container.Capacity", container_capacity),
+                    ("Container.SizeLimit", container_size_limit),
+                    ("CargoSize", Some(cargo_size)),
+                ] {
+                    if size.is_some_and(|n| !(1..=256).contains(&n))
+                        && let Some(field) = s.fields.get(key)
+                    {
+                        r.report(field, format!("{key} must be between 1 and 256"));
+                    }
+                }
+                if container_size_limit.is_some() && container_capacity.is_none() {
+                    r.report(
+                        &s.fields["Container.SizeLimit"],
+                        "Container.SizeLimit requires Container.Capacity",
+                    );
                 }
                 let footprint = r
                     .optional::<Footprint>("Footprint")
                     .map_or_else(Vec::new, |p| p.0);
-                let footprint_surfaces: Option<super::terrain::SurfaceMask> =
-                    r.optional("Footprint.Surfaces");
-                if footprint_surfaces.is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
-                    && let Some(field) = s.fields.get("Footprint.Surfaces")
-                {
-                    r.report(field, "Footprint.Surfaces requires Ground and/or Water");
-                }
+                let mut surfaces = |key| {
+                    let mask = r.optional::<super::terrain::SurfaceMask>(key);
+                    if mask.is_some_and(|m| m.0 == 0 || m.0 & !3 != 0)
+                        && let Some(field) = s.fields.get(key)
+                    {
+                        r.report(field, format!("{key} requires Ground and/or Water"));
+                    }
+                    mask
+                };
+                let footprint_surfaces = surfaces("Footprint.Surfaces");
+                let footprint_adjacent = surfaces("Footprint.Adjacent");
+                let exit_surfaces = surfaces("ExitSurfaces");
                 let blueprint = r.optional("Blueprint").unwrap_or(false);
                 if blueprint && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
@@ -213,11 +234,15 @@ pub fn compile(
                     visibility_detector_tag: r.optional("Visibility.DetectorTag"),
                     visibility_detector_area: r.optional("Visibility.DetectorArea"),
                     container_capacity,
+                    cargo_size,
+                    container_size_limit,
+                    exit_surfaces,
                     attachment_offset: r
                         .optional::<AttachmentOffset>("Attachment.Offset")
                         .map(|v| v.0),
                     footprint,
                     footprint_surfaces,
+                    footprint_adjacent,
                     blueprint,
                     aim,
                     assistance,
@@ -745,35 +770,4 @@ pub fn compile(
     tables.value_exprs.extend(index.inline_values);
     let rules = Rules(Arc::new(tables));
     Ok(Compilation { rules, symbols })
-}
-
-fn check_armor_depth(tables: &TypedTables, ordered: &[&Section], errors: &mut Vec<Diagnostic>) {
-    const MAX_DEPTH: u16 = 256;
-    let sections = ordered.iter().filter(|section| section.kind == "Armor");
-    let mut depths = vec![None; tables.armors.len()];
-    let mut path = Vec::new();
-    for (start, section) in sections.enumerate() {
-        let mut cursor = Some(start);
-        let mut depth = 0;
-        while let Some(index) = cursor {
-            if let Some(known) = depths[index] {
-                depth = known;
-                break;
-            }
-            path.push(index);
-            cursor = tables.armors[index].parent.map(|parent| parent.0 as usize);
-        }
-        while let Some(index) = path.pop() {
-            depth = (depth + 1).min(MAX_DEPTH + 1);
-            depths[index] = Some(depth);
-        }
-        if depths[start].unwrap() > MAX_DEPTH {
-            errors.push(error(
-                &section.location.source,
-                &section.location.section,
-                section.location.line,
-                "armor inheritance exceeds 256 definitions",
-            ));
-        }
-    }
 }

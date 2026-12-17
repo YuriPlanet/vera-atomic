@@ -46,8 +46,21 @@ impl Encode for EntityDef {
             | (u8::from(self.production_limit.is_some()) << 1)
             | (u8::from(self.production_requires_placement) << 2)
             | (u8::from(self.aim.is_some()) << 3)
-            | (u8::from(self.assistance.is_some()) << 4);
+            | (u8::from(self.assistance.is_some()) << 4)
+            | (u8::from(self.footprint_adjacent.is_some()) << 5)
+            | (u8::from(self.exit_surfaces.is_some()) << 6)
+            | (u8::from(self.cargo_size != 1 || self.container_size_limit.is_some()) << 7);
         flags.encode(out);
+        if let Some(mask) = self.footprint_adjacent {
+            mask.encode(out);
+        }
+        if let Some(mask) = self.exit_surfaces {
+            mask.encode(out);
+        }
+        if flags & 128 != 0 {
+            self.cargo_size.encode(out);
+            self.container_size_limit.encode(out);
+        }
         if let Some(limit) = self.production_limit {
             limit.encode(out);
         }

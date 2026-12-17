@@ -10,7 +10,7 @@ fn skirmish_pack_layout_uses_available_height() {
     let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let rules = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
-    let text = std::fs::read_to_string(pack.join("ui-layout.ini")).unwrap();
+    let text = engine_client::ini::read_bundle(&pack.join("ui-layout.ini"), 1024 * 1024).unwrap();
     let config = CanvasConfig::compile("ui-layout.ini", &text, &rules.symbols).unwrap();
     assert_eq!(config.scale_mode, ScaleMode::Integer);
     assert_eq!(config.integer_min_viewport, Some([520, 360]));

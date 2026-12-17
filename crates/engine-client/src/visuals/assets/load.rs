@@ -112,6 +112,14 @@ fn authored_image_error(mut issue: VisualError, authored: &str, selected: &str) 
 }
 
 /// Decode once and retain frame validity for every use of the shared SHP.
+// Theater aliases can point to identical files. Only share the decoded
+// indices, never the material, palette, or the frame validation rules.
+#[derive(Default)]
+pub(super) struct ShpIndex {
+    pub(super) invalid: BTreeMap<String, Vec<usize>>,
+    sources: BTreeMap<u64, Vec<String>>,
+}
+
 pub(super) fn load_shp(
     out: &mut VisualAssets,
     source: &impl ArchiveSource,
@@ -119,13 +127,26 @@ pub(super) fn load_shp(
     raw: &mut BTreeMap<String, Option<SharedBytes>>,
     source_left: &mut usize,
     pixels_left: &mut usize,
-    bad_frames: &mut BTreeMap<String, Vec<usize>>,
+    index: &mut ShpIndex,
 ) -> Result<(), VisualError> {
     let key = name.to_ascii_lowercase();
     if out.shps.contains_key(&key) {
         return Ok(());
     }
     let bytes = read_asset(source, name, raw, source_left, out.limits.max_asset_bytes)?;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut digest = DefaultHasher::new();
+    bytes[..].hash(&mut digest);
+    let names = index.sources.entry(digest.finish()).or_default();
+    for other in names.iter() {
+        if raw[other].as_deref() == Some(&bytes[..]) {
+            if let Some(invalid) = index.invalid.get(other) {
+                index.invalid.insert(key.clone(), invalid.clone());
+            }
+            out.shps.insert(key, Arc::clone(&out.shps[other]));
+            return Ok(());
+        }
+    }
     let shp = ShpFile::from_bytes_bounded(&bytes, *pixels_left)
         .map_err(|e| error(name, e.to_string()))?;
     let mut used = 0;
@@ -140,9 +161,10 @@ pub(super) fn load_shp(
         .checked_sub(used)
         .ok_or_else(|| error(name, "SHP pixel budget exhausted"))?;
     if !invalid.is_empty() {
-        bad_frames.insert(key.clone(), invalid);
+        index.invalid.insert(key.clone(), invalid);
     }
-    out.shps.insert(key, shp);
+    names.push(key.clone());
+    out.shps.insert(key, Arc::new(shp));
     Ok(())
 }
 
@@ -211,7 +233,7 @@ impl VisualAssets {
         let mut matrices_left = limits.max_hva_matrices;
         let mut material_ids = BTreeMap::new();
         let mut shapes = BTreeMap::new();
-        let mut bad_shp_frames = BTreeMap::new();
+        let mut shp_index = ShpIndex::default();
         for config in config.regions.iter().chain(std::iter::once(config)) {
             out.bindings = super::Bindings {
                 asset_profile: config.asset_profile.clone(),
@@ -377,7 +399,7 @@ impl VisualAssets {
                             &mut raw,
                             &mut source_left,
                             &mut pixels_left,
-                            &mut bad_shp_frames,
+                            &mut shp_index,
                         )
                         .map_err(|issue| {
                             authored_image_error(issue, &authored.image, &def.image)
@@ -422,7 +444,7 @@ impl VisualAssets {
                             }
                             if def.shadow {
                                 let shadow_start = (shp.frames.len() / 2) as u32;
-                                if let Some(invalid) = bad_shp_frames.get(&image)
+                                if let Some(invalid) = shp_index.invalid.get(&image)
                                     && if def.body_half {
                                         super::building::first_bad(
                                             layout,
@@ -449,7 +471,7 @@ impl VisualAssets {
                                     ));
                                 }
                             }
-                            if let Some(invalid) = bad_shp_frames.get(&image)
+                            if let Some(invalid) = shp_index.invalid.get(&image)
                                 && let Some(index) = if def.body_half {
                                     super::building::first_bad(layout, shp.frames.len(), invalid, 0)
                                 } else {
@@ -555,7 +577,7 @@ impl VisualAssets {
                         &mut raw,
                         &mut source_left,
                         &mut pixels_left,
-                        &mut bad_shp_frames,
+                        &mut shp_index,
                     )?;
                     let frame = out.shps[&key]
                         .frames
@@ -651,7 +673,7 @@ impl VisualAssets {
                     out.bindings.material_by_template[template] = Some(binding);
                 }
             }
-            super::building::validate_sync(&out, config, &bad_shp_frames)?;
+            super::building::validate_sync(&out, config, &shp_index.invalid)?;
             out.regional.push(std::mem::take(&mut out.bindings));
         }
         out.bindings = out.regional.pop().unwrap();
@@ -674,11 +696,12 @@ impl VisualAssets {
                 &mut raw,
                 &mut source_left,
                 &mut pixels_left,
-                &mut bad_shp_frames,
+                &mut shp_index,
             )
             .map_err(|issue| fog.asset_error(is_shroud, issue))?;
             let key = name.to_ascii_lowercase();
-            if bad_shp_frames
+            if shp_index
+                .invalid
                 .get(&key)
                 .is_some_and(|frames| !frames.is_empty())
             {
@@ -715,10 +738,10 @@ impl VisualAssets {
                 &mut raw,
                 &mut source_left,
                 &mut pixels_left,
-                &mut bad_shp_frames,
+                &mut shp_index,
             )?;
             let shape = &out.shps[key];
-            if bad_shp_frames.contains_key(key) || !shape.frames.len().is_power_of_two() {
+            if shp_index.invalid.contains_key(key) || !shape.frames.len().is_power_of_two() {
                 return Err(error(
                     key,
                     "AlphaImage requires 1, 2, 4, …, 256 valid directional frames",
@@ -734,7 +757,7 @@ impl VisualAssets {
             &mut raw,
             &mut source_left,
             &mut pixels_left,
-            &mut bad_shp_frames,
+            &mut shp_index,
         );
         out.cache = super::frame_cache::FrameCache::new(
             limits.max_cached_frames - overlay_count,

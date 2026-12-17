@@ -99,4 +99,10 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
     "YAGGUN",
     "GAFWLL",
     "DISK",
+    "YAYARD",
+    "YHVR",
+    "AEGIS",
+    "DRED",
+    "V3",
+    "IVAN",
 ];

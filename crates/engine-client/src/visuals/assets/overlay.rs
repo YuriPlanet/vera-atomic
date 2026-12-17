@@ -28,7 +28,7 @@ pub(super) fn load(
     raw: &mut BTreeMap<String, Option<SharedBytes>>,
     source_left: &mut usize,
     pixels_left: &mut usize,
-    bad_frames: &mut BTreeMap<String, Vec<usize>>,
+    shp_index: &mut load::ShpIndex,
 ) -> (usize, usize) {
     let keys: BTreeSet<_> = frames.into_iter().collect();
     let mut failed_images = BTreeSet::new();
@@ -66,14 +66,15 @@ pub(super) fn load(
             raw,
             source_left,
             pixels_left,
-            bad_frames,
+            shp_index,
         )
         .is_err()
         {
             failed_images.insert(image);
             continue;
         }
-        if bad_frames
+        if shp_index
+            .invalid
             .get(image)
             .is_some_and(|bad| bad.binary_search(&usize::from(index)).is_ok())
         {

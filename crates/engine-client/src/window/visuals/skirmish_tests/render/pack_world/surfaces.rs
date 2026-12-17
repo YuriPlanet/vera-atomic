@@ -272,3 +272,167 @@ fn retail_skirmish_density_changes_use_current_cell_without_lag() {
     }
     assert_eq!(counts, [24, 24]);
 }
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_naval_waterline_and_wake_pixels() {
+    use engine_render_proto::{
+        Layer,
+        fx::{Cue, CueKind, Point, Pose},
+    };
+    let mut w = coast_view();
+    let map = w.host.map();
+    let water = engine_schema::LandType::Water as u8;
+    // Require both complete tracks on navigable water, not a rectangular ocean.
+    let center = map
+        .cells()
+        .map(|(c, _)| c)
+        .find(|c| {
+            (0..78).all(|frame| {
+                [(-2.5, 1.5), (-0.5, 3.5)].into_iter().all(|(x, y)| {
+                    let d = (frame + 1) as f32 / 16.;
+                    let p = CellCoord {
+                        x: c.x + (x + d).floor() as i32,
+                        y: c.y + (y - d).floor() as i32,
+                    };
+                    map.is_playable(p) == Some(true)
+                        && map
+                            .cell(p)
+                            .is_some_and(|t| t.land_type == water && !t.blocked)
+                })
+            })
+        })
+        .expect("two navigable tracks on the coastal map");
+    let land = w.anchor;
+    w.mask(FogCell::Visible, FogCell::Visible);
+    w.anchor = center;
+    w.camera.center = project_cell(center.x, center.y, w.index.height(center.x, center.y));
+    w.camera.zoom = 1.5;
+    w.frame.entities.clear();
+    let a = w.add_display("DEST", [-2.5, 1.5, 0.], 57344, Layer::Ground);
+    let b = w.add_display("LCRF", [-0.5, 3.5, 0.], 57344, Layer::Ground);
+    // Reserve the unowned effects sentinel for transient animations.
+    w.frame.entities[a].handle = Handle(100_001);
+    w.frame.entities[b].handle = Handle(100_002);
+    let id = w.frame.entities[a].handle;
+    let mut changed = [[0; 2]; 2];
+    let recording = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
+    let mut sinking_heights = Vec::new();
+    for i in 0..78 {
+        w.frame.frame += 1;
+        w.frame.transient_fx.cues.clear();
+        for entity in &mut w.frame.entities {
+            entity.x += 1 << 28;
+            entity.y -= 1 << 28;
+        }
+        if i == 54 {
+            let boat = w.frame.entities.remove(a);
+            for (sequence, x, y) in [
+                (0, boat.x, boat.y),
+                (1, (land.x as i64) << 32, (land.y as i64) << 32),
+            ] {
+                w.frame.transient_fx.cues.push(Cue {
+                    frame: w.frame.frame,
+                    sequence,
+                    kind: CueKind::EntityDestroyed {
+                        entity: if sequence == 0 { id } else { Handle(100_003) },
+                        template: boat.template_id,
+                        ability: None,
+                        warhead: None,
+                        pose: Some(Pose {
+                            position: Point { x, y, z: boat.z },
+                            layer: Layer::Ground,
+                            surface_id: 0,
+                        }),
+                    },
+                });
+            }
+        }
+        w.visuals
+            .update_with_terrain(
+                &w.frame,
+                &w.frame.transient_fx.cues,
+                &[],
+                Some(&w.index),
+                Some(&w.host),
+            )
+            .unwrap();
+        let sprites = &w.visuals.sprites.instances;
+        assert!(
+            !sprites.iter().any(|s| s.entity == Handle(100_003)),
+            "a dry-land loss must not sink"
+        );
+        if i >= 54 {
+            if let Some(s) = sprites.iter().find(|s| s.entity == id) {
+                assert!(!s.pickable);
+                let rows = s
+                    .frame
+                    .rgba()
+                    .chunks_exact(s.frame.width as usize * 4)
+                    .filter(|row| row.as_chunks::<4>().0.iter().any(|p| p[3] != 0))
+                    .count();
+                sinking_heights.push(rows);
+            } else {
+                assert!(i > 54);
+            }
+        }
+        if recording || i == 35 {
+            let pixels = w.render_scene();
+            capture::png(
+                "naval",
+                &format!("{i:03}"),
+                w.camera.size.map(|v| v as u32),
+                &pixels,
+            );
+            if i == 35 {
+                let saved = w.visuals.sprites.instances.clone();
+                let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
+                let index = cfg
+                    .animations
+                    .clips
+                    .iter()
+                    .position(|c| c.name == "ArtWAKE1")
+                    .unwrap();
+                let frames = (0..10)
+                    .map(|stage| assets.animation_frame(cfg, index, stage).unwrap().frame)
+                    .collect::<Vec<_>>();
+                w.visuals
+                    .sprites
+                    .instances
+                    .retain(|s| !frames.iter().any(|f| std::sync::Arc::ptr_eq(f, &s.frame)));
+                let bare = w.render_scene();
+                let half = pixels.len() / 2;
+                // Compare each wake above AND below its waterline. A constant
+                // world depth clips the near half even with hundreds of visible pixels.
+                let stride = w.camera.size[0] as usize * 4;
+                for (lane, count) in changed.iter_mut().enumerate() {
+                    let ship = &w.frame.entities[lane];
+                    let [x, y, z] = crate::window::visuals::world(Point {
+                        x: ship.x,
+                        y: ship.y,
+                        z: ship.z,
+                    });
+                    let y = w.camera.screen(crate::project(x, y, z))[1].round() as usize;
+                    // Ignore a narrow strip at the anchor to exclude rounding noise.
+                    let upper = lane * half..(y - 3) * stride;
+                    let lower = (y + 3) * stride..(lane + 1) * half;
+                    *count = [upper, lower].map(|r| different(&pixels[r.clone()], &bare[r]));
+                }
+                w.visuals.sprites.instances = saved;
+            }
+        }
+    }
+    assert_eq!(a, 0);
+    assert!(
+        changed.iter().flatten().all(|&n| n > 10),
+        "removing wake must alter both tracks: {changed:?}"
+    );
+    assert!(
+        sinking_heights.len() >= 2
+            && sinking_heights.windows(2).all(|r| r[0] >= r[1])
+            && sinking_heights.first() > sinking_heights.last(),
+        "{sinking_heights:?}"
+    );
+    assert!(!w.visuals.sprites.instances.iter().any(|s| s.entity == id));
+    eprintln!("naval wake changed {changed:?} pixels, hull rows {sinking_heights:?}");
+}

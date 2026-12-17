@@ -199,7 +199,7 @@ fn compile(opts: &Options, report: &mut Report) -> Result<()> {
             fs::remove_dir(root.join("rules"))?
         }
     }
-    let text = |name: &str| fs::read_to_string(root.join(name));
+    let text = |name: &str| engine_client::ini::read_bundle(&root.join(name), 1024 * 1024);
     let sidebar = SidebarConfig::compile(
         "sidebar.ini",
         &text("sidebar.ini")?,

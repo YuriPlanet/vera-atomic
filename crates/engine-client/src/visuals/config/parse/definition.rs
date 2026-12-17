@@ -6,6 +6,7 @@ mod bindings;
 mod depth;
 mod motion;
 mod shadow;
+mod water;
 use super::animation::{Clips, clips};
 use crate::{
     ini::{Fields, IniError, Section, diagnostic as error, number, required},
@@ -466,6 +467,8 @@ pub(super) fn compile(
             "Tint, Light, Flash, Trail and Debris require the primary Visual",
         ));
     }
+    let (sink_frames, wake) =
+        water::parse(result, fields, source, section, line, layer_name.is_some())?;
     let primary_flag = |fields: &mut Fields, key: &str, default: bool| -> Result<bool, IniError> {
         match fields.remove(key) {
             None => Ok(default),
@@ -653,6 +656,8 @@ pub(super) fn compile(
         particle,
         smudge,
         hide_pending_blueprint,
+        sink_frames,
+        wake,
     };
     if let Some(layer_name) = layer_name {
         if visual.charge_action.is_some()

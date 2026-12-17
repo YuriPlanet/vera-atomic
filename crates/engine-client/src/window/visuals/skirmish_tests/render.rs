@@ -446,7 +446,7 @@ fn retail_classic_skirmish_effect_image() {
     let strings = std::fs::read_to_string(classic.join("strings.ini")).unwrap();
     let strings = StringTable::compile(None, Some(("classic-ai/strings.ini", &strings))).unwrap();
     let sidebar_path = classic.join("sidebar.ini");
-    let sidebar_ini = std::fs::read_to_string(&sidebar_path).unwrap();
+    let sidebar_ini = crate::ini::read_bundle(&sidebar_path, 1024 * 1024).unwrap();
     let mut sidebar = WindowSidebar::compile_with_strings(
         &sidebar_path.to_string_lossy(),
         &sidebar_ini,

@@ -66,7 +66,11 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
         let sidebar = Sidebar::new(
             SidebarConfig::compile(
                 "sidebar.ini",
-                &fs::read_to_string(out.0.join(name).join("sidebar.ini")).unwrap(),
+                &engine_client::ini::read_bundle(
+                    &out.0.join(name).join("sidebar.ini"),
+                    1024 * 1024,
+                )
+                .unwrap(),
                 &compiled.rules,
                 symbols,
             )
@@ -99,7 +103,7 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     }
     let audio = AudioConfig::compile(
         "audio.ini",
-        &fs::read_to_string(out.0.join("ini/audio.ini")).unwrap(),
+        &engine_client::ini::read_bundle(&out.0.join("ini/audio.ini"), 1024 * 1024).unwrap(),
         &sy,
     )
     .unwrap();
@@ -327,7 +331,7 @@ fn ambiguous_base_does_not_pick_first_or_modify_sources() {
     let base = out.0.join("base");
     let dest = out.0.join("pack");
     expect(&mut cli(&src, &base), true);
-    let art = base.join("visuals.ini");
+    let art = base.join("visuals/units/vehicles.ini");
     let contents = fs::read_to_string(&art)
         .unwrap()
         .replace("Image=htnk.vxl", "Image=gtnk.vxl");
@@ -461,7 +465,9 @@ fn dual_vehicle_production_native_media_and_power_limits() {
         ("rules/buildings.ini", "Wall.Strength=123"),
     ] {
         assert!(
-            fs::read_to_string(path.join(file)).unwrap().contains(key),
+            engine_client::ini::read_bundle(&path.join(file), 1024 * 1024)
+                .unwrap()
+                .contains(key),
             "{key}"
         );
     }

@@ -176,6 +176,8 @@ pub(super) fn compile(
         particle: None,
         smudge: None,
         hide_pending_blueprint: false,
+        sink_frames: 0,
+        wake: None,
     })
 }
 

@@ -76,6 +76,38 @@ fn automatic_profiles_choose_theater_and_expand_unit_palette() {
 }
 
 #[test]
+fn skirmish_pack_naval_wake_and_sinking_follow_stock_weights() {
+    let compiled = skirmish_pack();
+    let text = &VisualConfig::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scenarios/skirmish-pack/visuals.ini"
+    ))
+    .unwrap();
+    let config =
+        VisualConfig::compile("visuals.ini", text, &compiled.rules, &compiled.symbols).unwrap();
+    for (name, sink_frames, interval) in [
+        ("DEST", 18, 8),
+        ("HYD", 0, 8),
+        ("LCRF", 0, 10),
+        ("SAPC", 0, 10),
+    ] {
+        let def = config
+            .definition(compiled.symbols.template(name).unwrap().0)
+            .unwrap();
+        assert_eq!(def.sink_frames, sink_frames, "{name} SinkFrames");
+        let wake = def.wake.as_ref().unwrap_or_else(|| panic!("{name} wake"));
+        assert_eq!(wake.interval, interval, "{name} wake interval");
+        assert_eq!(wake.behind, 0, "{name} wake anchors at entity location");
+    }
+    assert!(config.animations.clips.iter().any(|c| c.name == "ArtWAKE1"));
+    assert!(compiled.symbols.template("ROBO").is_some());
+    let robo = config
+        .definition(compiled.symbols.template("ROBO").unwrap().0)
+        .unwrap();
+    assert_eq!(robo.wake.as_ref().unwrap().interval, 10);
+}
+
+#[test]
 fn skirmish_pack_visuals_compile_for_all_theaters() {
     let compiled = skirmish_pack();
     let text = &VisualConfig::read(concat!(
@@ -154,8 +186,8 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             config.ability_cursor(compiled.symbols.ability("CaptureBuilding").unwrap()),
             Some(crate::visuals::CursorState::Capture)
         );
-        assert_eq!(config.insignia.badges.len(), 2);
-        assert_eq!(config.insignia.pips.len(), 7);
+        assert_eq!(config.insignia.badges.len(), 3);
+        assert_eq!(config.insignia.pips.len(), 10);
         for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
             assert!(
                 config
@@ -227,7 +259,18 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 }
             }
         }
-        assert_eq!(mounted, [91, 7], "{theater} SHP/VXL building mounts");
+        for yard in ["GAYARD", "NAYARD", "YAYARD"] {
+            let layers = config.layers(compiled.symbols.template(yard).unwrap().0);
+            for name in ["Delivery", "DeliveryDamaged"] {
+                let layer = layers.iter().find(|l| l.name == name).unwrap();
+                assert_eq!(
+                    layer.state.event,
+                    Some(crate::visuals::Placement::Delivery),
+                    "{theater} {yard}"
+                );
+            }
+        }
+        assert_eq!(mounted, [111, 7], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"
@@ -282,11 +325,12 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
         ] {
             let id = compiled.symbols.template(name).unwrap().0;
             assert_eq!(
-                config
-                    .animations
-                    .bindings
+                config.animations.by_key[&(
+                    crate::visuals::config::animations::Trigger::EntityDestroyed,
+                    id
+                )]
                     .iter()
-                    .filter(|b| b.subject == id && b.warhead.is_some())
+                    .filter(|&&i| config.animations.bindings[i].warhead.is_some())
                     .count(),
                 17
             );
@@ -307,9 +351,15 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             let entity = compiled.symbols.template(name).unwrap().0;
             let selected = config
                 .animations
-                .bindings
-                .iter()
-                .find(|b| b.subject == entity && b.replaces_body && b.warhead == Some(virus))
+                .by_key
+                .get(&(
+                    crate::visuals::config::animations::Trigger::EntityDestroyed,
+                    entity,
+                ))
+                .into_iter()
+                .flatten()
+                .map(|&i| &config.animations.bindings[i])
+                .find(|b| b.replaces_body && b.warhead == Some(virus))
                 .map(|b| config.animations.clips[b.clips[0]].name.as_str());
             assert_eq!(selected, expected, "{theater} {name}");
         }
@@ -697,64 +747,5 @@ fn skirmish_infantry_walk_uses_all_eight_authored_directions() {
     }
 }
 
-#[test]
-fn yr_visual_library_is_independent_of_unit_names_and_rule_encoding() {
-    let compiled = compile_ini(
-        "sample",
-        "[Locomotor:Flight]\nMode=Flight\nSpeed=14\n[Entity:Flight]\nLocomotor=Flight\n[Entity:Worker]\n[Entity:Guard]\n[Warhead:TerrorBombWH]\n[Warhead:DemobombWH]\n[Warhead:FlakGuyWH]\n[Warhead:Shock]\n[Warhead:ApocAP]\n[Warhead:SAMWH]\n[Warhead:GUARDWH]\n[Warhead:UltraAP]\n[Warhead:MirageWH]\n[Warhead:SAFlame]\n[Warhead:AP]\n[Warhead:ORCAAP]\n[Warhead:FlakWH]\n[Warhead:FlakTWH]\n[Warhead:Electric]\n[Warhead:Virus]\n[Warhead:PrismWarhead]\n",
-    )
-    .unwrap();
-    let original = compiled.rules.fingerprint();
-    let library = include_str!("../../../scenarios/skirmish-pack/yr-core/visuals.ini");
-    let host = r#"
-[Visual:Flight]
-@Preset=YRAircraft
-Image=beag.vxl
-HVA=beag.hva
-[Visual:Worker]
-@Preset=YRInfantry
-Image=engineer.shp
-Sequence=YREngineer
-[Visual:Guard]
-@Preset=YRInfantry
-Image=gi.shp
-Sequence=YRDeployed
-[Layer:Guard:Setup]
-@Preset=YRDeploy
-Image=gi.shp
-When.Replaces=Worker
-[Layer:Worker:Pack]
-@Preset=YRUndeploy
-Image=gi.shp
-When.Replaces=Guard
-"#;
-    let config = VisualConfig::compile(
-        "sample",
-        &format!("{PROFILE}{library}\n{host}"),
-        &compiled.rules,
-        &compiled.symbols,
-    )
-    .unwrap();
-    let id = |n: &str| compiled.symbols.template(n).unwrap().0;
-    let flight = config.definition(id("Flight")).unwrap();
-    assert_eq!(flight.idle.facings, 32);
-    assert!(flight.shadow);
-    let seq = |n: &str| config.definition(id(n)).unwrap().infantry.as_ref().unwrap();
-    assert_eq!(
-        [5, 7, 8].map(|a| seq("Worker").layout(a).unwrap().start),
-        [212, 228, 164]
-    );
-    assert_eq!(seq("Guard").layout(29).unwrap().start, 315);
-    assert_eq!(config.layers(id("Guard"))[0].visual.idle.duration(), 15);
-    let reverse = config.layers(id("Worker"))[0]
-        .visual
-        .infantry
-        .as_ref()
-        .unwrap();
-    let ready = reverse.layout(0).unwrap();
-    assert_eq!(reverse.frame(ready, 0, 1), Some(287));
-    assert_eq!(reverse.frame(ready, 32768, 1), Some(279));
-    assert_eq!(compiled.rules.fingerprint(), original);
-}
-
 mod bindings;
+mod library;

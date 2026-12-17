@@ -55,7 +55,7 @@
 | 建筑受损与维修 | DamageFireOffset、FIRE01/02/03、WRENCH | 普通建筑半血起火，修复超过半血后停止。可维修建筑按友方维修状态显示扳手。 |
 | 建筑施工与出售 | `*MK` 主体与影帧，BuildupTime=.06 | 蓝图落地、基地车展开播放施工层。16 种建筑变卖按原片段逆播。收车和战损不触发逆播。缺少战区图时沿用温带回退。 |
 
-原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。两塔通过 `ChargeTime=28` 等待，发射时复验供电和目标。已接蓄能动画、光棱转发与磁暴充能。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)
+原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。两塔通过 `ChargeTime=28` 等待，发射时复验供电和目标。已接蓄能动画、光棱转发与磁暴充能。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini)
 
 `skirmish-pack` 是以 Atomic 原生 INI 编写的盟苏基础遭遇战包。建造与生产使用技能及队列，经济、电力、占领、战争迷雾和雷达使用已有规则。通过 CnCNet `-SPAWN` 启动，`0..4` 使用盟军、`5..8` 使用苏联，其他编号使用盟军开局。 [规则入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini) · [开局与地图绑定](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini)
 
@@ -201,3 +201,16 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 瞄准轴共用实际 `ROT` 和可配置开火容差。西向静止目标的实战夹具中，灰熊在第 24、84 帧各发射一次。冷却期间保持对有效目标的瞄准，失去目标后才允许回正。两塔均在 28 帧蓄能成功后结算，光棱基础值 120，最多 8 个唯一来源各增加 180，支援冷却 45 帧。[支援连线](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)持续 15 帧，接收点高度为 420 leptons。磁暴正常供电时 1 人强化，缺电时 2 人维持基础输出、3 人强化。实战以 1.5 格方形按实际子格位置判定充能范围。见[D 批次核对记录](m8-acceptance.md#m8-d)。
 
 实体目标的受害方在射手中心尚不可见时获得 3 格、1 帧临时视野，保留探索。纯地格不指定受害方。`AWP`、`Virusgun`、`MirageGun` 的 `RevealOnFire=no` 在当前包由使用这些武器的三个模板声明。此选择不赋予隐形，也不替代授权探测。见[战斗手册](../manual/04-combat-and-status.md)。
+
+## M9-5 补充核对
+
+生产准入与可用状态见[逐项名录](skirmish-pack-roster.md)，目录约定见[实战包维护指南](../../crates/engine-client/scenarios/skirmish-pack/README.md)。以下按 `rulesmd.ini` 的实际前置和弹体取值核对。
+
+| 对象 | 对照与实现边界 |
+| --- | --- |
+| YAYARD、YHVR | 尤里建造厂、电厂和矿厂解锁船厂，造价 1000，工时 594。运输船容量 12，单体上限 6。三座船厂有独立的运转与交付图层。 |
+| AEGIS | `GAYARD,RADAR`，雷达组设施满足前置。Medusa 对空制导，普通弹体不承诺专用拦截。 |
+| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。完整飞弹生命周期未接。 |
+| IVAN | 苏军兵营加雷达解锁。实际目标挂载一次性状态，450 帧结算，标记不依赖目标注册名。拆弹与死亡爆炸未接。 |
+
+[参考调用链与验证范围](m9-plan.md#m9-5)记录表现近似和真人待验项。

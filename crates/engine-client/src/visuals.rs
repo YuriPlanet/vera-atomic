@@ -7,8 +7,6 @@ mod assets;
 mod building_depth;
 mod config;
 #[cfg(feature = "window")]
-pub(crate) use config::VehicleMotionConfig;
-#[cfg(feature = "window")]
 pub(crate) use config::animations::{
     Clip as AnimationClip, Mode as AnimationMode, Trigger as AnimationTrigger,
 };
@@ -20,6 +18,8 @@ pub(crate) use config::building::{Audience, Placement, Playback};
 pub(crate) use config::emitter::ParticleMotion;
 #[cfg(feature = "window")]
 pub(crate) use config::environment::{Glint, Styles as SurfaceStyles, Twinkle};
+#[cfg(feature = "window")]
+pub(crate) use config::{VehicleMotionConfig, Wake};
 
 #[cfg(feature = "window")]
 pub(crate) use config::fragments::{

@@ -50,27 +50,35 @@ impl Capacities {
     fn new(slot_count: usize) -> Self {
         Self((0..slot_count.div_ceil(256)).map(|_| None).collect())
     }
-    fn admit(&mut self, sim: &Sim, host: SlotHandle, work: &mut Work<'_>) -> Result<()> {
+    fn admit(
+        &mut self,
+        sim: &Sim,
+        host: SlotHandle,
+        child: SlotHandle,
+        work: &mut Work<'_>,
+    ) -> Result<()> {
         let slot = host.slot as usize;
         let page = self.0[slot / 256].get_or_insert_with(|| Box::new([None; 256]));
         let entry = &mut page[slot % 256];
+        let def = &sim.rules.templates()[sim.entities.templates[slot].0 as usize];
         if entry.is_none() {
-            let max = sim.rules.templates()[sim.entities.templates[slot].0 as usize]
-                .container_capacity
-                .ok_or(TopologyPreflightError::Invalid)? as usize;
-            let children = sim.container_children(host);
-            work.charge(children.len())?;
-            let current = children.len();
-            *entry = Some(Capacity {
-                host,
-                remaining: max.saturating_sub(current),
-            });
+            work.charge(sim.container_children(host).len())?;
+            let remaining = sim
+                .remaining_cargo(host, def)
+                .ok_or(TopologyPreflightError::Invalid)?;
+            *entry = Some(Capacity { host, remaining });
         }
         let capacity = entry.as_mut().expect("capacity initialized");
-        if capacity.host != host || capacity.remaining == 0 {
+        if capacity.host != host {
             return Err(TopologyPreflightError::Invalid);
         }
-        capacity.remaining -= 1;
+        let cost = sim
+            .cargo_cost(child, def)
+            .ok_or(TopologyPreflightError::Invalid)?;
+        capacity.remaining = capacity
+            .remaining
+            .checked_sub(cost)
+            .ok_or(TopologyPreflightError::Invalid)?;
         Ok(())
     }
 }
@@ -124,11 +132,14 @@ impl Sim {
         let within = self
             .placement_reachable(entity, &cells, &mut work)
             .map_err(|_| E::BudgetExceeded)?;
+        let adjacent = self
+            .placement_adjacent(entity, &cells, &mut work)
+            .map_err(|_| E::BudgetExceeded)?;
         let cells: Vec<_> = cells
             .into_iter()
             .map(|cell| BlueprintPreviewCell {
                 cell,
-                available: within && self.preflight_cell_available(entity, cell),
+                available: within && adjacent && self.preflight_cell_available(entity, cell),
             })
             .collect();
         let valid = cells.iter().all(|cell| cell.available);
@@ -163,6 +174,7 @@ impl Sim {
             return Ok(None);
         };
         if self.placement_reachable(entity, &cells, &mut work)?
+            && self.placement_adjacent(entity, &cells, &mut work)?
             && cells
                 .iter()
                 .all(|&cell| self.preflight_cell_available(entity, cell))
@@ -253,7 +265,7 @@ impl Sim {
                     }
                     match op {
                         TopologyOp::Enter { .. } => {
-                            capacity.admit(self, host, &mut work)?;
+                            capacity.admit(self, host, entity, &mut work)?;
                             (None, Vec::new(), None)
                         }
                         TopologyOp::Attach { .. } => {
@@ -343,7 +355,10 @@ impl Sim {
         };
         let template = self.entities.templates[entity.slot as usize];
         let blueprint = self.topology_state(entity).blueprint;
-        if blueprint && !self.placement_reachable(entity, &cells, work)? {
+        if blueprint
+            && (!self.placement_reachable(entity, &cells, work)?
+                || !self.placement_adjacent(entity, &cells, work)?)
+        {
             return Ok(None);
         }
         let nonexclusive = self.nonexclusive_entity(entity);
@@ -405,6 +420,58 @@ impl Sim {
                     && self.has_tag_slot(SlotTarget::Entity(host), tag)
                 {
                     return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Require at least one cell in the eight-neighbour ring outside the
+    /// footprint to expose one of the declared adjacent surfaces.
+    fn placement_adjacent(
+        &self,
+        entity: SlotHandle,
+        cells: &[CellCoord],
+        work: &mut Work<'_>,
+    ) -> Result<bool> {
+        let template = self.entities.templates[entity.slot as usize];
+        let Some(mask) = self.rules.templates()[template.0 as usize].footprint_adjacent else {
+            return Ok(true);
+        };
+        let Some(map) = self.map.as_deref() else {
+            return Ok(false);
+        };
+        // A footprint can be sparse. Visit only its real perimeter, even
+        // when two occupied cells are far apart.
+        let mut occupied = cells.to_vec();
+        occupied.sort_unstable_by_key(|c| (c.y, c.x));
+        for origin in cells {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if (dx, dy) == (0, 0) {
+                        continue;
+                    }
+                    work.charge(1)?;
+                    let (Some(x), Some(y)) = (origin.x.checked_add(dx), origin.y.checked_add(dy))
+                    else {
+                        continue;
+                    };
+                    if occupied
+                        .binary_search_by_key(&(y, x), |c| (c.y, c.x))
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                    let node = engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(0),
+                        cell: CellCoord { x, y },
+                    };
+                    if map
+                        .surface_cell(node)
+                        .is_some_and(|t| t.allows_surface(mask.0))
+                    {
+                        return Ok(true);
+                    }
                 }
             }
         }

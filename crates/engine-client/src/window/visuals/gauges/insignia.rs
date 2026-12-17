@@ -94,10 +94,10 @@ impl<'a> Batches<'a> {
         }
         let layout = &config.insignia;
 
-        if let Some(b) = layout
+        for b in layout
             .badges
             .iter()
-            .find(|b| observe::has_tag(Some(host), entity, b.tag))
+            .filter(|b| observe::has_tag(Some(host), entity, b.tag))
         {
             self.add(
                 &b.art,
@@ -121,7 +121,7 @@ impl<'a> Batches<'a> {
                 style,
                 std::array::from_fn(|i| origin[i] + f32::from(style.offset[i])),
                 |counter| host.sim().counter(ScopeTarget::Entity(id), counter),
-                host.sim().container_templates(id),
+                host.sim().container_slots(id),
             );
         }
     }
