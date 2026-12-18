@@ -22,6 +22,7 @@ impl Sim {
                 self.movement.work.threat_snapshot_builds += 1;
             }
         }
+        horizon::prepare(self, jobs);
         corridor::prepare_graphs(self, jobs);
         self.movement.work.search_batch_peak = self.movement.work.search_batch_peak.max(jobs.len());
         let configured = match self.movement.search_worker_count {
@@ -166,6 +167,10 @@ impl Sim {
                     .expect("surface fallback worker")
             });
             self.movement.search_workers.push(scratch);
+            // Projection changes the destination, not the work already done.
+            // Keep the rejected leg marked for removal at commit.
+            next.corridor_search |= outcome.corridor_search;
+            next.corridor_fallback |= outcome.corridor_fallback;
             next.cost_checks += outcome.cost_checks;
             next.cache_hits += outcome.cache_hits;
             next.trace_work += outcome.trace_work;
@@ -231,6 +236,9 @@ impl Sim {
         self.movement.work.surface_link_checks += link_checks;
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         unit.request = None;
+        if path.is_err() || corridor_fallback || direct {
+            unit.guide = None;
+        }
         unit.path = route;
         unit.set_straight(
             direct

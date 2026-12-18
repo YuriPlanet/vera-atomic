@@ -605,3 +605,96 @@ fn teleport_does_not_reuse_heading_from_before_discontinuous_relocation() {
         "moving away and entering east establishes a fresh heading"
     );
 }
+
+#[test]
+fn timed_crossing_reserves_exit_hides_and_obeys_new_order() {
+    let ini = "[SurfaceLink:Out]\nFrom=1,0,0\nTo=5,0,0\nEntryDirections=E\nTransitTicks=5\n\
+[SurfaceLink:Back]\nFrom=5,0,0\nTo=1,0,0\nTransitTicks=4\n\
+[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Drive\n[Entity:Stopper]\n";
+    let compiled = compile_ini("passage.ini", ini).unwrap();
+    let template = compiled.symbols.template("Mover").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..8)
+                .map(|x| (cell(x), terrain(0, (2..=4).contains(&x))))
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let scene = InitialScene {
+        spawns: vec![spawn(template, 0)],
+        ..Default::default()
+    };
+    // A static occupant cannot be pushed through the far end.
+    let mut blocked = scene.clone();
+    let mut blocker = spawn(template, 0);
+    blocker.cell = cell(5);
+    blocker.template = compiled.symbols.template("Stopper").unwrap();
+    blocked.spawns.push(blocker);
+    let mut sim =
+        Sim::try_start_on_map(compiled.rules.clone(), houses(), map.clone(), &blocked, &[])
+            .unwrap();
+    let mover = sim.entities().next().unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![mover],
+        target: cell(6),
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+        assert!(sim.position(mover).unwrap().cell_floor().x < 2);
+    }
+    for remove in [true, false] {
+        let mut sim =
+            Sim::try_start_on_map(compiled.rules.clone(), houses(), map.clone(), &scene, &[])
+                .unwrap();
+        let id = sim.entities().next().unwrap();
+        let go = |x| Command::Move {
+            house: HouseId(0),
+            entities: vec![id],
+            target: cell(x),
+            append: false,
+        };
+        sim.step(&[go(6)]).unwrap();
+        for _ in 0..15 {
+            if sim.position(id).is_none() {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.is_alive(id) && sim.spatial_pose(id).is_none());
+        let mut count = 0;
+        sim.visit_render_entities(|_| count += 1);
+        assert_eq!(count, 0);
+        let occupied = |sim: &Sim| {
+            sim.debug_node_occupied(SurfaceNode {
+                cell: cell(5),
+                surface: SurfaceId(0),
+            })
+        };
+        assert!(occupied(&sim));
+        sim.step(&[go(7)]).unwrap();
+        assert_eq!(sim.entities().count(), 1);
+        if remove {
+            sim.step(&[Command::Despawn { entity: id }]).unwrap();
+            for _ in 0..10 {
+                sim.step(&[]).unwrap();
+            }
+            assert!(!sim.is_alive(id));
+            assert!(!occupied(&sim));
+        } else {
+            for _ in 0..3 {
+                sim.step(&[]).unwrap();
+                assert_eq!(sim.position(id), None);
+            }
+            sim.step(&[]).unwrap();
+            assert!(sim.position(id).is_some());
+            for _ in 0..12 {
+                sim.step(&[]).unwrap();
+            }
+            assert_eq!(sim.position(id).unwrap().cell_floor(), cell(7));
+        }
+    }
+}

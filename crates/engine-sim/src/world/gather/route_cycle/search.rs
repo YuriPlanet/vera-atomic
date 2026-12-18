@@ -121,7 +121,7 @@ impl Sim {
         let route = self.rules.templates()[self.template_slot(worker)?.0 as usize]
             .route_cycle
             .as_ref()?;
-        let (dx, dy) = route.dock_offset?;
+        let (dx, dy) = route.dock.as_ref()?.offset;
         let anchor = self.spatial_pose_slot(depot)?.position.cell_floor();
         let destination = neighbor(anchor, dx, dy)?;
         if !self.ground_route_cell_available(worker, destination) {
@@ -304,7 +304,7 @@ impl Sim {
         let dock = self
             .template_slot(task.owner)
             .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
-            .and_then(|c| c.dock_offset);
+            .and_then(|c| c.dock.as_ref().map(|dock| dock.offset));
         let scope = if same_house {
             self.depot_scope(task.owner)
         } else {

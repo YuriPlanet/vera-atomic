@@ -11,6 +11,8 @@ mod suite {
     mod gather;
     mod house_production;
     mod multiple_data_links;
+    mod naval;
+    mod naval_transport;
     mod production;
     mod production_during_charge;
     mod production_parallel;

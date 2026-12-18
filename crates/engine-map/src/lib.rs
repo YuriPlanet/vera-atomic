@@ -9,7 +9,7 @@ use std::fmt;
 mod ramp;
 mod topology;
 pub use ramp::{RampSample, matching_edge, sample_ramp};
-pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode};
+pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode, SurfaceSection};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CellCoord {
@@ -161,6 +161,29 @@ fn locate(c: CellCoord) -> ((i32, i32), usize) {
     )
 }
 impl StaticMap {
+    /// Apply authored base terrain without erasing playability, fixture or surface metadata.
+    pub fn replace_base(&mut self, coord: CellCoord, cell: TerrainCell) -> Result<(), MapError> {
+        if cell.ramp > 20
+            || cell.edges > 15
+            || cell.land_type > 8
+            || self.cell(coord).is_none()
+            || (self.fixture_anchor(coord) && !cell.blocked)
+        {
+            return Err(MapError::new(
+                "cells",
+                "terrain",
+                Some(coord),
+                "invalid base cell replacement",
+            ));
+        }
+        let (key, index) = locate(coord);
+        let chunk = self.chunk_index(key).unwrap();
+        let slot = &mut self.chunks[chunk].as_mut().unwrap()[index];
+        let flags = slot.flags & !3;
+        *slot = Slot::from_cell(cell);
+        slot.flags |= flags;
+        Ok(())
+    }
     /// Override only height and ramp on existing base cells, retaining map metadata.
     pub fn with_terrain_overrides(
         mut self,
@@ -324,6 +347,37 @@ impl StaticMap {
     pub fn has_outside_playable_cells(&self) -> bool {
         self.has_outside_playable_cells
     }
+    /// A map author can anchor a static occupant on an otherwise impassable
+    /// substrate. This does not grant traversal or dynamic placement.
+    pub fn with_fixture_anchors(mut self, cells: &[CellCoord]) -> Result<Self, MapError> {
+        for &cell in cells {
+            if self.is_playable(cell) != Some(true)
+                || !self.cell(cell).is_some_and(|t| t.blocked)
+                || self.fixture_anchor(cell)
+                || self.clipped_structure_only(cell)
+            {
+                return Err(MapError::new(
+                    "map",
+                    "fixture",
+                    Some(cell),
+                    "expected unique blocked playable ground",
+                ));
+            }
+            let (key, index) = locate(cell);
+            let chunk = self.chunk_index(key).expect("validated fixture");
+            self.chunks[chunk].as_mut().expect("validated fixture")[index].flags |= 16;
+        }
+        Ok(self)
+    }
+
+    pub fn fixture_anchor(&self, cell: CellCoord) -> bool {
+        let (key, index) = locate(cell);
+        self.chunk_index(key)
+            .and_then(|i| self.chunks.get(i))
+            .and_then(Option::as_ref)
+            .is_some_and(|chunk| chunk[index].flags & 16 != 0)
+    }
+
     /// Mark cells whose only static blocker is a projected, clipped structure.
     pub fn with_clipped_structure_only(mut self, cells: &[CellCoord]) -> Self {
         if !self.retains_outside_playable {
@@ -470,7 +524,8 @@ impl StaticMap {
                 .chain(coord.y.to_le_bytes())
                 .chain(cell.height.to_le_bytes())
                 .chain([
-                    u8::from(cell.blocked),
+                    u8::from(cell.blocked)
+                        | (u8::from(cell.blocked && self.fixture_anchor(coord)) << 1),
                     cell.edges,
                     cell.land_type,
                     cell.ramp,

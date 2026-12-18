@@ -294,6 +294,36 @@ pub(super) fn compile(
     }
 }
 
+pub(super) fn validated_mode(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    profile: Option<&AssetProfile>,
+) -> Result<Option<DiscoveryMode>, IniError> {
+    let discovery_line = fields.get("ImageDiscovery").map_or(line, |(at, _)| *at);
+    let discovery = mode(fields, source, section)?;
+    if let Some(mode) = discovery {
+        let profile = profile.ok_or_else(|| {
+            diagnostic(
+                source,
+                section,
+                discovery_line,
+                "ImageDiscovery requires SelectedProfile",
+            )
+        })?;
+        if !profile.supports(mode) {
+            return Err(diagnostic(
+                source,
+                section,
+                discovery_line,
+                "ImageDiscovery requires an Extension in the selected profile",
+            ));
+        }
+    }
+    Ok(discovery)
+}
+
 pub(super) fn mode(
     fields: &mut Fields,
     source: &str,

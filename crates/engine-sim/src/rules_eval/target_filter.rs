@@ -13,6 +13,10 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
         }) && match op {
             Condition::Always
             | Condition::Chance { .. }
+            | Condition::LinkedSurface(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                _,
+            )
             | Condition::NavigationIdle(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             )

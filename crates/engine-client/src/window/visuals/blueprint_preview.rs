@@ -36,6 +36,7 @@ impl SceneVisuals {
         let Some((config, assets)) = &mut self.assets else {
             return Ok(false);
         };
+        let (config, mut assets) = assets.at(config, anchor.0, anchor.1);
         if !assets.has_template(entity.template_id) {
             return Ok(false);
         }

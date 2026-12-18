@@ -144,9 +144,9 @@ pub(crate) fn compute_unsupported(
                     Condition::Always
                     | Condition::Chance { .. }
                     | Condition::OwnerHasEntityWithTag(_) => true,
-                    Condition::NavigationIdle(actor) | Condition::EntityAlive(actor) => {
-                        actor == ActorSelector::Self_
-                    }
+                    Condition::LinkedSurface(actor, _)
+                    | Condition::NavigationIdle(actor)
+                    | Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
                     Condition::HasStatus(actor, status) => {
                         actor == ActorSelector::Self_
                             && rules.statuses.get(status.0 as usize).is_some()

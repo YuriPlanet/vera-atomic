@@ -10,11 +10,19 @@ use crate::{
 use engine_map::retail::OverlayRecord;
 use engine_render_proto::Handle;
 
+pub(super) struct Cached {
+    body: SpriteInstance,
+    shadow: Option<SpriteInstance>,
+    node: Option<engine_map::SurfaceNode>,
+    visible: bool,
+}
+
 pub(super) fn build(
     records: &[OverlayRecord],
     assets: Option<&mut (VisualConfig, VisualAssets)>,
     terrain: &TerrainIndex,
-) -> Result<Vec<SpriteInstance>, VisualError> {
+    host: Option<&crate::session::SessionHost>,
+) -> Result<Vec<Cached>, VisualError> {
     let Some((config, assets)) = assets else {
         return Ok(Vec::new());
     };
@@ -26,6 +34,7 @@ pub(super) fn build(
         let Some(name) = record.name.as_deref() else {
             continue;
         };
+        let (config, mut assets) = assets.at(config, record.cell.x, record.cell.y);
         let Some(visual) = assets.resolve_map_overlay(config, name, record.data.unwrap_or(0))?
         else {
             continue;
@@ -36,8 +45,9 @@ pub(super) fn build(
             cell.y as f32 + 0.5,
             f32::from(terrain.height(cell.x, cell.y)) * (13.0 / 32.0),
         ];
-        sprites.push(SpriteInstance {
+        let body = SpriteInstance {
             entity: Handle(u64::MAX),
+            pick_through: !visual.frame.depth_only,
             frame: visual.frame,
             position,
             opacity: visual.opacity,
@@ -45,34 +55,51 @@ pub(super) fn build(
             lighting: [1.0; 4],
             primary: false,
             pickable: false,
-            pick_through: true,
             band: Default::default(),
             depth_offset: 0.0,
             ignore_fog: false,
+        };
+        let shadow = visual.shadow.map(|frame| SpriteInstance {
+            frame,
+            ..body.clone()
+        });
+        let node = host
+            .and_then(|h| h.map().additional_surface_cells_at(cell).next())
+            .map(|c| c.node);
+        sprites.push(Cached {
+            body,
+            shadow,
+            node,
+            visible: true,
         });
     }
     Ok(sprites)
 }
 
 pub(super) fn append(
-    cached: Option<&[SpriteInstance]>,
+    cached: Option<&mut [Cached]>,
     fog: Option<&engine_render_proto::fog::FogView>,
     scene: &mut SpriteScene,
+    host: Option<&crate::session::SessionHost>,
 ) {
-    if let Some(cached) = cached {
-        scene.instances.extend(
-            cached
-                .iter()
-                .filter(|item| {
-                    fog.is_none_or(|fog| {
-                        fog.get(
-                            item.position[0].floor() as i32,
-                            item.position[1].floor() as i32,
-                        ) != engine_render_proto::fog::FogCell::Unexplored
-                    })
-                })
-                .cloned(),
-        );
+    use engine_render_proto::fog::FogCell;
+    for item in cached.into_iter().flatten() {
+        let [x, y, _] = item.body.position;
+        let state = fog.map_or(FogCell::Visible, |f| {
+            f.get(x.floor() as i32, y.floor() as i32)
+        });
+        if state == FogCell::Unexplored {
+            continue;
+        }
+        if state == FogCell::Visible
+            && let (Some(h), Some(n)) = (host, item.node)
+        {
+            item.visible = h.sim().surface_enabled(n);
+        }
+        if item.visible {
+            scene.instances.extend(item.shadow.iter().cloned());
+            scene.instances.push(item.body.clone());
+        }
     }
 }
 #[cfg(test)]
@@ -133,7 +160,7 @@ mod tests {
         assert!(
             VisualConfig::compile(
                 "v",
-                "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nShadow=yes\n",
+                "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nShadow=invalid\n",
                 &rules.rules,
                 &rules.symbols
             )
@@ -250,6 +277,32 @@ mod tests {
         ));
         scene.instances.push(nearer);
         assert_eq!(pixel(&render(&scene)), [255, 0, 0, 255]);
+
+        // A portal reuses the TMP colour and only rejects pixels behind its arch.
+        let mask = "[MapOverlayVisual:FENCE]\nImage=overlay.shp\nPalette=overlay.pal\nFrames=2\nDepthOnly=yes\nDepthBias=30\n";
+        assert!(
+            VisualConfig::compile(
+                "v",
+                &format!("{mask}WriteDepth=no\n"),
+                &rules.rules,
+                &rules.symbols
+            )
+            .is_err()
+        );
+        let config = VisualConfig::compile("v", mask, &rules.rules, &rules.symbols).unwrap();
+        let mut masks = SceneVisuals::load(config, &Source, None).unwrap();
+        masks.set_map_overlays(vec![record(1)].into());
+        masks
+            .update_with_terrain(&frame, &[], &[], Some(&index), None)
+            .unwrap();
+        let background = pixel(&render(&SpriteScene::default()));
+        assert_eq!(pixel(&render(&masks.sprites)), background);
+        let mut vehicle = scene.instances.pop().unwrap();
+        vehicle.frame = Arc::new((*vehicle.frame).clone().with_world_depth(false, false));
+        masks.sprites.instances.push(vehicle);
+        assert_eq!(pixel(&render(&masks.sprites)), background);
+        masks.sprites.instances.last_mut().unwrap().depth_offset = 20.;
+        assert_eq!(pixel(&render(&masks.sprites)), [255, 0, 0, 255]);
     }
     #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]

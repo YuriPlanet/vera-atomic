@@ -188,6 +188,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let corner_arc = reader
         .optional::<CornerArc>("CornerArc")
         .unwrap_or_default();
+    let cut = reader.optional::<Fixed>("CornerArcCut");
     let corner_arc_radius = reader
         .optional::<Fixed>("CornerArcRadius")
         .map_or(1_i64 << 31, |v| v.0);
@@ -290,6 +291,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         && [
             "CornerArc",
             "CornerArcRadius",
+            "CornerArcCut",
             "Deceleration",
             "SlowdownDistance",
             "BrakeFloor",
@@ -350,7 +352,15 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("vector motion magnitudes must be nonnegative and Drag/TurnRate at most 1");
     }
-    if section.fields.contains_key("CornerArcRadius") && corner_arc != CornerArc::CellArc {
+    let corner_arc = if let Some(value) = cut {
+        if corner_arc != CornerArc::CellArc || !(1..1_i64 << 32).contains(&value.0) {
+            invalid.push("CornerArcCut requires CellArc and a fraction strictly between 0 and 1");
+        }
+        CornerArc::Cut(value.0)
+    } else {
+        corner_arc
+    };
+    if section.fields.contains_key("CornerArcRadius") && corner_arc == CornerArc::None {
         invalid.push("CornerArcRadius requires CornerArc=CellArc");
     }
     if section.fields.contains_key("FlightTime")

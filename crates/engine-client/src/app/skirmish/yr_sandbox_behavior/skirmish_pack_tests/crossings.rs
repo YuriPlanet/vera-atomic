@@ -1,0 +1,156 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use engine_map::{StaticMap, SurfaceCell, SurfaceId, SurfaceNode, SurfaceSection, TerrainCell};
+use engine_sim::{HouseSetup, ScopeTarget, Sim};
+use std::sync::Arc;
+
+#[test]
+fn skirmish_pack_section_break_and_engineer_repair() {
+    for blocked in [false, true] {
+        exercise_section(blocked);
+    }
+}
+fn exercise_section(blocked: bool) {
+    let (pack, _) = compile_skirmish_pack();
+    let s = &pack.symbols;
+    let floor = TerrainCell {
+        height: 0,
+        blocked: false,
+        ramp: 0,
+        land_type: 0,
+        edges: 15,
+    };
+    let cell = |x, y| CellCoord { x, y };
+    let surface = SurfaceId(1);
+    let node = |x, y| SurfaceNode {
+        cell: cell(x, y),
+        surface,
+    };
+    let map = StaticMap::from_cells(
+        (0..20)
+            .flat_map(|x| {
+                (0..20).map(move |y| {
+                    (
+                        cell(x, y),
+                        TerrainCell {
+                            blocked: blocked && x == 10 && y == 8,
+                            ..floor
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )
+    .unwrap()
+    .with_topology(
+        (7..=9)
+            .map(|y| SurfaceCell {
+                node: node(10, y),
+                terrain: TerrainCell { height: 4, ..floor },
+            })
+            .collect(),
+        vec![],
+    )
+    .unwrap()
+    .with_sections(
+        vec![SurfaceSection {
+            surface,
+            first: cell(10, 7),
+            last: cell(10, 9),
+            enabled: true,
+        }],
+        vec![(cell(5, 6), surface)],
+    )
+    .unwrap();
+    let scene = engine_sim::InitialScene {
+        spawns: vec![engine_sim::InitialEntitySpawn {
+            cell: cell(10, 8),
+            template: s.template("SectionAnchor").unwrap(),
+            house: HouseId(2),
+            surface_id: 0,
+            facing: 0,
+            health_override: None,
+        }],
+        ..Default::default()
+    };
+    let mut sim = Sim::try_start_on_map(
+        pack.rules.clone(),
+        (0..3)
+            .map(|alliance| HouseSetup { side: 0, alliance })
+            .collect(),
+        Arc::new(map),
+        &scene,
+        &[],
+    )
+    .unwrap();
+    let anchor = sim
+        .entities()
+        .find(|&id| sim.template(id) == s.template("SectionAnchor"))
+        .unwrap();
+    let hut = spawn_template(&mut sim, s, "CABHUT", HouseId(2), 5, 6);
+    let engineer = spawn_template(&mut sim, s, "ENGINEER", PLAYER, 4, 6);
+    let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 6, 8);
+    let under = spawn_template(&mut sim, s, "GTNK", PLAYER, 10, 9);
+    assert_eq!(sim.context_cast(PLAYER, engineer, hut), None);
+    for cycle in 0..2 {
+        sim.step(&[Command::SpawnOnSurface {
+            house: PLAYER,
+            template: s.template("GTNK").unwrap(),
+            position: cell_pos(10, 7),
+            surface_id: 1,
+        }])
+        .unwrap();
+        let on = sim
+            .entities()
+            .find(|&id| sim.spatial_pose(id).is_some_and(|p| p.surface_id == 1))
+            .unwrap();
+        for _ in 0..2400 {
+            if !sim.surface_enabled(node(10, 8)) {
+                break;
+            }
+            sim.step(&[Command::ForceAttack {
+                house: PLAYER,
+                entities: vec![tank],
+                target: AbilityTarget::Cell(cell(10, 8)),
+            }])
+            .unwrap();
+        }
+        assert!(
+            !sim.surface_enabled(node(10, 8)),
+            "damage {:?} hp {:?}, {:?}",
+            sim.counter(
+                ScopeTarget::Entity(anchor),
+                s.counter("SectionDamage").unwrap()
+            ),
+            sim.health(anchor),
+            sim.diagnostics().first()
+        );
+        assert!(!sim.is_alive(on));
+        assert!(sim.is_alive(under));
+        let e = if cycle == 0 {
+            engineer
+        } else {
+            spawn_template(&mut sim, s, "ENGINEER", PLAYER, 4, 6)
+        };
+        assert_eq!(
+            sim.context_cast(PLAYER, e, hut),
+            s.ability("RestorePassage")
+        );
+        sim.step(&[mechanics::request(s, e, "RestorePassage")])
+            .unwrap();
+        sim.step(&[Command::SelectAbilityTarget {
+            house: PLAYER,
+            caster: e,
+            cast: sim.cast_sessions(e)[0].id,
+            target: AbilityTarget::Entity(hut),
+        }])
+        .unwrap();
+        for _ in 0..5 {
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.surface_enabled(node(10, 8)));
+        assert!(!sim.is_alive(e));
+    }
+}

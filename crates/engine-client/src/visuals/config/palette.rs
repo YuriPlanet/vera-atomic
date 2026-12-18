@@ -62,12 +62,13 @@ pub(super) fn compile(
         None => Remap::None,
         Some((_, value)) if value == "None" => Remap::None,
         Some((_, value)) if value == "House" => Remap::House,
+        Some((_, value)) if value == "Viewer" => Remap::Viewer,
         Some((at, _)) => {
             return Err(diagnostic(
                 source,
                 section,
                 at,
-                "Remap must be None or House",
+                "Remap must be None, Viewer or House",
             ));
         }
     };
@@ -79,7 +80,7 @@ pub(super) fn compile(
     style.unlit = effects::flag(fields, source, section, "Unlit")?;
     const PREFIX: &str = "PaletteRamp.";
     let mut used = [false; 256];
-    if remap == Remap::House {
+    if remap != Remap::None {
         used[16..32].fill(true);
     }
     for (key, (line, value)) in fields

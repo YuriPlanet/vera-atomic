@@ -114,6 +114,8 @@ pub(crate) struct LayerState {
     pub exit_ability: Option<u32>,
     pub tag: Option<TagId>,
     pub not_tag: Option<TagId>,
+    /// Terrain condition for a layer: -1 matches any non-water surface.
+    pub water_type: Option<i8>,
     pub health_at_most: Option<u8>,
     pub health_above: Option<u8>,
     pub owner_compare: Option<(CounterId, CounterId, bool)>,
@@ -376,6 +378,27 @@ pub(super) fn compile(
     let not_tag = tag_field("When.NotTag")?;
     let exit_tag = tag_field("When.ExitTag")?;
     let not_exit_tag = tag_field("When.NotExitTag")?;
+    let water_type = fields
+        .remove("When.WaterType")
+        .map(|(at, value)| match value.as_str() {
+            "Clear" => Ok(0),
+            "Road" => Ok(1),
+            "Rough" => Ok(2),
+            "Water" => Ok(3),
+            "Beach" => Ok(4),
+            "Rock" => Ok(5),
+            "Cliff" => Ok(6),
+            "Ice" => Ok(7),
+            "Paving" => Ok(8),
+            "Land" => Ok(-1),
+            _ => Err(diagnostic(
+                source,
+                section,
+                at,
+                "When.WaterType requires a terrain land type name or Land",
+            )),
+        })
+        .transpose()?;
     if tag.is_some() && tag == not_tag {
         return Err(diagnostic(
             source,
@@ -449,12 +472,13 @@ pub(super) fn compile(
         None => None,
         Some((_, value)) if value == "BlueprintPlaced" => Some(Placement::Blueprint),
         Some((_, value)) if value == "ProductPlaced" => Some(Placement::Producer),
+        Some((_, value)) if value == "UnitProduced" => Some(Placement::Delivery),
         Some((at, _)) => {
             return Err(diagnostic(
                 source,
                 section,
                 at,
-                "When.Event must be BlueprintPlaced or ProductPlaced",
+                "When.Event must be BlueprintPlaced, ProductPlaced or UnitProduced",
             ));
         }
     };
@@ -701,6 +725,7 @@ pub(super) fn compile(
         exit_ability,
         tag,
         not_tag,
+        water_type,
         health_at_most,
         health_above,
         owner_compare,
@@ -715,4 +740,5 @@ pub(super) fn compile(
 pub(crate) enum Placement {
     Blueprint,
     Producer,
+    Delivery,
 }

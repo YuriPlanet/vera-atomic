@@ -209,3 +209,15 @@ fn motion_and_ability_policies_are_typed_in_both_rule_paths() {
         .is_err()
     );
 }
+
+#[test]
+fn cut_requires_cell_arc_and_a_strict_fraction() {
+    for fields in [
+        "CornerArcCut=0.7",
+        "CornerArc=CellArc\nCornerArcCut=1",
+        "CornerArc=CellArc\nCornerArcCut=0",
+        "CornerArc=CellArc\nCornerArcCut=-0.25",
+    ] {
+        assert!(compile_ini("cut.ini", &format!("[Locomotor:G]\nMode=Ground\n{fields}")).is_err());
+    }
+}

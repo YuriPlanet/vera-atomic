@@ -32,7 +32,11 @@ fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8]
 #[test]
 fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<InitialAim>(4, |_, _| {});
-    check_variants::<CornerArc>(2, |_, _| {});
+    check_variants::<CornerArc>(3, |tag, b| {
+        if tag == 2 {
+            b[1] = 1;
+        }
+    });
     check_variants::<super::super::Heuristic>(2, |_, _| {});
     check_variants::<super::super::PathSmoothing>(2, |_, _| {});
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
@@ -49,8 +53,8 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
             bytes[1] = 39;
         }
     });
-    check_variants::<ConditionOp>(12, |_, _| {});
-    check_variants::<EffectOp>(52, |v, bytes| {
+    check_variants::<ConditionOp>(13, |_, _| {});
+    check_variants::<EffectOp>(53, |v, bytes| {
         if [22, 23, 24, 26, 66].contains(&v) {
             bytes[6] = 1;
         }

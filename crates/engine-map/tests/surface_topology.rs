@@ -49,11 +49,13 @@ fn two_surfaces_keep_distinct_direct_indices_and_links() {
         from: node(0, 0, 0),
         to: a.node,
         entry_mask: 1,
+        transit_ticks: 0,
     };
     let exit = SurfaceLink {
         from: b.node,
         to: node(3, 0, 0),
         entry_mask: u8::MAX,
+        transit_ticks: 0,
     };
     let m = map(4, 2)
         .with_topology(vec![b, a], vec![exit, entry])
@@ -136,6 +138,7 @@ fn canonical_fingerprint_and_invalid_inputs() {
         from: node(0, 0, 0),
         to: node(3, 0, 0),
         entry_mask: 255,
+        transit_ticks: 0,
     };
     assert!(
         base.clone()
@@ -157,6 +160,7 @@ fn canonical_fingerprint_and_invalid_inputs() {
         from: a.node,
         to: b.node,
         entry_mask: 3,
+        transit_ticks: 0,
     };
     let first = base.clone().with_topology(vec![a, b], vec![link]).unwrap();
     let second = base.clone().with_topology(vec![b, a], vec![link]).unwrap();
@@ -169,6 +173,7 @@ fn canonical_fingerprint_and_invalid_inputs() {
                 vec![a, b],
                 vec![SurfaceLink {
                     entry_mask: 1,
+                    transit_ticks: 0,
                     ..link
                 }]
             )
@@ -197,6 +202,7 @@ fn canonical_fingerprint_and_invalid_inputs() {
             vec![a, b],
             vec![SurfaceLink {
                 entry_mask: 0,
+                transit_ticks: 0,
                 ..link
             }]
         )

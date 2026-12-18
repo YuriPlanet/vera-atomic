@@ -328,3 +328,32 @@ Deceleration=0.25\nSlowdownDistance=1\n[Entity:Tank]\nLocomotor=T\n";
     assert_eq!(serial, trace(4));
     assert_eq!(serial, trace(8));
 }
+
+#[test]
+fn cut_fraction_is_observed_only_after_retarget_and_does_not_snap_to_the_exit() {
+    let (mut sim, id) = setup(None, "CellArc\nCornerArcCut=0.7");
+    move_to(&mut sim, id, coord(4, 3));
+    for _ in 0..100 {
+        if let Some(arc) = sim.debug_movement(id).unwrap().arc {
+            let target = coord(0, 1);
+            move_to(&mut sim, id, target);
+            for _ in 0..40 {
+                let Some(now) = sim.debug_movement(id).unwrap().arc else {
+                    break;
+                };
+                assert!(now.progress < 3_006_477_107);
+                sim.step(&[]).unwrap();
+            }
+            assert!(sim.debug_movement(id).unwrap().arc.is_none());
+            assert_ne!(sim.position(id).unwrap(), arc.end);
+            for _ in 0..160 {
+                sim.step(&[]).unwrap();
+            }
+            assert_eq!(sim.position(id), Some(position(target.x, target.y)));
+            assert!(sim.movement_status(id).unwrap().ready);
+            return;
+        }
+        sim.step(&[]).unwrap();
+    }
+    panic!("no curve");
+}

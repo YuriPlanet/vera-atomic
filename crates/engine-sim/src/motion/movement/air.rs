@@ -109,9 +109,12 @@ impl Sim {
         points: &[CellCoord],
         (append, patrol, coefficient): (bool, bool, Option<std::num::NonZeroU32>),
     ) {
-        let Some((air, ground)) = self.split_player_movement(house, entities) else {
+        let Some((air, mut ground)) = self.split_player_movement(house, entities) else {
             return;
         };
+        if !patrol && let [goal] = points {
+            self.redirect_transits(&mut ground, house, Some(*goal), append);
+        }
         if !ground.is_empty()
             && self.issue_movement_with_threat(
                 house,
@@ -140,9 +143,10 @@ impl Sim {
     }
 
     pub(crate) fn issue_combined_stop(&mut self, house: HouseId, entities: &[SlotHandle]) {
-        let Some((air, ground)) = self.split_player_movement(house, entities) else {
+        let Some((air, mut ground)) = self.split_player_movement(house, entities) else {
             return;
         };
+        self.redirect_transits(&mut ground, house, None, false);
         if !ground.is_empty() {
             self.issue_stop(house, &ground);
             for &entity in &ground {

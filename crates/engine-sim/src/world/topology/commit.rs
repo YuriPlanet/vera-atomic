@@ -50,10 +50,9 @@ impl Sim {
             return None;
         }
         let target = self.rules.templates().get(template.0 as usize)?;
-        let count = self.container_children(entity).len();
-        if count > 0
+        if !self.container_children(entity).is_empty()
             && (!inherit.contains(engine_schema::TransformInherit::CONTENTS)
-                || count > target.container_capacity? as usize)
+                || self.remaining_cargo(entity, target).is_none())
         {
             return None;
         }
@@ -216,6 +215,28 @@ impl Sim {
         self.entities.container_children.insert(host.slot, index);
     }
 
+    // Admission and replacement both validate the entire retained load.
+    pub(super) fn remaining_cargo(
+        &self,
+        host: SlotHandle,
+        def: &engine_schema::EntityDef,
+    ) -> Option<usize> {
+        let mut free = usize::from(def.container_capacity?);
+        for &child in self.container_children(host) {
+            free = free.checked_sub(self.cargo_cost(child, def)?)?;
+        }
+        Some(free)
+    }
+
+    pub(super) fn cargo_cost(
+        &self,
+        child: SlotHandle,
+        def: &engine_schema::EntityDef,
+    ) -> Option<usize> {
+        let cost = self.rules.templates()[self.template_slot(child)?.0 as usize].cargo_size;
+        (cost <= def.container_size_limit.unwrap_or(u16::MAX)).then_some(usize::from(cost))
+    }
+
     pub(crate) fn container_children(&self, host: SlotHandle) -> &[SlotHandle] {
         self.entities
             .container_children
@@ -254,7 +275,7 @@ impl Sim {
     pub(super) fn has_children(&self, host: SlotHandle) -> bool {
         !self.container_children(host).is_empty() || !self.attachment_children(host).is_empty()
     }
-    pub(super) fn remove_spatial_membership(&mut self, entity: SlotHandle) {
+    pub(crate) fn remove_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
         let i = entity.slot as usize;
         self.fog_sight(
@@ -269,7 +290,7 @@ impl Sim {
             spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some()),
         );
     }
-    pub(super) fn insert_spatial_membership(&mut self, entity: SlotHandle) {
+    pub(crate) fn insert_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
         let i = entity.slot as usize;
         self.fog_sight(

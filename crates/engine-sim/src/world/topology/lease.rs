@@ -190,6 +190,58 @@ impl Sim {
     ) -> Result<Option<CellLease>, ()> {
         let (position, surface) = location;
         if surface.0 == 0 {
+            // Only trusted initial placements can use an authored fixture anchor.
+            // The ordinary transaction still arbitrates every exclusive claim.
+            let center = position.cell_floor();
+            let def = &self.rules.templates()[template.0 as usize];
+            let fixture = placed
+                && !def.blueprint
+                && def.locomotor.is_none()
+                && (def.footprint.is_empty() || def.footprint.as_slice() == [(0, 0)]);
+            // A non-occupying map fixture can be anchored to the section even
+            // when its substrate is impassable. It stays outside deck eviction
+            // so the same handle receives later repair and damage events.
+            if fixture
+                && self.nonexclusive_template(template)
+                && let Some(map) = self.map.as_ref()
+                && let Some(mut substrate) = map.cell(center).filter(|t| t.blocked)
+                && self
+                    .surface_passability
+                    .linked(center)
+                    .any(|id| self.surface_passability.section(id).center() == center)
+            {
+                substrate.blocked = false;
+                return substrate
+                    .allows_surface(
+                        def.footprint_surfaces
+                            .unwrap_or(engine_schema::SurfaceMask::GROUND)
+                            .0,
+                    )
+                    .then_some(None)
+                    .ok_or(());
+            }
+            if fixture
+                && !self.nonexclusive_template(template)
+                && let Some(map) = self.map.as_ref().filter(|m| m.fixture_anchor(center))
+                && let Some(mut substrate) = map.cell(center)
+            {
+                substrate.blocked = false;
+                if !substrate.allows_surface(
+                    def.footprint_surfaces
+                        .unwrap_or(engine_schema::SurfaceMask::GROUND)
+                        .0,
+                ) {
+                    return Err(());
+                }
+                return transaction
+                    .claim(
+                        center,
+                        self.ground_access_for_template(template, house),
+                        preferred,
+                    )
+                    .map(Some)
+                    .ok_or(());
+            }
             return self.plan_spawn_lease(
                 transaction,
                 template,
@@ -253,8 +305,19 @@ impl Sim {
         }
         let def = &self.rules.templates()[template.0 as usize];
         if def.blueprint && !placed {
+            // The temporary anchor belongs to the producer. The finished
+            // footprint is checked against the requested site on placement.
             return movement::ground_spawn_cell_at_center(position).is_some()
-                && self.template_terrain_cell_allows(template, position.cell_floor(), true);
+                && self
+                    .map
+                    .as_ref()
+                    .and_then(|map| {
+                        map.surface_cell(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell: position.cell_floor(),
+                        })
+                    })
+                    .is_some_and(|t| !t.blocked);
         }
         let clearance_valid = def
             .locomotor

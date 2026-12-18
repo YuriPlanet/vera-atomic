@@ -1,0 +1,68 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+#[test]
+fn yr_visual_library_is_independent_of_unit_names_and_rule_encoding() {
+    let compiled = compile_ini(
+        "sample",
+        "[Locomotor:Flight]\nMode=Flight\nSpeed=14\n[Entity:Flight]\nLocomotor=Flight\n[Entity:Worker]\n[Entity:Guard]\n[Warhead:TerrorBombWH]\n[Warhead:DemobombWH]\n[Warhead:FlakGuyWH]\n[Warhead:Shock]\n[Warhead:ApocAP]\n[Warhead:SAMWH]\n[Warhead:GUARDWH]\n[Warhead:UltraAP]\n[Warhead:MirageWH]\n[Warhead:SAFlame]\n[Warhead:AP]\n[Warhead:ORCAAP]\n[Warhead:FlakWH]\n[Warhead:FlakTWH]\n[Warhead:Electric]\n[Warhead:Virus]\n[Warhead:PrismWarhead]\n",
+    )
+    .unwrap();
+    let original = compiled.rules.fingerprint();
+    let library = crate::visuals::VisualConfig::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("scenarios/skirmish-pack/yr-core/visuals.ini"),
+    )
+    .unwrap();
+    let host = r#"
+[Visual:Flight]
+@Preset=YRAircraft
+Image=beag.vxl
+HVA=beag.hva
+[Visual:Worker]
+@Preset=YRInfantry
+Image=engineer.shp
+Sequence=YREngineer
+[Visual:Guard]
+@Preset=YRInfantry
+Image=gi.shp
+Sequence=YRDeployed
+[Layer:Guard:Setup]
+@Preset=YRDeploy
+Image=gi.shp
+When.Replaces=Worker
+[Layer:Worker:Pack]
+@Preset=YRUndeploy
+Image=gi.shp
+When.Replaces=Guard
+"#;
+    let config = VisualConfig::compile(
+        "sample",
+        &format!("{PROFILE}{library}\n{host}"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let id = |n: &str| compiled.symbols.template(n).unwrap().0;
+    let flight = config.definition(id("Flight")).unwrap();
+    assert_eq!(flight.idle.facings, 32);
+    assert!(flight.shadow);
+    let seq = |n: &str| config.definition(id(n)).unwrap().infantry.as_ref().unwrap();
+    assert_eq!(
+        [5, 7, 8].map(|a| seq("Worker").layout(a).unwrap().start),
+        [212, 228, 164]
+    );
+    assert_eq!(seq("Guard").layout(29).unwrap().start, 315);
+    assert_eq!(config.layers(id("Guard"))[0].visual.idle.duration(), 15);
+    let reverse = config.layers(id("Worker"))[0]
+        .visual
+        .infantry
+        .as_ref()
+        .unwrap();
+    let ready = reverse.layout(0).unwrap();
+    assert_eq!(reverse.frame(ready, 0, 1), Some(287));
+    assert_eq!(reverse.frame(ready, 32768, 1), Some(279));
+    assert_eq!(compiled.rules.fingerprint(), original);
+}

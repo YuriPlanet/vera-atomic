@@ -50,6 +50,7 @@ pub struct SpriteFrame {
     sort_adjust: i32,
     pub(crate) facing_order: i8,
     vertical_depth: bool,
+    pub(crate) depth_only: bool,
     writes_depth: bool,
     /// Keep semantic palette colours independent of world and owner tint.
     pub(crate) unlit: bool,
@@ -87,6 +88,7 @@ impl SpriteFrame {
             sort_adjust: 0,
             facing_order: 0,
             vertical_depth: false,
+            depth_only: false,
             writes_depth: true,
             unlit: false,
             width,
@@ -182,6 +184,41 @@ impl SpriteFrame {
             && self.width <= MAX_SPRITE_FRAME_EXTENT
             && self.height <= MAX_SPRITE_FRAME_EXTENT
             && self.pixels.valid(self.width, self.height)
+    }
+
+    /// Return a copy whose rows at or below `visible_rows` are transparent.
+    /// Used by presentation-only sinking; source frames remain untouched.
+    #[cfg(feature = "window")]
+    pub(crate) fn clipped(&self, visible_rows: u32) -> Self {
+        let source = self.pixels.get();
+        let mut rgba = source.rgba.clone();
+        let mut depth = source.depth.clone();
+        let rows = (visible_rows as usize).min(self.height as usize);
+        let first = rows * self.width as usize;
+        for index in first..rgba.len() / 4 {
+            rgba[index * 4 + 3] = 0;
+            depth[index] = 0.0;
+        }
+        let mut out = self.clone();
+        out.pixels = Storage::Ready(Pixels::new(rgba, depth));
+        out.transparent = false;
+        out.depth_range = [0.0, 0.0];
+        for (&local, pixel) in out
+            .pixels
+            .get()
+            .depth
+            .iter()
+            .zip(out.pixels.get().rgba.as_chunks::<4>().0.iter())
+        {
+            if pixel[3] > 0 {
+                out.transparent |= pixel[3] < 255;
+                if local.is_finite() {
+                    out.depth_range[0] = out.depth_range[0].min(local);
+                    out.depth_range[1] = out.depth_range[1].max(local);
+                }
+            }
+        }
+        out
     }
 }
 

@@ -605,4 +605,12 @@ fn deck_corner_ignores_ground_blockers_but_respects_the_deck_lease() {
     }])
     .unwrap();
     assert!(loose_step(&sim, travel).step.is_none());
+    let other = sim.registry.get(sim.entities().last().unwrap()).unwrap();
+    sim.install_movement_order(
+        other,
+        vec![CellCoord { x: 5, y: 3 }],
+        false,
+        OrderKind::Move,
+    );
+    assert!(loose_step(&sim, travel).step.is_some());
 }

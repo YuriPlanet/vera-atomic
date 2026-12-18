@@ -76,6 +76,9 @@ try {
         throw 'VERA_ASSET_ROOT must name an existing absolute retail asset directory'
     }
     if ('ci' -in $tiers) { Invoke-WorkspaceTests }
+    if ('retail' -in $tiers -and 'ci' -notin $tiers) {
+        Invoke-Native cargo @('build', '--locked', '-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-yr')
+    }
     # One complete inventory, including ci-only runs. Never run a tier twice.
     $inventory = @(Get-IgnoredTests)
     foreach ($kind in 'gpu', 'retail') {

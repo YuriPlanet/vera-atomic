@@ -166,7 +166,7 @@ pub(crate) fn run(
     }
     if let Some(path) = paths.audio.as_deref() {
         use crate::presentation::audio::AudioConfig;
-        let text = crate::ini::read(path, AudioConfig::MAX_BYTES)?;
+        let text = crate::ini::read_bundle(path, AudioConfig::MAX_BYTES)?;
         let config = AudioConfig::compile(&path.to_string_lossy(), &text, session.host.symbols())?;
         for counter in [config.power_counter(), config.power_demand_counter()]
             .into_iter()
@@ -245,7 +245,7 @@ fn validate_presentation(
         .sidebar
         .as_ref()
         .map(|path| {
-            let text = crate::ini::read(path, 1024 * 1024)?;
+            let text = crate::ini::read_bundle(path, 1024 * 1024)?;
             Ok::<_, Box<dyn Error>>(Sidebar::new(SidebarConfig::compile_with_strings(
                 &path.to_string_lossy(),
                 &text,
@@ -256,7 +256,7 @@ fn validate_presentation(
         })
         .transpose()?;
     if let Some(path) = &paths.ui_layout {
-        let text = crate::ini::read(path, 1024 * 1024)?;
+        let text = crate::ini::read_bundle(path, 1024 * 1024)?;
         let canvas = crate::ui_canvas::CanvasConfig::compile(
             &path.to_string_lossy(),
             &text,

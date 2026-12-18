@@ -173,6 +173,83 @@ fn house_counter_condition_holds_and_resumes_the_same_frame() {
 }
 
 #[test]
+fn water_type_layer_swaps_on_water_and_restores_on_land() {
+    use crate::session::SessionHost;
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_sim::HouseSetup;
+    let rules = compile_ini("rules", "[Entity:B]\n").unwrap();
+    let ini = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Frames=3\n\
+[Layer:B:Body]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Frames=3\nWhen.WaterType=Land\n\
+[Layer:B:WaterHull]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nIdle.Frames=3\nWhen.WaterType=Water\n";
+    let config = VisualConfig::compile("visuals", ini, &rules.rules, &rules.symbols).unwrap();
+    let id = rules.symbols.template("B").unwrap().0;
+    let map = StaticMap::from_cells(vec![
+        (
+            CellCoord { x: 0, y: 0 },
+            TerrainCell {
+                ramp: 0,
+                land_type: 0,
+                height: 0,
+                blocked: false,
+                edges: 15,
+            },
+        ),
+        (
+            CellCoord { x: 1, y: 0 },
+            TerrainCell {
+                ramp: 0,
+                land_type: 3,
+                height: 0,
+                blocked: false,
+                edges: 15,
+            },
+        ),
+    ])
+    .unwrap();
+    let host = SessionHost::new(
+        map,
+        rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        vec![],
+    )
+    .unwrap();
+    let layers = config.layers(id);
+    assert_eq!(layers.len(), 2);
+    assert_eq!(layers[0].state.water_type, Some(-1));
+    assert_eq!(layers[1].state.water_type, Some(3));
+    let mut slots = Slots::default();
+    let land = entity(1, id, 0, 0);
+    let mut water = entity(2, id, 0, 0);
+    water.x = 1 << 32;
+    assert_eq!(
+        host.map()
+            .surface_cell(engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell: CellCoord { x: 1, y: 0 },
+            })
+            .unwrap()
+            .land_type,
+        3
+    );
+    let active = |slots: &mut Slots, entity: &engine_render_proto::Entity, now| {
+        slots
+            .select(config.layers(id), entity, Some(&host), now, None, None)
+            .poses
+            .iter()
+            .map(Option::is_some)
+            .collect::<Vec<_>>()
+    };
+    slots.begin();
+    assert_eq!(active(&mut slots, &land, 0), vec![true, false]);
+    assert_eq!(active(&mut slots, &water, 0), vec![false, true]);
+    slots.begin();
+    assert_eq!(active(&mut slots, &land, 2), vec![true, false]);
+}
+
+#[test]
 fn more_than_eight_slots_choose_priority_independently() {
     let c = compile_ini("rules", "[Entity:B]\n").unwrap();
     let mut text = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n".to_owned();

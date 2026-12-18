@@ -328,6 +328,7 @@ impl Unit {
 
     /// Teleport clears the active route and lease, retaining pause reasons.
     pub(super) fn clear_relocated_route(&mut self) {
+        self.guide = None;
         self.clear_arc_and_straight();
         self.set_reserved(None);
     }

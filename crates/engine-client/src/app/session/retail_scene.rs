@@ -121,9 +121,10 @@ impl RetailPlan {
                     .map
                     .cell(overlay.cell)
                     .ok_or_else(|| io::Error::other("selected crate lies outside the map"))?;
+                use crate::app::scenario::scene::retail::CrateSurface;
                 let is_water = terrain.land_type == 3;
-                if is_water
-                    != (mapping.surface == crate::app::scenario::scene::retail::CrateSurface::Water)
+                if mapping.surface != CrateSurface::Tile
+                    && is_water != (mapping.surface == CrateSurface::Water)
                 {
                     return Err(io::Error::other(format!(
                         "crate {name} surface does not match its cell"
@@ -357,6 +358,7 @@ impl RetailPlan {
                         ))
                     })?,
                 ),
+                RetailSpawnKind::Structure(256) if max.is_none() => None,
                 RetailSpawnKind::Structure(fraction) => {
                     if !(1..=256).contains(&fraction) {
                         return Err(io::Error::other("structure health must be 1..=256"));

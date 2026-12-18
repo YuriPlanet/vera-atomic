@@ -203,8 +203,10 @@ impl Smudges {
                 continue;
             }
             if smudge.image.is_none()
-                && let Some(resolved) =
+                && let Some(resolved) = {
+                    let (config, mut assets) = assets.at(config, x, y);
                     assets.resolve_smudge(config, smudge.template, smudge.depth)?
+                }
             {
                 let count = resolved.frame.width as usize * resolved.frame.height as usize;
                 let cost = count.saturating_mul(

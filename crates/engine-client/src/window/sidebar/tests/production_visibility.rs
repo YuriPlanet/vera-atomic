@@ -112,7 +112,7 @@ fn assert_tabs(host: &SessionHost, sidebar: &mut WindowSidebar, expected: [bool;
         window::hud::{CanvasState, FrameContext, draw_for_frame},
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/ui-layout.ini");
-    let input = std::fs::read_to_string(path).unwrap();
+    let input = crate::ini::read_bundle(&path, 1024 * 1024).unwrap();
     let config = CanvasConfig::compile("ui-layout.ini", &input, host.symbols()).unwrap();
     let mut state = CanvasState::new(config, CanvasAssets::default()).unwrap();
     let selection = BTreeSet::new();

@@ -16,7 +16,7 @@ impl VisualAssets {
         let mut total = 0;
         for (id, layers) in cfg.layers.iter().enumerate() {
             for (slot, layer) in layers.iter().enumerate() {
-                let Some(binding) = &self.material_by_layer[id][slot] else {
+                let Some(binding) = &self.bindings.material_by_layer[id][slot] else {
                     continue;
                 };
                 let name = &self.materials[binding.id as usize].image;

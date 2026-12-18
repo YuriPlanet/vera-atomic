@@ -10,23 +10,7 @@ impl VisualConfig {
     /// Read one immutable, bounded snapshot including relative [#include] files.
     /// The entry stays first to retain authored line numbers for local edits.
     pub fn read(path: impl AsRef<Path>) -> io::Result<String> {
-        let files = engine_schema::RuleSources::read(path.as_ref()).map_err(|errors| {
-            let first = &errors[0];
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                error(&first.source, &first.section, first.line, &first.message),
-            )
-        })?;
-        let mut parts: Vec<_> = files.layers().map(|l| l.text).collect();
-        parts.rotate_right(1);
-        let text = parts.join("\n");
-        if text.len() > MAX_CONFIG_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "visual INI exceeds size limit",
-            ));
-        }
-        Ok(text)
+        crate::ini::read_bundle(path.as_ref(), MAX_CONFIG_BYTES)
     }
 }
 

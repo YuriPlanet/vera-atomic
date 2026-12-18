@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 mod ini;
+mod maps;
 mod media;
 mod publish;
 mod rules;
@@ -25,7 +26,7 @@ use std::{
 use templates::Index;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP:&str="vera-yr build --input DIR --output DIR [--base DIR] [--format ini|vrules] [--strict] [--assets DIR]
+const HELP:&str="vera-yr map (--input FILE|DIR|- | --official) --assets DIR [--pack DIR] [--output DIR]\nvera-yr build --input DIR --output DIR [--base DIR] [--format ini|vrules] [--strict] [--assets DIR]
 vera-yr check --input DIR [--base DIR] [--format ini|vrules] [--strict] [--assets DIR]";
 struct Options {
     input: PathBuf,
@@ -49,6 +50,7 @@ fn run() -> Result<()> {
             );
             return Ok(());
         }
+        Some("map") => return maps::run(args.map(Into::into)),
         Some("check") => true,
         Some("build") => false,
         _ => return Err(HELP.into()),
@@ -197,7 +199,7 @@ fn compile(opts: &Options, report: &mut Report) -> Result<()> {
             fs::remove_dir(root.join("rules"))?
         }
     }
-    let text = |name: &str| fs::read_to_string(root.join(name));
+    let text = |name: &str| engine_client::ini::read_bundle(&root.join(name), 1024 * 1024);
     let sidebar = SidebarConfig::compile(
         "sidebar.ini",
         &text("sidebar.ini")?,

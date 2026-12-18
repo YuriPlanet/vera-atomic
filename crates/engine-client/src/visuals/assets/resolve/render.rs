@@ -36,8 +36,9 @@ impl VisualAssets {
                 let rgba = shp
                     .frame_to_rgba(key.frame as usize, palette)
                     .map_err(|e| error(&def.image, e.to_string()))?;
-                let offset_x = i32::from(frame.frame_x as i16) - def.anchor[0];
-                let offset_y = i32::from(frame.frame_y as i16) - def.anchor[1];
+                let anchor = def.shp_anchor(shp);
+                let offset_x = i32::from(frame.frame_x as i16) - anchor[0];
+                let offset_y = i32::from(frame.frame_y as i16) - anchor[1];
                 let width = usize::from(frame.frame_width);
                 let bottom = offset_y as f32 + f32::from(frame.frame_height) - 1.0;
                 let depth = rgba

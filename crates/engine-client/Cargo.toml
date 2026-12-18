@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = ["app", "window"]
-app = ["dep:engine-assets", "dep:engine-map", "dep:engine-net", "dep:engine-schema", "dep:engine-sim", "dep:ab_glyph", "dep:serde_json"]
+app = ["dep:engine-assets", "dep:engine-map", "dep:engine-net", "dep:engine-schema", "dep:engine-sim", "dep:ab_glyph", "dep:serde_json", "dep:serde", "dep:sha2"]
 window = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck", "dep:cpal", "dep:png"]
 
 [dependencies]
@@ -24,6 +24,8 @@ pollster = { version = "0.4", optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 cpal = { version = "0.17", optional = true }
 png = { version = "0.18", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+sha2 = { version = "0.10", optional = true }
 serde_json = { version = "1", optional = true }
 
 [[bin]]

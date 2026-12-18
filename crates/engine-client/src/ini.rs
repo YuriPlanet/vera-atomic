@@ -69,6 +69,28 @@ pub fn read(path: &Path, max_bytes: usize) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|error| diagnostic(&source, "", 0, error.to_string()).into())
 }
 
+/// Read an authored pack entry and its relative [#include] graph in declaration order.
+/// Keep the single-file reader for settings, protocol files and user overrides.
+pub fn read_bundle(path: &Path, max_bytes: usize) -> io::Result<String> {
+    let files = engine_schema::RuleSources::read(path).map_err(|errors| {
+        let first = &errors[0];
+        diagnostic(&first.source, &first.section, first.line, &first.message)
+    })?;
+    let mut text = String::new();
+    for layer in files.layers() {
+        if text.len() + layer.text.len() + usize::from(!text.is_empty()) > max_bytes {
+            return Err(
+                diagnostic(layer.name, "", 0, format!("INI exceeds {max_bytes} bytes")).into(),
+            );
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(layer.text);
+    }
+    Ok(text)
+}
+
 pub fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
     ini_text::lines(text.trim_start_matches('\u{feff}')).filter(|line| !line.content.is_empty())
 }

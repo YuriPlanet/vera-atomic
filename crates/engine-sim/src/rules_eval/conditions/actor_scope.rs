@@ -12,6 +12,7 @@ pub(crate) fn actor_inputs_available(
 ) -> bool {
     match condition {
         Condition::HasStatus(actor, _)
+        | Condition::LinkedSurface(actor, _)
         | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor)
         | Condition::HasTag { actor, .. }

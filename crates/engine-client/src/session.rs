@@ -75,6 +75,18 @@ impl SessionHost {
         )
         .map_err(|error| match error {
             SceneInitError::Rules(error) => describe_initialization(error, &compilation.symbols),
+            SceneInitError::Spawn { index, problem } if index < initial_scene.spawns.len() => {
+                let id = initial_scene.spawns[index].template.0;
+                let name = compilation
+                    .symbols
+                    .iter()
+                    .find(|s| s.kind == RuleKind::Entity && s.id == id)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or("unbound");
+                io::Error::other(format!(
+                    "scene initialization: Spawn {index}, template {name} ({id}): {problem:?}"
+                ))
+            }
             other => io::Error::other(format!("scene initialization: {other:?}")),
         })?;
         let terrain = TerrainPacket {

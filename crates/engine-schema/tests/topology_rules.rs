@@ -82,6 +82,12 @@ fn typed_topology_fields_and_effects_are_preserved() {
 #[test]
 fn topology_configuration_rejects_invalid_boundaries() {
     for field in [
+        "CargoSize=0",
+        "CargoSize=257",
+        "Container.SizeLimit=1",
+        "Container.Capacity=4\nContainer.SizeLimit=257",
+        "ExitSurfaces=Sky",
+        "Footprint.Adjacent=Sky",
         "Container.Capacity=0",
         "Container.Capacity=257",
         "Attachment.Offset=Offset3(65,0,0)",

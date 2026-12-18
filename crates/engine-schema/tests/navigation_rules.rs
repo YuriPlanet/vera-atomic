@@ -341,6 +341,7 @@ fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
         bytes.extend_from_slice(&surface.to_le_bytes());
     }
     bytes.push(0b0001_0001);
+    bytes.extend_from_slice(&0_u16.to_le_bytes()); // TransitTicks
     bytes.extend_from_slice(&[0, 0, 1, 0]); // default fog configuration
     assert_eq!(rules.simulation_fingerprint(), hash(&bytes));
     assert_eq!(rules.to_bytes(), bytes);

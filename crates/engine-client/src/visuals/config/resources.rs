@@ -116,8 +116,19 @@ pub(super) fn compile(
         voxel_lighting: Default::default(),
         voxel_pose: None,
         anchor,
+        center_anchor: false,
         depth_mode,
-        writes_depth: depth_mode != ShpDepthMode::Ground,
+        depth_only: false,
+        writes_depth: match fields
+            .remove("WriteDepth")
+            .as_ref()
+            .map(|(_, v)| v.as_str())
+        {
+            Some("yes") => true,
+            Some("no") => false,
+            None => depth_mode != ShpDepthMode::Ground,
+            _ => return Err(error(source, section, line, "WriteDepth must be yes or no")),
+        },
         air_bands: None,
         slope_depth_bias: 0,
         cliff_depth_bias: 0,
@@ -165,6 +176,8 @@ pub(super) fn compile(
         particle: None,
         smudge: None,
         hide_pending_blueprint: false,
+        sink_frames: 0,
+        wake: None,
     })
 }
 

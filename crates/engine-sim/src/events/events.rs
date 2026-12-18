@@ -184,6 +184,9 @@ impl Sim {
                 _ => false,
             },
             Condition::Ref(id) => conditions::evaluate(self, event, id),
+            Condition::LinkedSurface(actor, enabled) => {
+                matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id)) if self.position_slot(id).is_some_and(|pos| self.surface_passability.linked(pos.cell_floor()).any(|id| self.surface_passability.span_enabled(id)==enabled)))
+            }
             Condition::NavigationIdle(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.navigation_idle(id))
             }

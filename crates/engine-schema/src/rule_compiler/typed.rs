@@ -304,6 +304,7 @@ pub enum ConditionOp {
     Ref(ConditionId),
     Always,
     EntityAlive(ActorSelector),
+    LinkedSurface(ActorSelector, bool),
     NavigationIdle(ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
     SameAlliance(ActorSelector, ActorSelector),
@@ -398,6 +399,7 @@ pub enum EffectOp {
     ApplyTileEffect(CellSelector, TileEffectId),
     AddTileResource(CellSelector, TileResourceId, i64),
     /// Atomically enable or disable an authored surface span.
+    SetLinkedSurface(ActorSelector, bool, OccupiedSurfacePolicy),
     SetSurfaceSpan(SurfaceSpanId, bool, OccupiedSurfacePolicy),
     DestroyEntity(ActorSelector),
     PreventDeath,
@@ -613,6 +615,8 @@ pub enum CornerArc {
     #[default]
     None,
     CellArc,
+    /// Q32.32 earliest release after an explicit replacement order.
+    Cut(i64),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

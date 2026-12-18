@@ -249,11 +249,13 @@ fn directed_link_is_surface_specific_and_never_invented_in_reverse() {
                     from: node(0, 7, 0),
                     to: node(7, 7, 0),
                     entry_mask: u8::MAX,
+                    transit_ticks: 0,
                 },
                 SurfaceLink {
                     from: node(7, 16, 0),
                     to: node(0, 16, 0),
                     entry_mask: u8::MAX,
+                    transit_ticks: 0,
                 },
             ],
         )

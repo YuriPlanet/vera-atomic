@@ -77,6 +77,7 @@ fn directed_links_are_conservative_and_budget_exhaustion_is_unknown() {
         from: node(0, 0),
         to: node(1, 31),
         entry_mask: 1,
+        transit_ticks: 0,
     }]);
     let profile = SearchProfile {
         surfaces: 1,
@@ -202,4 +203,69 @@ fn loose_corner_can_connect_diagonal_surface_cells() {
         cache.reachable(&map, (a, b), &profile, |_| true, &mut 10_000, &mut 0),
         Ok(false)
     );
+}
+
+#[test]
+fn coarse_refinement_honors_link_direction_and_resets_after_tiny_budget() {
+    use super::super::hierarchy::{Hierarchy, ZoneStats};
+    let ground = node(0, 0);
+    let deck = node(1, 31);
+    let map = map(vec![SurfaceLink {
+        from: ground,
+        to: deck,
+        entry_mask: 255,
+        transit_ticks: 0,
+    }]);
+    let profile = SearchProfile {
+        surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Strict,
+        speed_by_land: &[1; 9],
+        nav_clearance: 1,
+    };
+    let mut cache = Hierarchy::default();
+    let mut stats = ZoneStats::default();
+    assert!(
+        cache
+            .plan(
+                &map,
+                ground,
+                deck,
+                &profile,
+                false,
+                |_| true,
+                &mut 1,
+                &mut stats
+            )
+            .is_none()
+    );
+    assert_eq!(stats.exhausted, 1);
+    let route = cache
+        .plan(
+            &map,
+            ground,
+            deck,
+            &profile,
+            false,
+            |_| true,
+            &mut 100000,
+            &mut stats,
+        )
+        .unwrap();
+    assert_eq!(route.len(), 1);
+    assert_eq!(route[0].to, deck);
+    assert!(
+        cache
+            .plan(
+                &map,
+                deck,
+                ground,
+                &profile,
+                false,
+                |_| true,
+                &mut 100000,
+                &mut stats
+            )
+            .is_none()
+    );
+    assert_eq!(stats.uncertain, 1);
 }

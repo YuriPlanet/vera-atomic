@@ -9,6 +9,7 @@ mod flat;
 mod smooth;
 mod surface;
 mod zones;
+pub(crate) use zones::hierarchy;
 
 use core::Visit;
 pub(crate) use smooth::{SMOOTH_LIMIT, smooth_path};

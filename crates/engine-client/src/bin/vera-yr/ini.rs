@@ -74,13 +74,9 @@ fn read(path: &Path) -> Result<String> {
 impl Doc {
     pub fn load(root: &Path, entry: &str) -> Result<Self> {
         let mut doc = Self::default();
-        if matches!(entry, "rules.ini" | "visuals.ini") {
-            let graph = RuleSources::read(&root.join(entry)).map_err(|e| format!("{e:?}"))?;
-            doc.files = graph.layers().map(|l| l.name.to_string()).collect();
-            *doc.files.first_mut().ok_or("empty graph")? = entry.into();
-        } else {
-            doc.files.push(entry.into())
-        }
+        let graph = RuleSources::read(&root.join(entry)).map_err(|e| format!("{e:?}"))?;
+        doc.files = graph.layers().map(|l| l.name.to_string()).collect();
+        *doc.files.first_mut().ok_or("empty graph")? = entry.into();
         for file in &doc.files {
             if !Path::new(file)
                 .components()

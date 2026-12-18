@@ -6,6 +6,7 @@
 use super::{NEIGHBORS, SearchFailure, SearchProfile};
 use engine_map::{CellBounds, CellCoord, StaticMap};
 mod chunks;
+pub(crate) mod hierarchy;
 mod labels;
 mod surface_chunks;
 pub(crate) use chunks::{ChunkCorridor, ComponentResult, ZoneQueryError, ZoneRequest};
@@ -36,6 +37,7 @@ pub(crate) struct ZoneCache {
     queue: Vec<u32>,
     chunks: chunks::ChunkCache,
     surface_chunks: surface_chunks::SurfaceChunkCache,
+    pub(crate) hierarchy: hierarchy::Hierarchy,
 }
 
 fn coord(bounds: CellBounds, index: usize) -> CellCoord {
@@ -162,6 +164,7 @@ fn build(
 impl ZoneCache {
     pub(crate) fn mark_surface_change(&mut self, node: engine_map::SurfaceNode) {
         self.surface_chunks.mark_dirty(node);
+        self.hierarchy.invalidate(node);
     }
 
     pub(crate) fn surface_reachable(
@@ -200,6 +203,10 @@ impl ZoneCache {
 
     pub(crate) fn mark_structural_change(&mut self, cell: CellCoord) {
         self.chunks.mark_dirty(cell);
+        self.hierarchy.invalidate(engine_map::SurfaceNode {
+            cell,
+            surface: engine_map::SurfaceId(0),
+        });
     }
     pub(crate) fn expire_structural_query(&mut self, frame: u64) {
         self.chunks.expire(frame);

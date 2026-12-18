@@ -48,7 +48,6 @@ pub(crate) enum Trigger {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Binding {
     pub trigger: Trigger,
-    pub subject: u32,
     pub warhead: Option<u32>,
     pub hit: hit::HitPattern,
     pub replaces_body: bool,
@@ -66,6 +65,7 @@ pub(crate) struct Animations {
     pub fragments: super::fragments::Catalog,
     pub clips: Vec<Clip>,
     pub bindings: Vec<Binding>,
+    pub by_damage_warhead: BTreeMap<u32, Vec<usize>>,
     pub by_key: BTreeMap<(Trigger, u32), Vec<usize>>,
 }
 
@@ -212,7 +212,9 @@ pub(super) fn compile(
             (
                 section.line,
                 if mode == Mode::Flat {
-                    "Flat"
+                    // A decal follows the receiver's screen-row gradient.
+                    // A constant Z plane cuts through the terrain at its anchor.
+                    "Ground"
                 } else {
                     "Vertical"
                 }
@@ -232,6 +234,17 @@ pub(super) fn compile(
             &section.name,
             visual.idle.frames,
         )?;
+        let (remap, style) =
+            super::palette::compile(&mut section.fields, source, &section.name, false)?;
+        if remap != super::Remap::None {
+            return Err(error(
+                source,
+                &section.name,
+                section.line,
+                "independent clips have no house for Remap",
+            ));
+        }
+        visual.palette_style = style;
         visual.y_sort = y_sort;
         // Transient clips test against scenery but never become opaque scenery.
         // Equal-position impact art then follows its victim in painter order.
@@ -356,18 +369,24 @@ pub(super) fn compile(
         } else {
             RuleKind::Entity
         };
-        let subject = symbols
-            .iter()
-            .find(|s| s.kind == kind && s.name == subject)
-            .map(|s| s.id)
-            .ok_or_else(|| {
-                error(
-                    source,
-                    &section.name,
-                    section.line,
-                    "unknown animation subject",
-                )
-            })?;
+        let subject = if subject == "*" && trigger == Trigger::DamageApplied {
+            None
+        } else {
+            Some(
+                symbols
+                    .iter()
+                    .find(|s| s.kind == kind && s.name == subject)
+                    .ok_or_else(|| {
+                        error(
+                            source,
+                            &section.name,
+                            section.line,
+                            "unknown animation subject",
+                        )
+                    })?
+                    .id,
+            )
+        };
         let warhead = section
             .fields
             .remove("Warhead")
@@ -480,7 +499,14 @@ pub(super) fn compile(
             .unwrap_or("no")
         {
             "yes" if matches!(trigger, Trigger::EntityDestroyed | Trigger::DamageApplied) => rules
-                .templates()[subject as usize]
+                .templates()[subject.ok_or_else(|| {
+                error(
+                    source,
+                    &section.name,
+                    section.line,
+                    "Footprint requires a named entity",
+                )
+            })? as usize]
                 .footprint
                 .iter()
                 .map(|p| (p.0, p.1))
@@ -549,14 +575,23 @@ pub(super) fn compile(
         };
         let hit = hit::HitPattern::read(trigger, &mut section, source)?;
         unknown(source, &section)?;
-        result
-            .by_key
-            .entry((trigger, subject))
-            .or_default()
-            .push(result.bindings.len());
+        let ids = match subject {
+            Some(id) => result.by_key.entry((trigger, id)).or_default(),
+            None => {
+                let id = warhead.ok_or_else(|| {
+                    error(
+                        source,
+                        &section.name,
+                        section.line,
+                        "Subject=* requires Warhead",
+                    )
+                })?;
+                result.by_damage_warhead.entry(id).or_default()
+            }
+        };
+        ids.push(result.bindings.len());
         result.bindings.push(Binding {
             trigger,
-            subject,
             warhead,
             hit,
             replaces_body,

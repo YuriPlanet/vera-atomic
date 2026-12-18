@@ -7,24 +7,28 @@
 ## 视觉预设
 
 - `[Visual:单位名称]` 指定主体。`[Layer:单位名称:部件名]` 定义炮塔、地基、天线等附加图像。`[Sequence:名称]` 指定各动作使用的帧。
-- 使用 YR-Core 时，在视觉入口中包含 `yr-core/visuals.ini`。若使用 `--visuals` 指定其他入口，路径仍相对于该入口。入口及所含文件合计不能超过 1 MiB。
+- 视觉、音频、生产侧栏和界面布局均支持相对路径 `[#include]` 清单。目录与修改流程见[遭遇战包说明](../../crates/engine-client/scenarios/skirmish-pack/README.md)。
+- 伤害动画可用 `Trigger=DamageApplied`、`Subject=*` 和指定的 `Warhead` 匹配任意可见受害者。该写法按每个受害者触发，不能同时使用占地连爆。多个匹配的状态徽章会同时绘制，作者应为它们留出独立偏移。
+- 使用 YR-Core 时，在视觉入口中包含 `yr-core/visuals.ini`。若使用 `--visuals` 指定其他入口，路径仍相对于该入口。入口及所含文件合计不能超过 1 MiB。实战包的海军视觉在 `visuals/naval/fleet.ini`，共享水面航迹 `ArtWAKE1` 定义在 `visuals/effects/weapons.ini`。
 
 **在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
 
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
 ```ini
 [#include]
-Visuals=yr-core/visuals.ini  ; 相对于当前文件的视觉库路径
+yr_core_visuals=yr-core/visuals.ini
+yr_core_fragments=yr-core/fragments.ini
 ```
 
 - `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer`、`Sequence`、`HealthBar`、`Pips`、`Cursor`、`Emitter`、`BeamVisual`、`Animation` 或 `VisualEffects`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
 - 视觉预设不使用参数括号。导出 `.vrules` 时，请另外分发 [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 及其入口文件。
-- SHP 与 VPL 共用 160 MiB 解码预算。单个文件、帧数和图像尺寸仍有各自的限制。
+- SHP 与 VPL 共用 160 MiB 解码预算。跨战区同内容的 SHP 逐字节核对后共享解码结果，调色板和绘制参数分别解析。单个文件、帧数和图像尺寸仍有各自的限制。
 
 | 需要的外观 | 预设 | 需要自行指定的内容 |
 | --- | --- | --- |
 | 步兵 | `YRInfantry` | SHP、锚点。默认使用 `YRStandard` 动作 |
 | 载具 | `YRVehicle` | VXL、HVA 和独立部件 |
+| 水面舰船 | `YRHull` | VXL、HVA。默认 `Wake=ArtWAKE1` 每 8 帧；视觉入口须定义 `ArtWAKE1`，可覆盖 `Wake.Behind` 与 `Wake.Interval`。沉没裁剪由具体 `Visual` 的 `SinkFrames` 开启（`DEST` 为 18），未开启的不裁剪。 |
 | 战机 | `YRAircraft` | VXL、HVA 和专属绑定。预设只负责显示 |
 | 建筑 | `YRBuilding` | 主体图像和锚点 |
 | 建筑动画 | `YRBuildingLayer` | 活动图像、帧数、播放条件和阴影 |
@@ -38,9 +42,9 @@ Visuals=yr-core/visuals.ini  ; 相对于当前文件的视觉库路径
 - 对标准步兵，`YRWalk` 中的行走动作从第 8 帧开始，每个方向占 6 帧，每帧显示 3 个逻辑帧。一个方向的完整步行周期为 18 个逻辑帧。
 - 要单独更改某个动作，用 `Sequence` 指向新的动作表，在该表中覆盖相应的键。下例中的工程师与标准步兵共用行走帧，另外设置卧倒、起身和卧姿开火的起帧。
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 中** · 原稿节选
+**在 [yr-core/visuals/units.ini](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/units.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/units.ini -->
 ```ini
 [Sequence:YREngineer]
 @Preset=YRWalk              ; 序列预设
@@ -52,9 +56,9 @@ Action.Up.Start=228         ; 起身，零基起帧
 Action.FireProne.Start=164  ; 卧姿开火，零基起帧
 ```
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
+**在 [visuals/units/infantry.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/infantry.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals/units/infantry.ini -->
 ```ini
 [Visual:ENGINEER]
 ProneTag=Prone
@@ -71,9 +75,9 @@ DeathWarhead.HE=InfDeathDie2  ; 对应弹头使用的死亡序列
 - `IdleInterval` 需要 `Idle1`，可另加 `Idle2`。主视觉 `ProneTag` 绑定公开的姿态标签，要求序列具备 `Prone`、`Down`、`Crawl`、`Up` 和 `FireProne`，不能与 `ActionTag.*` 同用。再次看见已卧倒的对象直接显示当前姿态。
 - `YRDeployed` 指定部署完成后的动作。展开和收起的过渡动画使用 `When.Replaces` 匹配变形前的模板。替换层可只声明 Action.Deploy 或 Action.Undeploy，按变形时钟播放一次。部署态用 Action.Deployed 待机、Action.DeployedFire 射击。静止射手按开火事件的实际目标方向显示，保持到移动、重新开火或离开视野。
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
+**在 [visuals/units/infantry.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/infantry.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals/units/infantry.ini -->
 ```ini
 [Layer:GI_Deployed:Transition]
 @Preset=YRDeploy
@@ -96,9 +100,9 @@ When.Replaces=GI_Deployed  ; 变形前的单位名称
 - `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。 `FireOrigin` 在转动前平移世界坐标原点，`FirePixelOffset.<技能名>` 把屏幕像素偏移投回世界平面，`FireFacing.<技能名>=Aim` 使用已观察的瞄准方向。用 `ChargeAction` 指定已挂载的蓄能技能，使步兵先表演开火序列的前段，提交后续播。充能时间必须小于片段长度。
 - 下例中 HTK 的炮塔向车尾偏移 13 个模型单位。调整美术时，请分别核对转轴和图层所用的单位。
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
+**在 [visuals/units/vehicles.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini -->
 ```ini
 [Visual:HTK]
 @Preset=YRVehicle
@@ -109,9 +113,9 @@ FireFLH.HTKPrimary=65,0,220
 FireFLH.HTKSecondary=65,0,220
 ```
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
+**在 [visuals/units/vehicles.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini -->
 ```ini
 [Layer:HTK:Turret]
 Kind=VXL
@@ -137,9 +141,9 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 - 若要在受损时切换动画，请使用 `When.HealthAbove` 和 `When.HealthAtMost`。下例中苏军雷达在生命值高于 50% 时使用第 0–44 帧，降至 50% 或以下时使用第 46–90 帧。`YRPoweredActivity` 统一启用拾取及影帧，并在 `PowerSupply` 低于 `PowerDemand` 时暂停。
 - `Shadow=yes` 必须在需要阴影的图层上启用。主体和活动层分别读取各自的影帧。
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
+**在 [visuals/structures/radar.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/radar.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/radar.ini -->
 ```ini
 [Layer:NARADR:Activity]
 @Preset=YRPoweredActivity
@@ -170,13 +174,13 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。切换速度档时，图层和独立动画从当前画面和帧内进度继续播放。已落地的碎片也沿用落地片段的进度。
 - `When.Charging=能力名` 配合 `Playback=Once` 与固定帧间隔，读取可见对象的直接技能工作量。只接受正 `ChargeTime`、无队列的技能，暂停、切换受损片段和重新入镜沿用实际进度。开始、完成蓄能、打断三个表现事件分别为 `ChargeStarted`、`ChargeReady`、`ChargeInterrupted`，只公开来源及可见位置。实际发射仍看 `WeaponFired`。声音用 `[Cue:Charge:能力名]` 绑定一次起播，打断时不产生发射音。实战配置见 [YRPowerUp](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)，[联动回归](../../crates/engine-client/src/window/visuals/building_event_tests/charge.rs)覆盖切换和中断。
 - `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已经完成倒车的矿车。
-- 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格，车头朝外。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
+- 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格。朝向取自仿真。配合 [RouteCycle](05-abilities-and-econ.md) 的 `ReverseApproach=Offset(-1,0)`，车头先朝外对正。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
 - 矿车图层用 `When.Servicing=yes` 配合 `Role=ReplaceBody` 显示卸矿车型。只在普通行驶时保留的图层可写 `When.Servicing=no`。给 `RouteCycle.UnloadTicks` 留出倒车和卸货两段时间，避免动画中断。
 
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
-- `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、健康百分比和所属阵营的计数器比较。
+- `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、`When.WaterType`（`Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving` 或 `Land` 表示任意非水面）、健康百分比和所属阵营的计数器比较；水陆换图可分别声明 `Water` 与 `Land` 两层，离水自动恢复。
 - `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，用 `ReverseOnAbility` 表达销毁后变卖逆播。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
-- `Playback=OnceThenHide` 选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主。一次事件令符合触发条件的各血量片段同时起算。可见片段随血量切换并延续原有进度。生产者可在同一个 `Slot` 用更高 `Priority` 临时替代闲置层，新落位会重新起播。替换主体时暂隐其他附层。见[遭遇战绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)。
+- `Playback=OnceThenHide` 选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主，`When.Event=UnitProduced` 匹配实际交付单位的工厂。一次事件令符合触发条件的各血量片段同时起算。可见片段随血量切换并延续原有进度。生产者可在同一个 `Slot` 用更高 `Priority` 临时替代闲置层，新落位会重新起播。替换主体时暂隐其他附层。见[遭遇战绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)。
 - **沙盒手测**。在 `yr-sandbox` 选中建造车并按 `D` 部署，再在沙盒侧栏点击 `Toggle Low Power`。建造场上方应显示小标记，再点一次应消失。示例读取所属阵营的供需计数器。屋顶门、地面门、地基帧同步和替换动画另用合成素材验收。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 ### 可用的视觉设置
@@ -195,6 +199,10 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `ZShapePointMove` | `Building` 主体的 `BUILDNGZ.SHA` 采样偏移，按像素填写 X、Y，各轴范围 −8192 至 8192，默认 `0,0`。只影响遮挡和拾取，不移动图像。建筑深度图层沿用主体值，只有 `Role=ReplaceBody` 可单独覆写。受损主体默认继承，`YRBuildUp` 和 `YRDeployStructure` 用 `0,0` 复位，逆播沿用同一图层。 |
 | `Pickable`、`PickThrough` | 主体默认 `Pickable=yes`、`PickThrough=no`。 |
 | `PendingBlueprint` | 默认 `Show`。`Hide` 隐藏待放实体，放置时在光标处显示 50% 透明、不可选中的预览。黑幕不会盖黑预览，非法位置显示红色。 |
+| `SinkFrames` | 仅主 Visual。大于 0 时实体在水面销毁后在客户端按代际记录首帧水线，在指定帧数内下移船体并裁掉水线以下像素；不进入仿真状态。 |
+| `Wake` | 仅主 Visual。引用 `[Animation:名称]`，在水面连续移动时按逻辑帧生成航迹。可用 `PaletteRamp.*`、`Unlit` 调整独立动画，不能使用阵营重映射。 |
+| `Wake.Interval` / `Wake.Entry` | 生成间隔（逻辑帧）和可选入水动画名，均依赖 `Wake`。按连续可见的同一代实体判断入水，重绘不重复触发。 |
+| `Wake.Behind` | 沿实际运动的反方向偏移 0–2048 leptons，默认 0。仅影响移动航迹，偏移点离开水面时不发射。 |
 | `[Layer:模板:部件]` | `Facing` 取 `Body` 或 `Turret`，`Order` 取 `Behind` 或 `Above`。可单独指定 `Pickable` 和 `Blueprint=Show` 或 `Hide`，后者默认隐藏。 |
 | `DepthOffset` | 相对于主体 `DepthBias` 的偏移，范围为 −256 至 256。同一层不能同时设置 `DepthBias`。 |
 | `Recoil.Distance`、`Recoil.Ticks` | 范围均为 1 至 256，默认分别为 24 和 3。 |
@@ -228,7 +236,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 独立 SHP 动画与持续发射器
 
-- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和每图驻留帧数。固定节拍用 `TicksPerFrame`，按游戏速度换算用 `TicksByRate`，两者互斥。后者依次对应 10、12、15、20、30、60 TPS，须填六个 1 至 600 的整数。省略两项时每图 1 帧。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityAt` 最多列出 16 个 `片段内图像索引:不透明度`，用逗号分隔。索引从 1 起严格递增，每段切换为指定的 0 至 100% 绝对值。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
+- `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和每图驻留帧数。固定节拍用 `TicksPerFrame`，按游戏速度换算用 `TicksByRate`，两者互斥。后者依次对应 10、12、15、20、30、60 TPS，须填六个 1 至 600 的整数。省略两项时每图 1 帧。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`OpacityAt` 最多列出 16 个 `片段内图像索引:不透明度`，用逗号分隔。索引从 1 起严格递增，每段切换为指定的 0 至 100% 绝对值。`Mode=Flat` 沿地表逐屏幕行计算深度，适合水花等地面动画，保留地形和实体遮挡，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
 - `[AnimationBinding:名称]` 用 `Trigger`、`Subject` 和 `AnimList` 把片段绑定至已提交的表现提示。`WeaponFired` 使用 Ability 名，可设置 `Follow=yes` 跟随开火者。`Selection=Facing` 要求八个从屏幕正北顺时针排列的片段，按当次瞄准方向选择，并用同一方向旋转未提供实际发射点的火光偏移；`ProjectileArrived` 使用弹体模板，`DamageApplied`、`EntityDestroyed`、`Attached` 使用实体模板。`Attached` 始终跟随所属实体。仅 `EntityDestroyed` 提供可选 `Warhead` 过滤。摧毁时可用 `Footprint=yes` 与 `DelayStep` 按建筑占格延时播放。
 - 客户端会合并同帧中完整句柄、位置与顺序均匹配的内置命中闪光。偏离目标锚点的碰撞、没有目标的溅射和关联含糊的多次命中会各自保留表现提示。自定义 SHP 和粒子、音效、光照沿用独立绑定。把沙盒初始重型坦克移到敌军的开火距离内，可以看到原生 `ProjectileArrived` 绑定的 SHP 爆炸。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `[Emitter:模板:名称]` 配置持续的 `Mode=Point` 或 `Mode=Aim` 发射。用 `Tag` 或 `HealthBelow` 控制开启，用 `Period`、`Count`、`Lifetime` 定义出生节奏和寿命。`Period` 和 `Lifetime` 的单位是逻辑帧，`Offset` 的单位是 leptons，`Velocity` 的单位是每帧 leptons。`OffsetFacing` 决定起点的参考方向，瞄准模式可用 `Speed` 和 `Along` 控制沿目标线的速度及千分比发射区间。目标离场后停止对应持续发射，已出现的粒子按各自寿命消失。
@@ -304,7 +312,9 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 地图覆盖物
 
-`[MapOverlayVisual:名称]` 将已有地图覆盖物的名称绑定到表现资产：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode`、`DepthBias` 沿用资源素材定义。静态覆盖物以地图数据字节选择零基帧，超出声明范围的帧不绘制。已由资源账本或实体负责的记录不重复绘制。无绑定或可选素材缺失时不绘制该覆盖物。表现不会修改占格或实体状态。[遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
+[地图实体画面](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/ecology.ini)可用 `CenterAnchor=yes` 将 SHP 的 `Anchor` 设为相对画布中心的偏移，适合不同战区画布尺寸不同的树木。正 Y 使图像向上移动。主体和配对阴影使用相同基点。`Remap=Viewer` 按当前观察方选用队色，无观察方颜色时保留原色。`Remap=House` 按实体所有者选色。两者都保留色板 16–31，不能再用 `PaletteRamp` 覆写。预置墙与建造墙采用相同的 `Connectivity.Group`，按北、东、南、西分配 1、2、4、8 四个位，每个损伤段占 16 帧。
+
+`[MapOverlayVisual:名称]` 将已有地图覆盖物的名称绑定到表现资产：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode`、`DepthBias` 沿用资源素材定义。`Shadow=yes` 同时提交对应影帧。`DepthOnly=yes` 仅按有效像素写深度和遮挡拾取，保留地形原色。洞顶可通过 `ImageDiscovery=Extension` 按战区寻找素材。静态覆盖物以地图数据字节选择零基帧，超出声明范围的帧不绘制。已由资源账本或实体负责的记录不重复绘制。无绑定或可选素材缺失时不绘制该覆盖物。表现不会修改占格或实体状态。[遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 
 ### 地图光照与对象阴影
 
@@ -327,9 +337,9 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 规则 INI 的 `[FogOfWar]` 控制启用、视野地形模式、盟友共享和房主雷达权限。`visuals.ini` 的同名节负责画面。启用迷雾后，视线内的地格呈正常亮度，探索过的雾格保持地形轮廓，未探索地格使用黑幕色。`Mode=ShroudOnly` 的战术地图保留已探索地格的亮度。更换表现样式时，规则始终按观察方格网判断敌方实时视野。 [视野与雷达规则](02-entities-and-world.md#战争迷雾和雷达条件)
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
+**在 [visuals/world/environment.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/environment.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals/world/environment.ini -->
 ```ini
 [FogOfWar]
 ShroudImage=shroud.shp  ; 未探索区域的边缘图像
@@ -384,9 +394,9 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
 
 两个预设包的 `visuals.ini` 都包含光标和集结线。完整可编译示例见 [skirmish-pack](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)，其中还接入了军衔和矿车载荷。所有样式都由客户端读取。
 
-**在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
+**在 [visuals/hud/cursors.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/cursors.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/cursors.ini -->
 ```ini
 [Cursor:Move]
 Start=31               ; 零基起帧
@@ -420,7 +430,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `MessageLines`、`MessageDurationMs` | 左上角保留 1–14 行，默认 6 行。每条保留 1–60000 毫秒，默认 8640 毫秒。超量淘汰最早消息，每行最多 111 个字符，按战术视口裁切。 |
 | `Message.Ready`、`Message.Placed`、`Message.Lost`、`Message.Rejected` | 分别配置本方出厂、落位、损失的文字前缀和下令被拒时的完整提示。省略的事件不提示。前三项还要求能解析实体名称并在相应观察帧可见。静音时仍显示。 |
 
-**载客与弹药**。`[Pips:模板]` 通过 `PassengerFrame` 选择载客显示，按需用 `PassengerFrame.乘客模板` 覆写帧号。槽数取 `Container.Capacity`（1–64），每名乘员占一格，按容器顺序排布，附着物不计入。此模式不再填写 `Slots`、`Counter` 或 `FullFrames`。可见性与计数器 Pip 共用。可直接查看[含入舱操作的 INI 回归](../../crates/engine-client/src/window/visuals/tactical_tests/feedback.rs)。
+**载客与弹药**。`[Pips:模板]` 通过 `PassengerFrame` 选择载客显示，按需用 `PassengerFrame.乘客模板` 覆写帧号。槽数取 `Container.Capacity`（1–64），按实际占用容量填格，按容器顺序排布，附着物不计入。此模式不再填写 `Slots`、`Counter` 或 `FullFrames`。可见性与计数器 Pip 共用。可直接查看[含入舱操作的 INI 回归](../../crates/engine-client/src/window/visuals/tactical_tests/feedback.rs)。
 
 单发弹药采用计数器模式。遭遇战包的 `ORCA` 与 `BEAG` 配置 `Counter=Payload`、`Slots=1`、`FullFrames=13` 和 `EmptyFrame=None`，补弹后恢复显示。矿车继续用采集路线的两种货物计数器。
 

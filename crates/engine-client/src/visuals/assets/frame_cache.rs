@@ -121,6 +121,7 @@ mod tests {
     #[test]
     fn frame_and_shadow_share_lru_and_byte_budget() {
         let frame = CacheKey::Frame(FrameKey {
+            depth_only: false,
             writes_depth: true,
             material: 0,
             frame: 0,

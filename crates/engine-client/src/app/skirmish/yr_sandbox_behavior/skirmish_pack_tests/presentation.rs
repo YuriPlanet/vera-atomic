@@ -16,7 +16,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
     let symbols = &compiled.symbols;
     let audio = AudioConfig::compile(
         "audio.ini",
-        &fs::read_to_string(path.join("audio.ini")).unwrap(),
+        &crate::ini::read_bundle(&path.join("audio.ini"), 1024 * 1024).unwrap(),
         symbols,
     )
     .unwrap();

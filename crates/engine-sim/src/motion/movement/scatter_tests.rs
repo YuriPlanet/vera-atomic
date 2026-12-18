@@ -91,6 +91,14 @@ fn contact_scene(effect: &str, enabled: bool) -> (Sim, Vec<SlotHandle>) {
     contact_on_surface(effect, enabled, 0)
 }
 fn contact_on_surface(effect: &str, enabled: bool, surface_id: u16) -> (Sim, Vec<SlotHandle>) {
+    contact_layers(effect, enabled, surface_id, surface_id)
+}
+fn contact_layers(
+    effect: &str,
+    enabled: bool,
+    surface_id: u16,
+    target_layer: u16,
+) -> (Sim, Vec<SlotHandle>) {
     let ini = format!(
         "[Pathfinding]\nPreScatterOnContact={enabled}\n\
          PassageRules=Rule(Mover,Victim,Enemy,Any,Prospective(1))\n\
@@ -98,7 +106,7 @@ fn contact_on_surface(effect: &str, enabled: bool, surface_id: u16) -> (Sim, Vec
          [Locomotor:Drive]\nMode=Ground\nSpeed=16\n\
          [Entity:Mover]\nLocomotor=Drive\nEvents=Touch\nCounters=Hits\n\
          [Entity:Victim]\nLocomotor=Drive\nVitality.MaxHP=100\n\
-         [Event:Touch]\nEvent=OnContact\nEffect={effect}\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=3,2\nHeight=2\nLandType=Clear\n"
+         [Event:Touch]\nEvent=OnContact\nEffect={effect}\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=3,2\nHeight=2\nLandType=Clear\n[SurfaceLink:Portal]\nFrom=0,1,0\nTo=1,1,7\n"
     );
     let compiled = engine_schema::compile_ini("pre-scatter.ini", &ini).unwrap();
     let terrain = engine_map::TerrainCell {
@@ -139,7 +147,7 @@ fn contact_on_surface(effect: &str, enabled: bool, surface_id: u16) -> (Sim, Vec
             position: Position::at_cell_center(cell(0, 1)),
         },
         Command::SpawnOnSurface {
-            surface_id,
+            surface_id: target_layer,
             template: compiled.symbols.template("Victim").unwrap(),
             house: HouseId(1),
             position: Position::at_cell_center(cell(1, 1)),
@@ -384,4 +392,25 @@ fn avoidance_predicts_contact_on_the_leased_deck() {
         })
         .contains(&Some(entities[1]))
     );
+}
+
+#[test]
+fn pre_scatter_uses_the_actual_directed_exit_layer() {
+    for surface in [0, 7] {
+        let (mut sim, entities) = contact_layers("Eff_DestroyEntity(Target)", true, 0, surface);
+        let unit = sim.movement.units.get_mut(entities[0].slot).unwrap();
+        unit.set_straight(false);
+        unit.path.set_yield_step(
+            SurfaceNode {
+                surface: engine_map::SurfaceId(7),
+                cell: cell(1, 1),
+            },
+            true,
+        );
+        sim.pre_scatter_contacts(&mut 65536);
+        assert_eq!(
+            sim.movement.active.contains(entities[1].slot as usize),
+            surface == 7
+        );
+    }
 }

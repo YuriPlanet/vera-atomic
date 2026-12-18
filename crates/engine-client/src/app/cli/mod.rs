@@ -111,7 +111,11 @@ fn spawn(mut args: std::vec::IntoIter<OsString>) -> Result<(), Box<dyn Error>> {
     }
     if mode == "inspect" {
         let (config, bytes) = cncnet::read(&root)?;
-        let parts = cncnet::map::extract(&bytes)?;
+        let parts = if crate::app::map_package::native(&bytes) {
+            crate::app::map_package::Scene::decode(&bytes)?.parts
+        } else {
+            cncnet::map::extract(&bytes)?
+        };
         println!(
             "spawn parsed: scenario={} houses={} waypoints={} typed_rule_bytes={}",
             config.scenario.display(),

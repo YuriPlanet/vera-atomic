@@ -9,9 +9,9 @@
 - `[Panel:名称]` 定义面板。在 `[Button:名称]` 中用 `Panel` 将按钮加入面板。下例在建筑页签中添加盟军发电厂。
 - `Ability` 必须指向规则中已定义的技能。添加按钮不会自动给工厂添加技能。请同时检查[生产设置](05-abilities-and-econ.md#生产单位)。
 
-**在 [sidebar.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini) 中** · 原稿节选
+**在 [sidebar/panels.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini -->
 ```ini
 [Panel:Construction]
 LabelKey=Tip:Tab1      ; 本地化表没有对应条目时使用 Label
@@ -21,9 +21,9 @@ Label=Build
 TacticalTab=Structure  ; 对应的战术页签
 ```
 
-**在 [sidebar.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini) 中** · 原稿节选
+**在 [sidebar/allied.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini -->
 ```ini
 [Button:BuildGAPOWR]
 Panel=Construction     ; 面板名称
@@ -53,9 +53,9 @@ Label=Allied Power     ; 按钮文字
 - 需要给某个子阵营使用独立布局时，填写 `Side<N>`，将 `<N>` 替换为国家编号。例如 `Side5=Special` 会让编号 5 优先使用 `[UiLayout:Special]`。
 - 先检查单独指定的布局，再检查所属组。两者均未指定时使用 `Default`。
 
-**在 [ui-layout.ini](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) 中** · 原稿节选
+**在 [ui/themes.ini](../../crates/engine-client/scenarios/skirmish-pack/ui/themes.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/themes.ini -->
 ```ini
 [UiLayouts]
 Default=Allied              ; 默认布局名称
@@ -97,9 +97,9 @@ Height=600                  ; 逻辑高度
 - `TransitionTicks` 指定动画的过渡时间。设为 `0` 可立即切换。下例中雷达在 32 个逻辑帧内从离线图像过渡到在线帧。开合过程中断电或恢复供电时，动画会从当前位置反向播放。
 - `Mask` 指定遮罩图像，`OnlineFrame` 指定在线帧。雷达是否可用取决于[玩家的雷达条件](02-entities-and-world.md#战争迷雾和雷达条件)，动画不会延后权限变化。
 
-**在 [ui-layout.ini](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) 中** · 原稿节选
+**在 [ui/radar.ini](../../crates/engine-client/scenarios/skirmish-pack/ui/radar.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/radar.ini -->
 ```ini
 [UiWidget:AlliedRadar]
 Type=Minimap
@@ -118,9 +118,9 @@ H=110
 - 在显示计数器的 `CounterText` 上用 `CreditTicker=yes` 开启资金跳字。分段电力柱按墙钟逐格移动，`TransitionTicks` 仅用于小地图开合。交易仍按玩家实际余额结算。
 - `PulseTicks` 指定闪烁时每隔多少帧改变一次显示。下例的原生分段电力表每 16 ms 追一格，闪动间隔 48 ms，共 10 步。未选中的生产页签也可以用它提示有可放置的建筑。两项都默认关闭。
 
-**在 [ui-layout.ini](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) 中** · 原稿节选
+**在 [ui/allied.ini](../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini -->
 ```ini
 [UiWidget:AlliedPowerBar]
 Type=CounterBar

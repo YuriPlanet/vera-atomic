@@ -70,30 +70,22 @@ fn retail_alamo_overlay_inventory() {
         data,
         [1, 2, 3, 4, 5, 6, 8, 9, 10].into_iter().map(Some).collect()
     );
-    let rules = engine_schema::compile_ini("rules", "[Entity:Marker]\n").unwrap();
-    let pack = include_str!("../../../scenarios/skirmish-pack/visuals.ini");
-    let overlay = pack.split_once("[MapOverlayVisual:CAFNCP]").unwrap().1;
-    let overlay = overlay
-        .split_once(
-            "
-[",
-        )
-        .map_or(overlay, |(section, _)| section);
-    let text = format!("[MapOverlayVisual:CAFNCP]{overlay}").replace("{ext}", "urb");
-    let config =
-        crate::visuals::VisualConfig::compile("visuals", &text, &rules.rules, &rules.symbols)
-            .unwrap();
-    let mut assets = crate::visuals::VisualAssets::load(
-        &config,
-        &sources,
-        crate::visuals::AssetLimits::default(),
-    )
-    .unwrap();
-    for frame in data.into_iter().flatten() {
-        let sprite = assets
-            .resolve_map_overlay(&config, "cafncp", frame)
-            .unwrap()
-            .unwrap();
-        assert!(sprite.frame.width > 0 && sprite.frame.height > 0);
+    // This fence now has a dynamic lease and two banks of connection frames.
+    let bytes = sources
+        .read("cafncp.shp", 16 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    let shp =
+        engine_assets::shp_file::ShpFile::from_bytes_bounded(&bytes, 16 * 1024 * 1024).unwrap();
+    assert_eq!(shp.frames.len(), 64);
+    for mask in data.into_iter().flatten() {
+        for bank in [0, 16, 32, 48] {
+            assert!(
+                shp.frames[bank + usize::from(mask)]
+                    .pixels
+                    .iter()
+                    .any(|p| *p != 0)
+            );
+        }
     }
 }

@@ -108,7 +108,7 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(cards.len(), 41);
+        assert_eq!(cards.len(), 29);
         for card in &cards {
             let name = card.name.trim_start_matches("Locked");
             assert!(s.template(name).is_none() && s.ability(&card.name).is_none());

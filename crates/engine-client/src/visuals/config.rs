@@ -11,6 +11,7 @@ pub(crate) mod animations;
 pub(crate) mod beam;
 pub(crate) mod building;
 mod connectivity;
+mod cues;
 mod cursor;
 pub(crate) mod fragments;
 mod insignia;
@@ -64,6 +65,7 @@ pub enum VisualKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Remap {
     None,
+    Viewer,
     House,
 }
 
@@ -314,7 +316,9 @@ pub struct VisualDef {
     pub voxel_pose: Option<VoxelPoseConfig>,
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
+    pub(crate) center_anchor: bool,
     pub(crate) depth_mode: ShpDepthMode,
+    pub(crate) depth_only: bool,
     pub(crate) writes_depth: bool,
     pub(crate) air_bands: Option<[u16; 2]>,
     pub(crate) slope_depth_bias: i32,
@@ -363,6 +367,18 @@ pub struct VisualDef {
     particle: Option<Triggered<ParticleStyle>>,
     smudge: Option<Triggered<SmudgeStyle>>,
     pub(crate) hide_pending_blueprint: bool,
+    /// Clip this template below the waterline for this many presentation frames after death.
+    pub(crate) sink_frames: u32,
+    /// Emit a translucent surface wake while moving on water.
+    pub(crate) wake: Option<Wake>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Wake {
+    pub clip: usize,
+    pub interval: u16,
+    pub entry: Option<usize>,
+    pub behind: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,6 +423,8 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) region_index: BTreeMap<engine_map::CellCoord, usize>,
+    pub(crate) regions: Vec<VisualConfig>,
     pub(crate) cursors: cursor::Cursors,
     pub(crate) insignia: insignia::Insignia,
     pub(crate) tactical: Option<tactical::TacticalStyle>,
@@ -437,6 +455,8 @@ pub struct VisualConfig {
     pub(crate) smudge_art: Vec<VisualDef>,
     pub(crate) smudge_catalog: BTreeMap<String, std::ops::Range<usize>>,
     pub(crate) smudge_bindings: Vec<Option<String>>,
+    pub(crate) map_only: Vec<bool>,
+    pub(crate) cast_shadows: [u8; 2],
     pub(crate) map_overlays: BTreeMap<String, VisualDef>,
     pub(crate) meter_colors: Vec<Option<[f32; 3]>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
@@ -712,78 +732,14 @@ impl VisualConfig {
 
     /// Map authored color indices onto the active houses in session order.
     pub fn apply_house_color_indices(&mut self, colors: &[u32]) {
+        for region in &mut self.regions {
+            region.apply_house_color_indices(colors);
+        }
         let authored = self.houses;
         for (house, &color) in colors.iter().enumerate().take(self.houses.len()) {
             if let Some(Some(remap)) = authored.get(color as usize) {
                 self.houses[house] = Some(*remap);
             }
         }
-    }
-
-    pub fn is_beam(&self, cue: &CueKind) -> bool {
-        let CueKind::WeaponFired {
-            source_template,
-            ability,
-            ..
-        } = *cue
-        else {
-            return false;
-        };
-        self.definition(source_template)
-            .is_some_and(|def| def.fire_beam.contains(&ability))
-    }
-
-    pub fn particles(&self, cue: &CueKind) -> Option<ParticleStyle> {
-        let (trigger, template) = effects::cue_owner(cue);
-        self.definition(template)?.particle?.matching(trigger)
-    }
-
-    pub fn smudge(&self, cue: &CueKind) -> Option<SmudgeStyle> {
-        let (trigger, template) = effects::cue_owner(cue);
-        self.definition(template)?.smudge?.matching(trigger)
-    }
-
-    #[cfg(feature = "window")]
-    pub(crate) fn smudge_template(&self, cue: &CueKind) -> u32 {
-        effects::cue_owner(cue).1
-    }
-
-    #[cfg(feature = "window")]
-    pub(crate) fn smudge_art_name(&self, template: u32) -> Option<&str> {
-        self.smudge_bindings.get(template as usize)?.as_deref()
-    }
-
-    /// Resolve a configured visual-only FLH from the committed shot pose.
-    /// Leptons use 256 per world cell. Positive L is left of the facing.
-    pub fn muzzle(&self, cue: &CueKind) -> Option<Point> {
-        self.muzzle_facing(cue, None)
-    }
-
-    /// Use the observed presentation facing when an independent turret is available.
-    pub fn muzzle_facing(&self, cue: &CueKind, facing_override: Option<u16>) -> Option<Point> {
-        let (CueKind::Assisted {
-            source_template,
-            ability,
-            source_pose,
-            facing,
-            ..
-        }
-        | CueKind::WeaponFired {
-            source_template,
-            ability,
-            source_pose,
-            facing,
-            ..
-        }) = *cue
-        else {
-            return None;
-        };
-        self.firing_point(
-            source_template,
-            ability,
-            source_pose.position,
-            facing,
-            facing_override,
-        )
     }
 }

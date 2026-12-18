@@ -246,7 +246,7 @@ Effect=Eff_DealDamage(Self,5)
 
 ## 强制攻击
 
-**独立瞄准轴**。在挂有自动选敌技能的实体上声明 `Aim.TurnRate=1..128`，每帧转角上限按整圈的 1/256 计，多个技能共享一次转向预算。`Aim.Tolerance=0..128` 使用同一单位，缺省要精确对准。冷却期间仅复核上一发的目标、归属、射程、条件和可见性。仍然合法时追随其位置，不扫描新目标，不产生额外费用。失去目标后，距上次提交已达到 `Aim.HoldFrames` 才按 `Aim.ReturnRate` 转向车体，缺省与转速相同，0 禁用回正，此时不能指定正保持时间。没有独立轴的对象沿用原有动作。移动对象可用 `Turret.ROT=5` 配合 `Turret.Tolerance`、`Turret.Hold` 和 `Turret.Return`。该预设的保持时间缺省 41 帧，禁用回正时也要把保持时间设为 0。固定阵位只需 `Emplacement.ROT=8`，精确瞄准且空闲不回正。见 [YRTracking 与 YREmplacement](../../crates/engine-client/scenarios/skirmish-pack/yr-core/field.ini)，转向、预扣时机、回正和哈希回归见[纯 INI 测试](../../crates/engine-sim/src/combat/weapons/tests/axis.rs)。
+**独立瞄准轴**。在挂有自动选敌技能的实体上声明 `Aim.TurnRate=1..128`，每帧转角上限按整圈的 1/256 计，多个技能共享一次转向预算。`Aim.Tolerance=0..128` 使用同一单位，缺省要精确对准。冷却期间仅复核上一发的目标、归属、射程、条件和可见性。仍然合法时追随其位置，不扫描新目标，不产生额外费用。失去目标后，距上次提交已达到 `Aim.HoldFrames` 才按 `Aim.ReturnRate` 转向车体，缺省与转速相同，0 禁用回正，此时不能指定正保持时间。没有独立轴的对象沿用原有动作。移动对象可用 `Turret.ROT=5` 配合 `Turret.Tolerance`、`Turret.Hold` 和 `Turret.Return`。该预设的保持时间缺省 41 帧，禁用回正时也要把保持时间设为 0。固定阵位只需 `Emplacement.ROT=8`，精确瞄准且空闲不回正。见 [YRTracking 与 YREmplacement](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)，转向、预扣时机、回正和哈希回归见[纯 INI 测试](../../crates/engine-sim/src/combat/weapons/tests/axis.rs)。
 
 自动选敌默认只找敌军。若希望强攻允许可见友军，在武器的目标筛选器省略 `AllowRelation`，保留标签、层、高度与射程限制。显式写出的关系过滤仍生效。对地格的直接命中需要绑定地格效果。在[遭遇战原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)中，瞬发主武器的实体命中与 `Eff_SearchArea(TargetCell,DirectImpact,...)` 共用一个伤害定义和一次冷却，空地也能触发开火。带弹体的武器继续用实际落点。
 
@@ -258,7 +258,7 @@ Effect=Eff_DealDamage(Self,5)
 - 省略该键时保持常驻连接，可用正 `Assist.Interval` 设定表现脉冲间隔。第一次连接立刻发出一次，间隔不改变贡献值。
 - `Contributors(Self)`、`Contributors(Source)`、`Contributors(Target)` 返回唯一来源数，可复用在条件和数值表达式中。实体攻击与地格攻击各绑定一种目标。后者在 `Distance(Self,Target)` 中以目标格中心计距，不会提供实体血量。
 
-[YRRelay 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/field.ini)将来源标签、能力、距离与总数收为 `Relay.Source`、`Relay.Ability`、`Relay.Range` 和 `Relay.Limit`。`Relay.Shape` 沿用搜索区形状，磁暴充能用边缘距离 1.5 格的方形，避免第二圈的子格进入充能范围。可运行原稿见[两种接收策略](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)、[多级转发测试](../../crates/engine-sim/src/combat/weapons/tests/cooperation.rs)与[实战供电边界测试](../../crates/engine-client/tests/yr_core_equivalence/networks.rs)。
+[YRRelay 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)将来源标签、能力、距离与总数收为 `Relay.Source`、`Relay.Ability`、`Relay.Range` 和 `Relay.Limit`。`Relay.Shape` 沿用搜索区形状，磁暴充能用边缘距离 1.5 格的方形，避免第二圈的子格进入充能范围。可运行原稿见[两种接收策略](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini)、[多级转发测试](../../crates/engine-sim/src/combat/weapons/tests/cooperation.rs)与[实战供电边界测试](../../crates/engine-client/tests/yr_core_equivalence/networks.rs)。
 
 ### 行进状态与卧倒
 

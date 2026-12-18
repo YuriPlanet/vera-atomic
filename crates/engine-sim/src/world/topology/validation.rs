@@ -17,6 +17,30 @@ pub(crate) fn template_unsupported_field(
         return Some("Footprint.Surfaces (requires a mapped stationary ground template)");
     }
     if def
+        .footprint_adjacent
+        .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
+    {
+        return Some("Footprint.Adjacent (requires Ground and/or Water)");
+    }
+    if def.footprint_adjacent.is_some()
+        && (!has_map || ballistic || def.locomotor.is_some() || !def.blueprint)
+    {
+        return Some("Footprint.Adjacent (requires a mapped stationary blueprint)");
+    }
+    if def
+        .exit_surfaces
+        .is_some_and(|m| !has_map || ballistic || m.0 == 0 || m.0 & !3 != 0)
+    {
+        return Some("ExitSurfaces (requires mapped factory with valid surfaces)");
+    }
+    if !(1..=256).contains(&def.cargo_size)
+        || def
+            .container_size_limit
+            .is_some_and(|n| def.container_capacity.is_none() || !(1..=256).contains(&n))
+    {
+        return Some("CargoSize / Container.SizeLimit");
+    }
+    if def
         .container_capacity
         .is_some_and(|capacity| !has_map || ballistic || !(1..=256).contains(&capacity))
     {

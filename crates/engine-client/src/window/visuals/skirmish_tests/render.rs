@@ -353,7 +353,7 @@ fn retail_anytown_complete_match_with_gpu_profile() {
     let log_dir = artifact_dir("retail-anytown-skirmish");
     let (loaded, art) =
         retail::load_retail_map_with_art(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
-    assert_eq!(loaded.map.fingerprint(), 0x1af9ed74bfc7dbce);
+    assert_eq!(loaded.map.fingerprint(), 0xc271b0d83be996da);
     let Match {
         host,
         replay,
@@ -446,7 +446,7 @@ fn retail_classic_skirmish_effect_image() {
     let strings = std::fs::read_to_string(classic.join("strings.ini")).unwrap();
     let strings = StringTable::compile(None, Some(("classic-ai/strings.ini", &strings))).unwrap();
     let sidebar_path = classic.join("sidebar.ini");
-    let sidebar_ini = std::fs::read_to_string(&sidebar_path).unwrap();
+    let sidebar_ini = crate::ini::read_bundle(&sidebar_path, 1024 * 1024).unwrap();
     let mut sidebar = WindowSidebar::compile_with_strings(
         &sidebar_path.to_string_lossy(),
         &sidebar_ini,

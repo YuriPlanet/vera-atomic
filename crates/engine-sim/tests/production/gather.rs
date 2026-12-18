@@ -12,6 +12,7 @@ mod delivery_guard;
 mod linked_depot;
 mod passengers;
 mod retention;
+mod reverse;
 mod route_search;
 
 const RULES: &str = "\
@@ -239,7 +240,17 @@ fn timed_rules() -> String {
 
 #[test]
 fn invalid_tile_service_options_are_rejected() {
+    let fixed = timed_rules()
+        .replace("Speed=64", "Speed=64\nTurnRate=0")
+        .replace(
+            "RouteCycle.Period=1",
+            "RouteCycle.Period=1\nRouteCycle.ReverseApproach=Offset(1,0)",
+        );
+    assert!(compile_ini("stationary.ini", &fixed).is_err());
     for key in [
+        "RouteCycle.ReverseApproach=Offset(1,0)",
+        "RouteCycle.DockOffset=Offset(-1,0)\nRouteCycle.ReverseApproach=Offset(0,0)",
+        "RouteCycle.DockOffset=Offset(-1,0)\nRouteCycle.ReverseApproach=Offset(0,2)",
         "RouteCycle.SharedCapacity=0",
         "RouteCycle.DockOffset=Offset(65,0)",
         "RouteCycle.LoadTicks=-1",

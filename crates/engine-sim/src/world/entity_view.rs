@@ -111,6 +111,16 @@ impl Sim {
             .filter_map(|&child| self.template_slot(child))
     }
 
+    /// Owner-authorized capacity projection. Keep one entry per occupied Pip.
+    pub fn container_slots(&self, id: EntityId) -> impl Iterator<Item = TemplateId> + '_ {
+        self.container_templates(id).flat_map(|id| {
+            std::iter::repeat_n(
+                id,
+                usize::from(self.rules.templates()[id.0 as usize].cargo_size),
+            )
+        })
+    }
+
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.slot_handles()
             .map(|handle| self.registry.id(handle).expect("registered live entity"))

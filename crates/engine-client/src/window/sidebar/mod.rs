@@ -161,7 +161,7 @@ impl WindowSidebar {
     }
     #[cfg(test)]
     pub fn load(path: &Path, host: &SessionHost) -> Result<Self, Box<dyn Error>> {
-        let text = crate::ini::read(path, MAX_LAYOUT_BYTES)?;
+        let text = crate::ini::read_bundle(path, MAX_LAYOUT_BYTES)?;
         Ok(Self::compile(
             &path.to_string_lossy(),
             &text,

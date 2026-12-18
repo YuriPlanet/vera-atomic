@@ -47,7 +47,7 @@ impl ScenarioSession {
         } else {
             None
         };
-        let initial = match (&plan, retail) {
+        let mut initial = match (&plan, retail) {
             (Some(plan), Some(retail)) => {
                 plan.damage_stages(&pack.compiled.symbols)?;
                 plan.resolve(retail, &pack.compiled)?
@@ -58,6 +58,30 @@ impl ScenarioSession {
                 spawns: Vec::new(),
             },
         };
+        if let Some(r) = retail
+            && let Some(name) = &r.section_template
+            && !config
+                .switches
+                .iter()
+                .any(|(key, on)| key == "bridgedestroy" && !on)
+        {
+            let template = pack
+                .compiled
+                .symbols
+                .template(name)
+                .ok_or_else(|| io::Error::other("unknown SectionTemplate"))?;
+            for section in imported.map.sections() {
+                checked_spawn_count(initial.spawns.len(), 1)?;
+                initial.spawns.push(engine_sim::InitialEntitySpawn {
+                    cell: section.center(),
+                    template,
+                    house: HouseId(r.neutral_house),
+                    surface_id: 0,
+                    facing: 0,
+                    health_override: None,
+                });
+            }
+        }
         let map = Arc::new(imported.map);
         let mut occupied = BTreeSet::new();
         for spawn in &initial.spawns {
@@ -494,3 +518,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod map_tests;

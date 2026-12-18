@@ -120,7 +120,14 @@ fn passengers_stay_off_map_and_keep_timers_without_boarding_again() {
 
 #[test]
 fn replacement_needs_explicit_inheritance_and_enough_space() {
+    let loaded = ferry()
+        .replace("[Entity:Worker]", "[Entity:Worker]\nCargoSize=3")
+        .replace("Container.Capacity=2", "Container.Capacity=6");
     for ini in [
+        // The replacement has enough seats by count but fails the total
+        // capacity or the per-passenger constraint. Both preserve the host.
+        loaded.replace("20\nContainer.Capacity=6", "20\nContainer.Capacity=5"),
+        loaded.replace("Abilities=Dock", "Container.SizeLimit=2\nAbilities=Dock"),
         ferry().replace("Contents|HealthRatio", "HealthRatio"),
         ferry().replace("20\nContainer.Capacity=2", "20\nContainer.Capacity=1"),
     ] {

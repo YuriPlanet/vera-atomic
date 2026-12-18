@@ -31,7 +31,7 @@ fn retail_skirmish_pack_canvas_countries() {
         .unwrap()
         .expect("The Alamo map in multimd.mix");
     let layout_path = pack.join("ui-layout.ini");
-    let input = std::fs::read_to_string(&layout_path).unwrap();
+    let input = crate::ini::read_bundle(&layout_path, 1024 * 1024).unwrap();
     for (side, name) in [(0, "Allied"), (8, "Soviet"), (9, "Yuri")] {
         let config = cncnet::parse(
             &format!("[Settings]\nSide={side}\nBases=Yes\nUnitCount=0\n"),

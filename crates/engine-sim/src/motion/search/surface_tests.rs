@@ -74,11 +74,13 @@ fn teleport_grid_steps_forget_heading_but_links_preserve_authored_exit() {
                 from: node(0, 1),
                 to: node(1, 1),
                 entry_mask: 1,
+                transit_ticks: 0,
             },
             SurfaceLink {
                 from: node(1, 1),
                 to: node(2, 2),
                 entry_mask: 1,
+                transit_ticks: 0,
             },
         ],
     );
@@ -120,6 +122,7 @@ fn directional_entry_keeps_alternative_arrivals_and_link_is_one_way() {
             from: node(0, 1),
             to: node(1, 1),
             entry_mask: 1 << 2,
+            transit_ticks: 0,
         }],
     );
     let mut budget = 1000;
@@ -165,6 +168,7 @@ fn unspecified_entry_only_matches_unrestricted_link() {
             from: node(0, 1),
             to: node(1, 1),
             entry_mask: 1,
+            transit_ticks: 0,
         }],
     );
     let block_movement =
@@ -195,11 +199,13 @@ fn jump_links_and_costs_are_per_surface() {
                 from: node(0, 0),
                 to: node(1, 1),
                 entry_mask: u8::MAX,
+                transit_ticks: 0,
             },
             SurfaceLink {
                 from: node(1, 2),
                 to: node(0, 9),
                 entry_mask: u8::MAX,
+                transit_ticks: 0,
             },
         ],
     );
@@ -227,6 +233,7 @@ fn search_exhaustion_is_reported_and_clears_path() {
             from: node(0, 1),
             to: node(1, 1),
             entry_mask: u8::MAX,
+            transit_ticks: 0,
         }],
     );
     assert_eq!(
@@ -250,6 +257,7 @@ fn disabled_link_endpoint_rejects_path() {
             from: node(0, 1),
             to: node(1, 1),
             entry_mask: u8::MAX,
+            transit_ticks: 0,
         }],
     );
     let mut path = VecDeque::new();
@@ -295,11 +303,13 @@ fn disabled_surface_routes_over_the_other_bridge() {
                     from: node(0, 7),
                     to: node(surface, 7),
                     entry_mask: u8::MAX,
+                    transit_ticks: 0,
                 },
                 SurfaceLink {
                     from: node(surface, 12),
                     to: node(0, 12),
                     entry_mask: u8::MAX,
+                    transit_ticks: 0,
                 },
             ]
         })
@@ -364,6 +374,7 @@ fn link_cost_tracks_distance_and_local_bridge_uses_geometric_lower_bound() {
                 from: at(0, 0),
                 to: at(5, 5),
                 entry_mask: u8::MAX,
+                transit_ticks: 0,
             }],
         )
         .unwrap();
@@ -433,11 +444,13 @@ fn weighted_surfaces_have_independent_costs_and_reused_search_is_fresh() {
                     from: node(0, 1),
                     to: node(surface, 1),
                     entry_mask: u8::MAX,
+                    transit_ticks: 0,
                 },
                 SurfaceLink {
                     from: node(surface, 3),
                     to: node(0, 3),
                     entry_mask: u8::MAX,
+                    transit_ticks: 0,
                 },
             ]
         })
@@ -510,6 +523,7 @@ fn rejected_and_disabled_links_consume_search_budget() {
                 from: node(0, 0),
                 to: node(0, x),
                 entry_mask: if directions_allowed { u8::MAX } else { 1 },
+                transit_ticks: 0,
             })
             .collect();
         let map = StaticMap::from_cells(base)

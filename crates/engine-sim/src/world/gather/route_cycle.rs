@@ -369,7 +369,7 @@ impl Sim {
                     task.service_since = None;
                     task.returning = false;
                     task.issued = None;
-                    if cycle.dock_offset.is_some() && task.destination == Some(current) {
+                    if cycle.dock.is_some() && task.destination == Some(current) {
                         self.clear_route_dock(&task, current);
                     }
                     task.search_origin = current;
@@ -387,8 +387,17 @@ impl Sim {
                     && at_destination
                     && (cycle.unload_ticks == 0 || depot_valid)
                 {
+                    let unload_ticks = cycle.unload_ticks;
+                    if let Some(vector) = cycle.dock.as_ref().and_then(|dock| dock.reverse)
+                        && !self.align_for_service(task.owner, vector)
+                    {
+                        budget -= before - work;
+                        task.service_since = None;
+                        gather.put(task, self.frame.saturating_add(1));
+                        continue;
+                    }
                     let since = *task.service_since.get_or_insert(self.frame);
-                    if self.frame.saturating_sub(since) >= cycle.unload_ticks
+                    if self.frame.saturating_sub(since) >= unload_ticks
                         && let Some(signal) = signal
                     {
                         let reserve = filter_work.saturating_add(1);

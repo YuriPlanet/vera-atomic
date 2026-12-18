@@ -55,7 +55,7 @@
 | 建筑受损与维修 | DamageFireOffset、FIRE01/02/03、WRENCH | 普通建筑半血起火，修复超过半血后停止。可维修建筑按友方维修状态显示扳手。 |
 | 建筑施工与出售 | `*MK` 主体与影帧，BuildupTime=.06 | 蓝图落地、基地车展开播放施工层。16 种建筑变卖按原片段逆播。收车和战损不触发逆播。缺少战区图时沿用温带回退。 |
 
-原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。两塔通过 `ChargeTime=28` 等待，发射时复验供电和目标。已接蓄能动画、光棱转发与磁暴充能。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/s3-1b-defense.ini)
+原版光棱/磁暴音效名称分别为 `PrismTowerAttack` / `TeslaCoilAttack`，本包绑定对应样本；原版 Tesla 音量字段没有对应的单音源 INI 配置。两塔通过 `ChargeTime=28` 等待，发射时复验供电和目标。已接蓄能动画、光棱转发与磁暴充能。 [原生规则与素材入口](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini)
 
 `skirmish-pack` 是以 Atomic 原生 INI 编写的盟苏基础遭遇战包。建造与生产使用技能及队列，经济、电力、占领、战争迷雾和雷达使用已有规则。通过 CnCNet `-SPAWN` 启动，`0..4` 使用盟军、`5..8` 使用苏联，其他编号使用盟军开局。 [规则入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini) · [开局与地图绑定](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini)
 
@@ -102,7 +102,7 @@
 
 - **采集**。对照 `src/sim/miner/miner_system.rs` 的采集阶段，抵达目标矿格后每 19 逻辑帧采一份。路过矿格不采。地图每格初始最多 12 份。采完一格，半载车在曼哈顿距离 6 格内继续找矿，满载或找不到余矿便返厂。搜索从近到远，同格优先当前矿种。出生与交货后允许自动找宝石。普通矿每 660 帧尝试生长、2200 帧尝试扩散，候选率 6%，宝石关闭两项。
 - **泊位**。对照 `src/sim/miner/miner_dock.rs`、`src/sim/miner/refinery_dock.rs` 和 `src/app/input/context_order_retail_entry_tests.rs`。CMIN 离入口 50 格以内尝试占位传送，超距先驶近。HARV 地面驶回。选中有货的矿车，指向己方可接收矿厂会显示进入光标，可以提前交货。自动调度使用同一入口的占格与重试，未实现严格先到先服务。入口在矿厂锚点偏移 `(4,1)`，车头朝外，车身用 10 帧倒至 `(3,1)`，逻辑占格留在入口，卸货后向前驶出让出泊位。
-- **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。含倒车合计 29 帧。货物在结算时直接转为资金。
+- **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。入口停稳并对正后，含倒车合计 29 帧。对正按 `TurnRate` 逐帧推进，转向耗时另计。占格保留在入口，倒车位移只影响画面。货物在结算时直接转为资金。
 - **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。没有模拟 200 份仓储或 Ares 经济模式。
 - **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比至第 1300 帧核对交货，第 1301、1302 帧额外核对兵营的断电与恢复。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
 
@@ -111,7 +111,7 @@
 ## 战斗规则、老兵晋升与局内玩法原语
 
 - **高地与斜坡**：本包不再配置虚构的高差伤害、射程倍率或统一上下坡倍率。零售高差射程是仅对指定抛射体生效、带上限的射程增量；Atomic 的全局倍率表无法准确表达。原版下坡处理还受移动器与速度上限影响，本包现未作等价实现。
-- **载具受创与树木**：本包保留八种载具（包括战车、基地车与矿车）50% 血量移速 ×0.75；原版参考实现将该倍率用于 Drive/Ship 的受损移动器（`src/sim/pathfinding/terrain_speed.rs`）。Atomic 的状态覆盖范围与原版各移动器尚未逐项验证。22 种地图树木保留可受伤的障碍物，不再因任意伤害自动燃烧。四组 `HTNK`、`NACNST`、`GAWEAP`、`NAWEAP` 烟雾点粒子仅按零售偏移近似；其他对象也可能有原版烟雾，尚未逐项还原。
+- **载具受创与树木**：本包保留八种载具（包括战车、基地车与矿车）50% 血量移速 ×0.75；原版参考实现将该倍率用于 Drive/Ship 的受损移动器（`src/sim/pathfinding/terrain_speed.rs`）。Atomic 的状态覆盖范围与原版各移动器尚未逐项验证。[M9-2 地图对象](m9-plan.md#m9-2)中 36 种树及 24 种其他可毁地形沿用 200 生命和木甲，无自动引燃。3 种矿柱单独配置产矿，无生命组件。四组 `HTNK`、`NACNST`、`GAWEAP`、`NAWEAP` 烟雾点粒子仅按零售偏移近似；其他对象也可能有原版烟雾，尚未逐项还原。
 - **三阶老兵晋升与 FFA 胜负结算**。受训对象按敌方资产标准造价累计 `CombatXP`，自身成本的 3 倍与 6 倍为晋级线。允许跨级，GI 部署与收起继承经验。友军、树木与中立装饰不给分。可训练的碾压者按接触结算一次，塔、工程师及超时空矿车不挂晋升。`NeutralHouse` 以外持有 `MatchAsset` 的参战方通过 `LivingHouses` 统计，支持基地车或起始单位开局，在仅余一家时触发 `Victory`。
 - **并队列、集结点与科技排序**：建筑页区分 `BuildingQueue` 与 `DefenseQueue` 并行建造；兵营/战车厂配置默认集结点偏移与 `Eff_MoveTo(Child,RallyPoint)` 出厂；27 个生产按钮（`production.ini` 中 25 个及防御规则中 2 个）配置 `SortWeight` 分层排序。
 
@@ -201,3 +201,16 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 瞄准轴共用实际 `ROT` 和可配置开火容差。西向静止目标的实战夹具中，灰熊在第 24、84 帧各发射一次。冷却期间保持对有效目标的瞄准，失去目标后才允许回正。两塔均在 28 帧蓄能成功后结算，光棱基础值 120，最多 8 个唯一来源各增加 180，支援冷却 45 帧。[支援连线](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)持续 15 帧，接收点高度为 420 leptons。磁暴正常供电时 1 人强化，缺电时 2 人维持基础输出、3 人强化。实战以 1.5 格方形按实际子格位置判定充能范围。见[D 批次核对记录](m8-acceptance.md#m8-d)。
 
 实体目标的受害方在射手中心尚不可见时获得 3 格、1 帧临时视野，保留探索。纯地格不指定受害方。`AWP`、`Virusgun`、`MirageGun` 的 `RevealOnFire=no` 在当前包由使用这些武器的三个模板声明。此选择不赋予隐形，也不替代授权探测。见[战斗手册](../manual/04-combat-and-status.md)。
+
+## M9-5 补充核对
+
+生产准入与可用状态见[逐项名录](skirmish-pack-roster.md)，目录约定见[实战包维护指南](../../crates/engine-client/scenarios/skirmish-pack/README.md)。以下按 `rulesmd.ini` 的实际前置和弹体取值核对。
+
+| 对象 | 对照与实现边界 |
+| --- | --- |
+| YAYARD、YHVR | 尤里建造厂、电厂和矿厂解锁船厂，造价 1000，工时 594。运输船容量 12，单体上限 6。三座船厂有独立的运转与交付图层。 |
+| AEGIS | `GAYARD,RADAR`，雷达组设施满足前置。Medusa 对空制导，普通弹体不承诺专用拦截。 |
+| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。完整飞弹生命周期未接。 |
+| IVAN | 苏军兵营加雷达解锁。实际目标挂载一次性状态，450 帧结算，标记不依赖目标注册名。拆弹与死亡爆炸未接。 |
+
+[参考调用链与验证范围](m9-plan.md#m9-5)记录表现近似和真人待验项。

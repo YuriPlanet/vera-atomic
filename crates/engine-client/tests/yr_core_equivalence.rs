@@ -226,12 +226,83 @@ fn spawn(symbols: &Symbols, house: HouseId, name: &str, x: i32, y: i32) -> Comma
     }
 }
 
+#[test]
+fn yr_core_ecology_matches_on_all_three_paths() {
+    let inputs = inputs();
+    let symbols = inputs[0].symbols.clone();
+    for input in &inputs {
+        for name in ["TIBTRE03", "MapCAFNCP", "MapCRATE", "MapWCRATE", "TREE36"] {
+            assert_eq!(
+                input.symbols.template(name),
+                symbols.template(name),
+                "{name}"
+            );
+        }
+    }
+    let mut m = Match {
+        sims: inputs.map(new_match),
+        frame: 0,
+    };
+    m.sims[1].set_presentation_enabled(true);
+    let player = HouseId(0);
+    let neutral = HouseId(2);
+    m.step(&[
+        spawn(&symbols, neutral, "NeutralMarker", 31, 31),
+        spawn(&symbols, neutral, "MapCRATE", 6, 4),
+        spawn(&symbols, neutral, "MapCAFNCP", 6, 6),
+        spawn(&symbols, neutral, "TIBTRE03", 20, 25),
+        spawn(&symbols, player, "GTNK", 5, 6),
+        spawn(&symbols, player, "GI", 5, 4),
+    ]);
+    let find = |s: &Sim, name: &str| {
+        s.entities()
+            .find(|&id| s.template(id) == symbols.template(name))
+    };
+    for name in ["MapCRATE", "MapCAFNCP", "TIBTRE03"] {
+        assert!(find(&m.sims[0], name).is_some(), "{name}");
+    }
+    let orders = [("GI", 4), ("GTNK", 6)].map(|(name, y)| Command::Move {
+        house: player,
+        entities: vec![find(&m.sims[0], name).unwrap()],
+        target: CellCoord { x: 6, y },
+        append: false,
+    });
+    m.step(&orders);
+    m.until(80);
+    let sim = &m.sims[0];
+    assert!(find(sim, "MapCRATE").is_none());
+    assert_eq!(
+        sim.counter(
+            ScopeTarget::House(player),
+            symbols.counter("Money").unwrap()
+        ),
+        Some(2000)
+    );
+    assert!(find(sim, "MapCAFNCP").is_none());
+    let mut seeded = false;
+    for _ in 0..5000 {
+        m.sims[0].visit_tile_resources(|v| {
+            if (v.cell.x - 20).abs() <= 1 && (v.cell.y - 25).abs() <= 1 {
+                assert_eq!(v.amount, 4);
+                seeded = true;
+            }
+        });
+        if seeded {
+            break;
+        }
+        m.step(&[]);
+    }
+    assert!(seeded);
+}
+
 // Only the reference observation supplies ids. No path chooses its own commands.
 #[test]
 fn yr_core_skirmish_three_independent_inputs_match_frame_by_frame() {
     exercise(inputs());
 }
 
+#[path = "yr_core_equivalence/pack_layout.rs"]
+mod pack_layout;
 #[path = "yr_compiler/mod.rs"]
 mod yr_compiler;
 
@@ -535,6 +606,7 @@ Speed=5.5
 TurnRate=6.5
 CornerArc=CellArc
 CornerArcRadius=0.38
+CornerArcCut=0.7
 MoveWhileTurningAngle=0
 CornerSpeedFactor=0.95
 [Locomotor:Arc]

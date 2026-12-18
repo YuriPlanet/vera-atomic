@@ -1,6 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod crossings;
+mod ecology;
 use super::*;
 use crate::sidebar::{TacticalAbility, TacticalTab};
 use engine_schema::{RuleSources, compile_layers};
@@ -13,7 +15,7 @@ fn skirmish_pack_sidebar_uses_resolved_rules_and_explicit_tactical_bindings() {
     let mut sidebar = Sidebar::new(
         SidebarConfig::compile(
             "sidebar.ini",
-            &fs::read_to_string(path.join("sidebar.ini")).unwrap(),
+            &crate::ini::read_bundle(&path.join("sidebar.ini"), 1024 * 1024).unwrap(),
             &compiled.rules,
             &compiled.symbols,
         )
@@ -76,8 +78,8 @@ fn skirmish_pack_runtime_rules_retain_presentation_bindings() {
     let runtime =
         read_runtime_rules(&export_runtime_rules(&plain, StripMode::Bindings).unwrap()).unwrap();
     assert_eq!(plain.rules.fingerprint(), runtime.rules.fingerprint());
-    let sidebar = fs::read_to_string(path.join("sidebar.ini")).unwrap();
-    let audio = fs::read_to_string(path.join("audio.ini")).unwrap();
+    let sidebar = crate::ini::read_bundle(&path.join("sidebar.ini"), 1024 * 1024).unwrap();
+    let audio = crate::ini::read_bundle(&path.join("audio.ini"), 1024 * 1024).unwrap();
     let visuals = crate::visuals::VisualConfig::read(path.join("visuals.ini")).unwrap();
     SidebarConfig::compile("sidebar.ini", &sidebar, &runtime.rules, &runtime.symbols).unwrap();
     AudioConfig::compile("audio.ini", &audio, &runtime.symbols).unwrap();
@@ -104,7 +106,7 @@ fn skirmish_pack_audio_binds_mobile_unit_commands_and_weapons() {
     let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
     let audio = AudioConfig::compile(
         "audio.ini",
-        &fs::read_to_string(path.join("audio.ini")).unwrap(),
+        &crate::ini::read_bundle(&path.join("audio.ini"), 1024 * 1024).unwrap(),
         &compiled.symbols,
     )
     .unwrap();

@@ -27,6 +27,10 @@ $stagedPack = Join-Path $destination "atomic-pack-staging-$id"
 $stagedExe = Join-Path $destination "vera-client-staging-$id.exe"
 $previousPack = Join-Path $destination "atomic-pack-previous-$id"
 $previousExe = Join-Path $destination "vera-client-previous-$id.exe"
+$installedTool = Join-Path $destination 'vera-yr.exe'
+$stagedTool = Join-Path $destination "vera-yr-staging-$id.exe"
+$previousTool = Join-Path $destination "vera-yr-previous-$id.exe"
+$activatedTool = $false
 $copyPack = $sourcePack -ine $installedPack
 $testProfile = Join-Path $sourcePack 'testing/all-tech.ini'
 if ($AllTech -and (-not $copyPack -or -not (Test-Path -LiteralPath $testProfile -PathType Leaf))) {
@@ -56,7 +60,7 @@ try {
     $metadata = & cargo metadata --locked --no-deps --format-version 1
     if ($LASTEXITCODE -ne 0) { throw "cargo metadata exited with $LASTEXITCODE." }
     $buildOutput = ($metadata | ConvertFrom-Json).target_directory
-    & cargo build --locked --release -p engine-client --bin vera-client
+    & cargo build --locked --release -p engine-client --bin vera-client --bin vera-yr
     if ($LASTEXITCODE -ne 0) { throw "cargo build exited with $LASTEXITCODE." }
 } finally {
     $env:VERA_BUILD_GIT = $savedBuildGit
@@ -67,6 +71,7 @@ $savedPack = $false
 $activatedPack = $false
 try {
     Copy-Item -LiteralPath (Join-Path $buildOutput 'release/vera-client.exe') -Destination $stagedExe
+    Copy-Item -LiteralPath (Join-Path $buildOutput 'release/vera-yr.exe') -Destination $stagedTool
     if ($copyPack) {
         Copy-Item -LiteralPath $sourcePack -Destination $stagedPack -Recurse
         if ($AllTech) {
@@ -82,18 +87,33 @@ try {
         Move-Item -LiteralPath $stagedPack -Destination $installedPack
         $activatedPack = $true
     }
+    if (Test-Path -LiteralPath $installedTool) {
+        [IO.File]::Replace($stagedTool, $installedTool, $previousTool)
+    } else {
+        Move-Item -LiteralPath $stagedTool -Destination $installedTool
+    }
+    $activatedTool = $true
     if (Test-Path -LiteralPath $installedExe) {
         [IO.File]::Replace($stagedExe, $installedExe, $previousExe)
     } else {
         Move-Item -LiteralPath $stagedExe -Destination $installedExe
     }
 } catch {
+    if ($activatedTool) {
+        if (Test-Path -LiteralPath $previousTool) {
+            [IO.File]::Replace($previousTool, $installedTool, $stagedTool)
+        } else {
+            Move-Item -LiteralPath $installedTool -Destination $stagedTool
+        }
+    }
     if ($activatedPack) { Move-Item -LiteralPath $installedPack -Destination $stagedPack }
     if ($savedPack) { Move-Item -LiteralPath $previousPack -Destination $installedPack }
     throw
 } finally {
+    if (Test-Path -LiteralPath $stagedTool -PathType Leaf) { Remove-Item -LiteralPath $stagedTool }
     if (Test-Path -LiteralPath $stagedExe -PathType Leaf) { Remove-Item -LiteralPath $stagedExe }
 }
+if (Test-Path -LiteralPath $previousTool -PathType Leaf) { Remove-Item -LiteralPath $previousTool }
 if (Test-Path -LiteralPath $previousExe -PathType Leaf) { Remove-Item -LiteralPath $previousExe }
 if ($savedPack) { Write-Host "Previous pack kept at $previousPack" }
-Write-Host "Installed $installedExe and $installedPack"
+Write-Host "Installed $installedExe, $installedTool and $installedPack"

@@ -82,6 +82,7 @@ impl SceneFile {
                 "RetailTerrain:",
                 "RetailStructure:",
                 "RetailOwner:",
+                "RetailPortal:",
             ]
             .iter()
             .any(|prefix| section.starts_with(prefix))

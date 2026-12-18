@@ -6,6 +6,7 @@ mod bindings;
 mod depth;
 mod motion;
 mod shadow;
+mod water;
 use super::animation::{Clips, clips};
 use crate::{
     ini::{Fields, IniError, Section, diagnostic as error, number, required},
@@ -133,26 +134,13 @@ pub(super) fn compile(
     }).transpose()?;
     let kind = required(fields, source, section, line, "Kind")?;
     let image = required(fields, source, section, line, "Image")?;
-    let discovery_line = fields.get("ImageDiscovery").map_or(line, |(at, _)| *at);
-    let discovery = super::super::discovery::mode(fields, source, section)?;
-    if let Some(mode) = discovery {
-        let profile = result.asset_profile.as_ref().ok_or_else(|| {
-            error(
-                source,
-                section,
-                discovery_line,
-                "ImageDiscovery requires SelectedProfile",
-            )
-        })?;
-        if !profile.supports(mode) {
-            return Err(error(
-                source,
-                section,
-                discovery_line,
-                "ImageDiscovery requires an Extension in the selected profile",
-            ));
-        }
-    }
+    let discovery = super::super::discovery::validated_mode(
+        fields,
+        source,
+        section,
+        line,
+        result.asset_profile.as_ref(),
+    )?;
     let palette = required(fields, source, section, line, "Palette")?;
     let kind = match kind.as_str() {
         "SHP" => VisualKind::Shp,
@@ -479,6 +467,8 @@ pub(super) fn compile(
             "Tint, Light, Flash, Trail and Debris require the primary Visual",
         ));
     }
+    let (sink_frames, wake) =
+        water::parse(result, fields, source, section, line, layer_name.is_some())?;
     let primary_flag = |fields: &mut Fields, key: &str, default: bool| -> Result<bool, IniError> {
         match fields.remove(key) {
             None => Ok(default),
@@ -622,7 +612,9 @@ pub(super) fn compile(
         voxel_lighting,
         voxel_pose,
         anchor,
+        center_anchor: !vxl && effects::flag(fields, source, section, "CenterAnchor")?,
         depth_mode,
+        depth_only: false,
         writes_depth,
         air_bands,
         slope_depth_bias,
@@ -664,6 +656,8 @@ pub(super) fn compile(
         particle,
         smudge,
         hide_pending_blueprint,
+        sink_frames,
+        wake,
     };
     if let Some(layer_name) = layer_name {
         if visual.charge_action.is_some()

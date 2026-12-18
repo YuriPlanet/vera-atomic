@@ -80,7 +80,7 @@ pub(super) struct Slots {
     epoch: u64,
     replacements: replacements::Observations,
     event_frame: Option<(u64, Option<u32>)>,
-    event_starts: BTreeSet<(Handle, Option<u32>)>,
+    event_starts: BTreeSet<(Handle, Placement, Option<u32>)>,
     deliveries: delivery::Services,
     exits: factory_exit::Exits,
     pub rate: Option<usize>,
@@ -125,6 +125,28 @@ fn matches(layer: &VisualLayer, entity: &Entity, host: Option<&SessionHost>) -> 
     let state = &layer.state;
     if (state.tag.is_some() || state.not_tag.is_some()) && host.is_none() {
         return false;
+    }
+    if let Some(water) = state.water_type {
+        let Some(host) = host else {
+            return false;
+        };
+        let cell = engine_map::CellCoord {
+            x: (entity.x >> 32) as i32,
+            y: (entity.y >> 32) as i32,
+        };
+        let node = engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(entity.surface_id),
+            cell,
+        };
+        if host.map().surface_cell(node).is_none_or(|terrain| {
+            if water < 0 {
+                terrain.land_type == engine_schema::LandType::Water as u8
+            } else {
+                terrain.land_type != water as u8
+            }
+        }) {
+            return false;
+        }
     }
     if state
         .tag
@@ -348,10 +370,15 @@ impl Slots {
                         template,
                         ..
                     } => {
-                        self.event_starts.insert((entity, Some(template)));
+                        self.event_starts
+                            .insert((entity, Placement::Blueprint, Some(template)));
                         if let Some(id) = factory {
-                            self.event_starts.insert((id, None));
+                            self.event_starts.insert((id, Placement::Producer, None));
                         }
+                    }
+                    CueKind::UnitProduced { factory, .. } => {
+                        self.event_starts
+                            .insert((factory, Placement::Delivery, None));
                     }
                     CueKind::EntityTransformed {
                         old_template,
@@ -449,6 +476,7 @@ impl Slots {
                 let triggered = layer.state.event.is_some_and(|event| {
                     self.event_starts.contains(&(
                         entity.handle,
+                        event,
                         (event == Placement::Blueprint).then_some(entity.template_id),
                     ))
                 });

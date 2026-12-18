@@ -23,6 +23,11 @@ pub struct DepotSelector {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DockDef {
+    pub offset: (i32, i32),
+    pub reverse: Option<(i32, i32)>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteCycleDef {
     pub source: RouteCycleSource,
     pub counters: Vec<CounterId>,
@@ -30,7 +35,7 @@ pub struct RouteCycleDef {
     pub signal: Option<EventId>,
     pub period: u64,
     pub auto_start: bool,
-    pub dock_offset: Option<(i32, i32)>,
+    pub dock: Option<DockDef>,
     pub load_ticks: u64,
     pub unload_ticks: u64,
     pub continue_radius: u16,
@@ -42,17 +47,21 @@ pub struct RouteCycleDef {
 
 impl RouteCycleDef {
     pub fn valid_service(&self) -> bool {
-        if self
-            .dock_offset
-            .is_some_and(|(x, y)| x.unsigned_abs() > 64 || y.unsigned_abs() > 64)
-            || self.shared_capacity == Some(0)
+        if self.dock.as_ref().is_some_and(|dock| {
+            let (x, y) = dock.offset;
+            x.unsigned_abs() > 64
+                || y.unsigned_abs() > 64
+                || dock
+                    .reverse
+                    .is_some_and(|(a, b)| a.unsigned_abs().max(b.unsigned_abs()) != 1)
+        }) || self.shared_capacity == Some(0)
             || self
                 .depot
                 .sortie_radius
                 .is_some_and(|r| r == 0 || self.depot.link.is_none())
             || self.depot.recall_tag.is_some() && self.depot.sortie_radius.is_none()
             || self.return_motion.is_some() != (self.transfer_range > 0)
-            || self.return_motion.is_some() && self.dock_offset.is_none()
+            || self.return_motion.is_some() && self.dock.is_none()
         {
             return false;
         }
@@ -63,7 +72,7 @@ impl RouteCycleDef {
                 && self.continue_radius == 0
                 && !self.mix_resources
                 && self.shared_capacity.is_none()
-                && self.dock_offset.is_none())
+                && self.dock.is_none())
     }
 }
 
@@ -109,11 +118,16 @@ pub struct EntityDef {
     /// A detector's area, whose radius and shape govern exposure.
     pub visibility_detector_area: Option<SearchAreaId>,
     pub container_capacity: Option<u16>,
+    pub cargo_size: u16,
+    pub container_size_limit: Option<u16>,
+    pub exit_surfaces: Option<SurfaceMask>,
     /// Offset from attachment host in Q32.32 cells.
     pub attachment_offset: Option<(i64, i64, i64)>,
     pub footprint: Vec<(i32, i32)>,
     /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
     pub footprint_surfaces: Option<SurfaceMask>,
+    /// Optional surface types required in the ring adjacent to the footprint.
+    pub footprint_adjacent: Option<SurfaceMask>,
     pub blueprint: bool,
     pub aim: Option<AimAxis>,
     pub assistance: Option<Assistance>,
@@ -146,6 +160,15 @@ impl EntityDef {
             )
         {
             return Some("Blueprint requires a ground controller");
+        }
+        if self
+            .route_cycle
+            .as_ref()
+            .and_then(|cycle| cycle.dock.as_ref())
+            .is_some_and(|dock| dock.reverse.is_some())
+            && (controller.mode != Some(LocomotorMode::Ground) || controller.turn_rate == 0)
+        {
+            return Some("RouteCycle.ReverseApproach requires Ground with positive TurnRate");
         }
         if controller.corner_arc != CornerArc::None
             && (self.occupancy != CellOccupancy::Exclusive

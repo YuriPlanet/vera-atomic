@@ -113,6 +113,7 @@ impl Sim {
         }
         detail::<OBSERVE>(observer, FramePhase::CommandDispatch, stats);
         self.begin_data_link_frame();
+        self.finish_transits();
         self.remove_expired_statuses::<TRACE>();
         let mut operation_diagnostics = (0, 0);
         let mut receipt = None;

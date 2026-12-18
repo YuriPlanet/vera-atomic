@@ -103,6 +103,10 @@ impl Decode for ConditionOp {
             }),
             2 => Ok(Self::Ref(Decode::decode(r)?)),
             3 => Ok(Self::Always),
+            18 => Ok(Self::LinkedSurface(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
             17 => Ok(Self::NavigationIdle(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),
@@ -287,6 +291,11 @@ impl Decode for EffectOp {
             55 => Ok(Self::RecordOwner(Decode::decode(r)?)),
             56 => Ok(Self::TransferOwner(Decode::decode(r)?, Decode::decode(r)?)),
             57 => Ok(Self::RestoreOwner(Decode::decode(r)?)),
+            75 => Ok(Self::SetLinkedSurface(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             67 => Ok(Self::SetSurfaceSpan(
                 Decode::decode(r)?,
                 Decode::decode(r)?,

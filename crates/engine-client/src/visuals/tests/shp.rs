@@ -319,6 +319,44 @@ fn sprite_cache_reuses_frames_and_remaps_only_house_colors() {
     assert!(first.frame.depth()[0].is_infinite() && first.frame.depth()[0].is_sign_negative());
     assert_eq!(first.frame.depth()[1], -1.0);
     assert_eq!(first.frame.depth()[2], -1.0);
+    // A viewer remap must not follow the entity's owner or reuse another viewer's palette.
+    let viewer = VisualConfig::compile(
+        "v",
+        &text.replace("Remap=House", "Remap=Viewer"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let mut scene = VisualAssets::load(&viewer, &source, AssetLimits::default()).unwrap();
+    for (observer, want) in [(0, &first), (1, &second), (0, &first)] {
+        scene.observer = Some(observer);
+        let visual = scene
+            .resolve_frame(&viewer, &e, VisualPose::Idle { elapsed_frames: 0 })
+            .unwrap();
+        assert_eq!(visual.frame.rgba(), want.frame.rgba());
+    }
+}
+
+#[test]
+fn aliases_share_a_decoded_sheet_only_when_all_bytes_match() {
+    let compiled = rules();
+    let cfg = VisualConfig::compile(
+        "v",
+        "[Visual:Tank]\nKind=SHP\nImage=a.shp\nPalette=unit.pal\n[Visual:Plan]\nKind=SHP\nImage=b.shp\nPalette=unit.pal\n",
+        &compiled.rules, &compiled.symbols,
+    ).unwrap();
+    let mut source = Source(BTreeMap::from([
+        ("a.shp".into(), shp()),
+        ("b.shp".into(), shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let limits = AssetLimits {
+        max_decoded_pixels: 4,
+        ..Default::default()
+    };
+    VisualAssets::load(&cfg, &source, limits).unwrap();
+    *source.0.get_mut("b.shp").unwrap().last_mut().unwrap() ^= 1;
+    assert!(VisualAssets::load(&cfg, &source, limits).is_err());
 }
 
 #[test]

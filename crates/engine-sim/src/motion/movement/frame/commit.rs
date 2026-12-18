@@ -80,8 +80,10 @@ impl Sim {
                     let Some(waypoint) = unit.path.front_step() else {
                         return false;
                     };
-                    if waypoint.via_link
-                        || waypoint.node.surface != from.surface
+                    if waypoint.node.surface != to.surface
+                        || (waypoint.via_link
+                            && (waypoint.node != to || !self.walks_link(from, to)))
+                        || (!waypoint.via_link && from.surface != to.surface)
                         || self.movement.anchors[entity.slot as usize]
                             .as_ref()
                             .and_then(|anchor| anchor.placement)

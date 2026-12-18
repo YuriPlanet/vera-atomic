@@ -4,6 +4,7 @@
 pub mod bundle;
 pub mod cli;
 pub mod cncnet;
+pub mod map_package;
 pub mod retail;
 pub mod scenario;
 pub mod session;

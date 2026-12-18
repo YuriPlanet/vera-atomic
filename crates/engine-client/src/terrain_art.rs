@@ -53,7 +53,11 @@ pub(crate) fn validate(terrain: &TerrainPacket, art: &TerrainArt) -> Result<(), 
             || bytes != Some(tile.rgba.len())
             || tile.indices.as_ref().is_some_and(|samples| {
                 samples.pixels.len() != tile.depth.len()
-                    || art.palette.as_ref().is_none_or(|p| p.len() != 1024)
+                    || art.palette.as_ref().is_none_or(|p| {
+                        !p.len().is_multiple_of(1024)
+                            || p.len() > 32 * 1024
+                            || samples.palette_row as usize >= p.len() / 1024
+                    })
             })
             || (tile.width as usize).checked_mul(tile.height as usize) != Some(tile.depth.len())
         {
@@ -134,7 +138,15 @@ pub(crate) fn pack(art: &TerrainArt) -> Result<Atlas, TerrainArtError> {
     let water = shore::water_colors(art);
     let mut coded = Vec::new();
     for (tile, &[x, y]) in art.tiles.iter().zip(&origins) {
-        shore::encode(tile, &water, &mut coded);
+        let row = tile.indices.as_ref().map_or(0, |s| s.palette_row);
+        shore::encode(tile, &water[row as usize], &mut coded);
+        // Low eleven bits cover indices 1..256 and bank distances up to
+        // 512+2*512, leaving five bits for the palette row.
+        if row != 0 {
+            for code in &mut coded {
+                *code |= u16::from(row) << 11;
+            }
+        }
         let row_bytes = tile.width as usize * 4;
         for row in 0..tile.height as usize {
             let source = row * row_bytes;

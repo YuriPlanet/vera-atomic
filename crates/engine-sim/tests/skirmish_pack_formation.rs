@@ -122,7 +122,7 @@ fn sample_units_use_the_authored_track_and_foot_profiles() {
     assert_eq!(locomotor("GTNK").speed, Some(7_i64 << 26));
     assert_eq!(heavy.speed, Some(1_i64 << 28));
     assert_eq!(tank.speed, Some(3_i64 << 27));
-    assert_eq!(tank.corner_arc, CornerArc::CellArc);
+    assert_eq!(tank.corner_arc, CornerArc::Cut(3_006_477_107));
     assert_eq!(tank.corner_arc_radius, heavy.corner_arc_radius);
     assert_eq!(tank.turn_rate, 1280);
     assert_eq!(heavy.turn_rate, 1280);

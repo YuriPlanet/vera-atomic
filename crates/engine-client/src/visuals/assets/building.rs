@@ -84,7 +84,7 @@ pub(super) fn validate_sync(
         let Some(primary) = config.defs[template].as_ref() else {
             continue;
         };
-        let Some(binding) = &assets.material_by_template[template] else {
+        let Some(binding) = &assets.bindings.material_by_template[template] else {
             continue;
         };
         let mut sources = vec![(primary, binding)];
@@ -93,7 +93,7 @@ pub(super) fn validate_sync(
             .enumerate()
             .filter(|(_, layer)| layer.state.replace_body)
         {
-            if let Some(binding) = &assets.material_by_layer[template][index] {
+            if let Some(binding) = &assets.bindings.material_by_layer[template][index] {
                 sources.push((&layer.visual, binding));
             }
         }
@@ -102,7 +102,7 @@ pub(super) fn validate_sync(
             .enumerate()
             .filter(|(_, layer)| layer.state.sync_body)
         {
-            let Some(target) = &assets.material_by_layer[template][index] else {
+            let Some(target) = &assets.bindings.material_by_layer[template][index] else {
                 continue;
             };
             let target_image = &assets.materials[target.id as usize].image;

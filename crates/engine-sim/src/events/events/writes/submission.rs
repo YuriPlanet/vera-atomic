@@ -168,28 +168,14 @@ impl Sim {
                 && self.surface_passability.span_enabled(id) != enabled
             {
                 let map = self.map.as_deref().expect("surface operation requires map");
-                self.surface_passability.set(&self.rules, map, id, enabled);
-                for node in crate::core::passability::span_nodes(&self.rules, id) {
+                self.surface_passability.set(map, id, enabled);
+                for node in self
+                    .surface_passability
+                    .section(id)
+                    .nodes()
+                    .chain(self.surface_passability.neighbors(id).iter().copied())
+                {
                     self.movement.mark_surface_change(node);
-                }
-                let span = &self.rules.surface_spans[id.0 as usize];
-                for link in &self.rules.surface_links {
-                    let inside = |point: engine_schema::SurfacePoint| {
-                        point.surface_id == span.surface_id
-                            && (span.from.0..=span.to.0).contains(&point.x)
-                            && (span.from.1..=span.to.1).contains(&point.y)
-                    };
-                    if inside(link.from) || inside(link.to) {
-                        for point in [link.from, link.to] {
-                            self.movement.mark_surface_change(engine_map::SurfaceNode {
-                                surface: engine_map::SurfaceId(point.surface_id),
-                                cell: CellCoord {
-                                    x: point.x,
-                                    y: point.y,
-                                },
-                            });
-                        }
-                    }
                 }
             }
         }

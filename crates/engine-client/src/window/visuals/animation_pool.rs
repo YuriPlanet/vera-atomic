@@ -315,7 +315,19 @@ impl Pool {
                 // Even at capacity, do not turn the replacement into a generic explosion.
                 self.replaced.insert((cue.frame, cue.sequence));
             }
-            for &binding_id in defs.by_key.get(&key).into_iter().flatten() {
+            let by_warhead = match cue.kind {
+                CueKind::DamageApplied { hit, .. } => {
+                    hit.warhead.and_then(|id| defs.by_damage_warhead.get(&id))
+                }
+                _ => None,
+            };
+            for &binding_id in defs
+                .by_key
+                .get(&key)
+                .into_iter()
+                .chain(by_warhead)
+                .flatten()
+            {
                 if replacement.is_some_and(|id| id != binding_id) {
                     continue;
                 }
@@ -324,12 +336,10 @@ impl Pool {
                 let (point, owner) = match cue.kind {
                     CueKind::WeaponFired {
                         source,
-                        ability,
                         aim,
                         source_pose,
                         ..
                     } if binding.trigger == AnimationTrigger::WeaponFired
-                        && ability == binding.subject
                         && in_bounds(bounds, source_pose.position) =>
                     {
                         if binding.at_aim {
@@ -343,19 +353,17 @@ impl Pool {
                             )
                         }
                     }
-                    CueKind::ProjectileArrived { template, pose, .. }
-                        if binding.trigger == AnimationTrigger::ProjectileArrived
-                            && template == binding.subject =>
+                    CueKind::ProjectileArrived { pose, .. }
+                        if binding.trigger == AnimationTrigger::ProjectileArrived =>
                     {
                         (pose.position, None)
                     }
                     CueKind::DamageApplied {
                         entity,
-                        template,
                         pose: Some(pose),
                         hit,
+                        ..
                     } if binding.trigger == AnimationTrigger::DamageApplied
-                        && template == binding.subject
                         && binding.warhead.is_none_or(|id| Some(id) == hit.warhead) =>
                     {
                         let Some(crossed) = binding.hit.crossing(hit) else {
@@ -366,12 +374,10 @@ impl Pool {
                     }
 
                     CueKind::EntityDestroyed {
-                        template,
                         pose: Some(pose),
                         warhead,
                         ..
                     } if binding.trigger == AnimationTrigger::EntityDestroyed
-                        && template == binding.subject
                         && binding.warhead.is_none_or(|id| Some(id) == warhead) =>
                     {
                         (pose.position, None)

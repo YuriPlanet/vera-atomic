@@ -204,6 +204,7 @@ impl Sim {
         if let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
         }
+        unit.guide = None;
         unit.orders.clear();
         unit.clear_arc_and_straight();
         unit.speed_fraction = 0;

@@ -61,13 +61,13 @@ impl Route {
     /// Replace the route from an explicit surface rather than inferring it from
     /// an empty or stale path representation.
     pub(super) fn set_single_node(&mut self, node: SurfaceNode) {
-        if node.surface.0 == 0 {
+        self.set_yield_step(node, false);
+    }
+    pub(super) fn set_yield_step(&mut self, node: SurfaceNode, via_link: bool) {
+        if !via_link && node.surface.0 == 0 {
             *self = Self::Flat(VecDeque::from([node.cell]));
         } else {
-            *self = Self::Surface(VecDeque::from([SurfacePathStep {
-                node,
-                via_link: false,
-            }]));
+            *self = Self::Surface(VecDeque::from([SurfacePathStep { node, via_link }]));
         }
     }
 

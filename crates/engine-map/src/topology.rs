@@ -20,6 +20,42 @@ pub struct SurfaceCell {
     pub terrain: TerrainCell,
 }
 
+/// A switchable rectangle on one non-base surface. Controls can address one
+/// section at its own cell, or all sections of a surface from a remote point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SurfaceSection {
+    pub surface: SurfaceId,
+    pub first: CellCoord,
+    pub last: CellCoord,
+    pub enabled: bool,
+}
+impl SurfaceSection {
+    pub fn center(&self) -> CellCoord {
+        CellCoord {
+            x: self.first.x.midpoint(self.last.x),
+            y: self.first.y.midpoint(self.last.y),
+        }
+    }
+    pub fn contains(&self, cell: CellCoord) -> bool {
+        (self.first.x..=self.last.x).contains(&cell.x)
+            && (self.first.y..=self.last.y).contains(&cell.y)
+    }
+    pub fn nodes(&self) -> impl Iterator<Item = SurfaceNode> + use<> {
+        let Self {
+            surface,
+            first,
+            last,
+            ..
+        } = *self;
+        (first.y..=last.y).flat_map(move |y| {
+            (first.x..=last.x).map(move |x| SurfaceNode {
+                surface,
+                cell: CellCoord { x, y },
+            })
+        })
+    }
+}
+
 /// A one-way link. Bits 0..7 describe permitted entry headings in the order
 /// E, S, W, N, SE, SW, NW, NE. All bits set also allows an unspecified heading.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,6 +63,8 @@ pub struct SurfaceLink {
     pub from: SurfaceNode,
     pub to: SurfaceNode,
     pub entry_mask: u8,
+    /// Logical ticks out of world space while holding the exit lease.
+    pub transit_ticks: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,7 +94,11 @@ pub(crate) struct Topology {
     // A derived permutation; canonical surface order and map hashes stay unchanged.
     cells_by_position: Vec<u32>,
     links: Vec<SurfaceLink>,
+    sections: Vec<SurfaceSection>,
+    controls: Vec<(CellCoord, SurfaceId)>,
     diagonal_links: bool,
+    portals: Vec<SurfaceNode>,
+    section_levels: Vec<i16>,
     clearance: Vec<u8>,
 }
 
@@ -170,12 +212,124 @@ impl StaticMap {
         self.topology.diagonal_links = links
             .iter()
             .any(|link| link.from.cell.x != link.to.cell.x && link.from.cell.y != link.to.cell.y);
+        let mut portals: Vec<_> = links
+            .iter()
+            .filter(|l| l.transit_ticks > 0)
+            .flat_map(|l| [l.from, l.to])
+            .collect();
+        portals.sort_unstable();
+        portals.dedup();
+        let mut mouths = Vec::new();
+        for link in &links {
+            if link.transit_ticks == 0 {
+                for (base, inner) in [(link.from, link.to), (link.to, link.from)] {
+                    if base.surface.0 == 0
+                        && inner.surface.0 != 0
+                        && portals.binary_search(&inner).is_ok()
+                    {
+                        mouths.push(base);
+                    }
+                }
+            }
+        }
+        portals.extend(mouths);
+        portals.sort_unstable();
+        portals.dedup();
+        self.topology.portals = portals;
         self.topology.links = links;
         self.rebuild_clearance();
         Ok(self)
     }
 
-    /// Whether additional surface cells or directed links are installed.
+    /// Count installed, non-base cells when checking the combined capacity.
+    pub fn additional_surface_count(&self) -> usize {
+        self.topology.cells.len()
+    }
+
+    /// Combine checked map projection and rule additions. Keep the input map
+    /// unchanged for replay. The combined index is built once in canonical order.
+    pub fn with_rule_topology(
+        mut self,
+        mut cells: Vec<SurfaceCell>,
+        mut links: Vec<SurfaceLink>,
+    ) -> Result<Self, MapError> {
+        let original = std::mem::take(&mut self.topology);
+        cells.extend(original.cells);
+        links.extend(original.links);
+        self.with_topology(cells, links)?
+            .with_sections(original.sections, original.controls)
+    }
+
+    pub fn links(&self) -> &[SurfaceLink] {
+        &self.topology.links
+    }
+    pub fn at_portal(&self, node: SurfaceNode) -> bool {
+        self.topology.portals.binary_search(&node).is_ok()
+    }
+    pub fn has_timed_links(&self) -> bool {
+        !self.topology.portals.is_empty()
+    }
+    pub fn section_levels(&self) -> &[i16] {
+        &self.topology.section_levels
+    }
+    pub fn sections(&self) -> &[SurfaceSection] {
+        &self.topology.sections
+    }
+    pub fn controls(&self) -> &[(CellCoord, SurfaceId)] {
+        &self.topology.controls
+    }
+    pub fn with_sections(
+        mut self,
+        mut sections: Vec<SurfaceSection>,
+        mut controls: Vec<(CellCoord, SurfaceId)>,
+    ) -> Result<Self, MapError> {
+        sections.sort_unstable_by_key(|v| (v.surface, v.first));
+        controls.sort_unstable();
+        let mut used = std::collections::BTreeSet::new();
+        for s in &sections {
+            if s.surface.0 == 0
+                || !s.contains(s.first)
+                || self.cell(s.first).is_none()
+                || self.cell(s.last).is_none()
+            {
+                return Err(problem(Some(s.first), "invalid section bounds"));
+            }
+            for n in s.nodes() {
+                if self.surface_cell(n).is_none() || !used.insert(n.cell) {
+                    return Err(problem(
+                        Some(n.cell),
+                        "missing or ambiguous controlled surface cell",
+                    ));
+                }
+            }
+        }
+        for (i, &(cell, surface)) in controls.iter().enumerate() {
+            if self.cell(cell).is_none()
+                || used.contains(&cell)
+                || (i > 0 && controls[i - 1].0 == cell)
+                || sections
+                    .binary_search_by_key(&surface, |s| s.surface)
+                    .is_err()
+            {
+                return Err(problem(
+                    Some(cell),
+                    "missing or ambiguous remote surface control",
+                ));
+            }
+        }
+        let mut levels: Vec<_> = sections
+            .iter()
+            .flat_map(|s| s.nodes())
+            .filter_map(|n| self.surface_cell(n).map(|t| t.height))
+            .collect();
+        levels.sort_unstable();
+        levels.dedup();
+        self.topology.section_levels = levels;
+        self.topology.sections = sections;
+        self.topology.controls = controls;
+        Ok(self)
+    }
+
     pub fn has_topology(&self) -> bool {
         !self.topology.cells.is_empty() || !self.topology.links.is_empty()
     }
@@ -408,8 +562,32 @@ impl StaticMap {
                 .chain(link.to.cell.x.to_le_bytes())
                 .chain(link.to.cell.y.to_le_bytes())
                 .chain([link.entry_mask])
+                .chain(link.transit_ticks.to_le_bytes())
             {
                 byte(v);
+            }
+        }
+        for section in &self.topology.sections {
+            for b in [1]
+                .into_iter()
+                .chain(section.surface.0.to_le_bytes())
+                .chain(section.first.x.to_le_bytes())
+                .chain(section.first.y.to_le_bytes())
+                .chain(section.last.x.to_le_bytes())
+                .chain(section.last.y.to_le_bytes())
+                .chain([u8::from(section.enabled)])
+            {
+                byte(b);
+            }
+        }
+        for (cell, surface) in &self.topology.controls {
+            for b in [2]
+                .into_iter()
+                .chain(cell.x.to_le_bytes())
+                .chain(cell.y.to_le_bytes())
+                .chain(surface.0.to_le_bytes())
+            {
+                byte(b);
             }
         }
         hash
