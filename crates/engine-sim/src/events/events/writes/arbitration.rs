@@ -286,17 +286,7 @@ impl Sim {
             }
             let mut destinations = Vec::with_capacity(moves.len());
             for (entity, x, y, rule) in moves {
-                if self
-                    .entities
-                    .vector_bodies
-                    .get(entity.slot)
-                    .is_some_and(|body| {
-                        matches!(
-                            body.guidance,
-                            crate::vector_body::VectorGuidance::Waypoints(_)
-                        )
-                    })
-                {
+                if self.accepts_flight_order(entity) {
                     let destination = self
                         .preflight_air_movement(entity, CellCoord { x, y })
                         .ok_or((rule, DiagnosticKind::InvalidTopology))?;

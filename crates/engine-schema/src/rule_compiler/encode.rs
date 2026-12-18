@@ -209,7 +209,7 @@ impl Decode for ProductPlacement {
         }
     }
 }
-plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundContactPolicy::HoverClamp => 1 });
+plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundContactPolicy::HoverClamp => 1, GroundContactPolicy::LandWhenIdle => 2 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2, InitialAim::Ballistic => 3 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
@@ -305,6 +305,9 @@ impl Encode for ConditionOp {
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::LinkedSurface(a, b) => variant!(out, 18, a, b),
+            Self::OnLayer(a, l) => variant!(out, 19, a, l),
+            Self::HasContents(a) => variant!(out, 20, a),
+            Self::CanEnterContainer(a, b) => variant!(out, 21, a, b),
             Self::NavigationIdle(a) => variant!(out, 17, a),
             Self::EntityAlive(a) => variant!(out, 4, a),
             Self::SameAlliance(a, b) => variant!(out, 16, a, b),

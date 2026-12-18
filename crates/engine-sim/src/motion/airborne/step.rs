@@ -357,7 +357,7 @@ impl Sim {
                 self.movement.set_facing(entity, update.body.ground_facing);
                 self.commit_spatial_pose(entity, pose);
                 self.note_cell_contact(entity, cell);
-                self.entities.vector_bodies.remove(entity.slot);
+                self.entities.retire_vector_body(entity);
                 self.queue_airborne_event(entity, 0, Some(cell));
                 if timeout && controlled {
                     self.queue_airborne_event(entity, 2, None);

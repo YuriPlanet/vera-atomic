@@ -290,6 +290,24 @@ fn a_full_recipient_lane_keeps_both_paid_casts_and_their_original_exits() {
     assert_eq!(lane.len(), 2);
     assert_eq!(lane[0].id, owned.id);
     assert_eq!(lane[1].id, received);
+    // Lane order follows the transfer, not globally increasing order IDs.
+    assert!(owned.id > received);
+    for x in lane {
+        let operation = OperationId::HouseProduction {
+            manager: s.manager,
+            order: x.id,
+        };
+        assert!(
+            s.sim
+                .house_production_order(house, s.manager, x.id)
+                .is_some()
+        );
+        assert!(
+            s.sim
+                .observe_production_operation(house, operation)
+                .is_some()
+        );
+    }
     assert_eq!(s.sim.releasing_product(other), Some(s.unit_type));
     assert_eq!(s.sim.releasing_product(s.factory), Some(s.unit_type));
     while s.sim.frame() < due {

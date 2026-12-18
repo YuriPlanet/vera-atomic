@@ -251,6 +251,13 @@ impl Sim {
         preserve_unused: bool,
     ) -> Result<(), ()> {
         spend_condition_values(&self.rules, condition, remaining, preserve_unused)?;
+        if let Condition::CanEnterContainer(_, host) = condition
+            && let Some(SlotTarget::Entity(host)) = self.actor_target(event, host)
+        {
+            *remaining = remaining
+                .checked_sub(self.container_children(host).len())
+                .ok_or(())?;
+        }
         if let Condition::CompareValue { left, right, .. } = condition {
             self.spend_armor_steps(event, left, remaining)?;
             self.spend_armor_steps(event, right, remaining)?;

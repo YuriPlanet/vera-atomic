@@ -264,10 +264,7 @@ fn solve_with_budget(
             } else {
                 let result = search.surface.find_surface_path_with_edges(
                     map,
-                    (
-                        nodes,
-                        locomotor.mode == Some(engine_schema::LocomotorMode::Teleport),
-                    ),
+                    (nodes, sim.link_travel(job.entity, locomotor)),
                     (&profile, &sim.rules.pathfinding),
                     (
                         |node| sim.surface_enabled(node),

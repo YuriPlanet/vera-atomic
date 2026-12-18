@@ -22,6 +22,8 @@ pub(crate) struct EntityStore {
     pub(crate) entity_components: Vec<Components>,
     pub(crate) health: DenseSparseSet<i64>,
     pub(crate) vector_bodies: DenseSparseSet<super::vector_body::VectorBody>,
+    // Derived reverse edges only. Queue, pad and phase belong to VectorBody.
+    pub(crate) service_clients: DenseSparseSet<Vec<SlotHandle>>,
     pub(crate) vector_events: DenseSparseSet<super::vector_body::notifications::PendingEvents>,
     pub(crate) network: super::weapons::Network,
     pub(crate) aim_axes: DenseSparseSet<super::weapons::AxisState>,
@@ -55,6 +57,7 @@ impl EntityStore {
             entity_components: Vec::new(),
             health: DenseSparseSet::default(),
             vector_bodies: DenseSparseSet::default(),
+            service_clients: DenseSparseSet::default(),
             vector_events: DenseSparseSet::default(),
             network: Default::default(),
             aim_axes: DenseSparseSet::default(),
@@ -138,7 +141,7 @@ impl EntityStore {
         let i = entity.slot as usize;
         self.live[i] = false;
         self.health.remove(entity.slot);
-        self.vector_bodies.remove(entity.slot);
+        self.retire_vector_body(entity);
         self.vector_events.remove(entity.slot);
         self.network.retire(entity);
         self.aim_axes.remove(entity.slot);

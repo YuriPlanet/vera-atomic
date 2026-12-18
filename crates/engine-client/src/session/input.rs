@@ -15,6 +15,7 @@ use super::SessionHost;
 pub(super) struct TemplateCapabilities {
     ground_movable: bool,
     air_movable: bool,
+    grounded_takeoff: bool,
     armed: bool,
     factory: bool,
 }
@@ -38,6 +39,11 @@ pub(super) fn template_capabilities(rules: &Rules) -> Vec<TemplateCapabilities> 
                 .locomotor
                 .and_then(|id| rules.locomotors.get(id.0 as usize))
                 .is_some_and(|locomotor| locomotor.mode == Some(LocomotorMode::Flight)),
+            grounded_takeoff: template
+                .locomotor
+                .and_then(|id| rules.locomotors.get(id.0 as usize))
+                .and_then(|l| l.vector_motion.as_ref())
+                .is_some_and(|m| m.lands_when_idle()),
             armed: template.abilities.iter().any(|id| {
                 rules
                     .abilities
@@ -150,7 +156,7 @@ impl SessionHost {
                 continue;
             };
             match pose.layer {
-                engine_sim::Layer::Air => current.push(id),
+                _ if self.sim.uses_flight_orders(id) => current.push(id),
                 engine_sim::Layer::Ground if node.surface.0 != 0 => {
                     if self.sim.surface_accepts_move_target(id, node) {
                         ground.push(id);
@@ -225,7 +231,7 @@ impl InputFrame<'_> {
         }
         (
             template.ground_movable && entity.layer == Layer::Ground,
-            template.air_movable && entity.layer == Layer::Air,
+            template.air_movable && (entity.layer == Layer::Air || template.grounded_takeoff),
         )
     }
     fn selected_template(

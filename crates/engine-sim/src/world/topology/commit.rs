@@ -94,7 +94,7 @@ impl Sim {
         placed: bool,
         lease: Option<movement::CellLease>,
     ) {
-        if self.template_air_profile(template).is_some() {
+        if self.airborne_spawn_profile(template).is_some() {
             return;
         }
         if self.rules.templates()[template.0 as usize].blueprint && placed {
@@ -145,7 +145,11 @@ impl Sim {
         lease: Option<movement::CellLease>,
     ) {
         if self.nonexclusive_entity(entity) {
-            self.movement.spawn_with_occupancy(entity, position, false);
+            self.movement.spawn_nonexclusive_surface(
+                entity,
+                position,
+                engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]),
+            );
             self.add_nonexclusive_at(entity, position.cell_floor());
             return;
         }

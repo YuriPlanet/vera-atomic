@@ -34,7 +34,7 @@ fn all_supported_ground_locomotors_are_movable_inputs() {
 fn frame_pose_and_mixed_selection_control_movement_inputs() {
     let compiled = engine_schema::compile_ini(
             "input-poses.ini",
-            "[Locomotor:Ground]\nMode=Ground\n[Locomotor:Jump]\nMode=Teleport\n[Locomotor:Air]\nMode=Flight\n[Entity:Ground]\nLocomotor=Ground\n[Entity:Jump]\nLocomotor=Jump\n[Entity:Air]\nLocomotor=Air\n",
+            "[Locomotor:Ground]\nMode=Ground\n[Locomotor:Jump]\nMode=Teleport\n[Locomotor:Air]\nMode=Flight\n[Locomotor:Lift]\nMode=Flight\nPreferredHeight=1\nLiftRate=0.25\nGroundContact=LandWhenIdle\n[Entity:Lift]\nLocomotor=Lift\n[Entity:Ground]\nLocomotor=Ground\n[Entity:Jump]\nLocomotor=Jump\n[Entity:Air]\nLocomotor=Air\n",
         ).unwrap();
     let templates = template_capabilities(&compiled.rules);
     let entity = |handle, name, layer, house, blueprint_pending| Entity {
@@ -64,6 +64,7 @@ fn frame_pose_and_mixed_selection_control_movement_inputs() {
             entity(5, "Air", Layer::Air, 1, false),
             entity(6, "Ground", Layer::Ground, 0, true),
             deck,
+            entity(8, "Lift", Layer::Ground, 0, false),
         ],
         ..RenderFramePacket::default()
     };
@@ -74,7 +75,7 @@ fn frame_pose_and_mixed_selection_control_movement_inputs() {
         house_count: 2,
         templates: &templates,
     };
-    let selection = (0..=7).map(Handle).collect::<BTreeSet<_>>();
+    let selection = (0..=8).map(Handle).collect::<BTreeSet<_>>();
     let handles = |capability| {
         input
             .selected(&selection, capability)
@@ -82,9 +83,9 @@ fn frame_pose_and_mixed_selection_control_movement_inputs() {
             .map(EntityId::to_wire)
             .collect::<Vec<_>>()
     };
-    assert_eq!(handles(InputCapability::Movable), vec![0, 2, 3, 7]);
+    assert_eq!(handles(InputCapability::Movable), vec![0, 2, 3, 7, 8]);
     assert_eq!(handles(InputCapability::GroundMovable), vec![0, 2, 7]);
-    assert_eq!(handles(InputCapability::AirMovable), vec![3]);
+    assert_eq!(handles(InputCapability::AirMovable), vec![3, 8]);
     let summary = input.selection_summary(&selection, None);
     assert!(summary.movable && summary.ground_movable && summary.air_movable);
     assert_eq!(

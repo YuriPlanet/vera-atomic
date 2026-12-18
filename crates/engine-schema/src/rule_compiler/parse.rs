@@ -350,7 +350,7 @@ impl Parse for ProductPlacement {
         }
     }
 }
-enumeration!(GroundContactPolicy { "LandToGrid" => LandToGrid, "HoverClamp" => HoverClamp });
+enumeration!(GroundContactPolicy { "LandToGrid" => LandToGrid, "HoverClamp" => HoverClamp, "LandWhenIdle" => LandWhenIdle });
 enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom, "HighestPriority" => HighestPriority });
 enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });

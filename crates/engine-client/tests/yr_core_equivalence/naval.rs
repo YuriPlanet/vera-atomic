@@ -141,6 +141,7 @@ fn naval_real_tanks_use_three_slots_and_cannot_board_small_holds() {
         .unwrap();
         let carrier = unit(&sim, &s, host);
         let tank = unit(&sim, &s, "GTNK");
+        assert_eq!(sim.context_cast(PLAYER, tank, carrier), None);
         embark(&mut sim, &s, tank, carrier);
         assert_eq!(sim.container_slots(carrier).count(), 0);
         assert!(sim.spatial_pose(tank).is_some());
@@ -345,4 +346,64 @@ fn timed_charge_detonates_once_on_a_non_demo_target() {
     assert_eq!(hp - after, 450);
     tick(&mut sim, 451);
     assert_eq!(sim.health(victim).unwrap().0, after);
+}
+
+#[test]
+fn landable_transport_embarks_takes_off_and_unloads_on_all_three_paths() {
+    let inputs = inputs();
+    let s = inputs[0].symbols.clone();
+    let mut m = Match {
+        sims: inputs.map(new_match),
+        frame: 0,
+    };
+    m.sims[1].set_presentation_enabled(true);
+    m.step(&[
+        spawn(&s, PLAYER, "SHAD", 10, 10),
+        spawn(&s, PLAYER, "GI", 9, 10),
+    ]);
+    let host = unit(&m.sims[0], &s, "SHAD");
+    let rider = unit(&m.sims[0], &s, "GI");
+    let issue = |caster, name| Command::RequestAbility {
+        house: PLAYER,
+        caster,
+        ability: s.ability(name).unwrap(),
+    };
+    assert!(m.sims[0].uses_flight_orders(host));
+    assert_eq!(
+        m.sims[0].context_cast(PLAYER, rider, host),
+        s.ability("EmbarkCarrier")
+    );
+    m.step(&[issue(rider, "EmbarkCarrier")]);
+    m.step(&[Command::SelectAbilityTarget {
+        house: PLAYER,
+        caster: rider,
+        cast: m.sims[0].cast_sessions(rider)[0].id,
+        target: AbilityTarget::Entity(host),
+    }]);
+    m.until(8);
+    assert_eq!(m.sims[0].container_slots(host).count(), 1);
+    for x in [14, 10] {
+        let target = CellCoord { x, y: 10 };
+        m.step(&[Command::Move {
+            house: PLAYER,
+            entities: vec![host],
+            target,
+            append: false,
+        }]);
+        m.until(m.frame + 3);
+        assert_eq!(
+            m.sims[0].spatial_pose(host).unwrap().layer,
+            engine_sim::Layer::Air
+        );
+        m.step(&[issue(host, "ExitCarrier")]);
+        m.until(m.frame + 120);
+        assert!(m.sims[0].spatial_pose(rider).is_none());
+        let pose = m.sims[0].spatial_pose(host).unwrap();
+        assert_eq!(pose.position.cell_floor(), target);
+        assert_eq!(pose.layer, engine_sim::Layer::Ground);
+    }
+    m.step(&[issue(host, "ExitCarrier")]);
+    m.until(m.frame + 3);
+    assert_eq!(m.sims[0].container_slots(host).count(), 0);
+    assert!(m.sims[0].spatial_pose(rider).is_some());
 }

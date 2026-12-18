@@ -145,6 +145,8 @@ pub(crate) fn compute_unsupported(
                     | Condition::Chance { .. }
                     | Condition::OwnerHasEntityWithTag(_) => true,
                     Condition::LinkedSurface(actor, _)
+                    | Condition::OnLayer(actor, _)
+                    | Condition::HasContents(actor)
                     | Condition::NavigationIdle(actor)
                     | Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
                     Condition::HasStatus(actor, status) => {

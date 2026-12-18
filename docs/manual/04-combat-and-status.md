@@ -248,6 +248,8 @@ Effect=Eff_DealDamage(Self,5)
 
 **独立瞄准轴**。在挂有自动选敌技能的实体上声明 `Aim.TurnRate=1..128`，每帧转角上限按整圈的 1/256 计，多个技能共享一次转向预算。`Aim.Tolerance=0..128` 使用同一单位，缺省要精确对准。冷却期间仅复核上一发的目标、归属、射程、条件和可见性。仍然合法时追随其位置，不扫描新目标，不产生额外费用。失去目标后，距上次提交已达到 `Aim.HoldFrames` 才按 `Aim.ReturnRate` 转向车体，缺省与转速相同，0 禁用回正，此时不能指定正保持时间。没有独立轴的对象沿用原有动作。移动对象可用 `Turret.ROT=5` 配合 `Turret.Tolerance`、`Turret.Hold` 和 `Turret.Return`。该预设的保持时间缺省 41 帧，禁用回正时也要把保持时间设为 0。固定阵位只需 `Emplacement.ROT=8`，精确瞄准且空闲不回正。见 [YRTracking 与 YREmplacement](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)，转向、预扣时机、回正和哈希回归见[纯 INI 测试](../../crates/engine-sim/src/combat/weapons/tests/axis.rs)。
 
+**点名与提交**。关闭地图雾仍需通过隐形与探测校验。指定实体的主动技能、攻击和强攻都要获得目标权限，盲打地格沿用独立的地格目标。单发、连射和蓄能武器在本帧收集后统一复验，先提交的效果若令目标不再满足筛选条件，后续候选不能凭旧结果开火。见[隐形目标对照](../../crates/engine-sim/tests/fog_targets.rs)。
+
 自动选敌默认只找敌军。若希望强攻允许可见友军，在武器的目标筛选器省略 `AllowRelation`，保留标签、层、高度与射程限制。显式写出的关系过滤仍生效。对地格的直接命中需要绑定地格效果。在[遭遇战原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)中，瞬发主武器的实体命中与 `Eff_SearchArea(TargetCell,DirectImpact,...)` 共用一个伤害定义和一次冷却，空地也能触发开火。带弹体的武器继续用实际落点。
 
 ### 协作与来源占用

@@ -60,17 +60,34 @@ impl Sim {
             return None;
         };
         let mut params = VectorParams::from_locomotor(profile);
+        let motion = profile.vector_motion.as_ref()?;
         let landable_by = (body.ground_contact == GroundContactPolicy::LandToGrid
             && params.preferred_height == 0)
             .then_some(entity);
-        let support = match self.support_height_below(old, work.0, landable_by) {
+        let support = match self.support_below(old, work.0, landable_by) {
             Ok(value) => value,
             Err(()) => {
                 *work.1 = true;
                 return None;
             }
         };
+        // Do not sink through an occupied upper deck to find a cheaper floor.
+        // While the lease is unavailable keep hovering, then retry from above.
+        if motion.lands_when_idle()
+            && waypoints.head >= waypoints.len
+            && !waypoints.route
+            && !body.blocked
+            && self.force_attack_target(entity).is_none()
+            && body.service.is_none()
+            && support.is_some_and(|(node, z)| {
+                old.z > z && self.landing_on_node(entity, node, None).is_some()
+            })
+        {
+            body.ground_contact = GroundContactPolicy::LandToGrid;
+            params.preferred_height = 0;
+        }
         let ground = support
+            .map(|(_, z)| z)
             .or_else(|| self.terrain_z(old.position))
             .unwrap_or(SimFixed::from_bits(0))
             .to_bits();
@@ -90,7 +107,6 @@ impl Sim {
         let mut vector = VectorState::from_pose(old, body.motion);
         let destination =
             (waypoints.head < waypoints.len).then(|| waypoints.points[waypoints.head as usize]);
-        let motion = profile.vector_motion.as_ref()?;
         let goal =
             destination.or_else(|| (motion.circling_radius > 0).then_some(waypoints.holding));
         let mut target = if let Some(pose) = goal.and_then(|cell| self.ground_pose_at_cell(cell)) {

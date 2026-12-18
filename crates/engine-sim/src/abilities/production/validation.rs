@@ -59,7 +59,9 @@ pub(crate) fn validate_queue_fields_after_cast(
                 .is_some_and(|loco| {
                     crate::air_flight::valid_controlled_profile(loco)
                         && loco.vector_motion.as_ref().is_some_and(|motion| {
-                            motion.lift_rate > 0 && motion.preferred_height > s.offset.2
+                            !motion.lands_when_idle()
+                                && motion.lift_rate > 0
+                                && motion.preferred_height > s.offset.2
                         })
                 })
             || rules

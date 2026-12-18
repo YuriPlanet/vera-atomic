@@ -4,6 +4,19 @@
 use super::*;
 
 impl Sim {
+    // Handoff appends older IDs after the recipient's orders. Preserve FIFO.
+    pub(super) fn lane_order(
+        &self,
+        lane: &Lane,
+        id: ProductionOrderId,
+    ) -> Option<(usize, OperationHandle)> {
+        lane.orders
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, order)| order.queue(&self.operation_store).id == id)
+    }
+
     pub(super) fn lane(&self, handle: LaneHandle) -> Option<&Lane> {
         let key = self.production.registry.key(handle)?;
         self.production
@@ -48,11 +61,9 @@ impl Sim {
         id: ProductionOrderId,
     ) -> Option<LaneHandle> {
         self.actor_lanes(actor).into_iter().find(|&handle| {
-            self.lane(handle).is_some_and(|lane| {
-                lane.orders
-                    .iter()
-                    .any(|order| order.queue(&self.operation_store).id == id)
-            })
+            self.lane(handle)
+                .and_then(|lane| self.lane_order(lane, id))
+                .is_some()
         })
     }
 
@@ -148,11 +159,8 @@ impl Sim {
             .production
             .registry
             .lookup(QueueKey::House(house, manager))?;
-        self.lane(handle)?
-            .orders
-            .iter()
-            .find(|order| order.queue(&self.operation_store).id == id)
-            .map(|order| order.snapshot(self))
+        self.lane_order(self.lane(handle)?, id)
+            .map(|(_, order)| order.snapshot(self))
     }
 
     pub(crate) fn production_idle(&self, factory: SlotHandle, ability: AbilityId) -> bool {

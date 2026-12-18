@@ -500,6 +500,11 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         {
             reader.report(field, "LaunchOffset axes must be between -64 and 64 cells");
         }
+        if !profile.valid_contact(mode)
+            && let Some(field) = section.fields.get("GroundContact")
+        {
+            reader.report(field, "LandWhenIdle requires Flight with positive PreferredHeight and LiftRate and zero MinSpeed and CirclingRadius");
+        }
         if !profile.valid_ballistic_aim(mode)
             && let Some(field) = section.fields.get("InitialAim")
         {

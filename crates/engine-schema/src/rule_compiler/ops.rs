@@ -92,6 +92,17 @@ impl Parse for ConditionOp {
                 ActorSelector::parse(a, i)?.entity_subject()?,
                 bool::parse(state, i)?,
             ),
+            ("Cond_OnLayer", [a, l]) => Self::OnLayer(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                AreaLayer::parse(l, i)?,
+            ),
+            ("Cond_HasContents", [a]) => {
+                Self::HasContents(ActorSelector::parse(a, i)?.entity_subject()?)
+            }
+            ("Cond_CanEnterContainer", [a, b]) => Self::CanEnterContainer(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                ActorSelector::parse(b, i)?.entity_subject()?,
+            ),
             ("Cond_NavigationIdle", [a]) => {
                 Self::NavigationIdle(ActorSelector::parse(a, i)?.entity_subject()?)
             }

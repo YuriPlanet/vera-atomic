@@ -187,6 +187,15 @@ impl Sim {
             Condition::LinkedSurface(actor, enabled) => {
                 matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id)) if self.position_slot(id).is_some_and(|pos| self.surface_passability.linked(pos.cell_floor()).any(|id| self.surface_passability.span_enabled(id)==enabled)))
             }
+            Condition::OnLayer(actor, layer) => {
+                matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.spatial_pose_slot(id).is_some_and(|pose|pose.layer==crate::area_effects::layer(layer)))
+            }
+            Condition::HasContents(actor) => {
+                matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id) && !self.container_children(id).is_empty())
+            }
+            Condition::CanEnterContainer(child, host) => matches!(
+                (self.actor_target(event,child),self.actor_target(event,host)),
+                (Some(SlotTarget::Entity(child)),Some(SlotTarget::Entity(host))) if self.can_enter_container(child,host)),
             Condition::NavigationIdle(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.navigation_idle(id))
             }

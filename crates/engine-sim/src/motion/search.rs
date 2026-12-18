@@ -14,7 +14,7 @@ pub(crate) use zones::hierarchy;
 use core::Visit;
 pub(crate) use smooth::{SMOOTH_LIMIT, smooth_path};
 pub(crate) use surface::{
-    SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index,
+    LinkTravel, SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index,
 };
 pub(crate) use zones::{
     ChunkCorridor, ComponentResult, FrozenSurfaceGraph, ZoneCache, ZoneQueryError, ZoneRequest,

@@ -15,6 +15,7 @@ struct Member {
 #[derive(Default)]
 pub(super) struct HouseFactories {
     members: Vec<Option<Member>>,
+    service_sites: storage::BitSet,
     groups: Vec<((HouseId, AbilityId), storage::BitSet, usize)>,
 }
 
@@ -27,6 +28,7 @@ impl HouseFactories {
         house: HouseId,
     ) {
         self.unmount(rules, factory);
+        let mut service = false;
         let mut abilities: Vec<_> = rules.templates()[template.0 as usize]
             .abilities
             .iter()
@@ -37,18 +39,22 @@ impl HouseFactories {
                     .get(ability.0 as usize)
                     .and_then(|def| def.queue_manager)
                     .and_then(|id| rules.queue_managers.get(id.0 as usize))
-                    .is_some_and(|m| m.scope == Scope::House)
+                    .is_some_and(|m| {
+                        service |= m.service.is_some();
+                        m.scope == Scope::House
+                    })
             })
             .collect();
         abilities.sort_unstable();
         abilities.dedup();
-        if abilities.is_empty() {
+        if abilities.is_empty() && !service {
             return;
         }
         let slot = factory.slot as usize;
         if self.members.len() <= slot {
             self.members.resize(slot + 1, None);
         }
+        self.service_sites.set(slot, service);
         self.members[slot] = Some(Member {
             handle: factory,
             house,
@@ -90,6 +96,7 @@ impl HouseFactories {
                 }
             }
         }
+        self.service_sites.set(slot, false);
         self.members[slot] = None;
     }
 
@@ -234,6 +241,16 @@ impl Sim {
             })
             .take(concurrency)
             .collect()
+    }
+
+    pub(crate) fn service_hosts(&self, house: HouseId) -> impl Iterator<Item = SlotHandle> + '_ {
+        let sites = &self.production.house_factories;
+        sites
+            .service_sites
+            .iter_from(0)
+            .filter_map(|slot| sites.members[slot])
+            .filter(move |member| member.house == house)
+            .map(|member| member.handle)
     }
 
     pub(crate) fn mount_house_factory(

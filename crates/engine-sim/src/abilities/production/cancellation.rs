@@ -61,16 +61,8 @@ impl Sim {
         handle: LaneHandle,
         id: ProductionOrderId,
     ) -> Option<(OperationHandle, Lane)> {
-        self.production.registry.key(handle)?;
+        let (pos, _) = self.lane_order(self.lane(handle)?, id)?;
         let index = handle.slot as usize;
-        let pos = self
-            .production
-            .lanes
-            .get(index)?
-            .as_ref()?
-            .orders
-            .iter()
-            .position(|order| order.queue(&self.operation_store).id == id)?;
         let mut lane = self.production.lanes[index].take()?;
         self.unschedule_production_lane(&lane);
         let order = lane.orders.remove(pos).expect("validated production order");

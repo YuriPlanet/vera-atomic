@@ -136,7 +136,7 @@ impl Sim {
                 .record(session.operation)
                 .initiator_house;
             let mut budget = self.area_work_remaining;
-            let visible = self.fog_target_visible(house, entity, &mut budget);
+            let visible = self.visible_to_slot(house, entity, &mut budget);
             self.area_work_remaining = budget;
             if !self.is_alive_slot(entity)
                 || !visible.map_err(|()| AbilityDiagnosticKind::CaptureBudget)?
@@ -201,7 +201,7 @@ impl Sim {
                 event,
                 area,
                 &mut budget,
-                |candidate, remaining| self.fog_target_visible(house, candidate, remaining),
+                |candidate, remaining| self.visible_to_slot(house, candidate, remaining),
             )
         };
         self.area_work_remaining = budget;

@@ -176,7 +176,7 @@ To=83,54,0
 - **`[SurfaceSpan:名称]`**：`SurfaceId` 取 `1..65535`（`0` 保留给基础地形），每轴跨度 `1..512`。同格不同表面独立维护占用、租赁与接触。
 - **`[SurfaceLink:名称]`**：声明有向连接 `X,Y,SurfaceId`。双向桥端写两条反向 `SurfaceLink`；`EntryDirections` 默认 `Any`，可限定 `E,S,W,N,SE,SW,NW,NE`（`E`=+X，`S`=+Y）——用于限制隧道入向或特定斜坡接入。
 
-**定时通行**。规则 `SurfaceLink.TransitTicks` 缺省为 0，相邻正交通行边连续步进。非零时先取得出口租约，再离开普通空间，计时结束恢复。入口或出口无效时不入洞。在途移动或停止指令留到出洞处理，销毁释放预约。纯 INI 回归见 [surface_link_motion.rs](../../crates/engine-sim/tests/topology_and_objects/surface_link_motion.rs)。
+**定时通行**。规则 `SurfaceLink.TransitTicks` 缺省为 0，相邻正交通行边连续步进。非零时先取得出口租约，再离开普通空间，计时结束恢复。入口或出口无效时不入洞。容器中的乘员随宿主通行。有在图附着物或非排他占位的对象在规划时就排除定时边。在途改令、追加、指定表面和停止仍使用原移动队列，出洞后执行。无效改令保留原队列，销毁释放预约。纯 INI 回归见 [surface_link_motion.rs](../../crates/engine-sim/tests/topology_and_objects/surface_link_motion.rs)。
 
 [实战包示例](../../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)使用 `[Deck:名称]` 从 `From` 到 `To` 沿递增正交轴生成桥面。设 `Height`、奇数宽度 `Width`（1、3、5）、`Image` 与竖线分隔的 `Controls`。一条 `[Passage:名称]` 只表达一个方向，`Entry` 限制入向，`Ticks` 为正逻辑帧数。洞顶后退一格的入口或出口可用 `FromInset`、`ToInset` 指定相邻的高地坐标，往返两条连接共用高地下的通行格。计时只包括隐藏段。
 
@@ -299,7 +299,7 @@ Lifetime=15               ; 正整数，逻辑帧
 | `Acceleration` / `Drag` / `Gravity` | `>=0` / `0..1` / `>=0` | `0` / `0` / `0` | 加速、阻尼比例、向下重力（格/帧²） |
 | `MaxFallSpeed` | `>=0` | 最大定点 | 垂直下落上限 |
 | `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度 |
-| `GroundContact` | `LandToGrid` / `HoverClamp` | 编译期推导，见下文 | 受控飞行或冲量实体触地时落入格网或夹在接触高度；仅 `Flight` / `Ballistic` 可声明。武器抛射体沿用撞击行为 |
+| `GroundContact` | `LandToGrid` / `HoverClamp` / `LandWhenIdle` | 编译期推导，见下文 | 受控飞行或冲量实体触地时落入格网或夹在接触高度；仅 `Flight` / `Ballistic` 可声明。武器抛射体沿用撞击行为 |
 | `FlightGuidance` | `Direct` 或 `Course`，仅 `Flight` | `Direct` | 直追航点或沿进场线引导。`MinSpeed` 控制最低速度，正值不会自动开启进场线 |
 | `ApproachTolerance` / `ApproachAlignment` | `[0,64]` 格 / `[0,1]` | `0.25` / `0.98` | 仅 `Course`。横向偏差超过容差或朝向点积低于门槛时，若有正最低速度则减速到该速度 |
 | `ReentryDistance` / `ReentryAlignment` | `(0,64]` / `[0,1]` | `3` / `0.9` | 仅 `Course`。飞过目标后按转弯半径倍数选取再进场点，靠近该点且朝向点积高于门槛后重试 |
@@ -327,6 +327,8 @@ Lifetime=15               ; 正整数，逻辑帧
 ### 冲量与状态覆盖移动器
 
 省略 `GroundContact` 时，编译器仅对 `Mode=Flight` 且 `MinSpeed=0`、`LiftRate>0`、`PreferredHeight>0` 的配置选择 `HoverClamp`，其余选择 `LandToGrid`。显式填写覆盖默认值；运行时读取已编译策略。静态编译用例同时覆盖显式值、缺省值与预设绑定。 [原稿](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
+
+**空闲着陆**。显式 `GroundContact=LandWhenIdle` 用于能垂直起降的 `Flight`。要求 `LiftRate` 和 `PreferredHeight` 为正，`MinSpeed` 和 `CirclingRadius` 为零，不与服务槽返航共用。出生先取得地面占位，飞行指令生效后起飞。空闲时尝试在下方最高承载面降落，受阻则悬停等待，不穿过桥面寻找下层空位。参见[夜鹰配置](../../crates/engine-client/scenarios/skirmish-pack/rules/allied/roster.ini#L367)及[受阻恢复与非法配置回归](../../crates/engine-sim/tests/topology_and_objects/shared_admission.rs)。
 
 - **冲击与抛飞**：`Eff_ApplyImpulse(目标, 原点, x, y, z, 径向量[, 移动器])`。向实体施加三维世界偏移与径向冲量（正推开、负拉近）。
 - **状态覆写移动器**：`[Status:名称]` 配 `OverrideLocomotor=移动器名` 与可选 `OverridePriority=<整数>`（默认 `0`，高优先级胜出；同最高优先级指向不同移动器时暂停推进并报冲突）。地面实体获得 `Flight` 覆写后可自动离地，无须另加冲量；覆写结束后安全降落。原生飞行实体可通过 `Ballistic` 或 `Ground` 覆写下降，`Ground` 落地后可按地面移动器行驶；覆写移除时恢复飞行。没有基础移动器的实体结束临时飞行后也可落地。无地图仿真不接受 `Flight` 状态覆写。 [运行时回归原稿](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [测试](../../crates/engine-sim/tests/vector_override_transitions.rs)

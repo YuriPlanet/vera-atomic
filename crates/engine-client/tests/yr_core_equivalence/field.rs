@@ -103,6 +103,7 @@ fn deployed_guard_and_both_defense_lines_have_real_air_interactions() {
         ("GGI_Deployed", "ZEP"),
         ("FLAKT", "JUMPJET"),
         ("APOC", "SHAD"),
+        ("GTNK", "SHAD"),
         ("SHAD", "ZEP"),
         ("ZEP", "AMCV"),
         ("MGTK", "SMCV"),
@@ -135,6 +136,25 @@ fn deployed_guard_and_both_defense_lines_have_real_air_interactions() {
             .entities()
             .find(|&e| sim.owner(e) == Some(HouseId(1)))
             .unwrap();
+        if target == "SHAD" && unit_name == "APOC" {
+            sim.step(&[Command::Patrol {
+                house: HouseId(1),
+                entities: vec![victim],
+                points: vec![CellCoord { x: 17, y: 12 }, CellCoord { x: 16, y: 12 }],
+                append: false,
+            }])
+            .unwrap();
+            tick(&mut sim, 20);
+            assert_eq!(
+                sim.spatial_pose(victim).unwrap().layer,
+                engine_sim::Layer::Air
+            );
+        } else if target == "SHAD" {
+            assert_eq!(
+                sim.spatial_pose(victim).unwrap().layer,
+                engine_sim::Layer::Ground
+            );
+        }
         let hp = sim.health(victim).unwrap().0;
         sim.step(&[spawn(&s, PLAYER, unit_name, 14, 12)]).unwrap();
         let coords = [

@@ -427,17 +427,7 @@ impl Sim {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
                 };
-                if self
-                    .entities
-                    .vector_bodies
-                    .get(entity.slot)
-                    .is_some_and(|body| {
-                        matches!(
-                            body.guidance,
-                            crate::vector_body::VectorGuidance::Waypoints(_)
-                        )
-                    })
-                {
+                if self.accepts_flight_order(entity) {
                     self.commit_prepared_air_movement(entity, cell);
                 } else {
                     self.commit_prepared_movement(entity, cell);

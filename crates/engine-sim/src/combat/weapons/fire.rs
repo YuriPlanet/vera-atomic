@@ -150,127 +150,49 @@ impl Sim {
             if !mounted {
                 continue;
             }
-            if !self.steer_axis(shot.source, source_pose.position, aim.position) {
-                finished_shooter = Some(shot.source);
-                continue;
-            }
-            let ability = &self.rules.abilities[shot.ability.0 as usize];
-            let readiness = self.ability_in_flight_bounded(shot.source, shot.ability, &mut work);
-            let immediate = match readiness {
-                Ok(false) => self.weapon_is_immediate(shot.source, shot.ability),
-                Ok(true) => {
-                    let spent = allowance - work;
-                    if OBSERVE {
-                        stats.weapon_budget_units += spent as u64;
-                        stats.weapon_recheck_units += spent as u64;
-                    }
-                    recheck_frame -= spent;
-                    recheck_remaining -= spent;
-                    continue;
-                }
-                Err(()) => {
-                    if OBSERVE {
-                        stats.weapon_budget_units += (allowance - work) as u64;
-                        stats.weapon_recheck_units += (allowance - work) as u64;
-                    }
-                    recheck_frame -= allowance - work;
-                    recheck_remaining -= allowance - work;
-                    self.weapons.diagnostics.push(WeaponDiagnostic {
-                        entity: self.registry.id(shot.source),
-                        kind: if recheck_frame == 0 {
-                            WeaponDiagnosticKind::FrameBudget
-                        } else {
-                            WeaponDiagnosticKind::ShooterBudget
-                        },
-                    });
-                    finished_shooter = Some(shot.source);
-                    continue;
-                }
-            };
-            if !immediate {
-                let trigger = shot.trigger();
-                let valid = self
-                    .validate_mounted_weapon_trigger(
+            // Collection observes a common snapshot. Earlier commits can invalidate
+            // the target regardless of whether this cast needs a persistent record.
+            let trigger = shot.trigger();
+            let immediate = self.weapon_is_immediate(shot.source, shot.ability);
+            let admission = (|| {
+                if self.ability_in_flight_bounded(shot.source, shot.ability, &mut work)?
+                    || !self.validate_mounted_weapon_trigger(
                         trigger,
                         shot.ability,
                         shot.source_owner,
                         &mut work,
-                    )
-                    .and_then(|valid| {
-                        if valid {
-                            self.weapon_trigger_start_allowed(
-                                trigger,
-                                shot.ability,
-                                shot.source_owner,
-                                &mut work,
-                            )
-                        } else {
-                            Ok(false)
-                        }
-                    });
-                let spent = allowance - work;
-                if OBSERVE {
-                    stats.weapon_budget_units += spent as u64;
-                    stats.weapon_recheck_units += spent as u64;
+                    )?
+                {
+                    return Ok(false);
                 }
-                recheck_frame -= spent;
-                recheck_remaining -= spent;
-                match valid {
-                    Ok(true) => {
-                        let def = &self.rules.abilities[shot.ability.0 as usize];
-                        let ready_now = def.instant_burst();
-                        if let Some(operation) = self.start_weapon_operation(shot.ability, trigger)
-                        {
-                            let mut committed = false;
-                            if ready_now {
-                                self.advance_charge::<TRACE>(operation);
-                                if self
-                                    .operation_store
-                                    .get(operation)
-                                    .is_some_and(|record| record.charge_complete)
-                                {
-                                    self.remove_cast_ready(operation);
-                                    committed = self.advance_one_cast::<TRACE>(
-                                        operation,
-                                        self.frame,
-                                        frame_derived,
-                                        fused,
-                                    )
-                                        == crate::abilities::CastProgress::WeaponCommitted;
-                                }
-                            }
-                            if committed || self.operation_store.get(operation).is_some() {
-                                finished_shooter = Some(shot.source);
-                            }
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(()) => {
-                        self.weapons.diagnostics.push(WeaponDiagnostic {
-                            entity: self.registry.id(shot.source),
-                            kind: if recheck_frame == 0 {
-                                WeaponDiagnosticKind::FrameBudget
-                            } else {
-                                WeaponDiagnosticKind::ShooterBudget
-                            },
-                        });
-                        finished_shooter = Some(shot.source);
-                    }
+                if !immediate {
+                    return self.weapon_trigger_start_allowed(
+                        trigger,
+                        shot.ability,
+                        shot.source_owner,
+                        &mut work,
+                    );
                 }
-                continue;
-            }
-            let allowed = self.check_operation_admission(
-                OperationAdmission {
-                    ability: shot.ability,
-                    event,
-                    payment: ability
-                        .cost()
-                        .map(|cost| (self.resolve_ability_payer(shot.source, shot.ability), cost)),
-                    payment_work: true,
-                    order: AdmissionOrder::PaymentFirst,
-                },
-                &mut work,
-            );
+                let ability = &self.rules.abilities[shot.ability.0 as usize];
+                match self.check_operation_admission(
+                    OperationAdmission {
+                        ability: shot.ability,
+                        event,
+                        payment: ability.cost().map(|cost| {
+                            (self.resolve_ability_payer(shot.source, shot.ability), cost)
+                        }),
+                        payment_work: true,
+                        order: AdmissionOrder::PaymentFirst,
+                    },
+                    &mut work,
+                ) {
+                    AdmissionResult::Allowed => Ok(true),
+                    AdmissionResult::InsufficientFunds | AdmissionResult::ConditionDenied => {
+                        Ok(false)
+                    }
+                    AdmissionResult::WorkLimit => Err(()),
+                }
+            })();
             let spent = allowance - work;
             if OBSERVE {
                 stats.weapon_budget_units += spent as u64;
@@ -278,12 +200,10 @@ impl Sim {
             }
             recheck_frame -= spent;
             recheck_remaining -= spent;
-            match allowed {
-                AdmissionResult::Allowed => {}
-                AdmissionResult::InsufficientFunds | AdmissionResult::ConditionDenied => {
-                    continue;
-                }
-                AdmissionResult::WorkLimit => {
+            match admission {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(()) => {
                     self.weapons.diagnostics.push(WeaponDiagnostic {
                         entity: self.registry.id(shot.source),
                         kind: if recheck_frame == 0 {
@@ -295,6 +215,37 @@ impl Sim {
                     finished_shooter = Some(shot.source);
                     continue;
                 }
+            }
+            if !self.steer_axis(shot.source, source_pose.position, aim.position) {
+                finished_shooter = Some(shot.source);
+                continue;
+            }
+            if !immediate {
+                let def = &self.rules.abilities[shot.ability.0 as usize];
+                let ready_now = def.instant_burst();
+                if let Some(operation) = self.start_weapon_operation(shot.ability, trigger) {
+                    let mut committed = false;
+                    if ready_now {
+                        self.advance_charge::<TRACE>(operation);
+                        if self
+                            .operation_store
+                            .get(operation)
+                            .is_some_and(|record| record.charge_complete)
+                        {
+                            self.remove_cast_ready(operation);
+                            committed = self.advance_one_cast::<TRACE>(
+                                operation,
+                                self.frame,
+                                frame_derived,
+                                fused,
+                            ) == crate::abilities::CastProgress::WeaponCommitted;
+                        }
+                    }
+                    if committed || self.operation_store.get(operation).is_some() {
+                        finished_shooter = Some(shot.source);
+                    }
+                }
+                continue;
             }
             // Capture before dispatch: a successful effect can destroy either
             // endpoint before the accepted shot is reported.

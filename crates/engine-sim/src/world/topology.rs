@@ -314,7 +314,7 @@ impl Sim {
         )
     }
 
-    fn template_terrain_node_allows(
+    pub(crate) fn template_terrain_node_allows(
         &self,
         template: TemplateId,
         node: engine_map::SurfaceNode,
@@ -328,7 +328,7 @@ impl Sim {
             .then_some(def.locomotor)
             .flatten()
             .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        if let Some(profile) = locomotor {
+        if let Some(profile) = locomotor.filter(|profile| movement::is_ground_mode(profile.mode)) {
             movement::terrain_allows(Some(profile), terrain)
         } else if let Some(surfaces) = def.footprint_surfaces {
             terrain.allows_surface(surfaces.0)
@@ -370,7 +370,7 @@ impl Sim {
         }
         let def = &self.rules.templates()[template.0 as usize];
         if self.map.is_none()
-            || self.template_air_profile(template).is_some()
+            || self.airborne_spawn_profile(template).is_some()
             || def.blueprint && !placed
             || self.nonexclusive_template(template)
         {

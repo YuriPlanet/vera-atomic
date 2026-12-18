@@ -13,11 +13,15 @@ pub(crate) fn actor_inputs_available(
     match condition {
         Condition::HasStatus(actor, _)
         | Condition::LinkedSurface(actor, _)
+        | Condition::HasContents(actor)
+        | Condition::OnLayer(actor, _)
         | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor)
         | Condition::HasTag { actor, .. }
         | Condition::TriggeredTimesGte(actor, ..) => available(actor),
-        Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => available(a) && available(b),
+        Condition::CanEnterContainer(a, b)
+        | Condition::SameAlliance(a, b)
+        | Condition::SameOwner(a, b) => available(a) && available(b),
         Condition::CompareValue { left, right, .. } => {
             let value = |input| match input {
                 ValueInput::Integer(_) => true,

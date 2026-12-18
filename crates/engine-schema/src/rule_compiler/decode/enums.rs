@@ -107,6 +107,17 @@ impl Decode for ConditionOp {
                 ActorSelector::decode(r)?.entity_subject()?,
                 Decode::decode(r)?,
             )),
+            19 => Ok(Self::OnLayer(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
+            20 => Ok(Self::HasContents(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
+            21 => Ok(Self::CanEnterContainer(
+                ActorSelector::decode(r)?.entity_subject()?,
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             17 => Ok(Self::NavigationIdle(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),

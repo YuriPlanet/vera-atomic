@@ -171,7 +171,9 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 
 | 机制 | 行为契约与核心效果器 |
 | :--- | :--- |
-| **离散容器 `Container`** | `Eff_EnterContainer(成员,宿主)` 释放地面占位并移出地图与帧快照；`Eff_ExitContainer(成员)` 预检宿主周边空格释放。成功进出分别派发 `OnEnterContainer` / `OnExitContainer`（`Self`/`Target` 为成员，`Source` 为宿主）。 |
+| **离散容器 `Container`** | `Eff_EnterContainer(成员,宿主)` 释放地面占位并移出地图与帧快照；`Eff_ExitContainer(成员)` 在宿主所在承载面按乘员的地表资格、净空和占位检查相邻落点。全部失败时保留乘员。成功进出分别派发 `OnEnterContainer` / `OnExitContainer`（`Self`/`Target` 为成员，`Source` 为宿主）。 |
+| **容器条件** | `Cond_HasContents(宿主)` 检查是否已有乘员。`Cond_CanEnterContainer(成员,宿主)` 检查当前空间关系、同一地面承载面、尺寸和可用容量。阵营、标签和距离由目标筛选器及技能另行限定。查询不预占，提交仍须通过同桶容量仲裁。 |
+| **空间层条件** | `Cond_OnLayer(实体,Ground)` 读取实际空间层，可选 `Ground`、`Air`、`Subterranean`。无空间位姿时不成立。实战绑定见 [登乘与卸载](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。 |
 | **在图挂点 `Attachment`** | `Eff_AttachEntity(部件,宿主)` 释放独立占位但**保留地图空间索引与受击资格**，按宿主朝向旋转 `Attachment.Offset`；若移动会导致部件出图则宿主停止。`Eff_DetachEntity(部件)` 释放至邻近空格。当前限一层父子关系；宿主销毁会一并清理直接成员与挂点部件。 |
 | **蓝图落位 `Blueprint`** | `Eff_PlaceBlueprint(Self)` 或 `Eff_PlaceBlueprintAt(Self,TargetCell)` 在提交前原子校验整块 `Footprint` 与 `Footprint.Surfaces`，通过后落位并扣除相关费用。 |
 | **容器成员选择** | `Eff_VisitContents(宿主,效果名)` 在同一前态枚举该代际宿主的实际乘员，按现有舱位顺序绑定 `Target`，不含挂点。成员不在空间索引中，相对距离为零。枚举计入效果预算，静态环及嵌套上限与区域搜索一致。可向乘员逐一发送延迟信号，由下一帧各自申请下车，避免同桶出口互相阻塞。参见[双宿主与释放用例](../../crates/engine-sim/tests/production/gather/passengers.rs)。 |

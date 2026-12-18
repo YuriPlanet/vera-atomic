@@ -6,7 +6,7 @@
 
 [里程碑总览](roadmap.md#里程碑总览) · [未完成工作](roadmap.md#pending) · [旧编号对照](roadmap.md#renumber) · [M7 局内体验](roadmap.md#m7-client) · [M7 验收与差异](reference/m7-acceptance.md) · [M8 科技树与战斗反馈](roadmap.md#m8-world) · [M8 本地验收](reference/m8-acceptance.md) · [M9 统一战区与陆海通行](roadmap.md#m9-map) · [M10 高阶玩法](roadmap.md#m10) · [三阵营基础](roadmap.md#m8-tech) · [M11 单机闭环](roadmap.md#m11)
 
-**[M9 完整实施与验收计划](reference/m9-plan.md)** · [选图自动转换与验收](reference/m9-plan.md#m9-1) · [逐图统计](reference/m9-map-audit.csv) · [六战区素材索引](reference/m9-map-art.csv) · [编写混排地图](manual/02-entities-and-world.md#mixed-tiles) · [M9-1b 验收与边界](reference/m9-plan.md#m9-1b) · [M9-2 地图生态与自动化证据](reference/m9-plan.md#m9-2) · [矿柱、墙与箱子样图](../crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap) · [桥隧与断修](reference/m9-plan.md#m9-3) · [往返样图](../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap) · [M9-4 三级 Zone、前瞻与驾驶验收](reference/m9-plan.md#m9-4) · [M9-5 临岸造船、装卸与水线验收](reference/m9-plan.md#m9-5) · [遭遇战 INI 目录与修改入口](../crates/engine-client/scenarios/skirmish-pack/README.md)
+**[M9 完整实施与验收计划](reference/m9-plan.md)** · [选图自动转换与验收](reference/m9-plan.md#m9-1) · [逐图统计](reference/m9-map-audit.csv) · [六战区素材索引](reference/m9-map-art.csv) · [编写混排地图](manual/02-entities-and-world.md#mixed-tiles) · [M9-1b 验收与边界](reference/m9-plan.md#m9-1b) · [M9-2 地图生态与自动化证据](reference/m9-plan.md#m9-2) · [矿柱、墙与箱子样图](../crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap) · [桥隧与断修](reference/m9-plan.md#m9-3) · [往返样图](../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap) · [M9-4 三级 Zone、前瞻与驾驶验收](reference/m9-plan.md#m9-4) · [M9-5 临岸造船、装卸与水线验收](reference/m9-plan.md#m9-5) · [遭遇战 INI 目录与修改入口](../crates/engine-client/scenarios/skirmish-pack/README.md) · [三大支柱交叉回归](reference/m9-plan.md#shared-admission)
 
 ## 当前实现与待复测项
 
@@ -54,6 +54,13 @@ M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集�
 | [开发路线图](roadmap.md#里程碑总览) | 哪些已经交付，哪些还在规划或需要进一步验证？见[差异与排期](roadmap.md#gap-routing)。 |
 | [遭遇战兵种、建筑与能力全景](reference/skirmish-pack-roster.md) | 当前基线（`ef7f70be` + 工作区）125 项原版单位/建筑、24 条衍生形态与中立设施的已接范围、缺口与原语就绪度 |
 | [VERA Base 现有基线差异总表](reference/vera-base-differences.md) | M7 完成后对照 `vera-mod-base`，现存 HUD、表现、音频、运动器、玩法、来源归属（YR / Ares / VERA）与[三阵营生产条件](reference/vera-base-differences.md#tech-gaps)的总差异对照 |
+| [UI 与鼠标操作差异审查（第一册）](reference/vera20k-ui-mouse-differences.md) | 按局内 UI、菜单、命令栏、鼠标选择、小地图、镜头、提示与消息逐路径对照 `vera-mod-base` 的只读审查记录与后续分册入口 |
+| [世界渲染、战场视效与音视频差异审查（第二册）](reference/vera20k-world-presentation-differences.md) | 地图预置弹痕、特殊状态标记、动画/光束/粒子、光照/迷雾、缩放、音频仲裁、EVA 队列、音乐、字幕与 Bink 资产的只读源码对照 |
+| [终局呈现、战绩与对局管理差异审查（第三册）](reference/vera20k-hud-gameplay-differences.md) | 胜负卡与计分页、战绩账本、终局输入/退出流程、存档/读档/回放入口及 VERA 辅助 HUD 的只读源码对照 |
+| [外部适配、边界复核与未闭环清单（第四册）](reference/vera20k-boundary-and-open-items.md) | CnCNet `-SPAWN`/`spawn.ini`/RA2MD.INI、观察者入口与壳层边界、七册缺口/待验证/刻意边界总表 |
+| [文字字体、本地化与战场辅助指示差异审查（第五册）](reference/vera20k-text-and-world-indicators.md) | 位图/TTF 文本引擎与多语字库、语言目录与 RTL/复数、径向范围圈、选中建筑状态文字与产物 cameo、捕获连线、赏金飘字及电条/括号/Pip 复核 |
+| [小地图 / 战术雷达专题复核（第六册）](reference/vera20k-minimap-differences.md) | 雷达底图与 overlay 动态格、原生几何/投影/像素归属、TMP 两半色、shroud 高度与 gap、对象 tracker/可见性、17 类雷达事件与 Space 环、外壳开合/音画、点击与 Mini 光标/信标、HdRadar/干扰器/FreeRadar |
+| [鼠标输入与光标专题复核（第七册）](reference/vera20k-mouse-input-differences.md) | OS 硬件光标/帧内软件光标、焦点与锁定、左右键状态机、单点/框选/敌友选择、双击与 T、右键拖屏/边滚/滚轮/中键、UI 捕获与 cameo 按下时机、编队线与编队锁定及输入基础设施复核 |
 | [KratosPP 能力对照](reference/kratospp-gap-analysis.md) | 哪些功能可以用现有 INI 组合，哪些还需底层支持？ |
 
 ## 历史验收记录

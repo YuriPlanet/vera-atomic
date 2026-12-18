@@ -521,7 +521,7 @@ impl Sim {
         let input = step.input;
         let (entity, cell) = match (input, target) {
             (Some(CastInput::Entity), AbilityTarget::Entity(id)) => match self.registry.get(id) {
-                Some(entity) if self.fog_order_visible(house, entity) => {
+                Some(entity) if self.order_target_visible(house, entity) => {
                     let Some(position) = self.position_slot(entity) else {
                         self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
                         return;

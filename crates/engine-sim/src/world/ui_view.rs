@@ -488,12 +488,16 @@ impl Sim {
             }
             Condition::HasTag { actor: a, .. } => actor(a),
             Condition::LinkedSurface(a, _)
+            | Condition::HasContents(a)
+            | Condition::OnLayer(a, _)
             | Condition::NavigationIdle(a)
             | Condition::EntityAlive(a) => entity(a),
             Condition::HasStatus(a, status) => {
                 entity(a) && rules.statuses.get(status.0 as usize).is_some()
             }
-            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => entity(a) && entity(b),
+            Condition::CanEnterContainer(a, b)
+            | Condition::SameAlliance(a, b)
+            | Condition::SameOwner(a, b) => entity(a) && entity(b),
             Condition::TriggeredTimesGte(a, _, n) => {
                 n >= 0 && (entity(a) || a == ActorSelector::Global)
             }

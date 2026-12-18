@@ -252,7 +252,7 @@ impl Sim {
             );
         }
         let def = &self.rules.templates()[template.0 as usize];
-        if self.template_air_profile(template).is_some()
+        if self.airborne_spawn_profile(template).is_some()
             || def.blueprint
             || def.footprint.len() > 1
             || movement::ground_spawn_cell_at_center(position).is_none()
@@ -297,7 +297,7 @@ impl Sim {
         position: Position,
         placed: bool,
     ) -> bool {
-        if self.template_air_profile(template).is_some() {
+        if self.airborne_spawn_profile(template).is_some() {
             return self.air_spawn_pose(template, position).is_some();
         }
         if self.map.is_none() {
@@ -352,7 +352,7 @@ impl Sim {
         }
         let def = &self.rules.templates()[template.0 as usize];
         if self.map.is_none()
-            || self.template_air_profile(template).is_some()
+            || self.airborne_spawn_profile(template).is_some()
             || def.blueprint && !placed
             || self.nonexclusive_template(template)
         {

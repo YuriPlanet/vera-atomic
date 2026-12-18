@@ -100,7 +100,7 @@ impl Sim {
         house: HouseId,
         pose: SpatialPose,
     ) -> Result<SlotHandle, StepError> {
-        let air_profile = self.template_air_profile(template);
+        let air_profile = self.airborne_spawn_profile(template);
         let pose = if air_profile.is_some() {
             self.air_spawn_pose(template, pose.position)
                 .ok_or(StepError::InvalidPosition)?

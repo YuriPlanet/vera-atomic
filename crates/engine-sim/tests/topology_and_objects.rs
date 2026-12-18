@@ -12,6 +12,7 @@ mod suite {
     mod relocation_surfaces;
     mod relocation_topology;
     mod runtime_support;
+    mod shared_admission;
     mod simulation;
     mod spawn_clearance;
     mod surface_link_motion;

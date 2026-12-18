@@ -116,7 +116,10 @@ pub(crate) struct PresentationCapture {
     events: Vec<PresentationEvent>,
     dropped: usize,
     teleports: Vec<Option<(u32, u64)>>,
-    producers: Vec<Option<(SlotHandle, SlotHandle)>>,
+    // A transfer keeps the handle alive. Invalidate its issued links lazily,
+    // including transfers away and back before a blueprint is placed.
+    producer_epoch: Vec<u64>,
+    producers: Vec<Option<(SlotHandle, SlotHandle, u64)>>,
     lethal_hit: Option<(SlotHandle, WarheadId)>,
 }
 
@@ -291,7 +294,11 @@ impl Sim {
             if i >= capture.producers.len() {
                 capture.producers.resize(i + 1, None);
             }
-            capture.producers[i] = Some((child, factory));
+            let host = factory.slot as usize;
+            if host >= capture.producer_epoch.len() {
+                capture.producer_epoch.resize(host + 1, 0);
+            }
+            capture.producers[i] = Some((child, factory, capture.producer_epoch[host]));
         }
     }
     pub(crate) fn forget_producer(&mut self, entity: SlotHandle, transferred: bool) {
@@ -299,14 +306,9 @@ impl Sim {
             if let Some(link) = capture.producers.get_mut(entity.slot as usize) {
                 *link = None;
             }
-            // Destruction invalidates handles by generation. Transfer preserves
-            // generation, so also invalidate children of the transferred factory.
-            if transferred {
-                for link in &mut capture.producers {
-                    if link.is_some_and(|(_, owner)| owner == entity) {
-                        *link = None;
-                    }
-                }
+            if transferred && let Some(epoch) = capture.producer_epoch.get_mut(entity.slot as usize)
+            {
+                *epoch = epoch.wrapping_add(1);
             }
         }
     }
@@ -318,8 +320,10 @@ impl Sim {
             .producers
             .get_mut(entity.slot as usize)
             .and_then(Option::take)
-            .filter(|(child, _)| *child == entity)
-            .and_then(|(_, factory)| self.registry.id(factory));
+            .filter(|&(child, factory, epoch)| {
+                child == entity && capture.producer_epoch[factory.slot as usize] == epoch
+            })
+            .and_then(|(_, factory, _)| self.registry.id(factory));
         capture.record(PresentationEvent::BlueprintPlaced {
             entity: self.registry.id(entity).expect("placed entity"),
             factory,

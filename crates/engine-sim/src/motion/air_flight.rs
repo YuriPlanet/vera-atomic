@@ -133,6 +133,19 @@ impl Sim {
         let profile = self.rules.locomotors.get(id.0 as usize)?;
         (profile.mode == Some(engine_schema::LocomotorMode::Flight)).then_some(id)
     }
+    // Only controllers that actually spawn airborne may skip the spawn lease.
+    pub(crate) fn airborne_spawn_profile(
+        &self,
+        template: TemplateId,
+    ) -> Option<engine_schema::LocomotorId> {
+        self.template_air_profile(template).filter(|id| {
+            self.rules.locomotors[id.0 as usize]
+                .vector_motion
+                .as_ref()
+                .is_some_and(|motion| !motion.lands_when_idle())
+        })
+    }
+
     pub(crate) fn air_spawn_pose(
         &self,
         template: TemplateId,

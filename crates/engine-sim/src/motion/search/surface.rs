@@ -151,12 +151,18 @@ pub(crate) fn can_cross_surface(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct LinkTravel {
+    pub teleport: bool,
+    pub timed: bool,
+}
+
 struct SurfaceGraph<'a, W, E> {
     map: &'a StaticMap,
     target: SurfaceNode,
     profile: &'a SearchProfile<'a>,
     config: &'a engine_schema::PathfindingDef,
-    teleport: bool,
+    travel: LinkTravel,
     weight: W,
     edge_multiplier: Option<super::EdgeMultiplier<'a>>,
     blocked_edge: Option<super::BlockedEdge<'a>>,
@@ -281,7 +287,7 @@ where
                     node: next,
                     // Grid relocation clears heading in the teleport executor; links
                     // instead retain the authored link's own exit direction.
-                    heading: if self.teleport {
+                    heading: if self.travel.teleport {
                         UNKNOWN
                     } else {
                         heading_index(current.node.cell, next.cell).expect("adjacent")
@@ -296,7 +302,8 @@ where
         for link in self.map.surface_links(current.node) {
             *remaining = remaining.checked_sub(1).ok_or(SearchFailure::Budget)?;
             *self.link_checks += 1;
-            if (current.heading == UNKNOWN && link.entry_mask != u8::MAX)
+            if (!self.travel.timed && link.transit_ticks != 0)
+                || (current.heading == UNKNOWN && link.entry_mask != u8::MAX)
                 || (current.heading != UNKNOWN && link.entry_mask & (1 << current.heading) == 0)
                 || !available(self.map, link.to, self.profile, &self.enabled)
             {
@@ -360,7 +367,13 @@ impl SurfaceSearchWorkspace {
     ) -> Result<(), SearchFailure> {
         self.find_surface_path_with_edges(
             map,
-            ((start, target, initial_heading), teleport),
+            (
+                (start, target, initial_heading),
+                LinkTravel {
+                    teleport,
+                    timed: true,
+                },
+            ),
             (profile, config),
             (enabled, weight, None),
             remaining,
@@ -371,9 +384,9 @@ impl SurfaceSearchWorkspace {
     pub(crate) fn find_surface_path_with_edges(
         &mut self,
         map: &StaticMap,
-        ((start, target, initial_heading), teleport): (
+        ((start, target, initial_heading), travel): (
             (SurfaceNode, SurfaceNode, Option<u8>),
-            bool,
+            LinkTravel,
         ),
         (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
         (enabled, weight, edge_multiplier): (
@@ -386,7 +399,7 @@ impl SurfaceSearchWorkspace {
     ) -> Result<(), SearchFailure> {
         self.find_surface_path_with_hooks(
             map,
-            ((start, target, initial_heading), teleport),
+            ((start, target, initial_heading), travel),
             (profile, config),
             (enabled, weight, edge_multiplier, None),
             remaining,
@@ -397,9 +410,9 @@ impl SurfaceSearchWorkspace {
     pub(crate) fn find_surface_path_with_hooks(
         &mut self,
         map: &StaticMap,
-        ((start, target, initial_heading), teleport): (
+        ((start, target, initial_heading), travel): (
             (SurfaceNode, SurfaceNode, Option<u8>),
-            bool,
+            LinkTravel,
         ),
         (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
         (enabled, mut weight, edge_multiplier, blocked_edge): (
@@ -439,7 +452,7 @@ impl SurfaceSearchWorkspace {
             target,
             profile,
             config,
-            teleport,
+            travel,
             weight,
             edge_multiplier,
             blocked_edge,

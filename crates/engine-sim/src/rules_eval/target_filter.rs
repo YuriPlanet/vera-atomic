@@ -17,6 +17,13 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
                 _,
             )
+            | Condition::HasContents(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+            )
+            | Condition::OnLayer(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                _,
+            )
             | Condition::NavigationIdle(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             )
@@ -31,7 +38,9 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
                 values::value_supported(rules, left, false)
                     && values::value_supported(rules, right, false)
             }
-            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
+            Condition::CanEnterContainer(a, b)
+            | Condition::SameAlliance(a, b)
+            | Condition::SameOwner(a, b) => {
                 let entity = |actor| {
                     matches!(
                         actor,

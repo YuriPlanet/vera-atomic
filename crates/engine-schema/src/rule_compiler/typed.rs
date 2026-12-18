@@ -153,6 +153,8 @@ pub fn valid_compiled_locomotor_speed(speed: i64) -> bool {
 pub enum GroundContactPolicy {
     LandToGrid,
     HoverClamp,
+    /// Lease the supporting cell at rest and release it on a flight order.
+    LandWhenIdle,
 }
 /// Axes used to initialize a vector controller toward its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -306,6 +308,9 @@ pub enum ConditionOp {
     EntityAlive(ActorSelector),
     LinkedSurface(ActorSelector, bool),
     NavigationIdle(ActorSelector),
+    OnLayer(ActorSelector, AreaLayer),
+    HasContents(ActorSelector),
+    CanEnterContainer(ActorSelector, ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
     SameAlliance(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
