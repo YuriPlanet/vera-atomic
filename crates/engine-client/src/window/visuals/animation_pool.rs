@@ -294,6 +294,9 @@ impl Pool {
         for cue in cues {
             let key = match cue.kind {
                 CueKind::WeaponFired { ability, .. } => (AnimationTrigger::WeaponFired, ability),
+                CueKind::ProjectileLaunched { template, .. } => {
+                    (AnimationTrigger::ProjectileLaunched, template)
+                }
                 CueKind::ProjectileArrived { template, .. } => {
                     (AnimationTrigger::ProjectileArrived, template)
                 }
@@ -352,6 +355,11 @@ impl Pool {
                                 Some(source),
                             )
                         }
+                    }
+                    CueKind::ProjectileLaunched { pose, .. }
+                        if binding.trigger == AnimationTrigger::ProjectileLaunched =>
+                    {
+                        (pose.position, None)
                     }
                     CueKind::ProjectileArrived { pose, .. }
                         if binding.trigger == AnimationTrigger::ProjectileArrived =>

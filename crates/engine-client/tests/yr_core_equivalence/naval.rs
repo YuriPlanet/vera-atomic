@@ -620,3 +620,61 @@ fn ground_only_weapons_cannot_force_an_airborne_round() {
         sim.step(&[]).unwrap();
     }
 }
+
+#[test]
+fn elite_launch_holds_visible_pitch_then_releases_exactly_once_per_slot() {
+    for (name, shot, x, delay, pause, slots) in [
+        ("V3", "RoundV3PrimaryElite", 3, 60, 0, 1),
+        ("DRED", "RoundDREDPrimaryElite", 22, 80, 20, 2),
+    ] {
+        let packs = inputs();
+        let s = packs[0].symbols.clone();
+        let mut m = Match {
+            sims: packs.map(|p| coast_input(5, p).0),
+            frame: 0,
+        };
+        m.sims[1].set_presentation_enabled(true);
+        m.step(&[spawn(&s, PLAYER, name, x, 12)]);
+        let host = unit(&m.sims[0], &s, name);
+        m.step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(host),
+            counter: s.counter("CombatXP").unwrap(),
+            delta: 20000,
+        }]);
+        assert!(m.sims[0].has_tag(ScopeTarget::Entity(host), s.tag("Elite").unwrap()));
+        m.step(&[Command::ForceAttack {
+            house: PLAYER,
+            entities: vec![host],
+            target: AbilityTarget::Cell(CellCoord { x: x + 12, y: 12 }),
+        }]);
+        let first = unit(&m.sims[0], &s, shot);
+        let mut launched = Vec::new();
+        let mut pitch = 0;
+        for tick in 0..delay + 12 {
+            if let Some([_, _, z]) = m.sims[0].held_direction(first) {
+                assert!(z >= pitch);
+                if tick < pause {
+                    assert_eq!(z, 0);
+                }
+                pitch = z;
+            }
+            for ev in m.sims[1].presentation_events() {
+                if let engine_sim::PresentationEvent::ProjectileLaunched {
+                    projectile,
+                    template,
+                    ..
+                } = ev
+                {
+                    assert_eq!(Some(*template), s.template(shot));
+                    assert!(!launched.contains(projectile));
+                    assert_eq!(tick, delay + 9 * launched.len());
+                    launched.push(*projectile);
+                }
+            }
+            m.step(&[]);
+        }
+        assert!(pitch > 3_000_000_000);
+        assert!(m.sims[0].held_direction(first).is_none());
+        assert_eq!(launched.len(), slots);
+    }
+}

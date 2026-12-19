@@ -25,7 +25,7 @@ impl SceneVisuals {
         let now = frame.frame;
         if let Some((config, assets)) = &mut self.assets {
             assets.observer = frame.observer;
-            self.voxel_tracker.observe(config, frame, cues);
+            self.voxel_tracker.observe_frame(config, frame, cues, host);
         }
         let discontinuity = self
             .last_effect_observation

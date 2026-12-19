@@ -212,6 +212,9 @@ impl Sim {
                 .and_then(|v| v.launch.hold)
             && body.age == u32::from(delay)
         {
+            if !body.timed_out && update.hit.is_none() {
+                self.observe_launch(entity, body);
+            }
             self.detach_launch_link(entity, link);
         }
         let arrived =

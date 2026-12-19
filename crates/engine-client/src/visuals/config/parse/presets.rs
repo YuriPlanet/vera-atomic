@@ -45,6 +45,7 @@ pub(super) fn expand(source: &str, entries: Vec<Section>) -> Result<Vec<Section>
                     | "BeamVisual"
                     | "FieldVisual"
                     | "Animation"
+                    | "AnimationBinding"
                     | "VisualEffects"
             )
             || entry.fields.is_empty()

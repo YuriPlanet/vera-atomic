@@ -291,7 +291,7 @@ impl Sim {
                 time_scale,
             );
         }
-        let motion = vector_motion::launch(
+        let mut motion = vector_motion::launch(
             origin,
             goal,
             params,
@@ -302,6 +302,18 @@ impl Sim {
             },
         )
         .kinematics();
+        if let Some(a) = params.ascent {
+            motion.facing = vector_motion::incline(
+                vector_motion::direction(
+                    origin,
+                    Vector3 {
+                        z: origin.z,
+                        ..goal
+                    },
+                ),
+                a.rest,
+            );
+        }
         let mut body = VectorBody::new(
             profile_id,
             launch_pose,
@@ -321,22 +333,54 @@ impl Sim {
         if let Some((link, _)) = hold {
             self.materialize_data_link(source, entity, link);
         }
-        if self.presentation.is_some() {
-            self.record_presentation(PresentationEvent::ProjectileLaunched {
-                projectile: self.registry.id(entity).expect("registered projectile"),
-                template,
-                source: self.registry.id(source).expect("validated source"),
-                source_pose,
-                source_facing: self.facing_slot(source).expect("validated source"),
-                target: target.and_then(|target| self.registry.id(target)),
-                pose: self
-                    .spatial_pose_slot(entity)
-                    .expect("registered projectile pose"),
-                aim,
-                aim_z,
-            });
+        if hold.is_none() {
+            self.observe_launch(entity, body);
         }
         Ok(entity)
+    }
+
+    /// Report actual release, never the start of a cancellable hold.
+    fn observe_launch(&mut self, entity: SlotHandle, body: VectorBody) {
+        if self.presentation.is_none() {
+            return;
+        }
+        let Some(context) = body.launcher else {
+            return;
+        };
+        let Some(point) = body.point_guidance() else {
+            return;
+        };
+        let source = context.source;
+        let Some(source_pose) = self.spatial_pose_slot(source) else {
+            return;
+        };
+        self.record_presentation(PresentationEvent::ProjectileLaunched {
+            projectile: self.registry.id(entity).expect("registered projectile"),
+            template: self.entities.templates[entity.slot as usize],
+            source: self.registry.id(source).expect("validated source"),
+            source_pose,
+            source_facing: self.facing_slot(source).expect("validated source"),
+            target: point.target.and_then(|target| self.registry.id(target)),
+            pose: self
+                .spatial_pose_slot(entity)
+                .expect("registered projectile pose"),
+            aim: point.aim,
+            aim_z: point.aim_z,
+        });
+    }
+
+    /// Orientation of a stationary, attached projectile. Free flight uses displacement.
+    pub fn held_direction(&self, id: EntityId) -> Option<[i64; 3]> {
+        let entity = self.registry.get(id)?;
+        let body = self.entities.vector_bodies.get(entity.slot)?;
+        body.launcher?;
+        let profile = self.rules.locomotors[body.profile.0 as usize]
+            .vector_motion
+            .as_ref()?;
+        profile.launch.ascent?;
+        let (_, delay) = profile.launch.hold?;
+        let f = body.motion.facing;
+        (!body.terminal && body.age <= u32::from(delay)).then_some([f.x, f.y, f.z])
     }
 
     pub(crate) fn impact_firepower(&self, entity: SlotHandle) -> Option<i64> {

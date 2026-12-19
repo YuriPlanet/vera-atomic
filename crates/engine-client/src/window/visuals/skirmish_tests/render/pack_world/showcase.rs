@@ -352,7 +352,7 @@ fn retail_pure_ini_units_individual_gifs() {
         }
     }
     assert!(dred_fired >= 1, "DRED never fired");
-    for i in 0..85u32 {
+    for i in 0..310u32 {
         w.host.step(&[]).unwrap();
         snap(&mut w);
         for c in &w.frame.transient_fx.cues {
@@ -377,7 +377,7 @@ fn retail_pure_ini_units_individual_gifs() {
     assert!(dred_hit, "DRED missiles never hit");
     assert!(w.host.sim().health(tank).unwrap().0 < hp0);
 
-    // 5. V3: real Attack and arcing rocket from a land vehicle.
+    // 5. V3: real Attack and staged release from a land vehicle.
     clear_sim(&mut w);
     w.anchor = base_anchor;
     let v3 = beams::spawn(&mut w, "V3", PLAYER, [4, 6]);
@@ -399,7 +399,7 @@ fn retail_pure_ini_units_individual_gifs() {
     }
     assert!(v3_fired, "V3 never fired (waited 400 ticks)");
     let mut v3_hit = false;
-    for i in 0..70u32 {
+    for i in 0..310u32 {
         if i > 0 {
             w.host.step(&[]).unwrap();
             snap(&mut w);
