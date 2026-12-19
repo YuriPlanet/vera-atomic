@@ -148,24 +148,21 @@ impl Sim {
                 return Err((w.rule, DiagnosticKind::EntityCapacity));
             }
             let len = bounds.len();
-            let limit = len.min(profile.max_candidates as usize);
-            let entropy = conditions::event_entropy(self.frame, w.event, profile.seed);
-            let (start, step) = match profile.order {
-                CellPlacementOrder::RowMajor => (0, 1),
-                CellPlacementOrder::DeterministicRandom => {
-                    crate::cell_iteration::random_start_step(len, entropy, || Ok::<(), ()>(()))
-                        .expect("infallible placement traversal")
-                }
-            };
+            let indices = crate::cell_iteration::candidates(
+                len,
+                profile.max_candidates as usize,
+                profile.order,
+                || conditions::event_entropy(self.frame, w.event, profile.seed),
+                || Ok::<(), ()>(()),
+            )
+            .expect("infallible placement traversal");
             let mut selected = None;
-            let mut at = start;
-            for _ in 0..limit {
+            for at in indices {
                 budget.spend_topology(1, w.rule)?;
                 let cell = CellCoord {
                     x: (i64::from(bounds.min().x) + (at % bounds.width()) as i64) as i32,
                     y: (i64::from(bounds.min().y) + (at / bounds.width()) as i64) as i32,
                 };
-                at = ((at as u128 + step as u128) % len as u128) as usize;
                 let footprint_work = self.rules.templates()[profile.template.0 as usize]
                     .footprint
                     .len()
@@ -205,7 +202,7 @@ impl Sim {
             } else {
                 diagnostics.push((
                     w.rule,
-                    if limit == len {
+                    if profile.max_candidates as usize >= len {
                         DiagnosticKind::PlacementNoLegalCell
                     } else {
                         DiagnosticKind::PlacementSearchExhausted

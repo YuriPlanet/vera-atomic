@@ -5,8 +5,8 @@
 
 use super::*;
 use engine_schema::{
-    CellBlockFilter, CellOccupancyFilter, CellPlacementOrder, CellQueryDef, CellQueryShape,
-    CellResourceFilter, CellSelector,
+    CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
+    CellSelector,
 };
 
 fn spend(remaining: &mut usize) -> Result<(), ()> {
@@ -218,20 +218,18 @@ impl Sim {
         let radius = i64::from(query.radius);
         let width = (2 * radius + 1) as usize;
         let count = width * width;
-        let limit = count.min(query.max_candidates as usize);
-        let mut at = 0;
-        let mut step = 1;
-        if query.order == CellPlacementOrder::DeterministicRandom {
-            let entropy = conditions::event_entropy(self.frame, event, query.seed);
-            (at, step) =
-                crate::cell_iteration::random_start_step(count, entropy, || spend(remaining))?;
-        }
+        let indices = crate::cell_iteration::candidates(
+            count,
+            query.max_candidates as usize,
+            query.order,
+            || conditions::event_entropy(self.frame, event, query.seed),
+            || spend(remaining),
+        )?;
         let mut targets = Vec::new();
-        for _ in 0..limit {
+        for at in indices {
             spend(remaining)?;
             let dx = (at % width) as i64 - radius;
             let dy = (at / width) as i64 - radius;
-            at = (at + step) % count;
             if (!query.include_center && dx == 0 && dy == 0)
                 || (query.shape == CellQueryShape::Circle && dx * dx + dy * dy > radius * radius)
             {
