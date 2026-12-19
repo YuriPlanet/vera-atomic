@@ -162,11 +162,11 @@ Initial=0
 Events=Enable,Disable
 [Event:Enable]
 Event=OnCounterChanged(Toggle)
-Condition=Cond_CounterGTE(Self,Toggle,1)
+Condition=Cond_ValueGTE(Counter(Self,Toggle),1)
 Effect=Eff_SetTag(Self,Indexed,true)
 [Event:Disable]
 Event=OnCounterChanged(Toggle)
-Condition=Cond_CounterGTE(Self,Toggle,2)
+Condition=Cond_ValueGTE(Counter(Self,Toggle),2)
 Effect=Eff_SetTag(Self,Indexed,false),Eff_SetTag(Self,Seen,false)
 [Entity:Survey]
 Events=Scan

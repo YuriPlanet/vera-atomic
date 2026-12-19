@@ -11,8 +11,8 @@ fn shared_damage_response_tracks_disable_resume_remove_and_slot_reuse() {
 [Counter:Off]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Gone]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Seen]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Condition:Enabled]\nOp=Cond_CounterLT(Self,Off,1)\n\
-[Condition:Keep]\nOp=Cond_CounterLT(Self,Gone,1)\n\
+[Condition:Enabled]\nOp=Cond_ValueLT(Counter(Self,Off),1)\n\
+[Condition:Keep]\nOp=Cond_ValueLT(Counter(Self,Gone),1)\n\
 [Status:One]\nDamageResponse=Hook\nDisableValidator=Enabled\nRemoveValidator=Keep\n\
 [Status:Two]\nDamageResponse=Hook\nDisableValidator=Enabled\nRemoveValidator=Keep\n\
 [Entity:Protected]\nVitality.MaxHP=100\nStatuses=One,Two\nEvents=Attack\n\

@@ -130,7 +130,7 @@ fn fog_work_exhaustion_rolls_back_other_writes_in_bucket() {
 
 #[test]
 fn radar_condition_is_house_scoped_even_with_fog_disabled() {
-    let ini = "[FogOfWar]\nEnabled=no\nRadarCondition=Radar\n[Counter:Power]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Condition:Radar]\nOp=Cond_CounterGTE(OwnerHouse,Power,1)\n";
+    let ini = "[FogOfWar]\nEnabled=no\nRadarCondition=Radar\n[Counter:Power]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Condition:Radar]\nOp=Cond_ValueGTE(Counter(OwnerHouse,Power),1)\n";
     let compiled = compile_ini("radar.ini", ini).unwrap();
     let power = compiled.symbols.counter("Power").unwrap();
     let mut sim = Sim::try_new(compiled.rules, 2).unwrap();

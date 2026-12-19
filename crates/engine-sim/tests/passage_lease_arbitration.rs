@@ -20,8 +20,8 @@ fn blocked_leader_keeps_lease_before_follower_arbitrates_and_both_recover() {
 [Locomotor:Fast]\nMode=Ground\nSpeed=64\n\
 [Entity:Leader]\nLocomotor=Slow\n[Entity:Follower]\nLocomotor=Fast\n\
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
-[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
-[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
+[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
+[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
     let compiled = compile_ini("passage-lease.ini", ini).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let terrain = TerrainCell {
@@ -124,8 +124,8 @@ fn residual_gate_scenario(speed: &str, crosses: bool) {
 [Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
 [Locomotor:Track]\nMode=Ground\nSpeed=48.000000064\nTurnRate=128\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\n\
 [Entity:Unit]\nLocomotor=Track\n[Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
-[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
-[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
+[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
+[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
     let ini = ini.replace("Speed=48.000000064", &format!("Speed={speed}"));
     let compiled = compile_ini("passage-residual.ini", &ini).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
@@ -236,8 +236,8 @@ fn blocked_first_segment_never_executes_its_residual_segment() {
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
 [Event:SlowAtBirth]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Slow)\n\
 [Event:SpeedUp]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Slow)\n\
-[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
-[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
+[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
+[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
     let compiled = compile_ini("passage-first-residual.ini", ini).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let passable = [(1, 1), (2, 1), (2, 2), (2, 3), (3, 3)];
@@ -426,8 +426,8 @@ fn switching_a_live_straight_route_to_teleport_respects_new_block() {
 [Entity:Unit]\nLocomotor=Drive\nCounters=Switch\nEvents=ChangeMode\n\
 [Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
 [Event:ChangeMode]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,WarpMode)\n\
-[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
-[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
+[Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
+[Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
     let compiled = compile_ini("straight-warp-block.ini", ini).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
     let terrain = TerrainCell {

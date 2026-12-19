@@ -140,17 +140,6 @@ impl Parse for ConditionOp {
                 tag: TagId::parse(tag, i)?,
                 present: bool::parse(present, i)?,
             },
-            (name @ ("Cond_CounterGT" | "Cond_CounterGTE" | "Cond_CounterLT"), [a, c, v]) => {
-                Self::CompareValue {
-                    left: ValueInput::Counter(ActorSelector::parse(a, i)?, CounterId::parse(c, i)?),
-                    comparison: match name {
-                        "Cond_CounterGT" => CounterComparison::Greater,
-                        "Cond_CounterGTE" => CounterComparison::GreaterOrEqual,
-                        _ => CounterComparison::Less,
-                    },
-                    right: ValueInput::parse(v, i)?,
-                }
-            }
             (name @ ("Cond_ValueGT" | "Cond_ValueGTE" | "Cond_ValueLT"), [left, right]) => {
                 Self::CompareValue {
                     left: ValueInput::parse(left, i)?,

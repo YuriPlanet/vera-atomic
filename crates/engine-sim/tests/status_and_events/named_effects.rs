@@ -473,7 +473,7 @@ fn newly_launched_projectile_validates_status_after_the_entire_bucket_commits() 
 [Entity:Bolt]\nLocomotor=Flight\nStatuses=Mounted\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=100\n\
 [Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
-[Status:Mounted]\nRemoveValidator=Keep\n[Condition:Keep]\nOp=Cond_CounterGTE(Global,Ready,1)\n\
+[Status:Mounted]\nRemoveValidator=Keep\n[Condition:Keep]\nOp=Cond_ValueGTE(Counter(Global,Ready),1)\n\
 [SearchArea:Acquisition]\nRadius=1\n\
 [Ability:Fire]\nSearchArea=Acquisition\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Bolt),Eff_AddCounter(Global,Ready,1)\n";
     let c = compile_ini("weapon-status-birth.ini", ini).unwrap();

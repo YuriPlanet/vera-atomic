@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 const RULES: &str = "\
 [Counter:Gate]\nScope=House\nMin=0\nMax=1\nInitial=0\n\
-[Condition:Shown]\nOp=Cond_CounterGTE(OwnerHouse,Gate,1)\n\
+[Condition:Shown]\nOp=Cond_ValueGTE(Counter(OwnerHouse,Gate),1)\n\
 [Entity:Bare]\n[Entity:Caster]\nAbilities=Act\nEvents=Grant\n\
 [Event:Grant]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Window)\n\
 [Status:Window]\nDuration=8\n\

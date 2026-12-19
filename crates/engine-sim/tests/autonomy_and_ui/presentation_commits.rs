@@ -164,8 +164,8 @@ fn absorbed_damage_transform_and_controlled_despawn_do_not_report_destruction() 
         [Armor:Immune]\n[Warhead:Round]\nVerses=Immune(0%)\n\
         [Entity:Subject]\nVitality.MaxHP=10\nVitality.Armor=Immune\nEvents=Hurt,Morph\n\
         [Entity:Replacement]\nVitality.MaxHP=8\n\
-        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_CounterLT(Self,Pulse,2)\nEffect=Eff_DealDamage(Self,10,Warhead=Round)\n\
-        [Event:Morph]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_CounterGTE(Self,Pulse,2)\nEffect=Eff_TransformEntity(Self,Replacement)\n";
+        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_ValueLT(Counter(Self,Pulse),2)\nEffect=Eff_DealDamage(Self,10,Warhead=Round)\n\
+        [Event:Morph]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_ValueGTE(Counter(Self,Pulse),2)\nEffect=Eff_TransformEntity(Self,Replacement)\n";
     let c = compile_ini("presentation-removal.ini", ini).unwrap();
     let subject = c.symbols.template("Subject").unwrap();
     let replacement = c.symbols.template("Replacement").unwrap();

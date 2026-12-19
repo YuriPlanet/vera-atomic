@@ -19,7 +19,7 @@ const RULES: &str = "[Tag:Anchor]\n\
 [SearchArea:FindGoal]\nRadius=2\nIndexTag=Goal\n\
 [SearchArea:Aim]\nRadius=8\n\
 [QueueManager:Q]\nScope=Entity\nCapacity=1\n\
-[Ability:Shared]\nSearchArea=Aim\nTriggerMode=Active,Auto\nQueueManager=Q\nChargeTime=4\nCooldown=100\nStartCondition=Cond_CounterLT(OwnerHouse,Done,1)\nCastSteps=First,Second\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
+[Ability:Shared]\nSearchArea=Aim\nTriggerMode=Active,Auto\nQueueManager=Q\nChargeTime=4\nCooldown=100\nStartCondition=Cond_ValueLT(Counter(OwnerHouse,Done),1)\nCastSteps=First,Second\nEffects=Eff_AddCounter(OwnerHouse,Done,1)\n\
 [CastStep:First]\nInput=Entity\nAutoSearchArea=FindAnchor\nEffects=Eff_SetTag(Target,MarkedAnchor,true)\n\
 [CastStep:Second]\nInput=Entity\nAutoSearchArea=FindGoal\nAutoSearchOrigin=Previous\nEffects=Eff_SetTag(Target,MarkedGoal,true)\n";
 

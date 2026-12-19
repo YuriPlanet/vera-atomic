@@ -199,8 +199,8 @@ fn temporary_locomotor_override_uses_deck_terrain_over_water() {
 [Locomotor:Base]\nMode=Ground\nSpeed=16\nSurfaces=Ground\n\
 [Locomotor:Temporary]\nMode=Ground\nSpeed=16\nSurfaces=Ground\n\
 [Status:Temporary]\nOverrideLocomotor=Temporary\n\
-[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Temporary)\n\
-[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Temporary)\n\
+[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_ApplyStatus(Self,Temporary)\n\
+[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Temporary)\n\
 [Entity:Mover]\nLocomotor=Base\nCounters=Switch\nEvents=On,Off\n";
     let compiled = compile_ini("surface-override.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
@@ -529,8 +529,8 @@ fn teleport_does_not_reuse_heading_from_before_discontinuous_relocation() {
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Locomotor:Warp]\nMode=Teleport\n\
 [Status:Warp]\nOverrideLocomotor=Warp\n\
-[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Warp)\n\
-[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Warp)\n\
+[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_ApplyStatus(Self,Warp)\n\
+[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Warp)\n\
 [Entity:Mover]\nLocomotor=Drive\nCounters=Switch\nEvents=On,Off\n";
     let compiled = compile_ini("teleport-heading.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();

@@ -207,7 +207,7 @@ fn two_house_rules_choose_a_winner_after_defeat_without_startup_false_positive()
 [Entity:Controller]\nEvents=Join,Check\n\
 [Event:Join]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Global,Living,1)\n\
 [Event:Check]\nEvent=OnPeriodicTick(2)\n\
-Condition=Cond_CounterLT(Global,Living,2),Cond_HasTag(OwnerHouse,Lost,false)\n\
+Condition=Cond_ValueLT(Counter(Global,Living),2),Cond_HasTag(OwnerHouse,Lost,false)\n\
 Effect=Eff_VictoryHouse(OwnerHouse)\n\
 [Event:Missing]\nGlobal=yes\nEvent=OnHouseTagLost(Base)\nEffect=Eff_DefeatHouse(OwnerHouse)\n\
 [Event:Defeated]\nGlobal=yes\nEvent=OnHouseDefeated\n\

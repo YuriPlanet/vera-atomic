@@ -157,7 +157,7 @@ fn production_admission_observes_each_factory_condition_without_mutating_state()
         [Counter:Money]\nScope=House\nMin=0\nMax=10\nInitial=10\n\
         [Entity:Factory]\nAbilities=Build\nCounters=Gate\n[Entity:Child]\n\
         [QueueManager:Q]\nScope=House\nCapacity=1\nExitOffsets=Offset(1,0)\n\
-        [Ability:Build]\nTriggerMode=Active\nStartCondition=Cond_CounterGTE(Self,Gate,1)\n\
+        [Ability:Build]\nTriggerMode=Active\nStartCondition=Cond_ValueGTE(Counter(Self,Gate),1)\n\
         QueueManager=Q\nChargeTime=100\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n";
     let compiled = compile_ini("per-factory-admission.ini", ini).unwrap();
     let template = compiled.symbols.template("Factory").unwrap();

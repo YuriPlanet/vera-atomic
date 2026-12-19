@@ -16,7 +16,7 @@ fn automatic_conditions_wake_on_entity_and_decreasing_house_counter() {
         [Entity:Child]\n[QueueManager:Queue]\nCapacity=1\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Auto\nQueueManager=Queue\nChargeTime=10\nProduceEntity=Child\n\
         CostMode=Prepay\nCost=Money(10)\n\
-        StartCondition=Cond_CounterGTE(Self,EntityGate,1),Cond_CounterLT(OwnerHouse,HouseGate,1)\n";
+        StartCondition=Cond_ValueGTE(Counter(Self,EntityGate),1),Cond_ValueLT(Counter(OwnerHouse,HouseGate),1)\n";
     let c = compile_ini("auto-conditions.ini", ini).unwrap();
     let factory = c.symbols.template("Factory").unwrap();
     let entity_gate = c.symbols.counter("EntityGate").unwrap();

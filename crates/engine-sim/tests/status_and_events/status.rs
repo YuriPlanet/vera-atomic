@@ -17,8 +17,8 @@ const STATUS: &str = "[Counter:Off]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Counter:Pulses]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
 [Entity:Unit]\nStatuses=Slow\n\
 [Status:Slow]\nModifiers=MoveSpeed(0.5)\nPeriod=2\nPulse=Pulse\nDisableValidator=Enabled\nRemoveValidator=Keep\n\
-[Condition:Enabled]\nOp=Cond_CounterLT(Self,Off,1)\n\
-[Condition:Keep]\nOp=Cond_CounterLT(Self,Remove,1)\n\
+[Condition:Enabled]\nOp=Cond_ValueLT(Counter(Self,Off),1)\n\
+[Condition:Keep]\nOp=Cond_ValueLT(Counter(Self,Remove),1)\n\
 [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_AddCounter(Self,Pulses,1)\n";
 
 #[test]
@@ -176,7 +176,7 @@ fn damage_response_is_synchronous_and_requires_an_active_mount() {
 [Entity:Protected]\nVitality.MaxHP=100\nStatuses=Barrier\nEvents=Attack\n\
 [Entity:Unprotected]\nVitality.MaxHP=100\nEvents=Attack\n\
 [Status:Barrier]\nDamageResponse=Response\nDisableValidator=Enabled\n\
-[Condition:Enabled]\nOp=Cond_CounterLT(Self,Off,1)\n\
+[Condition:Enabled]\nOp=Cond_ValueLT(Counter(Self,Off),1)\n\
 [Event:Attack]\nEvent=OnCounterChanged(Hit)\nEffect=Eff_DealDamage(Self,10)\n\
 [Event:Response]\nEvent=OnPreTakeDamage\nOrder=0\nEffect=Eff_SetDamage(Sub(DamageContext.Final,Min(DamageContext.Final,Counter(Self,Shield)))),Eff_AddCounter(Self,Shield,Sub(0,Min(DamageContext.Final,Counter(Self,Shield))))\n";
     let c = compile_ini("status-response.ini", ini).unwrap();

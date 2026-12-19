@@ -148,7 +148,7 @@ fn auto_queue_uses_the_original_house_or_entity_account_in_each_cost_mode() {
 [Entity:Unit]\nEvents=Produced\n\
 [Event:Produced]\nEvent=OnProducedFromFactory\nEffect=Eff_AddCounter(CasterHouse,Done,1)\n\
 [QueueManager:Q]\nScope=House\nCapacity=1\nExitOffsets=Offset(1,0)\n\
-[Ability:Build]\nTriggerMode=Auto\nStartCondition=Cond_CounterLT(OwnerHouse,Done,1)\nQueueManager=Q\nChargeTime=4\nCostMode={mode}\nCost=Money(30)\nProduceEntity=Unit\n"
+[Ability:Build]\nTriggerMode=Auto\nStartCondition=Cond_ValueLT(Counter(OwnerHouse,Done),1)\nQueueManager=Q\nChargeTime=4\nCostMode={mode}\nCost=Money(30)\nProduceEntity=Unit\n"
             );
             let compiled = compile_ini("auto-payer.ini", &ini).unwrap();
             let factory = compiled.symbols.template("Factory").unwrap();

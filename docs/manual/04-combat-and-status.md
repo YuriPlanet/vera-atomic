@@ -224,7 +224,7 @@ Effect=Eff_DealDamage(Self,5)
 - 无条件或随机触发可用 `Cond_Always`、`Cond_Chance(pct[,salt])`。概率为 0 至 100%，可指定随机盐值。
 - 检查对象可用 `Cond_EntityAlive(角色)`、`Cond_HasStatus(角色,状态)`、`Cond_SameOwner(A,B)`、`Cond_TriggeredTimesGTE(角色,事件,次数)`。
 - 检查标签可用 `Cond_HasTag(角色,标签[,true|false])`、`Cond_OwnerHasEntityWithTag(标签)`。
-- 比较计数器可用 `Cond_CounterGT(角色,计数器,值)`、`Cond_CounterGTE`、`Cond_CounterLT`。比较表达式可用 `Cond_ValueGT(左值,右值)`、`Cond_ValueGTE`、`Cond_ValueLT`。
+- 计数器作为普通数值输入，例如 `Cond_ValueGT(Counter(Self,Placed),0)`。比较表达式可用 `Cond_ValueGT(左值,右值)`、`Cond_ValueGTE`、`Cond_ValueLT`。
 
 ### 效果列表
 

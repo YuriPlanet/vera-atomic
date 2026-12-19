@@ -21,8 +21,8 @@ const RULES: &str = "\
 [Status:Flying]\nOverrideLocomotor=Fly\n\
 [Status:Falling]\nOverrideLocomotor=Fall\n\
 [Event:Kick]\nEvent=OnCounterChanged(Launch)\nEffect=Eff_ApplyImpulse(Self,Self,0.5,0,4,0)\n\
-[Event:BeginFlight]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,2)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Flying)\n\
-[Event:BeginFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGTE(Self,Switch,2)\nEffect=Eff_RemoveStatus(Self,Flying),Eff_ApplyStatus(Self,Falling)\n\
+[Event:BeginFlight]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),2)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Flying)\n\
+[Event:BeginFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGTE(Counter(Self,Switch),2)\nEffect=Eff_RemoveStatus(Self,Flying),Eff_ApplyStatus(Self,Falling)\n\
 [Event:Landing]\nEvent=OnLanded\nEffect=Eff_SetTag(Self,Landed,true)\n\
 [Entity:Unit]\nLocomotor=Walk\nVitality.MaxHP=100\nCounters=Launch,Switch,Hits\nStatuses=Armed\nTags=Persistent,Interceptable\nEvents=Kick,BeginFlight,BeginFall,Landing\n\
 [Entity:Decoy]\nLocomotor=Walk\nVitality.MaxHP=100\nCounters=Hits\nTags=Interceptable\n\

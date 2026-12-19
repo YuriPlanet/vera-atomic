@@ -196,7 +196,7 @@ Condition=Cond_HasTag(Self,Gate,false)
 Effect=Eff_AddCounter(Self,Progress,-1)
 [Event:Mark]
 Event=OnCounterChanged(Progress)
-Condition=Cond_CounterGTE(Self,Progress,3)
+Condition=Cond_ValueGTE(Counter(Self,Progress),3)
 Effect=Eff_SetTag(Self,Ready,true)
 ";
     let compiled = compile_ini("event-replay.ini", ini).unwrap();

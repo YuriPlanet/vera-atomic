@@ -166,7 +166,7 @@ fn enemy_shroud_radius_64_clears_all_30_enemy_houses_on_a_full_map() {
 
 #[test]
 fn radar_condition_tracks_own_tower_and_power_across_birth_and_death() {
-    let ini = "[FogOfWar]\nEnabled=no\nRadarCondition=RadarReady\n[Tag:RadarTower]\n[Counter:Power]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Condition:HasRadar]\nOp=Cond_OwnerHasEntityWithTag(RadarTower)\n[Condition:Powered]\nOp=Cond_CounterGTE(OwnerHouse,Power,1)\n[Condition:RadarReady]\nAll=HasRadar,Powered\n[Entity:Tower]\nTags=RadarTower\n";
+    let ini = "[FogOfWar]\nEnabled=no\nRadarCondition=RadarReady\n[Tag:RadarTower]\n[Counter:Power]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Condition:HasRadar]\nOp=Cond_OwnerHasEntityWithTag(RadarTower)\n[Condition:Powered]\nOp=Cond_ValueGTE(Counter(OwnerHouse,Power),1)\n[Condition:RadarReady]\nAll=HasRadar,Powered\n[Entity:Tower]\nTags=RadarTower\n";
     let compiled = compile_ini("fog-radar.ini", ini).unwrap();
     let symbols = &compiled.symbols;
     let power = symbols.counter("Power").unwrap();

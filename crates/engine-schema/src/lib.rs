@@ -212,7 +212,7 @@ pub fn compile_ini(source: &str, input: &str) -> Result<Compilation, Vec<Diagnos
 #[cfg(test)]
 mod tests {
     use super::*;
-    const INPUT: &str = "[Event:Grow]\nEvent=OnCounterChanged(Count)\nGlobal=yes\nCondition=Cond_HasTag(Self,Ready),Cond_CounterGTE(Self,Count,2)\nEffect=Eff_SetTag(OwnerHouse,Ready,false),Eff_AddCounter(Self,Count,-1)\n[Entity:Drone]\nTags=Ready\n[Counter:Count]\nScope=Entity\nMin=-5\nMax=10\nInitial=0\n[Tag:Ready]\n";
+    const INPUT: &str = "[Event:Grow]\nEvent=OnCounterChanged(Count)\nGlobal=yes\nCondition=Cond_HasTag(Self,Ready),Cond_ValueGTE(Counter(Self,Count),2)\nEffect=Eff_SetTag(OwnerHouse,Ready,false),Eff_AddCounter(Self,Count,-1)\n[Entity:Drone]\nTags=Ready\n[Counter:Count]\nScope=Entity\nMin=-5\nMax=10\nInitial=0\n[Tag:Ready]\n";
     #[test]
     fn resolves_references_and_encodes_typed_operations() {
         let c = compile_ini("rules.ini", INPUT).unwrap();

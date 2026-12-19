@@ -217,7 +217,7 @@ Condition=Cond_OwnerHasEntityWithTag(Tech_Radar)
 Effect=Eff_AddCounter(OwnerHouse,NARADR_ProducedCount,1)
 
 [Condition:NARADR_Threshold]
-Op=Cond_CounterGTE(OwnerHouse,NARADR_ProducedCount,10)
+Op=Cond_ValueGTE(Counter(OwnerHouse,NARADR_ProducedCount),10)
 
 [Condition:NARADR_FactoryPresent]
 Op=Cond_OwnerHasEntityWithTag(Factory_War)
@@ -316,7 +316,7 @@ Initial=0
 
 [Ability:ResearchAdvancedArmor]
 TriggerMode=Active
-StartCondition=Cond_CounterLT(OwnerHouse,TechUnlocked,1)  ; 只在尚未解锁时允许启动
+StartCondition=Cond_ValueLT(Counter(OwnerHouse,TechUnlocked),1)  ; 只在尚未解锁时允许启动
 QueueManager=LabQueue
 ChargeTime=180
 Cost=Money(1000)
