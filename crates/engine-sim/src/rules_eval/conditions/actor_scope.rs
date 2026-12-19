@@ -15,6 +15,7 @@ pub(crate) fn actor_inputs_available(
         | Condition::LinkedSurface(actor, _)
         | Condition::ContentTag(actor, ..)
         | Condition::HasContents(actor)
+        | Condition::OnLand(actor, _)
         | Condition::OnLayer(actor, _)
         | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor)

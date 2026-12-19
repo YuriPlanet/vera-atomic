@@ -654,6 +654,9 @@ impl SidebarConfig {
                             };
                             format!("{} {operator} {}", value(left), value(right))
                         }
+                        engine_schema::ConditionOp::OnLand(..) => {
+                            "REQUIRES SUITABLE GROUND".to_owned()
+                        }
                         engine_schema::ConditionOp::OnLayer(_, layer) => {
                             format!("REQUIRES {layer:?}")
                         }

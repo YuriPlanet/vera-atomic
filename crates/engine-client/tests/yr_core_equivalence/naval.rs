@@ -407,3 +407,32 @@ fn landable_transport_embarks_takes_off_and_unloads_on_all_three_paths() {
     assert_eq!(m.sims[0].container_slots(host).count(), 0);
     assert!(m.sims[0].spatial_pose(rider).is_some());
 }
+
+#[test]
+fn power_loss_only_sinks_unsupported_ground_occupants() {
+    let (mut sim, s) = coast(10);
+    sim.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]).unwrap();
+    let mobile = unit(&sim, &s, "AMCV");
+    request(&mut sim, &s, mobile, "Deploy");
+    let base = unit(&sim, &s, "GACNST");
+    let plant = build(&mut sim, &s, base, "GAPOWR", 15, 10);
+    build(&mut sim, &s, base, "GAROBO", 11, 15);
+    sim.step(&[spawn(&s, PLAYER, "ROBO", 23, 30)]).unwrap();
+    let afloat = unit(&sim, &s, "ROBO");
+    sim.step(&[
+        spawn(&s, PLAYER, "ROBO", 12, 30),
+        spawn(&s, PLAYER, "LCRF", 22, 20),
+        spawn(&s, PLAYER, "SAPC", 25, 20),
+        spawn(&s, PLAYER, "YHVR", 28, 20),
+    ])
+    .unwrap();
+    tick(&mut sim, 10);
+    assert!(sim.health(afloat).is_some());
+    request(&mut sim, &s, plant, "SellBuilding");
+    tick(&mut sim, 10);
+    assert!(sim.health(afloat).is_none());
+    for name in ["ROBO", "LCRF", "SAPC", "YHVR"] {
+        let id = unit(&sim, &s, name);
+        assert!(sim.position(id).is_some(), "{name}");
+    }
+}

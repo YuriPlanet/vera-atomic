@@ -120,6 +120,7 @@ fn condition_supported_with_target(
         Condition::LinkedSurface(actor, _)
         | Condition::ContentTag(actor, ..)
         | Condition::HasContents(actor)
+        | Condition::OnLand(actor, _)
         | Condition::OnLayer(actor, _)
         | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor) => actor_ok(actor),

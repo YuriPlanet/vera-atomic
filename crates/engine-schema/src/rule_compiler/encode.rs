@@ -307,6 +307,7 @@ impl Encode for ConditionOp {
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::LinkedSurface(a, b) => variant!(out, 18, a, b),
+            Self::OnLand(a, m) => variant!(out, 23, a, m),
             Self::OnLayer(a, l) => variant!(out, 19, a, l),
             Self::ContentTag(a, i, t) => variant!(out, 22, a, i, t),
             Self::HasContents(a) => variant!(out, 20, a),

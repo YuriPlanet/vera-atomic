@@ -17,6 +17,7 @@ enum Role {
 fn role(name: &str, position: usize) -> Role {
     use Role::{DamageOption as D, Expression as E, Literal as L, Reference as R, ValueInput as V};
     match (name, position) {
+        ("Cond_OnLand", _) => L,
         ("Cond_ContentTag", 0 | 1) => L,
         ("Cond_ContentTag", 2) => R,
         ("OnCustomSignal" | "EntityCounter", 0) => R,

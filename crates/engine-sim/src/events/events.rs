@@ -187,6 +187,20 @@ impl Sim {
             Condition::LinkedSurface(actor, enabled) => {
                 matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id)) if self.position_slot(id).is_some_and(|pos| self.surface_passability.linked(pos.cell_floor()).any(|id| self.surface_passability.span_enabled(id)==enabled)))
             }
+            Condition::OnLand(actor, lands) => {
+                let Some(SlotTarget::Entity(id)) = self.actor_target(event, actor) else {
+                    return false;
+                };
+                self.spatial_pose_slot(id)
+                    .filter(|p| p.layer == Layer::Ground)
+                    .and_then(|p| {
+                        self.map.as_ref()?.surface_cell(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(p.surface_id),
+                            cell: p.position.cell_floor(),
+                        })
+                    })
+                    .is_some_and(|cell| lands.contains_code(cell.land_type))
+            }
             Condition::OnLayer(actor, layer) => {
                 matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.spatial_pose_slot(id).is_some_and(|pose|pose.layer==crate::area_effects::layer(layer)))
             }

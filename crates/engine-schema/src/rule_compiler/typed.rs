@@ -311,6 +311,7 @@ pub enum ConditionOp {
     LinkedSurface(ActorSelector, bool),
     NavigationIdle(ActorSelector),
     OnLayer(ActorSelector, AreaLayer),
+    OnLand(ActorSelector, LandTypeMask),
     ContentTag(ActorSelector, u16, TagId),
     HasContents(ActorSelector),
     CanEnterContainer(ActorSelector, ActorSelector),

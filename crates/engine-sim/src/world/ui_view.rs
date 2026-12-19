@@ -495,6 +495,7 @@ impl Sim {
             Condition::LinkedSurface(a, _)
             | Condition::ContentTag(a, ..)
             | Condition::HasContents(a)
+            | Condition::OnLand(a, _)
             | Condition::OnLayer(a, _)
             | Condition::NavigationIdle(a)
             | Condition::EntityAlive(a) => entity(a),

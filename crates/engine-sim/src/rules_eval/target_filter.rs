@@ -24,6 +24,10 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
             | Condition::HasContents(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             )
+            | Condition::OnLand(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                _,
+            )
             | Condition::OnLayer(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
                 _,

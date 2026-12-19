@@ -556,6 +556,10 @@ fn landing_policy_requires_controlled_lift_and_entity_selectors() {
         );
     }
     for op in [
+        "Cond_OnLand(Self,Water,Water)",
+        "Cond_OnLand(OwnerHouse,Water)",
+        "Cond_OnLand(Self,Void)",
+        "Cond_ContentTag(Self,65536,Missing)",
         "Cond_OnLayer(Global,Ground)",
         "Cond_OnLayer(Self,Invalid)",
         "Cond_HasContents(OwnerHouse)",
@@ -564,6 +568,49 @@ fn landing_policy_requires_controlled_lift_and_entity_selectors() {
         assert!(
             compile_ini("invalid.ini", &format!("[Condition:Test]\nOp={op}\n")).is_err(),
             "{op}"
+        );
+    }
+}
+
+#[test]
+fn land_condition_uses_actual_support_not_underlying_water() {
+    let a = compile_ini(
+        "support.ini",
+        r#"
+[Condition:Wet]
+Op=Cond_OnLand(Self,Water,Beach)
+[SurfaceSpan:Deck]
+SurfaceId=7
+From=0,0
+To=1,0
+Height=4
+LandType=Clear
+[Entity:Hull]
+Locomotor=Drive
+[Locomotor:Drive]
+Mode=Ground
+Surfaces=Ground|Water
+SpeedByLand=Water(1),Clear(1)
+Speed=6
+"#,
+    )
+    .unwrap();
+    let water = TerrainCell {
+        land_type: 3,
+        ..terrain(0, false)
+    };
+    let grid = Arc::new(StaticMap::from_cells(vec![(cell(0), water), (cell(1), water)]).unwrap());
+    let hull = a.symbols.template("Hull").unwrap();
+    let scene = InitialScene {
+        spawns: vec![spawn(hull, 0), spawn(hull, 7)],
+        ..Default::default()
+    };
+    let sim = Sim::try_start_on_map(a.rules, houses(), grid, &scene, &[]).unwrap();
+    assert_eq!(sim.entities().count(), 2);
+    for id in sim.entities() {
+        assert_eq!(
+            sim.observe_entity_condition(PLAYER, id, engine_schema::ConditionId(0), &mut 64),
+            Ok(sim.spatial_pose(id).unwrap().surface_id == 0)
         );
     }
 }

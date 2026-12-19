@@ -101,6 +101,10 @@ impl Parse for ConditionOp {
                 ActorSelector::parse(a, i)?.entity_subject()?,
                 bool::parse(state, i)?,
             ),
+            ("Cond_OnLand", [a, lands @ ..]) if !lands.is_empty() => Self::OnLand(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                super::LandTypeMask::parse(&lands.join(","), i)?,
+            ),
             ("Cond_OnLayer", [a, l]) => Self::OnLayer(
                 ActorSelector::parse(a, i)?.entity_subject()?,
                 AreaLayer::parse(l, i)?,

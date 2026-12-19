@@ -112,6 +112,14 @@ impl Decode for ConditionOp {
                 ActorSelector::decode(r)?.entity_subject()?,
                 Decode::decode(r)?,
             )),
+            23 => {
+                let actor = ActorSelector::decode(r)?.entity_subject()?;
+                let lands = super::super::LandTypeMask::decode(r)?;
+                if lands.0 == 0 {
+                    return Err("empty terrain selection".into());
+                }
+                Ok(Self::OnLand(actor, lands))
+            }
             22 => Ok(Self::ContentTag(
                 ActorSelector::decode(r)?.entity_subject()?,
                 Decode::decode(r)?,
