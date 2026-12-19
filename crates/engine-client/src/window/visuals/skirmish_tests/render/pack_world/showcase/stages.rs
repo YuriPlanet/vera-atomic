@@ -55,7 +55,7 @@ fn land_firing_line(w: &World) -> CellCoord {
 fn record(w: &mut World, group: &str, tick: usize) {
     let hash = w.host.sim().state_hash();
     snap(w);
-    let check_warheads = group == "m10-pair" && tick == 68;
+    let check_warheads = group == "m10-pair" && matches!(tick, 17 | 68);
     if check_warheads
         || std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some()
         || tick.is_multiple_of(90)
@@ -68,13 +68,19 @@ fn record(w: &mut World, group: &str, tick: usize) {
             // Unmapped DMISL uses the source palette's red ramp on this yellow ship.
             let mut yellow = 0;
             let mut red = 0;
+            let mut white = 0;
             let (rows, _) = pixels.as_chunks::<{ 620 * 4 }>();
             for row in &rows[174..205] {
                 for rgb in &row.as_chunks::<4>().0[60..107] {
+                    white += usize::from(rgb[..3].iter().all(|&channel| channel > 190));
                     yellow += usize::from(rgb[0] > 150 && rgb[1] > 150 && rgb[2] < 100);
                     red += usize::from(rgb[0] > 100 && rgb[1] < rgb[0] / 2 && rgb[2] < rgb[0] / 2);
                 }
             }
+            // Both rounds must remain in front of the deck. With ground sorting
+            // the far one was cut off (135 and 152 bright pixels respectively).
+            let minimum = if tick == 17 { 200 } else { 170 };
+            assert!(white >= minimum, "deck clipped at {tick}: {white} whites");
             assert!(
                 yellow >= 10 && red == 0,
                 "warheads: {yellow} yellow, {red} red"

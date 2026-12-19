@@ -344,3 +344,11 @@ Lifetime=15               ; 正整数，逻辑帧
 - 地格采集路线可同时指定 `RouteCycle.ReturnMotion` 和正整数 `RouteCycle.TransferRange`。前者引用传送运动器，并要求有泊位偏移。仅返厂段在距离内尝试占位，交货仍要通过有效矿厂、抵达与卸货计时检查。
 
 [运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) · [独立时钟测试](../../crates/engine-sim/tests/production/tile_resources.rs)
+
+## 悬浮与待发阶段
+
+地面运动器选择可走表面、地表速度与制动。条件 `Cond_OnLand(Self,Water)` 按当前支撑层取地表，多种地表为任选其一。只在水面失去支撑的对象使用此条件，桥上与桥下不能按同一个底图水格处理。读[断电条件与脉冲](../../crates/engine-client/scenarios/skirmish-pack/rules/power.ini)和[通行表](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/roster.ini)。仅希望画面起伏时使用视觉配置。
+
+弹道运动器可成对声明 `LaunchLink`、`LaunchDelay`。关联须以 Detach 断开并占用实体作用域的保留队列。待发帧数须大于零且小于 Lifetime。释放时归还名额，按关联的 `ReuseDelay` 延迟可用。多发镜像由 `MirrorBurst` 控制，奇数序号反转横向偏移，序号从 0 起算。
+
+分段爬升使用 `InitialAim=None`、正速度和正加速度。显式给出 `ClimbHeight`、`ClimbPitch`。有待发关联时，挂点与起竖方向跟随来源的瞄准轴，未配置独立轴时跟随来源朝向。离架后保持该航向爬升，转入巡航或俯冲时才朝目标转向。角速度模式下，水平转向和三维转角共用 TurnRate 上限。近距横向转弯时，单帧步长还受转弯剩余空间约束，避免绕目标打转。可用 `TiltDelay` 留出起竖前的静止期，`RestPitch` 和 `ClimbPitch` 分别指定初始和爬升姿态。角度尺度为四分之一圈等于 1，0.5 表示仰角 45°。俯冲系数 `DescentRatio` 默认 1。完整原稿与实测见[两类发射平台](../reference/m10-1-acceptance.md#launch)。

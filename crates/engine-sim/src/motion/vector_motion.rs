@@ -440,6 +440,7 @@ pub(crate) fn step(
     state.homing_active |= params.homing
         && age > params.homing_delay
         && (!params.homing_altitude_enabled || state.position.z >= params.homing_altitude);
+    let mut turn_limit = i64::MAX;
     let desired = target.and_then(|target| {
         if let Some(ascent) = params.ascent {
             let level = Vector3 {
@@ -472,22 +473,35 @@ pub(crate) fn step(
                 }
                 return Some(state.facing);
             }
-            // Cruise turns toward the destination in plan view. Preserve pitch
-            // for the rate-limited transition to level flight or terminal dive.
-            if distance > 0 {
-                let run = magnitude(Vector3 {
-                    z: 0,
-                    ..state.facing
-                });
-                state.facing = Vector3 {
-                    z: state.facing.z,
-                    ..scale(horizontal, run)
-                };
+            // Bound azimuth separately: the shortest 3D arc to a target behind
+            // the source can pass over the pole and reverse yaw in a single tick.
+            // The common steering step still bounds the total angular change.
+            let flat = Vector3 {
+                z: 0,
+                ..state.facing
+            };
+            let heading = if distance > 0 && flat != Vector3::default() {
+                steer(direction(Vector3::default(), flat), horizontal, &params)
+            } else {
+                horizontal
+            };
+            if heading != horizontal
+                && let Some(angle) = params.rotation
+            {
+                // A tangent arc of radius d/2 fits even a broadside approach.
+                // Bound the chord while yaw is off course to avoid orbiting.
+                turn_limit =
+                    clamp((distance * i128::from(facing_vector(angle.div_ceil(2)).y)) >> 32).max(1);
             }
             if !dive {
-                return Some(horizontal);
+                return Some(heading);
             }
-            return Some(direction(state.position, target));
+            let descent = direction(state.position, target);
+            let run = magnitude(Vector3 { z: 0, ..descent });
+            return Some(Vector3 {
+                z: descent.z,
+                ..scale(heading, run)
+            });
         }
         (params.homing && state.homing_active).then(|| direction(state.position, target))
     });
@@ -506,6 +520,7 @@ pub(crate) fn step(
                 .saturating_add(params.acceleration)
                 .min(params.speed.max(params.min_speed))
         }
+        .min(turn_limit)
         .max(params.min_speed);
         state.velocity = scale(state.facing, speed);
     } else if params.acceleration > 0 && params.speed > 0 {

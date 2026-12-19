@@ -271,3 +271,9 @@ Effect=Eff_DealDamage(Self,5)
 ### 行进状态与卧倒
 
 `Cond_NavigationIdle(Self)` 可换用 `Source` 或 `Target`。对象须存活、已在场、无待完成的移动或飞行任务，原地警戒可满足。用它约束开始卧倒即可，已经卧倒后仍可匍匐。[YRCrawl](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) 只把恐惧计数器和四个事件挂给符合条件的实体。[受击和恢复规则](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)独立计算恐惧衰减、姿态标签、移速和护甲。动作表中有卧倒图像不自动授予减伤。
+
+## 容器条件与来源生命周期
+
+`Cond_ContentTag(Self,0,CrewRepair)` 查当前容器的第一个有效成员是否具有指定标签。索引为从零起算的无符号 16 位整数。空位、装载失败或成员失效都不能激活模式。多个座位应按装卸后的实际次序重新求值。
+
+实体计数器比较使用 `Cond_Value*` 和 `Counter` 输入。直接属性写入、关联贡献与状态修改按既有顺序合成。同一状态再次施加会刷新期限。要按来源单独撤销倍率，可用来源关联，或在目标明确时由原来源发延迟信号撤销其自身贡献。离开范围后重新搜索可能选到其他目标，不能代替稳定关联。见[机制边界与实测](../reference/m10-1-acceptance.md)。

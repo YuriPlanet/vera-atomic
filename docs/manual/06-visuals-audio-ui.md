@@ -481,3 +481,9 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 ### 协作表现
 
 在来源主视觉用 `AssistEffect.能力名` 绑定 `[BeamVisual:名称]`。`TargetMuzzle` 可引用接收者公开技能的发射点，默认端点使用接收者位置，`TargetHeight` 可再抬高 0–4096 个 1/256 格单位。来源使用同能力的 `FireFLH`，音频用 `[Cue:Assist:能力名]`。协作事件 `Assisted` 要求两端均可见，普通开火事件不代替该事件。与接收者同步蓄能的来源用 `When.Charging` 读取同一时钟。[运行配置](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)与[协作原语](04-combat-and-status.md#协作与来源占用)。
+
+## 条件挂点与离架反馈
+
+`When.Condition` 只向获准的观察方求值。多功能步兵车用同一炮塔槽的基础图层与三个优先图层表达四种选择。无权读取乘员时保留基础图层。`When.LaunchExhausted` 引用公开弹体模板，用其保留队列的可用名额选择空载本体。动画绑定可订阅实际离架的 `ProjectileLaunched`，受击绑定可用 `LethalOnly` 限制为致死伤害。取消待发不能产生离架喷焰。
+
+`FloatHeight`、`FloatAmplitude` 为相对支撑面的视觉抬升与振幅（leptons），`FloatPeriod` 为周期帧数。可用 `FloatCondition` 关联公开条件。投影不能改变占格、命中或阴影接收面。见[车辆挂点](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini)与[海军配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/naval/fleet.ini)。

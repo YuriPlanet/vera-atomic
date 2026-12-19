@@ -298,3 +298,70 @@ fn relative_sweep_and_angular_limits_cover_crossing_and_tangent_cases() {
         ONE
     ));
 }
+
+#[test]
+fn climb_turns_continuously_and_converges_from_every_launch_quadrant() {
+    for (speed, accel, angle) in [(46, 8, 834), (38, 4, 522)] {
+        let p = VectorParams {
+            speed: speed * ONE / 256,
+            acceleration: accel * ONE / 2560,
+            rotation: Some(angle),
+            ascent: Some(engine_schema::Ascent {
+                height: 3 * ONE,
+                rest: 0,
+                pitch: ONE / 2,
+                wait: 0,
+                descent: ONE,
+            }),
+            ..params()
+        };
+        for radius in [5, 6, 7, 8, 12, 18, 25] {
+            for sector in 0..32 {
+                let mut position = v(0, 0, 0);
+                position.z = ONE * 102 / 256;
+                let mut state = VectorState {
+                    position,
+                    velocity: Vector3::default(),
+                    facing: v(1, 0, 0),
+                    homing_active: false,
+                };
+                let target = scale(facing_vector(sector * 2048), radius * ONE);
+                let mut arrived = false;
+                for frame in 1..900 {
+                    let last = state;
+                    let proposal = step(state, p, Some(target), frame);
+                    state = proposal.state;
+                    if last.velocity != Vector3::default() {
+                        let dot = i128::from(last.facing.x) * i128::from(state.facing.x)
+                            + i128::from(last.facing.y) * i128::from(state.facing.y)
+                            + i128::from(last.facing.z) * i128::from(state.facing.z);
+                        assert!(
+                            dot >= i128::from(ONE) * i128::from(facing_vector(angle + 2).x),
+                            "turn spike at {frame} sector {sector}"
+                        );
+                    }
+                    if last.homing_active {
+                        let flat =
+                            |a: Vector3| direction(Vector3::default(), Vector3 { z: 0, ..a });
+                        let u = flat(last.facing);
+                        let w = flat(state.facing);
+                        let yaw =
+                            i128::from(u.x) * i128::from(w.x) + i128::from(u.y) * i128::from(w.y);
+                        assert!(
+                            yaw >= i128::from(ONE) * i128::from(facing_vector(angle + 2).x),
+                            "yaw spike at {frame} sector {sector}"
+                        );
+                    }
+                    if proposal.reached {
+                        arrived = true;
+                        break;
+                    }
+                }
+                assert!(
+                    arrived,
+                    "speed {speed} range {radius} sector {sector} {state:?}"
+                );
+            }
+        }
+    }
+}

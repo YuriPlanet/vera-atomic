@@ -179,7 +179,7 @@
 - 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。生产图标优先使用零售 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（查看关系）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分三方 EVA 完成语音、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
 - 局内参考核对：`vera-mod-base/src/app/input/gadget_input.rs` → `src/app/input/dispatch/sidebar.rs` 中外交按钮请求外交界面；`src/sim/combat/projectile_delivery.rs` → `src/app/match_runtime/sim_tick.rs` 创建导弹线性拖尾；`src/sim/particles/spawn.rs` 按对象和受损状态维护烟雾；`src/app/match_runtime/eva_producers.rs` → `src/app/match_runtime/sound_dispatch.rs` 派发 EVA。只读核查零售规则和美术数据确认 `DRAGON` 拖尾色及步兵 Die2 帧，自动化覆盖双方画布配置、命中、表现配置与正版素材解码，不等同真人操作或音频设备播放验收。
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
-- 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站战损产生瞬时爆炸与独立残留。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用基础武装。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
+- 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站战损产生瞬时爆炸与独立残留。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用[真实乘员与共享冷却](m10-1-acceptance.md#crew)。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
 - [M6-6c 实战绑定、夹具和验收范围](skirmish-pack-visual-audit.md#m66c)单列记录。[M6-6d 离屏核对](skirmish-pack-visual-audit.md#m66d)覆盖四组八向机枪、单图火光、双发偏移、碎片落地与死亡动画。[实战对象接线表](skirmish-pack-visual-audit.md#live-bindings)列出按弹头选取的瞄准点动画、`TIRE`、电厂专用爆炸、战机语音和矿厂储量档位的边界。三种工程师共享服务预设，招募和语音按国家区分；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
 - 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
 
@@ -210,7 +210,7 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 | --- | --- |
 | YAYARD、YHVR | 尤里建造厂、电厂和矿厂解锁船厂，造价 1000，工时 594。运输船容量 12，单体上限 6。三座船厂有独立的运转与交付图层。 |
 | AEGIS | `GAYARD,RADAR`，雷达组设施满足前置。Medusa 对空制导，普通弹体不承诺专用拦截。 |
-| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。完整飞弹生命周期未接。 |
+| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。[待发、脱离、补充、拦截](m10-1-acceptance.md#launch)已接。 |
 | IVAN | 苏军兵营加雷达解锁。实际目标挂载一次性状态，450 帧结算，标记不依赖目标注册名。拆弹与死亡爆炸未接。 |
 
 [参考调用链与验证范围](m9-plan.md#m9-5)记录表现近似和真人待验项。

@@ -10,6 +10,8 @@
 
 ## 当前实现与待复测项
 
+- [M10-1 架构与实战](reference/m10-1-acceptance.md)列出七项职责、乘员对照、悬浮与发射时序、离屏验证及待手测边界。
+
 [动态 VXL 与阴影](reference/m8-acceptance.md#m8-vxl-gpu)记录同一份 F9 输入的逐帧校验、GPU 与 CPU 像素对照、移动段耗时及复测限制。
 
 M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集路线与宿主绑定](manual/05-abilities-and-econ.md)和[按钮说明](manual/06-visuals-audio-ui.md#生产按钮说明)可单独使用。实战接入状态见[开放矩阵](reference/m8-access.csv)与[兵种与能力全景文档](reference/skirmish-pack-roster.md)。

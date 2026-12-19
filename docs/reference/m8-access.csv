@@ -92,10 +92,10 @@ Vehicle,CMIN,基础可用,混仓、交矿，泊位姿态待 M9,production declar
 Vehicle,DEST,基础可用,盟军驱逐舰，需盟军船厂,production declared
 Vehicle,DISK,基础可用,空中移动和攻击，吸能待 M10,production declared
 Vehicle,DLPH,待开放,高级海军待 M9，满足基础条件只读预览,preview only
-Vehicle,DRED,基础可用,无畏舰双发远程导弹，需苏军实验室,production declared
+Vehicle,DRED,基础可用,无畏舰双槽导弹可拦截并自动补充，需苏军实验室,production declared
 Vehicle,DRON,待开放,寄生待 M10，满足基础条件只读预览,preview only
 Vehicle,DTRUCK,基础可用,利比亚专属，单次爆炸与地面残留,production declared
-Vehicle,FV,基础可用,基础武装，乘员换装未接,production declared
+Vehicle,FV,基础可用,单人舱四炮塔换装，心控及时空模式未开放,production declared
 Vehicle,HARV,基础可用,混仓、交矿，泊位姿态待 M9,production declared
 Vehicle,HTK,基础可用,对地与防空，运输未接,production declared
 Vehicle,HTNK,基础可用,主炮攻击与独立炮塔转向,production declared
@@ -106,7 +106,7 @@ Vehicle,MGTK,基础可用,常规攻击，伪装待 M10,production declared
 Vehicle,MIND,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
 Vehicle,MTNK,基础可用,主炮攻击与独立炮塔转向,production declared
 Vehicle,PCV,基础可用,展开与收车，需重工和回收站重造,production declared
-Vehicle,ROBO,基础可用,控制中心断电停机，水陆移动待 M9,production declared
+Vehicle,ROBO,基础可用,可跨岸，失电陆上停机水面损失,production declared
 Vehicle,SAPC,基础可用,苏联两栖运兵船，需苏军船厂,production declared
 Vehicle,SCHP,基础可用,空中移动与攻击，部署待 M10,production declared
 Vehicle,SHAD,基础可用,空运与基础攻击，空投待后续,production declared
@@ -118,7 +118,7 @@ Vehicle,SUB,待开放,高级海军待 M9，满足基础条件只读预览,previe
 Vehicle,TELE,待开放,磁力抬升待 M10，满足基础条件只读预览,preview only
 Vehicle,TNKD,基础可用,德国专属，反装甲载具,production declared
 Vehicle,TTNK,基础可用,苏俄专属，常规电弧攻击,production declared
-Vehicle,V3,基础可用,V3 火箭发射车，需苏军雷达,production declared
+Vehicle,V3,基础可用,V3 单槽可拦截火箭，需苏军雷达,production declared
 Vehicle,YHVR,基础可用,尤里两栖运兵船，载员 12，需 YAYARD,production declared
 Vehicle,YTNK,基础可用,地空攻击，持续加速待 M10,production declared
 Vehicle,ZEP,基础可用,空中移动与对地，紧急加速待 M10,production declared
