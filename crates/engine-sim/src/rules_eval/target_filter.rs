@@ -17,6 +17,10 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
                 _,
             )
+            | Condition::ContentTag(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                ..,
+            )
             | Condition::HasContents(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             )

@@ -112,6 +112,11 @@ impl Decode for ConditionOp {
                 ActorSelector::decode(r)?.entity_subject()?,
                 Decode::decode(r)?,
             )),
+            22 => Ok(Self::ContentTag(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             20 => Ok(Self::HasContents(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),

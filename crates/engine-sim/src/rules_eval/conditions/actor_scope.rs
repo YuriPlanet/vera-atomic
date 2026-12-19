@@ -13,6 +13,7 @@ pub(crate) fn actor_inputs_available(
     match condition {
         Condition::HasStatus(actor, _)
         | Condition::LinkedSurface(actor, _)
+        | Condition::ContentTag(actor, ..)
         | Condition::HasContents(actor)
         | Condition::OnLayer(actor, _)
         | Condition::NavigationIdle(actor)

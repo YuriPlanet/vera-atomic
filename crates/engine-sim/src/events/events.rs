@@ -190,6 +190,11 @@ impl Sim {
             Condition::OnLayer(actor, layer) => {
                 matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.spatial_pose_slot(id).is_some_and(|pose|pose.layer==crate::area_effects::layer(layer)))
             }
+            Condition::ContentTag(actor, index, tag) => {
+                matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id)) if self.is_alive_slot(id)
+                    && self.container_children(id).get(usize::from(index)).is_some_and(|&child|
+                       self.is_alive_slot(child) && self.has_tag_slot(SlotTarget::Entity(child),tag)))
+            }
             Condition::HasContents(actor) => {
                 matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id) && !self.container_children(id).is_empty())
             }

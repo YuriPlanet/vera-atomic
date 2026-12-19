@@ -26,6 +26,8 @@ use std::{
 
 #[path = "yr_core_equivalence/fields.rs"]
 mod fields;
+#[path = "yr_core_equivalence/gunners.rs"]
+mod gunners;
 #[path = "yr_core_equivalence/skirmish.rs"]
 mod skirmish;
 

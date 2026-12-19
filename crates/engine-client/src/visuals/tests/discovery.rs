@@ -187,7 +187,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 3);
-        assert_eq!(config.insignia.pips.len(), 10);
+        assert_eq!(config.insignia.pips.len(), 11);
         for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
             assert!(
                 config
@@ -197,6 +197,10 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 "{unit}"
             );
         }
+        assert_eq!(
+            config.insignia.pips[&compiled.symbols.template("FV").unwrap().0].slots,
+            1
+        );
         for name in ["SHAD", "BFRT"] {
             let pip = &config.insignia.pips[&compiled.symbols.template(name).unwrap().0];
             assert_eq!((pip.empty, pip.slots), (Some(0), 5));

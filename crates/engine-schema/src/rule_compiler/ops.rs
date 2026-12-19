@@ -105,6 +105,11 @@ impl Parse for ConditionOp {
                 ActorSelector::parse(a, i)?.entity_subject()?,
                 AreaLayer::parse(l, i)?,
             ),
+            ("Cond_ContentTag", [a, index, tag]) => Self::ContentTag(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                u16::parse(index, i)?,
+                TagId::parse(tag, i)?,
+            ),
             ("Cond_HasContents", [a]) => {
                 Self::HasContents(ActorSelector::parse(a, i)?.entity_subject()?)
             }

@@ -493,6 +493,7 @@ impl Sim {
             }
             Condition::HasTag { actor: a, .. } => actor(a),
             Condition::LinkedSurface(a, _)
+            | Condition::ContentTag(a, ..)
             | Condition::HasContents(a)
             | Condition::OnLayer(a, _)
             | Condition::NavigationIdle(a)

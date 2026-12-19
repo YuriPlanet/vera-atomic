@@ -657,7 +657,8 @@ impl SidebarConfig {
                         engine_schema::ConditionOp::OnLayer(_, layer) => {
                             format!("REQUIRES {layer:?}")
                         }
-                        engine_schema::ConditionOp::HasContents(_) => {
+                        engine_schema::ConditionOp::ContentTag(..)
+                        | engine_schema::ConditionOp::HasContents(_) => {
                             "OCCUPIED HOLD REQUIRED".to_owned()
                         }
                         engine_schema::ConditionOp::CanEnterContainer(..) => {

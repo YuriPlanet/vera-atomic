@@ -118,6 +118,7 @@ fn condition_supported_with_target(
         | Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
         Condition::OwnerHasEntityWithTag(_) => true,
         Condition::LinkedSurface(actor, _)
+        | Condition::ContentTag(actor, ..)
         | Condition::HasContents(actor)
         | Condition::OnLayer(actor, _)
         | Condition::NavigationIdle(actor)

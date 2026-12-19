@@ -113,6 +113,7 @@ pub(crate) struct LayerState {
     pub event: Option<Placement>,
     pub exit_ability: Option<u32>,
     pub tag: Option<TagId>,
+    pub condition: Option<engine_schema::ConditionId>,
     pub not_tag: Option<TagId>,
     /// Terrain condition for a layer: -1 matches any non-water surface.
     pub water_type: Option<i8>,
@@ -718,6 +719,16 @@ pub(super) fn compile(
         )?,
         delivery,
         slot,
+        condition: fields
+            .remove("When.Condition")
+            .map(|(at, name)| {
+                symbols
+                    .iter()
+                    .find(|s| s.kind == engine_schema::RuleKind::Condition && s.name == name)
+                    .map(|s| engine_schema::ConditionId(s.id))
+                    .ok_or_else(|| diagnostic(source, section, at, "unknown When.Condition"))
+            })
+            .transpose()?,
         priority,
         replace_body,
         replaces,
