@@ -260,3 +260,42 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
         assert_eq!(observed[0], observed[1], "double payload {who}");
     }
 }
+
+#[test]
+fn low_power_and_manual_switch_revoke_only_their_own_factor() {
+    use engine_schema::ModifierKind::BuildSpeed;
+    let (mut sim, s) = economy(0, 20000, &[]);
+    let yard = test_yard(&mut sim, &s);
+    build(&mut sim, &s, yard, "GAPOWR", 15, 10);
+    let factory = build(&mut sim, &s, yard, "GAPILE", 11, 15);
+    let balance = |sim: &Sim, name| {
+        sim.counter(ScopeTarget::House(PLAYER), s.counter(name).unwrap())
+            .unwrap()
+    };
+    let supply = balance(&sim, "PowerSupply");
+    let load = balance(&sim, "PowerDemand");
+    let adjust = |sim: &mut Sim, delta| {
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("PowerDemand").unwrap(),
+            delta,
+        }])
+        .unwrap();
+        tick(sim, 16);
+    };
+    let deficit = supply * 3 / 2 - load;
+    let slow = (65_i64 << 32) / 100;
+    adjust(&mut sim, deficit);
+    assert_eq!(sim.modifier_factor(factory, BuildSpeed), Some(slow));
+    for restore in [false, true] {
+        request(&mut sim, &s, factory, "TogglePower");
+        adjust(&mut sim, if restore { -deficit } else { 0 });
+        assert_eq!(sim.modifier_factor(factory, BuildSpeed), Some(0));
+        request(&mut sim, &s, factory, "TogglePower");
+        assert_eq!(
+            sim.modifier_factor(factory, BuildSpeed),
+            Some(if restore { 1 << 32 } else { slow })
+        );
+    }
+    assert_eq!(balance(&sim, "PowerDemand"), load);
+}
