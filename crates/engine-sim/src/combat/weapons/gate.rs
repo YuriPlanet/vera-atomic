@@ -47,24 +47,7 @@ impl Sim {
     ) -> Result<bool, ()> {
         self.weapon_start_allowed(
             ability,
-            Event {
-                bucket: None,
-                subject: SlotTarget::Entity(trigger.shooter),
-                source: Some(trigger.shooter),
-                caster_house: Some(house),
-                target: match trigger.target {
-                    ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
-                        Some(target)
-                    }
-                    ForceTarget::Cell(_) => None,
-                },
-                target_cell: match trigger.target {
-                    ForceTarget::Cell(cell) => Some(cell),
-                    _ => None,
-                },
-                depth: 0,
-                sequence_parent: None,
-            },
+            trigger.target.event(trigger.shooter, Some(house)),
             budget,
         )
     }
@@ -111,5 +94,27 @@ impl Sim {
             return Ok(true);
         }
         self.ability_start_conditions_checked(ability, event, budget)
+    }
+}
+
+impl ForceTarget {
+    /// Preserve the bound input through acquisition, admission and each burst commit.
+    pub(super) fn event(self, shooter: SlotHandle, house: Option<HouseId>) -> Event {
+        Event {
+            bucket: None,
+            subject: SlotTarget::Entity(shooter),
+            source: Some(shooter),
+            caster_house: house,
+            target: match self {
+                ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => Some(target),
+                ForceTarget::Cell(_) => None,
+            },
+            target_cell: match self {
+                ForceTarget::Cell(cell) => Some(cell),
+                _ => None,
+            },
+            depth: 0,
+            sequence_parent: None,
+        }
     }
 }

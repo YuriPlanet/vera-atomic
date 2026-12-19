@@ -86,16 +86,7 @@ impl Sim {
         {
             return Ok(false);
         }
-        let event = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(shooter),
-            source: Some(shooter),
-            caster_house: Some(owner),
-            target: None,
-            target_cell: Some(cell),
-            depth: 0,
-            sequence_parent: None,
-        };
+        let event = ForceTarget::Cell(cell).event(shooter, Some(owner));
         for &condition in &ability.select_conditions {
             if !self.target_condition(event, condition, budget)? {
                 return Ok(false);
@@ -235,24 +226,7 @@ impl Sim {
                 continue;
             }
             if ability.cost().is_some() || !ability.start_conditions.is_empty() {
-                let event = Event {
-                    bucket: None,
-                    subject: SlotTarget::Entity(shooter),
-                    source: Some(shooter),
-                    caster_house: Some(owner),
-                    target: match target {
-                        ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
-                            Some(target)
-                        }
-                        ForceTarget::Cell(_) => None,
-                    },
-                    target_cell: match target {
-                        ForceTarget::Cell(cell) => Some(cell),
-                        _ => None,
-                    },
-                    depth: 0,
-                    sequence_parent: None,
-                };
+                let event = target.event(shooter, Some(owner));
                 if !self.weapon_can_pay(shooter, ability_id, budget)?
                     || !self.weapon_start_allowed(ability_id, event, budget)?
                 {

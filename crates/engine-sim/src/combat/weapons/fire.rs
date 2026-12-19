@@ -118,19 +118,7 @@ impl Sim {
                     (None, pose)
                 }
             };
-            let event = Event {
-                bucket: None,
-                subject: SlotTarget::Entity(shot.source),
-                source: Some(shot.source),
-                caster_house: self.owner_slot(shot.source),
-                target,
-                target_cell: match shot.target {
-                    ForceTarget::Cell(cell) => Some(cell),
-                    _ => None,
-                },
-                depth: 0,
-                sequence_parent: None,
-            };
+            let event = shot.target.event(shot.source, self.owner_slot(shot.source));
             if recheck_shooter != Some(shot.source) {
                 recheck_shooter = Some(shot.source);
                 recheck_remaining = PER_SHOOTER;
