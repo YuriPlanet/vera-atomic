@@ -62,10 +62,14 @@ impl Sim {
                 .spatial_pose_slot(launch.source)
                 .filter(|_| self.owner_slot(launch.source) == Some(launch.caster_house))
             {
+                let mut offset = profile.launch_offset;
+                if launch.mirrored {
+                    offset.1 = -offset.1;
+                }
                 state.position = projectile_origin(
                     source,
                     point.aim,
-                    profile.launch_offset,
+                    offset,
                     profile.launch_pivot,
                     self.facing_slot(launch.source).unwrap_or(0),
                     self.entities

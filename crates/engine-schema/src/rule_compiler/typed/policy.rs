@@ -216,7 +216,6 @@ impl super::LocomotorDef {
             return true;
         };
         self.mode == Some(super::LocomotorMode::Ballistic)
-            && !v.launch.mirror
             && frames > 0
             && v.lifetime.is_none_or(|n| u32::from(frames) < n)
             && links.get(id.0 as usize).is_some_and(|link| {

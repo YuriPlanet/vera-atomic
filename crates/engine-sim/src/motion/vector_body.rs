@@ -92,6 +92,7 @@ pub(crate) struct LauncherContext {
     pub source: SlotHandle,
     pub caster_house: HouseId,
     pub origin_z: SimFixed,
+    pub mirrored: bool,
     pub firepower: i64,
 }
 

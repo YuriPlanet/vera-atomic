@@ -203,7 +203,8 @@ impl Sim {
         let profile_id = def.locomotor.expect("validated ballistic locomotor");
         let time_scale = profile.arc_time_scale;
         let mut offset = profile.launch_offset;
-        if profile.launch.mirror && burst_index % 2 == 1 {
+        let mirrored = profile.launch.mirror && burst_index % 2 == 1;
+        if mirrored {
             offset.1 = -offset.1;
         }
         let facing = self.facing_slot(source).expect("validated source");
@@ -313,6 +314,7 @@ impl Sim {
             source,
             caster_house: owner,
             origin_z: source_pose.z,
+            mirrored: mirrored && hold.is_some(),
             firepower,
         });
         self.entities.vector_bodies.insert(entity.slot, body);

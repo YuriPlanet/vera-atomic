@@ -6,6 +6,9 @@ use super::*;
 fn coast(side: u32) -> (Sim, Symbols) {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
     let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
+    coast_input(side, input)
+}
+fn coast_input(side: u32, input: Compilation) -> (Sim, Symbols) {
     let cells = (0..56)
         .flat_map(|y| {
             (0..40).map(move |x| {
@@ -290,7 +293,8 @@ fn dreadnought_uses_the_carried_missile_damage_not_the_launchers() {
         target: AbilityTarget::Entity(target),
     }])
     .unwrap();
-    for _ in 0..150 {
+    // Includes pause, tilt and acceleration before impact.
+    for _ in 0..300 {
         sim.step(&[]).unwrap();
         let now = sim.health(target).map_or(0, |v| v.0);
         if now < hp {
@@ -434,5 +438,66 @@ fn power_loss_only_sinks_unsupported_ground_occupants() {
     for name in ["ROBO", "LCRF", "SAPC", "YHVR"] {
         let id = unit(&sim, &s, name);
         assert!(sim.position(id).is_some(), "{name}");
+    }
+}
+
+#[test]
+fn launcher_slots_recycle_independently_in_all_rule_inputs() {
+    for (name, shot, x, hold, reload, count) in [
+        ("V3", "RoundV3Primary", 3, 60, 400, 1),
+        ("DRED", "RoundDREDPrimary", 22, 80, 80, 2),
+    ] {
+        let packs = inputs();
+        let s = packs[0].symbols.clone();
+        let mut m = Match {
+            sims: packs.map(|pack| coast_input(5, pack).0),
+            frame: 0,
+        };
+        m.sims[1].set_presentation_enabled(true);
+        m.step(&[spawn(&s, PLAYER, name, x, 12)]);
+        let host = unit(&m.sims[0], &s, name);
+        let order = Command::ForceAttack {
+            house: PLAYER,
+            entities: vec![host],
+            target: AbilityTarget::Cell(CellCoord { x: x + 12, y: 12 }),
+        };
+        m.step(&[order]);
+        let mut seen = Vec::new();
+        let mut fired = Vec::new();
+        let mut peak = 0;
+        for _ in 0..(hold + reload) * 3 {
+            for id in m.sims[0]
+                .entities()
+                .filter(|&id| m.sims[0].template(id) == s.template(shot))
+            {
+                let pose = m.sims[0].spatial_pose(id).unwrap();
+                if !seen.contains(&id) {
+                    seen.push(id);
+                    fired.push((m.frame, pose.position.y.to_bits()));
+                }
+                peak = peak.max(pose.z.to_bits());
+            }
+            if fired.len() == count * 3 {
+                break;
+            }
+            m.step(&[]);
+        }
+        eprintln!("{name}: {fired:?}, peak {peak}");
+        assert_eq!(fired.len(), count * 3, "{name} {fired:?}");
+        assert!(peak >= 3 << 32);
+        for cycle in fired.chunks_exact(count) {
+            if count == 2 {
+                assert_eq!(cycle[1].0 - cycle[0].0, 9);
+                assert_eq!(cycle[1].1 - cycle[0].1, 86_i64 << 24);
+                assert_eq!(cycle[0].1 + cycle[1].1, 25_i64 << 32);
+            }
+        }
+        for i in count..fired.len() {
+            assert_eq!(
+                fired[i].0 - fired[i - count].0,
+                hold + reload,
+                "{name} {fired:?}"
+            );
+        }
     }
 }

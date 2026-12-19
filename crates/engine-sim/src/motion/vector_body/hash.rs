@@ -71,7 +71,7 @@ impl VectorBody {
         h.u8(u8::from(self.terminal));
         h.u8(u8::from(self.spawned));
         if let Some(launcher) = self.launcher {
-            h.u8(1);
+            h.u8(if launcher.mirrored { 2 } else { 1 });
             hash_handle(h, Some(launcher.source));
             h.u32(launcher.caster_house.0);
             h.i64(launcher.origin_z.to_bits());
