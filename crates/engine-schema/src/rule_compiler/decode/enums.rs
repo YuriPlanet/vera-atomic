@@ -116,7 +116,7 @@ impl Decode for ConditionOp {
                 let actor = ActorSelector::decode(r)?.entity_subject()?;
                 let lands = super::super::LandTypeMask::decode(r)?;
                 if lands.0 == 0 {
-                    return Err("empty terrain selection".into());
+                    return Err("empty terrain selection");
                 }
                 Ok(Self::OnLand(actor, lands))
             }

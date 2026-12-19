@@ -501,3 +501,122 @@ fn launcher_slots_recycle_independently_in_all_rule_inputs() {
         }
     }
 }
+
+#[test]
+fn real_air_defenses_intercept_only_released_rounds() {
+    for (launcher, round, defense, x, hold, delay) in [
+        ("DRED", "RoundDREDPrimary", "AEGIS", 22, 80, 9),
+        ("V3", "RoundV3Primary", "HTK", 3, 60, 0),
+    ] {
+        let packs = inputs();
+        let s = packs[0].symbols.clone();
+        let mut m = Match {
+            sims: packs.map(|pack| coast_input(5, pack).0),
+            frame: 0,
+        };
+        m.sims[2].set_presentation_enabled(true);
+        m.step(&[spawn(&s, PLAYER, launcher, x, 12)]);
+        let host = unit(&m.sims[0], &s, launcher);
+        m.step(&[Command::ForceAttack {
+            house: PLAYER,
+            entities: vec![host],
+            target: AbilityTarget::Cell(CellCoord { x: x + 13, y: 12 }),
+        }]);
+        let projectile = unit(&m.sims[0], &s, round);
+        let victim = if x == 22 { "SAPC" } else { "AMCV" };
+        let enemy = HouseId(1);
+        m.step(&[
+            spawn(&s, enemy, defense, x + 7, 10),
+            spawn(&s, enemy, defense, x + 7, 14),
+            spawn(&s, enemy, victim, x + 13, 12),
+        ]);
+        let target = m.sims[0]
+            .entities()
+            .find(|&id| m.sims[0].template(id) == s.template(victim))
+            .unwrap();
+        let hp = m.sims[0].health(target);
+        m.until(hold);
+        assert_eq!(m.sims[0].health(projectile), Some((50, 50)));
+        let ids = m.sims[0]
+            .entities()
+            .filter(|&id| m.sims[0].template(id) == s.template(round))
+            .collect::<Vec<_>>();
+        assert_eq!(ids.len(), if delay == 0 { 1 } else { 2 });
+        let mut destroyed = Vec::new();
+        while m.frame < 300 {
+            if m.frame == hold + delay + 3 {
+                m.step(&[Command::Despawn { entity: host }]);
+            } else {
+                m.step(&[]);
+            }
+            for event in m.sims[2].presentation_events() {
+                match event {
+                    engine_sim::PresentationEvent::EntityDestroyed {
+                        entity,
+                        warhead: Some(_),
+                        ..
+                    } if ids.contains(entity) => destroyed.push(*entity),
+                    engine_sim::PresentationEvent::ProjectileArrived { projectile, .. }
+                        if ids.contains(projectile) =>
+                    {
+                        panic!("intercepted round also arrived")
+                    }
+                    _ => {}
+                }
+            }
+            if m.frame == hold + delay + 70 {
+                assert!(ids.iter().all(|id| m.sims[0].health(*id).is_none()));
+            }
+        }
+        assert_eq!(destroyed.len(), ids.len(), "{defense}");
+        for id in ids {
+            assert!(
+                destroyed.contains(&id),
+                "{defense} {:?} {:?}",
+                m.sims[0].health(id),
+                m.sims[0].spatial_pose(id)
+            );
+        }
+        assert_eq!(m.sims[0].health(target), hp, "{defense}");
+    }
+}
+
+#[test]
+fn ground_only_weapons_cannot_force_an_airborne_round() {
+    let (mut sim, s) = coast(5);
+    sim.set_presentation_enabled(true);
+    sim.step(&[spawn(&s, PLAYER, "V3", 3, 12)]).unwrap();
+    let host = unit(&sim, &s, "V3");
+    sim.step(&[Command::ForceAttack {
+        house: PLAYER,
+        entities: vec![host],
+        target: AbilityTarget::Cell(CellCoord { x: 16, y: 12 }),
+    }])
+    .unwrap();
+    let round = unit(&sim, &s, "RoundV3Primary");
+    for _ in 0..61 {
+        sim.step(&[]).unwrap();
+    }
+    sim.step(&[
+        Command::Despawn { entity: host },
+        spawn(&s, HouseId(1), "HTNK", 5, 11),
+    ])
+    .unwrap();
+    let tank = sim
+        .entities()
+        .find(|&id| sim.owner(id) == Some(HouseId(1)))
+        .unwrap();
+    sim.step(&[Command::ForceAttack {
+        house: HouseId(1),
+        entities: vec![tank],
+        target: AbilityTarget::Entity(round),
+    }])
+    .unwrap();
+    for _ in 0..16 {
+        assert!(!sim.presentation_events().iter().any(
+            |ev| matches!(ev,engine_sim::PresentationEvent::WeaponFired{source,..} if *source==tank)
+        ));
+        assert_eq!(sim.health(round), Some((50, 50)));
+        sim.step(&[]).unwrap();
+    }
+}
