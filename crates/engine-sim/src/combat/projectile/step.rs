@@ -52,6 +52,43 @@ impl Sim {
         }
         let point = body.point_guidance().expect("projectile point guidance");
         let target = Some(vector(point.aim, point.aim_z));
+        if let Some(launch) = context
+            && let Some(profile) = locomotor.vector_motion.as_ref()
+            && let Some((_, frames)) = profile.launch.hold
+            && body.age <= u32::from(frames)
+        {
+            let mut state = VectorState::from_pose(old, body.motion);
+            if let Some(source) = self
+                .spatial_pose_slot(launch.source)
+                .filter(|_| self.owner_slot(launch.source) == Some(launch.caster_house))
+            {
+                state.position = projectile_origin(
+                    source,
+                    point.aim,
+                    profile.launch_offset,
+                    profile.launch_pivot,
+                    self.facing_slot(launch.source).unwrap_or(0),
+                    self.entities
+                        .aim_axes
+                        .get(launch.source.slot)
+                        .map(|a| a.facing),
+                );
+                if let Some(l) = body.launcher.as_mut() {
+                    l.origin_z = source.z;
+                }
+            } else {
+                body.timed_out = true;
+            }
+            return VectorControl {
+                vector: state,
+                params: None,
+                target,
+                profile: body.profile,
+                ignore: Some(launch.source),
+                sweep: false,
+                spawn,
+            };
+        }
         let params = if body.terminal || body.timed_out {
             None
         } else {
@@ -147,6 +184,16 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
+        if !update.deferred
+            && !body.terminal
+            && let Some((link, delay)) = self.rules.locomotors[body.profile.0 as usize]
+                .vector_motion
+                .as_ref()
+                .and_then(|v| v.launch.hold)
+            && body.age == u32::from(delay)
+        {
+            self.detach_launch_link(entity, link);
+        }
         let arrived =
             !update.deferred && !body.terminal && (update.reached || update.hit.is_some());
         let lifetime = self.rules.locomotors[body.profile.0 as usize]

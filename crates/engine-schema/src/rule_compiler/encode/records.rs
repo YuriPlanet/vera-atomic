@@ -375,6 +375,31 @@ impl Decode for Tracking {
         }
     }
 }
+impl Encode for LaunchPolicy {
+    fn encode(&self, out: &mut Vec<u8>) {
+        (u8::from(self.mirror) | (u8::from(self.hold.is_some()) << 1)).encode(out);
+        if let Some((id, frames)) = self.hold {
+            id.encode(out);
+            frames.encode(out);
+        }
+    }
+}
+impl Decode for LaunchPolicy {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let flags = u8::decode(r)?;
+        if flags > 3 {
+            return Err("invalid launch policy");
+        }
+        Ok(Self {
+            mirror: flags & 1 != 0,
+            hold: if flags & 2 != 0 {
+                Some((Decode::decode(r)?, Decode::decode(r)?))
+            } else {
+                None
+            },
+        })
+    }
+}
 record!(VectorMotionDef {
     circling_radius,
     blocked_by_tags,
@@ -394,7 +419,7 @@ record!(VectorMotionDef {
     lead_factor,
     launch_pivot,
     terrain_step,
-    mirror_burst,
+    launch,
     launch_offset,
     launch_velocity,
     homing_delay,

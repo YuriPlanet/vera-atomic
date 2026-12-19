@@ -151,6 +151,8 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "LaunchPivot",
             "TerrainStep",
             "MirrorBurst",
+            "LaunchLink",
+            "LaunchDelay",
             "Gravity",
             "GroundContact",
             "LandingRadius",

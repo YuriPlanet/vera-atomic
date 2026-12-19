@@ -14,7 +14,8 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             locomotive.mode,
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
-        if locomotive.mode.is_none()
+        if !locomotive.valid_launch_link(&t.data_links)
+            || locomotive.mode.is_none()
             || (locomotive.mode == Some(LocomotorMode::Teleport)
                 && (locomotive.speed != Some(1_i64 << 32) || locomotive.turn_rate != 32768))
             || !locomotive.valid_ground_policy()

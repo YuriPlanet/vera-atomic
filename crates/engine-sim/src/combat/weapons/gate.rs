@@ -87,6 +87,14 @@ impl Sim {
         event: Event,
         budget: &mut usize,
     ) -> Result<bool, ()> {
+        let def = &self.rules.abilities[ability.0 as usize];
+        if let [engine_schema::EffectOp::SpawnEntity(template)] = def.effects.as_slice()
+            && let Some(q) = self.launch_queue(*template)
+            && let Some(source) = event.source
+            && self.local_queue_free(source, q) == 0
+        {
+            return Ok(false);
+        }
         if self.rules.abilities[ability.0 as usize]
             .start_conditions
             .is_empty()

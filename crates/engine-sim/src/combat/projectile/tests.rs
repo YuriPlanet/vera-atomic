@@ -59,3 +59,5 @@ fn set_position(sim: &mut Sim, entity: SlotHandle, position: Position) {
 
 mod guidance;
 mod lifecycle;
+
+mod release;

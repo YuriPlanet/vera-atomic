@@ -14,7 +14,8 @@ use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod entity;
 mod policy;
 pub use policy::{
-    DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement, Tracking, VectorTurn,
+    DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, LaunchPolicy, ProductPlacement, Tracking,
+    VectorTurn,
 };
 mod invariants;
 pub use entity::*;
@@ -192,7 +193,7 @@ pub struct VectorMotionDef {
     pub launch_pivot: i64,
     /// Positive values select cliff contact in terrain levels instead of touching the surface.
     pub terrain_step: u16,
-    pub mirror_burst: bool,
+    pub launch: LaunchPolicy,
     /// Q32.32 projectile birth offset in aim-relative forward, left and up axes.
     pub launch_offset: (i64, i64, i64),
     pub launch_velocity: (i64, i64, i64),
@@ -208,7 +209,7 @@ impl VectorMotionDef {
     pub fn valid_launch_offset(&self, mode: Option<LocomotorMode>) -> bool {
         const LIMIT: i64 = 64_i64 << 32;
         let (forward, left, up) = self.launch_offset;
-        (self.launch_offset == (0, 0, 0) && self.launch_pivot == 0 && !self.mirror_burst)
+        (self.launch_offset == (0, 0, 0) && self.launch_pivot == 0 && !self.launch.mirror)
             || (mode == Some(LocomotorMode::Ballistic)
                 && [forward, left, up, self.launch_pivot]
                     .into_iter()

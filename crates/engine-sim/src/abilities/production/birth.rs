@@ -94,6 +94,12 @@ impl Sim {
                 .chain(target_cell.filter(|_| offsets.is_none()).map(Some))
         };
         if ballistic {
+            if self
+                .launch_queue(template)
+                .is_some_and(|q| self.local_queue_free(caster, q) == 0)
+            {
+                return Ok(None);
+            }
             let Some(cell) = candidates()
                 .flatten()
                 .find(|&cell| self.ground_pose_at_cell(cell).is_some())

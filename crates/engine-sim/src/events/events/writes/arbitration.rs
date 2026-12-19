@@ -27,6 +27,7 @@ impl Sim {
     ) -> BucketResult<PreparedWrites> {
         // Resolve every surface write against the same pre-state. Disable wins,
         // and Reject wins over Destroy when policies disagree in the same bucket.
+        let mut reserved = Vec::new();
         let mut changes: Vec<_> = writes
             .iter()
             .filter(|write| matches!(write.op, Write::SurfaceSpan(..)))
@@ -570,7 +571,10 @@ impl Sim {
                     }
                     budget.reserve(merged.rule)?;
                 }
-                Write::Launch(_, source) => {
+                Write::Launch(template, source) => {
+                    if let Some(q) = self.launch_queue(*template) {
+                        reserved.push((*source, q, merged.rule));
+                    }
                     let valid_target = match merged.target {
                         SlotTarget::Entity(target) => self.spatial_pose_slot(target).is_some(),
                         SlotTarget::Global => merged.event.target_cell.is_some_and(|cell| {
@@ -589,6 +593,13 @@ impl Sim {
             }
             writes[kept] = merged;
             kept += 1;
+        }
+        reserved.sort_unstable();
+        for group in reserved.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+            let (source, queue, rule) = group[0];
+            if group.len() > self.local_queue_free(source, queue) {
+                return Err((rule, DiagnosticKind::EntityCapacity));
+            }
         }
         writes.truncate(kept);
         self.reserve_tile_capacity(writes)?;

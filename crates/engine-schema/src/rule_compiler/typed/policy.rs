@@ -164,3 +164,28 @@ impl VectorTurn {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LaunchPolicy {
+    pub mirror: bool,
+    pub hold: Option<(super::DataLinkId, u16)>,
+}
+
+impl super::LocomotorDef {
+    pub fn valid_launch_link(&self, links: &[super::DataLinkDef]) -> bool {
+        let Some(v) = self.vector_motion.as_ref() else {
+            return true;
+        };
+        let Some((id, frames)) = v.launch.hold else {
+            return true;
+        };
+        self.mode == Some(super::LocomotorMode::Ballistic)
+            && !v.launch.mirror
+            && frames > 0
+            && v.lifetime.is_none_or(|n| u32::from(frames) < n)
+            && links.get(id.0 as usize).is_some_and(|link| {
+                link.on_source_lost == Some(super::SourceLost::Detach)
+                    && link.retain_queue.is_some()
+            })
+    }
+}

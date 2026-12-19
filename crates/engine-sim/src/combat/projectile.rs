@@ -78,6 +78,18 @@ impl VectorBody {
 }
 
 impl Sim {
+    pub(crate) fn launch_queue(
+        &self,
+        template: TemplateId,
+    ) -> Option<engine_schema::QueueManagerId> {
+        let motion = self.rules.templates().get(template.0 as usize)?.locomotor?;
+        let (link, _) = self.rules.locomotors[motion.0 as usize]
+            .vector_motion
+            .as_ref()?
+            .launch
+            .hold?;
+        self.rules.data_links[link.0 as usize].retain_queue
+    }
     /// The common birth path already dispatched this projectile's OnSpawn.
     pub(crate) fn mark_projectile_spawn_notified(&mut self, entity: SlotHandle) {
         self.entities
@@ -179,13 +191,19 @@ impl Sim {
             .vector_motion
             .as_ref()
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
+        let hold = profile.launch.hold;
+        if let Some(queue) = self.launch_queue(template)
+            && self.local_queue_free(source, queue) == 0
+        {
+            return Err(StepError::InvalidProjectileSource);
+        }
         let scatter = profile.scatter;
         let launch = profile.launch_velocity;
         let homing = profile.tracking.enabled();
         let profile_id = def.locomotor.expect("validated ballistic locomotor");
         let time_scale = profile.arc_time_scale;
         let mut offset = profile.launch_offset;
-        if profile.mirror_burst && burst_index % 2 == 1 {
+        if profile.launch.mirror && burst_index % 2 == 1 {
             offset.1 = -offset.1;
         }
         let facing = self.facing_slot(source).expect("validated source");
@@ -298,6 +316,9 @@ impl Sim {
             firepower,
         });
         self.entities.vector_bodies.insert(entity.slot, body);
+        if let Some((link, _)) = hold {
+            self.materialize_data_link(source, entity, link);
+        }
         if self.presentation.is_some() {
             self.record_presentation(PresentationEvent::ProjectileLaunched {
                 projectile: self.registry.id(entity).expect("registered projectile"),

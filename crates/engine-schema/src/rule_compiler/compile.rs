@@ -625,6 +625,21 @@ pub fn compile(
         }
         r.finish();
     }
+    for (motion, section) in tables
+        .locomotors
+        .iter()
+        .zip(ordered.iter().filter(|s| s.kind == "Locomotor"))
+    {
+        if !motion.valid_launch_link(&tables.data_links) {
+            let loc = &section.location;
+            errors.push(error(
+                &loc.source,
+                &loc.section,
+                loc.line,
+                "LaunchLink requires Detach, RetainQueue, no MirrorBurst and 0 < LaunchDelay < Lifetime",
+            ));
+        }
+    }
     for (link, section) in tables
         .data_links
         .iter()

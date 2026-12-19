@@ -4,6 +4,65 @@
 use super::*;
 
 impl Sim {
+    pub(crate) fn detach_launch_link(&mut self, child: SlotHandle, id: DataLinkId) {
+        let Some(link) = self
+            .entities
+            .data_links
+            .children
+            .get(child.slot)
+            .and_then(|row| row.links.first())
+            .copied()
+            .filter(|l| l.id == id && l.reverse_index.is_some())
+        else {
+            return;
+        };
+        self.release_child_place(link);
+        self.detach_incoming(child, 0);
+    }
+    fn detach_incoming(&mut self, child: SlotHandle, index: usize) {
+        let link = self
+            .entities
+            .data_links
+            .children
+            .get(child.slot)
+            .unwrap()
+            .links[index];
+        self.entities.data_links.unlink_reverse(child, index, &link);
+        let links = self
+            .entities
+            .data_links
+            .children
+            .get_mut(child.slot)
+            .unwrap();
+        links.links[index].reverse_index = None;
+        let speed_changed =
+            links.links[index].active && links.links[index].affects_operation_speed(&self.rules);
+        links.links[index].active = false;
+        links.rebuild_tags(&self.rules);
+        if link.active {
+            self.invalidate_effective_modifiers(child);
+        }
+        if speed_changed {
+            self.operation_speed_changed(child);
+        }
+        if link.active {
+            let tags: Vec<_> = self.rules.data_links[link.id.0 as usize]
+                .apply_to_child
+                .iter()
+                .filter_map(|effect| {
+                    if let Effect::SetTag { tag, .. } = effect {
+                        Some(*tag)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for tag in tags {
+                self.sync_link_tag(child, tag, true);
+            }
+        }
+    }
+
     /// Called before the entity's generation changes, and before its base tags are removed.
     pub(crate) fn remove_data_links(&mut self, entity: SlotHandle) {
         if self
@@ -119,47 +178,7 @@ impl Sim {
                     .links[index]
                     .reverse_index = None;
             } else {
-                let link = self
-                    .entities
-                    .data_links
-                    .children
-                    .get(child.slot)
-                    .unwrap()
-                    .links[index];
-                self.entities.data_links.unlink_reverse(child, index, &link);
-                let links = self
-                    .entities
-                    .data_links
-                    .children
-                    .get_mut(child.slot)
-                    .unwrap();
-                links.links[index].reverse_index = None;
-                let speed_changed = links.links[index].active
-                    && links.links[index].affects_operation_speed(&self.rules);
-                links.links[index].active = false;
-                links.rebuild_tags(&self.rules);
-                if link.active {
-                    self.invalidate_effective_modifiers(child);
-                }
-                if speed_changed {
-                    self.operation_speed_changed(child);
-                }
-                if link.active {
-                    let tags: Vec<_> = self.rules.data_links[link.id.0 as usize]
-                        .apply_to_child
-                        .iter()
-                        .filter_map(|effect| {
-                            if let Effect::SetTag { tag, .. } = effect {
-                                Some(*tag)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    for tag in tags {
-                        self.sync_link_tag(child, tag, true);
-                    }
-                }
+                self.detach_incoming(child, index);
             }
         }
     }

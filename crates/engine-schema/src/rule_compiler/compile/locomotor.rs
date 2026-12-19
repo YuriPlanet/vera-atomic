@@ -72,6 +72,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         .map_or(1_i64 << 32, |v| v.0);
     let lead_factor = reader.optional::<Fixed>("LeadFactor").map_or(0, |v| v.0);
     let launch_pivot = reader.optional::<Fixed>("LaunchPivot").map_or(0, |v| v.0);
+    let link = reader.optional::<super::super::DataLinkId>("LaunchLink");
+    let delay = reader.optional::<u16>("LaunchDelay");
     let mirror_burst = reader.optional::<bool>("MirrorBurst").unwrap_or(false);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
     let lifetime = reader
@@ -387,6 +389,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         "LeadFactor",
         "LaunchPivot",
         "MirrorBurst",
+        "LaunchLink",
+        "LaunchDelay",
         "TerrainStep",
     ] {
         if let Some(field) = section.fields.get(key) {
@@ -449,6 +453,17 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             message,
         ));
     }
+    if link.is_some() != delay.is_some()
+        && let Some(field) = section
+            .fields
+            .get("LaunchLink")
+            .or_else(|| section.fields.get("LaunchDelay"))
+    {
+        reader.report(
+            field,
+            "LaunchLink and LaunchDelay must be declared together",
+        );
+    }
     let vector_motion = vector_mode.then_some(VectorMotionDef {
         circling_radius,
         blocked_by_tags,
@@ -472,7 +487,10 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         lead_factor,
         launch_pivot,
         terrain_step,
-        mirror_burst,
+        launch: super::super::LaunchPolicy {
+            mirror: mirror_burst,
+            hold: link.zip(delay),
+        },
         launch_offset: launch_offset.map_or((0, 0, 0), |v| v.0),
         launch_velocity: launch_velocity.unwrap_or((0, 0, 0)),
         homing_delay: homing_delay.unwrap_or(0),
