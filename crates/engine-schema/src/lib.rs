@@ -117,6 +117,17 @@ impl std::ops::Deref for Rules {
     }
 }
 impl Rules {
+    /// Resolve the retained rack shared by all rounds using this profile.
+    pub fn launch_queue(&self, template: TemplateId) -> Option<crate::QueueManagerId> {
+        let motion = self.templates().get(template.0 as usize)?.locomotor?;
+        let (link, _) = self.locomotors[motion.0 as usize]
+            .vector_motion
+            .as_ref()?
+            .launch
+            .hold?;
+        self.data_links[link.0 as usize].retain_queue
+    }
+
     pub fn fog_of_war(&self) -> FogOfWarDef {
         self.0.fog_of_war
     }

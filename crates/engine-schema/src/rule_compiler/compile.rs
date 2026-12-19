@@ -13,6 +13,7 @@ use std::sync::Arc;
 mod area;
 mod armor;
 use armor::check_armor_depth;
+mod links;
 mod locomotor;
 mod route;
 
@@ -625,32 +626,7 @@ pub fn compile(
         }
         r.finish();
     }
-    for (motion, section) in tables
-        .locomotors
-        .iter()
-        .zip(ordered.iter().filter(|s| s.kind == "Locomotor"))
-    {
-        if !motion.valid_launch_link(&tables.data_links) {
-            let loc = &section.location;
-            errors.push(error(
-                &loc.source,
-                &loc.section,
-                loc.line,
-                "invalid launch policy: LaunchLink requires Detach, RetainQueue and 0 < LaunchDelay < Lifetime. ClimbHeight requires positive Speed, Acceleration, ClimbPitch in (0,1], InitialAim=None and no conflicting guidance",
-            ));
-        }
-    }
-    for (link, section) in tables
-        .data_links
-        .iter()
-        .zip(ordered.iter().filter(|s| s.kind == "DataLink"))
-    {
-        if !link.valid_retention(&tables.queue_managers) {
-            let loc = &section.location;
-            errors.push(error(&loc.source, &loc.section, loc.line,
-                "ReuseDelay requires RetainQueue with entity scope, no service and no transfer to unrelated sources"));
-        }
-    }
+    links::validate(&tables, &ordered, &mut errors);
     for (ability, section) in tables
         .abilities
         .iter_mut()

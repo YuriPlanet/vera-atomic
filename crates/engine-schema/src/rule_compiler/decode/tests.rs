@@ -53,7 +53,11 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
             bytes[1] = 39;
         }
     });
-    check_variants::<ConditionOp>(16, |_, _| {});
+    check_variants::<ConditionOp>(18, |tag, b| {
+        if tag == 23 {
+            b[2] = 1; // OnLand requires at least one terrain bit after the actor.
+        }
+    });
     check_variants::<super::super::GroundContactPolicy>(3, |_, _| {});
     check_variants::<EffectOp>(54, |v, bytes| {
         if [22, 23, 24, 26, 66, 76].contains(&v) {
@@ -187,5 +191,32 @@ fn forged_controllers_and_negative_timing_are_rejected() {
             _ => t.abilities[0].cooldown = crate::Cooldown::Local(-1),
         }
         assert!(decode_tables(&super::super::encode::encode(&t)).is_err());
+    }
+}
+
+#[test]
+fn forged_clock_and_retained_launch_are_rejected() {
+    let input = "[Ability:A]\nCooldown=1\n[QueueManager:R]\nCapacity=2\n\
+        [DataLink:L]\nRetainQueue=R\nOnSourceLost=Detach\n\
+        [Locomotor:M]\nMode=Ballistic\nSpeed=10\nInitialAim=None\nAcceleration=0.02\n\
+        ClimbHeight=3\nClimbPitch=0.5\nLaunchLink=L\nLaunchDelay=5\nLifetime=10\n";
+    let base = crate::compile_ini("staged", input).unwrap();
+    let bytes = base.rules.to_bytes();
+    assert!(decode_tables(&bytes).is_ok());
+    for i in 0..6 {
+        let mut t = (*base.rules).clone();
+        let policy = &mut t.locomotors[0].vector_motion.as_mut().unwrap().launch;
+        match i {
+            0 => t.abilities[0].cooldown = crate::Cooldown::Shared(1, AbilityId(1)),
+            1 => policy.hold = Some((DataLinkId(1), 1)),
+            2 => policy.hold = Some((DataLinkId(0), 10)),
+            3 => policy.ascent.as_mut().unwrap().wait = 5,
+            4 => policy.ascent.as_mut().unwrap().descent = 0,
+            _ => t.data_links[0].retain_queue = None,
+        }
+        assert!(
+            decode_tables(&super::super::encode::encode(&t)).is_err(),
+            "{i}"
+        );
     }
 }

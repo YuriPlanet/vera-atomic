@@ -66,25 +66,25 @@ impl Sim {
                 if launch.mirrored {
                     offset.1 = -offset.1;
                 }
+                let facing = self.facing_slot(launch.source).unwrap_or(0);
+                let axis = self
+                    .entities
+                    .aim_axes
+                    .get(launch.source.slot)
+                    .map_or(facing, |a| a.facing);
                 state.position = projectile_origin(
                     source,
                     point.aim,
                     offset,
                     profile.launch_pivot,
-                    self.facing_slot(launch.source).unwrap_or(0),
-                    self.entities
-                        .aim_axes
-                        .get(launch.source.slot)
-                        .map(|a| a.facing),
+                    facing,
+                    Some(axis),
                 );
                 if let Some(a) = profile.launch.ascent {
                     let elapsed = body.age.saturating_sub(u32::from(a.wait));
                     let pitch = a.rest
                         + (a.pitch - a.rest) * i64::from(elapsed) / i64::from(frames - a.wait);
-                    let flat = vector_motion::direction(
-                        state.position,
-                        vector(point.aim, SimFixed::from_bits(state.position.z)),
-                    );
+                    let flat = vector_motion::facing_vector(axis);
                     state.facing = vector_motion::incline(flat, pitch);
                 }
                 if let Some(l) = body.launcher.as_mut() {

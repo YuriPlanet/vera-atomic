@@ -5,19 +5,23 @@ use super::*;
 
 impl Sim {
     pub(crate) fn detach_launch_link(&mut self, child: SlotHandle, id: DataLinkId) {
-        let Some(link) = self
-            .entities
-            .data_links
-            .children
-            .get(child.slot)
-            .and_then(|row| row.links.first())
-            .copied()
-            .filter(|l| l.id == id && l.reverse_index.is_some())
+        let Some((index, link)) =
+            self.entities
+                .data_links
+                .children
+                .get(child.slot)
+                .and_then(|row| {
+                    row.links
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .find(|(_, link)| link.id == id && link.reverse_index.is_some())
+                })
         else {
             return;
         };
         self.release_child_place(link);
-        self.detach_incoming(child, 0);
+        self.detach_incoming(child, index);
     }
     fn detach_incoming(&mut self, child: SlotHandle, index: usize) {
         let link = self

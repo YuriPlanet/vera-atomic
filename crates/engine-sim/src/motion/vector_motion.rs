@@ -457,8 +457,32 @@ pub(crate) fn step(
                 || state.facing.z < 0;
             state.homing_active |= state.position.z >= ascent.height || dive;
             if !state.homing_active {
-                state.facing = incline(horizontal, ascent.pitch);
+                // Keep the actual release heading through climb. Only pitch changes.
+                if state.velocity == Vector3::default() {
+                    let flat = Vector3 {
+                        z: 0,
+                        ..state.facing
+                    };
+                    let heading = if flat == Vector3::default() {
+                        horizontal
+                    } else {
+                        direction(Vector3::default(), flat)
+                    };
+                    state.facing = incline(heading, ascent.pitch);
+                }
                 return Some(state.facing);
+            }
+            // Cruise turns toward the destination in plan view. Preserve pitch
+            // for the rate-limited transition to level flight or terminal dive.
+            if distance > 0 {
+                let run = magnitude(Vector3 {
+                    z: 0,
+                    ..state.facing
+                });
+                state.facing = Vector3 {
+                    z: state.facing.z,
+                    ..scale(horizontal, run)
+                };
             }
             if !dive {
                 return Some(horizontal);

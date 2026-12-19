@@ -114,6 +114,7 @@ pub(crate) struct LayerState {
     pub exit_ability: Option<u32>,
     pub tag: Option<TagId>,
     pub condition: Option<engine_schema::ConditionId>,
+    pub exhausted: Option<TemplateId>,
     pub not_tag: Option<TagId>,
     /// Terrain condition for a layer: -1 matches any non-water surface.
     pub water_type: Option<i8>,
@@ -719,6 +720,22 @@ pub(super) fn compile(
         )?,
         delivery,
         slot,
+        exhausted: fields
+            .remove("When.LaunchExhausted")
+            .map(|(at, name)| {
+                symbols
+                    .template(&name)
+                    .filter(|&id| rules.launch_queue(id).is_some())
+                    .ok_or_else(|| {
+                        diagnostic(
+                            source,
+                            section,
+                            at,
+                            "When.LaunchExhausted requires a projectile with a retained queue",
+                        )
+                    })
+            })
+            .transpose()?,
         condition: fields
             .remove("When.Condition")
             .map(|(at, name)| {

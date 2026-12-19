@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "naval/waves.rs"]
+mod waves;
+
 fn coast(side: u32) -> (Sim, Symbols) {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
     let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();

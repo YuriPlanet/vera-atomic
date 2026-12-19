@@ -434,6 +434,13 @@ impl Slots {
                     Audience::Allies => {}
                 }
             }
+            if let Some(round) = layer.state.exhausted
+                && !host
+                    .zip(engine_sim::EntityId::from_wire(entity.handle.0))
+                    .is_some_and(|(host, id)| host.sim().launch_exhausted(id, round) == Some(true))
+            {
+                continue;
+            }
             if let Some(condition) = layer.state.condition {
                 // A private predicate may read cargo. A spectator or enemy only sees the public fallback.
                 let Some((_, Some(observer))) = self.event_frame else {

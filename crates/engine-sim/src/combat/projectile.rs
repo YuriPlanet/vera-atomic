@@ -82,14 +82,15 @@ impl Sim {
         &self,
         template: TemplateId,
     ) -> Option<engine_schema::QueueManagerId> {
-        let motion = self.rules.templates().get(template.0 as usize)?.locomotor?;
-        let (link, _) = self.rules.locomotors[motion.0 as usize]
-            .vector_motion
-            .as_ref()?
-            .launch
-            .hold?;
-        self.rules.data_links[link.0 as usize].retain_queue
+        self.rules.launch_queue(template)
     }
+
+    /// Public hull state only. Never project hidden entities or the queue contents.
+    pub fn launch_exhausted(&self, id: EntityId, round: TemplateId) -> Option<bool> {
+        let source = self.registry.get(id)?;
+        Some(self.local_queue_free(source, self.launch_queue(round)?) == 0)
+    }
+
     /// The common birth path already dispatched this projectile's OnSpawn.
     pub(crate) fn mark_projectile_spawn_notified(&mut self, entity: SlotHandle) {
         self.entities
@@ -208,6 +209,13 @@ impl Sim {
             offset.1 = -offset.1;
         }
         let facing = self.facing_slot(source).expect("validated source");
+        // Attached launch offsets rotate with the mount, even with an off-axis target.
+        let axis = self
+            .entities
+            .aim_axes
+            .get(source.slot)
+            .map(|a| a.facing)
+            .or_else(|| hold.map(|_| facing));
         let muzzle = |point| {
             projectile_origin(
                 source_pose,
@@ -215,7 +223,7 @@ impl Sim {
                 offset,
                 profile.launch_pivot,
                 facing,
-                self.entities.aim_axes.get(source.slot).map(|a| a.facing),
+                axis,
             )
         };
         let mut origin = muzzle(target_position);
@@ -303,16 +311,16 @@ impl Sim {
         )
         .kinematics();
         if let Some(a) = params.ascent {
-            motion.facing = vector_motion::incline(
+            let heading = axis.map(vector_motion::facing_vector).unwrap_or_else(|| {
                 vector_motion::direction(
                     origin,
                     Vector3 {
                         z: origin.z,
                         ..goal
                     },
-                ),
-                a.rest,
-            );
+                )
+            });
+            motion.facing = vector_motion::incline(heading, a.rest);
         }
         let mut body = VectorBody::new(
             profile_id,

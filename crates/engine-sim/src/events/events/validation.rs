@@ -186,6 +186,9 @@ pub(crate) fn compute_unsupported(
                             ) && (has_map
                                 || l.mode == Some(engine_schema::LocomotorMode::Ballistic))
                                 && vector_motion::valid_locomotor(l)
+                                && l.vector_motion.as_ref().is_none_or(|v| {
+                                    v.launch.hold.is_none() && v.launch.ascent.is_none()
+                                })
                         }
                     })
                 }),

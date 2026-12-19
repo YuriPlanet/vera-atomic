@@ -151,7 +151,9 @@ impl Sim {
         self.cooldowns
             .due(
                 caster,
-                self.rules.abilities[ability.0 as usize]
+                self.rules
+                    .abilities
+                    .get(ability.0 as usize)?
                     .cooldown
                     .key(ability),
             )
