@@ -184,7 +184,7 @@ fn forged_controllers_and_negative_timing_are_rejected() {
             1 => t.locomotors[0].corner_arc = CornerArc::CellArc,
             2 => t.entities[0].occupancy = CellOccupancy::NonExclusive,
             3 => t.abilities[0].charge_time = Some(-1),
-            _ => t.abilities[0].cooldown = Some(-1),
+            _ => t.abilities[0].cooldown = crate::Cooldown::Local(-1),
         }
         assert!(decode_tables(&super::super::encode::encode(&t)).is_err());
     }

@@ -149,7 +149,12 @@ impl Sim {
         ability: AbilityId,
     ) -> Option<u64> {
         self.cooldowns
-            .due(caster, ability)
+            .due(
+                caster,
+                self.rules.abilities[ability.0 as usize]
+                    .cooldown
+                    .key(ability),
+            )
             .filter(|&due| due > self.frame)
     }
 
@@ -159,8 +164,13 @@ impl Sim {
         ability: AbilityId,
         delay: u64,
     ) {
-        self.cooldowns
-            .set(caster, ability, self.frame.saturating_add(delay));
+        self.cooldowns.set(
+            caster,
+            self.rules.abilities[ability.0 as usize]
+                .cooldown
+                .key(ability),
+            self.frame.saturating_add(delay),
+        );
     }
 
     pub(crate) fn retire_ability_cooldowns(&mut self, caster: SlotHandle) {

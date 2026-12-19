@@ -392,7 +392,7 @@ impl Sim {
                 if record.burst_remaining == 1 && commit.rate > 0 {
                     let base = self.rules.abilities[record.ability.0 as usize]
                         .cooldown
-                        .unwrap_or(0) as u64;
+                        .frames() as u64;
                     scaled_cooldown(base, commit.rate)
                 } else {
                     None

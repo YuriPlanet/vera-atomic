@@ -27,7 +27,7 @@ impl AbilityDef {
         if self.burst == 1 && self.burst_delay != 0 {
             return Some(("BurstDelay", "BurstDelay requires multiple shots"));
         }
-        if self.cooldown.is_some_and(|x| x < 0) {
+        if self.cooldown.frames() < 0 {
             return Some(("Cooldown", "Cooldown cannot be negative"));
         }
         if self.charge_time.is_some_and(|x| x < 0) {

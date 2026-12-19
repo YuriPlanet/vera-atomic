@@ -189,7 +189,7 @@ impl Sim {
                 }
                 let firepower =
                     self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
-                let cooldown = scaled_cooldown(ability.cooldown.unwrap_or(0) as u64, rate)
+                let cooldown = scaled_cooldown(ability.cooldown.frames() as u64, rate)
                     .expect("ready ability has positive attack speed");
                 return Ok(WeaponSelection {
                     shot: Some(FireIntent {

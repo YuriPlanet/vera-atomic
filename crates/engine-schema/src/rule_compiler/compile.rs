@@ -358,7 +358,15 @@ pub fn compile(
                     burst,
                     burst_delay,
                     target_filter: r.optional("TargetFilter"),
-                    cooldown: r.optional("Cooldown"),
+                    cooldown: match (r.optional("Cooldown"), r.optional("CooldownKey")) {
+                        (Some(n), Some(key)) => Cooldown::Shared(n, key),
+                        (Some(n), None) => Cooldown::Local(n),
+                        (None, Some(_)) => {
+                            r.report(&s.fields["CooldownKey"], "CooldownKey requires Cooldown");
+                            Cooldown::None
+                        }
+                        (None, None) => Cooldown::None,
+                    },
                     effects: r.optional("Effects").unwrap_or_default(),
                     charge_time: r.optional("ChargeTime"),
                     payment: cost

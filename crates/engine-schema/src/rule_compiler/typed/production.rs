@@ -71,3 +71,26 @@ impl AbilityDef {
         true
     }
 }
+
+/// The key is an identity, never a recursive reference to another duration.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Cooldown {
+    #[default]
+    None,
+    Local(i64),
+    Shared(i64, AbilityId),
+}
+impl Cooldown {
+    pub fn frames(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Local(n) | Self::Shared(n, _) => n,
+        }
+    }
+    pub fn key(self, id: AbilityId) -> AbilityId {
+        match self {
+            Self::Shared(_, key) => key,
+            _ => id,
+        }
+    }
+}

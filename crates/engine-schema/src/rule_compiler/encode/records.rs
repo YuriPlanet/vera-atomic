@@ -164,6 +164,25 @@ record!(ConditionDef { op, all, any, not });
 record!(EffectDef { op, sequence, set });
 record!(AbilityPayment { mode, cost });
 record!(AbilityCost { counter, amount });
+impl Encode for Cooldown {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::None => 0u8.encode(out),
+            Self::Local(n) => variant!(out, 1, n),
+            Self::Shared(n, id) => variant!(out, 2, n, id),
+        }
+    }
+}
+impl Decode for Cooldown {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Local(Decode::decode(r)?)),
+            2 => Ok(Self::Shared(Decode::decode(r)?, Decode::decode(r)?)),
+            _ => Err("invalid cooldown discriminant"),
+        }
+    }
+}
 record!(AbilityDef {
     trigger_mode,
     start_conditions,

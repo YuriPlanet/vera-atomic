@@ -537,7 +537,7 @@ pub struct AbilityDef {
     pub burst: u16,
     pub burst_delay: u32,
     pub target_filter: Option<FilterId>,
-    pub cooldown: Option<i64>,
+    pub cooldown: Cooldown,
     pub effects: Vec<EffectOp>,
     pub charge_time: Option<i64>,
     pub charge_modifier: ModifierKind,
@@ -559,7 +559,7 @@ impl Default for AbilityDef {
             burst: 1,
             burst_delay: 0,
             target_filter: None,
-            cooldown: None,
+            cooldown: Cooldown::None,
             effects: Vec::new(),
             charge_time: None,
             charge_modifier: ModifierKind::RechargeSpeed,
@@ -606,7 +606,7 @@ pub enum AutoSearchOrigin {
     Previous,
 }
 mod production;
-pub use production::{DataLinkDef, QueueManagerDef};
+pub use production::{Cooldown, DataLinkDef, QueueManagerDef};
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiButtonDef {
     pub sort_weight: Option<i64>,

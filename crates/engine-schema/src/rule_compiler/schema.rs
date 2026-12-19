@@ -116,6 +116,7 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "ChargeModifier",
             "ProductPlacement",
             "Cooldown",
+            "CooldownKey",
             "Cost",
             "CostMode",
             "DataLink",
