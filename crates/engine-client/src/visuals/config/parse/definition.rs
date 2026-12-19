@@ -283,6 +283,7 @@ pub(super) fn compile(
         ));
     }
     let vehicle_motion = super::super::vehicle_motion::compile(
+        symbols,
         fields,
         source,
         section,

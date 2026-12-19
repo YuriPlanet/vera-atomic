@@ -157,6 +157,38 @@ pub(super) fn with_ground(
     overrides
 }
 
+/// Displace the visible parts together. The receiver, wake and grid lease stay put.
+pub(super) fn flotation(
+    entity: &Entity,
+    frame: &engine_render_proto::RenderFramePacket,
+    host: Option<&crate::session::SessionHost>,
+    def: &crate::visuals::VisualDef,
+) -> f32 {
+    let Some(style) = def.vehicle_motion.and_then(|m| m.float) else {
+        return 0.;
+    };
+    if entity.layer != Layer::Ground {
+        return 0.;
+    }
+    if let Some(test) = style.condition
+        && frame.observer == Some(entity.house)
+        && !host
+            .zip(engine_sim::EntityId::from_wire(entity.handle.0))
+            .is_some_and(|(h, id)| {
+                h.sim()
+                    .observe_entity_condition(engine_sim::HouseId(entity.house), id, test, &mut 256)
+                    .unwrap_or(false)
+            })
+    {
+        return 0.;
+    }
+    let period = u64::from(style.period.max(1));
+    let phase = frame.frame.wrapping_add(entity.handle.0) % period;
+    (f32::from(style.height)
+        + f32::from(style.amplitude) * (std::f32::consts::TAU * phase as f32 / period as f32).sin())
+        / 256.
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

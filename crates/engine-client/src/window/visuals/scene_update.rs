@@ -378,6 +378,8 @@ impl SceneVisuals {
                         None,
                     )
                 };
+                let lift = ground_pose::flotation(entity, frame, host, def);
+                let lifted = |[x, y, z]: [f32; 3]| [x, y, z + lift];
                 let parts_start = self.sprites.instances.len();
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
@@ -504,7 +506,7 @@ impl SceneVisuals {
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position: sprite.layer_anchor(layer, now, position),
+                        position: lifted(sprite.layer_anchor(layer, now, position)),
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
                         lighting: [1.0; 4],
@@ -586,7 +588,7 @@ impl SceneVisuals {
                 self.sprites.instances.push(SpriteInstance {
                     entity: entity.handle,
                     frame: resolved.frame,
-                    position,
+                    position: lifted(position),
                     opacity: resolved.opacity,
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
@@ -722,7 +724,7 @@ impl SceneVisuals {
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position: sprite.layer_anchor(layer, now, position),
+                        position: lifted(sprite.layer_anchor(layer, now, position)),
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
                         lighting: [1.0; 4],

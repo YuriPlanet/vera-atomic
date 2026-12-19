@@ -6,6 +6,7 @@ use crate::ini::{Fields, IniError, diagnostic as error, number};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VehicleMotionConfig {
+    pub float: Option<FloatMotion>,
     pub ground_sample_radius: i64,
     pub rock_scale: f32,
     pub fire_kick: u16,
@@ -13,14 +14,27 @@ pub(crate) struct VehicleMotionConfig {
     pub weight: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FloatMotion {
+    pub height: u16,
+    pub amplitude: u16,
+    pub period: u16,
+    pub condition: Option<engine_schema::ConditionId>,
+}
+
 pub(super) fn compile(
+    symbols: &engine_schema::Symbols,
     fields: &mut Fields,
     source: &str,
     section: &str,
     line: usize,
     primary_vxl: bool,
 ) -> Result<Option<VehicleMotionConfig>, IniError> {
-    const KEYS: [&str; 5] = [
+    const KEYS: [&str; 9] = [
+        "FloatHeight",
+        "FloatAmplitude",
+        "FloatPeriod",
+        "FloatCondition",
         "GroundSampleRadius",
         "HullRockScale",
         "HullRecoil",
@@ -36,6 +50,39 @@ pub(super) fn compile(
             "vehicle motion requires a primary VXL Visual",
         ));
     }
+    let float = if KEYS[..4].iter().any(|key| fields.contains_key(*key)) {
+        let height =
+            super::effects::bounded(fields, source, section, "FloatHeight", 0u16, 1..=1024)?;
+        let amplitude =
+            super::effects::bounded(fields, source, section, "FloatAmplitude", 0u16, 0..=height)?;
+        let period = number(fields, source, section, "FloatPeriod", 0u16)?;
+        if height == 0 || (period > 0) != (amplitude > 0) || period == 1 {
+            return Err(error(
+                source,
+                section,
+                line,
+                "FloatHeight required, use FloatAmplitude with FloatPeriod >= 2",
+            ));
+        }
+        let condition = fields
+            .remove("FloatCondition")
+            .map(|(at, name)| {
+                symbols
+                    .iter()
+                    .find(|s| s.kind == engine_schema::RuleKind::Condition && s.name == name)
+                    .map(|s| engine_schema::ConditionId(s.id))
+                    .ok_or_else(|| error(source, section, at, "unknown FloatCondition"))
+            })
+            .transpose()?;
+        Some(FloatMotion {
+            height,
+            amplitude,
+            period,
+            condition,
+        })
+    } else {
+        None
+    };
     let weight = if fields.contains_key("HullWeight") {
         Some(super::effects::bounded(
             fields,
@@ -73,14 +120,17 @@ pub(super) fn compile(
             "vehicle motion scale and damping must be 0..=1",
         ));
     }
-    Ok(
-        (ground_sample_radius > 0 || rock_scale != 0.0 || fire_kick != 0 || weight.is_some())
-            .then_some(VehicleMotionConfig {
-                weight,
-                ground_sample_radius,
-                rock_scale,
-                fire_kick,
-                rock_damping,
-            }),
-    )
+    Ok((float.is_some()
+        || ground_sample_radius > 0
+        || rock_scale != 0.0
+        || fire_kick != 0
+        || weight.is_some())
+    .then_some(VehicleMotionConfig {
+        float,
+        weight,
+        ground_sample_radius,
+        rock_scale,
+        fire_kick,
+        rock_damping,
+    }))
 }
