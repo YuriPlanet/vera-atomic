@@ -68,6 +68,7 @@ pub enum PresentationEvent {
         warhead: Option<WarheadId>,
     },
     DamageApplied {
+        environmental: bool,
         entity: EntityId,
         template: TemplateId,
         pose: Option<SpatialPose>,
@@ -334,6 +335,7 @@ impl Sim {
 
     pub(crate) fn presentation_damage_applied(
         &mut self,
+        environmental: bool,
         entity: SlotHandle,
         warhead: Option<WarheadId>,
         previous: i64,
@@ -345,6 +347,7 @@ impl Sim {
         };
         capture.lethal_hit = warhead.filter(|_| current == 0).map(|id| (entity, id));
         self.record_presentation(PresentationEvent::DamageApplied {
+            environmental,
             entity: self.registry.id(entity).expect("live observed entity"),
             template: self.entities.templates[entity.slot as usize],
             pose: self.spatial_pose_slot(entity),

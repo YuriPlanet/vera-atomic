@@ -30,7 +30,10 @@ fn snapshot_value(rules: &Rules, input: engine_schema::ValueInput) -> bool {
         ValueInput::Counter(actor, _) => snapshot_actor(actor),
         ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|def| {
             def.ops.iter().any(|op| match *op {
-                ValueOp::Contributors(a)
+                ValueOp::HeightAboveSupport(a)
+                | ValueOp::FieldLevel(a, _)
+                | ValueOp::SiteLevel(a, _)
+                | ValueOp::Contributors(a)
                 | ValueOp::Hp(a)
                 | ValueOp::MaxHp(a)
                 | ValueOp::Counter(a, _) => snapshot_actor(a),
@@ -49,6 +52,7 @@ pub(super) fn snapshot_condition(rules: &Rules, condition: Condition) -> bool {
 
 pub(super) fn snapshot_effect(rules: &Rules, effect: Effect) -> bool {
     match effect {
+        Effect::AddField(_, _, level, _) => snapshot_value(rules, level),
         Effect::SetTag { actor, .. }
         | Effect::ResetCounter(actor, _)
         | Effect::DefeatHouse(actor)
@@ -310,7 +314,10 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::SearchArea(actor, id, _) => {
             context.has_map
                 && (bound_entity(actor)
-                    || actor == ActorSelector::TargetCell && context.entity_subject)
+                    || matches!(
+                        actor,
+                        ActorSelector::TargetCell | ActorSelector::FootprintCenter
+                    ) && context.entity_subject)
                 && rules
                     .search_areas
                     .get(id.0 as usize)
@@ -358,6 +365,19 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && radius <= 64
                 && cell_selector_ok(center)
                 && relation != engine_schema::Relation::Neutral
+        }
+        Effect::AddField(selector, id, amount, radius) => {
+            context.has_map
+                && radius <= 64
+                && (cell_selector_ok(selector)
+                    || selector
+                        == engine_schema::CellSelector::Actor(ActorSelector::FootprintCenter)
+                        && context.entity_subject)
+                && value_ok(amount)
+                && rules
+                    .cell_fields
+                    .get(id.0 as usize)
+                    .is_some_and(|f| f.valid(&rules.events))
         }
         Effect::AddTileResource(selector, id, amount) => {
             context.has_map

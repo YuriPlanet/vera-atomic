@@ -114,6 +114,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         | Effect::RecordOwner(actor)
         | Effect::RestoreOwner(actor) => bound(actor),
         Effect::ApplyTileEffect(selector, ..)
+        | Effect::AddField(selector, ..)
         | Effect::AddTileResource(selector, ..)
         | Effect::SearchCells(selector, ..) => match selector {
             engine_schema::CellSelector::Actor(actor) => bound(actor),

@@ -142,6 +142,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             new_pose: pose(new_pose),
         },
         PresentationEvent::DamageApplied {
+            environmental,
             entity,
             template,
             pose: place,
@@ -154,6 +155,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             template: template.0,
             pose: place.map(pose),
             hit: engine_render_proto::fx::Hit {
+                environmental,
                 warhead: warhead.map(|id| id.0),
                 previous,
                 current,

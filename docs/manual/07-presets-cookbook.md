@@ -113,6 +113,10 @@ pwsh -File ./.github/scripts/test.ps1 -Tier ci
 
 挂载时只传宿主目录，避免重复引入库。`yr-core.vrules` 是编译输入，`skirmish.vrules` 和 `mounted.vrules` 都是带公开绑定的运行包。CnCNet 的分发文件名见[规则包说明](../reference/cncnet-and-testing.md)。门禁用独立进程导出，再对比三条输入路径的规则字节、公开绑定和逐帧状态。
 
+### 战损后遗留数值场
+
+在实体上组合 YR-Core 的 YRResidue，填写 Residue.Field、Residue.Level、Residue.Radius 三个裸键，或者通过显式预设传 Field、Level、Radius。预设追加 OnDeath 订阅，在足迹中心落场。变形、直接移除和变卖不触发。独立的即时爆炸仍用 SearchArea 和伤害效果定义。参照遭遇战包 `rules/soviet/demolition-roster.ini` 与 `rules/buildings.ini`，这两处均由实战包回归编译。
+
 ## 自定义预设
 
 ### 声明参数和简写

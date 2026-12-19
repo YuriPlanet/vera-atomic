@@ -370,6 +370,7 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
     let entity = Handle(99);
     let impact = CueKind::DamageApplied {
         hit: engine_render_proto::fx::Hit {
+            environmental: false,
             warhead: None,
             previous: 10,
             current: 9,
@@ -388,6 +389,7 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
     };
     let unrelated = CueKind::DamageApplied {
         hit: engine_render_proto::fx::Hit {
+            environmental: false,
             warhead: None,
             previous: 10,
             current: 9,

@@ -29,6 +29,7 @@ pub fn kind(s: &str) -> Option<Kind> {
         "UiSlot" => Kind::UiSlot,
         "Armor" => Kind::Armor,
         "Warhead" => Kind::Warhead,
+        "CellField" => Kind::CellField,
         "TileEffect" => Kind::TileEffect,
         "TileResource" => Kind::TileResource,
         "CellPlacement" => Kind::CellPlacement,

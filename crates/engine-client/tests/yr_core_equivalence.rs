@@ -24,6 +24,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+#[path = "yr_core_equivalence/fields.rs"]
+mod fields;
 #[path = "yr_core_equivalence/skirmish.rs"]
 mod skirmish;
 

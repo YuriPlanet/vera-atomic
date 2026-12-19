@@ -84,6 +84,7 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
     "FLAKT",
     "SHK",
     "DESO",
+    "DESO_Deployed",
     "BORIS",
     "APOC",
     "TTNK",

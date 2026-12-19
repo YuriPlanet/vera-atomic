@@ -121,6 +121,7 @@ ids!(
     LocomotorId,
     UiSlotId,
     ArmorId,
+    CellFieldId,
     TileEffectId,
     WarheadId,
     ValueExprId,
@@ -247,6 +248,7 @@ impl Encode for ActorSelector {
             Self::Self_ => variant!(out, 0),
             Self::Target => variant!(out, 1),
             Self::TargetCell => variant!(out, 14),
+            Self::FootprintCenter => variant!(out, 15),
             Self::Actor => variant!(out, 2),
             Self::OwnerHouse => variant!(out, 3),
             Self::TargetGroup => variant!(out, 4),
@@ -407,6 +409,7 @@ impl Encode for EffectOp {
                 variant!(out, 27, a, source, kind, factor)
             }
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
+            Self::AddField(a, id, level, radius) => variant!(out, 76, a, id, level, radius),
             Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
             Self::AddTileResource(cell, resource, amount) => {
                 variant!(out, 66, cell, resource, amount)
@@ -464,6 +467,9 @@ impl Encode for ValueOp {
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
             Self::HealAmount => variant!(out, 20),
+            Self::FieldLevel(a, id) => variant!(out, 23, a, id),
+            Self::SiteLevel(a, id) => variant!(out, 24, a, id),
+            Self::HeightAboveSupport(a) => variant!(out, 25, a),
             Self::Contributors(a) => variant!(out, 22, a),
             Self::Side(actor) => variant!(out, 21, actor),
             Self::AreaDistance => variant!(out, 19),
@@ -610,16 +616,24 @@ fn encode_base(tables: &TypedTables) -> Vec<u8> {
     out
 }
 
+fn fields(t: &TypedTables, out: &mut Vec<u8>) {
+    if !t.cell_fields.is_empty() {
+        out.extend_from_slice(b"FIELDS\0");
+        t.cell_fields.encode(out);
+    }
+}
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
+    fields(tables, &mut out);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
     let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
+    fields(tables, &mut out);
     out
 }
 pub(super) fn threat_sources_fingerprint(tables: &TypedTables) -> u64 {

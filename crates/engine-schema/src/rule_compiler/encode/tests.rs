@@ -453,3 +453,22 @@ fn pathfinding_policies_have_explicit_scoped_codes() {
     }
     assert_eq!(bytes, [0, 1, 0, 1, 0, 1, 2]);
 }
+
+#[test]
+fn scalar_field_payload_is_checked_on_both_paths() {
+    let c=crate::compile_ini("test","[CellField:F]\nPulseInterval=1\nMaxLevel=2\nLifetimePerLevel=3\nDecayInterval=4\nPulseSignal=P\n[Event:P]\nEvent=OnCustomSignal(P)\nGlobal=yes\nEffect=Eff_AddField(Self,F,1,2)\n").unwrap();
+    let mut bytes = c.rules.to_bytes();
+    let decode = super::super::decode::decode_tables;
+    let got = decode(&bytes).unwrap();
+    assert_eq!(got.cell_fields, c.rules.cell_fields);
+    let marker = bytes.windows(7).position(|x| x == b"FIELDS\0").unwrap();
+    assert!(decode(&bytes[..marker]).is_err());
+    let base = marker + 7 + 4;
+    for offset in [0, 2, 4, 6] {
+        let mut invalid = bytes.clone();
+        invalid[base + offset..base + offset + 2].fill(0);
+        assert!(decode(&invalid).is_err());
+    }
+    bytes[base + 8..base + 12].fill(255);
+    assert!(decode(&bytes).is_err());
+}

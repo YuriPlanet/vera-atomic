@@ -421,6 +421,12 @@ impl VisualLayer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FieldStyle {
+    pub color: [u8; 3],
+    pub tint: u8,
+    pub light: u8,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
     pub(crate) region_index: BTreeMap<engine_map::CellCoord, usize>,
@@ -430,6 +436,7 @@ pub struct VisualConfig {
     pub(crate) tactical: Option<tactical::TacticalStyle>,
     pub(crate) death_effects: crate::presentation::RemovalFilter,
     pub(crate) rally: Option<RallyStyle>,
+    pub(crate) fields: Vec<Option<FieldStyle>>,
     pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
     pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,

@@ -97,7 +97,17 @@ pub(crate) fn value_supported_in_area(
             {
                 0
             }
-            ValueOp::Contributors(actor) | ValueOp::Hp(actor) | ValueOp::MaxHp(actor)
+            ValueOp::FieldLevel(actor, id) | ValueOp::SiteLevel(actor, id)
+                if entity_actor(actor)
+                    && actor_ok(actor)
+                    && rules.cell_fields.get(id.0 as usize).is_some() =>
+            {
+                0
+            }
+            ValueOp::HeightAboveSupport(actor)
+            | ValueOp::Contributors(actor)
+            | ValueOp::Hp(actor)
+            | ValueOp::MaxHp(actor)
                 if entity_actor(actor) && actor_ok(actor) =>
             {
                 0
@@ -367,6 +377,28 @@ impl Sim {
             let value = match op {
                 ValueOp::Integer(value) => integer_bits(value),
                 ValueOp::Constant(bits) => i128::from(bits),
+                ValueOp::FieldLevel(actor, id) | ValueOp::SiteLevel(actor, id) => {
+                    let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
+                        return None;
+                    };
+                    let cell = self.position_slot(entity)?.cell_floor();
+                    integer_bits(if matches!(op, ValueOp::FieldLevel(..)) {
+                        self.field_level(cell, id) as i64
+                    } else {
+                        self.site_level(cell, id) as i64
+                    })
+                }
+                ValueOp::HeightAboveSupport(actor) => {
+                    let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
+                        return None;
+                    };
+                    let pose = self.spatial_pose_slot(entity)?;
+                    let floor = self
+                        .support_height_below(pose, &mut 256, None)
+                        .ok()?
+                        .or_else(|| self.terrain_z(pose.position))?;
+                    (i128::from(pose.z.to_bits()) - i128::from(floor.to_bits())).max(0)
+                }
                 ValueOp::Contributors(actor) => {
                     let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
                         return None;

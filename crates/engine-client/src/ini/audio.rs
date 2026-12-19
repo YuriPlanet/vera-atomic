@@ -481,6 +481,7 @@ fn cue_key(name: &str, symbols: &Symbols) -> Option<AudioKey> {
         "DamageApplied" => AudioKey::DamageApplied(id),
         "UnitProduced" => AudioKey::UnitProduced(id),
         "BlueprintPlaced" => AudioKey::BlueprintPlaced(id),
+        "Transformed" => AudioKey::Transformed(id),
         _ => return None,
     })
 }

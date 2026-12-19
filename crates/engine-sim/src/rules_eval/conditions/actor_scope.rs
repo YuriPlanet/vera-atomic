@@ -28,7 +28,10 @@ pub(crate) fn actor_inputs_available(
                 ValueInput::Counter(actor, _) => available(actor),
                 ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|expr| {
                     expr.ops.iter().all(|op| match *op {
-                        ValueOp::Contributors(actor)
+                        ValueOp::HeightAboveSupport(actor)
+                        | ValueOp::FieldLevel(actor, _)
+                        | ValueOp::SiteLevel(actor, _)
+                        | ValueOp::Contributors(actor)
                         | ValueOp::Hp(actor)
                         | ValueOp::MaxHp(actor)
                         | ValueOp::Counter(actor, _) => available(actor),

@@ -42,7 +42,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
     check_variants::<AreaShape>(5, |_, _| {});
     check_variants::<RouteCycleSource>(2, |_, _| {});
-    check_variants::<ActorSelector>(14, |_, _| {});
+    check_variants::<ActorSelector>(15, |_, _| {});
     check_variants::<EventOp>(26, |v, bytes| {
         if v == 5 {
             bytes[1] = 1;
@@ -55,8 +55,8 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     });
     check_variants::<ConditionOp>(16, |_, _| {});
     check_variants::<super::super::GroundContactPolicy>(3, |_, _| {});
-    check_variants::<EffectOp>(53, |v, bytes| {
-        if [22, 23, 24, 26, 66].contains(&v) {
+    check_variants::<EffectOp>(54, |v, bytes| {
+        if [22, 23, 24, 26, 66, 76].contains(&v) {
             bytes[6] = 1;
         }
         if v == 6 {
@@ -67,7 +67,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<ValueInput>(3, |_, _| {});
-    check_variants::<ValueOp>(23, |_, _| {});
+    check_variants::<ValueOp>(26, |_, _| {});
     check_variants::<SourceOp>(1, |_, _| {});
     check_variants::<CellResourceFilter>(5, |_, _| {});
 }

@@ -17,6 +17,7 @@ pub(in crate::window) struct SceneLighting {
     sources: Option<Vec<(SourceKey, PointLight)>>,
     grid: LightGrid,
     frame: Option<u64>,
+    field_cells: std::sync::Arc<[engine_render_proto::FieldCell]>,
     styles: Vec<Option<crate::visuals::Illumination>>,
     objects: HashMap<Handle, (crate::visuals::Illumination, Layer)>,
     dirty: Vec<[i32; 4]>,
@@ -29,6 +30,7 @@ pub(in crate::window) struct SceneLighting {
 enum SourceKey {
     Entity(Handle),
     Cue(u64, u32),
+    Field(i32, i32, u32),
 }
 
 #[cfg(test)]
@@ -100,6 +102,7 @@ impl SceneLighting {
             sources: None,
             grid: LightGrid::default(),
             frame: None,
+            field_cells: Default::default(),
             styles: Vec::new(),
             objects: HashMap::new(),
             dirty: Vec::new(),
@@ -117,10 +120,16 @@ impl SceneLighting {
         } else {
             &[]
         };
-        if self.frame == Some(frame.frame) && self.styles == styles {
+        // Two observers may receive different field visibility at the same tick.
+        if self.frame == Some(frame.frame)
+            && self.styles == styles
+            && (std::sync::Arc::ptr_eq(&self.field_cells, &frame.fields)
+                || self.field_cells == frame.fields)
+        {
             return false;
         }
         self.frame = Some(frame.frame);
+        self.field_cells.clone_from(&frame.fields);
         if self.styles != styles {
             self.styles.clear();
             self.styles.extend_from_slice(styles);
@@ -174,6 +183,29 @@ impl SceneLighting {
             Vec::new()
         };
         let mut sources = sources;
+        if let Some(config) = config {
+            for item in frame.fields.iter() {
+                let Some(Some(style)) = config.fields.get(item.field as usize) else {
+                    continue;
+                };
+                if item.maximum == 0 || item.level == 0 {
+                    continue;
+                }
+                let power =
+                    f32::from(item.level.min(item.maximum)) / f32::from(item.maximum) / 100.;
+                sources.push((
+                    SourceKey::Field(item.x, item.y, item.field),
+                    PointLight {
+                        position: [item.x as f32 + 0.5, item.y as f32 + 0.5],
+                        visibility: 128.,
+                        intensity: f32::from(style.light) * power,
+                        tint: style.color.map(|v| {
+                            (2. * f32::from(v) / 255. - 1.) * f32::from(style.tint) * power
+                        }),
+                    },
+                ));
+            }
+        }
         sources.extend(
             self.transient
                 .iter()
@@ -184,6 +216,7 @@ impl SceneLighting {
             return false;
         }
         self.dirty.clear();
+        let mut tiles = std::collections::BTreeSet::new();
         if let Some(previous) = &self.sources {
             let (mut old_index, mut new_index) = (0, 0);
             while old_index < previous.len() || new_index < sources.len() {
@@ -198,6 +231,10 @@ impl SceneLighting {
                 if old_light == new_light {
                     continue;
                 }
+                if let Some((SourceKey::Field(x, y, _), _)) = old.filter(|_| take_old).or(new) {
+                    tiles.insert((x.div_euclid(16) * 16, y.div_euclid(16) * 16));
+                    continue;
+                }
                 for light in [old_light, new_light].into_iter().flatten() {
                     let radius = light.visibility / 256.0;
                     self.dirty.push([
@@ -209,6 +246,8 @@ impl SceneLighting {
                 }
             }
         }
+        self.dirty
+            .extend(tiles.into_iter().map(|(x, y)| [x, y, x + 15, y + 15]));
         self.grid = LightGrid::new(&sources.iter().map(|(_, light)| *light).collect::<Vec<_>>());
         self.samples.clear();
         self.sample_order.clear();

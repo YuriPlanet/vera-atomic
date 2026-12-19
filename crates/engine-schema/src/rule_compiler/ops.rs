@@ -21,6 +21,15 @@ impl Parse for ModifierKind {
     }
 }
 
+// FootprintCenter is a location, never an entity subject.
+fn area_origin(s: &str, i: &mut Index) -> Result<ActorSelector, String> {
+    if s.trim() == "FootprintCenter" {
+        Ok(ActorSelector::FootprintCenter)
+    } else {
+        ActorSelector::parse(s, i)
+    }
+}
+
 impl Parse for ActorSelector {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         Ok(match s.trim() {
@@ -345,7 +354,7 @@ impl Parse for EffectOp {
                 EffectId::parse(child, i)?,
             ),
             ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(
-                ActorSelector::parse(actor, i)?,
+                area_origin(actor, i)?,
                 SearchAreaId::parse(area, i)?,
                 EffectId::parse(child, i)?,
             ),
@@ -406,6 +415,19 @@ impl Parse for EffectOp {
                     source,
                 )
             }
+            ("Eff_AddField", [actor, id, level, ..]) if args.len() <= 4 => Self::AddField(
+                if actor.trim() == "FootprintCenter" {
+                    CellSelector::Actor(ActorSelector::FootprintCenter)
+                } else {
+                    CellSelector::parse(actor, i)?
+                },
+                CellFieldId::parse(id, i)?,
+                ValueInput::parse(level, i)?,
+                args.get(3)
+                    .map(|r| u16::parse(r, i))
+                    .transpose()?
+                    .unwrap_or(0),
+            ),
             ("Eff_ApplyTileEffect", [a, tile]) => {
                 Self::ApplyTileEffect(CellSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)
             }
@@ -504,6 +526,17 @@ pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
         }
         EffectOp::ShroudArea { radius, .. } if *radius > 64 => {
             return Err("ShroudArea radius must be between 0 and 64");
+        }
+        EffectOp::AddField(CellSelector::Actor(actor), ..)
+            if *actor != ActorSelector::FootprintCenter && actor.entity_subject().is_err() =>
+        {
+            return Err("field origin must be an entity, FootprintCenter or TargetCell");
+        }
+        EffectOp::AddField(_, _, _, radius) if *radius > 64 => {
+            return Err("field radius exceeds 64");
+        }
+        EffectOp::AddField(_, _, ValueInput::Integer(v), _) if !(1..=65535).contains(v) => {
+            return Err("invalid field level");
         }
         EffectOp::AddTileResource(_, _, amount) if *amount <= 0 => {
             return Err("tile resource amount must be positive");

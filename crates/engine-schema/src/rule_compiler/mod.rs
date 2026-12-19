@@ -93,6 +93,7 @@ pub enum Kind {
     UiSlot,
     Armor,
     Warhead,
+    CellField,
     TileEffect,
     SearchArea,
     ValueExpr,
@@ -132,6 +133,7 @@ pub(crate) fn externally_bindable_kind(kind: Kind) -> bool {
             | Kind::UiSlot
             | Kind::Warhead
             | Kind::Status
+            | Kind::CellField
             | Kind::TileResource
     )
 }

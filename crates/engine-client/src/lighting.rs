@@ -45,6 +45,9 @@ pub struct PointLight {
 /// Spatial buckets bound the candidates visited by each terrain/object sample.
 #[derive(Default)]
 pub struct LightGrid {
+    // Cell-local sources have no spill across cell boundaries. Sampling these
+    // directly avoids testing every neighbouring source in dense fields.
+    local: HashMap<(i32, i32), Vec<PointLight>>,
     buckets: HashMap<(i32, i32), Vec<PointLight>>,
 }
 
@@ -59,6 +62,16 @@ impl LightGrid {
                 || !light.intensity.is_finite()
                 || light.tint.iter().any(|value| !value.is_finite())
             {
+                continue;
+            }
+            if light.visibility <= 128.0 && light.position.iter().all(|x| *x - x.floor() == 0.5) {
+                grid.local
+                    .entry((
+                        light.position[0].floor() as i32,
+                        light.position[1].floor() as i32,
+                    ))
+                    .or_default()
+                    .push(light);
                 continue;
             }
             let radius = light.visibility / 256.0;
@@ -78,10 +91,15 @@ impl LightGrid {
             (cell[0] / 16.0).floor() as i32,
             (cell[1] / 16.0).floor() as i32,
         );
-        profile.sample(
+        let lights = self.buckets.get(&key).into_iter().flatten();
+        if self.local.is_empty() {
+            return profile.sample_sources(cell, elevation, lights);
+        }
+        let local = (cell[0].floor() as i32, cell[1].floor() as i32);
+        profile.sample_sources(
             cell,
             elevation,
-            self.buckets.get(&key).map_or(&[], Vec::as_slice),
+            lights.chain(self.local.get(&local).into_iter().flatten()),
         )
     }
 }
@@ -89,6 +107,14 @@ impl LightGrid {
 impl Lighting {
     /// Sample a cell before any object-only brightness adjustments.
     pub fn sample(self, cell: [f32; 2], elevation: i16, lights: &[PointLight]) -> LightSample {
+        self.sample_sources(cell, elevation, lights)
+    }
+    fn sample_sources<'a>(
+        self,
+        cell: [f32; 2],
+        elevation: i16,
+        lights: impl IntoIterator<Item = &'a PointLight>,
+    ) -> LightSample {
         let mut intensity = self.ambient - self.ground + self.level * f32::from(elevation);
         let mut tint = self.rgb;
         for light in lights {

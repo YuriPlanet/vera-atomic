@@ -417,6 +417,15 @@ impl Encode for (ArmorId, i64) {
     }
 }
 
+record!(CellFieldDef {
+    max_level,
+    lifetime_per_level,
+    decay_interval,
+    pulse_interval,
+    pulse_signal,
+    linear,
+    radius_padding
+});
 record!(TileEffectDef {
     duration,
     interval,

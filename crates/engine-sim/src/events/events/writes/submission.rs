@@ -392,6 +392,9 @@ impl Sim {
                     sequence_parent: event.sequence_parent,
                 });
             }
+            Write::AddField(id, cell, level, radius) => {
+                self.add_field::<TRACE>(cell, id, level, radius)
+            }
             Write::TileEffect(id, cell) => {
                 let source = if matches!(
                     event.bucket,

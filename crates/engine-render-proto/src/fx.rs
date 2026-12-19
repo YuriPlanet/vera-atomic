@@ -29,6 +29,7 @@ pub enum ChargePhase {
 /// threshold crossings from two frames (healing and several hits can interleave).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
+    pub environmental: bool,
     pub warhead: Option<u32>,
     pub previous: i64,
     pub current: i64,

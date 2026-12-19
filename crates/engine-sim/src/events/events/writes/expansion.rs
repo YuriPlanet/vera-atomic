@@ -100,6 +100,7 @@ impl Sim {
                             ActorSelector::Target => 2,
                             ActorSelector::Child => 3,
                             ActorSelector::TargetCell => 4,
+                            ActorSelector::FootprintCenter => 5,
                             _ => unreachable!("invalid area selector rejected at initialization"),
                         };
                         (0, actor, area.0, child.0, event.caster_house, event.source)
@@ -201,13 +202,23 @@ impl Sim {
                                         SlotTarget::Entity(entity) => Some(entity),
                                         _ => None,
                                     });
-                            if selected.is_none() && actor != ActorSelector::TargetCell {
+                            if selected.is_none()
+                                && !matches!(
+                                    actor,
+                                    ActorSelector::TargetCell | ActorSelector::FootprintCenter
+                                )
+                            {
                                 continue;
                             }
                             let Some(origin) = selected.or_else(|| event.entity()) else {
                                 continue;
                             };
-                            let pose = if actor == ActorSelector::TargetCell {
+                            let pose = if actor == ActorSelector::FootprintCenter {
+                                let Some(pose) = self.footprint_center(event) else {
+                                    continue;
+                                };
+                                pose
+                            } else if actor == ActorSelector::TargetCell {
                                 let Some(cell) = event.target_cell else {
                                     continue;
                                 };
@@ -367,6 +378,7 @@ impl Sim {
             }
             let value = match effect {
                 Effect::DealDamage(_, id, _, _)
+                | Effect::AddField(_, _, id, _)
                 | Effect::Heal(_, id)
                 | Effect::AddCounter { delta: id, .. }
                 | Effect::SetCounter(_, _, id)

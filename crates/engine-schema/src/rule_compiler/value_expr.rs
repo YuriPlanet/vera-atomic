@@ -4,7 +4,7 @@
 use super::Kind;
 use super::parse::{Fixed, Index, Parse, call};
 use super::typed::{ActorSelector, ArmorId, ValueExprDef, ValueExprId, ValueInput, ValueOp};
-use crate::CounterId;
+use crate::{CellFieldId, CounterId};
 
 const MAX_DEPTH: usize = 16;
 const MAX_OPS: usize = 64;
@@ -54,6 +54,17 @@ fn expression(
     }
     let (name, args) = call(s)?;
     let op = match (name, args.as_slice()) {
+        ("FieldLevel", [a, f]) => ValueOp::FieldLevel(
+            ActorSelector::parse(a, index)?.entity_subject()?,
+            CellFieldId::parse(f, index)?,
+        ),
+        ("SiteLevel", [a, f]) => ValueOp::SiteLevel(
+            ActorSelector::parse(a, index)?.entity_subject()?,
+            CellFieldId::parse(f, index)?,
+        ),
+        ("HeightAboveSupport", [a]) => {
+            ValueOp::HeightAboveSupport(ActorSelector::parse(a, index)?.entity_subject()?)
+        }
         ("HealAmount", []) => ValueOp::HealAmount,
         ("Side", [a]) => ValueOp::Side(ActorSelector::parse(a, index)?),
         ("Contributors", [a]) => {

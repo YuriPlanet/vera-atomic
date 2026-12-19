@@ -90,6 +90,37 @@ fn gpu_transient_light_changes_terrain_pixels_and_expiry_restores_them() {
     assert!(lighting.update_transient(&frame, None, vec![]));
     lighting.relight_changed(&mut geometry, &terrain);
     assert_eq!(baseline, render(&geometry));
+
+    let rules=engine_schema::compile_ini("rules","[CellField:Test]\nMaxLevel=10\nDecayInterval=10\nLifetimePerLevel=10\nPulseInterval=5\nPulseSignal=P\n[Event:P]\nEvent=OnCustomSignal(P)\nGlobal=yes\n").unwrap();
+    let ini = "[FieldVisual:Test]\nColor=00FF00\nTint=40\nLight=10\n";
+    let parse = |input: &str| VisualConfig::compile("visuals", input, &rules.rules, &rules.symbols);
+    assert!(parse(&ini.replace("Test", "Missing")).is_err());
+    assert!(parse(&ini.replace("40", "101")).is_err());
+    let config = parse(ini).unwrap();
+    for (tick, level) in [(1, 10), (2, 5), (3, 0)] {
+        let mut packet = RenderFramePacket {
+            frame: tick,
+            ..Default::default()
+        };
+        if level > 0 {
+            packet.fields = Arc::from([engine_render_proto::FieldCell {
+                x: 0,
+                y: 0,
+                field: 0,
+                level,
+                maximum: 10,
+            }]);
+        }
+        assert!(lighting.update(&packet, Some(&config)));
+        lighting.relight_changed(&mut geometry, &terrain);
+        let level_sample = lighting.grid.sample(lighting.profile, [0.5, 0.5], 0);
+        assert!((level_sample.tint[1] - (1. + 0.04 * f32::from(level))).abs() < 0.00001);
+        assert_eq!(
+            lighting.grid.sample(lighting.profile, [1.5, 0.5], 0).tint,
+            [1.; 3]
+        );
+        assert_eq!(baseline == render(&geometry), level == 0);
+    }
 }
 
 #[test]

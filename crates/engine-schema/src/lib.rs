@@ -11,15 +11,15 @@ pub mod vrules;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AbilityPayment, AimAxis, AreaLayer, AreaPriorityDef, AreaShape,
-    AreaSort, ArmorDef, Assistance, BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode,
-    DataLinkDef, DepotSelector, EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef,
-    GroupFormation, Heuristic, LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy,
-    PassageDecision, PassageRelation, PassageRule, PassageVisibility, PathSmoothing,
-    PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef, ServiceDef,
-    StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef,
-    TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal, ValueExprDef,
-    VectorMotionDef, WarheadDef, slope_speed_resolves, valid_compiled_locomotor_speed,
-    valid_transform_offset,
+    AreaSort, ArmorDef, Assistance, BlockedGoal, CastStepDef, CellFieldDef, CellFieldId,
+    ConditionDef, CornerArc, CornerMode, DataLinkDef, DepotSelector, EffectDef, ElevationModelDef,
+    EntityDef, EventDef, FilterDef, GroupFormation, Heuristic, LocomotorDef, MAX_TRANSFORM_OFFSET,
+    OccupiedSurfacePolicy, PassageDecision, PassageRelation, PassageRule, PassageVisibility,
+    PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef,
+    ServiceDef, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef,
+    TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal,
+    ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
+    valid_compiled_locomotor_speed, valid_transform_offset,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,

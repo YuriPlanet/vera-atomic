@@ -24,6 +24,8 @@ M8 的[生产上限与落位要求](manual/02-entities-and-world.md)、[采集�
 
 [M6-5h 核对表](reference/m6-5h-audit.md) · [现场复验与出厂时序](reference/m6-5h-field.md) · [遭遇战规则、资产与验收边界](reference/skirmish-pack-yr-parity.md) · [路线图](roadmap.md#m6-5h)
 
+- [地格场与脉冲](manual/02-entities-and-world.md) 说明持续强度和同格合并。[战斗手册](manual/04-combat-and-status.md) 说明伤害与免疫。[遭遇战参数表](reference/skirmish-pack-yr-parity.md) 区分已接入的三种来源和未开放的核弹发射井。
+
 ## 编写 Mod
 
 [M6-8a 三大支柱与运动策略](roadmap.md#pillar-policy) · [移动策略](manual/03-movement-and-map.md) · [技能与生产](manual/05-abilities-and-econ.md)

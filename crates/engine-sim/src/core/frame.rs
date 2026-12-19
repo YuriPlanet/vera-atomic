@@ -106,6 +106,7 @@ impl Sim {
         self.reset_ability_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
+        self.advance_fields::<TRACE>();
         self.expire_retained_places();
         detail::<OBSERVE>(observer, FramePhase::FogExpiry, stats);
         if let Some(fog) = &mut self.fog {
@@ -433,6 +434,7 @@ impl Sim {
             stats,
         );
         transition::<OBSERVE>(observer, FramePhase::Economy, stats);
+        self.pulse_fields::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_resources::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_gather::<TRACE>(&mut frame_derived, &mut frame_fused);

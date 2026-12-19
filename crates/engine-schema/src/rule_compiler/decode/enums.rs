@@ -40,6 +40,7 @@ impl Decode for ActorSelector {
             0 => Ok(Self::Self_),
             1 => Ok(Self::Target),
             14 => Ok(Self::TargetCell),
+            15 => Ok(Self::FootprintCenter),
             2 => Ok(Self::Actor),
             3 => Ok(Self::OwnerHouse),
             4 => Ok(Self::TargetGroup),
@@ -265,6 +266,12 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
             )),
+            76 => Ok(Self::AddField(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             29 => Ok(Self::ApplyTileEffect(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -354,6 +361,17 @@ impl Decode for ValueOp {
             18 => Ok(Self::Integer(Decode::decode(r)?)),
             20 => Ok(Self::HealAmount),
             21 => Ok(Self::Side(Decode::decode(r)?)),
+            23 => Ok(Self::FieldLevel(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
+            24 => Ok(Self::SiteLevel(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
+            25 => Ok(Self::HeightAboveSupport(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             22 => Ok(Self::Contributors(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),

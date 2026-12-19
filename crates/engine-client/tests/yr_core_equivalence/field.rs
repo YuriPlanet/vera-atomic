@@ -188,6 +188,7 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
                 .unwrap();
             tick(&mut sim, 30);
             assert!(sim.is_alive(source), "passive trigger {who}");
+            sim.set_presentation_enabled(true);
             let before = sim.health(near).unwrap().0;
             if early {
                 sim.step(&[spawn(&s, HouseId(1), "MGTK", 16, 20)]).unwrap();
@@ -208,7 +209,35 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
                 };
                 sim.step(&[select.clone(), select]).unwrap();
             }
-            tick(&mut sim, 195);
+            let rad = engine_schema::CellFieldId(
+                s.iter()
+                    .find(|i| i.kind == engine_schema::RuleKind::CellField && i.name == "Radiation")
+                    .unwrap()
+                    .id,
+            );
+            let mut first = None;
+            let mut fallout = 0;
+            for _ in 0..195 {
+                for event in sim.presentation_events() {
+                    if let engine_sim::PresentationEvent::DamageApplied {
+                        environmental: true,
+                        entity,
+                        previous,
+                        current,
+                        ..
+                    } = event
+                        && *entity == near
+                    {
+                        fallout += previous - current;
+                    }
+                }
+                if sim.active_field_sites() > 0 && first.is_none() {
+                    first = Some(sim.field_level(CellCoord { x: 20, y: 20 }, rad));
+                }
+                tick(&mut sim, 1);
+            }
+            assert_eq!(first, if who == "DTRUCK" { Some(100) } else { None });
+            assert_eq!(sim.active_field_sites(), 0);
             assert!(
                 !sim.is_alive(source),
                 "{who} {early} {:?}",
@@ -220,7 +249,13 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
                 "no payload {who} {early} {:?}",
                 sim.diagnostics()
             );
-            observed.push(delta);
+            // Impact is identical. The global pulse phase can differ by one tick.
+            if who == "DTRUCK" {
+                assert!(fallout > 0)
+            } else {
+                assert_eq!(fallout, 0)
+            }
+            observed.push(delta - fallout);
         }
         assert_eq!(observed[0], observed[1], "double payload {who}");
     }

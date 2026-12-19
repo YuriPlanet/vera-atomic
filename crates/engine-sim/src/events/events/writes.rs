@@ -14,7 +14,7 @@ mod ownership_slots;
 mod placement;
 mod submission;
 mod transfer;
-use engine_schema::{ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
+use engine_schema::{CellFieldId, ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
 
 fn preferred_event(event: Event) -> (bool, Option<HouseId>, bool, Option<SlotHandle>) {
     (
@@ -44,6 +44,7 @@ enum Field {
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    Deposit(CellFieldId, CellCoord),
     TileAdd(TileResourceId, CellCoord),
     TileSet(TileResourceId, CellCoord),
     Topology(u8, Option<SlotHandle>),
@@ -76,6 +77,7 @@ enum Write {
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    AddField(CellFieldId, CellCoord, u32, u16),
     TileAdd(TileResourceId, CellCoord, i128),
     TileSet(TileResourceId, CellCoord, i64),
     Topology(crate::topology::TopologyOp),
@@ -150,6 +152,7 @@ impl Write {
             Self::TileTransfer(id, cell, counter, factor, limit) => {
                 Field::TileTransfer(id, cell, counter, factor, limit)
             }
+            Self::AddField(id, cell, ..) => Field::Deposit(id, cell),
             Self::TileAdd(id, cell, _) => Field::TileAdd(id, cell),
             Self::TileSet(id, cell, _) => Field::TileSet(id, cell),
             Self::Topology(op) => match op {
@@ -208,6 +211,10 @@ impl Write {
                 }
             }
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
+            (Self::AddField(_, _, a, r), Self::AddField(_, _, b, s)) => {
+                *a = a.saturating_add(b);
+                *r = (*r).max(s);
+            }
             (Self::TileAdd(_, _, a), Self::TileAdd(_, _, b)) => *a = a.saturating_add(b),
             (
                 Self::TileEffect(..)

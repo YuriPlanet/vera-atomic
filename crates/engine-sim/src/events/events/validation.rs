@@ -384,7 +384,8 @@ pub(crate) fn compute_unsupported(
                         damage_values: damage_event && !deferred,
                         self_damage_source: entity_subject
                             || matches!(e.event, EventKind::CustomSignal(signal)
-                                if has_map && (rules.tile_effects.iter().any(|def| def.signal == signal)
+                                if has_map && (rules.cell_fields.iter().any(|def| def.pulse_signal == signal)
+                                    || rules.tile_effects.iter().any(|def| def.signal == signal)
                                     || rules.tile_resources.iter().any(|def| def.pulse == Some(signal)))),
                         launch: false,
                         target_entity: true,

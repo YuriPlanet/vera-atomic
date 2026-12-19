@@ -110,7 +110,7 @@ fn lethal_damage_and_death_hook_emit_once_at_their_actual_commits() {
     plain.step(&hit).unwrap();
     assert_eq!(observed.state_hash(), plain.state_hash());
     assert!(matches!(observed.presentation_events(), [
-        PresentationEvent::DamageApplied { entity: damaged, template: dt, pose: Some(_), warhead: Some(hit), previous: 10, current: 0, maximum: 10 },
+        PresentationEvent::DamageApplied { environmental: false, entity: damaged, template: dt, pose: Some(_), warhead: Some(hit), previous: 10, current: 0, maximum: 10 },
         PresentationEvent::EntityDestroyed { entity: removed, template: rt, pose: Some(_), warhead: Some(warhead), .. },
     ] if *damaged == entity && *removed == entity && *dt == template && *rt == template && hit == warhead && warhead.0 == 0));
     assert!(!observed.is_alive(entity));

@@ -33,6 +33,7 @@ binding_kinds! {
     UiSlot => (8, |r: &Rules| r.ui_slots.len()),
     Warhead => (9, |r: &Rules| r.warheads.len()),
     Status => (10, |r: &Rules| r.statuses.len()),
+    CellField => (12, |r: &Rules| r.cell_fields.len()),
     TileResource => (11, |r: &Rules| r.tile_resources.len()),
 }
 fn reserved_anonymous(name: &str) -> bool {

@@ -187,6 +187,12 @@ Effect=Eff_DealDamage(Self,5)
 | **隐形与反隐** | `[Entity]` 配 `Visibility.HiddenTag=隐形标签` 进入隐身（所有自动索敌、区域与快照均遵循同盟共享可见性）；探测单位配 `Visibility.DetectorTag` + `Visibility.DetectorArea`（引用 `SearchArea`，支持 `Cylinder`/`Sphere`）实施反隐 |
 | **`[TileEffect:名称]`** | 必填 `Duration`（正帧）、`Interval`（正帧）、`Signal`（具名 `Event`）；通过 `Eff_ApplyTileEffect(位置, 名称)` 施加于地格（辐射/修理区/检查点），按周期向该格占用地面实体派发 `OnCustomSignal`（同格每类仅保留 1 份，最大同时保留 65,536 个格-类型组合，每帧最多处理 4,096 节点） |
 
+### 地格场如何结算
+
+`FieldLevel(Self,Radiation)` 查询脚下合计强度，`SiteLevel(Self,Radiation)` 只查该格作中心的剩余寿命折算等级。两个读数分开，邻格强光不会阻断本格的新场。用 `HeightAboveSupport(Self)` 取相对承托面高度，单位为格。三种查询均可使用合法的实体选择器。
+
+脉冲以当前受影响实体为 Self，没有攻击者与施法方。遭遇战包的 RadPulse 只允许 FieldRecipient，排除 RadImmune 和离地达到 208/256 格的单位。用 `Div(FieldLevel(Self,Radiation),5)` 取得基础伤害，满级为 100，再走 RadSite 弹头、护甲和修正。保留通用定点截断，避免把 0.2 的近似值提前乘进基础伤害。直接武器另按目标过滤器判定，不能只在环境脉冲里检查免疫。
+
 ## 事件、条件与效果
 
 ### 事件与效果

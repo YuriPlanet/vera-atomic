@@ -183,6 +183,7 @@ impl VisualConfig {
             death_effects: Default::default(),
             rally: None,
             insignia: Default::default(),
+            fields: vec![None; rules.cell_fields.len()],
             beam_styles,
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
@@ -357,6 +358,20 @@ impl VisualConfig {
                 result
                     .smudge_catalog
                     .insert(key, start..result.smudge_art.len());
+            } else if let Some(name) = section.strip_prefix("FieldVisual:") {
+                let slot = symbols
+                    .iter()
+                    .find(|s| s.kind == RuleKind::CellField && s.name == name)
+                    .and_then(|s| result.fields.get_mut(s.id as usize))
+                    .filter(|entry| entry.is_none())
+                    .ok_or_else(|| {
+                        error(source, section, line, "unknown or duplicate cell field")
+                    })?;
+                *slot = Some(super::FieldStyle {
+                    color: effects::color(fields, source, section, "Color", [255; 3])?,
+                    tint: effects::bounded(fields, source, section, "Tint", 0, 0..=100)?,
+                    light: effects::bounded(fields, source, section, "Light", 0, 0..=100)?,
+                });
             } else if let Some(name) = section.strip_prefix("ResourceVisual:") {
                 let id = symbols
                     .iter()

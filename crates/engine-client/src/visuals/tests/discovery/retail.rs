@@ -15,6 +15,10 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
     ))
     .unwrap();
     let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    let raw = engine_assets::ArchiveSource::read(&source, "nukedie.shp", 8000000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(&raw[..8], &[0, 0, 60, 0, 60, 0, 60, 0]);
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
         let config = VisualConfig::compile_for_theater(
             "visuals.ini",

@@ -27,6 +27,7 @@ ids!(
     ValueExprId,
     ArmorId,
     WarheadId,
+    CellFieldId,
     TileEffectId,
     EventId,
     StatusId,
@@ -66,6 +67,7 @@ pub enum ActorSelector {
     Global,
     PreviousOwner,
     NewOwner,
+    FootprintCenter,
 }
 impl ActorSelector {
     pub(crate) fn entity_subject(self) -> Result<Self, &'static str> {
@@ -401,6 +403,7 @@ pub enum EffectOp {
         Option<WarheadId>,
         Option<ActorSelector>,
     ),
+    AddField(CellSelector, CellFieldId, ValueInput, u16),
     ApplyTileEffect(CellSelector, TileEffectId),
     AddTileResource(CellSelector, TileResourceId, i64),
     /// Atomically enable or disable an authored surface span.
@@ -448,6 +451,9 @@ pub enum ValueInput {
 pub enum ValueOp {
     Constant(i64),
     Contributors(ActorSelector),
+    FieldLevel(ActorSelector, CellFieldId),
+    SiteLevel(ActorSelector, CellFieldId),
+    HeightAboveSupport(ActorSelector),
     Hp(ActorSelector),
     MaxHp(ActorSelector),
     Counter(ActorSelector, CounterId),
@@ -721,13 +727,8 @@ pub struct WarheadDef {
     pub verses: Vec<(ArmorId, i64)>,
 }
 
-/// A generic timed effect applied to one map cell.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TileEffectDef {
-    pub duration: i64,
-    pub interval: i64,
-    pub signal: EventId,
-}
+mod fields;
+pub use fields::{CellFieldDef, TileEffectDef};
 /// Multipliers keyed by signed differences of discrete world height levels.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ElevationModelDef {
@@ -774,6 +775,7 @@ pub struct TypedTables {
     pub ui_slots: Vec<UiSlotDef>,
     pub armors: Vec<ArmorDef>,
     pub warheads: Vec<WarheadDef>,
+    pub cell_fields: Vec<CellFieldDef>,
     pub tile_effects: Vec<TileEffectDef>,
     pub value_exprs: Vec<ValueExprDef>,
     pub elevation_model: ElevationModelDef,
@@ -783,16 +785,5 @@ pub struct TypedTables {
     pub tile_resources: Vec<TileResourceDef>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AbilityPayment {
-    pub mode: CostMode,
-    pub cost: AbilityCost,
-}
-impl AbilityDef {
-    pub fn cost(&self) -> Option<AbilityCost> {
-        self.payment.map(|p| p.cost)
-    }
-    pub fn cost_mode(&self) -> Option<CostMode> {
-        self.payment.map(|p| p.mode)
-    }
-}
+mod payment;
+pub use payment::AbilityPayment;

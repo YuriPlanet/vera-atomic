@@ -142,6 +142,33 @@ impl Sim {
             });
             return Ok(());
         }
+        if let Effect::AddField(selector, id, input, radius) = effect {
+            let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
+                return Ok(());
+            };
+            if self.map.as_ref().and_then(|m| m.cell(cell)).is_none() {
+                return Ok(());
+            }
+            let Some(level) = self
+                .eval_integer_in_area(event, input, binding.area_distance)
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|&v| v != 0)
+            else {
+                return self.invalid_ordered_value(rule);
+            };
+            budget.tile_placements = budget
+                .tile_placements
+                .checked_sub(self.fields.placement_cost(cell, id, radius).div_ceil(4))
+                .ok_or((rule, DiagnosticKind::TilePlacementLimit))?;
+            writes.push(PendingWrite {
+                target: SlotTarget::Global,
+                op: Write::AddField(id, cell, level.into(), radius),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
         if let Effect::AddTileResource(selector, id, amount) = effect {
             let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
                 return Ok(());

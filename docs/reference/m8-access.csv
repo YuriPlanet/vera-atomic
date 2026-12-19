@@ -28,7 +28,7 @@ Building,NAINDP,待开放,工业折扣待 M10，满足基础条件只读预览,p
 Building,NAIRON,待开放,超武结算待 M10，满足基础条件只读预览,preview only
 Building,NALASR,基础可用,地面防御,production declared
 Building,NAMISL,待开放,超武结算待 M10，满足基础条件只读预览,preview only
-Building,NANRCT,基础可用,发电，摧毁爆炸待接,production declared
+Building,NANRCT,基础可用,发电，战损核爆及地面残留,production declared
 Building,NAPOWR,基础可用,基础供电与受损出力,production declared
 Building,NAPSIS,基础可用,尤里可建，雷达和范围圈，意图探测待 M10,production declared
 Building,NARADR,基础可用,供电雷达,production declared
@@ -57,7 +57,7 @@ Infantry,BRUTE,基础可用,对人员和载具区分近战,production declared
 Infantry,CCOMAND,待开放,偷科技待 M10，满足基础条件只读预览,preview only
 Infantry,CIVAN,待开放,偷科技待 M10，满足基础条件只读预览,preview only
 Infantry,CLEG,待开放,时空抹除待 M10，满足基础条件只读预览,preview only
-Infantry,DESO,基础可用,伊拉克专属，区域部署待 M10,production declared
+Infantry,DESO,基础可用,伊拉克专属，光束与部署辐射场,production declared
 Infantry,DOG,基础可用,人员近战，侦测伪装待 M10,production declared
 Infantry,E1,基础可用,地面步兵，受击伏地，欢呼未接,production declared
 Infantry,E2,基础可用,地面步兵，受击伏地，欢呼未接,production declared
@@ -94,7 +94,7 @@ Vehicle,DISK,基础可用,空中移动和攻击，吸能待 M10,production decla
 Vehicle,DLPH,待开放,高级海军待 M9，满足基础条件只读预览,preview only
 Vehicle,DRED,基础可用,无畏舰双发远程导弹，需苏军实验室,production declared
 Vehicle,DRON,待开放,寄生待 M10，满足基础条件只读预览,preview only
-Vehicle,DTRUCK,基础可用,利比亚专属，单次死亡效果，持续污染待 M10,production declared
+Vehicle,DTRUCK,基础可用,利比亚专属，单次爆炸与地面残留,production declared
 Vehicle,FV,基础可用,基础武装，乘员换装未接,production declared
 Vehicle,HARV,基础可用,混仓、交矿，泊位姿态待 M9,production declared
 Vehicle,HTK,基础可用,对地与防空，运输未接,production declared

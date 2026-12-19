@@ -43,6 +43,7 @@ pub(super) fn expand(source: &str, entries: Vec<Section>) -> Result<Vec<Section>
                     | "Cursor"
                     | "Emitter"
                     | "BeamVisual"
+                    | "FieldVisual"
                     | "Animation"
                     | "VisualEffects"
             )

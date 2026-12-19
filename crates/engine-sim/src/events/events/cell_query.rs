@@ -15,6 +15,27 @@ fn spend(remaining: &mut usize) -> Result<(), ()> {
 }
 
 impl Sim {
+    pub(super) fn footprint_center(&self, event: Event) -> Option<SpatialPose> {
+        let entity = event.entity()?;
+        let mut pose = self.spatial_pose_slot(entity)?;
+        let footprint = &self.rules.templates()[self.template_slot(entity)?.0 as usize].footprint;
+        let mut x = (i32::MAX, i32::MIN);
+        let mut y = x;
+        for &(dx, dy) in footprint {
+            x = (x.0.min(dx), x.1.max(dx));
+            y = (y.0.min(dy), y.1.max(dy));
+        }
+        if !footprint.is_empty() {
+            let offset = |v: SimFixed, (a, b): (i32, i32)| {
+                v.to_bits()
+                    .checked_add((i64::from(a) + i64::from(b)).checked_mul(1 << 31)?)
+                    .map(SimFixed::from_bits)
+            };
+            pose.position.x = offset(pose.position.x, x)?;
+            pose.position.y = offset(pose.position.y, y)?;
+        }
+        Some(pose)
+    }
     pub(super) fn resolve_cell_selector(
         &self,
         event: Event,
@@ -23,6 +44,9 @@ impl Sim {
     ) -> Option<CellCoord> {
         match selector {
             CellSelector::TargetCell => event.target_cell,
+            CellSelector::Actor(ActorSelector::FootprintCenter) => {
+                Some(self.footprint_center(event)?.position.cell_floor())
+            }
             CellSelector::Actor(actor) => {
                 let target = if actor == ActorSelector::Target {
                     bound_target.map(SlotTarget::Entity)

@@ -6,6 +6,9 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
+    if t.cell_fields.iter().any(|f| !f.valid(&t.events)) {
+        return Err("invalid cell field");
+    }
     for locomotive in &t.locomotors {
         let vector_mode = matches!(
             locomotive.mode,

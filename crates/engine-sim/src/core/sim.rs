@@ -90,6 +90,7 @@ impl Sim {
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let mut movement = movement::Movement::new(map.clone());
         movement.prewarm_zones(map.as_deref(), &rules);
+        let fields = world::fields::CellFields::new(map.as_deref());
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
         let nonexclusive = nonexclusive::Nonexclusive::new(map.clone());
         let tile_resources = match prepared_resources {
@@ -200,6 +201,7 @@ impl Sim {
             cooldowns: cooldowns::Cooldowns::default(),
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            fields,
             tile_effects,
             tile_resources,
             gather,

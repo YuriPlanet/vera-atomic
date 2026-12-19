@@ -352,6 +352,11 @@ impl App {
                     ..
                 }
                 | CueKind::DamageApplied {
+                    hit:
+                        engine_render_proto::fx::Hit {
+                            environmental: false,
+                            ..
+                        },
                     entity,
                     pose: Some(pose),
                     ..

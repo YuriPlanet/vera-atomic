@@ -499,6 +499,7 @@ mod light_tests {
             sequence: 1,
             kind: CueKind::DamageApplied {
                 hit: engine_render_proto::fx::Hit {
+                    environmental: false,
                     warhead: None,
                     previous: 10,
                     current: 9,

@@ -323,6 +323,15 @@ fn describe(symbols: IndexedSymbols<'_>, record: &TraceRecord<Event>) -> String 
         Event::AbilityDiagnostic { ability: id, kind } => {
             format!("Ability {kind:?} {}", ability(id))
         }
+        Event::FieldUpdate {
+            field,
+            remaining,
+            sample,
+            ..
+        } => format!(
+            "Field {} | remaining {remaining} | sample {sample}",
+            resolve(RuleKind::CellField, field.0)
+        ),
         Event::WeaponDiagnostic(kind) => format!("Weapon {kind:?}"),
         Event::Weapon {
             ability: id,

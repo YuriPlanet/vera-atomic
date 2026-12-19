@@ -104,6 +104,16 @@ pub struct AimIntent {
     pub target: AimTarget,
 }
 
+/// A visible cell sample. No site location, owner, lifetime or hidden contributions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldCell {
+    pub x: i32,
+    pub y: i32,
+    pub field: u32,
+    pub level: u16,
+    pub maximum: u16,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderFramePacket {
     pub frame: u64,
@@ -115,6 +125,7 @@ pub struct RenderFramePacket {
     pub radar_enabled: bool,
     pub entities: Vec<Entity>,
     pub resources: std::sync::Arc<[ResourceCell]>,
+    pub fields: std::sync::Arc<[FieldCell]>,
     pub aim_intents: std::sync::Arc<[AimIntent]>,
     pub meters: Vec<EntityMeter>,
     /// Handles whose configured meter bindings could not be observed.
@@ -133,6 +144,7 @@ impl Default for RenderFramePacket {
             radar_enabled: true,
             entities: Vec::new(),
             resources: Default::default(),
+            fields: Default::default(),
             aim_intents: Default::default(),
             meters: Vec::new(),
             meter_errors: Vec::new(),

@@ -468,6 +468,7 @@ mod tests {
                 7,
                 CueKind::DamageApplied {
                     hit: engine_render_proto::fx::Hit {
+                        environmental: false,
                         warhead: None,
                         previous: 10,
                         current: 9,

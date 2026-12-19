@@ -332,7 +332,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                     .iter()
                     .filter(|&&i| config.animations.bindings[i].warhead.is_some())
                     .count(),
-                17
+                20
             );
         }
         let virus = compiled

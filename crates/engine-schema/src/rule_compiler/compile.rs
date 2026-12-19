@@ -16,6 +16,7 @@ use armor::check_armor_depth;
 mod locomotor;
 mod route;
 
+mod field;
 type Key = (String, String);
 
 pub fn compile(
@@ -557,6 +558,7 @@ pub fn compile(
             Kind::Armor => tables.armors.push(ArmorDef {
                 parent: r.optional("Parent"),
             }),
+            Kind::CellField => tables.cell_fields.push(field::compile(&mut r)),
             Kind::TileEffect => {
                 let duration = r.required::<i64>("Duration").unwrap_or(0);
                 let interval = r.required::<i64>("Interval").unwrap_or(0);
@@ -755,6 +757,22 @@ pub fn compile(
             tables.events[event.0 as usize]
                 .templates
                 .push(TemplateId(template as u32));
+        }
+    }
+    for (field, section) in tables
+        .cell_fields
+        .iter()
+        .zip(ordered.iter().filter(|s| s.kind == "CellField"))
+    {
+        if !field.valid(&tables.events) {
+            let l = &section.location;
+            errors.push(error(
+                &l.source,
+                &l.section,
+                l.line,
+                "CellField needs positive limits and intervals, RadiusPadding in [0,1) \
+                 and a subscribed OnCustomSignal matching PulseSignal",
+            ));
         }
     }
     tables.weighted_choices = std::mem::take(&mut index.inline_weighted_choices);

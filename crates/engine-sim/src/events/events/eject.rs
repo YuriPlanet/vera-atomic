@@ -78,6 +78,9 @@ fn ordinary(effect: Effect) -> Effect {
             radius,
             relation,
         },
+        Effect::AddField(a, id, level, radius) => {
+            Effect::AddField(cell_selector(a), id, level, radius)
+        }
         Effect::AddTileResource(a, id, amount) => {
             Effect::AddTileResource(cell_selector(a), id, amount)
         }

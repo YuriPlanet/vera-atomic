@@ -412,6 +412,7 @@ pub struct Sim {
     cooldowns: cooldowns::Cooldowns,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
+    fields: world::fields::CellFields,
     tile_effects: tile_effects::TileEffects,
     tile_resources: tile_resources::TileResources,
     gather: gather::Gather,

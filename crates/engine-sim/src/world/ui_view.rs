@@ -474,7 +474,12 @@ impl Sim {
                 ValueInput::Counter(a, _) => actor(a),
                 ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|expr| {
                     expr.ops.iter().all(|op| match *op {
-                        ValueOp::Contributors(a) | ValueOp::Hp(a) | ValueOp::MaxHp(a) => entity(a),
+                        ValueOp::HeightAboveSupport(a)
+                        | ValueOp::FieldLevel(a, _)
+                        | ValueOp::SiteLevel(a, _)
+                        | ValueOp::Contributors(a)
+                        | ValueOp::Hp(a)
+                        | ValueOp::MaxHp(a) => entity(a),
                         ValueOp::Side(a) | ValueOp::Counter(a, _) => actor(a),
                         ValueOp::Distance(a, b) => entity(a) && entity(b),
                         _ => true,

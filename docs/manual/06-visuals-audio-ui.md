@@ -298,6 +298,12 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `Radiation` 用 `Color` 和 `CoreColor` 设置波束颜色。可选 `GroundRadius`（1–8 格）、`GroundTicks`（1–3600 帧）、`GroundColor` 与 `GroundOpacity`（1–100%）在目标附近逐格染色，颜色按距离和寿命衰减，受坡面和观察者迷雾遮罩约束。省略半径时只有波束。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 - `Selection=Facing` 按屏幕正北起顺时针选用八张方向动画。
 
+### 地格场显色与变形音效
+
+在 `[FieldVisual:场名]` 绑定公开的 CellField。Color 为六位 RGB，默认白色。Tint 和 Light 均为 0–100，默认 0，独立调节染色与亮度，按可见格当前强度与上限之比缩放。已探索但当前不可见的格不接收实时场信息。解除部署后显示仍跟随场强，归零时清除光源。该层不改变仿真。遭遇战包使用绿色、Tint 42、Light 10。Radiation 光束的 Amplitude 按世界高度 leptons 投影。
+
+音频 `[Cue:Transformed:目标模板]` 在变形成功后按新模板选音。实战的 DESO_Deployed 使用该入口播放部署声。
+
 ## 地图外观
 
 ### 地表动画与痕迹
