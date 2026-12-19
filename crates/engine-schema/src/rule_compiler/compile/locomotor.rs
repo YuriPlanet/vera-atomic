@@ -74,6 +74,30 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let launch_pivot = reader.optional::<Fixed>("LaunchPivot").map_or(0, |v| v.0);
     let link = reader.optional::<super::super::DataLinkId>("LaunchLink");
     let delay = reader.optional::<u16>("LaunchDelay");
+    let ascent = if [
+        "ClimbHeight",
+        "ClimbPitch",
+        "RestPitch",
+        "TiltDelay",
+        "DescentRatio",
+    ]
+    .iter()
+    .any(|key| section.fields.contains_key(*key))
+    {
+        let height = reader.required::<Fixed>("ClimbHeight").map_or(0, |v| v.0);
+        let pitch = reader.required::<Fixed>("ClimbPitch").map_or(0, |v| v.0);
+        Some(super::super::Ascent {
+            height,
+            pitch,
+            rest: reader.optional::<Fixed>("RestPitch").map_or(pitch, |v| v.0),
+            wait: reader.optional("TiltDelay").unwrap_or(0),
+            descent: reader
+                .optional::<Fixed>("DescentRatio")
+                .map_or(1 << 32, |v| v.0),
+        })
+    } else {
+        None
+    };
     let mirror_burst = reader.optional::<bool>("MirrorBurst").unwrap_or(false);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
     let lifetime = reader
@@ -391,6 +415,11 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         "MirrorBurst",
         "LaunchLink",
         "LaunchDelay",
+        "ClimbHeight",
+        "ClimbPitch",
+        "RestPitch",
+        "TiltDelay",
+        "DescentRatio",
         "TerrainStep",
     ] {
         if let Some(field) = section.fields.get(key) {
@@ -489,6 +518,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         terrain_step,
         launch: super::super::LaunchPolicy {
             mirror: mirror_burst,
+            ascent,
             hold: link.zip(delay),
         },
         launch_offset: launch_offset.map_or((0, 0, 0), |v| v.0),

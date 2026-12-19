@@ -168,7 +168,18 @@ impl VectorTurn {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LaunchPolicy {
     pub mirror: bool,
+    pub ascent: Option<Ascent>,
     pub hold: Option<(super::DataLinkId, u16)>,
+}
+
+/// Pitch is a fraction of a quarter turn, height is relative to the receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Ascent {
+    pub height: i64,
+    pub rest: i64,
+    pub pitch: i64,
+    pub wait: u16,
+    pub descent: i64,
 }
 
 impl super::LocomotorDef {
@@ -176,6 +187,31 @@ impl super::LocomotorDef {
         let Some(v) = self.vector_motion.as_ref() else {
             return true;
         };
+        if let Some(a) = v.launch.ascent {
+            let hold = v.launch.hold.map_or(0, |(_, delay)| delay);
+            if self.mode != Some(LocomotorMode::Ballistic)
+                || self.speed.is_none_or(|speed| speed <= 0)
+                || v.initial_aim != InitialAim::None
+                || v.launch_velocity != (0, 0, 0)
+                || v.acceleration <= 0
+                || v.tracking.enabled()
+                || v.homing_delay != 0
+                || v.homing_altitude != 0
+                || v.gravity != 0
+                || v.lift_rate != 0
+                || v.drag != 0
+                || v.min_speed != 0
+                || v.preferred_height != 0
+                || !(1..=64 * ONE).contains(&a.height)
+                || !(1..=ONE).contains(&a.pitch)
+                || !(0..=ONE).contains(&a.rest)
+                || !(1..=8 * ONE).contains(&a.descent)
+                || (hold == 0 && (a.wait != 0 || a.rest != a.pitch))
+                || (hold != 0 && a.wait >= hold)
+            {
+                return false;
+            }
+        }
         let Some((id, frames)) = v.launch.hold else {
             return true;
         };

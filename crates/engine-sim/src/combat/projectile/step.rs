@@ -73,6 +73,16 @@ impl Sim {
                         .get(launch.source.slot)
                         .map(|a| a.facing),
                 );
+                if let Some(a) = profile.launch.ascent {
+                    let elapsed = body.age.saturating_sub(u32::from(a.wait));
+                    let pitch = a.rest
+                        + (a.pitch - a.rest) * i64::from(elapsed) / i64::from(frames - a.wait);
+                    let flat = vector_motion::direction(
+                        state.position,
+                        vector(point.aim, SimFixed::from_bits(state.position.z)),
+                    );
+                    state.facing = vector_motion::incline(flat, pitch);
+                }
                 if let Some(l) = body.launcher.as_mut() {
                     l.origin_z = source.z;
                 }
@@ -93,6 +103,12 @@ impl Sim {
             None
         } else {
             let mut params = VectorParams::from_locomotor(locomotor);
+            if let Some(a) = &mut params.ascent {
+                a.height = a.height.saturating_add(
+                    self.terrain_z(old.position)
+                        .map_or(context.map_or(0, |l| l.origin_z.to_bits()), |h| h.to_bits()),
+                );
+            }
             if params.homing_altitude > 0 {
                 params.homing_altitude = params
                     .homing_altitude

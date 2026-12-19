@@ -14,8 +14,8 @@ use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod entity;
 mod policy;
 pub use policy::{
-    DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, LaunchPolicy, ProductPlacement, Tracking,
-    VectorTurn,
+    Ascent, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, LaunchPolicy, ProductPlacement,
+    Tracking, VectorTurn,
 };
 mod invariants;
 pub use entity::*;

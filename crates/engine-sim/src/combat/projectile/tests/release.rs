@@ -91,3 +91,44 @@ fn malformed_reservations_are_rejected() {
         );
     }
 }
+
+#[test]
+fn rise_coast_then_arrive_once_without_a_second_integrator() {
+    let profile=source().replace("Speed=32","Speed=12\nInitialAim=None\nClimbHeight=1\nClimbPitch=0.5\nRestPitch=0.1\nTiltDelay=1\nTurnRate=0.04\nAngularTurns=yes\nAcceleration=0.01").replace("Lifetime=15","Lifetime=200");
+    let (mut sim, owner, target, shot) = setup_ini(&profile);
+    set_position(&mut sim, target, pos(9));
+    let launched = sim.launch_projectile(owner, target, shot, 1 << 32).unwrap();
+    let mut peak = 0;
+    let mut descending = false;
+    let mut previous = 0;
+    for n in 1..160 {
+        sim.step(&[]).unwrap();
+        let Some(p) = sim.spatial_pose_slot(launched) else {
+            break;
+        };
+        if n <= 3 {
+            assert_eq!(p.position, pos(0));
+        }
+        let height = p.z.to_bits();
+        peak = peak.max(height);
+        descending |= height < previous;
+        previous = height;
+    }
+    assert!(peak >= 1 << 32 && descending);
+    assert_eq!(
+        sim.health(sim.registry.id(target).unwrap()),
+        Some((60, 100))
+    );
+    assert!(!sim.is_alive_slot(launched));
+    for (k, v) in [
+        ("TiltDelay=1", "TiltDelay=3"),
+        ("ClimbPitch=0.5", "ClimbPitch=1.5"),
+        ("InitialAim=None", "InitialAim=Full"),
+        ("Acceleration=0.01", "Acceleration=0"),
+    ] {
+        assert!(
+            compile_ini("bad.ini", &profile.replace(k, v)).is_err(),
+            "{k}"
+        );
+    }
+}

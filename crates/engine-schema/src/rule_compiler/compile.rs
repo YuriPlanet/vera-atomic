@@ -636,7 +636,7 @@ pub fn compile(
                 &loc.source,
                 &loc.section,
                 loc.line,
-                "LaunchLink requires Detach, RetainQueue, no MirrorBurst and 0 < LaunchDelay < Lifetime",
+                "invalid launch policy: LaunchLink requires Detach, RetainQueue, no MirrorBurst and 0 < LaunchDelay < Lifetime. ClimbHeight requires positive Speed, Acceleration, ClimbPitch in (0,1], InitialAim=None and no conflicting guidance",
             ));
         }
     }

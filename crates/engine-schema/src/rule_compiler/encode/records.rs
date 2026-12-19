@@ -375,25 +375,43 @@ impl Decode for Tracking {
         }
     }
 }
+record!(Ascent {
+    height,
+    rest,
+    pitch,
+    wait,
+    descent
+});
 impl Encode for LaunchPolicy {
     fn encode(&self, out: &mut Vec<u8>) {
-        (u8::from(self.mirror) | (u8::from(self.hold.is_some()) << 1)).encode(out);
+        ((u8::from(self.ascent.is_some()) << 2)
+            | u8::from(self.mirror)
+            | (u8::from(self.hold.is_some()) << 1))
+            .encode(out);
         if let Some((id, frames)) = self.hold {
             id.encode(out);
             frames.encode(out);
+        }
+        if let Some(ascent) = self.ascent {
+            ascent.encode(out);
         }
     }
 }
 impl Decode for LaunchPolicy {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let flags = u8::decode(r)?;
-        if flags > 3 {
+        if flags > 7 {
             return Err("invalid launch policy");
         }
         Ok(Self {
             mirror: flags & 1 != 0,
             hold: if flags & 2 != 0 {
                 Some((Decode::decode(r)?, Decode::decode(r)?))
+            } else {
+                None
+            },
+            ascent: if flags & 4 != 0 {
+                Some(Decode::decode(r)?)
             } else {
                 None
             },

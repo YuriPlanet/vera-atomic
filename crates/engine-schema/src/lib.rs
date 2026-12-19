@@ -11,7 +11,7 @@ pub mod vrules;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AbilityPayment, AimAxis, AreaLayer, AreaPriorityDef, AreaShape,
-    AreaSort, ArmorDef, Assistance, BlockedGoal, CastStepDef, CellFieldDef, CellFieldId,
+    AreaSort, ArmorDef, Ascent, Assistance, BlockedGoal, CastStepDef, CellFieldDef, CellFieldId,
     ConditionDef, Cooldown, CornerArc, CornerMode, DataLinkDef, DepotSelector, EffectDef,
     ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic, LaunchPolicy,
     LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation,

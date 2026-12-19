@@ -33,6 +33,7 @@ fn pose_conversion_preserves_fixed_bits_and_kinematics() {
 
 fn params() -> VectorParams {
     VectorParams {
+        ascent: None,
         speed: ONE,
         min_speed: 0,
         acceleration: 0,
