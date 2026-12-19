@@ -11,7 +11,6 @@ use storage::DenseSparseSet;
 use timers::{TimerKind, TimerTarget};
 
 mod observation;
-mod queue;
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -33,12 +32,12 @@ pub(crate) struct Statuses {
     // Last unambiguous override, present only while the active result conflicts.
     locomotor_conflict_before: DenseSparseSet<Option<engine_schema::LocomotorId>>,
     locomotor_dirty: Vec<SlotHandle>,
-    validation: queue::Queue,
+    validation: timers::StatusDeadlines,
     ready: Vec<(SlotHandle, StatusId)>,
     scratch: conditions::Scratch,
     changes: Vec<(SlotHandle, StatusId, bool, bool, bool)>,
-    timers: queue::Queue,
-    expirations: queue::Queue,
+    timers: timers::StatusDeadlines,
+    expirations: timers::StatusDeadlines,
     expired_events: Vec<Event>,
     due: Vec<timers::TimerOccurrence>,
     pulses: Vec<(SlotHandle, EventId)>,
