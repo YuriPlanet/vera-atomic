@@ -92,9 +92,9 @@
    - [M9-2](m9-plan.md#m9-2) 已将预置围墙和可毁地形交给实体，墙体按实时相邻关系和剩余生命选帧。岩石保留静态阻挡。高低桥、桥坡、断修和隧道通行仍待 M9-3。
 2. **高阶单位与战场系统缺项**（M9 / M10 / M11 规划范围）：
    - **海军与贴岸生态**：缺船厂建造、贴岸选址、`Naval=yes` 潜航/反潜与两栖登乘卸载；
-   - **驻军、IFV 剩余模式、乘员逃生、偷车与工具箱**。M9-2 已接入地图预置箱的固定资金奖励。完整奖励池、随机刷箱、驻军开火与其他乘员特技仍待 M10。
+   - **驻军与载员**。[M10-2](m10-2-acceptance.md)接入两种碉堡、战斗要塞乘员、民房、逃生与房间刷箱。IFV 的 12、15 模式在独立预设中验证，8、10 留到 M10-5。
    - **超武与特殊状态武器**：缺核弹、闪电风暴、铁幕、超时空传送、力场护盾、基因突变、心灵终结等超武（及右下角计时与目标选点），缺心控/寄生/时空抹除状态；状态系统尚缺多实例叠加/来源追踪/复制（`Status Stack/Copy/Trace`）；
-   - **矿仓仓储经济与强 AI**：`skirmish-pack` 采用直接入账，缺 200 份仓储容量与 `GAREFN`/`NAREFN` L1–L4 动态仓储灯；缺对接 `-SPAWN` 的多势力主动建造与进攻 AI；[yr-compiler.md](../manual/yr-compiler.md) 前端尚不支持 Ares/Phobos/`aimd.ini`/旧地图触发器投影。
+   - **仓储与 AI**。默认直接入账，Storage 为每个有效矿厂提供 200 份仓容，按单厂库存切换可用灯图。多势力主动建造与进攻 AI、[离线前端](../manual/yr-compiler.md)扩展另列。
 3. **抛射体、战机 / `Jumpjet` / `Rocket` 与 `Hover` 运动器底座差异**：
    - **抛射体（`VectorMotion` vs `BulletClass`）**：Atomic 收敛为单一 Q32.32 定点 `VectorState` 管线（`InitialAim`、提前量 `LeadFactor`、球面转向 `Tracking::Intercept`、`BlockedByTerrain`）。对比 Base（`src/sim/projectile/{homing.rs,launch.rs}`, `projectile_collision.rs`），Atomic 缺发射锁航/奇数帧加速 `CourseLockDuration`、15 帧正弦摇摆 `MissileROTVar`、近距离 `ROT×1.5`、前瞻 6 帧越障爬升、60 帧防绕圈衰减引爆、`Inaccurate`/`FlakScatter` 双套散射、`Cluster`/`Airburst`/`SpawnShrapnel` 内置子母分裂管线（需事件组合实现）、斜坡法线+`Elasticity` 弹性反弹，以及活体墙体/悬崖/结构桥面上下穿越判定。
    - **固定翼、`Jumpjet` 与 `Rocket`**：Atomic 仅通过 `Mode=Flight`（`FlightGuidance=Course`）复用 `QueueManager` 跑道与 `Payload` 完成基本出击/返航/备降（[air_flight/service.rs](../../crates/engine-sim/src/motion/air_flight/service.rs#L11-L56)）；缺少 Base 专用 `AttackMission` 状态 4..10（含扫射 `Strafe`/战斗机折返）、击落自旋下坠撞击、定期航迹尾烟 `Trailer`、`Carryall` 载具吊运与空投任务；**且无独立的 7 态 `Jumpjet`（悬停正弦晃动/四段逼近/前瞻 1 格顶高越障/水上悬停）与 7 态 `Rocket`（`Pause`/`Tilt`/`Climb`/`LazyCurve`/`Dive`/`Raise`）运动器**，只能由 `Mode=Flight` (`HoverClamp`) 或 `VerticalMotion` 近似。
@@ -145,7 +145,7 @@
 ### 6.1 YR 核心行为的剩余范围
 - **世界与地图**。M8 已验雾边、多帧 HVA、动态影、受击反馈和常规瞬态光。桥面承影、沉船水线及地图对象留 M9。超武天色、特殊触发和扩展光照留 M10。
 - **交互**。生产图标采用名称与造价。单栋手动停电由实战包主动启用，断电图标只给主人及全局观察视图。超武计时、雷达视频与字幕、聊天、信标和特殊状态反馈仍依赖各自的实际事件。
-- **科技与玩法**。三阵营基础科技已接。海军、桥隧和工具箱归 M9，多厂加速、负限额、完整储存、驻军与乘员换装、间谍支线及特殊能力归 M10。
+- **科技与玩法**。三阵营基础科技已接。海军、桥隧和工具箱归 M9，仓储、驻军及 IFV 扩展见 [M10-2](m10-2-acceptance.md)。多厂加速、负限额、间谍支线及特殊能力留待后续。
 
 <a id="origin-ares"></a>
 

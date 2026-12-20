@@ -10,6 +10,8 @@
 
 ## 当前实现与待复测项
 
+- [M10-2 经济与载员](reference/m10-2-acceptance.md)列出地图覆盖、原版依据、独立预设入口、回归和待验边界。
+
 - [M10-1 架构与实战](reference/m10-1-acceptance.md)列出七项职责、乘员对照、悬浮与发射时序、离屏验证及待手测边界。
 
 [动态 VXL 与阴影](reference/m8-acceptance.md#m8-vxl-gpu)记录同一份 F9 输入的逐帧校验、GPU 与 CPU 像素对照、移动段耗时及复测限制。

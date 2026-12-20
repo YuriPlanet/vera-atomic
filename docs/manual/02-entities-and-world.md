@@ -82,7 +82,7 @@ Tags=SandboxTarget         ; 标签列表
 | `Footprint.Adjacent` | `Ground \| Water` 组合 | 未设置 | 实际占格的八邻域外环至少需有一格满足该地表（例如船厂 `Ground` 要求临岸），预览、直接命令与落位共用此检查 |
 | `Blueprint` | `yes \| no` | 否 | 设为 `yes` 时须同时提供 `Footprint`；出生为待落位蓝图（默认半透明，客户端可配 `PendingBlueprint=Hide` 配合光标虚影预览），经 `Eff_PlaceBlueprint` / `Eff_PlaceBlueprintAt` 确认落地 |
 | `Container.Capacity` | `1..256` | 无 | 声明离图容器的总容量 |
-| `CargoSize` | `1..256` | 1 | 乘员装载时占用的容量，所有容器均按此值计量 |
+| `CargoSize` | `1..256` | 1 | 乘员装载时占用的容量，默认按此值计量。`Container.CountBySize=no` 按人数计量，单体尺寸检查仍生效 |
 | `Container.SizeLimit` | `1..256` | 无 | 需要 `Container.Capacity`。设置后额外限制单体尺寸，省略时只检查剩余容量 |
 | `ExitSurfaces` | 地表集合 | 不额外限制 | 生产者对出口候选的限制，与产物自身通行资格同时生效。船厂使用 `Water`，两栖产物也只能从水域出港 |
 | `Attachment.Offset` | `Offset3(x,y,z)` | 无 | 在图挂点相对宿主的局部 Q32.32 偏移，每轴 `-64..64` |
@@ -181,6 +181,22 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。易主将待处理订单与技能退还给原付款方。 |
 
 > 拓扑操作共用每帧 **65,536** 单位工作预算与每桶最多 **4,096** 条限制；同桶冲突或超限触发 `TopologyWorkLimit` 并回滚整桶。
+
+### 宿主射击与离场
+
+[实战规则](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini)用 `Container.FireFromHost=yes` 提供宿主的射击原点。默认乘员独立开火。`Container.AlternateFire=yes` 按容器成员顺序轮射，成功提交后推进。`Container.RangeBonus` 接受 0–64 格，`Container.FireBlockedBy` 指向宿主上的状态，激活时阻止乘员射击。三项均要求开启宿主射击。装卸事件仍由原有技能和效果处理。
+
+`Eff_ExitContainer(Self,Blocked=Stay)` 可在宿主销毁时按可用落点部分撤离，没找到位置的成员不触发下车事件，仍由容器生命周期处理。省略选项走严格提交。民房所有权通过记录与归还效果处理，离场判定以最后一位乘员为准。
+
+### 实物支持的资金
+
+[仓储预设](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/storage.ini)在阵营计数器上定义 `Reserve.Stores` 仓库标签和 `Reserve.Capacity` 单仓总份数。每个 `Reserve.Items` 条目按 `Stock(实体库存,单价,载荷计数器,…)` 声明。不同矿种共享容量，只有实际入库的货物计入可用资金。`Reserve.Overflow` 默认为 `Retain`，可改为 `Discard`。仅在存在有效仓库且合法入库事务已提交时丢弃超额货物。需要收放保存库存时设 `Reserve.FollowTransform=yes`。移动形态若无有效仓库标签，暂不参与支付。
+
+### 地格投放与区段
+
+[箱子规则](../../crates/engine-client/scenarios/skirmish-pack/rules/supply.ini)通过 `CellPlacement` 的 `SeedCounter`、`AlternateLandTypes`、`AlternateTemplate` 和 `Order=NearSubject` 区分房间播种、水陆模板和拾取者附近落点。按已提交的拾取事件抽取结果。`Eff_ExploreMap` 只改探索记忆。按所属实体执行效果可用 `Eff_VisitOwned`。
+
+[栅栏预设](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/fence.ini)通过 `Eff_ReconcileSpan` 调用放置声明。`Span.Axis` 选 X 或 Y，`Span.Endpoint` 引用端点标签，`Span.Displace` 指定受影响标签。候选与总段数受 `MaxCandidates` 和 `MaxExisting` 约束。端点及区段按周期复验，切换电力后须等下一轮生效。
 
 ## 地图资源
 

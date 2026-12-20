@@ -22,7 +22,7 @@ yr_core_fragments=yr-core/fragments.ini
 
 - `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer`、`Sequence`、`HealthBar`、`Pips`、`Cursor`、`Emitter`、`BeamVisual`、`Animation` 或 `VisualEffects`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
 - 视觉预设不使用参数括号。导出 `.vrules` 时，请另外分发 [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 及其入口文件。
-- SHP 与 VPL 共用 160 MiB 解码预算。跨战区同内容的 SHP 逐字节核对后共享解码结果，调色板和绘制参数分别解析。单个文件、帧数和图像尺寸仍有各自的限制。
+- 单战区场景的源文件总预算为 128 MiB，SHP 与 VPL 共用 160 MiB 解码预算。加载额外战区变体时两项总预算分别为 160 MiB、224 MiB，不随分区数累加。跨战区同内容的 SHP 逐字节核对后共享解码结果，调色板和绘制参数分别解析。单个文件、帧数和图像尺寸仍有各自的限制。
 
 | 需要的外观 | 预设 | 需要自行指定的内容 |
 | --- | --- | --- |
@@ -487,3 +487,12 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 `When.Condition` 只向获准的观察方求值。多功能步兵车用同一炮塔槽的基础图层与三个优先图层表达四种选择。无权读取乘员时保留基础图层。`When.LaunchExhausted` 引用公开弹体模板，用其保留队列的可用名额选择空载本体。动画绑定可订阅实际离架的 `ProjectileLaunched`，受击绑定可用 `LethalOnly` 限制为致死伤害。取消待发不能产生离架喷焰。
 
 `FloatHeight`、`FloatAmplitude` 为相对支撑面的视觉抬升与振幅（leptons），`FloatPeriod` 为周期帧数。可用 `FloatCondition` 关联公开条件。投影不能改变占格、命中或阴影接收面。见[车辆挂点](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini)与[海军配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/naval/fleet.ini)。
+
+## 可见车位与射口
+
+[坦克碉堡的完整声明](../../crates/engine-client/scenarios/skirmish-pack/visuals/yuri/defenses.ini)与[对应状态](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini)由零售离屏场景直接读取。单人容器的主体可以用 `VisibleSeat` 声明相对宿主的 X、Y、Z 偏移（每格 256）和局部深度偏移（像素）。示例的 `128,128,64,64` 将车放在 2×2 平台中心。座位和宿主共用拾取目标。
+
+- `VisibleSeat.Facing` 为停稳时的车身朝向，0–65535 一周，8192 为屏幕向下。省略沿用进驻朝向。独立炮塔仍使用实际瞄准方向。
+- `VisibleSeat.EntryStatus` 引用宿主的有限时长公开状态。入位时钟来自这个状态。前后各四分之一时间用于转向，中段从入堡前的世界坐标驶向座位。省略时直接展示停稳姿态。
+- `VisibleSeat.ExitTicks` 取 1–65535，按已观察到的相邻帧从座位驶向实际退出位置。观察者切换、时间回退或失去可见性后不补播。省略时直接绘制离场后的实体。
+- 多个步兵射口用 `FirePorts` 提供按竖线分隔的屏幕坐标对，数量与容量一致。窗口只消费已提交的射击事件。

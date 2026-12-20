@@ -28,6 +28,8 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 **持续区域效果**。遭遇战包已用[地格场](docs/manual/02-entities-and-world.md)接通辐射工兵部署、自爆卡车与核电站战损残留。核弹发射井仍仅预览。
 
+[M10-2 经济与载员](docs/reference/m10-2-acceptance.md)接入驻军、随车射击、可见坦克车位与房间工具箱。默认交矿直接入账。通过同步脚本的 `-Profile` 选择仓储、驾驶员、栅栏或 IFV 扩展。
+
 [M10-1 实战与验收](docs/reference/m10-1-acceptance.md)涵盖多功能步兵车换装、悬浮载具失电，以及 V3 和无畏舰的分段发射、拦截与补充。使用遭遇战包，当前仅有本机自动化证据。
 
 ## 开始使用
