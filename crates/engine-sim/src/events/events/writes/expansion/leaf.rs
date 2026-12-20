@@ -330,6 +330,17 @@ impl Sim {
         let owner_or_transform = match effect {
             Effect::RecordOwner(actor) => Some((actor, Write::RecordOwner)),
             Effect::RestoreOwner(actor) => Some((actor, Write::RestoreOwner)),
+            Effect::TransferToTaggedHouse(actor, tag) => {
+                // Only direct house tags count. Do not infer a recipient from its units.
+                spend_effect_work(&mut budget.effects, self.houses.len(), rule)?;
+                let mut houses = (0..self.houses.len())
+                    .map(|i| HouseId(i as u32))
+                    .filter(|&id| self.has_tag_slot(SlotTarget::House(id), tag));
+                let Some(house) = houses.next().filter(|_| houses.next().is_none()) else {
+                    return Err((rule, DiagnosticKind::InvalidAbilityTarget));
+                };
+                Some((actor, Write::TransferOwner(house)))
+            }
             Effect::TransferOwner(actor, house) => {
                 let Some(SlotTarget::House(house)) = self.actor_target(event, house) else {
                     return Ok(());

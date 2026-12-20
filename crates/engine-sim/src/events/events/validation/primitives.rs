@@ -236,6 +236,9 @@ pub(in crate::events_domain::events) fn effect_supported(
             context.has_map && bound_entity(actor)
         }
         Effect::RecordOwner(entity) | Effect::RestoreOwner(entity) => bound_entity(entity),
+        Effect::TransferToTaggedHouse(entity, tag) => {
+            bound_entity(entity) && (tag.0 as usize) < rules.tag_count()
+        }
         Effect::TransferOwner(entity, house) => {
             bound_entity(entity)
                 && matches!(

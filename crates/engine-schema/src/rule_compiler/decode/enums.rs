@@ -321,6 +321,10 @@ impl Decode for EffectOp {
                 Ok(Self::TransformEntity(actor, template, inherit, offset))
             }
             55 => Ok(Self::RecordOwner(Decode::decode(r)?)),
+            78 => Ok(Self::TransferToTaggedHouse(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
             56 => Ok(Self::TransferOwner(Decode::decode(r)?, Decode::decode(r)?)),
             57 => Ok(Self::RestoreOwner(Decode::decode(r)?)),
             75 => Ok(Self::SetLinkedSurface(

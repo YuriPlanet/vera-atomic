@@ -442,6 +442,7 @@ pub enum EffectOp {
     TransformEntity(ActorSelector, TemplateId, TransformInherit, (i32, i32)),
     RecordOwner(ActorSelector),
     TransferOwner(ActorSelector, ActorSelector),
+    TransferToTaggedHouse(ActorSelector, TagId),
     RestoreOwner(ActorSelector),
 }
 /// A numeric operand. Direct integers and counters retain their full signed range.

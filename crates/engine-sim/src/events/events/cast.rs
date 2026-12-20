@@ -158,6 +158,7 @@ fn cast_effect_problem_for(
                         | Effect::DetachEntity(_)
                         | Effect::PlaceBlueprint(_)
                         | Effect::TransformEntity(..)
+                        | Effect::TransferToTaggedHouse(..)
                         | Effect::TransferOwner(..)
                         | Effect::RestoreOwner(_)
                         | Effect::ApplyImpulse { .. }

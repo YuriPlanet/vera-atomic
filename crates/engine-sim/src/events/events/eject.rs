@@ -113,6 +113,7 @@ fn ordinary(effect: Effect) -> Effect {
             Effect::TransformEntity(actor(a), id, inherit, offset)
         }
         Effect::RecordOwner(a) => Effect::RecordOwner(actor(a)),
+        Effect::TransferToTaggedHouse(a, t) => Effect::TransferToTaggedHouse(actor(a), t),
         Effect::TransferOwner(a, b) => Effect::TransferOwner(actor(a), actor(b)),
         Effect::RestoreOwner(a) => Effect::RestoreOwner(actor(a)),
         other => other,

@@ -433,6 +433,7 @@ impl Encode for EffectOp {
                 variant!(out, 54, a, template, inherit, offset)
             }
             Self::RecordOwner(a) => variant!(out, 55, a),
+            Self::TransferToTaggedHouse(a, t) => variant!(out, 78, a, t),
             Self::TransferOwner(a, b) => variant!(out, 56, a, b),
             Self::RestoreOwner(a) => variant!(out, 57, a),
         }

@@ -5,31 +5,7 @@ use super::*;
 
 fn profile() -> [Compilation; 3] {
     static INPUTS: OnceLock<[Compilation; 3]> = OnceLock::new();
-    INPUTS
-        .get_or_init(|| {
-            fn copy_rules(from: &Path, to: &Path) {
-                fs::create_dir_all(to).unwrap();
-                for entry in fs::read_dir(from).unwrap() {
-                    let path = entry.unwrap().path();
-                    let dest = to.join(path.file_name().unwrap());
-                    if path.is_dir() {
-                        copy_rules(&path, &dest);
-                    } else if path.extension().is_some_and(|x| x == "ini") {
-                        fs::copy(path, dest).unwrap();
-                    }
-                }
-            }
-            let temp = Exports::new();
-            for name in ["rules", "yr-core"] {
-                copy_rules(&pack().join(name), &temp.0.join(name));
-            }
-            fs::copy(pack().join("rules.ini"), temp.0.join("rules.ini")).unwrap();
-            let manifest = temp.0.join("rules/rules.ini");
-            let text = fs::read_to_string(&manifest).unwrap();
-            fs::write(manifest, text + "\nprofile_storage=profiles/storage.ini\n").unwrap();
-            compile_directory(&temp.0)
-        })
-        .clone()
+    INPUTS.get_or_init(|| profile_inputs(&["storage"])).clone()
 }
 
 #[test]

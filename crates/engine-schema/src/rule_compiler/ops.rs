@@ -291,7 +291,12 @@ impl Parse for EffectOp {
             ("Eff_VictoryHouse", [actor]) => Self::VictoryHouse(ActorSelector::parse(actor, i)?),
             ("Eff_RecordOwner", [a]) => Self::RecordOwner(ActorSelector::parse(a, i)?),
             ("Eff_TransferOwner", [a, b]) => {
-                Self::TransferOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
+                let entity = ActorSelector::parse(a, i)?;
+                if let Some(tag) = b.strip_prefix("HouseTag=") {
+                    Self::TransferToTaggedHouse(entity.entity_subject()?, TagId::parse(tag, i)?)
+                } else {
+                    Self::TransferOwner(entity, ActorSelector::parse(b, i)?)
+                }
             }
             ("Eff_RestoreOwner", [a]) => Self::RestoreOwner(ActorSelector::parse(a, i)?),
             ("Eff_TransformEntity", [actor, template, options @ ..]) => {
