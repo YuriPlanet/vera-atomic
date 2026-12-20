@@ -39,6 +39,7 @@ pub(crate) enum TopologyOp {
     },
     Exit {
         entity: SlotHandle,
+        stay: bool,
     },
     Attach {
         entity: SlotHandle,
@@ -59,7 +60,7 @@ impl TopologyOp {
     pub(crate) fn entity(self) -> SlotHandle {
         match self {
             Self::Enter { entity, .. }
-            | Self::Exit { entity }
+            | Self::Exit { entity, .. }
             | Self::Attach { entity, .. }
             | Self::Detach { entity }
             | Self::Place { entity }
@@ -69,7 +70,7 @@ impl TopologyOp {
 }
 
 pub(crate) struct PreparedTopology {
-    op: TopologyOp,
+    pub(crate) op: TopologyOp,
     pose: Option<SpatialPose>,
     cells: Vec<CellCoord>,
     lease: Option<movement::CellLease>,

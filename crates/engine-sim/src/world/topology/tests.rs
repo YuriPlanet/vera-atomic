@@ -130,7 +130,13 @@ fn container_capacity_blocked_exit_and_generation_cleanup() {
         spawn(&mut sim, ids[2], x, y);
     }
     let before = sim.state_hash();
-    assert!(!apply(&mut sim, &[TopologyOp::Exit { entity: child }]));
+    assert!(!apply(
+        &mut sim,
+        &[TopologyOp::Exit {
+            entity: child,
+            stay: false
+        }]
+    ));
     assert_eq!(before, sim.state_hash());
     sim.despawn_entity::<false>(host);
     assert!(!sim.is_alive_slot(child));

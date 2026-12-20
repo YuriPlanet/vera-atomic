@@ -274,7 +274,10 @@ impl Parse for EffectOp {
             ("Eff_EnterContainer", [a, b]) => {
                 Self::EnterContainer(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }
-            ("Eff_ExitContainer", [a]) => Self::ExitContainer(ActorSelector::parse(a, i)?),
+            ("Eff_ExitContainer", [a]) => Self::ExitContainer(ActorSelector::parse(a, i)?, false),
+            ("Eff_ExitContainer", [a, mode]) if *mode == "Blocked=Stay" => {
+                Self::ExitContainer(ActorSelector::parse(a, i)?, true)
+            }
             ("Eff_AttachEntity", [a, b]) => {
                 Self::AttachEntity(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }

@@ -94,7 +94,7 @@ fn unsupported_named_leaf_names_the_operation_and_reference() {
     assert!(matches!(
         error.details[0].reason,
         RuntimeUnsupportedReason::Effect(RuntimeUnsupportedEffect::Operation {
-            operation: EffectOp::ExitContainer(ActorSelector::Self_),
+            operation: EffectOp::ExitContainer(ActorSelector::Self_, false),
             named: Some(_),
         })
     ));
@@ -174,7 +174,7 @@ fn cast_and_ejection_rejections_retain_the_named_effect() {
         .expect("unsupported scope in a named effect");
         assert!(
             matches!(error.details[0].reason, RuntimeUnsupportedReason::AbilityEffect(id, observed_site,
-            RuntimeUnsupportedEffect::Operation { operation: EffectOp::ExitContainer(ActorSelector::Global), named: Some(_) })
+            RuntimeUnsupportedEffect::Operation { operation: EffectOp::ExitContainer(ActorSelector::Global,false), named: Some(_) })
             if id == ability && observed_site == site)
         );
     }

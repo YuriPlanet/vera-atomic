@@ -313,7 +313,7 @@ fn topology_operations_have_explicit_encodings() {
     EventOp::EnterContainer.encode(&mut bytes);
     EventOp::ExitContainer.encode(&mut bytes);
     EffectOp::EnterContainer(ActorSelector::Self_, ActorSelector::Target).encode(&mut bytes);
-    EffectOp::ExitContainer(ActorSelector::Self_).encode(&mut bytes);
+    EffectOp::ExitContainer(ActorSelector::Self_, false).encode(&mut bytes);
     EffectOp::AttachEntity(ActorSelector::Child, ActorSelector::Source).encode(&mut bytes);
     EffectOp::DetachEntity(ActorSelector::Child).encode(&mut bytes);
     EffectOp::PlaceBlueprint(ActorSelector::Self_).encode(&mut bytes);

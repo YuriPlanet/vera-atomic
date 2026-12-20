@@ -431,7 +431,8 @@ pub enum EffectOp {
     ApplyStatus(ActorSelector, StatusId),
     RemoveStatus(ActorSelector, StatusId),
     EnterContainer(ActorSelector, ActorSelector),
-    ExitContainer(ActorSelector),
+    /// Actor and whether a blocked destination leaves this actor inside.
+    ExitContainer(ActorSelector, bool),
     AttachEntity(ActorSelector, ActorSelector),
     DetachEntity(ActorSelector),
     PlaceBlueprint(ActorSelector),

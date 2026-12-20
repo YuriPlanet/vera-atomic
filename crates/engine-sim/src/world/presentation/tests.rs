@@ -119,7 +119,10 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
     assert_eq!(plain.teleport_seq(ids[1]), None);
     assert!(
         observed
-            .prepare_topology(&[TopologyOp::Exit { entity: child }])
+            .prepare_topology(&[TopologyOp::Exit {
+                entity: child,
+                stay: false
+            }])
             .is_none()
     );
     assert_eq!(observed.teleport_seq(ids[1]), Some(0));
@@ -143,7 +146,13 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
             },
             2,
         ),
-        (TopologyOp::Exit { entity: child }, 3),
+        (
+            TopologyOp::Exit {
+                entity: child,
+                stay: false,
+            },
+            3,
+        ),
     ] {
         apply(&mut observed, op);
         apply(&mut plain, op);

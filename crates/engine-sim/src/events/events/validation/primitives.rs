@@ -229,7 +229,7 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::EnterContainer(entity, host) | Effect::AttachEntity(entity, host) => {
             context.has_map && bound_entity(entity) && bound_entity(host)
         }
-        Effect::ExitContainer(entity)
+        Effect::ExitContainer(entity, _)
         | Effect::DetachEntity(entity)
         | Effect::PlaceBlueprint(entity) => context.has_map && bound_entity(entity),
         Effect::MoveTo(actor, engine_schema::DestinationSelector::TargetCell) => {

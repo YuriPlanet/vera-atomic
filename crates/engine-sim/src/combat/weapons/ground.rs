@@ -104,7 +104,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         | Effect::ResetTimer(actor, ..)
         | Effect::CancelTimer(actor, ..)
         | Effect::AddTimerDuration(actor, ..)
-        | Effect::ExitContainer(actor)
+        | Effect::ExitContainer(actor, _)
         | Effect::DetachEntity(actor)
         | Effect::PlaceBlueprint(actor)
         | Effect::PlaceBlueprintAt(actor, ..)

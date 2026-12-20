@@ -31,8 +31,18 @@ Speed=32
 @PublicBinding=yes
 Locomotor=Boat
 Container.Capacity=3
+Vitality.MaxHP=100
+Events=Evacuate
 Tags=Combatant,TroopCarrier
-Abilities=ExitAll
+Abilities=ExitAll,Scuttle
+[Ability:Scuttle]
+TriggerMode=Active
+Effects=Eff_DealDamage(Self,100)
+[Event:Evacuate]
+Event=OnDeath
+Effect=Eff_VisitContents(Self,AttemptExit)
+[Effect:AttemptExit]
+Op=Eff_ExitContainer(Target,Blocked=Stay)
 [Entity:Passenger]
 @PublicBinding=yes
 Locomotor=Foot
@@ -416,4 +426,47 @@ fn watercraft_sails_under_bridge_while_deck_above_stays_separate() {
     }
     assert!(crossed, "boat should pass under the bridge span");
     assert!(deck_crossed, "deck unit should cross above the span");
+}
+
+#[test]
+fn destruction_only_releases_riders_with_distinct_legal_landings() {
+    for blocked in 0..=3 {
+        let mut h = setup();
+        let (boat, rider, rock) = (h.lander, h.passenger, h.rock);
+        let host = spawn(&mut h, boat, 0, 4, 3);
+        let riders = [1, 2, 3].map(|y| {
+            let passenger = spawn(&mut h, rider, 0, 1, y);
+            assert!(board(&mut h, 0, passenger, host));
+            passenger
+        });
+        for y in 2..2 + blocked {
+            spawn(&mut h, rock, 0, 3, y);
+        }
+        let ability = compile_ini("transport.ini", INI)
+            .unwrap()
+            .symbols
+            .ability("Scuttle")
+            .unwrap();
+        h.sim
+            .step(&[Command::RequestAbility {
+                house: HouseId(0),
+                caster: host,
+                ability,
+            }])
+            .unwrap();
+        assert!(!h.sim.is_alive(host));
+        let mut landed = Vec::new();
+        for id in riders {
+            if h.sim.is_alive(id) {
+                let cell = h.sim.position(id).unwrap().cell_floor();
+                assert_eq!(cell.x, 3);
+                assert!(!landed.contains(&cell));
+                landed.push(cell);
+            }
+        }
+        assert_eq!(landed.len(), (3 - blocked) as usize);
+        let fresh = spawn(&mut h, boat, 0, 4, 3);
+        assert_eq!(h.sim.container_templates(fresh).count(), 0);
+    }
+    assert!(compile_ini("bad.ini", &INI.replace("Blocked=Stay", "Blocked=Anywhere")).is_err());
 }

@@ -85,7 +85,17 @@ impl Sim {
                         crate::topology::TopologyOp::Enter { entity, host } => {
                             (Bucket::EnterContainer, entity, host)
                         }
-                        crate::topology::TopologyOp::Exit { entity } => {
+                        crate::topology::TopologyOp::Exit { entity, stay } => {
+                            // Preflight orders operations by unique entity. Blocked optional
+                            // exits reserve no cells and must not publish an exit event.
+                            if stay
+                                && prepared
+                                    .topology
+                                    .binary_search_by_key(&entity, |p| p.op.entity())
+                                    .is_err()
+                            {
+                                return None;
+                            }
                             (Bucket::ExitContainer, entity, self.topology_host(entity)?)
                         }
                         _ => return None,

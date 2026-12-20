@@ -105,7 +105,7 @@ fn ordinary(effect: Effect) -> Effect {
             locomotor,
         },
         Effect::EnterContainer(a, b) => Effect::EnterContainer(actor(a), actor(b)),
-        Effect::ExitContainer(a) => Effect::ExitContainer(actor(a)),
+        Effect::ExitContainer(a, stay) => Effect::ExitContainer(actor(a), stay),
         Effect::AttachEntity(a, b) => Effect::AttachEntity(actor(a), actor(b)),
         Effect::DetachEntity(a) => Effect::DetachEntity(actor(a)),
         Effect::PlaceBlueprint(a) => Effect::PlaceBlueprint(actor(a)),

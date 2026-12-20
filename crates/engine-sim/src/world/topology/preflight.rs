@@ -283,9 +283,14 @@ impl Sim {
                         | (TopologyOp::Detach { .. }, Some(Parent::Attachment(host))) => host,
                         _ => return Err(TopologyPreflightError::Invalid),
                     };
-                    let ExitPlacement { pose, cells, lease } = self
-                        .preflight_exit(entity, host, &mut reserved, &mut work)?
-                        .ok_or(TopologyPreflightError::Invalid)?;
+                    let Some(ExitPlacement { pose, cells, lease }) =
+                        self.preflight_exit(entity, host, &mut reserved, &mut work)?
+                    else {
+                        if matches!(op, TopologyOp::Exit { stay: true, .. }) {
+                            continue;
+                        }
+                        return Err(TopologyPreflightError::Invalid);
+                    };
                     (Some(pose), cells, lease)
                 }
                 TopologyOp::Place { .. } => {

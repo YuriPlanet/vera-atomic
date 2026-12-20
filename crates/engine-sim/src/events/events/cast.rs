@@ -153,7 +153,7 @@ fn cast_effect_problem_for(
                     effect,
                     Effect::DestroyEntity(_)
                         | Effect::EnterContainer(..)
-                        | Effect::ExitContainer(_)
+                        | Effect::ExitContainer(..)
                         | Effect::AttachEntity(..)
                         | Effect::DetachEntity(_)
                         | Effect::PlaceBlueprint(_)

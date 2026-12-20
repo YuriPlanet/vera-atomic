@@ -265,15 +265,27 @@ fn wide_container_exits_beyond_footprint_and_respects_other_occupancy() {
     let before = sim.state_hash();
     let mut remaining = 10;
     assert!(matches!(
-        sim.prepare_topology_bounded(&[TopologyOp::Exit { entity: first }], &mut remaining),
+        sim.prepare_topology_bounded(
+            &[TopologyOp::Exit {
+                entity: first,
+                stay: false
+            }],
+            &mut remaining
+        ),
         Err(TopologyPreflightError::Budget)
     ));
     assert_eq!(sim.state_hash(), before);
     assert!(apply(
         &mut sim,
         &[
-            TopologyOp::Exit { entity: first },
-            TopologyOp::Exit { entity: second }
+            TopologyOp::Exit {
+                entity: first,
+                stay: false
+            },
+            TopologyOp::Exit {
+                entity: second,
+                stay: false
+            }
         ]
     ));
     assert_eq!(sim.spatial_pose_slot(first).unwrap().position, pos(2, -1));
@@ -297,7 +309,13 @@ fn wide_container_at_map_edge_uses_an_in_bounds_perimeter_cell() {
             host
         }]
     ));
-    assert!(apply(&mut sim, &[TopologyOp::Exit { entity: child }]));
+    assert!(apply(
+        &mut sim,
+        &[TopologyOp::Exit {
+            entity: child,
+            stay: false
+        }]
+    ));
     assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(0, 2));
 }
 
@@ -313,7 +331,13 @@ fn single_cell_exit_keeps_original_neighbor_order() {
             host
         }]
     ));
-    assert!(apply(&mut sim, &[TopologyOp::Exit { entity: child }]));
+    assert!(apply(
+        &mut sim,
+        &[TopologyOp::Exit {
+            entity: child,
+            stay: false
+        }]
+    ));
     assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(0, -1));
 }
 
