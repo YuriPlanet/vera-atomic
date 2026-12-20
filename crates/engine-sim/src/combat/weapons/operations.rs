@@ -176,6 +176,18 @@ impl Sim {
                 row.0 == shooter.generation && row.1.binary_search(&ability.0).is_ok()
             })
     }
+    fn shot_origin(&self, shooter: SlotHandle) -> (SlotHandle, Option<u8>) {
+        if let Some((host, _)) = self.fire_port(shooter) {
+            let port = self
+                .container_children(host)
+                .binary_search_by_key(&shooter.slot, |child| child.slot)
+                .ok()
+                .and_then(|n| u8::try_from(n).ok());
+            (host, port)
+        } else {
+            (shooter, None)
+        }
+    }
     pub(crate) fn capture_weapon_commit(
         &self,
         operation: OperationHandle,
@@ -194,8 +206,10 @@ impl Sim {
                 self.capture_weapon_observation(shooter, record.ability, target, None)
             } else {
                 self.presentation.as_ref().and_then(|_| {
-                    let pose = self.spatial_pose_slot(shooter)?;
+                    let pose = self.weapon_pose(shooter)?;
+                    let (shooter, port) = self.shot_origin(shooter);
                     Some(PresentationEvent::WeaponFired {
+                        port,
                         source: self.registry.id(shooter)?,
                         source_template: self.template_slot(shooter)?,
                         ability: record.ability,
@@ -311,7 +325,8 @@ impl Sim {
         poses: Option<(SpatialPose, SpatialPose)>,
     ) -> Option<PresentationEvent> {
         self.presentation.as_ref()?;
-        let source_template = self.template_slot(source)?;
+        let (origin, port) = self.shot_origin(source);
+        let source_template = self.template_slot(origin)?;
         let target_id = match target {
             ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
                 Some(self.registry.id(entity)?)
@@ -321,7 +336,7 @@ impl Sim {
         let (source_pose, aim) = match poses {
             Some(poses) => poses,
             None => (
-                self.spatial_pose_slot(source)?,
+                self.weapon_pose(source)?,
                 match target {
                     ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
                         self.spatial_pose_slot(entity)?
@@ -331,7 +346,8 @@ impl Sim {
             ),
         };
         Some(PresentationEvent::WeaponFired {
-            source: self.registry.id(source)?,
+            port,
+            source: self.registry.id(origin)?,
             source_template,
             ability,
             source_pose,
@@ -392,14 +408,15 @@ impl Sim {
                 if record.burst_remaining == 1 && commit.rate > 0 {
                     let base = self.rules.abilities[record.ability.0 as usize]
                         .cooldown
-                        .unwrap_or(0) as u64;
+                        .frames() as u64;
                     scaled_cooldown(base, commit.rate)
                 } else {
                     None
                 }
             }
         };
-        let delay = cooldown.filter(|&delay| delay > 0);
+        let adjusted = self.commit_port(shooter, cooldown.unwrap_or(0));
+        let delay = (adjusted > 0).then_some(adjusted);
         if let Some(delay) = delay {
             self.set_ability_cooldown(shooter, ability, delay);
         }

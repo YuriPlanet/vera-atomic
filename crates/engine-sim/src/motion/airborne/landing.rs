@@ -13,27 +13,41 @@ pub(crate) struct Landing {
 }
 
 impl Sim {
+    /// Resolve the actual movement profile, not only the template used at spawn.
+    /// All spatial returns validate the same node before they request a lease.
+    pub(crate) fn landing_terrain(
+        &self,
+        entity: SlotHandle,
+        node: SurfaceNode,
+    ) -> Option<engine_map::TerrainCell> {
+        let map = self.map.as_deref()?;
+        let terrain = map.surface_cell(node)?;
+        if !self.surface_enabled(node)
+            || (map.has_outside_playable_cells() && !self.path_cell_playable(entity, node))
+        {
+            return None;
+        }
+        let profile = self
+            .effective_ground_locomotor(entity)
+            .ok()?
+            .map(|id| &self.rules.locomotors[id.0 as usize])
+            .filter(|def| movement::is_ground_mode(def.mode));
+        let allowed = if let Some(profile) = profile {
+            (profile.nav_clearance <= 1 || map.clearance(node) >= profile.nav_clearance)
+                && movement::terrain_allows(Some(profile), terrain)
+        } else {
+            self.template_terrain_node_allows(self.template_slot(entity)?, node, true)
+        };
+        allowed.then_some(terrain)
+    }
+
     pub(crate) fn landing_on_node(
         &self,
         entity: SlotHandle,
         node: SurfaceNode,
         ceiling: Option<SimFixed>,
     ) -> Option<Landing> {
-        let map = self.map.as_deref()?;
-        let profile = self
-            .effective_ground_locomotor(entity)
-            .ok()?
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .filter(|def| movement::is_ground_mode(def.mode));
-        let terrain = map.surface_cell(node)?;
-        if !self.surface_enabled(node)
-            || (map.has_outside_playable_cells() && !self.path_cell_playable(entity, node))
-            || profile
-                .is_some_and(|def| def.nav_clearance > 1 && map.clearance(node) < def.nav_clearance)
-            || !movement::terrain_allows(profile, terrain)
-        {
-            return None;
-        }
+        let terrain = self.landing_terrain(entity, node)?;
         let access = self.ground_access(entity);
         let nonexclusive = self.nonexclusive_entity(entity);
         let mut snapshot =
@@ -112,10 +126,33 @@ impl Sim {
         budget: &mut usize,
         landable_by: Option<SlotHandle>,
     ) -> Result<Option<SimFixed>, ()> {
+        Ok(self
+            .support_below(pose, budget, landable_by)?
+            .map(|(_, z)| z))
+    }
+
+    pub(crate) fn support_below(
+        &self,
+        pose: SpatialPose,
+        budget: &mut usize,
+        landable_by: Option<SlotHandle>,
+    ) -> Result<Option<(SurfaceNode, SimFixed)>, ()> {
         let Some(map) = self.map.as_deref() else {
             return Ok(None);
         };
-        let mut best = self.terrain_z(pose.position).filter(|&z| z <= pose.z);
+        let cell = pose.position.cell_floor();
+        let mut best = self
+            .terrain_z(pose.position)
+            .filter(|&z| z <= pose.z)
+            .map(|z| {
+                (
+                    SurfaceNode {
+                        surface: SurfaceId(0),
+                        cell,
+                    },
+                    z,
+                )
+            });
         for cell in map.additional_surface_cells_at(pose.position.cell_floor()) {
             *budget = budget.checked_sub(1).ok_or(())?;
             if !self.surface_enabled(cell.node) {
@@ -123,11 +160,11 @@ impl Sim {
             }
             let z = crate::world::entity_view::terrain_height(cell.terrain, pose.position);
             if z <= pose.z
-                && best.is_none_or(|old| z > old)
+                && best.is_none_or(|(_, old)| z > old)
                 && landable_by
                     .is_none_or(|entity| self.landing_on_node(entity, cell.node, Some(z)).is_some())
             {
-                best = Some(z);
+                best = Some((cell.node, z));
             }
         }
         Ok(best)

@@ -281,7 +281,14 @@ impl Sim {
             self.entities.health.insert(hit.target.slot, next);
             self.damage.remaining = old.saturating_sub(next);
             if old > next {
-                self.presentation_damage_applied(hit.target, hit.warhead, old, next, max_hp);
+                self.presentation_damage_applied(
+                    hit.source.is_none() && hit.caster_house.is_none(),
+                    hit.target,
+                    hit.warhead,
+                    old,
+                    next,
+                    max_hp,
+                );
             }
             self.damage_event::<TRACE>(hit, Phase::PostTake, frame_derived, fused, &mut chain);
             if old > next

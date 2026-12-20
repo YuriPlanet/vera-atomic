@@ -144,6 +144,7 @@ pub enum AudioKey {
     DamageApplied(u32),
     UnitProduced(u32),
     BlueprintPlaced(u32),
+    Transformed(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +183,12 @@ fn mapped_audio_triggers<'a>(
                 phase: engine_render_proto::fx::ChargePhase::Started,
                 ..
             } => (AudioKey::Charge(ability), source_pose.position),
-            CueKind::Charge { .. } | CueKind::EntityTransformed { .. } => continue,
+            CueKind::Charge { .. } => continue,
+            CueKind::EntityTransformed {
+                new_template,
+                new_pose,
+                ..
+            } => (AudioKey::Transformed(new_template), new_pose.position),
             CueKind::WeaponFired {
                 ability,
                 source_pose,

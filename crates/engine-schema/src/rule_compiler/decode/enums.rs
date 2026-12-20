@@ -40,6 +40,7 @@ impl Decode for ActorSelector {
             0 => Ok(Self::Self_),
             1 => Ok(Self::Target),
             14 => Ok(Self::TargetCell),
+            15 => Ok(Self::FootprintCenter),
             2 => Ok(Self::Actor),
             3 => Ok(Self::OwnerHouse),
             4 => Ok(Self::TargetGroup),
@@ -107,6 +108,30 @@ impl Decode for ConditionOp {
                 ActorSelector::decode(r)?.entity_subject()?,
                 Decode::decode(r)?,
             )),
+            19 => Ok(Self::OnLayer(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
+            23 => {
+                let actor = ActorSelector::decode(r)?.entity_subject()?;
+                let lands = super::super::LandTypeMask::decode(r)?;
+                if lands.0 == 0 {
+                    return Err("empty terrain selection");
+                }
+                Ok(Self::OnLand(actor, lands))
+            }
+            22 => Ok(Self::ContentTag(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            20 => Ok(Self::HasContents(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
+            21 => Ok(Self::CanEnterContainer(
+                ActorSelector::decode(r)?.entity_subject()?,
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             17 => Ok(Self::NavigationIdle(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),
@@ -170,6 +195,12 @@ impl Decode for EffectOp {
                 delta: Decode::decode(r)?,
             }),
             2 => Ok(Self::Ref(Decode::decode(r)?)),
+            79 => Ok(Self::VisitOwned(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            80 => Ok(Self::ExploreMap(Decode::decode(r)?)),
             74 => Ok(Self::VisitContents(Decode::decode(r)?, Decode::decode(r)?)),
             73 => Ok(Self::VisitLinks(
                 Decode::decode(r)?,
@@ -219,6 +250,7 @@ impl Decode for EffectOp {
             18 => Ok(Self::MoveTo(Decode::decode(r)?, Decode::decode(r)?)),
             48 => Ok(Self::Relocate(Decode::decode(r)?, Decode::decode(r)?)),
             21 => Ok(Self::SpawnEntity(Decode::decode(r)?)),
+            81 => Ok(Self::ReconcileSpan(Decode::decode(r)?)),
             63 => Ok(Self::PlaceEntity(Decode::decode(r)?)),
             64 => Ok(Self::ChooseWeighted(Decode::decode(r)?)),
             22 => Ok(Self::SignalAfter(
@@ -254,6 +286,12 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
             )),
+            76 => Ok(Self::AddField(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             29 => Ok(Self::ApplyTileEffect(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -268,7 +306,8 @@ impl Decode for EffectOp {
             42 => Ok(Self::RemoveStatus(Decode::decode(r)?, Decode::decode(r)?)),
             44 => Ok(Self::SetDamage(Decode::decode(r)?)),
             49 => Ok(Self::EnterContainer(Decode::decode(r)?, Decode::decode(r)?)),
-            50 => Ok(Self::ExitContainer(Decode::decode(r)?)),
+            50 => Ok(Self::ExitContainer(Decode::decode(r)?, false)),
+            77 => Ok(Self::ExitContainer(Decode::decode(r)?, true)),
             51 => Ok(Self::AttachEntity(Decode::decode(r)?, Decode::decode(r)?)),
             52 => Ok(Self::DetachEntity(Decode::decode(r)?)),
             53 => Ok(Self::PlaceBlueprint(Decode::decode(r)?)),
@@ -289,6 +328,10 @@ impl Decode for EffectOp {
                 Ok(Self::TransformEntity(actor, template, inherit, offset))
             }
             55 => Ok(Self::RecordOwner(Decode::decode(r)?)),
+            78 => Ok(Self::TransferToTaggedHouse(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
             56 => Ok(Self::TransferOwner(Decode::decode(r)?, Decode::decode(r)?)),
             57 => Ok(Self::RestoreOwner(Decode::decode(r)?)),
             75 => Ok(Self::SetLinkedSurface(
@@ -341,8 +384,21 @@ impl Decode for ValueOp {
             16 => Ok(Self::Floor),
             17 => Ok(Self::IfGte),
             18 => Ok(Self::Integer(Decode::decode(r)?)),
+            26 => Ok(Self::Draw(Decode::decode(r)?, Decode::decode(r)?)),
+            27 => Ok(Self::OwnedCount(Decode::decode(r)?)),
             20 => Ok(Self::HealAmount),
             21 => Ok(Self::Side(Decode::decode(r)?)),
+            23 => Ok(Self::FieldLevel(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
+            24 => Ok(Self::SiteLevel(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
+            25 => Ok(Self::HeightAboveSupport(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             22 => Ok(Self::Contributors(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),

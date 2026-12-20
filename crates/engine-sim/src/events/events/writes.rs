@@ -14,7 +14,7 @@ mod ownership_slots;
 mod placement;
 mod submission;
 mod transfer;
-use engine_schema::{ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
+use engine_schema::{CellFieldId, ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
 
 fn preferred_event(event: Event) -> (bool, Option<HouseId>, bool, Option<SlotHandle>) {
     (
@@ -34,7 +34,7 @@ enum Field {
     Damage(Option<WarheadId>, bool),
     Heal,
     TileEffect(TileEffectId, CellCoord),
-    Fog(bool, u32, CellCoord, u16, u32),
+    Fog(bool, bool, u32, CellCoord, u16, u32),
     PreventDeath,
     SetDamage,
     Destroy,
@@ -44,6 +44,7 @@ enum Field {
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    Deposit(CellFieldId, CellCoord),
     TileAdd(TileResourceId, CellCoord),
     TileSet(TileResourceId, CellCoord),
     Topology(u8, Option<SlotHandle>),
@@ -76,6 +77,7 @@ enum Write {
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    AddField(CellFieldId, CellCoord, u32, u16),
     TileAdd(TileResourceId, CellCoord, i128),
     TileSet(TileResourceId, CellCoord, i64),
     Topology(crate::topology::TopologyOp),
@@ -91,11 +93,15 @@ enum Write {
         bool,
         engine_schema::OccupiedSurfacePolicy,
     ),
-    PlaceEntity(engine_schema::CellPlacementId, Option<CellCoord>),
+    PlaceEntity(
+        engine_schema::CellPlacementId,
+        Option<(CellCoord, engine_schema::TemplateId)>,
+    ),
 }
 
 #[derive(Clone, Copy)]
 struct CounterWrite {
+    prior: Option<i64>,
     // Presentation only. Mixed writes cannot be attributed to one source.
     attributable: bool,
     amount: i128,
@@ -134,9 +140,14 @@ impl Write {
             Self::Damage(id, damage) => Field::Damage(id, damage < 0),
             Self::Heal(_) => Field::Heal,
             Self::TileEffect(id, cell) => Field::TileEffect(id, cell),
-            Self::Fog(op) => {
-                Field::Fog(op.reveal, op.house_mask, op.center, op.radius, op.duration)
-            }
+            Self::Fog(op) => Field::Fog(
+                op.full_map,
+                op.reveal,
+                op.house_mask,
+                op.center,
+                op.radius,
+                op.duration,
+            ),
             Self::PreventDeath => Field::PreventDeath,
             Self::SetDamage(_) => Field::SetDamage,
             Self::Destroy => Field::Destroy,
@@ -150,6 +161,7 @@ impl Write {
             Self::TileTransfer(id, cell, counter, factor, limit) => {
                 Field::TileTransfer(id, cell, counter, factor, limit)
             }
+            Self::AddField(id, cell, ..) => Field::Deposit(id, cell),
             Self::TileAdd(id, cell, _) => Field::TileAdd(id, cell),
             Self::TileSet(id, cell, _) => Field::TileSet(id, cell),
             Self::Topology(op) => match op {
@@ -170,7 +182,7 @@ impl Write {
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,
             Self::SurfaceSpan(id, _, _) => Field::SurfaceSpan(id),
-            Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell),
+            Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell.map(|(pos, _)| pos)),
         }
     }
 
@@ -208,6 +220,10 @@ impl Write {
                 }
             }
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
+            (Self::AddField(_, _, a, r), Self::AddField(_, _, b, s)) => {
+                *a = a.saturating_add(b);
+                *r = (*r).max(s);
+            }
             (Self::TileAdd(_, _, a), Self::TileAdd(_, _, b)) => *a = a.saturating_add(b),
             (
                 Self::TileEffect(..)
@@ -357,6 +373,7 @@ impl PendingWrite {
             op: Write::OperationDebit(
                 counter,
                 CounterWrite {
+                    prior: None,
                     attributable: false,
                     amount: -i128::from(amount),
                     set: None,

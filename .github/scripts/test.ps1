@@ -38,6 +38,7 @@ function Invoke-WorkspaceTests {
     Invoke-Native cargo @('build', '--locked', '-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-headless', '--bin', 'vera-yr')
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     $headless = Join-Path $targetDir ('debug/vera-headless' + $(if ($IsWindows) { '.exe' }))
+    & (Join-Path $PSScriptRoot 'test-profiles.ps1') -Headless $headless
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('vera-test-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temp | Out-Null
     try {

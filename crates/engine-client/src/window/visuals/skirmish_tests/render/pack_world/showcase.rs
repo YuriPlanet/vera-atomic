@@ -3,6 +3,7 @@
 
 //! Real-simulation captures of the six pure-INI units on the coastal skirmish map.
 use super::*;
+mod stages;
 use engine_render_proto::{
     Layer,
     fx::{Cue, CueKind, Point, Pose},
@@ -352,7 +353,7 @@ fn retail_pure_ini_units_individual_gifs() {
         }
     }
     assert!(dred_fired >= 1, "DRED never fired");
-    for i in 0..85u32 {
+    for i in 0..310u32 {
         w.host.step(&[]).unwrap();
         snap(&mut w);
         for c in &w.frame.transient_fx.cues {
@@ -364,8 +365,11 @@ fn retail_pure_ini_units_individual_gifs() {
         if w.host.sim().health(tank).unwrap().0 < hp0 {
             dred_hit = true;
         }
-        cam_pair(&mut w, dred, tank, 1.05, 0.);
-        w.draw("dred", &format!("{i:03}"));
+        cam_pair(&mut w, dred, tank, 0.83, -18.);
+        if std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some() || i.is_multiple_of(15) || dred_hit
+        {
+            w.draw("dred", &format!("{i:03}"));
+        }
         if dred_hit && dred_fired >= 2 && i > 15 {
             break;
         }
@@ -377,7 +381,7 @@ fn retail_pure_ini_units_individual_gifs() {
     assert!(dred_hit, "DRED missiles never hit");
     assert!(w.host.sim().health(tank).unwrap().0 < hp0);
 
-    // 5. V3: real Attack and arcing rocket from a land vehicle.
+    // 5. V3: real Attack and staged release from a land vehicle.
     clear_sim(&mut w);
     w.anchor = base_anchor;
     let v3 = beams::spawn(&mut w, "V3", PLAYER, [4, 6]);
@@ -399,20 +403,16 @@ fn retail_pure_ini_units_individual_gifs() {
     }
     assert!(v3_fired, "V3 never fired (waited 400 ticks)");
     let mut v3_hit = false;
-    for i in 0..70u32 {
+    for i in 0..310u32 {
         if i > 0 {
             w.host.step(&[]).unwrap();
             snap(&mut w);
         }
-        v3_hit |= w
-            .frame
-            .transient_fx
-            .cues
-            .iter()
-            .any(|c| matches!(c.kind, CueKind::ProjectileArrived { .. }))
-            || w.host.sim().health(v3_target).unwrap().0 < hp0;
+        v3_hit |= w.host.sim().health(v3_target).unwrap().0 < hp0;
         cam_pair(&mut w, v3, v3_target, 1.15, -2.);
-        w.draw("v3", &format!("{i:03}"));
+        if std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some() || i.is_multiple_of(15) || v3_hit {
+            w.draw("v3", &format!("{i:03}"));
+        }
         if v3_hit && i > 15 {
             break;
         }

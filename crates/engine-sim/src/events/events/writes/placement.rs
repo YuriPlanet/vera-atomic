@@ -6,6 +6,25 @@
 use super::*;
 use engine_schema::{CellPlacementDef, CellPlacementOrder};
 
+// Enumerate square perimeters from the innermost ring, without allocating a map scan.
+fn ring(origin: CellCoord, at: usize) -> Option<CellCoord> {
+    let radius = (at + 1).isqrt().div_ceil(2);
+    let edge = radius * 2;
+    let n = at + 1 - (edge - 1).pow(2);
+    let t = (n % edge) as i32;
+    let r = radius as i32;
+    let (dx, dy) = match n / edge {
+        0 => (t - r, -r),
+        1 => (r, t - r),
+        2 => (r - t, r),
+        _ => (-r, r - t),
+    };
+    Some(CellCoord {
+        x: origin.x.checked_add(dx)?,
+        y: origin.y.checked_add(dy)?,
+    })
+}
+
 fn available_births(
     storage: usize,
     registry: usize,
@@ -19,16 +38,18 @@ fn available_births(
         .saturating_sub(other_births)
 }
 
-fn profile_key(profile: &CellPlacementDef) -> (u32, u8, u16, u32, u32, u32, u64, u8) {
+fn profile_key(profile: &CellPlacementDef) -> impl Ord + use<> {
     (
         profile.template.0,
         profile.house,
+        profile.alternate.map(|v| (v.template.0, v.land_types.0)),
         profile.land_types.0,
         profile.count_tag.0,
         profile.max_existing,
         profile.max_candidates,
         profile.seed,
-        u8::from(profile.order == CellPlacementOrder::DeterministicRandom),
+        profile.seed_counter,
+        profile.order as u8,
     )
 }
 
@@ -147,32 +168,78 @@ impl Sim {
             if births.len() >= available {
                 return Err((w.rule, DiagnosticKind::EntityCapacity));
             }
-            let len = bounds.len();
-            let limit = len.min(profile.max_candidates as usize);
-            let entropy = conditions::event_entropy(self.frame, w.event, profile.seed);
-            let (start, step) = match profile.order {
-                CellPlacementOrder::RowMajor => (0, 1),
-                CellPlacementOrder::DeterministicRandom => {
-                    crate::cell_iteration::random_start_step(len, entropy, || Ok::<(), ()>(()))
-                        .expect("infallible placement traversal")
-                }
-            };
-            let mut selected = None;
-            let mut at = start;
-            for _ in 0..limit {
-                budget.spend_topology(1, w.rule)?;
-                let cell = CellCoord {
-                    x: (i64::from(bounds.min().x) + (at % bounds.width()) as i64) as i32,
-                    y: (i64::from(bounds.min().y) + (at / bounds.width()) as i64) as i32,
+            let near = if profile.order == CellPlacementOrder::NearSubject {
+                let SlotTarget::Entity(actor) = w.event.subject else {
+                    return Err((w.rule, DiagnosticKind::InvalidAbilityTarget));
                 };
-                at = ((at as u128 + step as u128) % len as u128) as usize;
-                let footprint_work = self.rules.templates()[profile.template.0 as usize]
+                Some(
+                    self.position_slot(actor)
+                        .ok_or((w.rule, DiagnosticKind::InvalidAbilityTarget))?
+                        .cell_floor(),
+                )
+            } else {
+                None
+            };
+            let len = if profile.span.is_some() {
+                1
+            } else if near.is_some() {
+                profile.max_candidates as usize
+            } else {
+                bounds.len()
+            };
+            let indices = crate::cell_iteration::candidates(
+                len,
+                profile.max_candidates as usize,
+                profile.order,
+                || {
+                    let stream = profile
+                        .seed_counter
+                        .and_then(|id| self.counter_slot(SlotTarget::Global, id))
+                        .unwrap_or(0);
+                    conditions::event_entropy(
+                        self.frame,
+                        w.event,
+                        profile.seed ^ (stream as u64).rotate_left(32),
+                    )
+                },
+                || Ok::<(), ()>(()),
+            )
+            .expect("infallible placement traversal");
+            let mut selected = None;
+            for at in indices {
+                budget.spend_topology(1, w.rule)?;
+                let cell = if profile.span.is_some() {
+                    w.event
+                        .target_cell
+                        .ok_or((w.rule, DiagnosticKind::InvalidAbilityTarget))?
+                } else if let Some(origin) = near {
+                    let Some(cell) = ring(origin, at) else {
+                        continue;
+                    };
+                    cell
+                } else {
+                    CellCoord {
+                        x: (i64::from(bounds.min().x) + (at % bounds.width()) as i64) as i32,
+                        y: (i64::from(bounds.min().y) + (at / bounds.width()) as i64) as i32,
+                    }
+                };
+                if map.is_playable(cell) != Some(true) {
+                    continue;
+                }
+                let template = profile
+                    .alternate
+                    .filter(|v| {
+                        map.cell(cell)
+                            .is_some_and(|t| v.land_types.contains_code(t.land_type))
+                    })
+                    .map_or(profile.template, |v| v.template);
+                let footprint_work = self.rules.templates()[template.0 as usize]
                     .footprint
                     .len()
                     .max(1);
                 let search_work = claims.len().checked_ilog2().unwrap_or(0) as usize + 1;
                 budget.spend_topology(footprint_work.saturating_mul(search_work + 1), w.rule)?;
-                let Some(cells) = self.template_cells(profile.template, cell) else {
+                let Some(cells) = self.template_cells(template, cell) else {
                     continue;
                 };
                 if cells.iter().any(|cell| {
@@ -184,7 +251,7 @@ impl Sim {
                             .iter()
                             .any(Option::is_some)
                         || !self.nonexclusive_cell_empty(*cell)
-                }) || !self.can_spawn_topology(profile.template, Position::at_cell_center(cell))
+                }) || !self.can_spawn_topology(template, Position::at_cell_center(cell))
                 {
                     continue;
                 }
@@ -195,17 +262,17 @@ impl Sim {
                     budget.spend_topology(claims.len().saturating_sub(index) + 1, w.rule)?;
                     claims.insert(index, cell);
                 }
-                selected = Some(cell);
+                selected = Some((cell, template));
                 break;
             }
             if let Some(cell) = selected {
                 budget.reserve(w.rule)?;
                 writes[i].op = Write::PlaceEntity(id, Some(cell));
-                births.push(profile.template);
+                births.push(cell.1);
             } else {
                 diagnostics.push((
                     w.rule,
-                    if limit == len {
+                    if profile.max_candidates as usize >= len {
                         DiagnosticKind::PlacementNoLegalCell
                     } else {
                         DiagnosticKind::PlacementSearchExhausted
@@ -221,6 +288,18 @@ impl Sim {
 mod tests {
     use super::available_births;
 
+    #[test]
+    fn local_order_covers_each_perimeter_once() {
+        let origin = engine_map::CellCoord { x: 0, y: 0 };
+        let mut seen = Vec::new();
+        for i in 0..288 {
+            let pos = super::ring(origin, i).unwrap();
+            assert_ne!(pos, origin);
+            assert!(!seen.contains(&pos));
+            assert!(pos.x.abs().max(pos.y.abs()) <= 8);
+            seen.push(pos);
+        }
+    }
     #[test]
     fn independent_retiring_slots_remain_reserved_for_transforms() {
         assert_eq!(available_births(1, 2, 1, 0, 0), 0);

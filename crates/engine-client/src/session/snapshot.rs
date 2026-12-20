@@ -99,6 +99,22 @@ impl SessionHost {
         });
         let mut resources = Vec::new();
         let mut aim_intents = Vec::new();
+        let mut fields = Vec::new();
+        self.sim.visit_field_levels(|cell, id, level, maximum| {
+            if fog
+                .as_ref()
+                .is_none_or(|f| f.get(cell.x, cell.y) == engine_render_proto::fog::FogCell::Visible)
+                && self.map().is_playable(cell) != Some(false)
+            {
+                fields.push(engine_render_proto::FieldCell {
+                    x: cell.x,
+                    y: cell.y,
+                    field: id.0,
+                    level,
+                    maximum,
+                });
+            }
+        });
         self.sim.visit_tile_resources(|view| {
             if fog.as_ref().is_some_and(|fog| {
                 fog.get(view.cell.x, view.cell.y) != engine_render_proto::fog::FogCell::Visible
@@ -243,6 +259,7 @@ impl SessionHost {
             radar_enabled: observer.is_none_or(|house| self.sim.radar_enabled(house)),
             entities,
             resources: resources.into(),
+            fields: fields.into(),
             aim_intents: aim_intents.into(),
             meters,
             meter_errors,
@@ -450,6 +467,7 @@ mod tests {
                 sequence: 0,
                 kind: CueKind::DamageApplied {
                     hit: engine_render_proto::fx::Hit {
+                        environmental: false,
                         warhead: None,
                         previous: 10,
                         current: 9,
@@ -476,6 +494,7 @@ mod tests {
                 sequence: 2,
                 kind: CueKind::DamageApplied {
                     hit: engine_render_proto::fx::Hit {
+                        environmental: false,
                         warhead: None,
                         previous: 10,
                         current: 9,

@@ -190,7 +190,7 @@ fn passive_source_must_keep_its_own_start_gate_and_never_cast_at_the_receiver() 
             "TriggerMode=Auto",
             "TriggerMode=Auto\nStartCondition=Enabled",
         )
-        + "[Counter:Available]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Condition:Enabled]\nOp=Cond_CounterGTE(Self,Available,1)\n";
+        + "[Counter:Available]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Condition:Enabled]\nOp=Cond_ValueGTE(Counter(Self,Available),1)\n";
     let (mut sim, ids) = setup_at(&rules, true, 6);
     let gate = |delta| Command::AddCounter {
         target: ScopeTarget::Entity(ids[2]),

@@ -10,6 +10,7 @@ use crate::{
 use engine_assets::ArchiveSource;
 use engine_render_proto::fog::FogCell;
 mod beams;
+mod fields;
 mod impacts;
 mod motion;
 mod mounts;

@@ -17,6 +17,9 @@ enum Role {
 fn role(name: &str, position: usize) -> Role {
     use Role::{DamageOption as D, Expression as E, Literal as L, Reference as R, ValueInput as V};
     match (name, position) {
+        ("Cond_OnLand", _) => L,
+        ("Cond_ContentTag", 0 | 1) => L,
+        ("Cond_ContentTag", 2) => R,
         ("OnCustomSignal" | "EntityCounter", 0) => R,
         (
             "Counter"
@@ -28,10 +31,7 @@ fn role(name: &str, position: usize) -> Role {
             | "Eff_ResetTimer"
             | "Eff_CancelTimer"
             | "Eff_AddTimerDuration"
-            | "Cond_HasTag"
-            | "Cond_CounterLT"
-            | "Cond_CounterGT"
-            | "Cond_CounterGTE",
+            | "Cond_HasTag",
             0,
         ) => L,
         (
@@ -44,10 +44,7 @@ fn role(name: &str, position: usize) -> Role {
             | "Eff_ResetTimer"
             | "Eff_CancelTimer"
             | "Eff_AddTimerDuration"
-            | "Cond_HasTag"
-            | "Cond_CounterLT"
-            | "Cond_CounterGT"
-            | "Cond_CounterGTE",
+            | "Cond_HasTag",
             1,
         ) => R,
         ("Eff_SearchArea" | "Eff_DealDamage", 0) => L,

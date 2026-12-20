@@ -19,7 +19,7 @@ Building,GAWEAP,基础可用,车辆训练与完工后放行，车型未齐,produ
 Building,GAWEAT,待开放,超武结算待 M10，满足基础条件只读预览,preview only
 Building,GAYARD,基础可用,盟军船厂，临岸落位并生产 DEST/LCRF,production declared
 Building,GTGCAN,基础可用,法国专属，最低距离与区域效果,production declared
-Building,NABNKR,待开放,步兵驻防待 M10，满足基础条件只读预览,preview only
+Building,NABNKR,基础可用,进驻与乘员开火,production declared
 Building,NACLON,待开放,克隆待 M10，满足基础条件只读预览,preview only
 Building,NADEPT,前置可用,基地车重造前置，车辆维修待接,production declared
 Building,NAFLAK,基础可用,基础防空与供电,production declared
@@ -28,13 +28,13 @@ Building,NAINDP,待开放,工业折扣待 M10，满足基础条件只读预览,p
 Building,NAIRON,待开放,超武结算待 M10，满足基础条件只读预览,preview only
 Building,NALASR,基础可用,地面防御,production declared
 Building,NAMISL,待开放,超武结算待 M10，满足基础条件只读预览,preview only
-Building,NANRCT,基础可用,发电，摧毁爆炸待接,production declared
+Building,NANRCT,基础可用,发电，战损核爆及地面残留,production declared
 Building,NAPOWR,基础可用,基础供电与受损出力,production declared
 Building,NAPSIS,基础可用,尤里可建，雷达和范围圈，意图探测待 M10,production declared
 Building,NARADR,基础可用,供电雷达,production declared
 Building,NAREFN,基础可用,附赠矿车、交矿,production declared
 Building,NASAM,基础可用,地面设施防空与供电,production declared
-Building,NATBNK,待开放,载具进驻待 M10，满足基础条件只读预览,preview only
+Building,NATBNK,基础可用,进驻与乘员开火,production declared
 Building,NATECH,前置可用,高级建筑前置，科技线未齐,production declared
 Building,NAWALL,基础可用,阻挡，连接与破坏另验,production declared
 Building,NAWEAP,基础可用,车辆训练与完工后放行，车型未齐,production declared
@@ -57,7 +57,7 @@ Infantry,BRUTE,基础可用,对人员和载具区分近战,production declared
 Infantry,CCOMAND,待开放,偷科技待 M10，满足基础条件只读预览,preview only
 Infantry,CIVAN,待开放,偷科技待 M10，满足基础条件只读预览,preview only
 Infantry,CLEG,待开放,时空抹除待 M10，满足基础条件只读预览,preview only
-Infantry,DESO,基础可用,伊拉克专属，区域部署待 M10,production declared
+Infantry,DESO,基础可用,伊拉克专属，光束与部署辐射场,production declared
 Infantry,DOG,基础可用,人员近战，侦测伪装待 M10,production declared
 Infantry,E1,基础可用,地面步兵，受击伏地，欢呼未接,production declared
 Infantry,E2,基础可用,地面步兵，受击伏地，欢呼未接,production declared
@@ -84,7 +84,7 @@ Infantry,YURIPR,待开放,心灵控制待 M10，满足基础条件只读预览,p
 Vehicle,AEGIS,基础可用,防空导弹巡洋舰，需盟军船厂与雷达设施,production declared
 Vehicle,AMCV,基础可用,展开、收起，重造要求维修厂,production declared
 Vehicle,APOC,基础可用,地空攻击，自愈待后续,production declared
-Vehicle,BFRT,基础可用,运输与基础攻击，乘员开火待 M10,production declared
+Vehicle,BFRT,基础可用,运输、基础攻击与乘员开火,production declared
 Vehicle,BSUB,待开放,高级海军待 M9，满足基础条件只读预览,preview only
 Vehicle,CAOS,待开放,混乱状态待 M10，满足基础条件只读预览,preview only
 Vehicle,CARRIER,待开放,高级海军待 M9，满足基础条件只读预览,preview only
@@ -92,10 +92,10 @@ Vehicle,CMIN,基础可用,混仓、交矿，泊位姿态待 M9,production declar
 Vehicle,DEST,基础可用,盟军驱逐舰，需盟军船厂,production declared
 Vehicle,DISK,基础可用,空中移动和攻击，吸能待 M10,production declared
 Vehicle,DLPH,待开放,高级海军待 M9，满足基础条件只读预览,preview only
-Vehicle,DRED,基础可用,无畏舰双发远程导弹，需苏军实验室,production declared
+Vehicle,DRED,基础可用,无畏舰双槽导弹可拦截并自动补充，需苏军实验室,production declared
 Vehicle,DRON,待开放,寄生待 M10，满足基础条件只读预览,preview only
-Vehicle,DTRUCK,基础可用,利比亚专属，单次死亡效果，持续污染待 M10,production declared
-Vehicle,FV,基础可用,基础武装，乘员换装未接,production declared
+Vehicle,DTRUCK,基础可用,利比亚专属，单次爆炸与地面残留,production declared
+Vehicle,FV,基础可用,单人舱四炮塔换装，心控及时空模式未开放,production declared
 Vehicle,HARV,基础可用,混仓、交矿，泊位姿态待 M9,production declared
 Vehicle,HTK,基础可用,对地与防空，运输未接,production declared
 Vehicle,HTNK,基础可用,主炮攻击与独立炮塔转向,production declared
@@ -106,7 +106,7 @@ Vehicle,MGTK,基础可用,常规攻击，伪装待 M10,production declared
 Vehicle,MIND,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
 Vehicle,MTNK,基础可用,主炮攻击与独立炮塔转向,production declared
 Vehicle,PCV,基础可用,展开与收车，需重工和回收站重造,production declared
-Vehicle,ROBO,基础可用,控制中心断电停机，水陆移动待 M9,production declared
+Vehicle,ROBO,基础可用,可跨岸，失电陆上停机水面损失,production declared
 Vehicle,SAPC,基础可用,苏联两栖运兵船，需苏军船厂,production declared
 Vehicle,SCHP,基础可用,空中移动与攻击，部署待 M10,production declared
 Vehicle,SHAD,基础可用,空运与基础攻击，空投待后续,production declared
@@ -118,7 +118,7 @@ Vehicle,SUB,待开放,高级海军待 M9，满足基础条件只读预览,previe
 Vehicle,TELE,待开放,磁力抬升待 M10，满足基础条件只读预览,preview only
 Vehicle,TNKD,基础可用,德国专属，反装甲载具,production declared
 Vehicle,TTNK,基础可用,苏俄专属，常规电弧攻击,production declared
-Vehicle,V3,基础可用,V3 火箭发射车，需苏军雷达,production declared
+Vehicle,V3,基础可用,V3 单槽可拦截火箭，需苏军雷达,production declared
 Vehicle,YHVR,基础可用,尤里两栖运兵船，载员 12，需 YAYARD,production declared
 Vehicle,YTNK,基础可用,地空攻击，持续加速待 M10,production declared
 Vehicle,ZEP,基础可用,空中移动与对地，紧急加速待 M10,production declared

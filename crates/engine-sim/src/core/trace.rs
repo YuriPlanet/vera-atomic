@@ -79,6 +79,14 @@ pub enum RuleTraceEvent {
         absorbed: i64,
     },
     DamageRollback,
+    /// One update per site, not one record per affected terrain cell.
+    FieldUpdate {
+        field: engine_schema::CellFieldId,
+        center: CellCoord,
+        radius: u16,
+        remaining: u32,
+        sample: u16,
+    },
     BucketRejected {
         rule: Option<EventId>,
         kind: DiagnosticKind,

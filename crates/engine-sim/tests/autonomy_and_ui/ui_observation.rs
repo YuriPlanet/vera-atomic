@@ -16,7 +16,7 @@ fn authored_bindings_and_button_conditions_are_bounded_and_read_only() {
 [Entity:Unit]\nTags=Factory\nCounters=Stock\nUiBindings=A,B,C\n\
 [UiSlot:Bar]\n[UiBinding:A]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
 [UiBinding:B]\nVisualSlot=Bar\n[UiBinding:C]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
-[UiButton:House]\nVisibleCondition=Cond_OwnerHasEntityWithTag(Factory)\nEnabledCondition=Cond_CounterGTE(OwnerHouse,Funds,10)\n\
+[UiButton:House]\nVisibleCondition=Cond_OwnerHasEntityWithTag(Factory)\nEnabledCondition=Cond_ValueGTE(Counter(OwnerHouse,Funds),10)\n\
 [UiButton:Self]\nVisibleCondition=Cond_HasTag(Self,Factory,true)\n";
     let compiled = compile_ini("ui-observation.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();

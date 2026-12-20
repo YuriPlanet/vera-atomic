@@ -12,10 +12,13 @@ use std::sync::Arc;
 
 mod area;
 mod armor;
+mod cargo;
 use armor::check_armor_depth;
+mod links;
 mod locomotor;
 mod route;
 
+mod field;
 type Key = (String, String);
 
 pub fn compile(
@@ -87,6 +90,7 @@ pub fn compile(
                     ));
                 }
                 tables.counters.push(CounterDef {
+                    reserve: links::reserve(&mut r),
                     scope,
                     min,
                     max,
@@ -126,24 +130,13 @@ pub fn compile(
                 {
                     r.report(field, "Vision.Radius must be between 0 and 64");
                 }
-                let container_capacity = r.optional::<u16>("Container.Capacity");
-                let container_size_limit = r.optional::<u16>("Container.SizeLimit");
-                let cargo_size = r.optional::<u16>("CargoSize").unwrap_or(1);
-                for (key, size) in [
-                    ("Container.Capacity", container_capacity),
-                    ("Container.SizeLimit", container_size_limit),
-                    ("CargoSize", Some(cargo_size)),
-                ] {
-                    if size.is_some_and(|n| !(1..=256).contains(&n))
-                        && let Some(field) = s.fields.get(key)
-                    {
-                        r.report(field, format!("{key} must be between 1 and 256"));
-                    }
-                }
-                if container_size_limit.is_some() && container_capacity.is_none() {
+                let (container_capacity, container_size_limit, cargo_size, fire_from_host) =
+                    cargo::parse(&mut r);
+                let by_size = r.optional::<bool>("Container.CountBySize");
+                if by_size.is_some() && container_capacity.is_none() {
                     r.report(
-                        &s.fields["Container.SizeLimit"],
-                        "Container.SizeLimit requires Container.Capacity",
+                        &s.fields["Container.CountBySize"],
+                        "Container.CountBySize requires Container.Capacity",
                     );
                 }
                 let footprint = r
@@ -234,6 +227,8 @@ pub fn compile(
                     visibility_detector_tag: r.optional("Visibility.DetectorTag"),
                     visibility_detector_area: r.optional("Visibility.DetectorArea"),
                     container_capacity,
+                    count_members: by_size == Some(false),
+                    fire_from_host,
                     cargo_size,
                     container_size_limit,
                     exit_surfaces,
@@ -357,7 +352,15 @@ pub fn compile(
                     burst,
                     burst_delay,
                     target_filter: r.optional("TargetFilter"),
-                    cooldown: r.optional("Cooldown"),
+                    cooldown: match (r.optional("Cooldown"), r.optional("CooldownKey")) {
+                        (Some(n), Some(key)) => Cooldown::Shared(n, key),
+                        (Some(n), None) => Cooldown::Local(n),
+                        (None, Some(_)) => {
+                            r.report(&s.fields["CooldownKey"], "CooldownKey requires Cooldown");
+                            Cooldown::None
+                        }
+                        (None, None) => Cooldown::None,
+                    },
                     effects: r.optional("Effects").unwrap_or_default(),
                     charge_time: r.optional("ChargeTime"),
                     payment: cost
@@ -557,6 +560,7 @@ pub fn compile(
             Kind::Armor => tables.armors.push(ArmorDef {
                 parent: r.optional("Parent"),
             }),
+            Kind::CellField => tables.cell_fields.push(field::compile(&mut r)),
             Kind::TileEffect => {
                 let duration = r.required::<i64>("Duration").unwrap_or(0);
                 let interval = r.required::<i64>("Interval").unwrap_or(0);
@@ -615,17 +619,7 @@ pub fn compile(
         }
         r.finish();
     }
-    for (link, section) in tables
-        .data_links
-        .iter()
-        .zip(ordered.iter().filter(|s| s.kind == "DataLink"))
-    {
-        if !link.valid_retention(&tables.queue_managers) {
-            let loc = &section.location;
-            errors.push(error(&loc.source, &loc.section, loc.line,
-                "ReuseDelay requires RetainQueue with entity scope, no service and no transfer to unrelated sources"));
-        }
-    }
+    links::validate(&tables, &ordered, &mut errors);
     for (ability, section) in tables
         .abilities
         .iter_mut()
@@ -755,6 +749,22 @@ pub fn compile(
             tables.events[event.0 as usize]
                 .templates
                 .push(TemplateId(template as u32));
+        }
+    }
+    for (field, section) in tables
+        .cell_fields
+        .iter()
+        .zip(ordered.iter().filter(|s| s.kind == "CellField"))
+    {
+        if !field.valid(&tables.events) {
+            let l = &section.location;
+            errors.push(error(
+                &l.source,
+                &l.section,
+                l.line,
+                "CellField needs positive limits and intervals, RadiusPadding in [0,1) \
+                 and a subscribed OnCustomSignal matching PulseSignal",
+            ));
         }
     }
     tables.weighted_choices = std::mem::take(&mut index.inline_weighted_choices);

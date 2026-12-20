@@ -458,7 +458,7 @@ fn blocked_and_timeout_notifications_precede_rearming_after_repeated_fuses() {
            [Locomotor:Fly]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=0.5\n\
            [Status:Fly]\nOverrideLocomotor=Fly\n\
            [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Fly)\n\
-           [Event:Timeout]\nEvent=OnMotionTimeout\nCondition=Cond_CounterGT(Self,Blocked,0)\nEffect=Eff_AddCounter(Self,Land,3)\n";
+           [Event:Timeout]\nEvent=OnMotionTimeout\nCondition=Cond_ValueGT(Counter(Self,Blocked),0)\nEffect=Eff_AddCounter(Self,Land,3)\n";
     let switch = engine_schema::compile_ini("deferred-blocked.ini", &ini)
         .unwrap()
         .symbols

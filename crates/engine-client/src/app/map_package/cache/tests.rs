@@ -128,10 +128,16 @@ fn retail_map_conversion_cache_three_pack_routes_and_standalone_scene() {
     let manifest = dir.join("skirmish.ini");
     fs::copy(pack.join("skirmish.ini"), &manifest).unwrap();
     let host = dir.join("rules");
-    fs::create_dir(&host).unwrap();
-    for entry in fs::read_dir(pack.join("rules")).unwrap() {
-        let f = entry.unwrap();
-        fs::copy(f.path(), host.join(f.file_name())).unwrap();
+    // Keep the host include graph intact, without copying the source preset library.
+    let source = pack.join("rules");
+    let hosts = RuleSources::read(&source.join("rules.ini")).unwrap();
+    for layer in hosts.layers() {
+        let name = Path::new(layer.name);
+        let relative = name.strip_prefix(&source).unwrap_or(name);
+        assert!(relative.is_relative());
+        let destination = host.join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(source.join(relative), destination).unwrap();
     }
     let src = RuleSources::read(&pack.join("yr-core/library.ini")).unwrap();
     let library = vrules::compile_preset_library(&src.layers().collect::<Vec<_>>()).unwrap();

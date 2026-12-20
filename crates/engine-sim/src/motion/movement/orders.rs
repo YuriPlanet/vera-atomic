@@ -19,10 +19,7 @@ impl Sim {
         };
         if house.0 as usize >= self.houses.len()
             || entities.is_empty()
-            || map
-                .bounds()
-                .and_then(|bounds| bounds.index(target.cell))
-                .is_none()
+            || map.surface_cell(target).is_none()
         {
             self.reject_move();
             return false;
@@ -198,7 +195,8 @@ impl Sim {
     }
 
     pub(super) fn movement_actor_valid(&self, house: HouseId, entity: SlotHandle) -> bool {
-        self.movement_actor_valid_on_surface(house, entity)
+        !self.in_transit(entity)
+            && self.movement_actor_valid_on_surface(house, entity)
             && self.entities.surfaces[entity.slot as usize] == 0
     }
 
@@ -214,7 +212,7 @@ impl Sim {
                 .get(entity.slot)
                 .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Body)
             || self.entities.owners[entity.slot as usize] != house
-            || !self.can_move_topology(entity)
+            || !(self.in_transit(entity) || self.can_move_topology(entity))
             || self
                 .movement
                 .anchors
@@ -355,6 +353,20 @@ impl Sim {
             forward_yield_used: false,
             near_yielded: Vec::new(),
         });
+        // A timed link already owns its exit anchor. Use the ordinary hashed
+        // queue while hidden, but never plan, engage or move before arrival.
+        if !self.in_transit(entity) {
+            self.activate_ground_orders(entity);
+        }
+    }
+
+    pub(super) fn activate_ground_orders(&mut self, entity: SlotHandle) {
+        let Some(unit) = self.movement.units.get_mut(entity.slot) else {
+            return;
+        };
+        if unit.orders.is_empty() {
+            return;
+        }
         let armed = self
             .weapons
             .template_has_weapon(self.entities.templates[entity.slot as usize]);

@@ -78,6 +78,19 @@ impl VectorBody {
 }
 
 impl Sim {
+    pub(crate) fn launch_queue(
+        &self,
+        template: TemplateId,
+    ) -> Option<engine_schema::QueueManagerId> {
+        self.rules.launch_queue(template)
+    }
+
+    /// Public hull state only. Never project hidden entities or the queue contents.
+    pub fn launch_exhausted(&self, id: EntityId, round: TemplateId) -> Option<bool> {
+        let source = self.registry.get(id)?;
+        Some(self.local_queue_free(source, self.launch_queue(round)?) == 0)
+    }
+
     /// The common birth path already dispatched this projectile's OnSpawn.
     pub(crate) fn mark_projectile_spawn_notified(&mut self, entity: SlotHandle) {
         self.entities
@@ -114,7 +127,7 @@ impl Sim {
         owner: HouseId,
         burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
-        self.spatial_pose_slot(source)
+        self.weapon_pose(source)
             .ok_or(StepError::InvalidProjectileSource)?;
         let target_pose = self
             .spatial_pose_slot(target)
@@ -161,7 +174,7 @@ impl Sim {
         burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
         let source_pose = self
-            .spatial_pose_slot(source)
+            .weapon_pose(source)
             .ok_or(StepError::InvalidProjectileSource)?;
         let mut target_position = target_pose.position;
         let def = self
@@ -179,16 +192,30 @@ impl Sim {
             .vector_motion
             .as_ref()
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
+        let hold = profile.launch.hold;
+        if let Some(queue) = self.launch_queue(template)
+            && self.local_queue_free(source, queue) == 0
+        {
+            return Err(StepError::InvalidProjectileSource);
+        }
         let scatter = profile.scatter;
         let launch = profile.launch_velocity;
         let homing = profile.tracking.enabled();
         let profile_id = def.locomotor.expect("validated ballistic locomotor");
         let time_scale = profile.arc_time_scale;
         let mut offset = profile.launch_offset;
-        if profile.mirror_burst && burst_index % 2 == 1 {
+        let mirrored = profile.launch.mirror && burst_index % 2 == 1;
+        if mirrored {
             offset.1 = -offset.1;
         }
         let facing = self.facing_slot(source).expect("validated source");
+        // Attached launch offsets rotate with the mount, even with an off-axis target.
+        let axis = self
+            .entities
+            .aim_axes
+            .get(source.slot)
+            .map(|a| a.facing)
+            .or_else(|| hold.map(|_| facing));
         let muzzle = |point| {
             projectile_origin(
                 source_pose,
@@ -196,7 +223,7 @@ impl Sim {
                 offset,
                 profile.launch_pivot,
                 facing,
-                self.entities.aim_axes.get(source.slot).map(|a| a.facing),
+                axis,
             )
         };
         let mut origin = muzzle(target_position);
@@ -272,7 +299,7 @@ impl Sim {
                 time_scale,
             );
         }
-        let motion = vector_motion::launch(
+        let mut motion = vector_motion::launch(
             origin,
             goal,
             params,
@@ -283,6 +310,18 @@ impl Sim {
             },
         )
         .kinematics();
+        if let Some(a) = params.ascent {
+            let heading = axis.map(vector_motion::facing_vector).unwrap_or_else(|| {
+                vector_motion::direction(
+                    origin,
+                    Vector3 {
+                        z: origin.z,
+                        ..goal
+                    },
+                )
+            });
+            motion.facing = vector_motion::incline(heading, a.rest);
+        }
         let mut body = VectorBody::new(
             profile_id,
             launch_pose,
@@ -295,25 +334,61 @@ impl Sim {
             source,
             caster_house: owner,
             origin_z: source_pose.z,
+            mirrored: mirrored && hold.is_some(),
             firepower,
         });
         self.entities.vector_bodies.insert(entity.slot, body);
-        if self.presentation.is_some() {
-            self.record_presentation(PresentationEvent::ProjectileLaunched {
-                projectile: self.registry.id(entity).expect("registered projectile"),
-                template,
-                source: self.registry.id(source).expect("validated source"),
-                source_pose,
-                source_facing: self.facing_slot(source).expect("validated source"),
-                target: target.and_then(|target| self.registry.id(target)),
-                pose: self
-                    .spatial_pose_slot(entity)
-                    .expect("registered projectile pose"),
-                aim,
-                aim_z,
-            });
+        if let Some((link, _)) = hold {
+            self.materialize_data_link(source, entity, link);
+        }
+        if hold.is_none() {
+            self.observe_launch(entity, body);
         }
         Ok(entity)
+    }
+
+    /// Report actual release, never the start of a cancellable hold.
+    fn observe_launch(&mut self, entity: SlotHandle, body: VectorBody) {
+        if self.presentation.is_none() {
+            return;
+        }
+        let Some(context) = body.launcher else {
+            return;
+        };
+        let Some(point) = body.point_guidance() else {
+            return;
+        };
+        let source = context.source;
+        let Some(source_pose) = self.weapon_pose(source) else {
+            return;
+        };
+        self.record_presentation(PresentationEvent::ProjectileLaunched {
+            projectile: self.registry.id(entity).expect("registered projectile"),
+            template: self.entities.templates[entity.slot as usize],
+            source: self.registry.id(source).expect("validated source"),
+            source_pose,
+            source_facing: self.facing_slot(source).expect("validated source"),
+            target: point.target.and_then(|target| self.registry.id(target)),
+            pose: self
+                .spatial_pose_slot(entity)
+                .expect("registered projectile pose"),
+            aim: point.aim,
+            aim_z: point.aim_z,
+        });
+    }
+
+    /// Orientation of a stationary, attached projectile. Free flight uses displacement.
+    pub fn held_direction(&self, id: EntityId) -> Option<[i64; 3]> {
+        let entity = self.registry.get(id)?;
+        let body = self.entities.vector_bodies.get(entity.slot)?;
+        body.launcher?;
+        let profile = self.rules.locomotors[body.profile.0 as usize]
+            .vector_motion
+            .as_ref()?;
+        profile.launch.ascent?;
+        let (_, delay) = profile.launch.hold?;
+        let f = body.motion.facing;
+        (!body.terminal && body.age <= u32::from(delay)).then_some([f.x, f.y, f.z])
     }
 
     pub(crate) fn impact_firepower(&self, entity: SlotHandle) -> Option<i64> {

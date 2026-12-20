@@ -13,18 +13,27 @@ pub(crate) fn actor_inputs_available(
     match condition {
         Condition::HasStatus(actor, _)
         | Condition::LinkedSurface(actor, _)
+        | Condition::ContentTag(actor, ..)
+        | Condition::HasContents(actor)
+        | Condition::OnLand(actor, _)
+        | Condition::OnLayer(actor, _)
         | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor)
         | Condition::HasTag { actor, .. }
         | Condition::TriggeredTimesGte(actor, ..) => available(actor),
-        Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => available(a) && available(b),
+        Condition::CanEnterContainer(a, b)
+        | Condition::SameAlliance(a, b)
+        | Condition::SameOwner(a, b) => available(a) && available(b),
         Condition::CompareValue { left, right, .. } => {
             let value = |input| match input {
                 ValueInput::Integer(_) => true,
                 ValueInput::Counter(actor, _) => available(actor),
                 ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|expr| {
                     expr.ops.iter().all(|op| match *op {
-                        ValueOp::Contributors(actor)
+                        ValueOp::HeightAboveSupport(actor)
+                        | ValueOp::FieldLevel(actor, _)
+                        | ValueOp::SiteLevel(actor, _)
+                        | ValueOp::Contributors(actor)
                         | ValueOp::Hp(actor)
                         | ValueOp::MaxHp(actor)
                         | ValueOp::Counter(actor, _) => available(actor),

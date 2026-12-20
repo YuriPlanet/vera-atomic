@@ -14,7 +14,7 @@ fn deferred_validations_keep_due_order_and_replay() {
 [Status:One]\nModifiers=MoveSpeed(0.5)\nDisableValidator=Yes\n\
 [Status:Two]\nModifiers=MoveSpeed(0.5)\nDisableValidator=Yes\n\
 [Status:Guard]\nDamageResponse=Response\n\
-[Condition:Yes]\nOp=Cond_CounterLT(Self,Off,1)\n\
+[Condition:Yes]\nOp=Cond_ValueLT(Counter(Self,Off),1)\n\
 [Event:Apply]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Guard),Eff_DealDamage(Self,10)\n\
 [Event:Response]\nEvent=OnPreTakeDamage\nOrder=0\nEffect=Eff_SetDamage(Sub(DamageContext.Final,Min(DamageContext.Final,Counter(Self,Shield)))),Eff_AddCounter(Self,Shield,Sub(0,Min(DamageContext.Final,Counter(Self,Shield))))\n";
     let compiled = compile_ini("status-budget.ini", ini).unwrap();

@@ -90,7 +90,11 @@ pub(super) fn problem(
             {
                 return Some(Field("Locomotor.Surfaces for ground movement"));
             }
-            Some(l) if ballistic && !projectile::valid_locomotor(l) => {
+            Some(l)
+                if ballistic
+                    && (!projectile::valid_locomotor(l)
+                        || !l.valid_launch_link(&rules.data_links)) =>
+            {
                 return Some(Field("Locomotor ballistic vector profile"));
             }
             Some(l)
@@ -143,6 +147,9 @@ pub(super) fn problem(
         let Some(def) = rules.abilities.get(ability.0 as usize) else {
             return Some(Ability(ability, "Abilities reference"));
         };
+        if def.cooldown.key(ability).0 as usize >= rules.abilities.len() {
+            return Some(Ability(ability, "CooldownKey reference"));
+        }
         if def.search_area.is_none() && !def.select_conditions.is_empty() {
             let first_input = def.cast_steps.iter().find_map(|id| {
                 rules

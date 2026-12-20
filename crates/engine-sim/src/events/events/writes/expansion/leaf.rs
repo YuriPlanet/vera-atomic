@@ -16,6 +16,14 @@ impl Sim {
         let bound_target = binding.target;
         use crate::topology::TopologyOp;
         let fog = match effect {
+            Effect::ExploreMap(actor) => Some((
+                engine_schema::CellSelector::Actor(actor),
+                0,
+                0,
+                None,
+                Some(actor),
+                false,
+            )),
             Effect::RevealArea {
                 center,
                 radius,
@@ -99,6 +107,7 @@ impl Sim {
                         radius,
                         duration,
                         reveal: relation.is_none(),
+                        full_map: matches!(effect, Effect::ExploreMap(_)),
                     }),
                     rule,
                     event,
@@ -136,6 +145,33 @@ impl Sim {
             writes.push(PendingWrite {
                 target,
                 op: Write::TileEffect(id, cell),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
+        if let Effect::AddField(selector, id, input, radius) = effect {
+            let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
+                return Ok(());
+            };
+            if self.map.as_ref().and_then(|m| m.cell(cell)).is_none() {
+                return Ok(());
+            }
+            let Some(level) = self
+                .eval_integer_in_area(event, input, binding.area_distance)
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|&v| v != 0)
+            else {
+                return self.invalid_ordered_value(rule);
+            };
+            budget.tile_placements = budget
+                .tile_placements
+                .checked_sub(self.fields.placement_cost(cell, id, radius).div_ceil(4))
+                .ok_or((rule, DiagnosticKind::TilePlacementLimit))?;
+            writes.push(PendingWrite {
+                target: SlotTarget::Global,
+                op: Write::AddField(id, cell, level.into(), radius),
                 rule,
                 event,
                 damage_origin: None,
@@ -195,9 +231,22 @@ impl Sim {
             });
             return Ok(());
         }
+        if let Effect::ReconcileSpan(id) = effect {
+            return self.reconcile_span(event, rule, id, writes, budget);
+        }
         if let Effect::PlaceEntity(id) = effect {
+            use engine_schema::PlacementHouse;
+            let Some(target @ SlotTarget::House(_)) =
+                (match self.rules.cell_placements[id.0 as usize].house {
+                    PlacementHouse::Fixed(n) => Some(SlotTarget::House(HouseId(u32::from(n)))),
+                    PlacementHouse::Owner => self.actor_target(event, ActorSelector::OwnerHouse),
+                    PlacementHouse::Caster => self.actor_target(event, ActorSelector::CasterHouse),
+                })
+            else {
+                return Err((rule, DiagnosticKind::InvalidAbilityTarget));
+            };
             writes.push(PendingWrite {
-                target: SlotTarget::Global,
+                target,
                 op: Write::PlaceEntity(id, None),
                 rule,
                 event,
@@ -303,6 +352,17 @@ impl Sim {
         let owner_or_transform = match effect {
             Effect::RecordOwner(actor) => Some((actor, Write::RecordOwner)),
             Effect::RestoreOwner(actor) => Some((actor, Write::RestoreOwner)),
+            Effect::TransferToTaggedHouse(actor, tag) => {
+                // Only direct house tags count. Do not infer a recipient from its units.
+                spend_effect_work(&mut budget.effects, self.houses.len(), rule)?;
+                let mut houses = (0..self.houses.len())
+                    .map(|i| HouseId(i as u32))
+                    .filter(|&id| self.has_tag_slot(SlotTarget::House(id), tag));
+                let Some(house) = houses.next().filter(|_| houses.next().is_none()) else {
+                    return Err((rule, DiagnosticKind::InvalidAbilityTarget));
+                };
+                Some((actor, Write::TransferOwner(house)))
+            }
             Effect::TransferOwner(actor, house) => {
                 let Some(SlotTarget::House(house)) = self.actor_target(event, house) else {
                     return Ok(());
@@ -343,14 +403,14 @@ impl Sim {
                     _ => return Ok(()),
                 }
             }
-            Effect::ExitContainer(actor)
+            Effect::ExitContainer(actor, _)
             | Effect::DetachEntity(actor)
             | Effect::PlaceBlueprint(actor) => {
                 let Some(SlotTarget::Entity(entity)) = self.actor_target(event, actor) else {
                     return Ok(());
                 };
                 Some(match effect {
-                    Effect::ExitContainer(_) => TopologyOp::Exit { entity },
+                    Effect::ExitContainer(_, stay) => TopologyOp::Exit { entity, stay },
                     Effect::DetachEntity(_) => TopologyOp::Detach { entity },
                     _ => TopologyOp::Place { entity },
                 })
@@ -495,6 +555,7 @@ impl Sim {
                     Write::Counter(
                         counter,
                         CounterWrite {
+                            prior: None,
                             attributable: true,
                             amount,
                             set: None,
@@ -512,6 +573,7 @@ impl Sim {
                     Write::Counter(
                         counter,
                         CounterWrite {
+                            prior: None,
                             attributable: false,
                             amount: 0,
                             set: Some(value),
@@ -524,6 +586,7 @@ impl Sim {
                 Write::Counter(
                     counter,
                     CounterWrite {
+                        prior: None,
                         attributable: false,
                         amount: 0,
                         set: Some(self.rules.counters()[counter.0 as usize].initial),

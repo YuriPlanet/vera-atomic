@@ -246,3 +246,6 @@ Effect=Eff_TransferCounterScaled(Self,Stock,OwnerHouse,Money,9223372036854775807
         Some(1)
     );
 }
+
+#[path = "reserve.rs"]
+mod reserve;

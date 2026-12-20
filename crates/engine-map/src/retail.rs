@@ -174,6 +174,8 @@ pub struct WallDamageStage(pub u8);
 pub enum OverlayEntityKind {
     Wall,
     Crate,
+    /// Explicit scenario pickup, independent of match-generated supplies.
+    AuthoredPickup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

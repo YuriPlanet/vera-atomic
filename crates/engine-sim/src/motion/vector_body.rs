@@ -80,7 +80,8 @@ impl From<engine_schema::GroundContactPolicy> for GroundContactPolicy {
     fn from(policy: engine_schema::GroundContactPolicy) -> Self {
         match policy {
             engine_schema::GroundContactPolicy::LandToGrid => Self::LandToGrid,
-            engine_schema::GroundContactPolicy::HoverClamp => Self::HoverClamp,
+            engine_schema::GroundContactPolicy::LandWhenIdle
+            | engine_schema::GroundContactPolicy::HoverClamp => Self::HoverClamp,
         }
     }
 }
@@ -91,6 +92,7 @@ pub(crate) struct LauncherContext {
     pub source: SlotHandle,
     pub caster_house: HouseId,
     pub origin_z: SimFixed,
+    pub mirrored: bool,
     pub firepower: i64,
 }
 

@@ -474,7 +474,12 @@ impl Sim {
                 ValueInput::Counter(a, _) => actor(a),
                 ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|expr| {
                     expr.ops.iter().all(|op| match *op {
-                        ValueOp::Contributors(a) | ValueOp::Hp(a) | ValueOp::MaxHp(a) => entity(a),
+                        ValueOp::HeightAboveSupport(a)
+                        | ValueOp::FieldLevel(a, _)
+                        | ValueOp::SiteLevel(a, _)
+                        | ValueOp::Contributors(a)
+                        | ValueOp::Hp(a)
+                        | ValueOp::MaxHp(a) => entity(a),
                         ValueOp::Side(a) | ValueOp::Counter(a, _) => actor(a),
                         ValueOp::Distance(a, b) => entity(a) && entity(b),
                         _ => true,
@@ -488,12 +493,18 @@ impl Sim {
             }
             Condition::HasTag { actor: a, .. } => actor(a),
             Condition::LinkedSurface(a, _)
+            | Condition::ContentTag(a, ..)
+            | Condition::HasContents(a)
+            | Condition::OnLand(a, _)
+            | Condition::OnLayer(a, _)
             | Condition::NavigationIdle(a)
             | Condition::EntityAlive(a) => entity(a),
             Condition::HasStatus(a, status) => {
                 entity(a) && rules.statuses.get(status.0 as usize).is_some()
             }
-            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => entity(a) && entity(b),
+            Condition::CanEnterContainer(a, b)
+            | Condition::SameAlliance(a, b)
+            | Condition::SameOwner(a, b) => entity(a) && entity(b),
             Condition::TriggeredTimesGte(a, _, n) => {
                 n >= 0 && (entity(a) || a == ActorSelector::Global)
             }

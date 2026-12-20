@@ -12,9 +12,12 @@ use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod entity;
+mod reserve;
+pub use reserve::*;
 mod policy;
 pub use policy::{
-    DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, ProductPlacement, Tracking, VectorTurn,
+    Ascent, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, LaunchPolicy, ProductPlacement,
+    Tracking, VectorTurn,
 };
 mod invariants;
 pub use entity::*;
@@ -27,6 +30,7 @@ ids!(
     ValueExprId,
     ArmorId,
     WarheadId,
+    CellFieldId,
     TileEffectId,
     EventId,
     StatusId,
@@ -66,14 +70,7 @@ pub enum ActorSelector {
     Global,
     PreviousOwner,
     NewOwner,
-}
-impl ActorSelector {
-    pub(crate) fn entity_subject(self) -> Result<Self, &'static str> {
-        match self {
-            Self::Source | Self::Self_ | Self::Target => Ok(self),
-            _ => Err("expected an entity selector (Self, Source or Target)"),
-        }
-    }
+    FootprintCenter,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
@@ -153,6 +150,8 @@ pub fn valid_compiled_locomotor_speed(speed: i64) -> bool {
 pub enum GroundContactPolicy {
     LandToGrid,
     HoverClamp,
+    /// Lease the supporting cell at rest and release it on a flight order.
+    LandWhenIdle,
 }
 /// Axes used to initialize a vector controller toward its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -188,7 +187,7 @@ pub struct VectorMotionDef {
     pub launch_pivot: i64,
     /// Positive values select cliff contact in terrain levels instead of touching the surface.
     pub terrain_step: u16,
-    pub mirror_burst: bool,
+    pub launch: LaunchPolicy,
     /// Q32.32 projectile birth offset in aim-relative forward, left and up axes.
     pub launch_offset: (i64, i64, i64),
     pub launch_velocity: (i64, i64, i64),
@@ -204,7 +203,7 @@ impl VectorMotionDef {
     pub fn valid_launch_offset(&self, mode: Option<LocomotorMode>) -> bool {
         const LIMIT: i64 = 64_i64 << 32;
         let (forward, left, up) = self.launch_offset;
-        (self.launch_offset == (0, 0, 0) && self.launch_pivot == 0 && !self.mirror_burst)
+        (self.launch_offset == (0, 0, 0) && self.launch_pivot == 0 && !self.launch.mirror)
             || (mode == Some(LocomotorMode::Ballistic)
                 && [forward, left, up, self.launch_pivot]
                     .into_iter()
@@ -306,6 +305,11 @@ pub enum ConditionOp {
     EntityAlive(ActorSelector),
     LinkedSurface(ActorSelector, bool),
     NavigationIdle(ActorSelector),
+    OnLayer(ActorSelector, AreaLayer),
+    OnLand(ActorSelector, LandTypeMask),
+    ContentTag(ActorSelector, u16, TagId),
+    HasContents(ActorSelector),
+    CanEnterContainer(ActorSelector, ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
     SameAlliance(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
@@ -374,6 +378,8 @@ pub enum EffectOp {
     Ref(EffectId),
     VisitLinks(ActorSelector, DataLinkId, EffectId),
     VisitContents(ActorSelector, EffectId),
+    VisitOwned(ActorSelector, TagId, EffectId),
+    ExploreMap(ActorSelector),
     SearchArea(ActorSelector, SearchAreaId, EffectId),
     SearchCells(CellSelector, CellQueryId, EffectId),
     SetCounter(ActorSelector, CounterId, ValueInput),
@@ -396,6 +402,7 @@ pub enum EffectOp {
         Option<WarheadId>,
         Option<ActorSelector>,
     ),
+    AddField(CellSelector, CellFieldId, ValueInput, u16),
     ApplyTileEffect(CellSelector, TileEffectId),
     AddTileResource(CellSelector, TileResourceId, i64),
     /// Atomically enable or disable an authored surface span.
@@ -407,6 +414,7 @@ pub enum EffectOp {
     Relocate(ActorSelector, DestinationSelector),
     SpawnEntity(TemplateId),
     PlaceEntity(CellPlacementId),
+    ReconcileSpan(CellPlacementId),
     ChooseWeighted(WeightedChoiceId),
     SignalAfter(ActorSelector, EventId, i64),
     SignalAfterIf(ActorSelector, EventId, i64, ConditionId),
@@ -418,7 +426,8 @@ pub enum EffectOp {
     ApplyStatus(ActorSelector, StatusId),
     RemoveStatus(ActorSelector, StatusId),
     EnterContainer(ActorSelector, ActorSelector),
-    ExitContainer(ActorSelector),
+    /// Actor and whether a blocked destination leaves this actor inside.
+    ExitContainer(ActorSelector, bool),
     AttachEntity(ActorSelector, ActorSelector),
     DetachEntity(ActorSelector),
     PlaceBlueprint(ActorSelector),
@@ -428,6 +437,7 @@ pub enum EffectOp {
     TransformEntity(ActorSelector, TemplateId, TransformInherit, (i32, i32)),
     RecordOwner(ActorSelector),
     TransferOwner(ActorSelector, ActorSelector),
+    TransferToTaggedHouse(ActorSelector, TagId),
     RestoreOwner(ActorSelector),
 }
 /// A numeric operand. Direct integers and counters retain their full signed range.
@@ -441,8 +451,13 @@ pub enum ValueInput {
 /// Flat postfix value expression. Fractional constants are signed Q32.32.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueOp {
+    Draw(u32, u64),
+    OwnedCount(TagId),
     Constant(i64),
     Contributors(ActorSelector),
+    FieldLevel(ActorSelector, CellFieldId),
+    SiteLevel(ActorSelector, CellFieldId),
+    HeightAboveSupport(ActorSelector),
     Hp(ActorSelector),
     MaxHp(ActorSelector),
     Counter(ActorSelector, CounterId),
@@ -525,7 +540,7 @@ pub struct AbilityDef {
     pub burst: u16,
     pub burst_delay: u32,
     pub target_filter: Option<FilterId>,
-    pub cooldown: Option<i64>,
+    pub cooldown: Cooldown,
     pub effects: Vec<EffectOp>,
     pub charge_time: Option<i64>,
     pub charge_modifier: ModifierKind,
@@ -547,7 +562,7 @@ impl Default for AbilityDef {
             burst: 1,
             burst_delay: 0,
             target_filter: None,
-            cooldown: None,
+            cooldown: Cooldown::None,
             effects: Vec::new(),
             charge_time: None,
             charge_modifier: ModifierKind::RechargeSpeed,
@@ -594,7 +609,7 @@ pub enum AutoSearchOrigin {
     Previous,
 }
 mod production;
-pub use production::{DataLinkDef, QueueManagerDef};
+pub use production::{Cooldown, DataLinkDef, QueueManagerDef};
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiButtonDef {
     pub sort_weight: Option<i64>,
@@ -716,13 +731,8 @@ pub struct WarheadDef {
     pub verses: Vec<(ArmorId, i64)>,
 }
 
-/// A generic timed effect applied to one map cell.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TileEffectDef {
-    pub duration: i64,
-    pub interval: i64,
-    pub signal: EventId,
-}
+mod fields;
+pub use fields::{CellFieldDef, TileEffectDef};
 /// Multipliers keyed by signed differences of discrete world height levels.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ElevationModelDef {
@@ -769,6 +779,7 @@ pub struct TypedTables {
     pub ui_slots: Vec<UiSlotDef>,
     pub armors: Vec<ArmorDef>,
     pub warheads: Vec<WarheadDef>,
+    pub cell_fields: Vec<CellFieldDef>,
     pub tile_effects: Vec<TileEffectDef>,
     pub value_exprs: Vec<ValueExprDef>,
     pub elevation_model: ElevationModelDef,
@@ -778,16 +789,5 @@ pub struct TypedTables {
     pub tile_resources: Vec<TileResourceDef>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AbilityPayment {
-    pub mode: CostMode,
-    pub cost: AbilityCost,
-}
-impl AbilityDef {
-    pub fn cost(&self) -> Option<AbilityCost> {
-        self.payment.map(|p| p.cost)
-    }
-    pub fn cost_mode(&self) -> Option<CostMode> {
-        self.payment.map(|p| p.mode)
-    }
-}
+mod payment;
+pub use payment::AbilityPayment;

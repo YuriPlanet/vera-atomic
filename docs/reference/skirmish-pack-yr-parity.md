@@ -103,7 +103,8 @@
 - **采集**。对照 `src/sim/miner/miner_system.rs` 的采集阶段，抵达目标矿格后每 19 逻辑帧采一份。路过矿格不采。地图每格初始最多 12 份。采完一格，半载车在曼哈顿距离 6 格内继续找矿，满载或找不到余矿便返厂。搜索从近到远，同格优先当前矿种。出生与交货后允许自动找宝石。普通矿每 660 帧尝试生长、2200 帧尝试扩散，候选率 6%，宝石关闭两项。
 - **泊位**。对照 `src/sim/miner/miner_dock.rs`、`src/sim/miner/refinery_dock.rs` 和 `src/app/input/context_order_retail_entry_tests.rs`。CMIN 离入口 50 格以内尝试占位传送，超距先驶近。HARV 地面驶回。选中有货的矿车，指向己方可接收矿厂会显示进入光标，可以提前交货。自动调度使用同一入口的占格与重试，未实现严格先到先服务。入口在矿厂锚点偏移 `(4,1)`，车头朝外，车身用 10 帧倒至 `(3,1)`，逻辑占格留在入口，卸货后向前驶出让出泊位。
 - **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。入口停稳并对正后，含倒车合计 29 帧。对正按 `TurnRate` 逐帧推进，转向耗时另计。占格保留在入口，倒车位移只影响画面。货物在结算时直接转为资金。
-- **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。没有模拟 200 份仓储或 Ares 经济模式。
+- **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。可选 [Storage](m10-2-acceptance.md) 按每厂 200 份累计，盟军最高 L3，苏军最高 L4。
+- **装甲驻防**。`NATBNK` 占 2×2，造价 400，限一车，伤害与攻击速度倍率 1.3，射程增加 2 格。入位期间禁射。详见[进驻演示和验证边界](m10-2-acceptance.md)。
 - **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比至第 1300 帧核对交货，第 1301、1302 帧额外核对兵营的断电与恢复。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
 
 低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
@@ -179,7 +180,7 @@
 - 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。生产图标优先使用零售 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（查看关系）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分三方 EVA 完成语音、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
 - 局内参考核对：`vera-mod-base/src/app/input/gadget_input.rs` → `src/app/input/dispatch/sidebar.rs` 中外交按钮请求外交界面；`src/sim/combat/projectile_delivery.rs` → `src/app/match_runtime/sim_tick.rs` 创建导弹线性拖尾；`src/sim/particles/spawn.rs` 按对象和受损状态维护烟雾；`src/app/match_runtime/eva_producers.rs` → `src/app/match_runtime/sound_dispatch.rs` 派发 EVA。只读核查零售规则和美术数据确认 `DRAGON` 拖尾色及步兵 Die2 帧，自动化覆盖双方画布配置、命中、表现配置与正版素材解码，不等同真人操作或音频设备播放验收。
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
-- 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站尚未接毁灭爆炸。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用基础武装。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
+- 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站战损产生瞬时爆炸与独立残留。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用[真实乘员与共享冷却](m10-1-acceptance.md#crew)。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
 - [M6-6c 实战绑定、夹具和验收范围](skirmish-pack-visual-audit.md#m66c)单列记录。[M6-6d 离屏核对](skirmish-pack-visual-audit.md#m66d)覆盖四组八向机枪、单图火光、双发偏移、碎片落地与死亡动画。[实战对象接线表](skirmish-pack-visual-audit.md#live-bindings)列出按弹头选取的瞄准点动画、`TIRE`、电厂专用爆炸、战机语音和矿厂储量档位的边界。三种工程师共享服务预设，招募和语音按国家区分；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
 - 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
 
@@ -210,7 +211,30 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 | --- | --- |
 | YAYARD、YHVR | 尤里建造厂、电厂和矿厂解锁船厂，造价 1000，工时 594。运输船容量 12，单体上限 6。三座船厂有独立的运转与交付图层。 |
 | AEGIS | `GAYARD,RADAR`，雷达组设施满足前置。Medusa 对空制导，普通弹体不承诺专用拦截。 |
-| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。完整飞弹生命周期未接。 |
+| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。[待发、脱离、补充、拦截](m10-1-acceptance.md#launch)已接。 |
 | IVAN | 苏军兵营加雷达解锁。实际目标挂载一次性状态，450 帧结算，标记不依赖目标注册名。拆弹与死亡爆炸未接。 |
 
 [参考调用链与验证范围](m9-plan.md#m9-5)记录表现近似和真人待验项。
+
+## 辐射光束、部署与核爆残留
+
+实战入口为 `rules/soviet/fields.ini`、`weapons.ini` 与 `yr-core/combat.ini` 的 YRResidue。改变场强、刷新条件、免疫或倍率只改规则包。受害者每次采样合计场强，友军同样受伤。环境脉冲不携带攻击者或击杀归属，不触发遇袭播报。直接爆炸仍走战斗链。
+
+| 对象 | 已接行为 | 参考与边界 |
+|---|---|---|
+| DESO | 普通和精英光束基础伤害 125 / 200，射程 6 / 8，间隔 50。部署时尝试施加 500/10，之后每 60 帧检查足下同心场剩余等级小于 166 才补发 | 变形保留生命比例及经验。普通与精英共用 RadBeamWarhead 和通用军衔修正。场免疫和直击过滤覆盖 DESO 两形态、CMIN、HARV、SMIN、ROBO |
+| DTRUCK | 自爆或提前死亡只结算一次，在本格施加 100/8 | 同一目标若跨过不同数量的 16 帧边界，累计环境伤害可以不同 |
+| NANRCT | 4×4 地基中心落场 500/10。战损 NUKE 爆炸按 600 × 0.5，半径 10，边缘约 2%，独立于场强 | 卖出不爆，不附带超武全局光效。单次搜索受配置的 256 个目标限制 |
+| NAMISL | 保持禁用预览 | 可用 TargetCell 指定落点，本轮未开放发射、全屏天色或战役核弹 |
+
+**核对依据**。YR 1.001 规则中的 Radiation、RadEruptionWeapon、RadEruptionWarhead、RadBeamWeapon/E、RadSite、Demobomb、NukePayload 和 NUKE。美术按 DesoSequence 和 NUKEDIE，声音按 DesolatorAttack 与 DesolatorDeploy。VERA `2b49b6823` 的相对路径如下。
+
+- `src/sim/radiation.rs`、`src/sim/world/techno_ai/mission_handlers.rs`、`src/sim/combat/combat_tests/radiation_tests.rs` 提供场源、重新施加与衰减参照。半径 10 的平地，中心为 500，偏移 (3,4) 为 261，偏移 (10,0) 为 23，角格 (10,10) 为 0。年龄 0、90、180、270、360、450 帧中心分别为 500、400、300、200、100、0。单次施加到 500 帧移除。持续部署在第 360 帧检查时余量 140，加 500 后为 640，格采样仍封顶 500。
+- `src/sim/combat/world_receiver.rs`、`src/sim/combat/receiver_call.rs`、`src/sim/movement/air_movement.rs`、`src/sim/combat/techno_death.rs` 和 `src/sim/movement/ground_pose.rs` 用于核对采样相位、相对高度、免疫及爆心。每 16 帧采样，离承托面达到 208 leptons 时排除。
+- `src/sim/combat/radiation_beam.rs`、`src/render/radiation_beam.rs`、`src/app/presentation/radiation_beams.rs` 与 `src/sim/world/infantry_death.rs` 用于核对 15 帧绿束、40 leptons 振幅和融化死亡。NUKEDIE.SHP 画布 60×60，共 60 帧。
+
+**L3 边界**。按整数帧与定点数实现，保留原版可观察的补发门槛和脉冲相位。未模拟历史浮点截断、雪地颜色溢出和删除后残值。通用伤害管线仍按定点数截断，例如 100 经 10% 倍率可能为 9。显色使用现有场景光照，颜色和强度可调。
+
+**验证入口**。仿真 `tests/status_and_events/cell_fields.rs` 覆盖场值、叠加、清理、预算与 20,000 实体补发。客户端 `tests/yr_core_equivalence/fields.rs` 用三种输入逐帧比较 1,003 帧。另以明文规则记录 510 帧，文件读回后用运行包逐帧复验，包含解除部署与消退。开关规则追踪的 502 帧哈希一致。用《The Alamo》实战包离屏实测普通攻击和部署，同帧撤掉已授权的场数据时绿色消失，恢复后整帧像素一致。以上不代替真人手测。CnCNet 待验部署切换、友军避让、光束与融化动画、两类爆心和迷雾边界。
+
+**本地专项测量**。Release 模式下 `over_dispatch_budget_retries_and_skips_reused_generations` 在 142×141 平地布置 4 个半径 51 的场源和 19,996 个目标。第 16 帧包含首批事件分发的整步墙钟耗时三次分别为 3.569、3.287、3.184 ms，中位数 3.287 ms。预算不足的派发在后续帧处理。替换一个排队目标后，到第 31 帧其余 19,995 个目标各收到一次脉冲，新代际没有承接旧脉冲。这是本机单场景测试，不代表全量混战 P95 或双平台规模验收。

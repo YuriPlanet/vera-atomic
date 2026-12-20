@@ -313,7 +313,7 @@ fn topology_operations_have_explicit_encodings() {
     EventOp::EnterContainer.encode(&mut bytes);
     EventOp::ExitContainer.encode(&mut bytes);
     EffectOp::EnterContainer(ActorSelector::Self_, ActorSelector::Target).encode(&mut bytes);
-    EffectOp::ExitContainer(ActorSelector::Self_).encode(&mut bytes);
+    EffectOp::ExitContainer(ActorSelector::Self_, false).encode(&mut bytes);
     EffectOp::AttachEntity(ActorSelector::Child, ActorSelector::Source).encode(&mut bytes);
     EffectOp::DetachEntity(ActorSelector::Child).encode(&mut bytes);
     EffectOp::PlaceBlueprint(ActorSelector::Self_).encode(&mut bytes);
@@ -338,6 +338,12 @@ fn topology_operations_have_explicit_encodings() {
     EntityDef {
         vision_radius: 64,
         container_capacity: Some(256),
+        count_members: true,
+        fire_from_host: Some(crate::FirePorts {
+            range_bonus: 2,
+            alternate: true,
+            blocked_by: None,
+        }),
         cargo_size: 3,
         container_size_limit: Some(6),
         exit_surfaces: Some(SurfaceMask(2)),
@@ -350,7 +356,7 @@ fn topology_operations_have_explicit_encodings() {
     }
     .encode(&mut bytes);
     let mut expected = vec![0; 29]; // Includes occupancy and the absent route cycle.
-    expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
+    expected.extend_from_slice(&[1, 0, 0xc1, 2, 1, 0, 1]); // capacity 256, ports, count, range, rotation, offset
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&3i64.to_le_bytes());
@@ -452,4 +458,23 @@ fn pathfinding_policies_have_explicit_scoped_codes() {
         value.encode(&mut bytes);
     }
     assert_eq!(bytes, [0, 1, 0, 1, 0, 1, 2]);
+}
+
+#[test]
+fn scalar_field_payload_is_checked_on_both_paths() {
+    let c=crate::compile_ini("test","[CellField:F]\nPulseInterval=1\nMaxLevel=2\nLifetimePerLevel=3\nDecayInterval=4\nPulseSignal=P\n[Event:P]\nEvent=OnCustomSignal(P)\nGlobal=yes\nEffect=Eff_AddField(Self,F,1,2)\n").unwrap();
+    let mut bytes = c.rules.to_bytes();
+    let decode = super::super::decode::decode_tables;
+    let got = decode(&bytes).unwrap();
+    assert_eq!(got.cell_fields, c.rules.cell_fields);
+    let marker = bytes.windows(7).position(|x| x == b"FIELDS\0").unwrap();
+    assert!(decode(&bytes[..marker]).is_err());
+    let base = marker + 7 + 4;
+    for offset in [0, 2, 4, 6] {
+        let mut invalid = bytes.clone();
+        invalid[base + offset..base + offset + 2].fill(0);
+        assert!(decode(&invalid).is_err());
+    }
+    bytes[base + 8..base + 12].fill(255);
+    assert!(decode(&bytes).is_err());
 }

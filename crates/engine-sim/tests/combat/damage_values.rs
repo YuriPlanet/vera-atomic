@@ -327,7 +327,7 @@ Effect=Eff_SetDamage(0),Eff_AddCounter(Self,Inner,Sub(0,DamageContext.Final))
 [Event:Observe]
 Event=OnPreArmorDamage
 Order=0
-Condition=Cond_CounterLT(Self,Outer,1)
+Condition=Cond_ValueLT(Counter(Self,Outer),1)
 Effect=Eff_SetCounter(Self,Observed,DamageContext.Final)
 "
         );

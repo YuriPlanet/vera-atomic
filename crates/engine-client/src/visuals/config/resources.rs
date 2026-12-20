@@ -169,6 +169,8 @@ pub(super) fn compile(
         alpha: None,
         fallback_flash: false,
         fire_pivot: 0,
+        seat: None,
+        fire_ports: Vec::new(),
         fire_flh: BTreeMap::new(),
         assist_fire: BTreeSet::new(),
         charge_action: None,

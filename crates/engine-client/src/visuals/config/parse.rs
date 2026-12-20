@@ -183,6 +183,8 @@ impl VisualConfig {
             death_effects: Default::default(),
             rally: None,
             insignia: Default::default(),
+            fields: vec![None; rules.cell_fields.len()],
+            static_beams: vec![None; rules.templates().len()],
             beam_styles,
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
@@ -357,6 +359,20 @@ impl VisualConfig {
                 result
                     .smudge_catalog
                     .insert(key, start..result.smudge_art.len());
+            } else if let Some(name) = section.strip_prefix("FieldVisual:") {
+                let slot = symbols
+                    .iter()
+                    .find(|s| s.kind == RuleKind::CellField && s.name == name)
+                    .and_then(|s| result.fields.get_mut(s.id as usize))
+                    .filter(|entry| entry.is_none())
+                    .ok_or_else(|| {
+                        error(source, section, line, "unknown or duplicate cell field")
+                    })?;
+                *slot = Some(super::FieldStyle {
+                    color: effects::color(fields, source, section, "Color", [255; 3])?,
+                    tint: effects::bounded(fields, source, section, "Tint", 0, 0..=100)?,
+                    light: effects::bounded(fields, source, section, "Light", 0, 0..=100)?,
+                });
             } else if let Some(name) = section.strip_prefix("ResourceVisual:") {
                 let id = symbols
                     .iter()
@@ -398,6 +414,29 @@ impl VisualConfig {
                     .ok_or_else(|| error(source, section, line, "unknown Illumination template"))?;
                 result.illumination[template.0 as usize] =
                     Some(super::illumination::compile(fields, source, section, line)?);
+            } else if let Some(name) = section.strip_prefix("StaticBeam:") {
+                let template = symbols
+                    .template(name)
+                    .ok_or_else(|| error(source, section, line, "unknown StaticBeam template"))?;
+                let key = required(fields, source, section, line, "Style")?.to_ascii_lowercase();
+                let style = *result
+                    .beam_styles
+                    .get(&key)
+                    .ok_or_else(|| error(source, section, line, "unknown StaticBeam style"))?;
+                let ends = [
+                    super::emitter::vector(fields, source, section, "From", [0; 3])?,
+                    super::emitter::vector(fields, source, section, "To", [0; 3])?,
+                ];
+                if ends[0] == ends[1] || style.house_color || style.follow {
+                    return Err(error(
+                        source,
+                        section,
+                        line,
+                        "StaticBeam requires distinct endpoints and a fixed style",
+                    ));
+                }
+                result.static_beams[template.0 as usize] =
+                    Some(super::beam::StaticBeam { ends, style });
             } else if let Some(name) = section.strip_prefix("VisualEffects:") {
                 let template = symbols.template(name).ok_or_else(|| {
                     error(source, section, line, "unknown VisualEffects template")

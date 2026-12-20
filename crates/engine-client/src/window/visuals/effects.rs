@@ -270,6 +270,9 @@ pub fn append_effects_interpolated(
     } else {
         1.0
     };
+    for &([from, to], style, seed) in &visuals.static_beams {
+        super::beam::draw_in_view(geometry, camera, (from, to), style, seed, frame, 1.);
+    }
     for (&cell, smudge) in &visuals.smudges.cells {
         if smudge.image.is_none() {
             draw_smudge(geometry, camera, terrain, cell, smudge, frame);
@@ -499,6 +502,7 @@ mod light_tests {
             sequence: 1,
             kind: CueKind::DamageApplied {
                 hit: engine_render_proto::fx::Hit {
+                    environmental: false,
                     warhead: None,
                     previous: 10,
                     current: 9,

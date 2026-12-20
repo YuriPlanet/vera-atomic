@@ -124,7 +124,8 @@ pub(super) fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
                 }
             }
             Work::Effect(
-                Effect::VisitContents(_, id)
+                Effect::VisitOwned(_, _, id)
+                | Effect::VisitContents(_, id)
                 | Effect::VisitLinks(_, _, id)
                 | Effect::SearchArea(_, _, id)
                 | Effect::SearchCells(_, _, id)
@@ -170,7 +171,10 @@ pub(super) fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
         .ops
         .iter()
         .all(|op| match *op {
-            ValueOp::Contributors(actor)
+            ValueOp::HeightAboveSupport(actor)
+            | ValueOp::FieldLevel(actor, _)
+            | ValueOp::SiteLevel(actor, _)
+            | ValueOp::Contributors(actor)
             | ValueOp::Hp(actor)
             | ValueOp::MaxHp(actor)
             | ValueOp::Counter(actor, _) => available(actor),

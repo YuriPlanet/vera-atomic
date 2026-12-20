@@ -6,12 +6,19 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
+    if t.invalid_reserve().is_some() {
+        return Err("invalid counter reserve");
+    }
+    if t.cell_fields.iter().any(|f| !f.valid(&t.events)) {
+        return Err("invalid cell field");
+    }
     for locomotive in &t.locomotors {
         let vector_mode = matches!(
             locomotive.mode,
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
-        if locomotive.mode.is_none()
+        if !locomotive.valid_launch_link(&t.data_links)
+            || locomotive.mode.is_none()
             || (locomotive.mode == Some(LocomotorMode::Teleport)
                 && (locomotive.speed != Some(1_i64 << 32) || locomotive.turn_rate != 32768))
             || !locomotive.valid_ground_policy()
@@ -147,7 +154,14 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity
                 .container_capacity
                 .is_some_and(|n| !(1..=256).contains(&n))
+            || entity.count_members && entity.container_capacity.is_none()
             || !(1..=256).contains(&entity.cargo_size)
+            || entity.fire_from_host.is_some_and(|x| {
+                x.range_bonus > 64
+                    || entity.container_capacity.is_none()
+                    || x.blocked_by
+                        .is_some_and(|id| id.0 as usize >= t.statuses.len())
+            })
             || entity
                 .container_size_limit
                 .is_some_and(|n| entity.container_capacity.is_none() || !(1..=256).contains(&n))
@@ -268,7 +282,25 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for p in &t.cell_placements {
-        if p.house >= 32
+        if p.span.is_some_and(|_| {
+            p.house != crate::PlacementHouse::Owner
+                || p.alternate.is_some()
+                || p.seed != 0
+                || p.seed_counter.is_some()
+                || p.order != crate::CellPlacementOrder::RowMajor
+                || !(2..=64).contains(&p.max_candidates)
+                || p.max_existing == 0
+        }) || p
+            .seed_counter
+            .is_some_and(|id| t.counters[id.0 as usize].scope != crate::Scope::Global)
+            || p.alternate.is_some_and(|v| {
+                v.land_types.0 == 0
+                    || v.land_types.0 & !p.land_types.0 != 0
+                    || v.land_types == p.land_types
+                    || !t.entities[v.template.0 as usize]
+                        .tags
+                        .contains(&p.count_tag)
+            })
             || p.land_types.0 == 0
             || p.max_existing > 20_000
             || !(1..=65_536).contains(&p.max_candidates)
@@ -280,7 +312,8 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for query in &t.cell_queries {
-        if !query.valid_site()
+        if query.order == crate::CellPlacementOrder::NearSubject
+            || !query.valid_site()
             || query
                 .site
                 .is_some_and(|site| site.template.0 as usize >= t.entities.len())

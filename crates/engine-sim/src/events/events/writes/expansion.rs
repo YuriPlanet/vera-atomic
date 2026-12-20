@@ -4,6 +4,7 @@
 use super::*;
 
 mod leaf;
+mod span;
 mod weighted;
 
 #[derive(Clone, Copy)]
@@ -83,7 +84,8 @@ impl Sim {
         let has_area = writes.leaves.iter().any(|(_, op, _)| {
             matches!(
                 op,
-                Effect::VisitContents(..)
+                Effect::VisitOwned(..)
+                    | Effect::VisitContents(..)
                     | Effect::VisitLinks(..)
                     | Effect::SearchArea(..)
                     | Effect::SearchCells(..)
@@ -100,6 +102,7 @@ impl Sim {
                             ActorSelector::Target => 2,
                             ActorSelector::Child => 3,
                             ActorSelector::TargetCell => 4,
+                            ActorSelector::FootprintCenter => 5,
                             _ => unreachable!("invalid area selector rejected at initialization"),
                         };
                         (0, actor, area.0, child.0, event.caster_house, event.source)
@@ -119,6 +122,14 @@ impl Sim {
                         2,
                         actor as u8,
                         id.0,
+                        child.0,
+                        event.caster_house,
+                        event.source,
+                    ),
+                    Effect::VisitOwned(actor, tag, child) => (
+                        4,
+                        actor as u8,
+                        tag.0,
                         child.0,
                         event.caster_house,
                         event.source,
@@ -148,7 +159,8 @@ impl Sim {
                             let selected = self.choose_weighted(event, id, rule, budget)?;
                             stack.push((event, Effect::Ref(selected), depth + 1, rebound));
                         }
-                        Effect::VisitLinks(actor, _, child)
+                        Effect::VisitOwned(actor, _, child)
+                        | Effect::VisitLinks(actor, _, child)
                         | Effect::VisitContents(actor, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
@@ -160,7 +172,21 @@ impl Sim {
                             let Some(center) = self.position_slot(parent) else {
                                 continue;
                             };
-                            let targets = if let Effect::VisitLinks(_, id, _) = effect {
+                            let targets = if let Effect::VisitOwned(_, tag, _) = effect {
+                                let Some(owner) = self.owner_slot(parent) else {
+                                    continue;
+                                };
+                                let mut members = Vec::new();
+                                for id in self.tagged_handles(tag) {
+                                    spend_effect_work(&mut budget.effects, 1, rule)?;
+                                    if self.owner_slot(id) == Some(owner)
+                                        && self.position_slot(id).is_some()
+                                    {
+                                        members.push(id);
+                                    }
+                                }
+                                members
+                            } else if let Effect::VisitLinks(_, id, _) = effect {
                                 self.spatial_link_targets(parent, id, &mut budget.effects)
                                     .ok_or((rule, DiagnosticKind::EffectWorkLimit))?
                             } else {
@@ -201,13 +227,23 @@ impl Sim {
                                         SlotTarget::Entity(entity) => Some(entity),
                                         _ => None,
                                     });
-                            if selected.is_none() && actor != ActorSelector::TargetCell {
+                            if selected.is_none()
+                                && !matches!(
+                                    actor,
+                                    ActorSelector::TargetCell | ActorSelector::FootprintCenter
+                                )
+                            {
                                 continue;
                             }
                             let Some(origin) = selected.or_else(|| event.entity()) else {
                                 continue;
                             };
-                            let pose = if actor == ActorSelector::TargetCell {
+                            let pose = if actor == ActorSelector::FootprintCenter {
+                                let Some(pose) = self.footprint_center(event) else {
+                                    continue;
+                                };
+                                pose
+                            } else if actor == ActorSelector::TargetCell {
                                 let Some(cell) = event.target_cell else {
                                     continue;
                                 };
@@ -367,6 +403,7 @@ impl Sim {
             }
             let value = match effect {
                 Effect::DealDamage(_, id, _, _)
+                | Effect::AddField(_, _, id, _)
                 | Effect::Heal(_, id)
                 | Effect::AddCounter { delta: id, .. }
                 | Effect::SetCounter(_, _, id)

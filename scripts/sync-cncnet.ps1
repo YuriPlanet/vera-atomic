@@ -7,6 +7,7 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$TargetDir,
     [string]$Pack = (Join-Path $PSScriptRoot '../crates/engine-client/scenarios/skirmish-pack'),
+    [ValidateSet('Storage','Drivers','Fence','IFV','Extended')][string]$Profile,
     [switch]$AllTech
 )
 
@@ -32,6 +33,7 @@ $stagedTool = Join-Path $destination "vera-yr-staging-$id.exe"
 $previousTool = Join-Path $destination "vera-yr-previous-$id.exe"
 $activatedTool = $false
 $copyPack = $sourcePack -ine $installedPack
+if ($Profile -and -not $copyPack) { throw 'Profile assembly requires a separate source pack.' }
 $testProfile = Join-Path $sourcePack 'testing/all-tech.ini'
 if ($AllTech -and (-not $copyPack -or -not (Test-Path -LiteralPath $testProfile -PathType Leaf))) {
     throw 'AllTech requires a separate source pack with testing/all-tech.ini.'
@@ -60,7 +62,9 @@ try {
     $metadata = & cargo metadata --locked --no-deps --format-version 1
     if ($LASTEXITCODE -ne 0) { throw "cargo metadata exited with $LASTEXITCODE." }
     $buildOutput = ($metadata | ConvertFrom-Json).target_directory
-    & cargo build --locked --release -p engine-client --bin vera-client --bin vera-yr
+    $bins = @('--bin','vera-client','--bin','vera-yr')
+    if ($Profile) { $bins += @('--bin','vera-headless') }
+    & cargo build --locked --release -p engine-client @bins
     if ($LASTEXITCODE -ne 0) { throw "cargo build exited with $LASTEXITCODE." }
 } finally {
     $env:VERA_BUILD_GIT = $savedBuildGit
@@ -74,11 +78,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $buildOutput 'release/vera-yr.exe') -Destination $stagedTool
     if ($copyPack) {
         Copy-Item -LiteralPath $sourcePack -Destination $stagedPack -Recurse
-        if ($AllTech) {
-            $manifest = Join-Path $stagedPack 'skirmish.ini'
-            $override = [IO.File]::ReadAllText($testProfile)
-            [IO.File]::AppendAllText($manifest, [Environment]::NewLine + $override, [Text.UTF8Encoding]::new($false))
-            Write-Host 'All-tech profile active. Choose the USA in the lobby to use the test faction.'
+        if ($Profile -or $AllTech) {
+            & (Join-Path $PSScriptRoot 'assemble-profile.ps1') -Stage $stagedPack -Profile $Profile -AllTech:$AllTech `
+                -Headless (Join-Path $buildOutput 'release/vera-headless.exe')
         }
         if (Test-Path -LiteralPath $installedPack) {
             Move-Item -LiteralPath $installedPack -Destination $previousPack

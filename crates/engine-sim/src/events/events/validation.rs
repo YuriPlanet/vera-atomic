@@ -13,7 +13,9 @@ pub(crate) fn validate_placement_houses(
     unsupported: &mut InitError,
 ) {
     for (index, profile) in rules.cell_placements.iter().enumerate() {
-        if u32::from(profile.house) >= house_count {
+        if let engine_schema::PlacementHouse::Fixed(id) = profile.house
+            && u32::from(id) >= house_count
+        {
             unsupported.reject(
                 RuntimeUnsupported::CellPlacement(engine_schema::CellPlacementId(index as u32)),
                 None,
@@ -145,6 +147,10 @@ pub(crate) fn compute_unsupported(
                     | Condition::Chance { .. }
                     | Condition::OwnerHasEntityWithTag(_) => true,
                     Condition::LinkedSurface(actor, _)
+                    | Condition::OnLand(actor, _)
+                    | Condition::OnLayer(actor, _)
+                    | Condition::ContentTag(actor, ..)
+                    | Condition::HasContents(actor)
                     | Condition::NavigationIdle(actor)
                     | Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
                     Condition::HasStatus(actor, status) => {
@@ -182,6 +188,9 @@ pub(crate) fn compute_unsupported(
                             ) && (has_map
                                 || l.mode == Some(engine_schema::LocomotorMode::Ballistic))
                                 && vector_motion::valid_locomotor(l)
+                                && l.vector_motion.as_ref().is_none_or(|v| {
+                                    v.launch.hold.is_none() && v.launch.ascent.is_none()
+                                })
                         }
                     })
                 }),
@@ -382,7 +391,8 @@ pub(crate) fn compute_unsupported(
                         damage_values: damage_event && !deferred,
                         self_damage_source: entity_subject
                             || matches!(e.event, EventKind::CustomSignal(signal)
-                                if has_map && (rules.tile_effects.iter().any(|def| def.signal == signal)
+                                if has_map && (rules.cell_fields.iter().any(|def| def.pulse_signal == signal)
+                                    || rules.tile_effects.iter().any(|def| def.signal == signal)
                                     || rules.tile_resources.iter().any(|def| def.pulse == Some(signal)))),
                         launch: false,
                         target_entity: true,

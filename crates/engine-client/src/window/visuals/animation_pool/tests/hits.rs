@@ -49,6 +49,7 @@ fn impact_requires_a_live_crossing_and_stops_on_repair_or_handle_reuse() {
                     template: tank,
                     pose: Some(pose(0, 0)),
                     hit: Hit {
+                        environmental: false,
                         previous: prev,
                         current: hp,
                         maximum: 100,
@@ -148,6 +149,7 @@ fn shared_damage_animation_filters_on_warhead_without_requiring_a_template_list(
                 template,
                 pose: Some(pose(i as i64, 0)),
                 hit: engine_render_proto::fx::Hit {
+                    environmental: false,
                     warhead: wh,
                     previous: 10,
                     current: 5,

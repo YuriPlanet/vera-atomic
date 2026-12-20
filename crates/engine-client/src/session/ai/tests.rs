@@ -92,7 +92,7 @@ fn named_conditions_are_house_scoped_read_only_and_bounded() {
     use engine_schema::{ConditionId, RuleKind};
 
     let rules = RULES.to_owned()
-        + "\n[Condition:Enough]\nOp=Cond_CounterGTE(OwnerHouse,Funds,10)\n\
+        + "\n[Condition:Enough]\nOp=Cond_ValueGTE(Counter(OwnerHouse,Funds),10)\n\
 [Condition:EntityOnly]\nOp=Cond_EntityAlive(Self)\n";
     let mut host = duel(&rules);
     let funds = host.symbols().counter("Funds").unwrap();

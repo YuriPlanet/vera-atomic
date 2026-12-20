@@ -65,7 +65,7 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 
 `ProductPlacement=Exit(39,Transfer)` 将完工后的等待和堵门重试纳入同一张订单。只用于有出口的单件、无目标输入的队列生产，延迟必须为正。可免费、预付或按进度付费，不能留到放行时收费。无交接需求时直接使用 `Exit` 或 `Exit(帧数)`。
 
-只有已结清、正在放行或等候出口的产品随易主转交。保留产物、名额与剩余等待，旧持有者不收退款，新持有者不再付费。若接收方队列已满，保留双方原有的已付清订单，容量和生产限额继续约束后续下单。未完工订单仍按取消规则处理。产物实际出厂时才分配实体，出口阻塞期间不会提前作战。参见[战车厂预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)及[交接回归](../../crates/engine-sim/tests/production/production_during_charge.rs#L660)（`handoff`）。
+只有已结清、正在放行或等候出口的产品随易主转交。保留产物、名额与剩余等待，旧持有者不收退款，新持有者不再付费。若接收方队列已满，保留双方原有的已付清订单，容量和生产限额继续约束后续下单。未完工订单仍按取消规则处理。产物实际出厂时才分配实体，出口阻塞期间不会提前作战。参见[战车厂预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)及[交接回归](../../crates/engine-sim/tests/production/production_during_charge.rs#L660)（`handoff`）。 交接保留原订单编号。查询、暂停与取消在授权队列内按编号定位，不要求接收队列按编号排序。
 
 ### 多次选点
 
@@ -311,7 +311,12 @@ When=OwnBelow(HeavyTank,4),CounterAtLeast(Money,500)  ; 所有条件均需满足
 | `Service.Offset` | Offset3(x,y,z) 在出口格心的亚格偏移，横纵绝对值小于半格，高度 0–64 格 |
 | Service.Facing | 停靠朝向（0–65535），缺省取宿主朝向 |
 | `Service.ClientTag` | 受控飞行产物必须具有的标签，要求正升降速率和高于槽位的巡航高度 |
+| 服务出口 | 服务槽与普通出口共用宿主的 `ExitSurfaces` 限制，按实际停靠格过滤。无合法服务槽时拒绝新增预约，已付普通订单则在出口受阻时等待。 |
 | `Service.Resource` | 产物上的实体计数器，大于下限可出发，到达上限停止补给 |
 | `Service.Period`、`Service.Pulse` | 正周期和挂在产物上的同名自定义信号事件。由事件条件和效果决定能否补充与补充量 |
 
 已下单数量占用容量，出厂后由向量实体保留宿主代际句柄与槽号，离场期间不腾位。停靠仍在图上。空中失去宿主会寻找同队列的己方空位，无位时移除。服务对象的发射消耗仍由技能费用处理。可用 `Side(OwnerHouse)` 读取玩家编号，给按钮与技能声明一致的国家条件。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/air.ini) · [四槽测试](../../crates/engine-sim/tests/production/service.rs)
+
+## 多个技能共用冷却
+
+`Cooldown` 是本次技能提交后写入的时间，`CooldownKey` 用另一个技能的 ID 标识同一施法者上的冷却。省略键时用自身 ID。键是直接索引，不递归继承另一个技能的配置。声明键必须同时声明冷却。换装、切换精英武器不会绕过已写入的截止帧，不同实体及复用槽位不共享。参看[一人舱装卸与换装](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)和[三路输入回归](../../crates/engine-client/tests/yr_core_equivalence/gunners.rs)。

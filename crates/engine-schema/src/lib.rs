@@ -11,15 +11,16 @@ pub mod vrules;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AbilityPayment, AimAxis, AreaLayer, AreaPriorityDef, AreaShape,
-    AreaSort, ArmorDef, Assistance, BlockedGoal, CastStepDef, ConditionDef, CornerArc, CornerMode,
-    DataLinkDef, DepotSelector, EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef,
-    GroupFormation, Heuristic, LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy,
+    AreaSort, ArmorDef, Ascent, Assistance, BlockedGoal, CastStepDef, CellFieldDef, CellFieldId,
+    ConditionDef, Cooldown, CornerArc, CornerMode, DataLinkDef, DepotSelector, EffectDef,
+    ElevationModelDef, EntityDef, EventDef, FilterDef, FirePorts, GroupFormation, Heuristic,
+    LaunchPolicy, LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, Overflow,
     PassageDecision, PassageRelation, PassageRule, PassageVisibility, PathSmoothing,
-    PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef, ServiceDef,
-    StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef,
-    TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal, ValueExprDef,
-    VectorMotionDef, WarheadDef, slope_speed_resolves, valid_compiled_locomotor_speed,
-    valid_transform_offset,
+    PathfindingDef, QueueManagerDef, Reserve, ReserveItem, RouteCycleDef, RouteCycleSource,
+    SearchAreaDef, ServiceDef, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef,
+    TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiSlotDef,
+    UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
+    valid_compiled_locomotor_speed, valid_transform_offset,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, ConditionId,
@@ -36,8 +37,8 @@ pub use rule_compiler::{
     CellResourceFilter, CellSelector, CellSite,
 };
 pub use rule_compiler::{
-    CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, WeightedChoice,
-    WeightedChoiceDef, WeightedChoiceId,
+    CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, LandVariant,
+    PlacementHouse, SpanRule, WeightedChoice, WeightedChoiceDef, WeightedChoiceId,
 };
 pub use rule_compiler::{FogMode, FogOfWarDef};
 pub use rule_compiler::{
@@ -60,6 +61,7 @@ pub enum Scope {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CounterDef {
+    pub reserve: Option<Reserve>,
     pub scope: Scope,
     pub min: i64,
     pub max: i64,
@@ -117,6 +119,17 @@ impl std::ops::Deref for Rules {
     }
 }
 impl Rules {
+    /// Resolve the retained rack shared by all rounds using this profile.
+    pub fn launch_queue(&self, template: TemplateId) -> Option<crate::QueueManagerId> {
+        let motion = self.templates().get(template.0 as usize)?.locomotor?;
+        let (link, _) = self.locomotors[motion.0 as usize]
+            .vector_motion
+            .as_ref()?
+            .launch
+            .hold?;
+        self.data_links[link.0 as usize].retain_queue
+    }
+
     pub fn fog_of_war(&self) -> FogOfWarDef {
         self.0.fog_of_war
     }
@@ -212,7 +225,7 @@ pub fn compile_ini(source: &str, input: &str) -> Result<Compilation, Vec<Diagnos
 #[cfg(test)]
 mod tests {
     use super::*;
-    const INPUT: &str = "[Event:Grow]\nEvent=OnCounterChanged(Count)\nGlobal=yes\nCondition=Cond_HasTag(Self,Ready),Cond_CounterGTE(Self,Count,2)\nEffect=Eff_SetTag(OwnerHouse,Ready,false),Eff_AddCounter(Self,Count,-1)\n[Entity:Drone]\nTags=Ready\n[Counter:Count]\nScope=Entity\nMin=-5\nMax=10\nInitial=0\n[Tag:Ready]\n";
+    const INPUT: &str = "[Event:Grow]\nEvent=OnCounterChanged(Count)\nGlobal=yes\nCondition=Cond_HasTag(Self,Ready),Cond_ValueGTE(Counter(Self,Count),2)\nEffect=Eff_SetTag(OwnerHouse,Ready,false),Eff_AddCounter(Self,Count,-1)\n[Entity:Drone]\nTags=Ready\n[Counter:Count]\nScope=Entity\nMin=-5\nMax=10\nInitial=0\n[Tag:Ready]\n";
     #[test]
     fn resolves_references_and_encodes_typed_operations() {
         let c = compile_ini("rules.ini", INPUT).unwrap();

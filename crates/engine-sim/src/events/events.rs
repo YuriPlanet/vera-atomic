@@ -53,7 +53,7 @@ impl Event {
         }
     }
 
-    fn house(self, sim: &Sim) -> Option<HouseId> {
+    pub(crate) fn house(self, sim: &Sim) -> Option<HouseId> {
         match self.subject {
             SlotTarget::Entity(entity) => sim.owner_slot(entity),
             SlotTarget::House(house) => Some(house),
@@ -187,6 +187,34 @@ impl Sim {
             Condition::LinkedSurface(actor, enabled) => {
                 matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id)) if self.position_slot(id).is_some_and(|pos| self.surface_passability.linked(pos.cell_floor()).any(|id| self.surface_passability.span_enabled(id)==enabled)))
             }
+            Condition::OnLand(actor, lands) => {
+                let Some(SlotTarget::Entity(id)) = self.actor_target(event, actor) else {
+                    return false;
+                };
+                self.spatial_pose_slot(id)
+                    .filter(|p| p.layer == Layer::Ground)
+                    .and_then(|p| {
+                        self.map.as_ref()?.surface_cell(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(p.surface_id),
+                            cell: p.position.cell_floor(),
+                        })
+                    })
+                    .is_some_and(|cell| lands.contains_code(cell.land_type))
+            }
+            Condition::OnLayer(actor, layer) => {
+                matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.spatial_pose_slot(id).is_some_and(|pose|pose.layer==crate::area_effects::layer(layer)))
+            }
+            Condition::ContentTag(actor, index, tag) => {
+                matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id)) if self.is_alive_slot(id)
+                    && self.container_children(id).get(usize::from(index)).is_some_and(|&child|
+                       self.is_alive_slot(child) && self.has_tag_slot(SlotTarget::Entity(child),tag)))
+            }
+            Condition::HasContents(actor) => {
+                matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id) && !self.container_children(id).is_empty())
+            }
+            Condition::CanEnterContainer(child, host) => matches!(
+                (self.actor_target(event,child),self.actor_target(event,host)),
+                (Some(SlotTarget::Entity(child)),Some(SlotTarget::Entity(host))) if self.can_enter_container(child,host)),
             Condition::NavigationIdle(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.navigation_idle(id))
             }

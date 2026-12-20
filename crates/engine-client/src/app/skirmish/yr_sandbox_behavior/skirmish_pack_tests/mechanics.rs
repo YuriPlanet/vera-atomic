@@ -754,6 +754,7 @@ fn skirmish_pack_reactor_removes_the_full_output_on_loss() {
     assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(2000));
     sim.step(&[request(s, reactor, "SellBuilding")]).unwrap();
     assert!(sim.health(reactor).is_none());
+    assert_eq!(sim.active_field_sites(), 0);
     assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(0));
     let reactor = place_building(&mut sim, s, "NANRCT", PLAYER, 15, 10);
     let hostile = spawn_template(&mut sim, s, "HTNK", HouseId(1), 20, 11);
@@ -769,6 +770,11 @@ fn skirmish_pack_reactor_removes_the_full_output_on_loss() {
         }
         sim.step(&[]).unwrap();
     }
+    let field =
+        engine_schema::CellFieldId(named_id(s, engine_schema::RuleKind::CellField, "Radiation"));
+    assert_eq!(sim.site_level(CellCoord { x: 17, y: 12 }, field), 500);
+    assert_eq!(sim.site_level(CellCoord { x: 15, y: 10 }, field), 0);
+    assert!(sim.health(hostile).is_none_or(|(hp, max)| hp < max));
     assert!(sim.health(reactor).is_none());
     assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(0));
 }

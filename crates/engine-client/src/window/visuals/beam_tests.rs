@@ -271,6 +271,7 @@ fn weapon_cue_creates_configured_beam_and_independent_ground_lifetime() {
         frame: 1,
         sequence: 4,
         kind: CueKind::WeaponFired {
+            port: None,
             source: Handle(1),
             source_template: template,
             ability,
@@ -359,6 +360,7 @@ fn old_beams_and_ground_tints_clear_on_observer_change_or_rewind() {
         frame: 1,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            port: None,
             source: Handle(1),
             source_template: template,
             ability,

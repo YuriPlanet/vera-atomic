@@ -102,8 +102,7 @@ pub(super) fn search_surface(
 ) -> RouteOutcome {
     let map = sim.map.as_ref().expect("surface path map");
     let config = &sim.rules.pathfinding;
-    let teleport =
-        sim.rules.locomotors[job.locomotor].mode == Some(engine_schema::LocomotorMode::Teleport);
+    let travel = sim.link_travel(job.entity, &sim.rules.locomotors[job.locomotor]);
     let threat = |node: SurfaceNode| threat::units(sim, snapshot, job, node.cell);
     let mut pops = 0;
     let mut links = 0;
@@ -136,7 +135,7 @@ pub(super) fn search_surface(
         let mut local = allowance;
         let result = search.find_surface_path_with_hooks(
             map,
-            (nodes, teleport),
+            (nodes, travel),
             (profile, config),
             (
                 |node| sim.surface_enabled(node) && candidate.contains(node),
@@ -172,7 +171,7 @@ pub(super) fn search_surface(
             let mut local = allowance;
             let result = search.find_surface_path_with_hooks(
                 map,
-                (nodes, teleport),
+                (nodes, travel),
                 (profile, config),
                 (
                     |node| sim.surface_enabled(node) && candidate.contains(node),
@@ -202,7 +201,7 @@ pub(super) fn search_surface(
     }
     let result = search.find_surface_path_with_edges(
         map,
-        (nodes, teleport),
+        (nodes, travel),
         (profile, config),
         (|node| sim.surface_enabled(node), weight, edge_multiplier),
         remaining,

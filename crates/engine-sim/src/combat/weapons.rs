@@ -12,6 +12,7 @@ mod ground;
 mod hit_warhead;
 mod operations;
 mod orders;
+mod origin;
 mod selection;
 mod targeting;
 #[cfg(test)]
@@ -184,7 +185,10 @@ impl Weapons {
             template_has_weapon: rules
                 .templates()
                 .iter()
-                .map(|entity| weapon_abilities(rules, entity).next().is_some())
+                .map(|entity| {
+                    entity.fire_from_host.is_some()
+                        || weapon_abilities(rules, entity).next().is_some()
+                })
                 .collect(),
             first_input_step: rules
                 .abilities

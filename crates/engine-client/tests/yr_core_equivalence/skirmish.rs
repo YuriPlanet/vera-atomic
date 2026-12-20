@@ -14,10 +14,31 @@ mod naval;
 #[path = "networks.rs"]
 mod networks;
 
+#[path = "ports.rs"]
+mod ports;
+#[path = "storage.rs"]
+mod storage;
 const PLAYER: HouseId = HouseId(0);
 fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
     let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
+    match_with(input, side, cash, ore)
+}
+fn match_with(
+    input: Compilation,
+    side: u32,
+    cash: i64,
+    ore: &[(i32, i32, &str)],
+) -> (Sim, Symbols) {
+    match_with_houses(input, side, cash, ore, false)
+}
+fn match_with_houses(
+    input: Compilation,
+    side: u32,
+    cash: i64,
+    ore: &[(i32, i32, &str)],
+    neutral: bool,
+) -> (Sim, Symbols) {
     let ground = TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -41,13 +62,20 @@ fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
     };
     let mut sim = Sim::try_start_on_map(
         input.rules,
-        vec![
+        [
             HouseSetup { side, alliance: 0 },
             HouseSetup {
                 side: 1,
                 alliance: 1,
             },
-        ],
+            HouseSetup {
+                side: 0,
+                alliance: 2,
+            },
+        ]
+        .into_iter()
+        .take(if neutral { 3 } else { 2 })
+        .collect(),
         Arc::new(StaticMap::from_cells(cells).unwrap()),
         &scene,
         &[],
@@ -281,3 +309,37 @@ fn third_house_migrates_to_a_distant_patch_without_duplicating_members() {
 
 #[path = "nations.rs"]
 mod nations;
+
+mod extensions;
+fn profile_inputs(names: &[&str]) -> [Compilation; 3] {
+    fn copy_rules(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let path = entry.unwrap().path();
+            let dest = to.join(path.file_name().unwrap());
+            if path.is_dir() {
+                copy_rules(&path, &dest);
+            } else if path.extension().is_some_and(|x| x == "ini") {
+                fs::copy(path, dest).unwrap();
+            }
+        }
+    }
+    let temp = Exports::new();
+    for name in ["rules", "yr-core"] {
+        copy_rules(&pack().join(name), &temp.0.join(name));
+    }
+    fs::copy(pack().join("rules.ini"), temp.0.join("rules.ini")).unwrap();
+    let manifest = temp.0.join("rules/rules.ini");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        names.iter().fold(text, |manifest, name| {
+            format!("{manifest}\nprofile_{name}=profiles/{name}.ini\n")
+        }),
+    )
+    .unwrap();
+    compile_directory(&temp.0)
+}
+
+#[path = "supply.rs"]
+mod supply;

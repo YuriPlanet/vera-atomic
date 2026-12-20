@@ -90,6 +90,7 @@ impl Sim {
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let mut movement = movement::Movement::new(map.clone());
         movement.prewarm_zones(map.as_deref(), &rules);
+        let fields = world::fields::CellFields::new(map.as_deref());
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
         let nonexclusive = nonexclusive::Nonexclusive::new(map.clone());
         let tile_resources = match prepared_resources {
@@ -200,6 +201,7 @@ impl Sim {
             cooldowns: cooldowns::Cooldowns::default(),
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            fields,
             tile_effects,
             tile_resources,
             gather,
@@ -372,6 +374,15 @@ impl Sim {
         self.sync_link_tag(entity, tag, old);
     }
     pub(crate) fn set_counter(&mut self, target: SlotTarget, id: CounterId, value: i64) {
+        self.commit_counter(target, id, value, None);
+    }
+    pub(crate) fn commit_counter(
+        &mut self,
+        target: SlotTarget,
+        id: CounterId,
+        value: i64,
+        prior: Option<i64>,
+    ) {
         let nondefault = value != self.rules.counters()[id.0 as usize].initial;
         match target {
             SlotTarget::Entity(e) => {
@@ -383,9 +394,22 @@ impl Sim {
                 }
             }
             SlotTarget::House(h) => {
+                let (value, increased) = if self.rules.counters()[id.0 as usize].reserve.is_some() {
+                    let before = prior
+                        .or_else(|| self.counter_slot(target, id))
+                        .expect("valid house");
+                    (self.settle_account(h, id, value), value > before)
+                } else {
+                    (
+                        value,
+                        value
+                            > self.houses[h.0 as usize].counters
+                                [self.house_counter_index[id.0 as usize].unwrap()],
+                    )
+                };
+                let nondefault = value != self.rules.counters()[id.0 as usize].initial;
                 let house = &mut self.houses[h.0 as usize];
                 let old = &mut house.counters[self.house_counter_index[id.0 as usize].unwrap()];
-                let increased = value > *old;
                 self.auto_production.wake_counter(h, id, increased);
                 *old = value;
                 track(&mut house.changed_counters, id.0, nondefault);

@@ -110,7 +110,7 @@ fn lethal_damage_and_death_hook_emit_once_at_their_actual_commits() {
     plain.step(&hit).unwrap();
     assert_eq!(observed.state_hash(), plain.state_hash());
     assert!(matches!(observed.presentation_events(), [
-        PresentationEvent::DamageApplied { entity: damaged, template: dt, pose: Some(_), warhead: Some(hit), previous: 10, current: 0, maximum: 10 },
+        PresentationEvent::DamageApplied { environmental: false, entity: damaged, template: dt, pose: Some(_), warhead: Some(hit), previous: 10, current: 0, maximum: 10 },
         PresentationEvent::EntityDestroyed { entity: removed, template: rt, pose: Some(_), warhead: Some(warhead), .. },
     ] if *damaged == entity && *removed == entity && *dt == template && *rt == template && hit == warhead && warhead.0 == 0));
     assert!(!observed.is_alive(entity));
@@ -164,8 +164,8 @@ fn absorbed_damage_transform_and_controlled_despawn_do_not_report_destruction() 
         [Armor:Immune]\n[Warhead:Round]\nVerses=Immune(0%)\n\
         [Entity:Subject]\nVitality.MaxHP=10\nVitality.Armor=Immune\nEvents=Hurt,Morph\n\
         [Entity:Replacement]\nVitality.MaxHP=8\n\
-        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_CounterLT(Self,Pulse,2)\nEffect=Eff_DealDamage(Self,10,Warhead=Round)\n\
-        [Event:Morph]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_CounterGTE(Self,Pulse,2)\nEffect=Eff_TransformEntity(Self,Replacement)\n";
+        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_ValueLT(Counter(Self,Pulse),2)\nEffect=Eff_DealDamage(Self,10,Warhead=Round)\n\
+        [Event:Morph]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_ValueGTE(Counter(Self,Pulse),2)\nEffect=Eff_TransformEntity(Self,Replacement)\n";
     let c = compile_ini("presentation-removal.ini", ini).unwrap();
     let subject = c.symbols.template("Subject").unwrap();
     let replacement = c.symbols.template("Replacement").unwrap();

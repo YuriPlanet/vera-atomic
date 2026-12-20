@@ -50,8 +50,8 @@ fn setup_with_fall(
 [Locomotor:Air]\nMode=Flight\n{profile}\n\
 [Locomotor:Fall]\nMode=Flight\n{fall}\n\
 [Status:Falling]\nOverrideLocomotor=Fall\n\
-[Event:BeginFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Falling)\n\
-[Event:EndFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Falling)\n\
+[Event:BeginFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_ApplyStatus(Self,Falling)\n\
+[Event:EndFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Falling)\n\
 [Event:Landing]\nEvent=OnLanded\nEffect=Eff_SetTag(Self,Landed,true)\n\
 [Event:BlockedLanding]\nEvent=OnLandingBlocked\nEffect=Eff_SetTag(Self,Blocked,true)\n\
 [Entity:Plane]\nLocomotor=Air\nAbilities=Fire\nCounters=Switch\nEvents=BeginFall,EndFall,Landing,BlockedLanding\n\

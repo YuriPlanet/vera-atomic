@@ -24,7 +24,7 @@ Initial=0
 Abilities=Pulse
 [Ability:Pulse]
 TriggerMode=Active
-StartCondition=Cond_CounterGTE(OwnerHouse,Power,1)
+StartCondition=Cond_ValueGTE(Counter(OwnerHouse,Power),1)
 ChargeTime=3
 Effects=Eff_AddCounter(OwnerHouse,Result,1)
 ";

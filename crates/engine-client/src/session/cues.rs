@@ -66,6 +66,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             },
         },
         PresentationEvent::WeaponFired {
+            port,
             source,
             source_template,
             ability,
@@ -74,6 +75,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             target,
             aim,
         } => CueKind::WeaponFired {
+            port,
             source: handle(source),
             source_template: source_template.0,
             ability: ability.0,
@@ -142,6 +144,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             new_pose: pose(new_pose),
         },
         PresentationEvent::DamageApplied {
+            environmental,
             entity,
             template,
             pose: place,
@@ -154,6 +157,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             template: template.0,
             pose: place.map(pose),
             hit: engine_render_proto::fx::Hit {
+                environmental,
                 warhead: warhead.map(|id| id.0),
                 previous,
                 current,
@@ -241,6 +245,7 @@ mod tests {
             ..source_pose
         };
         let fire = cue_kind(PresentationEvent::WeaponFired {
+            port: Some(3),
             source,
             source_template: TemplateId(1),
             ability: AbilityId(4),

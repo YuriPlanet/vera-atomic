@@ -113,6 +113,10 @@ pwsh -File ./.github/scripts/test.ps1 -Tier ci
 
 挂载时只传宿主目录，避免重复引入库。`yr-core.vrules` 是编译输入，`skirmish.vrules` 和 `mounted.vrules` 都是带公开绑定的运行包。CnCNet 的分发文件名见[规则包说明](../reference/cncnet-and-testing.md)。门禁用独立进程导出，再对比三条输入路径的规则字节、公开绑定和逐帧状态。
 
+### 战损后遗留数值场
+
+在实体上组合 YR-Core 的 YRResidue，填写 Residue.Field、Residue.Level、Residue.Radius 三个裸键，或者通过显式预设传 Field、Level、Radius。预设追加 OnDeath 订阅，在足迹中心落场。变形、直接移除和变卖不触发。独立的即时爆炸仍用 SearchArea 和伤害效果定义。参照遭遇战包 `rules/soviet/demolition-roster.ini` 与 `rules/buildings.ini`，这两处均由实战包回归编译。
+
 ## 自定义预设
 
 ### 声明参数和简写
@@ -213,7 +217,7 @@ Condition=Cond_OwnerHasEntityWithTag(Tech_Radar)
 Effect=Eff_AddCounter(OwnerHouse,NARADR_ProducedCount,1)
 
 [Condition:NARADR_Threshold]
-Op=Cond_CounterGTE(OwnerHouse,NARADR_ProducedCount,10)
+Op=Cond_ValueGTE(Counter(OwnerHouse,NARADR_ProducedCount),10)
 
 [Condition:NARADR_FactoryPresent]
 Op=Cond_OwnerHasEntityWithTag(Factory_War)
@@ -312,7 +316,7 @@ Initial=0
 
 [Ability:ResearchAdvancedArmor]
 TriggerMode=Active
-StartCondition=Cond_CounterLT(OwnerHouse,TechUnlocked,1)  ; 只在尚未解锁时允许启动
+StartCondition=Cond_ValueLT(Counter(OwnerHouse,TechUnlocked),1)  ; 只在尚未解锁时允许启动
 QueueManager=LabQueue
 ChargeTime=180
 Cost=Money(1000)
@@ -424,3 +428,15 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 [生产库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)的 `YRServiceTrain` 与普通训练共享造价、工时、费用和产物。通过 `ServiceTrain.Product`、`ServiceTrain.Queue`、`ServiceTrain.Cost`、`ServiceTrain.Frames` 指定服务产物与队列。生产预设按产物绑定出生计价事件，初始单位和赠送矿车也按标准价格计算。变形映射明确引用原型的计价事件，避免用实付费用作为价值。
 
 [遭遇战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/library.ini)中，三种工程师通过 `YRFieldService` 共享服务，招募条件独立。发电量由 `Plant.Supply` 指定，受损时按现有生命比例更新，当前包支持到 2000。
+
+## YR-Core 换装、悬浮与发射
+
+[等价原稿](../../crates/engine-client/tests/yr_core_equivalence/gunners.rs)中的 `compact_motion_and_gunner_fields_match_native_declarations` 直接编译三种写法并比较规则字节。每行两种调用方式选一种，同一宿主不得混用。引用的标签、条件和技能须先在规则库中定义。
+
+|宿主|显式预设|受检裸键与用法|
+|---|---|---|
+|技能|[YRGunner](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)|`Gunner.When` 同时约束选敌和启动，`Gunner.Clock` 指定共用冷却键。具体武器自己声明冷却、伤害和射程|
+|地面运动器|[YRHover](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)|`Hover.Speed`、`Hover.TurnRate`。使用者可另行指定地表速度表，不附带供电业务|
+|弹道运动器|[YRStagedLaunch](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)|`Stage.Forward`、`Height`、`Speed`、`Accel`、`Turn`、`Pitch`、`Slots`、`Rearm` 均须带 Stage 前缀。可补 Left、Pause、Tilt、Link、Pool。默认以节名生成队列和关联，依赖 AttachedToSource 标签|
+
+发射偏移按 256 leptons 一格换算，Height 填 ART 高度，预设另加 10 leptons 离架高度。Accel 用 leptons/帧²，Turn 用弧度/帧，Speed 用运动器的速度单位。见[V3 显式调用](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/rockets.ini)与[双发裸键](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini)。

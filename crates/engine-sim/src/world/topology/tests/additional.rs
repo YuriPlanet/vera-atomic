@@ -265,15 +265,27 @@ fn wide_container_exits_beyond_footprint_and_respects_other_occupancy() {
     let before = sim.state_hash();
     let mut remaining = 10;
     assert!(matches!(
-        sim.prepare_topology_bounded(&[TopologyOp::Exit { entity: first }], &mut remaining),
+        sim.prepare_topology_bounded(
+            &[TopologyOp::Exit {
+                entity: first,
+                stay: false
+            }],
+            &mut remaining
+        ),
         Err(TopologyPreflightError::Budget)
     ));
     assert_eq!(sim.state_hash(), before);
     assert!(apply(
         &mut sim,
         &[
-            TopologyOp::Exit { entity: first },
-            TopologyOp::Exit { entity: second }
+            TopologyOp::Exit {
+                entity: first,
+                stay: false
+            },
+            TopologyOp::Exit {
+                entity: second,
+                stay: false
+            }
         ]
     ));
     assert_eq!(sim.spatial_pose_slot(first).unwrap().position, pos(2, -1));
@@ -297,7 +309,13 @@ fn wide_container_at_map_edge_uses_an_in_bounds_perimeter_cell() {
             host
         }]
     ));
-    assert!(apply(&mut sim, &[TopologyOp::Exit { entity: child }]));
+    assert!(apply(
+        &mut sim,
+        &[TopologyOp::Exit {
+            entity: child,
+            stay: false
+        }]
+    ));
     assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(0, 2));
 }
 
@@ -313,7 +331,13 @@ fn single_cell_exit_keeps_original_neighbor_order() {
             host
         }]
     ));
-    assert!(apply(&mut sim, &[TopologyOp::Exit { entity: child }]));
+    assert!(apply(
+        &mut sim,
+        &[TopologyOp::Exit {
+            entity: child,
+            stay: false
+        }]
+    ));
     assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(0, -1));
 }
 
@@ -418,4 +442,43 @@ fn placement_uses_owned_actual_footprint_and_pending_plans_never_reveal() {
         sim.fog_at(HouseId(0), CellCoord { x: 4, y: 4 }),
         Some(crate::FogCell::Unexplored)
     );
+}
+
+#[test]
+fn ownership_round_trip_invalidates_only_the_original_producers_plans() {
+    let run = |capture| {
+        let (mut sim, ids) = fixture_for(2);
+        let factory = spawn(&mut sim, ids[0], -2, -2);
+        let other = spawn(&mut sim, ids[0], 2, -2);
+        let stale = spawn(&mut sim, ids[3], 0, 0);
+        let valid = spawn(&mut sim, ids[3], 0, 1);
+        let fresh = spawn(&mut sim, ids[3], 0, 2);
+        sim.set_presentation_enabled(capture);
+        sim.record_producer(stale, factory);
+        sim.record_producer(valid, other);
+        sim.commit_owner_change(factory, HouseId(1));
+        sim.commit_owner_change(factory, HouseId(0));
+        sim.record_producer(fresh, factory);
+        for entity in [stale, valid, fresh] {
+            assert!(apply(&mut sim, &[TopologyOp::Place { entity }]));
+        }
+        let factories = sim
+            .presentation_events()
+            .iter()
+            .filter_map(|event| match event {
+                crate::PresentationEvent::BlueprintPlaced { factory, .. } => Some(*factory),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if capture {
+            assert_eq!(
+                factories,
+                [None, sim.registry.id(other), sim.registry.id(factory)]
+            );
+        } else {
+            assert!(factories.is_empty());
+        }
+        sim.state_hash()
+    };
+    assert_eq!(run(true), run(false));
 }

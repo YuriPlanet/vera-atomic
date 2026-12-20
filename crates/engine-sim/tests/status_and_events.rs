@@ -7,6 +7,7 @@ mod test_support;
 #[path = "status_and_events"]
 mod suite {
     mod cell_contact;
+    mod cell_fields;
     mod cell_placement;
     mod cell_query;
     mod eca_trigger;

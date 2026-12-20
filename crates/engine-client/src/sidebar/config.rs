@@ -654,6 +654,19 @@ impl SidebarConfig {
                             };
                             format!("{} {operator} {}", value(left), value(right))
                         }
+                        engine_schema::ConditionOp::OnLand(..) => {
+                            "REQUIRES SUITABLE GROUND".to_owned()
+                        }
+                        engine_schema::ConditionOp::OnLayer(_, layer) => {
+                            format!("REQUIRES {layer:?}")
+                        }
+                        engine_schema::ConditionOp::ContentTag(..)
+                        | engine_schema::ConditionOp::HasContents(_) => {
+                            "OCCUPIED HOLD REQUIRED".to_owned()
+                        }
+                        engine_schema::ConditionOp::CanEnterContainer(..) => {
+                            "BOARDING MUST BE POSSIBLE".to_owned()
+                        }
                         engine_schema::ConditionOp::NavigationIdle(_) => {
                             "WAIT FOR ARRIVAL".to_owned()
                         }

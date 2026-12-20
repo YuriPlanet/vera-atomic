@@ -14,6 +14,26 @@ pub(crate) struct AbilityBirthPlan {
 }
 
 impl Sim {
+    pub(crate) fn exit_surface_filter(
+        &self,
+        host: SlotHandle,
+    ) -> impl Fn(CellCoord) -> bool + use<> {
+        let def = &self.rules.templates()[self.entities.templates[host.slot as usize].0 as usize];
+        let mask = def.exit_surfaces;
+        let map = mask.and(self.map.as_ref()).cloned();
+        move |cell| {
+            mask.is_none_or(|mask| {
+                let node = engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(0),
+                    cell,
+                };
+                map.as_deref()
+                    .and_then(|m| m.surface_cell(node))
+                    .is_some_and(|terrain| terrain.allows_surface(mask.0))
+            })
+        }
+    }
+
     /// Resolve exits against the current world. A caller must arbitrate these
     /// claims and allocation together with the rest of the cast's writes.
     pub(crate) fn plan_ability_birth(
@@ -59,9 +79,7 @@ impl Sim {
                 .exit_offsets
                 .as_slice()
         });
-        let exit_mask = self.rules.templates()
-            [self.entities.templates[caster.slot as usize].0 as usize]
-            .exit_surfaces;
+        let allowed = self.exit_surface_filter(caster);
         let candidates = || {
             offsets
                 .into_iter()
@@ -72,23 +90,16 @@ impl Sim {
                         y: origin_cell.y.checked_add(dy)?,
                     })
                 })
-                .map(|candidate| {
-                    candidate.filter(|&cell| {
-                        exit_mask.is_none_or(|mask| {
-                            let node = engine_map::SurfaceNode {
-                                surface: engine_map::SurfaceId(0),
-                                cell,
-                            };
-                            self.map
-                                .as_deref()
-                                .and_then(|m| m.surface_cell(node))
-                                .is_some_and(|t| t.allows_surface(mask.0))
-                        })
-                    })
-                })
+                .map(|candidate| candidate.filter(|&cell| allowed(cell)))
                 .chain(target_cell.filter(|_| offsets.is_none()).map(Some))
         };
         if ballistic {
+            if self
+                .launch_queue(template)
+                .is_some_and(|q| self.local_queue_free(caster, q) == 0)
+            {
+                return Ok(None);
+            }
             let Some(cell) = candidates()
                 .flatten()
                 .find(|&cell| self.ground_pose_at_cell(cell).is_some())
@@ -211,8 +222,8 @@ impl Sim {
                     .vector_bodies
                     .get_mut(child.slot)
                     .expect("validated flight product");
-                body.service = Some(lease);
                 body.ground_facing = facing;
+                self.entities.bind_service(child, lease);
             }
             child
         };

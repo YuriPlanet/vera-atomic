@@ -94,7 +94,7 @@ impl Sim {
         placed: bool,
         lease: Option<movement::CellLease>,
     ) {
-        if self.template_air_profile(template).is_some() {
+        if self.airborne_spawn_profile(template).is_some() {
             return;
         }
         if self.rules.templates()[template.0 as usize].blueprint && placed {
@@ -145,7 +145,11 @@ impl Sim {
         lease: Option<movement::CellLease>,
     ) {
         if self.nonexclusive_entity(entity) {
-            self.movement.spawn_with_occupancy(entity, position, false);
+            self.movement.spawn_nonexclusive_surface(
+                entity,
+                position,
+                engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]),
+            );
             self.add_nonexclusive_at(entity, position.cell_floor());
             return;
         }
@@ -234,7 +238,7 @@ impl Sim {
         def: &engine_schema::EntityDef,
     ) -> Option<usize> {
         let cost = self.rules.templates()[self.template_slot(child)?.0 as usize].cargo_size;
-        (cost <= def.container_size_limit.unwrap_or(u16::MAX)).then_some(usize::from(cost))
+        (cost <= def.container_size_limit.unwrap_or(u16::MAX)).then_some(def.slot_cost(cost))
     }
 
     pub(crate) fn container_children(&self, host: SlotHandle) -> &[SlotHandle] {
@@ -434,6 +438,13 @@ impl Sim {
     }
     pub(crate) fn hash_topology_slot(&self, slot: u32, hash: &mut hash::Fnv) {
         let state = self.topology_state_at(slot);
+        if let Some(index) = self.entities.container_children.get(slot)
+            && index.fire_after != 0
+        {
+            hash.u8(3);
+            hash.u32(u32::from(index.fire_index));
+            hash.u64(index.fire_after);
+        }
         hash.u8(u8::from(state.blueprint));
         match state.parent {
             None => hash.u8(0),

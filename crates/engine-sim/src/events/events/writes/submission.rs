@@ -60,7 +60,7 @@ impl Sim {
                             .entity()
                             .and_then(|entity| self.impact_origin_z(entity))
                     } else {
-                        source.and_then(|source| self.spatial_pose_slot(source).map(|pose| pose.z))
+                        source.and_then(|source| self.weapon_pose(source).map(|pose| pose.z))
                     };
                 origin_z.zip(self.spatial_pose_slot(target)).map_or(
                     1_i64 << 32,
@@ -85,7 +85,17 @@ impl Sim {
                         crate::topology::TopologyOp::Enter { entity, host } => {
                             (Bucket::EnterContainer, entity, host)
                         }
-                        crate::topology::TopologyOp::Exit { entity } => {
+                        crate::topology::TopologyOp::Exit { entity, stay } => {
+                            // Preflight orders operations by unique entity. Blocked optional
+                            // exits reserve no cells and must not publish an exit event.
+                            if stay
+                                && prepared
+                                    .topology
+                                    .binary_search_by_key(&entity, |p| p.op.entity())
+                                    .is_err()
+                            {
+                                return None;
+                            }
                             (Bucket::ExitContainer, entity, self.topology_host(entity)?)
                         }
                         _ => return None,
@@ -211,17 +221,13 @@ impl Sim {
         };
         match write.op {
             Write::Fog(_) => {} // The whole fog batch was committed before ordinary writes.
-            Write::PlaceEntity(id, cell) => {
-                if let Some(cell) = cell {
-                    let profile = self.rules.cell_placements[id.0 as usize];
+            Write::PlaceEntity(_, cell) => {
+                if let Some((cell, template)) = cell {
+                    let SlotTarget::House(house) = write.target else {
+                        unreachable!()
+                    };
                     let mut born = self
-                        .spawn_root(
-                            profile.template,
-                            HouseId(u32::from(profile.house)),
-                            Position::at_cell_center(cell),
-                            None,
-                            0,
-                        )
+                        .spawn_root(template, house, Position::at_cell_center(cell), None, 0)
                         .expect("preflighted cell placement");
                     born.depth = event.depth + 1;
                     born.sequence_parent = event.sequence_parent;
@@ -259,13 +265,15 @@ impl Sim {
                     && let SlotTarget::House(house) = write.target
                     && let SlotTarget::Entity(source) = write.event.subject
                     && let EffectOrigin::Event(rule) = write.rule
-                    && let Some(before) = self.counter_slot(write.target, id)
+                    && let Some(before) = counter
+                        .prior
+                        .or_else(|| self.counter_slot(write.target, id))
                     && let Ok(delta) = i64::try_from(counter.amount - i128::from(before))
                     && delta != 0
                 {
                     self.observe_counter_commit(source, house, id, rule, delta);
                 }
-                self.set_counter(write.target, id, counter.amount as i64);
+                self.commit_counter(write.target, id, counter.amount as i64, counter.prior);
                 queue.push(Event {
                     sequence_parent: event.sequence_parent,
                     caster_house: event.caster_house,
@@ -392,6 +400,9 @@ impl Sim {
                     sequence_parent: event.sequence_parent,
                 });
             }
+            Write::AddField(id, cell, level, radius) => {
+                self.add_field::<TRACE>(cell, id, level, radius)
+            }
             Write::TileEffect(id, cell) => {
                 let source = if matches!(
                     event.bucket,
@@ -427,17 +438,7 @@ impl Sim {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
                 };
-                if self
-                    .entities
-                    .vector_bodies
-                    .get(entity.slot)
-                    .is_some_and(|body| {
-                        matches!(
-                            body.guidance,
-                            crate::vector_body::VectorGuidance::Waypoints(_)
-                        )
-                    })
-                {
+                if self.accepts_flight_order(entity) {
                     self.commit_prepared_air_movement(entity, cell);
                 } else {
                     self.commit_prepared_movement(entity, cell);
@@ -489,6 +490,21 @@ impl Sim {
                         .terrain_z(pose.position)
                         .expect("validated transform terrain");
                 }
+                let mut stocks = Vec::new();
+                for account in self.rules.counters() {
+                    if let Some(r) = &account.reserve
+                        && r.follow_transform
+                    {
+                        for item in &r.items {
+                            if let Some(amount) =
+                                self.counter_slot(SlotTarget::Entity(entity), item.stock)
+                                && amount > 0
+                            {
+                                stocks.push((item.stock, amount));
+                            }
+                        }
+                    }
+                }
                 let carry = inherit.1.and_then(|id| {
                     self.counter_slot(SlotTarget::Entity(entity), id)
                         .map(|value| (id, value))
@@ -526,6 +542,9 @@ impl Sim {
                     self.adopt_passengers(child, index);
                 }
                 self.pair_transformed_source(checkpoint, entity, child);
+                for (counter, amount) in stocks {
+                    self.set_counter(SlotTarget::Entity(child), counter, amount);
+                }
                 if let Some(hp) = hp {
                     self.entities.health.insert(child.slot, hp);
                 }

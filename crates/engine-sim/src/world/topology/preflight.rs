@@ -237,7 +237,14 @@ impl Sim {
         for &op in &sorted {
             let entity = op.entity();
             if !self.is_alive_slot(entity)
-                || self.entities.surfaces[entity.slot as usize] != 0
+                || self.in_transit(entity)
+                || (self.entities.surfaces[entity.slot as usize] != 0
+                    && !matches!(
+                        op,
+                        TopologyOp::Enter { .. }
+                            | TopologyOp::Exit { .. }
+                            | TopologyOp::Detach { .. }
+                    ))
                 || self
                     .entities
                     .vector_bodies
@@ -249,16 +256,7 @@ impl Sim {
             let state = self.topology_state(entity);
             let (pose, cells, lease) = match op {
                 TopologyOp::Enter { host, .. } | TopologyOp::Attach { host, .. } => {
-                    if !self.is_alive_slot(host)
-                        || self.entities.surfaces[host.slot as usize] != 0
-                        || host == entity
-                        || self.entities.vector_bodies.get(host.slot).is_some()
-                        || self.entities.vector_bodies.get(entity.slot).is_some()
-                        || state.parent.is_some()
-                        || state.blueprint
-                        || self.topology_state(host).parent.is_some()
-                        || self.topology_state(host).blueprint
-                        || self.has_children(entity)
+                    if !self.can_bind_host(entity, host)
                         || sorted.binary_search_by_key(&host, |op| op.entity()).is_ok()
                     {
                         return Err(TopologyPreflightError::Invalid);
@@ -268,19 +266,14 @@ impl Sim {
                             capacity.admit(self, host, entity, &mut work)?;
                             (None, Vec::new(), None)
                         }
-                        TopologyOp::Attach { .. } => {
-                            if self.movement.in_transit(host) {
-                                return Err(TopologyPreflightError::Invalid);
-                            }
-                            (
-                                Some(
-                                    self.attachment_pose(entity, host)
-                                        .ok_or(TopologyPreflightError::Invalid)?,
-                                ),
-                                Vec::new(),
-                                None,
-                            )
-                        }
+                        TopologyOp::Attach { .. } => (
+                            Some(
+                                self.attachment_pose(entity, host)
+                                    .ok_or(TopologyPreflightError::Invalid)?,
+                            ),
+                            Vec::new(),
+                            None,
+                        ),
                         _ => unreachable!(),
                     }
                 }
@@ -290,9 +283,14 @@ impl Sim {
                         | (TopologyOp::Detach { .. }, Some(Parent::Attachment(host))) => host,
                         _ => return Err(TopologyPreflightError::Invalid),
                     };
-                    let ExitPlacement { pose, cells, lease } = self
-                        .preflight_exit(entity, host, &mut reserved, &mut work)?
-                        .ok_or(TopologyPreflightError::Invalid)?;
+                    let Some(ExitPlacement { pose, cells, lease }) =
+                        self.preflight_exit(entity, host, &mut reserved, &mut work)?
+                    else {
+                        if matches!(op, TopologyOp::Exit { stay: true, .. }) {
+                            continue;
+                        }
+                        return Err(TopologyPreflightError::Invalid);
+                    };
                     (Some(pose), cells, lease)
                 }
                 TopologyOp::Place { .. } => {
@@ -502,6 +500,35 @@ impl Sim {
             )
     }
 
+    pub(crate) fn grounded_pose(&self, entity: SlotHandle) -> Option<SpatialPose> {
+        self.spatial_pose_slot(entity).filter(|pose| {
+            pose.layer == Layer::Ground
+                && self.contact_spatial(entity)
+                && self.entities.vector_bodies.get(entity.slot).is_none()
+        })
+    }
+
+    fn can_bind_host(&self, child: SlotHandle, host: SlotHandle) -> bool {
+        child != host
+            && self
+                .grounded_pose(host)
+                .zip(self.grounded_pose(child))
+                .is_some_and(|(parent, actor)| parent.surface_id == actor.surface_id)
+            && !self.has_children(child)
+    }
+
+    // The read-only query sees the current load. Commit additionally reserves
+    // earlier entries from the same atomic write bucket in Capacities.
+    pub(crate) fn can_enter_container(&self, child: SlotHandle, host: SlotHandle) -> bool {
+        if !self.can_bind_host(child, host) {
+            return false;
+        }
+        let def = &self.rules.templates()[self.entities.templates[host.slot as usize].0 as usize];
+        self.cargo_cost(child, def)
+            .zip(self.remaining_cargo(host, def))
+            .is_some_and(|(cost, free)| cost <= free)
+    }
+
     fn preflight_exit(
         &self,
         entity: SlotHandle,
@@ -509,12 +536,11 @@ impl Sim {
         reserved: &mut LeaseTransaction<'_>,
         work: &mut Work<'_>,
     ) -> Result<Option<ExitPlacement>> {
-        let Some(origin) = self
-            .spatial_pose_slot(host)
-            .map(|pose| pose.position.cell_floor())
-        else {
+        let Some(host_pose) = self.grounded_pose(host) else {
             return Ok(None);
         };
+        let origin = host_pose.position.cell_floor();
+        let surface = engine_map::SurfaceId(host_pose.surface_id);
         let footprint = &self.rules.templates()
             [self.entities.templates[host.slot as usize].0 as usize]
             .footprint;
@@ -549,29 +575,47 @@ impl Sim {
                     continue;
                 };
                 let cell = CellCoord { x, y };
-                if let Some((cells, lease)) = self.preflight_cells(entity, cell, reserved, work)? {
-                    let position = lease
-                        .and_then(|lease| {
-                            movement::slot_center(lease, self.ground_access(entity).slots)
-                        })
-                        .unwrap_or(Position {
-                            x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
-                            y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
-                        });
-                    let Some(z) = self.terrain_z(position) else {
-                        return Ok(None);
-                    };
-                    return Ok(Some(ExitPlacement {
-                        pose: SpatialPose {
-                            position,
-                            z,
-                            layer: Layer::Ground,
-                            surface_id: 0,
-                        },
-                        cells,
-                        lease,
-                    }));
+                let node = engine_map::SurfaceNode { surface, cell };
+                let Some(terrain) = self.landing_terrain(entity, node) else {
+                    continue;
+                };
+                let Some(cells) = self.preflight_footprint(entity, cell, work)? else {
+                    continue;
+                };
+                if cells.len() > 1
+                    && (surface.0 != 0
+                        || cells.iter().any(|&cell| {
+                            self.landing_terrain(entity, engine_map::SurfaceNode { surface, cell })
+                                .is_none()
+                        }))
+                {
+                    continue;
                 }
+                let access = self.ground_access(entity);
+                let lease = if self.nonexclusive_entity(entity) {
+                    None
+                } else {
+                    let claim = if surface.0 == 0 {
+                        reserved.claim_cells(&cells, cell, access, None)
+                    } else {
+                        reserved.claim_node(node, access, None)
+                    };
+                    let Some(lease) = claim else { continue };
+                    Some(lease)
+                };
+                let position = lease
+                    .and_then(|l| movement::slot_center(l, access.slots))
+                    .unwrap_or_else(|| Position::at_cell_center(cell));
+                return Ok(Some(ExitPlacement {
+                    pose: SpatialPose {
+                        position,
+                        z: crate::world::entity_view::terrain_height(terrain, position),
+                        layer: Layer::Ground,
+                        surface_id: surface.0,
+                    },
+                    cells,
+                    lease,
+                }));
             }
         }
         Ok(None)

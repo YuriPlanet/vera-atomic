@@ -47,7 +47,7 @@ impl RetailPlan {
     pub(crate) fn from_config(
         imported: &LoadedMap,
         config: &crate::app::scenario::scene::retail::RetailConfig,
-        unknown_owner_is_neutral: bool,
+        standard_match: bool,
     ) -> Result<Self, Box<dyn Error>> {
         if config.ore_resource == config.gem_resource {
             return Err(io::Error::other("retail ore and gem resources must be distinct").into());
@@ -57,6 +57,10 @@ impl RetailPlan {
         let mut objects = Vec::new();
         let mut outside_structure_sources = Vec::new();
         for overlay in &imported.objects.overlays {
+            // Match supply replaces imported crates. Explicit native pickups are independent.
+            if standard_match && overlay.entity_selected == Some(OverlayEntityKind::Crate) {
+                continue;
+            }
             let Some(name) = &overlay.name else {
                 if overlay.entity_selected.is_some() {
                     return Err(io::Error::other("selected overlay has no native name").into());
@@ -107,7 +111,10 @@ impl RetailPlan {
                     },
                 });
             }
-            if overlay.entity_selected == Some(OverlayEntityKind::Crate) {
+            if matches!(
+                overlay.entity_selected,
+                Some(OverlayEntityKind::Crate | OverlayEntityKind::AuthoredPickup)
+            ) {
                 if !overlay.crate_type {
                     return Err(io::Error::other(format!(
                         "selected overlay {name} is not a crate"
@@ -161,6 +168,10 @@ impl RetailPlan {
             }
         }
         for structure in &imported.objects.structures {
+            // Authored ruins at zero health have no living entity or lease.
+            if structure.health == 0 {
+                continue;
+            }
             if let Some(template) = config
                 .structures
                 .get(&structure.type_id.to_ascii_lowercase())
@@ -177,7 +188,7 @@ impl RetailPlan {
                 }
                 let house = match config.owners.get(&structure.owner.to_ascii_lowercase()) {
                     Some(house) => *house,
-                    None if unknown_owner_is_neutral => config.neutral_house,
+                    None if standard_match => config.neutral_house,
                     None => {
                         return Err(io::Error::other(format!(
                             "unmapped structure owner {}",
@@ -193,7 +204,7 @@ impl RetailPlan {
                     facing: u16::from(structure.facing)
                         .wrapping_mul(256)
                         .wrapping_add(40960),
-                    kind: RetailSpawnKind::Structure(structure.health),
+                    kind: RetailSpawnKind::Structure(structure.health.min(256)),
                 });
             }
         }
@@ -306,7 +317,36 @@ impl RetailPlan {
                 resource: gems,
                 amount,
             }));
+        // Retail maps can place props underneath foundations. Reserve all structure
+        // cells first so source order cannot change which entity gets the lease.
+        let mut foundations = BTreeSet::new();
         for object in &self.objects {
+            if !matches!(object.kind, RetailSpawnKind::Structure(_)) {
+                continue;
+            }
+            let Some(id) = compiled.symbols.template(&object.template) else {
+                continue;
+            };
+            let def = &compiled.rules.templates()[id.0 as usize];
+            if def.occupancy == engine_schema::CellOccupancy::NonExclusive {
+                continue;
+            }
+            if def.footprint.is_empty() {
+                foundations.insert(object.cell);
+            }
+            for &(dx, dy) in &def.footprint {
+                if let (Some(x), Some(y)) =
+                    (object.cell.x.checked_add(dx), object.cell.y.checked_add(dy))
+                {
+                    foundations.insert(CellCoord { x, y });
+                }
+            }
+        }
+        for object in &self.objects {
+            if matches!(object.kind, RetailSpawnKind::Terrain) && foundations.contains(&object.cell)
+            {
+                continue;
+            }
             let template = compiled.symbols.template(&object.template).ok_or_else(|| {
                 io::Error::other(format!("unknown retail template {}", object.template))
             })?;
@@ -361,7 +401,10 @@ impl RetailPlan {
                 RetailSpawnKind::Structure(256) if max.is_none() => None,
                 RetailSpawnKind::Structure(fraction) => {
                     if !(1..=256).contains(&fraction) {
-                        return Err(io::Error::other("structure health must be 1..=256"));
+                        return Err(io::Error::other(format!(
+                            "structure {} invalid health {}",
+                            object.template, fraction
+                        )));
                     }
                     let max = max
                         .ok_or_else(|| io::Error::other("structure template requires vitality"))?;

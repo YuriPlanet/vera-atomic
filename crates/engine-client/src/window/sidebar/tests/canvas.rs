@@ -444,7 +444,7 @@ fn completed_blueprint_remains_clickable_after_factory_power_is_lost() {
         .replace("\r\n", "\n");
     let source = source.replace(
         "[UiButton:BuildPlanButton]\n",
-        "[UiButton:BuildPlanButton]\nEnabledCondition=Cond_CounterGTE(OwnerHouse,Funds,50)\n",
+        "[UiButton:BuildPlanButton]\nEnabledCondition=Cond_ValueGTE(Counter(OwnerHouse,Funds),50)\n",
     );
     let rules = RuleLayerFile::new("power-ready.ini".into(), source);
     let map = StaticMap::from_cells(

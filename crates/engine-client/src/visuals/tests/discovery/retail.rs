@@ -15,6 +15,10 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
     ))
     .unwrap();
     let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    let raw = engine_assets::ArchiveSource::read(&source, "nukedie.shp", 8000000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(&raw[..8], &[0, 0, 60, 0, 60, 0, 60, 0]);
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
         let config = VisualConfig::compile_for_theater(
             "visuals.ini",
@@ -35,6 +39,48 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 "{theater} missing {art:?} frame {index}"
             );
         }
+        let registry = include_str!("../../../../../../docs/reference/m10-2-garrisons.csv");
+        let mut count = 0;
+        for line in registry.lines().skip(1) {
+            let fields: Vec<_> = line.split(',').collect();
+            if !fields[4].split('|').any(|value| value == theater) {
+                continue;
+            }
+            let name = fields[0];
+            let id = compiled.symbols.template(name).unwrap();
+            let unit = entity(id.0, false);
+            let pose = VisualPose::Idle { elapsed_frames: 0 };
+            let body = assets.resolve_frame(&config, &unit, pose).unwrap();
+            assert!(
+                body.frame
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] != 0),
+                "{name} {theater}"
+            );
+            for key in ["DamagedBody", "Occupied"] {
+                let idx = config
+                    .layers(id.0)
+                    .iter()
+                    .position(|l| l.name == key)
+                    .unwrap();
+                let image = assets.resolve_layer(&config, &unit, idx, pose).unwrap();
+                assert!(
+                    image
+                        .frame
+                        .rgba()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[3] != 0),
+                    "{name} {theater} {key}"
+                );
+            }
+            count += 1;
+        }
+        eprintln!("{theater}: decoded {count} civilian buildings on mapped theaters");
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let unit = entity(compiled.symbols.template(name).unwrap().0, false);
             let visual = assets
@@ -219,4 +265,97 @@ fn check_housing_axis(f: &crate::sprite::SpriteFrame, theater: &str, direction: 
         twice_center.abs() <= 4,
         "{theater} YAGGUN facing {direction}: crown center {twice_center}/2 px"
     );
+}
+
+#[test]
+#[ignore = "requires installed retail YR assets in VERA_ASSET_ROOT"]
+fn retail_storage_profile_light_tiers() {
+    let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
+    let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let rules = RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let profile = RuleSources::read(&pack.join("rules/profiles/storage.ini")).unwrap();
+    let drivers = RuleSources::read(&pack.join("rules/profiles/drivers.ini")).unwrap();
+    let fence = RuleSources::read(&pack.join("rules/profiles/fence.ini")).unwrap();
+    let crew = RuleSources::read(&pack.join("rules/profiles/ifv.ini")).unwrap();
+    let compiled = compile_layers(
+        &rules
+            .layers()
+            .chain(profile.layers())
+            .chain(drivers.layers())
+            .chain(fence.layers())
+            .chain(crew.layers())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let bundle = |name: &str| crate::ini::read_bundle(&pack.join(name), 1024 * 1024).unwrap();
+    let sidebar = bundle("sidebar.ini")
+        + "\n"
+        + &bundle("sidebar/profiles/drivers.ini")
+        + "\n"
+        + &bundle("sidebar/profiles/fence.ini");
+    crate::sidebar::SidebarConfig::compile(
+        "sidebar.ini",
+        &sidebar,
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let audio = bundle("audio.ini") + "\n" + &bundle("audio/profiles/ifv.ini");
+    let audio =
+        crate::presentation::audio::AudioConfig::compile("audio.ini", &audio, &compiled.symbols)
+            .unwrap();
+    assert!(!audio.sounds.is_empty());
+    #[cfg(feature = "window")]
+    {
+        let sounds = crate::app::retail::open_audio_sources(std::path::Path::new(&root)).unwrap();
+        let player = crate::session::audio_output::AudioPlayer::new(&pack, &sounds, &audio);
+        assert_eq!(
+            player.decoded_count(),
+            audio
+                .sounds
+                .iter()
+                .map(|sound| sound.variants.len())
+                .sum::<usize>()
+        );
+    }
+    let text = VisualConfig::read(pack.join("visuals.ini")).unwrap()
+        + "\n"
+        + &VisualConfig::read(pack.join("visuals/profiles/storage.ini")).unwrap()
+        + "\n"
+        + &VisualConfig::read(pack.join("visuals/profiles/fence.ini")).unwrap()
+        + "\n"
+        + &VisualConfig::read(pack.join("visuals/profiles/ifv.ini")).unwrap();
+    for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
+        let cfg = VisualConfig::compile_for_theater(
+            "visuals.ini",
+            &text,
+            &compiled.rules,
+            &compiled.symbols,
+            Some(theater),
+        )
+        .unwrap();
+        let mut assets = VisualAssets::load(&cfg, &source, AssetLimits::default()).unwrap();
+        for (name, count) in [("GAREFN", 3), ("NAREFN", 8), ("YAREFN", 0)] {
+            let e = entity(compiled.symbols.template(name).unwrap().0, false);
+            let mut total = 0;
+            for (index, layer) in cfg.layers(e.template_id).iter().enumerate() {
+                if !layer.name.starts_with("Lights") {
+                    continue;
+                }
+                total += 1;
+                for elapsed_frames in [0, 4, 8] {
+                    let v = assets
+                        .resolve_layer(&cfg, &e, index, VisualPose::Idle { elapsed_frames })
+                        .unwrap();
+                    assert!(
+                        v.frame.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
+                        "{theater} {name} {} {elapsed_frames}",
+                        layer.name
+                    );
+                }
+            }
+            assert_eq!(total, count, "{theater} {name}");
+        }
+    }
 }

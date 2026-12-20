@@ -132,9 +132,27 @@ pub struct SceneVisuals {
     last_effect_observation: Option<(Option<u32>, u64)>,
     impact: impact::Impacts,
     emitters: emitters::Emitters,
+    static_beams: Vec<([[f32; 3]; 2], crate::visuals::BeamStyle, u64)>,
     smudges: Smudges,
     sinking: sinking::Sinking,
     wake: wake::Wakes,
+}
+
+/// Use the same shortest turn and straight drive for both handoffs.
+/// A quarter of the interval is available for alignment at each end.
+fn transfer_phase(from: [i64; 3], to: [i64; 3], start: u16, end: u16, phase: f32) -> (f32, u16) {
+    let heading = animation::heading([from[0], from[1]], [to[0], to[1]]).unwrap_or(end);
+    let turn = |a: u16, b: u16, t: f32| {
+        a.wrapping_add(
+            (f32::from(b.wrapping_sub(a) as i16) * t.clamp(0., 1.)).round() as i32 as u16,
+        )
+    };
+    let yaw = if phase < 0.5 {
+        turn(start, heading, phase * 4.)
+    } else {
+        turn(heading, end, phase * 4. - 3.)
+    };
+    ((phase * 2. - 0.5).clamp(0., 1.), yaw)
 }
 
 fn world(point: Point) -> [f32; 3] {
@@ -265,7 +283,13 @@ impl SceneVisuals {
         source: &impl ArchiveSource,
         bounds: Option<CellBounds>,
     ) -> Result<Self, VisualError> {
-        let assets = VisualAssets::load(&config, source, AssetLimits::default())?;
+        let mut limits = AssetLimits::default();
+        // Regional variants share one bounded pool, independent of region count.
+        if !config.regions.is_empty() {
+            limits.max_source_bytes = 160 * 1024 * 1024;
+            limits.max_decoded_pixels = 224 * 1024 * 1024;
+        }
+        let assets = VisualAssets::load(&config, source, limits)?;
         Ok(Self {
             strips: strips::Strips::load(&config, &assets),
             assets: Some((config, assets)),

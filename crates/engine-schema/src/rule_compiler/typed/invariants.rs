@@ -27,7 +27,7 @@ impl AbilityDef {
         if self.burst == 1 && self.burst_delay != 0 {
             return Some(("BurstDelay", "BurstDelay requires multiple shots"));
         }
-        if self.cooldown.is_some_and(|x| x < 0) {
+        if self.cooldown.frames() < 0 {
             return Some(("Cooldown", "Cooldown cannot be negative"));
         }
         if self.charge_time.is_some_and(|x| x < 0) {
@@ -57,6 +57,21 @@ impl AbilityDef {
     }
 }
 
+impl VectorMotionDef {
+    pub fn lands_when_idle(&self) -> bool {
+        self.ground_contact == GroundContactPolicy::LandWhenIdle
+    }
+
+    pub(crate) fn valid_contact(&self, mode: Option<LocomotorMode>) -> bool {
+        !self.lands_when_idle()
+            || (mode == Some(LocomotorMode::Flight)
+                && self.preferred_height > 0
+                && self.lift_rate > 0
+                && self.min_speed == 0
+                && self.circling_radius == 0)
+    }
+}
+
 impl LocomotorDef {
     /// Free vector profiles are also used by impulses and projectiles.
     pub fn valid_vector_profile(&self) -> bool {
@@ -77,6 +92,7 @@ impl LocomotorDef {
                 || !(0..=(64_i64 << 32)).contains(&motion.circling_radius)
                 || (motion.circling_radius > 0 && self.mode != Some(LocomotorMode::Flight))
                 || motion.landing_radius > 16
+                || !motion.valid_contact(self.mode)
                 || !motion.flight.valid(self.mode)
                 || !motion.tracking.valid(self.mode)
                 || motion.min_speed < 0

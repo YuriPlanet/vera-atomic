@@ -29,24 +29,35 @@ pub(crate) struct TimerOccurrence {
     pub(crate) source: Option<SlotHandle>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Entry {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Origin {
+    caster_house: Option<HouseId>,
+    source: Option<SlotHandle>,
+}
+
+impl From<()> for Origin {
+    fn from(_: ()) -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Entry<P> {
     generation: u32,
     kind: TimerKind,
     heap_index: usize,
-    caster_house: Option<HouseId>,
-    source: Option<SlotHandle>,
+    payload: P,
 }
 
 const DISARMED: usize = usize::MAX;
 
 #[derive(Default)]
-struct Entries {
-    by_key: Vec<Entry>,
+struct Entries<P> {
+    by_key: Vec<Entry<P>>,
     active: usize,
 }
 
-impl Entries {
+impl<P> Entries<P> {
     fn disarm(&mut self, index: usize) {
         self.by_key[index].heap_index = DISARMED;
         self.active -= 1;
@@ -57,7 +68,7 @@ impl Entries {
         }
     }
 
-    fn active(&self) -> impl Iterator<Item = &Entry> {
+    fn active(&self) -> impl Iterator<Item = &Entry<P>> {
         self.by_key
             .iter()
             .filter(|entry| entry.heap_index != DISARMED)
@@ -74,9 +85,9 @@ struct Node {
 /// Entries are sorted within each directly indexed target slot; the heap holds
 /// exactly one node per entry, so repeated resets never accumulate stale nodes.
 #[derive(Default)]
-pub(crate) struct Timers {
-    global: Entries,
-    entities: DenseSparseSet<Entries>,
+pub(crate) struct Schedule<P> {
+    global: Entries<P>,
+    entities: DenseSparseSet<Entries<P>>,
     active_slots: ScopedTags,
     heap: Vec<Node>,
     cancelled: Vec<TimerKind>,
@@ -85,7 +96,11 @@ pub(crate) struct Timers {
     count_slots: ScopedTags,
 }
 
-impl Timers {
+pub(crate) type Timers = Schedule<Origin>;
+/// Status deadlines have no source payload and never record signal dispatches.
+pub(crate) type StatusDeadlines = Schedule<()>;
+
+impl<P: Copy + Default + Into<Origin>> Schedule<P> {
     pub(crate) fn due(&self, target: TimerTarget, kind: TimerKind) -> Option<u64> {
         let index = self.find(target, kind).ok()?;
         let heap_index = self.entries(target)[index].heap_index;
@@ -96,49 +111,6 @@ impl Timers {
         self.remove(target, kind);
     }
 
-    pub(crate) fn triggered(&self, target: TimerTarget, id: EventId) -> u64 {
-        let counts = match target {
-            TimerTarget::Global => Some(&self.global_counts),
-            TimerTarget::Entity(entity) => self
-                .entity_counts
-                .get(entity.slot)
-                .filter(|entry| entry.0 == entity.generation)
-                .map(|entry| &entry.1),
-        };
-        counts
-            .and_then(|counts| {
-                counts
-                    .binary_search_by_key(&id, |entry| entry.0)
-                    .ok()
-                    .map(|i| counts[i].1)
-            })
-            .unwrap_or(0)
-    }
-
-    pub(crate) fn record_dispatch(&mut self, target: TimerTarget, id: EventId) {
-        let counts = match target {
-            TimerTarget::Global => &mut self.global_counts,
-            TimerTarget::Entity(entity) => {
-                if self.entity_counts.get(entity.slot).is_none() {
-                    self.entity_counts
-                        .insert(entity.slot, (entity.generation, Vec::new()));
-                    self.count_slots.set(entity.slot as usize, true);
-                }
-                let entry = self
-                    .entity_counts
-                    .get_mut(entity.slot)
-                    .expect("count entry");
-                if entry.0 != entity.generation {
-                    *entry = (entity.generation, Vec::new());
-                }
-                &mut entry.1
-            }
-        };
-        match counts.binary_search_by_key(&id, |entry| entry.0) {
-            Ok(index) => counts[index].1 = counts[index].1.saturating_add(1),
-            Err(index) => counts.insert(index, (id, 1)),
-        }
-    }
     fn key(target: TimerTarget, kind: TimerKind) -> (u32, TimerKind) {
         let generation = match target {
             TimerTarget::Global => 0,
@@ -147,7 +119,7 @@ impl Timers {
         (generation, kind)
     }
 
-    fn entries(&self, target: TimerTarget) -> &[Entry] {
+    fn entries(&self, target: TimerTarget) -> &[Entry<P>] {
         match target {
             TimerTarget::Global => &self.global.by_key,
             TimerTarget::Entity(handle) => self
@@ -157,7 +129,7 @@ impl Timers {
         }
     }
 
-    fn entries_mut(&mut self, target: TimerTarget) -> &mut Entries {
+    fn entries_mut(&mut self, target: TimerTarget) -> &mut Entries<P> {
         match target {
             TimerTarget::Global => &mut self.global,
             TimerTarget::Entity(handle) => self
@@ -263,8 +235,7 @@ impl Timers {
         match entry_index {
             Ok(index) => {
                 entries.by_key[index].heap_index = heap_index;
-                entries.by_key[index].caster_house = None;
-                entries.by_key[index].source = None;
+                entries.by_key[index].payload = P::default();
             }
             Err(index) => entries.by_key.insert(
                 index,
@@ -272,28 +243,13 @@ impl Timers {
                     generation: Self::key(target, kind).0,
                     kind,
                     heap_index,
-                    caster_house: None,
-                    source: None,
+                    payload: P::default(),
                 },
             ),
         }
         entries.active += 1;
         self.heap.push(Node { due, target, kind });
         self.sift_up(heap_index);
-    }
-
-    pub(crate) fn set_with_caster(
-        &mut self,
-        target: TimerTarget,
-        kind: TimerKind,
-        due: u64,
-        caster_house: Option<HouseId>,
-        source: Option<SlotHandle>,
-    ) {
-        self.set(target, kind, due);
-        let index = self.find(target, kind).expect("timer just set");
-        self.entries_mut(target).by_key[index].caster_house = caster_house;
-        self.entries_mut(target).by_key[index].source = source;
     }
 
     pub(crate) fn remove_entity(&mut self, entity: SlotHandle) {
@@ -321,22 +277,19 @@ impl Timers {
         }
     }
 
-    #[cfg(test)]
-    fn peek_due(&self, frame: u64) -> Option<(u64, TimerTarget, TimerKind)> {
+    pub(crate) fn peek_due(&self, frame: u64) -> Option<(u64, TimerTarget, TimerKind)> {
         self.heap
             .first()
             .filter(|node| node.due <= frame)
             .map(|node| (node.due, node.target, node.kind))
     }
 
-    #[cfg(test)]
     pub(crate) fn pop_due(&mut self, frame: u64) -> Option<(u64, TimerTarget, TimerKind)> {
         let node = self.peek_due(frame)?;
         self.remove(node.1, node.2);
         Some(node)
     }
 
-    #[cfg(test)]
     pub(crate) fn due_count(&self, frame: u64) -> usize {
         self.heap.iter().filter(|node| node.due <= frame).count()
     }
@@ -344,15 +297,17 @@ impl Timers {
     pub(crate) fn take_due(&mut self, frame: u64, out: &mut Vec<TimerOccurrence>) {
         let start = out.len();
         while let Some(node) = self.heap.first().copied().filter(|node| node.due <= frame) {
+            let entry = &self.entries(node.target)
+                [self.find(node.target, node.kind).expect("active timer")];
+            let Origin {
+                caster_house,
+                source,
+            } = entry.payload.into();
             out.push(TimerOccurrence {
                 target: node.target,
                 kind: node.kind,
-                caster_house: self.entries(node.target)
-                    [self.find(node.target, node.kind).expect("active timer")]
-                .caster_house,
-                source: self.entries(node.target)
-                    [self.find(node.target, node.kind).expect("active timer")]
-                .source,
+                caster_house,
+                source,
             });
             if let TimerKind::Periodic(interval) = node.kind
                 && interval > 0
@@ -407,7 +362,7 @@ impl Timers {
         }
     }
 
-    fn hash_entry(&self, h: &mut Fnv, target: TimerTarget, entry: &Entry) {
+    fn hash_entry(&self, h: &mut Fnv, target: TimerTarget, entry: &Entry<P>) {
         match target {
             TimerTarget::Global => h.u8(0),
             TimerTarget::Entity(handle) => {
@@ -427,7 +382,8 @@ impl Timers {
             }
         }
         h.u64(self.heap[entry.heap_index].due);
-        match entry.source {
+        let origin: Origin = entry.payload.into();
+        match origin.source {
             Some(source) => {
                 h.u8(1);
                 h.u32(source.slot);
@@ -435,7 +391,7 @@ impl Timers {
             }
             None => h.u8(0),
         }
-        match entry.caster_house {
+        match origin.caster_house {
             Some(house) => {
                 h.u8(1);
                 h.u32(house.0);
@@ -445,6 +401,66 @@ impl Timers {
     }
 }
 
+impl Schedule<Origin> {
+    pub(crate) fn set_with_caster(
+        &mut self,
+        target: TimerTarget,
+        kind: TimerKind,
+        due: u64,
+        caster_house: Option<HouseId>,
+        source: Option<SlotHandle>,
+    ) {
+        self.set(target, kind, due);
+        let index = self.find(target, kind).expect("timer just set");
+        self.entries_mut(target).by_key[index].payload = Origin {
+            caster_house,
+            source,
+        };
+    }
+    pub(crate) fn triggered(&self, target: TimerTarget, id: EventId) -> u64 {
+        let counts = match target {
+            TimerTarget::Global => Some(&self.global_counts),
+            TimerTarget::Entity(entity) => self
+                .entity_counts
+                .get(entity.slot)
+                .filter(|entry| entry.0 == entity.generation)
+                .map(|entry| &entry.1),
+        };
+        counts
+            .and_then(|counts| {
+                counts
+                    .binary_search_by_key(&id, |entry| entry.0)
+                    .ok()
+                    .map(|i| counts[i].1)
+            })
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn record_dispatch(&mut self, target: TimerTarget, id: EventId) {
+        let counts = match target {
+            TimerTarget::Global => &mut self.global_counts,
+            TimerTarget::Entity(entity) => {
+                if self.entity_counts.get(entity.slot).is_none() {
+                    self.entity_counts
+                        .insert(entity.slot, (entity.generation, Vec::new()));
+                    self.count_slots.set(entity.slot as usize, true);
+                }
+                let entry = self
+                    .entity_counts
+                    .get_mut(entity.slot)
+                    .expect("count entry");
+                if entry.0 != entity.generation {
+                    *entry = (entity.generation, Vec::new());
+                }
+                &mut entry.1
+            }
+        };
+        match counts.binary_search_by_key(&id, |entry| entry.0) {
+            Ok(index) => counts[index].1 = counts[index].1.saturating_add(1),
+            Err(index) => counts.insert(index, (id, 1)),
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,5 +604,41 @@ mod tests {
         timers.take_due(u64::MAX, &mut out);
         assert_eq!(out.len(), 2);
         assert!(timers.heap.is_empty());
+    }
+    #[test]
+    fn indexed_deadlines_match_general_timers_through_resets_and_reuse() {
+        let mut queue = StatusDeadlines::default();
+        let mut reference = Timers::default();
+        let target = |slot, generation| TimerTarget::Entity(SlotHandle { slot, generation });
+        for slot in 0..64 {
+            let key = TimerKind::Signal(EventId(slot % 7));
+            let due = u64::from(64 - slot);
+            queue.set(target(slot, 1), key, due);
+            reference.set(target(slot, 1), key, due);
+        }
+        for due in 1..1000 {
+            let key = TimerKind::Signal(EventId(3));
+            queue.set(target(3, 1), key, due);
+            reference.set(target(3, 1), key, due);
+        }
+        assert_eq!(queue.heap.len(), 64);
+        queue.remove_entity(SlotHandle {
+            slot: 3,
+            generation: 1,
+        });
+        reference.remove_entity(SlotHandle {
+            slot: 3,
+            generation: 1,
+        });
+        queue.set(target(3, 2), TimerKind::Signal(EventId(3)), 5);
+        reference.set(target(3, 2), TimerKind::Signal(EventId(3)), 5);
+        for frame in 0..=1000 {
+            assert_eq!(queue.due_count(frame), reference.due_count(frame));
+            while let Some(node) = reference.pop_due(frame) {
+                assert_eq!(queue.pop_due(frame), Some(node));
+            }
+            assert_eq!(queue.peek_due(frame), None);
+        }
+        assert!(queue.heap.is_empty());
     }
 }

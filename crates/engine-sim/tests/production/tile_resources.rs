@@ -425,9 +425,9 @@ fn docked_worker_retries_after_house_storage_space_returns() {
 [Entity:Worker]\nCounters=Cargo\nEvents=Gather,Arrive,LoadChanged,Retry\n\
 [Entity:Refinery]\nTags=Dock\n\
 [Event:Gather]\nEvent=OnCustomSignal(Gather)\nEffect=Eff_TransferTileCounter(Ore,Self,Cargo,1,1)\n\
-[Event:Arrive]\nEvent=OnCellEntered\nCondition=Cond_CounterGT(Self,Cargo,0)\nEffect=Eff_SearchArea(Self,Nearby,Unload)\n\
-[Event:LoadChanged]\nEvent=OnCounterChanged(Cargo)\nCondition=Cond_CounterGT(Self,Cargo,0)\nEffect=Eff_SearchArea(Self,Nearby,Unload)\n\
-[Event:Retry]\nEvent=OnCustomSignal(Retry)\nCondition=Cond_CounterGT(Self,Cargo,0)\nEffect=Eff_SearchArea(Self,Nearby,Unload)\n\
+[Event:Arrive]\nEvent=OnCellEntered\nCondition=Cond_ValueGT(Counter(Self,Cargo),0)\nEffect=Eff_SearchArea(Self,Nearby,Unload)\n\
+[Event:LoadChanged]\nEvent=OnCounterChanged(Cargo)\nCondition=Cond_ValueGT(Counter(Self,Cargo),0)\nEffect=Eff_SearchArea(Self,Nearby,Unload)\n\
+[Event:Retry]\nEvent=OnCustomSignal(Retry)\nCondition=Cond_ValueGT(Counter(Self,Cargo),0)\nEffect=Eff_SearchArea(Self,Nearby,Unload)\n\
 [SearchArea:Nearby]\nRadius=2\nMaxTargets=1\nIndexTag=Dock\nTargetFilter=OwnedDock\n\
 [Filter:OwnedDock]\nRequireTags=Dock\nCondition=Cond_SameOwner(Self,Target)\n\
 [Effect:Unload]\nSet=Transfer,Reschedule\n\

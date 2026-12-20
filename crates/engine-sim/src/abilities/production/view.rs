@@ -86,12 +86,7 @@ impl Sim {
             OperationId::EntityCast { .. } => return None,
         };
         let lane = self.lane(index)?;
-        // IDs increase globally and orders are appended or removed without reordering.
-        let position = lane
-            .orders
-            .binary_search_by_key(&order_id, |order| order.queue(&self.operation_store).id)
-            .ok()?;
-        let handle = *lane.orders.get(position)?;
+        let (_, handle) = self.lane_order(lane, order_id)?;
         let order = handle.queue(&self.operation_store);
         let executor = handle.executor(&self.operation_store);
         let record = self.operation_store.record(handle);

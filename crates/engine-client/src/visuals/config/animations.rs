@@ -38,6 +38,7 @@ pub(crate) struct Clip {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Trigger {
     WeaponFired,
+    ProjectileLaunched,
     ProjectileArrived,
     DamageApplied,
     EntityDestroyed,
@@ -343,6 +344,7 @@ pub(super) fn compile(
         .as_str()
         {
             "WeaponFired" => Trigger::WeaponFired,
+            "ProjectileLaunched" => Trigger::ProjectileLaunched,
             "ProjectileArrived" => Trigger::ProjectileArrived,
             "DamageApplied" => Trigger::DamageApplied,
             "EntityDestroyed" => Trigger::EntityDestroyed,

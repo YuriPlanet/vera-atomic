@@ -10,6 +10,24 @@ pub(crate) struct ProductionAdmission {
 }
 
 impl Sim {
+    fn lane_length(&self, key: QueueKey) -> usize {
+        self.production
+            .registry
+            .lookup(key)
+            .and_then(|handle| self.production.lanes.get(handle.slot as usize))
+            .and_then(Option::as_ref)
+            .filter(|lane| lane.key == key)
+            .map_or(0, |lane| lane.orders.len())
+    }
+    pub(crate) fn local_queue_free(
+        &self,
+        source: SlotHandle,
+        id: engine_schema::QueueManagerId,
+    ) -> usize {
+        let used =
+            self.lane_length(QueueKey::Entity(source, id)) + self.retained_places(source, id);
+        usize::from(self.rules.queue_managers[id.0 as usize].capacity).saturating_sub(used)
+    }
     pub(crate) fn production_slots(
         &self,
         factory: SlotHandle,
@@ -23,14 +41,7 @@ impl Sim {
             Scope::House => QueueKey::House(self.owner_slot(factory)?, manager_id),
             _ => return None,
         };
-        let used = self
-            .production
-            .registry
-            .lookup(key)
-            .and_then(|handle| self.production.lanes.get(handle.slot as usize))
-            .and_then(Option::as_ref)
-            .filter(|lane| lane.key == key)
-            .map_or(0, |lane| lane.orders.len());
+        let used = self.lane_length(key);
         let mut capacity = usize::from(manager.capacity);
         if manager.scope == Scope::Entity {
             capacity = capacity.saturating_sub(self.retained_places(factory, manager_id));

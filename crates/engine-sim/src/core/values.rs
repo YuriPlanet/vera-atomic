@@ -86,7 +86,11 @@ pub(crate) fn value_supported_in_area(
     let mut count = 0usize;
     for op in &definition.ops {
         let operands = match *op {
-            ValueOp::Integer(_) | ValueOp::Constant(_) | ValueOp::HealAmount => 0,
+            ValueOp::OwnedCount(tag) if (tag.0 as usize) < rules.tag_count() => 0,
+            ValueOp::Integer(_)
+            | ValueOp::Constant(_)
+            | ValueOp::HealAmount
+            | ValueOp::Draw(..) => 0,
             ValueOp::Side(actor)
                 if (entity_actor(actor)
                     || matches!(
@@ -97,7 +101,17 @@ pub(crate) fn value_supported_in_area(
             {
                 0
             }
-            ValueOp::Contributors(actor) | ValueOp::Hp(actor) | ValueOp::MaxHp(actor)
+            ValueOp::FieldLevel(actor, id) | ValueOp::SiteLevel(actor, id)
+                if entity_actor(actor)
+                    && actor_ok(actor)
+                    && rules.cell_fields.get(id.0 as usize).is_some() =>
+            {
+                0
+            }
+            ValueOp::HeightAboveSupport(actor)
+            | ValueOp::Contributors(actor)
+            | ValueOp::Hp(actor)
+            | ValueOp::MaxHp(actor)
                 if entity_actor(actor) && actor_ok(actor) =>
             {
                 0
@@ -251,6 +265,13 @@ impl Sim {
         preserve_unused: bool,
     ) -> Result<(), ()> {
         spend_condition_values(&self.rules, condition, remaining, preserve_unused)?;
+        if let Condition::CanEnterContainer(_, host) = condition
+            && let Some(SlotTarget::Entity(host)) = self.actor_target(event, host)
+        {
+            *remaining = remaining
+                .checked_sub(self.container_children(host).len())
+                .ok_or(())?;
+        }
         if let Condition::CompareValue { left, right, .. } = condition {
             self.spend_armor_steps(event, left, remaining)?;
             self.spend_armor_steps(event, right, remaining)?;
@@ -358,8 +379,38 @@ impl Sim {
         let mut len = 0usize;
         for &op in &definition.ops {
             let value = match op {
+                ValueOp::Draw(max, salt) => {
+                    let sample =
+                        crate::rules_eval::conditions::event_entropy(self.frame, event, salt);
+                    integer_bits(((u128::from(sample) * (u128::from(max) + 1)) >> 64) as i64)
+                }
+                ValueOp::OwnedCount(tag) => {
+                    integer_bits(i64::from(self.house_tags.count(event.house(self)?, tag)))
+                }
                 ValueOp::Integer(value) => integer_bits(value),
                 ValueOp::Constant(bits) => i128::from(bits),
+                ValueOp::FieldLevel(actor, id) | ValueOp::SiteLevel(actor, id) => {
+                    let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
+                        return None;
+                    };
+                    let cell = self.position_slot(entity)?.cell_floor();
+                    integer_bits(if matches!(op, ValueOp::FieldLevel(..)) {
+                        self.field_level(cell, id) as i64
+                    } else {
+                        self.site_level(cell, id) as i64
+                    })
+                }
+                ValueOp::HeightAboveSupport(actor) => {
+                    let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
+                        return None;
+                    };
+                    let pose = self.spatial_pose_slot(entity)?;
+                    let floor = self
+                        .support_height_below(pose, &mut 256, None)
+                        .ok()?
+                        .or_else(|| self.terrain_z(pose.position))?;
+                    (i128::from(pose.z.to_bits()) - i128::from(floor.to_bits())).max(0)
+                }
                 ValueOp::Contributors(actor) => {
                     let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
                         return None;

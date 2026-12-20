@@ -370,3 +370,19 @@ fn mixed_ability_reports_skipped_placement_without_rejecting_other_effects() {
             == AbilityDiagnosticKind::PlacementSkipped(DiagnosticKind::PlacementNoLegalCell))
     );
 }
+
+#[test]
+fn spans_require_a_bounded_axis_and_exclude_other_search_modes() {
+    let ini = "[Tag:Part]\n[Tag:Active]\n[Entity:Link]\nTags=Part\n[CellPlacement:Line]\nTemplate=Link\nHouse=OwnerHouse\nCountTag=Part\nMaxExisting=100\nLandTypes=Clear\nMaxCandidates=6\nSpan.Axis=X\nSpan.Endpoint=Active\n";
+    compile_ini("span.ini", ini).unwrap();
+    for invalid in [
+        ini.replace("=X", "=Z"),
+        ini.replace("=6", "=65"),
+        ini.replace("OwnerHouse", "0"),
+        ini.replace("Span.Endpoint=Active", ""),
+        format!("{ini}Order=RowMajor\n"),
+        format!("{ini}Seed=2\n"),
+    ] {
+        assert!(compile_ini("span.ini", &invalid).is_err(), "{invalid}");
+    }
+}

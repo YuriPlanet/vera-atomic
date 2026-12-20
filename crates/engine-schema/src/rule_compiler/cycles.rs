@@ -40,6 +40,7 @@ fn graph(t: &TypedTables) -> Graph {
         targets.extend_from_slice(&e.set);
         if let Some(
             EffectOp::Ref(x)
+            | EffectOp::VisitOwned(_, _, x)
             | EffectOp::VisitContents(_, x)
             | EffectOp::VisitLinks(_, _, x)
             | EffectOp::SearchArea(_, _, x)

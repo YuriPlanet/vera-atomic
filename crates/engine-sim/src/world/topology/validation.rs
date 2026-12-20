@@ -33,7 +33,11 @@ pub(crate) fn template_unsupported_field(
     {
         return Some("ExitSurfaces (requires mapped factory with valid surfaces)");
     }
-    if !(1..=256).contains(&def.cargo_size)
+    if (def.count_members && def.container_capacity.is_none())
+        || !(1..=256).contains(&def.cargo_size)
+        || def
+            .fire_from_host
+            .is_some_and(|n| def.container_capacity.is_none() || n.range_bonus > 64)
         || def
             .container_size_limit
             .is_some_and(|n| def.container_capacity.is_none() || !(1..=256).contains(&n))

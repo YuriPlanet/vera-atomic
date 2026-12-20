@@ -87,6 +87,7 @@ impl VectorState {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VectorParams {
+    pub ascent: Option<engine_schema::Ascent>,
     pub speed: i64,
     pub min_speed: i64,
     pub acceleration: i64,
@@ -113,6 +114,7 @@ impl VectorParams {
             .as_ref()
             .expect("vector motion profile");
         Self {
+            ascent: profile.launch.ascent,
             speed: locomotor.speed.unwrap_or(ONE),
             min_speed: profile.min_speed,
             acceleration: profile.acceleration,
@@ -421,6 +423,13 @@ pub(crate) fn steer(mut heading: Vector3, desired: Vector3, params: &VectorParam
     heading
 }
 
+pub(crate) fn incline(horizontal: Vector3, quarter_turn: i64) -> Vector3 {
+    let unit = facing_vector((quarter_turn >> 18) as u16);
+    let mut heading = scale(horizontal, unit.x);
+    heading.z = unit.y;
+    heading
+}
+
 /// Computes one step from immutable state; caller commits and emits events.
 pub(crate) fn step(
     mut state: VectorState,
@@ -431,9 +440,73 @@ pub(crate) fn step(
     state.homing_active |= params.homing
         && age > params.homing_delay
         && (!params.homing_altitude_enabled || state.position.z >= params.homing_altitude);
-    let active_homing = params.homing && state.homing_active;
-    if active_homing && let Some(target) = target {
-        let desired = direction(state.position, target);
+    let mut turn_limit = i64::MAX;
+    let desired = target.and_then(|target| {
+        if let Some(ascent) = params.ascent {
+            let level = Vector3 {
+                z: state.position.z,
+                ..target
+            };
+            let horizontal = direction(state.position, level);
+            let distance = length([
+                i128::from(target.x) - i128::from(state.position.x),
+                i128::from(target.y) - i128::from(state.position.y),
+                0,
+            ]);
+            let drop = i128::from(state.position.z) - i128::from(target.z);
+            let dive = distance <= ((drop.max(0) * i128::from(ascent.descent)) >> 32)
+                || state.facing.z < 0;
+            state.homing_active |= state.position.z >= ascent.height || dive;
+            if !state.homing_active {
+                // Keep the actual release heading through climb. Only pitch changes.
+                if state.velocity == Vector3::default() {
+                    let flat = Vector3 {
+                        z: 0,
+                        ..state.facing
+                    };
+                    let heading = if flat == Vector3::default() {
+                        horizontal
+                    } else {
+                        direction(Vector3::default(), flat)
+                    };
+                    state.facing = incline(heading, ascent.pitch);
+                }
+                return Some(state.facing);
+            }
+            // Bound azimuth separately: the shortest 3D arc to a target behind
+            // the source can pass over the pole and reverse yaw in a single tick.
+            // The common steering step still bounds the total angular change.
+            let flat = Vector3 {
+                z: 0,
+                ..state.facing
+            };
+            let heading = if distance > 0 && flat != Vector3::default() {
+                steer(direction(Vector3::default(), flat), horizontal, &params)
+            } else {
+                horizontal
+            };
+            if heading != horizontal
+                && let Some(angle) = params.rotation
+            {
+                // A tangent arc of radius d/2 fits even a broadside approach.
+                // Bound the chord while yaw is off course to avoid orbiting.
+                turn_limit =
+                    clamp((distance * i128::from(facing_vector(angle.div_ceil(2)).y)) >> 32).max(1);
+            }
+            if !dive {
+                return Some(heading);
+            }
+            let descent = direction(state.position, target);
+            let run = magnitude(Vector3 { z: 0, ..descent });
+            return Some(Vector3 {
+                z: descent.z,
+                ..scale(heading, run)
+            });
+        }
+        (params.homing && state.homing_active).then(|| direction(state.position, target))
+    });
+    let active_homing = desired.is_some();
+    if let Some(desired) = desired {
         state.facing = steer(state.facing, desired, &params);
         let current = magnitude(state.velocity);
         let speed = if params.acceleration == 0 {
@@ -447,6 +520,7 @@ pub(crate) fn step(
                 .saturating_add(params.acceleration)
                 .min(params.speed.max(params.min_speed))
         }
+        .min(turn_limit)
         .max(params.min_speed);
         state.velocity = scale(state.facing, speed);
     } else if params.acceleration > 0 && params.speed > 0 {

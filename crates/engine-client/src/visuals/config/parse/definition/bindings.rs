@@ -218,3 +218,115 @@ pub(super) fn weapons(
     }
     Ok((fire_flh, fire_beam, assist_fire))
 }
+
+pub(super) fn ports(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    template: &engine_schema::EntityDef,
+) -> Result<Vec<[i32; 2]>, IniError> {
+    let Some((line, text)) = fields.remove("FirePorts") else {
+        return Ok(Vec::new());
+    };
+    if template.fire_from_host.is_none()
+        || text.split('|').count() != usize::from(template.container_capacity.unwrap_or_default())
+    {
+        return Err(error(
+            source,
+            section,
+            line,
+            "FirePorts requires one offset per firing seat",
+        ));
+    }
+    text.split('|')
+        .map(|v| {
+            let xy = array::<2>(source, section, line, "FirePorts", v)?;
+            if xy.iter().any(|n| n.unsigned_abs() > 16384) {
+                return Err(error(
+                    source,
+                    section,
+                    line,
+                    "FirePorts offset out of bounds",
+                ));
+            }
+            Ok(xy)
+        })
+        .collect()
+}
+
+pub(super) fn seat(
+    rules: &Rules,
+    symbols: &Symbols,
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    template: &engine_schema::EntityDef,
+    is_layer: bool,
+) -> Result<Option<crate::visuals::config::VisibleSeat>, IniError> {
+    fields
+        .remove("VisibleSeat")
+        .map(|(line, value)| {
+            let offset = array::<4>(source, section, line, "VisibleSeat", &value)?;
+            if is_layer
+                || template.container_capacity != Some(1)
+                || offset[..3].iter().any(|x| x.unsigned_abs() > 4096)
+                || offset[3].unsigned_abs() > 256
+            {
+                return Err(error(
+                    source,
+                    section,
+                    line,
+                    "VisibleSeat needs one seat, local XYZ leptons and depth bias",
+                ));
+            }
+            let facing = fields
+                .remove("VisibleSeat.Facing")
+                .map(|(at, raw)| {
+                    raw.parse::<u16>().map_err(|_| {
+                        error(source, section, at, "VisibleSeat.Facing must be 0..65535")
+                    })
+                })
+                .transpose()?;
+            let entry_status = fields
+                .remove("VisibleSeat.EntryStatus")
+                .map(|(at, raw)| {
+                    symbols
+                        .iter()
+                        .find(|item| item.kind == RuleKind::Status && item.name == raw)
+                        .map(|item| engine_schema::StatusId(item.id))
+                        .filter(|id| rules.statuses[id.0 as usize].duration.is_some())
+                        .ok_or_else(|| {
+                            error(
+                                source,
+                                section,
+                                at,
+                                "VisibleSeat.EntryStatus requires a finite status",
+                            )
+                        })
+                })
+                .transpose()?;
+            let exit_ticks = fields
+                .remove("VisibleSeat.ExitTicks")
+                .map(|(at, raw)| {
+                    raw.parse::<std::num::NonZeroU16>()
+                        .map(|n| n.get())
+                        .map_err(|_| {
+                            error(
+                                source,
+                                section,
+                                at,
+                                "VisibleSeat.ExitTicks must be 1..65535",
+                            )
+                        })
+                })
+                .transpose()?
+                .unwrap_or(0);
+            Ok(crate::visuals::config::VisibleSeat {
+                offset,
+                facing,
+                entry_status,
+                exit_ticks,
+            })
+        })
+        .transpose()
+}

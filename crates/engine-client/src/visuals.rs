@@ -19,7 +19,7 @@ pub(crate) use config::emitter::ParticleMotion;
 #[cfg(feature = "window")]
 pub(crate) use config::environment::{Glint, Styles as SurfaceStyles, Twinkle};
 #[cfg(feature = "window")]
-pub(crate) use config::{VehicleMotionConfig, Wake};
+pub(crate) use config::{VehicleMotionConfig, VisibleSeat, Wake};
 
 #[cfg(feature = "window")]
 pub(crate) use config::fragments::{

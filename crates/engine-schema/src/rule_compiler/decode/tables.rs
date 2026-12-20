@@ -29,6 +29,7 @@ pub(crate) fn decode_tables(bytes: &[u8]) -> Result<TypedTables, &'static str> {
         ui_slots: Decode::decode(&mut r)?,
         armors: Decode::decode(&mut r)?,
         warheads: Decode::decode(&mut r)?,
+        cell_fields: Vec::new(),
         tile_effects: Decode::decode(&mut r)?,
         value_exprs: Decode::decode(&mut r)?,
         statuses: Decode::decode(&mut r)?,
@@ -42,10 +43,8 @@ pub(crate) fn decode_tables(bytes: &[u8]) -> Result<TypedTables, &'static str> {
         surface_links: Decode::decode(&mut r)?,
         fog_of_war: Decode::decode(&mut r)?,
     };
-    if r.offset < bytes.len() {
-        if r.take(11)? != b"NAVIGATION\0" {
-            return Err("invalid navigation extension");
-        }
+    if bytes[r.offset..].starts_with(b"NAVIGATION\0") {
+        r.take(11)?;
         let count = u32::decode(&mut r)? as usize;
         if count > tables.entities.len() {
             return Err("invalid threat record count");
@@ -70,6 +69,13 @@ pub(crate) fn decode_tables(bytes: &[u8]) -> Result<TypedTables, &'static str> {
         tables.pathfinding.outside_playable_tag = Decode::decode(&mut r)?;
         tables.pathfinding.corridor_retry = Decode::decode(&mut r)?;
     }
+    if bytes[r.offset..].starts_with(b"FIELDS\0") {
+        r.take(7)?;
+        tables.cell_fields = Decode::decode(&mut r)?;
+        if tables.cell_fields.is_empty() {
+            return Err("empty fields extension");
+        }
+    }
     if r.offset != bytes.len() {
         return Err("trailing rules bytes");
     }
@@ -93,6 +99,7 @@ pub(crate) fn decode_tables(bytes: &[u8]) -> Result<TypedTables, &'static str> {
             "locomotor" => tables.locomotors.len(),
             "ui slot" => tables.ui_slots.len(),
             "armor" => tables.armors.len(),
+            "cell field" => tables.cell_fields.len(),
             "tile effect" => tables.tile_effects.len(),
             "warhead" => tables.warheads.len(),
             "value expression" => tables.value_exprs.len(),

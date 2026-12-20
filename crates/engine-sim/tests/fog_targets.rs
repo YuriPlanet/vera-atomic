@@ -86,44 +86,41 @@ fn scenario(ini: &str) -> (Sim, Symbols, Vec<EntityId>) {
 
 #[test]
 fn cloaked_entity_in_visible_cell_is_not_an_authorized_explicit_target() {
-    let (mut sim, symbols, [caster, shooter, _, victim]) = setup_with(true, true);
-    assert_eq!(
-        sim.fog_at(HouseId(0), CellCoord { x: 5, y: 0 }),
-        Some(FogCell::Visible)
-    );
-    let cast = request(&mut sim, caster, ability_id(&symbols, "Cast"));
-    select(&mut sim, caster, cast, AbilityTarget::Entity(victim));
-    assert_eq!(
-        sim.ability_diagnostics().last().unwrap().kind,
-        AbilityDiagnosticKind::InvalidTarget
-    );
-    for force in [false, true] {
-        let command = if force {
-            Command::ForceAttack {
-                house: HouseId(0),
-                entities: vec![shooter],
-                target: AbilityTarget::Entity(victim),
-            }
-        } else {
-            Command::Attack {
-                house: HouseId(0),
-                entities: vec![shooter],
-                target: victim,
-            }
-        };
-        sim.step(&[command]).unwrap();
+    for fog in [true, false] {
+        let (mut sim, symbols, [caster, shooter, _, victim]) = setup_with(fog, true);
         assert_eq!(
-            sim.weapon_diagnostics().last().unwrap().kind,
-            WeaponDiagnosticKind::InvalidTarget
+            sim.fog_at(HouseId(0), CellCoord { x: 5, y: 0 }),
+            Some(FogCell::Visible)
         );
+        let cast = request(&mut sim, caster, ability_id(&symbols, "Cast"));
+        select(&mut sim, caster, cast, AbilityTarget::Entity(victim));
+        assert_eq!(
+            sim.ability_diagnostics().last().unwrap().kind,
+            AbilityDiagnosticKind::InvalidTarget
+        );
+        assert_eq!(sim.cast_sessions(caster)[0].selected, None);
+        assert!(!sim.visible_to(HouseId(0), victim, &mut 2048).unwrap());
+        for force in [false, true] {
+            let command = if force {
+                Command::ForceAttack {
+                    house: HouseId(0),
+                    entities: vec![shooter],
+                    target: AbilityTarget::Entity(victim),
+                }
+            } else {
+                Command::Attack {
+                    house: HouseId(0),
+                    entities: vec![shooter],
+                    target: victim,
+                }
+            };
+            sim.step(&[command]).unwrap();
+            assert_eq!(
+                sim.weapon_diagnostics().last().unwrap().kind,
+                WeaponDiagnosticKind::InvalidTarget
+            );
+        }
     }
-    let (mut sim, symbols, [caster, _, _, victim]) = setup_with(false, true);
-    let cast = request(&mut sim, caster, ability_id(&symbols, "Cast"));
-    select(&mut sim, caster, cast, AbilityTarget::Entity(victim));
-    assert_eq!(
-        sim.cast_sessions(caster)[0].selected,
-        Some(AbilityTarget::Entity(victim))
-    );
 }
 
 fn request(

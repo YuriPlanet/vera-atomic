@@ -623,8 +623,8 @@ fn incompatible_surface_start_keeps_order_until_override_is_removed() {
 [Locomotor:G]\nMode=Ground\nSpeed=32\n\
 [Locomotor:W]\nMode=Ground\nSpeed=32\nSurfaces=Water\n\
 [Status:Water]\nOverrideLocomotor=W\n\
-[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Water)\n\
-[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Water)\n\
+[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_ApplyStatus(Self,Water)\n\
+[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Water)\n\
 [SurfaceSpan:Bridge]\nSurfaceId=7\nFrom=1,1\nTo=4,1\nHeight=2\nLandType=Clear\n\
 [Entity:Unit]\nLocomotor=G\nCounters=Switch\nEvents=On,Off\n";
     for surface_id in [0, 7] {

@@ -62,6 +62,22 @@ impl VisualConfig {
         else {
             return None;
         };
+        if let CueKind::WeaponFired {
+            port: Some(seat), ..
+        } = *cue
+            && let Some(&[u, v]) = self
+                .definition(source_template)?
+                .fire_ports
+                .get(usize::from(seat))
+        {
+            let scale = 1_i64 << 32;
+            let p = source_pose.position;
+            return Some(Point {
+                x: p.x.saturating_add(i64::from(u + 2 * v) * scale / 60),
+                y: p.y.saturating_add(i64::from(2 * v - u) * scale / 60),
+                z: p.z,
+            });
+        }
         self.firing_point(
             source_template,
             ability,

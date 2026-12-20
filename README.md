@@ -12,6 +12,8 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 **地图转换** · [M9-1](docs/reference/m9-plan.md#m9-1) 已接入选图后的自动转换和本地缓存。[逐图普查](docs/reference/m9-map-audit.csv)中 270 条记录有 266 条通过单人开局装配，4 条因占格或起点问题被拒绝。[M9-1b](docs/reference/m9-plan.md#m9-1b) 已支持六战区与自定义地块同图混排。可直接使用[纯 INI 样图](crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)或为旧图添加独立地图层。[M9-2 地图生态](docs/reference/m9-plan.md#m9-2)接入可毁障碍、矿柱复产、围墙和预置箱，附[遭遇战样图](crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap)。[桥隧示例](crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)展示分层交会、断桥维修和双向通道，范围见 [M9-3](docs/reference/m9-plan.md#m9-3)。[M9-4](docs/reference/m9-plan.md#m9-4) 接入长途分段、出口前瞻、跨层让格及矿车入站对正。[M9-5](docs/reference/m9-plan.md#m9-5) 接入[三阵营临岸船厂](crates/engine-client/scenarios/skirmish-pack/README.md)、水域出港、两栖运输按尺寸装卸及航迹和沉没表现。
 
+[三大支柱交叉回归](docs/reference/m9-plan.md#shared-admission)覆盖显式目标权限、武器提交复验、载员过洞、分层卸客、夜鹰起降、服务出口和生产交接。
+
 [M7 局内 HUD、操控与音频](docs/roadmap.md#m7-client) 已接入分格血条、事件轮巡、语音调度、快捷键编辑及实际收入提示。[自动化与待复测范围](docs/reference/m7-acceptance.md) · [现有基线总差异](docs/reference/vera-base-differences.md) · [三阵营科技树差异](docs/reference/vera-base-differences.md#tech-gaps) · [任务归属](docs/roadmap.md#gap-routing) · [旧编号对照](docs/roadmap.md#renumber)
 
 [M6-6d 画面对照](docs/reference/skirmish-pack-visual-audit.md#m66d) 已修正命中动画、导弹线尾和爆炸淡出。碎片运动可独立配置，战术名称可复用生产按钮文字。离屏测试覆盖原版素材取帧、碎片落地、建筑损伤与变卖，真人验收留待集中复测。
@@ -23,6 +25,12 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 [M6-5h 遭遇战](docs/reference/m6-5h-audit.md)加入建造邻接、持续维修、工程师趋近、按造价晋升、矿石再生、超时空返厂和四槽机场。按住 `Ctrl` 点击地面或友军可强制攻击。
 
 [M6-5h 现场复验](docs/reference/m6-5h-field.md) 核对出击返航、部署开火、追踪目标失效、矿格密度、移动阴影与兵营和战车厂出厂显示。旧录像输入差分与重新导图验收分开记录。
+
+**持续区域效果**。遭遇战包已用[地格场](docs/manual/02-entities-and-world.md)接通辐射工兵部署、自爆卡车与核电站战损残留。核弹发射井仍仅预览。
+
+[M10-2 经济与载员](docs/reference/m10-2-acceptance.md)接入驻军、随车射击、可见坦克车位与房间工具箱。默认交矿直接入账。通过同步脚本的 `-Profile` 选择仓储、驾驶员、栅栏或 IFV 扩展。
+
+[M10-1 实战与验收](docs/reference/m10-1-acceptance.md)涵盖多功能步兵车换装、悬浮载具失电，以及 V3 和无畏舰的分段发射、拦截与补充。使用遭遇战包，当前仅有本机自动化证据。
 
 ## 开始使用
 

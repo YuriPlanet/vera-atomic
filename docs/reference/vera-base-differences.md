@@ -26,7 +26,7 @@
 | **外交/退出菜单、命令栏、热键与光标 (`M7-5`)** | 接通顶部 `Diplomacy` 弹窗（只读显示参战方/阵营/盟友）、`"LEAVE MATCH?"` 退出确认弹窗与 `SettingsOverlay` 分页（`Game`/`Audio`/`Developer`/`Hotkeys`/`Exit`）；命令栏扩展为 6 槽（含禁用的 `Planning` 槽）；热键补齐 `M/N`、`P/Y/U`、`V`、`A`、4 视角书签与用户热键编辑器；实战包声明 **43 个光标片段**（补齐禁滚动 `BlockedN..NW`、小地图 `MiniDefault..MiniBlocked`、超距 `AttackFar` 与迷雾 `FogMove`）；建筑放置预览接入 `PlaceImage=place.shp` 原生贴图 | 信标、实时聊天、超武光标及外部光标表迁移另排。维修、变卖、切换单栋供电已共用 [点选技能](m8-acceptance.md#m8-e23-tools) | [redraw.rs](../../crates/engine-client/src/window/loop_events/redraw.rs#L422-L460) · [cursor.rs](../../crates/engine-client/src/visuals/config/cursor.rs#L42-L46) · [controls/feedback/pointer.rs](../../crates/engine-client/src/window/controls/feedback/pointer.rs#L63-L164) · [visuals/pointer.rs](../../crates/engine-client/src/window/visuals/pointer.rs#L21-L44) · [hotkeys.ini](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini#L1-L28) |
 | **小地图事件与战场即时反馈 (`M7-2`, `M7-6`)** | 雷达按观察权限投影建筑真实多格占地与受击闪烁；区分 `Combat`/`Base`/`Collector` 抑重与 **8 项环形 `Space` 事件轮巡（`1600ms` 重置）**；战场接入**仅从真实提交投影的上浮收支数字**（矿车卸矿与油井，绿/红）及 **`GAGAP` (`10` 格) / `NAPSIS` (`15` 格) 范围指示圈**；实战包新增 `GATECH`/`GAGAP`（可建）与 `NAPSIS`/`NAPSYB`（地图预置） | 侦测仅验独立夹具。渗透、修桥及信标等尚无完整事件。`GATECH`、`NAPSIS` 和 `NAPSYB` 的特殊玩法按各自里程碑接入 | [minimap/mod.rs](../../crates/engine-client/src/window/minimap/mod.rs#L294-L536) · [feedback.rs](../../crates/engine-client/src/window/controls/feedback.rs#L299-L361) · [indicators.rs](../../crates/engine-client/src/window/controls/tactical/indicators.rs#L19-L220) · [buildings.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini#L249-L309) |
 | **EVA 回执与语音生命周期 (`M7-3`)** | EVA 基于混音采样回执 + `0.5s` 间隔释放，消除变速碰撞丢音；接入对象代次语音、无线电前后缀（`gradio1/3`）、战机飞行循环（`FlightEngine`）、`037`/`064` 告警与 `Local` 格距衰减 | E23 增加对观察权限的校验和撤销。坠落与触地两段声音等真实事件，隐形探测没有同名原版 EVA | [audio_output.rs](../../crates/engine-client/src/session/audio_output.rs#L136-L189) · [spatial.rs](../../crates/engine-client/src/presentation/audio/spatial.rs#L47-L79) · [window/audio.rs](../../crates/engine-client/src/window/audio.rs#L187-L243) · [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/battle.ini) |
-| **M6 建筑、武器与战场反馈底座 (`M6-5h/6c/6d/7c`)** | 已接入建筑吊臂/建造逆播与 16 组半血 `FIRE`、`24` 个 `DamageSmoke` 发射器（`Visual` 层）、`GTNK`/`HTNK` 起停摇晃与炮管后坐、`M60`/`Para`/`Vulcan` 八向枪口、`DRAGON` 线尾、指令绿/红确认线、Shift 折线、世界实体 1s 悬停名、军衔/载荷/弹药 Pip（接口）与其余建筑 `Bib` 阴影 | [E19–E21](m8-acceptance.md#m8-e) 已检查六战区有图的活动层阴影、双轴震屏、粒子和弹着。`FV` 的乘员换装与炮塔联动归 M10 | [skirmish-pack-visual-audit.md](skirmish-pack-visual-audit.md) · [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/effects/emitters.ini) |
+| **M6 建筑、武器与战场反馈底座 (`M6-5h/6c/6d/7c`)** | 已接入建筑吊臂/建造逆播与 16 组半血 `FIRE`、`24` 个 `DamageSmoke` 发射器（`Visual` 层）、`GTNK`/`HTNK` 起停摇晃与炮管后坐、`M60`/`Para`/`Vulcan` 八向枪口、`DRAGON` 线尾、指令绿/红确认线、Shift 折线、世界实体 1s 悬停名、军衔/载荷/弹药 Pip（接口）与其余建筑 `Bib` 阴影 | [E19–E21](m8-acceptance.md#m8-e) 已检查六战区有图的活动层阴影、双轴震屏、粒子和弹着。[M10-1](m10-1-acceptance.md) 已接四炮塔、悬浮支撑和可拦截导弹 | [skirmish-pack-visual-audit.md](skirmish-pack-visual-audit.md) · [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/effects/emitters.ini) |
 
 ---
 
@@ -92,9 +92,9 @@
    - [M9-2](m9-plan.md#m9-2) 已将预置围墙和可毁地形交给实体，墙体按实时相邻关系和剩余生命选帧。岩石保留静态阻挡。高低桥、桥坡、断修和隧道通行仍待 M9-3。
 2. **高阶单位与战场系统缺项**（M9 / M10 / M11 规划范围）：
    - **海军与贴岸生态**：缺船厂建造、贴岸选址、`Naval=yes` 潜航/反潜与两栖登乘卸载；
-   - **驻军、IFV 换装、乘员逃生、偷车与工具箱**。M9-2 已接入地图预置箱的固定资金奖励。完整奖励池、随机刷箱、驻军开火与其他乘员特技仍待 M10。
+   - **驻军与载员**。[M10-2](m10-2-acceptance.md)接入两种碉堡、战斗要塞乘员、民房、逃生与房间刷箱。IFV 的 12、15 模式在独立预设中验证，8、10 留到 M10-5。
    - **超武与特殊状态武器**：缺核弹、闪电风暴、铁幕、超时空传送、力场护盾、基因突变、心灵终结等超武（及右下角计时与目标选点），缺心控/寄生/时空抹除状态；状态系统尚缺多实例叠加/来源追踪/复制（`Status Stack/Copy/Trace`）；
-   - **矿仓仓储经济与强 AI**：`skirmish-pack` 采用直接入账，缺 200 份仓储容量与 `GAREFN`/`NAREFN` L1–L4 动态仓储灯；缺对接 `-SPAWN` 的多势力主动建造与进攻 AI；[yr-compiler.md](../manual/yr-compiler.md) 前端尚不支持 Ares/Phobos/`aimd.ini`/旧地图触发器投影。
+   - **仓储与 AI**。默认直接入账，Storage 为每个有效矿厂提供 200 份仓容，按单厂库存切换可用灯图。多势力主动建造与进攻 AI、[离线前端](../manual/yr-compiler.md)扩展另列。
 3. **抛射体、战机 / `Jumpjet` / `Rocket` 与 `Hover` 运动器底座差异**：
    - **抛射体（`VectorMotion` vs `BulletClass`）**：Atomic 收敛为单一 Q32.32 定点 `VectorState` 管线（`InitialAim`、提前量 `LeadFactor`、球面转向 `Tracking::Intercept`、`BlockedByTerrain`）。对比 Base（`src/sim/projectile/{homing.rs,launch.rs}`, `projectile_collision.rs`），Atomic 缺发射锁航/奇数帧加速 `CourseLockDuration`、15 帧正弦摇摆 `MissileROTVar`、近距离 `ROT×1.5`、前瞻 6 帧越障爬升、60 帧防绕圈衰减引爆、`Inaccurate`/`FlakScatter` 双套散射、`Cluster`/`Airburst`/`SpawnShrapnel` 内置子母分裂管线（需事件组合实现）、斜坡法线+`Elasticity` 弹性反弹，以及活体墙体/悬崖/结构桥面上下穿越判定。
    - **固定翼、`Jumpjet` 与 `Rocket`**：Atomic 仅通过 `Mode=Flight`（`FlightGuidance=Course`）复用 `QueueManager` 跑道与 `Payload` 完成基本出击/返航/备降（[air_flight/service.rs](../../crates/engine-sim/src/motion/air_flight/service.rs#L11-L56)）；缺少 Base 专用 `AttackMission` 状态 4..10（含扫射 `Strafe`/战斗机折返）、击落自旋下坠撞击、定期航迹尾烟 `Trailer`、`Carryall` 载具吊运与空投任务；**且无独立的 7 态 `Jumpjet`（悬停正弦晃动/四段逼近/前瞻 1 格顶高越障/水上悬停）与 7 态 `Rocket`（`Pause`/`Tilt`/`Climb`/`LazyCurve`/`Dive`/`Raise`）运动器**，只能由 `Mode=Flight` (`HoverClamp`) 或 `VerticalMotion` 近似。
@@ -145,7 +145,7 @@
 ### 6.1 YR 核心行为的剩余范围
 - **世界与地图**。M8 已验雾边、多帧 HVA、动态影、受击反馈和常规瞬态光。桥面承影、沉船水线及地图对象留 M9。超武天色、特殊触发和扩展光照留 M10。
 - **交互**。生产图标采用名称与造价。单栋手动停电由实战包主动启用，断电图标只给主人及全局观察视图。超武计时、雷达视频与字幕、聊天、信标和特殊状态反馈仍依赖各自的实际事件。
-- **科技与玩法**。三阵营基础科技已接。海军、桥隧和工具箱归 M9，多厂加速、负限额、完整储存、驻军与乘员换装、间谍支线及特殊能力归 M10。
+- **科技与玩法**。三阵营基础科技已接。海军、桥隧和工具箱归 M9，仓储、驻军及 IFV 扩展见 [M10-2](m10-2-acceptance.md)。多厂加速、负限额、间谍支线及特殊能力留待后续。
 
 <a id="origin-ares"></a>
 
@@ -204,7 +204,7 @@
 2. **[M8 战场与技能触发复测](../roadmap.md#m8-world)**
    - [D 批次](m8-acceptance.md#m8-d)把蓄能、协作和开火视野接至实际事件。[E 批次](m8-acceptance.md#m8-e)完成建筑影、受击摇摆、跨雾渐变、HVA 及战损表现的本地回归。独立夹具和实战触发分别记录。
 3. **地图、物理、海军与三阵营全科技树（[M9](../roadmap.md#m9-map) / [M10](../roadmap.md#m10) / [M11](../roadmap.md#m11)）**：
-   - 打通 `engine-map` 预置单位/触发器/桥隧与 `SurfaceSpan`，接入基础海军、驻军/IFV/工具箱、`Hover`/`Jumpjet`/`Rocket`/导弹分裂反弹运动原语；
+   - 打通 `engine-map` 预置单位/触发器/桥隧与 `SurfaceSpan`，接入基础海军、驻军/IFV 特殊乘员/工具箱、`Hover`/`Jumpjet`/`Rocket`/导弹分裂反弹运动原语；
    - [M8-0](../roadmap.md#m8-tech) 已接国家、基础前置、正限额实战挂载与尤里矿业。按 [M10-6 至 M10-11](../roadmap.md#m10-tech) 逐层补齐 `TechLevel`、`-SPAWN` 开关消费、泛型前置组、`MultipleFactory`/`BuildLimit` 账本、间谍渗透与尤里/中立科技体系，并在 [M11](../roadmap.md#m11) 接通多势力主动 AI 与全量离线迁移前端。
 4. **VERA Base 独有新功能最终收尾（明确最后再做，见 [§6.3](#origin-vera)）**：
    - 见 [§6.3](#origin-vera) 与 [M11-4](../roadmap.md#m11-4)。辅助显示和现代化微操单独评估。

@@ -20,6 +20,7 @@ impl Sim {
             op: Write::Counter(
                 counter,
                 CounterWrite {
+                    prior: None,
                     attributable: false,
                     amount,
                     set: None,
@@ -51,6 +52,16 @@ impl Sim {
     }
 
     pub(super) fn reserve_tile_capacity(&self, writes: &[PendingWrite]) -> BucketResult {
+        if !self.rules.cell_fields.is_empty() {
+            let mut space = self.fields.available();
+            for write in writes {
+                if let Write::AddField(id, cell, _, radius) = write.op {
+                    space = space
+                        .checked_sub(self.fields.reservation(cell, id, radius))
+                        .ok_or((write.rule, DiagnosticKind::TileCapacityLimit))?;
+                }
+            }
+        }
         let available = MAX_ACTIVE_TILE_EFFECTS - self.active_tile_effects();
         if writes.len() <= available {
             return Ok(());

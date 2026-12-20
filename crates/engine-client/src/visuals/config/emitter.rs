@@ -164,7 +164,7 @@ pub struct EmitterStyle {
     pub along: [u16; 2],
 }
 
-fn vector<T: std::str::FromStr, const N: usize>(
+pub(super) fn vector<T: std::str::FromStr, const N: usize>(
     fields: &mut Fields,
     source: &str,
     section: &str,

@@ -187,7 +187,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 3);
-        assert_eq!(config.insignia.pips.len(), 10);
+        assert_eq!(config.insignia.pips.len(), 13 + 145);
         for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
             assert!(
                 config
@@ -197,7 +197,11 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 "{unit}"
             );
         }
-        for name in ["SHAD", "BFRT"] {
+        assert_eq!(
+            config.insignia.pips[&compiled.symbols.template("FV").unwrap().0].slots,
+            1
+        );
+        for name in ["SHAD", "BFRT", "NABNKR"] {
             let pip = &config.insignia.pips[&compiled.symbols.template(name).unwrap().0];
             assert_eq!((pip.empty, pip.slots), (Some(0), 5));
         }
@@ -265,12 +269,12 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 let layer = layers.iter().find(|l| l.name == name).unwrap();
                 assert_eq!(
                     layer.state.event,
-                    Some(crate::visuals::Placement::Delivery),
+                    Some(crate::visuals::config::building::Placement::Delivery),
                     "{theater} {yard}"
                 );
             }
         }
-        assert_eq!(mounted, [111, 7], "{theater} SHP/VXL building mounts");
+        assert_eq!(mounted, [119, 7], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"
@@ -332,7 +336,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                     .iter()
                     .filter(|&&i| config.animations.bindings[i].warhead.is_some())
                     .count(),
-                17
+                20
             );
         }
         let virus = compiled

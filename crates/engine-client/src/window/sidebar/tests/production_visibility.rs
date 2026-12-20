@@ -255,7 +255,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             "opponent cannot unlock production"
         );
         assert!(grid(&host, &mut sidebar, TacticalTab::Infantry).is_empty());
-        // The Soviet bunker preview only needs the yard.
+        // The Soviet bunker only needs the yard.
         assert_tabs(&host, &mut sidebar, [true, side == 5, false, false]);
         let construction = sidebar
             .panel_info()
@@ -527,7 +527,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         );
         let remaining = grid(&host, &mut sidebar, TacticalTab::Defense);
         assert_eq!(remaining.len(), usize::from(side == 5));
-        assert_eq!(has(&host, &remaining, "LockedNABNKR"), side == 5);
+        assert_eq!(has(&host, &remaining, "BuildNABNKR"), side == 5);
         let active_panel = sidebar.active_panel();
         // The Soviet bunker preview only needs the yard.
         assert_tabs(&host, &mut sidebar, [true, side == 5, false, false]);

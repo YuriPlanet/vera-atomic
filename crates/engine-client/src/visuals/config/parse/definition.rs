@@ -283,6 +283,7 @@ pub(super) fn compile(
         ));
     }
     let vehicle_motion = super::super::vehicle_motion::compile(
+        symbols,
         fields,
         source,
         section,
@@ -360,6 +361,16 @@ pub(super) fn compile(
         .remove("Alpha")
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
+    let seat = bindings::seat(
+        rules,
+        symbols,
+        fields,
+        source,
+        section,
+        &rules.templates()[index],
+        layer_name.is_some(),
+    )?;
+    let fire_ports = bindings::ports(fields, source, section, &rules.templates()[index])?;
     let (fire_flh, fire_beam, assist_fire) =
         bindings::weapons(fields, source, section, rules, symbols, index)?;
     let charge_action = if let Some((at, name)) = fields.remove("ChargeAction") {
@@ -649,6 +660,8 @@ pub(super) fn compile(
         alpha,
         fallback_flash,
         fire_pivot,
+        seat,
+        fire_ports,
         fire_flh,
         assist_fire,
         charge_action,

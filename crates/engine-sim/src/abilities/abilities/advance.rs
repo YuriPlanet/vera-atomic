@@ -91,11 +91,7 @@ impl Sim {
                 if !visible || !self.is_alive_slot(member) {
                     Ok(false)
                 } else {
-                    self.fog_target_visible(
-                        operation.initiator_house,
-                        member,
-                        &mut visibility_budget,
-                    )
+                    self.visible_to_slot(operation.initiator_house, member, &mut visibility_budget)
                 }
             });
         self.area_work_remaining = visibility_budget;
@@ -223,20 +219,20 @@ impl Sim {
                 }
             }
         }
-        let selected_visible =
-            if let Some(entity) = session.selection.and_then(|selection| selection.entity) {
-                if !self.is_alive_slot(entity) {
-                    Ok(false)
-                } else {
-                    let mut budget = self.area_work_remaining;
-                    let visible =
-                        self.fog_target_visible(operation.initiator_house, entity, &mut budget);
-                    self.area_work_remaining = budget;
-                    visible
-                }
+        let selected_visible = if let Some(entity) =
+            session.selection.and_then(|selection| selection.entity)
+        {
+            if !self.is_alive_slot(entity) {
+                Ok(false)
             } else {
-                Ok(true)
-            };
+                let mut budget = self.area_work_remaining;
+                let visible = self.visible_to_slot(operation.initiator_house, entity, &mut budget);
+                self.area_work_remaining = budget;
+                visible
+            }
+        } else {
+            Ok(true)
+        };
         if selected_visible.is_err() {
             self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
             self.set_cast_ready(handle, self.frame.saturating_add(1));

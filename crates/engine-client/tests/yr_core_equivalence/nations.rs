@@ -108,7 +108,7 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(cards.len(), 29);
+        assert_eq!(cards.len(), 27);
         for card in &cards {
             let name = card.name.trim_start_matches("Locked");
             assert!(s.template(name).is_none() && s.ability(&card.name).is_none());
@@ -121,7 +121,7 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
             assert!(visible(&sim).is_empty());
             let mobile = fixture(&mut sim, &s, "PCV", 11, 11);
             request(&mut sim, &s, mobile, "DeployYard");
-            assert_eq!(visible(&sim), ["LockedNATBNK"]);
+            assert!(visible(&sim).is_empty());
             fixture(&mut sim, &s, "YABRCK", 10, 15);
             assert!(!visible(&sim).contains(&"LockedYURI"));
             let sensor = fixture(&mut sim, &s, "NAPSIS", 15, 10);
@@ -133,4 +133,29 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
             assert!(!visible(&sim).contains(&"LockedYURI"));
         }
     }
+}
+
+#[test]
+fn landable_products_clear_the_factory_exit_and_can_be_boarded_at_rally() {
+    let (mut sim, s) = economy(0, 5000, &[]);
+    let base = fixture(&mut sim, &s, "AMCV", 11, 11);
+    request(&mut sim, &s, base, "Deploy");
+    fixture(&mut sim, &s, "GAPOWR", 15, 10);
+    let factory = fixture(&mut sim, &s, "GAWEAP", 10, 5);
+    let rally = CellCoord { x: 16, y: 6 };
+    let craft = order(&mut sim, &s, factory, "TrainSHAD", "SHAD");
+    let mut flew = false;
+    for _ in 0..100 {
+        flew |= sim.spatial_pose(craft).unwrap().layer == engine_sim::Layer::Air;
+        sim.step(&[]).unwrap();
+    }
+    let pose = sim.spatial_pose(craft).unwrap();
+    assert!(flew);
+    assert_eq!(pose.layer, engine_sim::Layer::Ground);
+    assert_eq!(pose.position.cell_floor(), rally);
+    let rider = fixture(&mut sim, &s, "GI", 17, 6);
+    assert_eq!(
+        sim.context_cast(PLAYER, rider, craft),
+        s.ability("EmbarkCarrier")
+    );
 }

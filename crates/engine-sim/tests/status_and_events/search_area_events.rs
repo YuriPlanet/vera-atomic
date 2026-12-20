@@ -412,3 +412,54 @@ fn failed_nested_area_rolls_back_leaf_writes_regardless_of_set_order() {
         );
     }
 }
+
+#[test]
+fn leases_on_stationary_receivers_expire_by_source_without_status_stacks() {
+    use engine_schema::ModifierKind::MoveSpeed;
+    let ini = "
+[Entity:Emitter]
+Vitality.MaxHP=20
+Events=Start,Expire
+[Entity:Receiver]
+Vitality.MaxHP=20
+[Filter:Enemies]
+AllowRelation=Enemy
+[SearchArea:Nearby]
+Radius=5
+TargetFilter=Enemies
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_SearchArea(Self,Nearby,Slow),Eff_SignalAfter(Self,Expire,4)
+[Effect:Slow]
+Op=Eff_SetModifier(Target,Self,MoveSpeed,0.5)
+[Event:Expire]
+Event=OnCustomSignal(Expire)
+Effect=Eff_SearchArea(Self,Nearby,Clear)
+[Effect:Clear]
+Op=Eff_RemoveModifier(Target,Self,MoveSpeed)
+";
+    let c = compile_ini("sources.ini", ini).unwrap();
+    let emitter = c.symbols.template("Emitter").unwrap();
+    let receiver = c.symbols.template("Receiver").unwrap();
+    for despawn in [false, true] {
+        let mut sim = Sim::try_new_on_map(c.rules.clone(), houses(), map()).unwrap();
+        sim.step(&[spawn(receiver, 1, 2)]).unwrap();
+        let id = sim.entities().next().unwrap();
+        sim.step(&[spawn(emitter, 0, 1)]).unwrap();
+        let first = sim.entities().find(|e| *e != id).unwrap();
+        assert_eq!(sim.modifier_factor(id, MoveSpeed), Some(1 << 31));
+        sim.step(&[spawn(emitter, 0, 3)]).unwrap();
+        assert_eq!(sim.modifier_factor(id, MoveSpeed), Some(1 << 30));
+        if despawn {
+            sim.step(&[Command::Despawn { entity: first }, spawn(emitter, 0, 11)])
+                .unwrap();
+            assert_eq!(sim.modifier_factor(id, MoveSpeed), Some(1 << 31));
+        }
+        while sim.frame() < 6 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.modifier_factor(id, MoveSpeed), Some(1 << 31));
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.modifier_factor(id, MoveSpeed), Some(1 << 32));
+    }
+}

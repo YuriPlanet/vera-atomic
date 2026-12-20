@@ -141,6 +141,13 @@ impl FrameLayout {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct VisibleSeat {
+    pub entry_status: Option<engine_schema::StatusId>,
+    pub exit_ticks: u16,
+    pub offset: [i32; 4],
+    pub facing: Option<u16>,
+}
 impl VisualDef {
     #[cfg(feature = "window")]
     pub(crate) fn is_fog_memory_building(&self) -> bool {
@@ -359,6 +366,8 @@ pub struct VisualDef {
     pub(crate) fallback_flash: bool,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
     pub fire_pivot: i32,
+    pub(crate) seat: Option<VisibleSeat>,
+    pub(crate) fire_ports: Vec<[i32; 2]>,
     pub(crate) fire_flh: BTreeMap<u32, beam::FireMount>,
     pub fire_beam: BTreeSet<u32>,
     pub(crate) assist_fire: BTreeSet<u32>,
@@ -421,6 +430,12 @@ impl VisualLayer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FieldStyle {
+    pub color: [u8; 3],
+    pub tint: u8,
+    pub light: u8,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
     pub(crate) region_index: BTreeMap<engine_map::CellCoord, usize>,
@@ -430,6 +445,8 @@ pub struct VisualConfig {
     pub(crate) tactical: Option<tactical::TacticalStyle>,
     pub(crate) death_effects: crate::presentation::RemovalFilter,
     pub(crate) rally: Option<RallyStyle>,
+    pub(crate) fields: Vec<Option<FieldStyle>>,
+    pub(crate) static_beams: Vec<Option<beam::StaticBeam>>,
     pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
     pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,

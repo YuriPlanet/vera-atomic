@@ -27,6 +27,7 @@ impl Sim {
     ) -> BucketResult<PreparedWrites> {
         // Resolve every surface write against the same pre-state. Disable wins,
         // and Reject wins over Destroy when policies disagree in the same bucket.
+        let mut reserved = Vec::new();
         let mut changes: Vec<_> = writes
             .iter()
             .filter(|write| matches!(write.op, Write::SurfaceSpan(..)))
@@ -286,17 +287,7 @@ impl Sim {
             }
             let mut destinations = Vec::with_capacity(moves.len());
             for (entity, x, y, rule) in moves {
-                if self
-                    .entities
-                    .vector_bodies
-                    .get(entity.slot)
-                    .is_some_and(|body| {
-                        matches!(
-                            body.guidance,
-                            crate::vector_body::VectorGuidance::Waypoints(_)
-                        )
-                    })
-                {
+                if self.accepts_flight_order(entity) {
                     let destination = self
                         .preflight_air_movement(entity, CellCoord { x, y })
                         .ok_or((rule, DiagnosticKind::InvalidTopology))?;
@@ -580,7 +571,10 @@ impl Sim {
                     }
                     budget.reserve(merged.rule)?;
                 }
-                Write::Launch(_, source) => {
+                Write::Launch(template, source) => {
+                    if let Some(q) = self.launch_queue(*template) {
+                        reserved.push((*source, q, merged.rule));
+                    }
                     let valid_target = match merged.target {
                         SlotTarget::Entity(target) => self.spatial_pose_slot(target).is_some(),
                         SlotTarget::Global => merged.event.target_cell.is_some_and(|cell| {
@@ -588,7 +582,7 @@ impl Sim {
                         }),
                         _ => false,
                     };
-                    if self.spatial_pose_slot(*source).is_none() || !valid_target {
+                    if self.weapon_pose(*source).is_none() || !valid_target {
                         return Err((merged.rule, DiagnosticKind::InvalidTopology));
                     }
                     launch_capacity = launch_capacity
@@ -600,10 +594,17 @@ impl Sim {
             writes[kept] = merged;
             kept += 1;
         }
+        reserved.sort_unstable();
+        for group in reserved.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+            let (source, queue, rule) = group[0];
+            if group.len() > self.local_queue_free(source, queue) {
+                return Err((rule, DiagnosticKind::EntityCapacity));
+            }
+        }
         writes.truncate(kept);
         self.reserve_tile_capacity(writes)?;
         if has_transfers {
-            self.prepare_transfers(writes, budget, firepower)?;
+            self.prepare_transfers(writes, budget, firepower, &retired, &owner_changes)?;
         }
         let fog = if self.fog_mode().is_some() {
             let mut origin = None;

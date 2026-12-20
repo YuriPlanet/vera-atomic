@@ -3,6 +3,7 @@
 
 //! Short, observer-local handoff between the producer and the live unit.
 use super::*;
+use crate::window::visuals::transfer_phase;
 
 #[derive(Clone)]
 struct Exit {
@@ -12,11 +13,13 @@ struct Exit {
     ticks: u64,
     bias: i16,
     origin: [i64; 3],
+    facing: Option<u16>,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Exits {
     units: BTreeMap<Handle, Exit>,
+    seated: BTreeMap<Handle, Exit>,
     open: BTreeMap<Handle, u32>,
     closing: BTreeMap<Handle, (u64, u32)>,
 }
@@ -30,6 +33,7 @@ impl Exits {
     ) {
         self.open.clear();
         if self.units.is_empty()
+            && self.seated.is_empty()
             && self.closing.is_empty()
             && !cues
                 .iter()
@@ -43,7 +47,7 @@ impl Exits {
         for &factory in self.closing.keys() {
             visible.insert(factory, None);
         }
-        for (&unit, exit) in &self.units {
+        for (&unit, exit) in self.units.iter().chain(&self.seated) {
             visible.insert(unit, None);
             visible.insert(exit.factory, None);
         }
@@ -61,6 +65,18 @@ impl Exits {
                 && let Some(slot) = visible.get_mut(&entity.handle)
             {
                 *slot = Some(entity);
+            }
+        }
+        // A release is visible only when both handles survive and the guest
+        // returns to world space under the same observer on the next frame.
+        for (unit, mut exit) in std::mem::take(&mut self.seated) {
+            if frame.frame == exit.start.saturating_add(1)
+                && let (Some(host), Some(guest)) = (visible[&exit.factory], visible[&unit])
+                && host.house == guest.house
+                && guest.template_id == exit.product
+            {
+                exit.start = frame.frame;
+                self.units.insert(unit, exit);
             }
         }
         for cue in cues {
@@ -103,6 +119,7 @@ impl Exits {
                         ticks,
                         origin,
                         bias: exit.depth_bias,
+                        facing: None,
                     },
                 );
             }
@@ -133,8 +150,19 @@ impl Exits {
 
     pub(super) fn pose(&self, entity: &Entity, now: u64) -> Option<Entity> {
         let exit = self.units.get(&entity.handle)?;
-        let elapsed = now.saturating_sub(exit.start).min(exit.ticks);
+        let mut elapsed = now.saturating_sub(exit.start).min(exit.ticks);
         let mut result = *entity;
+        if let Some(yaw) = exit.facing {
+            let (travel, facing) = transfer_phase(
+                exit.origin,
+                [entity.x, entity.y, entity.z],
+                yaw,
+                entity.facing,
+                elapsed as f32 / exit.ticks as f32,
+            );
+            result.facing = facing;
+            elapsed = (travel * exit.ticks as f32).round() as u64;
+        }
         for (part, origin) in [&mut result.x, &mut result.y, &mut result.z]
             .into_iter()
             .zip(exit.origin)
@@ -150,6 +178,13 @@ impl Exits {
             return 0.;
         };
         let remaining = exit.ticks.saturating_sub(now.saturating_sub(exit.start));
+        // A seated hull traverses the raised pad before clearing the host.
+        // Keep its seat depth through the drive, unwind while aligned outside.
+        let remaining = if exit.facing.is_some() {
+            (remaining * 4).min(exit.ticks)
+        } else {
+            remaining
+        };
         f32::from(exit.bias) * remaining as f32 / exit.ticks as f32
     }
 
@@ -168,6 +203,30 @@ impl Exits {
                 || frame.observer.is_some_and(|owner| owner != factory.house)
             {
                 continue;
+            }
+            if let Some(seat) = config
+                .definition(factory.template_id)
+                .and_then(|def| def.seat)
+                && seat.exit_ticks > 0
+                && let Some(id) = engine_sim::EntityId::from_wire(factory.handle.0)
+                && let Some(child) = host.sim().seat_handle(id, 0)
+                && let Some((template, heading, _)) = host.sim().seat_pose(id, 0)
+            {
+                let xyz = [factory.x, factory.y, factory.z];
+                self.seated.insert(
+                    Handle(child.to_wire()),
+                    Exit {
+                        factory: factory.handle,
+                        product: template.0,
+                        start: frame.frame,
+                        ticks: u64::from(seat.exit_ticks),
+                        bias: seat.offset[3] as i16,
+                        origin: std::array::from_fn(|i| {
+                            xyz[i].saturating_add(i64::from(seat.offset[i]) << 24)
+                        }),
+                        facing: Some(seat.facing.unwrap_or(heading)),
+                    },
+                );
             }
             if config
                 .definition(factory.template_id)

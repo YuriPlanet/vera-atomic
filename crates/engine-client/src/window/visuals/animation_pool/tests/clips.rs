@@ -300,6 +300,7 @@ fn fixed_host_uses_aim_for_directional_offset_and_flash_is_optional() {
         frame: 1,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            port: None,
             source: Handle(1),
             source_template: template,
             ability: gun,

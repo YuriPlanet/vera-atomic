@@ -30,7 +30,7 @@ fn typed_topology_fields_and_effects_are_preserved() {
         c.rules.events[0].effects,
         [
             E::EnterContainer(A::Self_, A::Target),
-            E::ExitContainer(A::Self_),
+            E::ExitContainer(A::Self_, false),
             E::AttachEntity(A::Child, A::Source),
             E::DetachEntity(A::Child),
             E::PlaceBlueprint(A::Self_),

@@ -96,6 +96,12 @@ pub(crate) struct BeamStyle {
     pub ground_opacity: u8,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct StaticBeam {
+    pub ends: [[i16; 3]; 2],
+    pub style: BeamStyle,
+}
+
 pub(super) fn compile(
     source: &str,
     entries: Vec<Section>,

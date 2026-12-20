@@ -267,7 +267,7 @@ impl AudioFeedback {
         });
         let alerts = cues.iter().filter_map(|cue| {
             let (t, event) = match cue.kind {
-                CueKind::DamageApplied { template, .. } => {
+                CueKind::DamageApplied { template, hit, .. } if !hit.environmental => {
                     use super::display::{Alert, attack_class};
                     (
                         template,
@@ -526,7 +526,7 @@ mod tests {
                 templates += 1;
             }
         }
-        assert_eq!(templates, 41);
+        assert_eq!(templates, 43);
         assert_eq!(unique.len(), 39);
     }
 

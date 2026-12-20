@@ -24,7 +24,8 @@ mod terrain;
 mod tile_resource;
 mod typed;
 pub use cell_placement::{
-    CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse, SpanRule,
+    WeightedChoice, WeightedChoiceDef,
 };
 pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
@@ -93,6 +94,7 @@ pub enum Kind {
     UiSlot,
     Armor,
     Warhead,
+    CellField,
     TileEffect,
     SearchArea,
     ValueExpr,
@@ -132,6 +134,7 @@ pub(crate) fn externally_bindable_kind(kind: Kind) -> bool {
             | Kind::UiSlot
             | Kind::Warhead
             | Kind::Status
+            | Kind::CellField
             | Kind::TileResource
     )
 }

@@ -110,7 +110,7 @@ fn hash_ignores_sparse_swap_order_and_tracks_frame() {
 
 #[test]
 fn ini_spawn_threshold_sets_entity_tag_in_one_command() {
-    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start,Threshold\n[Event:Start]\nEvent=OnSpawn\nCondition=\nEffect=Eff_AddCounter(Self,Count,2)\n[Event:Threshold]\nEvent=OnCounterChanged(Count)\nCondition=Cond_CounterGTE(Self,Count,2)\nEffect=Eff_SetTag(Self,Ready,true)\n";
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start,Threshold\n[Event:Start]\nEvent=OnSpawn\nCondition=\nEffect=Eff_AddCounter(Self,Count,2)\n[Event:Threshold]\nEvent=OnCounterChanged(Count)\nCondition=Cond_ValueGTE(Counter(Self,Count),2)\nEffect=Eff_SetTag(Self,Ready,true)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let template = compiled.symbols.template("Drone").unwrap();
     let counter = compiled.symbols.counter("Count").unwrap();
@@ -154,7 +154,7 @@ fn clamped_changes_to_house_counter_emit_only_once() {
 
 #[test]
 fn ini_spawn_threshold_sets_house_tag_in_one_command_and_isolates_houses() {
-    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Count,2)\n[Event:Threshold]\nGlobal=yes\nEvent=OnCounterChanged(Count)\nCondition=Cond_CounterGTE(OwnerHouse,Count,2)\nEffect=Eff_SetTag(OwnerHouse,Ready,true)\n";
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Count,2)\n[Event:Threshold]\nGlobal=yes\nEvent=OnCounterChanged(Count)\nCondition=Cond_ValueGTE(Counter(OwnerHouse,Count),2)\nEffect=Eff_SetTag(OwnerHouse,Ready,true)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let template = compiled.symbols.template("Drone").unwrap();
     let counter = compiled.symbols.counter("Count").unwrap();
@@ -382,7 +382,7 @@ fn frame_budget_fuses_remaining_roots_and_resets_next_frame() {
 
 #[test]
 fn commands_complete_before_root_events_and_stale_roots_are_dropped() {
-    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nCondition=Cond_CounterGTE(OwnerHouse,Count,1)\nEffect=Eff_SetTag(Self,Ready,true)\n";
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nCondition=Cond_ValueGTE(Counter(OwnerHouse,Count),1)\nEffect=Eff_SetTag(Self,Ready,true)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let ready = compiled.symbols.tag("Ready").unwrap();
     let (_, next) = probe_ids(&compiled.rules);
@@ -570,7 +570,10 @@ fn presentation_alpha_is_not_a_simulation_rule() {
 fn capability_checks_selectors_and_counter_scope_only_for_mounted_events() {
     let base = "[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=E\n[Event:E]\nEvent=OnSpawn\nCondition=Cond_HasTag(Self,T)\nEffect=Eff_AddCounter(Self,C,1)\n";
     for (from, to) in [
-        ("Cond_HasTag(Self,T)", "Cond_CounterGTE(OwnerHouse,C,0)"),
+        (
+            "Cond_HasTag(Self,T)",
+            "Cond_ValueGTE(Counter(OwnerHouse,C),0)",
+        ),
         ("Eff_AddCounter(Self,C,1)", "Eff_AddCounter(OwnerHouse,C,1)"),
     ] {
         let text = base.replace(from, to);
@@ -591,7 +594,7 @@ fn capability_checks_selectors_and_counter_scope_only_for_mounted_events() {
 
 #[test]
 fn comparisons_and_tag_removal_follow_explicit_actors() {
-    let ini = "[Tag:T]\n[Tag:Result]\n[Counter:E]\nScope=Entity\nMin=0\nMax=10\nInitial=2\n[Counter:H]\nScope=House\nMin=0\nMax=10\nInitial=3\n[Entity:Drone]\nTags=T\nEvents=E\n[Event:E]\nEvent=OnSpawn\nCondition=Cond_CounterGT(OwnerHouse,H,2),Cond_CounterLT(Self,E,3),Cond_CounterGTE(Self,E,2)\nEffect=Eff_SetTag(Self,T,false),Eff_SetTag(OwnerHouse,Result,true),Eff_AddCounter(Self,E,1),Eff_AddCounter(OwnerHouse,H,1)\n";
+    let ini = "[Tag:T]\n[Tag:Result]\n[Counter:E]\nScope=Entity\nMin=0\nMax=10\nInitial=2\n[Counter:H]\nScope=House\nMin=0\nMax=10\nInitial=3\n[Entity:Drone]\nTags=T\nEvents=E\n[Event:E]\nEvent=OnSpawn\nCondition=Cond_ValueGT(Counter(OwnerHouse,H),2),Cond_ValueLT(Counter(Self,E),3),Cond_ValueGTE(Counter(Self,E),2)\nEffect=Eff_SetTag(Self,T,false),Eff_SetTag(OwnerHouse,Result,true),Eff_AddCounter(Self,E,1),Eff_AddCounter(OwnerHouse,H,1)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let tag = compiled.symbols.tag("T").unwrap();
     let result = compiled.symbols.tag("Result").unwrap();

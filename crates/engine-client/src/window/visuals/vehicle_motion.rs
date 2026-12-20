@@ -167,6 +167,7 @@ mod tests {
 
     fn config() -> VehicleMotionConfig {
         VehicleMotionConfig {
+            float: None,
             ground_sample_radius: 0,
             weight: None,
             rock_scale: 1.0,

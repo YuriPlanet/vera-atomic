@@ -131,6 +131,7 @@ impl Sim {
         self.weapons.hash(&mut h);
         self.entities.network.hash(&mut h);
         self.hash_force_attacks(&mut h);
+        self.fields.hash(&mut h);
         self.tile_effects.hash(&mut h);
         self.tile_resources.hash(&mut h);
         self.gather.hash(&mut h);

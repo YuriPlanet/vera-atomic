@@ -428,6 +428,18 @@ fn configured_land_and_water_crates_preserve_independent_resource_layer() {
         }
         imported
     };
+    // A native authored pickup survives match assembly alongside a filtered retail crate.
+    let mut mixed = make();
+    mixed.objects.overlays.last_mut().unwrap().entity_selected =
+        Some(OverlayEntityKind::AuthoredPickup);
+    let plan = RetailPlan::from_config(&mixed, scene.retail().unwrap(), true).unwrap();
+    let pickups = plan
+        .objects
+        .iter()
+        .filter(|object| matches!(object.kind, RetailSpawnKind::Crate))
+        .map(|object| object.template.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(pickups, ["WaterBox"]);
     let session = ScenarioSession::from_retail_scene(make(), Some(&rules), &scene).unwrap();
     for name in ["LandBox", "WaterBox"] {
         let template = session.host.symbols().template(name).unwrap();

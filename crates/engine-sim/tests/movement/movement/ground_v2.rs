@@ -281,8 +281,8 @@ fn surface_override_pauses_reserved_ground_step_and_resumes() {
 [Locomotor:G]\nMode=Ground\nSpeed=16\n\
 [Locomotor:W]\nMode=Ground\nSpeed=16\nSurfaces=Water\n\
 [Status:Water]\nOverrideLocomotor=W\n\
-[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Water)\n\
-[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Water)\n\
+[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_ApplyStatus(Self,Water)\n\
+[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Water)\n\
 [Entity:Tank]\nLocomotor=G\nCounters=Switch\nEvents=On,Off\n";
     let compiled = compile_ini("surface-pause.ini", input).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
@@ -715,7 +715,7 @@ fn inactive_replacement_cannot_keep_the_removed_profile() {
     let input = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Locomotor:Ground]\nMode=Ground\nSpeed=16\nSurfaces=Ground\n\
 [Locomotor:Both]\nMode=Ground\nSpeed=16\nSurfaces=Ground|Water\n\
-[Condition:NotReady]\nOp=Cond_CounterLT(Self,Switch,1)\n\
+[Condition:NotReady]\nOp=Cond_ValueLT(Counter(Self,Switch),1)\n\
 [Status:Old]\nOverrideLocomotor=Both\n[Status:New]\nOverrideLocomotor=Both\nDisableValidator=NotReady\n\
 [Event:Swap]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Old),Eff_ApplyStatus(Self,New)\n\
 [Entity:Tank]\nLocomotor=Ground\nCounters=Switch\nStatuses=Old\nEvents=Swap\n\

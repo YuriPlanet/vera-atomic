@@ -260,6 +260,7 @@ impl Sim {
 
     /// Register bounded pursuit only for a live movable shooter.
     pub(crate) fn force_movement_start(&mut self, entity: SlotHandle) {
+        self.start_ordered_flight(entity);
         if !self.is_alive_slot(entity)
             || self.entities.surfaces[entity.slot as usize] != 0
             || !self.can_move_topology(entity)

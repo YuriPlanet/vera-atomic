@@ -28,7 +28,7 @@ Condition=Cond_HasTag(Self,Ready)
 Effect=Eff_AddCounter(Self,Count,1)
 [Event:Mark]
 Event=OnCounterChanged(Count)
-Condition=Cond_CounterGTE(Self,Count,2)
+Condition=Cond_ValueGTE(Counter(Self,Count),2)
 Effect=Eff_SetTag(Self,Marked,true)
 ";
 

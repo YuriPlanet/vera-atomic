@@ -104,16 +104,19 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         | Effect::ResetTimer(actor, ..)
         | Effect::CancelTimer(actor, ..)
         | Effect::AddTimerDuration(actor, ..)
-        | Effect::ExitContainer(actor)
+        | Effect::ExitContainer(actor, _)
         | Effect::DetachEntity(actor)
         | Effect::PlaceBlueprint(actor)
         | Effect::PlaceBlueprintAt(actor, ..)
         | Effect::DefeatHouse(actor)
         | Effect::VictoryHouse(actor)
         | Effect::TransformEntity(actor, ..)
+        | Effect::ExploreMap(actor)
+        | Effect::TransferToTaggedHouse(actor, _)
         | Effect::RecordOwner(actor)
         | Effect::RestoreOwner(actor) => bound(actor),
         Effect::ApplyTileEffect(selector, ..)
+        | Effect::AddField(selector, ..)
         | Effect::AddTileResource(selector, ..)
         | Effect::SearchCells(selector, ..) => match selector {
             engine_schema::CellSelector::Actor(actor) => bound(actor),

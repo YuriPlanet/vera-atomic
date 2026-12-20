@@ -8,7 +8,8 @@
 //! marker. Enum discriminants are explicit and must never be renumbered.
 use super::RULES_FORMAT_VERSION;
 use super::cell_placement::{
-    CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse, SpanRule,
+    WeightedChoice, WeightedChoiceDef,
 };
 use super::cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
@@ -121,6 +122,7 @@ ids!(
     LocomotorId,
     UiSlotId,
     ArmorId,
+    CellFieldId,
     TileEffectId,
     WarheadId,
     ValueExprId,
@@ -209,7 +211,7 @@ impl Decode for ProductPlacement {
         }
     }
 }
-plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundContactPolicy::HoverClamp => 1 });
+plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundContactPolicy::HoverClamp => 1, GroundContactPolicy::LandWhenIdle => 2 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2, InitialAim::Ballistic => 3 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
@@ -247,6 +249,7 @@ impl Encode for ActorSelector {
             Self::Self_ => variant!(out, 0),
             Self::Target => variant!(out, 1),
             Self::TargetCell => variant!(out, 14),
+            Self::FootprintCenter => variant!(out, 15),
             Self::Actor => variant!(out, 2),
             Self::OwnerHouse => variant!(out, 3),
             Self::TargetGroup => variant!(out, 4),
@@ -305,6 +308,11 @@ impl Encode for ConditionOp {
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::LinkedSurface(a, b) => variant!(out, 18, a, b),
+            Self::OnLand(a, m) => variant!(out, 23, a, m),
+            Self::OnLayer(a, l) => variant!(out, 19, a, l),
+            Self::ContentTag(a, i, t) => variant!(out, 22, a, i, t),
+            Self::HasContents(a) => variant!(out, 20, a),
+            Self::CanEnterContainer(a, b) => variant!(out, 21, a, b),
             Self::NavigationIdle(a) => variant!(out, 17, a),
             Self::EntityAlive(a) => variant!(out, 4, a),
             Self::SameAlliance(a, b) => variant!(out, 16, a, b),
@@ -358,6 +366,8 @@ impl Encode for EffectOp {
                 delta,
             } => variant!(out, 1, actor, counter, delta),
             Self::Ref(x) => variant!(out, 2, x),
+            Self::VisitOwned(a, tag, e) => variant!(out, 79, a, tag, e),
+            Self::ExploreMap(a) => variant!(out, 80, a),
             Self::VisitContents(a, child) => variant!(out, 74, a, child),
             Self::VisitLinks(a, link, child) => variant!(out, 73, a, link, child),
             Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
@@ -393,6 +403,7 @@ impl Encode for EffectOp {
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
             Self::Relocate(a, destination) => variant!(out, 48, a, destination),
             Self::SpawnEntity(e) => variant!(out, 21, e),
+            Self::ReconcileSpan(profile) => variant!(out, 81, profile),
             Self::PlaceEntity(profile) => variant!(out, 63, profile),
             Self::ChooseWeighted(choice) => variant!(out, 64, choice),
             Self::SignalAfter(a, e, n) => variant!(out, 22, a, e, n),
@@ -404,6 +415,7 @@ impl Encode for EffectOp {
                 variant!(out, 27, a, source, kind, factor)
             }
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
+            Self::AddField(a, id, level, radius) => variant!(out, 76, a, id, level, radius),
             Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
             Self::AddTileResource(cell, resource, amount) => {
                 variant!(out, 66, cell, resource, amount)
@@ -413,7 +425,8 @@ impl Encode for EffectOp {
             Self::RemoveStatus(a, status) => variant!(out, 42, a, status),
             Self::SetDamage(v) => variant!(out, 44, v),
             Self::EnterContainer(a, b) => variant!(out, 49, a, b),
-            Self::ExitContainer(a) => variant!(out, 50, a),
+            Self::ExitContainer(a, false) => variant!(out, 50, a),
+            Self::ExitContainer(a, true) => variant!(out, 77, a),
             Self::AttachEntity(a, b) => variant!(out, 51, a, b),
             Self::DetachEntity(a) => variant!(out, 52, a),
             Self::PlaceBlueprint(a) => variant!(out, 53, a),
@@ -424,6 +437,7 @@ impl Encode for EffectOp {
                 variant!(out, 54, a, template, inherit, offset)
             }
             Self::RecordOwner(a) => variant!(out, 55, a),
+            Self::TransferToTaggedHouse(a, t) => variant!(out, 78, a, t),
             Self::TransferOwner(a, b) => variant!(out, 56, a, b),
             Self::RestoreOwner(a) => variant!(out, 57, a),
         }
@@ -460,7 +474,12 @@ impl Encode for ValueOp {
             Self::Floor => variant!(out, 16),
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
+            Self::Draw(max, salt) => variant!(out, 26, max, salt),
+            Self::OwnedCount(tag) => variant!(out, 27, tag),
             Self::HealAmount => variant!(out, 20),
+            Self::FieldLevel(a, id) => variant!(out, 23, a, id),
+            Self::SiteLevel(a, id) => variant!(out, 24, a, id),
+            Self::HeightAboveSupport(a) => variant!(out, 25, a),
             Self::Contributors(a) => variant!(out, 22, a),
             Self::Side(actor) => variant!(out, 21, actor),
             Self::AreaDistance => variant!(out, 19),
@@ -511,15 +530,46 @@ record!(TileResourceDef {
 });
 
 plain_enum!(CellOccupancy { CellOccupancy::Exclusive => 0, CellOccupancy::NonExclusive => 1 });
-plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1 });
-record!(CellPlacementDef {
+plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1, CellPlacementOrder::NearSubject => 2 });
+impl Encode for PlacementHouse {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(match self {
+            Self::Fixed(id) => *id,
+            Self::Owner => 32,
+            Self::Caster => 33,
+        });
+    }
+}
+impl Decode for PlacementHouse {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            id @ 0..=31 => Ok(Self::Fixed(id)),
+            32 => Ok(Self::Owner),
+            33 => Ok(Self::Caster),
+            _ => Err("invalid placement house"),
+        }
+    }
+}
+record!(LandVariant {
     template,
+    land_types
+});
+record!(SpanRule {
+    axis_y,
+    endpoint,
+    displace
+});
+record!(CellPlacementDef {
+    span,
+    template,
+    alternate,
     house,
     land_types,
     count_tag,
     max_existing,
     max_candidates,
     seed,
+    seed_counter,
     order
 });
 record!(WeightedChoice { weight, effect });
@@ -607,16 +657,24 @@ fn encode_base(tables: &TypedTables) -> Vec<u8> {
     out
 }
 
+fn fields(t: &TypedTables, out: &mut Vec<u8>) {
+    if !t.cell_fields.is_empty() {
+        out.extend_from_slice(b"FIELDS\0");
+        t.cell_fields.encode(out);
+    }
+}
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
+    fields(tables, &mut out);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
     let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
+    fields(tables, &mut out);
     out
 }
 pub(super) fn threat_sources_fingerprint(tables: &TypedTables) -> u64 {

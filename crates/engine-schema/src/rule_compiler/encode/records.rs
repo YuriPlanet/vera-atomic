@@ -5,12 +5,53 @@
 
 use super::*;
 
-record!(CounterDef {
-    scope,
-    min,
-    max,
-    initial
+plain_enum!(Overflow { Overflow::Retain => 0, Overflow::Discard => 1 });
+record!(ReserveItem {
+    stock,
+    price,
+    inputs
 });
+record!(Reserve {
+    stores,
+    capacity,
+    items,
+    follow_transform,
+    overflow
+});
+
+// Kind 4 denotes a house account backed by entity stocks.
+impl Encode for CounterDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(r) = &self.reserve {
+            4u8.encode(out);
+            r.encode(out);
+        } else {
+            self.scope.encode(out);
+        }
+        self.min.encode(out);
+        self.max.encode(out);
+        self.initial.encode(out);
+    }
+}
+impl Decode for CounterDef {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let (scope, reserve) = match u8::decode(r)? {
+            0 => (Scope::Entity, None),
+            1 => (Scope::House, None),
+            2 => (Scope::Ally, None),
+            3 => (Scope::Global, None),
+            4 => (Scope::House, Some(Reserve::decode(r)?)),
+            _ => return Err("invalid counter kind"),
+        };
+        Ok(Self {
+            scope,
+            reserve,
+            min: Decode::decode(r)?,
+            max: Decode::decode(r)?,
+            initial: Decode::decode(r)?,
+        })
+    }
+}
 impl Encode for EntityDef {
     fn encode(&self, out: &mut Vec<u8>) {
         self.occupancy.encode(out);
@@ -24,7 +65,17 @@ impl Encode for EntityDef {
         self.ui_bindings.encode(out);
         self.armor.encode(out);
         self.statuses.encode(out);
-        self.container_capacity.encode(out);
+        self.container_capacity
+            .map(|n| {
+                n | (u16::from(self.fire_from_host.is_some()) << 15)
+                    | (u16::from(self.count_members) << 14)
+            })
+            .encode(out);
+        if let Some(bonus) = self.fire_from_host {
+            bonus.range_bonus.encode(out);
+            bonus.alternate.encode(out);
+            bonus.blocked_by.encode(out);
+        }
         match self.attachment_offset {
             Some((x, y, z)) => {
                 1u8.encode(out);
@@ -164,6 +215,25 @@ record!(ConditionDef { op, all, any, not });
 record!(EffectDef { op, sequence, set });
 record!(AbilityPayment { mode, cost });
 record!(AbilityCost { counter, amount });
+impl Encode for Cooldown {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::None => 0u8.encode(out),
+            Self::Local(n) => variant!(out, 1, n),
+            Self::Shared(n, id) => variant!(out, 2, n, id),
+        }
+    }
+}
+impl Decode for Cooldown {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Local(Decode::decode(r)?)),
+            2 => Ok(Self::Shared(Decode::decode(r)?, Decode::decode(r)?)),
+            _ => Err("invalid cooldown discriminant"),
+        }
+    }
+}
 record!(AbilityDef {
     trigger_mode,
     start_conditions,
@@ -356,6 +426,49 @@ impl Decode for Tracking {
         }
     }
 }
+record!(Ascent {
+    height,
+    rest,
+    pitch,
+    wait,
+    descent
+});
+impl Encode for LaunchPolicy {
+    fn encode(&self, out: &mut Vec<u8>) {
+        ((u8::from(self.ascent.is_some()) << 2)
+            | u8::from(self.mirror)
+            | (u8::from(self.hold.is_some()) << 1))
+            .encode(out);
+        if let Some((id, frames)) = self.hold {
+            id.encode(out);
+            frames.encode(out);
+        }
+        if let Some(ascent) = self.ascent {
+            ascent.encode(out);
+        }
+    }
+}
+impl Decode for LaunchPolicy {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let flags = u8::decode(r)?;
+        if flags > 7 {
+            return Err("invalid launch policy");
+        }
+        Ok(Self {
+            mirror: flags & 1 != 0,
+            hold: if flags & 2 != 0 {
+                Some((Decode::decode(r)?, Decode::decode(r)?))
+            } else {
+                None
+            },
+            ascent: if flags & 4 != 0 {
+                Some(Decode::decode(r)?)
+            } else {
+                None
+            },
+        })
+    }
+}
 record!(VectorMotionDef {
     circling_radius,
     blocked_by_tags,
@@ -375,7 +488,7 @@ record!(VectorMotionDef {
     lead_factor,
     launch_pivot,
     terrain_step,
-    mirror_burst,
+    launch,
     launch_offset,
     launch_velocity,
     homing_delay,
@@ -417,6 +530,15 @@ impl Encode for (ArmorId, i64) {
     }
 }
 
+record!(CellFieldDef {
+    max_level,
+    lifetime_per_level,
+    decay_interval,
+    pulse_interval,
+    pulse_signal,
+    linear,
+    radius_padding
+});
 record!(TileEffectDef {
     duration,
     interval,

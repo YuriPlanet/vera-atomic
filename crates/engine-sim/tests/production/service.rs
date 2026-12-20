@@ -192,3 +192,125 @@ fn airborne_claim_rehomes_to_owned_vacancy_or_is_lost() {
         }
     }
 }
+
+#[test]
+fn service_and_standard_exits_share_surface_filters_before_birth() {
+    for service in [false, true] {
+        for mask in ["Ground", "Water"] {
+            let input = RULES
+                .replace(
+                    "Abilities=Dispatch",
+                    &format!("Abilities=Dispatch\nExitSurfaces={mask}"),
+                )
+                .lines()
+                .filter(|l| service || !l.starts_with("Service."))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (mut sim, s) = setup(&input);
+            sim.step(&[spawn(&s, "Hub", 0, 1, 1)]).unwrap();
+            let host = sim.entities().next().unwrap();
+            let ability = s.ability("Dispatch").unwrap();
+            let unavailable = service && mask == "Water";
+            assert_eq!(
+                sim.observe_production_batch_capacity(HouseId(0), host, ability),
+                Ok(if unavailable { 0 } else { 4 })
+            );
+            sim.step(&[Command::RequestAbility {
+                house: HouseId(0),
+                caster: host,
+                ability,
+            }])
+            .unwrap();
+            for _ in 0..12 {
+                sim.step(&[]).unwrap();
+            }
+            assert_eq!(
+                sim.entities()
+                    .filter(|&e| sim.template(e) == s.template("Drone"))
+                    .count(),
+                usize::from(mask == "Ground")
+            );
+            assert_eq!(
+                sim.counter(
+                    ScopeTarget::House(HouseId(0)),
+                    s.counter("Credits").unwrap()
+                ),
+                Some(if unavailable { 100 } else { 90 })
+            );
+            assert_eq!(
+                sim.production_queue(host).len(),
+                usize::from(!service && mask == "Water")
+            );
+        }
+    }
+}
+
+#[test]
+fn simultaneous_rehomes_compete_for_one_live_slot_and_release_it_on_loss() {
+    let single = RULES.replace(",Offset(1,0),Offset(0,1),Offset(1,1)", "");
+    for scope in ["Entity", "House"] {
+        let rules = single.replace(
+            "[QueueManager:Bays]",
+            &format!("[QueueManager:Bays]\nScope={scope}"),
+        );
+        assert_rehome_competition(&rules);
+    }
+}
+
+fn assert_rehome_competition(rules: &str) {
+    let (mut sim, s) = setup(rules);
+    sim.step(&[
+        spawn(&s, "Hub", 0, 0, 0),
+        spawn(&s, "Hub", 0, 1, 1),
+        spawn(&s, "Hub", 0, 2, 2),
+    ])
+    .unwrap();
+    let hubs: Vec<_> = sim.entities().collect();
+    let ability = s.ability("Dispatch").unwrap();
+    let order = |caster| Command::RequestAbility {
+        house: HouseId(0),
+        caster,
+        ability,
+    };
+    sim.step(&[order(hubs[0]), order(hubs[1])]).unwrap();
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    let drones: Vec<_> = sim
+        .entities()
+        .filter(|&id| sim.template(id) == s.template("Drone"))
+        .collect();
+    assert_eq!(drones.len(), 2);
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: drones.clone(),
+        target: engine_map::CellCoord { x: 4, y: 4 },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    let vacancy = |world: &engine_sim::Sim| {
+        world
+            .observe_production_batch_capacity(HouseId(0), hubs[2], ability)
+            .unwrap()
+    };
+    assert_eq!(vacancy(&sim), 1);
+    let remove = |entity| Command::Despawn { entity };
+    sim.step(&[remove(hubs[0]), remove(hubs[1])]).unwrap();
+    for _ in 0..45 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(sim.is_alive(drones[0]));
+    assert!(!sim.is_alive(drones[1]));
+    assert_eq!(
+        sim.spatial_pose(drones[0]).unwrap().position.cell_floor(),
+        engine_map::CellCoord { x: 2, y: 2 }
+    );
+    assert_eq!(vacancy(&sim), 0);
+    sim.step(&[remove(drones[0])]).unwrap();
+    assert_eq!(vacancy(&sim), 1);
+    sim.step(&[order(hubs[2])]).unwrap();
+    assert_eq!(vacancy(&sim), 0);
+}

@@ -187,6 +187,12 @@ Effect=Eff_DealDamage(Self,5)
 | **隐形与反隐** | `[Entity]` 配 `Visibility.HiddenTag=隐形标签` 进入隐身（所有自动索敌、区域与快照均遵循同盟共享可见性）；探测单位配 `Visibility.DetectorTag` + `Visibility.DetectorArea`（引用 `SearchArea`，支持 `Cylinder`/`Sphere`）实施反隐 |
 | **`[TileEffect:名称]`** | 必填 `Duration`（正帧）、`Interval`（正帧）、`Signal`（具名 `Event`）；通过 `Eff_ApplyTileEffect(位置, 名称)` 施加于地格（辐射/修理区/检查点），按周期向该格占用地面实体派发 `OnCustomSignal`（同格每类仅保留 1 份，最大同时保留 65,536 个格-类型组合，每帧最多处理 4,096 节点） |
 
+### 地格场如何结算
+
+`FieldLevel(Self,Radiation)` 查询脚下合计强度，`SiteLevel(Self,Radiation)` 只查该格作中心的剩余寿命折算等级。两个读数分开，邻格强光不会阻断本格的新场。用 `HeightAboveSupport(Self)` 取相对承托面高度，单位为格。三种查询均可使用合法的实体选择器。
+
+脉冲以当前受影响实体为 Self，没有攻击者与施法方。遭遇战包的 RadPulse 只允许 FieldRecipient，排除 RadImmune 和离地达到 208/256 格的单位。用 `Div(FieldLevel(Self,Radiation),5)` 取得基础伤害，满级为 100，再走 RadSite 弹头、护甲和修正。保留通用定点截断，避免把 0.2 的近似值提前乘进基础伤害。直接武器另按目标过滤器判定，不能只在环境脉冲里检查免疫。
+
 ## 事件、条件与效果
 
 ### 事件与效果
@@ -218,7 +224,7 @@ Effect=Eff_DealDamage(Self,5)
 - 无条件或随机触发可用 `Cond_Always`、`Cond_Chance(pct[,salt])`。概率为 0 至 100%，可指定随机盐值。
 - 检查对象可用 `Cond_EntityAlive(角色)`、`Cond_HasStatus(角色,状态)`、`Cond_SameOwner(A,B)`、`Cond_TriggeredTimesGTE(角色,事件,次数)`。
 - 检查标签可用 `Cond_HasTag(角色,标签[,true|false])`、`Cond_OwnerHasEntityWithTag(标签)`。
-- 比较计数器可用 `Cond_CounterGT(角色,计数器,值)`、`Cond_CounterGTE`、`Cond_CounterLT`。比较表达式可用 `Cond_ValueGT(左值,右值)`、`Cond_ValueGTE`、`Cond_ValueLT`。
+- 计数器作为普通数值输入，例如 `Cond_ValueGT(Counter(Self,Placed),0)`。比较表达式可用 `Cond_ValueGT(左值,右值)`、`Cond_ValueGTE`、`Cond_ValueLT`。
 
 ### 效果列表
 
@@ -248,6 +254,8 @@ Effect=Eff_DealDamage(Self,5)
 
 **独立瞄准轴**。在挂有自动选敌技能的实体上声明 `Aim.TurnRate=1..128`，每帧转角上限按整圈的 1/256 计，多个技能共享一次转向预算。`Aim.Tolerance=0..128` 使用同一单位，缺省要精确对准。冷却期间仅复核上一发的目标、归属、射程、条件和可见性。仍然合法时追随其位置，不扫描新目标，不产生额外费用。失去目标后，距上次提交已达到 `Aim.HoldFrames` 才按 `Aim.ReturnRate` 转向车体，缺省与转速相同，0 禁用回正，此时不能指定正保持时间。没有独立轴的对象沿用原有动作。移动对象可用 `Turret.ROT=5` 配合 `Turret.Tolerance`、`Turret.Hold` 和 `Turret.Return`。该预设的保持时间缺省 41 帧，禁用回正时也要把保持时间设为 0。固定阵位只需 `Emplacement.ROT=8`，精确瞄准且空闲不回正。见 [YRTracking 与 YREmplacement](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)，转向、预扣时机、回正和哈希回归见[纯 INI 测试](../../crates/engine-sim/src/combat/weapons/tests/axis.rs)。
 
+**点名与提交**。关闭地图雾仍需通过隐形与探测校验。指定实体的主动技能、攻击和强攻都要获得目标权限，盲打地格沿用独立的地格目标。单发、连射和蓄能武器在本帧收集后统一复验，先提交的效果若令目标不再满足筛选条件，后续候选不能凭旧结果开火。见[隐形目标对照](../../crates/engine-sim/tests/fog_targets.rs)。
+
 自动选敌默认只找敌军。若希望强攻允许可见友军，在武器的目标筛选器省略 `AllowRelation`，保留标签、层、高度与射程限制。显式写出的关系过滤仍生效。对地格的直接命中需要绑定地格效果。在[遭遇战原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)中，瞬发主武器的实体命中与 `Eff_SearchArea(TargetCell,DirectImpact,...)` 共用一个伤害定义和一次冷却，空地也能触发开火。带弹体的武器继续用实际落点。
 
 ### 协作与来源占用
@@ -263,3 +271,9 @@ Effect=Eff_DealDamage(Self,5)
 ### 行进状态与卧倒
 
 `Cond_NavigationIdle(Self)` 可换用 `Source` 或 `Target`。对象须存活、已在场、无待完成的移动或飞行任务，原地警戒可满足。用它约束开始卧倒即可，已经卧倒后仍可匍匐。[YRCrawl](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) 只把恐惧计数器和四个事件挂给符合条件的实体。[受击和恢复规则](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)独立计算恐惧衰减、姿态标签、移速和护甲。动作表中有卧倒图像不自动授予减伤。
+
+## 容器条件与来源生命周期
+
+`Cond_ContentTag(Self,0,CrewRepair)` 查当前容器的第一个有效成员是否具有指定标签。索引为从零起算的无符号 16 位整数。空位、装载失败或成员失效都不能激活模式。多个座位应按装卸后的实际次序重新求值。
+
+实体计数器比较使用 `Cond_Value*` 和 `Counter` 输入。直接属性写入、关联贡献与状态修改按既有顺序合成。同一状态再次施加会刷新期限。要按来源单独撤销倍率，可用来源关联，或在目标明确时由原来源发延迟信号撤销其自身贡献。离开范围后重新搜索可能选到其他目标，不能代替稳定关联。见[机制边界与实测](../reference/m10-1-acceptance.md)。

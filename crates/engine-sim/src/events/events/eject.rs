@@ -43,6 +43,8 @@ fn ordinary(effect: Effect) -> Effect {
             counter,
             delta,
         },
+        Effect::VisitOwned(a, t, e) => Effect::VisitOwned(actor(a), t, e),
+        Effect::ExploreMap(a) => Effect::ExploreMap(actor(a)),
         Effect::VisitContents(a, effect) => Effect::VisitContents(actor(a), effect),
         Effect::VisitLinks(a, id, effect) => Effect::VisitLinks(actor(a), id, effect),
         Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),
@@ -78,6 +80,9 @@ fn ordinary(effect: Effect) -> Effect {
             radius,
             relation,
         },
+        Effect::AddField(a, id, level, radius) => {
+            Effect::AddField(cell_selector(a), id, level, radius)
+        }
         Effect::AddTileResource(a, id, amount) => {
             Effect::AddTileResource(cell_selector(a), id, amount)
         }
@@ -102,7 +107,7 @@ fn ordinary(effect: Effect) -> Effect {
             locomotor,
         },
         Effect::EnterContainer(a, b) => Effect::EnterContainer(actor(a), actor(b)),
-        Effect::ExitContainer(a) => Effect::ExitContainer(actor(a)),
+        Effect::ExitContainer(a, stay) => Effect::ExitContainer(actor(a), stay),
         Effect::AttachEntity(a, b) => Effect::AttachEntity(actor(a), actor(b)),
         Effect::DetachEntity(a) => Effect::DetachEntity(actor(a)),
         Effect::PlaceBlueprint(a) => Effect::PlaceBlueprint(actor(a)),
@@ -110,6 +115,7 @@ fn ordinary(effect: Effect) -> Effect {
             Effect::TransformEntity(actor(a), id, inherit, offset)
         }
         Effect::RecordOwner(a) => Effect::RecordOwner(actor(a)),
+        Effect::TransferToTaggedHouse(a, t) => Effect::TransferToTaggedHouse(actor(a), t),
         Effect::TransferOwner(a, b) => Effect::TransferOwner(actor(a), actor(b)),
         Effect::RestoreOwner(a) => Effect::RestoreOwner(actor(a)),
         other => other,

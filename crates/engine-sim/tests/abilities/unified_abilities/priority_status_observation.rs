@@ -21,7 +21,7 @@ fn position(x: i32) -> Position {
 fn active_status_drives_visibility_and_remaining_time() {
     let ini = "[Counter:Off]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Entity:Unit]\nStatuses=Timed\n[Status:Timed]\nDuration=5\nDisableValidator=Enabled\n\
-[Condition:Enabled]\nOp=Cond_CounterLT(Self,Off,1)\n\
+[Condition:Enabled]\nOp=Cond_ValueLT(Counter(Self,Off),1)\n\
 [UiButton:Timed]\nVisibleCondition=Cond_HasStatus(Self,Timed)\n";
     let c = compile_ini("status-observe.ini", ini).unwrap();
     let template = c.symbols.template("Unit").unwrap();

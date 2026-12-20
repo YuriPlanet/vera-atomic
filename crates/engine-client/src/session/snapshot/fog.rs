@@ -308,6 +308,7 @@ mod tests {
     }
     fn shot(source: u64, target: Option<Handle>, aim: i64) -> CueKind {
         CueKind::WeaponFired {
+            port: None,
             source: Handle(source),
             source_template: 0,
             ability: 0,
@@ -468,6 +469,7 @@ mod tests {
                 7,
                 CueKind::DamageApplied {
                     hit: engine_render_proto::fx::Hit {
+                        environmental: false,
                         warhead: None,
                         previous: 10,
                         current: 9,

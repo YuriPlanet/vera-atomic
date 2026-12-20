@@ -111,12 +111,44 @@ impl Sim {
             .filter_map(|&child| self.template_slot(child))
     }
 
+    /// Render a seat explicitly exposed by the host's appearance. The projection
+    /// deliberately excludes the occupant's ID, orders, load and private state.
+    pub fn seat_pose(&self, id: EntityId, index: usize) -> Option<(TemplateId, u16, Option<u16>)> {
+        let host = self.registry.get(id)?;
+        let child = *self.container_children(host).get(index)?;
+        let child_id = self.registry.id(child)?;
+        Some((
+            self.template_slot(child)?,
+            self.facing(child_id)?,
+            self.aim_facing(child_id),
+        ))
+    }
+
+    /// Presentation handoff for an explicitly visible seat. The last world
+    /// position stays in the spatial store while the occupant is off-map.
+    pub fn seat_origin(&self, id: EntityId, index: usize) -> Option<SpatialPose> {
+        let host = self.registry.get(id)?;
+        let child = *self.container_children(host).get(index)?;
+        Some(self.stored_spatial_pose(child.slot as usize))
+    }
+
+    /// Match a seat to a reappearing world object by generation, never template.
+    pub fn seat_handle(&self, id: EntityId, index: usize) -> Option<EntityId> {
+        let host = self.registry.get(id)?;
+        self.registry.id(*self.container_children(host).get(index)?)
+    }
+
     /// Owner-authorized capacity projection. Keep one entry per occupied Pip.
     pub fn container_slots(&self, id: EntityId) -> impl Iterator<Item = TemplateId> + '_ {
-        self.container_templates(id).flat_map(|id| {
+        let host = self
+            .template(id)
+            .map(|t| &self.rules.templates()[t.0 as usize]);
+        self.container_templates(id).flat_map(move |id| {
             std::iter::repeat_n(
                 id,
-                usize::from(self.rules.templates()[id.0 as usize].cargo_size),
+                host.map_or(0, |def| {
+                    def.slot_cost(self.rules.templates()[id.0 as usize].cargo_size)
+                }),
             )
         })
     }
@@ -183,6 +215,17 @@ impl Sim {
             .map(|&id| self.registry.get(id).unwrap_or(invalid))
             .collect()
     }
+    /// Live tag members in the same slot order as slot_handles, including contained entities.
+    pub(crate) fn tagged_handles(&self, tag: TagId) -> impl Iterator<Item = SlotHandle> + '_ {
+        self.entities.entity_tags[tag.0 as usize]
+            .iter()
+            .flat_map(|bits| bits.iter())
+            .map(|slot| SlotHandle {
+                slot: slot as u32,
+                generation: self.entities.generations[slot],
+            })
+    }
+
     pub(crate) fn slot_handles(&self) -> impl Iterator<Item = SlotHandle> + '_ {
         self.entities
             .live
@@ -362,10 +405,12 @@ impl Sim {
                     .copied()
                     .unwrap_or(def.initial),
             ),
-            (SlotTarget::House(h), Scope::House) => self
-                .houses
-                .get(h.0 as usize)
-                .map(|house| house.counters[self.house_counter_index[id.0 as usize].unwrap()]),
+            (SlotTarget::House(h), Scope::House) => self.houses.get(h.0 as usize).map(|house| {
+                let cash = house.counters[self.house_counter_index[id.0 as usize].unwrap()];
+                def.reserve.as_ref().map_or(cash, |r| {
+                    (i128::from(cash) + self.reserve_value(h, r)).min(i128::from(def.max)) as i64
+                })
+            }),
             (target @ SlotTarget::Ally(_), Scope::Ally)
             | (target @ SlotTarget::Global, Scope::Global) => {
                 Some(self.group(target).map_or(def.initial, |group| {

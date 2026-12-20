@@ -48,7 +48,8 @@ fn resolves_all_order_and_condition_forms() {
 fn named_conditions_resolve_only_condition_symbols() {
     let rules = engine_schema::compile_ini(
         "rules.ini",
-        &(RULES.to_owned() + "\n[Condition:Enough]\nOp=Cond_CounterGTE(OwnerHouse,Money,75)\n"),
+        &(RULES.to_owned()
+            + "\n[Condition:Enough]\nOp=Cond_ValueGTE(Counter(OwnerHouse,Money),75)\n"),
     )
     .unwrap();
     let ai = VALID.replace("CounterAtLeast(Money,75)", "Condition(Enough)");

@@ -300,6 +300,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
         frame: 2,
         sequence: 99,
         kind: CueKind::WeaponFired {
+            port: None,
             source: owner.handle,
             source_template: tank,
             ability: weapon,
@@ -377,6 +378,7 @@ fn muzzle_animation_binding_ignores_a_different_ability() {
         frame: 2,
         sequence: 1,
         kind: CueKind::WeaponFired {
+            port: None,
             source: owner.handle,
             source_template: tank,
             ability: rules.symbols.ability("Silent").unwrap().0,

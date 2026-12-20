@@ -6,6 +6,15 @@ use super::typed::*;
 use super::{CellSelector, OccupiedSurfacePolicy};
 use crate::{CounterId, TagId, TemplateId};
 
+impl ActorSelector {
+    pub(crate) fn entity_subject(self) -> Result<Self, &'static str> {
+        match self {
+            Self::Source | Self::Self_ | Self::Target => Ok(self),
+            _ => Err("expected an entity selector (Self, Source or Target)"),
+        }
+    }
+}
+
 impl Parse for ModifierKind {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         match s.trim() {
@@ -18,6 +27,15 @@ impl Parse for ModifierKind {
             "Range" => Ok(Self::Range),
             _ => Err(format!("invalid modifier kind {s}")),
         }
+    }
+}
+
+// FootprintCenter is a location, never an entity subject.
+fn area_origin(s: &str, i: &mut Index) -> Result<ActorSelector, String> {
+    if s.trim() == "FootprintCenter" {
+        Ok(ActorSelector::FootprintCenter)
+    } else {
+        ActorSelector::parse(s, i)
     }
 }
 
@@ -92,6 +110,26 @@ impl Parse for ConditionOp {
                 ActorSelector::parse(a, i)?.entity_subject()?,
                 bool::parse(state, i)?,
             ),
+            ("Cond_OnLand", [a, lands @ ..]) if !lands.is_empty() => Self::OnLand(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                super::LandTypeMask::parse(&lands.join(","), i)?,
+            ),
+            ("Cond_OnLayer", [a, l]) => Self::OnLayer(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                AreaLayer::parse(l, i)?,
+            ),
+            ("Cond_ContentTag", [a, index, tag]) => Self::ContentTag(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                u16::parse(index, i)?,
+                TagId::parse(tag, i)?,
+            ),
+            ("Cond_HasContents", [a]) => {
+                Self::HasContents(ActorSelector::parse(a, i)?.entity_subject()?)
+            }
+            ("Cond_CanEnterContainer", [a, b]) => Self::CanEnterContainer(
+                ActorSelector::parse(a, i)?.entity_subject()?,
+                ActorSelector::parse(b, i)?.entity_subject()?,
+            ),
             ("Cond_NavigationIdle", [a]) => {
                 Self::NavigationIdle(ActorSelector::parse(a, i)?.entity_subject()?)
             }
@@ -120,17 +158,6 @@ impl Parse for ConditionOp {
                 tag: TagId::parse(tag, i)?,
                 present: bool::parse(present, i)?,
             },
-            (name @ ("Cond_CounterGT" | "Cond_CounterGTE" | "Cond_CounterLT"), [a, c, v]) => {
-                Self::CompareValue {
-                    left: ValueInput::Counter(ActorSelector::parse(a, i)?, CounterId::parse(c, i)?),
-                    comparison: match name {
-                        "Cond_CounterGT" => CounterComparison::Greater,
-                        "Cond_CounterGTE" => CounterComparison::GreaterOrEqual,
-                        _ => CounterComparison::Less,
-                    },
-                    right: ValueInput::parse(v, i)?,
-                }
-            }
             (name @ ("Cond_ValueGT" | "Cond_ValueGTE" | "Cond_ValueLT"), [left, right]) => {
                 Self::CompareValue {
                     left: ValueInput::parse(left, i)?,
@@ -217,6 +244,9 @@ impl Parse for EffectOp {
                     amount,
                 )
             }
+            ("Eff_ReconcileSpan", [profile]) => {
+                Self::ReconcileSpan(CellPlacementId::parse(profile, i)?)
+            }
             ("Eff_PlaceEntity", [profile]) => {
                 Self::PlaceEntity(CellPlacementId::parse(profile, i)?)
             }
@@ -256,7 +286,10 @@ impl Parse for EffectOp {
             ("Eff_EnterContainer", [a, b]) => {
                 Self::EnterContainer(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }
-            ("Eff_ExitContainer", [a]) => Self::ExitContainer(ActorSelector::parse(a, i)?),
+            ("Eff_ExitContainer", [a]) => Self::ExitContainer(ActorSelector::parse(a, i)?, false),
+            ("Eff_ExitContainer", [a, mode]) if *mode == "Blocked=Stay" => {
+                Self::ExitContainer(ActorSelector::parse(a, i)?, true)
+            }
             ("Eff_AttachEntity", [a, b]) => {
                 Self::AttachEntity(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }
@@ -270,7 +303,12 @@ impl Parse for EffectOp {
             ("Eff_VictoryHouse", [actor]) => Self::VictoryHouse(ActorSelector::parse(actor, i)?),
             ("Eff_RecordOwner", [a]) => Self::RecordOwner(ActorSelector::parse(a, i)?),
             ("Eff_TransferOwner", [a, b]) => {
-                Self::TransferOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
+                let entity = ActorSelector::parse(a, i)?;
+                if let Some(tag) = b.strip_prefix("HouseTag=") {
+                    Self::TransferToTaggedHouse(entity.entity_subject()?, TagId::parse(tag, i)?)
+                } else {
+                    Self::TransferOwner(entity, ActorSelector::parse(b, i)?)
+                }
             }
             ("Eff_RestoreOwner", [a]) => Self::RestoreOwner(ActorSelector::parse(a, i)?),
             ("Eff_TransformEntity", [actor, template, options @ ..]) => {
@@ -325,6 +363,12 @@ impl Parse for EffectOp {
                     offset,
                 )
             }
+            ("Eff_VisitOwned", [a, t, e]) => Self::VisitOwned(
+                ActorSelector::parse(a, i)?,
+                TagId::parse(t, i)?,
+                EffectId::parse(e, i)?,
+            ),
+            ("Eff_ExploreMap", [a]) => Self::ExploreMap(ActorSelector::parse(a, i)?),
             ("Eff_VisitContents", [actor, child]) => {
                 Self::VisitContents(ActorSelector::parse(actor, i)?, EffectId::parse(child, i)?)
             }
@@ -334,7 +378,7 @@ impl Parse for EffectOp {
                 EffectId::parse(child, i)?,
             ),
             ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(
-                ActorSelector::parse(actor, i)?,
+                area_origin(actor, i)?,
                 SearchAreaId::parse(area, i)?,
                 EffectId::parse(child, i)?,
             ),
@@ -395,6 +439,19 @@ impl Parse for EffectOp {
                     source,
                 )
             }
+            ("Eff_AddField", [actor, id, level, ..]) if args.len() <= 4 => Self::AddField(
+                if actor.trim() == "FootprintCenter" {
+                    CellSelector::Actor(ActorSelector::FootprintCenter)
+                } else {
+                    CellSelector::parse(actor, i)?
+                },
+                CellFieldId::parse(id, i)?,
+                ValueInput::parse(level, i)?,
+                args.get(3)
+                    .map(|r| u16::parse(r, i))
+                    .transpose()?
+                    .unwrap_or(0),
+            ),
             ("Eff_ApplyTileEffect", [a, tile]) => {
                 Self::ApplyTileEffect(CellSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)
             }
@@ -493,6 +550,17 @@ pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
         }
         EffectOp::ShroudArea { radius, .. } if *radius > 64 => {
             return Err("ShroudArea radius must be between 0 and 64");
+        }
+        EffectOp::AddField(CellSelector::Actor(actor), ..)
+            if *actor != ActorSelector::FootprintCenter && actor.entity_subject().is_err() =>
+        {
+            return Err("field origin must be an entity, FootprintCenter or TargetCell");
+        }
+        EffectOp::AddField(_, _, _, radius) if *radius > 64 => {
+            return Err("field radius exceeds 64");
+        }
+        EffectOp::AddField(_, _, ValueInput::Integer(v), _) if !(1..=65535).contains(v) => {
+            return Err("invalid field level");
         }
         EffectOp::AddTileResource(_, _, amount) if *amount <= 0 => {
             return Err("tile resource amount must be positive");

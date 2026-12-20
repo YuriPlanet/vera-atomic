@@ -28,6 +28,7 @@ fn named_beam_styles_bind_only_mounted_abilities_and_validate() {
         surface_id: 0,
     };
     let cue = CueKind::WeaponFired {
+        port: None,
         source: Handle(1),
         source_template: template,
         ability,

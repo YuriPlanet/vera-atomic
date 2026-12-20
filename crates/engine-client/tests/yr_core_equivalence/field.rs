@@ -103,6 +103,7 @@ fn deployed_guard_and_both_defense_lines_have_real_air_interactions() {
         ("GGI_Deployed", "ZEP"),
         ("FLAKT", "JUMPJET"),
         ("APOC", "SHAD"),
+        ("GTNK", "SHAD"),
         ("SHAD", "ZEP"),
         ("ZEP", "AMCV"),
         ("MGTK", "SMCV"),
@@ -135,6 +136,25 @@ fn deployed_guard_and_both_defense_lines_have_real_air_interactions() {
             .entities()
             .find(|&e| sim.owner(e) == Some(HouseId(1)))
             .unwrap();
+        if target == "SHAD" && unit_name == "APOC" {
+            sim.step(&[Command::Patrol {
+                house: HouseId(1),
+                entities: vec![victim],
+                points: vec![CellCoord { x: 17, y: 12 }, CellCoord { x: 16, y: 12 }],
+                append: false,
+            }])
+            .unwrap();
+            tick(&mut sim, 20);
+            assert_eq!(
+                sim.spatial_pose(victim).unwrap().layer,
+                engine_sim::Layer::Air
+            );
+        } else if target == "SHAD" {
+            assert_eq!(
+                sim.spatial_pose(victim).unwrap().layer,
+                engine_sim::Layer::Ground
+            );
+        }
         let hp = sim.health(victim).unwrap().0;
         sim.step(&[spawn(&s, PLAYER, unit_name, 14, 12)]).unwrap();
         let coords = [
@@ -168,6 +188,7 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
                 .unwrap();
             tick(&mut sim, 30);
             assert!(sim.is_alive(source), "passive trigger {who}");
+            sim.set_presentation_enabled(true);
             let before = sim.health(near).unwrap().0;
             if early {
                 sim.step(&[spawn(&s, HouseId(1), "MGTK", 16, 20)]).unwrap();
@@ -188,7 +209,35 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
                 };
                 sim.step(&[select.clone(), select]).unwrap();
             }
-            tick(&mut sim, 195);
+            let rad = engine_schema::CellFieldId(
+                s.iter()
+                    .find(|i| i.kind == engine_schema::RuleKind::CellField && i.name == "Radiation")
+                    .unwrap()
+                    .id,
+            );
+            let mut first = None;
+            let mut fallout = 0;
+            for _ in 0..195 {
+                for event in sim.presentation_events() {
+                    if let engine_sim::PresentationEvent::DamageApplied {
+                        environmental: true,
+                        entity,
+                        previous,
+                        current,
+                        ..
+                    } = event
+                        && *entity == near
+                    {
+                        fallout += previous - current;
+                    }
+                }
+                if sim.active_field_sites() > 0 && first.is_none() {
+                    first = Some(sim.field_level(CellCoord { x: 20, y: 20 }, rad));
+                }
+                tick(&mut sim, 1);
+            }
+            assert_eq!(first, if who == "DTRUCK" { Some(100) } else { None });
+            assert_eq!(sim.active_field_sites(), 0);
             assert!(
                 !sim.is_alive(source),
                 "{who} {early} {:?}",
@@ -200,8 +249,53 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
                 "no payload {who} {early} {:?}",
                 sim.diagnostics()
             );
-            observed.push(delta);
+            // Impact is identical. The global pulse phase can differ by one tick.
+            if who == "DTRUCK" {
+                assert!(fallout > 0)
+            } else {
+                assert_eq!(fallout, 0)
+            }
+            observed.push(delta - fallout);
         }
         assert_eq!(observed[0], observed[1], "double payload {who}");
     }
+}
+
+#[test]
+fn low_power_and_manual_switch_revoke_only_their_own_factor() {
+    use engine_schema::ModifierKind::BuildSpeed;
+    let (mut sim, s) = economy(0, 20000, &[]);
+    let yard = test_yard(&mut sim, &s);
+    build(&mut sim, &s, yard, "GAPOWR", 15, 10);
+    let factory = build(&mut sim, &s, yard, "GAPILE", 11, 15);
+    let balance = |sim: &Sim, name| {
+        sim.counter(ScopeTarget::House(PLAYER), s.counter(name).unwrap())
+            .unwrap()
+    };
+    let supply = balance(&sim, "PowerSupply");
+    let load = balance(&sim, "PowerDemand");
+    let adjust = |sim: &mut Sim, delta| {
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("PowerDemand").unwrap(),
+            delta,
+        }])
+        .unwrap();
+        tick(sim, 16);
+    };
+    let deficit = supply * 3 / 2 - load;
+    let slow = (65_i64 << 32) / 100;
+    adjust(&mut sim, deficit);
+    assert_eq!(sim.modifier_factor(factory, BuildSpeed), Some(slow));
+    for restore in [false, true] {
+        request(&mut sim, &s, factory, "TogglePower");
+        adjust(&mut sim, if restore { -deficit } else { 0 });
+        assert_eq!(sim.modifier_factor(factory, BuildSpeed), Some(0));
+        request(&mut sim, &s, factory, "TogglePower");
+        assert_eq!(
+            sim.modifier_factor(factory, BuildSpeed),
+            Some(if restore { 1 << 32 } else { slow })
+        );
+    }
+    assert_eq!(balance(&sim, "PowerDemand"), load);
 }

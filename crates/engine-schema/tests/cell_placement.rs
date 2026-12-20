@@ -52,7 +52,7 @@ fn compiles_contact_placement_and_ordered_weighted_choices() {
         ]
     );
     let placement = &c.rules.cell_placements[0];
-    assert_eq!(placement.house, 1);
+    assert_eq!(placement.house, engine_schema::PlacementHouse::Fixed(1));
     assert_eq!(placement.max_existing, 5);
     assert_eq!(placement.max_candidates, 200);
     assert_eq!(placement.seed, 71);

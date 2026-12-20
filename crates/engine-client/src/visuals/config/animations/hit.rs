@@ -7,6 +7,7 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct HitPattern {
+    pub lethal_only: bool,
     pub thresholds: Vec<u8>,
     pub chance: u8,
     pub scatter: u8,
@@ -55,7 +56,18 @@ impl HitPattern {
             0,
             0..=127,
         )?;
+        let lethal_only =
+            super::super::effects::flag(&mut section.fields, source, &section.name, "LethalOnly")?;
+        if lethal_only && !thresholds.is_empty() {
+            return Err(error(
+                source,
+                &section.name,
+                section.line,
+                "LethalOnly conflicts with CrossBelow",
+            ));
+        }
         Ok(Self {
+            lethal_only,
             thresholds,
             chance,
             scatter,
@@ -65,6 +77,9 @@ impl HitPattern {
     #[cfg(feature = "window")]
     /// A zero threshold means no dependency on the health of the survivor.
     pub(crate) fn crossing(&self, hit: engine_render_proto::fx::Hit) -> Option<u8> {
+        if self.lethal_only {
+            return (hit.previous > 0 && hit.current <= 0).then_some(0);
+        }
         if self.thresholds.is_empty() {
             return Some(0);
         }

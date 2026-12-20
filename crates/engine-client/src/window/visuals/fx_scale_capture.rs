@@ -136,6 +136,7 @@ fn gpu_twenty_thousand_beam_impact_and_trail_gpu_abba() {
             frame: 2,
             sequence: i as u32,
             kind: CueKind::WeaponFired {
+                port: None,
                 source: entity.handle,
                 source_template: unit,
                 ability: gun,

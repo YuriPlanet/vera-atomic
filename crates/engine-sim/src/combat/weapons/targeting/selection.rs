@@ -31,7 +31,7 @@ impl Sim {
         let (require_range, require_ground_effect) = mode;
         let (area, base_range) = area;
         let (Some(origin), Some(pose), Some(owner)) = (
-            self.spatial_pose_slot(shooter),
+            self.weapon_pose(shooter),
             self.ground_pose_at_cell(cell),
             self.owner_slot(shooter),
         ) else {
@@ -86,16 +86,7 @@ impl Sim {
         {
             return Ok(false);
         }
-        let event = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(shooter),
-            source: Some(shooter),
-            caster_house: Some(owner),
-            target: None,
-            target_cell: Some(cell),
-            depth: 0,
-            sequence_parent: None,
-        };
+        let event = ForceTarget::Cell(cell).event(shooter, Some(owner));
         for &condition in &ability.select_conditions {
             if !self.target_condition(event, condition, budget)? {
                 return Ok(false);
@@ -122,7 +113,7 @@ impl Sim {
                 continue;
             }
             let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
-            let area = (area, range_base(area.radius, range));
+            let area = (area, self.weapon_radius(shooter, area.radius, range));
             if self.weapon_target_matches(shooter, target, ability, area, check, budget)? {
                 return Ok(true);
             }
@@ -137,7 +128,7 @@ impl Sim {
         budget: &mut usize,
         ground_shots: &mut Vec<FireIntent>,
     ) -> Result<ForcedSelection, ()> {
-        if self.spatial_pose_slot(shooter).is_none() {
+        if self.weapon_pose(shooter).is_none() {
             return Ok(ForcedSelection::Ready(None));
         }
         let Some(owner) = self.owner_slot(shooter) else {
@@ -193,7 +184,7 @@ impl Sim {
                 continue;
             }
             let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
-            let area = (area, range_base(area.radius, range));
+            let area = (area, self.weapon_radius(shooter, area.radius, range));
             let allowed = match target {
                 ForceTarget::Entity(entity) => self.weapon_target_matches(
                     shooter,
@@ -235,24 +226,7 @@ impl Sim {
                 continue;
             }
             if ability.cost().is_some() || !ability.start_conditions.is_empty() {
-                let event = Event {
-                    bucket: None,
-                    subject: SlotTarget::Entity(shooter),
-                    source: Some(shooter),
-                    caster_house: Some(owner),
-                    target: match target {
-                        ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
-                            Some(target)
-                        }
-                        ForceTarget::Cell(_) => None,
-                    },
-                    target_cell: match target {
-                        ForceTarget::Cell(cell) => Some(cell),
-                        _ => None,
-                    },
-                    depth: 0,
-                    sequence_parent: None,
-                };
+                let event = target.event(shooter, Some(owner));
                 if !self.weapon_can_pay(shooter, ability_id, budget)?
                     || !self.weapon_start_allowed(ability_id, event, budget)?
                 {
@@ -261,7 +235,7 @@ impl Sim {
             }
             let firepower =
                 self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
-            let cooldown = scaled_cooldown(ability.cooldown.unwrap_or(0) as u64, rate)
+            let cooldown = scaled_cooldown(ability.cooldown.frames() as u64, rate)
                 .expect("ready ability has positive attack speed");
             let intent = FireIntent {
                 source: shooter,

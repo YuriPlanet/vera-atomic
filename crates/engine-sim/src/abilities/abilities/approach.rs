@@ -13,7 +13,7 @@ impl Sim {
         let caster = self.ui_owned(house, actor).ok()?;
         let entity = self.registry.get(target)?;
         let mut budget = crate::search::FORMATION_LIMIT;
-        if !self.fog_target_visible(house, entity, &mut budget).ok()?
+        if !self.visible_to_slot(house, entity, &mut budget).ok()?
             || self.topology_blueprint_pending(entity)
         {
             return None;

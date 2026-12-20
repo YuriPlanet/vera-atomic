@@ -63,7 +63,20 @@ fn flight_pose(
 }
 
 impl VoxelTracker {
-    pub fn observe(&mut self, config: &VisualConfig, frame: &RenderFramePacket, cues: &[Cue]) {
+    #[cfg(test)]
+    fn observe(&mut self, config: &VisualConfig, frame: &RenderFramePacket, cues: &[Cue]) {
+        self.observe_frame(config, frame, cues, None);
+    }
+    pub(super) fn observe_frame(
+        &mut self,
+        config: &VisualConfig,
+        frame: &RenderFramePacket,
+        cues: &[Cue],
+        host: Option<&crate::session::SessionHost>,
+    ) {
+        let sim = host
+            .map(|h| h.sim())
+            .filter(|sim| sim.frame() == frame.frame);
         if !config.needs_voxel_tracking() {
             self.entries.retain(|_, item| item.frame == frame.frame);
             return;
@@ -175,7 +188,12 @@ impl VoxelTracker {
             let current = if let Some(tilt) = settings.flight_tilt {
                 Some(flight_pose(entity, old.map(|o| o.entity), tilt))
             } else if settings.velocity {
-                motion().or_else(|| old.and_then(|old| old.current))
+                sim.and_then(|sim| {
+                    sim.held_direction(engine_sim::EntityId::from_wire(entity.handle.0)?)
+                })
+                .and_then(|d| velocity_orientation([0; 3], d))
+                .or_else(motion)
+                .or_else(|| old.and_then(|old| old.current))
             } else {
                 None
             };

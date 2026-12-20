@@ -48,35 +48,30 @@ impl Sim {
                 return;
             }
         };
-        let valid = index
-            .and_then(|handle| self.lane(handle))
-            .is_some_and(|lane| {
-                (match (operation, expected) {
-                    (OperationId::EntityProduction { .. }, Some(factory)) => {
-                        matches!(lane.key, QueueKey::Entity(owner, _) if owner == factory)
-                    }
-                    (OperationId::HouseProduction { manager, .. }, None) => {
-                        lane.key == QueueKey::House(house, manager)
-                    }
-                    _ => false,
-                }) && lane
-                    .orders
-                    .iter()
-                    .any(|order| order.queue(&self.operation_store).id == id)
-            });
-        if !valid {
+        let selected = index.and_then(|handle| {
+            let lane = self.lane(handle)?;
+            let authorized = match (operation, expected) {
+                (OperationId::EntityProduction { .. }, Some(factory)) => {
+                    matches!(lane.key, QueueKey::Entity(owner, _) if owner == factory)
+                }
+                (OperationId::HouseProduction { manager, .. }, None) => {
+                    lane.key == QueueKey::House(house, manager)
+                }
+                _ => false,
+            };
+            if !authorized {
+                return None;
+            }
+            let (position, _) = self.lane_order(lane, id)?;
+            Some((handle.slot as usize, position))
+        });
+        let Some((index, position)) = selected else {
             self.production.diagnostics.push(ProductionDiagnostic {
                 kind: Rejection::InvalidOrder,
             });
             return;
-        }
-        let index = index.expect("validated lane").slot as usize;
+        };
         let lane = self.production.lanes[index].take().expect("validated lane");
-        let position = lane
-            .orders
-            .iter()
-            .position(|order| order.queue(&self.operation_store).id == id)
-            .expect("validated order");
         if self.operation_store.record(lane.orders[position]).held == held {
             self.production.lanes[index] = Some(lane);
             return;

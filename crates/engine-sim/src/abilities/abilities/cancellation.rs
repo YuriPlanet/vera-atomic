@@ -196,9 +196,7 @@ impl Sim {
     }
     pub(super) fn start_cast_cooldown(&mut self, session: &Session, attack_rate: Option<i64>) {
         let ability = self.operation_store.record(session.operation).ability;
-        let delay = self.rules.abilities[ability.0 as usize]
-            .cooldown
-            .unwrap_or(0) as u64;
+        let delay = self.rules.abilities[ability.0 as usize].cooldown.frames() as u64;
         if delay == 0 || !self.is_alive_slot(session.caster) {
             return;
         }

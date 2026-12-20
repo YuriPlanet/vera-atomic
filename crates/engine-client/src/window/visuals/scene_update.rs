@@ -3,6 +3,7 @@
 
 //! Assemble observed entities and visual effects into a scene.
 use super::*;
+mod observation;
 
 impl SceneVisuals {
     pub fn update_with_terrain(
@@ -13,39 +14,8 @@ impl SceneVisuals {
         terrain: Option<&TerrainIndex>,
         host: Option<&crate::session::SessionHost>,
     ) -> Result<usize, VisualError> {
-        if self.infantry_water.is_none()
-            && let Some(host) = host
-        {
-            let needed = self
-                .assets
-                .as_ref()
-                .is_some_and(|(config, _)| config.needs_infantry_water());
-            self.infantry_water = Some(infantry::WaterIndex::new(host, needed));
-        }
+        self.begin_observation(frame, cues, host);
         let now = frame.frame;
-        if let Some((config, assets)) = &mut self.assets {
-            assets.observer = frame.observer;
-            self.voxel_tracker.observe(config, frame, cues);
-        }
-        let discontinuity = self
-            .last_effect_observation
-            .is_some_and(|(observer, previous)| observer != frame.observer || now < previous);
-        self.last_effect_observation = Some((frame.observer, now));
-        if discontinuity {
-            self.map_overlay_cache = None;
-            self.effects.clear();
-            self.emitters = Default::default();
-            self.impact.reset();
-            self.animation = Default::default();
-            self.animation_pool = Default::default();
-            self.debris = Default::default();
-            self.environment.reset_view();
-            self.sinking.reset();
-            self.wake.reset();
-        } else {
-            self.effects.retain(|effect| effect.opacity(now) > 0.0);
-        }
-        self.observe_gestures(host, frame);
         let original = cues;
         let filtered;
         let cues = if let Some(config) = self.config()
@@ -107,6 +77,7 @@ impl SceneVisuals {
 
         self.sprites.instances.clear();
         self.hidden_entities.clear();
+        self.static_beams.clear();
         if self.map_overlay_cache.is_none()
             && let Some(terrain) = terrain
         {
@@ -260,6 +231,21 @@ impl SceneVisuals {
                 y: entity.y,
                 z: entity.z,
             });
+            if let Some(beam) = self.config().and_then(|cfg| {
+                cfg.static_beams
+                    .get(entity.template_id as usize)
+                    .copied()
+                    .flatten()
+            }) {
+                if self.static_beams.len() < MAX_ACTIVE_EFFECTS && !entity.blueprint_pending {
+                    let ends = beam.ends.map(|offset| {
+                        std::array::from_fn(|i| position[i] + f32::from(offset[i]) / 256.)
+                    });
+                    self.static_beams.push((ends, beam.style, entity.handle.0));
+                }
+                self.hidden_entities.insert(entity.handle);
+                continue;
+            }
             let x = entity.x.div_euclid(1_i64 << 32) as i32;
             let y = entity.y.div_euclid(1_i64 << 32) as i32;
             // An owned unit may be observed even if it grants no sight.
@@ -378,6 +364,8 @@ impl SceneVisuals {
                         None,
                     )
                 };
+                let lift = ground_pose::flotation(entity, frame, host, def);
+                let lifted = |[x, y, z]: [f32; 3]| [x, y, z + lift];
                 let parts_start = self.sprites.instances.len();
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
@@ -504,7 +492,7 @@ impl SceneVisuals {
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position: sprite.layer_anchor(layer, now, position),
+                        position: lifted(sprite.layer_anchor(layer, now, position)),
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
                         lighting: [1.0; 4],
@@ -586,7 +574,7 @@ impl SceneVisuals {
                 self.sprites.instances.push(SpriteInstance {
                     entity: entity.handle,
                     frame: resolved.frame,
-                    position,
+                    position: lifted(position),
                     opacity: resolved.opacity,
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
@@ -597,6 +585,17 @@ impl SceneVisuals {
                     depth_offset,
                     ignore_fog,
                 });
+                if let (Some(seat), Some(host)) = (def.seat, host) {
+                    observation::occupied_seat(
+                        host,
+                        config,
+                        &mut assets,
+                        &mut self.sprites.instances,
+                        entity,
+                        seat,
+                        now,
+                    )?;
+                }
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
@@ -722,7 +721,7 @@ impl SceneVisuals {
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position: sprite.layer_anchor(layer, now, position),
+                        position: lifted(sprite.layer_anchor(layer, now, position)),
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
                         lighting: [1.0; 4],

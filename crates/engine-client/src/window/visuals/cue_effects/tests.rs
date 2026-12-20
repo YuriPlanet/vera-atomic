@@ -179,6 +179,7 @@ fn fake_damage(frame: u64, entity: u64, position: Point) -> Cue {
         sequence: 100,
         kind: CueKind::DamageApplied {
             hit: engine_render_proto::fx::Hit {
+                environmental: false,
                 warhead: None,
                 previous: 10,
                 current: 9,

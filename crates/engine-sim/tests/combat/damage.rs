@@ -106,11 +106,11 @@ Event=OnCounterChanged(Trigger)
 Effect=Eff_DealDamage(Self,100)
 [Event:Save]
 Event=OnPreFatalDamage
-Condition=Cond_CounterLT(Target,Trigger,2)
+Condition=Cond_ValueLT(Counter(Target,Trigger),2)
 Effect=Eff_PreventDeath()
 [Event:Death]
 Event=OnDeath
-Condition=Cond_CounterGTE(Self,Trigger,2)
+Condition=Cond_ValueGTE(Counter(Self,Trigger),2)
 Effect=Eff_SetTag(OwnerHouse,Dead,true)
 ",
     )
@@ -368,11 +368,11 @@ Event=OnCounterChanged(Prepare)
 Effect=Eff_SetModifier(Self,Self,WeaponDamage,0),Eff_SetModifier(Self,Self,DamageTaken,0)
 [Event:Restore]
 Event=OnCounterChanged(Restore)
-Condition=Cond_CounterLT(Self,Restore,2)
+Condition=Cond_ValueLT(Counter(Self,Restore),2)
 Effect=Eff_DealDamage(Self,Sub(0,20),Warhead=Blocked,Source=Self)
 [Event:RestoreMax]
 Event=OnCounterChanged(Restore)
-Condition=Cond_CounterGTE(Self,Restore,2)
+Condition=Cond_ValueGTE(Counter(Self,Restore),2)
 Effect=Eff_DealDamage(Self,-9223372036854775808,Warhead=Blocked)
 [Event:Observe]
 Event=OnPostTakeDamage

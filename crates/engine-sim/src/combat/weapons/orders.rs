@@ -4,25 +4,10 @@
 use super::*;
 
 impl Sim {
-    /// Keep legacy explicit-target behavior with fog disabled. When enabled,
-    /// use the same bounded cloak and current visibility check as observation.
-    pub(crate) fn fog_target_visible(
-        &self,
-        observer: HouseId,
-        target: SlotHandle,
-        budget: &mut usize,
-    ) -> Result<bool, ()> {
-        if self.fog.is_none() {
-            Ok(true)
-        } else {
-            self.visible_to_slot(observer, target, budget)
-        }
-    }
-
-    pub(crate) fn fog_order_visible(&mut self, observer: HouseId, target: SlotHandle) -> bool {
+    pub(crate) fn order_target_visible(&mut self, observer: HouseId, target: SlotHandle) -> bool {
         let mut budget = self.area_work_remaining;
         let visible = self
-            .fog_target_visible(observer, target, &mut budget)
+            .visible_to_slot(observer, target, &mut budget)
             .unwrap_or(false);
         self.area_work_remaining = budget;
         visible
@@ -43,17 +28,17 @@ impl Sim {
         target: ForceTarget,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        if self.spatial_pose_slot(shooter).is_none() {
+        if self.weapon_pose(shooter).is_none() {
             return Ok(false);
         }
         let Some(house) = self.owner_slot(shooter) else {
             return Ok(false);
         };
         match target {
-            ForceTarget::Entity(target) => Ok(self.fog_target_visible(house, target, budget)?
+            ForceTarget::Entity(target) => Ok(self.visible_to_slot(house, target, budget)?
                 && self.spatial_pose_slot(target).is_some()),
             ForceTarget::HostileEntity(target) => Ok(self
-                .fog_target_visible(house, target, budget)?
+                .visible_to_slot(house, target, budget)?
                 && self.spatial_pose_slot(target).is_some()
                 && self.hostile_attack_pair(shooter, target)),
             ForceTarget::Cell(cell) => Ok(self.ground_pose_at_cell(cell).is_some()),
@@ -105,7 +90,8 @@ impl Sim {
             });
             return;
         };
-        if !self.fog_order_visible(house, target) || !self.hostile_attack_pair(shooters[0], target)
+        if !self.order_target_visible(house, target)
+            || !self.hostile_attack_pair(shooters[0], target)
         {
             self.weapons.diagnostics.push(WeaponDiagnostic {
                 entity: None,
@@ -191,7 +177,7 @@ impl Sim {
             return;
         };
         if let ForceTarget::Entity(entity) = target
-            && !self.fog_order_visible(house, entity)
+            && !self.order_target_visible(house, entity)
         {
             self.weapons.diagnostics.push(WeaponDiagnostic {
                 entity: None,

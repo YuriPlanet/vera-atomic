@@ -20,8 +20,8 @@ fn spawn(template: engine_schema::TemplateId) -> Command {
 fn concurrent_lanes_share_prestate_and_ignore_event_names() {
     let ini = "[Tag:Flag]\n[Counter:C]\nScope=Entity\nMin=0\nMax=9\nInitial=0\n\
 [Entity:Unit]\nEvents=First,Second\n\
-[Event:First]\nEvent=OnSpawn\nCondition=Cond_CounterLT(Self,C,1)\nEffect=Left\n\
-[Event:Second]\nEvent=OnSpawn\nCondition=Cond_CounterLT(Self,C,1)\nEffect=Right\n\
+[Event:First]\nEvent=OnSpawn\nCondition=Cond_ValueLT(Counter(Self,C),1)\nEffect=Left\n\
+[Event:Second]\nEvent=OnSpawn\nCondition=Cond_ValueLT(Counter(Self,C),1)\nEffect=Right\n\
 [Effect:Left]\nSequence=Mark,Inc\n[Effect:Right]\nSequence=Clear,Inc\n\
 [Effect:Mark]\nOp=Eff_SetTag(Self,Flag,true)\n[Effect:Clear]\nOp=Eff_SetTag(Self,Flag,false)\n\
 [Effect:Inc]\nOp=Eff_AddCounter(Self,C,1)\n";

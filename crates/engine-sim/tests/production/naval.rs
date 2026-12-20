@@ -50,7 +50,7 @@ ExitOffsets=Offset(2,0)
 TriggerMode=Active
 Effects=Eff_PlaceBlueprint(Self),Eff_SetCounter(Self,Placed,1)
 [Condition:BuildingPlaced]
-Op=Cond_CounterGTE(Self,Placed,1)
+Op=Cond_ValueGTE(Counter(Self,Placed),1)
 [Event:Activate]
 Event=OnCounterChanged(Placed)
 Condition=BuildingPlaced

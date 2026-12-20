@@ -156,6 +156,7 @@ fn skirmish_pack_audio_binds_mobile_unit_commands_and_weapons() {
             frame: 1,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                port: None,
                 source: Handle(1),
                 source_template: compiled.symbols.template(name).unwrap().0,
                 ability: compiled.symbols.ability(ability).unwrap().0,
@@ -670,5 +671,6 @@ mod feedback;
 mod field;
 mod mechanics;
 mod presentation;
+mod radiation;
 mod switch;
 mod technology;

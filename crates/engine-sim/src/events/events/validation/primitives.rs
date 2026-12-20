@@ -30,7 +30,10 @@ fn snapshot_value(rules: &Rules, input: engine_schema::ValueInput) -> bool {
         ValueInput::Counter(actor, _) => snapshot_actor(actor),
         ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|def| {
             def.ops.iter().any(|op| match *op {
-                ValueOp::Contributors(a)
+                ValueOp::HeightAboveSupport(a)
+                | ValueOp::FieldLevel(a, _)
+                | ValueOp::SiteLevel(a, _)
+                | ValueOp::Contributors(a)
                 | ValueOp::Hp(a)
                 | ValueOp::MaxHp(a)
                 | ValueOp::Counter(a, _) => snapshot_actor(a),
@@ -49,6 +52,7 @@ pub(super) fn snapshot_condition(rules: &Rules, condition: Condition) -> bool {
 
 pub(super) fn snapshot_effect(rules: &Rules, effect: Effect) -> bool {
     match effect {
+        Effect::AddField(_, _, level, _) => snapshot_value(rules, level),
         Effect::SetTag { actor, .. }
         | Effect::ResetCounter(actor, _)
         | Effect::DefeatHouse(actor)
@@ -109,9 +113,15 @@ fn condition_supported_with_target(
     let actor_ok = |actor| entity_actor(actor) && (actor != ActorSelector::Target || target_entity);
     conditions::supported(rules, condition, &|op| match op {
         Condition::Always | Condition::Chance { .. } => true,
-        Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
+        Condition::CanEnterContainer(a, b)
+        | Condition::SameAlliance(a, b)
+        | Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
         Condition::OwnerHasEntityWithTag(_) => true,
         Condition::LinkedSurface(actor, _)
+        | Condition::ContentTag(actor, ..)
+        | Condition::HasContents(actor)
+        | Condition::OnLand(actor, _)
+        | Condition::OnLayer(actor, _)
         | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor) => actor_ok(actor),
         Condition::HasStatus(actor, status) => {
@@ -164,27 +174,35 @@ pub(in crate::events_domain::events) fn effect_supported(
         )
     };
     match effect {
-        Effect::PlaceEntity(id) => {
+        Effect::PlaceEntity(id) | Effect::ReconcileSpan(id) => {
             context.has_map
                 && rules.cell_placements.get(id.0 as usize).is_some_and(|def| {
-                    def.max_candidates > 0
+                    def.span.is_some() == matches!(effect, Effect::ReconcileSpan(_))
+                        && def.max_candidates > 0
                         && def.max_candidates <= 65_536
                         && def.max_existing <= crate::MAX_ENTITIES as u32
                         && def.land_types.0 != 0
                         && def.land_types.0 & !engine_schema::LandTypeMask::ALL.0 == 0
                         && (def.count_tag.0 as usize) < rules.tag_count()
-                        && rules
-                            .templates()
-                            .get(def.template.0 as usize)
-                            .is_some_and(|template| {
-                                template.tags.contains(&def.count_tag)
-                                    && template
-                                        .locomotor
-                                        .and_then(|id| rules.locomotors.get(id.0 as usize))
-                                        .is_none_or(|locomotor| {
-                                            locomotor.mode
-                                                != Some(engine_schema::LocomotorMode::Ballistic)
-                                        })
+                        && [Some(def.template), def.alternate.map(|v| v.template)]
+                            .into_iter()
+                            .flatten()
+                            .all(|id| {
+                                rules
+                                    .templates()
+                                    .get(id.0 as usize)
+                                    .is_some_and(|template| {
+                                        template.tags.contains(&def.count_tag)
+                                            && template
+                                                .locomotor
+                                                .and_then(|id| rules.locomotors.get(id.0 as usize))
+                                                .is_none_or(|locomotor| {
+                                                    locomotor.mode
+                                                        != Some(
+                                                            engine_schema::LocomotorMode::Ballistic,
+                                                        )
+                                                })
+                                    })
                             })
                 })
         }
@@ -219,13 +237,16 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::EnterContainer(entity, host) | Effect::AttachEntity(entity, host) => {
             context.has_map && bound_entity(entity) && bound_entity(host)
         }
-        Effect::ExitContainer(entity)
+        Effect::ExitContainer(entity, _)
         | Effect::DetachEntity(entity)
         | Effect::PlaceBlueprint(entity) => context.has_map && bound_entity(entity),
         Effect::MoveTo(actor, engine_schema::DestinationSelector::TargetCell) => {
             context.has_map && bound_entity(actor)
         }
         Effect::RecordOwner(entity) | Effect::RestoreOwner(entity) => bound_entity(entity),
+        Effect::TransferToTaggedHouse(entity, tag) => {
+            bound_entity(entity) && (tag.0 as usize) < rules.tag_count()
+        }
         Effect::TransferOwner(entity, house) => {
             bound_entity(entity)
                 && matches!(
@@ -278,6 +299,15 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && limit.is_none_or(|n| n > 0)
                 && counter_ok(from, source)
                 && counter_ok(to, destination)
+                && rules.counters[destination.0 as usize]
+                    .reserve
+                    .as_ref()
+                    .and_then(|r| {
+                        r.items
+                            .iter()
+                            .find(|i| i.stock == source || i.inputs.contains(&source))
+                    })
+                    .is_none_or(|i| i64::from(i.price) == factor)
         }
         Effect::TransferTileCounter(id, actor, counter, factor, limit) => {
             context.has_map
@@ -299,6 +329,10 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && value_ok(value)
                 && warhead.is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
         }
+        Effect::VisitOwned(actor, t, _) => {
+            bound_entity(actor) && (t.0 as usize) < rules.tag_count()
+        }
+        Effect::ExploreMap(actor) => context.has_map && bound_entity(actor),
         Effect::VisitContents(actor, _) => bound_entity(actor),
         Effect::VisitLinks(actor, id, _) => {
             bound_entity(actor) && rules.data_links.get(id.0 as usize).is_some()
@@ -306,7 +340,10 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::SearchArea(actor, id, _) => {
             context.has_map
                 && (bound_entity(actor)
-                    || actor == ActorSelector::TargetCell && context.entity_subject)
+                    || matches!(
+                        actor,
+                        ActorSelector::TargetCell | ActorSelector::FootprintCenter
+                    ) && context.entity_subject)
                 && rules
                     .search_areas
                     .get(id.0 as usize)
@@ -354,6 +391,19 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && radius <= 64
                 && cell_selector_ok(center)
                 && relation != engine_schema::Relation::Neutral
+        }
+        Effect::AddField(selector, id, amount, radius) => {
+            context.has_map
+                && radius <= 64
+                && (cell_selector_ok(selector)
+                    || selector
+                        == engine_schema::CellSelector::Actor(ActorSelector::FootprintCenter)
+                        && context.entity_subject)
+                && value_ok(amount)
+                && rules
+                    .cell_fields
+                    .get(id.0 as usize)
+                    .is_some_and(|f| f.valid(&rules.events))
         }
         Effect::AddTileResource(selector, id, amount) => {
             context.has_map
