@@ -8,7 +8,8 @@
 //! marker. Enum discriminants are explicit and must never be renumbered.
 use super::RULES_FORMAT_VERSION;
 use super::cell_placement::{
-    CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse,
+    WeightedChoice, WeightedChoiceDef,
 };
 use super::cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
@@ -525,14 +526,39 @@ record!(TileResourceDef {
 
 plain_enum!(CellOccupancy { CellOccupancy::Exclusive => 0, CellOccupancy::NonExclusive => 1 });
 plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1 });
+impl Encode for PlacementHouse {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(match self {
+            Self::Fixed(id) => *id,
+            Self::Owner => 32,
+            Self::Caster => 33,
+        });
+    }
+}
+impl Decode for PlacementHouse {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            id @ 0..=31 => Ok(Self::Fixed(id)),
+            32 => Ok(Self::Owner),
+            33 => Ok(Self::Caster),
+            _ => Err("invalid placement house"),
+        }
+    }
+}
+record!(LandVariant {
+    template,
+    land_types
+});
 record!(CellPlacementDef {
     template,
+    alternate,
     house,
     land_types,
     count_tag,
     max_existing,
     max_candidates,
     seed,
+    seed_counter,
     order
 });
 record!(WeightedChoice { weight, effect });

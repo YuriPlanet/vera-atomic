@@ -24,7 +24,8 @@ mod terrain;
 mod tile_resource;
 mod typed;
 pub use cell_placement::{
-    CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse,
+    WeightedChoice, WeightedChoiceDef,
 };
 pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,

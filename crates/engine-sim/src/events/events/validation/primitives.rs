@@ -183,18 +183,25 @@ pub(in crate::events_domain::events) fn effect_supported(
                         && def.land_types.0 != 0
                         && def.land_types.0 & !engine_schema::LandTypeMask::ALL.0 == 0
                         && (def.count_tag.0 as usize) < rules.tag_count()
-                        && rules
-                            .templates()
-                            .get(def.template.0 as usize)
-                            .is_some_and(|template| {
-                                template.tags.contains(&def.count_tag)
-                                    && template
-                                        .locomotor
-                                        .and_then(|id| rules.locomotors.get(id.0 as usize))
-                                        .is_none_or(|locomotor| {
-                                            locomotor.mode
-                                                != Some(engine_schema::LocomotorMode::Ballistic)
-                                        })
+                        && [Some(def.template), def.alternate.map(|v| v.template)]
+                            .into_iter()
+                            .flatten()
+                            .all(|id| {
+                                rules
+                                    .templates()
+                                    .get(id.0 as usize)
+                                    .is_some_and(|template| {
+                                        template.tags.contains(&def.count_tag)
+                                            && template
+                                                .locomotor
+                                                .and_then(|id| rules.locomotors.get(id.0 as usize))
+                                                .is_none_or(|locomotor| {
+                                                    locomotor.mode
+                                                        != Some(
+                                                            engine_schema::LocomotorMode::Ballistic,
+                                                        )
+                                                })
+                                    })
                             })
                 })
         }

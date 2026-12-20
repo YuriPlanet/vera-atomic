@@ -19,15 +19,17 @@ fn available_births(
         .saturating_sub(other_births)
 }
 
-fn profile_key(profile: &CellPlacementDef) -> (u32, u8, u16, u32, u32, u32, u64, u8) {
+fn profile_key(profile: &CellPlacementDef) -> impl Ord + use<> {
     (
         profile.template.0,
         profile.house,
+        profile.alternate.map(|v| (v.template.0, v.land_types.0)),
         profile.land_types.0,
         profile.count_tag.0,
         profile.max_existing,
         profile.max_candidates,
         profile.seed,
+        profile.seed_counter,
         u8::from(profile.order == CellPlacementOrder::DeterministicRandom),
     )
 }
@@ -152,7 +154,17 @@ impl Sim {
                 len,
                 profile.max_candidates as usize,
                 profile.order,
-                || conditions::event_entropy(self.frame, w.event, profile.seed),
+                || {
+                    let stream = profile
+                        .seed_counter
+                        .and_then(|id| self.counter_slot(SlotTarget::Global, id))
+                        .unwrap_or(0);
+                    conditions::event_entropy(
+                        self.frame,
+                        w.event,
+                        profile.seed ^ (stream as u64).rotate_left(32),
+                    )
+                },
                 || Ok::<(), ()>(()),
             )
             .expect("infallible placement traversal");
@@ -163,13 +175,23 @@ impl Sim {
                     x: (i64::from(bounds.min().x) + (at % bounds.width()) as i64) as i32,
                     y: (i64::from(bounds.min().y) + (at / bounds.width()) as i64) as i32,
                 };
-                let footprint_work = self.rules.templates()[profile.template.0 as usize]
+                if map.is_playable(cell) != Some(true) {
+                    continue;
+                }
+                let template = profile
+                    .alternate
+                    .filter(|v| {
+                        map.cell(cell)
+                            .is_some_and(|t| v.land_types.contains_code(t.land_type))
+                    })
+                    .map_or(profile.template, |v| v.template);
+                let footprint_work = self.rules.templates()[template.0 as usize]
                     .footprint
                     .len()
                     .max(1);
                 let search_work = claims.len().checked_ilog2().unwrap_or(0) as usize + 1;
                 budget.spend_topology(footprint_work.saturating_mul(search_work + 1), w.rule)?;
-                let Some(cells) = self.template_cells(profile.template, cell) else {
+                let Some(cells) = self.template_cells(template, cell) else {
                     continue;
                 };
                 if cells.iter().any(|cell| {
@@ -181,7 +203,7 @@ impl Sim {
                             .iter()
                             .any(Option::is_some)
                         || !self.nonexclusive_cell_empty(*cell)
-                }) || !self.can_spawn_topology(profile.template, Position::at_cell_center(cell))
+                }) || !self.can_spawn_topology(template, Position::at_cell_center(cell))
                 {
                     continue;
                 }
@@ -192,13 +214,13 @@ impl Sim {
                     budget.spend_topology(claims.len().saturating_sub(index) + 1, w.rule)?;
                     claims.insert(index, cell);
                 }
-                selected = Some(cell);
+                selected = Some((cell, template));
                 break;
             }
             if let Some(cell) = selected {
                 budget.reserve(w.rule)?;
                 writes[i].op = Write::PlaceEntity(id, Some(cell));
-                births.push(profile.template);
+                births.push(cell.1);
             } else {
                 diagnostics.push((
                     w.rule,

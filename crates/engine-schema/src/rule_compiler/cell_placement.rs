@@ -32,14 +32,45 @@ impl Parse for CellPlacementOrder {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LandVariant {
+    pub template: TemplateId,
+    pub land_types: LandTypeMask,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum PlacementHouse {
+    Fixed(u8),
+    Owner,
+    Caster,
+}
+impl Parse for PlacementHouse {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        match s.trim() {
+            "OwnerHouse" => Ok(Self::Owner),
+            "CasterHouse" => Ok(Self::Caster),
+            slot => slot
+                .parse::<u8>()
+                .ok()
+                .filter(|v| *v < 32)
+                .map(Self::Fixed)
+                .ok_or_else(|| {
+                    "House must be between 0 and 31 or OwnerHouse or CasterHouse".into()
+                }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellPlacementDef {
     pub template: TemplateId,
-    pub house: u8,
+    pub house: PlacementHouse,
+    pub alternate: Option<LandVariant>,
     pub land_types: LandTypeMask,
     pub count_tag: TagId,
     pub max_existing: u32,
     pub max_candidates: u32,
     pub seed: u64,
+    pub seed_counter: Option<crate::CounterId>,
     pub order: CellPlacementOrder,
 }
 
@@ -57,11 +88,32 @@ pub struct WeightedChoiceDef {
 
 pub(super) fn compile(r: &mut Reader<'_>) -> CellPlacementDef {
     let template = r.required("Template").unwrap_or(TemplateId(0));
-    let house = r.required::<u16>("House").unwrap_or(0);
+    let house = r.required("House").unwrap_or(PlacementHouse::Fixed(0));
+    let land_types: LandTypeMask = r.required("LandTypes").unwrap_or_default();
+    let alternate = if r.section.fields.contains_key("AlternateTemplate")
+        || r.section.fields.contains_key("AlternateLandTypes")
+    {
+        let variant = LandVariant {
+            template: r.required("AlternateTemplate").unwrap_or(TemplateId(0)),
+            land_types: r.required("AlternateLandTypes").unwrap_or_default(),
+        };
+        if (variant.land_types.0 == 0
+            || variant.land_types.0 & !land_types.0 != 0
+            || variant.land_types == land_types)
+            && let Some(f) = r.section.fields.get("AlternateLandTypes")
+        {
+            r.report(
+                f,
+                "AlternateLandTypes must be a non-empty proper subset of LandTypes",
+            );
+        }
+        Some(variant)
+    } else {
+        None
+    };
     let max_existing = r.required::<u32>("MaxExisting").unwrap_or(0);
     let max_candidates = r.required::<u32>("MaxCandidates").unwrap_or(0);
     for (key, valid, message) in [
-        ("House", house < 32, "House must be between 0 and 31"),
         (
             "MaxExisting",
             max_existing <= 20_000,
@@ -79,12 +131,14 @@ pub(super) fn compile(r: &mut Reader<'_>) -> CellPlacementDef {
     }
     CellPlacementDef {
         template,
-        house: u8::try_from(house).unwrap_or(0),
-        land_types: r.required("LandTypes").unwrap_or_default(),
+        house,
+        alternate,
+        land_types,
         count_tag: r.required("CountTag").unwrap_or(TagId(0)),
         max_existing,
         max_candidates,
         seed: r.required("Seed").unwrap_or(0),
+        seed_counter: r.optional("SeedCounter"),
         order: r.required("Order").unwrap_or(CellPlacementOrder::RowMajor),
     }
 }
@@ -135,9 +189,26 @@ pub(super) fn check(
         .iter()
         .zip(sections.values().filter(|s| s.kind == "CellPlacement"))
     {
-        if !t.entities[def.template.0 as usize]
-            .tags
-            .contains(&def.count_tag)
+        if def
+            .seed_counter
+            .is_some_and(|id| t.counters[id.0 as usize].scope != crate::Scope::Global)
+        {
+            let loc = &section.fields["SeedCounter"].location;
+            errors.push(error(
+                &loc.source,
+                &loc.section,
+                loc.line,
+                "SeedCounter requires Global scope",
+            ));
+        }
+        if [Some(def.template), def.alternate.map(|v| v.template)]
+            .into_iter()
+            .flatten()
+            .any(|template| {
+                !t.entities[template.0 as usize]
+                    .tags
+                    .contains(&def.count_tag)
+            })
         {
             let loc = &section.fields["CountTag"].location;
             errors.push(error(

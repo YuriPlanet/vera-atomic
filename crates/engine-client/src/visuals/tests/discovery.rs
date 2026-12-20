@@ -269,7 +269,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 let layer = layers.iter().find(|l| l.name == name).unwrap();
                 assert_eq!(
                     layer.state.event,
-                    Some(crate::visuals::Placement::Delivery),
+                    Some(crate::visuals::config::building::Placement::Delivery),
                     "{theater} {yard}"
                 );
             }

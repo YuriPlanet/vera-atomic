@@ -223,8 +223,18 @@ impl Sim {
             return Ok(());
         }
         if let Effect::PlaceEntity(id) = effect {
+            use engine_schema::PlacementHouse;
+            let Some(target @ SlotTarget::House(_)) =
+                (match self.rules.cell_placements[id.0 as usize].house {
+                    PlacementHouse::Fixed(n) => Some(SlotTarget::House(HouseId(u32::from(n)))),
+                    PlacementHouse::Owner => self.actor_target(event, ActorSelector::OwnerHouse),
+                    PlacementHouse::Caster => self.actor_target(event, ActorSelector::CasterHouse),
+                })
+            else {
+                return Err((rule, DiagnosticKind::InvalidAbilityTarget));
+            };
             writes.push(PendingWrite {
-                target: SlotTarget::Global,
+                target,
                 op: Write::PlaceEntity(id, None),
                 rule,
                 event,

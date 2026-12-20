@@ -47,7 +47,7 @@ impl RetailPlan {
     pub(crate) fn from_config(
         imported: &LoadedMap,
         config: &crate::app::scenario::scene::retail::RetailConfig,
-        unknown_owner_is_neutral: bool,
+        standard_match: bool,
     ) -> Result<Self, Box<dyn Error>> {
         if config.ore_resource == config.gem_resource {
             return Err(io::Error::other("retail ore and gem resources must be distinct").into());
@@ -57,6 +57,10 @@ impl RetailPlan {
         let mut objects = Vec::new();
         let mut outside_structure_sources = Vec::new();
         for overlay in &imported.objects.overlays {
+            // Authored awards belong to explicit scenarios, independently of room supply.
+            if standard_match && overlay.entity_selected == Some(OverlayEntityKind::Crate) {
+                continue;
+            }
             let Some(name) = &overlay.name else {
                 if overlay.entity_selected.is_some() {
                     return Err(io::Error::other("selected overlay has no native name").into());
@@ -181,7 +185,7 @@ impl RetailPlan {
                 }
                 let house = match config.owners.get(&structure.owner.to_ascii_lowercase()) {
                     Some(house) => *house,
-                    None if unknown_owner_is_neutral => config.neutral_house,
+                    None if standard_match => config.neutral_house,
                     None => {
                         return Err(io::Error::other(format!(
                             "unmapped structure owner {}",

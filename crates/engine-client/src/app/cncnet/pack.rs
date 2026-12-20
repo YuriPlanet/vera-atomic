@@ -19,6 +19,8 @@ pub(crate) struct Side {
 #[derive(Clone)]
 pub(crate) struct Pack {
     pub money: String,
+    pub crate_seed: Option<String>,
+    pub seed_counter: Option<String>,
     aliases: BTreeMap<u32, u32>,
     pub sides: BTreeMap<String, Side>,
     pub retail: Option<RetailConfig>,
@@ -104,6 +106,8 @@ impl Pack {
 
     pub(crate) fn read(dir: &Path, map_layer: &str, neutral: u32) -> io::Result<Self> {
         let Manifest {
+            crate_seed,
+            seed_counter,
             money,
             aliases,
             sides,
@@ -133,6 +137,8 @@ impl Pack {
             compile_rules(base, map_layer, &presets)?
         };
         Ok(Self {
+            crate_seed,
+            seed_counter,
             money,
             aliases,
             sides,
@@ -157,6 +163,8 @@ impl Pack {
 }
 
 pub(crate) struct Manifest {
+    crate_seed: Option<String>,
+    seed_counter: Option<String>,
     money: String,
     aliases: BTreeMap<u32, u32>,
     sides: BTreeMap<String, Side>,
@@ -169,6 +177,8 @@ impl Manifest {
         let source = path.to_string_lossy();
         let sections = crate::ini::sections(&source, &text, 4096).map_err(io::Error::from)?;
         let mut money = None;
+        let mut crate_seed = None;
+        let mut seed_counter = None;
         let mut sides = BTreeMap::new();
         let mut aliases = BTreeMap::new();
         let mut retail = None;
@@ -176,6 +186,8 @@ impl Manifest {
         for mut section in sections {
             let name = &section.name;
             if name == "Skirmish" {
+                crate_seed = section.fields.remove("CrateSeedTemplate").map(|(_, x)| x);
+                seed_counter = section.fields.remove("SeedCounter").map(|(_, x)| x);
                 money = Some(
                     crate::ini::required(
                         &mut section.fields,
@@ -292,6 +304,8 @@ impl Manifest {
             }
         }
         Ok(Self {
+            crate_seed,
+            seed_counter,
             money: money.ok_or_else(|| io::Error::other("missing [Skirmish] MoneyCounter"))?,
             sides,
             aliases,

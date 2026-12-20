@@ -13,7 +13,9 @@ pub(crate) fn validate_placement_houses(
     unsupported: &mut InitError,
 ) {
     for (index, profile) in rules.cell_placements.iter().enumerate() {
-        if u32::from(profile.house) >= house_count {
+        if let engine_schema::PlacementHouse::Fixed(id) = profile.house
+            && u32::from(id) >= house_count
+        {
             unsupported.reject(
                 RuntimeUnsupported::CellPlacement(engine_schema::CellPlacementId(index as u32)),
                 None,

@@ -142,6 +142,32 @@ impl ScenarioSession {
             .checked_sub(def.initial)
             .ok_or_else(|| io::Error::other("MoneyCounter delta overflow"))?;
         let mut setup = Vec::new();
+        let drops = config
+            .switches
+            .iter()
+            .any(|(key, on)| key == "crates" && *on);
+        if drops && let Some(name) = &pack.seed_counter {
+            let counter = pack
+                .compiled
+                .symbols
+                .counter(name)
+                .ok_or_else(|| io::Error::other("unknown SeedCounter"))?;
+            let def = &pack.compiled.rules.counters()[counter.0 as usize];
+            if def.scope != engine_schema::Scope::Global
+                || def.initial != 0
+                || def.max < i64::from(config.seed)
+            {
+                return Err(io::Error::other(
+                    "SeedCounter must be Global with initial zero and accept Seed",
+                )
+                .into());
+            }
+            setup.push(Command::AddCounter {
+                target: ScopeTarget::Global,
+                counter,
+                delta: i64::from(config.seed),
+            });
+        }
         let mut spawn_count =
             checked_spawn_count(initial.spawns.len(), usize::from(retail.is_some()))?;
         for (house, player) in config.players.iter().enumerate() {
@@ -262,6 +288,28 @@ impl ScenarioSession {
                 &pack.compiled,
                 position,
             )?);
+            if drops && let Some(name) = &pack.crate_seed {
+                let template = pack
+                    .compiled
+                    .symbols
+                    .template(name)
+                    .ok_or_else(|| io::Error::other("unknown CrateSeedTemplate"))?;
+                if !pack.compiled.rules.templates()[template.0 as usize].blueprint {
+                    return Err(io::Error::other("CrateSeedTemplate must be a blueprint").into());
+                }
+                let count = config
+                    .players
+                    .iter()
+                    .filter(|p| p.ai.is_none())
+                    .count()
+                    .max(1);
+                checked_spawn_count(spawn_count, count)?;
+                setup.extend((0..count).map(|_| Command::Spawn {
+                    template,
+                    house: HouseId(retail.neutral_house),
+                    position,
+                }));
+            }
         }
         let anchor = (starts[0].x, starts[0].y);
         Ok(Self {
@@ -395,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn nonexclusive_retail_crate_is_avoided() {
+    fn standard_match_skips_authored_crates_before_starting_cell_selection() {
         use crate::app::scenario::scene::retail::{CrateMapping, CrateSurface};
         use engine_map::retail::OverlayEntityKind;
         let mut imported = super::super::retail_scene::tests::fixture();
@@ -422,10 +470,41 @@ mod tests {
             .entities()
             .find(|&entity| sim.template(entity) == Some(template))
             .unwrap();
-        assert_ne!(
+        assert_eq!(
             sim.position(unit).unwrap().cell_floor(),
             CellCoord { x: 1, y: 1 }
         );
+        assert!(
+            !sim.entities()
+                .any(|id| sim.template(id) == session.host.symbols().template("TestCrate"))
+        );
+    }
+
+    #[test]
+    fn room_supply_uses_human_count_and_replayable_seed() {
+        for (setting, count) in [("", 0), ("Crates=No", 0), ("Crates=Yes", 1)] {
+            let mut imported = super::super::retail_scene::tests::fixture();
+            imported.objects.structures[0].owner = "Special".into();
+            let parts =
+                map::extract(b"[Basic]\nMaxPlayer=2\n[Waypoints]\n0=1001\n1=2007\n").unwrap();
+            let config=cncnet::parse(&format!("[Settings]\n{setting}\nAIPlayers=1\nSeed=77\nUnitCount=1\n[HouseHandicaps]\nMulti2=1\n"),"").unwrap();
+            let pack = Pack::read(&sample(), &parts.typed_layer, 2).unwrap();
+            let session =
+                ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
+            let sim = session.host.sim();
+            let symbols = session.host.symbols();
+            let supply = symbols.tag("RandomSupply").unwrap();
+            let entities = sim
+                .entities()
+                .filter(|&e| sim.has_tag(ScopeTarget::Entity(e), supply))
+                .collect::<Vec<_>>();
+            assert_eq!(entities.len(), count, "{setting}");
+            assert!(entities.iter().all(|&e| sim.owner(e) == Some(HouseId(2))));
+            assert_eq!(
+                sim.counter(ScopeTarget::Global, symbols.counter("MatchSeed").unwrap()),
+                Some(if count > 0 { 77 } else { 0 })
+            );
+        }
     }
 
     #[test]

@@ -221,17 +221,13 @@ impl Sim {
         };
         match write.op {
             Write::Fog(_) => {} // The whole fog batch was committed before ordinary writes.
-            Write::PlaceEntity(id, cell) => {
-                if let Some(cell) = cell {
-                    let profile = self.rules.cell_placements[id.0 as usize];
+            Write::PlaceEntity(_, cell) => {
+                if let Some((cell, template)) = cell {
+                    let SlotTarget::House(house) = write.target else {
+                        unreachable!()
+                    };
                     let mut born = self
-                        .spawn_root(
-                            profile.template,
-                            HouseId(u32::from(profile.house)),
-                            Position::at_cell_center(cell),
-                            None,
-                            0,
-                        )
+                        .spawn_root(template, house, Position::at_cell_center(cell), None, 0)
                         .expect("preflighted cell placement");
                     born.depth = event.depth + 1;
                     born.sequence_parent = event.sequence_parent;

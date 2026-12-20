@@ -93,7 +93,10 @@ enum Write {
         bool,
         engine_schema::OccupiedSurfacePolicy,
     ),
-    PlaceEntity(engine_schema::CellPlacementId, Option<CellCoord>),
+    PlaceEntity(
+        engine_schema::CellPlacementId,
+        Option<(CellCoord, engine_schema::TemplateId)>,
+    ),
 }
 
 #[derive(Clone, Copy)]
@@ -174,7 +177,7 @@ impl Write {
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,
             Self::SurfaceSpan(id, _, _) => Field::SurfaceSpan(id),
-            Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell),
+            Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell.map(|(pos, _)| pos)),
         }
     }
 

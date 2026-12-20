@@ -279,7 +279,16 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for p in &t.cell_placements {
-        if p.house >= 32
+        if p.seed_counter
+            .is_some_and(|id| t.counters[id.0 as usize].scope != crate::Scope::Global)
+            || p.alternate.is_some_and(|v| {
+                v.land_types.0 == 0
+                    || v.land_types.0 & !p.land_types.0 != 0
+                    || v.land_types == p.land_types
+                    || !t.entities[v.template.0 as usize]
+                        .tags
+                        .contains(&p.count_tag)
+            })
             || p.land_types.0 == 0
             || p.max_existing > 20_000
             || !(1..=65_536).contains(&p.max_candidates)
