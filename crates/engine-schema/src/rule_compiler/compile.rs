@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod area;
 mod armor;
+mod cargo;
 use armor::check_armor_depth;
 mod links;
 mod locomotor;
@@ -129,26 +130,8 @@ pub fn compile(
                 {
                     r.report(field, "Vision.Radius must be between 0 and 64");
                 }
-                let container_capacity = r.optional::<u16>("Container.Capacity");
-                let container_size_limit = r.optional::<u16>("Container.SizeLimit");
-                let cargo_size = r.optional::<u16>("CargoSize").unwrap_or(1);
-                for (key, size) in [
-                    ("Container.Capacity", container_capacity),
-                    ("Container.SizeLimit", container_size_limit),
-                    ("CargoSize", Some(cargo_size)),
-                ] {
-                    if size.is_some_and(|n| !(1..=256).contains(&n))
-                        && let Some(field) = s.fields.get(key)
-                    {
-                        r.report(field, format!("{key} must be between 1 and 256"));
-                    }
-                }
-                if container_size_limit.is_some() && container_capacity.is_none() {
-                    r.report(
-                        &s.fields["Container.SizeLimit"],
-                        "Container.SizeLimit requires Container.Capacity",
-                    );
-                }
+                let (container_capacity, container_size_limit, cargo_size, fire_from_host) =
+                    cargo::parse(&mut r);
                 let footprint = r
                     .optional::<Footprint>("Footprint")
                     .map_or_else(Vec::new, |p| p.0);
@@ -237,6 +220,7 @@ pub fn compile(
                     visibility_detector_tag: r.optional("Visibility.DetectorTag"),
                     visibility_detector_area: r.optional("Visibility.DetectorArea"),
                     container_capacity,
+                    fire_from_host,
                     cargo_size,
                     container_size_limit,
                     exit_surfaces,

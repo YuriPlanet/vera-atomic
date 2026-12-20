@@ -36,7 +36,7 @@ impl Sim {
             return Ok(false);
         };
         let range = self.combined_modifier_bounded(caster, ModifierKind::Range, budget)?;
-        let area = (area, range_base(area.radius, range));
+        let area = (area, self.weapon_radius(caster, area.radius, range));
         if let Some(target) = target {
             self.weapon_target_matches(
                 caster,
@@ -72,9 +72,7 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let shooter = trigger.shooter;
-        if self.owner_slot(shooter) != Some(source_owner)
-            || self.spatial_pose_slot(shooter).is_none()
-        {
+        if self.owner_slot(shooter) != Some(source_owner) || self.weapon_pose(shooter).is_none() {
             return Ok(false);
         }
         let Some(template) = self.template_slot(shooter) else {
@@ -103,9 +101,7 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let shooter = trigger.shooter;
-        if self.owner_slot(shooter) != Some(source_owner)
-            || self.spatial_pose_slot(shooter).is_none()
-        {
+        if self.owner_slot(shooter) != Some(source_owner) || self.weapon_pose(shooter).is_none() {
             return Ok(false);
         }
         let Some(definition) = self.rules.abilities.get(ability.0 as usize) else {
@@ -119,7 +115,7 @@ impl Sim {
             return Ok(false);
         };
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
-        let area = (area, range_base(area.radius, range));
+        let area = (area, self.weapon_radius(shooter, area.radius, range));
         match trigger.target {
             ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
                 if self.owner_slot(target) != trigger.target_owner
@@ -272,10 +268,9 @@ impl Sim {
             return Ok(false);
         }
         let (area, base_range) = area;
-        let (Some(origin), Some(target_pose)) = (
-            self.spatial_pose_slot(shooter),
-            self.spatial_pose_slot(target),
-        ) else {
+        let (Some(origin), Some(target_pose)) =
+            (self.weapon_pose(shooter), self.spatial_pose_slot(target))
+        else {
             return Ok(false);
         };
         if area
@@ -413,7 +408,7 @@ impl Sim {
                 continue;
             }
             let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
-            let area = (area, range_base(area.radius, range));
+            let area = (area, self.weapon_radius(shooter, area.radius, range));
             if self.weapon_cell_matches(
                 shooter,
                 cell,

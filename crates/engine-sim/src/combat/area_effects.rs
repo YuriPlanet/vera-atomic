@@ -101,28 +101,6 @@ impl Sim {
         };
         spatial::SearchArea::directed(pose, area.radius, area.shape, direction)
     }
-    pub(crate) fn visit_area_matches(
-        &self,
-        origin: SlotHandle,
-        event: Event,
-        area: SearchAreaDef,
-        default_relation: Option<Relation>,
-        budget: &mut usize,
-        visit: impl FnMut(AreaMatch, Event, SpatialPose, &mut usize) -> Result<(), ()>,
-    ) -> Result<(), ()> {
-        let Some(pose) = self.spatial_pose_slot(origin) else {
-            return Ok(());
-        };
-        self.visit_area_matches_at(
-            (origin, pose),
-            event,
-            area,
-            (default_relation, true),
-            budget,
-            visit,
-        )
-    }
-
     pub(crate) fn visit_area_matches_at(
         &self,
         origin_pose: (SlotHandle, SpatialPose),

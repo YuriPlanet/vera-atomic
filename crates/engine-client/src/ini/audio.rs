@@ -635,6 +635,7 @@ mod tests {
             frame: 4,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                port: None,
                 source: Handle(1),
                 source_template: symbols.template("Infantry").unwrap().0,
                 ability,
@@ -685,6 +686,7 @@ mod tests {
             frame: 1,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                port: None,
                 source: Handle(1),
                 source_template: 0,
                 ability: symbols.ability(name).unwrap().0,

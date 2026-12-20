@@ -338,6 +338,10 @@ fn topology_operations_have_explicit_encodings() {
     EntityDef {
         vision_radius: 64,
         container_capacity: Some(256),
+        fire_from_host: Some(crate::FirePorts {
+            range_bonus: 2,
+            alternate: true,
+        }),
         cargo_size: 3,
         container_size_limit: Some(6),
         exit_surfaces: Some(SurfaceMask(2)),

@@ -28,7 +28,7 @@ impl Sim {
         target: ForceTarget,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        if self.spatial_pose_slot(shooter).is_none() {
+        if self.weapon_pose(shooter).is_none() {
             return Ok(false);
         }
         let Some(house) = self.owner_slot(shooter) else {

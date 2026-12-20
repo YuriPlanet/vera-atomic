@@ -361,6 +361,7 @@ pub(super) fn compile(
         .remove("Alpha")
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
+    let fire_ports = bindings::ports(fields, source, section, &rules.templates()[index])?;
     let (fire_flh, fire_beam, assist_fire) =
         bindings::weapons(fields, source, section, rules, symbols, index)?;
     let charge_action = if let Some((at, name)) = fields.remove("ChargeAction") {
@@ -650,6 +651,7 @@ pub(super) fn compile(
         alpha,
         fallback_flash,
         fire_pivot,
+        fire_ports,
         fire_flh,
         assist_fire,
         charge_action,

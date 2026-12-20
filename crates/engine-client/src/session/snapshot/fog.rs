@@ -308,6 +308,7 @@ mod tests {
     }
     fn shot(source: u64, target: Option<Handle>, aim: i64) -> CueKind {
         CueKind::WeaponFired {
+            port: None,
             source: Handle(source),
             source_template: 0,
             ability: 0,

@@ -71,7 +71,7 @@ impl Sim {
             if finished_shooter == Some(shot.source) {
                 continue;
             }
-            let Some(source_pose) = self.spatial_pose_slot(shot.source) else {
+            let Some(source_pose) = self.weapon_pose(shot.source) else {
                 if TRACE {
                     self.trace_shot(shot, TraceWeaponOutcome::SourceChanged);
                 }

@@ -140,6 +140,7 @@ fn vehicle_recoil_and_stateless_unmounted_aim_use_the_committed_event() {
         frame,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            port: None,
             source: tank.handle,
             source_template: tank.template_id,
             ability: 0,

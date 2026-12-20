@@ -50,6 +50,7 @@ fn sandbox_weapon_abilities_bind_targeting_visuals_and_audio() {
         frame: 1,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            port: None,
             source: Handle(1),
             source_template: symbols.template(entity).unwrap().0,
             ability: ability(name).0,

@@ -218,3 +218,38 @@ pub(super) fn weapons(
     }
     Ok((fire_flh, fire_beam, assist_fire))
 }
+
+pub(super) fn ports(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    template: &engine_schema::EntityDef,
+) -> Result<Vec<[i32; 2]>, IniError> {
+    let Some((line, text)) = fields.remove("FirePorts") else {
+        return Ok(Vec::new());
+    };
+    if template.fire_from_host.is_none()
+        || text.split('|').count() != usize::from(template.container_capacity.unwrap_or_default())
+    {
+        return Err(error(
+            source,
+            section,
+            line,
+            "FirePorts requires one offset per firing seat",
+        ));
+    }
+    text.split('|')
+        .map(|v| {
+            let xy = array::<2>(source, section, line, "FirePorts", v)?;
+            if xy.iter().any(|n| n.unsigned_abs() > 16384) {
+                return Err(error(
+                    source,
+                    section,
+                    line,
+                    "FirePorts offset out of bounds",
+                ));
+            }
+            Ok(xy)
+        })
+        .collect()
+}

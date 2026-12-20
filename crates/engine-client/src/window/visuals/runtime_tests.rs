@@ -279,6 +279,7 @@ fn fire(frame: u64, shooter: Entity, target: Option<Handle>, aim: Entity) -> Cue
         frame,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            port: None,
             source: shooter.handle,
             source_template: shooter.template_id,
             ability: 0,

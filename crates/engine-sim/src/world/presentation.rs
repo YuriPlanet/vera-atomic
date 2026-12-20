@@ -35,6 +35,7 @@ pub enum PresentationEvent {
         destination: SpatialPose,
     },
     WeaponFired {
+        port: Option<u8>,
         source: EntityId,
         source_template: TemplateId,
         ability: AbilityId,

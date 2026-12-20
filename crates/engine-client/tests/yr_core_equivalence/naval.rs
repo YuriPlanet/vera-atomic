@@ -97,7 +97,7 @@ fn naval_real_yards_reject_remote_coast_and_launch_onto_water() {
     }
 }
 
-fn embark(sim: &mut Sim, s: &Symbols, passenger: EntityId, host: EntityId) {
+pub(super) fn embark(sim: &mut Sim, s: &Symbols, passenger: EntityId, host: EntityId) {
     request(sim, s, passenger, "EmbarkCarrier");
     if let Some(cast) = sim.cast_sessions(passenger).first().map(|v| v.id) {
         let _ = sim.step(&[Command::SelectAbilityTarget {

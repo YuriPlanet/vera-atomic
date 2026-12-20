@@ -19,7 +19,7 @@ Building,GAWEAP,基础可用,车辆训练与完工后放行，车型未齐,produ
 Building,GAWEAT,待开放,超武结算待 M10，满足基础条件只读预览,preview only
 Building,GAYARD,基础可用,盟军船厂，临岸落位并生产 DEST/LCRF,production declared
 Building,GTGCAN,基础可用,法国专属，最低距离与区域效果,production declared
-Building,NABNKR,待开放,步兵驻防待 M10，满足基础条件只读预览,preview only
+Building,NABNKR,基础可用,进驻与乘员开火,production declared
 Building,NACLON,待开放,克隆待 M10，满足基础条件只读预览,preview only
 Building,NADEPT,前置可用,基地车重造前置，车辆维修待接,production declared
 Building,NAFLAK,基础可用,基础防空与供电,production declared

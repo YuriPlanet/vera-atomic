@@ -297,6 +297,7 @@ mod tests {
                 frame: start,
                 sequence: 0,
                 kind: CueKind::WeaponFired {
+                    port: None,
                     source: actor.handle,
                     source_template: 0,
                     ability: 0,
@@ -506,6 +507,7 @@ mod tests {
             frame: 3,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                port: None,
                 source: actor.handle,
                 source_template: actor.template_id,
                 ability: 0,

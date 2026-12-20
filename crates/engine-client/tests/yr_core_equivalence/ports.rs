@@ -1,0 +1,100 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::naval::embark;
+use super::*;
+
+#[test]
+fn mixed_bunker_uses_each_occupants_weapon_and_releases_them() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 5, 5000, &[]);
+        sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
+        let mcv = unit(&sim, &s, "SMCV");
+        request(&mut sim, &s, mcv, "DeploySoviet");
+        let yard = unit(&sim, &s, "NACNST");
+        let bunker = build(&mut sim, &s, yard, "NABNKR", 15, 11);
+        for (n, name) in ["E2", "GI", "INIT", "ENGINEER"].iter().enumerate() {
+            sim.step(&[spawn(&s, PLAYER, name, 16, 13)]).unwrap();
+            let id = unit(&sim, &s, name);
+            embark(&mut sim, &s, id, bunker);
+            assert_eq!(sim.spatial_pose(id).is_none(), n < 3, "{name}");
+        }
+        assert_eq!(sim.container_templates(bunker).count(), 3);
+        sim.set_presentation_enabled(true);
+        let mut shots = Vec::new();
+        for n in 0..14 {
+            if n == 0 {
+                sim.step(&[spawn(&s, HouseId(1), "AMCV", 20, 11)]).unwrap();
+            } else {
+                sim.step(&[]).unwrap();
+            }
+            for event in sim.presentation_events() {
+                if let engine_sim::PresentationEvent::WeaponFired {
+                    source,
+                    port: Some(port),
+                    ability,
+                    ..
+                } = event
+                {
+                    assert_eq!(*source, bunker);
+                    shots.push((n, *port, *ability));
+                }
+            }
+        }
+        assert_eq!(
+            shots.iter().take(3).map(|x| x.1).collect::<Vec<_>>(),
+            [0, 1, 2],
+            "{shots:?}"
+        );
+        assert!(shots.windows(2).all(|x| x[0].0 < x[1].0));
+        for (i, key) in ["E2Port", "GIPort", "INITPort"].iter().enumerate() {
+            assert_eq!(shots[i].2, s.ability(key).unwrap());
+        }
+        let victim = sim
+            .entities()
+            .find(|&e| sim.template(e) == s.template("AMCV"))
+            .unwrap();
+
+        let (left, max) = sim.health(victim).unwrap();
+        assert!(
+            max - left > 20,
+            "{left}/{max} {:?}",
+            sim.weapon_diagnostics()
+        );
+        request(&mut sim, &s, bunker, "ExitCarrier");
+        tick(&mut sim, 3);
+        assert_eq!(sim.container_templates(bunker).count(), 0);
+        for id in ["GI", "E2", "INIT"].map(|name| unit(&sim, &s, name)) {
+            assert!(sim.spatial_pose(id).is_some());
+            assert!(!sim.has_tag(ScopeTarget::Entity(id), s.tag("InPort").unwrap()));
+        }
+    }
+}
+
+#[test]
+fn neutral_structures_change_owner_only_while_occupied() {
+    let (mut sim, s) = economy(5, 5000, &[]);
+    let neutral = HouseId(1);
+    sim.step(&[
+        spawn(&s, neutral, "CAARMY01", 10, 10),
+        spawn(&s, neutral, "NeutralMarker", 2, 2),
+    ])
+    .unwrap();
+    tick(&mut sim, 3);
+    let host = sim
+        .entities()
+        .find(|&e| sim.template(e) == s.template("CAARMY01"))
+        .unwrap();
+    for name in ["GI", "INIT"] {
+        sim.step(&[spawn(&s, PLAYER, name, 11, 12)]).unwrap();
+        let id = unit(&sim, &s, name);
+        embark(&mut sim, &s, id, host);
+        assert_eq!(sim.owner(host), Some(PLAYER), "{name}");
+        assert_eq!(sim.container_templates(host).count(), 1);
+        request(&mut sim, &s, host, "ExitCarrier");
+        tick(&mut sim, 5);
+        assert_eq!(sim.owner(host), Some(neutral));
+        assert_eq!(sim.container_templates(host).count(), 0);
+        sim.step(&[Command::Despawn { entity: id }]).unwrap();
+    }
+}

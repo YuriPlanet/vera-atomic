@@ -27,6 +27,8 @@ pub(crate) struct TopologyState {
 pub(crate) struct TopologyChildren {
     host: SlotHandle,
     children: Vec<SlotHandle>,
+    fire_index: u16,
+    fire_after: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -148,6 +150,53 @@ impl Sim {
             .collect();
         (departures, arrivals)
     }
+    pub(crate) fn fire_port(
+        &self,
+        entity: SlotHandle,
+    ) -> Option<(SlotHandle, engine_schema::FirePorts)> {
+        let Parent::Container(host) = self.entities.topology.get(entity.slot)?.parent? else {
+            return None;
+        };
+        let template = self.template_slot(host)?;
+        let bonus = self.rules.templates()[template.0 as usize].fire_from_host?;
+        (self.owner_slot(entity) == self.owner_slot(host) && !self.topology_blueprint_pending(host))
+            .then_some((host, bonus))
+    }
+    pub(crate) fn port_ready(&self, shooter: SlotHandle) -> bool {
+        let Some((host, ports)) = self.fire_port(shooter) else {
+            return false;
+        };
+        if !ports.alternate {
+            return true;
+        }
+        self.entities
+            .container_children
+            .get(host.slot)
+            .is_some_and(|index| {
+                index.host == host
+                    && self.frame >= index.fire_after
+                    && index
+                        .children
+                        .get(usize::from(index.fire_index) % index.children.len())
+                        == Some(&shooter)
+            })
+    }
+
+    // Advance only on a successful weapon commit. The ordered topology index
+    // owns the clock and disappears together with the last passenger.
+    pub(crate) fn commit_port(&mut self, shooter: SlotHandle, delay: u64) -> u64 {
+        if let Some((host, ports)) = self.fire_port(shooter)
+            && ports.alternate
+            && let Some(index) = self.entities.container_children.get_mut(host.slot)
+        {
+            let count = index.children.len();
+            index.fire_index = ((usize::from(index.fire_index) + 1) % count) as u16;
+            let step = (delay / count as u64).max(1);
+            index.fire_after = self.frame.saturating_add(step);
+            return step;
+        }
+        delay
+    }
     pub(crate) fn topology_host(&self, entity: SlotHandle) -> Option<SlotHandle> {
         if !self.is_alive_slot(entity) {
             return None;
@@ -222,6 +271,8 @@ impl Sim {
                         TopologyChildren {
                             host,
                             children: Vec::new(),
+                            fire_after: 0,
+                            fire_index: 0,
                         },
                     );
                 }

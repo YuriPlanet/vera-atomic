@@ -598,3 +598,96 @@ fn frame_budget_rotates_the_first_shooter_without_starving_later_slots() {
         .unwrap();
     assert_ne!(first, next);
 }
+
+#[test]
+fn passengers_fire_only_from_an_authorized_host_with_independent_clocks() {
+    let base = "
+[Entity:Carrier]
+Container.Capacity=2
+[Entity:Gunner]
+Abilities=Primary,Enter
+[Ability:Enter]
+TriggerMode=Active
+CastSteps=Choose
+[CastStep:Choose]
+Input=Entity
+Effects=Eff_EnterContainer(Self,Target)
+[Entity:Dummy]
+Vitality.MaxHP=100
+[SearchArea:Enemy]
+Radius=2
+[Ability:Primary]
+SearchArea=Enemy
+TriggerMode=Auto
+Cooldown=50
+Effects=Eff_DealDamage(Target,12)
+";
+    for (extra, hp) in [
+        ("", 100),
+        ("Container.FireFromHost=yes", 100),
+        ("Container.FireFromHost=yes\nContainer.RangeBonus=2", 76),
+    ] {
+        let compiled = compile_ini(
+            "fire.ini",
+            &base.replace("Capacity=2", &format!("Capacity=2\n{extra}")),
+        )
+        .unwrap();
+        let symbols = compiled.symbols;
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            (0..2)
+                .map(|i| HouseSetup {
+                    side: i,
+                    alliance: i,
+                })
+                .collect(),
+            map(),
+        )
+        .unwrap();
+        let spawn = |name, x, house| Command::Spawn {
+            template: symbols.template(name).unwrap(),
+            house: HouseId(house),
+            position: pos(x, 5),
+        };
+        sim.step(&[
+            spawn("Carrier", 5, 0),
+            spawn("Gunner", 2, 0),
+            spawn("Gunner", 3, 0),
+            spawn("Dummy", 9, 1),
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let house = HouseId(0);
+        for &caster in &ids[1..3] {
+            sim.step(&[Command::RequestAbility {
+                house,
+                caster,
+                ability: symbols.ability("Enter").unwrap(),
+            }])
+            .unwrap();
+            let cast = sim.cast_sessions(caster)[0].id;
+            sim.step(&[Command::SelectAbilityTarget {
+                house,
+                caster,
+                cast,
+                target: engine_sim::AbilityTarget::Entity(ids[0]),
+            }])
+            .unwrap();
+            assert!(sim.spatial_pose(caster).is_none());
+        }
+        sim.step(&[]).unwrap();
+        assert_eq!(
+            sim.health(ids[3]),
+            Some((hp, 100)),
+            "{extra} {:?}",
+            sim.weapon_diagnostics()
+        );
+    }
+    for key in [
+        "Container.FireFromHost=yes",
+        "Container.RangeBonus=3",
+        "Container.Capacity=2\nContainer.FireFromHost=yes\nContainer.RangeBonus=65",
+    ] {
+        assert!(compile_ini("bad.ini", &base.replace("Container.Capacity=2", key)).is_err());
+    }
+}

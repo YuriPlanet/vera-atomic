@@ -75,7 +75,7 @@ impl Sim {
                 }
             }
             let mut area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
-            let base_range = range_base(area.radius, range);
+            let base_range = self.weapon_radius(shooter, area.radius, range);
             let event = Event {
                 bucket: None,
                 subject: SlotTarget::Entity(shooter),
@@ -87,15 +87,15 @@ impl Sim {
                 sequence_parent: None,
             };
             let mut best = None;
-            let source_pose = self.spatial_pose_slot(shooter).ok_or(())?;
+            let source_pose = self.weapon_pose(shooter).ok_or(())?;
             let discovery_event = event;
             let exact_area = area;
             area.radius = elevation_radius(base_range, self.weapons.maximum_elevation_range);
-            self.visit_area_matches(
-                shooter,
+            self.visit_area_matches_at(
+                (shooter, source_pose),
                 event,
                 area,
-                Some(Relation::Enemy),
+                (Some(Relation::Enemy), true),
                 budget,
                 |candidate, event, contact, budget| {
                     if OBSERVE {

@@ -261,6 +261,7 @@ fn firing_parts_return_to_global_idle_after_their_own_windows() {
         frame: 5,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            port: None,
             source: entity.handle,
             source_template: entity.template_id,
             ability: 0,

@@ -91,7 +91,17 @@ impl Decode for EntityDef {
         let ui_bindings = Decode::decode(r)?;
         let armor = Decode::decode(r)?;
         let statuses = Decode::decode(r)?;
-        let container_capacity = Decode::decode(r)?;
+        let capacity = Option::<u16>::decode(r)?;
+        let fire_from_host = capacity
+            .filter(|n| n & 0x8000 != 0)
+            .map(|_| -> Result<_, &'static str> {
+                Ok(crate::FirePorts {
+                    range_bonus: u8::decode(r)?,
+                    alternate: bool::decode(r)?,
+                })
+            })
+            .transpose()?;
+        let container_capacity = capacity.map(|n| n & 0x7fff);
         let attachment_offset = Decode::decode(r)?;
         let footprint = Decode::decode(r)?;
         let footprint_surfaces = Decode::decode(r)?;
@@ -151,6 +161,7 @@ impl Decode for EntityDef {
             armor,
             statuses,
             container_capacity,
+            fire_from_host,
             cargo_size,
             container_size_limit,
             exit_surfaces,

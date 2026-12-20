@@ -127,7 +127,7 @@ impl Sim {
         owner: HouseId,
         burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
-        self.spatial_pose_slot(source)
+        self.weapon_pose(source)
             .ok_or(StepError::InvalidProjectileSource)?;
         let target_pose = self
             .spatial_pose_slot(target)
@@ -174,7 +174,7 @@ impl Sim {
         burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
         let source_pose = self
-            .spatial_pose_slot(source)
+            .weapon_pose(source)
             .ok_or(StepError::InvalidProjectileSource)?;
         let mut target_position = target_pose.position;
         let def = self
@@ -359,7 +359,7 @@ impl Sim {
             return;
         };
         let source = context.source;
-        let Some(source_pose) = self.spatial_pose_slot(source) else {
+        let Some(source_pose) = self.weapon_pose(source) else {
             return;
         };
         self.record_presentation(PresentationEvent::ProjectileLaunched {

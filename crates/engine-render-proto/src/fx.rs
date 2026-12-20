@@ -56,6 +56,7 @@ pub enum CueKind {
         phase: ChargePhase,
     },
     WeaponFired {
+        port: Option<u8>,
         source: Handle,
         source_template: u32,
         ability: u32,

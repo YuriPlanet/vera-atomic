@@ -656,6 +656,7 @@ fn retail_no_extra_flash_without_a_muzzle_animation() {
             frame: 1,
             sequence: j as u32,
             kind: CueKind::WeaponFired {
+                port: None,
                 source: Handle(handle),
                 source_template: id,
                 ability: host.symbols().ability(skill).unwrap().0,

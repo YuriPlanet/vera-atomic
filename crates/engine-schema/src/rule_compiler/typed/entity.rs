@@ -118,6 +118,8 @@ pub struct EntityDef {
     /// A detector's area, whose radius and shape govern exposure.
     pub visibility_detector_area: Option<SearchAreaId>,
     pub container_capacity: Option<u16>,
+    /// Allow passengers to use the host pose with this additional range in cells.
+    pub fire_from_host: Option<FirePorts>,
     pub cargo_size: u16,
     pub container_size_limit: Option<u16>,
     pub exit_surfaces: Option<SurfaceMask>,
@@ -347,4 +349,10 @@ impl QueueManagerDef {
                 && s.period > 0
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FirePorts {
+    pub range_bonus: u8,
+    pub alternate: bool,
 }

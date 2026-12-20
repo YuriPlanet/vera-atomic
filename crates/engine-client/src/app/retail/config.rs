@@ -11,6 +11,8 @@ pub(super) const ART_ARCHIVES: &[&str] = &[
     "conqmd.mix",
     "conquermd.mix",
     "conquer.mix",
+    "isogenmd.mix",
+    "isogen.mix",
     "genermd.mix",
     "generic.mix",
 ];

@@ -105,6 +105,7 @@ impl Sim {
                 generation: self.entities.generations[slot],
             };
             if !self.service_weapon_ready(shooter)
+                || (!self.is_spatial(shooter) && !self.port_ready(shooter))
                 || self.weapons.interrupted.get(shooter.slot) == Some(&shooter.generation)
             {
                 continue;
@@ -116,7 +117,7 @@ impl Sim {
                 });
                 break;
             }
-            let forced = self.entities.force_attack.get(shooter.slot).copied();
+            let forced = self.weapon_order(shooter);
             if let Some(crew) =
                 crew.filter(|_| forced.is_none() && output.remaining >= 2 * PER_SHOOTER)
             {
@@ -133,12 +134,13 @@ impl Sim {
                         generation: self.entities.generations[slot],
                     };
                     if !self.service_weapon_ready(next)
+                        || (!self.is_spatial(next) && !self.port_ready(next))
                         || self.weapons.interrupted.get(next.slot) == Some(&next.generation)
                     {
                         slots.next();
                         continue;
                     }
-                    if self.entities.force_attack.get(next.slot).is_some() {
+                    if self.weapon_order(next).is_some() {
                         break;
                     }
                     slots.next();

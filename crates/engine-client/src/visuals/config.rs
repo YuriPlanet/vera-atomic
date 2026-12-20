@@ -359,6 +359,7 @@ pub struct VisualDef {
     pub(crate) fallback_flash: bool,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
     pub fire_pivot: i32,
+    pub(crate) fire_ports: Vec<[i32; 2]>,
     pub(crate) fire_flh: BTreeMap<u32, beam::FireMount>,
     pub fire_beam: BTreeSet<u32>,
     pub(crate) assist_fire: BTreeSet<u32>,

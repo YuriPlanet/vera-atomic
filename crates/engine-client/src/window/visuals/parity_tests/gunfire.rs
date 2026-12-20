@@ -26,6 +26,7 @@ fn retail_directional_flashes_and_translucency() {
                 frame: 1,
                 sequence: seq,
                 kind: CueKind::WeaponFired {
+                    port: None,
                     source: Handle(100 + u64::from(seq)),
                     source_template: host.symbols().template(unit).unwrap().0,
                     ability: host.symbols().ability(skill).unwrap().0,

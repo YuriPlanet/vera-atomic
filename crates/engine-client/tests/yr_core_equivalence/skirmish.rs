@@ -14,6 +14,8 @@ mod naval;
 #[path = "networks.rs"]
 mod networks;
 
+#[path = "ports.rs"]
+mod ports;
 #[path = "storage.rs"]
 mod storage;
 const PLAYER: HouseId = HouseId(0);

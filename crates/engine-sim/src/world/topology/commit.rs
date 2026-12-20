@@ -438,6 +438,13 @@ impl Sim {
     }
     pub(crate) fn hash_topology_slot(&self, slot: u32, hash: &mut hash::Fnv) {
         let state = self.topology_state_at(slot);
+        if let Some(index) = self.entities.container_children.get(slot)
+            && index.fire_after != 0
+        {
+            hash.u8(3);
+            hash.u32(u32::from(index.fire_index));
+            hash.u64(index.fire_after);
+        }
         hash.u8(u8::from(state.blueprint));
         match state.parent {
             None => hash.u8(0),

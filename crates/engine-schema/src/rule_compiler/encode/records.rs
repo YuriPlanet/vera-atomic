@@ -65,7 +65,13 @@ impl Encode for EntityDef {
         self.ui_bindings.encode(out);
         self.armor.encode(out);
         self.statuses.encode(out);
-        self.container_capacity.encode(out);
+        self.container_capacity
+            .map(|n| n | (u16::from(self.fire_from_host.is_some()) << 15))
+            .encode(out);
+        if let Some(bonus) = self.fire_from_host {
+            bonus.range_bonus.encode(out);
+            bonus.alternate.encode(out);
+        }
         match self.attachment_offset {
             Some((x, y, z)) => {
                 1u8.encode(out);
