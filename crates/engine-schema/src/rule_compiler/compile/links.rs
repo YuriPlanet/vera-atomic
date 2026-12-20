@@ -4,6 +4,15 @@
 use super::*;
 
 pub(super) fn validate(tables: &TypedTables, ordered: &[&Section], errors: &mut Vec<Diagnostic>) {
+    if let Some(i) = tables.invalid_reserve() {
+        let loc = &ordered
+            .iter()
+            .filter(|s| s.kind == "Counter")
+            .nth(i)
+            .unwrap()
+            .location;
+        errors.push(error(&loc.source,&loc.section,loc.line,"invalid Reserve: require House with zero min, distinct stores, zero-based entity stocks covering capacity and unique inputs with positive prices"));
+    }
     for (motion, section) in tables
         .locomotors
         .iter()
@@ -30,4 +39,17 @@ pub(super) fn validate(tables: &TypedTables, ordered: &[&Section], errors: &mut 
                 "ReuseDelay requires RetainQueue with entity scope, no service and no transfer to unrelated sources"));
         }
     }
+}
+
+pub(super) fn reserve(r: &mut Reader<'_>) -> Option<Reserve> {
+    r.section
+        .fields
+        .keys()
+        .any(|key| key.starts_with("Reserve."))
+        .then(|| Reserve {
+            stores: r.required("Reserve.Stores").unwrap_or_default(),
+            capacity: r.required("Reserve.Capacity").unwrap_or_default(),
+            items: r.required("Reserve.Items").unwrap_or_default(),
+            overflow: r.optional("Reserve.Overflow").unwrap_or_default(),
+        })
 }

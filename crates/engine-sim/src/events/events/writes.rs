@@ -98,6 +98,7 @@ enum Write {
 
 #[derive(Clone, Copy)]
 struct CounterWrite {
+    prior: Option<i64>,
     // Presentation only. Mixed writes cannot be attributed to one source.
     attributable: bool,
     amount: i128,
@@ -364,6 +365,7 @@ impl PendingWrite {
             op: Write::OperationDebit(
                 counter,
                 CounterWrite {
+                    prior: None,
                     attributable: false,
                     amount: -i128::from(amount),
                     set: None,

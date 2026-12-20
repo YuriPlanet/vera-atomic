@@ -362,10 +362,12 @@ impl Sim {
                     .copied()
                     .unwrap_or(def.initial),
             ),
-            (SlotTarget::House(h), Scope::House) => self
-                .houses
-                .get(h.0 as usize)
-                .map(|house| house.counters[self.house_counter_index[id.0 as usize].unwrap()]),
+            (SlotTarget::House(h), Scope::House) => self.houses.get(h.0 as usize).map(|house| {
+                let cash = house.counters[self.house_counter_index[id.0 as usize].unwrap()];
+                def.reserve.as_ref().map_or(cash, |r| {
+                    (i128::from(cash) + self.reserve_value(h, r)).min(i128::from(def.max)) as i64
+                })
+            }),
             (target @ SlotTarget::Ally(_), Scope::Ally)
             | (target @ SlotTarget::Global, Scope::Global) => {
                 Some(self.group(target).map_or(def.initial, |group| {

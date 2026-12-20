@@ -288,6 +288,11 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && limit.is_none_or(|n| n > 0)
                 && counter_ok(from, source)
                 && counter_ok(to, destination)
+                && rules.counters[destination.0 as usize]
+                    .reserve
+                    .as_ref()
+                    .and_then(|r| r.items.iter().find(|i| i.inputs.contains(&source)))
+                    .is_none_or(|i| i64::from(i.price) == factor)
         }
         Effect::TransferTileCounter(id, actor, counter, factor, limit) => {
             context.has_map

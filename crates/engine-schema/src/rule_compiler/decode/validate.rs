@@ -6,6 +6,9 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
+    if t.invalid_reserve().is_some() {
+        return Err("invalid counter reserve");
+    }
     if t.cell_fields.iter().any(|f| !f.valid(&t.events)) {
         return Err("invalid cell field");
     }

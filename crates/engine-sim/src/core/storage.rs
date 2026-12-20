@@ -377,6 +377,25 @@ mod tests {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PagedBitSet(pub(crate) Vec<Option<Box<[u64; 4]>>>);
 impl PagedBitSet {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(page, words)| Some((page, words.as_ref()?)))
+            .flat_map(|(page, words)| {
+                words.iter().enumerate().flat_map(move |(i, &word)| {
+                    let mut bits = word;
+                    std::iter::from_fn(move || {
+                        if bits == 0 {
+                            return None;
+                        }
+                        let bit = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        Some(page * 256 + i * 64 + bit)
+                    })
+                })
+            })
+    }
     pub(crate) fn contains(&self, index: usize) -> bool {
         self.0
             .get(index / 256)

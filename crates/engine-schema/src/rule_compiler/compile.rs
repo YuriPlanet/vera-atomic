@@ -89,6 +89,7 @@ pub fn compile(
                     ));
                 }
                 tables.counters.push(CounterDef {
+                    reserve: links::reserve(&mut r),
                     scope,
                     min,
                     max,

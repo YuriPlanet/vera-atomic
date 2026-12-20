@@ -604,7 +604,7 @@ impl Sim {
         writes.truncate(kept);
         self.reserve_tile_capacity(writes)?;
         if has_transfers {
-            self.prepare_transfers(writes, budget, firepower)?;
+            self.prepare_transfers(writes, budget, firepower, &retired, &owner_changes)?;
         }
         let fog = if self.fog_mode().is_some() {
             let mut origin = None;

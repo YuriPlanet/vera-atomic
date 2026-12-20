@@ -522,6 +522,7 @@ impl Sim {
                     Write::Counter(
                         counter,
                         CounterWrite {
+                            prior: None,
                             attributable: true,
                             amount,
                             set: None,
@@ -539,6 +540,7 @@ impl Sim {
                     Write::Counter(
                         counter,
                         CounterWrite {
+                            prior: None,
                             attributable: false,
                             amount: 0,
                             set: Some(value),
@@ -551,6 +553,7 @@ impl Sim {
                 Write::Counter(
                     counter,
                     CounterWrite {
+                        prior: None,
                         attributable: false,
                         amount: 0,
                         set: Some(self.rules.counters()[counter.0 as usize].initial),

@@ -5,12 +5,52 @@
 
 use super::*;
 
-record!(CounterDef {
-    scope,
-    min,
-    max,
-    initial
+plain_enum!(Overflow { Overflow::Retain => 0, Overflow::Discard => 1 });
+record!(ReserveItem {
+    stock,
+    price,
+    inputs
 });
+record!(Reserve {
+    stores,
+    capacity,
+    items,
+    overflow
+});
+
+// Kind 4 denotes a house account backed by entity stocks.
+impl Encode for CounterDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(r) = &self.reserve {
+            4u8.encode(out);
+            r.encode(out);
+        } else {
+            self.scope.encode(out);
+        }
+        self.min.encode(out);
+        self.max.encode(out);
+        self.initial.encode(out);
+    }
+}
+impl Decode for CounterDef {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let (scope, reserve) = match u8::decode(r)? {
+            0 => (Scope::Entity, None),
+            1 => (Scope::House, None),
+            2 => (Scope::Ally, None),
+            3 => (Scope::Global, None),
+            4 => (Scope::House, Some(Reserve::decode(r)?)),
+            _ => return Err("invalid counter kind"),
+        };
+        Ok(Self {
+            scope,
+            reserve,
+            min: Decode::decode(r)?,
+            max: Decode::decode(r)?,
+            initial: Decode::decode(r)?,
+        })
+    }
+}
 impl Encode for EntityDef {
     fn encode(&self, out: &mut Vec<u8>) {
         self.occupancy.encode(out);

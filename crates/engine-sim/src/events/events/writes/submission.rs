@@ -259,13 +259,15 @@ impl Sim {
                     && let SlotTarget::House(house) = write.target
                     && let SlotTarget::Entity(source) = write.event.subject
                     && let EffectOrigin::Event(rule) = write.rule
-                    && let Some(before) = self.counter_slot(write.target, id)
+                    && let Some(before) = counter
+                        .prior
+                        .or_else(|| self.counter_slot(write.target, id))
                     && let Ok(delta) = i64::try_from(counter.amount - i128::from(before))
                     && delta != 0
                 {
                     self.observe_counter_commit(source, house, id, rule, delta);
                 }
-                self.set_counter(write.target, id, counter.amount as i64);
+                self.commit_counter(write.target, id, counter.amount as i64, counter.prior);
                 queue.push(Event {
                     sequence_parent: event.sequence_parent,
                     caster_house: event.caster_house,

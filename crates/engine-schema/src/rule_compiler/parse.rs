@@ -302,6 +302,23 @@ impl Parse for (ArmorId, i64) {
     }
 }
 macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => { impl Parse for $t { fn parse(s: &str, _: &mut Index) -> Result<Self, String> { match s.trim() { $($s => Ok(Self::$v),)* _ => Err(format!("invalid {} value {s}", stringify!($t))) } } } }; }
+enumeration!(Overflow { "Retain" => Retain, "Discard" => Discard });
+impl Parse for ReserveItem {
+    fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
+        let (name, args) = call(s)?;
+        let ("Stock", [stock, price, inputs @ ..]) = (name, args.as_slice()) else {
+            return Err("expected Stock(counter,price,input,...)".into());
+        };
+        Ok(Self {
+            stock: CounterId::parse(stock, i)?,
+            price: u32::parse(price, i)?,
+            inputs: inputs
+                .iter()
+                .map(|s| CounterId::parse(s, i))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
 enumeration!(CornerArc { "None" => None, "CellArc" => CellArc });
 enumeration!(SubCellSlots { "1" => One, "3" => Three, "5" => Five });

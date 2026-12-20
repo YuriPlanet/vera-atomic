@@ -12,6 +12,8 @@ use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod entity;
+mod reserve;
+pub use reserve::*;
 mod policy;
 pub use policy::{
     Ascent, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, LaunchPolicy, ProductPlacement,

@@ -20,6 +20,7 @@ impl Sim {
             op: Write::Counter(
                 counter,
                 CounterWrite {
+                    prior: None,
                     attributable: false,
                     amount,
                     set: None,

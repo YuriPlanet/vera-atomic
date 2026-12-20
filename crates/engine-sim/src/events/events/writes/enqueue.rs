@@ -135,6 +135,7 @@ impl Sim {
                     op: Write::Counter(
                         cost.counter,
                         CounterWrite {
+                            prior: None,
                             attributable: false,
                             amount: -i128::from(cost.amount),
                             set: None,

@@ -13,6 +13,7 @@ pub(crate) mod operations;
 pub(crate) mod passability;
 #[cfg(test)]
 pub(crate) mod pose_tests;
+mod reserve;
 pub(crate) mod runtime_support;
 pub(crate) mod scene;
 pub(crate) mod scopes;

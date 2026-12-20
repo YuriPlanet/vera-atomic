@@ -33,6 +33,8 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
+        retired: &[SlotHandle],
+        owner_changes: &[Event],
     ) -> BucketResult {
         let mut candidates: Vec<(CounterKey, PendingWrite)> = Vec::new();
         let mut transfers = Vec::new();
@@ -64,6 +66,32 @@ impl Sim {
             }
             _ => true,
         });
+        // Add each potential stock cell once. Deposits share the same shadow
+        // balances, work cap and rollback boundary as every other transfer.
+        let mut accounts = Vec::new();
+        for write in &transfers {
+            if let Write::Transfer(input, SlotTarget::House(h), id, _, _) = write.op
+                && let Some(r) = self.rules.counters()[id.0 as usize].reserve.as_ref()
+                && r.items.iter().any(|item| item.inputs.contains(&input))
+                && let Err(at) = accounts.binary_search_by_key(&(h, id), |&(key, _)| key)
+            {
+                let stores: Vec<_> = self.reserve_stores(h, r).collect();
+                for &store in &stores {
+                    budget.spend_topology(r.items.len(), write.rule)?;
+                    if retired.binary_search(&store).is_ok()
+                        || owner_changes
+                            .iter()
+                            .any(|e| e.subject == SlotTarget::Entity(store))
+                    {
+                        return Err((write.rule, DiagnosticKind::InvalidTopology));
+                    }
+                    for item in &r.items {
+                        candidates.push(((SlotTarget::Entity(store), item.stock), *write));
+                    }
+                }
+                accounts.insert(at, ((h, id), stores));
+            }
+        }
         candidates.sort_unstable_by_key(|(key, write)| (*key, preferred_event(write.event)));
         candidates.dedup_by_key(|(key, _)| *key);
         let mut ledger: Vec<_> = candidates
@@ -167,15 +195,57 @@ impl Sim {
             }
             let free = i128::from(self.rules.counters()[destination.0 as usize].max)
                 - i128::from(ledger[to].value);
-            let amount = available
-                .min(free / factor)
-                .min(shared)
-                .min(limit.map_or(i128::MAX, i128::from));
+            let offered = available.min(limit.map_or(i128::MAX, i128::from));
+            let mut amount = offered.min(free / factor).min(shared);
+            let mut loss = 0;
+            if let (Debit::Counter(i), SlotTarget::House(house)) = (&from, target)
+                && let Some(r) = self.rules.counters()[destination.0 as usize]
+                    .reserve
+                    .as_ref()
+                && let Some(item) = r
+                    .items
+                    .iter()
+                    .find(|item| item.inputs.contains(&ledger[*i].key.1))
+            {
+                let at = accounts
+                    .binary_search_by_key(&(house, destination), |&(key, _)| key)
+                    .expect("planned stores");
+                let stores = &accounts[at].1;
+                if stores.is_empty() {
+                    continue;
+                }
+                let mut space = 0;
+                let mut remaining = amount;
+                for &store in stores {
+                    budget.spend_topology(r.items.len(), write.rule)?;
+                    let target = SlotTarget::Entity(store);
+                    let used: i128 = r
+                        .items
+                        .iter()
+                        .map(|item| i128::from(ledger[index(&ledger, (target, item.stock))].value))
+                        .sum();
+                    let available = (i128::from(r.capacity) - used).max(0);
+                    space += available;
+                    let units = remaining.min(available);
+                    let stock = index(&ledger, (target, item.stock));
+                    ledger[stock].attributable = false;
+                    ledger[stock].value += units as i64;
+                    remaining -= units;
+                    if space >= offered {
+                        break;
+                    }
+                }
+                amount -= remaining;
+                // Never discard because of a monetary ceiling or a transfer limit.
+                if r.overflow == engine_schema::Overflow::Discard {
+                    loss = (offered - space).max(0);
+                }
+            }
             let debit = match from {
                 Debit::Counter(i) => &mut ledger[i].value,
                 Debit::Tile(i) => &mut tile_ledger[i].value,
             };
-            *debit = (i128::from(*debit) - amount) as i64;
+            *debit = (i128::from(*debit) - amount - loss) as i64;
             ledger[to].value = (i128::from(ledger[to].value) + amount * factor) as i64;
         }
         // Transfers use the shared pre-state; additions cannot be harvested
@@ -230,6 +300,7 @@ impl Sim {
                 op: Write::Counter(
                     entry.key.1,
                     CounterWrite {
+                        prior: Some(entry.before),
                         attributable: entry.attributable,
                         amount: i128::from(entry.value),
                         set: None,

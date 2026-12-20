@@ -14,11 +14,12 @@ pub use rule_compiler::{
     AreaSort, ArmorDef, Ascent, Assistance, BlockedGoal, CastStepDef, CellFieldDef, CellFieldId,
     ConditionDef, Cooldown, CornerArc, CornerMode, DataLinkDef, DepotSelector, EffectDef,
     ElevationModelDef, EntityDef, EventDef, FilterDef, GroupFormation, Heuristic, LaunchPolicy,
-    LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, PassageDecision, PassageRelation,
-    PassageRule, PassageVisibility, PathSmoothing, PathfindingDef, QueueManagerDef, RouteCycleDef,
-    RouteCycleSource, SearchAreaDef, ServiceDef, StatusDef, SurfaceLinkDef, SurfacePoint,
-    SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
-    UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
+    LocomotorDef, MAX_TRANSFORM_OFFSET, OccupiedSurfacePolicy, Overflow, PassageDecision,
+    PassageRelation, PassageRule, PassageVisibility, PathSmoothing, PathfindingDef,
+    QueueManagerDef, Reserve, ReserveItem, RouteCycleDef, RouteCycleSource, SearchAreaDef,
+    ServiceDef, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef,
+    TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiSlotDef, UnreachableGoal,
+    ValueExprDef, VectorMotionDef, WarheadDef, slope_speed_resolves,
     valid_compiled_locomotor_speed, valid_transform_offset,
 };
 pub use rule_compiler::{
@@ -60,6 +61,7 @@ pub enum Scope {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CounterDef {
+    pub reserve: Option<Reserve>,
     pub scope: Scope,
     pub min: i64,
     pub max: i64,
