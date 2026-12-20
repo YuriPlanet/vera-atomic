@@ -17,6 +17,7 @@ pub enum CellOccupancy {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CellPlacementOrder {
+    NearSubject,
     RowMajor,
     DeterministicRandom,
 }
@@ -24,6 +25,7 @@ pub enum CellPlacementOrder {
 impl Parse for CellPlacementOrder {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         match s.trim() {
+            "NearSubject" => Ok(Self::NearSubject),
             "RowMajor" => Ok(Self::RowMajor),
             "DeterministicRandom" => Ok(Self::DeterministicRandom),
             _ => Err(format!("invalid cell placement order {s}")),

@@ -366,6 +366,8 @@ impl Encode for EffectOp {
                 delta,
             } => variant!(out, 1, actor, counter, delta),
             Self::Ref(x) => variant!(out, 2, x),
+            Self::VisitOwned(a, tag, e) => variant!(out, 79, a, tag, e),
+            Self::ExploreMap(a) => variant!(out, 80, a),
             Self::VisitContents(a, child) => variant!(out, 74, a, child),
             Self::VisitLinks(a, link, child) => variant!(out, 73, a, link, child),
             Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
@@ -471,6 +473,8 @@ impl Encode for ValueOp {
             Self::Floor => variant!(out, 16),
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
+            Self::Draw(max, salt) => variant!(out, 26, max, salt),
+            Self::OwnedCount(tag) => variant!(out, 27, tag),
             Self::HealAmount => variant!(out, 20),
             Self::FieldLevel(a, id) => variant!(out, 23, a, id),
             Self::SiteLevel(a, id) => variant!(out, 24, a, id),
@@ -525,7 +529,7 @@ record!(TileResourceDef {
 });
 
 plain_enum!(CellOccupancy { CellOccupancy::Exclusive => 0, CellOccupancy::NonExclusive => 1 });
-plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1 });
+plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1, CellPlacementOrder::NearSubject => 2 });
 impl Encode for PlacementHouse {
     fn encode(&self, out: &mut Vec<u8>) {
         out.push(match self {

@@ -328,6 +328,10 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && value_ok(value)
                 && warhead.is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
         }
+        Effect::VisitOwned(actor, t, _) => {
+            bound_entity(actor) && (t.0 as usize) < rules.tag_count()
+        }
+        Effect::ExploreMap(actor) => context.has_map && bound_entity(actor),
         Effect::VisitContents(actor, _) => bound_entity(actor),
         Effect::VisitLinks(actor, id, _) => {
             bound_entity(actor) && rules.data_links.get(id.0 as usize).is_some()

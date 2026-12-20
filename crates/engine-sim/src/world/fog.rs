@@ -27,6 +27,7 @@ pub(crate) struct FogOp {
     pub radius: u16,
     pub duration: u32,
     pub reveal: bool,
+    pub full_map: bool,
 }
 
 pub(crate) struct PreparedFog(Vec<FogOp>);
@@ -371,6 +372,13 @@ impl Sim {
             if op.radius > MAX_RADIUS || op.house_mask & !valid_mask != 0 {
                 return Err(());
             }
+            if op.full_map {
+                // Bulk bitmap pass, charged by 64-byte cache line.
+                work = work
+                    .checked_add(fog.explored.len().div_ceil(16))
+                    .ok_or(())?;
+                continue;
+            }
             if op.reveal && op.duration != 0 {
                 self.frame.checked_add(u64::from(op.duration)).ok_or(())?;
                 timers = timers
@@ -411,6 +419,12 @@ impl Sim {
             fog.shroud(op.house_mask, op.center, op.radius);
         }
         for op in prepared.0.iter().filter(|op| op.reveal) {
+            if op.full_map {
+                for bits in &mut fog.explored {
+                    *bits |= op.house_mask;
+                }
+                continue;
+            }
             for house in 0..fog.houses as u32 {
                 if op.house_mask & (1 << house) == 0 {
                     continue;

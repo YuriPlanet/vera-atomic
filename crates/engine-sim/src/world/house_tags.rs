@@ -93,12 +93,16 @@ impl HouseTags {
     }
 
     fn contains(&self, house: HouseId, tag: TagId) -> bool {
+        self.count(house, tag) > 0
+    }
+
+    pub(crate) fn count(&self, house: HouseId, tag: TagId) -> u32 {
         let index = tag.0 as usize;
         self.houses
             .get(house.0 as usize)
             .and_then(|pages| pages.0.get(index / PAGE_SIZE))
             .and_then(Option::as_ref)
-            .is_some_and(|page| page[index % PAGE_SIZE] > 0)
+            .map_or(0, |page| page[index % PAGE_SIZE])
     }
 
     /// Count an effective tag across all houses, including scene entities.

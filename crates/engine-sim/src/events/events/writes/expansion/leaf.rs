@@ -16,6 +16,14 @@ impl Sim {
         let bound_target = binding.target;
         use crate::topology::TopologyOp;
         let fog = match effect {
+            Effect::ExploreMap(actor) => Some((
+                engine_schema::CellSelector::Actor(actor),
+                0,
+                0,
+                None,
+                Some(actor),
+                false,
+            )),
             Effect::RevealArea {
                 center,
                 radius,
@@ -99,6 +107,7 @@ impl Sim {
                         radius,
                         duration,
                         reveal: relation.is_none(),
+                        full_map: matches!(effect, Effect::ExploreMap(_)),
                     }),
                     rule,
                     event,

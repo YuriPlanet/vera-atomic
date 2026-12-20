@@ -340,3 +340,6 @@ fn profile_inputs(names: &[&str]) -> [Compilation; 3] {
     .unwrap();
     compile_directory(&temp.0)
 }
+
+#[path = "supply.rs"]
+mod supply;

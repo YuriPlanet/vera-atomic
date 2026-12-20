@@ -386,6 +386,8 @@ pub enum EffectOp {
     Ref(EffectId),
     VisitLinks(ActorSelector, DataLinkId, EffectId),
     VisitContents(ActorSelector, EffectId),
+    VisitOwned(ActorSelector, TagId, EffectId),
+    ExploreMap(ActorSelector),
     SearchArea(ActorSelector, SearchAreaId, EffectId),
     SearchCells(CellSelector, CellQueryId, EffectId),
     SetCounter(ActorSelector, CounterId, ValueInput),
@@ -456,6 +458,8 @@ pub enum ValueInput {
 /// Flat postfix value expression. Fractional constants are signed Q32.32.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueOp {
+    Draw(u32, u64),
+    OwnedCount(TagId),
     Constant(i64),
     Contributors(ActorSelector),
     FieldLevel(ActorSelector, CellFieldId),

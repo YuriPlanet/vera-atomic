@@ -6,6 +6,25 @@
 use super::*;
 use engine_schema::{CellPlacementDef, CellPlacementOrder};
 
+// Enumerate square perimeters from the innermost ring, without allocating a map scan.
+fn ring(origin: CellCoord, at: usize) -> Option<CellCoord> {
+    let radius = (at + 1).isqrt().div_ceil(2);
+    let edge = radius * 2;
+    let n = at + 1 - (edge - 1).pow(2);
+    let t = (n % edge) as i32;
+    let r = radius as i32;
+    let (dx, dy) = match n / edge {
+        0 => (t - r, -r),
+        1 => (r, t - r),
+        2 => (r - t, r),
+        _ => (-r, r - t),
+    };
+    Some(CellCoord {
+        x: origin.x.checked_add(dx)?,
+        y: origin.y.checked_add(dy)?,
+    })
+}
+
 fn available_births(
     storage: usize,
     registry: usize,
@@ -30,7 +49,7 @@ fn profile_key(profile: &CellPlacementDef) -> impl Ord + use<> {
         profile.max_candidates,
         profile.seed,
         profile.seed_counter,
-        u8::from(profile.order == CellPlacementOrder::DeterministicRandom),
+        profile.order as u8,
     )
 }
 
@@ -149,7 +168,23 @@ impl Sim {
             if births.len() >= available {
                 return Err((w.rule, DiagnosticKind::EntityCapacity));
             }
-            let len = bounds.len();
+            let near = if profile.order == CellPlacementOrder::NearSubject {
+                let SlotTarget::Entity(actor) = w.event.subject else {
+                    return Err((w.rule, DiagnosticKind::InvalidAbilityTarget));
+                };
+                Some(
+                    self.position_slot(actor)
+                        .ok_or((w.rule, DiagnosticKind::InvalidAbilityTarget))?
+                        .cell_floor(),
+                )
+            } else {
+                None
+            };
+            let len = if near.is_some() {
+                profile.max_candidates as usize
+            } else {
+                bounds.len()
+            };
             let indices = crate::cell_iteration::candidates(
                 len,
                 profile.max_candidates as usize,
@@ -171,9 +206,16 @@ impl Sim {
             let mut selected = None;
             for at in indices {
                 budget.spend_topology(1, w.rule)?;
-                let cell = CellCoord {
-                    x: (i64::from(bounds.min().x) + (at % bounds.width()) as i64) as i32,
-                    y: (i64::from(bounds.min().y) + (at / bounds.width()) as i64) as i32,
+                let cell = if let Some(origin) = near {
+                    let Some(cell) = ring(origin, at) else {
+                        continue;
+                    };
+                    cell
+                } else {
+                    CellCoord {
+                        x: (i64::from(bounds.min().x) + (at % bounds.width()) as i64) as i32,
+                        y: (i64::from(bounds.min().y) + (at / bounds.width()) as i64) as i32,
+                    }
                 };
                 if map.is_playable(cell) != Some(true) {
                     continue;
@@ -240,6 +282,18 @@ impl Sim {
 mod tests {
     use super::available_births;
 
+    #[test]
+    fn local_order_covers_each_perimeter_once() {
+        let origin = engine_map::CellCoord { x: 0, y: 0 };
+        let mut seen = Vec::new();
+        for i in 0..288 {
+            let pos = super::ring(origin, i).unwrap();
+            assert_ne!(pos, origin);
+            assert!(!seen.contains(&pos));
+            assert!(pos.x.abs().max(pos.y.abs()) <= 8);
+            seen.push(pos);
+        }
+    }
     #[test]
     fn independent_retiring_slots_remain_reserved_for_transforms() {
         assert_eq!(available_births(1, 2, 1, 0, 0), 0);

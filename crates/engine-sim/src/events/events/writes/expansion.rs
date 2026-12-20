@@ -83,7 +83,8 @@ impl Sim {
         let has_area = writes.leaves.iter().any(|(_, op, _)| {
             matches!(
                 op,
-                Effect::VisitContents(..)
+                Effect::VisitOwned(..)
+                    | Effect::VisitContents(..)
                     | Effect::VisitLinks(..)
                     | Effect::SearchArea(..)
                     | Effect::SearchCells(..)
@@ -124,6 +125,14 @@ impl Sim {
                         event.caster_house,
                         event.source,
                     ),
+                    Effect::VisitOwned(actor, tag, child) => (
+                        4,
+                        actor as u8,
+                        tag.0,
+                        child.0,
+                        event.caster_house,
+                        event.source,
+                    ),
                     Effect::VisitContents(actor, child) => {
                         (3, actor as u8, 0, child.0, event.caster_house, event.source)
                     }
@@ -149,7 +158,8 @@ impl Sim {
                             let selected = self.choose_weighted(event, id, rule, budget)?;
                             stack.push((event, Effect::Ref(selected), depth + 1, rebound));
                         }
-                        Effect::VisitLinks(actor, _, child)
+                        Effect::VisitOwned(actor, _, child)
+                        | Effect::VisitLinks(actor, _, child)
                         | Effect::VisitContents(actor, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
@@ -161,7 +171,22 @@ impl Sim {
                             let Some(center) = self.position_slot(parent) else {
                                 continue;
                             };
-                            let targets = if let Effect::VisitLinks(_, id, _) = effect {
+                            let targets = if let Effect::VisitOwned(_, tag, _) = effect {
+                                let Some(owner) = self.owner_slot(parent) else {
+                                    continue;
+                                };
+                                let mut members = Vec::new();
+                                for id in self.slot_handles() {
+                                    spend_effect_work(&mut budget.effects, 1, rule)?;
+                                    if self.owner_slot(id) == Some(owner)
+                                        && self.has_tag_slot(SlotTarget::Entity(id), tag)
+                                        && self.position_slot(id).is_some()
+                                    {
+                                        members.push(id);
+                                    }
+                                }
+                                members
+                            } else if let Effect::VisitLinks(_, id, _) = effect {
                                 self.spatial_link_targets(parent, id, &mut budget.effects)
                                     .ok_or((rule, DiagnosticKind::EffectWorkLimit))?
                             } else {

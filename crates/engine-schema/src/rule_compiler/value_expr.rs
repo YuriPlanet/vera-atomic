@@ -65,6 +65,8 @@ fn expression(
         ("HeightAboveSupport", [a]) => {
             ValueOp::HeightAboveSupport(ActorSelector::parse(a, index)?.entity_subject()?)
         }
+        ("Draw", [max, salt]) => ValueOp::Draw(u32::parse(max, index)?, u64::parse(salt, index)?),
+        ("OwnedCount", [tag]) => ValueOp::OwnedCount(crate::TagId::parse(tag, index)?),
         ("HealAmount", []) => ValueOp::HealAmount,
         ("Side", [a]) => ValueOp::Side(ActorSelector::parse(a, index)?),
         ("Contributors", [a]) => {

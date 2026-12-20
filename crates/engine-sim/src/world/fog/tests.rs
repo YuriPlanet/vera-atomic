@@ -134,6 +134,7 @@ fn timed_reveal_shroud_and_budget_are_atomic_and_hash_covered() {
         radius: 1,
         duration: 2,
         reveal: true,
+        full_map: false,
     };
     let initial = sim.state_hash();
     let mut budget = 0;
@@ -146,6 +147,7 @@ fn timed_reveal_shroud_and_budget_are_atomic_and_hash_covered() {
     assert_ne!(sim.state_hash(), initial);
     let shroud = FogOp {
         reveal: false,
+        full_map: false,
         duration: 0,
         ..reveal
     };
@@ -167,6 +169,7 @@ fn timed_expiry_budget_rejects_entire_batch_without_mutation() {
         radius: 64,
         duration: 3,
         reveal: true,
+        full_map: false,
     };
     let before = sim.state_hash();
     let mut budget = usize::MAX;
@@ -196,6 +199,7 @@ fn thirty_two_house_large_shroud_is_charged_once_per_cell() {
         radius: 64,
         duration: 0,
         reveal: false,
+        full_map: false,
     };
     let mut budget = 65_536;
     let prepared = sim.fog_prepare(&[op], &mut budget).unwrap();
@@ -245,6 +249,7 @@ fn overlapping_timers_and_shroud_do_not_hide_active_physical_sight() {
         radius: 0,
         duration: 2,
         reveal: true,
+        full_map: false,
     };
     let later = FogOp {
         duration: 4,
@@ -252,6 +257,7 @@ fn overlapping_timers_and_shroud_do_not_hide_active_physical_sight() {
     };
     let shroud = FogOp {
         reveal: false,
+        full_map: false,
         duration: 0,
         ..reveal
     };
@@ -308,6 +314,7 @@ fn enabled_fog_requires_map_disabled_fog_allocates_nothing() {
         radius: 64,
         duration: 1,
         reveal: true,
+        full_map: false,
     };
     let prepared = sim.fog_prepare(&[op], &mut budget).unwrap();
     sim.fog_commit(prepared);

@@ -86,7 +86,11 @@ pub(crate) fn value_supported_in_area(
     let mut count = 0usize;
     for op in &definition.ops {
         let operands = match *op {
-            ValueOp::Integer(_) | ValueOp::Constant(_) | ValueOp::HealAmount => 0,
+            ValueOp::OwnedCount(tag) if (tag.0 as usize) < rules.tag_count() => 0,
+            ValueOp::Integer(_)
+            | ValueOp::Constant(_)
+            | ValueOp::HealAmount
+            | ValueOp::Draw(..) => 0,
             ValueOp::Side(actor)
                 if (entity_actor(actor)
                     || matches!(
@@ -375,6 +379,14 @@ impl Sim {
         let mut len = 0usize;
         for &op in &definition.ops {
             let value = match op {
+                ValueOp::Draw(max, salt) => {
+                    let sample =
+                        crate::rules_eval::conditions::event_entropy(self.frame, event, salt);
+                    integer_bits(((u128::from(sample) * (u128::from(max) + 1)) >> 64) as i64)
+                }
+                ValueOp::OwnedCount(tag) => {
+                    integer_bits(i64::from(self.house_tags.count(event.house(self)?, tag)))
+                }
                 ValueOp::Integer(value) => integer_bits(value),
                 ValueOp::Constant(bits) => i128::from(bits),
                 ValueOp::FieldLevel(actor, id) | ValueOp::SiteLevel(actor, id) => {

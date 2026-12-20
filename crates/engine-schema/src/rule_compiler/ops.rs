@@ -351,6 +351,12 @@ impl Parse for EffectOp {
                     offset,
                 )
             }
+            ("Eff_VisitOwned", [a, t, e]) => Self::VisitOwned(
+                ActorSelector::parse(a, i)?,
+                TagId::parse(t, i)?,
+                EffectId::parse(e, i)?,
+            ),
+            ("Eff_ExploreMap", [a]) => Self::ExploreMap(ActorSelector::parse(a, i)?),
             ("Eff_VisitContents", [actor, child]) => {
                 Self::VisitContents(ActorSelector::parse(actor, i)?, EffectId::parse(child, i)?)
             }

@@ -146,6 +146,31 @@ impl ScenarioSession {
             .switches
             .iter()
             .any(|(key, on)| key == "crates" && *on);
+        if drops
+            && let Some(name) = &pack.bases_counter
+            && config
+                .switches
+                .iter()
+                .any(|(name, enabled)| name == "bases" && !enabled)
+        {
+            let counter = pack
+                .compiled
+                .symbols
+                .counter(name)
+                .ok_or_else(|| io::Error::other("unknown BasesCounter"))?;
+            let def = &pack.compiled.rules.counters()[counter.0 as usize];
+            if def.scope != engine_schema::Scope::Global || def.initial != 1 || def.min > 0 {
+                return Err(io::Error::other(
+                    "BasesCounter must be Global with initial one and accept zero",
+                )
+                .into());
+            }
+            setup.push(Command::AddCounter {
+                target: ScopeTarget::Global,
+                counter,
+                delta: -1,
+            });
+        }
         if drops && let Some(name) = &pack.seed_counter {
             let counter = pack
                 .compiled

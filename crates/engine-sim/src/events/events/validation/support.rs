@@ -124,7 +124,8 @@ pub(super) fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
                 }
             }
             Work::Effect(
-                Effect::VisitContents(_, id)
+                Effect::VisitOwned(_, _, id)
+                | Effect::VisitContents(_, id)
                 | Effect::VisitLinks(_, _, id)
                 | Effect::SearchArea(_, _, id)
                 | Effect::SearchCells(_, _, id)

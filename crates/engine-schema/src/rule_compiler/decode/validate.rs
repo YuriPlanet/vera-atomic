@@ -300,7 +300,8 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for query in &t.cell_queries {
-        if !query.valid_site()
+        if query.order == crate::CellPlacementOrder::NearSubject
+            || !query.valid_site()
             || query
                 .site
                 .is_some_and(|site| site.template.0 as usize >= t.entities.len())

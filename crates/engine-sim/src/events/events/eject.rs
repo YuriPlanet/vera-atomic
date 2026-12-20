@@ -43,6 +43,8 @@ fn ordinary(effect: Effect) -> Effect {
             counter,
             delta,
         },
+        Effect::VisitOwned(a, t, e) => Effect::VisitOwned(actor(a), t, e),
+        Effect::ExploreMap(a) => Effect::ExploreMap(actor(a)),
         Effect::VisitContents(a, effect) => Effect::VisitContents(actor(a), effect),
         Effect::VisitLinks(a, id, effect) => Effect::VisitLinks(actor(a), id, effect),
         Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),

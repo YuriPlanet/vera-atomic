@@ -34,7 +34,7 @@ enum Field {
     Damage(Option<WarheadId>, bool),
     Heal,
     TileEffect(TileEffectId, CellCoord),
-    Fog(bool, u32, CellCoord, u16, u32),
+    Fog(bool, bool, u32, CellCoord, u16, u32),
     PreventDeath,
     SetDamage,
     Destroy,
@@ -140,9 +140,14 @@ impl Write {
             Self::Damage(id, damage) => Field::Damage(id, damage < 0),
             Self::Heal(_) => Field::Heal,
             Self::TileEffect(id, cell) => Field::TileEffect(id, cell),
-            Self::Fog(op) => {
-                Field::Fog(op.reveal, op.house_mask, op.center, op.radius, op.duration)
-            }
+            Self::Fog(op) => Field::Fog(
+                op.full_map,
+                op.reveal,
+                op.house_mask,
+                op.center,
+                op.radius,
+                op.duration,
+            ),
             Self::PreventDeath => Field::PreventDeath,
             Self::SetDamage(_) => Field::SetDamage,
             Self::Destroy => Field::Destroy,

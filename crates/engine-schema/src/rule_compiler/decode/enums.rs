@@ -195,6 +195,12 @@ impl Decode for EffectOp {
                 delta: Decode::decode(r)?,
             }),
             2 => Ok(Self::Ref(Decode::decode(r)?)),
+            79 => Ok(Self::VisitOwned(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            80 => Ok(Self::ExploreMap(Decode::decode(r)?)),
             74 => Ok(Self::VisitContents(Decode::decode(r)?, Decode::decode(r)?)),
             73 => Ok(Self::VisitLinks(
                 Decode::decode(r)?,
@@ -377,6 +383,8 @@ impl Decode for ValueOp {
             16 => Ok(Self::Floor),
             17 => Ok(Self::IfGte),
             18 => Ok(Self::Integer(Decode::decode(r)?)),
+            26 => Ok(Self::Draw(Decode::decode(r)?, Decode::decode(r)?)),
+            27 => Ok(Self::OwnedCount(Decode::decode(r)?)),
             20 => Ok(Self::HealAmount),
             21 => Ok(Self::Side(Decode::decode(r)?)),
             23 => Ok(Self::FieldLevel(

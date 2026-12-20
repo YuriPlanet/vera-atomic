@@ -53,7 +53,7 @@ impl Event {
         }
     }
 
-    fn house(self, sim: &Sim) -> Option<HouseId> {
+    pub(crate) fn house(self, sim: &Sim) -> Option<HouseId> {
         match self.subject {
             SlotTarget::Entity(entity) => sim.owner_slot(entity),
             SlotTarget::House(house) => Some(house),
