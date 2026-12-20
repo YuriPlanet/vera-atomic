@@ -167,6 +167,12 @@ impl Sim {
         let Some((host, ports)) = self.fire_port(shooter) else {
             return false;
         };
+        if ports
+            .blocked_by
+            .is_some_and(|status| self.active_status(host, status))
+        {
+            return false;
+        }
         if !ports.alternate {
             return true;
         }

@@ -200,3 +200,8 @@ fn a_retracted_span_cannot_intercept_a_shell() {
         assert_eq!(hits[0], if closed { 15 } else { 18 });
     }
 }
+
+#[test]
+fn extended_assembly_matches_on_every_frame_with_optional_capture() {
+    exercise(profile_inputs(&["storage", "drivers", "fence", "ifv"]));
+}

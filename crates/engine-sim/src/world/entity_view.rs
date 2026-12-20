@@ -124,6 +124,20 @@ impl Sim {
         ))
     }
 
+    /// Presentation handoff for an explicitly visible seat. The last world
+    /// position stays in the spatial store while the occupant is off-map.
+    pub fn seat_origin(&self, id: EntityId, index: usize) -> Option<SpatialPose> {
+        let host = self.registry.get(id)?;
+        let child = *self.container_children(host).get(index)?;
+        Some(self.stored_spatial_pose(child.slot as usize))
+    }
+
+    /// Match a seat to a reappearing world object by generation, never template.
+    pub fn seat_handle(&self, id: EntityId, index: usize) -> Option<EntityId> {
+        let host = self.registry.get(id)?;
+        self.registry.id(*self.container_children(host).get(index)?)
+    }
+
     /// Owner-authorized capacity projection. Keep one entry per occupied Pip.
     pub fn container_slots(&self, id: EntityId) -> impl Iterator<Item = TemplateId> + '_ {
         let host = self

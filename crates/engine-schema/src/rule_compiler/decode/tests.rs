@@ -59,7 +59,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<super::super::GroundContactPolicy>(3, |_, _| {});
-    check_variants::<EffectOp>(54, |v, bytes| {
+    check_variants::<EffectOp>(59, |v, bytes| {
         if [22, 23, 24, 26, 66, 76].contains(&v) {
             bytes[6] = 1;
         }
@@ -71,7 +71,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<ValueInput>(3, |_, _| {});
-    check_variants::<ValueOp>(26, |_, _| {});
+    check_variants::<ValueOp>(28, |_, _| {});
     check_variants::<SourceOp>(1, |_, _| {});
     check_variants::<CellResourceFilter>(5, |_, _| {});
 }

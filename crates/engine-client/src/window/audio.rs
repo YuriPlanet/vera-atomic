@@ -526,7 +526,7 @@ mod tests {
                 templates += 1;
             }
         }
-        assert_eq!(templates, 41);
+        assert_eq!(templates, 43);
         assert_eq!(unique.len(), 39);
     }
 

@@ -706,7 +706,7 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.last().unwrap()
     );
     // The current entity, operation and queue encodings contribute to this replay digest.
-    assert_eq!(digest, 0xb3cb_a35b_1fbf_c8b7);
+    assert_eq!(digest, 0x1336_0a71_d665_724a);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

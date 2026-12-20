@@ -141,6 +141,13 @@ impl FrameLayout {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct VisibleSeat {
+    pub entry_status: Option<engine_schema::StatusId>,
+    pub exit_ticks: u16,
+    pub offset: [i32; 4],
+    pub facing: Option<u16>,
+}
 impl VisualDef {
     #[cfg(feature = "window")]
     pub(crate) fn is_fog_memory_building(&self) -> bool {
@@ -359,7 +366,7 @@ pub struct VisualDef {
     pub(crate) fallback_flash: bool,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
     pub fire_pivot: i32,
-    pub(crate) seat: Option<[i32; 4]>,
+    pub(crate) seat: Option<VisibleSeat>,
     pub(crate) fire_ports: Vec<[i32; 2]>,
     pub(crate) fire_flh: BTreeMap<u32, beam::FireMount>,
     pub fire_beam: BTreeSet<u32>,

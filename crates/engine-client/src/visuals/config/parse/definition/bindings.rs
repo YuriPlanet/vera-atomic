@@ -255,12 +255,14 @@ pub(super) fn ports(
 }
 
 pub(super) fn seat(
+    rules: &Rules,
+    symbols: &Symbols,
     fields: &mut Fields,
     source: &str,
     section: &str,
     template: &engine_schema::EntityDef,
     is_layer: bool,
-) -> Result<Option<[i32; 4]>, IniError> {
+) -> Result<Option<crate::visuals::config::VisibleSeat>, IniError> {
     fields
         .remove("VisibleSeat")
         .map(|(line, value)| {
@@ -277,7 +279,54 @@ pub(super) fn seat(
                     "VisibleSeat needs one seat, local XYZ leptons and depth bias",
                 ));
             }
-            Ok(offset)
+            let facing = fields
+                .remove("VisibleSeat.Facing")
+                .map(|(at, raw)| {
+                    raw.parse::<u16>().map_err(|_| {
+                        error(source, section, at, "VisibleSeat.Facing must be 0..65535")
+                    })
+                })
+                .transpose()?;
+            let entry_status = fields
+                .remove("VisibleSeat.EntryStatus")
+                .map(|(at, raw)| {
+                    symbols
+                        .iter()
+                        .find(|item| item.kind == RuleKind::Status && item.name == raw)
+                        .map(|item| engine_schema::StatusId(item.id))
+                        .filter(|id| rules.statuses[id.0 as usize].duration.is_some())
+                        .ok_or_else(|| {
+                            error(
+                                source,
+                                section,
+                                at,
+                                "VisibleSeat.EntryStatus requires a finite status",
+                            )
+                        })
+                })
+                .transpose()?;
+            let exit_ticks = fields
+                .remove("VisibleSeat.ExitTicks")
+                .map(|(at, raw)| {
+                    raw.parse::<std::num::NonZeroU16>()
+                        .map(|n| n.get())
+                        .map_err(|_| {
+                            error(
+                                source,
+                                section,
+                                at,
+                                "VisibleSeat.ExitTicks must be 1..65535",
+                            )
+                        })
+                })
+                .transpose()?
+                .unwrap_or(0);
+            Ok(crate::visuals::config::VisibleSeat {
+                offset,
+                facing,
+                entry_status,
+                exit_ticks,
+            })
         })
         .transpose()
 }

@@ -275,17 +275,46 @@ fn retail_storage_profile_light_tiers() {
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let rules = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let profile = RuleSources::read(&pack.join("rules/profiles/storage.ini")).unwrap();
+    let drivers = RuleSources::read(&pack.join("rules/profiles/drivers.ini")).unwrap();
     let fence = RuleSources::read(&pack.join("rules/profiles/fence.ini")).unwrap();
     let crew = RuleSources::read(&pack.join("rules/profiles/ifv.ini")).unwrap();
     let compiled = compile_layers(
         &rules
             .layers()
             .chain(profile.layers())
+            .chain(drivers.layers())
             .chain(fence.layers())
             .chain(crew.layers())
             .collect::<Vec<_>>(),
     )
     .unwrap();
+    let bundle = |name: &str| crate::ini::read_bundle(&pack.join(name), 1024 * 1024).unwrap();
+    let sidebar = bundle("sidebar.ini")
+        + "\n"
+        + &bundle("sidebar/profiles/drivers.ini")
+        + "\n"
+        + &bundle("sidebar/profiles/fence.ini");
+    crate::sidebar::SidebarConfig::compile(
+        "sidebar.ini",
+        &sidebar,
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let audio = bundle("audio.ini") + "\n" + &bundle("audio/profiles/ifv.ini");
+    let audio =
+        crate::presentation::audio::AudioConfig::compile("audio.ini", &audio, &compiled.symbols)
+            .unwrap();
+    let sounds = crate::app::retail::open_audio_sources(std::path::Path::new(&root)).unwrap();
+    let player = crate::session::audio_output::AudioPlayer::new(&pack, &sounds, &audio);
+    assert_eq!(
+        player.decoded_count(),
+        audio
+            .sounds
+            .iter()
+            .map(|sound| sound.variants.len())
+            .sum::<usize>()
+    );
     let text = VisualConfig::read(pack.join("visuals.ini")).unwrap()
         + "\n"
         + &VisualConfig::read(pack.join("visuals/profiles/storage.ini")).unwrap()

@@ -51,39 +51,89 @@ pub(super) fn occupied_seat(
     session: &crate::session::SessionHost,
     config: &VisualConfig,
     assets: &mut VisualAssets,
+    instances: &mut Vec<SpriteInstance>,
     parent: &Entity,
-    body: &SpriteInstance,
-    offset: [i32; 4],
+    seat: crate::visuals::VisibleSeat,
     now: u64,
-) -> Result<Option<SpriteInstance>, VisualError> {
-    let Some(id) = engine_sim::EntityId::from_wire(parent.handle.0) else {
-        return Ok(None);
-    };
-    let Some((template, facing, turret_facing)) = session.sim().seat_pose(id, 0) else {
-        return Ok(None);
+) -> Result<(), VisualError> {
+    let sim = session.sim();
+    let Some((template, facing, turret_facing)) =
+        engine_sim::EntityId::from_wire(parent.handle.0).and_then(|host| sim.seat_pose(host, 0))
+    else {
+        return Ok(());
     };
     if !assets.has_template(template.0) {
-        return Ok(None);
+        return Ok(());
+    };
+    let mut yaw = seat.facing.unwrap_or(facing);
+    let body = instances.last().expect("host body").clone();
+    let mut position = std::array::from_fn(|i| body.position[i] + seat.offset[i] as f32 / 256.);
+    // Never reconstruct an unseen approach cell for an opposing observer.
+    if assets.observer.is_none_or(|viewer| viewer == parent.house)
+        && let Some(id) = engine_sim::EntityId::from_wire(parent.handle.0)
+        && let Some(status) = seat.entry_status
+        && let Some((left, duration)) = sim.observe_status_remaining(id, status)
+        && let Some(pose) = sim.seat_origin(id, 0)
+    {
+        let origin = [
+            pose.position.x.to_bits(),
+            pose.position.y.to_bits(),
+            pose.z.to_bits(),
+        ];
+        let goal = position.map(|value| (f64::from(value) * Q32) as i64);
+        let (progress, angle) = transfer_phase(
+            origin,
+            goal,
+            facing,
+            yaw,
+            duration.saturating_sub(left) as f32 / duration.max(1) as f32,
+        );
+        yaw = angle;
+        for (axis, start) in position.iter_mut().zip(origin) {
+            let base = (start as f64 / Q32) as f32;
+            *axis = base + (*axis - base) * progress;
+        }
     }
     let subject = Entity {
         template_id: template.0,
-        facing,
+        facing: yaw,
         turret_facing,
+        health: None,
         ..*parent
     };
-    let resolved = assets.resolve_frame(
-        config,
-        &subject,
-        VisualPose::Idle {
-            elapsed_frames: now,
-        },
-    )?;
-    Ok(Some(SpriteInstance {
-        position: std::array::from_fn(|i| body.position[i] + offset[i] as f32 / 256.),
-        depth_offset: body.depth_offset + offset[3] as f32,
-        primary: false,
-        frame: resolved.frame,
-        opacity: resolved.opacity,
-        ..body.clone()
-    }))
+    let layers = config.layers(template.0);
+    let mut append = |resolved: crate::visuals::ResolvedVisual| {
+        instances.push(SpriteInstance {
+            position,
+            depth_offset: body.depth_offset + seat.offset[3] as f32,
+            primary: false,
+            frame: resolved.frame,
+            opacity: resolved.opacity,
+            ..body.clone()
+        })
+    };
+    for behind in [true, false] {
+        if !behind {
+            append(assets.resolve_frame(
+                config,
+                &subject,
+                VisualPose::Idle {
+                    elapsed_frames: now,
+                },
+            )?);
+        }
+        for (index, layer) in layers.iter().enumerate() {
+            if layer.behind != behind || !assets.has_layer(template.0, index) {
+                continue;
+            }
+            // A seat only exposes public geometry. Do not evaluate predicates
+            // against the host, or recover the guest's private handle.
+            if layer.state != Default::default() {
+                continue;
+            }
+            let pose = layer.pose(now, None);
+            append(assets.resolve_layer(config, &subject, index, pose)?);
+        }
+    }
+    Ok(())
 }

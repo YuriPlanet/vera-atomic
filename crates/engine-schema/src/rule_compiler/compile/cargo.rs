@@ -40,6 +40,13 @@ pub(super) fn parse(
             "alternating fire requires Container.FireFromHost",
         );
     }
+    let blocked_by = r.optional("Container.FireBlockedBy");
+    if blocked_by.is_some() && !open {
+        r.report(
+            &s.fields["Container.FireBlockedBy"],
+            "requires Container.FireFromHost",
+        );
+    }
     let bonus = r.optional::<u8>("Container.RangeBonus");
     if open && container_capacity.is_none() {
         r.report(
@@ -60,6 +67,7 @@ pub(super) fn parse(
         open.then_some(super::FirePorts {
             range_bonus: bonus.unwrap_or(0),
             alternate,
+            blocked_by,
         }),
     )
 }

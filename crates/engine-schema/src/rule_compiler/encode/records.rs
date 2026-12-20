@@ -74,6 +74,7 @@ impl Encode for EntityDef {
         if let Some(bonus) = self.fire_from_host {
             bonus.range_bonus.encode(out);
             bonus.alternate.encode(out);
+            bonus.blocked_by.encode(out);
         }
         match self.attachment_offset {
             Some((x, y, z)) => {

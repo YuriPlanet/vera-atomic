@@ -139,6 +139,11 @@ fn red_health_forces_evacuation_and_blocks_reoccupation() {
 #[test]
 fn armored_port_counts_vehicles_and_keeps_their_real_weapons() {
     for input in inputs() {
+        let blocked = input.rules.templates()[input.symbols.template("NATBNK").unwrap().0 as usize]
+            .fire_from_host
+            .unwrap()
+            .blocked_by
+            .unwrap();
         let (mut sim, s) = match_with(input, 9, 5000, &[]);
         sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
         let pcv = unit(&sim, &s, "PCV");
@@ -166,11 +171,21 @@ fn armored_port_counts_vehicles_and_keeps_their_real_weapons() {
         sim.set_presentation_enabled(true);
         sim.step(&[spawn(&s, HouseId(1), "AMCV", 21, 11)]).unwrap();
         let mut fired = false;
+        let (left, total) = sim.observe_status_remaining(host, blocked).unwrap();
+        assert_eq!(total, 44);
+        assert!(left > 20);
+        assert!(sim.seat_origin(host, 0).is_some());
+        let id = sim.seat_handle(host, 0).unwrap();
         for _ in 0..90 {
+            if sim.observe_status_remaining(host, blocked).is_some() {
+                assert!(!sim.presentation_events().iter().any(|cue|matches!(cue,engine_sim::PresentationEvent::WeaponFired{source,..} if *source==host)));
+            }
             fired|=sim.presentation_events().iter().any(|cue|matches!(cue,engine_sim::PresentationEvent::WeaponFired{source,ability,..} if *source==host && Some(*ability)==s.ability("HTNKPrimary")));
             sim.step(&[]).unwrap();
         }
         assert!(fired, "{:?}", sim.weapon_diagnostics());
+        assert!(sim.observe_status_remaining(host, blocked).is_none());
+        assert_eq!(sim.seat_handle(host, 0), Some(id));
         request(&mut sim, &s, host, "ExitCarrier");
         tick(&mut sim, 4);
         assert!(sim.seat_pose(host, 0).is_none());

@@ -98,6 +98,7 @@ impl Decode for EntityDef {
                 Ok(crate::FirePorts {
                     range_bonus: u8::decode(r)?,
                     alternate: bool::decode(r)?,
+                    blocked_by: Decode::decode(r)?,
                 })
             })
             .transpose()?;

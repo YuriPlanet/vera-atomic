@@ -362,6 +362,8 @@ pub(super) fn compile(
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
     let seat = bindings::seat(
+        rules,
+        symbols,
         fields,
         source,
         section,

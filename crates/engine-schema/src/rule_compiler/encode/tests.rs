@@ -342,6 +342,7 @@ fn topology_operations_have_explicit_encodings() {
         fire_from_host: Some(crate::FirePorts {
             range_bonus: 2,
             alternate: true,
+            blocked_by: None,
         }),
         cargo_size: 3,
         container_size_limit: Some(6),
@@ -355,7 +356,7 @@ fn topology_operations_have_explicit_encodings() {
     }
     .encode(&mut bytes);
     let mut expected = vec![0; 29]; // Includes occupancy and the absent route cycle.
-    expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
+    expected.extend_from_slice(&[1, 0, 0xc1, 2, 1, 0, 1]); // capacity 256, ports, count, range, rotation, offset
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&3i64.to_le_bytes());

@@ -363,6 +363,7 @@ impl QueueManagerDef {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FirePorts {
+    pub blocked_by: Option<crate::StatusId>,
     pub range_bonus: u8,
     pub alternate: bool,
 }

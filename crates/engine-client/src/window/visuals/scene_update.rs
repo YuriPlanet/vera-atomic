@@ -585,18 +585,16 @@ impl SceneVisuals {
                     depth_offset,
                     ignore_fog,
                 });
-                if let (Some(offset), Some(host)) = (def.seat, host)
-                    && let Some(guest) = observation::occupied_seat(
+                if let (Some(seat), Some(host)) = (def.seat, host) {
+                    observation::occupied_seat(
                         host,
                         config,
                         &mut assets,
+                        &mut self.sprites.instances,
                         entity,
-                        self.sprites.instances.last().expect("body"),
-                        offset,
+                        seat,
                         now,
-                    )?
-                {
-                    self.sprites.instances.push(guest);
+                    )?;
                 }
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)

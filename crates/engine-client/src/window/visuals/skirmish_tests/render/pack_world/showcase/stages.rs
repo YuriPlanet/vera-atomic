@@ -58,6 +58,7 @@ fn record(w: &mut World, group: &str, tick: usize) {
     let check_warheads = group == "m10-pair" && matches!(tick, 17 | 68);
     if check_warheads
         || std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some()
+        || (group == "m102-seat" && matches!(tick, 6 | 15 | 18 | 21 | 34 | 70..=76 | 82 | 85 | 92))
         || tick.is_multiple_of(90)
         || (group == "m10-fv" && tick % 32 == 18)
     {
@@ -307,4 +308,138 @@ fn retail_staged_land_interception_after_launcher_loss() {
     assert!(w.host.sim().health(host).is_none());
     assert!(intercepted.expect("air defense hit") > released.expect("released") + 2);
     eprintln!("release={released:?} intercepted={intercepted:?}");
+}
+
+#[test]
+#[ignore = "requires retail skirmish assets and a GPU adapter"]
+fn retail_staged_emplacement_and_passenger_fire() {
+    fn changed_pixels(a: &[u8], b: &[u8]) -> usize {
+        assert_eq!(a.len(), b.len());
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0.iter())
+            .filter(|(a, b)| a != b)
+            .count()
+    }
+    for (name, rider, group) in [
+        ("NATBNK", "HTNK", "m102-seat"),
+        ("NABNKR", "GI", "m102-ports"),
+        ("BFRT", "E2", "m102-carrier"),
+    ] {
+        let mut w = World::alamo();
+        w.host.enable_presentation();
+        let host = if name == "BFRT" {
+            beams::spawn(&mut w, name, PLAYER, [5, 4])
+        } else {
+            beams::place(&mut w, name, [5, 4])
+        };
+        for _ in 0..65 {
+            w.host.step(&[]).unwrap();
+        }
+        let passenger = beams::spawn(&mut w, rider, PLAYER, [5, 3]);
+        snap(&mut w);
+        cam(&mut w, Some(host), 2., -5.);
+        w.camera.size = [440., 288.];
+        let request = |caster, action: &str| Command::RequestAbility {
+            house: PLAYER,
+            caster,
+            ability: w.host.symbols().ability(action).unwrap(),
+        };
+        let enter = request(passenger, "EmbarkCarrier");
+        let exit = request(host, "ExitCarrier");
+        let end = CellCoord {
+            x: w.anchor.x + 8,
+            y: w.anchor.y + 2,
+        };
+        let mut fired = false;
+        let mut path = Vec::new();
+        for tick in 0..100 {
+            let command = match tick {
+                5 => Some(enter.clone()),
+                6 => Some(Command::SelectAbilityTarget {
+                    house: PLAYER,
+                    caster: passenger,
+                    cast: w.host.sim().cast_sessions(passenger)[0].id,
+                    target: AbilityTarget::Entity(host),
+                }),
+                52 => Some(Command::ForceAttack {
+                    house: PLAYER,
+                    entities: vec![host],
+                    target: AbilityTarget::Cell(end),
+                }),
+                72 => Some(exit.clone()),
+                _ => None,
+            };
+            w.host.step(command.as_slice()).unwrap();
+            if tick == 24 {
+                assert_eq!(w.host.sim().container_templates(host).count(), 1, "{name}");
+            }
+            fired|=w.host.sim().presentation_events().iter().any(|e| matches!(e,engine_sim::PresentationEvent::WeaponFired{source,port:Some(_),..} if *source==host));
+            record(&mut w, group, tick);
+            if name == "NATBNK" && matches!(tick, 6 | 15 | 18 | 21 | 34) {
+                let handle = Handle(host.to_wire());
+                let all = &w.visuals.sprites.instances;
+                let depth = all
+                    .iter()
+                    .find(|i| i.entity == handle && i.primary)
+                    .unwrap()
+                    .depth_offset
+                    + 64.;
+                path.push(
+                    all.iter()
+                        .find(|i| i.entity == handle && i.depth_offset == depth)
+                        .unwrap()
+                        .position,
+                );
+            }
+            if name == "NATBNK" && tick == 85 {
+                // The hull must remain in front of the floor during release.
+                let guest = Handle(passenger.to_wire());
+                let full = w.visuals.sprites.instances.clone();
+                let pixels = w.render_scene();
+                w.visuals.sprites.instances.retain(|i| i.entity != guest);
+                let floor = w.render_scene();
+                w.visuals.sprites.instances = full;
+                let visible = changed_pixels(&pixels, &floor);
+                assert!(visible > 1800, "hull clipped on exit: {visible}");
+            }
+            if name == "NATBNK" && tick == 34 {
+                for axis in 0..2 {
+                    let travel = path.last().unwrap()[axis] - path[0][axis];
+                    assert!(
+                        travel.abs() > 0.1
+                            && path
+                                .windows(2)
+                                .all(|p| (p[1][axis] - p[0][axis]) * travel > 0.),
+                        "missing approach: {path:?}"
+                    );
+                }
+                // An occupied slot alone cannot prove the VXL cleared the floor's Z shape.
+                let occupied = w.draw(group, "0034");
+                let full = w.visuals.sprites.instances.clone();
+                let handle = Handle(host.to_wire());
+                let body = full
+                    .iter()
+                    .find(|i| i.entity == handle && i.primary)
+                    .unwrap();
+                let seat = body.depth_offset + 64.;
+                w.visuals
+                    .sprites
+                    .instances
+                    .retain(|i| i.entity != handle || i.depth_offset != seat);
+                assert!(
+                    full.len() - w.visuals.sprites.instances.len() >= 3,
+                    "expected hull, turret and barrel"
+                );
+                let floor = w.render_scene();
+                w.visuals.sprites.instances = full;
+                let visible = changed_pixels(&occupied, &floor);
+                eprintln!("occupied vehicle visible pixels: {visible}");
+                assert!(visible > 1200, "seat hidden by the building: {visible}");
+            }
+        }
+        assert!(fired, "missing shot from {name}");
+        assert_eq!(w.host.sim().container_templates(host).count(), 0);
+    }
 }
