@@ -582,7 +582,7 @@ impl Sim {
                         }),
                         _ => false,
                     };
-                    if self.spatial_pose_slot(*source).is_none() || !valid_target {
+                    if self.weapon_pose(*source).is_none() || !valid_target {
                         return Err((merged.rule, DiagnosticKind::InvalidTopology));
                     }
                     launch_capacity = launch_capacity

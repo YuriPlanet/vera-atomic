@@ -108,7 +108,7 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(cards.len(), 28);
+        assert_eq!(cards.len(), 27);
         for card in &cards {
             let name = card.name.trim_start_matches("Locked");
             assert!(s.template(name).is_none() && s.ability(&card.name).is_none());
@@ -121,7 +121,7 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
             assert!(visible(&sim).is_empty());
             let mobile = fixture(&mut sim, &s, "PCV", 11, 11);
             request(&mut sim, &s, mobile, "DeployYard");
-            assert_eq!(visible(&sim), ["LockedNATBNK"]);
+            assert!(visible(&sim).is_empty());
             fixture(&mut sim, &s, "YABRCK", 10, 15);
             assert!(!visible(&sim).contains(&"LockedYURI"));
             let sensor = fixture(&mut sim, &s, "NAPSIS", 15, 10);

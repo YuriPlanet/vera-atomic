@@ -34,7 +34,7 @@ Building,NAPSIS,基础可用,尤里可建，雷达和范围圈，意图探测待
 Building,NARADR,基础可用,供电雷达,production declared
 Building,NAREFN,基础可用,附赠矿车、交矿,production declared
 Building,NASAM,基础可用,地面设施防空与供电,production declared
-Building,NATBNK,待开放,载具进驻待 M10，满足基础条件只读预览,preview only
+Building,NATBNK,基础可用,进驻与乘员开火,production declared
 Building,NATECH,前置可用,高级建筑前置，科技线未齐,production declared
 Building,NAWALL,基础可用,阻挡，连接与破坏另验,production declared
 Building,NAWEAP,基础可用,车辆训练与完工后放行，车型未齐,production declared
@@ -84,7 +84,7 @@ Infantry,YURIPR,待开放,心灵控制待 M10，满足基础条件只读预览,p
 Vehicle,AEGIS,基础可用,防空导弹巡洋舰，需盟军船厂与雷达设施,production declared
 Vehicle,AMCV,基础可用,展开、收起，重造要求维修厂,production declared
 Vehicle,APOC,基础可用,地空攻击，自愈待后续,production declared
-Vehicle,BFRT,基础可用,运输与基础攻击，乘员开火待 M10,production declared
+Vehicle,BFRT,基础可用,运输、基础攻击与乘员开火,production declared
 Vehicle,BSUB,待开放,高级海军待 M9，满足基础条件只读预览,preview only
 Vehicle,CAOS,待开放,混乱状态待 M10，满足基础条件只读预览,preview only
 Vehicle,CARRIER,待开放,高级海军待 M9，满足基础条件只读预览,preview only

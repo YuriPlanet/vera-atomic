@@ -66,7 +66,10 @@ impl Encode for EntityDef {
         self.armor.encode(out);
         self.statuses.encode(out);
         self.container_capacity
-            .map(|n| n | (u16::from(self.fire_from_host.is_some()) << 15))
+            .map(|n| {
+                n | (u16::from(self.fire_from_host.is_some()) << 15)
+                    | (u16::from(self.count_members) << 14)
+            })
             .encode(out);
         if let Some(bonus) = self.fire_from_host {
             bonus.range_bonus.encode(out);

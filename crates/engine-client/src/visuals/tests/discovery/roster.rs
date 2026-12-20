@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
+    "NABNKR",
+    "NATBNK",
     "ORCA",
     "BEAG",
     "MaverickRound",

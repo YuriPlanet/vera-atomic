@@ -187,7 +187,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 3);
-        assert_eq!(config.insignia.pips.len(), 12 + 145);
+        assert_eq!(config.insignia.pips.len(), 13 + 145);
         for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
             assert!(
                 config
@@ -274,7 +274,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 );
             }
         }
-        assert_eq!(mounted, [111, 7], "{theater} SHP/VXL building mounts");
+        assert_eq!(mounted, [119, 7], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"

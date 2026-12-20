@@ -253,3 +253,31 @@ pub(super) fn ports(
         })
         .collect()
 }
+
+pub(super) fn seat(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    template: &engine_schema::EntityDef,
+    is_layer: bool,
+) -> Result<Option<[i32; 4]>, IniError> {
+    fields
+        .remove("VisibleSeat")
+        .map(|(line, value)| {
+            let offset = array::<4>(source, section, line, "VisibleSeat", &value)?;
+            if is_layer
+                || template.container_capacity != Some(1)
+                || offset[..3].iter().any(|x| x.unsigned_abs() > 4096)
+                || offset[3].unsigned_abs() > 256
+            {
+                return Err(error(
+                    source,
+                    section,
+                    line,
+                    "VisibleSeat needs one seat, local XYZ leptons and depth bias",
+                ));
+            }
+            Ok(offset)
+        })
+        .transpose()
+}

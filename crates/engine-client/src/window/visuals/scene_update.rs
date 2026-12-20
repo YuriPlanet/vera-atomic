@@ -3,6 +3,7 @@
 
 //! Assemble observed entities and visual effects into a scene.
 use super::*;
+mod observation;
 
 impl SceneVisuals {
     pub fn update_with_terrain(
@@ -13,39 +14,8 @@ impl SceneVisuals {
         terrain: Option<&TerrainIndex>,
         host: Option<&crate::session::SessionHost>,
     ) -> Result<usize, VisualError> {
-        if self.infantry_water.is_none()
-            && let Some(host) = host
-        {
-            let needed = self
-                .assets
-                .as_ref()
-                .is_some_and(|(config, _)| config.needs_infantry_water());
-            self.infantry_water = Some(infantry::WaterIndex::new(host, needed));
-        }
+        self.begin_observation(frame, cues, host);
         let now = frame.frame;
-        if let Some((config, assets)) = &mut self.assets {
-            assets.observer = frame.observer;
-            self.voxel_tracker.observe_frame(config, frame, cues, host);
-        }
-        let discontinuity = self
-            .last_effect_observation
-            .is_some_and(|(observer, previous)| observer != frame.observer || now < previous);
-        self.last_effect_observation = Some((frame.observer, now));
-        if discontinuity {
-            self.map_overlay_cache = None;
-            self.effects.clear();
-            self.emitters = Default::default();
-            self.impact.reset();
-            self.animation = Default::default();
-            self.animation_pool = Default::default();
-            self.debris = Default::default();
-            self.environment.reset_view();
-            self.sinking.reset();
-            self.wake.reset();
-        } else {
-            self.effects.retain(|effect| effect.opacity(now) > 0.0);
-        }
-        self.observe_gestures(host, frame);
         let original = cues;
         let filtered;
         let cues = if let Some(config) = self.config()
@@ -599,6 +569,19 @@ impl SceneVisuals {
                     depth_offset,
                     ignore_fog,
                 });
+                if let (Some(offset), Some(host)) = (def.seat, host)
+                    && let Some(guest) = observation::occupied_seat(
+                        host,
+                        config,
+                        &mut assets,
+                        entity,
+                        self.sprites.instances.last().expect("body"),
+                        offset,
+                        now,
+                    )?
+                {
+                    self.sprites.instances.push(guest);
+                }
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {

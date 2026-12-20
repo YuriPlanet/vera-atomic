@@ -338,6 +338,7 @@ fn topology_operations_have_explicit_encodings() {
     EntityDef {
         vision_radius: 64,
         container_capacity: Some(256),
+        count_members: true,
         fire_from_host: Some(crate::FirePorts {
             range_bonus: 2,
             alternate: true,

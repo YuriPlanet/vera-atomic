@@ -132,6 +132,13 @@ pub fn compile(
                 }
                 let (container_capacity, container_size_limit, cargo_size, fire_from_host) =
                     cargo::parse(&mut r);
+                let by_size = r.optional::<bool>("Container.CountBySize");
+                if by_size.is_some() && container_capacity.is_none() {
+                    r.report(
+                        &s.fields["Container.CountBySize"],
+                        "Container.CountBySize requires Container.Capacity",
+                    );
+                }
                 let footprint = r
                     .optional::<Footprint>("Footprint")
                     .map_or_else(Vec::new, |p| p.0);
@@ -220,6 +227,7 @@ pub fn compile(
                     visibility_detector_tag: r.optional("Visibility.DetectorTag"),
                     visibility_detector_area: r.optional("Visibility.DetectorArea"),
                     container_capacity,
+                    count_members: by_size == Some(false),
                     fire_from_host,
                     cargo_size,
                     container_size_limit,

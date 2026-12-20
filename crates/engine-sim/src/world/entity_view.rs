@@ -111,12 +111,30 @@ impl Sim {
             .filter_map(|&child| self.template_slot(child))
     }
 
+    /// Render a seat explicitly exposed by the host's appearance. The projection
+    /// deliberately excludes the occupant's ID, orders, load and private state.
+    pub fn seat_pose(&self, id: EntityId, index: usize) -> Option<(TemplateId, u16, Option<u16>)> {
+        let host = self.registry.get(id)?;
+        let child = *self.container_children(host).get(index)?;
+        let child_id = self.registry.id(child)?;
+        Some((
+            self.template_slot(child)?,
+            self.facing(child_id)?,
+            self.aim_facing(child_id),
+        ))
+    }
+
     /// Owner-authorized capacity projection. Keep one entry per occupied Pip.
     pub fn container_slots(&self, id: EntityId) -> impl Iterator<Item = TemplateId> + '_ {
-        self.container_templates(id).flat_map(|id| {
+        let host = self
+            .template(id)
+            .map(|t| &self.rules.templates()[t.0 as usize]);
+        self.container_templates(id).flat_map(move |id| {
             std::iter::repeat_n(
                 id,
-                usize::from(self.rules.templates()[id.0 as usize].cargo_size),
+                host.map_or(0, |def| {
+                    def.slot_cost(self.rules.templates()[id.0 as usize].cargo_size)
+                }),
             )
         })
     }

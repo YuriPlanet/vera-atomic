@@ -118,6 +118,8 @@ pub struct EntityDef {
     /// A detector's area, whose radius and shape govern exposure.
     pub visibility_detector_area: Option<SearchAreaId>,
     pub container_capacity: Option<u16>,
+    /// Count members instead of cargo size, independently of the size limit.
+    pub count_members: bool,
     /// Allow passengers to use the host pose with this additional range in cells.
     pub fire_from_host: Option<FirePorts>,
     pub cargo_size: u16,
@@ -151,6 +153,14 @@ pub struct EntityDef {
 }
 
 impl EntityDef {
+    pub fn slot_cost(&self, size: u16) -> usize {
+        if self.count_members {
+            1
+        } else {
+            usize::from(size)
+        }
+    }
+
     pub fn controller_error(&self, controller: &LocomotorDef) -> Option<&'static str> {
         if self.footprint.len() > 1 {
             return Some("multi-cell Footprint requires a stationary entity");

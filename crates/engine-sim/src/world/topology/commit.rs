@@ -238,7 +238,7 @@ impl Sim {
         def: &engine_schema::EntityDef,
     ) -> Option<usize> {
         let cost = self.rules.templates()[self.template_slot(child)?.0 as usize].cargo_size;
-        (cost <= def.container_size_limit.unwrap_or(u16::MAX)).then_some(usize::from(cost))
+        (cost <= def.container_size_limit.unwrap_or(u16::MAX)).then_some(def.slot_cost(cost))
     }
 
     pub(crate) fn container_children(&self, host: SlotHandle) -> &[SlotHandle] {

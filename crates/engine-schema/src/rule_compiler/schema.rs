@@ -84,6 +84,7 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "Container.FireFromHost",
             "Container.AlternateFire",
             "Container.RangeBonus",
+            "Container.CountBySize",
             "Container.SizeLimit",
             "CargoSize",
             "ExitSurfaces",

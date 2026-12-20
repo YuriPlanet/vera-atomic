@@ -135,3 +135,89 @@ fn red_health_forces_evacuation_and_blocks_reoccupation() {
     embark(&mut sim, &s, id, host);
     assert!(sim.spatial_pose(id).is_some());
 }
+
+#[test]
+fn armored_port_counts_vehicles_and_keeps_their_real_weapons() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 9, 5000, &[]);
+        sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
+        let pcv = unit(&sim, &s, "PCV");
+        request(&mut sim, &s, pcv, "DeployYard");
+        let yard = unit(&sim, &s, "YACNST");
+        let host = build(&mut sim, &s, yard, "NATBNK", 15, 11);
+        for name in ["GI", "ROBO", "HTNK", "GTNK"] {
+            sim.step(&[spawn(&s, PLAYER, name, 16, 13)]).unwrap();
+            let passenger = unit(&sim, &s, name);
+            embark(&mut sim, &s, passenger, host);
+            assert_eq!(
+                sim.spatial_pose(passenger).is_none(),
+                name == "HTNK",
+                "{name}"
+            );
+            if name != "HTNK" {
+                sim.step(&[Command::Despawn { entity: passenger }]).unwrap();
+            }
+        }
+        assert_eq!(sim.container_slots(host).count(), 1);
+        assert_eq!(
+            sim.seat_pose(host, 0).unwrap().0,
+            s.template("HTNK").unwrap()
+        );
+        sim.set_presentation_enabled(true);
+        sim.step(&[spawn(&s, HouseId(1), "AMCV", 21, 11)]).unwrap();
+        let mut fired = false;
+        for _ in 0..90 {
+            fired|=sim.presentation_events().iter().any(|cue|matches!(cue,engine_sim::PresentationEvent::WeaponFired{source,ability,..} if *source==host && Some(*ability)==s.ability("HTNKPrimary")));
+            sim.step(&[]).unwrap();
+        }
+        assert!(fired, "{:?}", sim.weapon_diagnostics());
+        request(&mut sim, &s, host, "ExitCarrier");
+        tick(&mut sim, 4);
+        assert!(sim.seat_pose(host, 0).is_none());
+        assert!(sim.position(unit(&sim, &s, "HTNK")).is_some());
+    }
+}
+
+#[test]
+fn mobile_carrier_fires_passenger_weapons_from_current_position() {
+    let (mut sim, s) = economy(0, 5000, &[]);
+    sim.step(&[spawn(&s, PLAYER, "BFRT", 10, 10)]).unwrap();
+    let host = unit(&sim, &s, "BFRT");
+    for _ in 0..5 {
+        sim.step(&[spawn(&s, PLAYER, "GI", 11, 10)]).unwrap();
+        let id = sim
+            .entities()
+            .find(|&e| sim.template(e) == s.template("GI") && sim.position(e).is_some())
+            .unwrap();
+        embark(&mut sim, &s, id, host);
+    }
+    assert_eq!(sim.container_templates(host).count(), 5);
+    sim.set_presentation_enabled(true);
+    sim.step(&[
+        spawn(&s, HouseId(1), "AMCV", 23, 10),
+        Command::Move {
+            house: PLAYER,
+            entities: vec![host],
+            target: CellCoord { x: 22, y: 10 },
+            append: false,
+        },
+    ])
+    .unwrap();
+    let mut fired = 0;
+    for _ in 0..180 {
+        sim.step(&[]).unwrap();
+        for cue in sim.presentation_events() {
+            if let engine_sim::PresentationEvent::WeaponFired {
+                source,
+                port: Some(_),
+                ..
+            } = cue
+            {
+                assert_eq!(*source, host);
+                assert!(sim.position(host).unwrap().cell_floor().x >= 15);
+                fired += 1;
+            }
+        }
+    }
+    assert!(fired >= 5, "{fired} {:?}", sim.weapon_diagnostics());
+}

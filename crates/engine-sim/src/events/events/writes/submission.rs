@@ -60,7 +60,7 @@ impl Sim {
                             .entity()
                             .and_then(|entity| self.impact_origin_z(entity))
                     } else {
-                        source.and_then(|source| self.spatial_pose_slot(source).map(|pose| pose.z))
+                        source.and_then(|source| self.weapon_pose(source).map(|pose| pose.z))
                     };
                 origin_z.zip(self.spatial_pose_slot(target)).map_or(
                     1_i64 << 32,

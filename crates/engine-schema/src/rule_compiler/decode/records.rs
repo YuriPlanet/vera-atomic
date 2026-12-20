@@ -101,7 +101,7 @@ impl Decode for EntityDef {
                 })
             })
             .transpose()?;
-        let container_capacity = capacity.map(|n| n & 0x7fff);
+        let container_capacity = capacity.map(|n| n & 0x3fff);
         let attachment_offset = Decode::decode(r)?;
         let footprint = Decode::decode(r)?;
         let footprint_surfaces = Decode::decode(r)?;
@@ -161,6 +161,7 @@ impl Decode for EntityDef {
             armor,
             statuses,
             container_capacity,
+            count_members: capacity.is_some_and(|n| n & 0x4000 != 0),
             fire_from_host,
             cargo_size,
             container_size_limit,

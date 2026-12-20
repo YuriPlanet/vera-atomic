@@ -154,6 +154,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity
                 .container_capacity
                 .is_some_and(|n| !(1..=256).contains(&n))
+            || entity.count_members && entity.container_capacity.is_none()
             || !(1..=256).contains(&entity.cargo_size)
             || entity
                 .fire_from_host
