@@ -92,3 +92,44 @@ fn tagged_transfer_requires_one_receiver_and_two_thieves_cannot_claim_one_hull()
         assert_ne!(sim.is_alive(a), sim.is_alive(b));
     }
 }
+
+#[test]
+fn guest_pair_is_not_in_the_tech_tree_and_drives_two_distinct_guns() {
+    for input in profile_inputs(&["ifv"]) {
+        for (crew, skill) in [("PRES", "FVCow"), ("YURIPR", "FVPulse")] {
+            let (mut sim, s) = match_with_houses(input.clone(), 0, 0, &[], true);
+            sim.step(&[spawn(&s, PLAYER, "FV", 10, 10)]).unwrap();
+            tick(&mut sim, 12);
+            let hull = unit(&sim, &s, "FV");
+            let passenger = unit(&sim, &s, crew);
+            cast(&mut sim, &s, passenger, "EmbarkCarrier", hull);
+            tick(&mut sim, 8);
+            assert_eq!(sim.container_templates(hull).count(), 1);
+            let friend = unit(&sim, &s, if crew == "PRES" { "YURIPR" } else { "PRES" });
+            let before = sim.health(friend);
+            sim.set_presentation_enabled(true);
+            sim.step(&[spawn(&s, HouseId(1), "HTNK", 11, 10)]).unwrap();
+            let foe = sim
+                .entities()
+                .find(|&id| sim.owner(id) == Some(HouseId(1)))
+                .unwrap();
+            let gun = s.ability(skill).unwrap();
+            tick(&mut sim, 30);
+            assert!(
+                sim.health(foe).unwrap().0 < 400,
+                "{crew}: {:?}",
+                sim.health(foe)
+            );
+            assert_eq!(sim.health(friend), before);
+            let due = sim.ability_cooldown_until(hull, gun).unwrap();
+            assert!(due > sim.frame());
+            request(&mut sim, &s, hull, "ExitCarrier");
+            tick(&mut sim, 3);
+            assert_eq!(sim.container_templates(hull).count(), 0);
+            assert_eq!(
+                sim.ability_cooldown_until(hull, s.ability("FVPrimary").unwrap()),
+                Some(due)
+            );
+        }
+    }
+}

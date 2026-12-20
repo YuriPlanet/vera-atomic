@@ -275,11 +275,20 @@ fn retail_storage_profile_light_tiers() {
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let rules = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let profile = RuleSources::read(&pack.join("rules/profiles/storage.ini")).unwrap();
-    let compiled =
-        compile_layers(&rules.layers().chain(profile.layers()).collect::<Vec<_>>()).unwrap();
+    let crew = RuleSources::read(&pack.join("rules/profiles/ifv.ini")).unwrap();
+    let compiled = compile_layers(
+        &rules
+            .layers()
+            .chain(profile.layers())
+            .chain(crew.layers())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
     let text = VisualConfig::read(pack.join("visuals.ini")).unwrap()
         + "\n"
-        + &VisualConfig::read(pack.join("visuals/profiles/storage.ini")).unwrap();
+        + &VisualConfig::read(pack.join("visuals/profiles/storage.ini")).unwrap()
+        + "\n"
+        + &VisualConfig::read(pack.join("visuals/profiles/ifv.ini")).unwrap();
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
         let cfg = VisualConfig::compile_for_theater(
             "visuals.ini",
