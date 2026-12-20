@@ -161,6 +161,17 @@ fn powered_links_close_over_occupants_then_retract_and_rebuild() {
         tick(&mut sim, 12);
         assert!(!sim.is_alive(tank));
         assert_eq!(find(&sim, &s, "BarrierX").len(), 4);
+        let start = std::time::Instant::now();
+        for cycle in 0..16 {
+            request(&mut sim, &s, post, "TogglePower");
+            tick(&mut sim, 8);
+            assert_eq!(
+                find(&sim, &s, "BarrierX").len(),
+                if cycle % 2 == 0 { 0 } else { 4 }
+            );
+            assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+        }
+        eprintln!("8 relay reconnects elapsed={:?}", start.elapsed());
         request(&mut sim, &s, post, "SellBuilding");
         tick(&mut sim, 12);
         assert!(find(&sim, &s, "BarrierX").is_empty());

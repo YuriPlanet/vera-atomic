@@ -236,3 +236,97 @@ fn mobile_carrier_fires_passenger_weapons_from_current_position() {
     }
     assert!(fired >= 5, "{fired} {:?}", sim.weapon_diagnostics());
 }
+
+#[test]
+fn full_garrisons_rotate_every_port_under_concurrent_fire() {
+    let (mut sim, s) = economy(5, 10000, &[]);
+    let mut targets = Vec::new();
+    let mut ports = std::collections::BTreeMap::new();
+    for n in 0..12 {
+        let x = 5 + (n % 4) * 13;
+        let y = 5 + (n / 4) * 13;
+        sim.step(&[spawn(&s, PLAYER, "CAARMY01", x, y)]).unwrap();
+        let host = *find(&sim, &s, "CAARMY01").last().unwrap();
+        for _ in 0..8 {
+            sim.step(&[spawn(&s, PLAYER, "GI", x + 1, y + 2)]).unwrap();
+            let passenger = sim
+                .entities()
+                .find(|&id| sim.template(id) == s.template("GI") && sim.position(id).is_some())
+                .unwrap();
+            embark(&mut sim, &s, passenger, host);
+        }
+        assert_eq!(sim.container_templates(host).count(), 8);
+        ports.insert(host, 0u8);
+        targets.push(Command::ForceAttack {
+            house: PLAYER,
+            entities: vec![host],
+            target: AbilityTarget::Cell(CellCoord { x: x + 4, y }),
+        });
+    }
+    sim.set_presentation_enabled(true);
+    let mut shots = 0;
+    let start = std::time::Instant::now();
+    for i in 0..90 {
+        sim.step(if i == 0 { &targets[..] } else { &[] }).unwrap();
+        for event in sim.presentation_events() {
+            if let engine_sim::PresentationEvent::WeaponFired {
+                source,
+                port: Some(index),
+                ..
+            } = event
+            {
+                *ports.get_mut(source).unwrap() |= 1u8 << index;
+                shots += 1;
+            }
+        }
+        assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+    }
+    eprintln!(
+        "12x8 garrison 90 ticks {shots} shots, elapsed={:?}",
+        start.elapsed()
+    );
+    assert!(ports.values().all(|&v| v == 255), "{ports:?}");
+}
+
+#[test]
+fn seat_motion_is_optional_typed_and_separate_from_the_fire_gate() {
+    let compile = |flags: &str| {
+        engine_schema::compile_ini(
+            "rules.ini",
+            &format!(
+                "[Status:Transit]\nDuration=12\n[Status:Permanent]\n[Entity:Host]\nContainer.Capacity=1\n{flags}\n"
+            ),
+        )
+    };
+    assert!(compile("Container.FireBlockedBy=Transit").is_err());
+    assert!(compile("Container.FireFromHost=yes\nContainer.FireBlockedBy=Unknown").is_err());
+    for flags in [
+        "",
+        "Container.FireFromHost=yes\nContainer.FireBlockedBy=Transit",
+    ] {
+        let input = compile(flags).unwrap();
+        let visual = |extra: &str| {
+            engine_client::visuals::VisualConfig::compile(
+                "visuals.ini",
+                &format!(
+                    "[Visual:Host]\nKind=SHP\nImage=h.shp\nPalette=u.pal\nVisibleSeat=128,128,64,64\n{extra}\n"
+                ),
+                &input.rules,
+                &input.symbols,
+            )
+        };
+        visual("").unwrap();
+        visual(
+            "VisibleSeat.Facing=65535\nVisibleSeat.EntryStatus=Transit\nVisibleSeat.ExitTicks=1",
+        )
+        .unwrap();
+        for bad in [
+            "Facing=65536",
+            "ExitTicks=0",
+            "EntryStatus=Unknown",
+            "EntryStatus=Permanent",
+        ] {
+            assert!(visual(&format!("VisibleSeat.{bad}")).is_err(), "{bad}");
+        }
+    }
+}

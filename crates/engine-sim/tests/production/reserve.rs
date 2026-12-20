@@ -253,3 +253,21 @@ CostMode={mode}
         assert_eq!(sim.entities().count(), 3);
     }
 }
+
+#[test]
+fn simultaneous_full_reserve_deliveries_keep_every_unsold_unit() {
+    let (mut sim, sy) = setup(RULES, 4);
+    let orders: Vec<_> = (0..64).map(|i| spawn(&sy, "Truck", 0, 65 + i)).collect();
+    let start = std::time::Instant::now();
+    sim.step(&orders).unwrap();
+    eprintln!(
+        "64 simultaneous full-store unloads elapsed={:?}",
+        start.elapsed()
+    );
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+    assert_eq!(amount(&sim, &sy, "Cash", None), 510);
+    for slot in 6..70 {
+        assert_eq!(amount(&sim, &sy, "Load", Some(slot)), 20);
+    }
+    assert_eq!(amount(&sim, &sy, "Bins", Some(4)), 0);
+}

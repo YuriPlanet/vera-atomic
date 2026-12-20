@@ -57,7 +57,7 @@ impl RetailPlan {
         let mut objects = Vec::new();
         let mut outside_structure_sources = Vec::new();
         for overlay in &imported.objects.overlays {
-            // Authored awards belong to explicit scenarios, independently of room supply.
+            // Match supply replaces imported crates. Explicit native pickups are independent.
             if standard_match && overlay.entity_selected == Some(OverlayEntityKind::Crate) {
                 continue;
             }
@@ -111,7 +111,10 @@ impl RetailPlan {
                     },
                 });
             }
-            if overlay.entity_selected == Some(OverlayEntityKind::Crate) {
+            if matches!(
+                overlay.entity_selected,
+                Some(OverlayEntityKind::Crate | OverlayEntityKind::AuthoredPickup)
+            ) {
                 if !overlay.crate_type {
                     return Err(io::Error::other(format!(
                         "selected overlay {name} is not a crate"

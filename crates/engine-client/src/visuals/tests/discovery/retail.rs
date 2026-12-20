@@ -305,16 +305,20 @@ fn retail_storage_profile_light_tiers() {
     let audio =
         crate::presentation::audio::AudioConfig::compile("audio.ini", &audio, &compiled.symbols)
             .unwrap();
-    let sounds = crate::app::retail::open_audio_sources(std::path::Path::new(&root)).unwrap();
-    let player = crate::session::audio_output::AudioPlayer::new(&pack, &sounds, &audio);
-    assert_eq!(
-        player.decoded_count(),
-        audio
-            .sounds
-            .iter()
-            .map(|sound| sound.variants.len())
-            .sum::<usize>()
-    );
+    assert!(!audio.sounds.is_empty());
+    #[cfg(feature = "window")]
+    {
+        let sounds = crate::app::retail::open_audio_sources(std::path::Path::new(&root)).unwrap();
+        let player = crate::session::audio_output::AudioPlayer::new(&pack, &sounds, &audio);
+        assert_eq!(
+            player.decoded_count(),
+            audio
+                .sounds
+                .iter()
+                .map(|sound| sound.variants.len())
+                .sum::<usize>()
+        );
+    }
     let text = VisualConfig::read(pack.join("visuals.ini")).unwrap()
         + "\n"
         + &VisualConfig::read(pack.join("visuals/profiles/storage.ini")).unwrap()

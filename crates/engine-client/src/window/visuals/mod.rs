@@ -283,7 +283,13 @@ impl SceneVisuals {
         source: &impl ArchiveSource,
         bounds: Option<CellBounds>,
     ) -> Result<Self, VisualError> {
-        let assets = VisualAssets::load(&config, source, AssetLimits::default())?;
+        let mut limits = AssetLimits::default();
+        // Regional variants share one bounded pool, independent of region count.
+        if !config.regions.is_empty() {
+            limits.max_source_bytes = 160 * 1024 * 1024;
+            limits.max_decoded_pixels = 224 * 1024 * 1024;
+        }
+        let assets = VisualAssets::load(&config, source, limits)?;
         Ok(Self {
             strips: strips::Strips::load(&config, &assets),
             assets: Some((config, assets)),

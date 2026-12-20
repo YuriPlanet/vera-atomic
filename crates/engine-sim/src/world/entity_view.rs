@@ -215,6 +215,17 @@ impl Sim {
             .map(|&id| self.registry.get(id).unwrap_or(invalid))
             .collect()
     }
+    /// Live tag members in the same slot order as slot_handles, including contained entities.
+    pub(crate) fn tagged_handles(&self, tag: TagId) -> impl Iterator<Item = SlotHandle> + '_ {
+        self.entities.entity_tags[tag.0 as usize]
+            .iter()
+            .flat_map(|bits| bits.iter())
+            .map(|slot| SlotHandle {
+                slot: slot as u32,
+                generation: self.entities.generations[slot],
+            })
+    }
+
     pub(crate) fn slot_handles(&self) -> impl Iterator<Item = SlotHandle> + '_ {
         self.entities
             .live

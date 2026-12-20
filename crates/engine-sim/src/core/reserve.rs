@@ -14,21 +14,13 @@ impl Sim {
         r: &'a Reserve,
     ) -> impl Iterator<Item = SlotHandle> + 'a {
         r.stores.iter().enumerate().flat_map(move |(at, tag)| {
-            self.entities.entity_tags[tag.0 as usize]
-                .iter()
-                .flat_map(|bits| bits.iter())
-                .filter_map(move |slot| {
-                    let e = SlotHandle {
-                        slot: slot as u32,
-                        generation: self.entities.generations[slot],
-                    };
-                    (self.owner_slot(e) == Some(house)
-                        && !self.topology_blueprint_pending(e)
-                        && !r.stores[..at]
-                            .iter()
-                            .any(|&prev| self.has_tag_slot(SlotTarget::Entity(e), prev)))
-                    .then_some(e)
-                })
+            self.tagged_handles(*tag).filter(move |&e| {
+                self.owner_slot(e) == Some(house)
+                    && !self.topology_blueprint_pending(e)
+                    && !r.stores[..at]
+                        .iter()
+                        .any(|&prev| self.has_tag_slot(SlotTarget::Entity(e), prev))
+            })
         })
     }
 

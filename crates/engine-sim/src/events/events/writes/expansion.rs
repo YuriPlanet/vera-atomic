@@ -177,10 +177,9 @@ impl Sim {
                                     continue;
                                 };
                                 let mut members = Vec::new();
-                                for id in self.slot_handles() {
+                                for id in self.tagged_handles(tag) {
                                     spend_effect_work(&mut budget.effects, 1, rule)?;
                                     if self.owner_slot(id) == Some(owner)
-                                        && self.has_tag_slot(SlotTarget::Entity(id), tag)
                                         && self.position_slot(id).is_some()
                                     {
                                         members.push(id);

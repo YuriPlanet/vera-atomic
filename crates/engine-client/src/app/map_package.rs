@@ -246,6 +246,7 @@ impl Scene {
                             None => 0,
                             Some(OverlayEntityKind::Wall) => 1,
                             Some(OverlayEntityKind::Crate) => 2,
+                            Some(OverlayEntityKind::AuthoredPickup) => 3,
                         },
                     )
                 })
@@ -397,6 +398,7 @@ impl Scene {
                 0 => None,
                 1 if wall => Some(OverlayEntityKind::Wall),
                 2 if crate_type => Some(OverlayEntityKind::Crate),
+                3 if crate_type => Some(OverlayEntityKind::AuthoredPickup),
                 _ => return Err(bad("invalid overlay authority")),
             };
             objects.overlays.push(OverlayRecord {

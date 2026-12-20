@@ -64,7 +64,7 @@ pub(super) fn collect(
                     });
                 }
                 "Overlays" if mapping.overlays.contains_key(&id) => {
-                    use engine_map::retail::OverlayEntityKind::{Crate, Wall};
+                    use engine_map::retail::OverlayEntityKind::{AuthoredPickup, Wall};
                     let wall = mapping.projection.dynamic_walls.contains(&id);
                     let crate_type = mapping.projection.dynamic_crates.contains(&id);
                     if wall == crate_type || (crate_type && data.is_some()) {
@@ -85,7 +85,7 @@ pub(super) fn collect(
                         tiberium: false,
                         wall,
                         crate_type,
-                        entity_selected: Some(if wall { Wall } else { Crate }),
+                        entity_selected: Some(if wall { Wall } else { AuthoredPickup }),
                     });
                 }
                 "Decorations"
