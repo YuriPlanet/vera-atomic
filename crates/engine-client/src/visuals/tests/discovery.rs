@@ -187,7 +187,7 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 3);
-        assert_eq!(config.insignia.pips.len(), 12);
+        assert_eq!(config.insignia.pips.len(), 12 + 145);
         for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
             assert!(
                 config

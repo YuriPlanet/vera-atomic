@@ -190,6 +190,7 @@ fn expand_sets(
         };
         let (_, names) = entry.fields.remove("Presets").ok_or_else(invalid)?;
         let (_, points) = entry.fields.remove("Points").ok_or_else(invalid)?;
+        let threshold = entry.fields.remove("When.HealthAtMost");
         let names: Vec<_> = names.split(',').map(str::trim).collect();
         if !entry.fields.is_empty() || names.len() > 64 {
             return Err(invalid());
@@ -205,7 +206,12 @@ fn expand_sets(
             let (x, y) = pair(point)?;
             for (choice, &name) in names.iter().enumerate() {
                 *remaining = remaining
-                    .checked_sub(host.len() + name.len() + 96)
+                    .checked_sub(
+                        host.len()
+                            + name.len()
+                            + 96
+                            + threshold.as_ref().map_or(0, |(_, v)| v.len() + 20),
+                    )
                     .ok_or_else(invalid)?;
                 if index * names.len() + choice >= 64 {
                     return Err(invalid());
@@ -217,7 +223,7 @@ fn expand_sets(
                     ax.checked_sub(x).ok_or_else(invalid)?,
                     ay.checked_sub(y).ok_or_else(invalid)?
                 );
-                let fields = [
+                let mut fields: crate::ini::Fields = [
                     ("@Preset", name.to_owned()),
                     ("Anchor", anchor),
                     ("When.Variant", format!("{choice},{},{index}", names.len())),
@@ -225,6 +231,9 @@ fn expand_sets(
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), (entry.line, v)))
                 .collect();
+                if let Some(value) = &threshold {
+                    fields.insert("When.HealthAtMost".to_owned(), value.clone());
+                }
                 out.push(Section {
                     name: format!("Layer:{host}_{index}_{choice}"),
                     line: entry.line,

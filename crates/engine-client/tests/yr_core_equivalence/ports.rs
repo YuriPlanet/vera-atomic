@@ -98,3 +98,40 @@ fn neutral_structures_change_owner_only_while_occupied() {
         sim.step(&[Command::Despawn { entity: id }]).unwrap();
     }
 }
+
+#[test]
+fn red_health_forces_evacuation_and_blocks_reoccupation() {
+    let (mut sim, s) = economy(5, 5000, &[]);
+    sim.step(&[
+        spawn(&s, PLAYER, "CAARMY01", 10, 10),
+        spawn(&s, PLAYER, "GI", 11, 12),
+        spawn(&s, PLAYER, "HTNK", 15, 10),
+    ])
+    .unwrap();
+    let host = unit(&sim, &s, "CAARMY01");
+    let id = unit(&sim, &s, "GI");
+    embark(&mut sim, &s, id, host);
+    assert!(sim.spatial_pose(id).is_none());
+    sim.step(&[Command::ForceAttack {
+        house: PLAYER,
+        entities: vec![unit(&sim, &s, "HTNK")],
+        target: AbilityTarget::Entity(host),
+    }])
+    .unwrap();
+    for _ in 0..500 {
+        let (hp, max) = sim.health(host).unwrap();
+        if hp * 4 <= max {
+            break;
+        }
+        assert_eq!(sim.container_templates(host).count(), 1);
+        sim.step(&[]).unwrap();
+    }
+    let gun = unit(&sim, &s, "HTNK");
+    sim.step(&[Command::Despawn { entity: gun }]).unwrap();
+    tick(&mut sim, 5);
+    let (hp, max) = sim.health(host).unwrap();
+    assert!(hp * 4 <= max, "hp={hp}");
+    assert!(sim.spatial_pose(id).is_some());
+    embark(&mut sim, &s, id, host);
+    assert!(sim.spatial_pose(id).is_some());
+}

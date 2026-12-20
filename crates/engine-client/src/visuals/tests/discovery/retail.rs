@@ -39,6 +39,48 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 "{theater} missing {art:?} frame {index}"
             );
         }
+        let registry = include_str!("../../../../../../docs/reference/m10-2-garrisons.csv");
+        let mut count = 0;
+        for line in registry.lines().skip(1) {
+            let fields: Vec<_> = line.split(',').collect();
+            if !fields[4].split('|').any(|value| value == theater) {
+                continue;
+            }
+            let name = fields[0];
+            let id = compiled.symbols.template(name).unwrap();
+            let unit = entity(id.0, false);
+            let pose = VisualPose::Idle { elapsed_frames: 0 };
+            let body = assets.resolve_frame(&config, &unit, pose).unwrap();
+            assert!(
+                body.frame
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] != 0),
+                "{name} {theater}"
+            );
+            for key in ["DamagedBody", "Occupied"] {
+                let idx = config
+                    .layers(id.0)
+                    .iter()
+                    .position(|l| l.name == key)
+                    .unwrap();
+                let image = assets.resolve_layer(&config, &unit, idx, pose).unwrap();
+                assert!(
+                    image
+                        .frame
+                        .rgba()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[3] != 0),
+                    "{name} {theater} {key}"
+                );
+            }
+            count += 1;
+        }
+        eprintln!("{theater}: decoded {count} civilian buildings on mapped theaters");
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let unit = entity(compiled.symbols.template(name).unwrap().0, false);
             let visual = assets
