@@ -394,12 +394,22 @@ impl Sim {
                 }
             }
             SlotTarget::House(h) => {
-                let balance = value;
-                let value = self.settle_account(h, id, value);
+                let (value, increased) = if self.rules.counters()[id.0 as usize].reserve.is_some() {
+                    let before = prior
+                        .or_else(|| self.counter_slot(target, id))
+                        .expect("valid house");
+                    (self.settle_account(h, id, value), value > before)
+                } else {
+                    (
+                        value,
+                        value
+                            > self.houses[h.0 as usize].counters
+                                [self.house_counter_index[id.0 as usize].unwrap()],
+                    )
+                };
                 let nondefault = value != self.rules.counters()[id.0 as usize].initial;
                 let house = &mut self.houses[h.0 as usize];
                 let old = &mut house.counters[self.house_counter_index[id.0 as usize].unwrap()];
-                let increased = balance > prior.unwrap_or(*old);
                 self.auto_production.wake_counter(h, id, increased);
                 *old = value;
                 track(&mut house.changed_counters, id.0, nondefault);

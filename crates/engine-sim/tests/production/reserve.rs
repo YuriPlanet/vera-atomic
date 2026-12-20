@@ -150,3 +150,106 @@ fn storage_exhausting_event_budget_cannot_discard_or_credit() {
     assert_eq!(amount(&sim, &sy, "Bins", Some(0)), 0);
     assert!(!sim.diagnostics().is_empty());
 }
+
+#[test]
+fn cash_first_then_whole_units_change_and_loss_of_building() {
+    let (mut sim, sy) = setup(RULES, 2);
+    let target = ScopeTarget::House(HouseId(0));
+    let counter = sy.counter("Cash").unwrap();
+    for (delta, money, first, second) in [
+        (-9, 251, 5, 5),
+        (-2, 249, 4, 5),
+        (-24, 225, 4, 5),
+        (-103, 122, 0, 4),
+        (12, 134, 0, 4),
+    ] {
+        sim.step(&[Command::AddCounter {
+            target,
+            counter,
+            delta,
+        }])
+        .unwrap();
+        assert_eq!(amount(&sim, &sy, "Cash", None), money);
+        assert_eq!(amount(&sim, &sy, "Bins", Some(0)), first);
+        assert_eq!(amount(&sim, &sy, "Bins", Some(1)), second);
+    }
+    let entity = sim.entities().nth(1).unwrap();
+    sim.step(&[Command::Despawn { entity }]).unwrap();
+    assert_eq!(amount(&sim, &sy, "Cash", None), 34);
+    sim.step(&[spawn(&sy, "Depot", 0, 2)]).unwrap();
+    assert_eq!(amount(&sim, &sy, "Cash", None), 34);
+}
+
+#[test]
+fn account_pays_orders_and_returns_only_paid_value() {
+    for mode in ["Prepay", "DuringCharge", "PayOnCast"] {
+        let ini = RULES.replace("[Entity:Depot]", "[Entity:Depot]\nAbilities=Build")
+            + &format!(
+                "
+[QueueManager:Q]
+Capacity=2
+ExitOffsets=Offset(1,0)
+[Entity:Product]
+[Ability:Build]
+TriggerMode=Active
+QueueManager=Q
+ChargeTime=4
+ProduceEntity=Product
+Cost=Cash(84)
+CostMode={mode}
+"
+            );
+        let c = compile_ini("payment.ini", &ini).unwrap();
+        let sy = c.symbols;
+        let mut sim = Sim::try_new_on_map(
+            c.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(),
+        )
+        .unwrap();
+        sim.step(&[spawn(&sy, "Depot", 0, 0), spawn(&sy, "Truck", 0, 4)])
+            .unwrap();
+        let entity = sim.entities().next().unwrap();
+        let house = HouseId(0);
+        let order = || Command::RequestAbility {
+            house,
+            caster: entity,
+            ability: sy.ability("Build").unwrap(),
+        };
+        sim.step(&[order()]).unwrap();
+        sim.step(&[]).unwrap();
+        let id = sim.production_queue(entity)[0].id;
+        let balance = amount(&sim, &sy, "Cash", None);
+        if mode == "Prepay" {
+            assert_eq!(balance, 51);
+        }
+        if mode == "DuringCharge" {
+            assert!((52..135).contains(&balance));
+        }
+        if mode == "PayOnCast" {
+            assert_eq!(balance, 135);
+        }
+        let bins = amount(&sim, &sy, "Bins", Some(0));
+        sim.step(&[Command::CancelOperation {
+            house,
+            operation: engine_sim::OperationId::EntityProduction { entity, order: id },
+        }])
+        .unwrap();
+        assert_eq!(amount(&sim, &sy, "Cash", None), 135);
+        assert_eq!(amount(&sim, &sy, "Bins", Some(0)), bins);
+        sim.step(&[order()]).unwrap();
+        for _ in 0..6 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(amount(&sim, &sy, "Cash", None), 51);
+        assert_eq!(sim.entities().count(), 3);
+        sim.step(&[order()]).unwrap();
+        for _ in 0..6 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.entities().count(), 3);
+    }
+}
