@@ -39,7 +39,12 @@ struct Exports(PathBuf);
 
 impl Exports {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("yr-core-test-{}", process::id()));
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "yr-core-test-{}-{}",
+            process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir(&root).unwrap();
         Self(root)
     }
@@ -77,7 +82,9 @@ fn inputs() -> [Compilation; 3] {
 }
 
 fn compile_inputs() -> [Compilation; 3] {
-    let dir = pack();
+    compile_directory(&pack())
+}
+fn compile_directory(dir: &Path) -> [Compilation; 3] {
     let out = Exports::new();
 
     // A. Resolve the complete human-authored include graph directly.
@@ -104,7 +111,7 @@ fn compile_inputs() -> [Compilation; 3] {
     let mounted = compile_with_preset_packs(&[preset], &layers).unwrap();
 
     // C. A separate process compiles the complete pack again. Only its bytes enter this loader.
-    let path = out.export("skirmish", &dir, "skirmish.vrules", None);
+    let path = out.export("skirmish", dir, "skirmish.vrules", None);
     let bytes = fs::read(path).unwrap();
     let direct = read_runtime_rules(&bytes).unwrap();
     assert!(read_preset_pack(&bytes).is_err());

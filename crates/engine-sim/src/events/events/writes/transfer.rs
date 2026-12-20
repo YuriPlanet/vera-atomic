@@ -72,16 +72,20 @@ impl Sim {
         for write in &transfers {
             if let Write::Transfer(input, SlotTarget::House(h), id, _, _) = write.op
                 && let Some(r) = self.rules.counters()[id.0 as usize].reserve.as_ref()
-                && r.items.iter().any(|item| item.inputs.contains(&input))
+                && r.items
+                    .iter()
+                    .any(|item| item.inputs.contains(&input) || item.stock == input)
                 && let Err(at) = accounts.binary_search_by_key(&(h, id), |&(key, _)| key)
             {
-                let stores: Vec<_> = self.reserve_stores(h, r).collect();
+                let stores: Vec<_> = self
+                    .reserve_stores(h, r)
+                    .filter(|store| retired.binary_search(store).is_err())
+                    .collect();
                 for &store in &stores {
                     budget.spend_topology(r.items.len(), write.rule)?;
-                    if retired.binary_search(&store).is_ok()
-                        || owner_changes
-                            .iter()
-                            .any(|e| e.subject == SlotTarget::Entity(store))
+                    if owner_changes
+                        .iter()
+                        .any(|e| e.subject == SlotTarget::Entity(store))
                     {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     }
@@ -198,14 +202,14 @@ impl Sim {
             let offered = available.min(limit.map_or(i128::MAX, i128::from));
             let mut amount = offered.min(free / factor).min(shared);
             let mut loss = 0;
+            let mut prepaid = false;
             if let (Debit::Counter(i), SlotTarget::House(house)) = (&from, target)
                 && let Some(r) = self.rules.counters()[destination.0 as usize]
                     .reserve
                     .as_ref()
-                && let Some(item) = r
-                    .items
-                    .iter()
-                    .find(|item| item.inputs.contains(&ledger[*i].key.1))
+                && let Some(item) = r.items.iter().find(|item| {
+                    item.inputs.contains(&ledger[*i].key.1) || item.stock == ledger[*i].key.1
+                })
             {
                 let at = accounts
                     .binary_search_by_key(&(house, destination), |&(key, _)| key)
@@ -214,11 +218,31 @@ impl Sim {
                 if stores.is_empty() {
                     continue;
                 }
+                // Relocating backing within one account releases no new funds.
+                // Its previous slot may retire after this transaction.
+                prepaid = item.stock == ledger[*i].key.1;
+                if prepaid {
+                    let SlotTarget::Entity(source) = write.target else {
+                        unreachable!()
+                    };
+                    if self.owner_slot(source) != Some(house)
+                        || !r
+                            .stores
+                            .iter()
+                            .any(|&tag| self.has_tag_slot(write.target, tag))
+                    {
+                        continue;
+                    }
+                    amount = offered;
+                }
                 let mut space = 0;
                 let mut remaining = amount;
                 for &store in stores {
                     budget.spend_topology(r.items.len(), write.rule)?;
                     let target = SlotTarget::Entity(store);
+                    if prepaid && write.target == target {
+                        continue;
+                    }
                     let used: i128 = r
                         .items
                         .iter()
@@ -237,7 +261,7 @@ impl Sim {
                 }
                 amount -= remaining;
                 // Never discard because of a monetary ceiling or a transfer limit.
-                if r.overflow == engine_schema::Overflow::Discard {
+                if !prepaid && r.overflow == engine_schema::Overflow::Discard {
                     loss = (offered - space).max(0);
                 }
             }
@@ -246,7 +270,9 @@ impl Sim {
                 Debit::Tile(i) => &mut tile_ledger[i].value,
             };
             *debit = (i128::from(*debit) - amount - loss) as i64;
-            ledger[to].value = (i128::from(ledger[to].value) + amount * factor) as i64;
+            if !prepaid {
+                ledger[to].value = (i128::from(ledger[to].value) + amount * factor) as i64;
+            }
         }
         // Transfers use the shared pre-state; additions cannot be harvested
         // until a later event. Additions to a key are merged before clamping.

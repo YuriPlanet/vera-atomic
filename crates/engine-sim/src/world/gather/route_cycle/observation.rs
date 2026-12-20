@@ -4,6 +4,37 @@
 use super::*;
 
 impl Sim {
+    /// All route intents in one frame see the same pre-transfer inventory.
+    pub(super) fn delivery_has_room(
+        &self,
+        house: crate::HouseId,
+        id: engine_schema::CounterId,
+        cache: &mut Vec<((crate::HouseId, engine_schema::CounterId), bool)>,
+    ) -> bool {
+        let key = (house, id);
+        if let Some((_, result)) = cache.iter().find(|(k, _)| *k == key) {
+            return *result;
+        }
+        let r = self.rules.counters()[id.0 as usize]
+            .reserve
+            .as_ref()
+            .expect("compiled route account");
+        let room = self.reserve_stores(house, r).any(|e| {
+            let used: i128 = r
+                .items
+                .iter()
+                .map(|item| {
+                    i128::from(
+                        self.counter_slot(SlotTarget::Entity(e), item.stock)
+                            .unwrap_or_default(),
+                    )
+                })
+                .sum();
+            used < i128::from(r.capacity)
+        });
+        cache.push((key, room));
+        room
+    }
     pub fn gather_resource(&self, entity: EntityId) -> Option<TileResourceId> {
         let handle = self.registry.get(entity)?;
         self.gather

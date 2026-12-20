@@ -15,6 +15,7 @@ record!(Reserve {
     stores,
     capacity,
     items,
+    follow_transform,
     overflow
 });
 

@@ -28,3 +28,9 @@
 按本地正版档案重新执行 `vera-yr map --official`。对 270 份报告逐文件比较战区及可驻军建筑的注册名、坐标和归属，和 M9-3 的同名报告差异为零。原版 BuildingTypes 中 164 种可进驻且可开火，151 份报告命中 145 种民房。[按类型和战区汇总](m10-2-garrisons.csv) 中 4,334 条界内记录的原归属为 none，另有 73 条 outside。每种 ART 的 MuzzleFlash 键数均不小于容量。这只证明地图需求与静态声明，未证明素材或实战进驻。
 
 全量命令退出 1。MP32MW、XMP32MW 的 TIBTRE01 在 (124,97)、ARENA33FOREVER 的 TREE03 在 (88,46) 未通过占地验证，RETURNTOFORESTFIRES 出生点不足。四份失败报告仍计入统计。
+
+## B · 仓储与支付
+
+默认包仍按货值直接入账。独立 Storage 通过 `Reserve.Items` 绑定实体存货、单价和源载荷，`Reserve.Stores` 指定仓库标签。容量按总份数计算，空位不足时默认保留余货，`Reserve.Overflow=Discard` 仅丢弃合法交付的超额部分。支出先付现金，库存补差后找零。收起的移动矿场保有库存但不参与支付。出售时优先转存其他仓库。
+
+参考 `src/sim/miner/refinery_dock.rs`、`src/sim/ares_tiberium_storage.rs` 和 `src/sim/building_art_storage.rs`。灯只向所属玩家显示。六战区解码通过，盟军第四组缺零售 SHP，按 `src/rules/effect_asset_catalog.rs` 的素材边界保持第三组，苏军四组，尤里没有声明。自动化验证了混矿、满仓释放泊位与恢复、五人采矿与收放、出售、阈值、三路矿车交货。production 174 项、yr_core_equivalence 59 项通过，后者另有 1 项忽略。尚未真人复测。

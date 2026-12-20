@@ -224,3 +224,50 @@ fn check_housing_axis(f: &crate::sprite::SpriteFrame, theater: &str, direction: 
         "{theater} YAGGUN facing {direction}: crown center {twice_center}/2 px"
     );
 }
+
+#[test]
+#[ignore = "requires installed retail YR assets in VERA_ASSET_ROOT"]
+fn retail_storage_profile_light_tiers() {
+    let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
+    let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let rules = RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let profile = RuleSources::read(&pack.join("rules/profiles/storage.ini")).unwrap();
+    let compiled =
+        compile_layers(&rules.layers().chain(profile.layers()).collect::<Vec<_>>()).unwrap();
+    let text = VisualConfig::read(pack.join("visuals.ini")).unwrap()
+        + "\n"
+        + &VisualConfig::read(pack.join("visuals/profiles/storage.ini")).unwrap();
+    for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
+        let cfg = VisualConfig::compile_for_theater(
+            "visuals.ini",
+            &text,
+            &compiled.rules,
+            &compiled.symbols,
+            Some(theater),
+        )
+        .unwrap();
+        let mut assets = VisualAssets::load(&cfg, &source, AssetLimits::default()).unwrap();
+        for (name, count) in [("GAREFN", 3), ("NAREFN", 8), ("YAREFN", 0)] {
+            let e = entity(compiled.symbols.template(name).unwrap().0, false);
+            let mut total = 0;
+            for (index, layer) in cfg.layers(e.template_id).iter().enumerate() {
+                if !layer.name.starts_with("Lights") {
+                    continue;
+                }
+                total += 1;
+                for elapsed_frames in [0, 4, 8] {
+                    let v = assets
+                        .resolve_layer(&cfg, &e, index, VisualPose::Idle { elapsed_frames })
+                        .unwrap();
+                    assert!(
+                        v.frame.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
+                        "{theater} {name} {} {elapsed_frames}",
+                        layer.name
+                    );
+                }
+            }
+            assert_eq!(total, count, "{theater} {name}");
+        }
+    }
+}

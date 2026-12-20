@@ -24,6 +24,7 @@ pub struct Reserve {
     pub capacity: u32,
     pub items: Vec<ReserveItem>,
     pub overflow: Overflow,
+    pub follow_transform: bool,
 }
 
 impl TypedTables {

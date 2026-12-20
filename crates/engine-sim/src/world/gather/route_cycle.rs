@@ -218,6 +218,7 @@ impl Sim {
         let mut gather = std::mem::take(&mut self.gather);
         gather.diagnostic = None;
         let mut budget = WORK_PER_FRAME;
+        let mut room = Vec::new();
         let mut signals = Vec::new();
         let mut pickups = Vec::new();
         for _ in 0..TASKS_PER_FRAME {
@@ -343,6 +344,27 @@ impl Sim {
                         .is_some_and(|pose| Some(pose.position.cell_floor()) == task.depot_anchor)
                         && self.template_slot(depot) == task.depot_template
                 });
+            if task.returning
+                && has_any
+                && !recalled
+                && let Ok(at) = gather.retained.binary_search_by_key(&template, |p| p.0)
+                && !self.delivery_has_room(task.house, gather.retained[at].1, &mut room)
+            {
+                // Wait off the docking cell. Release the claim and re-evaluate
+                // against the live depot set after capacity becomes available.
+                if at_destination && cycle.dock.is_some() {
+                    self.clear_route_dock(&task, current);
+                }
+                task.service_since = None;
+                task.depot = None;
+                task.destination = None;
+                task.issued = None;
+                task.best = None;
+                task.cursor = 0;
+                task.subcursor = 0;
+                gather.put(task, self.frame.saturating_add(period));
+                continue;
+            }
             let depot_valid = if task.returning
                 && carrying_or_recalled
                 && (!at_destination || cycle.unload_ticks > 0)

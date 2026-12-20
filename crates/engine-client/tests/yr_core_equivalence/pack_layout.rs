@@ -37,6 +37,23 @@ fn every_pack_module_has_one_entry_and_no_orphaned_copies() {
             );
         }
     }
+    // Opt-in modules have a distinct entry in the staged pack only.
+    for name in ["storage", "drivers", "ifv", "fence"] {
+        let mut found = false;
+        for kind in ["rules", "visuals", "audio", "sidebar"] {
+            let path = root.join(format!("{kind}/profiles/{name}.ini"));
+            if path.exists() {
+                assert!(
+                    remaining.remove(&path),
+                    "profile leaked into default: {path:?}"
+                );
+                found = true;
+            }
+        }
+        if found {
+            assert!(root.join(format!("rules/profiles/{name}.ini")).is_file());
+        }
+    }
     assert!(
         remaining.is_empty(),
         "unreachable INI modules: {remaining:?}"

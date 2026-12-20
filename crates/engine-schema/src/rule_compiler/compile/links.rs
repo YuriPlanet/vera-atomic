@@ -47,6 +47,7 @@ pub(super) fn reserve(r: &mut Reader<'_>) -> Option<Reserve> {
         .keys()
         .any(|key| key.starts_with("Reserve."))
         .then(|| Reserve {
+            follow_transform: r.optional("Reserve.FollowTransform").unwrap_or_default(),
             stores: r.required("Reserve.Stores").unwrap_or_default(),
             capacity: r.required("Reserve.Capacity").unwrap_or_default(),
             items: r.required("Reserve.Items").unwrap_or_default(),

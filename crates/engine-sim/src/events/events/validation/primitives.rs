@@ -291,7 +291,11 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && rules.counters[destination.0 as usize]
                     .reserve
                     .as_ref()
-                    .and_then(|r| r.items.iter().find(|i| i.inputs.contains(&source)))
+                    .and_then(|r| {
+                        r.items
+                            .iter()
+                            .find(|i| i.stock == source || i.inputs.contains(&source))
+                    })
                     .is_none_or(|i| i64::from(i.price) == factor)
         }
         Effect::TransferTileCounter(id, actor, counter, factor, limit) => {

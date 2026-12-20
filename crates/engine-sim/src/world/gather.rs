@@ -52,6 +52,9 @@ pub(crate) struct Gather {
     deadlines: SlotDeadlineHeap<Deadline>,
     diagnostic: Option<u64>,
     filter_costs: Vec<usize>,
+    // Derived only from the actual unload signal. Routes with other
+    // destinations (or with discard policy) never wait for stock room.
+    retained: Vec<(TemplateId, engine_schema::CounterId)>,
 }
 impl Gather {
     pub(crate) fn new(rules: &Rules, has_map: bool, errors: &mut InitError) -> Self {
@@ -67,6 +70,40 @@ impl Gather {
         validate(rules, has_map, errors, &mut costs, &mut conditions);
         Self {
             filter_costs: costs,
+            retained: rules
+                .templates()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| {
+                    let route = e.route_cycle.as_ref()?;
+                    let unload = rules.rules().get(route.signal?.0 as usize)?;
+                    let mut dest = None;
+                    for op in &unload.effects {
+                        if let engine_schema::EffectOp::TransferCounterScaled(
+                            engine_schema::ActorSelector::Self_,
+                            source,
+                            engine_schema::ActorSelector::OwnerHouse,
+                            id,
+                            ..,
+                        ) = *op
+                            && route.counters.contains(&source)
+                        {
+                            let reserve = rules.counters().get(id.0 as usize)?.reserve.as_ref()?;
+                            if reserve.overflow != engine_schema::Overflow::Retain
+                                || !reserve
+                                    .items
+                                    .iter()
+                                    .any(|item| item.inputs.contains(&source))
+                                || dest.is_some_and(|d| d != id)
+                            {
+                                return None;
+                            }
+                            dest = Some(id);
+                        }
+                    }
+                    dest.map(|id| (TemplateId(i as u32), id))
+                })
+                .collect(),
             ..Self::default()
         }
     }

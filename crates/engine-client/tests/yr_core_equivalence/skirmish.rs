@@ -14,10 +14,20 @@ mod naval;
 #[path = "networks.rs"]
 mod networks;
 
+#[path = "storage.rs"]
+mod storage;
 const PLAYER: HouseId = HouseId(0);
 fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
     let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
+    match_with(input, side, cash, ore)
+}
+fn match_with(
+    input: Compilation,
+    side: u32,
+    cash: i64,
+    ore: &[(i32, i32, &str)],
+) -> (Sim, Symbols) {
     let ground = TerrainCell {
         ramp: 0,
         land_type: 0,

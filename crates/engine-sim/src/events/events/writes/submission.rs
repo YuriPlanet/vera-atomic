@@ -484,6 +484,21 @@ impl Sim {
                         .terrain_z(pose.position)
                         .expect("validated transform terrain");
                 }
+                let mut stocks = Vec::new();
+                for account in self.rules.counters() {
+                    if let Some(r) = &account.reserve
+                        && r.follow_transform
+                    {
+                        for item in &r.items {
+                            if let Some(amount) =
+                                self.counter_slot(SlotTarget::Entity(entity), item.stock)
+                                && amount > 0
+                            {
+                                stocks.push((item.stock, amount));
+                            }
+                        }
+                    }
+                }
                 let carry = inherit.1.and_then(|id| {
                     self.counter_slot(SlotTarget::Entity(entity), id)
                         .map(|value| (id, value))
@@ -521,6 +536,9 @@ impl Sim {
                     self.adopt_passengers(child, index);
                 }
                 self.pair_transformed_source(checkpoint, entity, child);
+                for (counter, amount) in stocks {
+                    self.set_counter(SlotTarget::Entity(child), counter, amount);
+                }
                 if let Some(hp) = hp {
                     self.entities.health.insert(child.slot, hp);
                 }
