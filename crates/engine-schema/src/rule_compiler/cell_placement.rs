@@ -63,7 +63,15 @@ impl Parse for PlacementHouse {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SpanRule {
+    pub axis_y: bool,
+    pub endpoint: TagId,
+    pub displace: Option<TagId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellPlacementDef {
+    pub span: Option<SpanRule>,
     pub template: TemplateId,
     pub house: PlacementHouse,
     pub alternate: Option<LandVariant>,
@@ -86,6 +94,18 @@ pub struct WeightedChoice {
 pub struct WeightedChoiceDef {
     pub seed: u64,
     pub choices: Vec<WeightedChoice>,
+}
+
+#[derive(PartialEq)]
+struct Axis(bool);
+impl Parse for Axis {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        match s.trim() {
+            "X" => Ok(Self(false)),
+            "Y" => Ok(Self(true)),
+            _ => Err("expected X or Y".into()),
+        }
+    }
 }
 
 pub(super) fn compile(r: &mut Reader<'_>) -> CellPlacementDef {
@@ -131,7 +151,24 @@ pub(super) fn compile(r: &mut Reader<'_>) -> CellPlacementDef {
             r.report(field, message);
         }
     }
+    let span = r.section.fields.get("Span.Axis").map(|f| {
+        let axis = r.required::<Axis>("Span.Axis").unwrap_or(Axis(false));
+        if house != PlacementHouse::Owner || alternate.is_some() || !(2..=64).contains(&max_candidates) || max_existing==0 {
+            r.report(f,"Span.Axis requires X or Y, OwnerHouse, one template, positive MaxExisting and MaxCandidates in 2..64");
+        }
+        SpanRule {axis_y:axis.0,endpoint:r.required("Span.Endpoint").unwrap_or(TagId(0)),displace:r.optional("Span.Displace")}
+    });
+    let (seed, seed_counter, order) = if span.is_some() {
+        (0, None, CellPlacementOrder::RowMajor)
+    } else {
+        (
+            r.required("Seed").unwrap_or(0),
+            r.optional("SeedCounter"),
+            r.required("Order").unwrap_or(CellPlacementOrder::RowMajor),
+        )
+    };
     CellPlacementDef {
+        span,
         template,
         house,
         alternate,
@@ -139,9 +176,9 @@ pub(super) fn compile(r: &mut Reader<'_>) -> CellPlacementDef {
         count_tag: r.required("CountTag").unwrap_or(TagId(0)),
         max_existing,
         max_candidates,
-        seed: r.required("Seed").unwrap_or(0),
-        seed_counter: r.optional("SeedCounter"),
-        order: r.required("Order").unwrap_or(CellPlacementOrder::RowMajor),
+        seed,
+        seed_counter,
+        order,
     }
 }
 

@@ -8,7 +8,7 @@
 //! marker. Enum discriminants are explicit and must never be renumbered.
 use super::RULES_FORMAT_VERSION;
 use super::cell_placement::{
-    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse,
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse, SpanRule,
     WeightedChoice, WeightedChoiceDef,
 };
 use super::cell_query::{
@@ -403,6 +403,7 @@ impl Encode for EffectOp {
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
             Self::Relocate(a, destination) => variant!(out, 48, a, destination),
             Self::SpawnEntity(e) => variant!(out, 21, e),
+            Self::ReconcileSpan(profile) => variant!(out, 81, profile),
             Self::PlaceEntity(profile) => variant!(out, 63, profile),
             Self::ChooseWeighted(choice) => variant!(out, 64, choice),
             Self::SignalAfter(a, e, n) => variant!(out, 22, a, e, n),
@@ -553,7 +554,13 @@ record!(LandVariant {
     template,
     land_types
 });
+record!(SpanRule {
+    axis_y,
+    endpoint,
+    displace
+});
 record!(CellPlacementDef {
+    span,
     template,
     alternate,
     house,

@@ -231,6 +231,9 @@ impl Sim {
             });
             return Ok(());
         }
+        if let Effect::ReconcileSpan(id) = effect {
+            return self.reconcile_span(event, rule, id, writes, budget);
+        }
         if let Effect::PlaceEntity(id) = effect {
             use engine_schema::PlacementHouse;
             let Some(target @ SlotTarget::House(_)) =

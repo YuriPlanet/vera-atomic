@@ -132,6 +132,7 @@ pub struct SceneVisuals {
     last_effect_observation: Option<(Option<u32>, u64)>,
     impact: impact::Impacts,
     emitters: emitters::Emitters,
+    static_beams: Vec<([[f32; 3]; 2], crate::visuals::BeamStyle, u64)>,
     smudges: Smudges,
     sinking: sinking::Sinking,
     wake: wake::Wakes,

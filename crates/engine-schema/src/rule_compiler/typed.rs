@@ -72,14 +72,6 @@ pub enum ActorSelector {
     NewOwner,
     FootprintCenter,
 }
-impl ActorSelector {
-    pub(crate) fn entity_subject(self) -> Result<Self, &'static str> {
-        match self {
-            Self::Source | Self::Self_ | Self::Target => Ok(self),
-            _ => Err("expected an entity selector (Self, Source or Target)"),
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
     RallyPoint,
@@ -422,6 +414,7 @@ pub enum EffectOp {
     Relocate(ActorSelector, DestinationSelector),
     SpawnEntity(TemplateId),
     PlaceEntity(CellPlacementId),
+    ReconcileSpan(CellPlacementId),
     ChooseWeighted(WeightedChoiceId),
     SignalAfter(ActorSelector, EventId, i64),
     SignalAfterIf(ActorSelector, EventId, i64, ConditionId),

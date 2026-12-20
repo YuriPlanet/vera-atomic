@@ -439,6 +439,7 @@ pub struct VisualConfig {
     pub(crate) death_effects: crate::presentation::RemovalFilter,
     pub(crate) rally: Option<RallyStyle>,
     pub(crate) fields: Vec<Option<FieldStyle>>,
+    pub(crate) static_beams: Vec<Option<beam::StaticBeam>>,
     pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
     pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,

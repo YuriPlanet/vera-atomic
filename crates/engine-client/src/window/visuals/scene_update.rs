@@ -77,6 +77,7 @@ impl SceneVisuals {
 
         self.sprites.instances.clear();
         self.hidden_entities.clear();
+        self.static_beams.clear();
         if self.map_overlay_cache.is_none()
             && let Some(terrain) = terrain
         {
@@ -230,6 +231,21 @@ impl SceneVisuals {
                 y: entity.y,
                 z: entity.z,
             });
+            if let Some(beam) = self.config().and_then(|cfg| {
+                cfg.static_beams
+                    .get(entity.template_id as usize)
+                    .copied()
+                    .flatten()
+            }) {
+                if self.static_beams.len() < MAX_ACTIVE_EFFECTS && !entity.blueprint_pending {
+                    let ends = beam.ends.map(|offset| {
+                        std::array::from_fn(|i| position[i] + f32::from(offset[i]) / 256.)
+                    });
+                    self.static_beams.push((ends, beam.style, entity.handle.0));
+                }
+                self.hidden_entities.insert(entity.handle);
+                continue;
+            }
             let x = entity.x.div_euclid(1_i64 << 32) as i32;
             let y = entity.y.div_euclid(1_i64 << 32) as i32;
             // An owned unit may be observed even if it grants no sight.

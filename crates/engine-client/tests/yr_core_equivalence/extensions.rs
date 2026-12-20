@@ -133,3 +133,70 @@ fn guest_pair_is_not_in_the_tech_tree_and_drives_two_distinct_guns() {
         }
     }
 }
+
+#[test]
+fn powered_links_close_over_occupants_then_retract_and_rebuild() {
+    for input in profile_inputs(&["fence"]) {
+        let (mut sim, s) = match_with_houses(input, 5, 10000, &[], true);
+        sim.step(&[spawn(&s, PLAYER, "NACNST", 9, 9)]).unwrap();
+        let yard = unit(&sim, &s, "NACNST");
+        build(&mut sim, &s, yard, "NAPOWR", 6, 9);
+        let post = build(&mut sim, &s, yard, "RelayPost", 9, 15);
+        build(&mut sim, &s, yard, "RelayPost", 14, 15);
+        tick(&mut sim, 12);
+        assert_eq!(
+            find(&sim, &s, "BarrierX").len(),
+            4,
+            "{:?}",
+            sim.diagnostics()
+        );
+        request(&mut sim, &s, post, "TogglePower");
+        tick(&mut sim, 12);
+        assert!(find(&sim, &s, "BarrierX").is_empty());
+        sim.step(&[spawn(&s, PLAYER, "HTNK", 11, 15)]).unwrap();
+        let tank = unit(&sim, &s, "HTNK");
+        tick(&mut sim, 8);
+        assert!(sim.is_alive(tank));
+        request(&mut sim, &s, post, "TogglePower");
+        tick(&mut sim, 12);
+        assert!(!sim.is_alive(tank));
+        assert_eq!(find(&sim, &s, "BarrierX").len(), 4);
+        request(&mut sim, &s, post, "SellBuilding");
+        tick(&mut sim, 12);
+        assert!(find(&sim, &s, "BarrierX").is_empty());
+    }
+}
+
+#[test]
+fn a_retracted_span_cannot_intercept_a_shell() {
+    for closed in [false, true] {
+        let [input, ..] = profile_inputs(&["fence"]);
+        let (mut sim, s) = match_with_houses(input, 5, 10000, &[], true);
+        sim.step(&[spawn(&s, PLAYER, "NACNST", 9, 9)]).unwrap();
+        let yard = unit(&sim, &s, "NACNST");
+        build(&mut sim, &s, yard, "NAPOWR", 6, 9);
+        let post = build(&mut sim, &s, yard, "RelayPost", 9, 15);
+        build(&mut sim, &s, yard, "RelayPost", 14, 15);
+        if !closed {
+            request(&mut sim, &s, post, "TogglePower");
+        }
+        tick(&mut sim, 12);
+        sim.set_presentation_enabled(true);
+        sim.step(&[
+            spawn(&s, PLAYER, "HTNK", 11, 13),
+            spawn(&s, HouseId(1), "AMCV", 11, 18),
+        ])
+        .unwrap();
+        let mut hits = Vec::new();
+        for _ in 0..60 {
+            for e in sim.presentation_events() {
+                if let engine_sim::PresentationEvent::ProjectileArrived { pose, .. } = e {
+                    hits.push(pose.position.cell_floor().y);
+                }
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0], if closed { 15 } else { 18 });
+    }
+}

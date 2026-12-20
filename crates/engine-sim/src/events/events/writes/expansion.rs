@@ -4,6 +4,7 @@
 use super::*;
 
 mod leaf;
+mod span;
 mod weighted;
 
 #[derive(Clone, Copy)]

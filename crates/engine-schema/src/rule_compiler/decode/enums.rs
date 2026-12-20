@@ -250,6 +250,7 @@ impl Decode for EffectOp {
             18 => Ok(Self::MoveTo(Decode::decode(r)?, Decode::decode(r)?)),
             48 => Ok(Self::Relocate(Decode::decode(r)?, Decode::decode(r)?)),
             21 => Ok(Self::SpawnEntity(Decode::decode(r)?)),
+            81 => Ok(Self::ReconcileSpan(Decode::decode(r)?)),
             63 => Ok(Self::PlaceEntity(Decode::decode(r)?)),
             64 => Ok(Self::ChooseWeighted(Decode::decode(r)?)),
             22 => Ok(Self::SignalAfter(

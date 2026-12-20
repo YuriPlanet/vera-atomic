@@ -174,10 +174,11 @@ pub(in crate::events_domain::events) fn effect_supported(
         )
     };
     match effect {
-        Effect::PlaceEntity(id) => {
+        Effect::PlaceEntity(id) | Effect::ReconcileSpan(id) => {
             context.has_map
                 && rules.cell_placements.get(id.0 as usize).is_some_and(|def| {
-                    def.max_candidates > 0
+                    def.span.is_some() == matches!(effect, Effect::ReconcileSpan(_))
+                        && def.max_candidates > 0
                         && def.max_candidates <= 65_536
                         && def.max_existing <= crate::MAX_ENTITIES as u32
                         && def.land_types.0 != 0

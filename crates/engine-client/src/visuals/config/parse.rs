@@ -184,6 +184,7 @@ impl VisualConfig {
             rally: None,
             insignia: Default::default(),
             fields: vec![None; rules.cell_fields.len()],
+            static_beams: vec![None; rules.templates().len()],
             beam_styles,
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
@@ -413,6 +414,29 @@ impl VisualConfig {
                     .ok_or_else(|| error(source, section, line, "unknown Illumination template"))?;
                 result.illumination[template.0 as usize] =
                     Some(super::illumination::compile(fields, source, section, line)?);
+            } else if let Some(name) = section.strip_prefix("StaticBeam:") {
+                let template = symbols
+                    .template(name)
+                    .ok_or_else(|| error(source, section, line, "unknown StaticBeam template"))?;
+                let key = required(fields, source, section, line, "Style")?.to_ascii_lowercase();
+                let style = *result
+                    .beam_styles
+                    .get(&key)
+                    .ok_or_else(|| error(source, section, line, "unknown StaticBeam style"))?;
+                let ends = [
+                    super::emitter::vector(fields, source, section, "From", [0; 3])?,
+                    super::emitter::vector(fields, source, section, "To", [0; 3])?,
+                ];
+                if ends[0] == ends[1] || style.house_color || style.follow {
+                    return Err(error(
+                        source,
+                        section,
+                        line,
+                        "StaticBeam requires distinct endpoints and a fixed style",
+                    ));
+                }
+                result.static_beams[template.0 as usize] =
+                    Some(super::beam::StaticBeam { ends, style });
             } else if let Some(name) = section.strip_prefix("VisualEffects:") {
                 let template = symbols.template(name).ok_or_else(|| {
                     error(source, section, line, "unknown VisualEffects template")

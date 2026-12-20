@@ -6,6 +6,15 @@ use super::typed::*;
 use super::{CellSelector, OccupiedSurfacePolicy};
 use crate::{CounterId, TagId, TemplateId};
 
+impl ActorSelector {
+    pub(crate) fn entity_subject(self) -> Result<Self, &'static str> {
+        match self {
+            Self::Source | Self::Self_ | Self::Target => Ok(self),
+            _ => Err("expected an entity selector (Self, Source or Target)"),
+        }
+    }
+}
+
 impl Parse for ModifierKind {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         match s.trim() {
@@ -234,6 +243,9 @@ impl Parse for EffectOp {
                     TileResourceId::parse(resource, i)?,
                     amount,
                 )
+            }
+            ("Eff_ReconcileSpan", [profile]) => {
+                Self::ReconcileSpan(CellPlacementId::parse(profile, i)?)
             }
             ("Eff_PlaceEntity", [profile]) => {
                 Self::PlaceEntity(CellPlacementId::parse(profile, i)?)

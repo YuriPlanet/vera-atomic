@@ -38,7 +38,7 @@ pub use rule_compiler::{
 };
 pub use rule_compiler::{
     CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, LandVariant,
-    PlacementHouse, WeightedChoice, WeightedChoiceDef, WeightedChoiceId,
+    PlacementHouse, SpanRule, WeightedChoice, WeightedChoiceDef, WeightedChoiceId,
 };
 pub use rule_compiler::{FogMode, FogOfWarDef};
 pub use rule_compiler::{

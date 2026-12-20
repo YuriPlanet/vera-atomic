@@ -24,7 +24,7 @@ mod terrain;
 mod tile_resource;
 mod typed;
 pub use cell_placement::{
-    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse,
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse, SpanRule,
     WeightedChoice, WeightedChoiceDef,
 };
 pub use cell_query::{

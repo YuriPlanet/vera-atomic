@@ -180,7 +180,9 @@ impl Sim {
             } else {
                 None
             };
-            let len = if near.is_some() {
+            let len = if profile.span.is_some() {
+                1
+            } else if near.is_some() {
                 profile.max_candidates as usize
             } else {
                 bounds.len()
@@ -206,7 +208,11 @@ impl Sim {
             let mut selected = None;
             for at in indices {
                 budget.spend_topology(1, w.rule)?;
-                let cell = if let Some(origin) = near {
+                let cell = if profile.span.is_some() {
+                    w.event
+                        .target_cell
+                        .ok_or((w.rule, DiagnosticKind::InvalidAbilityTarget))?
+                } else if let Some(origin) = near {
                     let Some(cell) = ring(origin, at) else {
                         continue;
                     };
