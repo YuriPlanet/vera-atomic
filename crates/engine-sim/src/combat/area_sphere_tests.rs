@@ -94,7 +94,7 @@ fn projectile_reach_event_sphere_uses_actual_airburst_height() {
 #[test]
 fn sphere_early_collision_uses_actual_impact_not_original_target() {
     let input = "[Tag:Solid]\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Sphere\nLayer=Air\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,100,Warhead=Blast)\n\
-[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\nBlockedByTags=Solid\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=1.5625\nBlockedByTags=Solid\n\
 [Entity:Attacker]\n[Entity:Victim]\nVitality.MaxHP=200\n\
 [Entity:Wall]\nCollider.Height=3\nTags=Solid\nVitality.MaxHP=100\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact\n\

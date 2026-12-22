@@ -8,7 +8,7 @@ use engine_schema::RuleKind;
 use engine_sim::Command;
 use winit::keyboard::KeyCode;
 
-const BASE: &str = "[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n";
+const BASE: &str = "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n";
 const HOUSE_COLORS: &str = concat!(
     "[House:0]\nColors=d1f2ff,afe9ff,8cdafe,6dcafa,4fbaf1,36a8e5,2496d5,1883c3,",
     "1271ae,0f6199,0d5184,0c4170,0a355c,082a4a,071f38,051528",
@@ -17,7 +17,7 @@ const LAB_SIDEBAR: &str =
     "[Sidebar]\nWidth=300\n[Panel:Lab]\nContext=House\nLabel=Tools\nLabelKey=UI:Lab\n";
 const UNSUPPORTED: &str = concat!(
     "[Entity:Unsupported]\nLocomotor=Aerial\nFootprint=Rect(2,2)\n",
-    "[Locomotor:Aerial]\nMode=Flight\nSpeed=100\n",
+    "[Locomotor:Aerial]\nMode=Flight\nSpeedPerTick=1.5625\n",
 );
 
 struct NoAssets;
@@ -55,13 +55,13 @@ fn included_rules_reload_and_keep_the_old_world_after_an_error() {
     let write_speed = |speed| {
         fs::write(
             &units,
-            format!("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed={speed}\n"),
+            format!("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick={speed}\n"),
         )
         .unwrap()
     };
     let (mut reload, active) = sandbox();
     reload.paths.rules = Some(root);
-    write_speed("32");
+    write_speed("0.5");
     reload.accepted = reload.paths.read().unwrap();
     let old_hash = active.host.sim().state_hash();
 
@@ -72,7 +72,7 @@ fn included_rules_reload_and_keep_the_old_world_after_an_error() {
     assert!(error.to_string().contains("units.ini:3"));
     assert_eq!(active.host.sim().state_hash(), old_hash);
 
-    write_speed("16");
+    write_speed("0.25");
     let replacement = prepare(&reload, &active, reload.paths.read().unwrap())
         .unwrap()
         .world
@@ -250,7 +250,7 @@ fn invalid_config_preserves_playable_world_and_reports_the_source() {
     let candidates = [
         (
             ConfigFiles {
-                rules: rule("[Locomotor:Ground]\nSpeed=invalid"),
+                rules: rule("[Locomotor:Ground]\nSpeedPerTick=invalid"),
                 ..Default::default()
             },
             "sandbox-rules.ini:2",
@@ -264,7 +264,7 @@ fn invalid_config_preserves_playable_world_and_reports_the_source() {
         ),
         (
             ConfigFiles {
-                rules: rule("[Locomotor:Ground]\nSpeed=75"),
+                rules: rule("[Locomotor:Ground]\nSpeedPerTick=1.171875"),
                 sidebar: file("sandbox-sidebar.ini", "[Sidebar]\nWidth=broken"),
                 ..Default::default()
             },
@@ -523,7 +523,7 @@ fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
         &reload,
         &active,
         ConfigFiles {
-            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeed=75\n"),
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\n"),
             ..Default::default()
         },
     )
@@ -559,7 +559,7 @@ fn gameplay_restart_preserves_background_recording_policy() {
         &reload,
         &active,
         ConfigFiles {
-            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeed=75\n"),
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\n"),
             ..Default::default()
         },
     )
@@ -593,7 +593,7 @@ fn strict_recording_after_empty_background_capture_stays_strict_on_restart() {
         &reload,
         &active,
         ConfigFiles {
-            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeed=75\n"),
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\n"),
             ..Default::default()
         },
     )
@@ -734,7 +734,9 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
         &reload,
         &active,
         ConfigFiles {
-            rules: rule(&format!("{text}\n[Locomotor:Ground]\nSpeed=25\n")),
+            rules: rule(&format!(
+                "{text}\n[Locomotor:Ground]\nSpeedPerTick=0.390625\n"
+            )),
             ..Default::default()
         },
     )

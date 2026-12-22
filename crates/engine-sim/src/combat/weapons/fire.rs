@@ -117,6 +117,15 @@ impl Sim {
                     };
                     (None, pose)
                 }
+                ForceTarget::Surface(target) => {
+                    let Some(pose) = self.surface_target_pose(target) else {
+                        if TRACE {
+                            self.trace_shot(shot, TraceWeaponOutcome::TargetChanged);
+                        }
+                        continue;
+                    };
+                    (None, pose)
+                }
             };
             let event = shot.target.event(shot.source, self.owner_slot(shot.source));
             if recheck_shooter != Some(shot.source) {
@@ -296,7 +305,7 @@ impl Sim {
             ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
                 self.registry.id(target)
             }
-            ForceTarget::Cell(_) => None,
+            ForceTarget::Cell(_) | ForceTarget::Surface(_) => None,
         };
         self.trace_weapon(
             self.registry.id(shot.source),

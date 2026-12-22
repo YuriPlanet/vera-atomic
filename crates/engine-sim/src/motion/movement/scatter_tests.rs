@@ -13,7 +13,7 @@ fn scene(depth: u8, all: bool, wide: bool) -> (Sim, Vec<SlotHandle>) {
 }
 
 fn scene_with_rules(depth: u8, all: bool, wide: bool, extra: &str) -> (Sim, Vec<SlotHandle>) {
-    scene_with_speed(depth, all, wide, extra, 64)
+    scene_with_speed(depth, all, wide, extra, "1")
 }
 
 fn scene_with_speed(
@@ -21,13 +21,13 @@ fn scene_with_speed(
     all: bool,
     wide: bool,
     extra: &str,
-    speed: u32,
+    speed: &str,
 ) -> (Sim, Vec<SlotHandle>) {
     let ini = format!(
         "[Pathfinding]\nScatterChainDepth={depth}\nScatterAllSubCells={all}\n\
          {extra}\n\
-         [Locomotor:Whole]\nMode=Ground\nSpeed={speed}\n\
-         [Locomotor:Shared]\nMode=Ground\nSpeed=64\n\
+         [Locomotor:Whole]\nMode=Ground\nSpeedPerTick={speed}\n\
+         [Locomotor:Shared]\nMode=Ground\nSpeedPerTick=1\n\
          [Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\nSubCellSlots=3\n\
          [Entity:WholeAlly]\nLocomotor=Whole\n"
     );
@@ -103,7 +103,7 @@ fn contact_layers(
         "[Pathfinding]\nPreScatterOnContact={enabled}\n\
          PassageRules=Rule(Mover,Victim,Enemy,Any,Prospective(1))\n\
          [Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-         [Locomotor:Drive]\nMode=Ground\nSpeed=16\n\
+         [Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.25\n\
          [Entity:Mover]\nLocomotor=Drive\nEvents=Touch\nCounters=Hits\n\
          [Entity:Victim]\nLocomotor=Drive\nVitality.MaxHP=100\n\
          [Event:Touch]\nEvent=OnContact\nEffect={effect}\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=3,2\nHeight=2\nLandType=Clear\n[SurfaceLink:Portal]\nFrom=0,1,0\nTo=1,1,7\n"
@@ -283,8 +283,8 @@ fn pre_scatter_does_not_move_toward_the_approaching_actor() {
 fn pre_scatter_checks_the_full_contact_preflight() {
     for (strict_side_blocked, mixed_cell) in [(true, false), (false, true)] {
         let ini = "[Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Mover,Victim,Enemy,Any,Prospective(1))\n\
-            [Locomotor:Drive]\nMode=Ground\nSpeed=16\n\
-            [Locomotor:Shared]\nMode=Ground\nSpeed=16\n\
+            [Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.25\n\
+            [Locomotor:Shared]\nMode=Ground\nSpeedPerTick=0.25\n\
             [Entity:Mover]\nLocomotor=Drive\nEvents=Touch\n\
             [Entity:Victim]\nLocomotor=Shared\nSubCellSlots=3\n\
             [Entity:Immune]\nLocomotor=Shared\nSubCellSlots=3\n\

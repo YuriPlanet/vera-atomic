@@ -77,6 +77,13 @@ fn ability_target_to(out: &mut Vec<u8>, target: AbilityTarget) {
             out.push(1);
             cell_to(out, cell);
         }
+        AbilityTarget::Surface(target) => {
+            out.push(2);
+            out.extend_from_slice(&target.node.surface.0.to_le_bytes());
+            cell_to(out, target.node.cell);
+            out.extend_from_slice(&target.position.x.to_bits().to_le_bytes());
+            out.extend_from_slice(&target.position.y.to_bits().to_le_bytes());
+        }
     }
 }
 
@@ -427,6 +434,20 @@ impl Input<'_> {
         match self.u8()? {
             0 => Ok(AbilityTarget::Entity(self.handle()?)),
             1 => Ok(AbilityTarget::Cell(self.cell()?)),
+            2 => {
+                let node = SurfaceNode {
+                    surface: SurfaceId(u16::from_le_bytes(self.take()?)),
+                    cell: self.cell()?,
+                };
+                let position = Position {
+                    x: SimFixed::from_bits(self.i64()?),
+                    y: SimFixed::from_bits(self.i64()?),
+                };
+                if position.cell_floor() != node.cell {
+                    return Err(invalid("replay surface target outside node cell"));
+                }
+                Ok(AbilityTarget::Surface(SurfaceTarget { node, position }))
+            }
             _ => Err(invalid("unknown ability target")),
         }
     }

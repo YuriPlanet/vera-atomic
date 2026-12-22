@@ -9,7 +9,7 @@ fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
 }
 fn setup(lanes: i32) -> (Sim, engine_schema::TemplateId, engine_schema::TemplateId) {
-    let rules=engine_schema::compile_ini("travel.ini","[Pathfinding]\nCornerMode=Strict\n[Locomotor:Track]\nMode=Ground\nSpeed=32\nTurnRate=128\n[Entity:Runner]\nLocomotor=Track\n[Entity:Seal]\nFootprint=Rect(1,1)\n").unwrap();
+    let rules=engine_schema::compile_ini("travel.ini","[Pathfinding]\nCornerMode=Strict\n[Locomotor:Track]\nMode=Ground\nSpeedPerTick=0.5\nTurnSpeed=0.5\n[Entity:Runner]\nLocomotor=Track\n[Entity:Seal]\nFootprint=Rect(1,1)\n").unwrap();
     let map = StaticMap::from_cells(
         (0..lanes * 16)
             .flat_map(|y| {
@@ -144,7 +144,7 @@ fn closure_is_seen_before_reaching_the_blocked_exit() {
 
 #[test]
 fn water_profile_follows_a_one_cell_coast_and_amphibious_can_land() {
-    let rules=engine_schema::compile_ini("shore.ini","[Pathfinding]\nCornerMode=Strict\n[Locomotor:Boat]\nMode=Ground\nSpeed=32\nSurfaces=Water\n[Locomotor:Hover]\nMode=Ground\nSpeed=32\nSurfaces=Ground|Water\n[Entity:Boat]\nLocomotor=Boat\n[Entity:Hover]\nLocomotor=Hover").unwrap();
+    let rules=engine_schema::compile_ini("shore.ini","[Pathfinding]\nCornerMode=Strict\n[Locomotor:Boat]\nMode=Ground\nSpeedPerTick=0.5\nSurfaces=Water\n[Locomotor:Hover]\nMode=Ground\nSpeedPerTick=0.5\nSurfaces=Ground|Water\n[Entity:Boat]\nLocomotor=Boat\n[Entity:Hover]\nLocomotor=Hover").unwrap();
     let water = |CellCoord { x, y }| {
         (x == 41 && (1..=5).contains(&y)) || if x < 41 { y == 1 } else { y == 5 }
     };
@@ -314,7 +314,7 @@ fn directed_deck_closure_diverts_an_approaching_long_route() {
 CornerMode=Strict
 [Locomotor:Drive]
 Mode=Ground
-Speed=32
+SpeedPerTick=0.5
 [Entity:Runner]
 Locomotor=Drive
 [SurfaceSpan:Deck]
@@ -437,7 +437,7 @@ UnreachableGoal=Project
 CornerMode=Strict
 [Locomotor:Drive]
 Mode=Ground
-Speed=32
+SpeedPerTick=0.5
 [Entity:Runner]
 Locomotor=Drive
 [SurfaceSpan:Deck]

@@ -13,7 +13,33 @@ impl Sim {
         require_range: bool,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        self.cell_target_matches(shooter, cell, ability, area, (require_range, true), budget)
+        self.point_target_matches(
+            shooter,
+            ForceTarget::Cell(cell),
+            ability,
+            area,
+            (require_range, true),
+            budget,
+        )
+    }
+
+    pub(super) fn weapon_surface_matches(
+        &self,
+        shooter: SlotHandle,
+        target: SurfaceTarget,
+        ability: (AbilityId, &AbilityDef),
+        area: (SearchAreaDef, i128),
+        require_range: bool,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        self.point_target_matches(
+            shooter,
+            ForceTarget::Surface(target),
+            ability,
+            area,
+            (require_range, true),
+            budget,
+        )
     }
 
     /// Manual stages need the same geometry, but may acquire an entity in a
@@ -27,38 +53,52 @@ impl Sim {
         mode: (bool, bool),
         budget: &mut usize,
     ) -> Result<bool, ()> {
+        self.point_target_matches(
+            shooter,
+            ForceTarget::Cell(cell),
+            ability,
+            area,
+            mode,
+            budget,
+        )
+    }
+
+    pub(super) fn point_target_matches(
+        &self,
+        shooter: SlotHandle,
+        target: ForceTarget,
+        ability: (AbilityId, &AbilityDef),
+        area: (SearchAreaDef, i128),
+        mode: (bool, bool),
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         spend(budget)?;
         let (require_range, require_ground_effect) = mode;
         let (area, base_range) = area;
         let (Some(origin), Some(pose), Some(owner)) = (
             self.weapon_pose(shooter),
-            self.ground_pose_at_cell(cell),
+            match target {
+                ForceTarget::Cell(cell) => self.ground_pose_at_cell(cell),
+                ForceTarget::Surface(target) => self.surface_target_pose(target),
+                _ => None,
+            },
             self.owner_slot(shooter),
         ) else {
             return Ok(false);
         };
         let (ability_id, ability) = ability;
-        // IndexTag and target filters select entities. A cell order has no
+        // IndexTag and target filters select entities. A point target has no
         // candidate entity; area effects apply their own hit rules at commit time.
         if area
             .layer
             .is_some_and(|l| area_effects::layer(l) != Layer::Ground)
-            || area.surface_id.is_some_and(|id| id != 0)
+            || area.surface_id.is_some_and(|id| id != pose.surface_id)
             || (require_range
                 && self
                     .area_geometry(
                         shooter,
                         origin,
-                        Event {
-                            bucket: None,
-                            subject: SlotTarget::Entity(shooter),
-                            source: Some(shooter),
-                            caster_house: Some(owner),
-                            target: None,
-                            target_cell: Some(cell),
-                            depth: 0,
-                            sequence_parent: None,
-                        },
+                        target.event(shooter, Some(owner)),
                         SearchAreaDef {
                             radius: elevation_radius(
                                 base_range,
@@ -86,7 +126,7 @@ impl Sim {
         {
             return Ok(false);
         }
-        let event = ForceTarget::Cell(cell).event(shooter, Some(owner));
+        let event = target.event(shooter, Some(owner));
         for &condition in &ability.select_conditions {
             if !self.target_condition(event, condition, budget)? {
                 return Ok(false);
@@ -142,7 +182,7 @@ impl Sim {
                 ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
                     self.registry.id(target)
                 }
-                ForceTarget::Cell(_) => None,
+                ForceTarget::Cell(_) | ForceTarget::Surface(_) => None,
             }
         } else {
             None
@@ -221,6 +261,14 @@ impl Sim {
                     true,
                     budget,
                 )?,
+                ForceTarget::Surface(target) => self.weapon_surface_matches(
+                    shooter,
+                    target,
+                    (ability_id, ability),
+                    area,
+                    true,
+                    budget,
+                )?,
             };
             if !allowed {
                 continue;
@@ -245,7 +293,7 @@ impl Sim {
                     ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
                         self.owner_slot(target)
                     }
-                    ForceTarget::Cell(_) => None,
+                    ForceTarget::Cell(_) | ForceTarget::Surface(_) => None,
                 },
                 ability: ability_id,
                 firepower,
@@ -253,7 +301,7 @@ impl Sim {
                 cooldown,
                 automatic: false,
             };
-            if matches!(target, ForceTarget::Cell(_))
+            if matches!(target, ForceTarget::Cell(_) | ForceTarget::Surface(_))
                 || retry_gated
                 || ability.cost().is_some()
                 || !ability.start_conditions.is_empty()

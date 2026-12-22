@@ -95,7 +95,17 @@ pub struct ResourceCell {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AimTarget {
     Entity(Handle),
-    Cell { x: i32, y: i32 },
+    Cell {
+        x: i32,
+        y: i32,
+    },
+    /// Exact layered surface point, with fixed-point world coordinates and height.
+    Surface {
+        x: i64,
+        y: i64,
+        z: i64,
+        surface_id: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

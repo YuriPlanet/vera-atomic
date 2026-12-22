@@ -82,6 +82,7 @@ impl Sim {
         let from = self.weapon_pose(trigger.shooter)?.position;
         let to = match trigger.target {
             ForceTarget::Cell(cell) => self.ground_pose_at_cell(cell),
+            ForceTarget::Surface(target) => self.surface_target_pose(target),
             ForceTarget::Entity(id) | ForceTarget::HostileEntity(id) => self.spatial_pose_slot(id),
         }?
         .position;

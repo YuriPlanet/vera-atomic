@@ -207,6 +207,36 @@ impl SearchArea {
         }
     }
 
+    /// Whether a cell rectangle can participate in the local path around the origin.
+    /// Circular shapes intersect the exact cell rectangle; authored boxes stay bounded
+    /// by their clipped cells.
+    pub(crate) fn cell_within_path(self, cell: CellCoord) -> bool {
+        if matches!(self.shape, AreaShape::Square) {
+            return true;
+        }
+        let clamp = |origin: i64, first: i32| -> i128 {
+            let low = i128::from(first) << 32;
+            let high = low + ONE;
+            i128::from(origin).clamp(low, high)
+        };
+        let origin_x = i128::from(self.origin.x.to_bits());
+        let origin_y = i128::from(self.origin.y.to_bits());
+        let dx = origin_x - clamp(self.origin.x.to_bits(), cell.x);
+        let dy = origin_y - clamp(self.origin.y.to_bits(), cell.y);
+        let Some(squared) = dx
+            .checked_mul(dx)
+            .and_then(|dx| dy.checked_mul(dy).and_then(|dy| dx.checked_add(dy)))
+        else {
+            return false;
+        };
+        let reach = i128::from(self.radius)
+            + match self.shape {
+                AreaShape::Line { half_width } => i128::from(half_width),
+                _ => 0,
+            };
+        squared <= reach.pow(2)
+    }
+
     #[cfg(test)]
     pub(crate) fn circular_distance_squared(self, position: Position) -> Option<i128> {
         let (dx, dy) = offsets(self.origin, position);

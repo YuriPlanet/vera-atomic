@@ -15,7 +15,9 @@ pub(crate) fn spend(budget: &mut usize) -> Result<(), ()> {
 }
 
 mod geometry;
+mod surface_domain;
 pub(crate) use geometry::{Direction, SearchArea};
+pub(crate) use surface_domain::local_domain;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Membership {

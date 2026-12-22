@@ -70,14 +70,18 @@ impl crate::Sim {
             .and_then(|id| gather.filter_costs.get(id.0 as usize))
             .copied()
             .unwrap_or(0);
-        let current = self
+        let position = self
             .spatial_pose_slot(task.owner)
             .expect("validated route actor")
-            .position
-            .cell_floor();
+            .position;
+        let current = position.cell_floor();
+        let progress_position = (position.x.to_bits(), position.y.to_bits());
+        if progress_position != task.last_progress_position {
+            task.last_progress_position = progress_position;
+            task.progress_frame = self.frame;
+        }
         if current != task.last_cell {
             task.last_cell = current;
-            task.progress_frame = self.frame;
         }
         let mut work = (*budget).min(WORK_PER_TASK.max(cost.saturating_add(2)));
         let before = work;

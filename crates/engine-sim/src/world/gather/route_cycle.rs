@@ -4,6 +4,7 @@
 //! Installs, advances and settles scheduled route cycles.
 
 use super::{Task, TaskSource};
+use crate::movement::ReturnTransfer;
 use crate::{CellCoord, EntityId, HouseId, MAX_ENTITIES, Sim, SlotHandle, SlotTarget, TemplateId};
 use engine_schema::TileResourceId;
 
@@ -158,7 +159,9 @@ impl Sim {
                         .is_none_or(|terrain| {
                             !terrain.allows_surface(surfaces)
                                 || locomotor.is_some_and(|locomotor| {
-                                    locomotor.speed_by_land[usize::from(terrain.land_type)] == 0
+                                    locomotor.mode == Some(engine_schema::LocomotorMode::Ground)
+                                        && locomotor.speed_by_land[usize::from(terrain.land_type)]
+                                            == 0
                                 })
                         })
             }) {
@@ -199,6 +202,10 @@ impl Sim {
                 returning: false,
                 service_since: None,
                 last_cell: cell,
+                last_progress_position: (
+                    position.position.x.to_bits(),
+                    position.position.y.to_bits(),
+                ),
                 progress_frame: self.frame,
                 search_origin: cell,
                 cursor: 0,
@@ -320,15 +327,16 @@ impl Sim {
                 task.best = None;
                 replan = true;
             }
-            let current = self
-                .spatial_pose_slot(task.owner)
-                .unwrap()
-                .position
-                .cell_floor();
+            let position = self.spatial_pose_slot(task.owner).unwrap().position;
+            let current = position.cell_floor();
+            let progress_position = (position.x.to_bits(), position.y.to_bits());
+            if progress_position != task.last_progress_position {
+                task.last_progress_position = progress_position;
+                task.progress_frame = self.frame;
+            }
             if current != task.last_cell {
                 task.service_since = None;
                 task.last_cell = current;
-                task.progress_frame = self.frame;
             }
             let stalled = self.frame.saturating_sub(task.progress_frame) >= STALLED_FRAMES;
             // One candidate slot plus one footprint cell remain available even
@@ -490,13 +498,16 @@ impl Sim {
                     {
                         // A newly selected depot may have been scored on an earlier frame.
                         if verified {
-                            if self.return_transfer(task.owner, cell, controller) {
-                                task.issued = Some(cell);
-                                task.progress_frame = self.frame;
-                            } else {
-                                task.destination = None;
-                                task.depot = None;
-                                task.issued = None;
+                            match self.return_transfer(task.owner, cell, controller) {
+                                ReturnTransfer::Done | ReturnTransfer::Waiting => {
+                                    task.issued = Some(cell);
+                                    task.progress_frame = self.frame;
+                                }
+                                ReturnTransfer::Failed => {
+                                    task.destination = None;
+                                    task.depot = None;
+                                    task.issued = None;
+                                }
                             }
                         }
                     } else if let Some(cell) = task.destination

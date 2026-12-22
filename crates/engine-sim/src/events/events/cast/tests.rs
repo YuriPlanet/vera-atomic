@@ -67,6 +67,7 @@ fn placement_budget_exhaustion_is_an_error_and_does_not_charge() {
                 stage: 0,
                 target: None,
                 target_cell: Some(CellCoord { x: 1, y: 0 }),
+                target_surface: None,
                 captured: &[],
                 had_prior_weapon_effect: false,
                 pay_on_cast: Some((
@@ -174,6 +175,7 @@ Op={op}
                         stage: 0,
                         target: None,
                         target_cell: None,
+                        target_surface: None,
                         captured: &[],
                         had_prior_weapon_effect: false,
                         pay_on_cast: Some((
@@ -216,6 +218,7 @@ Op={op}
                             stage: 0,
                             target: None,
                             target_cell: None,
+                            target_surface: None,
                             captured: &[],
                             had_prior_weapon_effect: false,
                             pay_on_cast: Some((
@@ -317,6 +320,7 @@ Effects=Eff_SetTag(Self,Mark,true),Eff_SetTag(TargetGroup,Mark,true)
                 stage: 0,
                 target: None,
                 target_cell: None,
+                target_surface: None,
                 captured: &captured,
                 had_prior_weapon_effect: false,
                 pay_on_cast: None,
@@ -415,6 +419,7 @@ Effects=Eff_Heal(Self,1)";
         stage: 0,
         target: None,
         target_cell: None,
+        target_surface: None,
         captured: &[],
         had_prior_weapon_effect: false,
         pay_on_cast: Some((

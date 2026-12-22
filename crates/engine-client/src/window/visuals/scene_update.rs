@@ -89,7 +89,7 @@ impl SceneVisuals {
             )?);
         }
         map_overlays::append(
-            self.map_overlay_cache.as_deref_mut(),
+            self.map_overlay_cache.as_mut(),
             frame.fog.as_ref(),
             &mut self.sprites,
             host,

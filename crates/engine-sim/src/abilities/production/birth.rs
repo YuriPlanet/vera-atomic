@@ -11,6 +11,7 @@ pub(crate) struct AbilityBirthPlan {
     pub(crate) ballistic: bool,
     service: Option<crate::air_flight::ServiceLease>,
     pub(crate) target_cell: Option<CellCoord>,
+    pub(crate) target_surface: Option<SurfaceTarget>,
 }
 
 impl Sim {
@@ -42,6 +43,7 @@ impl Sim {
         house: HouseId,
         ability: AbilityId,
         target_cell: Option<CellCoord>,
+        target_surface: Option<SurfaceTarget>,
     ) -> Result<Option<AbilityBirthPlan>, ()> {
         let def = &self.rules.abilities[ability.0 as usize];
         let Some(template) = def.produce_entity else {
@@ -70,6 +72,7 @@ impl Sim {
                     lease: None,
                     ballistic: false,
                     target_cell,
+                    target_surface,
                     service: Some(lease),
                 }));
         }
@@ -113,6 +116,7 @@ impl Sim {
                 lease: None,
                 ballistic,
                 target_cell: Some(cell),
+                target_surface: target_surface.filter(|_| offsets.is_none()),
             }));
         }
         let cell_work = child.footprint.len().max(1);
@@ -138,6 +142,7 @@ impl Sim {
                     lease,
                     ballistic,
                     target_cell,
+                    target_surface: target_surface.filter(|_| offsets.is_none()),
                 }));
             }
         }
@@ -181,14 +186,24 @@ impl Sim {
                     house,
                     burst_index,
                 ),
-                None => self.launch_projectile_at_cell(
-                    caster,
-                    plan.target_cell.expect("validated ballistic target"),
-                    plan.template,
-                    1_i64 << 32,
-                    house,
-                    burst_index,
-                ),
+                None => match plan.target_surface {
+                    Some(target) => self.launch_projectile_at_surface(
+                        caster,
+                        target,
+                        plan.template,
+                        1_i64 << 32,
+                        house,
+                        burst_index,
+                    ),
+                    None => self.launch_projectile_at_cell(
+                        caster,
+                        plan.target_cell.expect("validated ballistic target"),
+                        plan.template,
+                        1_i64 << 32,
+                        house,
+                        burst_index,
+                    ),
+                },
             }
             .expect("preflighted ballistic launch")
         } else {
@@ -268,6 +283,7 @@ impl Sim {
             caster_house: Some(notice.payer),
             target: None,
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };

@@ -100,6 +100,7 @@ impl Sim {
                         rule,
                         event: Event {
                             target_cell: Some(cell),
+                            target_surface: None,
                             ..event
                         },
                         damage_origin: None,

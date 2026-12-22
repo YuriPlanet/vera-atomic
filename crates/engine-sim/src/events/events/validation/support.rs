@@ -185,8 +185,8 @@ pub(super) fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
 
 pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bool {
     locomotor.valid_ground_policy()
-        // Invalid or missing Speed is diagnosed separately by the caller.
-        && locomotor.speed.is_none_or(|speed| {
+        // Invalid or missing SpeedPerTick is diagnosed separately by the caller.
+        && locomotor.speed_per_tick.is_none_or(|speed| {
             !valid_speed(Some(speed))
                 || [locomotor.uphill_speed_factor, locomotor.downhill_speed_factor]
                     .into_iter()
@@ -201,5 +201,5 @@ pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bo
         })
 }
 pub(super) fn valid_speed(speed: Option<i64>) -> bool {
-    speed.is_some_and(engine_schema::valid_compiled_locomotor_speed)
+    speed.is_some_and(engine_schema::valid_speed_per_tick)
 }

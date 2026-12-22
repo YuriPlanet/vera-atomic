@@ -371,6 +371,7 @@ enumeration!(GroundContactPolicy { "LandToGrid" => LandToGrid, "HoverClamp" => H
 enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom, "HighestPriority" => HighestPriority });
 enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });
+enumeration!(AreaSurfaceSource { "Fixed" => Fixed, "Contact" => Contact });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target, "TargetCell" => TargetCell });
 enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });
 enumeration!(AutoSearchOrigin { "Self" => Self_, "Previous" => Previous });
@@ -486,6 +487,13 @@ impl<'a> Reader<'a> {
             ));
         }
         result
+    }
+    /// Reserve a retired spelling and explain its replacement when it appears.
+    pub fn retired(&mut self, key: &'static str, message: &str) {
+        self.seen.insert(key);
+        if let Some(f) = self.section.fields.get(key) {
+            self.report(f, message);
+        }
     }
     pub fn report(&mut self, f: &Field, message: impl Into<String>) {
         self.errors.push(error(

@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     geometry::{Geometry, MAX_WORLD_EFFECT_VERTICES, Vertex, line, polygon},
-    project_cell, project_entity,
+    project, project_cell, project_entity,
     terrain::TerrainIndex,
 };
 use engine_render_proto::AimTarget;
@@ -75,6 +75,20 @@ impl Feedback {
                         .as_ref()
                         .is_none_or(|f| f.get(x, y) == FogCell::Visible)
                         .then(|| cell(x, y)),
+                    AimTarget::Surface { x, y, z, .. } => {
+                        let (cx, cy) = ((x >> 32) as i32, (y >> 32) as i32);
+                        frame
+                            .fog
+                            .as_ref()
+                            .is_none_or(|f| f.get(cx, cy) == FogCell::Visible)
+                            .then(|| {
+                                project(
+                                    (x as f64 / 4_294_967_296.0) as f32,
+                                    (y as f64 / 4_294_967_296.0) as f32,
+                                    (z as f64 / 4_294_967_296.0) as f32,
+                                )
+                            })
+                    }
                 };
                 if let Some(end) = end {
                     segment(&mut vertices, camera, start, end, red, style);

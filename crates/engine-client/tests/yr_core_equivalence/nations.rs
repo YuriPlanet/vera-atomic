@@ -151,7 +151,7 @@ fn landable_products_clear_the_factory_exit_and_can_be_boarded_at_rally() {
     }
     let pose = sim.spatial_pose(craft).unwrap();
     assert!(flew);
-    assert_eq!(pose.layer, engine_sim::Layer::Ground);
+    assert_eq!(pose.layer, engine_sim::Layer::Ground, "{pose:?}");
     assert_eq!(pose.position.cell_floor(), rally);
     let rider = fixture(&mut sim, &s, "GI", 17, 6);
     assert_eq!(

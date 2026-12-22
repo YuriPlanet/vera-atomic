@@ -10,7 +10,7 @@ use std::sync::Arc;
 fn world(speed: &str) -> (Sim, engine_schema::Symbols) {
     let input = format!(
         "[Pathfinding]\nCornerMode=Strict\n[Counter:Entries]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
-[Locomotor:T]\nMode=Ground\nSpeed={speed}\n\
+[Locomotor:T]\nMode=Ground\nSpeedPerTick={speed}\n\
 [Entity:Tank]\nLocomotor=T\nCounters=Entries\nEvents=Entry\n\
 [Entity:Block]\n\
 [Event:Entry]\nEvent=OnCellEntered\nEffect=Eff_AddCounter(Self,Entries,1)\n"
@@ -52,7 +52,7 @@ fn patrol_mixed_sign_corner_keeps_the_actual_occupied_cell() {
         (coord(0, 1), coord(1, 0), coord(1, 1)),
         (coord(1, 0), coord(0, 1), coord(1, 1)),
     ] {
-        let (mut sim, symbols) = world("45.2548339968");
+        let (mut sim, symbols) = world("0.7071067812");
         sim.step(&[spawn(&symbols, "Tank", from.x, from.y)])
             .unwrap();
         let actor = sim.entities().next().unwrap();
@@ -83,7 +83,7 @@ fn patrol_mixed_sign_corner_keeps_the_actual_occupied_cell() {
 
 #[test]
 fn direct_move_rechecks_both_sides_at_a_two_frame_rounded_corner() {
-    let (mut sim, symbols) = world("22.6274169984");
+    let (mut sim, symbols) = world("0.3535533906");
     sim.step(&[spawn(&symbols, "Tank", 0, 1)]).unwrap();
     let actor = sim.entities().next().unwrap();
     sim.step(&[Command::Move {
@@ -116,8 +116,8 @@ fn direct_move_rechecks_both_sides_at_a_two_frame_rounded_corner() {
 #[test]
 fn one_raw_unit_cannot_escape_diagonal_ownership_but_axis_motion_advances() {
     let input = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Fast]\nMode=Ground\nSpeed=45.2548339968\n\
-[Locomotor:Slow]\nMode=Ground\nSpeed=0.0000000192\n\
+[Locomotor:Fast]\nMode=Ground\nSpeedPerTick=0.7071067812\n\
+[Locomotor:Slow]\nMode=Ground\nSpeedPerTick=0.0000000003\n\
 [Status:Slow]\nOverrideLocomotor=Slow\n\
 [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,Slow)\n\
 [Entity:Tank]\nLocomotor=Fast\nCounters=Switch\nEvents=Switch\n\

@@ -15,7 +15,7 @@ fn smooth_around_ally(
 ) -> VecDeque<CellCoord> {
     let ini = format!(
         "[Pathfinding]\nPathSmoothing=Octile\nMovingAllyCost={cost}\nBlockedNeighborPenalty=0\n\
-         [Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Track\n"
+         [Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n[Entity:Unit]\nLocomotor=Track\n"
     );
     let compiled = engine_schema::compile_ini("smoothing-ally.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();

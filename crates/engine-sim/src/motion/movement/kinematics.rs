@@ -20,25 +20,25 @@ pub(super) fn ground_speed_fraction(
         let distance = (dx * dx).saturating_add(dy * dy).isqrt();
         let slowdown = locomotor.slowdown_distance as u128;
         if distance < slowdown {
-            return if locomotor.deceleration == 0 {
+            return if locomotor.brake_fraction == 0 {
                 locomotor.brake_floor
             } else if previous < locomotor.brake_floor {
-                if locomotor.acceleration == 0 {
+                if locomotor.accel_fraction == 0 {
                     locomotor.brake_floor
                 } else {
                     previous
-                        .saturating_add(locomotor.acceleration)
+                        .saturating_add(locomotor.accel_fraction)
                         .min(locomotor.brake_floor)
                 }
             } else {
                 previous
-                    .saturating_sub(locomotor.deceleration)
+                    .saturating_sub(locomotor.brake_fraction)
                     .max(locomotor.brake_floor)
             };
         }
     }
-    if locomotor.acceleration > 0 {
-        FULL_SPEED.min(previous.saturating_add(locomotor.acceleration))
+    if locomotor.accel_fraction > 0 {
+        FULL_SPEED.min(previous.saturating_add(locomotor.accel_fraction))
     } else {
         FULL_SPEED
     }
@@ -106,6 +106,18 @@ pub(super) fn turn_and_speed(
     } else {
         (facing, None, remaining)
     }
+}
+
+/// Converts distance spent at one segment's speed back into remaining
+/// Q32.32 frame time, rounded up so a reached point never grants extra time.
+pub(super) fn residual_time_left(spent: u128, speed: i64, time_budget: i64) -> i64 {
+    if speed <= 0 || time_budget <= 0 {
+        return 0;
+    }
+    let used = (spent * time_budget as u128).div_ceil(speed as u128);
+    (time_budget as u128)
+        .saturating_sub(used)
+        .min(i64::MAX as u128) as i64
 }
 
 pub(super) fn remaining_turn(budget: u16, before: u16, after: u16) -> u16 {
@@ -177,15 +189,62 @@ impl Sim {
         if loco.mode == Some(engine_schema::LocomotorMode::Teleport) {
             return None;
         }
+        let pose = self.spatial_pose_slot(entity)?;
+        let step = unit.path.front_step()?;
+        let to = step.node.cell;
         let factor = self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed);
-        let nominal = (i128::from(loco.speed?) * i128::from(factor)) >> 32;
-        let fraction =
-            if loco.acceleration != 0 || loco.deceleration != 0 || loco.slowdown_distance != 0 {
-                unit.speed_fraction
+        let nominal = (i128::from(loco.speed_per_tick?) * i128::from(factor)) >> 32;
+        let map = self.map.as_ref()?;
+        let land = map
+            .surface_cell(engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(pose.surface_id),
+                cell: pose.position.cell_floor(),
+            })
+            .and_then(|cell| loco.speed_by_land.get(usize::from(cell.land_type)))
+            .copied()
+            .unwrap_or(0);
+        let mut prop = nominal;
+        if loco.accel_fraction != 0
+            || loco.brake_fraction != 0
+            || loco.slowdown_distance != 0
+            || loco.response.suspension.is_some()
+        {
+            let goal = unit
+                .chase_destination
+                .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
+            let goal = unit.effective_path_goal(goal.unwrap_or(to));
+            let fraction = if prop > 0 && land > 0 {
+                ground_speed_fraction(loco, unit.speed_fraction, pose.position, goal)
+                    .min(self.speed_ceiling(entity, loco))
             } else {
-                FULL_SPEED
+                0
             };
-        let speed = terrain_speed(nominal, fraction, FULL_SPEED);
+            if fraction == 0 {
+                prop = 0;
+            } else if prop > 0 {
+                prop = ((prop * i128::from(fraction)) >> 32).max(1);
+            }
+        }
+        let slope =
+            if loco.uphill_speed_factor == FULL_SPEED && loco.downhill_speed_factor == FULL_SPEED {
+                FULL_SPEED
+            } else if unit.straight() {
+                let mut factor = FULL_SPEED;
+                straight::trace(pose.position, straight::center(to), &mut 1, |a, b| {
+                    factor = slope_factor(map, loco, a, b);
+                    false
+                });
+                factor
+            } else {
+                let placement = self.movement.anchors[entity.slot as usize]
+                    .as_ref()
+                    .and_then(|anchor| anchor.placement)?;
+                handoff::approach_slope(map, loco, unit, placement, step.node)
+            };
+        let mut speed = terrain_speed(prop, land, slope);
+        if speed == 0 && prop > 0 && prop != nominal && terrain_speed(nominal, land, slope) > 0 {
+            speed = 1;
+        }
         (speed > 0).then_some((self.facing_slot(entity)?, speed))
     }
 }
@@ -211,7 +270,7 @@ impl super::Sim {
         if current == desired {
             return true;
         }
-        let rate = self.rules.locomotors[id.0 as usize].turn_rate;
+        let rate = self.rules.locomotors[id.0 as usize].turn_step();
         let (next, _, _) = turn_and_speed(current, desired, rate, 0, 0, 0);
         let Some(pose) = self.spatial_pose_slot(entity) else {
             return false;
@@ -232,7 +291,7 @@ impl super::Sim {
 
 #[cfg(test)]
 mod tests {
-    use super::terrain_speed;
+    use super::{residual_time_left, terrain_speed};
 
     #[test]
     fn slope_is_applied_before_the_frame_cap_and_saturates_large_products() {
@@ -240,5 +299,22 @@ mod tests {
         assert_eq!(terrain_speed(i128::from(2 * one), one, one / 2), one);
         assert_eq!(terrain_speed(i128::from(i64::MAX), i64::MAX, i64::MAX), one);
         assert_eq!(terrain_speed(i128::from(one / 2), one, one), one / 2);
+    }
+
+    #[test]
+    fn residual_time_rounds_spent_distance_up_and_clamps() {
+        let frame = 1_i64 << 32;
+        assert_eq!(residual_time_left(0, frame / 2, frame), frame);
+        assert_eq!(residual_time_left(frame as u128, frame / 2, frame), 0);
+        assert_eq!(
+            residual_time_left(frame as u128 / 4, frame / 2, frame),
+            frame / 2
+        );
+        assert_eq!(
+            residual_time_left((frame / 4 + 1) as u128, frame / 2, frame),
+            frame / 2 - 2
+        );
+        assert_eq!(residual_time_left(10, 0, frame), 0);
+        assert_eq!(residual_time_left(10, frame, -1), 0);
     }
 }

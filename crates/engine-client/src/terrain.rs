@@ -270,6 +270,17 @@ impl TerrainIndex {
             <= 1.0)
             .then_some(crate::terrain_art::placeholder_depth(cell))
     }
+    /// Synthetic depth for a layered surface point. Art terrain already moves
+    /// its quads with height; placeholder geometry keeps height in world depth.
+    #[cfg(all(feature = "app", feature = "window"))]
+    pub(crate) fn surface_depth(&self, x: i32, y: i32, height: i16) -> f32 {
+        self.depth_mode().at([
+            x as f32 + 0.5,
+            y as f32 + 0.5,
+            f32::from(height) * (13.0 / 32.0),
+        ])
+    }
+
     pub(crate) fn depth_mode(&self) -> crate::sprite::DepthMode {
         if self.artwork.is_some() {
             crate::sprite::DepthMode::Art

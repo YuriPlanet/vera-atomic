@@ -76,7 +76,7 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
 fn vector_profiles_use_world_height_on_sloping_terrain() {
     for profile in [
         "Linear.Speed=64",
-        "Guided.Speed=64\nGuided.TurnRate=1",
+        "GuidedSteer.Speed=64\nGuidedSteer.SteeringGain=1",
         "Arc.Height=2\nArc.Frames=4",
         "Vertical.Height=2\nVertical.Speed=64",
         "Raise.Height=2\nRaise.Speed=64",
@@ -114,7 +114,7 @@ fn vector_profiles_use_world_height_on_sloping_terrain() {
 
 #[test]
 fn guided_keeps_last_aim_and_height_after_target_slot_reuse() {
-    let (mut sim, source, target, shot) = setup("Guided.Speed=32\nGuided.TurnRate=1");
+    let (mut sim, source, target, shot) = setup("GuidedSteer.Speed=32\nGuidedSteer.SteeringGain=1");
     let projectile = sim
         .launch_projectile(source, target, shot, 1 << 32)
         .unwrap();
@@ -163,7 +163,7 @@ fn guided_keeps_last_aim_and_height_after_target_slot_reuse() {
 
 #[test]
 fn scatter_uses_terrain_or_target_height_based_on_aim_cell() {
-    let (mut sim, source, target, shot) = setup("Speed=32\nScatter=1");
+    let (mut sim, source, target, shot) = setup("SpeedPerTick=0.5\nScatter=1");
     let mut pose = sim.spatial_pose_slot(target).unwrap();
     pose.z = SimFixed::from_int(7);
     sim.commit_spatial_pose(target, pose);
@@ -257,12 +257,12 @@ fn vertical_same_xy_target_below_still_climbs_before_diving() {
     sim.step(&[]).unwrap();
     assert_eq!(
         sim.spatial_pose_slot(projectile).unwrap().z,
-        SimFixed::from_int(4)
+        SimFixed::from_bits((3_i64 << 32) + (255_i64 << 24))
     );
     sim.step(&[]).unwrap();
     assert_eq!(
         sim.spatial_pose_slot(projectile).unwrap().z,
-        SimFixed::from_int(5)
+        SimFixed::from_bits((3_i64 << 32) + (510_i64 << 24))
     );
     for _ in 0..8 {
         if !sim.is_alive_slot(projectile) {
@@ -309,7 +309,10 @@ fn vertical_diagonal_launch_advances_both_horizontal_axes_while_climbing() {
 
 #[test]
 fn same_xy_linear_and_guided_arrive_and_bind_target_despite_z_difference() {
-    for profile in ["Linear.Speed=64", "Guided.Speed=64\nGuided.TurnRate=1"] {
+    for profile in [
+        "Linear.Speed=64",
+        "GuidedSteer.Speed=64\nGuidedSteer.SteeringGain=1",
+    ] {
         let (mut sim, source, target, shot) = setup(profile);
         let target_pose = sim.spatial_pose_slot(target).unwrap();
         sim.commit_spatial_pose(
@@ -351,7 +354,7 @@ fn endpoint_height_snapshots_are_hashed_independently() {
 
 #[test]
 fn ballistic_motion_starts_from_stored_pose_after_relocation() {
-    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=32\n\
+    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=0.5\n\
 [Entity:Source]\n\
 [Entity:Target]\n\
 [Entity:Shot]\nLocomotor=Shell\n";

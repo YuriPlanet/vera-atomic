@@ -46,7 +46,7 @@ fn removed_midair_override_restores_original_launch_controller() {
         )
         .replace("1,0,2,0,Throw", "1,0,2,0")
         + "[Status:A]\nOverrideLocomotor=Throw\n\
-           [Locomotor:NoGravity]\nMode=Ballistic\nSpeed=100\nGravity=0\nLifetime=30\n\
+           [Locomotor:NoGravity]\nMode=Ballistic\nSpeedPerTick=1.5625\nGravity=0\nLifetime=30\n\
            [Status:B]\nOverrideLocomotor=NoGravity\n\
            [Event:Switch]\nEvent=OnEnterContainer\nEffect=Eff_RemoveStatus(Self,A),Eff_ApplyStatus(Self,B)\n\
            [Event:Reset]\nEvent=OnExitContainer\nEffect=Eff_RemoveStatus(Self,B)\n";
@@ -134,7 +134,7 @@ fn impulses_merge_independently_of_event_names_and_conflicting_profiles_reject()
     assert_eq!(result[0].x, 3_i64 << 30);
 
     let conflict = ini.replace("-0.25,0,0,0,Throw", "-0.25,0,0,0,Throw2")
-        + "[Locomotor:Throw2]\nMode=Ballistic\nSpeed=100\nGravity=0.5\nLifetime=30\n";
+        + "[Locomotor:Throw2]\nMode=Ballistic\nSpeedPerTick=1.5625\nGravity=0.5\nLifetime=30\n";
     let (mut sim, source, unit, _, _) = setup(&conflict, false);
     let handle = sim.registry.get(unit).unwrap();
     kick(&mut sim, source, unit);
@@ -149,7 +149,10 @@ fn impulses_merge_independently_of_event_names_and_conflicting_profiles_reject()
 #[test]
 fn ground_status_gain_and_loss_change_movement_speed() {
     let ini = RULES
-        .replace("Mode=Ground\nSpeed=32", "Mode=Ground\nSpeed=16")
+        .replace(
+            "Mode=Ground\nSpeedPerTick=0.5",
+            "Mode=Ground\nSpeedPerTick=0.25",
+        )
         .replace(
             "Eff_ApplyImpulse(Self,Source,1,0,2,0,Throw)",
             "Eff_ApplyStatus(Self,Boost)",
@@ -158,7 +161,7 @@ fn ground_status_gain_and_loss_change_movement_speed() {
             "Eff_AddCounter(Self,Land,1)",
             "Eff_RemoveStatus(Self,Boost)",
         )
-        + "[Locomotor:Fast]\nMode=Ground\nSpeed=32\n[Status:Boost]\nOverrideLocomotor=Fast\n";
+        + "[Locomotor:Fast]\nMode=Ground\nSpeedPerTick=0.5\n[Status:Boost]\nOverrideLocomotor=Fast\n";
     let (mut sim, source, unit, _, _) = setup(&ini, false);
     kick(&mut sim, source, unit);
     let before = sim.position(unit).unwrap().x.to_bits();
@@ -180,6 +183,7 @@ fn ground_status_gain_and_loss_change_movement_speed() {
             caster_house: Some(HouseId(0)),
             target: None,
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         },
@@ -251,7 +255,7 @@ fn blocked_timeout_can_later_restore_safe_ground_occupancy() {
             "Events=Kick,Landed,Blocked",
             "Events=Kick,Landed,Blocked,Timeout",
         )
-        + "[Locomotor:Amphibious]\nMode=Ground\nSpeed=32\nSurfaces=Ground|Water\n\
+        + "[Locomotor:Amphibious]\nMode=Ground\nSpeedPerTick=0.5\nSurfaces=Ground|Water\n\
            [Status:Amphibious]\nOverrideLocomotor=Amphibious\n\
            [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_ApplyStatus(Self,Amphibious)\n";
     let (mut sim, source, unit, landed, blocked) = setup(&ini, true);
@@ -319,7 +323,7 @@ fn conflicting_ground_overrides_pause_then_resume_without_losing_occupancy() {
             "Eff_AddCounter(Self,Blocked,1)",
             "Eff_RemoveStatus(Self,Slow)",
         )
-        + "[Locomotor:Fast]\nMode=Ground\nSpeed=32\n[Locomotor:Slow]\nMode=Ground\nSpeed=16\n[Status:Boost]\nOverrideLocomotor=Fast\n[Status:Slow]\nOverrideLocomotor=Slow\n";
+        + "[Locomotor:Fast]\nMode=Ground\nSpeedPerTick=0.5\n[Locomotor:Slow]\nMode=Ground\nSpeedPerTick=0.25\n[Status:Boost]\nOverrideLocomotor=Fast\n[Status:Slow]\nOverrideLocomotor=Slow\n";
     let (mut sim, source, unit, _, _) = setup(&ini, false);
     kick(&mut sim, source, unit);
     sim.step(&[Command::Move {
@@ -337,6 +341,7 @@ fn conflicting_ground_overrides_pause_then_resume_without_losing_occupancy() {
         caster_house: Some(HouseId(0)),
         target: None,
         target_cell: None,
+        target_surface: None,
         depth: 0,
         sequence_parent: None,
     };
@@ -361,7 +366,7 @@ fn status_takeoff_waits_for_a_deferred_landed_root() {
         "Events=Kick,Landed,Blocked",
         "Counters=Switch\nEvents=Kick,Landed,Blocked,Takeoff",
     ) + "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-         [Locomotor:Fly]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=0.5\n\
+         [Locomotor:Fly]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=2\nLiftRate=0.5\n\
          [Status:Fly]\nOverrideLocomotor=Fly\n\
          [Event:Takeoff]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_ApplyStatus(Self,Fly)\n";
     let switch = engine_schema::compile_ini("deferred.ini", &ini)
@@ -404,7 +409,7 @@ fn pending_timeout_survives_repeated_fuses_before_new_profile_rearms() {
         + "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
            [Counter:Timeouts]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
            [Status:Armed]\nOverrideLocomotor=Throw\n\
-           [Locomotor:Fly]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=0.5\nLifetime=2\n\
+           [Locomotor:Fly]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=2\nLiftRate=0.5\nLifetime=2\n\
            [Status:Fly]\nOverrideLocomotor=Fly\n\
            [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Fly)\n\
            [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_AddCounter(Self,Timeouts,1)\n";
@@ -455,7 +460,7 @@ fn blocked_and_timeout_notifications_precede_rearming_after_repeated_fuses() {
         )
         + "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
            [Status:Armed]\nOverrideLocomotor=Throw\n\
-           [Locomotor:Fly]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=0.5\n\
+           [Locomotor:Fly]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=2\nLiftRate=0.5\n\
            [Status:Fly]\nOverrideLocomotor=Fly\n\
            [Event:Switch]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_RemoveStatus(Self,Armed),Eff_ApplyStatus(Self,Fly)\n\
            [Event:Timeout]\nEvent=OnMotionTimeout\nCondition=Cond_ValueGT(Counter(Self,Blocked),0)\nEffect=Eff_AddCounter(Self,Land,3)\n";

@@ -17,7 +17,7 @@ pub use reserve::*;
 mod policy;
 pub use policy::{
     Ascent, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, LaunchPolicy, ProductPlacement,
-    Tracking, VectorTurn,
+    Tracking,
 };
 mod invariants;
 pub use entity::*;
@@ -138,12 +138,13 @@ pub enum LocomotorMode {
     Ballistic,
     Teleport,
 }
-pub(crate) const LOCOMOTOR_SPEED_SCALE: i64 = 64;
-pub(crate) const MAX_AUTHORED_SPEED: i64 = 100_i64 << 32;
+pub(crate) const MAX_SPEED_PER_TICK: i64 = 25_i64 << 28;
+/// Maximum authored angular turn speed: 1/2 revolution per tick (Q32.32 turns/tick).
+pub(crate) const MAX_TURN_SPEED: i64 = 1_i64 << 31;
 
-/// Validate a compiled Q32.32 speed against the shared 1/64-cell authoring scale.
-pub fn valid_compiled_locomotor_speed(speed: i64) -> bool {
-    (1..=MAX_AUTHORED_SPEED / LOCOMOTOR_SPEED_SCALE).contains(&speed)
+/// Validate a compiled Q32.32 speed in cells per tick.
+pub fn valid_speed_per_tick(speed: i64) -> bool {
+    (1..=MAX_SPEED_PER_TICK).contains(&speed)
 }
 /// Ground contact behavior for vector locomotors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,12 +168,15 @@ pub struct VectorMotionDef {
     pub circling_radius: i64,
     pub blocked_by_tags: Vec<TagId>,
     pub blocked_by_terrain: bool,
-    pub min_speed: i64,
-    pub acceleration: i64,
+    /// Minimum propelled speed in Q32.32 cells per tick.
+    pub min_speed_per_tick: i64,
+    /// Propulsion thrust in Q32.32 cells per tick squared.
+    pub thrust: i64,
     pub drag: i64,
     pub gravity: i64,
     pub max_fall_speed: i64,
-    pub turn_rate: VectorTurn,
+    /// Q32.32 steering gain per tick when `LocomotorDef::turn_speed` is zero.
+    pub steering_gain: i64,
     pub tracking: Tracking,
     pub preferred_height: i64,
     pub lift_rate: i64,
@@ -584,7 +588,7 @@ pub struct FilterDef {
     pub conditions: Vec<ConditionOp>,
 }
 mod area;
-pub use area::{AreaLayer, AreaPriorityDef, AreaShape, AreaSort, SearchAreaDef};
+pub use area::{AreaLayer, AreaPriorityDef, AreaShape, AreaSort, AreaSurfaceSource, SearchAreaDef};
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiBindingDef {
     pub source: Option<SourceOp>,
@@ -625,99 +629,8 @@ pub enum SubCellSlots {
     Five,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum CornerArc {
-    #[default]
-    None,
-    CellArc,
-    /// Q32.32 earliest release after an explicit replacement order.
-    Cut(i64),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LocomotorDef {
-    pub mode: Option<LocomotorMode>,
-    pub corner_arc: CornerArc,
-    /// Ground corner arc radius in cells (Q32.32).
-    pub corner_arc_radius: i64,
-    /// Ground motion magnitudes, in Q32.32.
-    pub acceleration: i64,
-    pub deceleration: i64,
-    pub slowdown_distance: i64,
-    pub brake_floor: i64,
-    /// Q32.32 cells per frame.
-    pub speed: Option<i64>,
-    pub surfaces: SurfaceMask,
-    /// Minimum static clearance in cells, anchored at the movement cell.
-    pub nav_clearance: u8,
-    /// Per-material speed multipliers in stable LandType order (Q32.32).
-    pub speed_by_land: [i64; 9],
-    /// Positive ground speed factors for ascending and descending transitions (Q32.32).
-    pub uphill_speed_factor: i64,
-    pub downhill_speed_factor: i64,
-    /// Ground turn limit in 1/65536 turns per frame; 32768 is immediate.
-    pub turn_rate: u16,
-    /// Maximum angular error for moving while turning, in 1/65536 turns.
-    pub move_while_turning_angle: u16,
-    /// Speed factor during an incomplete turn, in Q32.32.
-    pub corner_speed_factor: i64,
-    pub vector_motion: Option<VectorMotionDef>,
-}
-
-/// Whether a non-default slope factor retains positive fixed-point speed on
-/// every usable nonzero terrain multiplier. Unity preserves existing ground behavior.
-pub fn slope_speed_resolves(
-    speed: i64,
-    speed_by_land: &[i64; 9],
-    surfaces: SurfaceMask,
-    slope_factor: i64,
-) -> bool {
-    if speed <= 0 || slope_factor <= 0 {
-        return false;
-    }
-    if slope_factor == 1_i64 << 32 {
-        return true;
-    }
-    speed_by_land
-        .iter()
-        .enumerate()
-        .filter(|(land, factor)| {
-            let surface = if *land == LandType::Water as usize {
-                SurfaceMask::WATER
-            } else {
-                SurfaceMask::GROUND
-            };
-            **factor > 0 && surfaces.contains(surface)
-        })
-        .all(|(_, factor)| {
-            let terrain = (i128::from(speed) * i128::from(*factor)) >> 32;
-            (terrain.saturating_mul(i128::from(slope_factor)) >> 32) > 0
-        })
-}
-
-impl Default for LocomotorDef {
-    fn default() -> Self {
-        Self {
-            mode: None,
-            corner_arc: CornerArc::None,
-            corner_arc_radius: 1_i64 << 31,
-            acceleration: 0,
-            deceleration: 0,
-            slowdown_distance: 0,
-            brake_floor: DEFAULT_BRAKE_FLOOR,
-            speed: None,
-            surfaces: SurfaceMask::GROUND,
-            nav_clearance: 1,
-            speed_by_land: [1_i64 << 32; 9],
-            uphill_speed_factor: 1_i64 << 32,
-            downhill_speed_factor: 1_i64 << 32,
-            turn_rate: 32768,
-            move_while_turning_angle: 0,
-            corner_speed_factor: 1_i64 << 32,
-            vector_motion: None,
-        }
-    }
-}
+mod movement;
+pub use movement::*;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiSlotDef {}
 

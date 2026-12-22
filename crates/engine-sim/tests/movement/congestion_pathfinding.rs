@@ -69,7 +69,7 @@ fn changing_crush_cost_changes_the_route_and_only_real_contact_removes_the_targe
     for (cost, expected_dead) in [(1, true), (1000, false)] {
         let ini = format!(
             "[Pathfinding]\nDiagonalStepCost=2000\nPassageRules=Rule(Mover,Crushable,Enemy,Any,Prospective({cost}))\nBlockedNeighborPenalty=0\n\
-[Tag:Crushable]\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Tag:Crushable]\n[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\nEvents=Touch\n\
 [Entity:Victim]\nTags=Crushable\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
         );
@@ -92,7 +92,7 @@ fn changing_crush_cost_changes_the_route_and_only_real_contact_removes_the_targe
 #[test]
 fn structural_seal_waits_without_fine_search_and_resumes_after_removal() {
     let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\nReplanUrgencySteps=0,1,2\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Track\n[Entity:Wall]\n";
+[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Track\n[Entity:Wall]\n";
     let (mut sim, symbols) = fixture(ini, 1);
     sim.step(&[
         spawn(symbols.template("Mover").unwrap(), 0, cell(0, 0)),
@@ -123,7 +123,7 @@ fn structural_seal_waits_without_fine_search_and_resumes_after_removal() {
 fn contact_without_removal_is_not_repeated_and_does_not_wedge_replanning() {
     let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\nPassageRules=Rule(Mover,Crushable,Enemy,Any,Prospective(1))\n[Tag:Crushable]\n\
 [Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
 [Entity:Victim]\nTags=Crushable\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
     let (mut sim, symbols) = fixture(ini, 1);
@@ -163,7 +163,7 @@ fn contact_without_removal_is_not_repeated_and_does_not_wedge_replanning() {
 fn surviving_contact_is_avoided_on_the_next_search_when_a_detour_exists() {
     let ini = "[Pathfinding]\nDiagonalStepCost=2000\nPassageRules=Rule(Mover,Crushable,Enemy,Any,Prospective(1))\nBlockedNeighborPenalty=0\n[Tag:Crushable]\n\
 [Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\n\
 [Entity:Victim]\nTags=Crushable\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_AddCounter(Self,Hits,1)\n";
     let (mut sim, symbols) = fixture(ini, 3);
@@ -192,7 +192,7 @@ fn surviving_contact_is_avoided_on_the_next_search_when_a_detour_exists() {
 #[test]
 fn repeated_search_budget_failure_reports_and_preserves_the_next_queued_order() {
     let ini = "[Pathfinding]\nBlockedNeighborPenalty=1\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\n";
     let compiled = compile_ini("budget.ini", ini).unwrap();
     let terrain = TerrainCell {
@@ -270,7 +270,7 @@ fn repeated_search_budget_failure_reports_and_preserves_the_next_queued_order() 
 #[test]
 fn occupied_narrow_goal_keeps_the_stopped_ally_and_finishes_next_to_it() {
     let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\n";
     let (mut sim, symbols) = fixture(ini, 1);
     let mover = symbols.template("Mover").unwrap();
@@ -294,8 +294,8 @@ fn near_goal_side_exit_uses_the_blockers_surface_profile() {
     {
         let ini = format!(
             "[Pathfinding]\nBlockedNeighborPenalty=0\nIdleAllyCost=1\n\
-[Locomotor:Land]\nMode=Ground\nSpeed=64\nSurfaces=Ground\n\
-[Locomotor:Both]\nMode=Ground\nSpeed=64\nSurfaces=Ground|Water\n\
+[Locomotor:Land]\nMode=Ground\nSpeedPerTick=1\nSurfaces=Ground\n\
+[Locomotor:Both]\nMode=Ground\nSpeedPerTick=1\nSurfaces=Ground|Water\n\
 [Entity:Mover]\nLocomotor={mover_profile}\n\
 [Entity:Blocker]\nLocomotor={blocker_profile}\n"
         );
@@ -366,7 +366,7 @@ fn near_goal_side_exit_uses_the_blockers_surface_profile() {
 fn newly_blocked_static_goal_is_not_reported_as_an_arrival() {
     for house in [0, 1] {
         let ini = "[Pathfinding]\nBlockedGoal=Fail\nBlockedNeighborPenalty=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\n[Entity:Wall]\n";
         let (mut sim, symbols) = fixture(ini, 1);
         sim.step(&[spawn(symbols.template("Mover").unwrap(), 0, cell(0, 0))])
@@ -386,8 +386,8 @@ fn newly_blocked_static_goal_is_not_reported_as_an_arrival() {
 #[test]
 fn a_move_can_yield_a_slow_ally_forward_only_once_without_damage() {
     let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\n\
-[Locomotor:Fast]\nMode=Ground\nSpeed=64\n\
-[Locomotor:Slow]\nMode=Ground\nSpeed=16\n\
+[Locomotor:Fast]\nMode=Ground\nSpeedPerTick=1\n\
+[Locomotor:Slow]\nMode=Ground\nSpeedPerTick=0.25\n\
 [Entity:Mover]\nLocomotor=Fast\n\
 [Entity:Blocker]\nLocomotor=Slow\nVitality.MaxHP=100\n";
     let (mut sim, symbols) = fixture(ini, 1);
@@ -416,7 +416,7 @@ fn a_move_can_yield_a_slow_ally_forward_only_once_without_damage() {
 fn forward_yield_never_moves_an_enemy_or_static_blocker() {
     for (name, house) in [("Static", 0), ("Mobile", 1)] {
         let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\n\
-[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\n\
 [Entity:Mobile]\nLocomotor=Track\nVitality.MaxHP=100\n\
 [Entity:Static]\nVitality.MaxHP=100\n";

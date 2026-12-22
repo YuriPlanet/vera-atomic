@@ -96,7 +96,7 @@ impl Sim {
             .ok()
             .flatten()
             .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .and_then(|locomotor| locomotor.speed)
+            .and_then(|locomotor| locomotor.speed_per_tick)
             .unwrap_or(0)
             == 0
             || self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed) <= 0

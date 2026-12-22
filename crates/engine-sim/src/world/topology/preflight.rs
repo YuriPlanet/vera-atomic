@@ -199,7 +199,7 @@ impl Sim {
         ops: &[TopologyOp],
         remaining: &mut usize,
     ) -> Result<Vec<PreparedTopology>> {
-        self.prepare_topology_bounded_with_claims(ops, remaining, &[])
+        self.prepare_topology_bounded_with_claims(ops, remaining, &[], &[])
     }
 
     pub(crate) fn prepare_topology_bounded_with_claims(
@@ -207,6 +207,7 @@ impl Sim {
         ops: &[TopologyOp],
         remaining: &mut usize,
         held: &[(movement::CellLease, movement::GroundAccess)],
+        surface_changes: &[(engine_schema::SurfaceSpanId, bool)],
     ) -> Result<Vec<PreparedTopology>> {
         let mut work = Work {
             remaining,
@@ -283,8 +284,13 @@ impl Sim {
                         | (TopologyOp::Detach { .. }, Some(Parent::Attachment(host))) => host,
                         _ => return Err(TopologyPreflightError::Invalid),
                     };
-                    let Some(ExitPlacement { pose, cells, lease }) =
-                        self.preflight_exit(entity, host, &mut reserved, &mut work)?
+                    let Some(ExitPlacement { pose, cells, lease }) = self.preflight_exit(
+                        entity,
+                        host,
+                        &mut reserved,
+                        &mut work,
+                        surface_changes,
+                    )?
                     else {
                         if matches!(op, TopologyOp::Exit { stay: true, .. }) {
                             continue;
@@ -535,7 +541,18 @@ impl Sim {
         host: SlotHandle,
         reserved: &mut LeaseTransaction<'_>,
         work: &mut Work<'_>,
+        surface_changes: &[(engine_schema::SurfaceSpanId, bool)],
     ) -> Result<Option<ExitPlacement>> {
+        let effective_enabled = |node: engine_map::SurfaceNode| {
+            let mut enabled = self.surface_enabled(node);
+            for &(id, value) in surface_changes {
+                let section = self.surface_passability.section(id);
+                if section.surface == node.surface && section.contains(node.cell) {
+                    enabled = value;
+                }
+            }
+            enabled
+        };
         let Some(host_pose) = self.grounded_pose(host) else {
             return Ok(None);
         };
@@ -576,7 +593,8 @@ impl Sim {
                 };
                 let cell = CellCoord { x, y };
                 let node = engine_map::SurfaceNode { surface, cell };
-                let Some(terrain) = self.landing_terrain(entity, node) else {
+                let enabled = effective_enabled(node);
+                let Some(terrain) = self.landing_terrain_enabled(entity, node, enabled) else {
                     continue;
                 };
                 let Some(cells) = self.preflight_footprint(entity, cell, work)? else {
@@ -585,7 +603,9 @@ impl Sim {
                 if cells.len() > 1
                     && (surface.0 != 0
                         || cells.iter().any(|&cell| {
-                            self.landing_terrain(entity, engine_map::SurfaceNode { surface, cell })
+                            let node = engine_map::SurfaceNode { surface, cell };
+                            let enabled = effective_enabled(node);
+                            self.landing_terrain_enabled(entity, node, enabled)
                                 .is_none()
                         }))
                 {

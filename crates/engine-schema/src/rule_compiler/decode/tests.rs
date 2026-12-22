@@ -41,6 +41,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<super::super::PathSmoothing>(2, |_, _| {});
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
     check_variants::<AreaShape>(5, |_, _| {});
+    check_variants::<AreaSurfaceSource>(2, |_, _| {});
     check_variants::<RouteCycleSource>(2, |_, _| {});
     check_variants::<ActorSelector>(15, |_, _| {});
     check_variants::<EventOp>(26, |v, bytes| {
@@ -107,7 +108,7 @@ fn forged_ground_motion_fields_are_rejected() {
         assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
     }
     forged = base.clone();
-    forged.locomotors[0].acceleration = -1;
+    forged.locomotors[0].accel_fraction = -1;
     assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
     forged = base.clone();
     forged.locomotors[0].corner_arc = CornerArc::CellArc;
@@ -126,14 +127,23 @@ fn forged_ground_motion_fields_are_rejected() {
 
 #[test]
 fn locomotor_speed_bounds_are_the_same_for_all_modes() {
-    let ground = crate::compile_ini("ground", "[Locomotor:G]\nMode=Ground\nSpeed=100\n").unwrap();
+    let ground = crate::compile_ini(
+        "ground",
+        "[Locomotor:G]\nMode=Ground\nSpeedPerTick=1.5625\n",
+    )
+    .unwrap();
     let mut rules = (*ground.rules).clone();
     assert!(decode_tables(&super::super::encode::encode(&rules)).is_ok());
-    rules.locomotors[0].speed = Some((25_i64 << 28) + 1);
+    rules.locomotors[0].speed_per_tick = Some((25_i64 << 28) + 1);
     assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
-    let flight = crate::compile_ini("flight", "[Locomotor:F]\nMode=Flight\nSpeed=100\n").unwrap();
+    let flight = crate::compile_ini(
+        "flight",
+        "[Locomotor:F]\nMode=Flight\nSpeedPerTick=1.5625\n",
+    )
+    .unwrap();
     let mut rules = (*flight.rules).clone();
-    rules.locomotors[0].speed = Some((25_i64 << 28) + 1);
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_ok());
+    rules.locomotors[0].speed_per_tick = Some((25_i64 << 28) + 1);
     assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
 }
 
@@ -154,6 +164,27 @@ fn forged_structural_values_are_rejected_after_reference_checks() {
     altered = base.clone();
     altered.search_areas.push(SearchAreaDef {
         priority_profile: Some(u32::MAX),
+        ..SearchAreaDef::default()
+    });
+    assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
+    altered = base.clone();
+    altered.search_areas.push(SearchAreaDef {
+        surface_id: Some(0),
+        surface_source: AreaSurfaceSource::Contact,
+        ..SearchAreaDef::default()
+    });
+    assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
+    altered = base.clone();
+    altered.search_areas.push(SearchAreaDef {
+        layer: Some(AreaLayer::Air),
+        surface_source: AreaSurfaceSource::Contact,
+        ..SearchAreaDef::default()
+    });
+    assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
+    altered = base.clone();
+    altered.search_areas.push(SearchAreaDef {
+        layer: Some(AreaLayer::Subterranean),
+        surface_source: AreaSurfaceSource::Contact,
         ..SearchAreaDef::default()
     });
     assert!(decode_tables(&super::super::encode::encode(&altered)).is_err());
@@ -198,7 +229,7 @@ fn forged_controllers_and_negative_timing_are_rejected() {
 fn forged_clock_and_retained_launch_are_rejected() {
     let input = "[Ability:A]\nCooldown=1\n[QueueManager:R]\nCapacity=2\n\
         [DataLink:L]\nRetainQueue=R\nOnSourceLost=Detach\n\
-        [Locomotor:M]\nMode=Ballistic\nSpeed=10\nInitialAim=None\nAcceleration=0.02\n\
+        [Locomotor:M]\nMode=Ballistic\nSpeedPerTick=0.15625\nInitialAim=None\nThrust=0.02\n\
         ClimbHeight=3\nClimbPitch=0.5\nLaunchLink=L\nLaunchDelay=5\nLifetime=10\n";
     let base = crate::compile_ini("staged", input).unwrap();
     let bytes = base.rules.to_bytes();
@@ -217,6 +248,49 @@ fn forged_clock_and_retained_launch_are_rejected() {
         assert!(
             decode_tables(&super::super::encode::encode(&t)).is_err(),
             "{i}"
+        );
+    }
+}
+
+#[test]
+fn ground_response_and_transfer_policy_are_checked_at_both_boundaries() {
+    for (mode, fields) in [
+        (
+            "Ground",
+            "RideHeight=1\nRideAcceleration=0.5\nRideDamping=0.25\nStraightFactor=1.5",
+        ),
+        (
+            "Flight",
+            "SpeedPerTick=1\nPreferredHeight=2\nLiftRate=1\nClearanceAhead=2\nDepartureFraction=0.5",
+        ),
+        (
+            "Teleport",
+            "RecoveryDistancePerTick=0.1875\nMinimumRecovery=16",
+        ),
+    ] {
+        let text = format!("[Locomotor:L]\nMode={mode}\n{fields}\n[Entity:E]\nLocomotor=L\n");
+        let c = crate::compile_ini("response", &text).unwrap();
+        let mut invalid = (*c.rules).clone();
+        let encode = super::super::encode::encode;
+        let bytes = encode(&invalid);
+        assert!(decode_tables(&bytes).is_ok());
+        invalid.locomotors[0].response.straight_factor = Some(-1);
+        assert!(decode_tables(&encode(&invalid)).is_err());
+    }
+    for fields in [
+        "Mode=Ground\nRideHeight=1",
+        "Mode=Ground\nStraightFactor=2",
+        "Mode=Ground\nRideHeight=1\nRideAcceleration=0.5\nRideDamping=1",
+        "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nClearanceAhead=1",
+        "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nLiftRate=1\nClearanceAhead=17",
+        "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nLiftRate=1\nDepartureFraction=2",
+        "Mode=Teleport\nMinimumRecovery=8",
+        "Mode=Ground\nRecoveryDistancePerTick=1",
+        "Mode=Teleport\nRecoveryDistancePerTick=0",
+    ] {
+        assert!(
+            crate::compile_ini("bad", &format!("[Locomotor:L]\n{fields}\n")).is_err(),
+            "{fields}"
         );
     }
 }

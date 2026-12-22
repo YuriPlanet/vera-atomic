@@ -252,8 +252,10 @@ impl CanvasCast {
         };
         if !matches!(
             (step.input, target),
-            (CastInput::Cell, AbilityTarget::Cell(_))
-                | (CastInput::Entity, AbilityTarget::Entity(_))
+            (
+                CastInput::Cell,
+                AbilityTarget::Cell(_) | AbilityTarget::Surface(_)
+            ) | (CastInput::Entity, AbilityTarget::Entity(_))
         ) {
             return false;
         }

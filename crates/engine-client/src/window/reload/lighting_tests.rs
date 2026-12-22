@@ -38,7 +38,9 @@ fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
     let candidate = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
+                rules: super::tests::rule(
+                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
+                ),
                 visuals: visual_file(&changed),
                 ..Default::default()
             },
@@ -84,7 +86,7 @@ fn prepare_candidate(
 ) -> Result<PreparedReload, Box<dyn Error>> {
     reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
+            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n"),
             visuals: text.and_then(visual_file),
             ..Default::default()
         },

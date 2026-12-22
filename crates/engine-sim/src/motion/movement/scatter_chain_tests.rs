@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn slow_predecessor_does_not_lose_the_requesting_order() {
-    let (mut sim, entities) = scene_with_speed(2, true, false, "", 8);
+    let (mut sim, entities) = scene_with_speed(2, true, false, "", "0.125");
     install_chain_request(&mut sim, entities[0]);
     assert!(sim.request_local_yield(entities[0], cell(1, 1), &[cell(0, 1), cell(1, 1)]));
     for _ in 0..100 {
@@ -179,7 +179,7 @@ fn appending_an_order_keeps_the_front_chain() {
 
 #[test]
 fn strict_diagonal_side_chain_keeps_the_actual_next_edge() {
-    let compiled = engine_schema::compile_ini("strict-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nCornerMode=Strict\n[Locomotor:Ground]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Ground\n").unwrap();
+    let compiled = engine_schema::compile_ini("strict-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nCornerMode=Strict\n[Locomotor:Ground]\nMode=Ground\nSpeedPerTick=1\n[Entity:Unit]\nLocomotor=Ground\n").unwrap();
     let terrain = engine_map::TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -358,7 +358,7 @@ fn all_subcells_dispatch_independent_blocker_chains() {
 
 #[test]
 fn whole_blocker_waits_for_every_shared_occupant() {
-    let compiled = engine_schema::compile_ini("mixed-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\nSubCellSlots=3\n").unwrap();
+    let compiled = engine_schema::compile_ini("mixed-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeedPerTick=1\n[Locomotor:Shared]\nMode=Ground\nSpeedPerTick=1\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\nSubCellSlots=3\n").unwrap();
     let terrain = engine_map::TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -435,7 +435,7 @@ fn whole_blocker_waits_for_every_shared_occupant() {
 
 #[test]
 fn incomplete_shared_group_rolls_back_leases_and_empty_units() {
-    let compiled = engine_schema::compile_ini("rollback-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\nSubCellSlots=3\n").unwrap();
+    let compiled = engine_schema::compile_ini("rollback-chain.ini", "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=true\n[Locomotor:Whole]\nMode=Ground\nSpeedPerTick=1\n[Locomotor:Shared]\nMode=Ground\nSpeedPerTick=1\n[Entity:Whole]\nLocomotor=Whole\n[Entity:Shared]\nLocomotor=Shared\nSubCellSlots=3\n").unwrap();
     let terrain = engine_map::TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -534,7 +534,7 @@ fn shared_blocker_waits_for_only_one_compatible_slot() {
 
 #[test]
 fn shared_slot_tries_another_occupant_when_first_has_zero_speed() {
-    let ini = "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=false\n[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\nSubCellSlots=3\n[Entity:Frozen]\nLocomotor=Shared\nSubCellSlots=3\nEvents=Freeze\n[Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,MoveSpeed,0)\n";
+    let ini = "[Pathfinding]\nScatterChainDepth=2\nScatterAllSubCells=false\n[Locomotor:Whole]\nMode=Ground\nSpeedPerTick=1\n[Locomotor:Shared]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\nSubCellSlots=3\n[Entity:Frozen]\nLocomotor=Shared\nSubCellSlots=3\nEvents=Freeze\n[Event:Freeze]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,MoveSpeed,0)\n";
     let compiled = engine_schema::compile_ini("shared-frozen.ini", ini).unwrap();
     let terrain = engine_map::TerrainCell {
         ramp: 0,

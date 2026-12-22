@@ -14,7 +14,7 @@ RequireTags=DepotReady
 Condition=Cond_SameOwner(Self,Target)
 [Locomotor:Ground]
 Mode=Ground
-Speed=64
+SpeedPerTick=1
 [Entity:Depot]
 Vitality.MaxHP=10
 Container.Capacity=2

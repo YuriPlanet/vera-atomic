@@ -3,31 +3,65 @@
 
 //! Exact, budgeted grid traversal and vertical contact for vector motion.
 use super::*;
+use engine_map::SurfaceNode;
 use engine_schema::TagId;
 use std::cmp::Ordering;
 mod support;
+
+type SurfaceProbe = fn(
+    SpatialPose,
+    SpatialPose,
+    SurfaceNode,
+    engine_map::TerrainCell,
+    Fraction,
+    Fraction,
+    &mut usize,
+) -> Result<Option<support::SupportHit>, support::SupportExhausted>;
+
+/// The concrete face that stopped a vector segment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ContactSurface {
+    Map(SurfaceNode),
+    Entity(SlotHandle),
+}
+
+/// Exact rational times are kept for terrain and entity slabs. Curved ramp
+/// contacts retain their local Q32 probe time inside the original interval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ContactTime {
+    Exact(Fraction),
+    Probe(support::SupportTime),
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SweepResult {
     Clear,
     Hit {
+        at: ContactTime,
         pose: SpatialPose,
         target: Option<SlotHandle>,
         cell: CellCoord,
+        surface: ContactSurface,
     },
     Support {
         pose: SpatialPose,
-        node: engine_map::SurfaceNode,
+        node: SurfaceNode,
     },
     Exhausted,
 }
 
 // Every numerator and denominator is bounded by a difference of i64 values.
-#[derive(Clone, Copy)]
-struct Fraction {
-    n: u128,
-    d: u128,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fraction {
+    pub(crate) n: u128,
+    pub(crate) d: u128,
 }
+impl PartialEq for Fraction {
+    fn eq(&self, other: &Self) -> bool {
+        self.n * other.d == other.n * self.d
+    }
+}
+impl Eq for Fraction {}
 impl Fraction {
     const ZERO: Self = Self { n: 0, d: 1 };
     const ONE: Self = Self { n: 1, d: 1 };
@@ -87,23 +121,151 @@ fn vertical_interval(
     axis_interval(z, dz, low, high, start, end).map(|(first, _)| first)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HitKind {
+    Collision,
+    Support,
+}
+
 #[derive(Clone, Copy)]
 struct Hit {
-    at: Fraction,
+    at: ContactTime,
     cell: CellCoord,
     target: Option<SlotHandle>,
+    surface: ContactSurface,
+    kind: HitKind,
+    probe_pose: Option<SpatialPose>,
 }
-fn earlier(a: Hit, b: Hit) -> Hit {
-    let order =
-        a.at.cmp(b.at)
-            .then_with(|| (a.cell.x, a.cell.y).cmp(&(b.cell.x, b.cell.y)))
-            .then_with(|| match (a.target, b.target) {
+
+impl Hit {
+    fn category(self) -> u8 {
+        match self.kind {
+            HitKind::Support => 1,
+            HitKind::Collision => match self.surface {
+                ContactSurface::Entity(_) => 0,
+                ContactSurface::Map(_) => 2,
+            },
+        }
+    }
+
+    fn face_cmp(self, other: Self) -> Ordering {
+        match (self.surface, other.surface) {
+            (ContactSurface::Entity(a), ContactSurface::Entity(b)) => {
+                (a.slot, a.generation).cmp(&(b.slot, b.generation))
+            }
+            (ContactSurface::Map(a), ContactSurface::Map(b)) => a.cmp(&b),
+            (ContactSurface::Entity(_), ContactSurface::Map(_)) => Ordering::Less,
+            (ContactSurface::Map(_), ContactSurface::Entity(_)) => Ordering::Greater,
+        }
+    }
+
+    fn tie_cmp(self, other: Self) -> Ordering {
+        (self.cell.x, self.cell.y)
+            .cmp(&(other.cell.x, other.cell.y))
+            .then_with(|| self.category().cmp(&other.category()))
+            .then_with(|| self.face_cmp(other))
+            .then_with(|| match (self.target, other.target) {
                 (Some(x), Some(y)) => (x.slot, x.generation).cmp(&(y.slot, y.generation)),
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
                 _ => Ordering::Equal,
-            });
-    if order.is_gt() { b } else { a }
+            })
+    }
+}
+
+/// Compare contact times, using `entry` for probes inside the current DDA
+/// interval. Any failed exact conversion exhausts the whole sweep.
+fn compare_time(old: ContactTime, new: ContactTime, entry: Fraction) -> Result<Ordering, ()> {
+    match (old, new) {
+        (ContactTime::Exact(a), ContactTime::Exact(b)) => Ok(a.cmp(b)),
+        (ContactTime::Probe(a), ContactTime::Exact(b)) => a.cmp_fraction(b).map_err(|_| ()),
+        (ContactTime::Exact(a), ContactTime::Probe(b)) => b
+            .cmp_fraction(a)
+            .map(|order| order.reverse())
+            .map_err(|_| ()),
+        (ContactTime::Probe(a), ContactTime::Probe(b)) => {
+            match a.cmp_fraction(entry).map_err(|_| ())? {
+                Ordering::Less => Ok(Ordering::Less),
+                Ordering::Greater => {
+                    if a.same_interval(b) {
+                        Ok(a.local().cmp(&b.local()))
+                    } else {
+                        Err(())
+                    }
+                }
+                Ordering::Equal => match b.cmp_fraction(entry).map_err(|_| ())? {
+                    Ordering::Greater => Ok(Ordering::Less),
+                    Ordering::Equal => Ok(Ordering::Equal),
+                    Ordering::Less => Ok(Ordering::Greater),
+                },
+            }
+        }
+    }
+}
+
+fn time_cmp_exact(time: ContactTime, exact: Fraction) -> Result<Ordering, ()> {
+    match time {
+        ContactTime::Exact(value) => Ok(value.cmp(exact)),
+        ContactTime::Probe(value) => value.cmp_fraction(exact).map_err(|_| ()),
+    }
+}
+
+fn earlier(old: Hit, new: Hit, entry: Fraction) -> Result<Hit, ()> {
+    let time = compare_time(old.at, new.at, entry)?;
+    let order = time.then_with(|| old.tie_cmp(new));
+    Ok(if order.is_gt() { new } else { old })
+}
+
+/// Directional slab test for an entity box sharing the visited cell footprint.
+fn entity_contact(
+    from: SpatialPose,
+    to: SpatialPose,
+    cell: CellCoord,
+    start: Fraction,
+    end: Fraction,
+    bottom: i64,
+    top: i64,
+) -> Option<Fraction> {
+    let dz = i128::from(to.z.to_bits()) - i128::from(from.z.to_bits());
+    let (first, _) = axis_interval(from.z.to_bits(), dz, bottom, top, start, end)?;
+    if start != Fraction::ZERO {
+        return Some(first);
+    }
+    // A segment already inside the solid is a contact at its start. A point
+    // on a face only hits when its velocity enters the strict interior;
+    // leaving and sliding-along contacts are ignored.
+    let x0 = from.position.x.to_bits();
+    let y0 = from.position.y.to_bits();
+    let z0 = from.z.to_bits();
+    let low_x = i64::from(cell.x).checked_shl(32)?;
+    let high_x = low_x.checked_add(1_i64 << 32)?;
+    let low_y = i64::from(cell.y).checked_shl(32)?;
+    let high_y = low_y.checked_add(1_i64 << 32)?;
+    let in_closed = (low_x..=high_x).contains(&x0)
+        && (low_y..=high_y).contains(&y0)
+        && (bottom..=top).contains(&z0);
+    if in_closed {
+        let dx = i128::from(to.position.x.to_bits()) - i128::from(x0);
+        let dy = i128::from(to.position.y.to_bits()) - i128::from(y0);
+        let enters = |value: i64, low: i64, high: i64, delta: i128| {
+            if value == low {
+                delta > 0
+            } else if value == high {
+                delta < 0
+            } else {
+                true
+            }
+        };
+        return if enters(x0, low_x, high_x, dx)
+            && enters(y0, low_y, high_y, dy)
+            && enters(z0, bottom, top, dz)
+        {
+            Some(Fraction::ZERO)
+        } else {
+            None
+        };
+    }
+    Some(first)
 }
 
 struct Sweep<'a> {
@@ -116,8 +278,7 @@ struct Sweep<'a> {
     ignored: &'a [SlotHandle],
     budget: &'a mut usize,
     best: Option<Hit>,
-    support_entity: Option<(SlotHandle, bool)>,
-    best_support: Option<support::SupportHit>,
+    support_entity: Option<SlotHandle>,
 }
 impl Sweep<'_> {
     fn charge(&mut self) -> Result<(), ()> {
@@ -127,6 +288,95 @@ impl Sweep<'_> {
         *self.budget -= 1;
         Ok(())
     }
+
+    fn consider(&mut self, hit: Hit, entry: Fraction) -> Result<(), ()> {
+        self.best = Some(match self.best {
+            Some(old) => earlier(old, hit, entry)?,
+            None => hit,
+        });
+        Ok(())
+    }
+
+    fn surface_probe(
+        &mut self,
+        node: SurfaceNode,
+        terrain: engine_map::TerrainCell,
+        start: Fraction,
+        end: Fraction,
+        probe: SurfaceProbe,
+        kind: HitKind,
+    ) -> Result<(), ()> {
+        let Some(hit) =
+            probe(self.from, self.to, node, terrain, start, end, self.budget).map_err(|_| ())?
+        else {
+            return Ok(());
+        };
+        self.consider(
+            Hit {
+                at: ContactTime::Probe(hit.at),
+                cell: hit.node.cell,
+                target: None,
+                surface: ContactSurface::Map(hit.node),
+                kind,
+                probe_pose: Some(hit.pose),
+            },
+            start,
+        )
+    }
+
+    fn entity_candidates(
+        &mut self,
+        node: SurfaceNode,
+        terrain: engine_map::TerrainCell,
+        start: Fraction,
+        end: Fraction,
+    ) -> Result<(), ()> {
+        for entity in self
+            .sim
+            .actual_ground_occupants_node(node)
+            .into_iter()
+            .flatten()
+        {
+            self.charge()?;
+            if self.ignored.contains(&entity) {
+                continue;
+            }
+            let mut matches = false;
+            for index in 0..self.tags.len() {
+                self.charge()?;
+                if self
+                    .sim
+                    .has_tag_slot(SlotTarget::Entity(entity), self.tags[index])
+                {
+                    matches = true;
+                    break;
+                }
+            }
+            if !matches || self.sim.spatial_pose_slot(entity).is_none() {
+                continue;
+            }
+            let def = &self.sim.rules.templates()
+                [self.sim.entities.templates[entity.slot as usize].0 as usize];
+            let bottom = engine_math::terrain_level_z(terrain.height).to_bits();
+            let top = bottom.saturating_add(def.collision_height);
+            if let Some(at) = entity_contact(self.from, self.to, node.cell, start, end, bottom, top)
+            {
+                self.consider(
+                    Hit {
+                        at: ContactTime::Exact(at),
+                        cell: node.cell,
+                        target: Some(entity),
+                        surface: ContactSurface::Entity(entity),
+                        kind: HitKind::Collision,
+                        probe_pose: None,
+                    },
+                    start,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn candidate(&mut self, cell: CellCoord, start: Fraction, end: Fraction) -> Result<(), ()> {
         self.charge()?;
         let Some(map) = self.sim.map.as_ref() else {
@@ -135,59 +385,6 @@ impl Sweep<'_> {
         let Some(ground) = map.cell(cell) else {
             return Ok(());
         };
-        if let Some((entity, requires_lease)) = self.support_entity {
-            for candidate in map.additional_surface_cells_at(cell) {
-                *self.budget = self.budget.checked_sub(1).ok_or(())?;
-                if !self.sim.surface_enabled(candidate.node) {
-                    continue;
-                }
-                if requires_lease
-                    && self
-                        .sim
-                        .landing_on_node(entity, candidate.node, None)
-                        .is_none()
-                {
-                    continue;
-                }
-                let Some(hit) = support::crossing(
-                    self.from,
-                    self.to,
-                    candidate.node,
-                    candidate.terrain,
-                    start,
-                    end,
-                    self.budget,
-                )
-                .map_err(|_| ())?
-                else {
-                    continue;
-                };
-                if requires_lease
-                    && self
-                        .sim
-                        .landing_on_node(entity, candidate.node, Some(hit.pose.z))
-                        .is_none()
-                {
-                    continue;
-                }
-                let replace = match self.best_support {
-                    None => true,
-                    Some(old) => match old.at.cmp_fraction(start).map_err(|_| ())? {
-                        Ordering::Less => false,
-                        Ordering::Equal => {
-                            hit.at.cmp_fraction(start).map_err(|_| ())? == Ordering::Equal
-                                && hit.node < old.node
-                        }
-                        Ordering::Greater => {
-                            (hit.at.local(), hit.node) < (old.at.local(), old.node)
-                        }
-                    },
-                };
-                if replace {
-                    self.best_support = Some(hit);
-                }
-            }
-        }
         let dz = i128::from(self.to.z.to_bits()) - i128::from(self.from.z.to_bits());
         if let Some((step, origin)) = self.terrain {
             let floor = engine_math::terrain_level_z(ground.height).to_bits();
@@ -220,49 +417,71 @@ impl Sweep<'_> {
                     false
                 };
                 if !touching_from_below {
-                    let hit = Hit {
-                        at,
-                        cell,
-                        target: None,
-                    };
-                    self.best = Some(self.best.map_or(hit, |old| earlier(old, hit)));
+                    self.consider(
+                        Hit {
+                            at: ContactTime::Exact(at),
+                            cell,
+                            target: None,
+                            surface: ContactSurface::Map(SurfaceNode {
+                                surface: engine_map::SurfaceId(0),
+                                cell,
+                            }),
+                            kind: HitKind::Collision,
+                            probe_pose: None,
+                        },
+                        start,
+                    )?;
                 }
             }
         }
+        let base = SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        };
         if !self.tags.is_empty() {
-            for entity in self.sim.actual_ground_occupants(cell).into_iter().flatten() {
-                self.charge()?;
-                if self.ignored.contains(&entity) {
-                    continue;
+            self.entity_candidates(base, ground, start, end)?;
+        }
+        let need_support = self.support_entity.is_some();
+        let need_collision = self.terrain.is_some();
+        let need_entities = !self.tags.is_empty();
+        for candidate in map.additional_surface_cells_at(cell) {
+            *self.budget = self.budget.checked_sub(1).ok_or(())?;
+            if !self.sim.surface_enabled(candidate.node) {
+                continue;
+            }
+            if need_support {
+                self.surface_probe(
+                    candidate.node,
+                    candidate.terrain,
+                    start,
+                    end,
+                    support::crossing,
+                    HitKind::Support,
+                )?;
+            }
+            if need_collision {
+                if need_support {
+                    self.surface_probe(
+                        candidate.node,
+                        candidate.terrain,
+                        start,
+                        end,
+                        support::crossing_rising,
+                        HitKind::Collision,
+                    )?;
+                } else {
+                    self.surface_probe(
+                        candidate.node,
+                        candidate.terrain,
+                        start,
+                        end,
+                        support::crossing_both,
+                        HitKind::Collision,
+                    )?;
                 }
-                let mut matches = false;
-                for index in 0..self.tags.len() {
-                    self.charge()?;
-                    if self
-                        .sim
-                        .has_tag_slot(SlotTarget::Entity(entity), self.tags[index])
-                    {
-                        matches = true;
-                        break;
-                    }
-                }
-                if matches && self.sim.spatial_pose_slot(entity).is_some() {
-                    let def = &self.sim.rules.templates()
-                        [self.sim.entities.templates[entity.slot as usize].0 as usize];
-                    // Each occupied footprint cell has its own terrain height.
-                    let bottom = engine_math::terrain_level_z(ground.height).to_bits();
-                    let top = bottom.saturating_add(def.collision_height);
-                    if let Some(at) =
-                        vertical_interval(self.from.z.to_bits(), dz, bottom, top, start, end)
-                    {
-                        let hit = Hit {
-                            at,
-                            cell,
-                            target: Some(entity),
-                        };
-                        self.best = Some(self.best.map_or(hit, |old| earlier(old, hit)));
-                    }
-                }
+            }
+            if need_entities {
+                self.entity_candidates(candidate.node, candidate.terrain, start, end)?;
             }
         }
         Ok(())
@@ -319,7 +538,7 @@ pub(crate) fn sweep_with_support(
     to: SpatialPose,
     blocked_tags: &[TagId],
     terrain: Option<(u16, Option<SimFixed>)>,
-    context: (&[SlotHandle], Option<(SlotHandle, bool)>),
+    context: (&[SlotHandle], Option<SlotHandle>),
     budget: &mut usize,
 ) -> SweepResult {
     let (ignored, support_entity) = context;
@@ -337,7 +556,6 @@ pub(crate) fn sweep_with_support(
         budget,
         best: None,
         support_entity,
-        best_support: None,
     };
     let dx = i128::from(to.position.x.to_bits()) - i128::from(from.position.x.to_bits());
     let dy = i128::from(to.position.y.to_bits()) - i128::from(from.position.y.to_bits());
@@ -387,14 +605,11 @@ pub(crate) fn sweep_with_support(
     let end_cell = clamp_cell(last_pose.position);
     let mut entry = first;
     loop {
-        if scan.best.is_some_and(|hit| entry.cmp(hit.at).is_gt()) {
-            break;
-        }
-        if let Some(hit) = scan.best_support {
-            match hit.at.cmp_fraction(entry) {
+        if let Some(best) = scan.best {
+            match time_cmp_exact(best.at, entry) {
                 Ok(Ordering::Less) => break,
                 Ok(_) => {}
-                Err(_) => return SweepResult::Exhausted,
+                Err(()) => return SweepResult::Exhausted,
             }
         }
         let crossing = |axis: i128, origin: i64, coord: i32, pending: bool| -> Fraction {
@@ -417,14 +632,11 @@ pub(crate) fn sweep_with_support(
         if scan.candidate(cell, entry, leave).is_err() {
             return SweepResult::Exhausted;
         }
-        if scan.best.is_some_and(|hit| hit.at.cmp(leave).is_lt()) {
-            break;
-        }
-        if let Some(hit) = scan.best_support {
-            match hit.at.cmp_fraction(leave) {
+        if let Some(best) = scan.best {
+            match time_cmp_exact(best.at, leave) {
                 Ok(Ordering::Less) => break,
                 Ok(_) => {}
-                Err(_) => return SweepResult::Exhausted,
+                Err(()) => return SweepResult::Exhausted,
             }
         }
         if cell == end_cell {
@@ -466,32 +678,30 @@ pub(crate) fn sweep_with_support(
         cell = CellCoord { x: nx, y: ny };
         entry = leave;
     }
-    if let Some(support) = scan.best_support {
-        let before_collision = match scan.best {
-            None => true,
-            Some(hit) => match support.at.cmp_fraction(hit.at) {
-                Ok(order) => {
-                    order == Ordering::Less || (order == Ordering::Equal && hit.target.is_none())
-                }
-                Err(_) => return SweepResult::Exhausted,
+    let Some(hit) = scan.best else {
+        return SweepResult::Clear;
+    };
+    let pose = match hit.probe_pose {
+        Some(pose) => pose,
+        None => match hit.at {
+            ContactTime::Exact(at) => match scan.pose(at) {
+                Some(pose) => pose,
+                None => return SweepResult::Exhausted,
             },
-        };
-        if before_collision {
-            return SweepResult::Support {
-                pose: support.pose,
-                node: support.node,
-            };
-        }
-    }
-    match scan.best {
-        None => SweepResult::Clear,
-        Some(hit) => match scan.pose(hit.at) {
-            Some(pose) => SweepResult::Hit {
-                pose,
-                target: hit.target,
-                cell: hit.cell,
-            },
-            None => SweepResult::Exhausted,
+            ContactTime::Probe(_) => return SweepResult::Exhausted,
+        },
+    };
+    match hit.kind {
+        HitKind::Support => match hit.surface {
+            ContactSurface::Map(node) => SweepResult::Support { pose, node },
+            ContactSurface::Entity(_) => SweepResult::Exhausted,
+        },
+        HitKind::Collision => SweepResult::Hit {
+            at: hit.at,
+            pose,
+            target: hit.target,
+            cell: hit.cell,
+            surface: hit.surface,
         },
     }
 }

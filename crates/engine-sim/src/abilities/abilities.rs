@@ -31,7 +31,10 @@ pub struct CastId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbilityTarget {
     Entity(EntityId),
+    /// A plain cell-center target with no authored surface layer.
     Cell(CellCoord),
+    /// An explicit surface node and exact world point; surface 0 is valid.
+    Surface(SurfaceTarget),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CastPhase {
@@ -180,6 +183,7 @@ pub(crate) struct CastExecution<'a> {
     pub(crate) stage: u16,
     pub(crate) target: Option<SlotHandle>,
     pub(crate) target_cell: Option<CellCoord>,
+    pub(crate) target_surface: Option<SurfaceTarget>,
     pub(crate) captured: &'a [(SlotHandle, i32, i32)],
     /// On the final stage this must be arbitrated in the same transaction as effects.
     pub(crate) pay_on_cast: Option<(PayerAccount, CounterId, i64)>,
@@ -406,6 +410,7 @@ impl Sim {
                 caster_house: Some(house),
                 target: None,
                 target_cell: None,
+                target_surface: None,
                 depth: 0,
                 sequence_parent: None,
             },
@@ -534,6 +539,13 @@ impl Sim {
                 }
             },
             (Some(CastInput::Cell), AbilityTarget::Cell(cell)) => (None, cell),
+            (Some(CastInput::Cell), AbilityTarget::Surface(target)) => {
+                if self.authorized_surface(house, target).is_none() {
+                    self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
+                    return;
+                }
+                (None, target.node.cell)
+            }
             _ => {
                 self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
                 return;

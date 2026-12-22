@@ -113,13 +113,20 @@ fn exercise_section(blocked: bool) {
             sim.step(&[Command::ForceAttack {
                 house: PLAYER,
                 entities: vec![tank],
-                target: AbilityTarget::Cell(cell(10, 8)),
+                target: if cycle == 0 {
+                    AbilityTarget::Cell(cell(10, 8))
+                } else {
+                    AbilityTarget::Surface(engine_sim::SurfaceTarget {
+                        node: node(10, 8),
+                        position: cell_pos(10, 8),
+                    })
+                },
             }])
             .unwrap();
         }
         assert!(
             !sim.surface_enabled(node(10, 8)),
-            "damage {:?} hp {:?}, {:?}",
+            "cycle {cycle} blocked {blocked} damage {:?} hp {:?}, {:?}",
             sim.counter(
                 ScopeTarget::Entity(anchor),
                 s.counter("SectionDamage").unwrap()

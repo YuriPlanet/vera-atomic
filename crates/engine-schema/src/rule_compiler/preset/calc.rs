@@ -51,7 +51,7 @@ impl<'a> Expr<'a> {
         let count = match op {
             "Add" | "Sub" | "Mul" | "Div" | "Min" | "Max" => 2,
             "Clamp" => 3,
-            "Neg" => 1,
+            "Neg" | "Trunc" => 1,
             _ => return Err(format!("unknown Calc operator {op}")),
         };
         if children.len() != count {
@@ -76,6 +76,12 @@ impl<'a> Expr<'a> {
                 let a = children[0].eval(args)?;
                 if *op == "Neg" {
                     return a.checked_neg().ok_or_else(|| "Calc overflow".into());
+                }
+                if *op == "Trunc" {
+                    return a
+                        .checked_div(ONE)
+                        .and_then(|v| v.checked_mul(ONE))
+                        .ok_or_else(|| "Calc overflow".into());
                 }
                 let b = children[1].eval(args)?;
                 match *op {

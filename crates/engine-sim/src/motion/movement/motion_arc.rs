@@ -34,7 +34,7 @@ impl Sim {
             let (facing, _, _) = kinematics::turn_and_speed(
                 facing,
                 tangent,
-                locomotor.turn_rate,
+                locomotor.turn_step(),
                 0,
                 speed,
                 locomotor.corner_speed_factor,
@@ -46,7 +46,7 @@ impl Sim {
             return true;
         }
         let Some((action, remaining)) =
-            self.plan_arc_step(entity, progress, speed, locomotor.turn_rate)
+            self.plan_arc_step(entity, progress, speed, locomotor.turn_step())
         else {
             self.movement.deltas.push(MotionDelta {
                 entity,
@@ -56,7 +56,7 @@ impl Sim {
         };
         let remaining_turn = match action {
             MotionAction::ArcAdvance { facing: after, .. } => {
-                kinematics::remaining_turn(locomotor.turn_rate, facing, after)
+                kinematics::remaining_turn(locomotor.turn_step(), facing, after)
             }
             _ => 0,
         };

@@ -141,7 +141,7 @@ impl Sim {
                 .flatten()
                 .and_then(|id| self.rules.locomotors.get(id.0 as usize))
                 .map_or(0, |locomotor| {
-                    kinematics::remaining_turn(locomotor.turn_rate, initial_facing, facing)
+                    kinematics::remaining_turn(locomotor.turn_step(), initial_facing, facing)
                 }),
             _ => 0,
         };

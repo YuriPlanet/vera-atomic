@@ -289,7 +289,7 @@ mod spawn_tests {
                 .collect(),
         )
         .unwrap();
-        let compiled = compile_ini("attached.ini", "[Locomotor:Track]\nMode=Ground\nSpeed=100\n[Entity:Host]\nLocomotor=Track\n[Entity:Child]\nAttachment.Offset=Offset3(1,0,0)\nEvents=Mount\n[Filter:FindHost]\nRequireTags=Host\n[SearchArea:Area]\nRadius=5\nMaxTargets=1\nIndexTag=Host\nTargetFilter=FindHost\n[Event:Mount]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Area,Attach)\n[Effect:Attach]\nOp=Eff_AttachEntity(Self,Target)\n").unwrap();
+        let compiled = compile_ini("attached.ini", "[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1.5625\n[Entity:Host]\nLocomotor=Track\n[Entity:Child]\nAttachment.Offset=Offset3(1,0,0)\nEvents=Mount\n[Filter:FindHost]\nRequireTags=Host\n[SearchArea:Area]\nRadius=5\nMaxTargets=1\nIndexTag=Host\nTargetFilter=FindHost\n[Event:Mount]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Area,Attach)\n[Effect:Attach]\nOp=Eff_AttachEntity(Self,Target)\n").unwrap();
         let host_type = compiled.symbols.template("Host").unwrap();
         let child_type = compiled.symbols.template("Child").unwrap();
         let spawn = |template, x| Command::Spawn {
@@ -367,7 +367,7 @@ mod spawn_tests {
         ])
         .unwrap();
         let config=crate::app::cncnet::parse("[Settings]\nScenario=map.ini\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n[SpawnLocations]\nMulti1=0\nMulti2=1\n[HouseTeams]\nMulti1=2\nMulti2=2\n", "").unwrap();
-        let bytes = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeed=25\n";
+        let bytes = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeedPerTick=0.390625\n";
         let session = ScenarioSession::from_match(map.clone(), &config, bytes).unwrap();
         assert_eq!(
             (
@@ -387,7 +387,7 @@ mod spawn_tests {
                 .rules
                 .fingerprint()
         );
-        let invalid = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeed=bad\n";
+        let invalid = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeedPerTick=bad\n";
         assert!(ScenarioSession::from_match(map.clone(), &config, invalid).is_err());
         assert!(ScenarioSession::from_match(map, &config, b"[Waypoints]\n0=2001\n").is_err());
     }

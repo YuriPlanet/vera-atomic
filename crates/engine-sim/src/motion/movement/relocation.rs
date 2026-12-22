@@ -3,29 +3,54 @@
 
 use super::*;
 
+/// Outcome of an automatic route-cycle return teleport. A zero or negative
+/// MoveSpeed waits in place without dropping the depot lease or target cell.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReturnTransfer {
+    Done,
+    Waiting,
+    Failed,
+}
+
 impl Sim {
     pub(crate) fn return_transfer(
         &mut self,
         entity: SlotHandle,
         cell: CellCoord,
         controller: engine_schema::LocomotorId,
-    ) -> bool {
-        let Some(terrain) = self.map.as_ref().and_then(|m| m.cell(cell)) else {
-            return false;
+    ) -> ReturnTransfer {
+        if self.recovering(entity)
+            || self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed) <= 0
+        {
+            return ReturnTransfer::Waiting;
+        }
+        let Some(pose) = self.spatial_pose_slot(entity) else {
+            return ReturnTransfer::Failed;
+        };
+        let surface = engine_map::SurfaceId(pose.surface_id);
+        let node = engine_map::SurfaceNode { surface, cell };
+        let Some(terrain) = self.map.as_ref().and_then(|map| map.surface_cell(node)) else {
+            return ReturnTransfer::Failed;
         };
         if !terrain_allows(self.rules.locomotors.get(controller.0 as usize), terrain) {
-            return false;
+            return ReturnTransfer::Failed;
         }
-        let Some(plan) = self.plan_relocation_with_birth(&[(entity, 0, 0)], cell, &[]) else {
-            return false;
+        let Some(plan) = self.plan_relocation_on_surface(&[(entity, 0, 0)], cell, &[], surface)
+        else {
+            return ReturnTransfer::Failed;
         };
+        let origin = self.stored_spatial_pose(entity.slot as usize);
         self.commit_relocation(&plan);
+        self.start_recovery(entity, controller, origin);
         self.note_cell_contact(entity, cell);
-        true
+        ReturnTransfer::Done
     }
     /// A teleport uses the same validated occupancy transaction as group relocation,
     /// while preserving the already admitted movement order and its counters.
     pub(super) fn commit_teleport_order(&mut self, entity: SlotHandle, lease: CellLease) -> bool {
+        let Some(controller) = self.effective_ground_locomotor(entity).ok().flatten() else {
+            return false;
+        };
         let cell = lease.cell;
         let old = self.position_slot(entity).map(Position::cell_floor);
         let Some(mut plan) =
@@ -44,7 +69,9 @@ impl Sim {
             return false;
         };
         let combat = self.movement.combat.contains(entity.slot as usize);
+        let origin = self.stored_spatial_pose(entity.slot as usize);
         self.commit_relocation(&plan);
+        self.start_recovery(entity, controller, origin);
         if old != Some(cell) {
             self.note_cell_contact(entity, cell);
         }

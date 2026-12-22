@@ -486,7 +486,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 
 `When.Condition` 只向获准的观察方求值。多功能步兵车用同一炮塔槽的基础图层与三个优先图层表达四种选择。无权读取乘员时保留基础图层。`When.LaunchExhausted` 引用公开弹体模板，用其保留队列的可用名额选择空载本体。动画绑定可订阅实际离架的 `ProjectileLaunched`，受击绑定可用 `LethalOnly` 限制为致死伤害。取消待发不能产生离架喷焰。
 
-`FloatHeight`、`FloatAmplitude` 为相对支撑面的视觉抬升与振幅（leptons），`FloatPeriod` 为周期帧数。可用 `FloatCondition` 关联公开条件。投影不能改变占格、命中或阴影接收面。见[车辆挂点](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini)与[海军配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/naval/fleet.ini)。
+`FloatHeight`、`FloatAmplitude` 为视觉基准偏移与振幅（leptons），`FloatPeriod` 为周期帧数。运动器已经提供 `RideHeight` 时只写振幅与周期，避免再次抬高主体。可用 `FloatCondition` 关联公开条件。装饰起伏不改变占格、命中或阴影接收面。见[车辆挂点](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini)与[海军配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/naval/fleet.ini)。
 
 ## 可见车位与射口
 

@@ -378,12 +378,8 @@ impl Sim {
             else {
                 return Ok(false);
             };
-            let landable_by = (profile.ground_contact
-                == engine_schema::GroundContactPolicy::LandToGrid
-                && profile.preferred_height == 0)
-                .then_some(entity);
             let Some(ground) = self
-                .support_height_below(pose, budget, landable_by)?
+                .support_height_below(pose, budget)?
                 .or_else(|| self.terrain_z(pose.position))
             else {
                 return Ok(false);

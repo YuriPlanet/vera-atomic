@@ -61,10 +61,7 @@ impl Sim {
         };
         let mut params = VectorParams::from_locomotor(profile);
         let motion = profile.vector_motion.as_ref()?;
-        let landable_by = (body.ground_contact == GroundContactPolicy::LandToGrid
-            && params.preferred_height == 0)
-            .then_some(entity);
-        let support = match self.support_below(old, work.0, landable_by) {
+        let support = match self.support_below(old, work.0) {
             Ok(value) => value,
             Err(()) => {
                 *work.1 = true;
@@ -96,9 +93,27 @@ impl Sim {
         if body.blocked && params.lift_rate > 0 && params.preferred_height > ground {
             body.blocked = false;
             body.landing_cell = None;
+        } else if body.blocked && body.ground_contact == GroundContactPolicy::LandToGrid {
+            match self.blocked_landing_available(
+                entity,
+                old,
+                body.landing_cell,
+                motion.landing_radius,
+                work.0,
+            ) {
+                Ok(true) => {
+                    body.blocked = false;
+                    body.landing_cell = None;
+                }
+                Ok(false) => {}
+                Err(()) => {
+                    *work.1 = true;
+                    return None;
+                }
+            }
         }
-        // A failed landing remains a stable air-layer terminal until an
-        // authored status restores lift (or another rule removes it).
+        // A failed landing keeps waiting at the same physical support without
+        // repeating the obstruction event; the next admissible slot retries it.
         if body.blocked {
             self.advance_held_air_timeout(entity, body, selected);
             return None;
@@ -115,7 +130,7 @@ impl Sim {
                     position: pose.position,
                     ..old
                 };
-                match self.support_height_below(at_goal, work.0, landable_by) {
+                match self.support_height_below(at_goal, work.0) {
                     Ok(value) => value.unwrap_or(pose.z),
                     Err(()) => {
                         *work.1 = true;
@@ -133,7 +148,7 @@ impl Sim {
         } else {
             None
         };
-        if target.is_none() && params.min_speed == 0 && !preserve_velocity {
+        if target.is_none() && params.min_speed_per_tick == 0 && !preserve_velocity {
             vector.velocity.x = 0;
             vector.velocity.y = 0;
         }
@@ -185,10 +200,11 @@ impl Sim {
                 }
             }
         }
-        if params.min_speed > 0
+        if params.min_speed_per_tick > 0
             && let Some(bounds) = self.map.as_ref().and_then(|map| map.bounds())
         {
-            let radius = super::course::boundary_margin(params.min_speed, params.turn_rate);
+            let radius =
+                super::course::boundary_margin(params.min_speed_per_tick, params.steering_gain);
             let min_x = i128::from(bounds.min().x) * i128::from(ONE);
             let min_y = i128::from(bounds.min().y) * i128::from(ONE);
             let max_x = min_x + bounds.width() as i128 * i128::from(ONE);
@@ -210,7 +226,38 @@ impl Sim {
                     y: center(min_y, max_y),
                     z: params.preferred_height,
                 });
-                params.speed = params.min_speed;
+                params.speed_per_tick = params.min_speed_per_tick;
+            }
+        }
+        if params.preferred_height > ground
+            && (profile.response.lookahead.is_some()
+                || profile.response.departure_fraction.is_some())
+        {
+            let floor = if let Some(count) = profile.response.lookahead {
+                match self.course_clearance(entity, old, target, count, work.0) {
+                    Ok(z) => z.max(ground),
+                    Err(()) => {
+                        *work.1 = true;
+                        return None;
+                    }
+                }
+            } else {
+                ground
+            };
+            params.preferred_height = floor.saturating_add(motion.preferred_height);
+            // Independent vertical control: lift never supplies forward thrust.
+            if let Some(aim) = &mut target {
+                aim.z = vector.position.z;
+                vector.velocity.z = 0;
+                vector.facing.z = 0;
+                if profile.response.departure_fraction.is_some_and(|ratio| {
+                    let clearance = (i128::from(motion.preferred_height) * i128::from(ratio)) >> 32;
+                    i128::from(vector.position.z) - i128::from(floor) < clearance
+                }) {
+                    target = None;
+                    vector.velocity = Vector3::default();
+                    params.thrust = 0;
+                }
             }
         }
         if target.is_some() {
@@ -243,12 +290,10 @@ impl Sim {
             .vector_controller(update.entity, &update.body)
             .map(|controller| controller.vector())
             .unwrap_or(update.body.profile);
-        let Some(profile) = self
-            .rules
-            .locomotors
-            .get(selected.0 as usize)
-            .and_then(|profile| profile.vector_motion.as_ref())
-        else {
+        let Some(locomotor) = self.rules.locomotors.get(selected.0 as usize) else {
+            return false;
+        };
+        let Some(profile) = locomotor.vector_motion.as_ref() else {
             return false;
         };
         let Some(bounds) = self.map.as_ref().and_then(|map| map.bounds()) else {
@@ -256,11 +301,13 @@ impl Sim {
             update.boundary = true;
             return true;
         };
-        if profile.min_speed > 0 {
-            let radius = super::course::boundary_margin(
-                profile.min_speed,
-                vector_motion::turn_gain(profile.turn_rate),
-            );
+        if profile.min_speed_per_tick > 0 {
+            let gain = if locomotor.turn_speed > 0 {
+                vector_motion::facing_vector(locomotor.turn_step().min(16384)).y
+            } else {
+                profile.steering_gain
+            };
+            let radius = super::course::boundary_margin(profile.min_speed_per_tick, gain);
             let span = (bounds.width().min(bounds.height()) as i128) * i128::from(ONE);
             if radius * 2 > span {
                 update.boundary = true;

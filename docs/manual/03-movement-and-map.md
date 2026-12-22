@@ -11,9 +11,20 @@
 ### 速度和转向
 
 - 在 `[Entity:名称]` 中用 `Locomotor` 指定移动器。不同单位可以使用同一个移动器。
-- `Speed` 每点表示每逻辑帧移动 1/64 格。`Speed=6` 表示每帧移动 0.09375 格。地面单位实际每帧最多移动 1 格。飞行和弹道的 `MinSpeed` 使用相同单位。
-- `TurnRate` 每点表示每逻辑帧转动 1/256 圈。`MoveWhileTurningAngle` 使用角度。下例允许单位在偏角不超过 60 度时边走边转。
+- `SpeedPerTick` 直接使用格/逻辑帧，`SpeedPerTick=0.09375` 表示每帧移动 0.09375 格。地面单位实际每帧最多移动 1 格。飞行和弹道的 `MinSpeedPerTick` 使用相同单位。
+- `TurnSpeed` 直接使用圈/逻辑帧，`TurnSpeed=0.01953125` 表示每帧最多转动 5/256 圈。`MoveWhileTurningAngle` 使用角度。下例允许单位在偏角不超过 60 度时边走边转。旧原生键 `Speed`、`MinSpeed`、`Acceleration`、`Deceleration`、`TurnRate`、`AngularTurns` 已退役，填写会明确报错。
 - `SpeedByLand` 设置不同地面的速度倍率。下例在道路上提速 50%，在崎岖地面上减速 25%。
+
+旧原生键到当前原生字段的迁移对应：
+
+| 旧原生键 | 当前原生字段 | 换算与说明 |
+| :--- | :--- | :--- |
+| `Speed` | `SpeedPerTick` | 旧值 ÷ 64，每点为每帧 1/64 格 |
+| `MinSpeed` | `MinSpeedPerTick` | 旧值 ÷ 64，每点为每帧 1/64 格 |
+| `Acceleration` | `AccelFraction`（`Ground`）或 `Thrust`（`Flight` / `Ballistic`） | 数值不变；地面为每帧满速比例，向量为格/帧² |
+| `Deceleration` | `BrakeFraction` | 数值不变，每帧满速比例 |
+| `TurnRate` | `TurnSpeed`；向量增益模式改用 `SteeringGain` | 地面旧值 ÷ 256 圈/帧；带 `AngularTurns=yes` 的向量直接作为圈/帧写入 `TurnSpeed`；其余向量值直接写入 `SteeringGain` |
+| `AngularTurns` | 删除 | 向量填写 `TurnSpeed` 即按角度转向，填写 `SteeringGain` 即按增益转向，两者互斥 |
 
 **在 `rules.ini` 中** · 静态编译
 
@@ -24,8 +35,8 @@ Locomotor=Loco_Tank                ; 移动器名称
 
 [Locomotor:Loco_Tank]
 Mode=Ground                        ; 移动方式，必填
-Speed=6                            ; 数值，每帧 1/64 格
-TurnRate=5                         ; 数值，每帧 1/256 圈
+SpeedPerTick=0.09375              ; 格/帧
+TurnSpeed=0.01953125              ; 圈/帧，5/256 圈
 MoveWhileTurningAngle=60           ; 整数，度
 CornerSpeedFactor=0.75             ; 转向时的速度倍率
 NavClearance=1                     ; 整数，最小通行宽度
@@ -37,27 +48,30 @@ DownhillSpeedFactor=1.2            ; 下坡倍率，默认 1
 
 ### 瞬移与共享子格
 
-- `Mode=Teleport` 允许一次到达目标位置。`MoveSpeed=0` 可暂停瞬移，恢复为正值后允许整跳。此模式不能设置 `Speed` 或 `TurnRate`。
+- `Mode=Teleport` 允许一次到达目标位置。`MoveSpeed=0` 可暂停瞬移，恢复为正值后允许整跳。此模式拒绝 `SpeedPerTick`、`MinSpeedPerTick`、`TurnSpeed`、`SteeringGain` 和 `SpeedByLand`；只使用 `Surfaces` 与 `NavClearance` 判定通行。
+- `RecoveryDistancePerTick` 取 (0,64] 格/帧。成功搬移后按三维距离除以该值向下取整，至少等待 `MinimumRecovery` 帧，期间限制移动与开火。未配置恢复速率时不等待，不能单独配置下限。`YRTimedShift` 使用 48 leptons/帧和 16 帧下限，采矿返厂使用无等待的 `ReturnShift`。
+- `Ground` 的 `RideHeight`（0 至 16 格，不含 0）、`RideAcceleration`（正且不超过目标高度，格/帧²）和 `RideDamping`（大于 0 且小于 1）成组配置。高度相对当前占用的地表计算，移动倍率归零后下沉，恢复后回升。附带的 `StraightFactor` 取 (0,16]，只调整直线路段随高度恢复的速度上限，不能突破额定速度。
+- `Flight` 的 `ClearanceAhead` 前瞻 1–16 格，按有效支承面与占用物碰撞高度调整净空。`DepartureFraction` 取 (0,1]，达到指定升空比例后才推进水平航程。两项要求正的升力和目标高度。见 [YR-Core 运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
 - 要让步兵共用一个地格，请在单位上设置 `SubCellSlots=3` 或 `5`。单位必须占用单格且不能是蓝图，移动器不能启用整格转弯。使用状态更换移动器时也要符合这些要求。
-- 地面移动时，`TurnRate` 乘以 256 后向下取整。小于定点数最小精度的正速度会被拒绝。
+- 地面 `TurnSpeed` 以圈/帧 Q32.32 保存，运行时按 1/65536 圈归一化为角步长。向量模式选择一个指向式的 `TurnSpeed` 时，正值不得小于 1/65536 圈/帧。
 
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `Mode` | `Ground` / `Teleport` | 必填 | `Ground` 使用格网寻路；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
-| `Speed` | `(0, 100]` | 运行时缺省 1 格/帧 | 编译为数值除以 64。地面实际单帧推进上限为 1 格 |
-| `Surfaces` | `Ground \| Water \| Air` 组合 | 地面 `Ground`；飞行/弹道 `Air` | 允许通行的地面/水体表面掩码 |
-| `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`0` 表示禁入，地材倍率下的速度最多为 1 格/帧 |
-| `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32 | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
-| `TurnRate` | `[0, 128]` | `128` | 每帧最大转角，`1` 对应 1/256 圈，`128` 可瞬转 |
-| `MoveWhileTurningAngle` | `0..180`（度） | `0` | 当帧可转正时直接推进，否则仅起始偏角不超过该值时边走边转 |
-| `CornerSpeedFactor` | `(0, 1]` | `1` | 转向后仍有偏角且同时推进时的速度倍率。当帧已对齐时按直行速度推进。格内弧与直线共享同一帧的转角预算，弧段也应用此倍率 |
-| `CornerArc` | `None` / `CellArc` | `None` | 独占格地面运动器可在拐点格内连续转弯，跨格余量自动结转，遇到阻挡、接触或预算不足时安全停止 |
+| `SpeedPerTick` | `(0, 1.5625]` 格/帧 | 缺省 1 格/帧 | 直接填写格/逻辑帧。地面实际单帧推进上限仍为 1 格 |
+| `Surfaces` | `Ground \| Water` 组合，仅 `Ground` / `Teleport` | 地面 `Ground`；飞行/弹道固有 `Air` | 允许通行的地面/水体表面掩码。飞行与弹道不接受此键 |
+| `SpeedByLand` | `地材(0..16)` 列表，仅 `Ground` | 全部 `1` | 地材名为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`0` 表示禁入，地材倍率下的速度最多为 1 格/帧 |
+| `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32，仅 `Ground` | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
+| `TurnSpeed` | `[0, 0.5]` 圈/帧 | `0.5` | 每帧最大转角。`0.01953125` 对应 5/256 圈，`0.5` 可瞬转 |
+| `MoveWhileTurningAngle` | `0..180`（度），仅 `Ground` | `0` | 当帧可转正时直接推进，否则仅起始偏角不超过该值时边走边转 |
+| `CornerSpeedFactor` | `(0, 1]`，仅 `Ground` | `1` | 转向后仍有偏角且同时推进时的速度倍率。当帧已对齐时按直行速度推进。格内弧与直线共享同一帧的转角预算，弧段也应用此倍率 |
+| `CornerArc` | `None` / `CellArc`，仅 `Ground` 独占格 | `None` | 独占格地面运动器可在拐点格内连续转弯，跨格余量自动结转，遇到阻挡、接触或预算不足时安全停止 |
 | `CornerArcRadius` | `(0,0.5]` 格 | `0.5` | 仅 `CellArc` 允许显式配置，直腿与斜腿使用相同世界距离 |
 | `CornerArcCut` | Q32.32，严格在 0 和 1 之间 | 走完整弧 | 仅 `CellArc` 可用。改发移动或攻击移动命令时，最早在指定曲线进度按切线离弧。已过该点就地改道，追加路径点不切弧。遭遇战 `YRDrive` 取 0.7 |
-| `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 地面移动在减速区外逐帧以 `Acceleration` 提升速度比例。区内有正 `Deceleration` 时逐帧制动，低于制动下限的起步则按 `Acceleration` 加速至下限。`Acceleration=0` 表示加速立即到位，`Deceleration=0` 表示进入区内立即取制动下限 |
-| `SlowdownDistance` | 非负 Q32.32 格 | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。最后一步夹紧到终点 |
-| `BrakeFloor` | `(0,1]` | `0.3` | 地面制动速度下限占全速的比例。仅在减速区生效，仍叠加地形、坡度与状态倍率 |
-| `NavClearance` | `1..255` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |
+| `AccelFraction` / `BrakeFraction` | `[0, 1]`，仅 `Ground` | `0` / `0` | 每帧可改变的全速比例。地面移动在减速区外逐帧以 `AccelFraction` 提升速度比例。区内有正 `BrakeFraction` 时逐帧制动，低于制动下限的起步则按 `AccelFraction` 加速至下限。`AccelFraction=0` 表示加速立即到位，`BrakeFraction=0` 表示进入区内立即取制动下限 |
+| `SlowdownDistance` | 非负 Q32.32 格，仅 `Ground` | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。最后一步夹紧到终点 |
+| `BrakeFloor` | `(0,1]`，仅 `Ground` | `0.3` | 地面制动速度下限占全速的比例。仅在减速区生效，仍叠加地形、坡度与状态倍率 |
+| `NavClearance` | `1..255`，仅 `Ground` / `Teleport` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |
 
 ## 寻路设置
 
@@ -237,7 +251,7 @@ PassageRules=Rule(Crusher,Crushable,Enemy,Any,Prospective(1))
 
 [Locomotor:TankMove]
 Mode=Ground
-Speed=100
+SpeedPerTick=1.5625
 
 [Entity:Tank]
 Tags=Crusher                             ; 标签列表
@@ -269,21 +283,21 @@ Effect=Eff_DestroyEntity(Target)         ; 移除被接触者
 ```ini
 [Locomotor:Flight]
 Mode=Flight
-Speed=32                  ; 数值，每帧 1/64 格
+SpeedPerTick=0.5         ; 格/帧
 PreferredHeight=3         ; 相对于支撑面的高度，单位为格
 LiftRate=0.5
 GroundContact=HoverClamp  ; 触地方式
 
 [Locomotor:Fall]
 Mode=Ballistic
-Speed=32                  ; 数值，每帧 1/64 格
+SpeedPerTick=0.5         ; 格/帧
 Gravity=0.25
 MaxFallSpeed=0.5
 GroundContact=LandToGrid  ; 触地方式
 
 [Locomotor:TimedFlight]
 Mode=Flight
-Speed=32                  ; 数值，每帧 1/64 格
+SpeedPerTick=0.5         ; 格/帧
 PreferredHeight=3         ; 相对于支撑面的高度，单位为格
 LiftRate=0.5
 GroundContact=HoverClamp  ; 触地方式
@@ -294,19 +308,19 @@ Lifetime=15               ; 正整数，逻辑帧
 
 | 字段 | 类型 / 范围 | 缺省值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `Speed` / `MinSpeed` | `(0, 100]` / `[0, 100]`（且 `<= Speed`） | 运行时 1 格/帧 / `0` | 推进速度和下限，`64` 对应 1 格/帧 |
-| `TurnRate` | `[0, 1]` | `0` | 归一化切向步长，`0` 表示立即转向 |
-| `Acceleration` / `Drag` / `Gravity` | `>=0` / `0..1` / `>=0` | `0` / `0` / `0` | 加速、阻尼比例、向下重力（格/帧²） |
+| `SpeedPerTick` / `MinSpeedPerTick` | `(0, 1.5625]` / `[0, 1.5625]` 格/帧（且 `<= SpeedPerTick`） | 巡航 1 格/帧 / `0` | 直接给推进速度和下限；`0.5` 即每帧半格。定时或重力求解的初速不要求额外填写 `SpeedPerTick` |
+| `TurnSpeed` | `0`，或 `[1/65536, 0.5]` 圈/帧，仅向量 | `0` | 与 `SteeringGain` 互斥。填写后按每帧角度上限转向，`0.25` 即每帧四分之一圈 |
+| `SteeringGain` | `[0, 1]`，仅向量 | `0` | 归一化切向转向增益，与角度单位无关，不能与 `TurnSpeed` 同时出现；地面拒绝 |
+| `Thrust` / `Drag` / `Gravity` | `>=0` 格/帧² / `0..1` / `>=0` 格/帧² | `0` / `0` / `0` | 向量推进加速度、阻尼比例与向下重力。每帧应用顺序为推力与巡航速度选择、阻力、升力、重力与下落上限，再按朝向积分位置 |
 | `MaxFallSpeed` | `>=0` | 最大定点 | 垂直下落上限 |
-| `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度 |
+| `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度（格/帧） |
 | `GroundContact` | `LandToGrid` / `HoverClamp` / `LandWhenIdle` | 编译期推导，见下文 | 受控飞行或冲量实体触地时落入格网或夹在接触高度；仅 `Flight` / `Ballistic` 可声明。武器抛射体沿用撞击行为 |
-| `FlightGuidance` | `Direct` 或 `Course`，仅 `Flight` | `Direct` | 直追航点或沿进场线引导。`MinSpeed` 控制最低速度，正值不会自动开启进场线 |
+| `FlightGuidance` | `Direct` 或 `Course`，仅 `Flight` | `Direct` | 直追航点或沿进场线引导。`MinSpeedPerTick` 控制最低速度，正值不会自动开启进场线 |
 | `ApproachTolerance` / `ApproachAlignment` | `[0,64]` 格 / `[0,1]` | `0.25` / `0.98` | 仅 `Course`。横向偏差超过容差或朝向点积低于门槛时，若有正最低速度则减速到该速度 |
 | `ReentryDistance` / `ReentryAlignment` | `(0,64]` / `[0,1]` | `3` / `0.9` | 仅 `Course`。飞过目标后按转弯半径倍数选取再进场点，靠近该点且朝向点积高于门槛后重试 |
-| `LandingRadius` | 整数 `0..16` | `4` | 自由运动尝试普通落位时的最大搜索圈数。`0` 只试当前格。明确命中支承面的落位只试该节点，受阻沿用 `OnLandingBlocked` |
+| `LandingRadius` | 整数 `0..16` | `4` | 自由运动尝试普通落位时的最大搜索圈数。`0` 只试当前格。明确命中支承面时先试接触节点，改降只能选同一表面上的合法候选。自动选点逐格复查最高有效支承，受阻沿用 `OnLandingBlocked` |
 | `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
-| AngularTurns | yes / no，向量模式 | no | 启用后 TurnRate 为每帧转数，范围 1/65536 至 1/2。缺省保留切向增益 |
-| ReachTolerance / PassRadius | 格，0–64 | 0 | 仅 Ballistic 追踪。相对运动线段进入容差即可命中。非零掠过半径不得小于容差，开始远离时在弹体当前位置引爆 |
+| `ReachTolerance` / `PassRadius` | 格，0–64 | 0 | 仅 Ballistic 追踪。相对运动线段进入容差即可命中。非零掠过半径不得小于容差，开始远离时在弹体当前位置引爆 |
 | GroundReachDelay | 0–65535 帧 | 0 | 地面目标的近炸延迟，不延迟直接接触。空中目标立即允许近炸 |
 | ExpireOnTargetLoss | yes / no | no | 追踪实体代际失效后走一次 OnMotionTimeout，固定地格没有代际目标。Lifetime 仍限制总飞行帧数 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
@@ -326,9 +340,9 @@ Lifetime=15               ; 正整数，逻辑帧
 
 ### 冲量与状态覆盖移动器
 
-省略 `GroundContact` 时，编译器仅对 `Mode=Flight` 且 `MinSpeed=0`、`LiftRate>0`、`PreferredHeight>0` 的配置选择 `HoverClamp`，其余选择 `LandToGrid`。显式填写覆盖默认值；运行时读取已编译策略。静态编译用例同时覆盖显式值、缺省值与预设绑定。 [原稿](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
+省略 `GroundContact` 时，编译器仅对 `Mode=Flight` 且 `MinSpeedPerTick=0`、`LiftRate>0`、`PreferredHeight>0` 的配置选择 `HoverClamp`，其余选择 `LandToGrid`。显式填写覆盖默认值；运行时读取已编译策略。静态编译用例同时覆盖显式值、缺省值与预设绑定。 [原稿](../../crates/engine-schema/tests/vector_contact_lifetime.rs)
 
-**空闲着陆**。显式 `GroundContact=LandWhenIdle` 用于能垂直起降的 `Flight`。要求 `LiftRate` 和 `PreferredHeight` 为正，`MinSpeed` 和 `CirclingRadius` 为零，不与服务槽返航共用。出生先取得地面占位，飞行指令生效后起飞。空闲时尝试在下方最高承载面降落，受阻则悬停等待，不穿过桥面寻找下层空位。参见[夜鹰配置](../../crates/engine-client/scenarios/skirmish-pack/rules/allied/roster.ini#L367)及[受阻恢复与非法配置回归](../../crates/engine-sim/tests/topology_and_objects/shared_admission.rs)。
+**空闲着陆**。显式 `GroundContact=LandWhenIdle` 用于能垂直起降的 `Flight`。要求 `LiftRate` 和 `PreferredHeight` 为正，`MinSpeedPerTick` 和 `CirclingRadius` 为零，不与服务槽返航共用。出生先取得地面占位，飞行指令生效后起飞。空闲时尝试在下方最高承载面降落，受阻则悬停等待，不穿过桥面寻找下层空位。参见[夜鹰配置](../../crates/engine-client/scenarios/skirmish-pack/rules/allied/roster.ini#L367)及[受阻恢复与非法配置回归](../../crates/engine-sim/tests/topology_and_objects/shared_admission.rs)。
 
 - **冲击与抛飞**：`Eff_ApplyImpulse(目标, 原点, x, y, z, 径向量[, 移动器])`。向实体施加三维世界偏移与径向冲量（正推开、负拉近）。
 - **状态覆写移动器**：`[Status:名称]` 配 `OverrideLocomotor=移动器名` 与可选 `OverridePriority=<整数>`（默认 `0`，高优先级胜出；同最高优先级指向不同移动器时暂停推进并报冲突）。地面实体获得 `Flight` 覆写后可自动离地，无须另加冲量；覆写结束后安全降落。原生飞行实体可通过 `Ballistic` 或 `Ground` 覆写下降，`Ground` 落地后可按地面移动器行驶；覆写移除时恢复飞行。没有基础移动器的实体结束临时飞行后也可落地。无地图仿真不接受 `Flight` 状态覆写。 [运行时回归原稿](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [测试](../../crates/engine-sim/tests/vector_override_transitions.rs)
@@ -351,4 +365,4 @@ Lifetime=15               ; 正整数，逻辑帧
 
 弹道运动器可成对声明 `LaunchLink`、`LaunchDelay`。关联须以 Detach 断开并占用实体作用域的保留队列。待发帧数须大于零且小于 Lifetime。释放时归还名额，按关联的 `ReuseDelay` 延迟可用。多发镜像由 `MirrorBurst` 控制，奇数序号反转横向偏移，序号从 0 起算。
 
-分段爬升使用 `InitialAim=None`、正速度和正加速度。显式给出 `ClimbHeight`、`ClimbPitch`。有待发关联时，挂点与起竖方向跟随来源的瞄准轴，未配置独立轴时跟随来源朝向。离架后保持该航向爬升，转入巡航或俯冲时才朝目标转向。角速度模式下，水平转向和三维转角共用 TurnRate 上限。近距横向转弯时，单帧步长还受转弯剩余空间约束，避免绕目标打转。可用 `TiltDelay` 留出起竖前的静止期，`RestPitch` 和 `ClimbPitch` 分别指定初始和爬升姿态。角度尺度为四分之一圈等于 1，0.5 表示仰角 45°。俯冲系数 `DescentRatio` 默认 1。完整原稿与实测见[两类发射平台](../reference/m10-1-acceptance.md#launch)。
+分段爬升使用 `InitialAim=None`、正 `SpeedPerTick` 和正 `Thrust`。显式给出 `ClimbHeight`、`ClimbPitch`。有待发关联时，挂点与起竖方向跟随来源的瞄准轴，未配置独立轴时跟随来源朝向。离架后保持该航向爬升，转入巡航或俯冲时才朝目标转向。角度模式下，水平转向和三维转角共用 `TurnSpeed` 上限。近距横向转弯时，单帧步长还受转弯剩余空间约束，避免绕目标打转。可用 `TiltDelay` 留出起竖前的静止期，`RestPitch` 和 `ClimbPitch` 分别指定初始和爬升姿态。角度尺度为四分之一圈等于 1，0.5 表示仰角 45°。俯冲系数 `DescentRatio` 默认 1。完整原稿与实测见[两类发射平台](../reference/m10-1-acceptance.md#launch)。

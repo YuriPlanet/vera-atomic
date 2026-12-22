@@ -107,6 +107,7 @@ impl Sim {
                         target: Some(entity),
                         caster_house: write.event.caster_house,
                         target_cell: None,
+                        target_surface: None,
                         depth: write.event.depth + 1,
                         sequence_parent: context.event.sequence_parent,
                     })
@@ -179,6 +180,10 @@ impl Sim {
             {
                 let map = self.map.as_deref().expect("surface operation requires map");
                 self.surface_passability.set(map, id, enabled);
+                if !enabled {
+                    let disabled: Vec<_> = self.surface_passability.section(id).nodes().collect();
+                    self.cancel_surface_target_operations(&disabled);
+                }
                 for node in self
                     .surface_passability
                     .section(id)
@@ -247,6 +252,7 @@ impl Sim {
                         caster_house: event.caster_house,
                         target: None,
                         target_cell: None,
+                        target_surface: None,
                         depth: event.depth + 1,
                         sequence_parent: event.sequence_parent,
                     });
@@ -572,6 +578,13 @@ impl Sim {
                     } else {
                         None
                     },
+                    target_surface: if inherit
+                        .contains(engine_schema::TransformInherit::TARGET_CELL)
+                    {
+                        write.event.target_surface
+                    } else {
+                        None
+                    },
                     depth: event.depth + 1,
                     sequence_parent: event.sequence_parent,
                 });
@@ -601,14 +614,24 @@ impl Sim {
                         owner,
                         context.burst_index,
                     ),
-                    SlotTarget::Global => self.launch_projectile_at_cell(
-                        source,
-                        event.target_cell.expect("validated ground target"),
-                        template,
-                        firepower,
-                        owner,
-                        context.burst_index,
-                    ),
+                    SlotTarget::Global => match event.target_surface {
+                        Some(target) => self.launch_projectile_at_surface(
+                            source,
+                            target,
+                            template,
+                            firepower,
+                            owner,
+                            context.burst_index,
+                        ),
+                        None => self.launch_projectile_at_cell(
+                            source,
+                            event.target_cell.expect("validated ground target"),
+                            template,
+                            firepower,
+                            owner,
+                            context.burst_index,
+                        ),
+                    },
                     _ => unreachable!("validated projectile target"),
                 }
                 .expect("validated projectile and reserved birth capacity");

@@ -54,7 +54,7 @@ Cost=Credits(10)
 ProduceEntity=Drone
 [Locomotor:Hover]
 Mode=Flight
-Speed=16
+SpeedPerTick=0.25
 PreferredHeight=2
 LiftRate=0.25
 GroundContact=HoverClamp

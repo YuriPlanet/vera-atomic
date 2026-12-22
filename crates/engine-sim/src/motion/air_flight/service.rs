@@ -188,6 +188,7 @@ impl Sim {
                 self.position_slot(target)
             }
             ForceTarget::Cell(cell) => Some(Position::at_cell_center(cell)),
+            ForceTarget::Surface(target) => Some(target.position),
         }
     }
     pub(crate) fn service_weapon_ready(&self, entity: SlotHandle) -> bool {
@@ -416,27 +417,28 @@ impl Sim {
             if flight.guidance == engine_schema::FlightGuidance::Course {
                 // Vertical climb is not forward momentum.
                 control.vector.velocity.z = 0;
-                if lease.phase == ServicePhase::Returning && params.acceleration > 0 {
+                if lease.phase == ServicePhase::Returning && params.thrust > 0 {
                     let distance = horizontal_distance(current, pos);
                     // Bound the speed to what can be stopped over the remaining run.
-                    let limit = (2u128 * distance as u128 * params.acceleration as u128)
+                    let limit = (2u128 * distance as u128 * params.thrust as u128)
                         .isqrt()
                         .min(i64::MAX as u128) as i64;
-                    params.speed = params.speed.min(limit.max(1));
-                    params.min_speed = params.min_speed.min(params.speed);
+                    params.speed_per_tick = params.speed_per_tick.min(limit.max(1));
+                    params.min_speed_per_tick =
+                        params.min_speed_per_tick.min(params.speed_per_tick);
                 }
                 course::approach(&flight, control.vector, target, params);
             }
             control.target = Some(target);
         } else {
             control.target = None;
-            params.min_speed = 0;
-            let slide_speed = if params.acceleration > 0 {
-                params.acceleration.min(params.speed)
+            params.min_speed_per_tick = 0;
+            let slide_speed = if params.thrust > 0 {
+                params.thrust.min(params.speed_per_tick)
             } else {
-                params.speed
+                params.speed_per_tick
             };
-            params.acceleration = 0;
+            params.thrust = 0;
             control.vector.velocity = Vector3::default();
             let desired = if lease.phase == ServicePhase::Landing {
                 // Capture is a disk. Finish the short slide under the same

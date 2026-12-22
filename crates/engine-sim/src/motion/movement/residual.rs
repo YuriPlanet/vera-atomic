@@ -45,8 +45,7 @@ impl Sim {
                 let squared = (dx * dx + dy * dy) as u128;
                 let root = squared.isqrt();
                 let spent = spent_override.unwrap_or(root + u128::from(root * root != squared));
-                let used = (spent * time_budget.max(0) as u128).div_ceil(speed as u128);
-                let time_left = time_budget.saturating_sub(used.min(i64::MAX as u128) as i64);
+                let time_left = kinematics::residual_time_left(spent, speed, time_budget);
                 let terrain = self
                     .map
                     .as_ref()
@@ -197,9 +196,7 @@ impl Sim {
         let root = squared.isqrt();
         let spent = spent_override.unwrap_or(root + u128::from(root * root != squared));
         // Convert the first segment to used frame time before applying a new corner factor.
-        let used_time =
-            ((spent as i128 * i128::from(time_budget)) + i128::from(speed) - 1) / i128::from(speed);
-        let time_left = (i128::from(time_budget) - used_time).max(0);
+        let time_left = kinematics::residual_time_left(spent, speed, time_budget);
         let terrain_speed = self
             .map
             .as_ref()
@@ -215,7 +212,7 @@ impl Sim {
             terrain_speed,
             slope_factor,
         ));
-        let left = ((next_base * time_left) >> 32) as i64;
+        let left = ((next_base * i128::from(time_left)) >> 32) as i64;
         if left <= 0 {
             return;
         }
@@ -532,7 +529,7 @@ impl Sim {
                     None,
                     contact_exhausted,
                     path_skip + 1,
-                    time_left as i64,
+                    time_left,
                     kinematics::remaining_turn(turn_left, facing, next_facing),
                 ),
             );

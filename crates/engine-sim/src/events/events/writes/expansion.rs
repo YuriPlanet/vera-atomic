@@ -244,16 +244,34 @@ impl Sim {
                                 };
                                 pose
                             } else if actor == ActorSelector::TargetCell {
-                                let Some(cell) = event.target_cell else {
+                                if let Some(target) = event.target_surface {
+                                    let Some(pose) = self.surface_target_pose(target) else {
+                                        continue;
+                                    };
+                                    pose
+                                } else {
+                                    let Some(cell) = event.target_cell else {
+                                        continue;
+                                    };
+                                    let position = Position::at_cell_center(cell);
+                                    SpatialPose {
+                                        position,
+                                        z: self
+                                            .terrain_z(position)
+                                            .unwrap_or(SimFixed::from_bits(0)),
+                                        layer: Layer::Ground,
+                                        surface_id: 0,
+                                    }
+                                }
+                            } else if actor == ActorSelector::Target
+                                && self.rules.search_areas[id.0 as usize].surface_source
+                                    == engine_schema::AreaSurfaceSource::Contact
+                                && let Some(target) = event.target_surface
+                            {
+                                let Some(pose) = self.surface_target_pose(target) else {
                                     continue;
                                 };
-                                let position = Position::at_cell_center(cell);
-                                SpatialPose {
-                                    position,
-                                    z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
-                                    layer: Layer::Ground,
-                                    surface_id: 0,
-                                }
+                                pose
                             } else {
                                 let Some(pose) = self.spatial_pose_slot(origin) else {
                                     continue;
@@ -283,6 +301,7 @@ impl Sim {
                                 stack.push((
                                     Event {
                                         target: Some(target.entity),
+                                        target_surface: None,
                                         ..event
                                     },
                                     Effect::Ref(child),
@@ -308,6 +327,7 @@ impl Sim {
                                 stack.push((
                                     Event {
                                         target_cell: Some(cell),
+                                        target_surface: None,
                                         ..event
                                     },
                                     Effect::Ref(child),

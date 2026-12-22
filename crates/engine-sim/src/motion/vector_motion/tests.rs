@@ -33,14 +33,15 @@ fn pose_conversion_preserves_fixed_bits_and_kinematics() {
 
 fn params() -> VectorParams {
     VectorParams {
+        planar: false,
         ascent: None,
-        speed: ONE,
-        min_speed: 0,
-        acceleration: 0,
+        speed_per_tick: ONE,
+        min_speed_per_tick: 0,
+        thrust: 0,
         drag: 0,
         gravity: 0,
         max_fall_speed: i64::MAX,
-        turn_rate: 0,
+        steering_gain: 0,
         rotation: None,
         homing: false,
         preferred_height: 0,
@@ -173,7 +174,7 @@ fn delayed_homing_turns_from_the_authored_velocity() {
     p.homing = true;
     p.initial_aim = InitialAim::None;
     p.homing_delay = 2;
-    p.turn_rate = ONE / 100;
+    p.steering_gain = ONE / 100;
     let target = v(10, 0, 0);
     let mut state = launch(v(0, 0, 0), target, p, v(-1, 0, 0));
     assert_eq!(state.facing, v(-1, 0, 0));
@@ -194,7 +195,7 @@ fn delayed_homing_turns_from_the_authored_velocity() {
             i128::from(state.facing.x) - i128::from(previous.x),
             i128::from(state.facing.y) - i128::from(previous.y),
             i128::from(state.facing.z) - i128::from(previous.z),
-        ]) <= i128::from(p.turn_rate) + 4
+        ]) <= i128::from(p.steering_gain) + 4
     );
 }
 
@@ -217,8 +218,8 @@ fn gravity_affects_position_while_homing_is_active() {
 fn opposite_heading_uses_a_stable_turn_plane_without_stalling() {
     let mut p = params();
     p.homing = true;
-    p.turn_rate = ONE / 64;
-    p.min_speed = ONE;
+    p.steering_gain = ONE / 64;
+    p.min_speed_per_tick = ONE;
     let target = v(-1000, 0, 0);
     let mut state = VectorState {
         position: v(0, 0, 0),
@@ -235,10 +236,32 @@ fn opposite_heading_uses_a_stable_turn_plane_without_stalling() {
             i128::from(state.facing.y) - i128::from(previous.y),
             i128::from(state.facing.z) - i128::from(previous.z),
         ]);
-        assert!(change <= i128::from(p.turn_rate) + 4);
+        assert!(change <= i128::from(p.steering_gain) + 4);
     }
     assert!(state.facing.x < 0);
     assert!(state.position.y > 0);
+}
+
+#[test]
+fn thrust_accelerates_from_rest_along_the_initial_facing() {
+    let mut p = params();
+    p.initial_aim = InitialAim::None;
+    p.thrust = ONE / 4;
+    let state = launch(v(0, 0, 0), v(4, 0, 0), p, Vector3::default());
+    assert_eq!(state.velocity, Vector3::default());
+    assert_eq!(state.facing, v(1, 0, 0));
+    let first = step(state, p, None, 1);
+    assert_eq!(
+        first.state.velocity,
+        Vector3 {
+            x: ONE / 4,
+            y: 0,
+            z: 0,
+        }
+    );
+    assert_eq!(first.state.position.x, ONE / 4);
+    let second = step(first.state, p, None, 2);
+    assert_eq!(second.state.velocity.x, ONE / 2);
 }
 
 #[test]
@@ -303,8 +326,8 @@ fn relative_sweep_and_angular_limits_cover_crossing_and_tangent_cases() {
 fn climb_turns_continuously_and_converges_from_every_launch_quadrant() {
     for (speed, accel, angle) in [(46, 8, 834), (38, 4, 522)] {
         let p = VectorParams {
-            speed: speed * ONE / 256,
-            acceleration: accel * ONE / 2560,
+            speed_per_tick: speed * ONE / 256,
+            thrust: accel * ONE / 2560,
             rotation: Some(angle),
             ascent: Some(engine_schema::Ascent {
                 height: 3 * ONE,

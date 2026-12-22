@@ -198,6 +198,7 @@ impl Sim {
         let target = event
             .target
             .map(ForceTarget::Entity)
+            .or_else(|| event.target_surface.map(ForceTarget::Surface))
             .or_else(|| event.target_cell.map(ForceTarget::Cell));
         Some(WeaponCommit {
             target_owner: event.target.and_then(|id| self.owner_slot(id)),
@@ -331,7 +332,7 @@ impl Sim {
             ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
                 Some(self.registry.id(entity)?)
             }
-            ForceTarget::Cell(_) => None,
+            ForceTarget::Cell(_) | ForceTarget::Surface(_) => None,
         };
         let (source_pose, aim) = match poses {
             Some(poses) => poses,
@@ -342,6 +343,7 @@ impl Sim {
                         self.spatial_pose_slot(entity)?
                     }
                     ForceTarget::Cell(cell) => self.ground_pose_at_cell(cell)?,
+                    ForceTarget::Surface(target) => self.surface_target_pose(target)?,
                 },
             ),
         };

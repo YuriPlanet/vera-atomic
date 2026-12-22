@@ -13,7 +13,7 @@ use std::sync::Arc;
 const INI: &str = "\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Entered]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Ground]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Unit]\nLocomotor=Ground\nEvents=Entered\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Entered]\nEvent=OnCellEntered\nEffect=Eff_AddCounter(OwnerHouse,Entered,1)\n\
@@ -267,8 +267,8 @@ fn nonexclusive_move_accepts_the_occupied_cell_as_its_destination() {
 #[test]
 fn water_crate_uses_data_driven_water_surface() {
     let ini = INI.replace(
-        "Mode=Ground\nSpeed=64",
-        "Mode=Ground\nSpeed=64\nSurfaces=Water",
+        "Mode=Ground\nSpeedPerTick=1",
+        "Mode=Ground\nSpeedPerTick=1\nSurfaces=Water",
     );
     let ini = ini.replace("[Entity:Box]", "[Entity:Box]\nFootprint.Surfaces=Water");
     let compiled = compile_ini("water-contact.ini", &ini).unwrap();
@@ -472,8 +472,8 @@ fn landing_nonexclusive_receiver_keeps_occupied_cell_and_triggers_contact() {
     let ini = "\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n\
-[Locomotor:Fall]\nMode=Flight\nSpeed=50\nGravity=0.5\n\
+[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5\n\
+[Locomotor:Fall]\nMode=Flight\nSpeedPerTick=0.78125\nGravity=0.5\n\
 [Status:Falling]\nOverrideLocomotor=Fall\n\
 [Entity:Unit]\n\
 [Entity:Plane]\nOccupiesCell=no\nLocomotor=Air\nEvents=Fall,Touch\n\
@@ -601,7 +601,7 @@ fn container_exit_emits_contact_as_a_derived_event() {
 #[test]
 fn destroyed_receiver_slot_reuse_does_not_keep_stale_membership() {
     let ini = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Move]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Move]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Unit]\nLocomotor=Move\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Credits,7),Eff_DestroyEntity(Self)\n";

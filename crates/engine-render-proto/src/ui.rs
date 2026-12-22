@@ -59,7 +59,17 @@ pub enum AbilityPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbilityTarget {
     Entity(Handle),
-    Cell { x: i32, y: i32 },
+    Cell {
+        x: i32,
+        y: i32,
+    },
+    Surface {
+        cell_x: i32,
+        cell_y: i32,
+        surface_id: u16,
+        x: i64,
+        y: i64,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ability {

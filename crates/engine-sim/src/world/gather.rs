@@ -31,6 +31,7 @@ struct Task {
     returning: bool,
     service_since: Option<u64>,
     last_cell: CellCoord,
+    last_progress_position: (i64, i64),
     progress_frame: u64,
     search_origin: CellCoord,
     cursor: usize,

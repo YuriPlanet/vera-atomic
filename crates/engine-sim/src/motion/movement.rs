@@ -27,8 +27,11 @@ mod path_cost;
 mod path_search;
 mod playable;
 mod relocation;
+pub(crate) use relocation::ReturnTransfer;
 mod residual;
+mod response;
 mod route;
+pub(crate) use response::RideState;
 mod scatter;
 mod step_core;
 pub(crate) mod straight;
@@ -68,7 +71,8 @@ pub(crate) fn terrain_allows(
         || terrain.allows_surface(1),
         |locomotor| {
             terrain.allows_surface(locomotor.surfaces.0)
-                && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                && (locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                    || locomotor.speed_by_land[usize::from(terrain.land_type)] > 0)
         },
     )
 }
@@ -428,7 +432,7 @@ impl Movement {
         first: CellCoord,
         last: CellCoord,
         budget: &mut usize,
-        visit: impl FnMut(CellCoord, SlotHandle) -> Result<(), ()>,
+        visit: impl FnMut(CellCoord, SlotHandle, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
         self.occupancy.visit_footprints(first, last, budget, visit)
     }
@@ -552,6 +556,7 @@ impl Sim {
 
     /// Suspend incompatible queued searches and wake them only on a profile edge.
     pub(crate) fn ground_locomotor_changed(&mut self, entity: SlotHandle) {
+        self.refresh_suspension(entity);
         self.refresh_zone_structure(entity);
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;

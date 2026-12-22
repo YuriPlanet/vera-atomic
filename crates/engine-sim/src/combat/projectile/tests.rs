@@ -4,7 +4,7 @@
 use super::*;
 use engine_schema::compile_ini;
 
-const INI: &str = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=32\n\
+const INI: &str = "[Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=0.5\n\
 [Entity:Attacker]\n\
 [Entity:Target]\nVitality.MaxHP=100\n\
 [Entity:Shot]\nLocomotor=Shell\nEvents=Impact,Timeout\n\
@@ -12,11 +12,11 @@ const INI: &str = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=32\n\
 [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
 
 fn setup() -> (Sim, SlotHandle, SlotHandle, TemplateId) {
-    setup_with("Speed=32")
+    setup_with("SpeedPerTick=0.5")
 }
 
 fn setup_with(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
-    let ini = INI.replace("Speed=32", profile);
+    let ini = INI.replace("SpeedPerTick=0.5", profile);
     setup_ini(&ini)
 }
 

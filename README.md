@@ -32,6 +32,8 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 [M10-1 实战与验收](docs/reference/m10-1-acceptance.md)涵盖多功能步兵车换装、悬浮载具失电，以及 V3 和无畏舰的分段发射、拦截与补充。使用遭遇战包，当前仅有本机自动化证据。
 
+[M10-3 运动器接口](docs/manual/03-movement-and-map.md#速度和转向)用格/帧、圈/帧与比例声明参数，`Drive.*`、`Hover.*` 等作者简写由预设换算。A、B 批接入支承面相对悬浮、传送恢复、飞行净空和从强攻拾取到命中结算的表面身份。见[遭遇战回归](docs/reference/skirmish-pack-yr-parity.md#m10-3-ab)及[后续计划](docs/reference/m10-3-plan.md)。
+
 ## 开始使用
 
 直接编辑 `skirmish-pack` 即可修改日常对局。使用 YR 风格 INI 时，先用[离线编译前端](docs/manual/yr-compiler.md)生成 Atomic 包。[技能与生产](docs/manual/05-abilities-and-econ.md)可以独立选择工时倍率、产物出口与混采策略。[运动器](docs/manual/03-movement-and-map.md)可设置制动下限、航点引导和落位搜索范围。

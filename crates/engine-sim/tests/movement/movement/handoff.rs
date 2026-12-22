@@ -10,7 +10,7 @@ use std::sync::Arc;
 #[test]
 fn five_vehicles_follow_in_the_same_frame_a_cell_is_released() {
     let ini = "[Pathfinding]\nPathSmoothing=Octile\nCloseEnoughRadius=0\nPathDelay=1\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=16\nTurnRate=128\n[Entity:Tank]\nLocomotor=Drive\n";
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.25\nTurnSpeed=0.5\n[Entity:Tank]\nLocomotor=Drive\n";
     let compiled = compile_ini("convoy.ini", ini).unwrap();
     let terrain = TerrainCell {
         ramp: 0,
@@ -119,7 +119,7 @@ fn turning_decays_the_previous_ini_speed_once_per_frame() {
     for deceleration in ["0.125", "0"] {
         let ini = format!(
             "[Pathfinding]\nPathSmoothing=Octile\nCloseEnoughRadius=0\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=8\nTurnRate=16\nAcceleration=0.25\nDeceleration={deceleration}\n\
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.125\nTurnSpeed=0.0625\nAccelFraction=0.25\nBrakeFraction={deceleration}\n\
 [Entity:Tank]\nLocomotor=Drive\n"
         );
         let compiled = compile_ini("turn-decay.ini", &ini).unwrap();
@@ -198,7 +198,7 @@ fn turning_decays_the_previous_ini_speed_once_per_frame() {
 #[test]
 fn a_new_blocker_decays_speed_without_a_prior_acceleration_step() {
     let ini = "[Pathfinding]\nPathSmoothing=Octile\nPathDelay=1\nCloseEnoughRadius=0\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=8\nAcceleration=0.25\nDeceleration=0.125\n\
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.125\nAccelFraction=0.25\nBrakeFraction=0.125\n\
 [Entity:Tank]\nLocomotor=Drive\n[Entity:Wall]\n";
     let compiled = compile_ini("block-decay.ini", ini).unwrap();
     let terrain = TerrainCell {

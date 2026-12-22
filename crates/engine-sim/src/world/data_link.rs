@@ -366,6 +366,7 @@ impl Sim {
             caster_house: self.owner_slot(child),
             target: Some(child),
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };

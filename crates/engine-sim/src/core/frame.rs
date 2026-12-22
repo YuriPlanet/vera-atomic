@@ -498,14 +498,29 @@ impl Sim {
         let mut exhausted = false;
         transition::<OBSERVE>(observer, FramePhase::Ground, stats);
         self.advance_movement::<TRACE, OBSERVE>(frame_derived, fused, observer, stats);
+        self.advance_ground_response();
         transition::<OBSERVE>(observer, FramePhase::VectorBody, stats);
+        let has_projectile = self.vector_phase_present(vector_body::MotionPhase::Projectile);
+        // Cell events between the phases can spawn or remove projectiles.
+        // Lend unused body work immediately. Return unused projectile work
+        // as a reservation adjustment next frame, never a second body step.
+        let half = VECTOR_COLLISION_BUDGET / 2;
+        let cap = if has_projectile {
+            half + self.vector_body_credit as usize
+        } else {
+            budget
+        };
+        let mut phase_budget = cap;
         self.advance_vector_bodies::<TRACE>(
             vector_body::MotionPhase::Body,
             frame_derived,
             fused,
-            &mut budget,
+            &mut phase_budget,
             &mut exhausted,
         );
+        let body_waiting = exhausted;
+        exhausted = false;
+        budget -= cap - phase_budget;
         transition::<OBSERVE>(observer, FramePhase::CellEvents, stats);
         self.refresh_attachments();
         let mut entries = std::mem::take(&mut self.cell_entry_events);
@@ -523,6 +538,11 @@ impl Sim {
             &mut budget,
             &mut exhausted,
         );
-        self.vector_collision_budget_exhausted = exhausted;
+        self.vector_body_credit = if body_waiting && !exhausted && has_projectile {
+            (budget + self.vector_body_credit as usize).min(half) as u32
+        } else {
+            0
+        };
+        self.vector_collision_budget_exhausted = body_waiting || exhausted;
     }
 }

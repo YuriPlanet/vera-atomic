@@ -3,7 +3,7 @@
 
 //! Selection-aware ordinary movement input.
 use super::*;
-use engine_map::{SurfaceId, SurfaceNode};
+use engine_map::SurfaceNode;
 pub(super) struct MoveTarget {
     node: SurfaceNode,
     capability: crate::session::input::InputCapability,
@@ -19,39 +19,18 @@ impl super::super::App {
         if !summary.movable {
             return None;
         }
-        let base = self.terrain_index.pick_movement_cell(camera, self.cursor);
         let host = &self.session.host;
         let map = host.map();
-        let [u, v] = camera.world(self.cursor);
-        let deck = map.section_levels().iter().rev().find_map(|&level| {
-            if base.is_some_and(|((x, y), _)| self.terrain_index.height(x, y) > level) {
-                return None;
-            }
-            let sum = v / 15.0 + f32::from(level);
-            let cell = CellCoord {
-                x: ((sum + u / 30.) * 0.5).floor() as i32,
-                y: ((sum - u / 30.) * 0.5).floor() as i32,
-            };
-            if self.frame.fog.as_ref().is_some_and(|f| {
-                f.get(cell.x, cell.y) != engine_render_proto::fog::FogCell::Visible
-            }) {
-                return None;
-            }
-            map.additional_surface_cells_at(cell)
-                .find(|s| s.terrain.height == level && host.sim().surface_enabled(s.node))
-                .map(|s| s.node)
-        });
-        let (node, walkable) = if let Some(n) = deck {
-            (n, true)
+        let target = self.pick_point(camera, true)?;
+        let node = target.node;
+        let walkable = if node.surface.0 == 0 {
+            self.terrain_index
+                .pick_movement_cell(camera, self.cursor)
+                .filter(|((x, y), _)| *x == node.cell.x && *y == node.cell.y)
+                .is_some_and(|(_, walkable)| walkable)
         } else {
-            let ((x, y), walk) = base?;
-            (
-                SurfaceNode {
-                    cell: CellCoord { x, y },
-                    surface: SurfaceId(0),
-                },
-                walk,
-            )
+            map.surface_cell(node)
+                .is_some_and(|terrain| !terrain.blocked)
         };
         if !summary.surface_movable && node.surface.0 == 0 {
             return Some(MoveTarget {

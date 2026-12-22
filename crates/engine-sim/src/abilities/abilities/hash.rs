@@ -3,6 +3,24 @@
 
 use super::*;
 
+fn hash_target(h: &mut crate::hash::Fnv, target: AbilityTarget) {
+    match target {
+        AbilityTarget::Entity(id) => {
+            h.u8(1);
+            h.u64(id.to_wire());
+        }
+        AbilityTarget::Cell(_) => h.u8(0),
+        AbilityTarget::Surface(target) => {
+            h.u8(2);
+            h.u32(u32::from(target.node.surface.0));
+            h.u32(target.node.cell.x as u32);
+            h.u32(target.node.cell.y as u32);
+            h.u64(target.position.x.to_bits() as u64);
+            h.u64(target.position.y.to_bits() as u64);
+        }
+    }
+}
+
 impl Abilities {
     pub(crate) fn hash(&self, h: &mut crate::hash::Fnv) {
         h.u64(self.next_id);
@@ -40,13 +58,7 @@ impl crate::operation_store::CastStore {
                 }
                 h.u32(selection.cell.x as u32);
                 h.u32(selection.cell.y as u32);
-                match selection.public {
-                    AbilityTarget::Entity(id) => {
-                        h.u8(1);
-                        h.u64(id.to_wire());
-                    }
-                    AbilityTarget::Cell(_) => h.u8(0),
-                }
+                hash_target(h, selection.public);
             }
             if let Some((cell, owner)) = s.approach {
                 h.u8(2);
@@ -66,13 +78,7 @@ impl crate::operation_store::CastStore {
                 h.u32(selection.cell.x as u32);
                 h.u32(selection.cell.y as u32);
                 h.u8(selection.prepared as u8);
-                match selection.public {
-                    AbilityTarget::Entity(id) => {
-                        h.u8(1);
-                        h.u64(id.to_wire());
-                    }
-                    AbilityTarget::Cell(_) => h.u8(0),
-                }
+                hash_target(h, selection.public);
             } else {
                 h.u8(0);
             }

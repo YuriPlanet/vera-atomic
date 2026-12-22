@@ -193,6 +193,6 @@ fn composite_ini_replays_every_frame_with_observable_results() {
         (acc ^ hash).wrapping_mul(0x100000001b3)
     });
     println!("600-frame composite digest {digest:016x}");
-    // Both entity-source routes contribute to the rule fingerprint and task hash.
-    assert_eq!(digest, 0xb260_afe2_0ebf_2aad);
+    // Both entity-source routes and the current rule/motion encodings contribute to this digest.
+    assert_eq!(digest, 0x2e00_b5cb_0e3d_bcac);
 }

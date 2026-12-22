@@ -18,7 +18,7 @@ fn setup_profile(
     start: (i32, i32),
 ) -> (Sim, EntityId, engine_schema::LocomotorDef) {
     let overlay = if zero_deceleration {
-        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:Track]\nDeceleration=0\n"
+        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:Track]\nBrakeFraction=0\n"
     } else {
         "[Pathfinding]\nPathSmoothing=Octile\n"
     };
@@ -39,7 +39,7 @@ fn setup_with_overlay(
             name: "drive-feel-profile.ini",
             // Preserve the original 0.06-cell/frame physical profile under
             // the /64 speed scale independently of the product tank presets.
-            text: "[Locomotor:Track]\nSpeed=3.84\nCornerArc=CellArc\nCornerArcRadius=0.38\nTurnRate=7\nMoveWhileTurningAngle=0\nCornerSpeedFactor=0.95\nAcceleration=0.15\nDeceleration=0.035\nSlowdownDistance=1.75\n[Entity:HTNK]\nLocomotor=Track\n",
+            text: "[Locomotor:Track]\nSpeedPerTick=0.06\nCornerArc=CellArc\nCornerArcRadius=0.38\nTurnSpeed=0.02734375\nMoveWhileTurningAngle=0\nCornerSpeedFactor=0.95\nAccelFraction=0.15\nBrakeFraction=0.035\nSlowdownDistance=1.75\n[Entity:HTNK]\nLocomotor=Track\n",
         },
         IniLayer {
             name: "drive-feel-overlay.ini",
@@ -74,8 +74,8 @@ fn setup_with_overlay(
 #[test]
 fn positive_deceleration_clamps_at_floor_until_arrival() {
     let (mut sim, unit, locomotor) =
-        setup_with_overlay("[Locomotor:Track]\nDeceleration=0.04\n", map(), (0, 1));
-    assert!(locomotor.deceleration > 0);
+        setup_with_overlay("[Locomotor:Track]\nBrakeFraction=0.04\n", map(), (0, 1));
+    assert!(locomotor.brake_fraction > 0);
     order(&mut sim, unit, 6, 1);
     let floor = (1_i64 << 32) * 3 / 10;
     let mut saw_cruise = false;
@@ -99,7 +99,7 @@ fn positive_deceleration_clamps_at_floor_until_arrival() {
             .unwrap()
             .ground_speed_fraction
             .unwrap();
-        if saw_cruise && before > floor && before.saturating_sub(locomotor.deceleration) < floor {
+        if saw_cruise && before > floor && before.saturating_sub(locomotor.brake_fraction) < floor {
             assert_eq!(after, floor);
             saw_clamp = true;
         }
@@ -209,16 +209,16 @@ fn authored_braking_uses_configured_step_and_records_last_cell_tail() {
                 .unwrap();
             let expected = if goal - before < locomotor.slowdown_distance {
                 saw_braking = true;
-                if locomotor.deceleration == 0 {
+                if locomotor.brake_fraction == 0 {
                     floor
                 } else {
-                    previous.saturating_sub(locomotor.deceleration).max(floor)
+                    previous.saturating_sub(locomotor.brake_fraction).max(floor)
                 }
-            } else if locomotor.acceleration == 0 {
+            } else if locomotor.accel_fraction == 0 {
                 full
             } else {
                 saw_acceleration = true;
-                previous.saturating_add(locomotor.acceleration).min(full)
+                previous.saturating_add(locomotor.accel_fraction).min(full)
             };
             assert_eq!(actual, expected, "remaining={}", goal - before);
         }
@@ -368,9 +368,9 @@ fn cell_arc_dwell_is_bounded_for_rotated_and_mirrored_turns() {
 #[test]
 fn starts_inside_braking_zone_ramp_then_stop_and_restart() {
     for (settings, first) in [
-        ("Acceleration=0.15\nDeceleration=0.035", 644_245_094),
-        ("Acceleration=0\nDeceleration=0.035", 1_288_490_188),
-        ("Acceleration=0.15\nDeceleration=0", 1_288_490_188),
+        ("AccelFraction=0.15\nBrakeFraction=0.035", 644_245_094),
+        ("AccelFraction=0\nBrakeFraction=0.035", 1_288_490_188),
+        ("AccelFraction=0.15\nBrakeFraction=0", 1_288_490_188),
     ] {
         let overlay = format!("[Locomotor:Track]\n{settings}\n");
         let (mut sim, unit, _) = setup_with_overlay(&overlay, map(), (0, 1));

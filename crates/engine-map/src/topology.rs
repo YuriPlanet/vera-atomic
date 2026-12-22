@@ -98,7 +98,7 @@ pub(crate) struct Topology {
     controls: Vec<(CellCoord, SurfaceId)>,
     diagonal_links: bool,
     portals: Vec<SurfaceNode>,
-    section_levels: Vec<i16>,
+    surface_levels: Vec<i16>,
     clearance: Vec<u8>,
 }
 
@@ -186,6 +186,10 @@ impl StaticMap {
                     (base_len + index + 1) as u32;
             }
         }
+        let mut levels: Vec<_> = cells.iter().map(|item| item.terrain.height).collect();
+        levels.sort_unstable();
+        levels.dedup();
+        topology.surface_levels = levels;
         topology.cells_by_position = (0..cells.len()).map(|index| index as u32).collect();
         topology.cells_by_position.sort_unstable_by_key(|&index| {
             let node = cells[index as usize].node;
@@ -269,8 +273,8 @@ impl StaticMap {
     pub fn has_timed_links(&self) -> bool {
         !self.topology.portals.is_empty()
     }
-    pub fn section_levels(&self) -> &[i16] {
-        &self.topology.section_levels
+    pub fn surface_levels(&self) -> &[i16] {
+        &self.topology.surface_levels
     }
     pub fn sections(&self) -> &[SurfaceSection] {
         &self.topology.sections
@@ -317,14 +321,6 @@ impl StaticMap {
                 ));
             }
         }
-        let mut levels: Vec<_> = sections
-            .iter()
-            .flat_map(|s| s.nodes())
-            .filter_map(|n| self.surface_cell(n).map(|t| t.height))
-            .collect();
-        levels.sort_unstable();
-        levels.dedup();
-        self.topology.section_levels = levels;
         self.topology.sections = sections;
         self.topology.controls = controls;
         Ok(self)

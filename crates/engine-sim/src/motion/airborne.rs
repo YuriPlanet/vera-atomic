@@ -215,6 +215,7 @@ impl Sim {
                 caster_house: self.owner_slot(entity),
                 target,
                 target_cell: cell,
+                target_surface: None,
                 depth: 0,
                 sequence_parent: None,
             },

@@ -17,8 +17,8 @@ fn source() -> Box<str> {
     format!(
         "{}{}",
         INI.replace(
-            "Speed=32",
-            "Speed=32\nLaunchDelay=3\nLaunchLink=Mount\nLifetime=15"
+            "SpeedPerTick=0.5",
+            "SpeedPerTick=0.5\nLaunchDelay=3\nLaunchLink=Mount\nLifetime=15"
         ),
         RACK
     )
@@ -97,9 +97,9 @@ fn malformed_reservations_are_rejected() {
 fn rise_coast_then_arrive_once_without_a_second_integrator() {
     let profile = source()
         .replace(
-            "Speed=32",
-            "Speed=12\nInitialAim=None\nClimbHeight=1\nClimbPitch=0.5\n\
-            RestPitch=0.1\nTiltDelay=1\nTurnRate=0.04\nAngularTurns=yes\nAcceleration=0.01",
+            "SpeedPerTick=0.5",
+            "SpeedPerTick=0.1875\nInitialAim=None\nClimbHeight=1\nClimbPitch=0.5\n\
+            RestPitch=0.1\nTiltDelay=1\nTurnSpeed=0.04\nThrust=0.01",
         )
         .replace("Lifetime=15", "Lifetime=200");
     let (mut sim, owner, target, shot) = setup_ini(&profile);
@@ -131,7 +131,7 @@ fn rise_coast_then_arrive_once_without_a_second_integrator() {
         ("TiltDelay=1", "TiltDelay=3"),
         ("ClimbPitch=0.5", "ClimbPitch=1.5"),
         ("InitialAim=None", "InitialAim=Full"),
-        ("Acceleration=0.01", "Acceleration=0"),
+        ("Thrust=0.01", "Thrust=0"),
     ] {
         assert!(
             compile_ini("bad.ini", &profile.replace(k, v)).is_err(),

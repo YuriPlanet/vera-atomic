@@ -49,11 +49,12 @@ Vitality.MaxHP=100
 
 | 运动方式 | 预设名称 | 可直接填写的键 |
 | --- | --- | --- |
-| 直线 | `LinearMotion` | `Linear.Speed` |
-| 追踪 | `GuidedMotion` | `Guided.Speed`、`Guided.TurnRate` |
+| 直线 | `LinearMotion` | `Linear.Speed`（每帧 1/64 格） |
+| 追踪（角度） | `GuidedMotion` | `Guided.Speed`（每帧 1/64 格）、`Guided.TurnSpeed`（圈/帧） |
+| 追踪（增益） | `GuidedSteeringMotion` | `GuidedSteer.Speed`（每帧 1/64 格）、`GuidedSteer.SteeringGain`（0–1） |
 | 弧线 | `ArcMotion` | `Arc.Height`、`Arc.Frames` |
-| 竖直 | `VerticalMotion` | `Vertical.Height`、`Vertical.Speed` |
-| 上升 | `RaiseMotion` | `Raise.Height`、`Raise.Speed` |
+| 竖直 | `VerticalMotion` | `Vertical.Height`、`Vertical.Speed`（每帧 1/64 格，上限 63.75） |
+| 上升 | `RaiseMotion` | `Raise.Height`、`Raise.Speed`（每帧 1/64 格，上限 63.75） |
 
 **在 `rules.ini` 中** · 静态编译
 
@@ -65,13 +66,13 @@ Arc.Height=1  ; 高度，单位为格
 Arc.Frames=4  ; 逻辑帧
 ```
 
-等价调用为 `@Preset=ArcMotion(Height=1,Frames=4)`，展开后得到 `InitialAim=Ballistic`、`FlightTime=4` 和 `Gravity=0.5`。 [五类弹道静态编译用例](../../crates/engine-schema/tests/projectile_flight.rs)对照底层字段与预设。运动器宿主保留 `Mode=Ballistic`。
+等价调用为 `@Preset=ArcMotion(Height=1,Frames=4)`，展开后得到 `InitialAim=Ballistic`、`FlightTime=4` 和 `Gravity=0.5`。 [弹道静态编译用例](../../crates/engine-schema/tests/projectile_flight.rs)对照底层字段与预设。运动器宿主保留 `Mode=Ballistic`。追踪预设明确区分角度入口 `GuidedMotion` 与增益入口 `GuidedSteeringMotion`，每种入口只使用一种转向单位。
 
 <a id="yr-core"></a>
 
 ## YR-Core 遭遇战预设
 
-`YRDrive` 显式指定 `BrakeFloor=0.3`。修改减速距离与制动下限可以独立调节接近终点的过程，不改变 `TurnRate` 和格内弧半径。
+`YRDrive` 显式指定 `BrakeFloor=0.3`。修改减速距离与制动下限可以独立调节接近终点的过程，不改变 `YDriveTurn` 对应的 `TurnSpeed` 和格内弧半径。遭遇战包的 `Speed` 按原版 0–100 口径解释：先限幅，再乘 256 整除 100 并封顶 255，写入每帧的 lepton 数（256 leptons/格）；例如 `Drive.Speed=6` 得到 15 leptons/帧，即 `SpeedPerTick=0.05859375`。直填 `SpeedPerTick` 的步兵、舰船、悬浮、Jumpjet 与固定翼运动器同样按零售 lepton 值校准。武器直线、追踪、竖直、上升与分段发射预设的 `Speed` 按每帧 1/64 格换算，超过 63.75 时按 63.75 封顶，即写入 255 leptons/帧。
 
 从[完整入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini)开始改包。[库入口](../../crates/engine-client/scenarios/skirmish-pack/yr-core/library.ini)定义预设和裸键，[宿主入口](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)组装实际规则。主仓保留两者的明文。分发时可把库或运行规则单独打包。
 
@@ -121,8 +122,8 @@ pwsh -File ./.github/scripts/test.ps1 -Tier ci
 
 ### 声明参数和简写
 
-- 下例定义了一个地面移动预设。`Drive(50)` 将 `Mode` 设为 `Ground`，将 `Speed` 设为 `50`。
-- `PresetCompat` 允许作者为参数指定简写。这里也可以把最后一行换成 `Drive.Speed=50`。
+- 下例定义了一个地面移动预设。`Drive(0.5)` 将 `Mode` 设为 `Ground`，将原生 `SpeedPerTick` 设为 `0.5` 格/帧。
+- `PresetCompat` 允许作者为参数指定简写。这里也可以把最后一行换成 `Drive.SpeedPerTick=0.5`。
 
 **在 `rules.ini` 中** · 静态编译
 
@@ -130,10 +131,10 @@ pwsh -File ./.github/scripts/test.ps1 -Tier ci
 ```ini
 [Preset:Drive]
 HostKinds=Locomotor            ; 可使用此预设的节类型
-Arguments=Speed                ; 参数列表
-Required=Speed                 ; 必填参数
-Positional=Speed               ; 位置参数，按顺序填写
-Type.Speed=Fixed               ; 定点数
+Arguments=SpeedPerTick         ; 参数列表
+Required=SpeedPerTick          ; 必填参数
+Positional=SpeedPerTick        ; 位置参数，按顺序填写
+Type.SpeedPerTick=Fixed        ; 定点数
 Bindings=DriveMode,DriveSpeed  ; 绑定列表
 
 [PresetBinding:DriveMode]
@@ -143,16 +144,16 @@ Value=Ground
 
 [PresetBinding:DriveSpeed]
 Select=Self
-Field=Speed
-Value=${Speed}
+Field=SpeedPerTick
+Value=${SpeedPerTick}
 
 [PresetCompat:DriveSpeedKey]
 HostKinds=Locomotor            ; 可使用此预设的节类型
 Preset=Drive
-Map.Speed=Drive.Speed          ; Speed 参数的简写键
+Map.SpeedPerTick=Drive.SpeedPerTick  ; 参数的简写键
 
 [Locomotor:Walk]
-@Preset=Drive(50)
+@Preset=Drive(0.5)
 ```
 
 ### 参数和宿主
@@ -173,7 +174,7 @@ Map.Speed=Drive.Speed          ; Speed 参数的简写键
 
 ### 编译期定点运算
 
-`PresetBinding.Value` 可对数值字段或 `Vector3` 分量写 `Calc(...)`。形参须声明为 `Int` 或 `Fixed`。表达式支持二元 `Add/Sub/Mul/Div/Min/Max`、三元 `Clamp`、一元 `Neg`。使用 Q32.32 和受检查的 i128 中间值，除法向零截断，最终写入时检查字段范围。深度最多 16 层，每式最多 128 个节点，拒绝除零、溢出及参数注入。见[静态编译测试](../../crates/engine-schema/tests/calculation.rs)和[内置定义](../../crates/engine-schema/src/rule_compiler/presets.ini)。
+`PresetBinding.Value` 可对数值字段或 `Vector3` 分量写 `Calc(...)`。形参须声明为 `Int` 或 `Fixed`。表达式支持二元 `Add/Sub/Mul/Div/Min/Max`、三元 `Clamp`、一元 `Neg` 与 `Trunc`（向零截断到整数）。使用 Q32.32 和受检查的 i128 中间值，除法向零截断，最终写入时检查字段范围。深度最多 16 层，每式最多 128 个节点，拒绝除零、溢出及参数注入。见[静态编译测试](../../crates/engine-schema/tests/calculation.rs)和[内置定义](../../crates/engine-schema/src/rule_compiler/presets.ini)。
 
 ## 应用实例
 
@@ -348,8 +349,8 @@ Value=Ground
 
 [PresetBinding:GroundSpeed]
 Select=Self
-Field=Speed
-Value=64
+Field=SpeedPerTick
+Value=1
 
 [Locomotor:TankMove]
 @Preset=GroundMove()
@@ -417,7 +418,7 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 
 ### 分发自己的预设库
 
-示例的完整原稿为 [预设库 library.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/library.ini) 和 [Mod 规则 rules.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/rules.ini)，均为仓库原创示例。库公开 `PulseShot`、`SteadyDrive`、`SpawnMeter` 及其参数签名，以及 `Drive.Speed`、`Meter.Limit` 两个简写键；Mod 在技能、运动器和实体节使用它们。库内模板、绑定及生成的内部逻辑名称不属于公开签名。
+示例的完整原稿为 [预设库 library.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/library.ini) 和 [Mod 规则 rules.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/rules.ini)，均为仓库原创示例。库公开 `PulseShot`、`SteadyDrive`、`SpawnMeter` 及其参数签名，以及 `Drive.SpeedPerTick`、`Meter.Limit` 两个简写键；Mod 在技能、运动器和实体节使用它们。库内模板、绑定及生成的内部逻辑名称不属于公开签名。
 
 使用 `@PublicBinding=yes` 公开其他文件需要的名称。规则包的导出、验证和名称保留策略见[入门](01-quickstart.md#导出规则包)和[规则包测试](../reference/cncnet-and-testing.md#rule-pack-tests)。
 
@@ -439,4 +440,4 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 |地面运动器|[YRHover](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)|`Hover.Speed`、`Hover.TurnRate`。使用者可另行指定地表速度表，不附带供电业务|
 |弹道运动器|[YRStagedLaunch](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)|`Stage.Forward`、`Height`、`Speed`、`Accel`、`Turn`、`Pitch`、`Slots`、`Rearm` 均须带 Stage 前缀。可补 Left、Pause、Tilt、Link、Pool。默认以节名生成队列和关联，依赖 AttachedToSource 标签|
 
-发射偏移按 256 leptons 一格换算，Height 填 ART 高度，预设另加 10 leptons 离架高度。Accel 用 leptons/帧²，Turn 用弧度/帧，Speed 用运动器的速度单位。见[V3 显式调用](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/rockets.ini)与[双发裸键](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini)。
+发射偏移按 256 leptons 一格换算，Height 填 ART 高度，预设另加 10 leptons 离架高度。Accel 用 leptons/帧²，Turn 用弧度/帧，Speed 按每帧 1/64 格换算并封顶 63.75（255 leptons/帧），最终写入 `Thrust`、`TurnSpeed` 与 `SpeedPerTick`。见[V3 显式调用](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/rockets.ini)与[双发裸键](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini)。

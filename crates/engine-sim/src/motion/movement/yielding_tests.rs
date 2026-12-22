@@ -7,7 +7,7 @@ use super::*;
 fn occupied_diagonal_sides_never_count_as_a_near_goal_arrival() {
     let compiled = engine_schema::compile_ini(
         "diagonal-goal.ini",
-        "[Pathfinding]\nCornerMode=Strict\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n\
+        "[Pathfinding]\nCornerMode=Strict\n[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Mover]\nLocomotor=Track\n\
 [Entity:Wall]\n",
     )
@@ -79,7 +79,7 @@ fn occupied_diagonal_sides_never_count_as_a_near_goal_arrival() {
 
 #[test]
 fn near_goal_scatters_shared_occupants_in_one_dispatch_per_order() {
-    let compiled = engine_schema::compile_ini("s3-near-yield.ini", "[Locomotor:Whole]\nMode=Ground\nSpeed=64\n[Locomotor:Shared]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\nSubCellSlots=5\n").unwrap();
+    let compiled = engine_schema::compile_ini("s3-near-yield.ini", "[Locomotor:Whole]\nMode=Ground\nSpeedPerTick=1\n[Locomotor:Shared]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Whole\n[Entity:Ally]\nLocomotor=Shared\nSubCellSlots=5\n").unwrap();
     let ground = engine_map::TerrainCell {
         ramp: 0,
         land_type: 0,

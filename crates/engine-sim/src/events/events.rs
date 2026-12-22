@@ -28,6 +28,7 @@ pub(crate) struct Event {
     pub(crate) caster_house: Option<HouseId>,
     pub(crate) target: Option<SlotHandle>,
     pub(crate) target_cell: Option<CellCoord>,
+    pub(crate) target_surface: Option<SurfaceTarget>,
     pub(crate) depth: u8,
     pub(crate) sequence_parent: Option<usize>,
 }
@@ -41,6 +42,7 @@ impl Event {
             caster_house: None,
             target: None,
             target_cell: None,
+            target_surface: None,
             depth,
             sequence_parent: None,
         }
@@ -114,6 +116,7 @@ impl Sim {
                 caster_house: self.owner_slot(entity),
                 target: None,
                 target_cell: Some(cell),
+                target_surface: None,
                 depth: 0,
                 sequence_parent: None,
             });

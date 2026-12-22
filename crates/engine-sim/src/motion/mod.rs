@@ -14,6 +14,10 @@ pub(crate) mod vector_body;
 pub(crate) mod vector_collision;
 pub(crate) mod vector_motion;
 
+#[cfg(test)]
+#[path = "../../tests/m10_3_trajectory_tests/mod.rs"]
+mod m10_3_trajectory_tests;
+
 /// Use the caller's direct ground-cell index, or resolve an upper surface.
 #[inline]
 fn node_index(

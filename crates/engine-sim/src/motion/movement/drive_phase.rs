@@ -119,7 +119,7 @@ mod tests {
         let compiled = compile_ini(
             "pending-yield-retreat.ini",
             "[Pathfinding]\nCornerMode=Strict\n\
-             [Locomotor:Ground]\nMode=Ground\nSpeed=100\nTurnRate=128\n\
+             [Locomotor:Ground]\nMode=Ground\nSpeedPerTick=1.5625\nTurnSpeed=0.5\n\
              [Entity:Mover]\nLocomotor=Ground\n[Entity:Wall]\n",
         )
         .unwrap();
@@ -215,7 +215,7 @@ mod tests {
     fn resuming_surface_keeps_arc_and_new_straight_route() {
         let compiled = compile_ini(
             "surface-resume-arc.ini",
-            "[Locomotor:Ground]\nMode=Ground\nSpeed=8\nTurnRate=128\nCornerArc=CellArc\n\
+            "[Locomotor:Ground]\nMode=Ground\nSpeedPerTick=0.125\nTurnSpeed=0.5\nCornerArc=CellArc\n\
              [Entity:Mover]\nLocomotor=Ground\n",
         )
         .unwrap();

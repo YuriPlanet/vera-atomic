@@ -34,6 +34,18 @@ fn frames(cost: u32, multiplier: &str) -> Result<u32> {
     Ok((54 * interval) as u32)
 }
 
+fn fraction(n: u32, denominator: u32) -> String {
+    let whole = n / denominator;
+    let part = (u64::from(n % denominator) * 100_000_000) / u64::from(denominator);
+    if part == 0 {
+        whole.to_string()
+    } else {
+        format!("{whole}.{part:08}")
+            .trim_end_matches('0')
+            .to_owned()
+    }
+}
+
 fn raise(rules: &mut Doc, name: &str, key: &str, n: u32) -> Result<()> {
     let s = rules.edit(name)?;
     if s.require(key)?.parse::<u32>()? < n {
@@ -171,19 +183,25 @@ impl Pack {
                 } else {
                     ""
                 };
-                let field = format!(
-                    "{prefix}{}",
-                    if key == "ROT" { "TurnRate" } else { "Speed" }
-                );
                 let n = value.parse::<u32>()?;
-                if key == "ROT" && obj.kind == "AircraftTypes" {
-                    if n > 256 {
-                        return Err("invalid flight ROT".into());
-                    }
-                    loco.set(&field, format!("{}.{:08}", n / 256, (n % 256) * 390625));
-                } else {
-                    loco.set(&field, n);
+                if key == "ROT" && obj.kind == "AircraftTypes" && n > 256 {
+                    return Err("invalid flight ROT".into());
                 }
+                let (field, text) = if prefix == "Drive." && key == "SPEED" {
+                    ("Drive.Speed".to_owned(), n.to_string())
+                } else if prefix == "Drive." {
+                    let text = if obj.kind == "AircraftTypes" {
+                        fraction(n, 256)
+                    } else {
+                        n.to_string()
+                    };
+                    ("Drive.TurnRate".to_owned(), text)
+                } else if key == "ROT" {
+                    ("TurnSpeed".to_owned(), fraction(n, 256))
+                } else {
+                    ("SpeedPerTick".to_owned(), fraction(n, 64))
+                };
+                loco.set(&field, &text);
                 format!("[{section}] {field}")
             }
             "COST" | "BUILDTIMEMULTIPLIER" if obj.product.is_some() => {

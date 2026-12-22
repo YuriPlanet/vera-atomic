@@ -2,8 +2,60 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use engine_map::SurfaceNode;
 
 impl Sim {
+    fn vector_hit_contact(
+        &self,
+        pose: SpatialPose,
+        cell: CellCoord,
+        surface: ContactSurface,
+    ) -> Option<SurfaceTarget> {
+        let map = self.map.as_deref()?;
+        match surface {
+            ContactSurface::Map(node) => {
+                map.surface_cell(node)?;
+                Some(SurfaceTarget {
+                    node,
+                    position: snapshot_position(pose.position, node.cell),
+                })
+            }
+            ContactSurface::Entity(target) => {
+                let target_pose = self.spatial_pose_slot(target)?;
+                if target_pose.layer != Layer::Ground {
+                    return None;
+                }
+                let node = SurfaceNode {
+                    surface: engine_map::SurfaceId(target_pose.surface_id),
+                    cell,
+                };
+                let node = if map.surface_cell(node).is_some() {
+                    node
+                } else {
+                    let cell = target_pose.position.cell_floor();
+                    SurfaceNode {
+                        surface: engine_map::SurfaceId(target_pose.surface_id),
+                        cell,
+                    }
+                };
+                map.surface_cell(node)?;
+                Some(SurfaceTarget {
+                    node,
+                    position: snapshot_position(pose.position, node.cell),
+                })
+            }
+        }
+    }
+
+    pub(crate) fn vector_phase_present(&self, phase: MotionPhase) -> bool {
+        self.entities
+            .vector_bodies
+            .slots
+            .iter()
+            .zip(&self.entities.vector_bodies.values)
+            .any(|(_, body)| body.phase == phase)
+    }
+
     /// One deterministic vector-body pipeline, with event barriers between phases.
     pub(crate) fn advance_vector_bodies<const TRACE: bool>(
         &mut self,
@@ -93,6 +145,7 @@ impl Sim {
                 pose,
                 reached: integrated.reached(),
                 hit: None,
+                hit_contact: None,
                 support: None,
                 desired_altitude: control
                     .target
@@ -126,10 +179,7 @@ impl Sim {
                 let support_entity = (phase == MotionPhase::Body
                     && body.ground_contact != GroundContactPolicy::Impact
                     && self.map.as_ref().is_some_and(|map| map.has_topology()))
-                .then_some((
-                    entity,
-                    body.ground_contact == GroundContactPolicy::LandToGrid,
-                ));
+                .then_some(entity);
                 match integrated.sweep(
                     self,
                     update.pose,
@@ -139,9 +189,16 @@ impl Sim {
                     exhausted,
                 ) {
                     SweepResult::Clear => {}
-                    SweepResult::Hit { pose, target, cell } => {
+                    SweepResult::Hit {
+                        pose,
+                        target,
+                        cell,
+                        surface,
+                        ..
+                    } => {
                         update.pose = pose;
                         update.hit = Some((pose, target, cell));
+                        update.hit_contact = self.vector_hit_contact(pose, cell, surface);
                     }
                     SweepResult::Support { pose, node } => {
                         update.reached =
@@ -215,6 +272,21 @@ impl Sim {
         scratch.updates.clear();
         self.vector_scratch = scratch;
         self.drain_vector_events::<TRACE>(phase, frame_derived, fused);
+    }
+}
+
+fn snapshot_position(position: Position, cell: CellCoord) -> Position {
+    if position.cell_floor() == cell {
+        return position;
+    }
+    let clamp = |value: SimFixed, coordinate: i32| {
+        let low = i64::from(coordinate) << 32;
+        let high = low + (1_i64 << 32) - 1;
+        SimFixed::from_bits(value.to_bits().clamp(low, high))
+    };
+    Position {
+        x: clamp(position.x, cell.x),
+        y: clamp(position.y, cell.y),
     }
 }
 

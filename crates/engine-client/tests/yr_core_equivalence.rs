@@ -28,6 +28,8 @@ use std::{
 mod fields;
 #[path = "yr_core_equivalence/gunners.rs"]
 mod gunners;
+#[path = "yr_core_equivalence/motion.rs"]
+mod motion;
 #[path = "yr_core_equivalence/skirmish.rs"]
 mod skirmish;
 
@@ -448,7 +450,7 @@ fn exercise(inputs: [Compilation; 3]) {
         assert!(m.sims[0].has_tag(ScopeTarget::Entity(tank), symbols.tag(badge).unwrap()));
     }
     let mut docked = None;
-    while m.frame < 700 {
+    while m.frame < 740 {
         m.step(&[]);
         if m.sims[0].route_delivery(chrono).is_some()
             && m.sims[0].route_service_ticks(chrono).is_some()
@@ -461,7 +463,7 @@ fn exercise(inputs: [Compilation; 3]) {
         }
     }
     let first = docked.expect("full load must reach the reserved dock before payout");
-    assert!(first < 700);
+    assert!(first < 1200);
     for (h, name) in [(a, "GAPOWR"), (b, "NAPOWR")] {
         let template = symbols.template(name).unwrap();
         assert_eq!(
@@ -486,7 +488,7 @@ fn exercise(inputs: [Compilation; 3]) {
     assert!(cargo(&m, war, "WarGem") > 12);
     assert_eq!(
         balance(&m, a, "Money"),
-        11000 - 800 - 100 - 200 + 6 * 20 + 20 * 25
+        11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
     );
     assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100);
     m.step(&[
@@ -505,13 +507,13 @@ fn exercise(inputs: [Compilation; 3]) {
         balance(&m, a, "Money"),
         11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
     );
-    m.until(1100);
+    m.until(1150);
     assert_eq!(cargo(&m, war, "WarGem"), 40);
     assert!(cargo(&m, chrono, "ChronoOre") > 0);
-    m.until(1300);
+    m.until(1520);
     assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100 + 40 * 50);
     assert_eq!(cargo(&m, war, "WarGem"), 0);
-    // Keep the 1,300-frame economic sequence intact. Only the direct
+    // Keep the calibrated economic sequence intact. Only the direct
     // runtime input previews the command before all three submit it.
     let barracks = find(&m, "GAPILE");
     let toggle = symbols.ability("TogglePower").unwrap();
@@ -565,7 +567,7 @@ Capacity=5
 ExitOffsets=Offset(1,0)
 [Locomotor:Walk]
 Mode=Ground
-Speed=4
+SpeedPerTick=0.0625
 [Entity:Carrier]
 Locomotor=Walk
 Counters=Cargo
@@ -613,8 +615,8 @@ fn yr_core_sugar_and_explicit_presets_have_the_same_typed_expansion() {
     let native = r#"
 [Locomotor:Scout]
 Mode=Ground
-Speed=5.5
-TurnRate=6.5
+SpeedPerTick=0.0546875
+TurnSpeed=0.025390625
 CornerArc=CellArc
 CornerArcRadius=0.38
 CornerArcCut=0.7

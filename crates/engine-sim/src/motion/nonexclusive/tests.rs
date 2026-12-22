@@ -98,7 +98,7 @@ fn batch_contacts_use_all_new_cells_and_charge_before_publishing() {
 #[test]
 fn nonexclusive_arrival_contacts_every_actual_subcell_in_slot_order() {
     let ini = "[Counter:Score]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Locomotor:Foot]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Foot]\nMode=Ground\nSpeedPerTick=1.5625\n\
 [Entity:Receiver]\nOccupiesCell=no\nEvents=Touch\n\
 [Entity:Unit]\nLocomotor=Foot\nSubCellSlots=5\n\
 [Event:Touch]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Score,1)\n";

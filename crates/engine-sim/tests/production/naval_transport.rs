@@ -17,16 +17,16 @@ RequireTags=TroopCarrier
 Condition=Cond_SameOwner(Self,Target)
 [Locomotor:Boat]
 Mode=Ground
-Speed=32
+SpeedPerTick=0.5
 Surfaces=Water
 [Locomotor:Swim]
 Mode=Ground
-Speed=16
+SpeedPerTick=0.25
 Surfaces=Ground|Water
 SpeedByLand=Water(0.8)
 [Locomotor:Foot]
 Mode=Ground
-Speed=32
+SpeedPerTick=0.5
 [Entity:Lander]
 @PublicBinding=yes
 Locomotor=Boat
@@ -330,8 +330,8 @@ fn watercraft_sails_under_bridge_while_deck_above_stays_separate() {
     use engine_map::{SurfaceId, SurfaceNode};
     use engine_sim::{InitialEntitySpawn, InitialScene};
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=1,0\nTo=3,0\nHeight=1\nLandType=Clear\n\
-[Locomotor:DestroyerHull]\nMode=Ground\nSpeed=16\nSurfaces=Water\n\
-[Locomotor:DeckDrive]\nMode=Ground\nSpeed=16\nSurfaces=Ground\n\
+[Locomotor:DestroyerHull]\nMode=Ground\nSpeedPerTick=0.25\nSurfaces=Water\n\
+[Locomotor:DeckDrive]\nMode=Ground\nSpeedPerTick=0.25\nSurfaces=Ground\n\
 [Entity:Boat]\nLocomotor=DestroyerHull\n\
 [Entity:DeckMover]\nLocomotor=DeckDrive\n";
     let compiled = compile_ini("bridge.ini", ini).unwrap();

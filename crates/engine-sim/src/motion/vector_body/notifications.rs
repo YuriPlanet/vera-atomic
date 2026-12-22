@@ -88,6 +88,16 @@ impl PendingEvents {
             } else {
                 h.u8(0);
             }
+            if let Some(target) = root.event.target_surface {
+                h.u8(1);
+                h.u16(target.node.surface.0);
+                h.u32(target.node.cell.x as u32);
+                h.u32(target.node.cell.y as u32);
+                h.i64(target.position.x.to_bits());
+                h.i64(target.position.y.to_bits());
+            } else {
+                h.u8(0);
+            }
         }
     }
 }

@@ -62,7 +62,7 @@ fn position(c: CellCoord) -> Position {
 const LAYER_RULES: &str = "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=4,2\nHeight=2\nLandType=Clear\n\
 [Counter:Contacts]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Ground]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Ground]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Unit]\nLocomotor=Ground\n\
 [Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
 [Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Contacts,1),Eff_DestroyEntity(Self)\n";
@@ -418,7 +418,7 @@ fn setup_and_scene_conflicts_report_the_scene_index() {
 
 #[test]
 fn stationary_aircraft_preserves_initial_heading_and_does_not_claim_ground() {
-    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n[Entity:Ground]\n";
+    let ini = "[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n[Entity:Ground]\n";
     let compiled = compile_ini("initial-air.ini", ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
     let ground = compiled.symbols.template("Ground").unwrap();
@@ -446,7 +446,7 @@ fn stationary_aircraft_preserves_initial_heading_and_does_not_claim_ground() {
 
 #[test]
 fn stationary_aircraft_keeps_diagonal_and_arbitrary_scene_headings() {
-    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n";
+    let ini = "[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\n";
     let compiled = compile_ini("initial-air-headings.ini", ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
     for facing in [8192_u16, 12345, 40000, 60000] {
@@ -472,7 +472,7 @@ fn stationary_aircraft_keeps_diagonal_and_arbitrary_scene_headings() {
 
 #[test]
 fn aircraft_initialization_preserves_world_relative_launch_velocity() {
-    let ini = "[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=25\nPreferredHeight=2\nLiftRate=0.5\nLaunchVelocity=Vector3(0.25,0,0)\n[Entity:Plane]\nLocomotor=Air\n";
+    let ini = "[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0.390625\nPreferredHeight=2\nLiftRate=0.5\nLaunchVelocity=Vector3(0.25,0,0)\n[Entity:Plane]\nLocomotor=Air\n";
     let compiled = compile_ini("initial-air-moving.ini", ini).unwrap();
     let plane = compiled.symbols.template("Plane").unwrap();
     let scene = InitialScene {

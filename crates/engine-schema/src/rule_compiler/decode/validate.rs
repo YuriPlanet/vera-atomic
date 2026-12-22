@@ -17,16 +17,29 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             locomotive.mode,
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         );
+        let ground_like = matches!(
+            locomotive.mode,
+            Some(LocomotorMode::Ground | LocomotorMode::Teleport)
+        );
+        let one = 1_i64 << 32;
         if !locomotive.valid_launch_link(&t.data_links)
             || locomotive.mode.is_none()
             || (locomotive.mode == Some(LocomotorMode::Teleport)
-                && (locomotive.speed != Some(1_i64 << 32) || locomotive.turn_rate != 32768))
+                && (locomotive.speed_per_tick != Some(one)
+                    || locomotive.turn_speed != MAX_TURN_SPEED
+                    || locomotive.speed_by_land != [one; 9]
+                    || locomotive.surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0))
+            || (ground_like
+                && (locomotive.speed_per_tick.is_none()
+                    || locomotive.surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0
+                    || !locomotive.valid_ground_policy()))
             || !locomotive.valid_ground_policy()
             || locomotive.vector_motion.is_some() != vector_mode
             || locomotive.surfaces.0 == 0
             || locomotive
-                .speed
-                .is_some_and(|speed| !valid_compiled_locomotor_speed(speed))
+                .speed_per_tick
+                .is_some_and(|speed| !valid_speed_per_tick(speed))
+            || !(0..=MAX_TURN_SPEED).contains(&locomotive.turn_speed)
         {
             return Err("invalid locomotor");
         }
@@ -96,6 +109,12 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     for area in &t.search_areas {
         if !(0..=(64_i64 << 32)).contains(&area.radius) || !(1..=256).contains(&area.max_targets) {
             return Err("invalid search area bounds");
+        }
+        if area.surface_source == AreaSurfaceSource::Contact
+            && (area.surface_id.is_some()
+                || matches!(area.layer, Some(AreaLayer::Air | AreaLayer::Subterranean)))
+        {
+            return Err("invalid search area surface source");
         }
         match area.shape {
             AreaShape::Cone { cos_half_angle }

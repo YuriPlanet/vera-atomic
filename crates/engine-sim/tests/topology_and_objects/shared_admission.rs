@@ -151,7 +151,7 @@ Effects=Eff_DealDamage(Target,4)
 fn tunnel_orders_preserve_append_surface_rejection_and_stop() {
     let ini = "[SurfaceLink:Out]\nFrom=1,0,0\nTo=5,0,0\nEntryDirections=E\nTransitTicks=5\n\
 [SurfaceLink:Back]\nFrom=5,0,0\nTo=1,0,0\nTransitTicks=4\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Drive\n[Entity:Stopper]\n";
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Drive\n[Entity:Stopper]\n";
     let compiled = compile_ini("passage.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
@@ -260,7 +260,7 @@ From=1,2,0
 To=2,2,7
 [Locomotor:Drive]
 Mode=Ground
-Speed=64
+SpeedPerTick=1
 ";
     let a = compile_ini("audit.ini", &input).unwrap();
     let s = a.symbols;
@@ -297,13 +297,44 @@ Speed=64
     assert_eq!(sim.container_slots(host).count(), 0);
 }
 #[test]
+fn blocked_exit_on_a_deck_does_not_fall_back_to_free_ground() {
+    let input = RIDE.replace("Leave,1)", "Leave,6)")
+        + "
+[SurfaceSpan:Deck]
+SurfaceId=7
+From=5,2
+To=6,2
+Height=4
+LandType=Clear
+[Entity:Block]
+";
+    let a = compile_ini("blocked-exit.ini", &input).unwrap();
+    let s = a.symbols;
+    let mut sim = Sim::try_new_on_map(a.rules, houses(), map()).unwrap();
+    let spawn = |name, x| Command::SpawnOnSurface {
+        template: s.template(name).unwrap(),
+        house: PLAYER,
+        position: pos(x, 2),
+        surface_id: 7,
+    };
+    sim.step(&[spawn("Host", 6), spawn("Unit", 5)]).unwrap();
+    let host = unit(&sim, &s, "Host");
+    let passenger = unit(&sim, &s, "Unit");
+    assert_eq!(sim.container_slots(host).count(), 1);
+    sim.step(&[spawn("Block", 5)]).unwrap();
+    tick(&mut sim, 8);
+    assert_eq!(sim.container_slots(host).count(), 1);
+    assert!(sim.spatial_pose(passenger).is_none());
+    assert_eq!(sim.spatial_pose(host).unwrap().surface_id, 7);
+}
+#[test]
 fn passenger_exit_obeys_the_movers_clearance() {
     let ini = RIDE;
     let input = ini.replace("[Entity:Unit]", "[Entity:Unit]\nLocomotor=Wide")
         + "
 [Locomotor:Wide]
 Mode=Ground
-Speed=64
+SpeedPerTick=1
 NavClearance=2
 ";
     let a = compile_ini("wide.ini", &input).unwrap();
@@ -355,7 +386,7 @@ Effect=Eff_SearchArea(Self,Nearby,Enter)
 Op=Eff_EnterContainer(Self,Target)
 [Locomotor:Drive]
 Mode=Ground
-Speed=64
+SpeedPerTick=1
 ";
     let tunnel = "[SurfaceLink:Out]\nFrom=2,6,0\nTo=10,6,0\nEntryDirections=E\nTransitTicks=5\n";
     for with_tunnel in [false, true] {
@@ -446,7 +477,7 @@ Speed=64
 const LIFT: &str = "
 [Locomotor:Lift]
 Mode=Flight
-Speed=16
+SpeedPerTick=0.25
 PreferredHeight=2
 LiftRate=0.25
 GroundContact=LandWhenIdle
@@ -542,13 +573,75 @@ LandType=Clear"
 }
 
 #[test]
+fn idle_descent_rechecks_real_ground_support_after_the_deck_closes() {
+    let ini = format!(
+        "{LIFT}
+[SurfaceSpan:Deck]
+SurfaceId=7
+From=10,0
+To=11,0
+Height=1
+LandType=Clear
+[Counter:Close]\nScope=Entity\nMin=0\nMax=1\nInitial=0
+[Event:CloseDeck]\nEvent=OnCounterChanged(Close)\nEffect=Eff_SetSurfaceSpan(Deck,false,Reject)"
+    );
+    let ini = ini.replace(
+        "[Entity:Carrier]\nLocomotor=Lift",
+        "[Entity:Carrier]\nLocomotor=Lift\nCounters=Close\nEvents=CloseDeck",
+    );
+    let compiled = compile_ini("deck-close-flight.ini", &ini).unwrap();
+    let s = compiled.symbols;
+    let scene = InitialScene {
+        spawns: vec![
+            spawn(s.template("Carrier").unwrap(), 0),
+            InitialEntitySpawn {
+                cell: cell(10),
+                ..spawn(s.template("Block").unwrap(), 7)
+            },
+        ],
+        ..Default::default()
+    };
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map(), &scene, &[]).unwrap();
+    let carrier = unit(&sim, &s, "Carrier");
+    let block = unit(&sim, &s, "Block");
+    let close = s.counter("Close").unwrap();
+    let go = Command::Move {
+        house: PLAYER,
+        entities: vec![carrier],
+        target: cell(10),
+        append: false,
+    };
+    sim.step(&[go]).unwrap();
+    tick(&mut sim, 100);
+    let waiting = sim.spatial_pose(carrier).unwrap();
+    assert_eq!(waiting.layer, Layer::Air);
+    assert_eq!(waiting.position.cell_floor(), CellCoord { x: 10, y: 0 });
+    sim.step(&[
+        Command::Despawn { entity: block },
+        Command::AddCounter {
+            target: ScopeTarget::Entity(carrier),
+            counter: close,
+            delta: 1,
+        },
+    ])
+    .unwrap();
+    tick(&mut sim, 60);
+    let landed = sim.spatial_pose(carrier).unwrap();
+    assert_eq!(landed.layer, Layer::Ground);
+    assert_eq!((landed.surface_id, landed.z), (0, SimFixed::from_int(0)));
+}
+
+#[test]
 fn landing_policy_requires_controlled_lift_and_entity_selectors() {
     for (from, to) in [
         ("Mode=Flight", "Mode=Ballistic"),
         ("LiftRate=0.25", "LiftRate=0"),
         ("PreferredHeight=2", "PreferredHeight=0"),
-        ("Speed=16", "Speed=16\nMinSpeed=1"),
-        ("Speed=16", "Speed=16\nCirclingRadius=2"),
+        (
+            "SpeedPerTick=0.25",
+            "SpeedPerTick=0.25\nMinSpeedPerTick=0.015625",
+        ),
+        ("SpeedPerTick=0.25", "SpeedPerTick=0.25\nCirclingRadius=2"),
     ] {
         assert!(
             compile_ini("invalid.ini", &LIFT.replace(from, to)).is_err(),
@@ -591,7 +684,7 @@ Locomotor=Drive
 Mode=Ground
 Surfaces=Ground|Water
 SpeedByLand=Water(1),Clear(1)
-Speed=6
+SpeedPerTick=0.09375
 "#,
     )
     .unwrap();

@@ -8,12 +8,13 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use engine_map::CellCoord;
+use engine_map::{CellCoord, SurfaceId, SurfaceNode};
 use engine_math::SimFixed;
 use engine_schema::{AbilityId, CounterId, QueueManagerId, TemplateId, TileResourceId};
 use engine_sim::{
     AbilityTarget, AllianceId, CastId, Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES,
     MAX_PLAYERS, MAX_WAYPOINTS, OperationId, Position, ProductionOrderId, ScopeTarget, SideId,
+    SurfaceTarget,
 };
 
 use super::{InputLog, Replay, ReplayWorld};
@@ -512,5 +513,66 @@ mod tests {
             target: AbilityTarget::Entity(entity),
         };
         assert!(commands_to(&mut Vec::new(), &[invalid_house]).is_err());
+    }
+
+    #[test]
+    fn surface_ability_target_round_trips_and_rejects_cross_cell_points() {
+        let house = HouseId(2);
+        let caster = EntityId::from_wire((3u64 << 32) | 9).unwrap();
+        let cast = CastId(17);
+        let target = AbilityTarget::Surface(SurfaceTarget {
+            node: SurfaceNode {
+                surface: SurfaceId(7),
+                cell: CellCoord { x: -2, y: 5 },
+            },
+            position: Position {
+                x: SimFixed::from_bits((-2i64 << 32) + (1 << 30)),
+                y: SimFixed::from_bits((5i64 << 32) + (3 << 30)),
+            },
+        });
+        let commands = [
+            Command::SelectAbilityTarget {
+                house,
+                caster,
+                cast,
+                target,
+            },
+            Command::ForceAttack {
+                house,
+                entities: vec![caster],
+                target,
+            },
+        ];
+        let mut select_bytes = Vec::new();
+        commands_to(&mut select_bytes, &commands[..1]).unwrap();
+        let select = select_bytes.as_slice();
+        assert_eq!(&select[..5], &[1, 0, 0, 0, 8]);
+        assert_eq!(select[25], 2);
+        assert_eq!(&select[26..28], &7u16.to_le_bytes());
+        assert_eq!(&select[28..32], &(-2i32).to_le_bytes());
+        assert_eq!(&select[32..36], &5i32.to_le_bytes());
+        assert_eq!(&select[36..44], &((-2i64 << 32) + (1 << 30)).to_le_bytes());
+        assert_eq!(&select[44..52], &((5i64 << 32) + (3 << 30)).to_le_bytes());
+        let mut encoded = Vec::new();
+        commands_to(&mut encoded, &commands).unwrap();
+        assert_eq!(
+            Input(&encoded)
+                .list(MAX_COMMANDS, Input::command)
+                .unwrap()
+                .as_slice(),
+            &commands
+        );
+
+        let mut outside = encoded.clone();
+        outside[36..44].copy_from_slice(&(-3i64 << 32).to_le_bytes());
+        assert!(Input(&outside).list(MAX_COMMANDS, Input::command).is_err());
+        let mut bad_tag = encoded.clone();
+        bad_tag[25] = 3;
+        assert!(Input(&bad_tag).list(MAX_COMMANDS, Input::command).is_err());
+        assert!(
+            Input(&encoded[..encoded.len() - 1])
+                .list(MAX_COMMANDS, Input::command)
+                .is_err()
+        );
     }
 }

@@ -4,6 +4,71 @@
 use super::*;
 
 impl Sim {
+    /// A committed disable invalidates point orders bound to its exact nodes.
+    /// Already-firing final stages are left untouched; later repair cannot revive.
+    pub(crate) fn cancel_surface_target_operations(&mut self, nodes: &[engine_map::SurfaceNode]) {
+        let bound = |target: SurfaceTarget| nodes.contains(&target.node);
+        let mut candidates = self.entities.force_attack.slots.clone();
+        candidates.sort_unstable();
+        let mut slots = Vec::new();
+        for slot in candidates {
+            if let Some(target) = self.entities.force_attack.get(slot)
+                && matches!(*target, crate::weapons::ForceTarget::Surface(target) if bound(target))
+            {
+                slots.push(slot);
+            }
+        }
+        for slot in slots {
+            let Some(&generation) = self.entities.generations.get(slot as usize) else {
+                continue;
+            };
+            let entity = SlotHandle { slot, generation };
+            self.clear_force_attack(entity);
+        }
+        let operations: Vec<_> = self
+            .operation_store
+            .casts
+            .by_slot()
+            .filter_map(|session| {
+                let record = self.operation_store.record(session.operation);
+                let weapon_bound = record
+                    .trigger
+                    .weapon()
+                    .is_some_and(|weapon| matches!(weapon.target, crate::weapons::ForceTarget::Surface(target) if bound(target)));
+                let selection_bound = session.selection.is_some_and(|selection| {
+                    matches!(selection.public, AbilityTarget::Surface(target) if bound(target))
+                }) || session.burst_inputs.iter().any(|(_, selection)| {
+                    matches!(selection.public, AbilityTarget::Surface(target) if bound(target))
+                });
+                (weapon_bound || selection_bound).then_some(session.operation)
+            })
+            .collect();
+        for operation in operations {
+            let record = *self.operation_store.record(operation);
+            if record.trigger.weapon().is_some() {
+                self.cancel_weapon_operation(operation);
+                continue;
+            }
+            if self.operation_committing(operation) {
+                continue;
+            }
+            if self
+                .operation_store
+                .casts
+                .get(operation)
+                .is_some_and(|session| session.executing)
+            {
+                self.operation_store
+                    .casts
+                    .get_mut(operation)
+                    .unwrap()
+                    .invalidated = true;
+            } else {
+                self.finish_session_cast(operation, false, true);
+            }
+        }
+    }
+
     pub(crate) fn cancel_active_ability(
         &mut self,
         house: HouseId,

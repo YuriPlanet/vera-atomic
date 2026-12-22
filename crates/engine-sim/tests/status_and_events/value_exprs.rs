@@ -201,7 +201,7 @@ Locomotor=Flight
 Events=Impact,Timeout
 [Locomotor:Flight]
 Mode=Ballistic
-Speed=100
+SpeedPerTick=1.5625
 [Warhead:Round]
 [SearchArea:GunAcquisition]
 Radius=6

@@ -22,7 +22,7 @@ fn position(x: i32, y: i32) -> Position {
 fn multi_cell_building_closes_and_reopens_the_canyon_component() {
     {
         let ini = "[Pathfinding]\nUnreachableGoal=Stop\nCornerMode=Strict\n\
-             [Locomotor:Drive]\nMode=Ground\nSpeed=32\nTurnRate=128\n\
+             [Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.5\nTurnSpeed=0.5\n\
              [Entity:Tank]\nLocomotor=Drive\n[Entity:Barrier]\nFootprint=Rect(2,3)\n";
         let compiled = compile_ini("canyon.ini", ini).unwrap();
         let tank = compiled.symbols.template("Tank").unwrap();

@@ -33,7 +33,8 @@ fn validates_stored_speed_boundaries() {
 #[test]
 fn typed_ground_slope_rejects_unrepresentable_speed_and_keeps_unit_default() {
     let mut locomotor = engine_schema::LocomotorDef {
-        speed: Some(1_i64 << 31),
+        mode: Some(engine_schema::LocomotorMode::Ground),
+        speed_per_tick: Some(1_i64 << 31),
         uphill_speed_factor: 1,
         ..Default::default()
     };
@@ -42,19 +43,19 @@ fn typed_ground_slope_rejects_unrepresentable_speed_and_keeps_unit_default() {
     locomotor.downhill_speed_factor = 1;
     assert!(!valid_ground_motion(&locomotor));
     locomotor.downhill_speed_factor = 1_i64 << 32;
-    locomotor.speed = Some(1);
+    locomotor.speed_per_tick = Some(1);
     locomotor.speed_by_land.fill(1);
     assert!(valid_ground_motion(&locomotor));
-    locomotor.speed = None;
+    locomotor.speed_per_tick = None;
     assert!(valid_ground_motion(&locomotor));
-    assert!(!valid_speed(locomotor.speed));
+    assert!(!valid_speed(locomotor.speed_per_tick));
 }
 
 #[test]
 fn nav_clearance_is_checked_for_ground_and_vector_profiles() {
     let ground_rules = engine_schema::compile_ini(
         "ground.ini",
-        "[Locomotor:G]\nMode=Ground\nSpeed=100\nNavClearance=2\n",
+        "[Locomotor:G]\nMode=Ground\nSpeedPerTick=1.5625\nNavClearance=2\n",
     )
     .unwrap()
     .rules;
@@ -68,7 +69,7 @@ fn nav_clearance_is_checked_for_ground_and_vector_profiles() {
     for mode in ["Flight", "Ballistic"] {
         let compiled = engine_schema::compile_ini(
             "vector.ini",
-            &format!("[Locomotor:V]\nMode={mode}\nSpeed=100\n"),
+            &format!("[Locomotor:V]\nMode={mode}\nSpeedPerTick=1.5625\n"),
         )
         .unwrap();
         let mut vector = compiled.rules.locomotors[0].clone();
@@ -82,8 +83,7 @@ fn nav_clearance_is_checked_for_ground_and_vector_profiles() {
 
 #[test]
 fn typed_radius_is_checked_in_ground_and_non_ground_profiles() {
-    let ini =
-        "[Locomotor:G]\nMode=Ground\nSpeed=100\nCornerArc=CellArc\n[Entity:Unit]\nLocomotor=G\n";
+    let ini = "[Locomotor:G]\nMode=Ground\nSpeedPerTick=1.5625\nCornerArc=CellArc\n[Entity:Unit]\nLocomotor=G\n";
     let compiled = engine_schema::compile_ini("ground-radius.ini", ini).unwrap();
     let mut straight = compiled.rules.locomotors[0].clone();
     straight.corner_arc = engine_schema::CornerArc::None;
@@ -116,8 +116,8 @@ fn typed_radius_is_checked_in_ground_and_non_ground_profiles() {
 #[test]
 fn ini_ground_and_vector_override_profiles_use_runtime_validation() {
     use std::sync::Arc;
-    let ini = "[Locomotor:G]\nMode=Ground\nSpeed=100\nNavClearance=2\n\
-[Locomotor:F]\nMode=Flight\nSpeed=100\n\
+    let ini = "[Locomotor:G]\nMode=Ground\nSpeedPerTick=1.5625\nNavClearance=2\n\
+[Locomotor:F]\nMode=Flight\nSpeedPerTick=1.5625\n\
 [Status:Wide]\nOverrideLocomotor=G\n\
 [Status:Air]\nOverrideLocomotor=F\n\
 [Entity:Unit]\nLocomotor=G\nStatuses=Wide,Air\n";
@@ -148,8 +148,8 @@ fn ini_ground_and_vector_override_profiles_use_runtime_validation() {
         engine_schema::compile_ini(
             "bad-flight.ini",
             &ini.replace(
-                "Mode=Flight\nSpeed=100",
-                "Mode=Flight\nSpeed=100\nNavClearance=2"
+                "Mode=Flight\nSpeedPerTick=1.5625",
+                "Mode=Flight\nSpeedPerTick=1.5625\nNavClearance=2"
             )
         )
         .is_err()

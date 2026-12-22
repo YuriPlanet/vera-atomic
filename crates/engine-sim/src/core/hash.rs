@@ -17,6 +17,11 @@ impl Sim {
             None => h.u8(0),
         }
         h.u64(self.frame);
+        // Optional credit precedes the mandatory halted bit (0/1).
+        if self.vector_body_credit > 0 {
+            h.u8(2);
+            h.u32(self.vector_body_credit);
+        }
         h.u8(self.halted as u8);
         h.u64(self.entities.generations.len() as u64);
         for (i, &generation) in self.entities.generations.iter().enumerate() {
@@ -76,6 +81,16 @@ impl Sim {
                 self.entities.network.hash_receiver(i as u32, &mut h);
                 if let Some(axis) = self.entities.aim_axes.get(i as u32) {
                     axis.hash(&mut h);
+                }
+                // The following mandatory rally tag (0/1) terminates the optional records.
+                if let Some(ride) = self.entities.rides.get(i as u32) {
+                    h.u8(2);
+                    h.i64(ride.height);
+                    h.i64(ride.velocity);
+                }
+                if let Some(until) = self.entities.recovery.get(i as u32) {
+                    h.u8(3);
+                    h.u64(*until);
                 }
                 if let Some(cell) = self.entities.rally_points.get(i as u32) {
                     h.u8(1);

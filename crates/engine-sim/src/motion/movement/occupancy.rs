@@ -537,7 +537,7 @@ impl Occupancy {
         first: CellCoord,
         last: CellCoord,
         budget: &mut usize,
-        mut visit: impl FnMut(CellCoord, SlotHandle) -> Result<(), ()>,
+        mut visit: impl FnMut(CellCoord, SlotHandle, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
         let Some(bounds) = self.bounds.filter(|_| self.has_footprints()) else {
             return Ok(());
@@ -564,7 +564,7 @@ impl Occupancy {
                     let x = i64::from(bounds.min().x) + (index % bounds.width()) as i64;
                     let entity =
                         self.owners[index].expect("occupancy bit and owner stay synchronized");
-                    visit(CellCoord { x: x as i32, y }, entity)?;
+                    visit(CellCoord { x: x as i32, y }, entity, budget)?;
                 }
             }
         }

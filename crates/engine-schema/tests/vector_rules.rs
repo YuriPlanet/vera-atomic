@@ -5,7 +5,7 @@ use engine_schema::{ActorSelector, EffectOp, EventOp, LandType, SurfaceMask, com
 
 #[test]
 fn terrain_configuration_is_typed_and_canonical() {
-    let ini = "[Locomotor:L]\nMode=Ground\nSpeed=32\nSurfaces=Ground|Water\nSpeedByLand=Road(1.5),Rough(0.5)\nTurnRate=0.1640625\n[TileResource:R]\nCapacity=10\nInterval=1\nLandTypes=Clear,Rough\n";
+    let ini = "[Locomotor:L]\nMode=Ground\nSpeedPerTick=0.5\nSurfaces=Ground|Water\nSpeedByLand=Road(1.5),Rough(0.5)\nTurnSpeed=0.000640869140625\n[TileResource:R]\nCapacity=10\nInterval=1\nLandTypes=Clear,Rough\n";
     let rules = compile_ini("terrain.ini", ini).unwrap().rules;
     let loco = &rules.locomotors[0];
     assert!(loco.surfaces.contains(SurfaceMask::GROUND));
@@ -13,7 +13,7 @@ fn terrain_configuration_is_typed_and_canonical() {
     assert!(!loco.surfaces.contains(SurfaceMask::AIR));
     assert_eq!(loco.speed_by_land[LandType::Road as usize], 3_i64 << 31);
     assert_eq!(loco.speed_by_land[LandType::Clear as usize], 1_i64 << 32);
-    assert_eq!(loco.turn_rate, 42);
+    assert_eq!(loco.turn_step(), 42);
     assert!(rules.tile_resources[0].land_types.contains(LandType::Rough));
     assert!(!rules.tile_resources[0].land_types.contains_code(255));
     assert!(!rules.tile_resources[0].land_types.contains(LandType::Road));
@@ -34,7 +34,7 @@ fn terrain_configuration_is_typed_and_canonical() {
             .is_err()
         );
     }
-    let too_fast = "[Locomotor:L]\nMode=Ground\nSpeed=48\nSpeedByLand=Road(1.5)\n";
+    let too_fast = "[Locomotor:L]\nMode=Ground\nSpeedPerTick=0.75\nSpeedByLand=Road(1.5)\n";
     assert!(compile_ini("terrain-cap.ini", too_fast).is_ok());
     assert!(
         compile_ini(

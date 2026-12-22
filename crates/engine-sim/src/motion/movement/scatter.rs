@@ -337,7 +337,7 @@ impl Sim {
             else {
                 continue;
             };
-            if !is_ground_mode(locomotor.mode) || locomotor.speed.unwrap_or(0) <= 0 {
+            if !is_ground_mode(locomotor.mode) || locomotor.speed_per_tick.unwrap_or(0) <= 0 {
                 continue;
             }
             let Some(map) = self.map.as_ref().cloned() else {

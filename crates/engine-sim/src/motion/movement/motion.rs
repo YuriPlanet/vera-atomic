@@ -26,7 +26,7 @@ impl Sim {
                     slot: i as u32,
                     generation: self.entities.generations[i],
                 };
-                if horizon::look_ahead(self, entity) {
+                if self.recovering(entity) || horizon::look_ahead(self, entity) {
                     continue;
                 }
                 let previous_fraction = self
@@ -118,7 +118,7 @@ impl Sim {
                         });
                         continue;
                     }
-                    let base_speed = locomotor.speed.unwrap_or(0);
+                    let base_speed = locomotor.speed_per_tick.unwrap_or(0);
                     let factor =
                         self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed);
                     let from = self.movement.anchors[i]
@@ -140,9 +140,10 @@ impl Sim {
                         .unwrap_or(0);
                     let nominal_prop_speed = (i128::from(base_speed) * i128::from(factor)) >> 32;
                     let mut prop_speed = nominal_prop_speed;
-                    if locomotor.acceleration != 0
-                        || locomotor.deceleration != 0
+                    if locomotor.accel_fraction != 0
+                        || locomotor.brake_fraction != 0
                         || locomotor.slowdown_distance != 0
+                        || locomotor.response.suspension.is_some()
                     {
                         let goal = unit
                             .chase_destination
@@ -155,6 +156,7 @@ impl Sim {
                                 self.entities.positions[i],
                                 goal,
                             )
+                            .min(self.speed_ceiling(entity, locomotor))
                         } else {
                             0
                         };
@@ -163,7 +165,9 @@ impl Sim {
                             .get_mut(entity.slot)
                             .unwrap()
                             .speed_fraction = fraction;
-                        if prop_speed > 0 && fraction > 0 {
+                        if fraction == 0 {
+                            prop_speed = 0;
+                        } else if prop_speed > 0 {
                             prop_speed = ((prop_speed * i128::from(fraction)) >> 32).max(1);
                         }
                     }
@@ -514,7 +518,7 @@ impl Sim {
                     let (facing, moving, _) = kinematics::turn_and_speed(
                         facing,
                         desired_facing,
-                        locomotor.turn_rate,
+                        locomotor.turn_step(),
                         locomotor.move_while_turning_angle,
                         speed,
                         locomotor.corner_speed_factor,

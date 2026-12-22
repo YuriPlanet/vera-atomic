@@ -24,6 +24,7 @@ pub(crate) fn terrain_height(terrain: engine_map::TerrainCell, position: Positio
 pub enum RenderAimTarget {
     Entity(EntityId),
     Cell(CellCoord),
+    Surface(SurfaceTarget),
 }
 
 /// Borrowed render projection of a live, spatial entity. The internal slot is
@@ -51,6 +52,7 @@ impl RenderEntityView<'_> {
         })?;
         match target {
             weapons::ForceTarget::Cell(cell) => Some(RenderAimTarget::Cell(cell)),
+            weapons::ForceTarget::Surface(target) => Some(RenderAimTarget::Surface(target)),
             weapons::ForceTarget::Entity(slot) | weapons::ForceTarget::HostileEntity(slot) => self
                 .sim
                 .is_alive_slot(slot)
@@ -271,6 +273,32 @@ impl Sim {
     pub(crate) fn terrain_z(&self, position: Position) -> Option<SimFixed> {
         let cell = self.map.as_ref()?.cell(position.cell_floor())?;
         Some(terrain_height(cell, position))
+    }
+    /// Player input must not query the state of a hidden span. Area orders
+    /// without a node retain their own target policy.
+    pub(crate) fn authorized_surface(
+        &self,
+        observer: crate::HouseId,
+        target: SurfaceTarget,
+    ) -> Option<SpatialPose> {
+        if self.fog_at(observer, target.node.cell) != Some(crate::FogCell::Visible) {
+            return None;
+        }
+        self.surface_target_pose(target)
+    }
+    /// Resolve an explicit surface point, including authored surface 0.
+    pub fn surface_target_pose(&self, target: SurfaceTarget) -> Option<SpatialPose> {
+        let map = self.map.as_ref()?;
+        if target.position.cell_floor() != target.node.cell || !self.surface_enabled(target.node) {
+            return None;
+        }
+        let terrain = map.surface_cell(target.node)?;
+        Some(SpatialPose {
+            position: target.position,
+            z: terrain_height(terrain, target.position),
+            layer: Layer::Ground,
+            surface_id: target.node.surface.0,
+        })
     }
     pub(crate) fn ground_pose_at_cell(&self, cell: CellCoord) -> Option<SpatialPose> {
         let position = Position::at_cell_center(cell);

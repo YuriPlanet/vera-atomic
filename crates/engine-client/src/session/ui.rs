@@ -59,6 +59,13 @@ fn ability(a: UiAbility, spatial: bool) -> proto::Ability {
                 x: cell.x,
                 y: cell.y,
             },
+            AbilityTarget::Surface(target) => proto::AbilityTarget::Surface {
+                cell_x: target.node.cell.x,
+                cell_y: target.node.cell.y,
+                surface_id: target.node.surface.0,
+                x: target.position.x.to_bits(),
+                y: target.position.y.to_bits(),
+            },
         }),
         cooldown_until: a.cooldown_until,
         waiting_for_funds: a.waiting_for_funds,

@@ -61,9 +61,33 @@
 
 只读核对 Steam 安装内 YR 1.001 的 `expandmd01.mix` 中 `rulesmd.ini`、`soundmd.ini`，以及 `ra2md.mix/localmd.mix` 中 `artmd.ini`、`evamd.ini`。对照 `vera-mod-base` `2b49b6823` 的国家选择、规则换算和资产投影。遭遇战包运行时读取本包 INI；零售档案用于解析二进制资产和地图的既有外围适配。
 
+<a id="m10-3-ab"></a>
+
+## M10-3 A、B 批运动与命中面
+
+本轮用 YR 1.001 `rulesmd.ini` 与词典的 Jumpjet、Hover、Chrono 和 CellSpread 条目核对参数。行为依据为 `ra2-decomp` 的 `f5139faf`。以下区分参考行为、Atomic 的配置选择与本地实测。批次顺序见[执行计划](m10-3-plan.md)。
+
+| 专题 | 参考调用位置 | Atomic 约束与验证 |
+| --- | --- | --- |
+| 悬浮 | `src/hover.cpp:88–127,590–629` | `YRHover` 的净高为 120 leptons，阻尼 40%，直行系数 1.5。相对当前支承面恢复高度，速度倍率归零时下沉，装饰起伏独立。LCRF 在 7 号桥面移动和停车后保持净高。ROBO 断电停止并下沉，复电回升 |
+| 传送 | `src/teleport.cpp:395–445,546` | `YRTimedShift` 在提交后才计时，2 格和 9 格分别等待 16 和 48 帧。CMIN 返厂仍用无等待的 `ReturnShift`，轨迹第 509 帧完成传送 |
+| 升空与通行 | `src/jumpjet.cpp:829–940`、`src/fly.cpp:660–789` | `YRVerticalLift` 采用前瞻一格、达到一半升空高度后平移的包内策略。SHAD 测桥面净空，ORCA 测穿过航点后继续飞行。主动降落、冲量和改降共用支承面选择，先判物理高度，再判通行和占位，满桥不可穿透 |
+| 目标与弹道 | `src/techno.cpp:3810–3812`、`src/cell.cpp:4002–4019`、`src/bullet.cpp:446–456` | Ctrl 按当前可见像素优先拾取实体，再选可见表面。保留精确位置与表面编号，未授权目标不能替换已有命令。显式断桥目标作废，已发弹体独立飞行 |
+| 局部溅射 | `src/combat.cpp:148–215` | 包内采用连续地形隔离。犀牛炮可命中平地与桥面，桥下同格目标受保护。桥段控制对象显式声明 `Collider.LinkedSurface`，破坏、维修、再破坏均可触发。地空两用弹采用分层筛选，AEGIS、FV 打击空中目标不误伤正下方坦克 |
+
+实战包定向测试 `crates/engine-sim/tests/pack_surface_orders.rs` 使用明文包和受控地图，计时传送另叠加最小 INI。同一组强攻、悬浮和越桥命令在明文、挂载预设和直接加载运行包三条路径上执行 250 帧，挂载路径开启表现采集，逐帧状态哈希一致。另用 [YR-Core 行为回归](../../crates/engine-client/tests/yr_core_equivalence/field.rs)验证供电切换。运动体与弹体共享帧预算，延期不增加运动年龄。局部溅射按实际触及的表面查找，不分配全图标记表。
+
+A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 组一致。`flak_air_direct` 首差在第 98 帧，跨格预测保留飞行目标高度，弹体初始垂直速度由向下变为向上。第 104 帧仍在同格命中，目标生命由 53 降至 22。V3 首枚发射、最高点、抵达分别在第 63、179、217 帧，无畏首对分别在第 83/92、164/173、195/204 帧。重复运行比较完整记录。两套原场景的 500 帧黄金回放沿用既有文件，末帧分别为 `26f1b3a6eaed27a9` 与 `e2dc481079c41cf5`。
+
+零售离屏用 `examples/crossings.amap` 和新城市参考图复核。前者校速后第 54 帧 FV 仍在洞外，进入洞口后亮度系数为 0.18。测试按实际位置检查进出洞阴影，到达后才返程，双向共隐藏 60 帧。[新城市参考图](m9-plan.md)实测两条隧道路段各隐藏 40 帧，高桥、低桥的在桥读数分别为 87、292 帧。入口轮廓、出口轮廓和正面墙体均做连续像素差分。以上帧数只描述本次命令流。
+
+本轮只验证 A、B 及已有对象。吊运放车、伞降和新增平台的联动留给后续批次。真人手测与远端规模验证另行记录。
+
 ## 单位、建筑与工时
 
-费用、血量、护甲和视野来自注册段，建筑尺寸来自 `artmd.ini` 的 `Foundation`。灰熊沿用包内 `GTNK` 名称，对照原版 `[MTNK] Image=GTNK`；`GI` 对照 `[E1] Image=GI`，苏联工程师对照 `[SENGINEER] Image=ENGINEER`。Atomic 的 `Speed` 每点为每帧 1/64 格，地面 `TurnRate` 每点为每帧 1/256 圈。步兵原版注册段未填 `ROT`。 [移动器刻度](../manual/03-movement-and-map.md#locomotor-scales)
+费用、血量、护甲和视野来自注册段，建筑尺寸来自 `artmd.ini` 的 `Foundation`。灰熊沿用包内 `GTNK` 名称，对照原版 `[MTNK] Image=GTNK`；`GI` 对照 `[E1] Image=GI`，苏联工程师对照 `[SENGINEER] Image=ENGINEER`。原生字段 `SpeedPerTick`、`TurnSpeed` 直接填写每帧格数和每帧圈数；遭遇战 `YRDrive`/`YRHover` 的 `Speed` 按原版 0–100 限幅后乘 256 整除 100 并封顶 255，写入 lepton/帧（256 leptons/格），`TurnRate` 除以 256 写入 `TurnSpeed`。步兵、舰船、悬浮、Jumpjet 与固定翼的共享运动器直填校准后的 `SpeedPerTick`；武器与分段发射预设按每帧 1/64 格换算并封顶 63.75（255 leptons/帧）。 [移动器刻度](../manual/03-movement-and-map.md#locomotor-scales)
+
+**M10-3 A4 速度与悬浮**。地面基础值经 `Calc` 写入 `YRDrive`/`YRHover`；HTNK 为 15、GTNK 17、履带车 10、海蝎/驱逐舰/光棱等共享直填运动器均按零售速度。Jumpjet 按单位 `JumpjetSpeed`/`JumpjetClimb`/`JumpjetTurnRate`/`JumpjetHeight` 区分：JUMPJET/SHAD/SCHP 巡航 30 leptons/帧、ZEP 5、DISK 16；HIND 尚未进入当前包，后续按 40/50/12/500 接线。固定翼 `StrikeFlight` 巡航 35 leptons/帧（原 14 点换算），`MinSpeedPerTick` 与 `Thrust` 为 3.5 leptons/帧。武器 AEGIS 76.5 超过预设上限，按 63.75 即 255 leptons/帧封顶，其余预设弹速（V3 38、无畏 46 等）保持零售换算值。传送恢复、悬浮与飞行净空见下方[实战包回归](#m10-3-ab)。
 
 工时以 15 TPS 的逻辑时钟取整。原版基础系数为 `[General] BuildSpeed=.7` × 900 帧/分钟 ÷ 1000，应用显式类型倍率与围墙倍率 3。对照 `vera-mod-base/src/sim/production/factory.rs` 的 `type_base_build_time` 和 `time_to_build`；按 `build_step_rate` 将总帧数除以 54，向下取整后限制在 1 到 255，再乘 54 写入包内工时。Atomic 队列仍按完整逻辑帧计时。
 
@@ -102,10 +126,10 @@
 
 - **采集**。对照 `src/sim/miner/miner_system.rs` 的采集阶段，抵达目标矿格后每 19 逻辑帧采一份。路过矿格不采。地图每格初始最多 12 份。采完一格，半载车在曼哈顿距离 6 格内继续找矿，满载或找不到余矿便返厂。搜索从近到远，同格优先当前矿种。出生与交货后允许自动找宝石。普通矿每 660 帧尝试生长、2200 帧尝试扩散，候选率 6%，宝石关闭两项。
 - **泊位**。对照 `src/sim/miner/miner_dock.rs`、`src/sim/miner/refinery_dock.rs` 和 `src/app/input/context_order_retail_entry_tests.rs`。CMIN 离入口 50 格以内尝试占位传送，超距先驶近。HARV 地面驶回。选中有货的矿车，指向己方可接收矿厂会显示进入光标，可以提前交货。自动调度使用同一入口的占格与重试，未实现严格先到先服务。入口在矿厂锚点偏移 `(4,1)`，车头朝外，车身用 10 帧倒至 `(3,1)`，逻辑占格留在入口，卸货后向前驶出让出泊位。
-- **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。入口停稳并对正后，含倒车合计 29 帧。对正按 `TurnRate` 逐帧推进，转向耗时另计。占格保留在入口，倒车位移只影响画面。货物在结算时直接转为资金。
+- **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。入口停稳并对正后，含倒车合计 29 帧。对正按 `Drive.TurnRate` 逐帧推进，转向耗时另计。占格保留在入口，倒车位移只影响画面。货物在结算时直接转为资金。
 - **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。可选 [Storage](m10-2-acceptance.md) 按每厂 200 份累计，盟军最高 L3，苏军最高 L4。
 - **装甲驻防**。`NATBNK` 占 2×2，造价 400，限一车，伤害与攻击速度倍率 1.3，射程增加 2 格。入位期间禁射。详见[进驻演示和验证边界](m10-2-acceptance.md)。
-- **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比至第 1300 帧核对交货，第 1301、1302 帧额外核对兵营的断电与恢复。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
+- **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比至第 1520 帧核对 40 单位满载交货，第 1521、1522 帧额外核对兵营的断电与恢复。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
 
 低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
 

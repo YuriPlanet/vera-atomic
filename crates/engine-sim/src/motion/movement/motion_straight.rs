@@ -60,7 +60,7 @@ impl Sim {
         let (facing, moving, _) = kinematics::turn_and_speed(
             current_facing,
             desired_facing,
-            locomotor.turn_rate,
+            locomotor.turn_step(),
             locomotor.move_while_turning_angle,
             speed,
             locomotor.corner_speed_factor,
@@ -299,7 +299,7 @@ impl Sim {
         self.movement.deltas.push(MotionDelta { entity, action });
         let turn_left = match action {
             MotionAction::Straight { facing, .. } => {
-                kinematics::remaining_turn(locomotor.turn_rate, current_facing, facing)
+                kinematics::remaining_turn(locomotor.turn_step(), current_facing, facing)
             }
             _ => 0,
         };

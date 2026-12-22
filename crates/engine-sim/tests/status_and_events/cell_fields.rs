@@ -315,7 +315,7 @@ fn terrain_distance_and_relative_altitude_use_separate_coordinates() {
     assert!(slope.field_level(CellCoord { x: 8, y: 9 }, ID) < 261);
     for (height, hp) in [("0.5", 910), ("0.8125", 1000), ("2", 1000)] {
         let air = format!(
-            "{INPUT}\n[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight={height}\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\nVitality.MaxHP=1000\nCounters=Count\n"
+            "{INPUT}\n[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight={height}\nLiftRate=0.5\n[Entity:Plane]\nLocomotor=Air\nVitality.MaxHP=1000\nCounters=Count\n"
         );
         let c = compile_ini("air", &air).unwrap();
         let mut sim = sim(&c, world(14, 14, |_, _| 4));

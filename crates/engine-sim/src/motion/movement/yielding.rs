@@ -187,7 +187,9 @@ impl Sim {
                 .ok()
                 .flatten()
                 .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                .filter(|profile| is_ground_mode(profile.mode) && profile.speed.unwrap_or(0) > 0)
+                .filter(|profile| {
+                    is_ground_mode(profile.mode) && profile.speed_per_tick.unwrap_or(0) > 0
+                })
             else {
                 continue;
             };
@@ -499,7 +501,7 @@ impl Sim {
         if !is_ground_mode(locomotor.mode) {
             return false;
         }
-        let speed = locomotor.speed.unwrap_or(0);
+        let speed = locomotor.speed_per_tick.unwrap_or(0);
         let Some(map) = self.map.as_ref().cloned() else {
             return false;
         };

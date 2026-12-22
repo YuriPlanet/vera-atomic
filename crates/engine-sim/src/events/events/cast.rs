@@ -248,6 +248,7 @@ impl Sim {
             caster_house: Some(request.house),
             target: request.target,
             target_cell: request.target_cell,
+            target_surface: request.target_surface,
             depth: 0,
             sequence_parent: None,
         };

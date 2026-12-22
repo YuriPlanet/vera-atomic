@@ -11,7 +11,7 @@ fn controlled_flight_integrates_and_starts_orders_from_committed_pose() {
     let compiled = compile_ini(
         "air-pose.ini",
         "\
-[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n\
+[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5\n\
 [Entity:Plane]\nLocomotor=Air\n",
     )
     .unwrap();
@@ -85,7 +85,7 @@ fn reached_waypoint_advances_when_landing_is_blocked_without_reach_event() {
     use crate::vector_body::{GroundContactPolicy, MotionPhase, VectorUpdate};
 
     let ini = "\
-[Locomotor:Air]\nMode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n\
+[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5\n\
 [Counter:Reach]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Blocked]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Event:Reach]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Reach,1)\n\
@@ -158,6 +158,7 @@ fn reached_waypoint_advances_when_landing_is_blocked_without_reach_event() {
         pose,
         reached: true,
         hit: None,
+        hit_contact: None,
         support: None,
         desired_altitude: None,
         spawn: false,

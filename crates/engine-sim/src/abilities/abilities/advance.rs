@@ -417,8 +417,15 @@ impl Sim {
         actual.executing = true;
         let captured = std::mem::take(&mut actual.captured);
         let pinned = operation.trigger.weapon().map(|weapon| weapon.target);
-        let (target, target_cell) = if let Some(selection) = session.selection {
-            (selection.entity, Some(selection.cell))
+        let (target, target_cell, target_surface) = if let Some(selection) = session.selection {
+            (
+                selection.entity,
+                Some(selection.cell),
+                match selection.public {
+                    AbilityTarget::Surface(target) => Some(target),
+                    _ => None,
+                },
+            )
         } else {
             match pinned {
                 Some(
@@ -426,9 +433,12 @@ impl Sim {
                     | crate::weapons::ForceTarget::HostileEntity(entity),
                     // A latched entity order has exactly the same subject as
                     // an immediate shot. Only a point order binds TargetCell.
-                ) => (Some(entity), None),
-                Some(crate::weapons::ForceTarget::Cell(cell)) => (None, Some(cell)),
-                None => (None, None),
+                ) => (Some(entity), None, None),
+                Some(crate::weapons::ForceTarget::Cell(cell)) => (None, Some(cell), None),
+                Some(crate::weapons::ForceTarget::Surface(surface)) => {
+                    (None, Some(surface.node.cell), Some(surface))
+                }
+                None => (None, None, None),
             }
         };
         let request = CastExecution {
@@ -441,6 +451,7 @@ impl Sim {
             stage: session.stage,
             target,
             target_cell,
+            target_surface,
             captured: &captured,
             pay_on_cast: outstanding.map(|(counter, amount)| {
                 (operation.payer.expect("cost has payer"), counter, amount)

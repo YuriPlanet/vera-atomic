@@ -14,133 +14,181 @@ fn compile(
 }
 
 #[test]
-fn speed_and_min_speed_convert_after_fixed_parsing() {
+fn speed_per_tick_and_min_speed_are_direct_units() {
     for mode in ["Ground", "Flight", "Ballistic"] {
-        let rules = compile(mode, "Speed=25").unwrap().rules;
-        assert_eq!(rules.locomotors[0].speed, Some(25_i64 << 26), "{mode}");
+        let rules = compile(mode, "SpeedPerTick=0.390625").unwrap().rules;
         assert_eq!(
-            compile(mode, "Speed=6").unwrap().rules.locomotors[0].speed,
+            rules.locomotors[0].speed_per_tick,
+            Some(25_i64 << 26),
+            "{mode}"
+        );
+        assert_eq!(
+            compile(mode, "SpeedPerTick=0.09375")
+                .unwrap()
+                .rules
+                .locomotors[0]
+                .speed_per_tick,
             Some(3_i64 << 27)
         );
         assert_eq!(
-            compile(mode, "Speed=50").unwrap().rules.locomotors[0].speed,
+            compile(mode, "SpeedPerTick=0.78125")
+                .unwrap()
+                .rules
+                .locomotors[0]
+                .speed_per_tick,
             Some(25_i64 << 27)
         );
-        let minimum = compile(mode, "Speed=0.000000014901161194").unwrap().rules;
-        assert_eq!(minimum.locomotors[0].speed, Some(1), "{mode}");
+        let minimum = compile(mode, "SpeedPerTick=0.000000000232830644")
+            .unwrap()
+            .rules;
+        assert_eq!(minimum.locomotors[0].speed_per_tick, Some(1), "{mode}");
         for speed in [
             "0",
             "-1",
-            "100.01",
-            "0.00000000001",
-            "0.00000001",
-            "0.000000014901161193",
+            "1.5625001",
+            "0.0000000001",
+            "0.000000000232830643",
         ] {
             assert!(
-                compile(mode, &format!("Speed={speed}")).is_err(),
+                compile(mode, &format!("SpeedPerTick={speed}")).is_err(),
                 "{mode}: {speed}"
             );
         }
         assert_eq!(
-            compile(mode, "Speed=100").unwrap().rules.locomotors[0].speed,
+            compile(mode, "SpeedPerTick=1.5625")
+                .unwrap()
+                .rules
+                .locomotors[0]
+                .speed_per_tick,
             Some(25_i64 << 28)
         );
     }
-    let ground = |speed: &str| compile("Ground", &format!("Speed={speed}"));
+    let ground = |speed: &str| compile("Ground", &format!("SpeedPerTick={speed}"));
     for (value, expected) in [
-        ("6", 3_i64 << 27),
-        ("64", 1_i64 << 32),
-        ("100", 25_i64 << 28),
-        ("0.000000014901161194", 1),
+        ("0.09375", 3_i64 << 27),
+        ("1", 1_i64 << 32),
+        ("1.5625", 25_i64 << 28),
+        ("0.000000000232830644", 1),
     ] {
         assert_eq!(
-            ground(value).unwrap().rules.locomotors[0].speed,
+            ground(value).unwrap().rules.locomotors[0].speed_per_tick,
             Some(expected)
         );
     }
-    for value in ["0", "-1", "100.01", "0.00000001", "0.000000014901161193"] {
+    for value in ["0", "-1", "1.5625001", "0.000000000232830643"] {
         assert!(ground(value).is_err(), "{value}");
     }
-    assert!(compile("Ground", "MinSpeed=1").is_err());
-    let fast = compile("Ground", "Speed=100\nSpeedByLand=Road(2)").unwrap();
+    assert!(compile("Ground", "MinSpeedPerTick=0.015625").is_err());
+    let fast = compile("Ground", "SpeedPerTick=1.5625\nSpeedByLand=Road(2)").unwrap();
     let bytes =
         engine_schema::vrules::export_runtime_rules(&fast, engine_schema::vrules::StripMode::All)
             .unwrap();
     let loaded = engine_schema::vrules::read_runtime_rules(&bytes).unwrap();
     assert_eq!(loaded.rules, fast.rules);
     for mode in ["Flight", "Ballistic"] {
-        let rules = compile(mode, "Speed=50\nMinSpeed=25").unwrap().rules;
+        let rules = compile(mode, "SpeedPerTick=0.78125\nMinSpeedPerTick=0.390625")
+            .unwrap()
+            .rules;
         assert_eq!(
             rules.locomotors[0]
                 .vector_motion
                 .as_ref()
                 .unwrap()
-                .min_speed,
+                .min_speed_per_tick,
             25_i64 << 26
         );
         for fields in [
-            "MinSpeed=-0.25",
-            "MinSpeed=100.01",
-            "Speed=25\nMinSpeed=50",
-            "Speed=0.000000014901161194\nMinSpeed=0.000000023515895010",
+            "MinSpeedPerTick=-0.25",
+            "MinSpeedPerTick=1.5625001",
+            "SpeedPerTick=0.390625\nMinSpeedPerTick=0.78125",
+            "SpeedPerTick=0.000000000232830644\nMinSpeedPerTick=0.000000000465661288",
         ] {
             assert!(compile(mode, fields).is_err(), "{mode}: {fields}");
         }
-        assert!(compile(mode, "Speed=100\nMinSpeed=100").is_ok());
+        assert!(compile(mode, "SpeedPerTick=1.5625\nMinSpeedPerTick=1.5625").is_ok());
     }
 }
 
 #[test]
-fn ground_turn_rate_accepts_fractional_values_and_preserves_default() {
-    assert!(compile("Teleport", "TurnRate=128").is_err());
-    assert!(compile("Teleport", "Speed=6").is_err());
-    {
-        let mode = "Ground";
-        for (value, expected) in [
-            ("0", 0),
-            ("0.00390625", 1),
-            ("5", 1280),
-            ("7", 1792),
-            ("10", 2560),
-            ("16", 4096),
-            ("42.5", 10880),
-            ("128", 32768),
-        ] {
-            let rules = compile(mode, &format!("TurnRate={value}")).unwrap().rules;
-            assert_eq!(rules.locomotors[0].turn_rate, expected, "{mode}: {value}");
-        }
-        assert_eq!(
-            compile(mode, "").unwrap().rules.locomotors[0].turn_rate,
-            32768
+fn ground_turn_speed_uses_turns_per_tick_and_preserves_default() {
+    assert!(compile("Teleport", "TurnSpeed=0.5").is_err());
+    assert!(compile("Teleport", "SpeedPerTick=0.09375").is_err());
+    for (value, expected) in [
+        ("0", 0),
+        ("0.0000152587890625", 1),
+        ("0.01953125", 1280),
+        ("0.02734375", 1792),
+        ("0.0390625", 2560),
+        ("0.0625", 4096),
+        ("0.166015625", 10880),
+        ("0.5", 32768),
+    ] {
+        let rules = compile("Ground", &format!("TurnSpeed={value}"))
+            .unwrap()
+            .rules;
+        assert_eq!(rules.locomotors[0].turn_step(), expected, "Ground: {value}");
+    }
+    assert_eq!(
+        compile("Ground", "TurnSpeed=0.01953125")
+            .unwrap()
+            .rules
+            .locomotors[0]
+            .turn_speed,
+        5_i64 << 24
+    );
+    assert_eq!(
+        compile("Ground", "").unwrap().rules.locomotors[0].turn_step(),
+        32768
+    );
+    for value in ["-0.5", "0.5000001"] {
+        assert!(
+            compile("Ground", &format!("TurnSpeed={value}")).is_err(),
+            "Ground: {value}"
         );
-        for value in ["-0.5", "128.01"] {
-            assert!(
-                compile(mode, &format!("TurnRate={value}")).is_err(),
-                "{mode}: {value}"
-            );
-        }
     }
 }
 
 #[test]
-fn vector_turn_rate_keeps_its_existing_fractional_unit() {
+fn vector_turn_speed_and_steering_gain_are_distinct_units() {
     for mode in ["Flight", "Ballistic"] {
-        let rules = compile(mode, "TurnRate=0.125").unwrap().rules;
+        let rules = compile(mode, "SteeringGain=0.125").unwrap().rules;
         assert_eq!(
             rules.locomotors[0]
                 .vector_motion
                 .as_ref()
                 .unwrap()
-                .turn_rate,
-            engine_schema::VectorTurn::Gain(1_i64 << 29)
+                .steering_gain,
+            1_i64 << 29
         );
-        assert!(compile(mode, "TurnRate=1.01").is_err());
+        assert_eq!(rules.locomotors[0].turn_speed, 0);
+        assert_eq!(rules.locomotors[0].turn_step(), 0);
+        assert!(compile(mode, "SteeringGain=1.01").is_err());
+        let angular = compile(mode, "TurnSpeed=0.125").unwrap().rules;
+        assert_eq!(angular.locomotors[0].turn_speed, 1_i64 << 29);
+        assert_eq!(angular.locomotors[0].turn_step(), 8192);
+        assert_eq!(
+            angular.locomotors[0]
+                .vector_motion
+                .as_ref()
+                .unwrap()
+                .steering_gain,
+            0
+        );
+        for fields in [
+            "TurnSpeed=0",
+            "TurnSpeed=0.00001525878",
+            "TurnSpeed=0.5000001",
+            "TurnSpeed=0.125\nSteeringGain=0.5",
+        ] {
+            assert!(compile(mode, fields).is_err(), "{mode}: {fields}");
+        }
     }
+    assert!(compile("Ground", "SteeringGain=0.5").is_err());
 }
 
 #[test]
 fn controller_capabilities_are_checked_for_base_and_mounted_statuses() {
-    assert!(compile_ini("mode", "[Locomotor:L]\nSpeed=6\n").is_err());
+    assert!(compile_ini("mode", "[Locomotor:L]\nSpeedPerTick=0.09375\n").is_err());
     assert!(compile_ini("no_lease", "[Entity:E]\nOccupiesCell=no\nSubCellSlots=3\n").is_err());
     for (profile, fields) in [
         ("Mode=Ground\nCornerArc=CellArc", "OccupiesCell=no"),

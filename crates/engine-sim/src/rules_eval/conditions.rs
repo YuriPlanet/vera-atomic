@@ -41,6 +41,14 @@ pub(crate) fn event_entropy(frame: u64, event: Event, salt: u64) -> u64 {
         let bits = (u64::from(cell.x as u32) << 32) | u64::from(cell.y as u32);
         key ^= mix_u64(bits ^ 0x743b364e33791c4d).rotate_left(53);
     }
+    if let Some(target) = event.target_surface {
+        let mut bits = u64::from(target.node.surface.0);
+        bits = mix_u64(bits ^ u64::from(target.node.cell.x as u32).rotate_left(17));
+        bits = mix_u64(bits ^ u64::from(target.node.cell.y as u32).rotate_left(29));
+        bits = mix_u64(bits ^ target.position.x.to_bits() as u64);
+        bits = mix_u64(bits ^ (target.position.y.to_bits() as u64).rotate_left(13));
+        key ^= mix_u64(bits ^ 0x9e3779b97f4a7c15).rotate_left(59);
+    }
     mix_u64(key)
 }
 

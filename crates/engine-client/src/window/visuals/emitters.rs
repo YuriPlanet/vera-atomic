@@ -448,6 +448,9 @@ impl Emitters {
                             f32::from(terrain.height(x, y)) * (13.0 / 32.0)
                         }),
                     ]),
+                    AimTarget::Surface { x, y, z, .. } => {
+                        Some([x, y, z].map(|value| (value as f64 / Q32) as f32))
+                    }
                 }?;
                 Some((intent.source, target))
             })

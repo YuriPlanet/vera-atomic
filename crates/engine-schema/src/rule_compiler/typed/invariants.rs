@@ -67,7 +67,7 @@ impl VectorMotionDef {
             || (mode == Some(LocomotorMode::Flight)
                 && self.preferred_height > 0
                 && self.lift_rate > 0
-                && self.min_speed == 0
+                && self.min_speed_per_tick == 0
                 && self.circling_radius == 0)
     }
 }
@@ -75,15 +75,36 @@ impl VectorMotionDef {
 impl LocomotorDef {
     /// Free vector profiles are also used by impulses and projectiles.
     pub fn valid_vector_profile(&self) -> bool {
+        if !self.response.valid(self.mode, self.vector_motion.as_ref()) {
+            return false;
+        }
         let Some(motion) = &self.vector_motion else {
             return false;
+        };
+        let one = 1_i64 << 32;
+        let steering_valid = if self.turn_speed > 0 {
+            (1_i64 << 16..=MAX_TURN_SPEED).contains(&self.turn_speed) && motion.steering_gain == 0
+        } else {
+            (0..=one).contains(&motion.steering_gain)
         };
         matches!(
             self.mode,
             Some(LocomotorMode::Flight | LocomotorMode::Ballistic)
         ) && self.nav_clearance == 1
+            && self.corner_arc == CornerArc::None
             && self.corner_arc_radius == 1_i64 << 31
-            && self.speed.is_none_or(valid_compiled_locomotor_speed)
+            && self.accel_fraction == 0
+            && self.brake_fraction == 0
+            && self.slowdown_distance == 0
+            && self.surfaces == SurfaceMask::AIR
+            && self.speed_by_land == [one; 9]
+            && self.uphill_speed_factor == one
+            && self.downhill_speed_factor == one
+            && self.move_while_turning_angle == 0
+            && self.corner_speed_factor == one
+            && self.speed_per_tick.is_none_or(valid_speed_per_tick)
+            && (0..=MAX_TURN_SPEED).contains(&self.turn_speed)
+            && steering_valid
             && !(motion.blocked_by_tags.len() > MAX_COLLISION_TAGS
                 || motion
                     .blocked_by_tags
@@ -95,13 +116,12 @@ impl LocomotorDef {
                 || !motion.valid_contact(self.mode)
                 || !motion.flight.valid(self.mode)
                 || !motion.tracking.valid(self.mode)
-                || motion.min_speed < 0
-                || motion.min_speed > self.speed.unwrap_or(1_i64 << 32)
-                || motion.acceleration < 0
+                || motion.min_speed_per_tick < 0
+                || motion.min_speed_per_tick > self.speed_per_tick.unwrap_or(one)
+                || motion.thrust < 0
                 || !(0..=(1_i64 << 32)).contains(&motion.drag)
                 || motion.gravity < 0
                 || motion.max_fall_speed < 0
-                || !motion.turn_rate.valid()
                 || motion.preferred_height < 0
                 || motion.lift_rate < 0
                 || motion.homing_altitude < 0

@@ -85,7 +85,7 @@ fn skirmish_pack_four_clients_complete_the_same_move_and_recover() {
                     _ => goal(3, -3),
                 },
             }),
-            290 | 347 => Some(Command::ForceAttack {
+            290 | 400 => Some(Command::ForceAttack {
                 house: PLAYER,
                 entities: vec![id],
                 target: AbilityTarget::Cell(goal(3, -3)),

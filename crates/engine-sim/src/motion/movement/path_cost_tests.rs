@@ -8,7 +8,7 @@ fn authored_passage_cost_scales_and_block_remains_hard() {
     for step in [10_u32, 1000] {
         for (decision, expected) in [("Cost(3)", Some(4 * u64::from(step))), ("Block", None)] {
             let ini = format!(
-                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nEnemyOccupiedCost=1\nBlockedNeighborPenalty=0\nPassageRules=Rule(Mover,Target,Enemy,Any,{decision})\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Track\n[Entity:Target]\nLocomotor=Track\n"
+                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nEnemyOccupiedCost=1\nBlockedNeighborPenalty=0\nPassageRules=Rule(Mover,Target,Enemy,Any,{decision})\n[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Track\n[Entity:Target]\nLocomotor=Track\n"
             );
             let compiled = engine_schema::compile_ini("passage-scale.ini", &ini).unwrap();
             let mover_type = compiled.symbols.template("Mover").unwrap();
@@ -90,7 +90,7 @@ fn ini_enemy_and_prospective_costs_scale_and_only_contact_destroys() {
     for step in [10_u32, 1000] {
         for (name, expected, destroyed) in [("Mobile", 20_u64, false), ("Crushable", 60, true)] {
             let ini = format!(
-                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nEnemyOccupiedCost=20\nPassageRules=Rule(Mover,Crush,Enemy,Any,Prospective(60))\nBlockedNeighborPenalty=0\n[Tag:Crush]\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Locomotor:Mobile]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Track\nEvents=Touch\n[Entity:Mobile]\nLocomotor=Mobile\n[Entity:Crushable]\nTags=Crush\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
+                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nEnemyOccupiedCost=20\nPassageRules=Rule(Mover,Crush,Enemy,Any,Prospective(60))\nBlockedNeighborPenalty=0\n[Tag:Crush]\n[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n[Locomotor:Mobile]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Track\nEvents=Touch\n[Entity:Mobile]\nLocomotor=Mobile\n[Entity:Crushable]\nTags=Crush\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
             );
             let compiled = engine_schema::compile_ini("enemy-cost.ini", &ini).unwrap();
             let mover_type = compiled.symbols.template("Mover").unwrap();
@@ -191,12 +191,12 @@ fn moving_teleporter_respects_zero_and_smallest_positive_modifier() {
     .unwrap();
     let id = rules.rules.templates()[0].locomotor.unwrap();
     let locomotor = &rules.rules.locomotors[id.0 as usize];
-    assert_eq!(locomotor.speed, Some(1_i64 << 32));
+    assert_eq!(locomotor.speed_per_tick, Some(1_i64 << 32));
     assert!(can_advance(locomotor, 1));
     assert!(!can_advance(locomotor, 0));
     let ground = engine_schema::compile_ini(
         "ground.ini",
-        "[Locomotor:G]\nMode=Ground\nSpeed=0.00000002\n",
+        "[Locomotor:G]\nMode=Ground\nSpeedPerTick=0.0000000003125\n",
     )
     .unwrap();
     assert!(!can_advance(&ground.rules.locomotors[0], 1));
@@ -215,7 +215,7 @@ fn ini_ally_costs_scale_in_all_urgency_stages() {
             ),
         ] {
             let ini = format!(
-                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\n{weights}BlockedNeighborPenalty=0\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Entity:Unit]\nLocomotor=Track\n"
+                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\n{weights}BlockedNeighborPenalty=0\n[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n[Entity:Unit]\nLocomotor=Track\n"
             );
             let compiled = engine_schema::compile_ini("ally-cost.ini", &ini).unwrap();
             let template = compiled.symbols.template("Unit").unwrap();
@@ -306,7 +306,7 @@ fn ini_ally_costs_scale_in_all_urgency_stages() {
 fn ini_blocked_neighbor_penalty_scales_by_orthogonal_step() {
     for step in [10_u32, 1000] {
         let ini = format!(
-            "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nBlockedNeighborPenalty=3\n[Locomotor:Track]\nMode=Ground\nSpeed=64\n[Status:Stop]\nModifiers=MoveSpeed(0)\n[Event:ApplyStop]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Stop)\n[Entity:Mover]\nLocomotor=Track\n[Entity:Stopped]\nLocomotor=Track\nEvents=ApplyStop\n"
+            "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nBlockedNeighborPenalty=3\n[Locomotor:Track]\nMode=Ground\nSpeedPerTick=1\n[Status:Stop]\nModifiers=MoveSpeed(0)\n[Event:ApplyStop]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Stop)\n[Entity:Mover]\nLocomotor=Track\n[Entity:Stopped]\nLocomotor=Track\nEvents=ApplyStop\n"
         );
         let compiled = engine_schema::compile_ini("blocked-neighbor.ini", &ini).unwrap();
         let mover_type = compiled.symbols.template("Mover").unwrap();

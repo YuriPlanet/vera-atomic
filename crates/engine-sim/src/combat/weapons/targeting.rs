@@ -23,6 +23,7 @@ impl Sim {
         ability: AbilityId,
         target: Option<SlotHandle>,
         cell: Option<CellCoord>,
+        surface: Option<SurfaceTarget>,
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let Some(definition) = self.rules.abilities.get(ability.0 as usize) else {
@@ -48,6 +49,15 @@ impl Sim {
                     default_relation: None,
                     aim_at_target: true,
                 },
+                budget,
+            )
+        } else if let Some(surface) = surface {
+            self.point_target_matches(
+                caster,
+                ForceTarget::Surface(surface),
+                (ability, definition),
+                area,
+                (true, false),
                 budget,
             )
         } else if let Some(cell) = cell {
@@ -147,6 +157,18 @@ impl Sim {
                 if !self.weapon_cell_matches(
                     shooter,
                     cell,
+                    (ability, definition),
+                    area,
+                    true,
+                    budget,
+                )? {
+                    return Ok(false);
+                }
+            }
+            ForceTarget::Surface(target) => {
+                if !self.weapon_surface_matches(
+                    shooter,
+                    target,
                     (ability, definition),
                     area,
                     true,
@@ -303,6 +325,7 @@ impl Sim {
                 caster_house: self.owner_slot(shooter),
                 target: check.aim_at_target.then_some(target),
                 target_cell: None,
+                target_surface: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -321,6 +344,7 @@ impl Sim {
             caster_house: self.owner_slot(shooter),
             target: Some(target),
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };
@@ -412,6 +436,39 @@ impl Sim {
             if self.weapon_cell_matches(
                 shooter,
                 cell,
+                (id, ability),
+                area,
+                require_range,
+                budget,
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn force_attack_surface_valid(
+        &self,
+        shooter: SlotHandle,
+        target: SurfaceTarget,
+        budget: &mut usize,
+        require_range: bool,
+    ) -> Result<bool, ()> {
+        let Some(template) = self.template_slot(shooter) else {
+            return Ok(false);
+        };
+        let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
+        for &id in &self.rules.templates()[template.0 as usize].abilities {
+            spend(budget)?;
+            let ability = &self.rules.abilities[id.0 as usize];
+            if ability.search_area.is_none() {
+                continue;
+            }
+            let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
+            let area = (area, self.weapon_radius(shooter, area.radius, range));
+            if self.weapon_surface_matches(
+                shooter,
+                target,
                 (id, ability),
                 area,
                 require_range,

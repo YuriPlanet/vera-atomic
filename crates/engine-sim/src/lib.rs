@@ -64,6 +64,12 @@ pub struct Position {
     pub x: SimFixed,
     pub y: SimFixed,
 }
+/// An explicit layered surface point. Surface 0 is a real surface, never a null target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SurfaceTarget {
+    pub node: engine_map::SurfaceNode,
+    pub position: Position,
+}
 /// Spatial domain of an entity. Surface 0 is the currently supported ground surface.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,6 +424,7 @@ pub struct Sim {
     gather: gather::Gather,
     vector_scratch: vector_body::Scratch,
     vector_collision_budget_exhausted: bool,
+    vector_body_credit: u32,
     effect_work_remaining: usize,
     topology_work_remaining: usize,
     attachment_slots: Vec<u32>,
