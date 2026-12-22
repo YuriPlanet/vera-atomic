@@ -146,7 +146,9 @@ impl Decode for EntityDef {
         let visibility_hidden_tag = Decode::decode(r)?;
         let visibility_detector_tag = Decode::decode(r)?;
         let visibility_detector_area = Decode::decode(r)?;
-        let collision_height = Decode::decode(r)?;
+        let collider = i64::decode(r)?;
+        let collision_height = collider & !Self::LINKED_CONTACT;
+        let linked_contact = collider & Self::LINKED_CONTACT != 0;
         let sub_cell_slots = Decode::decode(r)?;
         let vision_radius = Decode::decode(r)?;
         Ok(Self {
@@ -181,6 +183,7 @@ impl Decode for EntityDef {
             visibility_detector_tag,
             visibility_detector_area,
             collision_height,
+            linked_contact,
             sub_cell_slots,
             vision_radius,
             ..Default::default()

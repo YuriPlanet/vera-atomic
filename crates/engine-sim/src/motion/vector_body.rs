@@ -3,7 +3,7 @@
 
 //! Shared free-space integration, swept collision and pose publication.
 use super::*;
-use vector_collision::SweepResult;
+use vector_collision::{ContactSurface, SweepResult};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 
 mod advance;
@@ -34,7 +34,8 @@ pub(crate) struct PointGuidance {
     pub aim: Position,
     pub aim_z: SimFixed,
     pub target: Option<SlotHandle>,
-    pub target_was_air: bool,
+    /// Physical support of the aim sample. Airborne points have no node.
+    pub aim_surface: Option<u16>,
     pub scatter_x: i64,
     pub scatter_y: i64,
 }
@@ -139,6 +140,8 @@ pub(crate) struct VectorUpdate {
     pub pose: SpatialPose,
     pub reached: bool,
     pub hit: Option<(SpatialPose, Option<SlotHandle>, CellCoord)>,
+    /// Concrete surface snapshot captured at the instant of the swept hit.
+    pub hit_contact: Option<SurfaceTarget>,
     pub support: Option<engine_map::SurfaceNode>,
     pub desired_altitude: Option<i64>,
     pub spawn: bool,
@@ -253,7 +256,7 @@ impl Body {
         sim: &Sim,
         proposed: SpatialPose,
         (profile, launch_z): (&engine_schema::VectorMotionDef, Option<SimFixed>),
-        context: (&[SlotHandle], Option<(SlotHandle, bool)>),
+        context: (&[SlotHandle], Option<SlotHandle>),
         budget: &mut usize,
         exhausted: &mut bool,
     ) -> SweepResult {

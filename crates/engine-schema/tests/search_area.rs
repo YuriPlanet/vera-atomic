@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_schema::{
-    ActorSelector, AreaLayer, AreaShape, AreaSort, EffectId, EffectOp, FilterId, IniLayer,
-    SearchAreaDef, SearchAreaId, TagId, compile_layers,
+    ActorSelector, AreaLayer, AreaShape, AreaSort, AreaSurfaceSource, EffectId, EffectOp, FilterId,
+    IniLayer, SearchAreaDef, SearchAreaId, TagId, compile_layers,
 };
 
 fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::Diagnostic>> {
@@ -26,6 +26,41 @@ fn area_shape_defaults_to_cylinder_and_encodes_explicit_square() {
 }
 
 #[test]
+fn search_area_surface_source_selects_contact_and_excludes_fixed_surface_id() {
+    let fixed = compile("[SearchArea:A]\nRadius=2\nSurfaceId=7\n").unwrap();
+    let explicit = compile("[SearchArea:A]\nRadius=2\nSurfaceSource=Fixed\nSurfaceId=7\n").unwrap();
+    let contact = compile("[SearchArea:A]\nRadius=2\nSurfaceSource=Contact\n").unwrap();
+    assert_eq!(default_area_surface_source(), AreaSurfaceSource::Fixed);
+    assert_eq!(
+        fixed.rules.search_areas[0].surface_source,
+        AreaSurfaceSource::Fixed
+    );
+    assert_eq!(fixed.rules.to_bytes(), explicit.rules.to_bytes());
+    assert_eq!(
+        contact.rules.search_areas[0].surface_source,
+        AreaSurfaceSource::Contact
+    );
+    assert_eq!(contact.rules.search_areas[0].surface_id, None);
+    assert_ne!(contact.rules.to_bytes(), fixed.rules.to_bytes());
+    for field in [
+        "SurfaceSource=Contact\nSurfaceId=0",
+        "SurfaceSource=Contact\nLayer=Air",
+        "SurfaceSource=Contact\nLayer=Subterranean",
+        "SurfaceSource=Missing",
+    ] {
+        assert!(
+            compile(&format!("[SearchArea:A]\nRadius=2\n{field}\n")).is_err(),
+            "{field}"
+        );
+    }
+    assert!(compile("[SearchArea:A]\nRadius=2\nSurfaceSource=Contact\nLayer=Ground\n").is_ok());
+}
+
+fn default_area_surface_source() -> AreaSurfaceSource {
+    SearchAreaDef::default().surface_source
+}
+
+#[test]
 fn search_area_compiles_all_fields_and_child_reference() {
     let compiled = compile(
         "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroyEntity(Self)\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[Ability:Gun]\nSearchArea=Area\n",
@@ -37,6 +72,7 @@ fn search_area_compiles_all_fields_and_child_reference() {
         max_targets: 256,
         layer: Some(AreaLayer::Air),
         surface_id: Some(65535),
+        surface_source: AreaSurfaceSource::Fixed,
         sample_footprints: false,
         index_tag: Some(TagId(0)),
         target_filter: Some(FilterId(0)),

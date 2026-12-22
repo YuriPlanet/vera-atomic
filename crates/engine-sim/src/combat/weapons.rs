@@ -50,6 +50,7 @@ const PER_FRAME: usize = 65536;
 pub(crate) enum ForceTarget {
     Entity(SlotHandle),
     Cell(CellCoord),
+    Surface(SurfaceTarget),
     HostileEntity(SlotHandle),
 }
 #[derive(Clone, Copy)]

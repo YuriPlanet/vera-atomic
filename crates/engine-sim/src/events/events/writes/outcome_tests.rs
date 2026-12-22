@@ -15,6 +15,7 @@ fn exhausted_derived_budget_rejects_outcome_before_any_commit() {
         caster_house: None,
         target: None,
         target_cell: None,
+        target_surface: None,
         depth: 0,
         sequence_parent: None,
     };
@@ -45,7 +46,7 @@ fn prepared_surface_move_ignores_occupants_on_other_surfaces() {
         "surface-move.ini",
         "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=3,0\nHeight=1\nLandType=Clear\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=64\n\
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n\
 [Entity:Unit]\nLocomotor=Drive\n",
     )
     .unwrap();
@@ -116,6 +117,7 @@ fn prepared_surface_move_ignores_occupants_on_other_surfaces() {
         target: None,
         caster_house: Some(HouseId(0)),
         target_cell: None,
+        target_surface: None,
         depth: 0,
         sequence_parent: None,
     };

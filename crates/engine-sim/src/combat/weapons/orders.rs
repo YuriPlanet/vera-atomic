@@ -42,6 +42,7 @@ impl Sim {
                 && self.spatial_pose_slot(target).is_some()
                 && self.hostile_attack_pair(shooter, target)),
             ForceTarget::Cell(cell) => Ok(self.ground_pose_at_cell(cell).is_some()),
+            ForceTarget::Surface(target) => Ok(self.authorized_surface(house, target).is_some()),
         }
     }
 
@@ -168,6 +169,9 @@ impl Sim {
                 .as_ref()
                 .and_then(|map| map.cell(cell))
                 .map(|_| ForceTarget::Cell(cell)),
+            AbilityTarget::Surface(target) => self
+                .authorized_surface(house, target)
+                .map(|_| ForceTarget::Surface(target)),
         };
         let Some(target) = target else {
             self.weapons.diagnostics.push(WeaponDiagnostic {
@@ -219,6 +223,14 @@ impl Sim {
                     h.u8(2);
                     h.u32(target.slot);
                     h.u32(target.generation);
+                }
+                ForceTarget::Surface(target) => {
+                    h.u8(3);
+                    h.u32(u32::from(target.node.surface.0));
+                    h.u32(target.node.cell.x as u32);
+                    h.u32(target.node.cell.y as u32);
+                    h.u64(target.position.x.to_bits() as u64);
+                    h.u64(target.position.y.to_bits() as u64);
                 }
             }
         }

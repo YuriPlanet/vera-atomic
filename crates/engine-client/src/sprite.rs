@@ -258,6 +258,39 @@ pub struct SpriteInstance {
 }
 
 impl SpriteInstance {
+    pub(crate) fn pixel_depth(
+        &self,
+        point: [f32; 2],
+        depth_mode: DepthMode,
+        bottom: f32,
+    ) -> Option<f32> {
+        let item = self;
+        let projected = crate::project(item.position[0], item.position[1], item.position[2]);
+        let x = (point[0] - projected[0] - item.frame.offset_x as f32).floor();
+        let y = (point[1] - projected[1] - item.frame.offset_y as f32).floor();
+        if x < 0.0 || y < 0.0 || x >= item.frame.width as f32 || y >= item.frame.height as f32 {
+            return None;
+        }
+        let pixel = y as usize * item.frame.width as usize + x as usize;
+        if item.frame.rgba().get(pixel * 4 + 3).copied().unwrap_or(0) == 0 {
+            return None;
+        }
+        let depth = depth_mode.at(item.position)
+            + item.depth_offset
+            + item.frame.depth().get(pixel).copied()?
+            + depth::correction(item, y as usize, bottom);
+        if !depth.is_finite() {
+            return None;
+        }
+        Some(depth)
+    }
+    #[cfg(all(feature = "app", feature = "window"))]
+    pub(crate) fn static_pixel(&self, point: [f32; 2], mode: DepthMode) -> Option<f32> {
+        if self.opacity <= 0. {
+            return None;
+        }
+        self.pixel_depth(point, mode, depth::bottom(self))
+    }
     /// Matches the GPU's material-wide blending classification.
     pub(crate) fn transparent(&self) -> bool {
         self.frame.blend != SpriteBlend::Color || self.frame.transparent || self.opacity < 1.0
@@ -292,23 +325,7 @@ pub fn pick(
         {
             return None;
         }
-        let projected = crate::project(item.position[0], item.position[1], item.position[2]);
-        let x = (point[0] - projected[0] - item.frame.offset_x as f32).floor();
-        let y = (point[1] - projected[1] - item.frame.offset_y as f32).floor();
-        if x < 0.0 || y < 0.0 || x >= item.frame.width as f32 || y >= item.frame.height as f32 {
-            return None;
-        }
-        let pixel = y as usize * item.frame.width as usize + x as usize;
-        if item.frame.rgba().get(pixel * 4 + 3).copied().unwrap_or(0) == 0 {
-            return None;
-        }
-        let depth = depth_mode.at(item.position)
-            + item.depth_offset
-            + item.frame.depth().get(pixel).copied()?
-            + depth::correction(item, y as usize, references.bottom(item));
-        if !depth.is_finite() {
-            return None;
-        }
+        let depth = item.pixel_depth(point, depth_mode, references.bottom(item))?;
         let depth = (item.band, depth);
         (depth >= ground).then_some((depth, index))
     };

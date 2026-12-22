@@ -189,7 +189,7 @@ fn slopes_use_positive_q32_and_require_ground_mode() {
     assert_eq!(defaults.locomotors[0].downhill_speed_factor, 1_i64 << 32);
     let rules = compile_ini(
         "slopes",
-        "[Locomotor:L]\nMode=Ground\nSpeed=64\nUphillSpeedFactor=0.75\nDownhillSpeedFactor=1.2\n",
+        "[Locomotor:L]\nMode=Ground\nSpeedPerTick=1\nUphillSpeedFactor=0.75\nDownhillSpeedFactor=1.2\n",
     )
     .unwrap()
     .rules;
@@ -218,7 +218,7 @@ fn slopes_use_positive_q32_and_require_ground_mode() {
 #[test]
 fn nondefault_slope_rejects_fixed_point_underflow_on_usable_terrain() {
     for key in ["UphillSpeedFactor", "DownhillSpeedFactor"] {
-        let input = format!("[Locomotor:L]\nMode=Ground\nSpeed=32\n{key}=0.0000000003\n");
+        let input = format!("[Locomotor:L]\nMode=Ground\nSpeedPerTick=0.5\n{key}=0.0000000003\n");
         let errors = compile_ini("slope.ini", &input).unwrap_err();
         assert!(
             errors.iter().any(|error| error.line == 4
@@ -227,11 +227,11 @@ fn nondefault_slope_rejects_fixed_point_underflow_on_usable_terrain() {
             "{errors:?}"
         );
         let road = format!(
-            "[Locomotor:L]\nMode=Ground\nSpeed=64\nSpeedByLand=Road(0.5)\n{key}=0.0000000003\n"
+            "[Locomotor:L]\nMode=Ground\nSpeedPerTick=1\nSpeedByLand=Road(0.5)\n{key}=0.0000000003\n"
         );
         assert!(compile_ini("road.ini", &road).is_err());
         let water = format!(
-            "[Locomotor:L]\nMode=Ground\nSpeed=32\nSpeedByLand=Water(0.0000000003)\n{key}=0.75\n"
+            "[Locomotor:L]\nMode=Ground\nSpeedPerTick=0.5\nSpeedByLand=Water(0.0000000003)\n{key}=0.75\n"
         );
         assert!(compile_ini("ground.ini", &water).is_ok());
         assert!(
@@ -242,11 +242,11 @@ fn nondefault_slope_rejects_fixed_point_underflow_on_usable_terrain() {
             .is_err()
         );
         let blocked = format!(
-            "[Locomotor:L]\nMode=Ground\nSpeed=64\nSpeedByLand=Road(0)\n{key}=0.0000000003\n"
+            "[Locomotor:L]\nMode=Ground\nSpeedPerTick=1\nSpeedByLand=Road(0)\n{key}=0.0000000003\n"
         );
         assert!(compile_ini("blocked.ini", &blocked).is_ok());
     }
-    let prior = "[Locomotor:L]\nMode=Ground\nSpeed=32\nSpeedByLand=Road(0.0000000003)\n";
+    let prior = "[Locomotor:L]\nMode=Ground\nSpeedPerTick=0.5\nSpeedByLand=Road(0.0000000003)\n";
     assert!(compile_ini("prior.ini", prior).is_ok());
 }
 

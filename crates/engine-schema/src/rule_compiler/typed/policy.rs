@@ -89,22 +89,31 @@ impl LocomotorDef {
     /// Static policy shared by the binary loader and the simulation's typed rule boundary.
     /// Non-ground profiles must leave the unused drive parameters at their neutral values.
     pub fn valid_ground_policy(&self) -> bool {
+        if !self.response.valid(self.mode, self.vector_motion.as_ref()) {
+            return false;
+        }
         let ground = self.mode == Some(LocomotorMode::Ground);
+        let one = 1_i64 << 32;
         let drive_only = self.corner_arc != CornerArc::None
-            || self.acceleration != 0
-            || self.deceleration != 0
+            || self.accel_fraction != 0
+            || self.brake_fraction != 0
             || self.slowdown_distance != 0
-            || self.brake_floor != DEFAULT_BRAKE_FLOOR;
+            || self.brake_floor != DEFAULT_BRAKE_FLOOR
+            || self.uphill_speed_factor != one
+            || self.downhill_speed_factor != one
+            || self.move_while_turning_angle != 0
+            || self.corner_speed_factor != one
+            || self.speed_by_land != [one; 9];
         (ground || !drive_only)
             && self.nav_clearance > 0
             && (self.corner_arc != CornerArc::None || self.corner_arc_radius == ONE / 2)
             && (1..=ONE / 2).contains(&self.corner_arc_radius)
             && !matches!(self.corner_arc, CornerArc::Cut(t) if !(1..ONE).contains(&t))
-            && self.acceleration >= 0
-            && self.deceleration >= 0
+            && (0..=ONE).contains(&self.accel_fraction)
+            && (0..=ONE).contains(&self.brake_fraction)
             && self.slowdown_distance >= 0
             && (1..=ONE).contains(&self.brake_floor)
-            && self.turn_rate <= 32768
+            && (0..=MAX_TURN_SPEED).contains(&self.turn_speed)
             && self.move_while_turning_angle <= 32768
             && (1..=ONE).contains(&self.corner_speed_factor)
             && self.uphill_speed_factor > 0
@@ -151,20 +160,6 @@ impl Tracking {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VectorTurn {
-    Gain(i64),
-    Angle(u16),
-}
-impl VectorTurn {
-    pub fn valid(self) -> bool {
-        match self {
-            Self::Gain(v) => (0..=ONE).contains(&v),
-            Self::Angle(v) => (1..=32768).contains(&v),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LaunchPolicy {
     pub mirror: bool,
@@ -190,17 +185,17 @@ impl super::LocomotorDef {
         if let Some(a) = v.launch.ascent {
             let hold = v.launch.hold.map_or(0, |(_, delay)| delay);
             if self.mode != Some(LocomotorMode::Ballistic)
-                || self.speed.is_none_or(|speed| speed <= 0)
+                || self.speed_per_tick.is_none_or(|speed| speed <= 0)
                 || v.initial_aim != InitialAim::None
                 || v.launch_velocity != (0, 0, 0)
-                || v.acceleration <= 0
+                || v.thrust <= 0
                 || v.tracking.enabled()
                 || v.homing_delay != 0
                 || v.homing_altitude != 0
                 || v.gravity != 0
                 || v.lift_rate != 0
                 || v.drag != 0
-                || v.min_speed != 0
+                || v.min_speed_per_tick != 0
                 || v.preferred_height != 0
                 || !(1..=64 * ONE).contains(&a.height)
                 || !(1..=ONE).contains(&a.pitch)

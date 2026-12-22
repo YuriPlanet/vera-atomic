@@ -64,6 +64,14 @@ impl Sim {
                         prepared: false,
                     })
                 }
+                (CastInput::Cell, Some(ForceTarget::Surface(target))) => {
+                    AutoSelection::Selected(Selection {
+                        public: AbilityTarget::Surface(target),
+                        entity: None,
+                        cell: target.node.cell,
+                        prepared: false,
+                    })
+                }
                 (
                     CastInput::Cell,
                     Some(ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity)),
@@ -100,12 +108,13 @@ impl Sim {
                 surface_id: 0,
             };
         }
-        let (target, target_cell) = match bound {
+        let (target, target_cell, target_surface) = match bound {
             Some(ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity)) => {
-                (Some(entity), None)
+                (Some(entity), None, None)
             }
-            Some(ForceTarget::Cell(cell)) => (None, Some(cell)),
-            None => (None, None),
+            Some(ForceTarget::Cell(cell)) => (None, Some(cell), None),
+            Some(ForceTarget::Surface(surface)) => (None, Some(surface.node.cell), Some(surface)),
+            None => (None, None, None),
         };
         let event = Event {
             bucket: None,
@@ -114,6 +123,7 @@ impl Sim {
             caster_house: Some(record.initiator_house),
             target,
             target_cell,
+            target_surface,
             depth: 0,
             sequence_parent: None,
         };

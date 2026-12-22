@@ -215,6 +215,7 @@ plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundCo
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2, InitialAim::Ballistic => 3 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
+plain_enum!(AreaSurfaceSource { AreaSurfaceSource::Fixed => 0, AreaSurfaceSource::Contact => 1 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
 impl Encode for ModifierKind {
     fn encode(&self, out: &mut Vec<u8>) {

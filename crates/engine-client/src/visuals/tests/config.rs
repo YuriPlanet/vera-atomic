@@ -477,7 +477,7 @@ fn primary_pick_policy_is_data_driven_and_defaults_to_selection() {
 fn ini_depth_write_follows_mobility_and_flat_voxel_family() {
     let compiled = engine_schema::compile_ini(
         "rules.ini",
-        "[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Move]\nLocomotor=Drive\n[Entity:Tree]\n",
+        "[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.015625\n[Entity:Move]\nLocomotor=Drive\n[Entity:Tree]\n",
     )
     .unwrap();
     let ini = "[Visual:Move]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nDepthMode=Flat\nDepthBias=7\nSlopeDepthBias=2\nCliffDepthBias=3\nCliffDepthHeight=5\n[Layer:Move:Turret]\nKind=VXL\nImage=turret.vxl\nHVA=turret.hva\nPalette=unit.pal\n[Visual:Tree]\nKind=SHP\nImage=tree.shp\nPalette=unit.pal\n";

@@ -11,7 +11,7 @@ fn expired_motion_notifies_when_a_planned_deck_lease_was_taken() {
     let ini = "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=0,0\nHeight=2\nLandType=Clear\n\
 [Counter:Timeout]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Air]\nMode=Flight\nSpeed=32\nPreferredHeight=3\nLiftRate=0.5\nLifetime=10\nGroundContact=LandToGrid\n\
+[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=3\nLiftRate=0.5\nLifetime=10\nGroundContact=LandToGrid\n\
 [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_AddCounter(Self,Timeout,1)\n\
 [Entity:Plane]\nLocomotor=Air\nCounters=Timeout\nEvents=Timeout\n\
 [Entity:Blocker]\n";
@@ -74,6 +74,19 @@ fn expired_motion_notifies_when_a_planned_deck_lease_was_taken() {
         surface: SurfaceId(7),
         cell,
     };
+    // Even the retry candidate must recheck its actual support. Exhaustion
+    // while doing so defers instead of reporting a new obstruction.
+    let mut short = 2;
+    assert_eq!(
+        sim.blocked_landing_available(entity, pose, None, 0, &mut short),
+        Err(())
+    );
+    let mut enough = 3;
+    assert_eq!(
+        sim.blocked_landing_available(entity, pose, None, 0, &mut enough),
+        Ok(false)
+    );
+    assert_eq!(enough, 0);
     // The frame proposal found this deck before another actor's serial
     // landing committed the lease; now revalidation must retain timeout.
     sim.commit_spatial_pose(entity, pose);
@@ -84,6 +97,7 @@ fn expired_motion_notifies_when_a_planned_deck_lease_was_taken() {
         pose,
         reached: false,
         hit: None,
+        hit_contact: None,
         support: Some(node),
         desired_altitude: None,
         spawn: false,
@@ -105,8 +119,7 @@ fn expired_motion_notifies_when_a_planned_deck_lease_was_taken() {
 
 #[test]
 fn landing_tries_other_free_subcells_when_the_first_is_above_the_contact() {
-    let ini =
-        "[Locomotor:Walk]\nMode=Ground\nSpeed=32\n[Entity:Unit]\nLocomotor=Walk\nSubCellSlots=5\n";
+    let ini = "[Locomotor:Walk]\nMode=Ground\nSpeedPerTick=0.5\n[Entity:Unit]\nLocomotor=Walk\nSubCellSlots=5\n";
     let compiled = engine_schema::compile_ini("ramp-subcell.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let cell = CellCoord { x: 0, y: 0 };
@@ -174,7 +187,7 @@ fn exact_hover_waypoint_contact_emits_reach_once() {
     let ini = "\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=0,0\nHeight=2\nLandType=Clear\n\
 [Counter:Reach]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
-[Locomotor:Air]\nMode=Flight\nSpeed=32\nPreferredHeight=1\nLiftRate=0.5\nGroundContact=HoverClamp\n\
+[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=1\nLiftRate=0.5\nGroundContact=HoverClamp\n\
 [Event:Reach]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Reach,1)\n\
 [Entity:Plane]\nLocomotor=Air\nCounters=Reach\nEvents=Reach\n";
     let compiled = engine_schema::compile_ini("hover-exact-contact.ini", ini).unwrap();
@@ -224,6 +237,7 @@ fn exact_hover_waypoint_contact_emits_reach_once() {
         pose,
         reached: true,
         hit: None,
+        hit_contact: None,
         support: Some(SurfaceNode {
             surface: SurfaceId(7),
             cell,

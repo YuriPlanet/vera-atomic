@@ -23,7 +23,7 @@ impl Sim {
             return None;
         }
         if let VectorController::GroundDescent { ground, .. } = controller {
-            return self.prepare_ground_descent(entity, body, old, ground);
+            return self.prepare_ground_descent(entity, body, old, ground, work);
         }
         let selected_profile = self.rules.locomotors.get(selected.0 as usize)?;
         if !body.explicit
@@ -72,8 +72,30 @@ impl Sim {
             return None;
         }
         let profile = self.rules.locomotors.get(selected.0 as usize)?;
-        body.ground_contact = profile.vector_motion.as_ref()?.ground_contact.into();
+        let motion = profile.vector_motion.as_ref()?;
+        let contact: GroundContactPolicy = motion.ground_contact.into();
+        let landing_radius = motion.landing_radius;
         let mut params = VectorParams::from_locomotor(profile);
+        body.ground_contact = contact;
+        if body.blocked && body.ground_contact == GroundContactPolicy::LandToGrid {
+            match self.blocked_landing_available(
+                entity,
+                old,
+                body.landing_cell,
+                landing_radius,
+                work.0,
+            ) {
+                Ok(true) => {
+                    body.blocked = false;
+                    body.landing_cell = None;
+                }
+                Ok(false) => {}
+                Err(()) => {
+                    *work.1 = true;
+                    return None;
+                }
+            }
+        }
         let base = self.terrain_z(old.position).map_or(0, SimFixed::to_bits);
         params.preferred_height = params.preferred_height.saturating_add(base);
         params.homing_altitude = params.homing_altitude.saturating_add(base);
@@ -152,6 +174,7 @@ impl Sim {
             self.record_air_boundary(entity);
         }
         let controlled = matches!(update.body.guidance, VectorGuidance::Waypoints(_));
+        let was_blocked = update.body.blocked;
         let controller = self
             .vector_controller(entity, &update.body)
             .unwrap_or(VectorController::Vector(update.body.profile));
@@ -257,7 +280,7 @@ impl Sim {
                 let destination = (waypoints.head < waypoints.len)
                     .then(|| waypoints.points[waypoints.head as usize]);
                 let reached = destination.is_some_and(|cell| {
-                    if profile.min_speed == 0 {
+                    if profile.min_speed_per_tick == 0 {
                         update.reached
                     } else {
                         let preferred = update.desired_altitude.unwrap_or_else(|| {
@@ -310,7 +333,7 @@ impl Sim {
             }
             return;
         }
-        if contact {
+        if contact && !was_blocked {
             let center = update
                 .body
                 .landing_cell
@@ -328,15 +351,22 @@ impl Sim {
                             .unwrap_or(update.pose.z)
                     }
                 });
+            let landing_radius = self.rules.locomotors[selected.0 as usize]
+                .vector_motion
+                .as_ref()
+                .map_or(0, |motion| motion.landing_radius);
             let landing = if let Some(node) = update.support {
-                self.landing_on_node(entity, node, ceiling)
+                self.landing_on_node(entity, node, ceiling).or_else(|| {
+                    self.landing_cell(
+                        entity,
+                        node.cell,
+                        landing_radius,
+                        ceiling,
+                        Some(node.surface),
+                    )
+                })
             } else {
-                self.rules.locomotors[selected.0 as usize]
-                    .vector_motion
-                    .as_ref()
-                    .and_then(|motion| {
-                        self.landing_cell(entity, center, motion.landing_radius, ceiling)
-                    })
+                self.landing_cell(entity, center, landing_radius, ceiling, None)
             };
             if let Some(landing) = landing {
                 let pose = landing.pose;
@@ -364,17 +394,9 @@ impl Sim {
                 }
                 return;
             }
-            if update.support.is_some() {
-                update.body.landing_cell = None;
-                if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
-                    *body = update.body;
-                }
-                if timeout {
-                    self.queue_airborne_event(entity, 2, None);
-                }
-                return;
-            }
-            if let Some(z) = ground {
+            if let Some(z) = ground
+                && update.support.is_none()
+            {
                 update.pose.z = z;
                 self.commit_spatial_pose(entity, update.pose);
             }

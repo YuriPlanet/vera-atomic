@@ -14,7 +14,7 @@ fn setup_rules(
     occupant: bool,
     rules: &str,
 ) -> (Sim, SlotHandle, DirectTravel) {
-    setup_speed(strict, blocked_side, occupant, rules, 64)
+    setup_speed(strict, blocked_side, occupant, rules, "1")
 }
 
 fn setup_speed(
@@ -22,7 +22,7 @@ fn setup_speed(
     blocked_side: bool,
     occupant: bool,
     rules: &str,
-    speed: u32,
+    speed: &str,
 ) -> (Sim, SlotHandle, DirectTravel) {
     setup_speed_config(strict, blocked_side, occupant, rules, speed, "")
 }
@@ -32,13 +32,13 @@ fn setup_speed_config(
     blocked_side: bool,
     occupant: bool,
     rules: &str,
-    speed: u32,
+    speed: &str,
     locomotor_extra: &str,
 ) -> (Sim, SlotHandle, DirectTravel) {
     let corner = if strict { "Strict" } else { "Loose" };
     let ini = format!(
         "[Pathfinding]\nCornerMode={corner}\n{rules}\n\
-         [Locomotor:Walk]\nMode=Ground\nSpeed={speed}\n{locomotor_extra}\n\
+         [Locomotor:Walk]\nMode=Ground\nSpeedPerTick={speed}\n{locomotor_extra}\n\
          [Entity:Walker]\nLocomotor=Walk\nSubCellSlots=5\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n"
     );
     let compiled = engine_schema::compile_ini("subcell-direct.ini", &ini).unwrap();
@@ -123,7 +123,7 @@ fn loose_direct_respects_authored_passage_and_accounts_for_its_budget() {
         let (mut sim, _, travel) = setup_rules(false, false, false, &rule);
         let gate = engine_schema::compile_ini(
             "gate-symbol.ini",
-            "[Locomotor:Walk]\nMode=Ground\nSpeed=64\n\
+            "[Locomotor:Walk]\nMode=Ground\nSpeedPerTick=1\n\
              [Entity:Walker]\nLocomotor=Walk\nSubCellSlots=5\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n",
         )
         .unwrap()
@@ -207,7 +207,7 @@ fn slow_direct_motion_selects_a_side_lease() {
 }
 
 fn prepare_slow_travel(rules: &str) -> (Sim, SlotHandle, DirectTravel) {
-    let (mut sim, mover, travel) = setup_speed(false, false, false, rules, 16);
+    let (mut sim, mover, travel) = setup_speed(false, false, false, rules, "0.25");
     let walker = sim.entities.templates[mover.slot as usize];
     // Occupy the first two target slots so the selected target is (4.75, 4.25).
     for _ in 0..2 {
@@ -277,7 +277,7 @@ fn slow_direct_holds_side_and_target_until_crossing() {
 
 #[test]
 fn ini_walker_moves_through_the_side_with_public_move_command() {
-    let (mut sim, mover, travel) = setup_speed(false, false, false, "", 16);
+    let (mut sim, mover, travel) = setup_speed(false, false, false, "", "0.25");
     let walker = sim.entities.templates[mover.slot as usize];
     for _ in 0..2 {
         sim.step(&[Command::Spawn {
@@ -319,8 +319,8 @@ fn low_turn_rate_keeps_the_direct_heading_across_the_side() {
         false,
         false,
         "",
-        16,
-        "TurnRate=1\nMoveWhileTurningAngle=0",
+        "0.25",
+        "TurnSpeed=0.00390625\nMoveWhileTurningAngle=0",
     );
     let walker = sim.entities.templates[mover.slot as usize];
     for _ in 0..2 {
@@ -429,7 +429,7 @@ fn invalidated_target_releases_its_lease_without_leaving_the_side() {
     let side = position.cell_floor();
     let gate = engine_schema::compile_ini(
         "gate-symbol.ini",
-        "[Locomotor:Walk]\nMode=Ground\nSpeed=64\n\
+        "[Locomotor:Walk]\nMode=Ground\nSpeedPerTick=1\n\
          [Entity:Walker]\nLocomotor=Walk\nSubCellSlots=5\n[Entity:Wall]\n[Entity:Gate]\nOccupiesCell=no\n",
     )
     .unwrap()

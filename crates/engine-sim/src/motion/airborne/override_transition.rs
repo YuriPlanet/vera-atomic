@@ -290,8 +290,9 @@ impl Sim {
         };
         let facing = self.movement.facing(entity);
         let direction = vector_motion::facing_vector(facing);
-        let horizontal =
-            |component: i64| ((i128::from(component) * i128::from(def.min_speed)) >> 32) as i64;
+        let horizontal = |component: i64| {
+            ((i128::from(component) * i128::from(def.min_speed_per_tick)) >> 32) as i64
+        };
         let body_motion = VectorKinematics {
             velocity: Vector3 {
                 x: horizontal(direction.x),
@@ -322,6 +323,7 @@ impl Sim {
         body: &mut VectorBody,
         old: SpatialPose,
         ground_profile: Option<LocomotorId>,
+        work: (&mut usize, &mut bool),
     ) -> Option<VectorControl> {
         let VectorController::GroundDescent { vector, .. } =
             self.vector_controller(entity, body).ok()?
@@ -335,8 +337,8 @@ impl Sim {
         let mut params = VectorParams::from_locomotor(flight);
         let ground_speed = ground_profile
             .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .and_then(|ground| ground.speed)
-            .unwrap_or(params.speed);
+            .and_then(|ground| ground.speed_per_tick)
+            .unwrap_or(params.speed_per_tick);
         let rate = if params.lift_rate > 0 {
             params.lift_rate
         } else {
@@ -350,11 +352,28 @@ impl Sim {
         params.preferred_height = self.terrain_z(old.position)?.to_bits();
         params.homing = false;
         params.homing_altitude_enabled = false;
-        params.acceleration = 0;
-        params.min_speed = 0;
+        params.thrust = 0;
+        params.min_speed_per_tick = 0;
         params.gravity = 0;
         if params.max_fall_speed <= 0 {
             params.max_fall_speed = rate;
+        }
+        if body.blocked && body.ground_contact == GroundContactPolicy::LandToGrid {
+            let radius = flight
+                .vector_motion
+                .as_ref()
+                .map_or(0, |m| m.landing_radius);
+            match self.blocked_landing_available(entity, old, body.landing_cell, radius, work.0) {
+                Ok(true) => {
+                    body.blocked = false;
+                    body.landing_cell = None;
+                }
+                Ok(false) => {}
+                Err(()) => {
+                    *work.1 = true;
+                    return None;
+                }
+            }
         }
         body.age = body.age.saturating_add(1);
         Some(VectorControl {

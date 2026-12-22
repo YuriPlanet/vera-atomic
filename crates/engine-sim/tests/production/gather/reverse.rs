@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn reversing_worker_aligns_before_the_first_unload_tick() {
     let ini = timed_rules()
-        .replace("Speed=64", "Speed=64\nTurnRate=8")
+        .replace("SpeedPerTick=1", "SpeedPerTick=1\nTurnSpeed=0.03125")
         .replace(
             "RouteCycle.Period=1",
             "RouteCycle.Period=1\nRouteCycle.ReverseApproach=Offset(1,0)",

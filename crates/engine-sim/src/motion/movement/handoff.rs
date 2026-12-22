@@ -98,7 +98,7 @@ impl Sim {
             .effective_ground_locomotor(entity)
             .ok()
             .flatten()
-            .map_or(0, |id| self.rules.locomotors[id.0 as usize].deceleration);
+            .map_or(0, |id| self.rules.locomotors[id.0 as usize].brake_fraction);
         if let Some(unit) = self.movement.units.get_mut(entity.slot) {
             unit.speed_fraction = unit.speed_fraction.saturating_sub(deceleration).max(0);
         }

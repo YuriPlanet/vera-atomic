@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use engine_schema::{IniLayer, compile_ini, compile_layers};
+use engine_schema::{IniLayer, RuleKind, compile_ini, compile_layers};
 
 #[test]
 fn composite_air_impact_fixture_compiles() {
@@ -63,5 +63,18 @@ fn sandbox_retail_projectile_area_fixture_compiles() {
         .into_iter()
         .map(|(name, text)| IniLayer { name, text })
         .collect();
-    compile_layers(&layers).unwrap();
+    let compiled = compile_layers(&layers).unwrap();
+    let symbol = compiled
+        .symbols
+        .iter()
+        .find(|symbol| symbol.kind == RuleKind::Locomotor && symbol.name == "MissileFlight")
+        .expect("MissileFlight locomotor");
+    let missile = &compiled.rules.locomotors[symbol.id as usize];
+    assert_eq!(missile.speed_per_tick, Some(1_i64 << 31));
+    assert_eq!(missile.turn_speed, 0);
+    assert_eq!(missile.turn_step(), 0);
+    assert_eq!(
+        missile.vector_motion.as_ref().unwrap().steering_gain,
+        1_i64 << 29
+    );
 }

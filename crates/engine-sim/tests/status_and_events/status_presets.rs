@@ -69,7 +69,7 @@ fn point_defense(config: &str, vital: bool) -> String {
     let fixture = include_str!("../fixtures/search-area-intercept.ini").replace("\r\n", "\n");
     let fixture = fixture
         .replace("Events=Intercept", config)
-        .replace("Speed=64", "Speed=8");
+        .replace("SpeedPerTick=1", "SpeedPerTick=0.125");
     if vital {
         fixture.replace("[Entity:Bolt]\n", "[Entity:Bolt]\nVitality.MaxHP=100\n")
     } else {

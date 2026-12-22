@@ -113,7 +113,9 @@ fn profile_switch_f5_uses_same_binary_discovery_as_initial_load() {
     let staged = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
+                rules: super::tests::rule(
+                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
+                ),
                 visuals: file(text.replace("Second=A", "Second=B")),
                 ..Default::default()
             },
@@ -185,7 +187,9 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
     let next = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
+                rules: super::tests::rule(
+                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
+                ),
                 visuals: file(changed),
                 ..Default::default()
             },
@@ -214,7 +218,7 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
     );
     let failed = reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeed=32\n"),
+            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n"),
             visuals: file(
                 visuals("Scout").replace("Palette=unit.pal", "Palette=unit.pal\nAnchor=2,0"),
             ),

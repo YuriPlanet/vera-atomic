@@ -5,7 +5,8 @@
 
 use std::collections::BinaryHeap;
 
-use engine_schema::{AreaLayer, AreaSort, Relation, SearchAreaDef};
+use engine_map::{SurfaceId, SurfaceNode};
+use engine_schema::{AreaLayer, AreaSort, AreaSurfaceSource, Relation, SearchAreaDef};
 
 use super::{
     Layer, Position, Rules, Sim, SlotHandle, SlotTarget, SpatialPose, events::Event, spatial,
@@ -31,6 +32,9 @@ pub(crate) fn supported(rules: &Rules, area: SearchAreaDef) -> bool {
         && area
             .target_filter
             .is_none_or(|filter| target_filter::supported(rules, filter))
+        && (area.surface_source != AreaSurfaceSource::Contact
+            || (area.surface_id.is_none()
+                && area.layer.is_none_or(|value| value == AreaLayer::Ground)))
         && match (area.sort_mode, area.priority_profile) {
             (AreaSort::HighestPriority, Some(id)) => rules
                 .area_priorities
@@ -80,8 +84,9 @@ impl Sim {
             engine_schema::AreaShape::Cone { .. } | engine_schema::AreaShape::Line { .. }
         ) {
             let target = event
-                .target_cell
-                .map(Position::at_cell_center)
+                .target_surface
+                .map(|target| target.position)
+                .or_else(|| event.target_cell.map(Position::at_cell_center))
                 .or_else(|| event.target.and_then(|target| self.position_slot(target)));
             let caster = match event.subject {
                 SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
@@ -113,6 +118,75 @@ impl Sim {
         let (default_relation, weapon_footprints) = mode;
         let (origin, pose) = origin_pose;
         let geometry = self.area_geometry(origin, pose, event, area)?;
+        let contact_source = area.surface_source == AreaSurfaceSource::Contact;
+        let contact_domain = if contact_source {
+            let anchor = self.map.as_deref().and_then(|map| {
+                let start = event
+                    .target_surface
+                    .filter(|target| {
+                        pose.layer != Layer::Ground
+                            || (target.node.cell == pose.position.cell_floor()
+                                && target.node.surface.0 == pose.surface_id)
+                    })
+                    .map(|target| target.node)
+                    .or_else(|| {
+                        (pose.layer == Layer::Ground).then(|| SurfaceNode {
+                            surface: SurfaceId(pose.surface_id),
+                            cell: pose.position.cell_floor(),
+                        })
+                    })?;
+                map.surface_cell(start)?;
+                Some((map, start))
+            });
+            match anchor {
+                Some((map, start)) => Some(spatial::local_domain(
+                    map,
+                    &self.surface_passability,
+                    geometry,
+                    start,
+                    budget,
+                )?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let contact_allowed =
+            |target: SlotHandle, candidate: SpatialPose, budget: &mut usize| -> Result<bool, ()> {
+                if !contact_source {
+                    return Ok(true);
+                }
+                let Some(domain) = contact_domain
+                    .as_ref()
+                    .filter(|_| candidate.layer == Layer::Ground)
+                else {
+                    return Ok(false);
+                };
+                let cell = candidate.position.cell_floor();
+                if domain.contains(SurfaceNode {
+                    cell,
+                    surface: SurfaceId(candidate.surface_id),
+                }) {
+                    return Ok(true);
+                }
+                let template = self.entities.templates[target.slot as usize];
+                if self.rules.templates()[template.0 as usize].linked_contact {
+                    // A remote switch may link the same span but is never a local contact.
+                    for id in self.surface_passability.linked(cell) {
+                        spatial::spend(budget)?;
+                        let span = self.surface_passability.section(id);
+                        if span.contains(cell)
+                            && domain.contains(SurfaceNode {
+                                cell,
+                                surface: span.surface,
+                            })
+                        {
+                            return Ok(true);
+                        }
+                    }
+                }
+                Ok(false)
+            };
         let relation_source = match event.subject {
             SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
             _ => origin,
@@ -137,6 +211,7 @@ impl Sim {
                     || area
                         .surface_id
                         .is_some_and(|expected| expected != pose.surface_id)
+                    || !contact_allowed(target, pose, budget)?
                 {
                     return Ok(());
                 }
@@ -208,19 +283,26 @@ impl Sim {
             (Some(AreaLayer::Ground), Some(0)) => Some(0),
             _ => None,
         };
-        self.spatial.visit_area_in_lane(
-            geometry,
-            area.index_tag,
-            lane,
-            |index| self.indexed_pose(index),
-            budget,
-            |target, pose, distance, budget| {
-                if footprints && self.has_occupied_multi_cell_footprint(target, pose) {
-                    return Ok(());
-                }
-                process(target, pose, distance, budget)
-            },
-        )?;
+        let lanes: &[Option<usize>] = if contact_source && area.index_tag.is_none() {
+            &[Some(0), Some(1)]
+        } else {
+            &[lane]
+        };
+        for &requested_lane in lanes {
+            self.spatial.visit_area_in_lane(
+                geometry,
+                area.index_tag,
+                requested_lane,
+                |index| self.indexed_pose(index),
+                budget,
+                |target, pose, distance, budget| {
+                    if footprints && self.has_occupied_multi_cell_footprint(target, pose) {
+                        return Ok(());
+                    }
+                    process(target, pose, distance, budget)
+                },
+            )?;
+        }
         if footprints
             && let Some((first, last)) = self
                 .map
@@ -230,7 +312,7 @@ impl Sim {
         {
             let mut candidates = Vec::new();
             self.movement
-                .visit_footprints(first, last, budget, |cell, target| {
+                .visit_footprints(first, last, budget, |cell, target, budget| {
                     let Some((indexed, pose)) = self.indexed_pose(target.slot) else {
                         return Ok(());
                     };
@@ -245,6 +327,9 @@ impl Sim {
                     }
                     let position = Position::at_cell_center(cell);
                     let contact = SpatialPose { position, ..pose };
+                    if !contact_allowed(target, contact, budget)? {
+                        return Ok(());
+                    }
                     if let Some(distance) = geometry.distance_squared(contact) {
                         candidates.push((target, distance, cell.y, cell.x, contact));
                     }

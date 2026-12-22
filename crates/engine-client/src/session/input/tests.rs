@@ -110,7 +110,7 @@ fn movement_targets_preserve_surface_policy_and_fall_back_to_ground() {
         "\
 [SurfaceSpan:Start]\nSurfaceId=7\nFrom=0,0\nTo=0,0\nHeight=1\nLandType=Clear\n\
 [SurfaceSpan:Target]\nSurfaceId=7\nFrom=1,0\nTo=1,0\nHeight=1\nLandType=Clear\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=100\n\
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1.5625\n\
 [Entity:Unit]\nLocomotor=Drive\n\
 [Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Close\n\
 [Event:Arm]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Close,2)\n\

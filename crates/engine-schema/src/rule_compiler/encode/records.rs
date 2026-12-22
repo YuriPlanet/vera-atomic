@@ -132,7 +132,12 @@ impl Encode for EntityDef {
         self.visibility_hidden_tag.encode(out);
         self.visibility_detector_tag.encode(out);
         self.visibility_detector_area.encode(out);
-        self.collision_height.encode(out);
+        let flags = if self.linked_contact {
+            Self::LINKED_CONTACT
+        } else {
+            0
+        };
+        (self.collision_height | flags).encode(out);
         self.sub_cell_slots.encode(out);
         self.vision_radius.encode(out);
     }
@@ -267,6 +272,7 @@ record!(SearchAreaDef {
     max_targets,
     layer,
     surface_id,
+    surface_source,
     sample_footprints,
     index_tag,
     target_filter,
@@ -371,26 +377,6 @@ record!(FlightPolicy {
     reentry_distance,
     reentry_alignment
 });
-// A signed scalar encodes the two disjoint domains: nonnegative Q32
-// tangent gain, or the negative of a strictly positive 16-bit rotation.
-impl Encode for VectorTurn {
-    fn encode(&self, out: &mut Vec<u8>) {
-        match *self {
-            Self::Gain(v) => v,
-            Self::Angle(a) => -i64::from(a),
-        }
-        .encode(out);
-    }
-}
-impl Decode for VectorTurn {
-    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        match i64::decode(r)? {
-            v @ -32768..=-1 => Ok(Self::Angle((-v) as u16)),
-            v if v >= 0 && Self::Gain(v).valid() => Ok(Self::Gain(v)),
-            _ => Err("invalid vector turn"),
-        }
-    }
-}
 impl Encode for Tracking {
     fn encode(&self, out: &mut Vec<u8>) {
         match *self {
@@ -473,12 +459,12 @@ record!(VectorMotionDef {
     circling_radius,
     blocked_by_tags,
     blocked_by_terrain,
-    min_speed,
-    acceleration,
+    min_speed_per_tick,
+    thrust,
     drag,
     gravity,
     max_fall_speed,
-    turn_rate,
+    steering_gain,
     tracking,
     preferred_height,
     lift_rate,
@@ -499,25 +485,73 @@ record!(VectorMotionDef {
     landing_radius,
     flight
 });
-record!(LocomotorDef {
-    mode,
+record!(Suspension {
+    clearance,
+    acceleration,
+    damping
+});
+record!(Recovery {
+    distance_per_tick,
+    minimum
+});
+record!(MotionOptions {
+    suspension,
+    straight_factor,
+    recovery,
+    lookahead,
+    departure_fraction
+});
+
+// One canonical profile header: absent, mode alone, or mode with response data.
+macro_rules! locomotor_record { ($($field:ident),* $(,)?)=>{
+    impl Encode for LocomotorDef {
+        fn encode(&self,out:&mut Vec<u8>){
+            if self.response==MotionOptions::default(){self.mode.encode(out);}
+            else {
+                2u8.encode(out);
+                self.mode.expect("validated locomotor").encode(out);
+                self.response.encode(out);
+            }
+            $(self.$field.encode(out);)*
+        }
+    }
+    impl Decode for LocomotorDef {
+        fn decode(r:&mut Decoder<'_>)->Result<Self,&'static str>{
+            let (mode,response)=match u8::decode(r)?{
+                0=>(None,MotionOptions::default()),
+                1=>(Some(LocomotorMode::decode(r)?),MotionOptions::default()),
+                2=>{
+                    let mode=LocomotorMode::decode(r)?;
+                    let response=MotionOptions::decode(r)?;
+                    if response==MotionOptions::default(){return Err("empty locomotor response");}
+                    (Some(mode),response)
+                }
+                _=>return Err("invalid locomotor header"),
+            };
+            let value=Self{mode,response,$($field:Decode::decode(r)?,)*};
+            if !response.valid(mode,value.vector_motion.as_ref()){return Err("invalid locomotor response");}
+            Ok(value)
+        }
+    }
+};}
+locomotor_record!(
     corner_arc,
     corner_arc_radius,
-    acceleration,
-    deceleration,
+    accel_fraction,
+    brake_fraction,
     slowdown_distance,
-    speed,
+    speed_per_tick,
     surfaces,
     nav_clearance,
     speed_by_land,
     uphill_speed_factor,
     downhill_speed_factor,
-    turn_rate,
+    turn_speed,
     move_while_turning_angle,
     corner_speed_factor,
     vector_motion,
     brake_floor
-});
+);
 impl Encode for UiSlotDef {
     fn encode(&self, _out: &mut Vec<u8>) {}
 }

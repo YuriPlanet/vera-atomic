@@ -102,6 +102,10 @@ pub(super) fn retain_feedback(
                 AimTarget::Cell { x, y } => {
                     view.is_none_or(|fog| fog.get(x, y) == FogCell::Visible)
                 }
+                AimTarget::Surface { x, y, .. } => {
+                    let (cx, cy) = ((x >> 32) as i32, (y >> 32) as i32);
+                    view.is_none_or(|fog| fog.get(cx, cy) == FogCell::Visible)
+                }
             }
     });
     if cues.is_empty() {

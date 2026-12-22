@@ -81,7 +81,7 @@ fn terrain_restricted_ally_forces_replan_then_the_other_gate() {
         .unwrap();
     let loco = &compiled.rules.locomotors[ally_profile.0 as usize];
     assert!(
-        loco.speed.unwrap() > 0,
+        loco.speed_per_tick.unwrap() > 0,
         "the ally must have positive base speed"
     );
     assert_eq!(
@@ -178,7 +178,7 @@ fn moving_teleport_ally_is_soft_for_any_positive_speed_modifier() {
     for (factor, is_mobile) in [("0.0000000003", true), ("0", false)] {
         let ini = format!(
             "[Pathfinding]\nCornerMode=Strict\nMovingAllyCost=1\nJammedAllyCost=1\nBlockedNeighborPenalty=0\n\
-             [Locomotor:Walk]\nMode=Ground\nSpeed=32\n\
+             [Locomotor:Walk]\nMode=Ground\nSpeedPerTick=0.5\n\
              [Locomotor:Warp]\nMode=Teleport\n\
              [Status:Scale]\nModifiers=MoveSpeed({factor})\n\
              [Entity:Runner]\nLocomotor=Walk\n\
@@ -190,7 +190,7 @@ fn moving_teleport_ally_is_soft_for_any_positive_speed_modifier() {
         let warp_def = &compiled.rules.templates()[warp_type.0 as usize];
         let warp_locomotor = &compiled.rules.locomotors[warp_def.locomotor.unwrap().0 as usize];
         let modifier = compiled.rules.statuses[warp_def.statuses[0].0 as usize].modifiers[0].1;
-        assert_eq!(warp_locomotor.speed, Some(1_i64 << 32));
+        assert_eq!(warp_locomotor.speed_per_tick, Some(1_i64 << 32));
         assert_eq!(modifier, if is_mobile { 1 } else { 0 });
         let scene = InitialScene {
             spawns: vec![

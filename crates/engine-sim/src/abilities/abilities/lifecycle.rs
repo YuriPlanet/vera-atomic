@@ -287,6 +287,7 @@ impl Sim {
                     caster_house: Some(record.initiator_house),
                     target: None,
                     target_cell: None,
+                    target_surface: None,
                     depth: 0,
                     sequence_parent: None,
                 },

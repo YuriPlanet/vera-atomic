@@ -26,6 +26,8 @@ pub(crate) struct EntityStore {
     pub(crate) service_clients: DenseSparseSet<Vec<SlotHandle>>,
     pub(crate) vector_events: DenseSparseSet<super::vector_body::notifications::PendingEvents>,
     pub(crate) network: super::weapons::Network,
+    pub(crate) rides: DenseSparseSet<super::movement::RideState>,
+    pub(crate) recovery: DenseSparseSet<u64>,
     pub(crate) aim_axes: DenseSparseSet<super::weapons::AxisState>,
     pub(crate) force_attack: DenseSparseSet<super::weapons::ForceTarget>,
     pub(crate) rally_points: DenseSparseSet<CellCoord>,
@@ -60,6 +62,8 @@ impl EntityStore {
             service_clients: DenseSparseSet::default(),
             vector_events: DenseSparseSet::default(),
             network: Default::default(),
+            rides: DenseSparseSet::default(),
+            recovery: DenseSparseSet::default(),
             aim_axes: DenseSparseSet::default(),
             force_attack: DenseSparseSet::default(),
             rally_points: DenseSparseSet::default(),
@@ -145,6 +149,8 @@ impl EntityStore {
         self.vector_events.remove(entity.slot);
         self.network.retire(entity);
         self.aim_axes.remove(entity.slot);
+        self.rides.remove(entity.slot);
+        self.recovery.remove(entity.slot);
         self.force_attack.remove(entity.slot);
         self.rally_points.remove(entity.slot);
         self.topology.remove(entity.slot);

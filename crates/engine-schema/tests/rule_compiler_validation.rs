@@ -261,22 +261,22 @@ fn ground_track_speed_is_bounded_fixed_and_encoded() {
     let compile = |speed: &str| {
         engine_schema::compile_ini(
             "speed.ini",
-            &format!("[Locomotor:T]\nMode=Ground\nSpeed={speed}\n"),
+            &format!("[Locomotor:T]\nMode=Ground\nSpeedPerTick={speed}\n"),
         )
     };
     assert_eq!(
-        compile("32").unwrap().rules.locomotors[0].speed,
+        compile("0.5").unwrap().rules.locomotors[0].speed_per_tick,
         Some(1 << 31)
     );
     assert_eq!(
-        compile("64").unwrap().rules.locomotors[0].speed,
+        compile("1").unwrap().rules.locomotors[0].speed_per_tick,
         Some(1 << 32)
     );
     assert_ne!(
-        compile("32").unwrap().rules.fingerprint(),
-        compile("64").unwrap().rules.fingerprint()
+        compile("0.5").unwrap().rules.fingerprint(),
+        compile("1").unwrap().rules.fingerprint()
     );
-    for value in ["0", "-0.5", "100.01", "0.000000000000000001"] {
+    for value in ["0", "-0.5", "1.5625001", "0.000000000000000001"] {
         assert!(compile(value).is_err(), "{value}");
     }
 }
@@ -400,8 +400,8 @@ fn presentation_panels_and_button_panel_are_not_rule_fields() {
 #[test]
 fn ground_track_omitted_speed_remains_one() {
     let default = compile("[Locomotor:L]\nMode=Ground\n").unwrap();
-    let explicit = compile("[Locomotor:L]\nMode=Ground\nSpeed=64\n").unwrap();
-    assert_eq!(default.rules.locomotors[0].speed, Some(1i64 << 32));
+    let explicit = compile("[Locomotor:L]\nMode=Ground\nSpeedPerTick=1\n").unwrap();
+    assert_eq!(default.rules.locomotors[0].speed_per_tick, Some(1i64 << 32));
     assert_eq!(default.rules.to_bytes(), explicit.rules.to_bytes());
 }
 

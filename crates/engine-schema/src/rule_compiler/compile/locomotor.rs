@@ -8,13 +8,14 @@ use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
     CornerArc, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, GroundContactPolicy, InitialAim,
-    LOCOMOTOR_SPEED_SCALE, LocomotorDef, LocomotorMode, MAX_AUTHORED_SPEED, MAX_COLLISION_TAGS,
-    Tracking, VectorMotionDef, VectorTurn, slope_speed_resolves,
+    LocomotorDef, LocomotorMode, MAX_COLLISION_TAGS, MAX_SPEED_PER_TICK, MAX_TURN_SPEED, Tracking,
+    VectorMotionDef, slope_speed_resolves,
 };
 use crate::TagId;
 
-const MAX_GROUND_TURN_RAW: i64 = 128_i64 << 32;
-const GROUND_TURN_SCALE: i128 = 256;
+mod response;
+const ONE: i64 = 1_i64 << 32;
+const MIN_VECTOR_TURN_STEP: i64 = 1_i64 << 16;
 
 impl Parse for InitialAim {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
@@ -56,16 +57,43 @@ impl Parse for Vector3 {
 pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let section = reader.section;
     let mode = reader.required("Mode");
+    for (key, replacement) in [
+        ("Speed", "SpeedPerTick (cells/tick)"),
+        ("MinSpeed", "MinSpeedPerTick (cells/tick)"),
+        (
+            "Acceleration",
+            "AccelFraction (ground) or Thrust (vector, cells/tick squared)",
+        ),
+        ("Deceleration", "BrakeFraction"),
+        (
+            "TurnRate",
+            "TurnSpeed (turns/tick) or SteeringGain (vector)",
+        ),
+        ("AngularTurns", "TurnSpeed"),
+    ] {
+        reader.retired(key, &format!("{key} is retired; use {replacement}"));
+    }
+    let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
+    let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     if mode == Some(LocomotorMode::Teleport) {
-        for key in ["Speed", "TurnRate"] {
+        for key in [
+            "SpeedPerTick",
+            "MinSpeedPerTick",
+            "TurnSpeed",
+            "SteeringGain",
+        ] {
             if let Some(f) = section.fields.get(key) {
                 reader.report(f, format!("{key} does not apply to Mode=Teleport"));
             }
         }
     }
-    let speed_raw = reader.optional::<Fixed>("Speed").map(|v| v.0);
-    let speed_scale = LOCOMOTOR_SPEED_SCALE;
-    let speed = speed_raw.map(|value| value / speed_scale);
+    let speed_per_tick = reader.optional::<Fixed>("SpeedPerTick").map(|v| v.0);
+    let min_speed_per_tick = reader
+        .optional::<Fixed>("MinSpeedPerTick")
+        .map_or(0, |v| v.0);
+    let thrust = reader.optional::<Fixed>("Thrust").map_or(0, |v| v.0);
+    let accel_fraction = reader.optional::<Fixed>("AccelFraction").map_or(0, |v| v.0);
+    let brake_fraction = reader.optional::<Fixed>("BrakeFraction").map_or(0, |v| v.0);
     let flight_time = reader.optional::<u32>("FlightTime").unwrap_or(0);
     let arc_time_scale = reader
         .optional::<Fixed>("ArcTimeScale")
@@ -126,23 +154,15 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             .map_or(defaults.reentry_alignment, |x| x.0),
     };
     let ground_contact = reader.optional::<GroundContactPolicy>("GroundContact");
-    let (ground_turn_raw, vector_turn) =
-        if mode == Some(LocomotorMode::Ballistic) || mode == Some(LocomotorMode::Flight) {
-            (
-                MAX_GROUND_TURN_RAW,
-                reader.optional::<Fixed>("TurnRate").map_or(0, |v| v.0),
-            )
-        } else {
-            (
-                reader
-                    .optional::<Fixed>("TurnRate")
-                    .map_or(MAX_GROUND_TURN_RAW, |v| v.0),
-                0,
-            )
-        };
-    let ground_turn = ((i128::from(ground_turn_raw.clamp(0, MAX_GROUND_TURN_RAW))
-        * GROUND_TURN_SCALE)
-        >> 32) as u16;
+    let turn_speed_key = section.fields.contains_key("TurnSpeed");
+    let steering_key = section.fields.contains_key("SteeringGain");
+    let turn_speed_raw = reader.optional::<Fixed>("TurnSpeed").map(|v| v.0);
+    let steering_gain = reader.optional::<Fixed>("SteeringGain").map_or(0, |v| v.0);
+    let turn_speed = if vector_mode {
+        turn_speed_raw.unwrap_or(0)
+    } else {
+        turn_speed_raw.unwrap_or(MAX_TURN_SPEED)
+    };
     let angle = reader
         .optional::<Fixed>("MoveWhileTurningAngle")
         .map_or(0, |v| v.0);
@@ -162,10 +182,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         reader.report(field, "NavClearance must be between 1 and 255");
     }
-    if section.fields.contains_key("NavClearance") && mode != Some(LocomotorMode::Ground) {
+    if section.fields.contains_key("NavClearance")
+        && !matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport))
+    {
         reader.report(
             &section.fields["NavClearance"],
-            "NavClearance requires a ground locomotor",
+            "NavClearance requires Ground or Teleport",
         );
     }
     let speed_by_land = reader
@@ -191,7 +213,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             if mode == Some(LocomotorMode::Ground)
                 && factor > 0
                 && !slope_speed_resolves(
-                    speed.unwrap_or(1_i64 << 32),
+                    speed_per_tick.unwrap_or(ONE),
                     &speed_by_land,
                     surfaces,
                     factor,
@@ -204,10 +226,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             }
         }
     }
-    let min_speed_raw = reader.optional::<Fixed>("MinSpeed").map_or(0, |v| v.0);
-    let min_speed = min_speed_raw / LOCOMOTOR_SPEED_SCALE;
-    let acceleration = reader.optional::<Fixed>("Acceleration").map_or(0, |v| v.0);
-    let deceleration = reader.optional::<Fixed>("Deceleration").map_or(0, |v| v.0);
     let slowdown_distance = reader
         .optional::<Fixed>("SlowdownDistance")
         .map_or(0, |v| v.0);
@@ -244,14 +262,27 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         reader.report(field, "duplicate BlockedByTags tag".to_owned());
     }
-    let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
-    let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     let mut invalid = Vec::new();
-    let angular = reader.optional::<bool>("AngularTurns");
-    if angular.is_some() && !vector_mode
-        || angular == Some(true) && !(65536..=1_i64 << 31).contains(&vector_turn)
+    if !matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport))
+        && section.fields.contains_key("Surfaces")
     {
-        invalid.push("AngularTurns requires vector motion and a TurnRate of 1/65536 to 1/2 revolution per tick");
+        invalid.push("Surfaces requires a ground or teleport locomotor");
+    }
+    if turn_speed_key && steering_key {
+        invalid.push("TurnSpeed and SteeringGain are mutually exclusive");
+    }
+    if steering_key && !vector_mode {
+        invalid.push("SteeringGain requires Mode=Ballistic or Flight");
+    }
+    if turn_speed_key {
+        if vector_mode && !(MIN_VECTOR_TURN_STEP..=MAX_TURN_SPEED).contains(&turn_speed) {
+            invalid.push("vector TurnSpeed must be between 1/65536 and 1/2 revolution per tick");
+        } else if !(0..=MAX_TURN_SPEED).contains(&turn_speed) {
+            invalid.push("TurnSpeed must be between 0 and 1/2 revolution per tick");
+        }
+    }
+    if !(0..=ONE).contains(&steering_gain) {
+        invalid.push("SteeringGain must be between 0 and 1");
     }
     let tracking = if [
         "ReachTolerance",
@@ -307,18 +338,22 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         invalid.push("TerrainStep requires BlockedByTerrain=yes");
     }
 
-    if deceleration < 0 || slowdown_distance < 0 {
-        invalid.push("ground motion magnitudes must be nonnegative");
+    if !(0..=ONE).contains(&accel_fraction) || !(0..=ONE).contains(&brake_fraction) {
+        invalid.push("AccelFraction and BrakeFraction must be between 0 and 1");
+    }
+    if slowdown_distance < 0 {
+        invalid.push("SlowdownDistance must be nonnegative");
     }
     if !(1..=(1_i64 << 31)).contains(&corner_arc_radius) {
         invalid.push("CornerArcRadius must be greater than 0 and at most 0.5 cells");
     }
     if !ground_mode
         && [
+            "AccelFraction",
+            "BrakeFraction",
             "CornerArc",
             "CornerArcRadius",
             "CornerArcCut",
-            "Deceleration",
             "SlowdownDistance",
             "BrakeFloor",
         ]
@@ -342,11 +377,17 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("ground locomotor requires Ground or Water surface");
     }
-    if vector_mode && section.fields.contains_key("SpeedByLand") {
-        invalid.push("SpeedByLand requires a ground locomotor");
+    if mode != Some(LocomotorMode::Ground) && section.fields.contains_key("SpeedByLand") {
+        invalid.push("SpeedByLand requires Mode=Ground");
     }
-    if speed_raw.is_some_and(|v| !(1..=MAX_AUTHORED_SPEED).contains(&v) || v / speed_scale == 0) {
-        invalid.push("Speed must be greater than 0, at most 100, and resolve to a positive speed");
+    if speed_per_tick.is_some_and(|v| !(1..=MAX_SPEED_PER_TICK).contains(&v)) {
+        invalid.push("SpeedPerTick must be greater than 0 and at most 1.5625 cells/tick");
+    }
+    if !(0..=MAX_SPEED_PER_TICK).contains(&min_speed_per_tick) {
+        invalid.push("MinSpeedPerTick must be between 0 and 1.5625 cells/tick");
+    }
+    if min_speed_per_tick > speed_per_tick.unwrap_or(ONE) {
+        invalid.push("MinSpeedPerTick must not exceed SpeedPerTick");
     }
     if !(0..=(180_i64 << 32)).contains(&angle) {
         invalid.push("MoveWhileTurningAngle must be between 0 and 180 degrees");
@@ -361,22 +402,17 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("ground turning fields require a ground locomotor");
     }
-    if !(0..=MAX_GROUND_TURN_RAW).contains(&ground_turn_raw) {
-        invalid.push("ground TurnRate must be between 0 and 128");
+    if thrust < 0 {
+        invalid.push("Thrust must be nonnegative");
     }
-    if !(0..=MAX_AUTHORED_SPEED).contains(&min_speed_raw) {
-        invalid.push("MinSpeed must be between 0 and 100");
-    }
-    if acceleration < 0
-        || !(0..=(1_i64 << 32)).contains(&drag)
+    if !(0..=ONE).contains(&drag)
         || gravity.is_some_and(|v| v < 0)
         || max_fall_speed < 0
-        || !(0..=(1_i64 << 32)).contains(&vector_turn)
         || preferred_height.is_some_and(|v| v < 0)
         || lift_rate.is_some_and(|v| v < 0)
         || homing_altitude.is_some_and(|v| v < 0)
     {
-        invalid.push("vector motion magnitudes must be nonnegative and Drag/TurnRate at most 1");
+        invalid.push("vector motion magnitudes must be nonnegative and Drag at most 1");
     }
     let corner_arc = if let Some(value) = cut {
         if corner_arc != CornerArc::CellArc || !(1..1_i64 << 32).contains(&value.0) {
@@ -393,9 +429,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         && (initial_aim != Some(InitialAim::Ballistic) || flight_time == 0)
     {
         invalid.push("positive FlightTime requires InitialAim=Ballistic");
-    }
-    if min_speed_raw > speed_raw.unwrap_or(LOCOMOTOR_SPEED_SCALE << 32) {
-        invalid.push("MinSpeed must not exceed Speed");
     }
     if lifetime.is_some_and(|n| !(1..=65535).contains(&n)) {
         invalid.push("Lifetime must be between 1 and 65535; omit it for no timeout on Flight");
@@ -451,7 +484,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "Lifetime",
             "GroundContact",
             "LandingRadius",
-            "MinSpeed",
+            "MinSpeedPerTick",
+            "Thrust",
             "Drag",
             "Gravity",
             "MaxFallSpeed",
@@ -470,9 +504,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         .any(|key| section.fields.contains_key(*key))
     {
         invalid.push("vector motion fields require Mode=Ballistic or Flight");
-    }
-    if !ground_mode && !vector_mode && section.fields.contains_key("Acceleration") {
-        invalid.push("Acceleration requires a ground or vector locomotor");
     }
     for message in invalid {
         reader.errors.push(error(
@@ -497,16 +528,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         circling_radius,
         blocked_by_tags,
         blocked_by_terrain,
-        min_speed,
-        acceleration,
+        min_speed_per_tick,
+        thrust,
         drag,
         gravity: gravity.unwrap_or(0),
         max_fall_speed,
-        turn_rate: if angular == Some(true) {
-            VectorTurn::Angle((vector_turn >> 16) as u16)
-        } else {
-            VectorTurn::Gain(vector_turn)
-        },
+        steering_gain,
         tracking,
         preferred_height: preferred_height.unwrap_or(0),
         lift_rate: lift_rate.unwrap_or(0),
@@ -531,7 +558,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         flight,
         ground_contact: ground_contact.unwrap_or(
             if mode == Some(LocomotorMode::Flight)
-                && min_speed == 0
+                && min_speed_per_tick == 0
                 && lift_rate.unwrap_or(0) > 0
                 && preferred_height.unwrap_or(0) > 0
             {
@@ -551,7 +578,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         if !profile.valid_contact(mode)
             && let Some(field) = section.fields.get("GroundContact")
         {
-            reader.report(field, "LandWhenIdle requires Flight with positive PreferredHeight and LiftRate and zero MinSpeed and CirclingRadius");
+            reader.report(field, "LandWhenIdle requires Flight with positive PreferredHeight and LiftRate and zero MinSpeedPerTick and CirclingRadius");
         }
         if !profile.valid_ballistic_aim(mode)
             && let Some(field) = section.fields.get("InitialAim")
@@ -559,29 +586,29 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             reader.report(field, "InitialAim=Ballistic requires FlightTime <= Lifetime, or Mode=Ballistic with positive Gravity and Lifetime >= 2");
         }
     }
+    let response = response::compile(reader, mode, vector_motion.as_ref());
     LocomotorDef {
         mode,
+        response,
         corner_arc,
         corner_arc_radius,
-        acceleration: if ground_mode { acceleration } else { 0 },
-        deceleration,
+        accel_fraction: if ground_mode { accel_fraction } else { 0 },
+        brake_fraction: if ground_mode { brake_fraction } else { 0 },
         slowdown_distance,
         brake_floor,
-        speed: speed.or_else(|| {
-            matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport))
-                .then_some(1_i64 << 32)
+        speed_per_tick: speed_per_tick.or_else(|| {
+            matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport)).then_some(ONE)
         }),
         surfaces,
         nav_clearance: nav_clearance.clamp(1, 255) as u8,
         speed_by_land,
         uphill_speed_factor,
         downhill_speed_factor,
-        turn_rate: ground_turn,
+        turn_speed,
         move_while_turning_angle: ((i128::from(angle.clamp(0, 180_i64 << 32)) * 65536
             + (180_i128 << 32))
             / (360_i128 << 32)) as u16,
         corner_speed_factor,
-
         vector_motion,
     }
 }

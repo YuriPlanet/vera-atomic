@@ -44,7 +44,7 @@ fn gpu_twenty_thousand_cold_slope_support_cpu() {
     let index = TerrainIndex::with_art(&terrain, &art).unwrap();
     let compiled = engine_schema::compile_ini(
         "rules.ini",
-        "[Locomotor:Move]\nMode=Ground\nSpeed=1\n[Entity:Unit]\nLocomotor=Move\n",
+        "[Locomotor:Move]\nMode=Ground\nSpeedPerTick=0.015625\n[Entity:Unit]\nLocomotor=Move\n",
     )
     .unwrap();
     let config = VisualConfig::compile(

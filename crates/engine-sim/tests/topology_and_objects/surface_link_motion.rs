@@ -44,7 +44,7 @@ fn grid_finishing_preserves_the_diagonal_entry_required_by_a_surface_link() {
     let ini = "[Pathfinding]\nPathSmoothing=Octile\n\
 [SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n\
 [SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=SE\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=16\nCornerArc=CellArc\n\
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.25\nCornerArc=CellArc\n\
 [Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("finish-to-directed-link.ini", ini).unwrap();
     let scene = InitialScene {
@@ -84,7 +84,7 @@ fn grid_finishing_preserves_the_diagonal_entry_required_by_a_surface_link() {
 #[test]
 fn deck_speed_uses_its_own_height_instead_of_ground_slope() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=32\nUphillSpeedFactor=0.5\n\
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.5\nUphillSpeedFactor=0.5\n\
 [Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("surface-slope.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
@@ -144,7 +144,7 @@ fn deck_speed_uses_its_own_height_instead_of_ground_slope() {
 #[test]
 fn long_directed_link_reports_snapshot_discontinuity_without_changing_hash() {
     let ini = "[SurfaceLink:Tunnel]\nFrom=1,0,0\nTo=5,0,0\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Drive\n";
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("surface-link.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
@@ -196,8 +196,8 @@ fn long_directed_link_reports_snapshot_discontinuity_without_changing_hash() {
 fn temporary_locomotor_override_uses_deck_terrain_over_water() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=2,0\nHeight=2\nLandType=Clear\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Base]\nMode=Ground\nSpeed=16\nSurfaces=Ground\n\
-[Locomotor:Temporary]\nMode=Ground\nSpeed=16\nSurfaces=Ground\n\
+[Locomotor:Base]\nMode=Ground\nSpeedPerTick=0.25\nSurfaces=Ground\n\
+[Locomotor:Temporary]\nMode=Ground\nSpeedPerTick=0.25\nSurfaces=Ground\n\
 [Status:Temporary]\nOverrideLocomotor=Temporary\n\
 [Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_ApplyStatus(Self,Temporary)\n\
 [Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Temporary)\n\
@@ -356,7 +356,7 @@ fn warp_any_direction_link_can_be_crossed() {
 #[test]
 fn ini_directed_tunnel_accepts_entry_heading_and_rejects_reverse() {
     let ini = "[SurfaceLink:Tunnel]\nFrom=1,0,0\nTo=5,0,0\nEntryDirections=E\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Drive\n";
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("directed-tunnel.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
@@ -405,7 +405,7 @@ fn ini_directed_tunnel_accepts_entry_heading_and_rejects_reverse() {
 fn direct_arrival_heading_controls_next_surface_link() {
     for (direction, allowed) in [("E", true), ("W", false)] {
         let ini = format!(
-            "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,0,0\nTo=2,0,7\nEntryDirections={direction}\n[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Drive\n"
+            "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,0,0\nTo=2,0,7\nEntryDirections={direction}\n[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Drive\n"
         );
         let compiled = compile_ini("direct-heading.ini", &ini).unwrap();
         let template = compiled.symbols.template("Mover").unwrap();
@@ -467,7 +467,7 @@ fn direct_arrival_heading_controls_next_surface_link() {
 
 #[test]
 fn direct_diagonal_final_crossing_sets_heading_to_last_actual_edge() {
-    let ini = "[Pathfinding]\nPathSmoothing=DirectRay\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=E\n[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Drive\n";
+    let ini = "[Pathfinding]\nPathSmoothing=DirectRay\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=E\n[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("corner-heading.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
@@ -527,7 +527,7 @@ fn teleport_does_not_reuse_heading_from_before_discontinuous_relocation() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=4,0\nTo=4,0\nHeight=1\nLandType=Clear\n\
 [SurfaceLink:Up]\nFrom=4,0,0\nTo=4,0,7\nEntryDirections=E\n\
 [Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Locomotor:Warp]\nMode=Teleport\n\
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n[Locomotor:Warp]\nMode=Teleport\n\
 [Status:Warp]\nOverrideLocomotor=Warp\n\
 [Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueGT(Counter(Self,Switch),0)\nEffect=Eff_ApplyStatus(Self,Warp)\n\
 [Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Warp)\n\
@@ -610,7 +610,7 @@ fn teleport_does_not_reuse_heading_from_before_discontinuous_relocation() {
 fn timed_crossing_reserves_exit_hides_and_obeys_new_order() {
     let ini = "[SurfaceLink:Out]\nFrom=1,0,0\nTo=5,0,0\nEntryDirections=E\nTransitTicks=5\n\
 [SurfaceLink:Back]\nFrom=5,0,0\nTo=1,0,0\nTransitTicks=4\n\
-[Locomotor:Drive]\nMode=Ground\nSpeed=64\n[Entity:Mover]\nLocomotor=Drive\n[Entity:Stopper]\n";
+[Locomotor:Drive]\nMode=Ground\nSpeedPerTick=1\n[Entity:Mover]\nLocomotor=Drive\n[Entity:Stopper]\n";
     let compiled = compile_ini("passage.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(

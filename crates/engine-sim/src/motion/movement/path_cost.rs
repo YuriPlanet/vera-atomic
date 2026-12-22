@@ -19,7 +19,7 @@ fn scale_cost(cost: u64, step: u32) -> u64 {
 }
 
 fn can_advance(locomotor: &engine_schema::LocomotorDef, factor: i64) -> bool {
-    (i128::from(locomotor.speed.unwrap_or(0)) * i128::from(factor)) >> 32 > 0
+    (i128::from(locomotor.speed_per_tick.unwrap_or(0)) * i128::from(factor)) >> 32 > 0
 }
 
 fn spend(remaining: &mut usize, checks: &mut usize) -> Result<(), SearchFailure> {

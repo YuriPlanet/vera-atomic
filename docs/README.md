@@ -12,6 +12,8 @@
 
 - [M10-2 经济与载员](reference/m10-2-acceptance.md)列出地图覆盖、原版依据、独立预设入口、回归和待验边界。
 
+- [M10-3 运动器计划](reference/m10-3-plan.md)按批区分实施与验收。[A、B 批核对](reference/skirmish-pack-yr-parity.md#m10-3-ab)包含遭遇战悬浮、传送与飞行轨迹，以及桥面强攻、断桥和分层伤害。
+
 - [M10-1 架构与实战](reference/m10-1-acceptance.md)列出七项职责、乘员对照、悬浮与发射时序、离屏验证及待手测边界。
 
 [动态 VXL 与阴影](reference/m8-acceptance.md#m8-vxl-gpu)记录同一份 F9 输入的逐帧校验、GPU 与 CPU 像素对照、移动段耗时及复测限制。

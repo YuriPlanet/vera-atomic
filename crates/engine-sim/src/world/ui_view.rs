@@ -234,6 +234,7 @@ impl Sim {
             caster_house: Some(house),
             target: None,
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };
@@ -411,6 +412,7 @@ impl Sim {
             caster_house: Some(observer),
             target: None,
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };

@@ -28,6 +28,7 @@ fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
     sim.step(&[spawn(&s, PLAYER, "ROBO", 30, 30)]).unwrap();
     let robot = unit(&sim, &s, "ROBO");
     let start = sim.position(robot);
+    let ground = sim.spatial_pose(robot).unwrap().z;
     let plant = build(&mut sim, &s, base, "GAPOWR", 15, 10);
     let control = order(&mut sim, &s, base, "BuildGAROBO", "GAROBO");
     go(&mut sim, robot, 36, 30);
@@ -35,6 +36,8 @@ fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
     place(&mut sim, &s, control, 11, 15);
     go(&mut sim, robot, 36, 30);
     assert_ne!(sim.position(robot), start);
+    let raised = sim.spatial_pose(robot).unwrap().z;
+    assert!(raised > ground);
     request(&mut sim, &s, plant, "SellBuilding");
     assert_eq!(
         sim.counter(
@@ -45,11 +48,16 @@ fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
     );
     tick(&mut sim, 4);
     let powerless = sim.position(robot);
+    let falling = sim.spatial_pose(robot).unwrap().z;
+    assert!(falling < raised && falling > ground);
     go(&mut sim, robot, 40, 30);
     assert_eq!(sim.position(robot), powerless);
+    tick(&mut sim, 10);
+    assert_eq!(sim.spatial_pose(robot).unwrap().z, ground);
     build(&mut sim, &s, base, "GAPOWR", 15, 10);
     go(&mut sim, robot, 41, 30);
     assert_ne!(sim.position(robot), powerless);
+    assert!(sim.spatial_pose(robot).unwrap().z > ground);
     request(&mut sim, &s, control, "SellBuilding");
     tick(&mut sim, 4);
     let stranded = sim.position(robot);

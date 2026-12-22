@@ -34,6 +34,13 @@ pub enum AreaLayer {
     Air,
     Subterranean,
 }
+/// Chooses either the authored surface number or the concrete hit surface.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AreaSurfaceSource {
+    #[default]
+    Fixed,
+    Contact,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SearchAreaDef {
     /// Radius in Q32.32 cells.
@@ -43,6 +50,7 @@ pub struct SearchAreaDef {
     pub max_targets: u16,
     pub layer: Option<AreaLayer>,
     pub surface_id: Option<u16>,
+    pub surface_source: AreaSurfaceSource,
     /// Include occupied cells of multi-cell entities in area matching.
     pub sample_footprints: bool,
     pub index_tag: Option<TagId>,
@@ -58,6 +66,7 @@ impl Default for SearchAreaDef {
             max_targets: 1,
             layer: None,
             surface_id: None,
+            surface_source: AreaSurfaceSource::Fixed,
             sample_footprints: false,
             index_tag: None,
             target_filter: None,

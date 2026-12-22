@@ -78,6 +78,7 @@ impl Sim {
                 id,
                 event.target,
                 event.target_cell,
+                event.target_surface,
                 budget,
             )
         } else {
@@ -111,6 +112,10 @@ impl Sim {
             ),
             target: selection.entity,
             target_cell: Some(selection.cell),
+            target_surface: match selection.public {
+                AbilityTarget::Surface(target) => Some(target),
+                _ => None,
+            },
             depth: 0,
             sequence_parent: None,
         };

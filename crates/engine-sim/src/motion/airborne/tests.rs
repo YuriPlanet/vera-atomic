@@ -4,8 +4,8 @@
 use super::*;
 
 const RULES: &str = "\
-[Locomotor:Walk]\nMode=Ground\nSpeed=32\n\
-[Locomotor:Throw]\nMode=Ballistic\nSpeed=100\nGravity=1\nLifetime=30\n\
+[Locomotor:Walk]\nMode=Ground\nSpeedPerTick=0.5\n\
+[Locomotor:Throw]\nMode=Ballistic\nSpeedPerTick=1.5625\nGravity=1\nLifetime=30\n\
 [Counter:Land]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Counter:Blocked]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Source]\n\
@@ -94,6 +94,7 @@ fn kick(sim: &mut Sim, source: EntityId, unit: EntityId) {
             caster_house: Some(HouseId(0)),
             target: None,
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         },
@@ -114,6 +115,7 @@ fn trigger(sim: &mut Sim, source: EntityId, unit: EntityId, bucket: Bucket) {
             caster_house: Some(HouseId(0)),
             target: None,
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         },
@@ -201,6 +203,49 @@ fn impulse_uses_stored_pose_and_discards_exhausted_motion() {
     let moved = sim.spatial_pose(unit).unwrap();
     assert_eq!(moved.position.x, SimFixed::from_int(11));
     assert_eq!(moved.z, SimFixed::from_int(4));
+}
+
+#[test]
+fn exhausted_landing_sweep_defers_without_an_obstruction_event() {
+    let ini = terrain_collision_rules()
+        .replace("1,0,2,0,Throw", "2,0,2,0,Throw")
+        .replace(
+            "Gravity=1\nLifetime=30",
+            "Gravity=1\nLifetime=30\nLandingRadius=0",
+        );
+    let (mut sim, source, unit, _, blocked) = setup(&ini, true);
+    let slot = sim.registry.get(unit).unwrap();
+    kick(&mut sim, source, unit);
+    let mut deferred = false;
+    for _ in 0..7 {
+        let body = *sim.entities.vector_bodies.get(slot.slot).unwrap();
+        if body.motion.velocity.z <= 0 && !body.blocked {
+            let before_pose = sim.spatial_pose(unit).unwrap();
+            let before_body = body;
+            let (mut derived, mut fused, mut exhausted) = (0, false, false);
+            sim.advance_vector_bodies::<false>(
+                MotionPhase::Body,
+                &mut derived,
+                &mut fused,
+                &mut 0,
+                &mut exhausted,
+            );
+            assert!(exhausted);
+            assert_eq!(sim.spatial_pose(unit), Some(before_pose));
+            assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(0));
+            let after = *sim.entities.vector_bodies.get(slot.slot).unwrap();
+            assert!(!after.blocked);
+            assert_eq!(after.age, before_body.age);
+            for _ in 0..20 {
+                sim.step(&[]).unwrap();
+            }
+            assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(1));
+            deferred = true;
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert!(deferred, "descent must expose a budgeted sweep frame");
 }
 
 fn terrain_collision_rules() -> impl std::ops::Deref<Target = str> {
@@ -332,8 +377,8 @@ fn unreachable_landing_remains_airborne_and_emits_once() {
 fn landing_checks_surface_permission_and_zero_land_speed() {
     let amphibious = RULES
         .replace(
-            "Mode=Ground\nSpeed=32",
-            "Mode=Ground\nSpeed=32\nSurfaces=Ground|Water",
+            "Mode=Ground\nSpeedPerTick=0.5",
+            "Mode=Ground\nSpeedPerTick=0.5\nSurfaces=Ground|Water",
         )
         .replace("1,0,2,0,Throw", "2,0,2,0,Throw");
     for (ini, should_land) in [

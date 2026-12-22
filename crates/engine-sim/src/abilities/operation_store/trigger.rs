@@ -57,6 +57,14 @@ impl TriggerContext {
                         h.u32(cell.x as u32);
                         h.u32(cell.y as u32);
                     }
+                    ForceTarget::Surface(target) => {
+                        h.u8(3);
+                        h.u32(u32::from(target.node.surface.0));
+                        h.u32(target.node.cell.x as u32);
+                        h.u32(target.node.cell.y as u32);
+                        h.u64(target.position.x.to_bits() as u64);
+                        h.u64(target.position.y.to_bits() as u64);
+                    }
                 }
                 if let Some(owner) = weapon.target_owner {
                     h.u8(1);

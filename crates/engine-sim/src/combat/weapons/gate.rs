@@ -115,10 +115,15 @@ impl ForceTarget {
             caster_house: house,
             target: match self {
                 ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => Some(target),
-                ForceTarget::Cell(_) => None,
+                ForceTarget::Cell(_) | ForceTarget::Surface(_) => None,
             },
             target_cell: match self {
                 ForceTarget::Cell(cell) => Some(cell),
+                ForceTarget::Surface(target) => Some(target.node.cell),
+                _ => None,
+            },
+            target_surface: match self {
+                ForceTarget::Surface(target) => Some(target),
                 _ => None,
             },
             depth: 0,

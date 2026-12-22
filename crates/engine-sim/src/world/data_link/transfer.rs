@@ -175,6 +175,7 @@ impl Sim {
                 caster_house: Some(item.house),
                 target: Some(candidate),
                 target_cell: None,
+                target_surface: None,
                 depth: 0,
                 sequence_parent: None,
             };

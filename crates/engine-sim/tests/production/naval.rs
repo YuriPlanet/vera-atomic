@@ -23,7 +23,7 @@ Initial=0
 [Tag:Online]
 [Locomotor:Boat]
 Mode=Ground
-Speed=32
+SpeedPerTick=0.5
 Surfaces=Water
 [Entity:Dock]
 Blueprint=yes

@@ -42,7 +42,7 @@ mod tests {
             let compiled = engine_schema::compile_ini(
             "arc-chain.ini",
             "[Pathfinding]\nCornerMode=Loose\nCloseEnoughRadius=0\n\
-             [Locomotor:Drive]\nMode=Ground\nSpeed=32\nTurnRate=128\n\
+             [Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.5\nTurnSpeed=0.5\n\
              CornerArc=CellArc\nCornerArcRadius=0.38\nMoveWhileTurningAngle=0\n\
              [Entity:Vehicle]\nLocomotor=Drive\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=7,7\nHeight=3\nLandType=Clear\n",
         )
@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn blocked_next_curve_retries_without_leaking_its_lease() {
         let ini = "[Pathfinding]\nCornerMode=Loose\nCloseEnoughRadius=0\n\
-                   [Locomotor:Drive]\nMode=Ground\nSpeed=32\nTurnRate=128\n\
+                   [Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.5\nTurnSpeed=0.5\n\
                    CornerArc=CellArc\nCornerArcRadius=0.38\nMoveWhileTurningAngle=0\n\
                    [Entity:Vehicle]\nLocomotor=Drive\n[Entity:Wall]\n";
         let compiled = engine_schema::compile_ini("arc-blocked.ini", ini).unwrap();

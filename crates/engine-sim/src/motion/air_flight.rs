@@ -175,8 +175,8 @@ impl Sim {
             .expect("validated flight");
         let (x, y, z) = def.launch_velocity;
         let mut velocity = Vector3 { x, y, z };
-        if def.min_speed > 0 && velocity.x == 0 && velocity.y == 0 {
-            velocity.x = def.min_speed;
+        if def.min_speed_per_tick > 0 && velocity.x == 0 && velocity.y == 0 {
+            velocity.x = def.min_speed_per_tick;
         }
         let facing = vector_motion::direction(Vector3::default(), velocity);
         let motion = VectorKinematics {

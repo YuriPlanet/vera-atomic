@@ -406,7 +406,7 @@ impl Sim {
                     };
                     let pose = self.spatial_pose_slot(entity)?;
                     let floor = self
-                        .support_height_below(pose, &mut 256, None)
+                        .support_height_below(pose, &mut 256)
                         .ok()?
                         .or_else(|| self.terrain_z(pose.position))?;
                     (i128::from(pose.z.to_bits()) - i128::from(floor.to_bits())).max(0)
@@ -435,7 +435,9 @@ impl Sim {
                     // Entity-only operations (e.g. HP) still require a live actor.
                     let location = |actor| {
                         if actor == ActorSelector::Target && event.target.is_none() {
-                            return event.target_cell.map(crate::Position::at_cell_center);
+                            return event.target_surface.map(|target| target.position).or_else(
+                                || event.target_cell.map(crate::Position::at_cell_center),
+                            );
                         }
                         let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
                             return None;

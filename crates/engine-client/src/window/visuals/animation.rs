@@ -400,6 +400,7 @@ impl Animation {
                     (i64::from(x) << 32) + (1_i64 << 31),
                     (i64::from(y) << 32) + (1_i64 << 31),
                 ]),
+                engine_render_proto::AimTarget::Surface { x, y, .. } => Some([x, y]),
             };
             if let Some(point) = point {
                 self.aims.insert(intent.source, point);

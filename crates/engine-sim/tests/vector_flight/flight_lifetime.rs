@@ -11,7 +11,7 @@ fn run(profile: &str, frames: usize) -> Vec<i64> {
     let ini = format!(
         "\
 [Counter:Timeouts]\nScope=Global\nMin=0\nMax=100\nInitial=0\n\
-[Locomotor:Air]\nMode=Flight\nSpeed=32\nPreferredHeight=2\n{profile}\n\
+[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=2\n{profile}\n\
 [Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_AddCounter(Global,Timeouts,1)\n\
 [Event:Landed]\nEvent=OnLanded\nEffect=Eff_AddCounter(Global,Timeouts,10)\n\
 [Entity:Plane]\nLocomotor=Air\nEvents=Timeout,Landed\n"
@@ -68,7 +68,7 @@ fn controlled_flight_timeout_fires_once_at_fifteen_frames() {
 
 #[test]
 fn controlled_flight_timeout_continues_when_map_boundary_holds_motion() {
-    let values = run("LiftRate=0.5\nMinSpeed=16\nLifetime=15", 18);
+    let values = run("LiftRate=0.5\nMinSpeedPerTick=0.25\nLifetime=15", 18);
     assert!(values[..14].iter().all(|&value| value == 0), "{values:?}");
     assert_eq!(&values[14..], &[1, 1, 1, 1]);
 }

@@ -22,6 +22,7 @@ mod overlay;
 mod radar;
 mod rally;
 mod selection;
+mod surface_pick;
 pub(super) mod tactical;
 pub use feedback::{ControlFeedback, CursorKind};
 pub use groups::ControlGroups;
@@ -54,6 +55,27 @@ impl TargetMode {
         } else {
             Self::ForceAttack
         }
+    }
+
+    /// Force-fire command for a visible entity or an explicit layered surface point.
+    pub fn force_attack_command(
+        self,
+        house: HouseId,
+        mut entities: Vec<EntityId>,
+        target: AbilityTarget,
+    ) -> Option<Command> {
+        debug_assert_eq!(self, Self::ForceAttack);
+        if let AbilityTarget::Entity(aim) = target {
+            entities.retain(|&id| id != aim);
+        }
+        if entities.is_empty() {
+            return None;
+        }
+        Some(Command::ForceAttack {
+            house,
+            entities,
+            target,
+        })
     }
 
     pub fn hint(self) -> &'static str {
@@ -281,29 +303,6 @@ impl super::App {
             .host
             .input_frame(&self.frame, LOCAL_HOUSE)
             .map(|input| input.selection_summary(&self.selected, None))
-    }
-
-    pub(crate) fn pick_entity(&self, camera: &Camera) -> Option<EntityId> {
-        self.pick_at(camera, &self.display_frame, &self.display_sprites)
-    }
-
-    pub(crate) fn pick_at(
-        &self,
-        camera: &Camera,
-        frame: &engine_render_proto::RenderFramePacket,
-        sprites: &crate::sprite::SpriteScene,
-    ) -> Option<EntityId> {
-        select_visible_excluding(
-            camera,
-            &self.terrain_index,
-            &frame.entities,
-            sprites,
-            self.visuals.hidden_entities(),
-            self.cursor,
-            self.cursor,
-        )
-        .first()
-        .and_then(|handle| EntityId::from_wire(handle.0))
     }
 
     fn issue_gather_order(&mut self, camera: &Camera, picked: Option<EntityId>) -> bool {
@@ -738,19 +737,27 @@ impl super::App {
                 self.selected_capability(crate::session::input::InputCapability::Armed)
             }
         };
-        let entity = (mode == TargetMode::ForceAttack)
-            .then(|| self.pick_entity(camera))
-            .flatten();
-        let cell = if mode == TargetMode::ForceAttack && entity.is_some() {
-            None
+        let command = if mode == TargetMode::ForceAttack {
+            let target = (mode == TargetMode::ForceAttack)
+                .then(|| self.pick_force_attack_target(camera))
+                .flatten();
+            let Some(target) = target else {
+                self.order_rejected = true;
+                return false;
+            };
+            mode.force_attack_command(LOCAL_HOUSE, entities, target)
         } else {
-            match mode {
-                TargetMode::ForceAttack => self.terrain_index.pick_cell(camera, self.cursor),
-                _ => self.terrain_index.pick_walkable(camera, self.cursor),
+            let cell = match mode {
+                TargetMode::Guard | TargetMode::AttackMove => {
+                    self.terrain_index.pick_walkable(camera, self.cursor)
+                }
+                TargetMode::Rally => self.terrain_index.pick_cell(camera, self.cursor),
+                TargetMode::ForceAttack => None,
             }
-            .map(|(x, y)| CellCoord { x, y })
+            .map(|(x, y)| CellCoord { x, y });
+            mode.command(LOCAL_HOUSE, entities, cell, None, append)
         };
-        let Some(command) = mode.command(LOCAL_HOUSE, entities, cell, entity, append) else {
+        let Some(command) = command else {
             self.order_rejected = true;
             return false;
         };

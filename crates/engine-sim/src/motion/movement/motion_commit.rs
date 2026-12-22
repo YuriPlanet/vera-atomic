@@ -604,6 +604,7 @@ impl Sim {
                     caster_house: Some(self.entities.owners[i]),
                     target: None,
                     target_cell: anchor.cell(),
+                    target_surface: None,
                     depth: 0,
                     sequence_parent: None,
                 });

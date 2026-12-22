@@ -28,6 +28,7 @@ impl Sim {
         // Resolve every surface write against the same pre-state. Disable wins,
         // and Reject wins over Destroy when policies disagree in the same bucket.
         let mut reserved = Vec::new();
+        let mut surface_changes = Vec::new();
         let mut changes: Vec<_> = writes
             .iter()
             .filter(|write| matches!(write.op, Write::SurfaceSpan(..)))
@@ -46,6 +47,7 @@ impl Sim {
                 unreachable!("surface-only writes");
             };
             if enabled != self.surface_passability.span_enabled(id) {
+                surface_changes.push((id, enabled));
                 let span = self.surface_passability.section(id);
                 let width = (i64::from(span.last.x) - i64::from(span.first.x) + 1) as usize;
                 let height = (i64::from(span.last.y) - i64::from(span.first.y) + 1) as usize;
@@ -238,7 +240,12 @@ impl Sim {
             let ops: Vec<_> = topology.iter().map(|(op, _)| *op).collect();
             let origin = topology.iter().map(|(_, rule)| *rule).min().unwrap();
             let prepared = self
-                .prepare_topology_bounded_with_claims(&ops, &mut budget.topology_remaining, &held)
+                .prepare_topology_bounded_with_claims(
+                    &ops,
+                    &mut budget.topology_remaining,
+                    &held,
+                    &surface_changes,
+                )
                 .map_err(|error| {
                     (
                         origin,

@@ -12,11 +12,11 @@ fn library(expr: &str) -> String {
         "[Preset:Scale]\nHostKinds=Locomotor\nArguments=Amount\nType.Amount=Fixed\nPositional=Amount\nRequired=Amount\nBindings=G\n[PresetBinding:G]\nSelect=Self\nField=Gravity\nValue=Calc({expr})\n"
     )
 }
-const HOST: &str = "[Locomotor:L]\nMode=Ballistic\nSpeed=20\n@Preset=Scale(1)\n";
+const HOST: &str = "[Locomotor:L]\nMode=Ballistic\nSpeedPerTick=0.3125\n@Preset=Scale(1)\n";
 #[test]
 fn checked_math_survives_pack_and_avoids_decimal_roundtrip() {
     let lib = library("Div(Mul(8,${Amount}),Mul(65535,65535))");
-    let input = HOST.replace("Speed=20", "Speed=20\nLifetime=65535");
+    let input = HOST.replace("SpeedPerTick=0.3125", "SpeedPerTick=0.3125\nLifetime=65535");
     let compiled = compile_ini("x", &format!("{lib}{input}")).unwrap();
     let pack = compile_preset_library(&[IniLayer {
         name: "calc",
@@ -47,6 +47,11 @@ fn checked_math_survives_pack_and_avoids_decimal_roundtrip() {
     for (expr, raw) in [
         ("Div(1,3)", 1431655765),
         ("Clamp(Max(Min(Sub(1,50%),1),Neg(2)),0,1)", 1 << 31),
+        ("Trunc(Div(1536,100))", 15 << 32),
+        (
+            "Div(Trunc(Clamp(Div(Mul(Clamp(6,0,100),256),100),0,255)),256)",
+            15 << 24,
+        ),
     ] {
         let rules = compile_ini("x", &format!("{}{HOST}", library(expr)))
             .unwrap()
@@ -64,6 +69,8 @@ fn invalid_calculations_are_diagnostics() {
         "Mul(2147483647,2147483647)",
         "Clamp(1,2,0)",
         "Add(1)",
+        "Trunc()",
+        "Trunc(1,2)",
         "Rand(2)",
         "${Section}",
         "Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(Neg(1))))))))))))))))",

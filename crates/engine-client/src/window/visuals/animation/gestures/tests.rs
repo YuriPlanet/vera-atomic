@@ -29,7 +29,7 @@ CheerTicksByRate=2,2,2,3,4,5
 fn session() -> SessionHost {
     let compiled = compile_ini(
         "signals.ini",
-        "[UiSlot:Salute]\n[Locomotor:Walk]\nMode=Ground\nSpeed=8\n[Entity:Actor]\nLocomotor=Walk\n",
+        "[UiSlot:Salute]\n[Locomotor:Walk]\nMode=Ground\nSpeedPerTick=0.125\n[Entity:Actor]\nLocomotor=Walk\n",
     )
     .unwrap();
     let template = compiled.symbols.template("Actor").unwrap();

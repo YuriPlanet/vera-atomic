@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 #[test]
 fn curved_motion_samples_the_current_ramp_every_frame() {
-    let rules = compile_ini("curve.ini", "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=8\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
+    let rules = compile_ini("curve.ini", "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeedPerTick=0.125\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
     let map = StaticMap::from_cells(
         (0..8)
             .flat_map(|y| {
@@ -73,7 +73,7 @@ fn curved_motion_samples_the_current_ramp_every_frame() {
 
 #[test]
 fn cell_arc_samples_the_current_ramp_every_frame() {
-    let rules = compile_ini("cell-curve.ini", "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=8\nTurnRate=16\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
+    let rules = compile_ini("cell-curve.ini", "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeedPerTick=0.125\nTurnSpeed=0.0625\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n").unwrap().rules;
     let map = StaticMap::from_cells(
         (0..6)
             .flat_map(|y| {

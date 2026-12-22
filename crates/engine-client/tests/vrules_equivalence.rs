@@ -328,8 +328,8 @@ fn plaintext_library_preset_pack_and_runtime_pack_match_every_frame() {
             engine_schema::CornerArc::Cut(3_006_477_107)
         );
         assert_eq!(drive.corner_arc_radius, 1 << 30);
-        assert_eq!(drive.acceleration, 1 << 30);
-        assert_eq!(drive.deceleration, 1 << 29);
+        assert_eq!(drive.accel_fraction, 1 << 30);
+        assert_eq!(drive.brake_fraction, 1 << 29);
         assert_eq!(drive.slowdown_distance, 3 << 30);
     }
 

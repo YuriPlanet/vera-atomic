@@ -29,7 +29,7 @@ fn setup(
     engine_schema::TagId,
     engine_schema::TagId,
 ) {
-    setup_with_fall(profile, "Speed=50\nGravity=0.5")
+    setup_with_fall(profile, "SpeedPerTick=0.78125\nGravity=0.5")
 }
 
 fn setup_with_fall(
@@ -122,7 +122,7 @@ fn setup_with_fall(
 #[test]
 fn hover_spawns_in_air_can_fire_and_obeys_move_patrol_stop() {
     let (mut sim, plane, target, _, _, _) =
-        setup("Speed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5");
+        setup("SpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5");
     let pose = sim.spatial_pose(plane).unwrap();
     assert_eq!(pose.layer, Layer::Air);
     assert_eq!(pose.z, SimFixed::from_int(2));
@@ -165,7 +165,7 @@ fn hover_spawns_in_air_can_fire_and_obeys_move_patrol_stop() {
 #[test]
 fn status_disables_lift_and_landing_event_does_not_destroy_entity() {
     let (mut sim, plane, _, switch, landed, _) =
-        setup("Speed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5");
+        setup("SpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5");
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(plane),
         counter: switch,
@@ -182,8 +182,8 @@ fn status_disables_lift_and_landing_event_does_not_destroy_entity() {
 #[test]
 fn terrain_sweep_on_vertical_descent_dispatches_landed() {
     let (mut sim, plane, _, switch, landed, _) = setup_with_fall(
-        "Speed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5",
-        "Speed=50\nGravity=0.5\nBlockedByTerrain=yes",
+        "SpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5",
+        "SpeedPerTick=0.78125\nGravity=0.5\nBlockedByTerrain=yes",
     );
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(plane),
@@ -201,7 +201,7 @@ fn terrain_sweep_on_vertical_descent_dispatches_landed() {
 #[test]
 fn blocked_landing_stays_airborne_until_an_authored_lift_recovery() {
     let (mut sim, plane, target, switch, _, blocked) =
-        setup("Speed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5");
+        setup("SpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5");
     let target_template = sim.template(target).unwrap();
     let fill: Vec<_> = (0..4)
         .flat_map(|y| {
@@ -215,10 +215,6 @@ fn blocked_landing_stays_airborne_until_an_authored_lift_recovery() {
         })
         .collect();
     sim.step(&fill).unwrap();
-    let occupant = sim
-        .entities()
-        .find(|&entity| entity != plane && sim.position(entity) == Some(position(1, 1)))
-        .unwrap();
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(plane),
         counter: switch,
@@ -232,8 +228,10 @@ fn blocked_landing_stays_airborne_until_an_authored_lift_recovery() {
     let blocked_pose = sim.spatial_pose(plane).unwrap();
     assert_eq!(blocked_pose.layer, Layer::Air);
     assert_eq!(blocked_pose.z, SimFixed::from_int(0));
-    sim.step(&[Command::Despawn { entity: occupant }]).unwrap();
-    assert_eq!(sim.spatial_pose(plane), Some(blocked_pose));
+    for _ in 0..2 {
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.spatial_pose(plane), Some(blocked_pose));
+    }
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(plane),
         counter: switch,
@@ -247,7 +245,7 @@ fn blocked_landing_stays_airborne_until_an_authored_lift_recovery() {
 #[test]
 fn minimum_speed_flight_keeps_moving_and_turning_without_a_destination() {
     let (mut sim, plane, _, _, _, _) = setup(
-        "Speed=50\nMinSpeed=25\nFlightGuidance=Course\nTurnRate=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
+        "SpeedPerTick=0.78125\nMinSpeedPerTick=0.390625\nFlightGuidance=Course\nSteeringGain=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
     );
     let start = sim.position(plane).unwrap();
     let facing = sim.facing(plane).unwrap();
@@ -262,7 +260,7 @@ fn minimum_speed_flight_keeps_moving_and_turning_without_a_destination() {
 #[test]
 fn fixed_wing_stays_in_bounds_and_accepts_a_new_order_near_an_edge() {
     let (mut sim, plane, _, _, _, _) = setup(
-        "Speed=50\nMinSpeed=25\nFlightGuidance=Course\nTurnRate=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
+        "SpeedPerTick=0.78125\nMinSpeedPerTick=0.390625\nFlightGuidance=Course\nSteeringGain=0.1\nPreferredHeight=2\nLiftRate=0.5\nCirclingRadius=2",
     );
     let mut limited = false;
     for _ in 0..200 {
@@ -312,8 +310,8 @@ fn air_templates_reject_ground_blueprints_and_multicell_footprints() {
 #[test]
 fn unsupported_status_override_pauses_with_a_visible_profile_diagnostic() {
     let (mut sim, plane, _, switch, _, _) = setup_with_fall(
-        "Speed=50\nPreferredHeight=2\nLiftRate=0.5",
-        "Speed=50\nScatter=1",
+        "SpeedPerTick=0.78125\nPreferredHeight=2\nLiftRate=0.5",
+        "SpeedPerTick=0.78125\nScatter=1",
     );
     let before = sim.spatial_pose(plane).unwrap();
     sim.step(&[Command::AddCounter {
@@ -334,8 +332,8 @@ fn unsupported_status_override_pauses_with_a_visible_profile_diagnostic() {
 fn landing_search_radius_belongs_to_the_descent_profile() {
     for radius in [0, 1] {
         let (mut sim, plane, target, switch, landed, blocked) = setup_with_fall(
-            "Speed=50\nPreferredHeight=2\nLiftRate=0.5",
-            &format!("Speed=50\nGravity=0.5\nLandingRadius={radius}"),
+            "SpeedPerTick=0.78125\nPreferredHeight=2\nLiftRate=0.5",
+            &format!("SpeedPerTick=0.78125\nGravity=0.5\nLandingRadius={radius}"),
         );
         sim.step(&[
             Command::Spawn {

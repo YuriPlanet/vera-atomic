@@ -12,7 +12,7 @@ use std::{io, sync::Arc};
 const RULES: &str = "\
 [Locomotor:T]
 Mode=Ground
-Speed=100
+SpeedPerTick=1.5625
 [Entity:Tank]
 Locomotor=T
 [Entity:Wall]

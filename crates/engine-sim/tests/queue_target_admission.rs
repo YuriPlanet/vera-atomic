@@ -251,7 +251,7 @@ fn queued_search_uses_the_same_birth_checks_for_manual_and_automatic_hosts() {
         for exit in ["", "\nExitOffsets=Offset(1,0)"] {
             for controller in ["", "\nLocomotor=Air"] {
                 let ini = format!(
-                    "[Locomotor:Air]\nMode=Flight\nSpeed=16\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Parent]\nAbilities=Make{controller}\n[Entity:Child]\n[SearchArea:Area]\nRadius=4\n[QueueManager:Q]{exit}\n[Ability:Make]\nTriggerMode={mode}\nSearchArea=Area\nQueueManager=Q\nCastSteps=Pick\nProduceEntity=Child\n[CastStep:Pick]\nInput=Cell\n"
+                    "[Locomotor:Air]\nMode=Flight\nSpeedPerTick=0.25\nPreferredHeight=2\nLiftRate=0.5\n[Entity:Parent]\nAbilities=Make{controller}\n[Entity:Child]\n[SearchArea:Area]\nRadius=4\n[QueueManager:Q]{exit}\n[Ability:Make]\nTriggerMode={mode}\nSearchArea=Area\nQueueManager=Q\nCastSteps=Pick\nProduceEntity=Child\n[CastStep:Pick]\nInput=Cell\n"
                 );
                 let c = compile_ini("queue-host.ini", &ini).unwrap();
                 Sim::try_new_on_map(

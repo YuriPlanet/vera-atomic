@@ -164,6 +164,28 @@ impl Sim {
         )
     }
 
+    pub(crate) fn launch_projectile_at_surface(
+        &mut self,
+        source: SlotHandle,
+        target: SurfaceTarget,
+        template: TemplateId,
+        firepower: i64,
+        owner: HouseId,
+        burst_index: u16,
+    ) -> Result<SlotHandle, StepError> {
+        let target_pose = self
+            .surface_target_pose(target)
+            .ok_or(StepError::InvalidProjectileTarget)?;
+        self.launch_projectile_to(
+            source,
+            (None, target_pose),
+            template,
+            firepower,
+            owner,
+            burst_index,
+        )
+    }
+
     fn launch_projectile_to(
         &mut self,
         source: SlotHandle,
@@ -275,12 +297,12 @@ impl Sim {
             x: SimFixed::from_bits(math::offset(target_position.x.to_bits(), scatter_x)),
             y: SimFixed::from_bits(math::offset(target_position.y.to_bits(), scatter_y)),
         };
-        let aim_z = self.projectile_aim_z(target_pose, aim);
+        let (aim_z, aim_surface) = self.projectile_aim(target_pose, aim);
         let guidance = PointGuidance {
             aim,
             aim_z,
             target,
-            target_was_air: target_pose.layer == Layer::Air,
+            aim_surface,
             scatter_x,
             scatter_y,
         };
@@ -419,12 +441,25 @@ impl Sim {
         ))
     }
 
-    fn projectile_aim_z(&self, target: SpatialPose, aim: Position) -> SimFixed {
-        if target.position.cell_floor() == aim.cell_floor() {
-            target.z
-        } else {
-            self.terrain_z(aim).unwrap_or(target.z)
+    fn projectile_aim(&self, target: SpatialPose, aim: Position) -> (SimFixed, Option<u16>) {
+        if target.layer != Layer::Ground {
+            return (target.z, None);
         }
+        if target.position.cell_floor() == aim.cell_floor() {
+            return (target.z, Some(target.surface_id));
+        }
+        let point = SurfaceTarget {
+            node: engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(target.surface_id),
+                cell: aim.cell_floor(),
+            },
+            position: aim,
+        };
+        if let Some(pose) = self.surface_target_pose(point) {
+            return (pose.z, Some(target.surface_id));
+        }
+        self.terrain_z(aim)
+            .map_or((target.z, None), |z| (z, Some(0)))
     }
 }
 
@@ -436,3 +471,8 @@ mod impact_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod b3_tests;
+#[cfg(test)]
+mod b4_tests;

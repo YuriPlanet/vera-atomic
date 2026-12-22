@@ -12,7 +12,7 @@ use std::{error::Error, io, path::Path, sync::Arc, time::Instant};
 // the detour around all 25 columns, or chain scatter can move the successor
 // before the reclaim command. Keep uncommanded units on their original slots.
 const RULES: &str = "[Pathfinding]\nIdleAllyCost=100\n\
-                     [Locomotor:Walk]\nMode=Ground\nSpeed=50\n\
+                     [Locomotor:Walk]\nMode=Ground\nSpeedPerTick=0.78125\n\
                      [Entity:Unit]\nLocomotor=Walk\nSubCellSlots=5\n";
 const SLOTS: usize = 5;
 const GROUPS_PER_HOUSE: usize = PER_HOUSE / SLOTS;

@@ -90,6 +90,7 @@ impl Sim {
             caster_house: Some(house),
             target: None,
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         })
@@ -115,6 +116,7 @@ impl Sim {
         self.registry.insert(entity).expect("capacity checked");
         self.change_product_count(house, template, 1);
         self.mount_template_statuses(entity, template);
+        self.refresh_suspension(entity);
 
         let def = &self.rules.templates()[template.0 as usize];
         let has_weapon = self.template_has_weapon(template);

@@ -66,7 +66,7 @@ fn map() -> Arc<StaticMap> {
 fn rules() -> engine_schema::Rules {
     compile_ini(
         "move.ini",
-        "[Locomotor:T]\nMode=Ground\nSpeed=32\n[Entity:Tank]\nLocomotor=T\n",
+        "[Locomotor:T]\nMode=Ground\nSpeedPerTick=0.5\n[Entity:Tank]\nLocomotor=T\n",
     )
     .unwrap()
     .rules
@@ -108,7 +108,7 @@ fn runtime_accepts_compiler_default_speed() {
     )
     .unwrap()
     .rules;
-    assert_eq!(default.locomotors[0].speed, Some(1i64 << 32));
+    assert_eq!(default.locomotors[0].speed_per_tick, Some(1i64 << 32));
     assert!(Sim::try_new_on_map(default, setup, map()).is_ok());
 }
 

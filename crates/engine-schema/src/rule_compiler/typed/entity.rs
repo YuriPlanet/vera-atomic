@@ -112,6 +112,8 @@ pub struct EntityDef {
     pub route_cycle: Option<RouteCycleDef>,
     /// Vertical extent above the entity origin, Q32.32 cells.
     pub collision_height: i64,
+    /// Receive contact searches on enabled linked spans at the same cell.
+    pub linked_contact: bool,
     /// Hidden while this authored tag is present; detection uses the indexed tag.
     pub visibility_hidden_tag: Option<TagId>,
     pub visibility_detector_tag: Option<TagId>,
@@ -153,6 +155,9 @@ pub struct EntityDef {
 }
 
 impl EntityDef {
+    /// Wire flags in the reserved high bits above the bounded Q32.32 height.
+    pub(crate) const LINKED_CONTACT: i64 = 1 << 62;
+
     pub fn slot_cost(&self, size: u16) -> usize {
         if self.count_members {
             1
@@ -178,9 +183,9 @@ impl EntityDef {
             .as_ref()
             .and_then(|cycle| cycle.dock.as_ref())
             .is_some_and(|dock| dock.reverse.is_some())
-            && (controller.mode != Some(LocomotorMode::Ground) || controller.turn_rate == 0)
+            && (controller.mode != Some(LocomotorMode::Ground) || controller.turn_speed == 0)
         {
-            return Some("RouteCycle.ReverseApproach requires Ground with positive TurnRate");
+            return Some("RouteCycle.ReverseApproach requires Ground with positive TurnSpeed");
         }
         if controller.corner_arc != CornerArc::None
             && (self.occupancy != CellOccupancy::Exclusive

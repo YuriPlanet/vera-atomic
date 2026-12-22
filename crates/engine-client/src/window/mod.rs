@@ -33,6 +33,7 @@ mod sidebar;
 mod visuals;
 use crate::app as support;
 use controls::{ControlFeedback, ControlGroups, Hotkeys, TargetMode};
+#[cfg(test)]
 use engine_map::CellCoord;
 use engine_render_proto::{Handle, RenderFramePacket};
 use engine_schema::CastInput;
@@ -296,10 +297,7 @@ impl App {
 
     fn pick_active_target(&mut self, camera: &Camera, target: WaitingTarget) {
         let picked = match target.input {
-            CastInput::Cell => self
-                .terrain_index
-                .pick_cell(camera, self.cursor)
-                .map(|(x, y)| AbilityTarget::Cell(CellCoord { x, y })),
+            CastInput::Cell => self.pick_surface(camera).map(AbilityTarget::Surface),
             CastInput::Entity => select_visible_excluding(
                 camera,
                 &self.terrain_index,

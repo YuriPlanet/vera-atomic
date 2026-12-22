@@ -36,7 +36,7 @@ impl Sim {
                         point.scatter_y,
                     )),
                 };
-                point.aim_z = self.projectile_aim_z(target, point.aim);
+                (point.aim_z, point.aim_surface) = self.projectile_aim(target, point.aim);
             } else if locomotor.vector_motion.as_ref().is_some_and(|v| {
                 matches!(
                     v.tracking,
@@ -167,7 +167,7 @@ impl Sim {
         else {
             return;
         };
-        if !point.target_was_air && update.body.age <= u32::from(delay) {
+        if point.aim_surface.is_some() && update.body.age <= u32::from(delay) {
             return;
         }
         let Some(old) = previous.point_guidance() else {
@@ -183,6 +183,7 @@ impl Sim {
             && vector_motion::passes_within(start, end, before, now, pass_radius);
         if near || passed {
             update.reached = true;
+            update.hit_contact = None;
             if !near {
                 update.hit = Some((update.pose, None, update.pose.position.cell_floor()));
             }
@@ -194,13 +195,33 @@ impl Sim {
         let entity = update.entity;
         let mut body = update.body;
         let context = body.launcher;
-        let event = |bucket, target, target_cell| Event {
+        // Physical contacts win. A normal arrival can have no sweep hit
+        // (terrain clearance or proximity). Snapshot its guided support
+        // now, never from the victim's later location or an air burst.
+        let hit_contact = update.hit_contact.or_else(|| {
+            if update.hit.is_some() || !update.reached || update.deferred {
+                return None;
+            }
+            let point = body.point_guidance()?;
+            let node = engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(point.aim_surface?),
+                cell: point.aim.cell_floor(),
+            };
+            let contact = SurfaceTarget {
+                node,
+                position: point.aim,
+            };
+            self.surface_target_pose(contact)?;
+            Some(contact)
+        });
+        let event = |bucket, target, target_cell, target_surface| Event {
             bucket: Some(bucket),
             subject: SlotTarget::Entity(entity),
             source: context.map(|launch| launch.source),
             caster_house: context.map(|launch| launch.caster_house),
             target,
             target_cell,
+            target_surface,
             depth: 0,
             sequence_parent: None,
         };
@@ -253,6 +274,7 @@ impl Sim {
                     point
                         .filter(|point| point.target.is_none())
                         .map(|point| point.aim.cell_floor()),
+                    None,
                 ),
             );
         }
@@ -260,7 +282,7 @@ impl Sim {
             self.queue_vector_event(
                 body.phase,
                 self.frame,
-                event(Bucket::ReachTarget, None, None),
+                event(Bucket::ReachTarget, None, None, hit_contact),
             );
         } else if expired {
             self.queue_vector_event(
@@ -272,6 +294,7 @@ impl Sim {
                     point
                         .filter(|point| point.target.is_none())
                         .map(|point| point.aim.cell_floor()),
+                    None,
                 ),
             );
         }
@@ -297,8 +320,14 @@ impl Sim {
                 point.target.filter(|&target| {
                     self.spatial_pose_slot(target).is_some_and(|pose| {
                         pose.position.cell_floor() == point.aim.cell_floor()
-                            && (!(point.target_was_air || pose.layer == Layer::Air)
-                                || pose.z == point.aim_z)
+                            && match point.aim_surface {
+                                Some(id) => {
+                                    pose.layer == Layer::Ground
+                                        && pose.surface_id == id
+                                        && (id == 0 || event.target_surface.is_some())
+                                }
+                                None => pose.layer == Layer::Air && pose.z == point.aim_z,
+                            }
                     })
                 })
             })

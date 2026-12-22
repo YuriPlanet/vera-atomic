@@ -35,7 +35,7 @@ Counters=Load
 Vitality.MaxHP=80
 [Locomotor:Drive]
 Mode=Ground
-Speed=4
+SpeedPerTick=0.0625
 [QueueManager:Production]
 Capacity=1
 ExitOffsets=Offset(1,0)

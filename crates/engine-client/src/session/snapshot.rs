@@ -172,17 +172,28 @@ impl SessionHost {
             {
                 let target = match target {
                     engine_sim::RenderAimTarget::Entity(id) => {
-                        AimTarget::Entity(Handle(id.to_wire()))
+                        Some(AimTarget::Entity(Handle(id.to_wire())))
                     }
-                    engine_sim::RenderAimTarget::Cell(cell) => AimTarget::Cell {
+                    engine_sim::RenderAimTarget::Cell(cell) => Some(AimTarget::Cell {
                         x: cell.x,
                         y: cell.y,
-                    },
+                    }),
+                    engine_sim::RenderAimTarget::Surface(target) => self
+                        .sim
+                        .surface_target_pose(target)
+                        .map(|pose| AimTarget::Surface {
+                            x: target.position.x.to_bits(),
+                            y: target.position.y.to_bits(),
+                            z: pose.z.to_bits(),
+                            surface_id: target.node.surface.0,
+                        }),
                 };
-                aim_intents.push(AimIntent {
-                    source: handle,
-                    target,
-                });
+                if let Some(target) = target {
+                    aim_intents.push(AimIntent {
+                        source: handle,
+                        target,
+                    });
+                }
             }
             entities.push(Entity {
                 handle,

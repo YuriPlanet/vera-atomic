@@ -14,7 +14,7 @@ impl Sim {
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
         let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
         let combat_move = self.combat_move_enabled(shooter);
-        if rate == 0 && !combat_move {
+        if self.recovering(shooter) || rate == 0 && !combat_move {
             spend(budget)?;
             if TRACE {
                 self.trace_weapon(
@@ -83,6 +83,7 @@ impl Sim {
                 caster_house: self.owner_slot(shooter),
                 target: None,
                 target_cell: None,
+                target_surface: None,
                 depth: 0,
                 sequence_parent: None,
             };

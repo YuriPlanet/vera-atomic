@@ -13,7 +13,7 @@ fn cell(x: i32) -> CellCoord {
 fn setup(extra: &str, wall: bool) -> (Sim, PathTask) {
     let ini = format!(
         "[Pathfinding]\nBlockedNeighborPenalty=0\n{extra}\n\
-         [Locomotor:Drive]\nMode=Ground\nSpeed=32\n\
+         [Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.5\n\
          [Entity:Tank]\nLocomotor=Drive\n[Entity:Wall]\n"
     );
     let compiled = compile_ini("urgency-budget.ini", &ini).unwrap();
@@ -102,7 +102,7 @@ fn setup(extra: &str, wall: bool) -> (Sim, PathTask) {
 fn crowded_gate(start_x: i32) -> (Sim, PathTask) {
     let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\nMovingAllyCost=0\n\
          JammedAllyCost=3\nRouteAroundAllyCost=999\n\
-         [Locomotor:Drive]\nMode=Ground\nSpeed=32\n[Entity:Tank]\nLocomotor=Drive\n";
+         [Locomotor:Drive]\nMode=Ground\nSpeedPerTick=0.5\n[Entity:Tank]\nLocomotor=Drive\n";
     let compiled = compile_ini("budget-gate.ini", ini).unwrap();
     let tank = compiled.symbols.template("Tank").unwrap();
     let terrain = TerrainCell {

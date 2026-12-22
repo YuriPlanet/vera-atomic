@@ -130,6 +130,7 @@ impl Sim {
                                 caster_house: write.event.caster_house,
                                 target: write.event.target,
                                 target_cell: write.event.target_cell,
+                                target_surface: None,
                                 depth: write.event.depth + 1,
                                 sequence_parent: write.event.sequence_parent,
                             });

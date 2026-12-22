@@ -53,15 +53,21 @@ pub(super) fn compile(
     let float = if KEYS[..4].iter().any(|key| fields.contains_key(*key)) {
         let height =
             super::effects::bounded(fields, source, section, "FloatHeight", 0u16, 1..=1024)?;
-        let amplitude =
-            super::effects::bounded(fields, source, section, "FloatAmplitude", 0u16, 0..=height)?;
+        let amplitude = super::effects::bounded(
+            fields,
+            source,
+            section,
+            "FloatAmplitude",
+            0u16,
+            0..=if height == 0 { 1024 } else { height },
+        )?;
         let period = number(fields, source, section, "FloatPeriod", 0u16)?;
-        if height == 0 || (period > 0) != (amplitude > 0) || period == 1 {
+        if (height == 0 && amplitude == 0) || (period > 0) != (amplitude > 0) || period == 1 {
             return Err(error(
                 source,
                 section,
                 line,
-                "FloatHeight required, use FloatAmplitude with FloatPeriod >= 2",
+                "use FloatHeight or FloatAmplitude with FloatPeriod >= 2",
             ));
         }
         let condition = fields

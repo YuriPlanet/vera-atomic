@@ -67,6 +67,7 @@ impl Sim {
                 }
             }
             crate::weapons::ForceTarget::Cell(cell) => cell,
+            crate::weapons::ForceTarget::Surface(target) => target.node.cell,
         };
         let allowance = (*remaining).min(COMBAT_WORK_PER_ENTITY);
         let mut budget = allowance;
@@ -101,7 +102,11 @@ impl Sim {
                 let destination = self.chase_cell(
                     entity,
                     target_cell,
-                    matches!(target, crate::weapons::ForceTarget::Cell(_)),
+                    matches!(
+                        target,
+                        crate::weapons::ForceTarget::Cell(_)
+                            | crate::weapons::ForceTarget::Surface(_)
+                    ),
                 );
                 if let Some(cell) = destination {
                     self.set_temporary_destination(entity, Some(cell));
@@ -134,6 +139,9 @@ impl Sim {
             }
             crate::weapons::ForceTarget::Cell(cell) => {
                 self.force_attack_cell_valid(entity, cell, budget, require_range)
+            }
+            crate::weapons::ForceTarget::Surface(target) => {
+                self.force_attack_surface_valid(entity, target, budget, require_range)
             }
         }
     }

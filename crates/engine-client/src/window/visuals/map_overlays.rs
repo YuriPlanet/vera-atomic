@@ -17,16 +17,48 @@ pub(super) struct Cached {
     visible: bool,
 }
 
+#[derive(Default)]
+pub(super) struct Cache {
+    items: Vec<Cached>,
+    // Index only the depth-writing bodies for the requested surface.
+    spans: std::collections::HashMap<u16, Vec<usize>>,
+}
+
+impl super::SceneVisuals {
+    pub(in crate::window) fn deck_depth(
+        &self,
+        node: engine_map::SurfaceNode,
+        point: [f32; 2],
+        terrain: &TerrainIndex,
+        fallback: f32,
+    ) -> Option<f32> {
+        let Some(cache) = &self.map_overlay_cache else {
+            return Some(fallback);
+        };
+        let Some(indices) = cache.spans.get(&node.surface.0) else {
+            return Some(fallback);
+        };
+        indices
+            .iter()
+            .filter_map(|&i| {
+                let item = &cache.items[i];
+                item.visible.then_some(())?;
+                item.body.static_pixel(point, terrain.depth_mode())
+            })
+            .max_by(f32::total_cmp)
+    }
+}
+
 pub(super) fn build(
     records: &[OverlayRecord],
     assets: Option<&mut (VisualConfig, VisualAssets)>,
     terrain: &TerrainIndex,
     host: Option<&crate::session::SessionHost>,
-) -> Result<Vec<Cached>, VisualError> {
+) -> Result<Cache, VisualError> {
     let Some((config, assets)) = assets else {
-        return Ok(Vec::new());
+        return Ok(Cache::default());
     };
-    let mut sprites = Vec::new();
+    let mut cache = Cache::default();
     for record in records {
         if record.tiberium || record.entity_selected.is_some() {
             continue;
@@ -66,24 +98,34 @@ pub(super) fn build(
         let node = host
             .and_then(|h| h.map().additional_surface_cells_at(cell).next())
             .map(|c| c.node);
-        sprites.push(Cached {
+        if let Some(node) = node
+            && body.frame.writes_depth()
+            && !body.frame.depth_only
+        {
+            cache
+                .spans
+                .entry(node.surface.0)
+                .or_default()
+                .push(cache.items.len());
+        }
+        cache.items.push(Cached {
             body,
             shadow,
             node,
             visible: true,
         });
     }
-    Ok(sprites)
+    Ok(cache)
 }
 
 pub(super) fn append(
-    cached: Option<&mut [Cached]>,
+    cached: Option<&mut Cache>,
     fog: Option<&engine_render_proto::fog::FogView>,
     scene: &mut SpriteScene,
     host: Option<&crate::session::SessionHost>,
 ) {
     use engine_render_proto::fog::FogCell;
-    for item in cached.into_iter().flatten() {
+    for item in cached.into_iter().flat_map(|cache| &mut cache.items) {
         let [x, y, _] = item.body.position;
         let state = fog.map_or(FogCell::Visible, |f| {
             f.get(x.floor() as i32, y.floor() as i32)

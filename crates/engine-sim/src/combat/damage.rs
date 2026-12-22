@@ -176,6 +176,7 @@ impl Sim {
             caster_house: source.and_then(|h| self.owner_slot(h)),
             target: Some(target),
             target_cell: None,
+            target_surface: None,
             depth,
             sequence_parent,
         })
@@ -340,6 +341,7 @@ impl Sim {
                 caster_house: hit.caster_house,
                 target: Some(hit.target),
                 target_cell: None,
+                target_surface: None,
                 depth: hit.depth,
                 sequence_parent: hit.sequence_parent,
             },

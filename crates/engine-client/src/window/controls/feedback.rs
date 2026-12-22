@@ -191,7 +191,7 @@ impl super::super::App {
             };
             let valid_target = match mode {
                 TargetMode::ForceAttack => {
-                    picked.is_some() || self.terrain_index.pick_cell(camera, self.cursor).is_some()
+                    picked.is_some() || self.pick_force_attack_target(camera).is_some()
                 }
                 _ => self
                     .terrain_index

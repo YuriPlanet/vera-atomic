@@ -12,6 +12,8 @@ mod area_rebound_tests;
 mod area_reuse_tests;
 #[cfg(test)]
 mod area_sphere_tests;
+#[cfg(test)]
+mod area_surface_tests;
 pub(crate) mod damage;
 pub(crate) mod projectile;
 pub(crate) mod projectile_math;

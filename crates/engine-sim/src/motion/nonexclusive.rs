@@ -278,6 +278,7 @@ impl Sim {
                 target: Some(other),
                 caster_house: self.owner_slot(other),
                 target_cell: Some(cell),
+                target_surface: None,
                 depth: parent.map_or(0, |event| event.depth.saturating_add(1)),
                 sequence_parent: parent.and_then(|event| event.sequence_parent),
             })

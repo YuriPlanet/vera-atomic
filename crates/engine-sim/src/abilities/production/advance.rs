@@ -137,6 +137,7 @@ impl Sim {
                 caster_house: Some(notice.payer),
                 target: Some(notice.child),
                 target_cell: None,
+                target_surface: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -159,6 +160,7 @@ impl Sim {
             caster_house: Some(notice.payer),
             target: Some(notice.child),
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };

@@ -72,7 +72,7 @@
 | `Layer`、`Shadow`、`When.*` | [建筑主体、地基与状态槽](06-visuals-audio-ui.md#建筑主体地基与状态槽) |
 | `AtomicMap`、`TileSet`、`Tile`、`Biome`、`Fill`、`Paint`、`Appearance` | [地块、色板与区域外观](02-entities-and-world.md#mixed-tiles) |
 | `Lighting`、`Illumination`、`TerrainShadow` | [地图光照与对象阴影](06-visuals-audio-ui.md#地图光照与对象阴影) |
-| `Locomotor`、`Speed`、`TurnRate` | [速度和转向](03-movement-and-map.md#速度和转向) |
+| `Locomotor`、`SpeedPerTick`、`TurnSpeed` | [速度和转向](03-movement-and-map.md#速度和转向) |
 | `Minimap`、`OnlineFrame`、`TransitionTicks` | [雷达开合](interface.md#雷达开合) |
 | `MusicPlaylist`、`Tracks` | [播放列表](audio.md#播放列表) |
 | `PassageRules`、`Prospective` | [通行规则](03-movement-and-map.md#通行规则) |

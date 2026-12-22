@@ -27,13 +27,13 @@ fn defaults_and_authored_values_round_trip() {
     assert_eq!(
         (
             l.corner_arc,
-            l.acceleration,
-            l.deceleration,
+            l.accel_fraction,
+            l.brake_fraction,
             l.slowdown_distance
         ),
         (CornerArc::None, 0, 0, 0)
     );
-    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=CellArc\nCornerArcRadius=0.25\nAcceleration=0.25\nDeceleration=0.5\nSlowdownDistance=2\n";
+    let ini = "[Pathfinding]\nHeuristic=Octile\nPathSmoothing=DirectRay\nGroupFormation=PreserveOffset\nTurnCost=4294967295\nGatherRaySteps=65535\nCloseEnoughRadius=65535\n[Locomotor:G]\nMode=Ground\nCornerArc=CellArc\nCornerArcRadius=0.25\nAccelFraction=0.25\nBrakeFraction=0.5\nSlowdownDistance=2\n";
     let compiled = compile_ini("authored", ini).unwrap();
     let p = &compiled.rules.pathfinding;
     assert_eq!(
@@ -53,8 +53,8 @@ fn defaults_and_authored_values_round_trip() {
     assert_eq!(
         (
             l.corner_arc,
-            l.acceleration,
-            l.deceleration,
+            l.accel_fraction,
+            l.brake_fraction,
             l.slowdown_distance
         ),
         (CornerArc::CellArc, 1 << 30, 1 << 31, 2 << 32)
@@ -97,8 +97,8 @@ fn bad_values_modes_and_subcell_slots_are_rejected() {
         "CornerArcRadius=-0.25",
         "CornerArcRadius=0.500000001",
         "CornerArcRadius=0.0000000001",
-        "Acceleration=-1",
-        "Deceleration=-1",
+        "AccelFraction=-1",
+        "BrakeFraction=-1",
         "SlowdownDistance=-1",
         "CornerArc=CellArc\nSubCellSlots=3",
         "CornerArc=CellArc\nSubCellSlots=5",
@@ -112,7 +112,7 @@ fn bad_values_modes_and_subcell_slots_are_rejected() {
         for field in [
             "CornerArc=CellArc",
             "CornerArcRadius=0.5",
-            "Deceleration=1",
+            "BrakeFraction=1",
             "SlowdownDistance=1",
         ] {
             assert!(
@@ -121,16 +121,16 @@ fn bad_values_modes_and_subcell_slots_are_rejected() {
             );
         }
     }
-    let vector = compile_ini("vector", "[Locomotor:F]\nMode=Flight\nAcceleration=0.5\n").unwrap();
+    let vector = compile_ini("vector", "[Locomotor:F]\nMode=Flight\nThrust=0.5\n").unwrap();
     assert_eq!(
         vector.rules.locomotors[0]
             .vector_motion
             .as_ref()
             .unwrap()
-            .acceleration,
+            .thrust,
         1 << 31
     );
-    assert_eq!(vector.rules.locomotors[0].acceleration, 0);
+    assert_eq!(vector.rules.locomotors[0].accel_fraction, 0);
 }
 
 #[test]
@@ -157,8 +157,8 @@ fn each_new_field_participates_in_simulation_fingerprint() {
     for field in [
         "CornerArc=CellArc",
         "CornerArc=CellArc\nCornerArcRadius=0.25",
-        "Acceleration=0.25",
-        "Deceleration=0.25",
+        "AccelFraction=0.25",
+        "BrakeFraction=0.25",
         "SlowdownDistance=0.25",
     ] {
         let ini = format!("[Locomotor:G]\nMode=Ground\n{field}\n");
@@ -173,7 +173,7 @@ fn each_new_field_participates_in_simulation_fingerprint() {
 #[test]
 fn motion_and_ability_policies_are_typed_in_both_rule_paths() {
     let src = "[Locomotor:G]\nMode=Ground\nBrakeFloor=0.125\n\
- [Locomotor:F]\nMode=Flight\nSpeed=32\nFlightGuidance=Course\nApproachTolerance=0.2\nApproachAlignment=0.9\nReentryDistance=1.5\nReentryAlignment=0.8\nLandingRadius=0\n\
+ [Locomotor:F]\nMode=Flight\nSpeedPerTick=0.5\nFlightGuidance=Course\nApproachTolerance=0.2\nApproachAlignment=0.9\nReentryDistance=1.5\nReentryAlignment=0.8\nLandingRadius=0\n\
  [QueueManager:Q]\nExitOffsets=Offset(1,0)\n[Entity:X]\n[Ability:A]\nQueueManager=Q\nProduceEntity=X\nProductPlacement=Target\nChargeModifier=RechargeSpeed\n";
     let c = compile_ini("policy", src).unwrap();
     let bytes = export_runtime_rules(&c, StripMode::All).unwrap();

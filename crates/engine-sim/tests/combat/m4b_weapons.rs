@@ -58,8 +58,9 @@ fn houses() -> Vec<HouseSetup> {
 #[test]
 fn ground_mode_moves_and_flight_spawns_in_air() {
     for mode in ["Ground"] {
-        let input =
-            format!("[Locomotor:Motor]\nMode={mode}\nSpeed=32\n[Entity:Unit]\nLocomotor=Motor\n");
+        let input = format!(
+            "[Locomotor:Motor]\nMode={mode}\nSpeedPerTick=0.5\n[Entity:Unit]\nLocomotor=Motor\n"
+        );
         let compiled = compile_ini("ground.ini", &input).unwrap();
         let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map(&[])).unwrap();
         sim.step(&[Command::Spawn {
@@ -84,7 +85,10 @@ fn ground_mode_moves_and_flight_spawns_in_air() {
 
         let input = format!("[Locomotor:Motor]\nMode={mode}\n[Entity:Unit]\nLocomotor=Motor\n");
         let compiled = compile_ini("ground-default.ini", &input).unwrap();
-        assert_eq!(compiled.rules.locomotors[0].speed, Some(1_i64 << 32));
+        assert_eq!(
+            compiled.rules.locomotors[0].speed_per_tick,
+            Some(1_i64 << 32)
+        );
         assert!(Sim::try_new(compiled.rules.clone(), 1).is_err());
         let blocked = Arc::new(
             StaticMap::from_cells(
@@ -129,7 +133,7 @@ fn ground_mode_moves_and_flight_spawns_in_air() {
     }
     let flight = compile_ini(
         "flight.ini",
-        "[Locomotor:F]\nMode=Flight\nSpeed=100\n[Entity:Plane]\nLocomotor=F\n",
+        "[Locomotor:F]\nMode=Flight\nSpeedPerTick=1.5625\n[Entity:Plane]\nLocomotor=F\n",
     )
     .unwrap();
     let template = flight.symbols.template("Plane").unwrap();
@@ -274,7 +278,7 @@ fn destroying_shooter_discards_burst_before_its_slot_is_reused() {
 fn burst_reacquires_when_original_target_moves_out_of_range() {
     let input = GUN.replace(
         "[Entity:Victim]\nVitality.MaxHP=100",
-        "[Locomotor:Motor]\nMode=Ground\nSpeed=64\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
+        "[Locomotor:Motor]\nMode=Ground\nSpeedPerTick=1\n[Entity:Victim]\nVitality.MaxHP=100\nLocomotor=Motor",
     );
     let compiled = compile_ini("burst-reacquire.ini", &input).unwrap();
     let symbols = compiled.symbols;
@@ -519,7 +523,7 @@ fn projectile_splash_uses_launch_height_for_each_surviving_victim() {
 [Entity:Shooter]\nAbilities=Shot\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
 [Entity:Bolt]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
-[Locomotor:Shell]\nMode=Ballistic\nSpeed=100\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=1.5625\n\
 [SearchArea:Aim]\nRadius=4\n\
 [Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=20\nEffects=Eff_SpawnEntity(Bolt)\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,BlastArea,BlastHit),Eff_DestroyEntity(Self)\n\

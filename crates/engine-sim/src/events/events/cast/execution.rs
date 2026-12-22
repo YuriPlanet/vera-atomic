@@ -38,6 +38,7 @@ impl Sim {
                 request.house,
                 request.ability,
                 request.target_cell,
+                request.target_surface,
             ) {
                 Ok(Some(plan)) => Some(plan),
                 Ok(None) => return CastStepResult::WaitingExit,

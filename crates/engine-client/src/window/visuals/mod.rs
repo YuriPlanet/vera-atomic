@@ -109,7 +109,7 @@ pub struct SceneVisuals {
     bounds: Option<CellBounds>,
     markers: markers::MarkerFrames,
     map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
-    map_overlay_cache: Option<Vec<map_overlays::Cached>>,
+    map_overlay_cache: Option<map_overlays::Cache>,
     pub sprites: SpriteScene,
     pub hidden_entities: BTreeSet<Handle>,
     pub authored_sprites: usize,

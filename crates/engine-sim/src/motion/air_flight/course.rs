@@ -54,8 +54,8 @@ pub(super) fn course_target(
     let lateral = (dx * i128::from(axis.y) - dy * i128::from(axis.x)) / i128::from(ONE);
     let alignment = i128::from(current.facing.x) * i128::from(axis.x)
         + i128::from(current.facing.y) * i128::from(axis.y);
-    let radius =
-        radius(params.min_speed, params.turn_rate).clamp(i128::from(ONE), i128::from(16 * ONE));
+    let radius = radius(params.min_speed_per_tick, params.steering_gain)
+        .clamp(i128::from(ONE), i128::from(16 * ONE));
     let goal_along = ((i128::from(destination.x) - i128::from(from.x)) * i128::from(axis.x)
         + (i128::from(destination.y) - i128::from(from.y)) * i128::from(axis.y))
         / i128::from(ONE);
@@ -64,8 +64,8 @@ pub(super) fn course_target(
     }
     let off_course = lateral.abs() > i128::from(policy.approach_tolerance)
         || alignment < i128::from(ONE) * i128::from(policy.approach_alignment);
-    if off_course && params.min_speed > 0 {
-        params.speed = params.min_speed;
+    if off_course && params.min_speed_per_tick > 0 {
+        params.speed_per_tick = params.min_speed_per_tick;
     }
     let clamp = |v: i128| v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
     if *retry {
@@ -99,8 +99,8 @@ pub(super) fn course_target(
         {
             *retry = false;
         } else {
-            if params.min_speed > 0 {
-                params.speed = params.min_speed;
+            if params.min_speed_per_tick > 0 {
+                params.speed_per_tick = params.min_speed_per_tick;
             }
             return stage;
         }
@@ -145,11 +145,11 @@ pub(super) fn approach(
         .x
         .abs_diff(target.x)
         .max(state.position.y.abs_diff(target.y));
-    if params.turn_rate > 0 && alignment(state.facing, desired) < policy.approach_alignment {
+    if params.steering_gain > 0 && alignment(state.facing, desired) < policy.approach_alignment {
         // Limit curvature by the remaining distance. Even a transversal
         // approach now rotates faster than the line of sight.
-        let limit = (i128::from(distance) * i128::from(params.turn_rate)) >> 33;
-        params.speed = i128::from(params.speed).min(limit.max(1)) as i64;
-        params.min_speed = params.min_speed.min(params.speed);
+        let limit = (i128::from(distance) * i128::from(params.steering_gain)) >> 33;
+        params.speed_per_tick = i128::from(params.speed_per_tick).min(limit.max(1)) as i64;
+        params.min_speed_per_tick = params.min_speed_per_tick.min(params.speed_per_tick);
     }
 }

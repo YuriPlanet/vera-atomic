@@ -443,6 +443,7 @@ impl Sim {
             caster_house: Some(house),
             target: Some(mount.factory),
             target_cell: None,
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };

@@ -8,8 +8,8 @@ fn contact_lifetime_defaults_overrides_and_runtime_pack_round_trip() {
     let ini = "\
 [Preset:Contact]\nHostKinds=Locomotor\nBindings=ContactBinding\n\
 [PresetBinding:ContactBinding]\nSelect=Self\nField=GroundContact\nValue=HoverClamp\n\
-[Locomotor:A]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=1\n\
-[Locomotor:B]\nMode=Flight\nSpeed=32\nPreferredHeight=2\nLiftRate=1\nGroundContact=LandToGrid\nLifetime=15\n\
+[Locomotor:A]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=2\nLiftRate=1\n\
+[Locomotor:B]\nMode=Flight\nSpeedPerTick=0.5\nPreferredHeight=2\nLiftRate=1\nGroundContact=LandToGrid\nLifetime=15\n\
 [Locomotor:C]\nMode=Flight\n@Preset=Contact()\n\
 [Locomotor:D]\nMode=Ballistic\n\
 [Locomotor:E]\nMode=Flight\nArc.Height=1\nArc.Frames=4\n";
@@ -53,12 +53,21 @@ fn contact_and_lifetime_validate_mode_range_and_arc() {
         )
         .is_ok()
     );
-    let max_default =
-        compile_ini("default.ini", "[Locomotor:L]\nMode=Flight\nMinSpeed=64\n").unwrap();
+    let max_default = compile_ini(
+        "default.ini",
+        "[Locomotor:L]\nMode=Flight\nMinSpeedPerTick=1\n",
+    )
+    .unwrap();
     let bytes = vrules::export_runtime_rules(&max_default, vrules::StripMode::All).unwrap();
     assert_eq!(
         vrules::read_runtime_rules(&bytes).unwrap().rules,
         max_default.rules
     );
-    assert!(compile_ini("invalid.ini", "[Locomotor:L]\nMode=Flight\nMinSpeed=65\n").is_err());
+    assert!(
+        compile_ini(
+            "invalid.ini",
+            "[Locomotor:L]\nMode=Flight\nMinSpeedPerTick=1.015625\n"
+        )
+        .is_err()
+    );
 }

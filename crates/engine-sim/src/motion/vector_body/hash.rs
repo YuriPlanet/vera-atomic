@@ -37,7 +37,14 @@ impl VectorBody {
                 h.i64(point.aim.y.to_bits());
                 h.i64(point.aim_z.to_bits());
                 hash_handle(h, point.target);
-                h.u8(u8::from(point.target_was_air));
+                match point.aim_surface {
+                    Some(0) => h.u8(0),
+                    None => h.u8(1),
+                    Some(id) => {
+                        h.u8(2);
+                        h.u16(id);
+                    }
+                }
                 h.i64(point.scatter_x);
                 h.i64(point.scatter_y);
             }

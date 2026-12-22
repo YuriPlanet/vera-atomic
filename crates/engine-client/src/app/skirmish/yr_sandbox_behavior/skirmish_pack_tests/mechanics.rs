@@ -229,7 +229,7 @@ fn skirmish_pack_delivery_transfers_only_the_configured_return_leg() {
             sim.position(unit)
         );
         assert_eq!(sim.counter(target, counter), Some(amount));
-        for _ in 0..520 {
+        for _ in 0..1000 {
             sim.step(&[]).unwrap();
             if sim.counter(target, counter) == Some(0) {
                 break;

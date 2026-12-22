@@ -398,7 +398,14 @@ fn retail_skirmish_crossings() {
     }];
     let mut wall = None;
     let mut road = Vec::new();
-    let mut remaining = 0;
+    let mut remaining = None;
+    let mut entering = 0;
+    let mut emerging = 0;
+    let mut wall_samples = 0;
+    let mut open_samples = 0;
+    let mut under_bridge = 0;
+    let mut shaded = [0; 2];
+    let mut returning = false;
     let mut counters = [0usize; 4];
     let anchor = host.symbols().template("SectionAnchor").unwrap();
     assert_eq!(
@@ -420,10 +427,19 @@ fn retail_skirmish_crossings() {
         }
     }
     let focus = std::env::var("VERA_CROSSING_VIEW").ok();
-    for tick in 0..=250 {
+    // Sample actual approaches, not timestamps derived from a particular
+    // speed conversion. The loop limit is only a deadline for the slowest route.
+    for tick in 0..=370 {
+        let turn = !real
+            && !returning
+            && host
+                .sim()
+                .position(ids[2])
+                .is_some_and(|p| p.x == center(routes[2].3) && p.y == center(routes[2].4));
+        returning |= turn;
         host.step(if tick == 4 {
             &moves
-        } else if !real && tick == 118 {
+        } else if turn {
             &back
         } else {
             &[]
@@ -441,6 +457,19 @@ fn retail_skirmish_crossings() {
                 })
             })
             .collect();
+        let x_in = |i: usize, lo: i32, hi: i32| {
+            host.sim().spatial_pose(ids[i]).is_some_and(|p| {
+                let x = p.position.x.to_bits();
+                ((i64::from(lo) << 32)..(i64::from(hi) << 32)).contains(&x)
+            })
+        };
+        let on_road = real && x_in(2, 122, 123);
+        let entering_rear = real && x_in(2, 123, 125);
+        let leaving_rear = real && x_in(1, 124, 126);
+        let front = real && x_in(1, 131, 133);
+        let inset = !real && x_in(2, 17, 19);
+        let overlap =
+            !real && poses[0].is_some_and(|p| p.2 != 0) && poses[1].is_some_and(|p| p.1 == 12);
         if real {
             for (i, p) in poses.iter().enumerate() {
                 let crossing = if matches!(i, 1 | 2) {
@@ -455,9 +484,7 @@ fn retail_skirmish_crossings() {
             if tick % 10 == 0 {
                 eprintln!("probe {tick} {poses:?}");
             }
-            if !record
-                && !matches!(tick, 0 | 30 | 40..=49 | 51..=61 | 69 | 106..=119 | 125 | 143 | 215)
-            {
+            if !(record || tick == 0 || on_road || entering_rear || leaving_rear || front) {
                 continue;
             }
         } else {
@@ -476,7 +503,7 @@ fn retail_skirmish_crossings() {
             if poses[2].is_none() {
                 hidden += 1;
             }
-            if !record && !matches!(tick, 0 | 54..=62 | 79 | 94 | 105 | 190..=201) {
+            if !(record || tick == 0 || inset || overlap) {
                 continue;
             }
         }
@@ -493,14 +520,16 @@ fn retail_skirmish_crossings() {
                 .unwrap()
                 .tint[0]
         };
-        if real && tick == 30 {
+        if on_road {
+            open_samples += 1;
             assert!(
                 shade(2) > 0.98,
                 "open road shaded before entry: {}",
                 shade(2)
             );
         }
-        if !real && tick == 79 {
+        if overlap {
+            under_bridge += 1;
             assert!(
                 shade(1) < 0.9 && shade(0) > 0.95,
                 "bridge above {} below {}",
@@ -508,19 +537,20 @@ fn retail_skirmish_crossings() {
                 shade(1)
             );
         }
-        if !real && matches!(tick, 54..=58) {
+        if inset {
+            shaded[usize::from(returning)] += 1;
             assert!(shade(2) < 0.45, "mouth flash at {tick}: {}", shade(2));
         }
         let views = if real {
             &[
-                ("field-bridge", 109., 223.5, 106., 1.5, 110),
-                ("field-tunnel", 128., 240., 46., 1.4, 205),
-                ("field-low", 109.5, 197.5, 42., 1.12, 250),
+                ("field-bridge", 109., 223.5, 106., 1.5, 135),
+                ("field-tunnel", 128., 240., 46., 1.4, 245),
+                ("field-low", 109.5, 197.5, 42., 1.12, 370),
             ][..]
         } else {
             &[
-                ("bridge", 15.5, 12.5, 40., 1.5, 150),
-                ("tunnel", 15.5, 27.5, 15., 1.5, 238),
+                ("bridge", 15.5, 12.5, 40., 1.5, 240),
+                ("tunnel", 15.5, 27.5, 15., 1.5, 330),
             ][..]
         };
         for &(name, x, y, lift, zoom, end) in views {
@@ -550,7 +580,7 @@ fn retail_skirmish_crossings() {
             if name == "field-tunnel" {
                 // Compare against the same empty road. Require a progressive
                 // silhouette on both crossings, including the final handoff.
-                if matches!(tick,0 | 40..=49 | 111..=119) {
+                if tick == 0 || entering_rear || leaving_rear {
                     let pixels = (90..255)
                         .flat_map(|y| (160..400).map(move |x| (840 * y + x) * 4))
                         .map(|i| &rgba[i..i + 4]);
@@ -558,13 +588,23 @@ fn retail_skirmish_crossings() {
                         road = pixels.map(|p| <[u8; 4]>::try_from(p).unwrap()).collect();
                     } else {
                         let n = pixels.zip(&road).filter(|(a, b)| *a != *b).count();
-                        match tick {
-                            40 => assert!(n > 0),
-                            41..=48 => assert!(n > 0 && n < remaining),
-                            49 | 111 => assert_eq!(n, 0),
-                            _ => assert!(n > remaining),
+                        // The image disappears at the back of the arch and
+                        // only reappears when the other lane exits the rock.
+                        if entering_rear && host.sim().position(ids[2]).unwrap().x >= center(124)
+                            || leaving_rear && x_in(1, 125, 126)
+                        {
+                            assert_eq!(n, 0, "exposed through rock at {tick}");
+                        } else if entering_rear {
+                            assert!(
+                                n > 0 && remaining.is_none_or(|prev| n < prev),
+                                "entry {tick}: {remaining:?} -> {n}"
+                            );
+                            entering += 1;
+                        } else {
+                            assert!(n > remaining.unwrap(), "exit {tick}: {remaining:?} -> {n}");
+                            emerging += 1;
                         }
-                        remaining = n;
+                        remaining = Some(n);
                     }
                 }
                 let wall_pixels: Vec<_> = (328..=337)
@@ -575,7 +615,8 @@ fn retail_skirmish_crossings() {
                     .collect();
                 if tick == 0 {
                     wall = Some(wall_pixels);
-                } else if (51..=61).contains(&tick) {
+                } else if front {
+                    wall_samples += 1;
                     assert_eq!(wall.as_ref(), Some(&wall_pixels), "front wall at {tick}");
                 }
             }
@@ -590,11 +631,16 @@ fn retail_skirmish_crossings() {
                 CellCoord { x, y }
             );
         }
+        assert!(open_samples > 0);
+        if focus.as_deref().is_none_or(|view| view == "field-tunnel") {
+            assert!(entering >= 9 && emerging >= 8 && wall_samples >= 11);
+        }
         assert!(counters[0] > 0 && counters[3] > 0);
         assert_eq!(&counters[1..3], &[40, 40]);
         return;
     }
-    assert!(on_deck > 0);
+    assert!(on_deck > 0 && under_bridge > 0);
+    assert!(returning && shaded.into_iter().all(|samples| samples >= 5));
     assert_eq!(hidden, 60);
     for (&id, (x, y)) in ids.iter().zip([(22, 12), (15, 18), (22, 27)]) {
         assert_eq!(

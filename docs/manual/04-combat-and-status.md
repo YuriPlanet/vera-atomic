@@ -59,7 +59,7 @@ MaxTargets=4          ; 整数，默认 1
 
 | 节 / 字段 | 值域与说明 |
 | :--- | :--- |
-| **`[SearchArea:名称]`** | `Radius`（必填，`0..64` 世界格）、`Shape`（`Cylinder` 缺省 \| `Square` \| `Sphere` \| `Cone` 需 `CosHalfAngle` 0..1 \| `Line` 需 `HalfWidth` 0..64）、`Layer`（`Ground \| Air \| Subterranean`）、`SurfaceId`、`IndexTag`（指定时仅扫该标签分桶，可选中无生命组件对象）、`SampleFootprints=yes`（按多格目标实际占地搜索）、`TargetFilter`、`MaxTargets`（`1..256`，缺省 `1`） |
+| **`[SearchArea:名称]`** | `Radius`（必填，`0..64` 世界格）、`Shape`（`Cylinder` 缺省 \| `Square` \| `Sphere` \| `Cone` 需 `CosHalfAngle` 0..1 \| `Line` 需 `HalfWidth` 0..64）、`Layer`（`Ground \| Air \| Subterranean`）、`SurfaceId`、`SurfaceSource`（`Fixed` 缺省 \| `Contact`，动态使用命中接触面；仅限地面且与 `SurfaceId` 互斥）、`IndexTag`（指定时仅扫该标签分桶，可选中无生命组件对象）、`SampleFootprints=yes`（按多格目标实际占地搜索）、`TargetFilter`、`MaxTargets`（`1..256`，缺省 `1`） |
 | `SearchArea.SortMode` | `Nearest`（缺省） \| `Farthest` \| `LowestHP` \| `DeterministicRandom` \| `HighestPriority`（可配 `PriorityTemplates=模板(权重)` 与 `PriorityTags=标签(权重)`） |
 | **`[Filter:名称]`** | `AllowRelation`（`Self \| Ally \| Enemy \| Neutral` 列表，注意运行期自动索敌与区域筛选默认支持 `Self \| Ally \| Enemy`）、`RequireTags`、`ForbidTags`、`Condition` |
 | **`[Ability:名称]`** | `SearchArea` 引用共享区域；`SelectCondition` 在候选选择时求值；`TargetFilter` 校验能力目标；`Burst`（`1..256`，缺省 `1`）大于 `1` 时须配正数 `BurstDelay` 帧间隔 |
@@ -111,6 +111,10 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 ```
 
 搜索中心 `Target` 使用目标实体坐标，`TargetCell` 使用选中格中心；抛射体 `OnReachTarget` 中使用 `Self` 可取实际落点，包括提前扫掠碰撞点。范围子效果中的 `Target` 是当前命中对象；嵌套搜索使用最近一层搜索中心。需要多格建筑按最近实际占地格计算范围与衰减时配置 `SampleFootprints=yes`。面积查询每帧共享工作预算，超限时记录 `AreaWorkLimit` 并拒绝整桶写入。
+
+`SearchArea.SurfaceSource=Contact` 让地面区域使用实际接触面而非固定编号：爆点位于桥面时从该桥面出发，沿局部相邻、共享边实际等高、区段启用且零延时的同面格或跨面连接传播，再截取 `MaxTargets`。它不会跨断口、平行独立桥、延时隧道、桥下同 XY、仅差一层或半径外的绕行岸路，也不受站位占用或移动单向入口限制。抛射体命中时保存接触面快照，延迟到达的效果仍以命中面为准，不按已移动目标倒推；固定 `Layer`/`SurfaceId` 与原有三维形状筛选行为保持不变。
+
+地表 0 可以是命中面。对空命中不自动生成地面接触点，兼顾地空的弹药可用 [YRLayeredRound](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 分开声明地面接触域和空中筛选。搜索命中后派生的子效果使用新目标，不能沿用上一层的接触面。非排他对象可用 `Collider.LinkedSurface=yes` 接受自身所在格的关联区段命中。对象必须实际位于该区段内，远程开关和普通桥下单位不因此承受桥面伤害。
 
 `MaxTargets` 是筛选上限：候选超过上限时按 `SortMode` 选出前几项并正常提交，其他候选不受效果影响；它与工作预算耗尽的整桶回滚不同。
 

@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
-use engine_schema::{CornerArc, IniLayer, RuleSources, SubCellSlots, Symbols, compile_layers};
+use engine_schema::{
+    CornerArc, IniLayer, RuleKind, RuleSources, SubCellSlots, Symbols, compile_layers,
+};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 
 fn pack_sources() -> RuleSources {
@@ -61,8 +63,8 @@ fn setup_with_override(overlay: &str) -> (Sim, Symbols) {
 #[test]
 fn sample_speed_and_frame_cap_are_observable_on_clear_ground() {
     for (overlay, expected) in [
-        ("", 3_i64 << 27),
-        ("[Locomotor:RhinoTrack]\nSpeed=100\n", 1_i64 << 32),
+        ("", 15_i64 << 24),
+        ("[Locomotor:RhinoTrack]\nSpeedPerTick=1.5625\n", 1_i64 << 32),
     ] {
         let (mut sim, symbols) = setup_with_override(overlay);
         let unit = spawn(&mut sim, &symbols, "HTNK", cell(2, 3));
@@ -119,26 +121,30 @@ fn sample_units_use_the_authored_track_and_foot_profiles() {
     };
     let heavy = locomotor("AMCV");
     let tank = locomotor("HTNK");
-    assert_eq!(locomotor("GTNK").speed, Some(7_i64 << 26));
-    assert_eq!(heavy.speed, Some(1_i64 << 28));
-    assert_eq!(tank.speed, Some(3_i64 << 27));
+    assert_eq!(locomotor("GTNK").speed_per_tick, Some(17_i64 << 24));
+    assert_eq!(heavy.speed_per_tick, Some(10_i64 << 24));
+    assert_eq!(tank.speed_per_tick, Some(15_i64 << 24));
     assert_eq!(tank.corner_arc, CornerArc::Cut(3_006_477_107));
     assert_eq!(tank.corner_arc_radius, heavy.corner_arc_radius);
-    assert_eq!(tank.turn_rate, 1280);
-    assert_eq!(heavy.turn_rate, 1280);
+    assert_eq!(tank.turn_step(), 1280);
+    assert_eq!(heavy.turn_step(), 1280);
     assert_eq!(
         tank.move_while_turning_angle,
         heavy.move_while_turning_angle
     );
     assert_eq!(tank.corner_speed_factor, heavy.corner_speed_factor);
     assert_eq!(
-        (tank.acceleration, tank.deceleration, tank.slowdown_distance),
+        (
+            tank.accel_fraction,
+            tank.brake_fraction,
+            tank.slowdown_distance
+        ),
         (0, 0, 0)
     );
     assert_eq!(
         (
-            heavy.acceleration,
-            heavy.deceleration,
+            heavy.accel_fraction,
+            heavy.brake_fraction,
             heavy.slowdown_distance
         ),
         (644_245_094, 150_323_855, 7_i64 << 30)
@@ -157,6 +163,41 @@ fn sample_units_use_the_authored_track_and_foot_profiles() {
             p.blocked_neighbor_penalty
         ),
         (0, 3, 999, 7, 0)
+    );
+}
+
+#[test]
+fn authored_motion_shorthands_preserve_units_and_guiding_kinds() {
+    let compiled = compile_layers(&pack_sources().layers().collect::<Vec<_>>()).unwrap();
+    let locomotor = |name: &str| {
+        let symbol = compiled
+            .symbols
+            .iter()
+            .find(|s| s.kind == RuleKind::Locomotor && s.name == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        &compiled.rules.locomotors[symbol.id as usize]
+    };
+    let hover = locomotor("HoverWheels");
+    assert_eq!(hover.speed_per_tick, Some(25_i64 << 24), "Hover.Speed=10");
+    assert_eq!(hover.turn_speed, 5_i64 << 24, "Hover.TurnRate=5");
+    assert_eq!(hover.turn_step(), 1280);
+    let strike = locomotor("StrikeFlight");
+    assert_eq!(strike.speed_per_tick, Some(35_i64 << 24), "air speed 14");
+    assert_eq!(strike.turn_step(), 768, "air turn 3/256");
+    assert_eq!(
+        strike.vector_motion.as_ref().unwrap().min_speed_per_tick,
+        7_i64 << 23,
+        "air min speed 1.4"
+    );
+    let guardian = locomotor("GuardianLauncher");
+    assert_eq!(guardian.turn_step(), 15_360, "passenger turn 60/256");
+    let staged = locomotor("MotionDREDPrimary");
+    assert!(staged.turn_speed > 0, "Stage.Turn is angular");
+    assert_eq!(staged.vector_motion.as_ref().unwrap().steering_gain, 0);
+    assert!(
+        (833..=835).contains(&staged.turn_step()),
+        "Stage.Turn=0.08 rad is about 834/65536 turns, got {}",
+        staged.turn_step()
     );
 }
 

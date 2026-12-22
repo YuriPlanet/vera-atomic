@@ -241,6 +241,7 @@ impl Sim {
                     caster_house: None,
                     target: None,
                     target_cell: None,
+                    target_surface: None,
                     depth: 0,
                     sequence_parent: None,
                 },

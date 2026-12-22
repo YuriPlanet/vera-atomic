@@ -11,7 +11,7 @@ const INPUT: &str = include_str!("../fixtures/route-entity.ini");
 
 fn with_flight(input: &str, flight: &str) -> Box<str> {
     let normalized = input.replace("\r\n", "\n");
-    let ground = "Mode=Ground\nSpeed=64";
+    let ground = "Mode=Ground\nSpeedPerTick=1";
     assert_eq!(normalized.matches(ground).count(), 1);
     normalized
         .replacen(ground, flight.trim_end_matches('\n'), 1)
@@ -29,7 +29,7 @@ fn earlier_entity_service_filling_another_actor_cancels_its_stale_load() {
 }
 
 fn check_earlier_entity_service(input: &str) {
-    let ini = with_flight(input, "Mode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5")
+    let ini = with_flight(input, "Mode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5")
         .replace("Eff_AddCounter(Self,Cargo,1),Eff_AddCounter(Source,Stock,-1)",
             "Eff_AddCounter(Self,Cargo,1),Eff_AddCounter(Source,Stock,-1),Eff_SearchArea(Self,FillArea,FillActor)")
         + "[SearchArea:FillArea]\nRadius=2\nIndexTag=Carrier\nMaxTargets=2\n[Effect:FillActor]\nOp=Eff_SetCounter(Target,Cargo,1)\n";
@@ -173,7 +173,7 @@ fn hover_and_fixed_wing_share_the_entity_endpoint_route() {
 fn hovering_entity_route_services_endpoints_above_a_deck() {
     let rules = with_flight(
         INPUT,
-        "Mode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n",
+        "Mode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5\n",
     )
     .to_string()
         + "\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=19,4\nHeight=2\nLandType=Clear\n";
@@ -235,11 +235,11 @@ fn check_flight_routes(input: &str) {
     for (kind, flight) in [
         (
             "hover",
-            "Mode=Flight\nSpeed=50\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n",
+            "Mode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5\n",
         ),
         (
             "fixed wing",
-            "Mode=Flight\nSpeed=50\nMinSpeed=25\nTurnRate=0.1\nCirclingRadius=2\nPreferredHeight=2\nLiftRate=0.5\n",
+            "Mode=Flight\nSpeedPerTick=0.78125\nMinSpeedPerTick=0.390625\nSteeringGain=0.1\nCirclingRadius=2\nPreferredHeight=2\nLiftRate=0.5\n",
         ),
     ] {
         let ini = with_flight(input, flight);

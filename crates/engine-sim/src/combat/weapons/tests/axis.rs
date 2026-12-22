@@ -226,7 +226,7 @@ fn cooldown_turns_toward_a_moving_contact_without_acquiring_a_new_one() {
         .replace("[Entity:Worker]", "[Entity:Worker]\nOccupiesCell=no")
         .replace(
             "[Entity:Victim]",
-            "[Locomotor:Run]\nMode=Ground\nSpeed=64\n[Entity:Victim]\nLocomotor=Run",
+            "[Locomotor:Run]\nMode=Ground\nSpeedPerTick=1\n[Entity:Victim]\nLocomotor=Run",
         );
     let (mut sim, ids) = setup_at(&input, false, 6);
     sim.step(&[Command::AddCounter {

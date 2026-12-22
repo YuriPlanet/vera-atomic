@@ -25,6 +25,7 @@ impl Sim {
             caster_house: Some(house),
             target: Some(entity),
             target_cell: Some(self.position_slot(entity)?.cell_floor()),
+            target_surface: None,
             depth: 0,
             sequence_parent: None,
         };

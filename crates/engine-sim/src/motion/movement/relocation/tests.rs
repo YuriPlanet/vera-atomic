@@ -8,9 +8,9 @@ use engine_schema::compile_ini;
 #[test]
 fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
     let ini = "\
-[Locomotor:G]\nMode=Ground\nSpeed=50\nSpeedByLand=Road(0)\n\
-[Locomotor:A]\nMode=Ground\nSpeed=50\nSurfaces=Ground|Water\n\
-[Locomotor:W]\nMode=Ground\nSpeed=50\nSurfaces=Water\n\
+[Locomotor:G]\nMode=Ground\nSpeedPerTick=0.78125\nSpeedByLand=Road(0)\n\
+[Locomotor:A]\nMode=Ground\nSpeedPerTick=0.78125\nSurfaces=Ground|Water\n\
+[Locomotor:W]\nMode=Ground\nSpeedPerTick=0.78125\nSurfaces=Water\n\
 [Status:UseWater]\nOverrideLocomotor=W\n\
 [Status:UseGround]\nOverrideLocomotor=G\n\
 [Event:WaterOn]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,UseWater)\n\

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 fn run(arc: &str, target: (i32, i32), wall: Option<(i32, i32)>) -> Vec<engine_sim::Position> {
     let ini = format!(
-        "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=8\nCornerArc={arc}\n[Entity:Tank]\nLocomotor=T\n"
+        "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeedPerTick=0.125\nCornerArc={arc}\n[Entity:Tank]\nLocomotor=T\n"
     );
     let rules = compile_ini("turn.ini", &ini).unwrap().rules;
     let terrain = TerrainCell {
@@ -86,7 +86,7 @@ fn cell_arc_moves_through_a_ninety_degree_turn_next_to_a_wall() {
 #[test]
 fn frame_can_spend_remaining_speed_after_entering_the_curve() {
     let make = || {
-        let ini = "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n";
+        let ini = "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeedPerTick=1\nCornerArc=CellArc\n[Entity:Tank]\nLocomotor=T\n";
         let rules = compile_ini("residual-turn.ini", ini).unwrap().rules;
         let mut sim = Sim::try_new_on_map(
             rules,
@@ -120,8 +120,9 @@ fn frame_can_spend_remaining_speed_after_entering_the_curve() {
 #[test]
 fn fast_cell_arc_uses_the_configured_turn_budget() {
     for rate in [31, 128] {
-        let ini = "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\nTurnRate=128\n[Entity:Tank]\nLocomotor=T\n";
-        let ini = ini.replace("TurnRate=128", &format!("TurnRate={rate}"));
+        let ini = "[Pathfinding]\nPathSmoothing=Octile\nCornerMode=Strict\n[Locomotor:T]\nMode=Ground\nSpeedPerTick=1\nCornerArc=CellArc\nTurnSpeed=0.5\n[Entity:Tank]\nLocomotor=T\n";
+        let turn_speed = if rate == 31 { "0.12109375" } else { "0.5" };
+        let ini = ini.replace("TurnSpeed=0.5", &format!("TurnSpeed={turn_speed}"));
         let mut peak = 0;
         let rules = compile_ini("fast-turn.ini", &ini).unwrap().rules;
         let terrain = TerrainCell {
@@ -184,7 +185,7 @@ fn fast_cell_arc_uses_the_configured_turn_budget() {
 
 #[test]
 fn tolerant_approach_and_curve_share_the_same_frame_turn_budget() {
-    let ini = "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=64\nCornerArc=CellArc\nTurnRate=16\nMoveWhileTurningAngle=90\n[Entity:Tank]\nLocomotor=T\n";
+    let ini = "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeedPerTick=1\nCornerArc=CellArc\nTurnSpeed=0.0625\nMoveWhileTurningAngle=90\n[Entity:Tank]\nLocomotor=T\n";
     let rules = compile_ini("turn-budget.ini", ini).unwrap().rules;
     let mut sim = Sim::try_new_on_map(
         rules,

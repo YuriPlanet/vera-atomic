@@ -87,15 +87,23 @@ impl VectorState {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VectorParams {
+    // Lift controls Z independently of the planar arrival test.
+    pub planar: bool,
     pub ascent: Option<engine_schema::Ascent>,
-    pub speed: i64,
-    pub min_speed: i64,
-    pub acceleration: i64,
+    /// Cruise speed in cells/tick.
+    pub speed_per_tick: i64,
+    /// Propelled minimum speed in cells/tick.
+    pub min_speed_per_tick: i64,
+    /// Propulsion in cells/tick squared, applied before drag.
+    pub thrust: i64,
     /// Fraction of velocity removed each frame, in [0, 1].
     pub drag: i64,
+    /// Downward acceleration in cells/tick squared.
     pub gravity: i64,
     pub max_fall_speed: i64,
-    pub turn_rate: i64,
+    /// Steering gain used when `rotation` is absent.
+    pub steering_gain: i64,
+    /// Explicit angular steering step in turn-encoding units.
     pub rotation: Option<u16>,
     pub homing: bool,
     pub preferred_height: i64,
@@ -113,19 +121,22 @@ impl VectorParams {
             .vector_motion
             .as_ref()
             .expect("vector motion profile");
+        let rotation = (locomotor.turn_speed > 0).then(|| locomotor.turn_step());
         Self {
+            planar: locomotor.response.lookahead.is_some()
+                || locomotor.response.departure_fraction.is_some(),
             ascent: profile.launch.ascent,
-            speed: locomotor.speed.unwrap_or(ONE),
-            min_speed: profile.min_speed,
-            acceleration: profile.acceleration,
+            speed_per_tick: locomotor.speed_per_tick.unwrap_or(ONE),
+            min_speed_per_tick: profile.min_speed_per_tick,
+            thrust: profile.thrust,
             drag: profile.drag,
             gravity: profile.gravity,
             max_fall_speed: profile.max_fall_speed,
-            turn_rate: turn_gain(profile.turn_rate),
-            rotation: match profile.turn_rate {
-                engine_schema::VectorTurn::Angle(a) => Some(a),
-                _ => None,
+            steering_gain: match rotation {
+                Some(angle) => facing_vector(angle.min(16384)).y,
+                None => profile.steering_gain,
             },
+            rotation,
             homing: profile.tracking.enabled(),
             preferred_height: profile.preferred_height,
             lift_rate: profile.lift_rate,
@@ -342,7 +353,7 @@ pub(crate) fn launch(
                 },
             ),
         };
-        scale(aim, params.speed)
+        scale(aim, params.speed_per_tick)
     }
     .saturating_add(launch_velocity);
     let facing = if velocity == Vector3::default() {
@@ -358,15 +369,8 @@ pub(crate) fn launch(
     }
 }
 
-pub(crate) fn turn_gain(turn: engine_schema::VectorTurn) -> i64 {
-    match turn {
-        engine_schema::VectorTurn::Gain(v) => v,
-        engine_schema::VectorTurn::Angle(angle) => facing_vector(angle.min(16384)).y,
-    }
-}
-
 pub(crate) fn steer(mut heading: Vector3, desired: Vector3, params: &VectorParams) -> Vector3 {
-    let rate = params.turn_rate;
+    let rate = params.steering_gain;
     let dot = i128::from(heading.x) * i128::from(desired.x)
         + i128::from(heading.y) * i128::from(desired.y)
         + i128::from(heading.z) * i128::from(desired.z);
@@ -431,6 +435,14 @@ pub(crate) fn incline(horizontal: Vector3, quarter_turn: i64) -> Vector3 {
 }
 
 /// Computes one step from immutable state; caller commits and emits events.
+///
+/// Application order is part of the interface:
+/// 1. steering and propulsion update facing and speed (`Thrust`, capped by
+///    `SpeedPerTick`/`MinSpeedPerTick`, or cruise speed when thrust is zero);
+/// 2. `Drag` scales the full velocity vector;
+/// 3. `LiftRate` replaces vertical velocity toward `PreferredHeight`;
+/// 4. `Gravity` accelerates downward, clamped by `MaxFallSpeed`;
+/// 5. facing follows velocity when unguided, then position integrates velocity.
 pub(crate) fn step(
     mut state: VectorState,
     params: VectorParams,
@@ -509,29 +521,34 @@ pub(crate) fn step(
     if let Some(desired) = desired {
         state.facing = steer(state.facing, desired, &params);
         let current = magnitude(state.velocity);
-        let speed = if params.acceleration == 0 {
-            if params.speed > 0 {
-                params.speed
+        let speed = if params.thrust == 0 {
+            if params.speed_per_tick > 0 {
+                params.speed_per_tick
             } else {
                 current
             }
         } else {
             current
-                .saturating_add(params.acceleration)
-                .min(params.speed.max(params.min_speed))
+                .saturating_add(params.thrust)
+                .min(params.speed_per_tick.max(params.min_speed_per_tick))
         }
         .min(turn_limit)
-        .max(params.min_speed);
+        .max(params.min_speed_per_tick);
         state.velocity = scale(state.facing, speed);
-    } else if params.acceleration > 0 && params.speed > 0 {
+    } else if params.thrust > 0 && params.speed_per_tick > 0 {
         let current = magnitude(state.velocity);
         let speed = current
-            .saturating_add(params.acceleration)
-            .min(params.speed)
-            .max(params.min_speed);
-        state.velocity = scale(direction(Vector3::default(), state.velocity), speed);
+            .saturating_add(params.thrust)
+            .min(params.speed_per_tick)
+            .max(params.min_speed_per_tick);
+        let heading = if state.velocity == Vector3::default() {
+            state.facing
+        } else {
+            direction(Vector3::default(), state.velocity)
+        };
+        state.velocity = scale(heading, speed);
     }
-    // MinSpeed bounds propelled speed before the independent drag, lift and
+    // MinSpeedPerTick bounds propelled speed before the independent drag, lift and
     // gravity operations. Those effects can reduce the final velocity.
     if params.drag > 0 {
         state.velocity = scale(state.velocity, ONE.saturating_sub(params.drag).max(0));
@@ -560,8 +577,27 @@ pub(crate) fn step(
     // handful of raw Q32.32 units per frame; no geometric hit radius is added.
     let tolerance = u128::from(age.min(65535)) * 3 + 4;
     let reached = target.is_some_and(|target| {
-        if segment_reaches(previous, state.position, target, tolerance) {
-            state.position = target;
+        let project = |v: Vector3| {
+            if params.planar {
+                Vector3 { z: 0, ..v }
+            } else {
+                v
+            }
+        };
+        if segment_reaches(
+            project(previous),
+            project(state.position),
+            project(target),
+            tolerance,
+        ) {
+            state.position = if params.planar {
+                Vector3 {
+                    z: state.position.z,
+                    ..target
+                }
+            } else {
+                target
+            };
             true
         } else {
             false

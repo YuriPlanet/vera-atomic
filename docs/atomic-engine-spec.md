@@ -47,6 +47,8 @@
 
 ### 1.3 对象、技能与运动
 
+运动控制只产生本帧意图，悬浮相对高度、速度和传送恢复截止帧归仿真持有。下降先确定实际支承面，再检查通行与占位。强攻命令保存授权的实体或明确表面及坐标，回放不重复拾取。弹体在接触或抵达时冻结命中面，区域搜索先按局部地表连续性过滤再截断候选。空中命中没有地面编号，地表 0 仍是有效节点。见 [M10-3 A、B 批](reference/skirmish-pack-yr-parity.md#m10-3-ab)。
+
 [M10-2](reference/m10-2-acceptance.md) 的库存复用实体计数器，支付沿用技能费用提交。容器拓扑持有轮射游标及截止帧。乘员使用自己的技能与冷却，宿主提供空间原点和命令。进驻阶段用有限状态控制准入，表现读取剩余时间，不提交额外移动或占位。
 
 [M10-1](reference/m10-1-acceptance.md) 将计数器比较统一为值比较。候选枚举可复用，事件前态查询与写入时的出生预约独立校验。定时信号和状态截止共享索引堆实现，各自保留到期阶段、载荷与预算。单槽截止和连续技能操作按原职责调度。
@@ -55,7 +57,7 @@
 
 - **泛对象化**：建筑、步兵、载具、战机、抛射体、可燃地形、围墙、工具箱与建筑蓝图统一抽象为 `EntityHandle(slot, gen)` 与稀疏组件；实体默认自动持有同名标签（可通过 `[EntityDefaults]` 或个体 `AutoNameTag` 开关配置），行为由组件和配置决定。[泛对象与世界](manual/02-entities-and-world.md)
 - **泛技能化**：生产是技能的真子集。超武、武器、工厂生产、部署、维修、变卖与科技研发统一向单条正交 `[Ability:*]` 管线合流；生产特化队列分配和产物放置、出厂，共享技能可用性、费用、充能、暂停、取消、退款和提交，不设独立业务规则或账本。队列可处理仅有 `Effects` 的研发，UI 与技能逻辑彻底解耦。[泛技能与经济](manual/05-abilities-and-econ.md)
-- **通用向量与格网运动器**：地面格网 A*（固定 `ExpandOnce`，可配正交/对角步长与 `CornerMode`、`Entity.SubCellSlots=1|3|5`、8×8 局部修补、4 worker 只读并行、`SurfaceId` 桥隧、`NavClearance` 净空、4×4 威胁图与泛对象 `PassageRules`）与自由空间 `VectorBody` 质点向量核心（悬停/固定翼/弹道/三维冲量/状态覆写移动器/沿途碰撞与碾压）共同对齐 **15 TPS（1 秒 = 15 帧）** 逻辑基准；客户端以调速与高刷亚帧插值分离视觉流畅度与逻辑时钟。[移动与寻路](manual/03-movement-and-map.md)
+- **通用向量与格网运动器**：地面格网 A*（固定 `ExpandOnce`，可配正交/对角步长与 `CornerMode`、`Entity.SubCellSlots=1|3|5`、8×8 局部修补、4 worker 只读并行、`SurfaceId` 桥隧、`NavClearance` 净空、4×4 威胁图与泛对象 `PassageRules`）与自由空间 `VectorBody` 质点向量核心（悬停/固定翼/弹道/三维冲量/状态覆写移动器/沿途碰撞与碾压）共同对齐 **15 TPS（1 秒 = 15 帧）** 逻辑基准；客户端以调速与高刷亚帧插值分离视觉流畅度与逻辑时钟。原生运动字段使用显式单位：`SpeedPerTick`/`MinSpeedPerTick` 为格/帧，`TurnSpeed` 为圈/帧，`SteeringGain` 为向量转向增益，`AccelFraction`/`BrakeFraction` 为每帧满速比例，`Thrust` 为格/帧²；旧原生键 `Speed`、`MinSpeed`、`Acceleration`、`Deceleration`、`TurnRate`、`AngularTurns` 明确报错，作者侧 `Drive.*`/`Hover.*` 等简写在预设内换算为同一组原生字段。[移动与寻路](manual/03-movement-and-map.md)
 
 
 > [!NOTE]
