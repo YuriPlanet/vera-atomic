@@ -593,7 +593,13 @@ impl Pool {
                     primary: false,
                     pickable: false,
                     pick_through: true,
-                    band: Default::default(),
+                    band: clip.visual.display_layer.unwrap_or(
+                        if item.owner.is_some() || clip.mode == AnimationMode::Flat {
+                            crate::sprite::DisplayBand::Ground
+                        } else {
+                            crate::sprite::DisplayBand::Air
+                        },
+                    ),
                     depth_offset: 0.0,
                     ignore_fog: false,
                 });

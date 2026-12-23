@@ -20,7 +20,7 @@ pub(crate) struct Side {
 pub(crate) struct Pack {
     pub money: String,
     pub crate_seed: Option<String>,
-    pub bases_counter: Option<String>,
+    pub room_counters: BTreeMap<String, String>,
     pub seed_counter: Option<String>,
     aliases: BTreeMap<u32, u32>,
     pub sides: BTreeMap<String, Side>,
@@ -108,7 +108,7 @@ impl Pack {
     pub(crate) fn read(dir: &Path, map_layer: &str, neutral: u32) -> io::Result<Self> {
         let Manifest {
             crate_seed,
-            bases_counter,
+            room_counters,
             seed_counter,
             money,
             aliases,
@@ -140,7 +140,7 @@ impl Pack {
         };
         Ok(Self {
             crate_seed,
-            bases_counter,
+            room_counters,
             seed_counter,
             money,
             aliases,
@@ -167,7 +167,7 @@ impl Pack {
 
 pub(crate) struct Manifest {
     crate_seed: Option<String>,
-    bases_counter: Option<String>,
+    room_counters: BTreeMap<String, String>,
     seed_counter: Option<String>,
     money: String,
     aliases: BTreeMap<u32, u32>,
@@ -183,7 +183,7 @@ impl Manifest {
         let mut money = None;
         let mut crate_seed = None;
         let mut seed_counter = None;
-        let mut bases_counter = None;
+        let mut room_counters = BTreeMap::new();
         let mut sides = BTreeMap::new();
         let mut aliases = BTreeMap::new();
         let mut retail = None;
@@ -191,7 +191,6 @@ impl Manifest {
         for mut section in sections {
             let name = &section.name;
             if name == "Skirmish" {
-                bases_counter = section.fields.remove("BasesCounter").map(|(_, x)| x);
                 crate_seed = section.fields.remove("CrateSeedTemplate").map(|(_, x)| x);
                 seed_counter = section.fields.remove("SeedCounter").map(|(_, x)| x);
                 money = Some(
@@ -204,6 +203,21 @@ impl Manifest {
                     )
                     .map_err(io::Error::from)?,
                 );
+            } else if name == "RoomSwitches" {
+                for (field, (_, counter)) in std::mem::take(&mut section.fields) {
+                    let key = field.to_ascii_lowercase();
+                    if !super::ROOM_SWITCHES.contains(&key.as_str())
+                        || counter.is_empty()
+                        || room_counters
+                            .values()
+                            .any(|other: &String| other.eq_ignore_ascii_case(&counter))
+                        || room_counters.insert(key, counter).is_some()
+                    {
+                        return Err(io::Error::other(format!(
+                            "invalid or duplicate room switch {field}"
+                        )));
+                    }
+                }
             } else if name == "SideAliases" {
                 for (from, (_, to)) in std::mem::take(&mut section.fields) {
                     let parse = |s: &str| {
@@ -311,7 +325,7 @@ impl Manifest {
         }
         Ok(Self {
             crate_seed,
-            bases_counter,
+            room_counters,
             seed_counter,
             money: money.ok_or_else(|| io::Error::other("missing [Skirmish] MoneyCounter"))?,
             sides,

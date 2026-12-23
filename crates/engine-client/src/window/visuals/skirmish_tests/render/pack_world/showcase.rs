@@ -430,15 +430,17 @@ fn retail_pure_ini_units_individual_gifs() {
     w.host
         .step(&[Command::RequestAbility {
             house: PLAYER,
-            caster: ivan,
+            caster: ivan.into(),
             ability: bomb_ability,
         }])
         .unwrap();
     let cast = w.host.sim().cast_sessions(ivan)[0].id;
     w.host
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: PLAYER,
-            caster: ivan,
+            caster: ivan.into(),
             cast,
             target: AbilityTarget::Entity(rhino),
         }])

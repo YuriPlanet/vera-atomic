@@ -130,9 +130,10 @@ impl HouseFactories {
             && sim.is_alive_slot(handle)
             && sim.owner_slot(handle) == Some(house)
             && sim.factory_executor_eligible(handle, ability)
-            && (sim.rules.queue_managers[manager.0 as usize]
-                .service
-                .is_none()
+            && (!sim.rules.abilities[ability.0 as usize].uses_exits()
+                || sim.rules.queue_managers[manager.0 as usize]
+                    .service
+                    .is_none()
                 || sim.service_vacancies(handle, manager).next().is_some())
             && sim
                 .template_slot(handle)
@@ -243,13 +244,12 @@ impl Sim {
             .collect()
     }
 
-    pub(crate) fn service_hosts(&self, house: HouseId) -> impl Iterator<Item = SlotHandle> + '_ {
+    pub(crate) fn service_hosts(&self) -> impl Iterator<Item = SlotHandle> + '_ {
         let sites = &self.production.house_factories;
         sites
             .service_sites
             .iter_from(0)
             .filter_map(|slot| sites.members[slot])
-            .filter(move |member| member.house == house)
             .map(|member| member.handle)
     }
 

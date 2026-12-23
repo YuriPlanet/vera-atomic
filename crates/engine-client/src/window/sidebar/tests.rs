@@ -12,7 +12,9 @@ use engine_sim::{HouseSetup, Position};
 
 fn track(cast: &mut CanvasCast, host: &SessionHost, command: &Command) {
     let Command::RequestAbility {
-        caster, ability, ..
+        caster: engine_sim::AbilityCaster::Entity(caster),
+        ability,
+        ..
     } = *command
     else {
         panic!("ability request")
@@ -22,8 +24,9 @@ fn track(cast: &mut CanvasCast, host: &SessionHost, command: &Command) {
 
 fn submit(cast: &mut CanvasCast, host: &mut SessionHost, command: &Command) {
     let receipt = host
-        .step_with_ability_receipt(std::slice::from_ref(command))
-        .unwrap();
+        .step_with_ability_receipts(std::slice::from_ref(command))
+        .unwrap()
+        .single(0);
     cast.after_step(host, Some(command), receipt);
 }
 
@@ -205,13 +208,14 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
     let ability = host.symbols().ability("PlacePlan").unwrap();
     let unrelated = Command::RequestAbility {
         house: LOCAL_HOUSE,
-        caster: scout_entity,
+        caster: scout_entity.into(),
         ability,
     };
     track(&mut cast, &host, &request);
     let receipt = host
-        .step_with_ability_receipt(&[request.clone(), unrelated])
-        .unwrap();
+        .step_with_ability_receipts(&[request.clone(), unrelated])
+        .unwrap()
+        .single(0);
     cast.after_step(&host, Some(&request), receipt);
     assert!(!host.sim().ability_diagnostics().is_empty());
     assert!(!sidebar.command_submitted(&request, &host, receipt.is_none()));
@@ -252,7 +256,10 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         .unwrap();
     assert_eq!(sidebar.preview, Some(entity));
     assert!(shows(&sidebar, "TARGET REJECTED"));
-    assert!(cast.current(&host).unwrap().is_current(&host));
+    assert!(!target.is_current(&host));
+    let target = cast.current(&host).unwrap();
+    assert!(target.is_current(&host));
+    assert_eq!(target.attempt, 1);
     let cell = CellCoord { x: 6, y: 4 };
     submit_target(
         &mut cast,
@@ -323,7 +330,10 @@ fn entity_queue_fallback_keeps_factory_identity_for_pause_and_resume() {
         .unwrap();
     let build = sidebar.click(button(&sidebar, "Build"), host).unwrap();
     let caster = match &build {
-        Command::RequestAbility { caster, .. } => *caster,
+        Command::RequestAbility {
+            caster: engine_sim::AbilityCaster::Entity(caster),
+            ..
+        } => *caster,
         _ => panic!("expected production"),
     };
     host.step(&[build]).unwrap();
@@ -469,7 +479,7 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
         .unwrap();
     assert!(
         sidebar
-            .status(host.sim().frame(), false, false, Some(next))
+            .status(host.sim().frame(), false, false, Some(next.into()))
             .iter()
             .any(|(_, text)| *text == "NO TARGET AT CURSOR")
     );

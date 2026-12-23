@@ -61,6 +61,9 @@ impl VisualAssets {
                                 ShpDepthMode::Vertical => {
                                     crate::sprite::depth::vertical(y as f32, bottom) + bias
                                 }
+                                ShpDepthMode::Upright => {
+                                    crate::sprite::depth::mounted(y as f32, bottom) + bias
+                                }
                                 ShpDepthMode::Flat => bias,
                                 ShpDepthMode::Ground => y as f32 + 0.5 + bias,
                                 ShpDepthMode::Building(_) => surface() + bias,

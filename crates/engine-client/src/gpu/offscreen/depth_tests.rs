@@ -89,6 +89,57 @@ fn gpu_mobile_parts_and_static_occluder_match_gpu_picking() {
     }
     check(&scene, [255, 255, 255, 255], 3);
 
+    // A very near surface projectile paints over terrain, never over the
+    // ground plane. A top cloud paints over both but lets orders reach them.
+    let mut surface = item(4, [180, 24, 30, 255], 8192., true, false, 0);
+    surface.band = crate::sprite::DisplayBand::Surface;
+    let mut stack = SpriteScene { instances: vec![] };
+    let mut digging = item(8, [230, 10, 120, 255], 9000., true, false, 0);
+    digging.band = crate::sprite::DisplayBand::Underground;
+    stack.instances.push(digging);
+    check(&stack, [230, 10, 120, 255], 8);
+    stack.instances.insert(0, surface);
+    check(&stack, [180, 24, 30, 255], 4);
+    stack
+        .instances
+        .push(item(5, [0, 255, 0, 255], -255., true, true, 0));
+    check(&stack, [0, 255, 0, 255], 5);
+    let mut cloud = item(6, [255, 255, 255, 255], -4096., true, false, 0);
+    cloud.band = Top;
+    cloud.pick_through = true;
+    cloud.pickable = false;
+    stack.instances.push(cloud);
+    check(&stack, [255; 4], 5);
+    let mut plane = item(7, [0, 0, 255, 255], -8192., true, false, 0);
+    plane.band = Air;
+    stack.instances.push(plane);
+    check(&stack, [255; 4], 7);
+    // A ground beam and an air painter both ignore depth writes. A mere
+    // depth test cannot enforce their relative order. The HUD stays last.
+    let mut geometry = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&RenderFramePacket::default(), &[], &stack),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let tri = [[-2., -2.], [4., -2.], [-2., 4.]].map(|position| geometry::Vertex {
+        position,
+        color: [1., 0., 0., 1.],
+        depth: 0.,
+    });
+    geometry.append_effect(&tri, 8192.);
+    let pixel = |geo: &geometry::Geometry| {
+        let view = pollster::block_on(super::render_offscreen(&camera, &cached, geo)).unwrap();
+        view[(10 * 20 + 10) * 4..(10 * 20 + 11) * 4].to_vec()
+    };
+    assert_eq!(pixel(&geometry), [255; 4]);
+    geometry.set_world_clip([0., 0., 20., 20.]);
+    geometry.append_overlay(&tri);
+    assert_eq!(pixel(&geometry), [255, 0, 0, 255]);
+
     // A mounted layer can sort either side of a moving object. Its large
     // depth passes the host but must not become a new depth barrier.
     let mut mounted = SpriteScene {

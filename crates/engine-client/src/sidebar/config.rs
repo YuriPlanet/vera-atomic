@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bind a presentation-only layout to explicitly named compiled rule IDs.
+mod condition;
 use super::UiPanelId;
 use super::strings::{MAX_UI_CHARACTERS, StringTable, valid_key};
 pub use crate::ini::IniError as SidebarError;
@@ -57,7 +58,7 @@ pub(super) struct Button {
     pub manager: Option<(QueueManagerId, Scope)>,
     pub tactical_action: Option<TacticalAbility>,
     pub output: Option<u32>,
-    pub cost: Option<(String, i64)>,
+    pub costs: Vec<(String, i64)>,
     pub conditions: Vec<String>,
     pub note: Option<String>,
     pub timer_status: Option<StatusId>,
@@ -442,7 +443,8 @@ impl SidebarConfig {
                             .get(id.0 as usize)
                             .ok_or_else(|| err(source, &section, line, "invalid Ability ID"))?;
                         if !ability
-                            .trigger_mode
+                            .activation
+                            .triggers
                             .is_some_and(engine_schema::TriggerMode::allows_active)
                         {
                             return Err(err(source, &section, line, "Ability must be active"));
@@ -489,7 +491,7 @@ impl SidebarConfig {
                                     err(source, &section, line, "invalid Ability ID")
                                 })?;
                             let step = def.cast_steps.first().and_then(|id| rules.cast_steps.get(id.0 as usize));
-                                if !def.trigger_mode.is_some_and(engine_schema::TriggerMode::allows_active)
+                                if !def.activation.triggers.is_some_and(engine_schema::TriggerMode::allows_active)
                                 || step.is_none_or(|step| step.input != Some(engine_schema::CastInput::Cell)
                                     || !has_immediate_placement(rules, &step.effects))
                                 {
@@ -584,13 +586,19 @@ impl SidebarConfig {
                 let output = ability_def
                     .and_then(|def| def.produce_entity)
                     .map(|id| id.0);
-                let cost = ability_def.and_then(|def| def.cost()).map(|cost| {
-                    let name = symbols
-                        .iter()
-                        .find(|entry| entry.kind == RuleKind::Counter && entry.id == cost.counter.0)
-                        .map_or_else(|| "COST".to_owned(), |entry| entry.name.clone());
-                    (name, cost.amount)
-                });
+                let costs = ability_def
+                    .into_iter()
+                    .flat_map(|def| def.costs())
+                    .map(|cost| {
+                        let name = symbols
+                            .iter()
+                            .find(|entry| {
+                                entry.kind == RuleKind::Counter && entry.id == cost.counter.0
+                            })
+                            .map_or_else(|| "COST".to_owned(), |entry| entry.name.clone());
+                        (name, cost.amount)
+                    })
+                    .collect();
                 let conditions = rule_def
                     .visible_conditions
                     .iter()
@@ -600,92 +608,7 @@ impl SidebarConfig {
                             .into_iter()
                             .flat_map(|def| &def.start_conditions),
                     )
-                    .map(|condition| match condition {
-                        engine_schema::ConditionOp::Ref(id) => symbols
-                            .iter()
-                            .find(|entry| entry.kind == RuleKind::Condition && entry.id == id.0)
-                            .map_or_else(|| "CONDITION".to_owned(), |entry| entry.name.clone()),
-                        engine_schema::ConditionOp::OwnerHasEntityWithTag(id) => {
-                            let name = symbols
-                                .iter()
-                                .find(|entry| entry.kind == RuleKind::Tag && entry.id == id.0)
-                                .map_or("UNIT", |entry| entry.name.as_str());
-                            format!("REQUIRES {name}")
-                        }
-                        engine_schema::ConditionOp::LinkedSurface(_, state) => {
-                            format!("SURFACE ENABLED {state}")
-                        }
-                        engine_schema::ConditionOp::Always => "ALWAYS".to_owned(),
-                        engine_schema::ConditionOp::HasStatus(_, status) => {
-                            let name = symbols
-                                .iter()
-                                .find(|entry| {
-                                    entry.kind == RuleKind::Status && entry.id == status.0
-                                })
-                                .map_or("STATUS", |entry| entry.name.as_str());
-                            format!("REQUIRES {name}")
-                        }
-                        engine_schema::ConditionOp::HasTag { tag, present, .. } => {
-                            let name = symbols
-                                .iter()
-                                .find(|entry| entry.kind == RuleKind::Tag && entry.id == tag.0)
-                                .map_or("TAG", |entry| entry.name.as_str());
-                            format!("{} {name}", if *present { "REQUIRES" } else { "FORBIDS" })
-                        }
-                        engine_schema::ConditionOp::CompareValue {
-                            left,
-                            right,
-                            comparison,
-                        } => {
-                            let value = |input: &engine_schema::ValueInput| match input {
-                                engine_schema::ValueInput::Integer(number) => number.to_string(),
-                                engine_schema::ValueInput::Counter(_, id) => symbols
-                                    .iter()
-                                    .find(|entry| {
-                                        entry.kind == RuleKind::Counter && entry.id == id.0
-                                    })
-                                    .map_or_else(|| "VALUE".to_owned(), |entry| entry.name.clone()),
-                                engine_schema::ValueInput::Expr(_) => "EXPRESSION".to_owned(),
-                            };
-                            let operator = match comparison {
-                                engine_schema::CounterComparison::Greater => ">",
-                                engine_schema::CounterComparison::GreaterOrEqual => ">=",
-                                engine_schema::CounterComparison::Less => "<",
-                            };
-                            format!("{} {operator} {}", value(left), value(right))
-                        }
-                        engine_schema::ConditionOp::OnLand(..) => {
-                            "REQUIRES SUITABLE GROUND".to_owned()
-                        }
-                        engine_schema::ConditionOp::OnLayer(_, layer) => {
-                            format!("REQUIRES {layer:?}")
-                        }
-                        engine_schema::ConditionOp::ContentTag(..)
-                        | engine_schema::ConditionOp::HasContents(_) => {
-                            "OCCUPIED HOLD REQUIRED".to_owned()
-                        }
-                        engine_schema::ConditionOp::CanEnterContainer(..) => {
-                            "BOARDING MUST BE POSSIBLE".to_owned()
-                        }
-                        engine_schema::ConditionOp::NavigationIdle(_) => {
-                            "WAIT FOR ARRIVAL".to_owned()
-                        }
-                        engine_schema::ConditionOp::EntityAlive(_) => {
-                            "ENTITY MUST BE ALIVE".to_owned()
-                        }
-                        engine_schema::ConditionOp::SameAlliance(_, _) => {
-                            "ALLIANCE REQUIRED".to_owned()
-                        }
-                        engine_schema::ConditionOp::SameOwner(_, _) => {
-                            "SAME OWNER REQUIRED".to_owned()
-                        }
-                        engine_schema::ConditionOp::TriggeredTimesGte(_, _, count) => {
-                            format!("EVENT COUNT AT LEAST {count}")
-                        }
-                        engine_schema::ConditionOp::Chance { .. } => {
-                            "CHANCE REQUIREMENT".to_owned()
-                        }
-                    })
+                    .map(|item| condition::describe(symbols, item))
                     .collect();
                 buttons.push(Button {
                     panel,
@@ -697,7 +620,7 @@ impl SidebarConfig {
                     manager,
                     tactical_action,
                     output,
-                    cost,
+                    costs,
                     conditions,
                     note,
                     timer_status,

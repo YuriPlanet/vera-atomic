@@ -606,7 +606,7 @@ fn retail_sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     let deploy = host.symbols().ability("RetailDeploy").unwrap();
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: amcv,
+        caster: amcv.into(),
         ability: deploy,
     }])
     .unwrap();
@@ -632,7 +632,7 @@ fn retail_sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     let toggle = host.symbols().ability("ConsolePower").unwrap();
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: console,
+        caster: console.into(),
         ability: toggle,
     }])
     .unwrap();
@@ -685,7 +685,7 @@ fn retail_sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     );
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: console,
+        caster: console.into(),
         ability: toggle,
     }])
     .unwrap();

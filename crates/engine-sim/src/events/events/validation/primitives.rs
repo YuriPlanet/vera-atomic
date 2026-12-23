@@ -7,6 +7,7 @@ use super::*;
 pub(in crate::events_domain::events) struct EffectContext {
     pub(in crate::events_domain::events) has_map: bool,
     pub(in crate::events_domain::events) entity_subject: bool,
+    pub(in crate::events_domain::events) target_point: bool,
     pub(in crate::events_domain::events) damage_values: bool,
     pub(in crate::events_domain::events) self_damage_source: bool,
     pub(in crate::events_domain::events) launch: bool,
@@ -63,9 +64,9 @@ pub(super) fn snapshot_effect(rules: &Rules, effect: Effect) -> bool {
         | Effect::DealDamage(actor, delta, _, _) => {
             snapshot_actor(actor) || snapshot_value(rules, delta)
         }
-        Effect::TransferCounterScaled(a, _, b, _, _, _) | Effect::TransferOwner(a, b) => {
-            snapshot_actor(a) || snapshot_actor(b)
-        }
+        Effect::TransferCounterScaled(a, _, b, _, _, _)
+        | Effect::ClaimOwner(a, b)
+        | Effect::TransferOwner(a, b) => snapshot_actor(a) || snapshot_actor(b),
         Effect::TransferTileCounter(_, actor, _, _, _) => snapshot_actor(actor),
         Effect::SetDamage(value) => snapshot_value(rules, value),
         Effect::SignalAfterIf(_, _, _, id) => snapshot_condition(rules, Condition::Ref(id)),
@@ -112,23 +113,40 @@ fn condition_supported_with_target(
 ) -> bool {
     let actor_ok = |actor| entity_actor(actor) && (actor != ActorSelector::Target || target_entity);
     conditions::supported(rules, condition, &|op| match op {
+        Condition::OwnerBound(a) | Condition::OwnerLinksGte(a, _) => actor_ok(a),
+        Condition::HitBy(id) => damage_context && rules.warheads.get(id.0 as usize).is_some(),
         Condition::Always | Condition::Chance { .. } => true,
-        Condition::CanEnterContainer(a, b)
-        | Condition::SameAlliance(a, b)
-        | Condition::SameOwner(a, b) => actor_ok(a) && actor_ok(b),
+        Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
+            a.resolves_owner()
+                && b.resolves_owner()
+                && (a != ActorSelector::Target && b != ActorSelector::Target || target_entity)
+        }
+        Condition::CanEnterContainer(a, b) | Condition::Contains(a, b) => {
+            actor_ok(a) && actor_ok(b)
+        }
         Condition::OwnerHasEntityWithTag(_) => true,
         Condition::LinkedSurface(actor, _)
         | Condition::ContentTag(actor, ..)
         | Condition::HasContents(actor)
+        | Condition::HasAttachments(actor)
+        | Condition::InPassRange(actor, _)
         | Condition::OnLand(actor, _)
         | Condition::OnLayer(actor, _)
+        | Condition::TransformFits(actor, ..)
         | Condition::NavigationIdle(actor)
         | Condition::EntityAlive(actor) => actor_ok(actor),
         Condition::HasStatus(actor, status) => {
             actor_ok(actor) && rules.statuses.get(status.0 as usize).is_some()
         }
         Condition::TriggeredTimesGte(actor, _, count) => {
-            count >= 0 && (actor_ok(actor) || actor == ActorSelector::Global)
+            count >= 0
+                && (actor_ok(actor)
+                    || matches!(
+                        actor,
+                        ActorSelector::Global
+                            | ActorSelector::OwnerHouse
+                            | ActorSelector::CasterHouse
+                    ))
         }
         Condition::HasTag { actor, .. } => {
             tag_actor(actor) && (actor != ActorSelector::Target || target_entity)
@@ -174,6 +192,23 @@ pub(in crate::events_domain::events) fn effect_supported(
         )
     };
     match effect {
+        Effect::ReleaseAirborne(host, id, _) => {
+            context.has_map
+                && bound_entity(host)
+                && rules
+                    .locomotors
+                    .get(id.0 as usize)
+                    .is_some_and(vector_motion::valid_locomotor)
+        }
+        Effect::EmitAt(actor, ..) => {
+            context.has_map
+                && match actor {
+                    ActorSelector::TargetCell => context.target_point,
+                    ActorSelector::Self_ => context.entity_subject,
+                    _ => false,
+                }
+        }
+        Effect::SendFlight(..) => context.has_map,
         Effect::PlaceEntity(id) | Effect::ReconcileSpan(id) => {
             context.has_map
                 && rules.cell_placements.get(id.0 as usize).is_some_and(|def| {
@@ -247,7 +282,11 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::TransferToTaggedHouse(entity, tag) => {
             bound_entity(entity) && (tag.0 as usize) < rules.tag_count()
         }
-        Effect::TransferOwner(entity, house) => {
+        Effect::BindOwner(a, b, n, replace) => {
+            bound_entity(a) && bound_entity(b) && n > 0 && (!replace || n == 1)
+        }
+        Effect::ReleaseOwners(a) => bound_entity(a),
+        Effect::ClaimOwner(entity, house) | Effect::TransferOwner(entity, house) => {
             bound_entity(entity)
                 && matches!(
                     house,
@@ -333,17 +372,15 @@ pub(in crate::events_domain::events) fn effect_supported(
             bound_entity(actor) && (t.0 as usize) < rules.tag_count()
         }
         Effect::ExploreMap(actor) => context.has_map && bound_entity(actor),
-        Effect::VisitContents(actor, _) => bound_entity(actor),
+        Effect::VisitContents(actor, _) | Effect::VisitAttachments(actor, _) => bound_entity(actor),
         Effect::VisitLinks(actor, id, _) => {
             bound_entity(actor) && rules.data_links.get(id.0 as usize).is_some()
         }
         Effect::SearchArea(actor, id, _) => {
             context.has_map
                 && (bound_entity(actor)
-                    || matches!(
-                        actor,
-                        ActorSelector::TargetCell | ActorSelector::FootprintCenter
-                    ) && context.entity_subject)
+                    || actor == ActorSelector::TargetCell && context.target_point
+                    || actor == ActorSelector::FootprintCenter && context.entity_subject)
                 && rules
                     .search_areas
                     .get(id.0 as usize)
@@ -456,6 +493,30 @@ pub(in crate::events_domain::events) fn effect_supported(
         }
         Effect::DestroyEntity(actor) => bound_entity(actor),
         Effect::EnqueueAbility(actor, ability) => {
+            let Some(def) = rules.abilities.get(ability.0 as usize) else {
+                return false;
+            };
+            if def.queue_manager.is_none() {
+                let subject_ok = match def.activation.subject {
+                    engine_schema::AbilitySubject::House => matches!(
+                        actor,
+                        ActorSelector::OwnerHouse | ActorSelector::CasterHouse
+                    ),
+                    engine_schema::AbilitySubject::Entity => bound_entity(actor),
+                };
+                return context.has_map
+                    && subject_ok
+                    && actor_ok(actor)
+                    && def.search_area.is_none()
+                    && def.produce_entity.is_none()
+                    && def.cast_steps.iter().all(|id| {
+                        rules
+                            .cast_steps
+                            .get(id.0 as usize)
+                            .is_some_and(|step| step.input.is_none())
+                    })
+                    && abilities::validate_active_ability(rules, ability, true).is_ok();
+            }
             context.has_map
                 && bound_entity(actor)
                 && production::ability_supported(rules, ability, true)
@@ -483,7 +544,9 @@ pub(in crate::events_domain::events) fn effect_supported(
                     context.target_entity,
                 )
         }
-        Effect::CancelTimer(actor, signal) => actor_ok(actor) && timer_ok(actor, signal, 1),
+        Effect::SetTimerPaused(actor, signal, _) | Effect::CancelTimer(actor, signal) => {
+            actor_ok(actor) && timer_ok(actor, signal, 1)
+        }
         Effect::SetModifier(actor, source, _, factor) => {
             factor >= 0
                 && entity_actor(actor)
@@ -514,16 +577,18 @@ pub(in crate::events_domain::events) fn effect_supported(
 
 pub(in crate::events_domain::events) fn ability_timer_supported(
     event_rules: &EventRules,
-    template: TemplateId,
+    template: Option<TemplateId>,
     actor: ActorSelector,
     signal: EventId,
     delay: i64,
 ) -> bool {
     delay > 0
         && match actor {
-            ActorSelector::Global => event_rules.accepts_signal(None, signal),
+            ActorSelector::Global | ActorSelector::OwnerHouse | ActorSelector::CasterHouse => {
+                event_rules.accepts_signal(None, signal)
+            }
             ActorSelector::Self_ | ActorSelector::Source => {
-                event_rules.accepts_signal(Some(template), signal)
+                template.is_some() && event_rules.accepts_signal(template, signal)
             }
             ActorSelector::Target => event_rules.templates.iter().any(|buckets| {
                 !buckets

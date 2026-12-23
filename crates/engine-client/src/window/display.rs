@@ -207,7 +207,7 @@ impl App {
     }
 
     fn sidebar_hint(&self) -> Option<(&'static str, &'static str)> {
-        if let Some(target) = self.canvas_cast.current(&self.session.host) {
+        if let Some(target) = self.canvas_cast.prompt(&self.session.host) {
             return Some(match target.input {
                 CastInput::Cell => ("UI:TARGETCELLHINT", "Select a target cell, Esc cancels"),
                 CastInput::Entity => ("UI:TARGETENTITYHINT", "Select a target entity, Esc cancels"),
@@ -259,7 +259,7 @@ impl App {
     }
 
     pub(super) fn pan_minimap(&mut self, cursor: [f32; 2]) {
-        if let Some(capture) = self.canvas.capture
+        if let Some(capture) = self.canvas.capture.as_ref()
             && let Some(point) = self.minimap_point(capture.node, cursor, true)
         {
             self.center_tactical(point);

@@ -136,7 +136,7 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         .iter()
         .map(|&caster| Command::RequestAbility {
             house: sim.owner(caster).expect("live caster has house"),
-            caster,
+            caster: caster.into(),
             ability,
         })
         .collect();
@@ -163,7 +163,7 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                     .chain(std::iter::once(&overflow))
                     .map(|&(caster, house)| Command::RequestAbility {
                         house,
-                        caster,
+                        caster: caster.into(),
                         ability: bind,
                     })
                     .collect()
@@ -171,16 +171,20 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
             SELECT_FRAME => bind_inputs
                 .iter()
                 .chain(std::iter::once(&overflow))
-                .map(|&(caster, house)| Command::SelectAbilityTarget {
-                    house,
-                    caster,
-                    cast: sim
+                .map(|&(caster, house)| {
+                    let pending = sim
                         .cast_sessions(caster)
                         .into_iter()
                         .next()
-                        .expect("accepted binding request")
-                        .id,
-                    target: AbilityTarget::Cell(CellCoord { x: 8, y: 0 }),
+                        .expect("accepted binding request");
+                    Command::SelectAbilityTarget {
+                        house,
+                        caster: engine_sim::AbilityCaster::Entity(caster),
+                        cast: pending.id,
+                        stage: pending.stage,
+                        attempt: pending.attempt,
+                        target: AbilityTarget::Cell(CellCoord { x: 8, y: 0 }),
+                    }
                 })
                 .collect(),
             INVALIDATE_FRAME => {
@@ -218,8 +222,8 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                     },
                     Command::CancelOperation {
                         house: overflow.1,
-                        operation: engine_sim::OperationId::EntityCast {
-                            entity: overflow.0,
+                        operation: engine_sim::OperationId::Cast {
+                            caster: overflow.0.into(),
                             cast: overflowed.id,
                         },
                     },

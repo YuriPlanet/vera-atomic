@@ -88,9 +88,9 @@ fn active_start_condition_and_hold_preserve_house_isolation() {
     ])
     .unwrap();
     let entities: Vec<_> = sim.entities().collect();
-    let request = |house, caster| Command::RequestAbility {
+    let request = |house, caster: engine_sim::EntityId| Command::RequestAbility {
         house: HouseId(house),
-        caster,
+        caster: caster.into(),
         ability,
     };
     sim.step(&[request(0, entities[0])]).unwrap();
@@ -115,8 +115,8 @@ fn active_start_condition_and_hold_preserve_house_isolation() {
         .next()
         .unwrap()
         .id;
-    let operation = OperationId::EntityCast {
-        entity: entities[0],
+    let operation = OperationId::Cast {
+        caster: entities[0].into(),
         cast,
     };
     sim.step(&[Command::SetOperationHold {

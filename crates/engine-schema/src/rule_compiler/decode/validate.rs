@@ -6,6 +6,9 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
+    if t.ui_bindings.iter().any(|b| !b.valid_clock(t)) {
+        return Err("invalid public timer binding");
+    }
     if t.invalid_reserve().is_some() {
         return Err("invalid counter reserve");
     }
@@ -52,6 +55,10 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || !(1..=queue.capacity).contains(&queue.concurrency)
             || queue.capacity > 256
             || !queue.valid_service()
+            || queue.service.is_some_and(|s| {
+                s.target_filter
+                    .is_some_and(|id| id.0 as usize >= t.filters.len())
+            })
             || queue.exit_offsets.len() > 256
             || queue
                 .exit_offsets
@@ -77,7 +84,11 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     {
         return Err("invalid retained queue");
     }
+    if t.invalid_spawn_effect().is_some() {
+        return Err("invalid flight manifest or release profile");
+    }
     for ability in &t.abilities {
+        ability.validate_subject(t)?;
         if !ability.valid_retained_birth(&t.data_links) {
             return Err("invalid retained birth");
         }
@@ -87,19 +98,24 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if !ability.valid_payment(&t.counters) {
             return Err("invalid ability cost");
         }
-        let mut previous = false;
+        let mut previous = None;
         for step in &ability.cast_steps {
             let step = &t.cast_steps[step.0 as usize];
-            if step.auto_search_origin == Some(AutoSearchOrigin::Previous) && !previous {
+            if (step.requires_previous() && previous.is_none())
+                || !step.valid_point_binding(previous)
+            {
                 return Err("invalid previous target");
             }
-            previous |= step.input.is_some();
+            previous = step.input.or(previous);
         }
     }
     for step in &t.cast_steps {
-        if (step.approach_adjacent
-            && (step.input != Some(CastInput::Entity) || step.target_filter.is_none()))
-            || (step.auto_search_area.is_some() && step.input.is_none())
+        if matches!(step.admission, StepAdmission::KnownTerrain(..))
+            && (step.input != Some(CastInput::Cell) || step.auto_search_area.is_some())
+            || (step.approach_adjacent()
+                && (step.input != Some(CastInput::Entity) || step.target_filter.is_none()))
+            || ((step.auto_search_area.is_some() || step.capture.area().is_some())
+                && step.input.is_none())
             || (step.auto_search_origin.is_some() && step.auto_search_area.is_none())
         {
             return Err("invalid automatic cast input");
@@ -160,7 +176,11 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if status.period.is_some() != status.pulse.is_some()
             || status.period == Some(0)
             || status.duration == Some(0)
-            || (status.override_priority != 0 && status.override_locomotor.is_none())
+            || ((status.override_priority != 0
+                || status.cancel_on_move
+                || status.landing_facing.is_some())
+                && status.override_locomotor.is_none())
+            || status.landing_facing.is_some_and(|dir| dir > 7)
             || status.modifiers.windows(2).any(|p| p[0].0 == p[1].0)
             || !status.modifiers.is_sorted_by_key(|entry| entry.0)
         {
@@ -169,6 +189,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     }
     for entity in &t.entities {
         if entity.vision_radius > 64
+            || entity.vision_sensors > 64
             || !(0..=(1024_i64 << 32)).contains(&entity.collision_height)
             || entity
                 .container_capacity
@@ -178,9 +199,21 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity.fire_from_host.is_some_and(|x| {
                 x.range_bonus > 64
                     || entity.container_capacity.is_none()
+                    || x.damage_multiplier <= 0
                     || x.blocked_by
                         .is_some_and(|id| id.0 as usize >= t.statuses.len())
             })
+            || entity.container_capacity.is_some_and(|n| n > 256)
+            || (entity.nested_fire && entity.container_capacity.is_none() && entity.sling.is_none())
+            || entity.sling.as_ref().is_some_and(|s| {
+                !(1..=16).contains(&s.capacity)
+                    || !(1..=256).contains(&s.size_limit)
+                    || s.range > 64
+                    || s.require_tags
+                        .iter()
+                        .any(|tag| tag.0 as usize >= t.tag_count)
+            })
+            || entity.alternate_flh.len() > 5
             || entity
                 .container_size_limit
                 .is_some_and(|n| entity.container_capacity.is_none() || !(1..=256).contains(&n))
@@ -206,7 +239,13 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 .len()
                 != entity.footprint.len()
             || entity
-                .invalid_component(&t.locomotors, &t.statuses, &t.abilities, &t.search_areas)
+                .invalid_component(
+                    &t.locomotors,
+                    &t.statuses,
+                    &t.abilities,
+                    &t.queue_managers,
+                    &t.search_areas,
+                )
                 .is_some()
             || entity.tags.iter().copied().collect::<BTreeSet<_>>().len() != entity.tags.len()
             || entity

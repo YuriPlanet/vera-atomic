@@ -275,6 +275,39 @@ fn low_slot_successors_share_one_20k_slot_scratch_allocation() {
 }
 
 #[test]
+fn repeated_settlements_at_20k_slots_reuse_one_scratch_within_budget() {
+    let (mut sim, h, id) = setup();
+    let template = sim.entities.templates[h[3].slot as usize];
+    let pose = sim.spatial_pose_slot(h[3]).unwrap();
+    let mut allocated = Vec::new();
+    while sim.entities.live.len() < MAX_ENTITIES {
+        allocated.push(sim.entities.allocate(template, HouseId(0), pose).unwrap());
+    }
+    for entity in allocated {
+        sim.entities.despawn(entity);
+    }
+    // Two independent source losses settle through separate finalize calls in
+    // the same frame; the second must reuse the slot scratch instead of
+    // charging a fresh 2 x 20,000 table build.
+    sim.materialize_data_link(h[0], h[1], id);
+    sim.despawn_entity::<false>(h[0]);
+    sim.materialize_data_link(h[3], h[1], id);
+    sim.despawn_entity::<false>(h[3]);
+    let links = &sim
+        .entities
+        .data_links
+        .children
+        .get(h[1].slot)
+        .unwrap()
+        .links;
+    assert_eq!(links.len(), 2);
+    assert!(links.iter().all(|link| link.source == h[2]));
+    assert!(links.iter().all(|link| link.reverse_index.is_some()));
+    assert!(!sim.data_link_transfer_work_exhausted());
+    assert!(sim.entities.data_links.transfer_work_remaining > 20_000);
+}
+
+#[test]
 fn transfer_filter_rejects_lost_source_in_named_and_value_conditions() {
     let base =
         include_str!("../../../../engine-schema/tests/fixtures/rule_compiler/05_factory.ini")

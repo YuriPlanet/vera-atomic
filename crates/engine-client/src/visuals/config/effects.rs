@@ -84,6 +84,7 @@ pub(super) enum Trigger {
     ProjectileArrived,
     EntityDestroyed,
     DamageApplied,
+    Emitted,
     UnitProduced,
     BlueprintPlaced,
     EntityTransformed,
@@ -114,6 +115,7 @@ pub(super) fn cue_owner(cue: &CueKind) -> (Trigger, u32) {
         CueKind::ProjectileArrived { template, .. } => (Trigger::ProjectileArrived, template),
         CueKind::EntityDestroyed { template, .. } => (Trigger::EntityDestroyed, template),
         CueKind::DamageApplied { template, .. } => (Trigger::DamageApplied, template),
+        CueKind::Emitted { template, .. } => (Trigger::Emitted, template),
         CueKind::UnitProduced { template, .. } => (Trigger::UnitProduced, template),
         CueKind::BlueprintPlaced { template, .. } => (Trigger::BlueprintPlaced, template),
         CueKind::EntityTransformed { new_template, .. } => {
@@ -141,6 +143,7 @@ pub(super) fn trigger(
         "ProjectileArrived" => Ok(Trigger::ProjectileArrived),
         "EntityDestroyed" => Ok(Trigger::EntityDestroyed),
         "DamageApplied" => Ok(Trigger::DamageApplied),
+        "Emitted" => Ok(Trigger::Emitted),
         "UnitProduced" => Ok(Trigger::UnitProduced),
         "BlueprintPlaced" => Ok(Trigger::BlueprintPlaced),
         _ => Err(diagnostic(

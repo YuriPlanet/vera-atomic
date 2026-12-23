@@ -152,7 +152,7 @@ fn board(h: &mut Harness, house: u32, passenger: EntityId, lander: EntityId) -> 
     if h.sim
         .step(&[Command::RequestAbility {
             house: house_id,
-            caster: passenger,
+            caster: passenger.into(),
             ability: h.board,
         }])
         .is_err()
@@ -164,8 +164,10 @@ fn board(h: &mut Harness, house: u32, passenger: EntityId, lander: EntityId) -> 
     };
     if h.sim
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: house_id,
-            caster: passenger,
+            caster: passenger.into(),
             cast,
             target: AbilityTarget::Entity(lander),
         }])
@@ -182,7 +184,7 @@ fn unload(h: &mut Harness, house: u32, lander: EntityId) {
     h.sim
         .step(&[Command::RequestAbility {
             house: house_id,
-            caster: lander,
+            caster: lander.into(),
             ability: h.exit,
         }])
         .unwrap();
@@ -450,7 +452,7 @@ fn destruction_only_releases_riders_with_distinct_legal_landings() {
         h.sim
             .step(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster: host,
+                caster: host.into(),
                 ability,
             }])
             .unwrap();

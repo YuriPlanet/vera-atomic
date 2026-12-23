@@ -141,9 +141,9 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
             })
             .unwrap_or_else(|| panic!("missing {name} at {}", m.frame))
     };
-    let cast = |house, caster, name: &str| Command::RequestAbility {
+    let cast = |house, caster: engine_sim::EntityId, name: &str| Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: sy.ability(name).unwrap(),
     };
     let balance = |m: &Match<2>, h, key: &str| {
@@ -239,8 +239,10 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     ]);
     let oil = find(&m, "CAOILD", neutral);
     m.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: a,
-        caster: engineer,
+        caster: engineer.into(),
         cast: m.sims[0].cast_sessions(engineer)[0].id,
         target: AbilityTarget::Entity(oil),
     }]);

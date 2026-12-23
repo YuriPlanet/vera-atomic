@@ -148,7 +148,11 @@ impl Sim {
         self.save_write_budget(budget);
         let accepted = result.and_then(|()| {
             let settlement = if let DirectEffects::Shot { .. } = effects {
-                let debit = if let Some(cost) = self.rules.abilities[ability.0 as usize].cost() {
+                let debit = if let Some(cost) = self.rules.abilities[ability.0 as usize]
+                    .costs()
+                    .first()
+                    .copied()
+                {
                     let Some(payer) = self.resolve_ability_payer(source, ability) else {
                         return Ok(false);
                     };

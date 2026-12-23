@@ -24,14 +24,16 @@ fn manual_first_target_respects_search_radius_and_range_modifier_before_payment(
         let ids: Vec<_> = sim.entities().collect();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability,
         }])
         .unwrap();
         let cast = sim.cast_sessions(ids[0])[0].id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             cast,
             target: AbilityTarget::Entity(ids[1]),
         }])
@@ -78,14 +80,16 @@ fn manual_multistep_search_ability_checks_first_cell_then_selects_entity() {
         let ids: Vec<_> = sim.entities().collect();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability,
         }])
         .unwrap();
         let cast = sim.cast_sessions(ids[0])[0].id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: ids[0],
+            caster: engine_sim::AbilityCaster::Entity(ids[0]),
             cast,
             target: AbilityTarget::Cell(CellCoord { x: cell_x, y: 0 }),
         }])
@@ -99,8 +103,10 @@ fn manual_multistep_search_ability_checks_first_cell_then_selects_entity() {
             }
             assert!(sim.has_tag(ScopeTarget::Entity(ids[0]), ready));
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 1,
+                attempt: 0,
                 house: HouseId(0),
-                caster: ids[0],
+                caster: ids[0].into(),
                 cast,
                 target: AbilityTarget::Entity(ids[1]),
             }])
@@ -151,14 +157,16 @@ fn ordinary_ability_without_search_area_checks_select_condition() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability,
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0])[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Entity(ids[1]),
     }])
@@ -169,8 +177,10 @@ fn ordinary_ability_without_search_area_checks_select_condition() {
         Some(100)
     );
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: sim.cast_session(ids[0], cast).unwrap().attempt,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Entity(ids[2]),
     }])

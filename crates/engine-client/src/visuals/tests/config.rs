@@ -105,11 +105,13 @@ fn illumination_is_ini_only_and_validates_ranges() {
     assert_eq!(style.visibility, 512.0);
     assert_eq!(style.tint, [0.1, 0.0, -0.1]);
     assert!(style.airborne_steps);
+    assert!(!style.intensity_only);
     for bad in [
         "LightVisibility=8193",
         "LightIntensity=NaN",
         "ExtraLight=2001",
         "AirborneSteps=maybe",
+        "IntensityOnly=maybe",
     ] {
         assert!(
             VisualConfig::compile(
@@ -503,6 +505,31 @@ fn ini_depth_write_follows_mobility_and_flat_voxel_family() {
     assert!(config.definition(tree).unwrap().writes_depth);
     assert!(compile(&ini.replace("DepthMode=Flat", "DepthMode=Flat\nDepthWrite=yes")).is_err());
     assert!(compile(&ini.replace("CliffDepthHeight=5", "CliffDepthHeight=0")).is_err());
+    for (token, band) in [
+        ("Underground", crate::sprite::DisplayBand::Underground),
+        ("Surface", crate::sprite::DisplayBand::Surface),
+        ("Ground", crate::sprite::DisplayBand::Ground),
+        ("Air", crate::sprite::DisplayBand::Air),
+        ("Top", crate::sprite::DisplayBand::Top),
+    ] {
+        let conf =
+            compile(&ini.replace("DepthBias=7", &format!("DepthBias=7\nDisplayLayer={token}")))
+                .unwrap();
+        assert_eq!(conf.definition(moving).unwrap().display_layer, Some(band));
+        assert_eq!(conf.layers(moving)[0].visual.display_layer, Some(band));
+    }
+    for invalid in [
+        "DisplayLayer=Space",
+        "DisplayLayer=Underground\nDepthWrite=yes",
+        "DisplayLayer=Ground\nAirBands=0,1",
+        "DisplayLayer=Surface\nDepthWrite=yes",
+    ] {
+        assert!(compile(&ini.replace("DepthBias=7", &format!("DepthBias=7\n{invalid}"))).is_err());
+    }
+    assert!(
+        compile(&ini.replace("Image=turret.vxl", "Image=turret.vxl\nDisplayLayer=Top")).is_err()
+    );
+    assert!(compile(&format!("{ini}DisplayLayer=Surface\n")).is_err());
     let with_bands =
         |v: &str| compile(&ini.replace("DepthBias=7", &format!("DepthBias=7\nAirBands={v}")));
     assert_eq!(
@@ -544,4 +571,39 @@ fn pending_blueprint_defaults_to_show_and_validates_primary_only() {
         ))
         .is_err()
     );
+}
+
+#[test]
+fn global_lighting_restores_each_lower_priority_and_counts_overlaps() {
+    use engine_sim::{Command, ScopeTarget, Sim};
+    let rules = ["Dim", "Rain", "Pulse"]
+        .map(|name| format!("[Counter:{name}]\nScope=Global\nMin=0\nMax=2\nInitial=0\n"))
+        .concat();
+    let c = engine_schema::compile_ini("scene.ini", &rules).unwrap();
+    let visuals = |text| VisualConfig::compile("visuals.ini", text, &c.rules, &c.symbols);
+    let cfg=visuals("[Lighting:4]\nWhen.GlobalCounter=Rain\nAmbient=.5\n[Lighting:7]\nWhen.GlobalCounter=Pulse\nAmbient=2\n[Lighting:1]\nWhen.GlobalCounter=Dim\nAmbient=.25\n").unwrap();
+    assert!(visuals("[Lighting:7]\nWhen.GlobalCounter=Unknown\n").is_err());
+    assert!(
+        visuals("[Lighting:4]\nWhen.GlobalCounter=Rain\n[Lighting:04]\nWhen.GlobalCounter=Pulse\n")
+            .is_err()
+    );
+    let mut sim = Sim::try_new(c.rules, 1).unwrap();
+    for (name, delta, expected) in [
+        ("Dim", 1, Some(0.25)),
+        ("Rain", 1, Some(0.5)),
+        ("Pulse", 1, Some(2.)),
+        ("Pulse", 1, Some(2.)),
+        ("Pulse", -1, Some(2.)),
+        ("Pulse", -1, Some(0.5)),
+        ("Rain", -1, Some(0.25)),
+        ("Dim", -1, None),
+    ] {
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::Global,
+            counter: c.symbols.counter(name).unwrap(),
+            delta,
+        }])
+        .unwrap();
+        assert_eq!(cfg.scene_override(&sim).map(|p| p.ambient), expected);
+    }
 }

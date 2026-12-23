@@ -219,8 +219,10 @@ impl<const N: usize> Match<N> {
     fn place(&mut self, id: EntityId) {
         let sim = &self.sims[0];
         self.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: sim.owner(id).unwrap(),
-            caster: id,
+            caster: id.into(),
             cast: sim.cast_sessions(id)[0].id,
             target: AbilityTarget::Cell(sim.position(id).unwrap().cell_floor()),
         }]);
@@ -338,9 +340,9 @@ fn exercise(inputs: [Compilation; 3]) {
         counter: money,
         delta: 10000,
     };
-    let cast = |house, caster, name: &str| Command::RequestAbility {
+    let cast = |house, caster: engine_sim::EntityId, name: &str| Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: symbols.ability(name).unwrap(),
     };
     let find = |m: &Match, name: &str| {
@@ -373,8 +375,10 @@ fn exercise(inputs: [Compilation; 3]) {
     let oil = find(&m, "CAOILD");
     m.step(&[cast(a, engineer, "CaptureBuilding")]);
     m.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: a,
-        caster: engineer,
+        caster: engineer.into(),
         cast: m.sims[0].cast_sessions(engineer)[0].id,
         target: AbilityTarget::Entity(oil),
     }]);

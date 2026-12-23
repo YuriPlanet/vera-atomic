@@ -76,7 +76,7 @@ fn active_and_weapon_cooldowns_have_distinct_keys_and_weapon_rate() {
     let ids: Vec<_> = sim.entities().collect();
     let request = || Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: active,
     };
     assert_eq!(sim.health(ids[1]), Some((190, 200)));

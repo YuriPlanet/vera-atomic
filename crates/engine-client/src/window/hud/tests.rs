@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{CanvasState, selected_caster};
+use super::CanvasState;
 use crate::{
     session::SessionHost,
     ui_canvas::{CanvasConfig, NodeId, assets::CanvasAssets},
@@ -36,8 +36,12 @@ const UI: &str = "\
 [UiWidget:OtherDialog]\nType=Overlay\nModal=no\nEscape=yes\nInitiallyOpen=yes\nW=50\nH=50\n";
 
 fn setup() -> (SessionHost, CanvasState, Vec<EntityId>) {
-    let c = compile_ini("canvas-state-rules.ini", RULES).unwrap();
-    let config = CanvasConfig::compile("canvas-state.ini", UI, &c.symbols).unwrap();
+    with_rules(RULES, UI)
+}
+
+fn with_rules(rules: &str, ui: &str) -> (SessionHost, CanvasState, Vec<EntityId>) {
+    let c = compile_ini("canvas-state-rules.ini", rules).unwrap();
+    let config = CanvasConfig::compile("canvas-state.ini", ui, &c.symbols).unwrap();
     let bare = c.symbols.template("Bare").unwrap();
     let caster = c.symbols.template("Caster").unwrap();
     let map = StaticMap::from_cells(
@@ -326,8 +330,9 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
     let mut cast = crate::window::canvas_cast::CanvasCast::default();
     let request = cast.request(&host, caster, ability).unwrap();
     let receipt = host
-        .step_with_ability_receipt(std::slice::from_ref(&request))
-        .unwrap();
+        .step_with_ability_receipts(std::slice::from_ref(&request))
+        .unwrap()
+        .single(0);
     cast.submitted(&request, receipt);
     let target = (0..6)
         .find_map(|_| {
@@ -389,7 +394,7 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
                 cursor: [-1.0, -1.0],
                 volumes: [100; 3],
                 side: 0,
-                target: Some(target),
+                target: Some(target.into()),
                 tactical: None,
             },
         )
@@ -505,7 +510,10 @@ fn timed_button_uses_owned_mounted_caster_and_survives_expiry() {
                 && host.sim().template(id) == host.symbols().template("Caster")
         })
         .unwrap();
-    assert_eq!(selected_caster(&host, &selection, Some(ability)), Some(own));
+    assert_eq!(
+        super::state::ability_button(&host, &selection, ability, &mut 100).focus,
+        Some(own)
+    );
     let timed = id(&state, "Timed");
     state
         .resolve_for_side(&host, &selection, [800, 600], 0, None)
@@ -754,3 +762,5 @@ fn authored_tiled_canvas_exhaustion_blocks_only_after_present() {
     state.commit_presented(false);
     assert!(!state.presented_budget_exceeded());
 }
+
+mod dispatch;

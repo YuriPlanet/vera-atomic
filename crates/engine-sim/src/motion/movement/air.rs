@@ -13,6 +13,9 @@ impl Movement {
     }
 }
 impl Sim {
+    pub(crate) fn air_approach_active(&self, actor: SlotHandle, _goal: CellCoord) -> bool {
+        self.entities.vector_bodies.get(actor.slot).is_some()
+    }
     fn air_waypoints(&self, entity: SlotHandle) -> Option<&crate::vector_body::WaypointGuidance> {
         self.entities.vector_bodies.get(entity.slot)?.waypoints()
     }
@@ -28,14 +31,25 @@ impl Sim {
         let motion = self.rules.locomotors[id.0 as usize]
             .vector_motion
             .as_ref()?;
-        (motion.lands_when_idle()
-            && self.can_move_topology(entity)
-            && self.attachment_children(entity).is_empty())
-        .then_some(id)
+        let can_lift = motion.lands_when_idle() && self.can_take_off_with_load(entity);
+        can_lift.then_some(id)
     }
 
     pub(crate) fn accepts_flight_order(&self, entity: SlotHandle) -> bool {
-        self.air_waypoints(entity).is_some() || self.takeoff_profile(entity).is_some()
+        if self
+            .air_waypoints(entity)
+            .is_some_and(|route| route.pass.is_some())
+        {
+            return false;
+        }
+        self.air_waypoints(entity).is_some()
+            || self.takeoff_profile(entity).is_some()
+            || (self.entities.vector_bodies.get(entity.slot).is_some()
+                && !self
+                    .entities
+                    .statuses
+                    .ground_override_ids(&self.rules, entity)
+                    .is_empty())
     }
 
     /// Grounded flight controllers use the same destination policy as active flyers.
@@ -46,6 +60,40 @@ impl Sim {
     }
 
     pub(super) fn start_ordered_flight(&mut self, entity: SlotHandle) {
+        if self.entities.vector_bodies.get(entity.slot).is_some() {
+            let cancels = self
+                .entities
+                .statuses
+                .ground_override_ids(&self.rules, entity);
+            for id in cancels {
+                self.set_status_presence(entity, id, false);
+            }
+            if self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| body.waypoints().is_none())
+            {
+                let pose = self.stored_spatial_pose(entity.slot as usize);
+                let body = self
+                    .entities
+                    .vector_bodies
+                    .get_mut(entity.slot)
+                    .expect("vector body checked");
+                if let Some(contact) = self
+                    .rules
+                    .locomotors
+                    .get(body.profile.0 as usize)
+                    .and_then(|def| def.vector_motion.as_ref())
+                    .map(|motion| motion.ground_contact.into())
+                {
+                    body.guidance = crate::vector_body::VectorGuidance::Waypoints(
+                        crate::vector_body::WaypointGuidance::new(pose),
+                    );
+                    body.ground_contact = contact;
+                }
+            }
+        }
         if let Some(profile) = self.takeoff_profile(entity) {
             self.take_off_controlled(entity, profile);
         }
@@ -164,6 +212,7 @@ impl Sim {
     }
 
     pub(crate) fn finish_movement_order(&mut self, entities: &[SlotHandle], patrol: bool) {
+        self.note_orders(entities);
         self.cancel_gather(entities);
         for &entity in entities {
             self.cancel_approach(entity);
@@ -181,6 +230,7 @@ impl Sim {
         };
         if !ground.is_empty() {
             self.issue_stop(house, &ground);
+            self.note_orders(&ground);
             for &entity in &ground {
                 self.cancel_approach(entity);
                 self.interrupt_weapon_operations(entity);
@@ -224,10 +274,10 @@ impl Sim {
             || sorted.iter().any(|&entity| {
                 !self.is_alive_slot(entity)
                     || self.owner_slot(entity) != Some(house)
-                    || self.air_waypoints(entity).map_or_else(
-                        || self.takeoff_profile(entity).is_none(),
-                        |flight| append && flight.remaining() + points.len() > MAX_WAYPOINTS,
-                    )
+                    || !self.accepts_flight_order(entity)
+                    || self.air_waypoints(entity).is_some_and(|flight| {
+                        append && flight.remaining() + points.len() > MAX_WAYPOINTS
+                    })
             })
         {
             self.reject_move();
@@ -271,6 +321,7 @@ impl Sim {
             self.reject_move();
             return false;
         }
+        self.note_orders(&sorted);
         self.cancel_gather(&sorted);
         for entity in sorted {
             self.clear_force_attack(entity);

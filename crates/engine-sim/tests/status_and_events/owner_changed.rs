@@ -70,14 +70,16 @@ fn spawn(symbols: &Symbols, name: &str, house: u32, x: i32, y: i32) -> Command {
 fn capture(sim: &mut Sim, symbols: &Symbols, house: u32, caster: EntityId, target: EntityId) {
     sim.step(&[Command::RequestAbility {
         house: HouseId(house),
-        caster,
+        caster: caster.into(),
         ability: symbols.ability("Capture").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(house),
-        caster,
+        caster: caster.into(),
         cast,
         target: AbilityTarget::Entity(target),
     }])
@@ -145,7 +147,7 @@ fn capture_notifies_snapshots_and_due_payment_uses_same_frame_new_owner() {
     }
     sim.step(&[Command::RequestAbility {
         house: HouseId(1),
-        caster: b,
+        caster: b.into(),
         ability: symbols.ability("Capture").unwrap(),
     }])
     .unwrap();
@@ -153,8 +155,10 @@ fn capture_notifies_snapshots_and_due_payment_uses_same_frame_new_owner() {
     assert_eq!(money(&sim, &symbols, 1), 0);
     let cast = sim.cast_sessions(b).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(1),
-        caster: b,
+        caster: b.into(),
         cast,
         target: AbilityTarget::Entity(deposit),
     }])

@@ -118,7 +118,7 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
         };
         let order = action.map(|a| Command::RequestAbility {
             house: PLAYER,
-            caster: radar,
+            caster: radar.into(),
             ability: w.host.symbols().ability(a).unwrap(),
         });
         w.host.step(order.as_slice()).unwrap();
@@ -208,7 +208,7 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
     assert_eq!(w.host.sim().houses_are_allied(PLAYER, OPPONENT), Some(true));
     let request = |key| Command::RequestAbility {
         house: PLAYER,
-        caster: radar,
+        caster: radar.into(),
         ability: w.host.symbols().ability(key).unwrap(),
     };
     let commands = [request("TogglePower"), request("RepairBuilding")];

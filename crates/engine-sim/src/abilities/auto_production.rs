@@ -4,6 +4,8 @@
 //! Sparse, event-woken automatic production using the normal production escrow.
 
 mod local;
+mod vacancy;
+use crate::slot_deadline::{EntityDeadline, SlotDeadlineHeap};
 
 use super::*;
 use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
@@ -36,11 +38,14 @@ pub(crate) struct AutoProduction {
     mount_counts: Vec<usize>,
     profiles: Vec<Vec<AbilityId>>,
     local_costs: Vec<Vec<CounterId>>,
+    vacancies: SlotDeadlineHeap<EntityDeadline>,
     local: local::LocalWake,
     local_first: bool,
     // Inclusive lower bound encoded as (slot << 32) | ability.
     cursors: Vec<u64>,
     dirty: u32,
+    // A wake arrived behind the cursor during a partial pass.
+    rescan: u32,
     next_house: usize,
     tags: Vec<bool>,
     counters: Vec<bool>,
@@ -64,13 +69,7 @@ pub(crate) fn start_conditions_supported(rules: &Rules, ability: AbilityId) -> b
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             ) => true,
             Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
-                let bound = |actor| {
-                    matches!(
-                        actor,
-                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                    )
-                };
-                bound(a) && bound(b)
+                a.resolves_owner() && b.resolves_owner()
             }
             Condition::CompareValue { left, right, .. } => {
                 watched_value_supported(rules, left) && watched_value_supported(rules, right)
@@ -132,7 +131,9 @@ impl AutoProduction {
                     .copied()
                     .filter(|id| {
                         let def = &rules.abilities[id.0 as usize];
-                        def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+                        def.activation
+                            .triggers
+                            .is_some_and(TriggerMode::dependency_driven)
                             && def.queue_manager.is_some()
                             && def.search_area.is_none()
                     })
@@ -147,8 +148,8 @@ impl AutoProduction {
             .map(|abilities| {
                 let mut counters: Vec<_> = abilities
                     .iter()
-                    .filter_map(|ability| {
-                        let cost = rules.abilities[ability.0 as usize].cost()?;
+                    .flat_map(|ability| rules.abilities[ability.0 as usize].costs())
+                    .filter_map(|cost| {
                         (rules.counters()[cost.counter.0 as usize].scope == Scope::Entity)
                             .then_some(cost.counter)
                     })
@@ -164,26 +165,29 @@ impl AutoProduction {
             mount_counts: vec![0; houses],
             profiles,
             local_costs,
+            vacancies: SlotDeadlineHeap::default(),
             local: local::LocalWake::default(),
             local_first: true,
             cursors: vec![0; houses],
             dirty: 0,
+            rescan: 0,
             next_house: 0,
             tags: vec![false; rules.tag_count()],
             counters: vec![false; rules.counters().len()],
             condition_counters: vec![false; rules.counters().len()],
         };
         for (index, ability) in rules.abilities.iter().enumerate() {
-            if !ability.trigger_mode.is_some_and(TriggerMode::allows_auto)
+            if !ability
+                .activation
+                .triggers
+                .is_some_and(TriggerMode::dependency_driven)
                 || ability.queue_manager.is_none()
                 || ability.search_area.is_some()
             {
                 continue;
             }
-            if let Some(cost) = ability.cost()
-                && let Some(watched) = result.counters.get_mut(cost.counter.0 as usize)
-            {
-                *watched = true;
+            for cost in ability.costs() {
+                result.counters[cost.counter.0 as usize] = true;
             }
             if !start_conditions_supported(rules, AbilityId(index as u32)) {
                 continue;
@@ -235,8 +239,10 @@ impl AutoProduction {
     pub(crate) fn wake(&mut self, house: HouseId) {
         let i = house.0 as usize;
         if i < self.mounts.len() && self.mount_counts[i] != 0 {
+            if self.cursors[i] != 0 {
+                self.rescan |= 1u32 << i;
+            }
             self.dirty |= 1u32 << i;
-            self.cursors[i] = 0;
         }
     }
 
@@ -346,6 +352,7 @@ impl AutoProduction {
             return;
         }
         self.local.remove(factory);
+        self.vacancies.remove(factory);
         self.slots[slot] = None;
         let i = house.0 as usize;
         self.mounts[i].set(slot, false);
@@ -353,6 +360,7 @@ impl AutoProduction {
         if self.mount_counts[i] == 0 {
             self.cursors[i] = 0;
             self.dirty &= !(1u32 << i);
+            self.rescan &= !(1u32 << i);
         } else {
             self.wake(house);
         }
@@ -378,6 +386,9 @@ impl AutoProduction {
 
     pub(crate) fn hash(&self, h: &mut hash::Fnv) {
         h.u32(self.dirty);
+        if self.dirty != 0 {
+            h.u32(self.rescan);
+        }
         h.u64(self.next_house as u64);
         h.u64(self.cursors.len() as u64);
         for &cursor in &self.cursors {
@@ -397,6 +408,9 @@ impl Sim {
         house: HouseId,
     ) {
         self.auto_production.mount(house, factory, template);
+        if self.entities.service_hosts.get(factory.slot).is_some() {
+            self.index_vacancy_deadline(factory);
+        }
     }
 
     pub(crate) fn advance_auto_production<const TRACE: bool>(
@@ -404,6 +418,10 @@ impl Sim {
         derived: &mut usize,
         fused: &mut bool,
     ) {
+        while let Some(item) = self.auto_production.vacancies.pop_due(self.frame) {
+            self.auto_production.wake_local(item.owner);
+            self.index_vacancy_deadline(item.owner);
+        }
         let has_local = self.auto_production.local.head().is_some();
         let has_house = self.auto_production.dirty != 0;
         if !has_local && !has_house {
@@ -433,9 +451,54 @@ impl Sim {
         house: HouseId,
         budget: &mut usize,
     ) -> Result<bool, ()> {
+        if self.rules.abilities[mount.ability.0 as usize]
+            .activation
+            .triggers
+            == Some(TriggerMode::VACANCY)
+        {
+            let queue = self.rules.abilities[mount.ability.0 as usize]
+                .queue_manager
+                .expect("vacancy manager");
+            let count = self.rules.queue_managers[queue.0 as usize]
+                .exit_offsets
+                .len();
+            // Account for the bounded exit scan and payment lines per claim.
+            let work = count * (1 + self.rules.abilities[mount.ability.0 as usize].costs().len());
+            if *budget < work {
+                *budget = 0;
+                return Err(());
+            }
+            *budget -= work;
+            if self
+                .entities
+                .service_hosts
+                .get(mount.factory.slot)
+                .is_some_and(|state| {
+                    !state.slots.iter().any(|s| {
+                        s.in_flight.is_none() && s.rebuild_due.is_some_and(|d| d <= self.frame)
+                    })
+                })
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
         if !self.production_idle(mount.factory, mount.ability) {
             return Ok(false);
         }
+        self.auto_gate(mount, house, None, budget)
+    }
+
+    fn auto_gate(
+        &self,
+        mount: Mount,
+        house: HouseId,
+        payment: Option<(
+            Option<crate::operation_store::PayerAccount>,
+            engine_schema::AbilityCost,
+        )>,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         let event = Event {
             bucket: None,
             subject: SlotTarget::Entity(mount.factory),
@@ -451,7 +514,7 @@ impl Sim {
             OperationAdmission {
                 ability: mount.ability,
                 event,
-                payment: None,
+                payment,
                 payment_work: false,
                 order: AdmissionOrder::ConditionFirst,
             },
@@ -467,18 +530,29 @@ impl Sim {
         &mut self,
         mount: Mount,
         eligible: bool,
+        budget: &mut usize,
         derived: &mut usize,
         fused: &mut bool,
     ) {
         if eligible
-            && let Some(admission) = self.admit_production(
-                mount.factory,
-                mount.ability,
-                crate::operation_store::TriggerContext::Auto,
-            )
-            && let Some(event) = admission.counter_event
+            && self.rules.abilities[mount.ability.0 as usize]
+                .activation
+                .triggers
+                == Some(TriggerMode::VACANCY)
         {
-            self.drain_immediate::<TRACE>(event, derived, fused);
+            self.fill_due_vacancies::<TRACE>(mount, budget, derived, fused);
+            return;
+        }
+        if eligible
+            && self
+                .admit_production(
+                    mount.factory,
+                    mount.ability,
+                    crate::operation_store::TriggerContext::Auto,
+                )
+                .is_some()
+        {
+            self.drain_operation_counters::<TRACE>(derived, fused);
         }
     }
 
@@ -517,7 +591,7 @@ impl Sim {
             };
             // Advance before dispatch: income may enqueue a fresh pass.
             self.auto_production.local.advance(factory, count);
-            self.commit_auto_mount::<TRACE>(mount, eligible, derived, fused);
+            self.commit_auto_mount::<TRACE>(mount, eligible, budget, derived, fused);
         }
     }
 
@@ -541,7 +615,6 @@ impl Sim {
             if self.auto_production.dirty & bit == 0 {
                 continue;
             }
-            self.auto_production.dirty &= !bit;
             let house = HouseId(house_index as u32);
             loop {
                 if *budget == 0 || *fused {
@@ -551,7 +624,12 @@ impl Sim {
                 let cursor = self.auto_production.cursors[house_index];
                 let Some(mount) = self.auto_production.next_mount(house_index, cursor) else {
                     self.auto_production.cursors[house_index] = 0;
-                    self.auto_production.dirty &= !bit;
+                    if self.auto_production.rescan & bit == 0 {
+                        self.auto_production.dirty &= !bit;
+                    } else {
+                        // Only a new wake warrants another pass.
+                        self.auto_production.rescan &= !bit;
+                    }
                     break;
                 };
                 *budget -= 1;
@@ -560,7 +638,7 @@ impl Sim {
                     return;
                 };
                 self.auto_production.cursors[house_index] = mount.next_cursor();
-                self.commit_auto_mount::<TRACE>(mount, eligible, derived, fused);
+                self.commit_auto_mount::<TRACE>(mount, eligible, budget, derived, fused);
             }
         }
     }

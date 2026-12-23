@@ -229,7 +229,23 @@ pub(super) fn parse(
                 "Fallback" => LabelMode::Fallback,
                 _ => return Err(fail(source, section, at, "invalid LabelMode")),
             };
+            let dispatch_count = match fields.remove("DispatchCount") {
+                None => None,
+                Some((line, key)) => Some(match (&action, key.as_str()) {
+                    (Action::RequestAbility(_), "Ready") => DispatchCount::Ready,
+                    (Action::RequestAbility(_), "Estimated") => DispatchCount::Estimated,
+                    _ => {
+                        return Err(fail(
+                            source,
+                            section,
+                            line,
+                            "DispatchCount requires RequestAbility and Ready or Estimated",
+                        ));
+                    }
+                }),
+            };
             Widget::Button(Button {
+                dispatch_count,
                 action,
                 image,
                 hover_frame: frame(fields, "HoverFrame")?,

@@ -28,14 +28,16 @@ fn empty_cell_area_binds_tagged_non_vitality_targets_and_distance() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: symbols.ability("Pulse").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0])[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: engine_sim::AbilityCaster::Entity(ids[0]),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 1 }),
     }])
@@ -74,14 +76,16 @@ fn empty_cell_damage_uses_area_distance_falloff() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: symbols.ability("Pulse").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0])[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: engine_sim::AbilityCaster::Entity(ids[0]),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 1 }),
     }])
@@ -110,14 +114,16 @@ fn area_uses_nearest_occupied_footprint_cell_for_distance() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: symbols.ability("Pulse").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0])[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: engine_sim::AbilityCaster::Entity(ids[0]),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 7, y: 2 }),
     }])
@@ -148,14 +154,16 @@ fn nested_target_cell_keeps_the_selected_cell_when_target_is_bound() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: symbols.ability("Pulse").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0])[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: engine_sim::AbilityCaster::Entity(ids[0]),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 6, y: 1 }),
     }])
@@ -189,14 +197,16 @@ fn non_weapon_empty_or_zero_area_does_not_charge_direct_or_sequence() {
             let caster = sim.entities().next().unwrap();
             sim.step(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster,
+                caster: caster.into(),
                 ability: symbols.ability("Pulse").unwrap(),
             }])
             .unwrap();
             let cast = sim.cast_sessions(caster)[0].id;
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(0),
-                caster,
+                caster: engine_sim::AbilityCaster::Entity(caster),
                 cast,
                 target: AbilityTarget::Cell(CellCoord { x: 3, y: 1 }),
             }])

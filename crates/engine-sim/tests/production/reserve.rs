@@ -216,7 +216,7 @@ CostMode={mode}
         let house = HouseId(0);
         let order = || Command::RequestAbility {
             house,
-            caster: entity,
+            caster: entity.into(),
             ability: sy.ability("Build").unwrap(),
         };
         sim.step(&[order()]).unwrap();

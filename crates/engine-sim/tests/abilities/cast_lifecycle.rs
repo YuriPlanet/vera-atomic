@@ -73,14 +73,16 @@ fn stale_selected_entity_is_cleared_before_delayed_payment() {
     let (caster, victim) = (entities[0], entities[1]);
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }])
     .unwrap();
     let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         cast,
         target: AbilityTarget::Entity(victim),
     }])

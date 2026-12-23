@@ -65,6 +65,28 @@ pub(crate) fn compute_unsupported(
         }
     }
     let mut effect_validation = effects::EventValidation::default();
+    for (index, def) in rules.abilities.iter().enumerate() {
+        if def.activation.subject != engine_schema::AbilitySubject::House {
+            continue;
+        }
+        let id = engine_schema::AbilityId(index as u32);
+        let reason = if let Err(field) = abilities::validate_active_ability(rules, id, has_map) {
+            Some(RuntimeUnsupportedReason::Field(field))
+        } else {
+            super::cast::cast_effect_problem_for(
+                rules,
+                event_rules,
+                None,
+                id,
+                &mut effect_validation,
+                false,
+            )
+            .map(|(site, problem)| RuntimeUnsupportedReason::AbilityEffect(id, site, problem))
+        };
+        if let Some(reason) = reason {
+            unsupported.reject(RuntimeUnsupported::Ability(id), None, reason);
+        }
+    }
     for (id, entity) in rules.templates().iter().enumerate() {
         let template = TemplateId(id as u32);
         if let Some(reason) = entities::problem(
@@ -147,10 +169,13 @@ pub(crate) fn compute_unsupported(
                     | Condition::Chance { .. }
                     | Condition::OwnerHasEntityWithTag(_) => true,
                     Condition::LinkedSurface(actor, _)
+                    | Condition::InPassRange(actor, _)
                     | Condition::OnLand(actor, _)
                     | Condition::OnLayer(actor, _)
                     | Condition::ContentTag(actor, ..)
                     | Condition::HasContents(actor)
+                    | Condition::HasAttachments(actor)
+                    | Condition::TransformFits(actor, ..)
                     | Condition::NavigationIdle(actor)
                     | Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
                     Condition::HasStatus(actor, status) => {
@@ -266,6 +291,7 @@ pub(crate) fn compute_unsupported(
                 | EventKind::EnterContainer
                 | EventKind::ExitContainer
                 | EventKind::Fire
+                | EventKind::OrderAccepted
                 | EventKind::MotionTimeout
                 | EventKind::StatusExpired(_)
                 | EventKind::CounterChanged(_)
@@ -301,6 +327,7 @@ pub(crate) fn compute_unsupported(
             | EventKind::Fire
             | EventKind::Landed
             | EventKind::LandingBlocked
+            | EventKind::OrderAccepted
             | EventKind::MotionTimeout
             | EventKind::Contact
             | EventKind::StatusExpired(_) => true,
@@ -312,7 +339,9 @@ pub(crate) fn compute_unsupported(
         let timer_ok = |actor, signal, delay| {
             delay > 0
                 && match actor {
-                    ActorSelector::Global => event_rules.accepts_signal(None, signal),
+                    ActorSelector::Global
+                    | ActorSelector::OwnerHouse
+                    | ActorSelector::CasterHouse => event_rules.accepts_signal(None, signal),
                     ActorSelector::Self_ if !entity_subject => false,
                     ActorSelector::Self_ if status_event => {
                         let event_id = EventId(id as u32);
@@ -372,6 +401,7 @@ pub(crate) fn compute_unsupported(
                             | Effect::SignalAfterIf(..)
                             | Effect::ResetTimer(..)
                             | Effect::AddTimerDuration(..)
+                            | Effect::SetTimerPaused(..)
                             | Effect::CancelTimer(..)
                     ))
             {
@@ -388,6 +418,7 @@ pub(crate) fn compute_unsupported(
                     primitives::EffectContext {
                         has_map,
                         entity_subject,
+                        target_point: entity_subject,
                         damage_values: damage_event && !deferred,
                         self_damage_source: entity_subject
                             || matches!(e.event, EventKind::CustomSignal(signal)

@@ -15,7 +15,7 @@ pub enum VisibilityError {
 
 /// Maximum possible radius, including detectors whose tags are set at runtime.
 pub(crate) fn max_detector_radius(rules: &Rules) -> Option<i64> {
-    rules
+    let area = rules
         .templates()
         .iter()
         .filter_map(|entity| {
@@ -27,7 +27,28 @@ pub(crate) fn max_detector_radius(rules: &Rules) -> Option<i64> {
                     _ => area.radius,
                 })
         })
-        .max()
+        .max();
+    let sensor = rules
+        .templates()
+        .iter()
+        .filter(|entity| entity.vision_sensors > 0)
+        .map(|entity| i64::from(entity.vision_sensors) << 32)
+        .max();
+    area.zip(sensor).map(|(a, s)| a.max(s)).or(area).or(sensor)
+}
+
+/// Original sensor coverage is strictly inside the radius squared.
+fn sensor_within(origin: SpatialPose, target: SpatialPose, radius: u16) -> bool {
+    let radius = i128::from(radius) << 32;
+    let dx = i128::from(target.position.x.to_bits()) - i128::from(origin.position.x.to_bits());
+    let dy = i128::from(target.position.y.to_bits()) - i128::from(origin.position.y.to_bits());
+    let Some(distance) = dx
+        .checked_mul(dx)
+        .and_then(|x| dy.checked_mul(dy).and_then(|y| x.checked_add(y)))
+    else {
+        return false;
+    };
+    distance < radius * radius
 }
 
 pub(crate) fn supported(rules: &Rules, def: &EntityDef, has_map: bool) -> bool {
@@ -104,13 +125,57 @@ impl Sim {
         if !self.has_tag_slot(SlotTarget::Entity(target), hidden) {
             return Ok(true);
         }
+        let Some(target_pose) = self.spatial_pose_slot(target) else {
+            return Ok(false);
+        };
+        self.hidden_detected(observer_setup.alliance, target_pose, detectors, budget)
+    }
+
+    /// Detection permission used by a projectile after launch: ordinary fog
+    /// and vision are not required, but a hidden target must still be exposed
+    /// by an allied detector or sensor.
+    pub(crate) fn tracking_permitted_slot(
+        &self,
+        observer: HouseId,
+        target: SlotHandle,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let Some(owner) = self.owner_slot(target) else {
+            return Ok(false);
+        };
+        let Some(observer_setup) = self.house_setup.get(observer.0 as usize) else {
+            return Ok(false);
+        };
+        if self.house_setup[owner.0 as usize].alliance == observer_setup.alliance {
+            return Ok(true);
+        }
+        let template = self.entities.templates[target.slot as usize];
+        let def = &self.rules.templates()[template.0 as usize];
+        let (Some(hidden), Some(detectors)) =
+            (def.visibility_hidden_tag, def.visibility_detector_tag)
+        else {
+            return Ok(true);
+        };
+        if !self.has_tag_slot(SlotTarget::Entity(target), hidden) {
+            return Ok(true);
+        }
+        let Some(target_pose) = self.spatial_pose_slot(target) else {
+            return Ok(false);
+        };
+        self.hidden_detected(observer_setup.alliance, target_pose, detectors, budget)
+    }
+
+    fn hidden_detected(
+        &self,
+        alliance: u32,
+        target_pose: SpatialPose,
+        detectors: engine_schema::TagId,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         let Some(radius) = self.visibility_detector_radius else {
             return Ok(false);
         };
         spatial::spend(budget)?;
-        let Some(target_pose) = self.spatial_pose_slot(target) else {
-            return Ok(false);
-        };
         let search = spatial::SearchArea::new(target_pose.position, radius)?;
         let mut detected = false;
         let result = self.spatial.visit_area(
@@ -123,27 +188,32 @@ impl Sim {
                 let Some(house) = self.owner_slot(detector) else {
                     return Ok(());
                 };
-                if self.house_setup[house.0 as usize].alliance != observer_setup.alliance {
+                if self.house_setup[house.0 as usize].alliance != alliance {
                     return Ok(());
                 }
                 let def = &self.rules.templates()
                     [self.entities.templates[detector.slot as usize].0 as usize];
-                let Some(area) = def
+                let area = def
                     .visibility_detector_area
-                    .and_then(|id| self.rules.search_areas.get(id.0 as usize))
-                else {
-                    return Ok(());
+                    .and_then(|id| self.rules.search_areas.get(id.0 as usize));
+                let area_inside = if let Some(area) = area {
+                    let direction =
+                        matches!(area.shape, AreaShape::Cone { .. } | AreaShape::Line { .. }).then(
+                            || {
+                                spatial::Direction::facing(
+                                    self.facing_slot(detector).expect("live detector"),
+                                )
+                            },
+                        );
+                    let geometry =
+                        spatial::SearchArea::directed(pose, area.radius, area.shape, direction)?;
+                    geometry.distance_squared(target_pose).is_some()
+                } else {
+                    false
                 };
-                let direction = matches!(
-                    area.shape,
-                    AreaShape::Cone { .. } | AreaShape::Line { .. }
-                )
-                .then(|| {
-                    spatial::Direction::facing(self.facing_slot(detector).expect("live detector"))
-                });
-                let geometry =
-                    spatial::SearchArea::directed(pose, area.radius, area.shape, direction)?;
-                if geometry.distance_squared(target_pose).is_some() {
+                let sensor_inside =
+                    def.vision_sensors > 0 && sensor_within(pose, target_pose, def.vision_sensors);
+                if area_inside || sensor_inside {
                     detected = true;
                     return Err(()); // Stop scanning as soon as exposure is established.
                 }

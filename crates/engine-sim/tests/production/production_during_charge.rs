@@ -72,6 +72,7 @@ ExitOffsets=Offset(1,0),Offset(0,1)
 [Ability:Build]
 TriggerMode=Active
 QueueManager=Q
+ChargeModifier=BuildSpeed
 ChargeTime=4
 ProduceEntity=Unit
 CostMode=DuringCharge
@@ -242,7 +243,7 @@ fn cancelling_one_parallel_order_wakes_another_with_the_refund() {
 fn request(s: &Case) -> Command {
     Command::RequestAbility {
         house: HouseId(0),
-        caster: s.factory,
+        caster: s.factory.into(),
         ability: s.ability,
     }
 }
@@ -647,7 +648,7 @@ fn three_hundred_charging_factories_are_not_throttled_by_exit_budget() {
         .into_iter()
         .map(|caster| Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability: s.ability,
         })
         .collect();

@@ -77,13 +77,15 @@ pub(super) fn cmin_teleport(c: &Compilation) -> Vec<String> {
     let place = h.symbols.ability("PlaceBuilding").unwrap();
     h.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: refinery,
+        caster: refinery.into(),
         ability: place,
     }]);
     let cast = h.sim.cast_sessions(refinery)[0].id;
     h.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: refinery,
+        caster: crate::AbilityCaster::Entity(refinery),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 10, y: 10 }),
     }]);

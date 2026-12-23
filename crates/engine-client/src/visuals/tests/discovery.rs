@@ -108,7 +108,7 @@ fn skirmish_pack_naval_wake_and_sinking_follow_stock_weights() {
 }
 
 #[test]
-fn skirmish_pack_visuals_compile_for_all_theaters() {
+fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
     let compiled = skirmish_pack();
     let text = &VisualConfig::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -187,8 +187,9 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
             Some(crate::visuals::CursorState::Capture)
         );
         assert_eq!(config.insignia.badges.len(), 3);
-        assert_eq!(config.insignia.pips.len(), 13 + 145);
-        for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG"] {
+        assert!(config.insignia.owner_marks.iter().all(Option::is_some));
+        assert_eq!(config.insignia.pips.len(), 15 + 147);
+        for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG", "MIND", "YAPSYT"] {
             assert!(
                 config
                     .insignia
@@ -274,7 +275,23 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 );
             }
         }
-        assert_eq!(mounted, [119, 7], "{theater} SHP/VXL building mounts");
+        let airport = config.layers(compiled.symbols.template("CAAIRP").unwrap().0);
+        for name in ["Activity", "Flag"] {
+            assert!(
+                airport.iter().any(|l| l.name == name),
+                "{theater} airport {name}"
+            );
+        }
+        for name in ["GI", "E2", "INIT"] {
+            let layers = config.layers(compiled.symbols.template(name).unwrap().0);
+            for part in ["OpenCanopy", "FallCanopy"] {
+                assert!(
+                    layers.iter().any(|l| l.name == part),
+                    "{theater} {name} {part}"
+                );
+            }
+        }
+        assert_eq!(mounted, [145, 7], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"
@@ -294,7 +311,10 @@ fn skirmish_pack_visuals_compile_for_all_theaters() {
                 assert!(style.names.contains_key(&template.0), "{theater} {name}");
             }
         }
-        assert!(!config.has_state_tints(), "{theater}");
+        assert!(config.has_state_tints(), "{theater}");
+        let styled = config.state_styles(compiled.symbols.template("HTNK").unwrap().0);
+        assert_eq!(styled.len(), 1);
+        assert!(styled[0].envelope.is_some());
         for name in [
             "GACNST", "NACNST", "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAWEAP", "NAWEAP",
             "GAPILE", "NAHAND", "GAAIRC", "AMRADR", "NARADR", "GAPILL", "NALASR", "ATESLA",

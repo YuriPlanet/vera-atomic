@@ -76,7 +76,7 @@ $maps = 'target/maps'
 - 独立调试可将 `.vascene` 与测试用 `spawn.ini` 同放，并在 `Scenario` 指向该文件。使用相同的映射和已安装素材，无需旧地图和转换工具。原生场景含地块、表面、对象、起点和表现引用。仅 `map.vamap` 不能替代完整场景。
 - [原生混排图与地图层](../manual/02-entities-and-world.md#mixed-tiles)复用同一转换器。原生文本以 `[AtomicMap]` 开始，允许前置空行和分号注释。独立 `.vascene` 已固化当时的地块选择。改变注册表、地图层或开发版场景布局后，从原始输入重新导出独立场景。
 - 地图缓存目录可由 `VERA_MAP_CACHE` 指定。缺省使用本机应用缓存的 `VERA-Atomic/maps`。按输入字节、转换器二进制、`skirmish.ini`、`tiles.ini` 及同源地图层的内容摘要定位，再核对实际读取的档案内容和可选文件缺失状态。校验和错误、依赖改变或缺项出现时重转，装配成功才发布。转换器缺失或失败时直接报告。应用不会修改选中的地图、零售文件或房间配置。
-- `presets.vrules` 挂载在宿主 `rules/rules.ini` 前，独立宿主可直接提供 `rules.ini`。`runtime.vrules` 是最终规则，不能再叠加地图内的 Atomic 规则。三条入口共用同一份地图与公开名称。来历不明的旧规则和脚本不会当作 Atomic 规则运行。详见[普查结果与拒绝原因](m9-plan.md#m9-1)。
+- `presets.vrules` 挂载在宿主 `rules/rules.ini` 前，独立宿主可直接提供 `rules.ini`。`runtime.vrules` 是最终规则，不能再叠加地图内的 Atomic 规则。三条入口共用同一份地图与公开名称。来历不明的旧规则和脚本不会当作 Atomic 规则运行。详见[普查结果与拒绝原因](../milestones/m9-plan.md#m9-1)。
 
 ### 无头查验命令
 
@@ -108,7 +108,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 **L1 · PR 自动检查**
 
-[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与版本，涉及 `docs/manual/` 时在 Linux 加跑 [movement_manual](../../crates/engine-schema/tests/movement_manual.rs)，编译独立 INI 示例并逐行核对配置节选。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 1302 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
+[CI](../../.github/workflows/ci.yml) 保留双平台检查名称。仅改 Markdown 的 PR 检查文档链接与格式说明，涉及 `docs/manual/` 时在 Linux 加跑 [movement_manual](../../crates/engine-schema/tests/movement_manual.rs)，编译独立 INI 示例并逐行核对配置节选。其余 PR、无法确认范围的变更和向主分支的推送均执行完整 `ci`。完整检查包括 [yr-core 三路 1302 帧等价](../../crates/engine-client/tests/yr_core_equivalence.rs)、`yr-sandbox` 10 帧和两套 500 帧录像的录制与复验。
 
 **L2 · 本机专项回归**
 
@@ -122,7 +122,9 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 - `standard` 每平台 20 条 500 帧流。混战和迷雾各覆盖 1、4、8 worker 与观察开关，另在关闭观察时分别对比三种 worker 下的导出规则包，另测对象和子格。两套黄金录像各录制与复验三次，对照录像字节、对象录像和满世界变形末帧。
 - `full` 每平台 34 条流。涉及调度、并行或专项压力时追加 8 条强制串行对照与 `mixed`、`burst`、`status`、`production`、`abilities`、`yielding`。
-- 两档都先核对[版本化 SHA-256](../../.github/baselines/scale-hashes.json) 和黄金夹具，再比较平台间的逐帧文件。仅在可解释的语义或编码变化后同步更新基线。涉及手感的变更还需以下真人手测。
+- 开发格式不带版本号。移除规则头和状态哈希域的版本字节会改变规则指纹和每帧输入，原场景从第 1 帧起 500 帧均不同。重新录制后 `movement-lifecycle` 末帧 `c35e51bd4d204445`，`combat` 末帧 `2f2c11dfa89c164b`。变更第 200 帧命令仍在该帧检出差异。开发期旧现场应使用录制时的提交复验。
+- 本机仅重算 `m54-mixed-1-off` 与 `m54-fog-1-off` 两条 500 帧固定流，末帧分别为 `5d2b8f3fd52be2a6` 与 `e1d5c1317d335e81`。SHA-256 见下方基准。跨平台、跨线程与观察开关组合留给远端规模验收。
+- 两档都先核对[固定 SHA-256](../../.github/baselines/scale-hashes.json) 和黄金夹具，再比较平台间的逐帧文件。仅在可解释的语义或编码变化后同步更新基线。涉及手感的变更还需以下真人手测。
 
 <a id="playtest"></a>
 
@@ -144,14 +146,14 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 ### `F9` 现场包和无头复现
 
-窗口会话从开局在内存记录。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。Replay V60 的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
+窗口会话从开局在内存记录。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。回放 的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
 
 | 文件 | 内容 |
 | :--- | :--- |
 | `screenshot.png` | 当前局内画面。大窗口截图会等比缩小，截图失败时 HUD 和 `state.json` 会记录原因，仍可复验录像。 |
-| `session.vareplay` | 截至现场帧的 Replay V60 |
+| `session.vareplay` | 截至现场帧的 回放 |
 | `runtime.vrules` | 当前已编译规则 |
-| `map.vamap` | 无头复验所需的 VAMAP V2 投影地图，保存有效坡码与高度 |
+| `map.vamap` | 无头复验所需的 VAMAP 投影地图，保存有效坡码与高度 |
 | `spawn.ini`、`spawnmap.ini` | CnCNet 模式下启动时读到的原始字节 |
 | `state.json` | 构建哈希、帧号、状态哈希、规则与地图指纹、镜头与选中单位的移动和占格读数 |
 
@@ -161,7 +163,7 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify --bundle '<现场包目录>'
 ```
 
-该命令读取目录中的 `runtime.vrules`、`session.vareplay` 和投影地图，独立校验每一帧的状态哈希。原始 `spawnmap.ini` 可用于检查当时的 CnCNet 地图输入。复验使用与现场编码兼容的构建，构建 git 哈希见 `state.json`。S3-0d 的 Replay V53 与 VAMAP V1 现场包可用其录制构建复验。
+该命令读取目录中的 `runtime.vrules`、`session.vareplay` 和投影地图，独立校验每一帧的状态哈希。原始 `spawnmap.ini` 可用于检查当时的 CnCNet 地图输入。历史现场使用 `state.json` 所列 Git 提交对应的录制构建复验。
 
 ### 统一环境变量
 
@@ -193,7 +195,7 @@ cargo test --locked -p engine-client --no-default-features --features app --lib
 
 [导出规则包](../manual/01-quickstart.md#导出规则包) · [分发预设库](../manual/07-presets-cookbook.md#分发自己的预设库)
 
-[自动回归](../../crates/engine-client/tests/vrules_equivalence.rs)分别从明文库直接挂载 Mod、从磁盘读取 `PresetPack` 再挂载同一 Mod，以及从磁盘直接加载 `RuntimeRules`。两种地图布置各运行 500 帧，逐帧比较完整 `RenderFramePacket` 和 `state_hash`，并比较当前规则（Rules V46 / `.vrules` V3）字节及指纹；用例还断言实体预设的计数器与出生事件、运动器移动、技能开火和伤害表现实际发生。额外的 `--strip-all` 等价路径使用已知数值 ID 启动，验证无符号运行。
+[自动回归](../../crates/engine-client/tests/vrules_equivalence.rs)分别从明文库直接挂载 Mod、从磁盘读取 `PresetPack` 再挂载同一 Mod，以及从磁盘直接加载 `RuntimeRules`。两种地图布置各运行 500 帧，逐帧比较完整 `RenderFramePacket` 和 `state_hash`，并比较当前规则字节及指纹；用例还断言实体预设的计数器与出生事件、运动器移动、技能开火和伤害表现实际发生。额外的 `--strip-all` 等价路径使用已知数值 ID 启动，验证无符号运行。
 
 测试同时检查包内不含库源路径、注释或私有模板名，完全剥离的包不含规则节名称；作者缺失、越界和类型错误的参数诊断指向 Mod 中对应行。库模板中表达式引用私有生成名称时，使用示例中的 `@Private(...)`；Mod 中需要供外部配置引用的规则节使用 `@PublicBinding=yes` 发布名称。默认 `RuntimeRules` 保留已发布绑定；完全剥离后不再提供这些名称，依赖名称组装场景的入口需要默认模式。另有回归验证内置护盾 `Ensure=yes` 自动生成的 `StatusBar_Blue` 在三路加载后仍可由 `[Meter:StatusBar_Blue]` 绑定并显示实际计数。
 

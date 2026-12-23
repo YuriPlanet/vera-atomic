@@ -49,7 +49,15 @@ impl VectorBody {
                 h.i64(point.scatter_y);
             }
             VectorGuidance::Waypoints(route) => {
-                h.u8(3);
+                if let Some(goal) = route.pass {
+                    h.u8(4);
+                    hash_cell(h, Some(goal.target));
+                    hash_cell(h, Some(goal.return_edge));
+                    h.u8(goal.limit);
+                    h.u8(goal.remaining);
+                } else {
+                    h.u8(3);
+                }
                 h.u8(route.head);
                 h.u8(route.len);
                 for index in 0..usize::from(route.len) {
@@ -68,7 +76,7 @@ impl VectorBody {
             GroundContactPolicy::Impact => 1,
             GroundContactPolicy::HoverClamp => 2,
         });
-        h.u8(u8::from(self.explicit));
+        h.u8(u8::from(self.explicit) | (u8::from(self.resume_on_landing) << 1));
         h.u8(u8::from(self.blocked));
         h.u8(u8::from(self.halted));
         h.u8(u8::from(self.timed_out));
@@ -79,7 +87,7 @@ impl VectorBody {
         h.u8(u8::from(self.spawned));
         if let Some(launcher) = self.launcher {
             h.u8(if launcher.mirrored { 2 } else { 1 });
-            hash_handle(h, Some(launcher.source));
+            hash_handle(h, launcher.source);
             h.u32(launcher.caster_house.0);
             h.i64(launcher.origin_z.to_bits());
             h.i64(launcher.firepower);

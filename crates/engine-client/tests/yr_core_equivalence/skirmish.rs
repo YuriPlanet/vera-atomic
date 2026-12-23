@@ -14,10 +14,16 @@ mod naval;
 #[path = "networks.rs"]
 mod networks;
 
+#[path = "control.rs"]
+mod control;
+#[path = "handoff.rs"]
+mod handoff;
 #[path = "ports.rs"]
 mod ports;
 #[path = "storage.rs"]
 mod storage;
+#[path = "support.rs"]
+mod support;
 const PLAYER: HouseId = HouseId(0);
 fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
@@ -38,6 +44,16 @@ fn match_with_houses(
     cash: i64,
     ore: &[(i32, i32, &str)],
     neutral: bool,
+) -> (Sim, Symbols) {
+    match_roster(input, side, cash, ore, if neutral { 3 } else { 2 })
+}
+
+fn match_roster(
+    input: Compilation,
+    side: u32,
+    cash: i64,
+    ore: &[(i32, i32, &str)],
+    houses: u32,
 ) -> (Sim, Symbols) {
     let ground = TerrainCell {
         ramp: 0,
@@ -62,20 +78,16 @@ fn match_with_houses(
     };
     let mut sim = Sim::try_start_on_map(
         input.rules,
-        [
-            HouseSetup { side, alliance: 0 },
-            HouseSetup {
-                side: 1,
-                alliance: 1,
-            },
-            HouseSetup {
-                side: 0,
-                alliance: 2,
-            },
-        ]
-        .into_iter()
-        .take(if neutral { 3 } else { 2 })
-        .collect(),
+        (0..houses)
+            .map(|alliance| HouseSetup {
+                alliance,
+                side: match alliance {
+                    0 => side,
+                    1 => 1,
+                    _ => 0,
+                },
+            })
+            .collect(),
         Arc::new(StaticMap::from_cells(cells).unwrap()),
         &scene,
         &[],
@@ -105,7 +117,7 @@ fn unit(sim: &Sim, s: &Symbols, name: &str) -> EntityId {
 fn request(sim: &mut Sim, s: &Symbols, caster: EntityId, name: &str) {
     sim.step(&[Command::RequestAbility {
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     }])
     .unwrap();
@@ -122,8 +134,10 @@ fn tick(sim: &mut Sim, n: u64) {
 fn place(sim: &mut Sim, s: &Symbols, id: EntityId, x: i32, y: i32) {
     request(sim, s, id, "PlaceBuilding");
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster: id,
+        caster: engine_sim::AbilityCaster::Entity(id),
         cast: sim.cast_sessions(id)[0].id,
         target: AbilityTarget::Cell(CellCoord { x, y }),
     }])
@@ -307,6 +321,98 @@ fn third_house_migrates_to_a_distant_patch_without_duplicating_members() {
     assert!(funds(&sim, &s) > cash, "{:?}", sim.diagnostics());
 }
 
+#[test]
+fn two_refineries_keep_members_and_remaining_waits_through_pack_unpack() {
+    let stock = (19..26)
+        .flat_map(|x| (9..14).map(move |y| (x, y, "OreField")))
+        .collect::<Vec<_>>();
+    let (mut sim, s) = economy(9, 9000, &stock);
+    sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
+    let pcv = unit(&sim, &s, "PCV");
+    request(&mut sim, &s, pcv, "DeployYard");
+    let yard = unit(&sim, &s, "YACNST");
+    build(&mut sim, &s, yard, "YAPOWR", 15, 10);
+    build(&mut sim, &s, yard, "YAREFN", 17, 13);
+    build(&mut sim, &s, yard, "YAREFN", 14, 14);
+    while find(&sim, &s, "SLAV").len() < 10 {
+        tick(&mut sim, 1);
+        assert!(sim.frame() < 3000, "{:?}", sim.diagnostics());
+    }
+    let crew = find(&sim, &s, "SLAV");
+    assert_eq!(crew.len(), 10);
+    let mines = find(&sim, &s, "YAREFN");
+    assert_eq!(mines.len(), 2);
+    // Each mine loses one member at a different frame before both pack on the
+    // same frame, so their remaining replacement waits differ.
+    sim.step(&[Command::Despawn { entity: crew[0] }]).unwrap();
+    let first_loss = sim.frame();
+    tick(&mut sim, 12);
+    sim.step(&[Command::Despawn { entity: crew[5] }]).unwrap();
+    let second_loss = sim.frame();
+    assert_eq!(find(&sim, &s, "SLAV").len(), 8);
+    let pack = s.ability("PackHub").unwrap();
+    let unpack = s.ability("UnpackHub").unwrap();
+    sim.step(&[
+        Command::RequestAbility {
+            house: PLAYER,
+            caster: mines[0].into(),
+            ability: pack,
+        },
+        Command::RequestAbility {
+            house: PLAYER,
+            caster: mines[1].into(),
+            ability: pack,
+        },
+    ])
+    .unwrap();
+    let mobiles = find(&sim, &s, "SMIN");
+    assert_eq!(mobiles.len(), 2, "{:?}", sim.diagnostics());
+    for &mobile in &mobiles {
+        assert!(sim.has_tag(ScopeTarget::Entity(mobile), s.tag("ResourceHub").unwrap()));
+    }
+    tick(&mut sim, 150);
+    assert_eq!(find(&sim, &s, "SLAV").len(), 8);
+    let carried: usize = mobiles
+        .iter()
+        .map(|&mobile| sim.container_templates(mobile).count())
+        .sum();
+    assert_eq!(carried, 8, "{:?}", sim.diagnostics());
+    sim.step(&[
+        Command::RequestAbility {
+            house: PLAYER,
+            caster: mobiles[0].into(),
+            ability: unpack,
+        },
+        Command::RequestAbility {
+            house: PLAYER,
+            caster: mobiles[1].into(),
+            ability: unpack,
+        },
+    ])
+    .unwrap();
+    assert_eq!(find(&sim, &s, "YAREFN").len(), 2, "{:?}", sim.diagnostics());
+    let mut refills = Vec::new();
+    for _ in 0..700 {
+        tick(&mut sim, 1);
+        let alive = find(&sim, &s, "SLAV").len();
+        assert!(alive <= 10);
+        if alive > 8 + refills.len() {
+            refills.push(sim.frame());
+        }
+        if refills.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(refills.len(), 2, "{:?}", sim.diagnostics());
+    assert_eq!(find(&sim, &s, "SLAV").len(), 10);
+    assert_eq!(refills[0] - first_loss, 500, "{refills:?} {first_loss}");
+    assert_eq!(
+        refills[1] - second_loss,
+        refills[0] - first_loss,
+        "{refills:?} {first_loss} {second_loss}"
+    );
+}
+
 #[path = "nations.rs"]
 mod nations;
 
@@ -343,3 +449,138 @@ fn profile_inputs(names: &[&str]) -> [Compilation; 3] {
 
 #[path = "supply.rs"]
 mod supply;
+
+fn blocked_migration(manual: bool) -> (Sim, Symbols, EntityId, EntityId, CellCoord) {
+    let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
+    let mut layers = source.layers().collect::<Vec<_>>();
+    layers.push(IniLayer {
+        name: "capture.ini",
+        text: "
+[Entity:ProbeCaptor]
+Events=TakeMobile
+[Filter:OnlyMobile]
+RequireTags=SMIN
+[SearchArea:CloseMobile]
+Radius=4
+MaxTargets=1
+IndexTag=SMIN
+TargetFilter=OnlyMobile
+[Event:TakeMobile]
+Event=OnSpawn
+Effect=Eff_SearchArea(Self,CloseMobile,TakeNow)
+[Effect:TakeNow]
+Op=Eff_TransferOwner(Target,OwnerHouse)
+",
+    });
+    let (mut sim, s) = match_with(
+        compile_layers(&layers).unwrap(),
+        9,
+        5200,
+        &[(38, 14, "GemField")],
+    );
+    sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
+    let pcv = unit(&sim, &s, "PCV");
+    request(&mut sim, &s, pcv, "DeployYard");
+    let yard = unit(&sim, &s, "YACNST");
+    build(&mut sim, &s, yard, "YAPOWR", 15, 10);
+    build(&mut sim, &s, yard, "YAREFN", 17, 13);
+    for _ in 0..180 {
+        sim.step(&[]).unwrap();
+        if !find(&sim, &s, "SMIN").is_empty() {
+            break;
+        }
+    }
+    let mobile = unit(&sim, &s, "SMIN");
+    // The nearest free 2x2 origin is (38,15). Block its far corner
+    // after the choice, without occupying the destination of the move.
+    let site = CellCoord { x: 38, y: 15 };
+    sim.step(&[spawn(&s, PLAYER, "SMCV", 39, 16)]).unwrap();
+    let blocker = unit(&sim, &s, "SMCV");
+    if manual {
+        sim.step(&[Command::Move {
+            house: PLAYER,
+            entities: vec![mobile],
+            target: site,
+            append: false,
+        }])
+        .unwrap();
+    }
+    for _ in 0..1400 {
+        sim.step(&[]).unwrap();
+        if sim.movement_status(mobile).is_some_and(|m| m.arrivals == 1) {
+            assert_eq!(sim.position(mobile).unwrap().cell_floor(), site);
+            assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+            return (sim, s, mobile, blocker, site);
+        }
+    }
+    panic!(
+        "no arrival {:?} {:?} {:?}",
+        sim.position(mobile),
+        sim.movement_status(mobile),
+        sim.diagnostics()
+    );
+}
+
+#[test]
+fn survey_retries_once_at_thirty_then_reselects_only_if_still_blocked() {
+    for free in [true, false] {
+        let (mut sim, s, mobile, blocker, site) = blocked_migration(false);
+        let arrived = sim.frame();
+        if free {
+            sim.step(&[Command::Despawn { entity: blocker }]).unwrap();
+        }
+        while sim.frame() < arrived + 29 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.position(mobile).unwrap().cell_floor(), site);
+        assert!(find(&sim, &s, "YAREFN").is_empty());
+        sim.step(&[]).unwrap();
+        if !free {
+            assert!(
+                !sim.movement_status(mobile).unwrap().ready,
+                "{:?}",
+                sim.diagnostics()
+            );
+            tick(&mut sim, 155);
+        }
+        let mine = unit(&sim, &s, "YAREFN");
+        assert_eq!(sim.position(mine).unwrap().cell_floor() == site, free);
+        assert_eq!(find(&sim, &s, "SLAV").len(), 5);
+    }
+}
+
+#[test]
+fn survey_stop_at_deadline_revokes_retry_and_invalid_stop_does_not() {
+    for house in [PLAYER, HouseId(1)] {
+        let (mut sim, s, mobile, blocker, _) = blocked_migration(false);
+        tick(&mut sim, 29);
+        sim.step(&[
+            Command::Despawn { entity: blocker },
+            Command::Stop {
+                house,
+                entities: vec![mobile],
+            },
+        ])
+        .unwrap();
+        tick(&mut sim, 35);
+        assert_eq!(find(&sim, &s, "YAREFN").len(), usize::from(house != PLAYER));
+    }
+}
+
+#[test]
+fn survey_manual_destination_and_owner_transfer_cannot_reuse_the_auto_retry() {
+    for manual in [true, false] {
+        let (mut sim, s, mobile, blocker, site) = blocked_migration(manual);
+        if !manual {
+            sim.step(&[spawn(&s, HouseId(1), "ProbeCaptor", 36, 15)])
+                .unwrap();
+            assert_eq!(sim.owner(mobile), Some(HouseId(1)));
+        }
+        sim.step(&[Command::Despawn { entity: blocker }]).unwrap();
+        tick(&mut sim, 60);
+        assert!(!sim.has_tag(ScopeTarget::Entity(mobile), s.tag("AutoSurvey").unwrap()));
+        assert_eq!(sim.position(mobile).unwrap().cell_floor(), site);
+        assert_eq!(sim.template(mobile), s.template("SMIN"));
+        assert!(sim.movement_status(mobile).unwrap().ready);
+    }
+}

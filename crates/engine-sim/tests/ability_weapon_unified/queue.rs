@@ -87,7 +87,7 @@ fn queued_search_ability_without_a_target_never_commits_or_charges() {
             if !enqueue {
                 sim.step(&[Command::RequestAbility {
                     house: HouseId(0),
-                    caster,
+                    caster: caster.into(),
                     ability,
                 }])
                 .unwrap();
@@ -137,7 +137,7 @@ fn queued_search_ability_checks_selected_target_and_executes_paid_burst() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability,
     }])
     .unwrap();
@@ -149,8 +149,10 @@ fn queued_search_ability_checks_selected_target_and_executes_paid_burst() {
     }
     let cast = sim.cast_sessions(ids[0])[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Entity(ids[1]),
     }])
@@ -161,8 +163,10 @@ fn queued_search_ability_checks_selected_target_and_executes_paid_burst() {
         Some(100)
     );
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: sim.cast_session(ids[0], cast).unwrap().attempt,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Entity(ids[3]),
     }])
@@ -173,8 +177,10 @@ fn queued_search_ability_checks_selected_target_and_executes_paid_burst() {
         Some(100)
     );
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: sim.cast_session(ids[0], cast).unwrap().attempt,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Entity(ids[2]),
     }])

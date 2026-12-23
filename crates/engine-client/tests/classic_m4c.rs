@@ -104,14 +104,16 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
         let house = HouseId(if index == 2 { 1 } else { 0 });
         sim.step(&[Command::RequestAbility {
             house,
-            caster,
+            caster: caster.into(),
             ability: place,
         }])
         .unwrap();
         let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house,
-            caster,
+            caster: engine_sim::AbilityCaster::Entity(caster),
             cast,
             target: AbilityTarget::Cell(CellCoord {
                 x: [1, 10, 20][index],
@@ -139,7 +141,7 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
     assert!(!visible(&sim, ids[0]));
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: claim,
     }])
     .unwrap();
@@ -147,12 +149,12 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
     sim.step(&[
         Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability: research,
         },
         Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[1],
+            caster: ids[1].into(),
             ability: research,
         },
     ])
@@ -169,7 +171,7 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
     assert_eq!(total, 150);
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: claim,
     }])
     .unwrap();
@@ -261,14 +263,16 @@ fn classic_superweapon_admission_uses_each_houses_power() {
         let house = HouseId(index as u32);
         sim.step(&[Command::RequestAbility {
             house,
-            caster,
+            caster: caster.into(),
             ability: place,
         }])
         .unwrap();
         let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house,
-            caster,
+            caster: engine_sim::AbilityCaster::Entity(caster),
             cast,
             target: AbilityTarget::Cell(CellCoord {
                 x: [1, 6][index],
@@ -286,9 +290,9 @@ fn classic_superweapon_admission_uses_each_houses_power() {
         )
         .unwrap();
     assert!(low.visible && !low.enabled);
-    let request = |house, caster| Command::RequestAbility {
+    let request = |house, caster: engine_sim::EntityId| Command::RequestAbility {
         house: HouseId(house),
-        caster,
+        caster: caster.into(),
         ability: launch,
     };
     sim.step(&[request(0, ids[0]), request(1, ids[1])]).unwrap();

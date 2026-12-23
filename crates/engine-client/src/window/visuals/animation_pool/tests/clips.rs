@@ -508,3 +508,35 @@ fn switching_animation_rate_preserves_visible_stage_and_terminal_tick() {
     }
     assert!(draw(3, 60).is_none());
 }
+
+#[test]
+fn animation_display_layer_is_independent_of_projection_and_rejects_typos() {
+    use crate::sprite::DisplayBand::*;
+    for (fields, expected) in [
+        ("", Air),
+        ("Mode=Flat", Ground),
+        ("DisplayLayer=Ground", Ground),
+        ("DisplayLayer=Surface", Surface),
+        ("DisplayLayer=Top", Top),
+    ] {
+        let (cfg, mut assets, ..) =
+            fixture(&CONFIG.replace("Frames=2", &format!("Frames=2\n{fields}")));
+        let mut scene = SpriteScene::default();
+        let mut pool = Pool::default();
+        pool.emit(0, 0, [0.; 3], 0);
+        pool.draw_from(0, 0, &cfg, &mut assets, &mut scene).unwrap();
+        let s = &scene.instances[0];
+        assert_eq!(s.band, expected);
+        assert!(s.pick_through && !s.frame.writes_depth());
+    }
+    let c = compile_ini("r", RULES).unwrap();
+    assert!(
+        VisualConfig::compile(
+            "test",
+            &CONFIG.replace("Frames=2", "Frames=2\nDisplayLayer=Sky"),
+            &c.rules,
+            &c.symbols
+        )
+        .is_err()
+    );
+}

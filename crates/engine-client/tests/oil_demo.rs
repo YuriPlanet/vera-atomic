@@ -137,14 +137,16 @@ fn oil_demo_capture_button_footprint_income_and_replay() {
     host.start_recording().unwrap();
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: engineer,
+        caster: engineer.into(),
         ability,
     }])
     .unwrap();
     let cast = host.sim().cast_sessions(engineer)[0].id;
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: engineer,
+        caster: engineer.into(),
         cast,
         target: AbilityTarget::Entity(engineer),
     }])
@@ -152,8 +154,10 @@ fn oil_demo_capture_button_footprint_income_and_replay() {
     assert_eq!(host.sim().owner(oil), Some(HouseId(1)));
     assert_eq!(balance(&host, 0), initial);
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: host.sim().cast_session(engineer, cast).unwrap().attempt,
         house: HouseId(0),
-        caster: engineer,
+        caster: engineer.into(),
         cast,
         target: AbilityTarget::Entity(oil),
     }])

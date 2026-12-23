@@ -18,6 +18,7 @@ pub(crate) struct Gesture {
 pub(crate) struct TacticalStyle {
     pub cheer: Option<Gesture>,
     pub(crate) removals: crate::presentation::RemovalFilter,
+    pub public_clocks: BTreeMap<u32, String>,
     pub receipts: BTreeMap<u32, (u32, Vec<u32>)>,
     pub combine: u64,
     pub lifetime: u64,
@@ -36,6 +37,8 @@ pub(crate) struct TacticalStyle {
     pub width: u8,
     pub endpoint: u8,
     pub line_ticks: u64,
+    pub link_ticks: u64,
+    pub link_color: [u8; 3],
     pub moves: [u8; 3],
     pub attacks: [u8; 3],
     pub groups: bool,
@@ -143,7 +146,10 @@ pub(super) fn parse(
         }
     };
     let mut style = TacticalStyle {
+        link_ticks: bounded(&mut fields, source, section, "LinkTicks", 0, 0..=3600)?,
+        link_color: color(&mut fields, source, section, "LinkColor", [255; 3])?,
         cheer,
+        public_clocks: BTreeMap::new(),
         receipts: BTreeMap::new(),
         rings: BTreeMap::new(),
         combine: bounded(&mut fields, source, section, "AmountInterval", 18, 1..=3600)?,
@@ -258,6 +264,17 @@ pub(super) fn parse(
         };
         use engine_schema::RuleKind;
         match key.as_str() {
+            _ if key.starts_with("Clock.") => {
+                let id = resolve(&key[6..], RuleKind::UiBinding)?;
+                if !matches!(
+                    rules.ui_bindings.get(id as usize).and_then(|b| b.source),
+                    Some(engine_schema::SourceOp::PublicTimer(..))
+                ) || style.public_clocks.len() >= 16
+                {
+                    return Err(err("Clock requires a public timer binding (maximum 16)"));
+                }
+                style.public_clocks.insert(id, value.to_string());
+            }
             _ if key.starts_with("Amount.") => {
                 let template = resolve(&key[7..], RuleKind::Entity)?;
                 let (counter, origin) = value

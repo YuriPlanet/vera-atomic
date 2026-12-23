@@ -583,14 +583,16 @@ fn map_and_player_walls_share_the_placed_blueprint_template() {
     );
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: blueprint,
+        caster: blueprint.into(),
         ability: place,
     }])
     .unwrap();
     let cast = sim.cast_sessions(blueprint)[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: blueprint,
+        caster: blueprint.into(),
         cast,
         target: AbilityTarget::Cell(cell(3, 3)),
     }])

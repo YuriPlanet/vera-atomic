@@ -121,8 +121,10 @@ fn skirmish_pack_oil_receipt_excludes_capture_and_records_only_actual_credit() {
     sim.step(&[mechanics::request(s, engineer, "CaptureBuilding")])
         .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster: engineer,
+        caster: engineer.into(),
         cast: sim.cast_sessions(engineer)[0].id,
         target: AbilityTarget::Entity(well),
     }])

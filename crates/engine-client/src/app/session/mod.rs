@@ -248,12 +248,12 @@ mod spawn_tests {
             .step(&[
                 Command::RequestAbility {
                     house: HouseId(0),
-                    caster: ids[1],
+                    caster: ids[1].into(),
                     ability,
                 },
                 Command::RequestAbility {
                     house: HouseId(0),
-                    caster: ids[2],
+                    caster: ids[2].into(),
                     ability,
                 },
             ])

@@ -86,7 +86,7 @@ fn house_counter(host: &SessionHost, name: &str) -> i64 {
 pub(crate) fn request(host: &SessionHost, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         ability: host.symbols().ability(name).unwrap(),
     }
 }
@@ -612,8 +612,10 @@ fn superweapon_requires_both_selections_before_impact() {
         .id;
     assert_eq!(host.sim().health(victim), Some(original_health));
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster: tech,
+        caster: tech.into(),
         cast,
         target: AbilityTarget::Cell(sandbox_cell(20, 20)),
     }])
@@ -625,8 +627,10 @@ fn superweapon_requires_both_selections_before_impact() {
         Some(cast)
     );
     host.step(&[Command::SelectAbilityTarget {
+        stage: 1,
+        attempt: 0,
         house: PLAYER,
-        caster: tech,
+        caster: tech.into(),
         cast,
         target: AbilityTarget::Cell(sandbox_cell(59, 16)),
     }])

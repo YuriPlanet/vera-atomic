@@ -42,7 +42,10 @@ impl Work<'_> {
 struct Capacity {
     host: SlotHandle,
     remaining: usize,
+    sling_used: usize,
 }
+
+const MAX_TOPOLOGY_DEPTH: usize = 2;
 
 // Slots are bounded by MAX_ENTITIES; no host list is scanned more than once.
 struct Capacities(Vec<Option<Box<[Option<Capacity>; 256]>>>);
@@ -66,7 +69,11 @@ impl Capacities {
             let remaining = sim
                 .remaining_cargo(host, def)
                 .ok_or(TopologyPreflightError::Invalid)?;
-            *entry = Some(Capacity { host, remaining });
+            *entry = Some(Capacity {
+                host,
+                remaining,
+                sling_used: sim.attachment_children(host).len(),
+            });
         }
         let capacity = entry.as_mut().expect("capacity initialized");
         if capacity.host != host {
@@ -79,6 +86,31 @@ impl Capacities {
             .remaining
             .checked_sub(cost)
             .ok_or(TopologyPreflightError::Invalid)?;
+        Ok(())
+    }
+
+    fn admit_sling(&mut self, sim: &Sim, host: SlotHandle, work: &mut Work<'_>) -> Result<()> {
+        let def = &sim.rules.templates()[sim.entities.templates[host.slot as usize].0 as usize];
+        let Some(sling) = &def.sling else {
+            return Ok(());
+        };
+        let slot = host.slot as usize;
+        let page = self.0[slot / 256].get_or_insert_with(|| Box::new([None; 256]));
+        let entry = &mut page[slot % 256];
+        if entry.is_none() {
+            work.charge(sim.attachment_children(host).len())?;
+            let remaining = sim.remaining_cargo(host, def).unwrap_or(0);
+            *entry = Some(Capacity {
+                host,
+                remaining,
+                sling_used: sim.attachment_children(host).len(),
+            });
+        }
+        let capacity = entry.as_mut().expect("capacity initialized");
+        if capacity.host != host || capacity.sling_used >= usize::from(sling.capacity) {
+            return Err(TopologyPreflightError::Invalid);
+        }
+        capacity.sling_used += 1;
         Ok(())
     }
 }
@@ -226,6 +258,14 @@ impl Sim {
         {
             return Err(TopologyPreflightError::Invalid);
         }
+        let mut order: Vec<usize> = (0..sorted.len()).collect();
+        order.sort_unstable_by_key(|&index| {
+            let priority = match sorted[index] {
+                TopologyOp::Detach { .. } => 0,
+                _ => 1,
+            };
+            (priority, sorted[index].entity())
+        });
         let mut reserved = LeaseTransaction::new(self, &[]);
         work.charge(held.len())?;
         for &(lease, access) in held {
@@ -235,7 +275,8 @@ impl Sim {
         }
         let mut capacity = Capacities::new(self.entities.live.len());
         let mut out = Vec::with_capacity(sorted.len());
-        for &op in &sorted {
+        for &index in &order {
+            let op = sorted[index];
             let entity = op.entity();
             if !self.is_alive_slot(entity)
                 || self.in_transit(entity)
@@ -244,6 +285,7 @@ impl Sim {
                         op,
                         TopologyOp::Enter { .. }
                             | TopologyOp::Exit { .. }
+                            | TopologyOp::Release { .. }
                             | TopologyOp::Detach { .. }
                     ))
                 || self
@@ -257,9 +299,12 @@ impl Sim {
             let state = self.topology_state(entity);
             let (pose, cells, lease) = match op {
                 TopologyOp::Enter { host, .. } | TopologyOp::Attach { host, .. } => {
-                    if !self.can_bind_host(entity, host)
-                        || sorted.binary_search_by_key(&host, |op| op.entity()).is_ok()
-                    {
+                    let bindable = if matches!(op, TopologyOp::Enter { .. }) {
+                        self.can_bind_container_host(entity, host)
+                    } else {
+                        self.can_bind_attach_host(entity, host)
+                    };
+                    if !bindable || sorted.binary_search_by_key(&host, |op| op.entity()).is_ok() {
                         return Err(TopologyPreflightError::Invalid);
                     }
                     match op {
@@ -267,16 +312,54 @@ impl Sim {
                             capacity.admit(self, host, entity, &mut work)?;
                             (None, Vec::new(), None)
                         }
-                        TopologyOp::Attach { .. } => (
-                            Some(
-                                self.attachment_pose(entity, host)
-                                    .ok_or(TopologyPreflightError::Invalid)?,
-                            ),
-                            Vec::new(),
-                            None,
-                        ),
+                        TopologyOp::Attach { .. } => {
+                            capacity.admit_sling(self, host, &mut work)?;
+                            (
+                                Some(
+                                    self.attachment_pose(entity, host)
+                                        .ok_or(TopologyPreflightError::Invalid)?,
+                                ),
+                                Vec::new(),
+                                None,
+                            )
+                        }
                         _ => unreachable!(),
                     }
+                }
+                TopologyOp::Release { offset, .. } => {
+                    let Some(Parent::Container(host)) = state.parent else {
+                        return Err(TopologyPreflightError::Invalid);
+                    };
+                    let Some(mut pose) = self
+                        .spatial_pose_slot(host)
+                        .filter(|p| p.layer == Layer::Air)
+                    else {
+                        continue;
+                    };
+                    let Some(body) = self.entities.vector_bodies.get(host.slot) else {
+                        continue;
+                    };
+                    let facing = body.motion.facing;
+                    let delta = if self.container_children(host).len().is_multiple_of(2) {
+                        -offset
+                    } else {
+                        offset
+                    };
+                    let shift = |axis: i64| ((i128::from(axis) * i128::from(delta)) >> 32) as i64;
+                    pose.position.x = SimFixed::from_bits(
+                        pose.position.x.to_bits().saturating_sub(shift(facing.y)),
+                    );
+                    pose.position.y = SimFixed::from_bits(
+                        pose.position.y.to_bits().saturating_add(shift(facing.x)),
+                    );
+                    let at = pose.position.cell_floor();
+                    if self
+                        .landing_cell(entity, at, 0, Some(pose.z), None)
+                        .is_none_or(|land| land.pose.z >= pose.z)
+                    {
+                        continue;
+                    }
+                    (Some(pose), Vec::new(), None)
                 }
                 TopologyOp::Exit { .. } | TopologyOp::Detach { .. } => {
                     let host = match (op, state.parent) {
@@ -514,25 +597,21 @@ impl Sim {
         })
     }
 
-    fn can_bind_host(&self, child: SlotHandle, host: SlotHandle) -> bool {
-        child != host
-            && self
-                .grounded_pose(host)
-                .zip(self.grounded_pose(child))
-                .is_some_and(|(parent, actor)| parent.surface_id == actor.surface_id)
-            && !self.has_children(child)
-    }
-
-    // The read-only query sees the current load. Commit additionally reserves
-    // earlier entries from the same atomic write bucket in Capacities.
-    pub(crate) fn can_enter_container(&self, child: SlotHandle, host: SlotHandle) -> bool {
-        if !self.can_bind_host(child, host) {
-            return false;
+    /// Surface of a grounded host or of a container mounted on a grounded host.
+    fn accessible_host_surface(&self, host: SlotHandle) -> Option<u16> {
+        if let Some(pose) = self.grounded_pose(host) {
+            return Some(pose.surface_id);
         }
-        let def = &self.rules.templates()[self.entities.templates[host.slot as usize].0 as usize];
-        self.cargo_cost(child, def)
-            .zip(self.remaining_cargo(host, def))
-            .is_some_and(|(cost, free)| cost <= free)
+        let state = self.topology_state(host);
+        let Some(Parent::Attachment(top)) = state.parent else {
+            return None;
+        };
+        let top_pose = self.grounded_pose(top)?;
+        let pose = self.spatial_pose_slot(host)?;
+        (pose.layer == Layer::Ground
+            && pose.surface_id == top_pose.surface_id
+            && self.entities.vector_bodies.get(host.slot).is_none())
+        .then_some(pose.surface_id)
     }
 
     fn preflight_exit(
@@ -553,7 +632,13 @@ impl Sim {
             }
             enabled
         };
-        let Some(host_pose) = self.grounded_pose(host) else {
+        let Some(host_pose) = self.grounded_pose(host).or_else(|| {
+            let pose = self.spatial_pose_slot(host)?;
+            (pose.layer == Layer::Air).then_some(SpatialPose {
+                layer: Layer::Ground,
+                ..pose
+            })
+        }) else {
             return Ok(None);
         };
         let origin = host_pose.position.cell_floor();
@@ -641,3 +726,5 @@ impl Sim {
         Ok(None)
     }
 }
+
+mod links;

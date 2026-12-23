@@ -99,7 +99,7 @@ impl WindowSidebar {
         scale: f32,
         hints_only: bool,
         budget: &mut crate::ui_canvas::budget::HudBudget,
-        target: Option<WaitingTarget>,
+        target: Option<crate::window::TargetPrompt>,
     ) -> Vec<SidebarDraw> {
         let observation = self
             .canvas_snapshot
@@ -298,8 +298,8 @@ impl WindowSidebar {
                 })
                 .map(|entity| Command::SetOperationHold {
                     house: LOCAL_HOUSE,
-                    operation: OperationId::EntityCast {
-                        entity,
+                    operation: OperationId::Cast {
+                        caster: entity.into(),
                         cast: CastId(cast),
                     },
                     held,
@@ -320,8 +320,8 @@ impl WindowSidebar {
                 })
                 .map(|entity| Command::CancelOperation {
                     house: LOCAL_HOUSE,
-                    operation: OperationId::EntityCast {
-                        entity,
+                    operation: OperationId::Cast {
+                        caster: entity.into(),
                         cast: CastId(cast),
                     },
                 }),
@@ -374,7 +374,7 @@ impl WindowSidebar {
                     self.preview = Some(entity);
                     Some(Command::RequestAbility {
                         house: LOCAL_HOUSE,
-                        caster: entity,
+                        caster: entity.into(),
                         ability,
                     })
                 } else {

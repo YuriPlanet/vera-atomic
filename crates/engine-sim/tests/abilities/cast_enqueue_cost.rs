@@ -89,7 +89,7 @@ Op=Eff_EnqueueAbility(Self,Build)
     let factory = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();

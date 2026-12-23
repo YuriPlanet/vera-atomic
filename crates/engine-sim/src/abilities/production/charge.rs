@@ -39,7 +39,7 @@ impl Sim {
             let assigned = self.lane_assignments(&lane);
             for &(_, order) in group {
                 let record = *self.operation_store.record(order);
-                if !record.waiting_for_funds {
+                if record.waiting_on.is_none() {
                     continue;
                 }
                 let rate = assigned
@@ -49,7 +49,7 @@ impl Sim {
                         self.ability_charge_rate(*factory, record.ability)
                     });
                 let record = self.operation_store.record_mut(order);
-                record.waiting_for_funds = false;
+                record.waiting_on = None;
                 if let Some(clock) = &mut record.clock {
                     clock.change_rate(resume_at, if record.held { 0 } else { rate });
                 }
@@ -73,8 +73,8 @@ impl Sim {
         let mut batch = self.production.charge_schedule.collect_due_by(
             self.frame,
             |slot| store.handle_at(slot),
-            |op| op.charge_due(store).unwrap_or(u64::MAX),
-            |op| production_charge_key(store, op),
+            |op| op.charge_due(store, &self.rules).unwrap_or(u64::MAX),
+            |op| production_charge_key(store, &self.rules, op),
         );
         for ready in batch.drain(..) {
             let Some(queue) = self
@@ -94,11 +94,13 @@ impl Sim {
                     .is_some_and(|lane| lane.handle == queue.lane && lane.charge == Some(ready))
                 {
                     let store = &self.operation_store;
-                    let due = ready.charge_due(store).expect("scheduled charge");
+                    let due = ready
+                        .charge_due(store, &self.rules)
+                        .expect("scheduled charge");
                     self.production
                         .charge_schedule
                         .set_due_by(ready, due, self.frame, |op| {
-                            production_charge_key(store, op)
+                            production_charge_key(store, &self.rules, op)
                         });
                 }
                 continue;
@@ -110,7 +112,7 @@ impl Sim {
             if lane.handle != queue.lane
                 || lane.charge != Some(ready)
                 || !ready
-                    .charge_due(&self.operation_store)
+                    .charge_due(&self.operation_store, &self.rules)
                     .is_some_and(|due| due <= self.frame)
             {
                 self.production.lanes[index] = Some(lane);
@@ -120,7 +122,7 @@ impl Sim {
             for (order_index, _) in self.lane_assignments(&lane) {
                 let order = lane.orders[order_index];
                 let Some(due) = order
-                    .charge_due(&self.operation_store)
+                    .charge_due(&self.operation_store, &self.rules)
                     .filter(|&due| due <= self.frame)
                 else {
                     continue;

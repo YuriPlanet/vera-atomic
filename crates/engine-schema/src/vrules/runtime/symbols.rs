@@ -30,6 +30,7 @@ binding_kinds! {
     Condition => (5, |r: &Rules| r.conditions.len()),
     Ability => (6, |r: &Rules| r.abilities.len()),
     UiButton => (7, |r: &Rules| r.ui_buttons.len()),
+    UiBinding => (13, |r: &Rules| r.ui_bindings.len()),
     UiSlot => (8, |r: &Rules| r.ui_slots.len()),
     Warhead => (9, |r: &Rules| r.warheads.len()),
     Status => (10, |r: &Rules| r.statuses.len()),

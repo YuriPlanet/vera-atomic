@@ -477,7 +477,7 @@ fn completed_blueprint_remains_clickable_after_factory_power_is_lost() {
     let build = host.symbols().ability("BuildPlan").unwrap();
     host.step(&[Command::RequestAbility {
         house: LOCAL_HOUSE,
-        caster,
+        caster: caster.into(),
         ability: build,
     }])
     .unwrap();
@@ -608,7 +608,7 @@ fn presented_shift_production_uses_live_capacity_for_default_entity_and_house_sc
             .unwrap();
         let request = Command::RequestAbility {
             house: LOCAL_HOUSE,
-            caster,
+            caster: caster.into(),
             ability,
         };
         host.step(std::slice::from_ref(&request)).unwrap();

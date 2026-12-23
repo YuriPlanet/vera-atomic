@@ -4,9 +4,9 @@
 //! Sparse cast payloads indexed by the owning operation's generation.
 
 use super::OperationHandle;
-use crate::SlotHandle;
 use crate::abilities::{CastId, Session};
 use crate::storage::DenseSparseSet;
+use crate::{CastActor, SlotHandle};
 use engine_schema::AbilityId;
 
 #[derive(Default)]
@@ -41,7 +41,7 @@ impl CastStore {
             "occupied cast operation slot"
         );
         assert_eq!(session.operation, operation);
-        let caster = session.caster.slot as usize;
+        let caster = session.caster.index() as usize;
         if self.by_caster.len() <= caster {
             self.by_caster.resize_with(caster + 1, Vec::new);
             self.by_ability.resize_with(caster + 1, Vec::new);
@@ -61,12 +61,12 @@ impl CastStore {
     ) -> Option<Session> {
         self.get(operation)?;
         let session = self.slots.remove(operation.slot)?;
-        let abilities = &mut self.by_ability[session.caster.slot as usize];
+        let abilities = &mut self.by_ability[session.caster.index() as usize];
         let index = abilities
             .binary_search(&(ability, operation))
             .expect("indexed cast ability");
         abilities.remove(index);
-        let casters = &mut self.by_caster[session.caster.slot as usize];
+        let casters = &mut self.by_caster[session.caster.index() as usize];
         assert_eq!(casters.swap_remove(session.caster_index), operation);
         if let Some(&moved) = casters.get(session.caster_index) {
             self.slots
@@ -78,7 +78,10 @@ impl CastStore {
     }
 
     pub(crate) fn has_ability(&self, caster: SlotHandle, ability: AbilityId) -> bool {
-        let Some(row) = self.by_ability.get(caster.slot as usize) else {
+        let Some(row) = self
+            .by_ability
+            .get(CastActor::from(caster).index() as usize)
+        else {
             return false;
         };
         let index = row.partition_point(|(id, _)| *id < ability);
@@ -86,28 +89,34 @@ impl CastStore {
             id == ability
                 && self
                     .get(operation)
-                    .is_some_and(|session| session.caster == caster)
+                    .is_some_and(|session| session.caster == caster.into())
         })
     }
 
-    pub(crate) fn find(&self, caster: SlotHandle, id: CastId) -> Option<OperationHandle> {
+    pub(crate) fn find(&self, caster: impl Into<CastActor>, id: CastId) -> Option<OperationHandle> {
         self.iter_caster(caster)
             .find(|&operation| self.get(operation).is_some_and(|s| s.id == id))
     }
 
+    pub(crate) fn caster_load(&self, caster: SlotHandle) -> usize {
+        self.by_caster
+            .get(CastActor::Entity(caster).index() as usize)
+            .map_or(0, Vec::len)
+    }
     pub(crate) fn iter_caster(
         &self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
     ) -> impl Iterator<Item = OperationHandle> + '_ {
+        let caster = caster.into();
         self.by_caster
-            .get(caster.slot as usize)
+            .get(caster.index() as usize)
             .into_iter()
             .flatten()
             .copied()
             .filter(move |&operation| self.get(operation).is_some_and(|s| s.caster == caster))
     }
 
-    pub(crate) fn for_caster(&self, caster: SlotHandle) -> Vec<OperationHandle> {
+    pub(crate) fn for_caster(&self, caster: impl Into<CastActor>) -> Vec<OperationHandle> {
         let mut handles: Vec<_> = self.iter_caster(caster).collect();
         handles.sort_unstable_by_key(|&handle| self.get(handle).expect("indexed cast").id);
         handles

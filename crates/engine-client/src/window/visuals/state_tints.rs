@@ -54,14 +54,24 @@ impl StateTints {
                 {
                     continue;
                 }
-                if style.status.is_some_and(|status| {
-                    !host
-                        .sim()
-                        .active_statuses(id)
-                        .any(|current| current == status)
-                }) {
-                    continue;
-                }
+                let level = match (style.status, &style.envelope) {
+                    (Some(status), Some(env)) => {
+                        let Some((left, total)) = host.sim().observe_status_remaining(id, status)
+                        else {
+                            continue;
+                        };
+                        env.sample(left, total)
+                    }
+                    (Some(status), None)
+                        if !host
+                            .sim()
+                            .active_statuses(id)
+                            .any(|current| current == status) =>
+                    {
+                        continue;
+                    }
+                    _ => 1.,
+                };
                 if style.owner_compare.is_some_and(|(a, b, below)| {
                     !observe::owner_counter(Some(host), entity, a)
                         .zip(observe::owner_counter(Some(host), entity, b))
@@ -72,7 +82,7 @@ impl StateTints {
                 for (value, factor) in tint.iter_mut().zip(style.tint) {
                     *value *= f64::from(factor);
                 }
-                brightness *= f64::from(style.brightness);
+                brightness *= f64::from(style.brightness * level);
                 matched = true;
             }
             if matched {

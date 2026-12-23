@@ -46,6 +46,7 @@ fn ability(id: u32) -> Ability {
         phase: AbilityPhase::Idle,
         progress: None,
         stage: None,
+        attempt: None,
         selected: None,
         cooldown_until: None,
         waiting_for_funds: false,

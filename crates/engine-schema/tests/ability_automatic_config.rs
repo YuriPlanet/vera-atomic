@@ -13,14 +13,14 @@ fn trigger_modes_are_a_canonical_nonempty_set() {
     let both = compile("Active,Auto");
     let reverse = compile("Auto, Active");
     assert_eq!(
-        active.rules.abilities[0].trigger_mode,
+        active.rules.abilities[0].activation.triggers,
         Some(TriggerMode::ACTIVE)
     );
     assert_eq!(
-        auto.rules.abilities[0].trigger_mode,
+        auto.rules.abilities[0].activation.triggers,
         Some(TriggerMode::AUTO)
     );
-    let modes = both.rules.abilities[0].trigger_mode.unwrap();
+    let modes = both.rules.abilities[0].activation.triggers.unwrap();
     assert!(modes.allows_active() && modes.allows_auto());
     assert_eq!(modes, TriggerMode::ACTIVE | TriggerMode::AUTO);
     assert_eq!(both.rules.to_bytes(), reverse.rules.to_bytes());
@@ -62,7 +62,7 @@ fn automatic_selection_area_and_capture_area_are_independent() {
     let first = &compiled.rules.cast_steps[ability.cast_steps[0].0 as usize];
     let second = &compiled.rules.cast_steps[ability.cast_steps[1].0 as usize];
     assert_eq!(first.input, Some(CastInput::Entity));
-    assert_ne!(first.capture_area, first.auto_search_area);
+    assert_ne!(first.capture.area(), first.auto_search_area);
     assert_eq!(first.auto_search_origin, None);
     assert_eq!(second.input, Some(CastInput::Cell));
     assert_eq!(second.auto_search_origin, Some(AutoSearchOrigin::Previous));

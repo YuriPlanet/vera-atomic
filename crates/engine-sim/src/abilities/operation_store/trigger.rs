@@ -8,6 +8,11 @@ use crate::{HouseId, SlotHandle, hash::Fnv, weapons::ForceTarget};
 pub(crate) enum TriggerContext {
     Manual,
     Auto,
+    Vacancy {
+        host: SlotHandle,
+        index: u16,
+        due: u64,
+    },
     Enqueue,
     Weapon(WeaponTrigger),
 }
@@ -15,6 +20,8 @@ pub(crate) enum TriggerContext {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WeaponTrigger {
     pub(crate) shooter: SlotHandle,
+    pub(crate) origin: SlotHandle,
+    pub(crate) port: Option<u8>,
     pub(crate) target: ForceTarget,
     pub(crate) target_owner: Option<HouseId>,
     pub(crate) automatic: bool,
@@ -29,6 +36,10 @@ impl TriggerContext {
         }
     }
 
+    pub(crate) fn occupies_direct_slot(self) -> bool {
+        matches!(self, Self::Manual | Self::Enqueue)
+    }
+
     pub(crate) fn is_automatic(self) -> bool {
         !matches!(self, Self::Manual)
     }
@@ -37,11 +48,27 @@ impl TriggerContext {
         match self {
             Self::Manual => h.u8(0),
             Self::Auto => h.u8(1),
+            Self::Vacancy { host, index, due } => {
+                h.u8(4);
+                h.u32(host.slot);
+                h.u32(host.generation);
+                h.u32(u32::from(index));
+                h.u64(due);
+            }
             Self::Enqueue => h.u8(2),
             Self::Weapon(weapon) => {
                 h.u8(3);
                 h.u32(weapon.shooter.slot);
                 h.u32(weapon.shooter.generation);
+                h.u32(weapon.origin.slot);
+                h.u32(weapon.origin.generation);
+                match weapon.port {
+                    Some(port) => {
+                        h.u8(1);
+                        h.u8(port);
+                    }
+                    None => h.u8(0),
+                }
                 match weapon.target {
                     ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
                         h.u8(if matches!(weapon.target, ForceTarget::Entity(_)) {

@@ -6,8 +6,10 @@ fn cast(sim: &mut Sim, s: &Symbols, who: EntityId, skill: &str, target: EntityId
     request(sim, s, who, skill);
     if let Some(cast) = sim.cast_sessions(who).first().map(|c| c.id) {
         let _ = sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: PLAYER,
-            caster: who,
+            caster: who.into(),
             cast,
             target: AbilityTarget::Entity(target),
         }]);
@@ -81,8 +83,10 @@ fn tagged_transfer_requires_one_receiver_and_two_thieves_cannot_claim_one_hull()
             request(&mut sim, &s, id, "TakeControls");
         }
         let orders = [a, b].map(|caster| Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: PLAYER,
-            caster,
+            caster: caster.into(),
             cast: sim.cast_sessions(caster)[0].id,
             target: AbilityTarget::Entity(hull),
         });
@@ -96,7 +100,7 @@ fn tagged_transfer_requires_one_receiver_and_two_thieves_cannot_claim_one_hull()
 #[test]
 fn guest_pair_is_not_in_the_tech_tree_and_drives_two_distinct_guns() {
     for input in profile_inputs(&["ifv"]) {
-        for (crew, skill) in [("PRES", "FVCow"), ("YURIPR", "FVPulse")] {
+        for (crew, skill) in [("PRES", "FVCow"), ("GuestOfficer", "FVPulse")] {
             let (mut sim, s) = match_with_houses(input.clone(), 0, 0, &[], true);
             sim.step(&[spawn(&s, PLAYER, "FV", 10, 10)]).unwrap();
             tick(&mut sim, 12);
@@ -105,7 +109,15 @@ fn guest_pair_is_not_in_the_tech_tree_and_drives_two_distinct_guns() {
             cast(&mut sim, &s, passenger, "EmbarkCarrier", hull);
             tick(&mut sim, 8);
             assert_eq!(sim.container_templates(hull).count(), 1);
-            let friend = unit(&sim, &s, if crew == "PRES" { "YURIPR" } else { "PRES" });
+            let friend = unit(
+                &sim,
+                &s,
+                if crew == "PRES" {
+                    "GuestOfficer"
+                } else {
+                    "PRES"
+                },
+            );
             let before = sim.health(friend);
             sim.set_presentation_enabled(true);
             sim.step(&[spawn(&s, HouseId(1), "HTNK", 11, 10)]).unwrap();

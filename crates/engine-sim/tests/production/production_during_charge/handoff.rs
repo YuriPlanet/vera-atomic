@@ -52,7 +52,7 @@ fn capture(s: &mut Case, caster: EntityId, ability: AbilityId) {
     s.sim
         .step(&[Command::RequestAbility {
             house,
-            caster,
+            caster: caster.into(),
             ability,
         }])
         .unwrap();
@@ -65,8 +65,10 @@ fn capture(s: &mut Case, caster: EntityId, ability: AbilityId) {
         .id;
     s.sim
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house,
-            caster,
+            caster: caster.into(),
             cast,
             target: engine_sim::AbilityTarget::Entity(s.factory),
         }])
@@ -193,38 +195,40 @@ fn release_cannot_transfer_unpaid_or_targeted_work() {
 
 #[test]
 fn release_is_not_charged_again_by_speed_changes_or_a_second_order() {
-    let ini = RULES.replace("SCOPE", "House").replace("INITIAL", "100")
-        + "ProductPlacement=Exit(5,Transfer)\n";
-    let mut s = setup_rules(&ini);
-    s.sim.step(&[request(&s), request(&s)]).unwrap();
-    for _ in 0..4 {
-        s.sim.step(&[]).unwrap();
-    }
-    let due = s.sim.production_queue(s.factory)[0].due_frame.unwrap();
-    let first = s.sim.production_queue(s.factory)[0].id;
-    let speed = |counter| add(ScopeTarget::Entity(s.factory), counter, 1);
-    s.sim.step(&[speed(s.stop)]).unwrap();
-    while s.sim.frame() < due {
-        assert_eq!(money(&s), 60);
-        assert_eq!(units(&s), 0);
-        s.sim.step(&[]).unwrap();
-    }
-    assert_eq!(units(&s), 1);
-    let queue = s.sim.production_queue(s.factory);
-    assert_eq!(queue.len(), 1);
-    assert_ne!(queue[0].id, first);
-    for _ in 0..10 {
-        s.sim.step(&[]).unwrap();
-        assert_eq!(money(&s), 60);
+    for delay in [5, 39] {
+        let ini = RULES.replace("SCOPE", "House").replace("INITIAL", "100")
+            + &format!("ProductPlacement=Exit({delay},Transfer)\n");
+        let mut s = setup_rules(&ini);
+        s.sim.step(&[request(&s), request(&s)]).unwrap();
+        for _ in 0..4 {
+            s.sim.step(&[]).unwrap();
+        }
+        let due = s.sim.production_queue(s.factory)[0].due_frame.unwrap();
+        let first = s.sim.production_queue(s.factory)[0].id;
+        let speed = |counter| add(ScopeTarget::Entity(s.factory), counter, 1);
+        s.sim.step(&[speed(s.stop)]).unwrap();
+        while s.sim.frame() < due {
+            assert_eq!(money(&s), 60);
+            assert_eq!(units(&s), 0);
+            s.sim.step(&[]).unwrap();
+        }
         assert_eq!(units(&s), 1);
+        let queue = s.sim.production_queue(s.factory);
+        assert_eq!(queue.len(), 1);
+        assert_ne!(queue[0].id, first);
+        for _ in 0..10 {
+            s.sim.step(&[]).unwrap();
+            assert_eq!(money(&s), 60);
+            assert_eq!(units(&s), 1);
+        }
+        s.sim.step(&[speed(s.fast)]).unwrap();
+        for _ in 0..delay + 10 {
+            s.sim.step(&[]).unwrap();
+        }
+        assert_eq!(money(&s), 20);
+        assert_eq!(units(&s), 2);
+        assert!(s.sim.production_queue_is_empty(s.factory));
     }
-    s.sim.step(&[speed(s.fast)]).unwrap();
-    for _ in 0..12 {
-        s.sim.step(&[]).unwrap();
-    }
-    assert_eq!(money(&s), 20);
-    assert_eq!(units(&s), 2);
-    assert!(s.sim.production_queue_is_empty(s.factory));
 }
 
 #[test]
@@ -273,7 +277,7 @@ fn a_full_recipient_lane_keeps_both_paid_casts_and_their_original_exits() {
     s.sim
         .step(&[Command::RequestAbility {
             house,
-            caster: other,
+            caster: other.into(),
             ability: s.ability,
         }])
         .unwrap();

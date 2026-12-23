@@ -479,6 +479,7 @@ fn cue_key(name: &str, symbols: &Symbols) -> Option<AudioKey> {
         "ProjectileArrival" => AudioKey::ProjectileArrival(id),
         "EntityDestroyed" => AudioKey::EntityDestroyed(id),
         "DamageApplied" => AudioKey::DamageApplied(id),
+        "Emitted" => AudioKey::Emitted(id),
         "UnitProduced" => AudioKey::UnitProduced(id),
         "BlueprintPlaced" => AudioKey::BlueprintPlaced(id),
         "Transformed" => AudioKey::Transformed(id),

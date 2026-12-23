@@ -176,25 +176,13 @@ impl Sim {
                 row.0 == shooter.generation && row.1.binary_search(&ability.0).is_ok()
             })
     }
-    fn shot_origin(&self, shooter: SlotHandle) -> (SlotHandle, Option<u8>) {
-        if let Some((host, _)) = self.fire_port(shooter) {
-            let port = self
-                .container_children(host)
-                .binary_search_by_key(&shooter.slot, |child| child.slot)
-                .ok()
-                .and_then(|n| u8::try_from(n).ok());
-            (host, port)
-        } else {
-            (shooter, None)
-        }
-    }
     pub(crate) fn capture_weapon_commit(
         &self,
         operation: OperationHandle,
         event: Event,
     ) -> Option<WeaponCommit> {
         let record = self.operation_store.get(operation)?;
-        let shooter = self.operation_store.casts.get(operation)?.caster;
+        let shooter = self.operation_store.casts.get(operation)?.caster.entity()?;
         let target = event
             .target
             .map(ForceTarget::Entity)
@@ -207,15 +195,15 @@ impl Sim {
                 self.capture_weapon_observation(shooter, record.ability, target, None)
             } else {
                 self.presentation.as_ref().and_then(|_| {
-                    let pose = self.weapon_pose(shooter)?;
-                    let (shooter, port) = self.shot_origin(shooter);
+                    let pose = self.weapon_muzzle_pose(shooter)?;
+                    let (shooter, port) = self.weapon_origin_and_port(shooter);
                     Some(PresentationEvent::WeaponFired {
                         port,
                         source: self.registry.id(shooter)?,
                         source_template: self.template_slot(shooter)?,
                         ability: record.ability,
                         source_pose: pose,
-                        facing: self.facing_slot(shooter)?,
+                        facing: self.weapon_facing(shooter)?,
                         target: None,
                         aim: pose,
                     })
@@ -326,7 +314,7 @@ impl Sim {
         poses: Option<(SpatialPose, SpatialPose)>,
     ) -> Option<PresentationEvent> {
         self.presentation.as_ref()?;
-        let (origin, port) = self.shot_origin(source);
+        let (origin, port) = self.weapon_origin_and_port(source);
         let source_template = self.template_slot(origin)?;
         let target_id = match target {
             ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
@@ -337,7 +325,7 @@ impl Sim {
         let (source_pose, aim) = match poses {
             Some(poses) => poses,
             None => (
-                self.weapon_pose(source)?,
+                self.weapon_muzzle_pose(source)?,
                 match target {
                     ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => {
                         self.spatial_pose_slot(entity)?
@@ -353,7 +341,7 @@ impl Sim {
             source_template,
             ability,
             source_pose,
-            facing: self.facing_slot(source)?,
+            facing: self.weapon_facing(source)?,
             target: target_id,
             aim,
         })
@@ -395,7 +383,12 @@ impl Sim {
                 let Some(session) = self.operation_store.casts.get(operation) else {
                     return;
                 };
-                (session.caster, record.ability, event, Some(record))
+                (
+                    session.caster.entity().expect("entity weapon"),
+                    record.ability,
+                    event,
+                    Some(record),
+                )
             }
         };
         if !self.is_alive_slot(shooter) {
@@ -403,22 +396,31 @@ impl Sim {
         }
         let template = self.entities.templates[shooter.slot as usize];
         self.commit_contributors(shooter, ability);
-        let cooldown = match finish {
-            WeaponFinish::Immediate(shot, _) => Some(shot.cooldown),
+        // The shooter owns its ability cooldown clock; the direct carrier
+        // owns the alternate-port clock. An effective intermediate burst shot
+        // writes the short inter-shot interval so an interrupted burst still
+        // holds the shared key until the next scheduled shot; only the final
+        // shot writes the full reload cooldown. Rejected or deferred shots
+        // never reach this commit path.
+        let (cooldown, port_delay) = match finish {
+            WeaponFinish::Immediate(shot, _) => (Some(shot.cooldown), Some(shot.cooldown)),
             WeaponFinish::Operation(_, _) => {
                 let record = operation.expect("weapon operation checked");
+                let definition = &self.rules.abilities[record.ability.0 as usize];
                 if record.burst_remaining == 1 && commit.rate > 0 {
-                    let base = self.rules.abilities[record.ability.0 as usize]
-                        .cooldown
-                        .frames() as u64;
-                    scaled_cooldown(base, commit.rate)
+                    let base = definition.cooldown.frames() as u64;
+                    let full = scaled_cooldown(base, commit.rate);
+                    (full, full)
+                } else if record.burst_remaining > 1 {
+                    // The schema requires positive BurstDelay for Burst>1.
+                    (Some(u64::from(definition.burst_delay)), None)
                 } else {
-                    None
+                    (None, None)
                 }
             }
         };
-        let adjusted = self.commit_port(shooter, cooldown.unwrap_or(0));
-        let delay = (adjusted > 0).then_some(adjusted);
+        let delay = cooldown.filter(|&delay| delay > 0);
+        self.commit_port(shooter, port_delay.unwrap_or(0));
         if let Some(delay) = delay {
             self.set_ability_cooldown(shooter, ability, delay);
         }

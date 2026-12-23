@@ -101,7 +101,7 @@ fn position(x: i64, y: i64) -> Position {
 fn request(caster: EntityId, ability: AbilityId) -> Command {
     Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }
 }
@@ -112,9 +112,10 @@ fn balance(c: &Case) -> i64 {
 }
 fn submit(c: &mut Case, command: Command) -> OperationId {
     c.sim
-        .step_with_ability_receipt(&[command])
+        .step_with_ability_receipts(&[command])
         .unwrap()
         .1
+        .single(0)
         .expect("request admitted")
 }
 fn wait_cast(c: &mut Case, operation: OperationId) -> (EntityId, engine_sim::CastId) {
@@ -132,8 +133,10 @@ fn wait_cast(c: &mut Case, operation: OperationId) -> (EntityId, engine_sim::Cas
 }
 fn choose(caster: EntityId, cast: engine_sim::CastId) -> Command {
     Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster,
+        caster: engine_sim::AbilityCaster::Entity(caster),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
     }
@@ -199,9 +202,11 @@ fn transformed_factory_new_lane_survives_old_generation_receipt() {
     }])
     .unwrap();
     let old = sim.entities().next().unwrap();
-    let (_, operation) = sim
-        .step_with_ability_receipt(&[request(old, morph)])
-        .unwrap();
+    let operation = sim
+        .step_with_ability_receipts(&[request(old, morph)])
+        .unwrap()
+        .1
+        .single(0);
     let operation = operation.expect("morph request admitted");
     for _ in 0..8 {
         if !sim.is_alive(old) {
@@ -341,8 +346,8 @@ fn cast_alias_and_queue_identity_cancel_only_once_across_cost_modes() {
             let command = request(c.entities[0], c.queued);
             let operation = submit(&mut c, command);
             let (caster, cast) = wait_cast(&mut c, operation);
-            let cast_alias = OperationId::EntityCast {
-                entity: caster,
+            let cast_alias = OperationId::Cast {
+                caster: caster.into(),
                 cast,
             };
             assert_eq!(
@@ -378,13 +383,15 @@ fn same_frame_requests_compete_for_shared_funds_in_command_order() {
             } else {
                 [queued, direct]
             };
-            let (_, receipt) = c.sim.step_with_ability_receipt(&commands).unwrap();
+            let receipt = c
+                .sim
+                .step_with_ability_receipts(&commands)
+                .unwrap()
+                .1
+                .single(0);
             assert_eq!(balance(&c), 30);
             let admitted = receipt.expect("first request admitted");
-            assert_eq!(
-                matches!(admitted, OperationId::EntityCast { .. }),
-                direct_first
-            );
+            assert_eq!(matches!(admitted, OperationId::Cast { .. }), direct_first);
             assert_eq!(
                 c.sim
                     .cast_sessions(c.entities[0])
@@ -495,8 +502,8 @@ fn house_reassignment_keeps_order_and_old_cast_cannot_cancel_replacement() {
     let (new_caster, new_cast) = wait_cast(&mut c, next);
     assert_ne!(cast, new_cast);
     c.sim
-        .step(&[cancel(OperationId::EntityCast {
-            entity: caster,
+        .step(&[cancel(OperationId::Cast {
+            caster: caster.into(),
             cast,
         })])
         .unwrap();

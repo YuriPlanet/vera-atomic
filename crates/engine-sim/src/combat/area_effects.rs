@@ -3,6 +3,7 @@
 
 //! Shared bounded area filtering and deterministic candidate ranking.
 
+use crate::CastActor;
 use std::collections::BinaryHeap;
 
 use engine_map::{SurfaceId, SurfaceNode};
@@ -74,7 +75,7 @@ pub(crate) struct AreaMatch {
 impl Sim {
     pub(crate) fn area_geometry(
         &self,
-        origin: SlotHandle,
+        origin: impl Into<CastActor>,
         pose: SpatialPose,
         event: Event,
         area: SearchAreaDef,
@@ -89,17 +90,18 @@ impl Sim {
                 .or_else(|| event.target_cell.map(Position::at_cell_center))
                 .or_else(|| event.target.and_then(|target| self.position_slot(target)));
             let caster = match event.subject {
-                SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
-                _ => origin,
+                SlotTarget::Entity(e) if self.is_alive_slot(e) => Some(e),
+                _ => origin.into().entity(),
             };
             Some(
                 target
-                    .and_then(|target| spatial::Direction::between(pose.position, target))
-                    .unwrap_or_else(|| {
-                        spatial::Direction::facing(
-                            self.facing_slot(caster).expect("live area caster"),
-                        )
-                    }),
+                    .and_then(|point| spatial::Direction::between(pose.position, point))
+                    .or_else(|| {
+                        caster
+                            .and_then(|e| self.facing_slot(e))
+                            .map(spatial::Direction::facing)
+                    })
+                    .ok_or(())?,
             )
         } else {
             None
@@ -108,7 +110,7 @@ impl Sim {
     }
     pub(crate) fn visit_area_matches_at(
         &self,
-        origin_pose: (SlotHandle, SpatialPose),
+        origin_pose: (impl Into<CastActor>, SpatialPose),
         event: Event,
         area: SearchAreaDef,
         mode: (Option<Relation>, bool),
@@ -117,6 +119,7 @@ impl Sim {
     ) -> Result<(), ()> {
         let (default_relation, weapon_footprints) = mode;
         let (origin, pose) = origin_pose;
+        let origin = origin.into();
         let geometry = self.area_geometry(origin, pose, event, area)?;
         let contact_source = area.surface_source == AreaSurfaceSource::Contact;
         let contact_domain = if contact_source {
@@ -187,16 +190,19 @@ impl Sim {
                 }
                 Ok(false)
             };
-        let relation_source = match event.subject {
-            SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
-            _ => origin,
-        };
+        let relation_source = CastActor::from_target(event.subject)
+            .filter(|a| a.live(self))
+            .unwrap_or(origin);
         let filter = area
             .target_filter
             .map(|id| &self.rules.filters[id.0 as usize]);
         let sort_seed = if area.sort_mode == AreaSort::DeterministicRandom {
             engine_math::mix_u64(
-                self.frame ^ (u64::from(origin.slot) << 32) ^ u64::from(origin.generation),
+                self.frame
+                    ^ match origin {
+                        CastActor::Entity(e) => (u64::from(e.slot) << 32) ^ u64::from(e.generation),
+                        CastActor::House(h) => (u64::from(u32::MAX) << 32) ^ u64::from(h.0),
+                    },
             )
         } else {
             0
@@ -348,7 +354,7 @@ impl Sim {
     /// Keep only the best bounded set and expose it after a complete query.
     pub(crate) fn search_area_targets_at(
         &self,
-        origin: SlotHandle,
+        origin: impl Into<CastActor>,
         pose: SpatialPose,
         event: Event,
         area: SearchAreaDef,
@@ -360,7 +366,7 @@ impl Sim {
     /// Filter candidates before applying the authored target limit and ranking.
     pub(crate) fn search_area_targets_at_filtered(
         &self,
-        origin: SlotHandle,
+        origin: impl Into<CastActor>,
         pose: SpatialPose,
         event: Event,
         area: SearchAreaDef,
@@ -376,7 +382,7 @@ impl Sim {
 
     pub(crate) fn search_area_matches_at(
         &self,
-        origin: SlotHandle,
+        origin: impl Into<CastActor>,
         pose: SpatialPose,
         event: Event,
         area: SearchAreaDef,

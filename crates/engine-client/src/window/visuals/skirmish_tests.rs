@@ -270,15 +270,18 @@ fn build_all(host: &mut SessionHost, sidebar: &mut WindowSidebar, yard: EntityId
         let mut cast = CanvasCast::default();
         let command = sidebar.click(label(sidebar, building.place), host).unwrap();
         let Command::RequestAbility {
-            caster, ability, ..
+            caster: engine_sim::AbilityCaster::Entity(caster),
+            ability,
+            ..
         } = command
         else {
             panic!("placement ability")
         };
         let request = cast.request(host, caster, ability).unwrap();
         let receipt = host
-            .step_with_ability_receipt(std::slice::from_ref(&request))
-            .unwrap();
+            .step_with_ability_receipts(std::slice::from_ref(&request))
+            .unwrap()
+            .single(0);
         cast.after_step(host, Some(&request), receipt);
         assert!(!sidebar.command_submitted(&request, host, receipt.is_none()));
         refresh(sidebar, host, &[yard]);
@@ -317,7 +320,12 @@ fn build_all(host: &mut SessionHost, sidebar: &mut WindowSidebar, yard: EntityId
         if let Some(feedback) = cast.observe_target_submission(host) {
             sidebar.set_feedback(feedback, host.sim().frame());
         }
+        assert!(!target.is_current(host));
+        let target = cast
+            .current(host)
+            .expect("new prompt after blocked placement");
         assert!(target.is_current(host));
+        assert_eq!(target.attempt, 1);
         assert_eq!(host.sim().is_blueprint_pending(blueprint), Some(true));
         assert_eq!(host.sim().position(blueprint), Some(held));
         let selected = AbilityTarget::Cell(goal);
@@ -363,7 +371,7 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
     let ability = host.symbols().ability("TrainTank").unwrap();
     host.step(&[Command::RequestAbility {
         house: PLAYER,
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();

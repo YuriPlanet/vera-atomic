@@ -115,7 +115,7 @@ fn spawn(template: TemplateId, house: u32, x: i32, y: i32) -> Command {
 fn request(factory: EntityId, house: u32, ability: AbilityId) -> Command {
     Command::RequestAbility {
         house: HouseId(house),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }
 }
@@ -337,4 +337,41 @@ fn a_continuously_woken_house_cannot_starve_another_houses_reward() {
     assert_eq!(count(&s, 0), 13);
     assert_eq!(count(&s, 1), 0);
     assert_eq!(children(&s, s.reward, 1).len(), 1);
+}
+
+#[test]
+fn income_during_a_partial_pass_cannot_starve_the_last_factory() {
+    let guards = vec!["Cond_Always()"; 4095].join(",");
+    let input = INI.replace("\r\n", "\n").replace(
+        "StartCondition=Cond_OwnerHasEntityWithTag(Tech_Radar),Cond_OwnerHasEntityWithTag(Factory_War)",
+        &format!("StartCondition={guards},Cond_OwnerHasEntityWithTag(Tech_Radar)"),
+    );
+    let input = format!(
+        "{input}\n[Entity:Last]\nAbilities=Earn\n[Ability:Earn]\nTriggerMode=Auto\nQueueManager=NARADR_ProductionQueue\nChargeTime=500\nCostMode=Prepay\nCost=NARADR_ProducedCount(10)\nProduceEntity=HTNK\n"
+    );
+    let last = compile_ini("tail.ini", &input)
+        .unwrap()
+        .symbols
+        .template("Last")
+        .unwrap();
+    for income in [0, 1] {
+        let mut s = setup_with_ini(&input);
+        let mut commands: Vec<_> = (0..17).map(|i| spawn(s.factory, 0, i % 8, i / 8)).collect();
+        commands.extend([spawn(last, 0, 10, 10), add_progress(&s, 0, 10000)]);
+        s.sim.step(&commands).unwrap();
+        let tail = children(&s, last, 0)[0];
+        assert!(s.sim.production_queue(tail).is_empty());
+        for frame in 2..=300 {
+            let orders = (income != 0)
+                .then(|| add_progress(&s, 0, income))
+                .into_iter()
+                .collect::<Vec<_>>();
+            s.sim.step(&orders).unwrap();
+            assert_eq!(s.sim.production_queue(tail).len(), 1, "frame {frame}");
+            assert_eq!(count(&s, 0), 9990 + (frame - 1) * income);
+            if income == 0 {
+                break;
+            }
+        }
+    }
 }

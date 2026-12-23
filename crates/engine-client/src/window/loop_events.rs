@@ -208,7 +208,7 @@ impl ApplicationHandler for App {
                 if self.dragging_minimap {
                     self.pan_minimap(next);
                 }
-                if let Some(capture) = self.canvas.capture
+                if let Some(capture) = self.canvas.capture.as_ref()
                     && capture.button == winit::event::MouseButton::Left
                 {
                     self.canvas_slider(capture.node, event_loop);
@@ -483,23 +483,21 @@ impl ApplicationHandler for App {
                     let commands = input
                         .as_ref()
                         .map_or(&[][..], |(commands, _)| commands.as_slice());
-                    let command = commands.first();
-                    let receipt = if let Some(command) = command {
-                        if self.canvas_cast.expects(command) {
-                            self.session
-                                .host
-                                .step_with_ability_receipt(std::slice::from_ref(command))?
-                        } else {
-                            self.session.host.step(commands)?;
-                            None
-                        }
+                    let receipts = if commands.first().is_some_and(|c| {
+                        matches!(
+                            c,
+                            engine_sim::Command::DispatchAbility { .. }
+                                | engine_sim::Command::RequestAbility { .. }
+                        )
+                    }) {
+                        Some(self.session.host.step_with_ability_receipts(commands)?)
                     } else {
-                        self.session.host.step(&[])?;
+                        self.session.host.step(commands)?;
                         None
                     };
-                    Ok((input, receipt))
+                    Ok((input, receipts))
                 });
-            let (input, receipt) = match result {
+            let (input, receipts) = match result {
                 Ok(result) => result,
                 Err(e) => {
                     self.fail(event_loop, e);
@@ -509,23 +507,19 @@ impl ApplicationHandler for App {
             if let Some(inspector) = &mut self.inspector {
                 inspector.observe(&self.session.host);
             }
-            let tracked_request = input.as_ref().is_some_and(|(commands, _)| {
-                commands
-                    .first()
-                    .is_some_and(|command| self.canvas_cast.expects(command))
-            });
+            let tracked_request = receipts.is_some();
             self.canvas_cast.after_step(
                 &self.session.host,
                 input.as_ref().and_then(|(commands, _)| commands.first()),
-                receipt,
+                receipts.as_ref().and_then(|r| r.single(0)),
             );
             self.canvas_cast
                 .submit_context(&self.session.host, &mut self.orders);
             if let Some((commands, target)) = input
                 && let Some(command) = commands.first()
             {
-                let skill_rejected = if tracked_request {
-                    receipt.is_none()
+                let skill_rejected = if let Some(receipts) = receipts {
+                    receipts.for_command(0).len() == 0
                 } else {
                     skill_rejected(&self.session.host, command)
                 };

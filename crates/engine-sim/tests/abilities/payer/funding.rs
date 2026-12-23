@@ -48,13 +48,15 @@ fn credit_wakes_funding_but_does_not_release_manual_hold() {
                 } else {
                     ScopeTarget::Entity(actor)
                 };
-                let (_, operation) = sim
-                    .step_with_ability_receipt(&[Command::RequestAbility {
+                let operation = sim
+                    .step_with_ability_receipts(&[Command::RequestAbility {
                         house: HouseId(0),
-                        caster: actor,
+                        caster: actor.into(),
                         ability,
                     }])
-                    .unwrap();
+                    .unwrap()
+                    .1
+                    .single(0);
                 let operation = operation.expect("operation admitted before installments");
                 for _ in 0..8 {
                     sim.step(&[]).unwrap();
@@ -177,7 +179,7 @@ fn same_frame_direct_and_queue_compete_on_the_resolved_account() {
             };
             let request = |ability| Command::RequestAbility {
                 house: HouseId(0),
-                caster: actor,
+                caster: actor.into(),
                 ability,
             };
             let requests = if direct_first {
@@ -185,7 +187,11 @@ fn same_frame_direct_and_queue_compete_on_the_resolved_account() {
             } else {
                 [request(build), request(direct)]
             };
-            let (_, receipt) = sim.step_with_ability_receipt(&requests).unwrap();
+            let receipt = sim
+                .step_with_ability_receipts(&requests)
+                .unwrap()
+                .1
+                .single(0);
             assert!(receipt.is_some(), "{scope} {direct_first}");
             assert_eq!(sim.counter(account, money), Some(30));
             assert_eq!(sim.cast_sessions(actor).len(), usize::from(direct_first));
@@ -251,12 +257,12 @@ fn funded_unrelated_direct_and_queued_operations_do_not_block_each_other() {
         sim.step(&[
             Command::RequestAbility {
                 house: HouseId(0),
-                caster: actor,
+                caster: actor.into(),
                 ability: direct,
             },
             Command::RequestAbility {
                 house: HouseId(0),
-                caster: actor,
+                caster: actor.into(),
                 ability: build,
             },
         ])
@@ -273,8 +279,8 @@ fn funded_unrelated_direct_and_queued_operations_do_not_block_each_other() {
         assert!(!sim.observe_ability(HouseId(0), actor, build).unwrap().busy);
         sim.step(&[Command::CancelOperation {
             house: HouseId(0),
-            operation: engine_sim::OperationId::EntityCast {
-                entity: actor,
+            operation: engine_sim::OperationId::Cast {
+                caster: actor.into(),
                 cast: sessions[0].id,
             },
         }])

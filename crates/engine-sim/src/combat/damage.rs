@@ -292,12 +292,31 @@ impl Sim {
                 );
             }
             self.damage_event::<TRACE>(hit, Phase::PostTake, frame_derived, fused, &mut chain);
-            if old > next
-                && hit.source.is_some_and(|source| {
+            if old > next {
+                if next == 0 {
+                    if let Some(recipient) = self.kill_recipient(hit.source, hit.target) {
+                        self.damage_event_to::<TRACE>(
+                            hit,
+                            Phase::PostDeal,
+                            (recipient, Some(hit.target)),
+                            frame_derived,
+                            fused,
+                            &mut chain,
+                        );
+                    }
+                } else if hit.source.is_some_and(|source| {
                     source != hit.target && self.has_post_deal_response(source)
-                })
-            {
-                self.damage_event::<TRACE>(hit, Phase::PostDeal, frame_derived, fused, &mut chain);
+                }) {
+                    let source = hit.source.expect("live source checked");
+                    self.damage_event_to::<TRACE>(
+                        hit,
+                        Phase::PostDeal,
+                        (source, Some(hit.target)),
+                        frame_derived,
+                        fused,
+                        &mut chain,
+                    );
+                }
             }
             if old > next
                 && next > 0
@@ -310,10 +329,106 @@ impl Sim {
             if self.is_alive_slot(hit.target) {
                 self.damage_event::<TRACE>(hit, Phase::Death, frame_derived, fused, &mut chain);
                 if self.is_alive_slot(hit.target) {
+                    self.attribute_escort_losses::<TRACE>(hit, frame_derived, fused, &mut chain);
+                }
+                if self.is_alive_slot(hit.target) {
                     self.destroy_entity_with_refund::<TRACE>(hit.target, true);
                 }
             }
             self.finish_presentation_hit();
+        }
+    }
+
+    /// Resolve promotion attribution without synthesising a second damage hit.
+    /// A promotable open-topped direct carrier takes priority over its qualified
+    /// shooter; an untrainable missile child then falls back to its live platform.
+    fn kill_recipient(&self, source: Option<SlotHandle>, victim: SlotHandle) -> Option<SlotHandle> {
+        let source = source?;
+        if !self.is_alive_slot(source)
+            || !self.is_alive_slot(victim)
+            || source == victim
+            || !self.kill_is_hostile(source, victim)
+        {
+            return None;
+        }
+        if let Some((host, _)) = self.fire_port(source)
+            && self.qualified_recipient(host, victim)
+        {
+            return Some(host);
+        }
+        if self.qualified_recipient(source, victim) {
+            return Some(source);
+        }
+        let platform = self
+            .entities
+            .vector_bodies
+            .get(source.slot)
+            .and_then(|body| body.launcher)
+            .and_then(|launcher| launcher.source)
+            .filter(|&platform| platform != source)
+            .or_else(|| self.topology_host(source));
+        let platform = platform.filter(|&platform| self.is_alive_slot(platform))?;
+        if let Some((host, _)) = self.fire_port(platform)
+            && self.qualified_recipient(host, victim)
+        {
+            return Some(host);
+        }
+        self.qualified_recipient(platform, victim)
+            .then_some(platform)
+    }
+
+    fn qualified_recipient(&self, recipient: SlotHandle, victim: SlotHandle) -> bool {
+        self.is_alive_slot(recipient)
+            && recipient != victim
+            && self.kill_is_hostile(recipient, victim)
+            && self.has_post_deal_response(recipient)
+    }
+
+    fn kill_is_hostile(&self, recipient: SlotHandle, victim: SlotHandle) -> bool {
+        let (Some(recipient_house), Some(victim_house)) =
+            (self.owner_slot(recipient), self.owner_slot(victim))
+        else {
+            return false;
+        };
+        self.houses_are_allied(recipient_house, victim_house) == Some(false)
+    }
+
+    fn attribute_escort_losses<const TRACE: bool>(
+        &mut self,
+        hit: Hit,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+        chain: &mut ChainProgress,
+    ) {
+        // `Phase::Death` has already committed rescues. The remaining topology
+        // subtree is exactly the set retirement will remove, in stable order.
+        let lost: Vec<_> = self
+            .topology_subtree(hit.target)
+            .into_iter()
+            .filter(|&victim| victim != hit.target && self.is_alive_slot(victim))
+            .collect();
+        for victim in lost {
+            if !self.is_alive_slot(victim) || self.entities.health.get(victim.slot) == Some(&0) {
+                continue;
+            }
+            let Some(recipient) = self.kill_recipient(hit.source, victim) else {
+                continue;
+            };
+            if !self.kill_is_hostile(recipient, victim) {
+                continue;
+            }
+            self.entities.health.insert(victim.slot, 0);
+            self.damage_event_to::<TRACE>(
+                hit,
+                Phase::PostDeal,
+                (recipient, Some(victim)),
+                frame_derived,
+                fused,
+                chain,
+            );
+            if *fused || chain.status.stopped {
+                return;
+            }
         }
     }
 
@@ -325,6 +440,25 @@ impl Sim {
         fused: &mut bool,
         chain: &mut ChainProgress,
     ) {
+        self.damage_event_to::<TRACE>(
+            hit,
+            phase,
+            (hit.target, Some(hit.target)),
+            frame_derived,
+            fused,
+            chain,
+        );
+    }
+
+    fn damage_event_to<const TRACE: bool>(
+        &mut self,
+        hit: Hit,
+        phase: Phase,
+        (subject, target): (SlotHandle, Option<SlotHandle>),
+        frame_derived: &mut usize,
+        fused: &mut bool,
+        chain: &mut ChainProgress,
+    ) {
         if *fused || chain.status.stopped {
             return;
         }
@@ -332,14 +466,10 @@ impl Sim {
         self.drain_chain::<TRACE>(
             Event {
                 bucket: Some(Bucket::Damage(phase)),
-                subject: SlotTarget::Entity(if phase == Phase::PostDeal {
-                    hit.source.expect("post-deal requires a live source")
-                } else {
-                    hit.target
-                }),
+                subject: SlotTarget::Entity(subject),
                 source: hit.source,
                 caster_house: hit.caster_house,
-                target: Some(hit.target),
+                target,
                 target_cell: None,
                 target_surface: None,
                 depth: hit.depth,

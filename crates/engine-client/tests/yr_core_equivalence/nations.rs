@@ -108,7 +108,8 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(cards.len(), 27);
+        assert_eq!(cards.len(), 14);
+        assert!(s.template("NAIRON").is_some() && s.ability("BuildNAIRON").is_some());
         for card in &cards {
             let name = card.name.trim_start_matches("Locked");
             assert!(s.template(name).is_none() && s.ability(&card.name).is_none());
@@ -122,15 +123,15 @@ fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
             let mobile = fixture(&mut sim, &s, "PCV", 11, 11);
             request(&mut sim, &s, mobile, "DeployYard");
             assert!(visible(&sim).is_empty());
-            fixture(&mut sim, &s, "YABRCK", 10, 15);
-            assert!(!visible(&sim).contains(&"LockedYURI"));
+            fixture(&mut sim, &s, "YAWEAP", 10, 15);
+            assert!(!visible(&sim).contains(&"LockedTELE"));
             let sensor = fixture(&mut sim, &s, "NAPSIS", 15, 10);
-            assert!(visible(&sim).contains(&"LockedYURI"));
-            assert!(visible(&sim).contains(&"LockedYAPSYT"));
-            assert!(!visible(&sim).contains(&"LockedYURIPR"));
+            assert!(visible(&sim).contains(&"LockedTELE"));
+            assert!(visible(&sim).contains(&"LockedCAOS"));
+            assert!(!visible(&sim).contains(&"LockedSQD"));
             assert_eq!(funds(&sim, &s), 15000);
             request(&mut sim, &s, sensor, "SellBuilding");
-            assert!(!visible(&sim).contains(&"LockedYURI"));
+            assert!(!visible(&sim).contains(&"LockedTELE"));
         }
     }
 }

@@ -164,7 +164,14 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
     let destination = CellCoord { x: 3, y: 3 };
     for sim in [&mut observed, &mut plain] {
         let plan = sim
-            .plan_relocation_with_birth(&[(child, 0, 0)], destination, &[])
+            .plan_relocation(
+                &[(child, 0, 0)],
+                engine_map::SurfaceNode {
+                    cell: destination,
+                    surface: engine_map::SurfaceId(0),
+                },
+                &[],
+            )
             .unwrap();
         sim.commit_relocation(&plan);
     }

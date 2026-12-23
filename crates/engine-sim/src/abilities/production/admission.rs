@@ -6,7 +6,6 @@ use super::*;
 pub(crate) struct ProductionAdmission {
     pub(crate) id: ProductionOrderId,
     pub(crate) operation: OperationHandle,
-    pub(crate) counter_event: Option<Event>,
 }
 
 impl Sim {
@@ -46,7 +45,9 @@ impl Sim {
         if manager.scope == Scope::Entity {
             capacity = capacity.saturating_sub(self.retained_places(factory, manager_id));
         }
-        if manager.service.is_some() {
+        // Reserved exits have a unique trigger per vacancy. Count only actual
+        // workstations here. A research order can share the lane without a pad.
+        if def.uses_exits() && manager.service.is_some_and(|s| s.vacancy_delay.is_none()) {
             let free = match key {
                 QueueKey::Entity(_, _) => self.service_vacancies(factory, manager_id).count(),
                 QueueKey::House(house, _) => self
@@ -87,14 +88,20 @@ impl Sim {
         ability: AbilityId,
         trigger: TriggerContext,
     ) -> Option<ProductionCandidate> {
-        if !self.is_alive_slot(factory)
-            || self.production.exhausted
-            || self.production.count >= MAX_ENTITIES
-        {
+        if !self.is_alive_slot(factory) {
             return None;
         }
         let initiator_house = self.owner_slot(factory)?;
         let def = self.rules.abilities.get(ability.0 as usize)?;
+        let vacancy = def.activation.triggers == Some(TriggerMode::VACANCY);
+        if vacancy != matches!(trigger, TriggerContext::Vacancy { .. }) {
+            return None;
+        }
+        if let TriggerContext::Vacancy { host, index, due } = trigger
+            && (host != factory || !self.pending_vacancy(factory, def.queue_manager?, index, due))
+        {
+            return None;
+        }
         if self.targeted_ability_disabled(factory, ability)
             || !self.queue_target_input_supported(ability, trigger)
         {
@@ -105,12 +112,30 @@ impl Sim {
         {
             return None;
         }
-        let (key, used, capacity) = self.production_slots(factory, ability)?;
+        let manager = def.queue_manager?;
+        let key = if vacancy
+            && !self.rules.queue_managers[manager.0 as usize]
+                .service?
+                .queue_vacancies
+        {
+            QueueKey::Entity(factory, manager)
+        } else {
+            if self.production_global_slots() == 0 {
+                return None;
+            }
+            let (key, used, capacity) = self.production_slots(factory, ability)?;
+            if used >= capacity {
+                return None;
+            }
+            key
+        };
         let charge = u64::try_from(def.charge_time.unwrap_or(0)).ok()?;
         self.frame.checked_add(charge)?;
-        let admission_cost = crate::operation_store::OperationRecord::upfront_cost(def.payment);
-        let payer = self.resolve_operation_payer(factory, initiator_house, def.cost())?;
-        (used < capacity).then_some(ProductionCandidate {
+        let admission_cost =
+            crate::operation_store::OperationRecord::upfront_cost(def.payment.first());
+        let payer =
+            self.resolve_operation_payer(factory, initiator_house, def.costs().first().copied())?;
+        Some(ProductionCandidate {
             initiator_house,
             payer,
             cost: admission_cost,
@@ -238,21 +263,25 @@ impl Sim {
         trigger: TriggerContext,
     ) -> Option<ProductionAdmission> {
         let candidate = self.queue_candidate(factory, ability, trigger)?;
+        self.admit_candidate(factory, ability, candidate)
+    }
+
+    pub(crate) fn admit_candidate(
+        &mut self,
+        factory: SlotHandle,
+        ability: AbilityId,
+        candidate: ProductionCandidate,
+    ) -> Option<ProductionAdmission> {
         if let Some(cost) = candidate.cost
-            && !self.operation_payment_allowed(candidate.payer, cost)
+            && !self.can_fund_ability(ability, candidate.payer, cost)
         {
             return None;
         }
         let (id, operation) = self.enqueue_prepaid(factory, ability, candidate)?;
-        let counter_event = candidate.cost.and_then(|AbilityCost { counter, amount }| {
-            let payer = candidate.payer?;
-            self.operation_debit(payer, counter, amount)
-        });
-        Some(ProductionAdmission {
-            id,
-            operation,
-            counter_event,
-        })
+        if let Some(cost) = candidate.cost {
+            self.debit_installments(*self.operation_store.record(operation), 0, cost.amount);
+        }
+        Some(ProductionAdmission { id, operation })
     }
 
     /// The weapon adapter has already checked target conditions and work budget.
@@ -261,14 +290,9 @@ impl Sim {
         ability: AbilityId,
         trigger: crate::operation_store::WeaponTrigger,
     ) -> Option<OperationHandle> {
-        let ProductionAdmission {
-            operation,
-            counter_event,
-            ..
-        } = self.admit_production(trigger.shooter, ability, TriggerContext::Weapon(trigger))?;
-        if let Some(event) = counter_event {
-            self.operation_counter_events.push(event);
-        }
+        let operation = self
+            .admit_production(trigger.shooter, ability, TriggerContext::Weapon(trigger))?
+            .operation;
         Some(operation)
     }
 }

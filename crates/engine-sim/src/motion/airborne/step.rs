@@ -263,6 +263,21 @@ impl Sim {
         if contact && update.body.landing_cell.is_none() {
             update.body.landing_cell = Some(update.pose.position.cell_floor());
         }
+        if contact
+            && ground_descent
+            && let Some(target) = self.desired_facing(entity)
+            && update.body.ground_facing != target
+        {
+            update.body.motion.velocity = Vector3::default();
+            if let Some(z) = ground {
+                update.pose.z = z;
+            }
+            self.commit_spatial_pose(entity, update.pose);
+            if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+                *body = update.body;
+            }
+            return;
+        }
         if controlled {
             update.body.ground_facing =
                 vector_motion::vector_facing(update.body.motion.facing, update.body.ground_facing);
@@ -315,6 +330,17 @@ impl Sim {
                 if reached {
                     waypoints.holding = destination.expect("reached waypoint");
                     waypoints.arrived();
+                    // Re-enter once per unsuccessful pass, never once per failed pulse.
+                    if let Some(mut run) = waypoints.pass
+                        && run.remaining > 1
+                        && !self.container_children(entity).is_empty()
+                    {
+                        let next = run.return_edge;
+                        run.return_edge = waypoints.holding;
+                        run.remaining -= 1;
+                        waypoints.pass = Some(run);
+                        waypoints.set_order(&[next], false, false, false, update.pose.position);
+                    }
                     reached_waypoint = true;
                 }
             }
@@ -388,6 +414,9 @@ impl Sim {
                 self.commit_spatial_pose(entity, pose);
                 self.note_cell_contact(entity, cell);
                 self.entities.retire_vector_body(entity);
+                if update.body.resume_on_landing {
+                    self.resume_entity_operations(entity);
+                }
                 self.queue_airborne_event(entity, 0, Some(cell));
                 if timeout && controlled {
                     self.queue_airborne_event(entity, 2, None);

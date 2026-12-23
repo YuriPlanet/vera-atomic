@@ -237,15 +237,18 @@ fn relocation_and_placement_reserve_distinct_destinations_before_commit() {
     let victim = entities[1];
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: c.symbols.ability("Cast").unwrap(),
     }])
     .unwrap();
     for x in [1, 2] {
-        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+        let pending = sim.cast_sessions(caster).into_iter().next().unwrap();
+        let cast = pending.id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: pending.stage,
+            attempt: pending.attempt,
             house: HouseId(0),
-            caster,
+            caster: engine_sim::AbilityCaster::Entity(caster),
             cast,
             target: AbilityTarget::Cell(CellCoord { x, y: 0 }),
         }])
@@ -273,14 +276,16 @@ fn product_and_placement_share_the_birth_reservation() {
     let caster = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: symbols.ability("Cast").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster,
+        caster: engine_sim::AbilityCaster::Entity(caster),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 1, y: 0 }),
     }])
@@ -315,14 +320,16 @@ fn nonexclusive_blueprint_placement_is_a_reserved_destination() {
         .unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: plan,
+        caster: plan.into(),
         ability: symbols.ability("Place").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(plan).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: plan,
+        caster: engine_sim::AbilityCaster::Entity(plan),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 1, y: 0 }),
     }])
@@ -354,7 +361,7 @@ fn mixed_ability_reports_skipped_placement_without_rejecting_other_effects() {
     let caster = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: symbols.ability("Cast").unwrap(),
     }])
     .unwrap();

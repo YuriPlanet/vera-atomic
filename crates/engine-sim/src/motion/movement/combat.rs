@@ -109,6 +109,7 @@ impl Sim {
             &[target],
             (append, OrderKind::AttackMove, coefficient),
         ) {
+            self.note_orders(entities);
             self.cancel_gather(entities);
         }
     }
@@ -121,6 +122,7 @@ impl Sim {
     ) {
         if let Some(target) = target {
             if self.issue_movement_kind(house, entities, &[target], false, OrderKind::Guard) {
+                self.note_orders(entities);
                 self.cancel_gather(entities);
             }
             return;
@@ -139,6 +141,7 @@ impl Sim {
             self.reject_move();
             return;
         }
+        self.note_orders(&sorted);
         self.cancel_gather(&sorted);
         for entity in sorted {
             let anchor = self.movement.anchors[entity.slot as usize]

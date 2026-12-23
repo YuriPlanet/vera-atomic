@@ -86,6 +86,7 @@ impl Sim {
                 op,
                 Effect::VisitOwned(..)
                     | Effect::VisitContents(..)
+                    | Effect::VisitAttachments(..)
                     | Effect::VisitLinks(..)
                     | Effect::SearchArea(..)
                     | Effect::SearchCells(..)
@@ -118,10 +119,13 @@ impl Sim {
                         };
                         (1, actor, query.0, child.0, event.caster_house, event.source)
                     }
+                    Effect::VisitAttachments(actor, child) => {
+                        (2, actor as u8, 1, child.0, event.caster_house, event.source)
+                    }
                     Effect::VisitLinks(actor, id, child) => (
                         2,
                         actor as u8,
-                        id.0,
+                        id.0.saturating_mul(2),
                         child.0,
                         event.caster_house,
                         event.source,
@@ -161,7 +165,8 @@ impl Sim {
                         }
                         Effect::VisitOwned(actor, _, child)
                         | Effect::VisitLinks(actor, _, child)
-                        | Effect::VisitContents(actor, child) => {
+                        | Effect::VisitContents(actor, child)
+                        | Effect::VisitAttachments(actor, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
                             }
@@ -189,6 +194,13 @@ impl Sim {
                             } else if let Effect::VisitLinks(_, id, _) = effect {
                                 self.spatial_link_targets(parent, id, &mut budget.effects)
                                     .ok_or((rule, DiagnosticKind::EffectWorkLimit))?
+                            } else if let Effect::VisitAttachments(_, _) = effect {
+                                let children = self.attachment_children(parent);
+                                budget.effects = budget
+                                    .effects
+                                    .checked_sub(children.len())
+                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
+                                children.to_vec()
                             } else {
                                 let children = self.container_children(parent);
                                 budget.effects = budget
@@ -235,7 +247,16 @@ impl Sim {
                             {
                                 continue;
                             }
-                            let Some(origin) = selected.or_else(|| event.entity()) else {
+                            let Some(origin) = selected
+                                .or_else(|| event.entity())
+                                .map(CastActor::Entity)
+                                .or_else(|| match event.subject {
+                                    SlotTarget::House(h) if actor == ActorSelector::TargetCell => {
+                                        Some(CastActor::House(h))
+                                    }
+                                    _ => None,
+                                })
+                            else {
                                 continue;
                             };
                             let pose = if actor == ActorSelector::FootprintCenter {
@@ -273,7 +294,10 @@ impl Sim {
                                 };
                                 pose
                             } else {
-                                let Some(pose) = self.spatial_pose_slot(origin) else {
+                                let Some(pose) = origin
+                                    .entity()
+                                    .and_then(|entity| self.spatial_pose_slot(entity))
+                                else {
                                     continue;
                                 };
                                 pose

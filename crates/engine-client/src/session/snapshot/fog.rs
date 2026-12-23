@@ -217,6 +217,16 @@ pub(super) fn retain_feedback(
             pose,
             ..
         } => known(entity) && known(factory) && pose_visible(view, pose),
+        CueKind::Emitted {
+            entity,
+            template,
+            pose,
+        } => {
+            current
+                .get(&entity)
+                .is_some_and(|e| e.template_id == template)
+                && pose_visible(view, pose)
+        }
         CueKind::BlueprintPlaced { entity, pose, .. } => known(entity) && pose_visible(view, pose),
         CueKind::EntityTransformed {
             old_entity,
@@ -503,6 +513,29 @@ mod tests {
                 },
             ),
         ];
+        // An emitted marker may sound only with a currently disclosed handle,
+        // the same template, and a visible point. An old frame is insufficient.
+        let mut emitted = vec![];
+        for (id, template, x) in [(1, 0, 1), (1, 0, 2), (1, 99, 1), (3, 0, 1)] {
+            emitted.push(cue(
+                emitted.len() as u32,
+                CueKind::Emitted {
+                    entity: Handle(id),
+                    template,
+                    pose: pose(x),
+                },
+            ));
+        }
+        retain_feedback(
+            &mut emitted,
+            &mut Vec::new(),
+            &visible,
+            Some(&old),
+            Some(&view),
+            |_| true,
+        );
+        assert_eq!(emitted.len(), 1);
+        assert_eq!(emitted[0].sequence, 0);
         let mut placements = vec![
             cue(
                 10,

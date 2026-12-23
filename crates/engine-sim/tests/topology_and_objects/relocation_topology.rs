@@ -166,15 +166,18 @@ fn sequential_relocation_then_impulse_does_not_leave_an_occupied_air_cell() {
     let (caster, victim) = (ids[0], ids[1]);
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }])
     .unwrap();
     for x in [2, 4] {
-        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+        let pending = sim.cast_sessions(caster).into_iter().next().unwrap();
+        let cast = pending.id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: pending.stage,
+            attempt: pending.attempt,
             house: HouseId(0),
-            caster,
+            caster: engine_sim::AbilityCaster::Entity(caster),
             cast,
             target: AbilityTarget::Cell(CellCoord { x, y: 0 }),
         }])

@@ -242,6 +242,52 @@ pub(in crate::window) struct Hud<'a> {
 }
 
 impl Hud<'_> {
+    pub(in crate::window) fn append_clocks(
+        &mut self,
+        sim: &engine_sim::Sim,
+        config: &crate::visuals::VisualConfig,
+    ) {
+        let [left, top, right, bottom] = self.clip;
+        let mut y = bottom - 20.;
+        for (&binding, label) in &self.style.public_clocks {
+            for owner in 0..32 {
+                let Some((frames, paused)) = sim.public_timer(
+                    engine_schema::UiBindingId(binding),
+                    engine_sim::HouseId(owner),
+                ) else {
+                    continue;
+                };
+                if y < top {
+                    return;
+                }
+                let color = config.representative_color(owner).unwrap_or([255; 3]);
+                let seconds = frames.div_ceil(15);
+                let text = if frames == 0 && !paused {
+                    format!("{label} READY")
+                } else {
+                    format!(
+                        "{label} {}{:02}:{:02}",
+                        if paused { "|| " } else { "" },
+                        seconds / 60,
+                        seconds % 60
+                    )
+                };
+                let x = (right - measure_scaled_text(&text, 1.) - 8.).max(left);
+                self.label(
+                    [x, y],
+                    &text,
+                    [
+                        f32::from(color[0]) / 255.,
+                        f32::from(color[1]) / 255.,
+                        f32::from(color[2]) / 255.,
+                        1.,
+                    ],
+                    1.,
+                );
+                y -= 17.;
+            }
+        }
+    }
     fn label(&mut self, [x, y]: [f32; 2], value: &str, color: [f32; 4], scale: f32) {
         paint_label(&mut self.draws, self.clip, [x, y], value, color, scale);
     }

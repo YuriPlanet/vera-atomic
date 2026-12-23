@@ -127,13 +127,13 @@ impl Sim {
         owner: HouseId,
         burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
-        self.weapon_pose(source)
+        self.weapon_muzzle_pose(source)
             .ok_or(StepError::InvalidProjectileSource)?;
         let target_pose = self
             .spatial_pose_slot(target)
             .ok_or(StepError::InvalidProjectileTarget)?;
         self.launch_projectile_to(
-            source,
+            Some(source),
             (Some(target), target_pose),
             template,
             firepower,
@@ -155,7 +155,7 @@ impl Sim {
             .ground_pose_at_cell(cell)
             .ok_or(StepError::InvalidProjectileTarget)?;
         self.launch_projectile_to(
-            source,
+            Some(source),
             (None, target_pose),
             template,
             firepower,
@@ -177,7 +177,7 @@ impl Sim {
             .surface_target_pose(target)
             .ok_or(StepError::InvalidProjectileTarget)?;
         self.launch_projectile_to(
-            source,
+            Some(source),
             (None, target_pose),
             template,
             firepower,
@@ -186,18 +186,38 @@ impl Sim {
         )
     }
 
+    /// Point-origin launches have no shooter or local ammunition ledger.
+    pub(crate) fn emit_projectile(
+        &mut self,
+        target: SpatialPose,
+        template: TemplateId,
+        house: HouseId,
+    ) -> Result<SlotHandle, StepError> {
+        self.launch_projectile_to(
+            None,
+            (None, target),
+            template,
+            SimFixed::from_int(1).to_bits(),
+            house,
+            0,
+        )
+    }
+
     fn launch_projectile_to(
         &mut self,
-        source: SlotHandle,
+        source: Option<SlotHandle>,
         (target, target_pose): (Option<SlotHandle>, SpatialPose),
         template: TemplateId,
         firepower: i64,
         owner: HouseId,
         burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
-        let source_pose = self
-            .weapon_pose(source)
-            .ok_or(StepError::InvalidProjectileSource)?;
+        let source_pose = match source {
+            Some(id) => self
+                .weapon_muzzle_pose(id)
+                .ok_or(StepError::InvalidProjectileSource)?,
+            None => target_pose,
+        };
         let mut target_position = target_pose.position;
         let def = self
             .rules
@@ -216,7 +236,7 @@ impl Sim {
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
         let hold = profile.launch.hold;
         if let Some(queue) = self.launch_queue(template)
-            && self.local_queue_free(source, queue) == 0
+            && source.is_none_or(|id| self.local_queue_free(id, queue) == 0)
         {
             return Err(StepError::InvalidProjectileSource);
         }
@@ -230,12 +250,10 @@ impl Sim {
         if mirrored {
             offset.1 = -offset.1;
         }
-        let facing = self.facing_slot(source).expect("validated source");
+        let facing = source.and_then(|id| self.weapon_facing(id)).unwrap_or(0);
         // Attached launch offsets rotate with the mount, even with an off-axis target.
-        let axis = self
-            .entities
-            .aim_axes
-            .get(source.slot)
+        let axis = source
+            .and_then(|id| self.entities.aim_axes.get(id.slot))
             .map(|a| a.facing)
             .or_else(|| hold.map(|_| facing));
         let muzzle = |point| {
@@ -289,7 +307,10 @@ impl Sim {
         let entity = self.register_spawn(template, owner, launch_pose)?;
         let seed =
             engine_math::mix_u64(
-                self.frame ^ (u64::from(source.slot) << 32) ^ u64::from(source.generation),
+                self.frame
+                    ^ source.map_or(0, |id| {
+                        (u64::from(id.slot) << 32) ^ u64::from(id.generation)
+                    }),
             ) ^ engine_math::mix_u64((u64::from(entity.slot) << 32) ^ u64::from(entity.generation));
         let scatter_x = math::scatter(seed, scatter);
         let scatter_y = math::scatter(seed ^ 0xd1b54a32d192ed03, scatter);
@@ -360,7 +381,7 @@ impl Sim {
             firepower,
         });
         self.entities.vector_bodies.insert(entity.slot, body);
-        if let Some((link, _)) = hold {
+        if let (Some((link, _)), Some(source)) = (hold, source) {
             self.materialize_data_link(source, entity, link);
         }
         if hold.is_none() {
@@ -380,8 +401,8 @@ impl Sim {
         let Some(point) = body.point_guidance() else {
             return;
         };
-        let source = context.source;
-        let Some(source_pose) = self.weapon_pose(source) else {
+        let Some(source) = context.source else { return };
+        let Some(source_pose) = self.weapon_muzzle_pose(source) else {
             return;
         };
         self.record_presentation(PresentationEvent::ProjectileLaunched {
@@ -389,7 +410,7 @@ impl Sim {
             template: self.entities.templates[entity.slot as usize],
             source: self.registry.id(source).expect("validated source"),
             source_pose,
-            source_facing: self.facing_slot(source).expect("validated source"),
+            source_facing: self.weapon_facing(source).expect("validated source"),
             target: point.target.and_then(|target| self.registry.id(target)),
             pose: self
                 .spatial_pose_slot(entity)

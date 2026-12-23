@@ -79,6 +79,7 @@ pub struct Ability {
     pub phase: AbilityPhase,
     pub progress: Option<Progress>,
     pub stage: Option<u16>,
+    pub attempt: Option<u16>,
     pub selected: Option<AbilityTarget>,
     pub cooldown_until: Option<u64>,
     pub waiting_for_funds: bool,

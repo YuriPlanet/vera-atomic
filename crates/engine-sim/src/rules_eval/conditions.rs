@@ -122,13 +122,23 @@ pub(crate) fn supported_list_bounded(
     remaining: &mut usize,
     primitive: &impl Fn(Condition) -> bool,
 ) -> Result<(), bool> {
+    visit_bounded(rules, roots, remaining, primitive)
+}
+
+/// Visit each primitive with the same expansion and frontier caps as validation.
+pub(crate) fn visit_bounded(
+    rules: &Rules,
+    roots: &[Condition],
+    remaining: &mut usize,
+    mut primitive: impl FnMut(Condition) -> bool,
+) -> Result<(), bool> {
     if roots.len() > MAX_VISITS {
         return Err(false);
     }
     let mut work = Vec::new();
     for &root in roots {
         work.push(Work::Op(root));
-        supported_root(rules, &mut work, remaining, primitive, true)?;
+        supported_root(rules, &mut work, remaining, &mut primitive, true)?;
     }
     Ok(())
 }
@@ -162,7 +172,7 @@ fn supported_root(
     rules: &Rules,
     work: &mut Vec<Work>,
     remaining: &mut usize,
-    primitive: &impl Fn(Condition) -> bool,
+    mut primitive: impl FnMut(Condition) -> bool,
     bound_frontier: bool,
 ) -> Result<(), bool> {
     while let Some(item) = work.pop() {

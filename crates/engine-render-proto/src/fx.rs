@@ -104,6 +104,12 @@ pub enum CueKind {
         pose: Option<Pose>,
         hit: Hit,
     },
+    /// A committed non-projectile point emission. Carries no creator or intended target.
+    Emitted {
+        entity: Handle,
+        template: u32,
+        pose: Pose,
+    },
     UnitProduced {
         entity: Handle,
         template: u32,

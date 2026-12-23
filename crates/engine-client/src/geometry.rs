@@ -268,7 +268,6 @@ impl<'a> Geometry<'a> {
     pub fn depth_at(&self, position: [f32; 3]) -> f32 {
         self.depth_mode.at(position)
     }
-    /// Append already-projected triangles to the final, depth-independent overlay.
     /// Pack only occupied display bands above the ground interval. One
     /// depth unit of padding at each end keeps adjacent bands disjoint.
     #[cfg(feature = "window")]
@@ -278,7 +277,7 @@ impl<'a> Geometry<'a> {
 
     #[cfg(feature = "window")]
     pub(crate) fn camera_uniform(&self, camera: &Camera) -> [f32; 8] {
-        let intervals = 1. + self.highest_band as u8 as f32;
+        let intervals = 1. + f32::from(self.highest_band.interval());
         [
             camera.center[0],
             camera.center[1],

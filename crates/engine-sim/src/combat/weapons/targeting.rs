@@ -82,7 +82,11 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let shooter = trigger.shooter;
-        if self.owner_slot(shooter) != Some(source_owner) || self.weapon_pose(shooter).is_none() {
+        if self.owner_slot(shooter) != Some(source_owner)
+            || self.weapon_origin_and_port(shooter) != (trigger.origin, trigger.port)
+            || (trigger.port.is_some() && !self.port_ready(shooter))
+            || self.weapon_pose(shooter).is_none()
+        {
             return Ok(false);
         }
         let Some(template) = self.template_slot(shooter) else {
@@ -111,7 +115,11 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let shooter = trigger.shooter;
-        if self.owner_slot(shooter) != Some(source_owner) || self.weapon_pose(shooter).is_none() {
+        if self.owner_slot(shooter) != Some(source_owner)
+            || self.weapon_origin_and_port(shooter) != (trigger.origin, trigger.port)
+            || (trigger.port.is_some() && !self.port_ready(shooter))
+            || self.weapon_pose(shooter).is_none()
+        {
             return Ok(false);
         }
         let Some(definition) = self.rules.abilities.get(ability.0 as usize) else {

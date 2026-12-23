@@ -188,6 +188,19 @@ impl Sim {
                 self.entities.vector_events.remove(slot);
                 continue;
             }
+            if matches!(index, REACH | TIMEOUT)
+                && self
+                    .entities
+                    .vector_bodies
+                    .get(slot)
+                    .and_then(|b| b.waypoints())
+                    .is_some_and(|route| {
+                        route.pass.is_some() && (index == TIMEOUT || route.len == 0)
+                    })
+            {
+                self.despawn_entity::<TRACE>(entity);
+                continue;
+            }
             if root.impact && index == REACH && !root.prepared {
                 if !self.prepare_reach_notification(entity, &mut root.event) {
                     if let Some(events) = self.entities.vector_events.get_mut(slot) {

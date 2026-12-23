@@ -6,6 +6,14 @@
 
 ## 技能
 
+### 施法主体和授权
+
+`Subject=Entity` 是缺省值，由实体显式挂载。`Subject=House` 让玩家本人发起操作，适合无建筑的侦察、地图奖励和全局增益。玩家技能用 `TriggerMode=Active`，只能使用玩家账户。不能同时挂给实体，也不能借用隐式发射点、实体库存、移动、自动索敌或生产工位。需要位置时由步骤选择地格或实体。
+
+`StartCondition` 检查能否启动，临时不满足不会撤销已经接受的选点。需要随授权消失而作废时，使用 `GrantTag` 指定玩家标签。`Eff_SetTag(OwnerHouse,标签,false)` 会同时撤回同一玩家依赖它的待执行操作，未生效的预付按原账户结清。玩家标签与实体同名标签属于不同作用域。仅在首个来源出现时设置玩家标签并启动计时，用 `OnHouseTagLost` 在最后一座来源消失时清除标签、撤销计时和清空就绪量。
+
+[运行原稿](../../crates/engine-sim/tests/c1_subject.rs)中的 `SCAN` 使用一次性玩家额度，`ACCESS` 用事件和玩家标签组合多个设施共享进度。控制方、主体、会话、步骤和重选代次必须全部一致。
+
 ### 生产单位
 
 - 在工厂的 `Abilities` 中列出生产技能，用 `ProduceEntity` 指定产物。
@@ -23,7 +31,7 @@ Abilities=TrainScout                 ; 技能列表
 Vitality.MaxHP=100
 
 [Ability:TrainScout]
-TriggerMode=Active                   ; Active、Auto 或 Active,Auto
+TriggerMode=Active                   ; 主动入口
 QueueManager=InfantryQueue           ; 队列名称
 ChargeTime=30                        ; 非负整数，逻辑帧
 ProduceEntity=Scout                  ; 单位名称
@@ -38,17 +46,18 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 
 | 字段 | 值域与缺省 | 说明 |
 | :--- | :--- | :--- |
-| `TriggerMode` | `Active` / `Auto` / `Active,Auto` | 按需开启主动或自动入口；缺省仍允许事件入队 |
+| `Dispatch` | `All` / `Nearest` / `LeastBusy` | 允许主动实体技能接收多选请求，分别派给全部、距目标最近或负载最低的合法执行者。缺省不开放多选请求 |
+| `TriggerMode` |  `Active` / `Auto` / `Active,Auto` / `Vacancy` | 主动与自动可共存。缺省仍允许事件入队。缺位触发单独声明 |
 | `StartCondition` | `Condition` 列表 | 启动前置条件 |
 | `SearchArea` | `SearchArea` 名 | 实体/地格目标的武器索敌范围；可与自动或手动入口组合 |
 | `SelectCondition` | `Condition` 列表 | 候选目标选择阶段求值，可引用 `Target`；与 `StartCondition` 分别在各自阶段判断 |
 | `TargetFilter` | `Filter` 名 | 目标合法性校验 |
 | `Burst` / `BurstDelay` | `1..256`（缺省 1）/ 非负整数帧（缺省 0） | 连发次数与间隔；单发间隔必须为零，多发间隔必须为正 |
 | `ChargeTime` | 非负整数帧（缺省 0） | 蓄力或工时总帧数 |
-| `ChargeModifier` | `BuildSpeed` 或 `RechargeSpeed` | 指定工时倍率。未写时编译器为队列选择前者、其他技能选择后者。显式选值同时控制启动、暂停恢复和后续推进 |
-| `Cooldown` | 非负整数帧（缺省 0） | 最终阶段成功后启动冷却；连发末次成功发射后开始冷却，武器冷却受 `AttackSpeed` 调节 |
-| `Cost` | `计数器(正整数)` | 仅支持 `House` 或 `Entity` 作用域计数器；**`Cost` 与 `CostMode` 必须成对声明** |
-| `CostMode` | `Prepay` \| `DuringCharge` \| `PayOnCast` | `Prepay` 在相应操作开始时预扣；`DuringCharge` 随工时分期扣款（缺钱自动停表）；`PayOnCast` 在最终有效提交时扣费 |
+| `ChargeModifier` | `BuildSpeed` 或 `RechargeSpeed` | 指定工时倍率，未写时固定为 `RechargeSpeed`，是否绑定队列不改变其含义。队列生产的 `BuildSpeed` 由规则包的 `YRBuild` / `YRTrain` 显式绑定。该选值同时控制启动、暂停恢复和后续推进 |
+| `Cooldown` | 非负整数帧（缺省 0） | 武器每次中间发成功均写入短间隔，成功末发写入完整冷却。中断不会撤销已写的截止帧 |
+| `Cost` | 1–16 项 `计数器(正整数)`，逗号分隔 | 仅限 `House` 或 `Entity` 计数器。同账合并后须在有符号 64 位正整数范围内。与 `CostMode` 成对声明 |
+| `CostMode` | `Prepay` \| `DuringCharge` \| `PayOnCast` | 启动时预扣、按工时分期、首次有效提交时付款。每个付款点的全部应付款一起校验 |
 | `CastSteps` | `CastStep` 列表 | 顺序执行的多段选点/自动搜寻步骤（可与 `QueueManager` 组合，完成工时后再选点） |
 | `QueueManager` | `QueueManager` 名 | 绑定生产/研发队列（研发可只配 `Effects` 而省略 `ProduceEntity`） |
 | `ProduceEntity` | `Entity` 模板名 | 生产出的实体模板 |
@@ -61,6 +70,16 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 
 <a id="product-handoff"></a>
 
+### 一次下令给多个执行者
+
+`Dispatch` 适用于主动实体技能。可以无目标，也可以由第一步取得唯一一次外部输入。排队技能只支持无目标派发，选最近者必须有目标。此项决定仿真可接收的命令，不会自动创建按钮。
+
+同一条命令的重复成员只算一次。已失效的成员跳过，仍有效但属于其他玩家的成员令整条命令失败。选最近按平面距离，按负载选人时比较排队数量或该执行者当前的操作数，同分取身份较小者。执行者各自预检和支付。若要所有人一起成功，应使用一个技能统一预检。
+
+[运行夹具](../../crates/engine-sim/tests/b3_shared_payment/dispatch.rs)中，三名成员各有一发弹药，玩家共 150 资金，每次需 100 和一发弹药。多选摘要给出 3 名自身就绪、预计可发动 1 名。发动后变成 2 和 0。摘要不预扣资源，延后支付的费用不报预计人数。受理结果按输入序号查询，不能把已受理当成已生效。
+
+配置 `DataLink.Forward` 后，预览与执行按同一关系扩展候选。两条关系指向同一成员只产生一次申请。原生移动和战斗命令先校验原选区，只有受理的来源能转发。内部自动动作、返航和转发动作都不触发下一跳。查找关系或检查条件超出预算时放弃整批附加成员，保留原移动或战斗命令。多选技能须先取得完整候选再申请。见[关联回归](../../crates/engine-sim/tests/b3_shared_payment/routing.rs)。
+
 ### 完工产品随生产者交接
 
 `ProductPlacement=Exit(39,Transfer)` 将完工后的等待和堵门重试纳入同一张订单。只用于有出口的单件、无目标输入的队列生产，延迟必须为正。可免费、预付或按进度付费，不能留到放行时收费。无交接需求时直接使用 `Exit` 或 `Exit(帧数)`。
@@ -69,6 +88,7 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 
 ### 多次选点
 
+选点命令携带当前施法编号、从零开始的步骤号和本步选点代次。窗口与自动输入从当前等待状态取值。首个合法选择进入处理后，同帧再次点击不能覆盖它。上一步的旧点击不能用作下一步的目的地。落点受阻并重新开放选点时，代次递增，即使障碍物已移走，重发旧命令也不会传送。预算延期保留已受理的输入与代次。
 - `CastSteps` 按顺序列出施放步骤。`Input=Cell` 要求选择地格，`Input=Entity` 要求选择对象。省略 `Input` 时，直接执行该步。
 - 下例先选中一个区域里的单位，再指定目的地。`CaptureArea` 保存选中的单位和相对位置，下一步用 `TargetGroup` 引用它们。
 
@@ -115,7 +135,8 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 | `CaptureArea` | 引用 `[SearchArea]`，按玩家选点捕获实体进 `TargetGroup`（记录相对偏移以便 `Eff_Relocate`） |
 | `TargetFilter` | 约束该步骤输入目标 |
 | `AutoSearchArea` | 自动入口（AI/自动队列）选点所用的 `[SearchArea]`（须同时配 `Input`） |
-| `AutoSearchOrigin` | `Self`（默认） \| `Previous`（以上一步 `Input` 绑定的位置为原点；须配 `AutoSearchArea`） |
+| `CaptureOrigin` | 必须配 `CaptureArea`。缺省 `Selected` 取本次选择，`Previous` 在当前步重查上次输入处的成员，相对偏移也从上次输入处计算 |
+| `AutoSearchOrigin` | `Self`（默认） \| `Previous`（须配 `AutoSearchArea`）。两种 Previous 都要求前面有输入步骤。显式表面点保留层和精确坐标，普通地格使用地面格心，实体按原身份重新验证可见性并取当前位置 |
 | `Effects` | 本阶段提交效果 |
 
 > **退款与清理语义**：手动取消或实体付款者死亡/易主时，按尚可退款实付金额退回原账户（受 `Counter.Max` 限幅）；已实际生效的发射不因后续失靶或移动打断退款。
@@ -134,14 +155,16 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 | `ExitOffsets` | `Offset(x,y)` 列表（最多 256，`-64..64`） | 工厂出厂探测偏移顺序 |
 | `RallyOffset` | `Offset(x,y)`（`-64..64`） | 默认集结相对偏移（玩家显式设定集结点优先） |
 
-- **事件入队**：事件调用 `Eff_EnqueueAbility(工厂, 能力)`。
+- **事件申请**。事件调用 `Eff_EnqueueAbility(主体,能力)`。工厂技能进入原有队列。没有工位时，允许申请无需手动输入、无产物的主动技能。实体必须挂载该技能，玩家必须满足玩家主体与授权约束。受理、预付和撤权与手动施放共用同一操作。
 - **手动暂停**：通过命令或侧栏右键暂停/恢复订单；手动暂停期间不扣款、不出厂，且资金恢复或工厂变更不会自动解除手动暂停。
 
 ### 费用和取消订单
 
-连发按每次发射分别结算费用和效果；已生效的一发不因后续中断退款。有工时或队列的操作按所选费用模式预扣或分期。零工时、无队列、无步骤和产物的即时武器，以及符合这些条件的连发，费用与有效效果在提交时一并结算；地格范围效果的空命中按 [战斗、伤害、状态与 ECA](04-combat-and-status.md) 的地面开火规则处理。
+一项技能可以同时花费玩家资金和实体弹药。[组合费用运行回归](../../crates/engine-sim/tests/b3_shared_payment/bundles.rs)中的 `Cost=Wallet(30),Ammo(2),Wallet(30)` 与 `Cost=Ammo(2),Wallet(60)` 编译结果相同。启动预付有一项不足就拒绝受理。已经受理的操作等待资金时，任一项不足都不扣本期其他费用。补足后复查全部账户。分期按已完成整帧工时逐项向下取整，只结算相对上次的差额。
 
-队列按工位分配初次工时。工时完成后，实体生产、纯效果及两者组合共用施法提交，最后一发完成才释放订单。连发间隔之后按本发的 `ChargeTime` 重新计时，队列技能的每一发都受 `BuildSpeed` 影响。每发单独计费，取消只退当前尚可退款的预付款。省略 `Cooldown` 与填写零值具有相同执行行为。
+首次产生有效结果即消耗本次费用。此前取消只退实际预付和已扣分期。纯选点、捕获、没有改变结果的写入和被拒绝的事务不算有效提交。第一步已改变目标状态时，后续选点失败或取消不会再次扣费或返还首步费用。[多步及自毁回归](../../crates/engine-sim/tests/abilities/operation_refunds.rs)同时覆盖同桶移除与退款。
+
+队列工位驻留至最后一发完成。`CostScope=Shot` 按发结算，`Operation` 按整轮结算。每发按 `ChargeModifier` 指定的倍率推进工时。即时武器的费用跟有效效果同次提交。空地开火遵循[战斗与弹头规则](04-combat-and-status.md)。[冷却和中断回归](../../crates/engine-sim/tests/b4_cooldown_retry.rs)覆盖技能换装、连发、弹药和槽位复用。
 
 出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
 
@@ -169,6 +192,7 @@ ApplyToChild=Eff_SetTag(Child,Linked,true)  ; 对产物施加的效果
 | :--- | :--- |
 | `OnSourceLost` | 必填：`Keep`（保留最后贡献） \| `Detach`（移除本链全部标签与修饰贡献） \| `Transfer`（按槽位转接给首个同 House 匹配 `TransferFilter` 的候选且静态/动态防环） \| `FollowTransform`（只跟随同一变形事务产生的同所有者新实体，普通销毁即解绑） |
 | `TransferFilter` | `Filter` 名（仅 `Transfer` 必填；不支持 `Neutral` 或 `Source`） |
+| `Forward` | 可选，缺省不转发。按逗号列出 `Move`、`Patrol`、`AttackMove`、`Stop`、`Guard`、`Attack`、`ForceAttack` 或 `Dispatch`，不允许重复。只向已激活、同属一方且在场的直接成员转发。成员仍须通过各自命令检查。`Dispatch` 只扩展多选技能的候选，不能给成员授予技能。 |
 | `RetainQueue` | 产物存活并保有链接期间继续占用来源队列的一个名额。要求单次生产、同一条实体级队列、无服务槽，每次生产最多一条保留名额的链接，不能转接给其他来源。 |
 | `ReuseDelay` | 失去成员后等待几个逻辑帧再开放名额，缺省立即开放。每次损失独立计时，等待结束才可重新下单，工时另计。`FollowTransform` 同时保留存活成员与剩余等待时间。 |
 | `Condition` | `Condition` 列表（来源标签变化后按预算重算子体增益） |
@@ -304,7 +328,7 @@ When=OwnBelow(HeavyTank,4),CounterAtLeast(Money,500)  ; 所有条件均需满足
 
 实体输入步骤 `ApproachAdjacent=yes` 要求 `Input=Entity` 和 `TargetFilter`。复用当前施法会话，先对实际足迹的邻格做有预算的占格及连通性检查。到达后重新检查对象、所属和条件。中途改令、目标失效或无法到达时不执行最后的效果。[工程师原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini)
 
-服务队列沿用 `ExitOffsets` 列表，每个出口是一个独立槽位。下列字段需同时填写，不能再写 `RallyOffset`。
+服务队列沿用 `ExitOffsets`，每个出口是一个独立槽位。必须同时声明位置、资格标签、资源、周期和信号，禁止配置 `RallyOffset`。其余选项按需组合。
 
 | QueueManager 键 | 作用 |
 | --- | --- |
@@ -314,8 +338,21 @@ When=OwnBelow(HeavyTank,4),CounterAtLeast(Money,500)  ; 所有条件均需满足
 | 服务出口 | 服务槽与普通出口共用宿主的 `ExitSurfaces` 限制，按实际停靠格过滤。无合法服务槽时拒绝新增预约，已付普通订单则在出口受阻时等待。 |
 | `Service.Resource` | 产物上的实体计数器，大于下限可出发，到达上限停止补给 |
 | `Service.Period`、`Service.Pulse` | 正周期和挂在产物上的同名自定义信号事件。由事件条件和效果决定能否补充与补充量 |
+| `Service.Dispatch`、`Service.Release` | 同时启用时分别为检查指令的周期、放行最小间隔。要求正帧数和实体队列 |
+| `Service.OffMap` | 缺省 no。yes 让停靠机体离开空间索引，不提供视野，需要启用宿主派发 |
+| `Service.MaintainFull` | 缺省 no。yes 在落地后立即计维护周期，等待资源补满且修复才可出发 |
+| `Service.Dependent` | 缺省 no。yes 让出击中的成员也随宿主损失或易主而移除 |
+| `Service.VacancyDelay` | 缺省无自动补充。配置正帧数时，只接受 `TriggerMode=Vacancy` 的出口产物。宿主只挂一条接管派发或空位的技能，作用域为实体。初配立即申请，后续从实际损失帧开始计时 |
+| `Service.QueueVacancies` | 缺省 no，直接提交。yes 让缺位申请与同组其他工作争用工位，此时可以声明 `ChargeTime`。已满编和返航维护不申请 |
+| `Service.TargetFilter` | 对宿主指定的实体目标再次过滤。配置此项时不能用空地命令替代实体目标 |
 
-已下单数量占用容量，出厂后由向量实体保留宿主代际句柄与槽号，离场期间不腾位。停靠仍在图上。空中失去宿主会寻找同队列的己方空位，无位时移除。服务对象的发射消耗仍由技能费用处理。可用 `Side(OwnerHouse)` 读取玩家编号，给按钮与技能声明一致的国家条件。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/air.ini) · [四槽测试](../../crates/engine-sim/tests/production/service.rs)
+普通生产模式下，已下单数量占用容量，出厂后由向量实体保留宿主代际句柄与槽号，离场期间不腾位。缺省停靠仍在图上。独立机体在空中失去宿主会寻找同队列的己方空位，无位时移除。服务对象的发射消耗仍由技能费用处理。可用 `Side(OwnerHouse)` 读取玩家编号，给按钮与技能声明一致的国家条件。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/air.ini) · [四槽测试](../../crates/engine-sim/tests/production/service.rs)
+
+补充技能只生成指定出口的产物，可配置启动条件与费用。到期前不占用工位、不扣费。条件未满足时保留原缺位，条件发生变化后重新检查。出口数决定可拥有多少机体，队列容量约束在途订单，两者可不同。手动指令和其他事件不能插入缺位申请。[实战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) · [付费与共享工位回归](../../crates/engine-sim/tests/m10_3_d2_service/vacancies.rs)
+
+遭遇战的机体回收后脱离战场索引，原槽不释放。维护时钟只对现有机体执行补给与治疗。宿主易主仅使原先有机体的槽位新计战损，之前未补齐的槽保留截止帧。[实战参数](../reference/skirmish-pack-yr-parity.md#m10-3-d)
+
+`CostScope` 必须配合 `Cost` 与 `CostMode`。缺省 `Shot` 按每次提交计费，`Operation` 覆盖一轮连发，付款时机仍由费用模式控制。`YRStrafe` 选用 `PayOnCast` 和 `Operation`，首发前失效不扣款，首发成功后被拦截不退款。后续发次仍受目标、授权与取消约束。
 
 ## 多个技能共用冷却
 

@@ -7,13 +7,16 @@ use crate::vector_body::{VectorControl, VectorUpdate};
 use crate::vector_motion::VectorState;
 
 impl Sim {
-    /// Prepare one projectile from the common frame snapshot.
+    /// Prepare one projectile from the common frame snapshot. Returns `None`
+    /// when a bounded tracking-permission query has no budget; the projectile
+    /// keeps its complete pre-step state and defers to a later frame.
     pub(crate) fn prepare_point_guidance(
         &self,
-        _entity: SlotHandle,
+        entity: SlotHandle,
         body: &mut VectorBody,
         old: SpatialPose,
-    ) -> VectorControl {
+        budget: &mut usize,
+    ) -> Option<VectorControl> {
         let spawn = body.launcher.is_some() && !body.spawned;
         body.spawned |= spawn;
         let context = body.launcher;
@@ -25,19 +28,7 @@ impl Sim {
             && let VectorGuidance::TrackEntity(point) = &mut body.guidance
             && let Some(handle) = point.target
         {
-            if let Some(target) = self.spatial_pose_slot(handle) {
-                point.aim = Position {
-                    x: SimFixed::from_bits(math::offset(
-                        target.position.x.to_bits(),
-                        point.scatter_x,
-                    )),
-                    y: SimFixed::from_bits(math::offset(
-                        target.position.y.to_bits(),
-                        point.scatter_y,
-                    )),
-                };
-                (point.aim_z, point.aim_surface) = self.projectile_aim(target, point.aim);
-            } else if locomotor.vector_motion.as_ref().is_some_and(|v| {
+            let expire_on_loss = locomotor.vector_motion.as_ref().is_some_and(|v| {
                 matches!(
                     v.tracking,
                     engine_schema::Tracking::Intercept {
@@ -45,32 +36,70 @@ impl Sim {
                         ..
                     }
                 )
-            }) {
+            });
+            if self.spatial_pose_slot(handle).is_none() {
                 // Never bind to the new occupant of a stale generation.
-                body.timed_out = true;
+                point.target = None;
+                if expire_on_loss {
+                    body.timed_out = true;
+                }
+            } else {
+                let house = context
+                    .map(|launch| launch.caster_house)
+                    .or_else(|| self.owner_slot(entity));
+                let permitted = match house {
+                    Some(house) => match self.tracking_permitted_slot(house, handle, budget) {
+                        Ok(value) => value,
+                        Err(()) => return None,
+                    },
+                    None => false,
+                };
+                if !permitted {
+                    // Actual detection loss clears the entity association and
+                    // freezes the last authorised point, height and scatter.
+                    point.target = None;
+                } else if let Some(target) = self.spatial_pose_slot(handle) {
+                    point.aim = Position {
+                        x: SimFixed::from_bits(math::offset(
+                            target.position.x.to_bits(),
+                            point.scatter_x,
+                        )),
+                        y: SimFixed::from_bits(math::offset(
+                            target.position.y.to_bits(),
+                            point.scatter_y,
+                        )),
+                    };
+                    (point.aim_z, point.aim_surface) = self.projectile_aim(target, point.aim);
+                } else {
+                    point.target = None;
+                    if expire_on_loss {
+                        body.timed_out = true;
+                    }
+                }
             }
         }
         let point = body.point_guidance().expect("projectile point guidance");
         let target = Some(vector(point.aim, point.aim_z));
         if let Some(launch) = context
+            && let Some(platform) = launch.source
             && let Some(profile) = locomotor.vector_motion.as_ref()
             && let Some((_, frames)) = profile.launch.hold
             && body.age <= u32::from(frames)
         {
             let mut state = VectorState::from_pose(old, body.motion);
             if let Some(source) = self
-                .spatial_pose_slot(launch.source)
-                .filter(|_| self.owner_slot(launch.source) == Some(launch.caster_house))
+                .spatial_pose_slot(platform)
+                .filter(|_| self.owner_slot(platform) == Some(launch.caster_house))
             {
                 let mut offset = profile.launch_offset;
                 if launch.mirrored {
                     offset.1 = -offset.1;
                 }
-                let facing = self.facing_slot(launch.source).unwrap_or(0);
+                let facing = self.facing_slot(platform).unwrap_or(0);
                 let axis = self
                     .entities
                     .aim_axes
-                    .get(launch.source.slot)
+                    .get(platform.slot)
                     .map_or(facing, |a| a.facing);
                 state.position = projectile_origin(
                     source,
@@ -82,6 +111,12 @@ impl Sim {
                 );
                 if let Some(a) = profile.launch.ascent {
                     let elapsed = body.age.saturating_sub(u32::from(a.wait));
+                    if a.raise_rate != 0 {
+                        let rise = i128::from(a.raise_rate) * i128::from(elapsed);
+                        let z = i128::from(state.position.z) + rise;
+                        state.position.z =
+                            z.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+                    }
                     let pitch = a.rest
                         + (a.pitch - a.rest) * i64::from(elapsed) / i64::from(frames - a.wait);
                     let flat = vector_motion::facing_vector(axis);
@@ -93,15 +128,15 @@ impl Sim {
             } else {
                 body.timed_out = true;
             }
-            return VectorControl {
+            return Some(VectorControl {
                 vector: state,
                 params: None,
                 target,
                 profile: body.profile,
-                ignore: Some(launch.source),
+                ignore: Some(platform),
                 sweep: false,
                 spawn,
-            };
+            });
         }
         let params = if body.terminal || body.timed_out {
             None
@@ -127,15 +162,15 @@ impl Sim {
             }
             Some(params)
         };
-        VectorControl {
+        Some(VectorControl {
             vector: VectorState::from_pose(old, body.motion),
             params,
             target,
             profile: body.profile,
-            ignore: context.map(|launch| launch.source),
+            ignore: context.and_then(|launch| launch.source),
             sweep: !(body.terminal || body.timed_out),
             spawn,
-        }
+        })
     }
 
     /// Sample both paths from the same step. Collision sweeps have priority;
@@ -217,7 +252,7 @@ impl Sim {
         let event = |bucket, target, target_cell, target_surface| Event {
             bucket: Some(bucket),
             subject: SlotTarget::Entity(entity),
-            source: context.map(|launch| launch.source),
+            source: context.and_then(|launch| launch.source),
             caster_house: context.map(|launch| launch.caster_house),
             target,
             target_cell,
@@ -264,6 +299,17 @@ impl Sim {
             .vector_bodies
             .get_mut(entity.slot)
             .expect("published body") = body;
+        // Preserve the selected layer for downstream point effects. A removed
+        // support must not silently redirect an in-flight payload to ground.
+        let aim_surface = point.filter(|p| p.target.is_none()).and_then(|p| {
+            Some(SurfaceTarget {
+                node: engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(p.aim_surface?),
+                    cell: p.aim.cell_floor(),
+                },
+                position: p.aim,
+            })
+        });
         if update.spawn {
             self.queue_vector_event(
                 body.phase,
@@ -274,7 +320,7 @@ impl Sim {
                     point
                         .filter(|point| point.target.is_none())
                         .map(|point| point.aim.cell_floor()),
-                    None,
+                    aim_surface,
                 ),
             );
         }
@@ -294,7 +340,7 @@ impl Sim {
                     point
                         .filter(|point| point.target.is_none())
                         .map(|point| point.aim.cell_floor()),
-                    None,
+                    aim_surface,
                 ),
             );
         }

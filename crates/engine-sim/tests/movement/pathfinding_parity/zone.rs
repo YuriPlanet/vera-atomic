@@ -350,18 +350,21 @@ fn relocated_gate_trace() -> Vec<u64> {
         &mut sim,
         &[Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability,
         }],
         &mut hashes,
     );
     for target in [cell(6, 1), cell(6, 3)] {
-        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+        let pending = sim.cast_sessions(caster).into_iter().next().unwrap();
+        let cast = pending.id;
         tick(
             &mut sim,
             &[Command::SelectAbilityTarget {
+                stage: pending.stage,
+                attempt: pending.attempt,
                 house: HouseId(0),
-                caster,
+                caster: caster.into(),
                 cast,
                 target: AbilityTarget::Cell(target),
             }],

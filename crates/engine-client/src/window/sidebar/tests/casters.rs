@@ -112,15 +112,15 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
     assert!(controller.active());
     let expected = Command::CancelOperation {
         house: LOCAL_HOUSE,
-        operation: OperationId::EntityCast {
-            entity: units[1],
+        operation: OperationId::Cast {
+            caster: units[1].into(),
             cast,
         },
     };
     host.step(&[Command::SetOperationHold {
         house: LOCAL_HOUSE,
-        operation: OperationId::EntityCast {
-            entity: units[1],
+        operation: OperationId::Cast {
+            caster: units[1].into(),
             cast,
         },
         held: true,

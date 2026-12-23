@@ -4,7 +4,7 @@
 //! Parse sprite depth alignment and building body selection.
 use super::*;
 
-pub(super) fn air_bands(
+fn air_bands(
     fields: &mut Fields,
     source: &str,
     section: &str,
@@ -67,6 +67,7 @@ pub(super) fn compile(
     }
     let depth_mode = match depth_text {
         "Vertical" => ShpDepthMode::Vertical,
+        "Upright" => ShpDepthMode::Upright,
         "Flat" => ShpDepthMode::Flat,
         "Ground" => ShpDepthMode::Ground,
         "Mounted" => {
@@ -129,7 +130,7 @@ pub(super) fn compile(
                 source,
                 section,
                 depth_line,
-                "DepthMode must be Vertical, Flat, Ground, Building or Mounted",
+                "DepthMode must be Vertical, Upright, Flat, Ground, Building or Mounted",
             ));
         }
     };
@@ -200,7 +201,7 @@ pub(super) fn submission(
 ) -> Result<(bool, i32), IniError> {
     let writes = primary.map_or(static_body, |body| body.writes_depth);
     if let Some((at, value)) = fields.remove("DepthWrite") {
-        if !primary.is_some_and(|body| body.writes_depth)
+        if !writes
             || fields
                 .get("Role")
                 .is_some_and(|(_, role)| role == "ReplaceBody")
@@ -209,7 +210,7 @@ pub(super) fn submission(
                 source,
                 section,
                 at,
-                "DepthWrite requires an overlay on a depth-writing primary",
+                "DepthWrite requires a static primary or its overlay",
             ));
         }
         match value.as_str() {
@@ -265,4 +266,30 @@ pub(super) fn front_arc(
         ));
     }
     Ok(Some([start as u8, end as u8]))
+}
+
+pub(super) fn layers(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    primary: Option<&VisualDef>,
+    writes_depth: bool,
+) -> Result<(Option<crate::sprite::DisplayBand>, Option<[u16; 2]>), IniError> {
+    let display_layer = if let Some(parent) = primary {
+        parent.display_layer
+    } else {
+        crate::visuals::config::display::parse(fields, source, section)?
+    };
+    if display_layer.is_some_and(|layer| layer < crate::sprite::DisplayBand::Ground) && writes_depth
+    {
+        return Err(error(
+            source,
+            section,
+            line,
+            "Underground and Surface require non-writing visuals",
+        ));
+    }
+    let air_bands = air_bands(fields, source, section, writes_depth || primary.is_some())?;
+    Ok((display_layer, air_bands))
 }

@@ -24,7 +24,6 @@ mod scene;
 use command::commands_to;
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 60;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -43,7 +42,7 @@ pub(crate) fn setup_bytes(
     count_to(&mut encoded, houses, MAX_PLAYERS as usize)?;
     commands_to(&mut encoded, commands)?;
     scene::write(&mut encoded, scene)?;
-    let total = (encoded.len() + MAGIC.len() + 1 + 16 + houses * 8 + 4) as u64;
+    let total = (encoded.len() + MAGIC.len() + 16 + houses * 8 + 4) as u64;
     if total > MAX_BYTES {
         return Err(invalid("setup exceeds recording byte limit"));
     }
@@ -71,7 +70,6 @@ impl Replay {
         }
         let mut bytes = Vec::new();
         bytes.extend_from_slice(MAGIC);
-        bytes.push(VERSION);
         u64_to(&mut bytes, self.rules_fingerprint);
         u64_to(&mut bytes, world.map_fingerprint);
         count_to(&mut bytes, world.houses.len(), MAX_PLAYERS as usize)?;
@@ -95,13 +93,6 @@ impl Replay {
         let mut input = Input(bytes.as_slice());
         if &input.take::<7>()? != MAGIC {
             return Err(invalid("invalid replay signature"));
-        }
-        let version = input.u8()?;
-        if version != VERSION {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("unsupported replay format V{version}; current format is V{VERSION}"),
-            ));
         }
         let rules_fingerprint = input.u64()?;
         let map_fingerprint = input.u64()?;
@@ -346,7 +337,7 @@ mod tests {
         let factory = EntityId::from_wire(4u64 << 32 | 1).unwrap();
         let request = Command::RequestAbility {
             house,
-            caster: factory,
+            caster: factory.into(),
             ability: AbilityId(12),
         };
         let cancel = Command::CancelOperation {
@@ -360,16 +351,16 @@ mod tests {
         let mut encoded = Vec::new();
         commands_to(&mut encoded, &commands).unwrap();
         assert_eq!(encoded[4], 6);
-        assert_eq!(encoded[21], 7);
-        assert_eq!(encoded[26], 0);
-        assert_eq!(&encoded[35..], &(u64::MAX - 3).to_le_bytes());
+        assert_eq!(encoded[22], 7);
+        assert_eq!(encoded[27], 0);
+        assert_eq!(&encoded[36..], &(u64::MAX - 3).to_le_bytes());
         assert_eq!(
             Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
             commands
         );
-        encoded[22..26].copy_from_slice(&MAX_PLAYERS.to_le_bytes());
+        encoded[23..27].copy_from_slice(&MAX_PLAYERS.to_le_bytes());
         assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
-        encoded[22..26].copy_from_slice(&house.0.to_le_bytes());
+        encoded[23..27].copy_from_slice(&house.0.to_le_bytes());
         encoded.pop();
         assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
     }
@@ -402,28 +393,31 @@ mod tests {
 
     #[test]
     fn ability_target_and_cancel_layout_and_validation() {
-        assert_eq!(VERSION, 60);
         let house = HouseId(MAX_PLAYERS - 1);
         let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
         let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();
         let cast = CastId(0x0102_0304_0506_0708);
         let cases = [
             Command::SelectAbilityTarget {
+                stage: 0x0102,
+                attempt: 0x0304,
                 house,
-                caster,
+                caster: caster.into(),
                 cast,
                 target: AbilityTarget::Entity(entity),
             },
             Command::SelectAbilityTarget {
+                stage: 0x0102,
+                attempt: 0x0304,
                 house,
-                caster,
+                caster: engine_sim::AbilityCaster::Entity(caster),
                 cast,
                 target: AbilityTarget::Cell(CellCoord { x: -5, y: 9 }),
             },
             Command::CancelOperation {
                 house,
-                operation: OperationId::EntityCast {
-                    entity: caster,
+                operation: OperationId::Cast {
+                    caster: caster.into(),
                     cast,
                 },
             },
@@ -436,8 +430,13 @@ mod tests {
             if index == 2 {
                 expected.push(1);
             }
+            expected.push(0);
             expected.extend_from_slice(&caster.to_wire().to_le_bytes());
             expected.extend_from_slice(&cast.0.to_le_bytes());
+            if index != 2 {
+                expected.extend_from_slice(&0x0102_u16.to_le_bytes());
+                expected.extend_from_slice(&0x0304_u16.to_le_bytes());
+            }
             match index {
                 0 => {
                     expected.push(0);
@@ -467,7 +466,7 @@ mod tests {
                     .is_err()
             );
             let mut invalid_caster = encoded.clone();
-            let caster_offset = if index == 2 { 10 } else { 9 };
+            let caster_offset = if index == 2 { 11 } else { 10 };
             invalid_caster[caster_offset..caster_offset + 8]
                 .copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
             assert!(
@@ -492,23 +491,32 @@ mod tests {
                 .list(MAX_COMMANDS, Input::command)
                 .is_err()
         );
+        let mut bad_subject = encoded.clone();
+        bad_subject[9] = 4;
+        assert!(
+            Input(&bad_subject)
+                .list(MAX_COMMANDS, Input::command)
+                .is_err()
+        );
         let mut bad_tag = encoded.clone();
-        bad_tag[25] = 2;
+        bad_tag[30] = 2;
         assert!(Input(&bad_tag).list(MAX_COMMANDS, Input::command).is_err());
-        encoded[26..34].copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
+        encoded[31..39].copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
         assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
 
         let invalid_house = Command::CancelOperation {
             house: HouseId(MAX_PLAYERS),
-            operation: OperationId::EntityCast {
-                entity: caster,
+            operation: OperationId::Cast {
+                caster: caster.into(),
                 cast,
             },
         };
         assert!(commands_to(&mut Vec::new(), &[invalid_house]).is_err());
         let invalid_house = Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(MAX_PLAYERS),
-            caster,
+            caster: caster.into(),
             cast,
             target: AbilityTarget::Entity(entity),
         };
@@ -532,8 +540,10 @@ mod tests {
         });
         let commands = [
             Command::SelectAbilityTarget {
+                stage: 1,
+                attempt: 0x0304,
                 house,
-                caster,
+                caster: caster.into(),
                 cast,
                 target,
             },
@@ -542,17 +552,25 @@ mod tests {
                 entities: vec![caster],
                 target,
             },
+            Command::DispatchAbility {
+                house,
+                entities: vec![caster],
+                ability: AbilityId(7),
+                target: Some(target),
+            },
         ];
         let mut select_bytes = Vec::new();
         commands_to(&mut select_bytes, &commands[..1]).unwrap();
         let select = select_bytes.as_slice();
         assert_eq!(&select[..5], &[1, 0, 0, 0, 8]);
-        assert_eq!(select[25], 2);
-        assert_eq!(&select[26..28], &7u16.to_le_bytes());
-        assert_eq!(&select[28..32], &(-2i32).to_le_bytes());
-        assert_eq!(&select[32..36], &5i32.to_le_bytes());
-        assert_eq!(&select[36..44], &((-2i64 << 32) + (1 << 30)).to_le_bytes());
-        assert_eq!(&select[44..52], &((5i64 << 32) + (3 << 30)).to_le_bytes());
+        assert_eq!(&select[26..28], &1u16.to_le_bytes());
+        assert_eq!(&select[28..30], &0x0304u16.to_le_bytes());
+        assert_eq!(select[30], 2);
+        assert_eq!(&select[31..33], &7u16.to_le_bytes());
+        assert_eq!(&select[33..37], &(-2i32).to_le_bytes());
+        assert_eq!(&select[37..41], &5i32.to_le_bytes());
+        assert_eq!(&select[41..49], &((-2i64 << 32) + (1 << 30)).to_le_bytes());
+        assert_eq!(&select[49..57], &((5i64 << 32) + (3 << 30)).to_le_bytes());
         let mut encoded = Vec::new();
         commands_to(&mut encoded, &commands).unwrap();
         assert_eq!(
@@ -564,15 +582,59 @@ mod tests {
         );
 
         let mut outside = encoded.clone();
-        outside[36..44].copy_from_slice(&(-3i64 << 32).to_le_bytes());
+        outside[41..49].copy_from_slice(&(-3i64 << 32).to_le_bytes());
         assert!(Input(&outside).list(MAX_COMMANDS, Input::command).is_err());
+        let mut bad_subject = encoded.clone();
+        bad_subject[9] = 4;
+        assert!(
+            Input(&bad_subject)
+                .list(MAX_COMMANDS, Input::command)
+                .is_err()
+        );
         let mut bad_tag = encoded.clone();
-        bad_tag[25] = 3;
+        bad_tag[30] = 3;
         assert!(Input(&bad_tag).list(MAX_COMMANDS, Input::command).is_err());
         assert!(
             Input(&encoded[..encoded.len() - 1])
                 .list(MAX_COMMANDS, Input::command)
                 .is_err()
         );
+    }
+    #[test]
+    fn player_cast_wire_identity_must_match_issuer() {
+        let house = HouseId(3);
+        let caster = engine_sim::AbilityCaster::House(house);
+        let cast = CastId(21);
+        let operation = OperationId::Cast { caster, cast };
+        let commands = [
+            Command::RequestAbility {
+                house,
+                caster,
+                ability: engine_schema::AbilityId(5),
+            },
+            Command::SelectAbilityTarget {
+                house,
+                caster,
+                cast,
+                stage: 2,
+                attempt: 4,
+                target: AbilityTarget::Cell(CellCoord { x: 8, y: 9 }),
+            },
+            Command::SetOperationHold {
+                house,
+                operation,
+                held: true,
+            },
+            Command::CancelOperation { house, operation },
+        ];
+        for cmd in commands {
+            let mut encoded = Vec::new();
+            commands_to(&mut encoded, std::slice::from_ref(&cmd)).unwrap();
+            let mut input = Input(&encoded);
+            assert_eq!(input.list(MAX_COMMANDS, Input::command).unwrap(), [cmd]);
+            assert!(input.0.is_empty());
+            encoded[5] = 1;
+            assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
+        }
     }
 }

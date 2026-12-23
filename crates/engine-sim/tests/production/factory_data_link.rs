@@ -83,7 +83,7 @@ fn produce(s: &mut Scenario) -> EntityId {
     s.sim
         .step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: s.factory,
+            caster: s.factory.into(),
             ability: s.ability,
         }])
         .unwrap();
@@ -149,7 +149,7 @@ fn original_05_confirms_the_land_blueprint_and_claims_both_cells() {
             .unwrap();
         let confirm = Command::RequestAbility {
             house: HouseId(0),
-            caster: plan,
+            caster: plan.into(),
             ability,
         };
         let blocker = s

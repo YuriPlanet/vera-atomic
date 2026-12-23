@@ -69,9 +69,9 @@ fn two_crews_return_only_to_their_respective_live_sources() {
         .entities()
         .find(|&e| e != first && sim.template(e) == Some(depot) && sim.owner(e) == Some(house))
         .unwrap();
-    let order = |caster| Command::RequestAbility {
+    let order = |caster: engine_sim::EntityId| Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: symbols.ability("Hire").unwrap(),
     };
     let mut associates = Vec::new();
@@ -143,7 +143,7 @@ fn check_delivery_interruption(transform: bool, policy: &str) {
         },
         Command::RequestAbility {
             house,
-            caster: factory,
+            caster: factory.into(),
             ability: symbols.ability("Hire").unwrap(),
         },
     ])
@@ -178,9 +178,9 @@ fn check_delivery_interruption(transform: bool, policy: &str) {
     let cargo = sim.counter(ScopeTarget::Entity(child), ore);
     assert!(cargo.unwrap() > 0);
     if transform {
-        let change = |caster, name| Command::RequestAbility {
+        let change = |caster: engine_sim::EntityId, name| Command::RequestAbility {
             house,
-            caster,
+            caster: caster.into(),
             ability: symbols.ability(name).unwrap(),
         };
         sim.step(&[change(factory, "Pack")]).unwrap();

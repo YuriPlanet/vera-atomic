@@ -66,7 +66,7 @@ fn multiple_links_combine_and_detach_independently() {
     let factory = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();
@@ -148,7 +148,7 @@ fn source_tag_changes_activate_and_deactivate_the_existing_link() {
     let factory = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();

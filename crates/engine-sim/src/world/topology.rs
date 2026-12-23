@@ -22,6 +22,7 @@ enum Parent {
 pub(crate) struct TopologyState {
     parent: Option<Parent>,
     blueprint: bool,
+    restore_facing: u16,
 }
 
 pub(crate) struct TopologyChildren {
@@ -36,6 +37,11 @@ pub(crate) enum TopologyOp {
     Enter {
         entity: SlotHandle,
         host: SlotHandle,
+    },
+    Release {
+        entity: SlotHandle,
+        profile: engine_schema::LocomotorId,
+        offset: i64,
     },
     Exit {
         entity: SlotHandle,
@@ -60,6 +66,7 @@ impl TopologyOp {
     pub(crate) fn entity(self) -> SlotHandle {
         match self {
             Self::Enter { entity, .. }
+            | Self::Release { entity, .. }
             | Self::Exit { entity, .. }
             | Self::Attach { entity, .. }
             | Self::Detach { entity }
@@ -119,7 +126,8 @@ impl Sim {
             .filter(|entry| {
                 matches!(
                     entry.op,
-                    TopologyOp::Exit { .. }
+                    TopologyOp::Release { .. }
+                        | TopologyOp::Exit { .. }
                         | TopologyOp::Detach { .. }
                         | TopologyOp::Place { .. }
                         | TopologyOp::PlaceAt { .. }
@@ -131,22 +139,30 @@ impl Sim {
     pub(crate) fn topology_contact_changes(
         &self,
         prepared: &[PreparedTopology],
-    ) -> (Vec<SlotHandle>, Vec<(SlotHandle, CellCoord)>) {
+    ) -> (Vec<SlotHandle>, Vec<(SlotHandle, engine_map::SurfaceNode)>) {
         let departures = prepared.iter().map(|entry| entry.op.entity()).collect();
         let arrivals = prepared
             .iter()
             .filter(|entry| {
                 matches!(
                     entry.op,
-                    TopologyOp::Exit { .. } | TopologyOp::Detach { .. }
+                    TopologyOp::Release { .. }
+                        | TopologyOp::Exit { .. }
+                        | TopologyOp::Detach { .. }
                 )
             })
             .flat_map(|entry| {
-                entry
-                    .cells
-                    .iter()
-                    .copied()
-                    .map(move |cell| (entry.op.entity(), cell))
+                entry.cells.iter().copied().map(move |cell| {
+                    (
+                        entry.op.entity(),
+                        engine_map::SurfaceNode {
+                            cell,
+                            surface: engine_map::SurfaceId(
+                                entry.pose.expect("validated exit").surface_id,
+                            ),
+                        },
+                    )
+                })
             })
             .collect();
         (departures, arrivals)
@@ -158,10 +174,88 @@ impl Sim {
         let Parent::Container(host) = self.entities.topology.get(entity.slot)?.parent? else {
             return None;
         };
+        // A loaded platform's own gunner, crew or passenger-swapped weapons do
+        // not become passenger weapons merely because the platform is riding in
+        // a carrier. This also covers an empty IFV/transport whose children are
+        // not mounted yet.
+        let entity_def =
+            &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
+        if self.has_children(entity)
+            || entity_def.container_capacity.is_some()
+            || entity_def.sling.is_some()
+        {
+            return None;
+        }
         let template = self.template_slot(host)?;
-        let bonus = self.rules.templates()[template.0 as usize].fire_from_host?;
-        (self.owner_slot(entity) == self.owner_slot(host) && !self.topology_blueprint_pending(host))
-            .then_some((host, bonus))
+        let direct = self.rules.templates()[template.0 as usize].fire_from_host?;
+        if self.owner_slot(entity) != self.owner_slot(host)
+            || self.topology_blueprint_pending(host)
+            || self.topology_blueprint_pending(entity)
+        {
+            return None;
+        }
+        if direct
+            .blocked_by
+            .is_some_and(|status| self.active_status(host, status))
+        {
+            return None;
+        }
+        // Every outer carrying relationship in the chain must explicitly permit
+        // nested fire. Direct carriers opt in with FireFromHost; outer cabins
+        // and sling mounts opt in with NestedFire.
+        let mut ancestor = host;
+        while let Some(parent) = self.topology_state(ancestor).parent {
+            let outer = match parent {
+                Parent::Container(outer) | Parent::Attachment(outer) => outer,
+            };
+            let outer_template = self.template_slot(outer)?;
+            let outer_def = &self.rules.templates()[outer_template.0 as usize];
+            if !outer_def.nested_fire
+                || self.owner_slot(entity) != self.owner_slot(outer)
+                || self.topology_blueprint_pending(outer)
+            {
+                return None;
+            }
+            ancestor = outer;
+        }
+        Some((host, direct))
+    }
+    /// Every topology descendant of `root` (including `root`) in stable slot
+    /// order. Retrieval, rescue and kill attribution share this single closure.
+    pub(crate) fn topology_subtree(&self, root: SlotHandle) -> Vec<SlotHandle> {
+        let mut pending = vec![root];
+        let mut index = 0;
+        while index < pending.len() {
+            let current = pending[index];
+            index += 1;
+            pending.extend_from_slice(self.container_children(current));
+            pending.extend_from_slice(self.attachment_children(current));
+        }
+        pending.sort_unstable();
+        pending.dedup();
+        pending
+    }
+    pub(crate) fn topology_root(&self, mut entity: SlotHandle) -> SlotHandle {
+        while let Some(parent) = self.topology_state(entity).parent {
+            entity = match parent {
+                Parent::Container(host) | Parent::Attachment(host) => host,
+            };
+        }
+        entity
+    }
+    /// The nearest ancestor (or self) that occupies world space. Attachments
+    /// keep their own sling-offset pose; container-stowed platforms inherit
+    /// the outer spatial host instead of carrying a stale ground pose.
+    pub(crate) fn topology_spatial_handle(&self, mut entity: SlotHandle) -> Option<SlotHandle> {
+        for _ in 0..8 {
+            if self.spatial_pose_slot(entity).is_some() {
+                return Some(entity);
+            }
+            entity = match self.topology_state(entity).parent? {
+                Parent::Container(host) | Parent::Attachment(host) => host,
+            };
+        }
+        None
     }
     pub(crate) fn port_ready(&self, shooter: SlotHandle) -> bool {
         let Some((host, ports)) = self.fire_port(shooter) else {
@@ -220,12 +314,12 @@ impl Sim {
             participants.push(entity);
             let parent = match op {
                 TopologyOp::Enter { host, .. } | TopologyOp::Attach { host, .. } => Some(host),
-                TopologyOp::Exit { .. } | TopologyOp::Detach { .. } => {
-                    match self.topology_state(entity).parent {
-                        Some(Parent::Container(host) | Parent::Attachment(host)) => Some(host),
-                        None => None,
-                    }
-                }
+                TopologyOp::Release { .. }
+                | TopologyOp::Exit { .. }
+                | TopologyOp::Detach { .. } => match self.topology_state(entity).parent {
+                    Some(Parent::Container(host) | Parent::Attachment(host)) => Some(host),
+                    None => None,
+                },
                 TopologyOp::Place { .. } | TopologyOp::PlaceAt { .. } => None,
             };
             if let Some(parent) = parent {
@@ -245,6 +339,15 @@ impl Sim {
             .get(slot)
             .copied()
             .unwrap_or_default()
+    }
+    pub(crate) fn register_contained(&mut self, child: SlotHandle, host: SlotHandle) {
+        self.set_topology_state(
+            child,
+            TopologyState {
+                parent: Some(Parent::Container(host)),
+                ..Default::default()
+            },
+        );
     }
     fn set_topology_state(&mut self, entity: SlotHandle, state: TopologyState) {
         let previous = self.topology_state(entity).parent;
@@ -300,6 +403,7 @@ impl Sim {
     }
     pub(crate) fn is_spatial(&self, entity: SlotHandle) -> bool {
         !self.in_transit(entity)
+            && !self.is_parked_service_client(entity)
             && !self
                 .entities
                 .topology
@@ -315,12 +419,25 @@ impl Sim {
     }
     pub(crate) fn topology_facing(&self, entity: SlotHandle) -> u16 {
         match self.topology_state(entity).parent {
-            Some(Parent::Attachment(host)) => self.movement.facing(host),
+            Some(Parent::Attachment(host)) => self
+                .entities
+                .vector_bodies
+                .get(host.slot)
+                .map_or_else(|| self.topology_facing(host), |body| body.facing()),
             _ => self.movement.facing(entity),
         }
     }
+    // Airborne cargo is visible and targetable but has not resumed operation.
+    pub(crate) fn awaiting_delivery(&self, entity: SlotHandle) -> bool {
+        self.entities
+            .vector_bodies
+            .get(entity.slot)
+            .is_some_and(|body| {
+                body.resume_on_landing || body.waypoints().is_some_and(|w| w.pass.is_some())
+            })
+    }
     pub(crate) fn can_move_topology(&self, entity: SlotHandle) -> bool {
-        if self.in_transit(entity) {
+        if self.in_transit(entity) || self.awaiting_delivery(entity) {
             return false;
         }
         let state = self.topology_state(entity);
@@ -333,6 +450,27 @@ impl Sim {
     }
     pub(crate) fn can_relocate_topology(&self, entity: SlotHandle) -> bool {
         self.can_move_topology(entity) && !self.has_children(entity)
+    }
+    pub(crate) fn is_attachment(&self, entity: SlotHandle) -> bool {
+        matches!(
+            self.topology_state(entity).parent,
+            Some(Parent::Attachment(_))
+        )
+    }
+    pub(crate) fn is_container_child_of(&self, child: SlotHandle, host: SlotHandle) -> bool {
+        self.is_alive_slot(child)
+            && self.is_alive_slot(host)
+            && matches!(
+                self.topology_state(child).parent,
+                Some(Parent::Container(parent)) if parent == host
+            )
+    }
+    pub(crate) fn can_take_off_with_load(&self, entity: SlotHandle) -> bool {
+        self.can_move_topology(entity)
+            && (self.attachment_children(entity).is_empty()
+                || self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
+                    .sling
+                    .is_some())
     }
     fn footprint_cells(&self, entity: SlotHandle, center: CellCoord) -> Option<Vec<CellCoord>> {
         self.template_cells(self.entities.templates[entity.slot as usize], center)
@@ -459,11 +597,18 @@ fn attachment_pose_from(
     entities: &EntityStore,
     _map: Option<&StaticMap>,
     entity: SlotHandle,
+    host: SlotHandle,
     host_pose: SpatialPose,
     facing: u16,
 ) -> Option<SpatialPose> {
-    let (x, y, z) =
-        rules.templates()[entities.templates[entity.slot as usize].0 as usize].attachment_offset?;
+    let host_def = &rules.templates()[entities.templates[host.slot as usize].0 as usize];
+    let (x, y, z) = host_def
+        .sling
+        .as_ref()
+        .map(|sling| sling.offset)
+        .or_else(|| {
+            rules.templates()[entities.templates[entity.slot as usize].0 as usize].attachment_offset
+        })?;
     let heading = (u32::from(facing) + 4096) / 8192 % 8;
     const D: i64 = 3_037_000_500;
     let (c, s) = [
@@ -508,7 +653,7 @@ pub(crate) fn attachment_positions_representable(
         .filter(|index| index.host == host)
         .is_none_or(|index| {
             index.children.iter().all(|&child| {
-                attachment_pose_from(rules, entities, None, child, pose, facing).is_some()
+                attachment_pose_from(rules, entities, None, child, host, pose, facing).is_some()
             })
         })
 }

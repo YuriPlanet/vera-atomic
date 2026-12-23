@@ -50,7 +50,9 @@ impl Sim {
             let payer = candidate
                 .payer
                 .ok_or(UiObservationError::InvalidReference)?;
-            available = available.min(self.operation_affordable_count(payer, cost));
+            for (p, price) in self.bill(ability, observer, payer) {
+                available = available.min(self.operation_affordable_count(p, price));
+            }
         }
         Ok(available)
     }
@@ -83,7 +85,7 @@ impl Sim {
                 }
                 (handle, order)
             }
-            OperationId::EntityCast { .. } => return None,
+            OperationId::Cast { .. } => return None,
         };
         let lane = self.lane(index)?;
         let (_, handle) = self.lane_order(lane, order_id)?;
@@ -226,7 +228,7 @@ impl Sim {
             };
             result.orders.push(UiProductionOrder {
                 held: record.held,
-                waiting_for_funds: record.waiting_for_funds,
+                waiting_for_funds: record.waiting_on.is_some(),
                 id: order.id,
                 ability: record.ability,
                 progress,

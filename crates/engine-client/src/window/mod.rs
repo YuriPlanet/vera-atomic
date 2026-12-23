@@ -32,6 +32,7 @@ mod reload;
 mod sidebar;
 mod visuals;
 use crate::app as support;
+use canvas_cast::TargetPrompt;
 use controls::{ControlFeedback, ControlGroups, Hotkeys, TargetMode};
 #[cfg(test)]
 use engine_map::CellCoord;
@@ -41,7 +42,7 @@ use engine_sim::{AbilityTarget, EntityId};
 use input::PendingInput;
 use inspector::Inspector;
 use reload::{ReloadNotice, SandboxReload};
-use sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
+use sidebar::{LOCAL_HOUSE, WindowSidebar};
 use std::{
     collections::{BTreeSet, VecDeque},
     error::Error,
@@ -82,7 +83,7 @@ enum WorldPress {
         dirty: bool,
         preview_at: Option<Instant>,
     },
-    Target(WaitingTarget),
+    Target(TargetPrompt),
     Control(TargetMode),
     Chord(TargetMode, [f32; 2]),
     ForceMove([f32; 2]),
@@ -295,7 +296,7 @@ impl App {
         event_loop.exit();
     }
 
-    fn pick_active_target(&mut self, camera: &Camera, target: WaitingTarget) {
+    fn pick_active_target(&mut self, camera: &Camera, target: TargetPrompt) {
         let picked = match target.input {
             CastInput::Cell => self.pick_surface(camera).map(AbilityTarget::Surface),
             CastInput::Entity => select_visible_excluding(
@@ -311,6 +312,19 @@ impl App {
             .and_then(|id| EntityId::from_wire(id.0))
             .map(AbilityTarget::Entity),
         };
+        if let Some(AbilityTarget::Surface(at)) = picked
+            && !self.session.host.sim().known_target_possible(
+                LOCAL_HOUSE,
+                target.ability,
+                target.stage(),
+                at.node.cell,
+            )
+        {
+            if let Some(sidebar) = &mut self.sidebar {
+                sidebar.set_feedback(sidebar::Feedback::NoTerrain, self.frame.frame);
+            }
+            return;
+        }
         if let Some(picked) = picked {
             self.canvas_cast
                 .choose(&self.session.host, picked, &mut self.orders);

@@ -38,13 +38,15 @@ fn triggerless_eca_queue_runs_once_without_enabling_manual_or_auto_scanning() {
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), done), Some(1));
     assert!(sim.has_tag(ScopeTarget::Entity(ids[1]), chosen));
     assert!(sim.production_queue(ids[0]).is_empty());
-    let (_, receipt) = sim
-        .step_with_ability_receipt(&[Command::RequestAbility {
+    let receipt = sim
+        .step_with_ability_receipts(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability,
         }])
-        .unwrap();
+        .unwrap()
+        .1
+        .single(0);
     assert!(
         receipt.is_none(),
         "ECA-only ability is not an active button"

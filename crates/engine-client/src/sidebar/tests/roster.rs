@@ -12,7 +12,7 @@ fn retail_roster_cameos_decode() {
     let pal = Palette::from_bytes(&source.read("cameo.pal", 768).unwrap().unwrap()).unwrap();
     let roster = include_str!("../../../../../docs/reference/m8-roster.csv");
     let mut errors = Vec::new();
-    let mut count = 0;
+    let mut counts = [0; 2];
     for line in roster.lines().skip(1) {
         // Last two columns are scalar asset identifiers and footprints.
         let name = line.rsplit(',').nth(1).unwrap();
@@ -26,8 +26,9 @@ fn retail_roster_cameos_decode() {
         if !valid {
             errors.push(file);
         }
-        count += 1;
+        let level: i32 = line.split(',').nth(3).unwrap().parse().unwrap();
+        counts[usize::from(!(1..=10).contains(&level))] += 1;
     }
-    assert_eq!(count, 125);
+    assert_eq!(counts, [125, 1], "stock tech tree and pack extensions");
     assert!(errors.is_empty(), "{errors:?}");
 }

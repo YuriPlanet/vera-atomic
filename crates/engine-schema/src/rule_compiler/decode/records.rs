@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Definitions with hand-written V46 layouts.
+//! Definitions with hand-written layouts.
 use super::super::terrain::{LandType, LandTypeMask, SurfaceMask};
 use super::*;
 
@@ -40,6 +40,7 @@ impl Decode for TriggerMode {
             1 => Ok(Self::ACTIVE),
             2 => Ok(Self::AUTO),
             3 => Ok(Self::ACTIVE | Self::AUTO),
+            4 => Ok(Self::VACANCY),
             _ => Err("invalid trigger mode"),
         }
     }
@@ -99,10 +100,12 @@ impl Decode for EntityDef {
                     range_bonus: u8::decode(r)?,
                     alternate: bool::decode(r)?,
                     blocked_by: Decode::decode(r)?,
+                    damage_multiplier: i64::decode(r)?,
                 })
             })
             .transpose()?;
-        let container_capacity = capacity.map(|n| n & 0x3fff);
+        let nested_fire = capacity.is_some_and(|n| n & 0x0800 != 0);
+        let container_capacity = capacity.filter(|n| n & 0x07ff != 0).map(|n| n & 0x07ff);
         let attachment_offset = Decode::decode(r)?;
         let footprint = Decode::decode(r)?;
         let footprint_surfaces = Decode::decode(r)?;
@@ -151,6 +154,32 @@ impl Decode for EntityDef {
         let linked_contact = collider & Self::LINKED_CONTACT != 0;
         let sub_cell_slots = Decode::decode(r)?;
         let vision_radius = Decode::decode(r)?;
+        let vision_sensors = Decode::decode(r)?;
+        let sling = if capacity.is_some_and(|n| n & 0x2000 != 0) {
+            Some(crate::SlingDef {
+                capacity: u16::decode(r)?,
+                size_limit: u16::decode(r)?,
+                range: u16::decode(r)?,
+                require_tags: Decode::decode(r)?,
+                offset: (i64::decode(r)?, i64::decode(r)?, i64::decode(r)?),
+            })
+        } else {
+            None
+        };
+        let (muzzle_flh, alternate_flh) = if capacity.is_some_and(|n| n & 0x1000 != 0) {
+            let muzzle = Option::<(i64, i64, i64)>::decode(r)?;
+            let count = u8::decode(r)?;
+            if count > 5 {
+                return Err("too many AlternateFLH offsets");
+            }
+            let mut alternates = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                alternates.push((i64::decode(r)?, i64::decode(r)?, i64::decode(r)?));
+            }
+            (muzzle, alternates)
+        } else {
+            (None, Vec::new())
+        };
         Ok(Self {
             occupancy,
             route_cycle,
@@ -166,6 +195,10 @@ impl Decode for EntityDef {
             container_capacity,
             count_members: capacity.is_some_and(|n| n & 0x4000 != 0),
             fire_from_host,
+            nested_fire,
+            sling,
+            muzzle_flh,
+            alternate_flh,
             cargo_size,
             container_size_limit,
             exit_surfaces,
@@ -186,6 +219,7 @@ impl Decode for EntityDef {
             linked_contact,
             sub_cell_slots,
             vision_radius,
+            vision_sensors,
             ..Default::default()
         })
     }

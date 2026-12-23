@@ -181,14 +181,16 @@ fn owner_transfer_emits_only_for_the_house_losing_its_last_tag() {
         .unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(1),
-        caster: captor_id,
+        caster: captor_id.into(),
         ability,
     }])
     .unwrap();
     let cast = sim.cast_sessions(captor_id).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(1),
-        caster: captor_id,
+        caster: captor_id.into(),
         cast,
         target: AbilityTarget::Entity(base_id),
     }])

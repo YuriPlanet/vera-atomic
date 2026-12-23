@@ -31,6 +31,10 @@ struct Fixture {
     timeouts: CounterId,
     kick: CounterId,
     ground_switch: CounterId,
+    refresh: CounterId,
+    timer_switch: CounterId,
+    overwrite: CounterId,
+    landings: CounterId,
     landed: TagId,
     blocked: TagId,
 }
@@ -48,6 +52,10 @@ fn fixture(template: &str) -> Fixture {
     let timeouts = compiled.symbols.counter("Timeouts").unwrap();
     let kick = compiled.symbols.counter("Kick").unwrap();
     let ground_switch = compiled.symbols.counter("GroundSwitch").unwrap();
+    let refresh = compiled.symbols.counter("Refresh").unwrap();
+    let timer_switch = compiled.symbols.counter("TimerSwitch").unwrap();
+    let overwrite = compiled.symbols.counter("Overwrite").unwrap();
+    let landings = compiled.symbols.counter("Landings").unwrap();
     let landed = compiled.symbols.tag("Landed").unwrap();
     let blocked = compiled.symbols.tag("Blocked").unwrap();
     let map = Arc::new(
@@ -96,6 +104,10 @@ fn fixture(template: &str) -> Fixture {
         timeouts,
         kick,
         ground_switch,
+        refresh,
+        timer_switch,
+        overwrite,
+        landings,
         landed,
         blocked,
     }
@@ -382,6 +394,159 @@ fn unit_without_native_locomotor_lands_after_temporary_flight() {
     assert_eq!(f.sim.spatial_pose(f.unit).unwrap().layer, Layer::Air);
     f.advance_until_tag(f.landed, 50);
     assert_eq!(f.sim.spatial_pose(f.unit).unwrap().layer, Layer::Ground);
+}
+
+#[test]
+fn timed_ground_override_expiring_on_landing_frame_hands_off_once() {
+    let mut expired = fixture("TimedGroundPlane");
+    expired
+        .sim
+        .step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(expired.unit),
+            counter: expired.timer_switch,
+            delta: 1,
+        }])
+        .unwrap();
+    for frame in 0..12 {
+        expired.sim.step(&[]).unwrap();
+        if frame == 3 {
+            let pose = expired.sim.spatial_pose(expired.unit).unwrap();
+            assert_eq!(pose.layer, Layer::Air);
+            assert_eq!(pose.z, SimFixed::from_bits(1_i64 << 31));
+        }
+    }
+    assert_eq!(
+        expired
+            .sim
+            .counter(ScopeTarget::Entity(expired.unit), expired.landings),
+        Some(0),
+        "expiry processed on the would-be landing frame cancels the handoff"
+    );
+    assert!(
+        !expired
+            .sim
+            .has_tag(ScopeTarget::Entity(expired.unit), expired.landed)
+    );
+    assert_eq!(
+        expired.sim.spatial_pose(expired.unit).unwrap().layer,
+        Layer::Air
+    );
+
+    let mut overwritten = fixture("TimedGroundPlane");
+    overwritten
+        .sim
+        .step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(overwritten.unit),
+            counter: overwritten.timer_switch,
+            delta: 1,
+        }])
+        .unwrap();
+    for _ in 0..3 {
+        overwritten.sim.step(&[]).unwrap();
+    }
+    overwritten
+        .sim
+        .step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(overwritten.unit),
+            counter: overwritten.overwrite,
+            delta: 1,
+        }])
+        .unwrap();
+    let mut landed_frame = None;
+    for frame in 0..4 {
+        if overwritten
+            .sim
+            .spatial_pose(overwritten.unit)
+            .unwrap()
+            .layer
+            == Layer::Ground
+        {
+            landed_frame = Some(frame);
+            break;
+        }
+        overwritten.sim.step(&[]).unwrap();
+    }
+    assert!(
+        landed_frame.is_some(),
+        "same-frame replacement controller must complete the single legal handoff"
+    );
+    assert_eq!(
+        overwritten
+            .sim
+            .counter(ScopeTarget::Entity(overwritten.unit), overwritten.landings),
+        Some(1)
+    );
+    let settled = overwritten.sim.spatial_pose(overwritten.unit).unwrap();
+    for _ in 0..5 {
+        overwritten.sim.step(&[]).unwrap();
+        assert_eq!(
+            overwritten.sim.spatial_pose(overwritten.unit),
+            Some(settled)
+        );
+    }
+    assert_eq!(
+        overwritten
+            .sim
+            .counter(ScopeTarget::Entity(overwritten.unit), overwritten.landings),
+        Some(1),
+        "landing must not be queued or committed twice"
+    );
+}
+
+#[test]
+fn refreshing_flight_status_does_not_restart_timeout_age() {
+    let mut control = fixture("TimedPlane");
+    let mut control_timeout_at = None;
+    for frame in 0..30 {
+        control.sim.step(&[]).unwrap();
+        if control
+            .sim
+            .counter(ScopeTarget::Entity(control.unit), control.timeouts)
+            == Some(1)
+        {
+            control_timeout_at = Some(frame);
+            break;
+        }
+    }
+    assert_eq!(control_timeout_at, Some(13));
+    for _ in 0..5 {
+        control.sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        control
+            .sim
+            .counter(ScopeTarget::Entity(control.unit), control.timeouts),
+        Some(1),
+        "timeout must fire only once"
+    );
+
+    let mut refreshed = fixture("TimedPlane");
+    for frame in 0..30 {
+        if frame == 5 {
+            refreshed
+                .sim
+                .step(&[Command::AddCounter {
+                    target: ScopeTarget::Entity(refreshed.unit),
+                    counter: refreshed.refresh,
+                    delta: 1,
+                }])
+                .unwrap();
+        } else {
+            refreshed.sim.step(&[]).unwrap();
+        }
+        if refreshed
+            .sim
+            .counter(ScopeTarget::Entity(refreshed.unit), refreshed.timeouts)
+            == Some(1)
+        {
+            assert_eq!(
+                frame, 13,
+                "refreshing the active controller must not reset flight age"
+            );
+            return;
+        }
+    }
+    panic!("flight timeout did not fire after refreshing the active controller");
 }
 
 #[test]

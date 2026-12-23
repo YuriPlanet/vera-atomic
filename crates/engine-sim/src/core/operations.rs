@@ -1,12 +1,13 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod bill;
 use super::*;
 use crate::operation_store::{OperationHandle, OperationRecord, PayerAccount, RefundCredit};
 use crate::work_clock::WorkClock;
 use engine_schema::{AbilityCost, AbilityId};
 
-const ADMISSION_WORK_PER_HOUSE: usize = 8192;
+pub(crate) const ADMISSION_WORK_PER_HOUSE: usize = 8192;
 
 #[derive(Clone, Copy)]
 pub(crate) enum AdmissionOrder {
@@ -41,11 +42,12 @@ impl Sim {
     /// to the requesting house. Entity counters must be explicitly mounted.
     pub(crate) fn resolve_operation_payer(
         &self,
-        source: SlotHandle,
+        source: impl Into<CastActor>,
         initiator: HouseId,
         cost: Option<AbilityCost>,
     ) -> Option<Option<PayerAccount>> {
-        if self.owner_slot(source) != Some(initiator) {
+        let source = source.into();
+        if source.owner(self) != Some(initiator) {
             return None;
         }
         let Some(cost) = cost else { return Some(None) };
@@ -53,6 +55,7 @@ impl Sim {
         let payer = match def.scope {
             Scope::House => PayerAccount::House(initiator),
             Scope::Entity => {
+                let source = source.entity()?;
                 let template = self.template_slot(source)?;
                 if !self.rules.templates()[template.0 as usize]
                     .counters
@@ -69,11 +72,18 @@ impl Sim {
 
     pub(crate) fn resolve_ability_payer(
         &self,
-        source: SlotHandle,
+        source: impl Into<CastActor>,
         ability: AbilityId,
     ) -> Option<PayerAccount> {
-        let house = self.owner_slot(source)?;
-        let cost = self.rules.abilities.get(ability.0 as usize)?.cost();
+        let source = source.into();
+        let house = source.owner(self)?;
+        let cost = self
+            .rules
+            .abilities
+            .get(ability.0 as usize)?
+            .costs()
+            .first()
+            .copied();
         self.resolve_operation_payer(source, house, cost).flatten()
     }
 
@@ -123,10 +133,18 @@ impl Sim {
     ) -> AdmissionResult {
         let payment = |budget: &mut usize| {
             if let Some((payer, cost)) = request.payment {
-                if request.payment_work && crate::spatial::spend(budget).is_err() {
-                    return AdmissionResult::WorkLimit;
+                if request.payment_work {
+                    let lines = self.rules.abilities[request.ability.0 as usize]
+                        .costs()
+                        .len()
+                        .max(1);
+                    if *budget < lines {
+                        *budget = 0;
+                        return AdmissionResult::WorkLimit;
+                    }
+                    *budget -= lines;
                 }
-                if !self.operation_payment_allowed(payer, cost) {
+                if !self.can_fund_ability(request.ability, payer, cost) {
                     return AdmissionResult::InsufficientFunds;
                 }
             }
@@ -163,7 +181,13 @@ impl Sim {
         clock: Option<WorkClock>,
     ) -> OperationHandle {
         let def = &self.rules.abilities[ability.0 as usize];
-        let mut record = OperationRecord::new(ability, initiator_house, payer, def.payment, clock);
+        let mut record = OperationRecord::new(
+            ability,
+            initiator_house,
+            payer,
+            crate::operation_store::PaymentBasis::from_rule(def),
+            clock,
+        );
         record.burst_remaining = def.burst;
         self.change_reserved_products(initiator_house, ability, i32::from(record.burst_remaining));
         self.operation_store.insert(record)
@@ -172,6 +196,20 @@ impl Sim {
     pub(crate) fn release_operation(&mut self, operation: OperationHandle) {
         // A cast and its lane may release the same operation in either order.
         if let Some(record) = self.operation_store.release(operation) {
+            // Successful casts have already closed their watch. Any other
+            // disappearance (including owner loss) is a cancellation.
+            if let Some(observations) = &mut self.presentation {
+                observations.transition(operation, crate::OperationPhase::Cancelled);
+            }
+            if let crate::operation_store::TriggerContext::Vacancy { host, index, .. } =
+                record.trigger
+                && self.is_alive_slot(host)
+                && let Some(state) = self.entities.service_hosts.get_mut(host.slot)
+                && let Some(slot) = state.slots.get_mut(usize::from(index))
+                && slot.in_flight == Some(operation)
+            {
+                slot.in_flight = None;
+            }
             self.change_reserved_products(
                 record.initiator_house,
                 record.ability,
@@ -195,7 +233,7 @@ impl Sim {
         pending.retain(|&handle| {
             self.operation_store
                 .get(handle)
-                .is_some_and(|record| record.waiting_for_funds)
+                .is_some_and(|record| record.waiting_on.is_some())
         });
         self.wake_ability_operations(&pending);
         let deferred = self.wake_production_operations(&pending);
@@ -218,20 +256,32 @@ impl Sim {
             .then(|| Event::counter(payer.target(), counter, 0))
     }
 
-    pub(crate) fn operation_refund_credit(
+    pub(crate) fn operation_refund_credits<'a>(
+        &'a self,
+        record: OperationRecord,
+        retiring: &'a [SlotHandle],
+    ) -> impl Iterator<Item = RefundCredit> + 'a {
+        (0..self.bill_len(record)).filter_map(move |i| self.refund_line(record, i, retiring))
+    }
+
+    fn refund_line(
         &self,
         record: OperationRecord,
+        i: usize,
         retiring: &[SlotHandle],
     ) -> Option<RefundCredit> {
-        let credit = record.refund_credit()?;
-        if let PayerAccount::Entity(entity) = credit.0.0
+        if record.paid <= 0 || record.refund_committed {
+            return None;
+        }
+        let (payer, cost) = self.installment_at(record, i, 0, record.paid)?;
+        if let PayerAccount::Entity(entity) = payer
             && (!self.is_alive_slot(entity)
                 || retiring.binary_search(&entity).is_ok()
                 || self.retiring_accounts.binary_search(&entity).is_ok())
         {
             return None;
         }
-        Some(credit)
+        Some(((payer, cost.counter), i128::from(cost.amount)))
     }
 
     /// Apply credits at the caller's existing lifecycle boundary, coalescing by
@@ -241,8 +291,13 @@ impl Sim {
         record: OperationRecord,
         retiring: &[SlotHandle],
     ) {
-        if let Some((key, amount)) = self.operation_refund_credit(record, retiring) {
-            self.credit_refund(key, amount);
+        if record.paid <= 0 || record.refund_committed {
+            return;
+        }
+        for i in 0..self.bill_len(record) {
+            if let Some((key, amount)) = self.refund_line(record, i, retiring) {
+                self.credit_refund(key, amount);
+            }
         }
     }
 
@@ -291,18 +346,18 @@ impl Sim {
             OperationId::HouseProduction { manager, order } => {
                 self.request_cancel_house_production(house, manager, order)
             }
-            OperationId::EntityCast { entity, cast } => {
+            OperationId::Cast { caster, cast } => {
                 if TRACE {
                     self.trace_entity(
-                        Some(entity),
+                        caster.entity(),
                         RuleTraceEvent::Cancel {
                             house,
-                            caster: entity,
+                            caster,
                             cast,
                         },
                     );
                 }
-                self.cancel_active_ability(house, entity, cast);
+                self.cancel_active_ability(house, caster, cast);
             }
         }
     }

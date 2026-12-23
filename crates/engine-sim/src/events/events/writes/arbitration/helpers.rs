@@ -12,26 +12,24 @@ impl Sim {
         retired: &[SlotHandle],
     ) {
         let record = *self.operation_store.record(operation);
-        let Some(((payer, counter), amount)) = self.operation_refund_credit(record, retired) else {
-            return;
-        };
-        writes.push(PendingWrite {
-            target: payer.target(),
-            op: Write::Counter(
-                counter,
-                CounterWrite {
-                    prior: None,
-                    attributable: false,
-                    amount,
-                    set: None,
-                },
-            ),
-            rule: origin.rule,
-            event: origin.event,
-            damage_origin: None,
-        });
+        for ((payer, counter), amount) in self.operation_refund_credits(record, retired) {
+            writes.push(PendingWrite {
+                target: payer.target(),
+                op: Write::Counter(
+                    counter,
+                    CounterWrite {
+                        prior: None,
+                        attributable: false,
+                        amount,
+                        set: None,
+                    },
+                ),
+                rule: origin.rule,
+                event: origin.event,
+                damage_origin: None,
+            });
+        }
     }
-
     pub(super) fn counter_write_candidate(
         &self,
         target: SlotTarget,

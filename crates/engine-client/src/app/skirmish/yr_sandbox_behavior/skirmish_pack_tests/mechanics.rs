@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn request(s: &engine_schema::Symbols, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     }
 }
@@ -91,8 +91,10 @@ fn skirmish_pack_repairs_have_a_switch_one_debit_per_pulse_and_stop_on_empty() {
     );
     sim.step(&[request(s, e, "EngineerRepair")]).unwrap();
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster: e,
+        caster: e.into(),
         cast: sim.cast_sessions(e)[0].id,
         target: AbilityTarget::Entity(plant),
     }])
@@ -121,8 +123,10 @@ fn skirmish_pack_context_approach_claims_oil_and_cancels_invalid_targets() {
         sim.step(&[request(s, e, "CaptureBuilding")]).unwrap();
         let cast = sim.cast_sessions(e)[0].id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: PLAYER,
-            caster: e,
+            caster: e.into(),
             cast,
             target: AbilityTarget::Entity(o),
         }])
@@ -637,8 +641,10 @@ fn skirmish_pack_completed_blueprint_reports_the_original_yard_only_on_placement
     sim.step(&[request(s, id, "PlaceBuilding")]).unwrap();
     let cast = sim.cast_sessions(id)[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster: id,
+        caster: engine_sim::AbilityCaster::Entity(id),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 15, y: 10 }),
     }])

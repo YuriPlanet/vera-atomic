@@ -4,6 +4,7 @@
 //! Conditional data-link contributions with generation-safe source lifetimes.
 
 mod drain;
+mod orders;
 
 use super::*;
 use engine_schema::{DataLinkId, ModifierKind, SourceLost};
@@ -95,12 +96,17 @@ pub(crate) struct DataLinks {
     scratch_decisions: Vec<(usize, bool)>,
     scratch_old_tags: Vec<TagId>,
     scratch_tags: Vec<TagId>,
+    order_sources: Vec<SlotHandle>,
+    collecting_orders: bool,
     transfer_work_remaining: usize,
     transfer_work_exhausted: bool,
     // Ephemeral bucket preflight output, cleared before commit_writes returns.
     transfer_retirements: Vec<SlotHandle>,
     transfer_batch_active: bool,
     pending_transfers: Vec<transfer::PendingTransfer>,
+    // Per-slot scratch reused across settlements; the generation epoch avoids
+    // clearing it for every bucket or entity retirement.
+    transfer_scratch: transfer::TransferScratch,
 }
 
 pub(crate) fn supported(rules: &Rules, id: DataLinkId) -> bool {
@@ -358,6 +364,18 @@ impl Sim {
     }
 
     fn data_link_active(&self, source: SlotHandle, child: SlotHandle, id: DataLinkId) -> bool {
+        let mut budget = CONDITION_BUDGET;
+        self.check_link_conditions(source, child, id, &mut budget)
+            .unwrap_or(false)
+    }
+
+    fn check_link_conditions(
+        &self,
+        source: SlotHandle,
+        child: SlotHandle,
+        id: DataLinkId,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         let def = &self.rules.data_links[id.0 as usize];
         let event = Event {
             bucket: None,
@@ -370,10 +388,12 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
-        let mut budget = CONDITION_BUDGET;
-        def.conditions
-            .iter()
-            .all(|&condition| self.target_condition(event, condition, &mut budget) == Ok(true))
+        for &condition in &def.conditions {
+            if !self.target_condition(event, condition, budget)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Mount every authored link, including currently inactive stages.

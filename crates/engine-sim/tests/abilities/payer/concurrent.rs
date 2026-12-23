@@ -44,11 +44,19 @@ fn independent_pay_on_cast_sessions_wake_without_clearing_hold() {
         };
         let request = |ability| Command::RequestAbility {
             house: HouseId(0),
-            caster: actor,
+            caster: actor.into(),
             ability,
         };
-        let (_, first_op) = sim.step_with_ability_receipt(&[request(a)]).unwrap();
-        let (_, second_op) = sim.step_with_ability_receipt(&[request(b)]).unwrap();
+        let first_op = sim
+            .step_with_ability_receipts(&[request(a)])
+            .unwrap()
+            .1
+            .single(0);
+        let second_op = sim
+            .step_with_ability_receipts(&[request(b)])
+            .unwrap()
+            .1
+            .single(0);
         let first_op = first_op.expect("first admitted");
         let second_op = second_op.expect("second admitted");
         assert_ne!(first_op, second_op);
@@ -141,13 +149,15 @@ fn queued_cast_snapshot_reports_the_authoritative_paid_amount() {
             } else {
                 ScopeTarget::Entity(actor)
             };
-            let (_, operation) = sim
-                .step_with_ability_receipt(&[Command::RequestAbility {
+            let operation = sim
+                .step_with_ability_receipts(&[Command::RequestAbility {
                     house: HouseId(0),
-                    caster: actor,
+                    caster: actor.into(),
                     ability,
                 }])
-                .unwrap();
+                .unwrap()
+                .1
+                .single(0);
             let operation = operation.unwrap();
             let mut cast = None;
             for _ in 0..10 {
@@ -165,8 +175,10 @@ fn queued_cast_snapshot_reports_the_authoritative_paid_amount() {
             assert_eq!(snapshot.paid, expected_paid, "{scope} {mode}");
             assert_eq!(sim.counter(account, money), Some(50 - expected_paid));
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(0),
-                caster,
+                caster: engine_sim::AbilityCaster::Entity(caster),
                 cast,
                 target: engine_sim::AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
             }])

@@ -75,7 +75,7 @@ fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
     assert_eq!(entities.len(), 3);
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: entities[0],
+        caster: entities[0].into(),
         ability: compiled.symbols.ability("Cast").unwrap(),
     }])
     .unwrap();
@@ -86,9 +86,12 @@ fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
         .unwrap()
         .id;
     let select = |sim: &mut Sim, x| {
+        let pending = sim.cast_session(entities[0], cast).unwrap();
         sim.step(&[Command::SelectAbilityTarget {
+            stage: pending.stage,
+            attempt: pending.attempt,
             house: HouseId(0),
-            caster: entities[0],
+            caster: engine_sim::AbilityCaster::Entity(entities[0]),
             cast,
             target: AbilityTarget::Cell(CellCoord { x, y: 0 }),
         }])

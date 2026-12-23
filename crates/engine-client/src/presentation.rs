@@ -142,6 +142,7 @@ pub enum AudioKey {
     ProjectileArrival(u32),
     EntityDestroyed(u32),
     DamageApplied(u32),
+    Emitted(u32),
     UnitProduced(u32),
     BlueprintPlaced(u32),
     Transformed(u32),
@@ -208,6 +209,7 @@ fn mapped_audio_triggers<'a>(
                 let Some(pose) = pose else { continue };
                 (AudioKey::DamageApplied(template), pose.position)
             }
+            CueKind::Emitted { template, pose, .. } => (AudioKey::Emitted(template), pose.position),
             CueKind::UnitProduced { template, pose, .. } => {
                 (AudioKey::UnitProduced(template), pose.position)
             }

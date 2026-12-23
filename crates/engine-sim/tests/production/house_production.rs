@@ -20,7 +20,7 @@ fn setup(concurrency: &str) -> Case {
         "[Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
         [Entity:Factory]\nAbilities=Build\n[Entity:Child]\n\
         [QueueManager:Queue]\nScope=House\n{concurrency}\nCapacity=4\nExitOffsets=Offset(1,0)\n\
-        [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=4\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n"
+        [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeModifier=BuildSpeed\nChargeTime=4\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n"
     );
     let c = compile_ini("house-production.ini", &ini).unwrap();
     let factory = c.symbols.template("Factory").unwrap();
@@ -158,7 +158,7 @@ fn production_admission_observes_each_factory_condition_without_mutating_state()
         [Entity:Factory]\nAbilities=Build\nCounters=Gate\n[Entity:Child]\n\
         [QueueManager:Q]\nScope=House\nCapacity=1\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nStartCondition=Cond_ValueGTE(Counter(Self,Gate),1)\n\
-        QueueManager=Q\nChargeTime=100\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n";
+        QueueManager=Q\nChargeModifier=BuildSpeed\nChargeTime=100\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n";
     let compiled = compile_ini("per-factory-admission.ini", ini).unwrap();
     let template = compiled.symbols.template("Factory").unwrap();
     let ability = compiled.symbols.ability("Build").unwrap();
@@ -289,7 +289,7 @@ fn spawn(template: TemplateId, house: u32, x: i32, y: i32) -> Command {
 fn request(ability: AbilityId, factory: EntityId) -> Command {
     Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }
 }
@@ -367,8 +367,8 @@ fn parallel_orders_use_their_own_factory_speed_and_resume_independently() {
         [Entity:SlowFactory]\nAbilities=BuildB\n[Entity:UnitA]\n[Entity:UnitB]\n\
         [Event:Accelerate]\nEvent=OnCounterChanged(Speed)\nEffect=Eff_SetModifier(Self,Self,BuildSpeed,2)\n\
         [QueueManager:Q]\nScope=House\nConcurrency=2\nCapacity=4\nExitOffsets=Offset(1,0)\n\
-        [Ability:BuildA]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=10\nProduceEntity=UnitA\n\
-        [Ability:BuildB]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=10\nProduceEntity=UnitB\n";
+        [Ability:BuildA]\nTriggerMode=Active\nQueueManager=Q\nChargeModifier=BuildSpeed\nChargeTime=10\nProduceEntity=UnitA\n\
+        [Ability:BuildB]\nTriggerMode=Active\nQueueManager=Q\nChargeModifier=BuildSpeed\nChargeTime=10\nProduceEntity=UnitB\n";
     let c = compile_ini("house-speeds.ini", ini).unwrap();
     let fast_type = c.symbols.template("FastFactory").unwrap();
     let slow_type = c.symbols.template("SlowFactory").unwrap();

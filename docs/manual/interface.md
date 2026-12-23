@@ -135,6 +135,12 @@ Orientation=Vertical
 
 ### 控件
 
+按钮的 `Action=RequestAbility(技能名)` 读取规则里的施法主体。玩家技能无需选中单位。普通实体技能从当前选区找第一个能执行的己方成员。配置了 [多选派发](05-abilities-and-econ.md#一次下令给多个执行者) 的技能，点击时保留本次选区。需要目标时，先在本地选点，确认后才发一条派发命令。取消选点不会产生预付、冷却或订单。
+
+多选按钮可配置 `DispatchCount=Ready` 或 `DispatchCount=Estimated`。前者统计通过自身条件和个人费用检查的成员，后者按当前共享余额、名额及派发策略计算上限。目标未确定时仅表示上限，不能可靠预测延后支付时不显示预计数。省略此字段则不画角标。非技能按钮或没有派发策略的技能不能配置角标。
+
+同一局内重复渲染或只改视口尺寸时，按钮共享已有的技能与条件摘要。跨逻辑帧只复用能完整跟踪的玩家输入，包含玩家计数器、标签及指定设施的存续。随机条件和实体多选重新求值。点击仍由仿真检查权限、目标、费用和冷却。切换会话或观察方会清除原来的命中区和按下记录。
+
 - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则或侧栏未定义该名时静默禁用而非报错）。 `AccentColor=R,G,B,A` 指定生产图标悬停边框色。图像按钮使用 `LabelMode=Fallback` 时，仅缺图才绘制文字。
 - `CounterText` 用 `Value=MatchTime|Counter(名)` 和包含 `{value}` 的 `Format`、`Align=Left|Center|Right`、`VAlign=Top|Center|Bottom`、`TextScale`。可选 `Compare=Counter(名)` 提供 `{other}`，两个计数器都可读且主值小于比较值时使用 `BelowColor`（RGBA）。
 - `CounterBar` 可以使用 `Supply` 和 `Demand` 比较供需，或使用 `Counter` 和 `Max` 显示进度。

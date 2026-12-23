@@ -19,6 +19,7 @@ pub(crate) struct Motion {
     pub horizontal: u16,
     pub vertical: [f32; 2],
     pub gravity: f32,
+    pub max_fall_speed: Option<u16>,
     pub lift: u16,
     pub ticks: u16,
     pub elasticity: f32,
@@ -112,6 +113,18 @@ fn motion(source: &str, mut s: Section) -> Result<Motion, IniError> {
         rest_speed,
         spread,
         vertical,
+        max_fall_speed: if fields.contains_key("MaxFallSpeed") {
+            Some(bounded(
+                fields,
+                source,
+                section,
+                "MaxFallSpeed",
+                1,
+                1..=600,
+            )?)
+        } else {
+            None
+        },
         horizontal: bounded(fields, source, section, "Horizontal", 0, 0..=600)?,
         gravity: bounded(fields, source, section, "Gravity", 0., 0.0..=600.0)?,
         lift: bounded(fields, source, section, "Lift", 0, 0..=600)?,

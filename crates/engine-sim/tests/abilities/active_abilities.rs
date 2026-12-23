@@ -124,17 +124,20 @@ fn request(f: &mut Fixture) {
     f.sim
         .step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: f.caster,
+            caster: f.caster.into(),
             ability: f.ability,
         }])
         .unwrap();
 }
 fn select(f: &mut Fixture, x: i32, y: i32) {
-    let cast = f.sim.cast_sessions(f.caster).into_iter().next().unwrap().id;
+    let pending = f.sim.cast_sessions(f.caster).into_iter().next().unwrap();
+    let cast = pending.id;
     f.sim
         .step(&[Command::SelectAbilityTarget {
+            stage: pending.stage,
+            attempt: pending.attempt,
             house: HouseId(0),
-            caster: f.caster,
+            caster: f.caster.into(),
             cast,
             target: AbilityTarget::Cell(cell(x, y)),
         }])
@@ -158,6 +161,7 @@ fn original_chronosphere_captures_filters_and_retries_blocked_destination_on_sel
     select(&mut f, 9, 9);
     let blocked = f.sim.cast_sessions(f.caster).into_iter().next().unwrap();
     assert_eq!(blocked.phase, CastPhase::WaitingForTarget);
+    assert_eq!(blocked.attempt, cast.attempt + 1);
     assert!(blocked.selected.is_none());
     assert_eq!(f.sim.position(f.ally), Some(pos(4, 4)));
     assert_eq!(f.sim.position(f.enemy), Some(pos(5, 4)));
@@ -166,6 +170,20 @@ fn original_chronosphere_captures_filters_and_retries_blocked_destination_on_sel
         .unwrap();
     assert!(f.sim.cast_sessions(f.caster).into_iter().next().is_some());
     assert_eq!(f.sim.position(f.ally), Some(pos(4, 4)));
+    // A duplicate of the first blocked packet cannot take effect just because
+    // the blocker has moved. The player must choose the destination again.
+    f.sim
+        .step(&[Command::SelectAbilityTarget {
+            stage: cast.stage,
+            attempt: cast.attempt,
+            house: HouseId(0),
+            caster: f.caster.into(),
+            cast: cast.id,
+            target: AbilityTarget::Cell(cell(9, 9)),
+        }])
+        .unwrap();
+    assert_eq!(f.sim.position(f.ally), Some(pos(4, 4)));
+    assert_eq!(f.sim.cast_sessions(f.caster), vec![blocked]);
     select(&mut f, 9, 9);
     assert!(f.sim.cast_sessions(f.caster).into_iter().next().is_none());
     assert_eq!(f.sim.position(f.ally), Some(pos(9, 9)));
@@ -226,8 +244,8 @@ fn prepay_and_installments_refund_on_cancel() {
         f.sim
             .step(&[Command::CancelOperation {
                 house: HouseId(0),
-                operation: engine_sim::OperationId::EntityCast {
-                    entity: f.caster,
+                operation: engine_sim::OperationId::Cast {
+                    caster: f.caster.into(),
                     cast,
                 },
             }])
@@ -340,8 +358,8 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
     f.sim
         .step(&[Command::CancelOperation {
             house: HouseId(0),
-            operation: engine_sim::OperationId::EntityCast {
-                entity: f.caster,
+            operation: engine_sim::OperationId::Cast {
+                caster: f.caster.into(),
                 cast,
             },
         }])
@@ -360,15 +378,17 @@ fn stale_and_unauthorized_inputs_are_diagnostic_and_do_not_halt() {
     f.sim
         .step(&[
             Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(1),
-                caster: f.caster,
+                caster: f.caster.into(),
                 cast: id,
                 target: AbilityTarget::Cell(cell(4, 4)),
             },
             Command::CancelOperation {
                 house: HouseId(0),
-                operation: engine_sim::OperationId::EntityCast {
-                    entity: f.caster,
+                operation: engine_sim::OperationId::Cast {
+                    caster: f.caster.into(),
                     cast: engine_sim::CastId(id.0 + 1),
                 },
             },
@@ -429,5 +449,46 @@ fn empty_capture_requires_another_first_selection() {
             .unwrap()
             .stage,
         1
+    );
+}
+
+#[test]
+fn stale_first_cell_cannot_advance_the_second_target_or_replace_pending_input() {
+    let mut f = fixture("CostMode=PayOnCast\nCost=Money(10)\n");
+    request(&mut f);
+    let initial = f.sim.cast_sessions(f.caster).remove(0);
+    let choose = |point| Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
+        house: HouseId(0),
+        caster: f.caster.into(),
+        cast: initial.id,
+        target: AbilityTarget::Cell(point),
+    };
+    let pick = choose(cell(4, 4));
+    f.sim.step(&[pick.clone(), choose(cell(15, 15))]).unwrap();
+    let after_first = f.sim.cast_sessions(f.caster).remove(0);
+    assert_eq!(after_first.captured.len(), 2);
+    assert_eq!(after_first.stage, 1);
+    for late in [pick, choose(cell(8, 7))] {
+        f.sim.step(&[late]).unwrap();
+        assert_eq!(f.sim.cast_sessions(f.caster), vec![after_first.clone()]);
+        assert!(
+            f.sim
+                .ability_diagnostics()
+                .iter()
+                .any(|d| d.kind == engine_sim::AbilityDiagnosticKind::InvalidTarget)
+        );
+        assert_eq!(f.sim.position(f.ally), Some(pos(4, 4)));
+        assert_eq!(
+            f.sim.counter(ScopeTarget::House(HouseId(0)), f.money),
+            Some(200)
+        );
+    }
+    select(&mut f, 8, 7);
+    assert_eq!(f.sim.position(f.ally), Some(pos(8, 7)));
+    assert_eq!(
+        f.sim.counter(ScopeTarget::House(HouseId(0)), f.money),
+        Some(190)
     );
 }

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Match canvas input uses the same resolved nodes as rendering.
-use super::{Capture, LocalAction, selected_caster};
+use super::state::{ButtonIntent, ability_button};
+use super::{Capture, LocalAction};
 use crate::ui_canvas::{Action, SliderTarget, Widget, layout::contains};
 use crate::window::{
     App,
@@ -51,7 +52,7 @@ pub(super) fn help_overlay_to_open(
 }
 
 fn same_grid_press(
-    capture: Capture,
+    capture: &Capture,
     current: Option<crate::sidebar::SidebarHit>,
     slot: Option<u16>,
 ) -> bool {
@@ -145,9 +146,9 @@ impl App {
             .canvas
             .presented_layout()
             .is_none_or(|layout| blocked_world(layout.tactical, self.cursor, hit.is_some()));
-        if let Some(capture) = self.canvas.capture {
+        if let Some(capture) = self.canvas.capture.as_ref() {
             if captured_release(Some(capture.button), button, state) == Some(true) {
-                self.canvas.capture = None;
+                let capture = self.canvas.capture.take().unwrap();
                 if self.dragging_minimap {
                     self.dragging_minimap = false;
                     return true;
@@ -261,11 +262,12 @@ impl App {
         } else {
             None
         };
+        let mut work = engine_sim::MAX_UI_BUTTON_CONDITION_WORK;
         let caster = match &node.widget {
             Widget::Button(button) => match &button.action {
-                Action::RequestAbility(ability) => ability
-                    .id
-                    .and_then(|id| selected_caster(&self.session.host, &self.selected, Some(id))),
+                Action::RequestAbility(ability) => ability.id.and_then(|id| {
+                    ability_button(&self.session.host, &self.selected, id, &mut work).intent
+                }),
                 _ => None,
             },
             _ => None,
@@ -332,14 +334,27 @@ impl App {
                 }
                 Action::CommandAction(name) => self.canvas_command(&name, event_loop),
                 Action::RequestAbility(ability) => {
+                    let mut work = engine_sim::MAX_UI_BUTTON_CONDITION_WORK;
                     if let (Some(caster), Some(id)) = (capture.caster, ability.id)
-                        && selected_caster(&self.session.host, &self.selected, Some(id))
-                            == Some(caster)
-                        && self.queue_interactive_command(engine_sim::Command::RequestAbility {
-                            house: crate::window::sidebar::LOCAL_HOUSE,
-                            caster,
-                            ability: id,
-                        })
+                        && ability_button(&self.session.host, &self.selected, id, &mut work)
+                            .intent
+                            .as_ref()
+                            == Some(&caster)
+                        && match caster {
+                            ButtonIntent::Single(caster) => self.queue_interactive_command(
+                                engine_sim::Command::RequestAbility {
+                                    house: crate::window::sidebar::LOCAL_HOUSE,
+                                    caster,
+                                    ability: id,
+                                },
+                            ),
+                            ButtonIntent::Group(entities) => self.canvas_cast.dispatch(
+                                &self.session.host,
+                                id,
+                                entities,
+                                &mut self.orders,
+                            ),
+                        }
                     {
                         self.target_mode = None;
                         self.tactical_mode = None;
@@ -368,7 +383,7 @@ impl App {
                         .canvas
                         .presented_layout()
                         .and_then(|layout| layout.hit_slot(capture.node, self.cursor));
-                    if same_grid_press(capture, current, slot)
+                    if same_grid_press(&capture, current, slot)
                         && let Some(expected) = capture.hit
                         && !conflicts_with_cast(
                             self.canvas_cast.active(),

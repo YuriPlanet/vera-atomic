@@ -12,6 +12,7 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TimerTarget {
     Global,
+    House(HouseId),
     Entity(SlotHandle),
 }
 
@@ -31,6 +32,7 @@ pub(crate) struct TimerOccurrence {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Origin {
+    remaining: Option<u64>,
     caster_house: Option<HouseId>,
     source: Option<SlotHandle>,
 }
@@ -86,6 +88,8 @@ struct Node {
 /// exactly one node per entry, so repeated resets never accumulate stale nodes.
 #[derive(Default)]
 pub(crate) struct Schedule<P> {
+    // Up to MAX_PLAYERS rows, allocated only on the first house signal.
+    houses: Vec<HouseTimers<P>>,
     global: Entries<P>,
     entities: DenseSparseSet<Entries<P>>,
     active_slots: ScopedTags,
@@ -96,6 +100,11 @@ pub(crate) struct Schedule<P> {
     count_slots: ScopedTags,
 }
 
+#[derive(Default)]
+struct HouseTimers<P> {
+    entries: Entries<P>,
+    counts: Vec<(EventId, u64)>,
+}
 pub(crate) type Timers = Schedule<Origin>;
 /// Status deadlines have no source payload and never record signal dispatches.
 pub(crate) type StatusDeadlines = Schedule<()>;
@@ -113,7 +122,7 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
 
     fn key(target: TimerTarget, kind: TimerKind) -> (u32, TimerKind) {
         let generation = match target {
-            TimerTarget::Global => 0,
+            TimerTarget::Global | TimerTarget::House(_) => 0,
             TimerTarget::Entity(handle) => handle.generation,
         };
         (generation, kind)
@@ -122,6 +131,10 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
     fn entries(&self, target: TimerTarget) -> &[Entry<P>] {
         match target {
             TimerTarget::Global => &self.global.by_key,
+            TimerTarget::House(h) => self
+                .houses
+                .get(h.0 as usize)
+                .map_or(&[], |row| &row.entries.by_key),
             TimerTarget::Entity(handle) => self
                 .entities
                 .get(handle.slot)
@@ -129,9 +142,18 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
         }
     }
 
+    fn house_mut(&mut self, h: HouseId) -> &mut HouseTimers<P> {
+        debug_assert!(h.0 < crate::MAX_PLAYERS);
+        let index = h.0 as usize;
+        if index >= self.houses.len() {
+            self.houses.resize_with(index + 1, HouseTimers::default);
+        }
+        &mut self.houses[index]
+    }
     fn entries_mut(&mut self, target: TimerTarget) -> &mut Entries<P> {
         match target {
             TimerTarget::Global => &mut self.global,
+            TimerTarget::House(h) => &mut self.house_mut(h).entries,
             TimerTarget::Entity(handle) => self
                 .entities
                 .get_mut(handle.slot)
@@ -300,6 +322,7 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
             let entry = &self.entries(node.target)
                 [self.find(node.target, node.kind).expect("active timer")];
             let Origin {
+                remaining: _,
                 caster_house,
                 source,
             } = entry.payload.into();
@@ -326,6 +349,11 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
         for entry in self.global.active() {
             self.hash_entry(h, TimerTarget::Global, entry);
         }
+        for (i, house) in self.houses.iter().enumerate() {
+            for entry in house.entries.active() {
+                self.hash_entry(h, TimerTarget::House(HouseId(i as u32)), entry);
+            }
+        }
         for slot in self.active_slots.iter() {
             let slot = slot as u32;
             for entry in self
@@ -349,7 +377,20 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
             h.u32(id.0);
             h.u64(count);
         }
-        h.u64(self.count_slots.len() as u64);
+        let counts = self
+            .houses
+            .iter()
+            .enumerate()
+            .filter(|(_, house)| !house.counts.is_empty());
+        h.u64((self.count_slots.len() + counts.clone().count()) as u64);
+        for (i, house) in counts {
+            crate::CastActor::House(HouseId(i as u32)).hash_into(h);
+            h.u64(house.counts.len() as u64);
+            for &(id, count) in &house.counts {
+                h.u32(id.0);
+                h.u64(count);
+            }
+        }
         for slot in self.count_slots.iter() {
             let (generation, counts) = self.entity_counts.get(slot as u32).expect("count slot");
             h.u32(slot as u32);
@@ -365,24 +406,28 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
     fn hash_entry(&self, h: &mut Fnv, target: TimerTarget, entry: &Entry<P>) {
         match target {
             TimerTarget::Global => h.u8(0),
+            TimerTarget::House(house) => {
+                h.u8(2);
+                h.u32(house.0);
+            }
             TimerTarget::Entity(handle) => {
                 h.u8(1);
                 h.u32(handle.slot);
                 h.u32(handle.generation);
             }
         }
+        let origin: Origin = entry.payload.into();
         match entry.kind {
             TimerKind::Periodic(interval) => {
                 h.u8(0);
                 h.u64(interval);
             }
             TimerKind::Signal(event) => {
-                h.u8(1);
+                h.u8(if origin.remaining.is_some() { 2 } else { 1 });
                 h.u32(event.0);
             }
         }
-        h.u64(self.heap[entry.heap_index].due);
-        let origin: Origin = entry.payload.into();
+        h.u64(origin.remaining.unwrap_or(self.heap[entry.heap_index].due));
         match origin.source {
             Some(source) => {
                 h.u8(1);
@@ -402,6 +447,55 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
 }
 
 impl Schedule<Origin> {
+    pub(crate) fn time_left(
+        &self,
+        house: HouseId,
+        event: EventId,
+        now: u64,
+    ) -> Option<(u64, bool)> {
+        let target = TimerTarget::House(house);
+        let kind = TimerKind::Signal(event);
+        let i = self.find(target, kind).ok()?;
+        let held = self.entries(target)[i].payload.remaining;
+        Some((
+            held.unwrap_or(self.due(target, kind)?.saturating_sub(now)),
+            held.is_some(),
+        ))
+    }
+    /// Keep one indexed heap entry. The payload owns the remaining duration
+    /// only while paused. Reset replaces the payload, cancel removes the entry.
+    pub(crate) fn edit_signal(
+        &mut self,
+        target: TimerTarget,
+        kind: TimerKind,
+        now: u64,
+        extend: u64,
+        pause: Option<bool>,
+    ) {
+        let Some(due) = self.due(target, kind) else {
+            return;
+        };
+        let i = self.find(target, kind).expect("active signal");
+        let held = self.entries(target)[i].payload.remaining;
+        let paused = pause.unwrap_or(held.is_some());
+        if extend == 0 && paused == held.is_some() {
+            return;
+        }
+        let left = held
+            .unwrap_or_else(|| due.saturating_sub(now))
+            .saturating_add(extend);
+        self.entries_mut(target).by_key[i].payload.remaining = paused.then_some(left);
+        self.set(
+            target,
+            kind,
+            if paused {
+                u64::MAX
+            } else {
+                now.saturating_add(left)
+            },
+        );
+    }
+
     pub(crate) fn set_with_caster(
         &mut self,
         target: TimerTarget,
@@ -413,6 +507,7 @@ impl Schedule<Origin> {
         self.set(target, kind, due);
         let index = self.find(target, kind).expect("timer just set");
         self.entries_mut(target).by_key[index].payload = Origin {
+            remaining: None,
             caster_house,
             source,
         };
@@ -420,6 +515,7 @@ impl Schedule<Origin> {
     pub(crate) fn triggered(&self, target: TimerTarget, id: EventId) -> u64 {
         let counts = match target {
             TimerTarget::Global => Some(&self.global_counts),
+            TimerTarget::House(h) => self.houses.get(h.0 as usize).map(|row| &row.counts),
             TimerTarget::Entity(entity) => self
                 .entity_counts
                 .get(entity.slot)
@@ -439,6 +535,7 @@ impl Schedule<Origin> {
     pub(crate) fn record_dispatch(&mut self, target: TimerTarget, id: EventId) {
         let counts = match target {
             TimerTarget::Global => &mut self.global_counts,
+            TimerTarget::House(h) => &mut self.house_mut(h).counts,
             TimerTarget::Entity(entity) => {
                 if self.entity_counts.get(entity.slot).is_none() {
                     self.entity_counts

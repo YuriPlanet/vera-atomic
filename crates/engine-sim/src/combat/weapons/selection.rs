@@ -43,7 +43,8 @@ impl Sim {
                 continue;
             }
             if !ability
-                .trigger_mode
+                .activation
+                .triggers
                 .is_some_and(engine_schema::TriggerMode::allows_auto)
             {
                 continue;
@@ -66,7 +67,7 @@ impl Sim {
                 }
             }
             if ready
-                && ability.cost().is_some()
+                && !ability.costs().is_empty()
                 && !self.weapon_can_pay(shooter, ability_id, budget)?
             {
                 ready = false;
@@ -190,11 +191,15 @@ impl Sim {
                 }
                 let firepower =
                     self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
+                let firepower = self.weapon_firepower(shooter, firepower);
                 let cooldown = scaled_cooldown(ability.cooldown.frames() as u64, rate)
                     .expect("ready ability has positive attack speed");
+                let (origin, port) = self.weapon_origin_and_port(shooter);
                 return Ok(WeaponSelection {
                     shot: Some(FireIntent {
                         source: shooter,
+                        origin,
+                        port,
                         target: ForceTarget::Entity(target),
                         source_owner: self.entities.owners[shooter.slot as usize],
                         target_owner: self.owner_slot(target),

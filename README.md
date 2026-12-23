@@ -6,33 +6,14 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 **Rust 2024** · Windows / Linux · [GPL-3.0-only](LICENSE) · 设计上限 32 个玩家槽、20,000 个同时存活的实体
 
-> **规则与回放格式** · **Rules V46 / State Hash V60 / Replay V60 / `.vrules` V3 / `VAMAP` V2**
+> **规则与回放格式** · 首个正式 Release 前只读写当前布局，按源码提交和内容指纹复验。
 
-**本地进展** · [M8 本地自动化验收](docs/reference/m8-acceptance.md#m8-f)通过。十国可开局，[125 个原版登记项](docs/reference/m8-access.csv)中 84 项基础可用、6 项提供前置、35 项仅预览。三阵营经济、[战斗时序](docs/reference/m8-acceptance.md#m8-d)、[世界画面](docs/reference/m8-acceptance.md#m8-e)与[建筑操作](docs/reference/m8-acceptance.md#m8-e23-tools)已接入。动态车体、部件和阴影支持 [GPU 绘制与缓存](docs/reference/m8-acceptance.md#m8-vxl-gpu)。真人复测和远端规模测试待验。
+## 当前进展
 
-**地图转换** · [M9-1](docs/reference/m9-plan.md#m9-1) 已接入选图后的自动转换和本地缓存。[逐图普查](docs/reference/m9-map-audit.csv)中 270 条记录有 266 条通过单人开局装配，4 条因占格或起点问题被拒绝。[M9-1b](docs/reference/m9-plan.md#m9-1b) 已支持六战区与自定义地块同图混排。可直接使用[纯 INI 样图](crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)或为旧图添加独立地图层。[M9-2 地图生态](docs/reference/m9-plan.md#m9-2)接入可毁障碍、矿柱复产、围墙和预置箱，附[遭遇战样图](crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap)。[桥隧示例](crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)展示分层交会、断桥维修和双向通道，范围见 [M9-3](docs/reference/m9-plan.md#m9-3)。[M9-4](docs/reference/m9-plan.md#m9-4) 接入长途分段、出口前瞻、跨层让格及矿车入站对正。[M9-5](docs/reference/m9-plan.md#m9-5) 接入[三阵营临岸船厂](crates/engine-client/scenarios/skirmish-pack/README.md)、水域出港、两栖运输按尺寸装卸及航迹和沉没表现。
-
-[三大支柱交叉回归](docs/reference/m9-plan.md#shared-admission)覆盖显式目标权限、武器提交复验、载员过洞、分层卸客、夜鹰起降、服务出口和生产交接。
-
-[M7 局内 HUD、操控与音频](docs/roadmap.md#m7-client) 已接入分格血条、事件轮巡、语音调度、快捷键编辑及实际收入提示。[自动化与待复测范围](docs/reference/m7-acceptance.md) · [现有基线总差异](docs/reference/vera-base-differences.md) · [三阵营科技树差异](docs/reference/vera-base-differences.md#tech-gaps) · [任务归属](docs/roadmap.md#gap-routing) · [旧编号对照](docs/roadmap.md#renumber)
-
-[M6-6d 画面对照](docs/reference/skirmish-pack-visual-audit.md#m66d) 已修正命中动画、导弹线尾和爆炸淡出。碎片运动可独立配置，战术名称可复用生产按钮文字。离屏测试覆盖原版素材取帧、碎片落地、建筑损伤与变卖，真人验收留待集中复测。
-
-[M6-7c 战术反馈](docs/manual/06-visuals-audio-ui.md#tactical-feedback) 已接入本地明文遭遇战包。Shift 点空地追加移动，绿线显示剩余路径点，红线显示攻击目标。悬停可见单位一秒显示名称，单位编队号在血条左上方，建筑编队号在立体选框左下方。待原版表现集中手测。
-
-[M6-6c 战斗与建筑动画](docs/reference/skirmish-pack-visual-audit.md#m66c) 已接入明文遭遇战包。蓝图落地后原建造厂播放吊臂动作，维修、变卖与战斗摧毁分别显示扳手、逆向收起与金属碎片。盟苏实机复测待完成。
-
-[M6-5h 遭遇战](docs/reference/m6-5h-audit.md)加入建造邻接、持续维修、工程师趋近、按造价晋升、矿石再生、超时空返厂和四槽机场。按住 `Ctrl` 点击地面或友军可强制攻击。
-
-[M6-5h 现场复验](docs/reference/m6-5h-field.md) 核对出击返航、部署开火、追踪目标失效、矿格密度、移动阴影与兵营和战车厂出厂显示。旧录像输入差分与重新导图验收分开记录。
-
-**持续区域效果**。遭遇战包已用[地格场](docs/manual/02-entities-and-world.md)接通辐射工兵部署、自爆卡车与核电站战损残留。核弹发射井仍仅预览。
-
-[M10-2 经济与载员](docs/reference/m10-2-acceptance.md)接入驻军、随车射击、可见坦克车位与房间工具箱。默认交矿直接入账。通过同步脚本的 `-Profile` 选择仓储、驾驶员、栅栏或 IFV 扩展。
-
-[M10-1 实战与验收](docs/reference/m10-1-acceptance.md)涵盖多功能步兵车换装、悬浮载具失电，以及 V3 和无畏舰的分段发射、拦截与补充。使用遭遇战包，当前仅有本机自动化证据。
-
-[M10-3 运动器接口](docs/manual/03-movement-and-map.md#速度和转向)用格/帧、圈/帧与比例声明参数，`Drive.*`、`Hover.*` 等作者简写由预设换算。A、B 批接入支承面相对悬浮、传送恢复、飞行净空和从强攻拾取到命中结算的表面身份。见[遭遇战回归](docs/reference/skirmish-pack-yr-parity.md#m10-3-ab)及[后续计划](docs/reference/m10-3-plan.md)。
+- [M10 三大支柱与战略技能](docs/milestones/m10-ability-plan.md)正在实施。已接入[多资源支付、首次生效锁费、玩家施法、按槽补充、分层选点、多选派发与单跳联动](docs/manual/05-abilities-and-econ.md)。[技能按钮](docs/manual/interface.md)可显示自身就绪数或预计可发动数。进度和待验项见[分批核验](docs/milestones/m10-ability-acceptance.md)。
+- [M10-3 空中、载荷与跨层战斗](docs/milestones/m10-3-plan.md)已推进到 D 批。查[运动与地表](docs/reference/skirmish-pack-yr-parity.md#m10-3-ab)、[直升机与载位](docs/reference/skirmish-pack-yr-parity.md#m10-3-c1)、[舰载机与潜艇](docs/reference/skirmish-pack-yr-parity.md#m10-3-d)的落地范围。侦察机、美国伞兵和科技机场伞兵已接入[空援回归](docs/milestones/m10-ability-acceptance.md)。六座战略设施与四种普通心控对象已接入遭遇战。极限过载、双厂订单归属、控制环和天色叠加已有自动化回归。分项实测和剩余差异见[技能验收记录](docs/milestones/m10-ability-acceptance.md)，真人待验。
+- [统一战区](docs/manual/02-entities-and-world.md#mixed-tiles)允许一张地图混排不同地块集。用[原生示例](crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)查看地块、地貌和对象外观如何分开配置。
+- 查具体单位能做什么，读[实战名录](docs/reference/skirmish-pack-roster.md)。对照原版行为，读[差异总表](docs/reference/vera-base-differences.md)。[路线图](docs/roadmap.md#pending)单列未完成项和待复测场景。
 
 ## 开始使用
 

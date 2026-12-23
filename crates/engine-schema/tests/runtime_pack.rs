@@ -46,7 +46,7 @@ fn assert_round_trip(name: &str, text: &str) {
         assert_eq!(
             original.rules.to_bytes(),
             loaded.rules.to_bytes(),
-            "{name}: V46 bytes"
+            "{name}: bytes"
         );
         assert_eq!(
             original.rules.fingerprint(),
@@ -281,25 +281,25 @@ fn explicit_selection_cannot_publish_a_private_preset_symbol() {
 }
 
 fn reseal(bytes: &mut [u8]) {
-    let n = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
-    let fingerprint = bytes[64..64 + n]
+    let n = u32::from_le_bytes(bytes[58..62].try_into().unwrap()) as usize;
+    let fingerprint = bytes[62..62 + n]
         .iter()
         .fold(0xcbf29ce484222325_u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
         });
-    bytes[12..20].copy_from_slice(&fingerprint.to_le_bytes());
+    bytes[10..18].copy_from_slice(&fingerprint.to_le_bytes());
     let mut hash = Sha256::new();
-    hash.update(&bytes[..28]);
-    hash.update(&bytes[60..]);
-    bytes[28..60].copy_from_slice(&hash.finalize());
+    hash.update(&bytes[..26]);
+    hash.update(&bytes[58..]);
+    bytes[26..58].copy_from_slice(&hash.finalize());
 }
 
 #[test]
-fn resealed_old_rules_version_is_rejected() {
+fn resealed_invalid_rules_magic_is_rejected() {
     let compiled = compile_ini("ground", "[Locomotor:G]\nMode=Ground\n").unwrap();
     let mut bytes = export_runtime_rules(&compiled, StripMode::All).unwrap();
-    assert_eq!(&bytes[64..68], &[0x56, 0x41, 0, 46]);
-    bytes[67] = 45;
+    assert_eq!(&bytes[62..65], &[0x56, 0x41, 0]);
+    bytes[64] = 255;
     reseal(&mut bytes);
     assert!(read_runtime_rules(&bytes).is_err());
 }
@@ -324,7 +324,7 @@ fn valid_checksum_and_fingerprint_do_not_hide_invalid_typed_ids() {
         "mount change must isolate a single ID byte"
     );
     let mut bytes = export_runtime_rules(&original, StripMode::All).unwrap();
-    bytes[64 + differences[0]] = 255;
+    bytes[62 + differences[0]] = 255;
     reseal(&mut bytes);
     assert!(
         read_runtime_rules(&bytes).is_err(),
@@ -353,7 +353,7 @@ fn valid_checksum_and_fingerprint_do_not_hide_a_condition_cycle() {
         "condition change must isolate one reference byte"
     );
     let mut bytes = export_runtime_rules(&original, StripMode::All).unwrap();
-    bytes[64 + differences[0]] = 0; // A references itself.
+    bytes[62 + differences[0]] = 0; // A references itself.
     reseal(&mut bytes);
     assert!(
         read_runtime_rules(&bytes).is_err(),
@@ -365,8 +365,8 @@ fn valid_checksum_and_fingerprint_do_not_hide_a_condition_cycle() {
 fn valid_checksum_does_not_hide_an_invalid_external_binding() {
     let compiled = compile_ini("binding.ini", "[Entity:E]\n@PublicBinding=yes\n").unwrap();
     let mut bytes = export_runtime_rules(&compiled, StripMode::Bindings).unwrap();
-    let rules_len = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
-    let bindings = 64 + rules_len;
+    let rules_len = u32::from_le_bytes(bytes[58..62].try_into().unwrap()) as usize;
+    let bindings = 62 + rules_len;
     assert!(u32::from_le_bytes(bytes[bindings..bindings + 4].try_into().unwrap()) > 0);
     bytes[bindings + 5..bindings + 9].copy_from_slice(&u32::MAX.to_le_bytes());
     reseal(&mut bytes);
@@ -410,7 +410,7 @@ fn resealed_payload_cannot_bypass_event_or_nested_ability_operation_validation()
             "test input must isolate the operation value"
         );
         let mut pack = export_runtime_rules(&source, StripMode::All).unwrap();
-        let index = 64 + differences[0];
+        let index = 62 + differences[0];
         if fixed_point {
             pack[index + 3] = 0x80;
         } else {
@@ -422,4 +422,33 @@ fn resealed_payload_cannot_bypass_event_or_nested_ability_operation_validation()
             "invalid operation accepted: {from}"
         );
     }
+}
+
+#[test]
+fn previous_selection_capture_preserves_its_source_in_both_stripping_modes() {
+    assert_round_trip(
+        "previous.ini",
+        "[SearchArea:Area]
+Radius=1
+SurfaceSource=Contact
+[Ability:Shift]
+TriggerMode=Active
+CastSteps=Pick,Commit
+[CastStep:Pick]
+Input=Cell
+[CastStep:Commit]
+Input=Cell
+CaptureArea=Area
+CaptureOrigin=Previous
+Effects=Eff_Relocate(TargetGroup,TargetCell)
+",
+    );
+}
+
+#[test]
+fn link_forwarding_preserves_the_exact_order_permissions() {
+    assert_round_trip(
+        "forward.ini",
+        "[DataLink:AllKinds]\nOnSourceLost=Detach\nForward=Move,AttackMove,Patrol,Stop,Guard,Attack,ForceAttack,Dispatch\n[DataLink:Subset]\nOnSourceLost=Keep\nForward=ForceAttack,Dispatch\n",
+    );
 }

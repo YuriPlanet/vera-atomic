@@ -1,0 +1,264 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+#[test]
+fn single_controller_returns_a_live_vehicle_and_rejects_immune_units() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 9, 10000, &[]);
+        sim.step(&[
+            spawn(&s, PLAYER, "YURI", 16, 16),
+            spawn(&s, HouseId(1), "AMCV", 18, 16),
+            spawn(&s, HouseId(1), "BRUTE", 22, 16),
+        ])
+        .unwrap();
+        let source = unit(&sim, &s, "YURI");
+        tick(&mut sim, 12);
+        assert_eq!(sim.owner_link_count(source), 1, "{:?}", sim.diagnostics());
+        assert!(find(&sim, &s, "BRUTE").is_empty());
+        let vehicle = unit(&sim, &s, "AMCV");
+        request(&mut sim, &s, vehicle, "Deploy");
+        assert_eq!(sim.template(vehicle), s.template("AMCV"));
+        sim.step(&[Command::Despawn { entity: source }]).unwrap();
+        assert_eq!(sim.owner(vehicle), Some(HouseId(1)));
+        assert!(!sim.owner_bound(vehicle));
+    }
+}
+
+#[test]
+fn tower_caps_at_three_and_power_loss_releases_all() {
+    let (mut sim, s) = economy(9, 10000, &[]);
+    sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
+    let mcv = unit(&sim, &s, "PCV");
+    request(&mut sim, &s, mcv, "DeployYard");
+    sim.step(&[
+        spawn(&s, PLAYER, "YAPSYT", 2, 2),
+        Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("PowerSupply").unwrap(),
+            delta: 100,
+        },
+    ])
+    .unwrap();
+    let tower = unit(&sim, &s, "YAPSYT");
+    place(&mut sim, &s, tower, 15, 10);
+    for y in 9..13 {
+        sim.step(&[spawn(&s, HouseId(1), "AMCV", 18, y)]).unwrap();
+    }
+    tick(&mut sim, 330);
+    assert_eq!(sim.owner_link_count(tower), 3, "{:?}", sim.diagnostics());
+    request(&mut sim, &s, tower, "TogglePower");
+    tick(&mut sim, 2);
+    assert_eq!(sim.owner_link_count(tower), 0);
+    assert!(find(&sim, &s, "AMCV").is_empty());
+    request(&mut sim, &s, tower, "TogglePower");
+    tick(&mut sim, 105);
+    assert!(sim.owner_link_count(tower) > 0);
+}
+
+#[test]
+fn overload_follows_actual_links_instead_of_weapon_damage() {
+    let (mut sim, s) = economy(9, 10000, &[]);
+    sim.step(&[spawn(&s, PLAYER, "MIND", 12, 12)]).unwrap();
+    let host = unit(&sim, &s, "MIND");
+    for y in 10..14 {
+        sim.step(&[spawn(&s, HouseId(1), "AMCV", 15, y)]).unwrap();
+    }
+    tick(&mut sim, 70);
+    assert_eq!(sim.owner_link_count(host), 4, "{:?}", sim.diagnostics());
+    assert_eq!(sim.health(host), Some((450, 500)));
+    tick(&mut sim, 60);
+    assert_eq!(sim.health(host), Some((400, 500)));
+    tick(&mut sim, 500);
+    assert_eq!(sim.health(host), None);
+    assert!(find(&sim, &s, "AMCV").is_empty());
+}
+
+#[test]
+fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 0, 10000, &[]);
+        let rival = HouseId(1);
+        sim.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]).unwrap();
+        let mcv = unit(&sim, &s, "AMCV");
+        request(&mut sim, &s, mcv, "Deploy");
+        for (name, x, y) in [("GAPOWR", 15, 10), ("GAWEAP", 10, 5)] {
+            sim.step(&[spawn(&s, PLAYER, name, 2, 2)]).unwrap();
+            let id = unit(&sim, &s, name);
+            place(&mut sim, &s, id, x, y);
+        }
+        let factory = unit(&sim, &s, "GAWEAP");
+        let before = funds(&sim, &s);
+        request(&mut sim, &s, factory, "TrainGTNK");
+        let finish = sim.production_queue(factory)[0].due_frame.unwrap();
+        while sim.frame() < finish {
+            tick(&mut sim, 1);
+        }
+        assert_eq!(sim.releasing_product(factory), s.template("GTNK"));
+        sim.step(&[spawn(&s, rival, "YURIPR", 10, 2)]).unwrap();
+        let source = sim
+            .entities()
+            .find(|&id| sim.template(id) == s.template("YURIPR"))
+            .unwrap();
+        tick(&mut sim, 12);
+        assert_eq!(sim.owner(factory), Some(rival), "{:?}", sim.diagnostics());
+        assert_eq!(sim.owner_link_count(source), 1);
+        while sim.frame() < finish + 39 {
+            tick(&mut sim, 1);
+        }
+        let tanks: Vec<_> = sim
+            .entities()
+            .filter(|&id| sim.template(id) == s.template("GTNK"))
+            .collect();
+        assert_eq!(tanks.len(), 1);
+        assert_eq!(sim.owner(tanks[0]), Some(rival));
+        sim.step(&[Command::Despawn { entity: source }]).unwrap();
+        assert_eq!(sim.owner(factory), Some(PLAYER));
+        assert_eq!(sim.owner(tanks[0]), Some(rival));
+        assert_eq!(funds(&sim, &s), before - 700);
+        assert!(sim.production_queue(factory).is_empty());
+    }
+}
+
+#[test]
+fn both_pulses_exclude_friendlies_and_only_the_strong_one_damages_armor() {
+    for (name, ability, loss) in [("YURI", "YURIPulse", 0), ("YURIPR", "YURIPRPulse", 116)] {
+        let (mut sim, s) = economy(9, 10000, &[]);
+        sim.step(&[
+            spawn(&s, PLAYER, name, 10, 10),
+            spawn(&s, PLAYER, "GI", 11, 11),
+            spawn(&s, HouseId(1), "AMCV", 11, 10),
+            spawn(&s, HouseId(1), "SMCV", 12, 10),
+        ])
+        .unwrap();
+        let source = unit(&sim, &s, name);
+        tick(&mut sim, 10);
+        let other = sim
+            .entities()
+            .find(|&id| sim.owner(id) == Some(HouseId(1)))
+            .unwrap();
+        // The infantry subcell offset participates in the 85% edge falloff.
+        let health = sim.health(other).unwrap().0;
+        let ally = unit(&sim, &s, "GI");
+        let old = sim.health(ally);
+        request(&mut sim, &s, source, ability);
+        assert_eq!(sim.health(ally), old);
+        assert_eq!(
+            sim.health(other).unwrap().0,
+            health - loss,
+            "{name} {:?}",
+            sim.diagnostics()
+        );
+        request(&mut sim, &s, source, ability);
+        assert_eq!(sim.health(other).unwrap().0, health - loss);
+    }
+}
+
+#[test]
+fn control_roster_requires_real_tech_and_one_prime_per_house() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 9, 25000, &[]);
+        sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
+        let base = unit(&sim, &s, "PCV");
+        request(&mut sim, &s, base, "DeployYard");
+        let yard = unit(&sim, &s, "YACNST");
+        build(&mut sim, &s, yard, "YAPOWR", 15, 10);
+        build(&mut sim, &s, yard, "YAREFN", 17, 13);
+        let infantry = build(&mut sim, &s, yard, "YABRCK", 10, 15);
+        let factory = build(&mut sim, &s, yard, "YAWEAP", 14, 6);
+        for (producer, ability) in [
+            (yard, "BuildYAPSYT"),
+            (infantry, "TrainYURI"),
+            (infantry, "TrainYURIPR"),
+            (factory, "TrainMIND"),
+        ] {
+            let cash = funds(&sim, &s);
+            request(&mut sim, &s, producer, ability);
+            assert!(sim.production_queue(producer).is_empty(), "{ability}");
+            assert_eq!(funds(&sim, &s), cash);
+        }
+        build(&mut sim, &s, yard, "NAPSIS", 13, 15);
+        build(&mut sim, &s, yard, "YAPOWR", 7, 11);
+        let before = funds(&sim, &s);
+        order(&mut sim, &s, infantry, "TrainYURI", "YURI");
+        build(&mut sim, &s, yard, "YAPSYT", 14, 13);
+        build(&mut sim, &s, yard, "YATECH", 10, 6);
+        order(&mut sim, &s, infantry, "TrainYURIPR", "YURIPR");
+        request(&mut sim, &s, infantry, "TrainYURIPR");
+        assert!(sim.production_queue(infantry).is_empty());
+        order(&mut sim, &s, factory, "TrainMIND", "MIND");
+        assert_eq!(funds(&sim, &s), before - 800 - 1500 - 2000 - 1500 - 1750);
+    }
+}
+
+#[test]
+fn overload_samples_live_links_at_the_due_frame() {
+    for (count, expected) in [
+        (3, Some(500)),
+        (6, Some(400)),
+        (7, Some(350)),
+        (10, Some(350)),
+        (11, None),
+    ] {
+        let (mut sim, s) = economy(9, 10000, &[]);
+        sim.step(&[spawn(&s, PLAYER, "MIND", 12, 12)]).unwrap();
+        let host = unit(&sim, &s, "MIND");
+        let commands: Vec<_> = (0..count)
+            .map(|i| spawn(&s, HouseId(1), "AMCV", 15 + i / 6, 9 + i % 6))
+            .collect();
+        sim.step(&commands).unwrap();
+        tick(&mut sim, 118);
+        assert_eq!(sim.owner_link_count(host), count as usize);
+        let prior = if count < 4 { 500 } else { 450 };
+        assert_eq!(sim.health(host), Some((prior, 500)), "{count}");
+        tick(&mut sim, 1);
+        assert_eq!(sim.health(host).map(|h| h.0), expected, "{count}");
+        if expected.is_none() {
+            assert!(find(&sim, &s, "AMCV").is_empty());
+        }
+    }
+}
+
+#[test]
+fn dropping_links_before_the_overload_deadline_uses_the_remaining_band() {
+    let inputs = inputs();
+    let s = inputs[0].symbols.clone();
+    let mut m = Match {
+        sims: inputs.map(|input| match_with(input, 9, 10000, &[]).0),
+        frame: 0,
+    };
+    for (sim, workers) in m.sims.iter_mut().zip([1, 4, 8]) {
+        assert!(sim.set_simulation_workers(workers));
+        sim.set_presentation_enabled(workers == 4);
+    }
+    m.check();
+    m.step(&[spawn(&s, PLAYER, "MIND", 12, 12)]);
+    let host = unit(&m.sims[0], &s, "MIND");
+    let commands: Vec<_> = (0..7)
+        .map(|i| spawn(&s, HouseId(1), "AMCV", 15 + i / 6, 9 + i % 6))
+        .collect();
+    m.step(&commands);
+    m.until(119);
+    let victims = find(&m.sims[0], &s, "AMCV");
+    assert_eq!(victims.len(), 7);
+    assert_eq!(m.sims[0].health(host), Some((450, 500)));
+    m.step(&[Command::Despawn { entity: victims[0] }]);
+    assert_eq!(m.sims[0].owner_link_count(host), 6);
+    m.until(121);
+    assert_eq!(m.sims[0].health(host), Some((400, 500)));
+    m.until(179);
+    let lost: Vec<_> = victims[1..4]
+        .iter()
+        .map(|&entity| Command::Despawn { entity })
+        .collect();
+    m.step(&lost);
+    m.until(181);
+    assert_eq!(m.sims[0].owner_link_count(host), 3);
+    assert_eq!(m.sims[0].health(host), Some((400, 500)));
+    m.step(&[Command::Despawn { entity: host }]);
+    for &id in &victims[4..] {
+        assert_eq!(m.sims[0].owner(id), Some(HouseId(1)));
+        assert!(!m.sims[0].owner_bound(id));
+    }
+}

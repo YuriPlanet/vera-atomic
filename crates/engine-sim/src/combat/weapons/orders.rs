@@ -28,7 +28,7 @@ impl Sim {
         target: ForceTarget,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        if self.weapon_pose(shooter).is_none() {
+        if self.weapon_pose(shooter).is_none() && !self.is_parked_service_client(shooter) {
             return Ok(false);
         }
         let Some(house) = self.owner_slot(shooter) else {
@@ -65,6 +65,7 @@ impl Sim {
         for &shooter in shooters {
             let kind = if self.owner_slot(shooter).is_none()
                 || self.spatial_pose_slot(shooter).is_none()
+                || self.is_attachment(shooter)
             {
                 Some(WeaponDiagnosticKind::InvalidShooter)
             } else if self.owner_slot(shooter) != Some(house) {
@@ -100,8 +101,34 @@ impl Sim {
             });
             return;
         }
+        let mut budget = self.area_work_remaining;
         for &shooter in shooters {
-            if self.weapons.active.contains(shooter.slot as usize) {
+            if self.service_only_host(shooter) {
+                match self.service_target_valid(
+                    shooter,
+                    ForceTarget::HostileEntity(target),
+                    &mut budget,
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.area_work_remaining = budget;
+                        self.weapons.diagnostics.push(WeaponDiagnostic {
+                            entity: self.registry.id(shooter),
+                            kind: WeaponDiagnosticKind::InvalidTarget,
+                        });
+                        return;
+                    }
+                    Err(()) => {
+                        self.area_work_remaining = budget;
+                        return;
+                    }
+                }
+            }
+        }
+        self.area_work_remaining = budget;
+        for &shooter in shooters {
+            if self.accepts_weapon_order(shooter) {
+                self.note_orders(&[shooter]);
                 self.cancel_gather(&[shooter]);
                 self.cancel_weapon_operations(shooter);
                 self.entities
@@ -110,6 +137,22 @@ impl Sim {
                 self.force_movement_start(shooter);
             }
         }
+    }
+    pub(crate) fn accepts_weapon_order(&self, shooter: SlotHandle) -> bool {
+        if self.awaiting_delivery(shooter) {
+            return false;
+        }
+        self.weapons.active.contains(shooter.slot as usize)
+            || self
+                .controlled_service(shooter)
+                .is_some_and(|(_, rule)| rule.dispatch > 0)
+    }
+    fn service_only_host(&self, shooter: SlotHandle) -> bool {
+        self.controlled_service(shooter)
+            .is_some_and(|(_, rule)| rule.dispatch > 0)
+            && self
+                .template_slot(shooter)
+                .is_some_and(|template| !self.template_has_weapon(template))
     }
     pub(crate) fn force_attack_target(&self, shooter: SlotHandle) -> Option<ForceTarget> {
         self.is_alive_slot(shooter)
@@ -142,7 +185,8 @@ impl Sim {
         for &shooter in shooters {
             let kind = if self.owner_slot(shooter).is_none()
                 || self.spatial_pose_slot(shooter).is_none()
-                || !self.weapons.active.contains(shooter.slot as usize)
+                || self.is_attachment(shooter)
+                || !self.accepts_weapon_order(shooter)
             {
                 Some(WeaponDiagnosticKind::InvalidShooter)
             } else if self.owner_slot(shooter) != Some(house) {
@@ -189,6 +233,29 @@ impl Sim {
             });
             return;
         }
+        let mut budget = self.area_work_remaining;
+        for &shooter in shooters {
+            if !self.service_only_host(shooter) {
+                continue;
+            }
+            match self.service_target_valid(shooter, target, &mut budget) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.area_work_remaining = budget;
+                    self.weapons.diagnostics.push(WeaponDiagnostic {
+                        entity: self.registry.id(shooter),
+                        kind: WeaponDiagnosticKind::InvalidTarget,
+                    });
+                    return;
+                }
+                Err(()) => {
+                    self.area_work_remaining = budget;
+                    return;
+                }
+            }
+        }
+        self.area_work_remaining = budget;
+        self.note_orders(shooters);
         self.cancel_gather(shooters);
         for &shooter in shooters {
             self.cancel_weapon_operations(shooter);
@@ -203,7 +270,10 @@ impl Sim {
         if order_count == 0 {
             return;
         }
-        for slot in self.weapons.active.iter_from(0) {
+        for (slot, live) in self.entities.live.iter().copied().enumerate() {
+            if !live {
+                continue;
+            }
             let Some(target) = self.entities.force_attack.get(slot as u32) else {
                 continue;
             };

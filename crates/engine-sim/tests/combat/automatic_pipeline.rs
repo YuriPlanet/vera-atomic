@@ -70,7 +70,7 @@ fn same_ability_runs_as_button_auto_queue_and_weapon_with_two_stages() {
                 },
                 Command::RequestAbility {
                     house: HouseId(0),
-                    caster: ids[0],
+                    caster: ids[0].into(),
                     ability,
                 },
             ])
@@ -96,8 +96,10 @@ fn same_ability_runs_as_button_auto_queue_and_weapon_with_two_stages() {
             sim.step(&[
                 Command::Despawn { entity: ids[4] },
                 Command::SelectAbilityTarget {
+                    stage: 0,
+                    attempt: 0,
                     house: HouseId(0),
-                    caster,
+                    caster: caster.into(),
                     cast,
                     target: AbilityTarget::Entity(ids[4]),
                 },
@@ -109,16 +111,20 @@ fn same_ability_runs_as_button_auto_queue_and_weapon_with_two_stages() {
             assert_eq!(state.stage, 0);
             assert!(state.selected.is_none());
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(0),
-                caster,
+                caster: caster.into(),
                 cast,
                 target: AbilityTarget::Entity(ids[1]),
             }])
             .unwrap();
             assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), done), Some(0));
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 1,
+                attempt: 0,
                 house: HouseId(0),
-                caster,
+                caster: caster.into(),
                 cast,
                 target: AbilityTarget::Entity(ids[3]),
             }])

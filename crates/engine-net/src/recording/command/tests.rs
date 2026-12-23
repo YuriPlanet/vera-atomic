@@ -4,7 +4,7 @@
 use super::*;
 
 #[test]
-fn operation_hold_v55_wire_bytes_are_stable() {
+fn operation_hold_wire_bytes_are_stable() {
     let entity = EntityId::from_wire((3_u64 << 32) | 1).unwrap();
     let cases: [(OperationId, bool, &[u8]); 3] = [
         (
@@ -18,13 +18,13 @@ fn operation_hold_v55_wire_bytes_are_stable() {
             ],
         ),
         (
-            OperationId::EntityCast {
-                entity,
+            OperationId::Cast {
+                caster: entity.into(),
                 cast: CastId(7),
             },
             false,
             &[
-                1, 0, 0, 0, 17, 4, 0, 0, 0, 1, 1, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0,
+                1, 0, 0, 0, 17, 4, 0, 0, 0, 1, 0, 1, 0, 0, 0, 3, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0,
             ],
         ),
         (

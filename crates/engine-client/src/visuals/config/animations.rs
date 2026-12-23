@@ -217,7 +217,7 @@ pub(super) fn compile(
                     // A constant Z plane cuts through the terrain at its anchor.
                     "Ground"
                 } else {
-                    "Vertical"
+                    "Upright"
                 }
                 .into(),
             ),
@@ -245,6 +245,7 @@ pub(super) fn compile(
                 "independent clips have no house for Remap",
             ));
         }
+        visual.display_layer = super::display::parse(&mut section.fields, source, &section.name)?;
         visual.palette_style = style;
         visual.y_sort = y_sort;
         // Transient clips test against scenery but never become opaque scenery.

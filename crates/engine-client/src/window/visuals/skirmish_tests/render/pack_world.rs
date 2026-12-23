@@ -16,6 +16,7 @@ mod motion;
 mod mounts;
 mod selection;
 mod showcase;
+mod strategic;
 mod surfaces;
 mod tools;
 
@@ -116,7 +117,7 @@ impl World {
         let mcv = one(&host, PLAYER, mobile);
         host.step(&[Command::RequestAbility {
             house: PLAYER,
-            caster: mcv,
+            caster: mcv.into(),
             ability: host.symbols().ability(deploy).unwrap(),
         }])
         .unwrap();
@@ -194,6 +195,10 @@ impl World {
             ..
         } = self;
         let mut sprites = visuals.sprites.clone();
+        lighting.set_scene(visuals.config().and_then(|cfg| {
+            cfg.scene_override(host.sim())
+                .or_else(|| cfg.explicit_lighting())
+        }));
         lighting.update(frame, visuals.config());
         lighting.relight(terrain, host.terrain());
         lighting.apply(index, &mut sprites);
@@ -233,7 +238,7 @@ impl World {
         );
         visuals.append_trails(&mut geom, frame.frame);
         if let Some(focus) = focus {
-            focus.append(&mut geom, camera, frame, visuals, host, &sprites);
+            focus.append(&mut geom, camera, frame, visuals, (host, index), &sprites);
         }
         if let Some((state, now)) = pointer {
             assert!(visuals.append_pointer(

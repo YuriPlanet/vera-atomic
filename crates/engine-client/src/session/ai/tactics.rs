@@ -284,8 +284,10 @@ impl Tactics {
                         Aim::Entity => AbilityTarget::Entity(target.id),
                     };
                     return Some(Command::SelectAbilityTarget {
+                        stage: state.stage?,
+                        attempt: state.attempt?,
                         house: context.house,
-                        caster: caster.id,
+                        caster: caster.id.into(),
                         cast,
                         target,
                     });
@@ -299,7 +301,7 @@ impl Tactics {
                     hostile_target(context, target_tag, None, work)?;
                     return Some(Command::RequestAbility {
                         house: context.house,
-                        caster: caster.id,
+                        caster: caster.id.into(),
                         ability,
                     });
                 }

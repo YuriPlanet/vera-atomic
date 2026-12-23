@@ -126,7 +126,7 @@ fn gpu_transient_light_changes_terrain_pixels_and_expiry_restores_them() {
 #[test]
 fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     let rules = engine_schema::compile_ini("r", "[Entity:Lamp]\n").unwrap();
-    let config = VisualConfig::compile("v", "[Illumination:Lamp]\nLightVisibility=256\nLightIntensity=.5\nExtraLight=100\nAirborneSteps=yes\n", &rules.rules, &rules.symbols).unwrap();
+    let config = VisualConfig::compile("v", "[Illumination:Lamp]\nLightVisibility=256\nLightIntensity=.5\nExtraLight=100\nAirborneSteps=yes\nIntensityOnly=yes\n", &rules.rules, &rules.symbols).unwrap();
     let terrain = TerrainPacket {
         cells: vec![Cell {
             x: -1,
@@ -157,6 +157,7 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     };
     let mut state = SceneLighting::new(Lighting {
         ambient: 0.5,
+        rgb: [0.30, 0.40, 0.75],
         level: 0.1,
         ..Lighting::default()
     });
@@ -186,10 +187,13 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
         }],
     };
     scene.instances.push(scene.instances[0].clone());
+    scene.instances[1].entity = Handle(2);
     state.apply(&index, &mut scene);
     assert_eq!(state.samples.len(), 1);
     state.apply(&index, &mut scene);
     assert_eq!(state.samples.len(), 1);
+    assert_eq!(scene.instances[0].lighting[..3], [1.; 3]);
+    assert_eq!(scene.instances[1].lighting[..3], [0.3, 0.4, 0.75]);
     assert!((scene.instances[0].lighting[3] - 1.4).abs() < 0.00001);
     entity.x = 1_i64 << 32;
     frame.frame += 1;
@@ -204,11 +208,17 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     state.invalidate();
     assert!(state.update(&frame, Some(&config)));
     assert_eq!(state.dirty.len(), 2);
-    frame.frame += 1;
+    // Switch viewers without advancing the simulation.
+    frame.observer = Some(1);
     frame.entities.clear();
     assert!(state.update(&frame, Some(&config)));
     assert_eq!(state.dirty.len(), 1);
+    assert!(state.objects.is_empty());
     assert!(!state.update(&frame, Some(&config)));
+    frame.observer = None;
+    frame.entities.push(entity);
+    assert!(state.update(&frame, Some(&config)));
+    assert_eq!(state.objects.len(), 1);
 }
 
 #[test]

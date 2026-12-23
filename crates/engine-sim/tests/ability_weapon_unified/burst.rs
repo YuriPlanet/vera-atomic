@@ -66,7 +66,7 @@ fn manual_forced_and_automatic_uses_share_cooldown_and_cost_per_ability() {
     let caster = sim.entities().next().unwrap();
     let request = |ability| Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     };
     sim.step(&[request(shared)]).unwrap();
@@ -210,14 +210,16 @@ fn two_shot_burst_charges_each_commit_and_blocks_reentry_for_all_three_triggers(
         if entry == "manual" {
             sim.step(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster: ids[0],
+                caster: ids[0].into(),
                 ability: shared,
             }])
             .unwrap();
             let cast = sim.cast_sessions(ids[0])[0].id;
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(0),
-                caster: ids[0],
+                caster: ids[0].into(),
                 cast,
                 target: AbilityTarget::Entity(ids[1]),
             }])
@@ -250,19 +252,20 @@ fn two_shot_burst_charges_each_commit_and_blocks_reentry_for_all_three_triggers(
             "{entry}: burst remains busy"
         );
         assert!(
-            sim.step_with_ability_receipt(&[Command::RequestAbility {
+            sim.step_with_ability_receipts(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster: ids[0],
+                caster: ids[0].into(),
                 ability: shared
             }])
             .unwrap()
             .1
+            .single(0)
             .is_none(),
             "{entry}: reentry"
         );
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability: other,
         }])
         .unwrap();
@@ -304,7 +307,7 @@ fn burst_target_reuse_does_not_hit_replacement_and_refunds_uncommitted_prepay() 
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability,
     }])
     .unwrap();
@@ -323,8 +326,10 @@ fn burst_target_reuse_does_not_hit_replacement_and_refunds_uncommitted_prepay() 
         engine_sim::CastPhase::WaitingForTarget
     );
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Entity(ids[1]),
     }])
@@ -361,8 +366,8 @@ fn burst_target_reuse_does_not_hit_replacement_and_refunds_uncommitted_prepay() 
     assert_eq!(replacement.to_wire() as u32, ids[1].to_wire() as u32);
     sim.step(&[Command::CancelOperation {
         house: HouseId(0),
-        operation: engine_sim::OperationId::EntityCast {
-            entity: ids[0],
+        operation: engine_sim::OperationId::Cast {
+            caster: ids[0].into(),
             cast,
         },
     }])

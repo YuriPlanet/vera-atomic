@@ -24,6 +24,7 @@ pub use rally::RallyStyle;
 #[cfg(feature = "window")]
 pub(crate) use tactical::TacticalStyle;
 pub(crate) mod discovery;
+mod display;
 mod effects;
 pub(crate) mod emitter;
 pub(crate) mod environment;
@@ -327,6 +328,7 @@ pub struct VisualDef {
     pub(crate) depth_mode: ShpDepthMode,
     pub(crate) depth_only: bool,
     pub(crate) writes_depth: bool,
+    pub(crate) display_layer: Option<crate::sprite::DisplayBand>,
     pub(crate) air_bands: Option<[u16; 2]>,
     pub(crate) slope_depth_bias: i32,
     pub(crate) cliff_depth_bias: i32,
@@ -462,6 +464,7 @@ pub struct VisualConfig {
     pub(crate) terrain_shadows: BTreeMap<u32, TerrainShadowDef>,
     pub(crate) defs: Vec<Option<VisualDef>>,
     lighting: Option<crate::lighting::Lighting>,
+    scenes: std::collections::BTreeMap<u8, (lighting::Switch, crate::lighting::Lighting)>,
     illumination: Vec<Option<Illumination>>,
     extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,

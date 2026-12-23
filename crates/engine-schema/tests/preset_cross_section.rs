@@ -239,3 +239,76 @@ fn native_duplicate_and_conflicting_defaults_are_rejected() {
         .is_err()
     );
 }
+
+#[test]
+fn removed_fields_are_unavailable_even_via_preset_libraries() {
+    use engine_schema::vrules::compile_preset_library;
+    for (host, fields) in [
+        (
+            "Entity",
+            &["Components", "WeaponSlot", "Collider.Enabled"][..],
+        ),
+        (
+            "Locomotor",
+            &[
+                "Acceleration",
+                "AngularTurns",
+                "Deceleration",
+                "MinSpeed",
+                "Speed",
+                "TurnRate",
+                "Trajectory",
+                "Height",
+                "BallisticAim",
+                "CarryOverResidual",
+                "SubCellSlots",
+            ][..],
+        ),
+    ] {
+        for &key in fields {
+            let library = format!(
+                "[Preset:Alias]\nHostKinds={host}\nArguments=Value\nType.Value=Int\n[PresetCompat:Alias]\nHostKinds={host}\nPreset=Alias\nMap.Value={key}\n"
+            );
+            let check = |errors: &[engine_schema::Diagnostic]| {
+                assert!(
+                    errors.iter().any(|d| d.line == 8
+                        && d.message.contains("reserved")
+                        && d.message.contains(key)),
+                    "{host}.{key}: {errors:?}"
+                );
+            };
+            check(&compile_ini("blocked.ini", &library).unwrap_err());
+            check(
+                &compile_preset_library(&[IniLayer {
+                    name: "blocked.ini",
+                    text: &library,
+                }])
+                .unwrap_err(),
+            );
+            let raw = format!("[{host}:Native]\n{key}=1\n");
+            assert!(
+                compile_ini("blocked.ini", &raw)
+                    .unwrap_err()
+                    .iter()
+                    .any(|d| d.line == 2 && d.message.contains(key)),
+                "{host}.{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unused_bindings_and_templates_cannot_publish_retired_native_keys() {
+    for source in [
+        DRIVE.replace("Field=SpeedPerTick","Field=Trajectory"),
+        "[PresetSection:Manager]\nKind=QueueManager\nName=Queue\nService.Replace=300\n".to_string(),
+        "[PresetSection:Manager]\nKind=QueueManager\nName=Queue\nMode=SingleThread\n".to_string(),
+        "[PresetSection:Step]\nKind=CastStep\nName=Fire\nRange=5\n".to_string(),
+        "[PresetSection:Shape]\nKind=Locomotor\nName=Motor\nMode=Ground\nSpeed=6\n".to_string(),
+        "[Preset:Group]\nBindings=Assign\n[PresetBinding:Assign]\nSelect=Tag:Units\nField=Components\nValue=Whatever\n".to_string(),
+    ] {
+        let errors = compile_ini("unused.ini", &source).unwrap_err();
+        assert!(errors.iter().any(|d|d.message.contains("retired")),"{errors:?}");
+        assert!(engine_schema::vrules::compile_preset_library(&[IniLayer{name:"unused.ini",text:&source}]).is_err());
+    }
+}

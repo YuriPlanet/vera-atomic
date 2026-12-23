@@ -130,7 +130,7 @@ fn spawn(template: TemplateId, x: i32, y: i32) -> Command {
 fn cast(caster: EntityId, ability: AbilityId) -> Command {
     Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }
 }

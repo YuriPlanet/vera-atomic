@@ -13,7 +13,8 @@ pub(crate) fn validate_active_ability(
 ) -> Result<(), &'static str> {
     validate_cast_fields(rules, id, has_map, ValidationContext::Direct)?;
     if !rules.abilities[id.0 as usize]
-        .trigger_mode
+        .activation
+        .triggers
         .is_some_and(TriggerMode::allows_active)
     {
         return Err("TriggerMode (an active cast requires Active)");
@@ -113,6 +114,7 @@ fn validate_cast_fields_for(
     {
         return Err("TargetFilter");
     }
+    let mut previous = false;
     for id in &ability.cast_steps {
         let step = rules
             .cast_steps
@@ -125,7 +127,11 @@ fn validate_cast_fields_for(
         {
             return Err("CastStep.TargetFilter for its Input");
         }
-        if step.capture_area.is_some_and(|id| {
+        if step.requires_previous() && !previous {
+            return Err("CastStep origin requires previous input");
+        }
+        previous |= step.input.is_some();
+        if step.capture.area().is_some_and(|id| {
             step.input.is_none()
                 || rules
                     .search_areas

@@ -32,7 +32,10 @@ impl Sim {
         let mut storage = 0;
         let mut external = 0;
         for write in writes {
-            if let (SlotTarget::Entity(entity), Write::Transform(..)) = (write.target, write.op) {
+            if let (SlotTarget::Entity(entity), Write::Transform(_, inherit, _)) =
+                (write.target, write.op)
+                && !inherit.contains(engine_schema::TransformInherit::IN_PLACE)
+            {
                 let id = self
                     .registry
                     .id(entity)
@@ -84,6 +87,7 @@ impl Sim {
             .collect();
         targets.sort_unstable();
         let mut transforms = Vec::new();
+        let mut product_demands: Vec<(HouseId, TemplateId)> = Vec::new();
         let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
         let mut refunds = Vec::new();
         let mut notifications = Vec::new();
@@ -167,7 +171,7 @@ impl Sim {
                     if local.iter().any(|entry| {
                         !matches!(
                             writes[entry.1].op,
-                            Write::Transform(..) | Write::OperationDebit(..)
+                            Write::Transform(..) | Write::OperationDebit(..) | Write::Status(..)
                         )
                     }) {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
@@ -198,13 +202,20 @@ impl Sim {
                     let preferred = self.movement.entity_leases(entity)[0].map(|lease| lease.slot);
                     leases.release_entity(entity);
                     let house = self.owner_slot(entity).expect("live transform owner");
+                    if old != template
+                        && self.rules.templates()[template.0 as usize]
+                            .production_limit
+                            .is_some()
+                    {
+                        product_demands.push((house, template));
+                    }
                     let placed = def.blueprint;
                     let lease = self
-                        .plan_spawn_lease(
+                        .plan_spawn_lease_on_surface(
                             &mut leases,
                             template,
                             house,
-                            pose.position,
+                            (pose.position, engine_map::SurfaceId(pose.surface_id)),
                             placed,
                             preferred,
                         )
@@ -218,6 +229,17 @@ impl Sim {
                 }
                 _ => {}
             }
+        }
+        product_demands.sort_unstable();
+        let mut start = 0;
+        while start < product_demands.len() {
+            let key = product_demands[start];
+            let end = product_demands.partition_point(|&demand| demand == key);
+            let free = self.template_product_free(key.0, key.1).unwrap_or(0);
+            if (end - start) as u32 > free {
+                return Err((actions[0].rule, DiagnosticKind::InvalidTopology));
+            }
+            start = end;
         }
         self.validate_slot_ownership_changes(&actions, destroyed, budget)?;
         let (retired_storage, retired_external) = self.transform_retired_slots(writes);

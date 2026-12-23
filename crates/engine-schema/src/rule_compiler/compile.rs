@@ -14,6 +14,7 @@ mod admission;
 mod area;
 mod armor;
 mod cargo;
+mod cast_step;
 use armor::check_armor_depth;
 mod links;
 mod locomotor;
@@ -131,8 +132,19 @@ pub fn compile(
                 {
                     r.report(field, "Vision.Radius must be between 0 and 64");
                 }
-                let (container_capacity, container_size_limit, cargo_size, fire_from_host) =
-                    cargo::parse(&mut r);
+                let vision_sensors: u16 = r.optional("Vision.Sensors").unwrap_or(0);
+                if vision_sensors > 64
+                    && let Some(field) = s.fields.get("Vision.Sensors")
+                {
+                    r.report(field, "Vision.Sensors must be between 0 and 64");
+                }
+                let cargo = cargo::parse(&mut r);
+                let (container_capacity, container_size_limit, cargo_size, fire_from_host) = (
+                    cargo.capacity,
+                    cargo.size_limit,
+                    cargo.cargo_size,
+                    cargo.fire,
+                );
                 let by_size = r.optional::<bool>("Container.CountBySize");
                 if by_size.is_some() && container_capacity.is_none() {
                     r.report(
@@ -212,6 +224,7 @@ pub fn compile(
                 }
                 tables.entities.push(EntityDef {
                     vision_radius,
+                    vision_sensors,
                     threat_strength: r.optional("Threat.Strength").unwrap_or(0),
                     threat_range: r.optional("Threat.Range").unwrap_or(0),
                     threat_avoidance_coefficient: r
@@ -233,6 +246,10 @@ pub fn compile(
                     container_capacity,
                     count_members: by_size == Some(false),
                     fire_from_host,
+                    nested_fire: cargo.nested_fire,
+                    sling: cargo.sling,
+                    muzzle_flh: cargo.muzzle_flh,
+                    alternate_flh: cargo.alternate_flh,
                     cargo_size,
                     container_size_limit,
                     exit_surfaces,
@@ -298,7 +315,20 @@ pub fn compile(
                 {
                     r.report(field, "OverridePriority requires OverrideLocomotor");
                 }
+                let landing_facing = r.optional::<u8>("LandingFacing");
+                for key in ["LandingFacing", "CancelOnMove"] {
+                    if let Some(field) = s.fields.get(key)
+                        && !s.fields.contains_key("OverrideLocomotor")
+                    {
+                        r.report(field, "landing policy requires OverrideLocomotor");
+                    }
+                }
+                if landing_facing.is_some_and(|dir| dir > 7) {
+                    r.report(&s.fields["LandingFacing"], "LandingFacing must be 0..7");
+                }
                 tables.statuses.push(StatusDef {
+                    landing_facing,
+                    cancel_on_move: r.optional("CancelOnMove").unwrap_or_default(),
                     override_locomotor: r.optional("OverrideLocomotor"),
                     override_priority: r.optional("OverridePriority").unwrap_or_default(),
                     modifiers,
@@ -331,7 +361,7 @@ pub fn compile(
             Kind::Ability => {
                 let burst = r.optional::<u16>("Burst").unwrap_or(1);
                 let burst_delay = r.optional::<u32>("BurstDelay").unwrap_or(0);
-                let cost = r.optional("Cost");
+                let cost = r.optional::<Vec<AbilityCost>>("Cost");
                 let mode = r.optional("CostMode");
                 if s.fields.contains_key("Cost") != s.fields.contains_key("CostMode") {
                     let field = s
@@ -341,6 +371,13 @@ pub fn compile(
                         .unwrap();
                     r.report(field, "Cost requires CostMode and vice versa");
                 }
+                let cost_scope = r.optional("CostScope").unwrap_or_default();
+                if cost.is_none() && s.fields.contains_key("CostScope") {
+                    r.report(
+                        &s.fields["CostScope"],
+                        "CostScope requires Cost and CostMode",
+                    );
+                }
                 let queue_manager = r.optional("QueueManager");
                 let produce_entity = r.optional("ProduceEntity");
                 if produce_entity.is_none()
@@ -349,7 +386,12 @@ pub fn compile(
                     r.report(field, "ProductPlacement requires ProduceEntity");
                 }
                 tables.abilities.push(AbilityDef {
-                    trigger_mode: r.optional("TriggerMode"),
+                    activation: Activation {
+                        subject: r.optional("Subject").unwrap_or_default(),
+                        grant_tag: r.optional("GrantTag"),
+                        dispatch: r.optional("Dispatch"),
+                        triggers: r.optional("TriggerMode"),
+                    },
                     start_conditions: r.optional("StartCondition").unwrap_or_default(),
                     search_area: r.optional("SearchArea"),
                     select_conditions: r.optional("SelectCondition").unwrap_or_default(),
@@ -367,19 +409,16 @@ pub fn compile(
                     },
                     effects: r.optional("Effects").unwrap_or_default(),
                     charge_time: r.optional("ChargeTime"),
-                    payment: cost
-                        .zip(mode)
-                        .map(|(cost, mode)| AbilityPayment { cost, mode }),
+                    cost_scope,
+                    payment: cost.zip(mode).map_or(PaymentPlan::Free, |(costs, mode)| {
+                        PaymentPlan::Paid { costs, mode }
+                    }),
                     cast_steps: r.optional("CastSteps").unwrap_or_default(),
                     queue_manager,
                     produce_entity,
-                    charge_modifier: r.optional("ChargeModifier").unwrap_or(
-                        if queue_manager.is_some() {
-                            ModifierKind::BuildSpeed
-                        } else {
-                            ModifierKind::RechargeSpeed
-                        },
-                    ),
+                    charge_modifier: r
+                        .optional("ChargeModifier")
+                        .unwrap_or(ModifierKind::RechargeSpeed),
                     product_placement: r
                         .optional("ProductPlacement")
                         .unwrap_or(ProductPlacement::Target),
@@ -450,42 +489,10 @@ pub fn compile(
                 visual_slot: r.optional("VisualSlot"),
             }),
             Kind::CastStep => {
-                let input = r.optional("Input");
-                let capture_area = r.optional("CaptureArea");
-                let auto_search_area = r.optional("AutoSearchArea");
-                let auto_search_origin = r.optional("AutoSearchOrigin");
-                let target_filter = r.optional("TargetFilter");
-                let effects = r.optional("Effects").unwrap_or_default();
-                if !s.fields.contains_key("Input")
-                    && let Some(field) = s.fields.get("AutoSearchArea")
-                {
-                    r.report(field, "AutoSearchArea requires Input");
-                }
-                if !s.fields.contains_key("AutoSearchArea")
-                    && let Some(field) = s.fields.get("AutoSearchOrigin")
-                {
-                    r.report(field, "AutoSearchOrigin requires AutoSearchArea");
-                }
-                let approach_adjacent = r.optional("ApproachAdjacent").unwrap_or(false);
-                if approach_adjacent
-                    && (input != Some(CastInput::Entity) || target_filter.is_none())
-                {
-                    r.report(
-                        &s.fields["ApproachAdjacent"],
-                        "ApproachAdjacent requires entity input and TargetFilter",
-                    );
-                }
-                tables.cast_steps.push(CastStepDef {
-                    approach_adjacent,
-                    input,
-                    capture_area,
-                    auto_search_area,
-                    auto_search_origin,
-                    target_filter,
-                    effects,
-                });
+                tables.cast_steps.push(cast_step::compile(s, &mut r));
             }
             Kind::DataLink => tables.data_links.push(DataLinkDef {
+                forward: r.optional("Forward").unwrap_or_default(),
                 on_source_lost: r.required("OnSourceLost"),
                 transfer_filter: r.optional("TransferFilter"),
                 retain_queue: r.optional("RetainQueue"),
@@ -539,6 +546,14 @@ pub fn compile(
                             pulse: r.required("Service.Pulse")?,
                             resource: r.required("Service.Resource")?,
                             client_tag: r.required("Service.ClientTag")?,
+                            dispatch: r.optional("Service.Dispatch").unwrap_or(0),
+                            release: r.optional("Service.Release").unwrap_or(0),
+                            off_map: r.optional("Service.OffMap").unwrap_or(false),
+                            maintain_full: r.optional("Service.MaintainFull").unwrap_or(false),
+                            dependent: r.optional("Service.Dependent").unwrap_or(false),
+                            vacancy_delay: r.optional("Service.VacancyDelay"),
+                            queue_vacancies: r.optional("Service.QueueVacancies").unwrap_or(false),
+                            target_filter: r.optional("Service.TargetFilter"),
                         })
                     })
                     .flatten();
@@ -551,7 +566,7 @@ pub fn compile(
                     rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
                 };
                 if !queue.valid_service() {
-                    r.report(&s.fields["Service.Offset"],"Service requires exits, no rally offset, local XY inside the exit cell, height in [0,64] and positive period");
+                    r.report(&s.fields["Service.Offset"],"Service requires exits, no rally offset, local XY inside the exit cell, height in [0,64] and positive period. Dispatch and Release must both be positive for OffMap or TargetFilter. Dispatch and positive VacancyDelay require Entity scope. QueueVacancies requires VacancyDelay");
                 }
                 tables.queue_managers.push(queue);
             }
@@ -643,9 +658,21 @@ pub fn compile(
         r.finish();
     }
     links::validate(&tables, &ordered, &mut errors);
+    // Subject validation resolves inline expressions as well as named ones.
+    tables.value_exprs.append(&mut index.inline_values);
     admission::validate(&mut tables, &ordered, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
+    }
+    for (binding, section) in tables
+        .ui_bindings
+        .iter()
+        .zip(ordered.iter().filter(|s| s.kind == "UiBinding"))
+    {
+        if !binding.valid_clock(&tables) {
+            errors.push(error(&section.location.source,&section.location.section,section.location.line,
+                "PublicTimer requires a global self-named signal and a House counter starting at minimum zero, without VisualSlot"));
+        }
     }
     for (entity, section) in tables
         .entities
@@ -656,6 +683,7 @@ pub fn compile(
             &tables.locomotors,
             &tables.statuses,
             &tables.abilities,
+            &tables.queue_managers,
             &tables.search_areas,
         ) {
             errors.push(error(
@@ -731,7 +759,6 @@ pub fn compile(
     if !errors.is_empty() {
         return Err(errors);
     }
-    tables.value_exprs.extend(index.inline_values);
     let rules = Rules(Arc::new(tables));
     Ok(Compilation { rules, symbols })
 }

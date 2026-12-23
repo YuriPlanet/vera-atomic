@@ -219,7 +219,9 @@ fn mobile_carrier_fires_passenger_weapons_from_current_position() {
     ])
     .unwrap();
     let mut fired = 0;
-    for _ in 0..180 {
+    // BFRT rotates its five ports on its shared clock, so the first full
+    // volley lands after the bow enters range near frame 180.
+    for _ in 0..300 {
         sim.step(&[]).unwrap();
         for cue in sim.presentation_events() {
             if let engine_sim::PresentationEvent::WeaponFired {

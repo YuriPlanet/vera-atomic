@@ -10,8 +10,8 @@ use engine_net::{Recorder, Replay, ReplayError};
 use engine_render_proto::{Cell, TerrainPacket};
 use engine_schema::{Compilation, RuleKind, Rules, Symbols};
 use engine_sim::{
-    Command, FrameObserver, HouseSetup, InitError, InitialScene, OperationId, RuntimeUnsupported,
-    SceneInitError, Sim,
+    AbilityReceipts, Command, FrameObserver, HouseSetup, InitError, InitialScene,
+    RuntimeUnsupported, SceneInitError, Sim,
 };
 
 pub mod ai;
@@ -25,6 +25,8 @@ mod snapshot;
 pub mod ui;
 
 pub struct SessionHost {
+    #[cfg(feature = "window")]
+    pub(crate) presentation_identity: Arc<()>,
     sim: Sim,
     rules: Rules,
     symbols: Symbols,
@@ -103,6 +105,8 @@ impl SessionHost {
         };
         let input_templates = input::template_capabilities(&compilation.rules);
         Ok(Self {
+            #[cfg(feature = "window")]
+            presentation_identity: Arc::new(()),
             sim,
             rules: compilation.rules,
             symbols: compilation.symbols,
@@ -220,11 +224,11 @@ impl SessionHost {
             .map(|_| ())
     }
 
-    /// Advance normally and return the first human command's admission, if any.
-    pub fn step_with_ability_receipt(
+    /// Advance normally and return only the admissions of the supplied commands.
+    pub fn step_with_ability_receipts(
         &mut self,
         commands: &[Command],
-    ) -> Result<Option<OperationId>, Box<dyn Error>> {
+    ) -> Result<AbilityReceipts, Box<dyn Error>> {
         self.step_inner::<true>(commands, None)
     }
 
@@ -232,13 +236,13 @@ impl SessionHost {
         &mut self,
         commands: &[Command],
         observer: Option<&mut dyn FrameObserver>,
-    ) -> Result<Option<OperationId>, Box<dyn Error>> {
+    ) -> Result<AbilityReceipts, Box<dyn Error>> {
         if observer.is_some() && self.capture.is_some() {
             return Err(
                 io::Error::other("frame observation is unavailable while recording").into(),
             );
         }
-        let has_human_command = !commands.is_empty();
+        let human_commands = commands.len();
         let commands = match &mut self.controller {
             Some(ai) => ai.commands(commands, &self.sim, &self.rules, &self.map),
             None => commands,
@@ -250,14 +254,14 @@ impl SessionHost {
         {
             self.capture_truncated = true;
         }
-        let receipt = if let Some(capture) = &mut self.capture
+        let mut receipt = if let Some(capture) = &mut self.capture
             && !self.capture_truncated
         {
-            if RECEIPT && has_human_command {
-                capture.step_with_ability_receipt(&mut self.sim, commands)?
+            if RECEIPT && human_commands > 0 {
+                capture.step_with_ability_receipts(&mut self.sim, commands)?
             } else {
                 capture.step(&mut self.sim, commands)?;
-                None
+                AbilityReceipts::default()
             }
         } else if let Some(observer) = observer {
             self.sim
@@ -265,10 +269,10 @@ impl SessionHost {
                 .map_err(|error| {
                     io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
                 })?;
-            None
-        } else if RECEIPT && has_human_command {
+            AbilityReceipts::default()
+        } else if RECEIPT && human_commands > 0 {
             self.sim
-                .step_with_ability_receipt(commands)
+                .step_with_ability_receipts(commands)
                 .map_err(|error| {
                     io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
                 })?
@@ -277,11 +281,12 @@ impl SessionHost {
             self.sim.step(commands).map_err(|error| {
                 io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
             })?;
-            None
+            AbilityReceipts::default()
         };
         if let Some(ai) = &mut self.controller {
             ai.observe_committed_commands(&self.sim);
         }
+        receipt.retain_prefix(human_commands);
         Ok(receipt)
     }
 
@@ -391,6 +396,7 @@ fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
                 RuntimeUnsupported::Event(id) => (RuleKind::Event, id.0),
                 RuntimeUnsupported::Counter(id) => (RuleKind::Counter, id.0),
                 RuntimeUnsupported::Entity(id) => (RuleKind::Entity, id.0),
+                RuntimeUnsupported::Ability(id) => (RuleKind::Ability, id.0),
                 RuntimeUnsupported::Status(id) => (RuleKind::Status, id.0),
                 RuntimeUnsupported::TileResource(id) => (RuleKind::TileResource, id.0),
                 RuntimeUnsupported::CellPlacement(id) => (RuleKind::CellPlacement, id.0),

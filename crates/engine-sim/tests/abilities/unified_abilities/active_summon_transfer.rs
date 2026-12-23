@@ -91,14 +91,16 @@ fn active_cell_summon_waits_for_space_then_transfers_and_detaches() {
     let (source, off, on, obstacle) = (ids[0], ids[1], ids[2], ids[4]);
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: source,
+        caster: source.into(),
         ability,
     }])
     .unwrap();
     let cast = sim.cast_sessions(source).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: source,
+        caster: engine_sim::AbilityCaster::Entity(source),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
     }])
@@ -116,9 +118,12 @@ fn active_cell_summon_waits_for_space_then_transfers_and_detaches() {
     assert_eq!(session.id, cast);
     assert!(session.selected.is_none());
     sim.step(&[Command::Despawn { entity: obstacle }]).unwrap();
+    assert_eq!(session.attempt, 1);
     sim.step(&[Command::SelectAbilityTarget {
+        stage: session.stage,
+        attempt: session.attempt,
         house: HouseId(0),
-        caster: source,
+        caster: engine_sim::AbilityCaster::Entity(source),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
     }])
@@ -200,14 +205,16 @@ fn newborn_rebinds_when_its_caster_destroys_itself_in_the_birth_bucket() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability,
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: engine_sim::AbilityCaster::Entity(ids[0]),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
     }])
@@ -261,14 +268,16 @@ fn simultaneous_losses_filter_candidates_after_all_detach_contributions() {
     ] {
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: source,
+            caster: source.into(),
             ability,
         }])
         .unwrap();
         let cast = sim.cast_sessions(source).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: source,
+            caster: source.into(),
             cast,
             target: AbilityTarget::Cell(cell),
         }])
@@ -290,14 +299,16 @@ fn simultaneous_losses_filter_candidates_after_all_detach_contributions() {
         .unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: sources[0],
+        caster: sources[0].into(),
         ability: burn,
     }])
     .unwrap();
     let cast = sim.cast_sessions(sources[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: sources[0],
+        caster: sources[0].into(),
         cast,
         target: AbilityTarget::Entity(sources[1]),
     }])
@@ -346,14 +357,16 @@ fn simultaneous_transfers_skip_a_planned_cycle_and_choose_the_third_candidate() 
     ] {
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: source,
+            caster: source.into(),
             ability,
         }])
         .unwrap();
         let cast = sim.cast_sessions(source).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: source,
+            caster: source.into(),
             cast,
             target: AbilityTarget::Cell(cell),
         }])
@@ -374,14 +387,16 @@ fn simultaneous_transfers_skip_a_planned_cycle_and_choose_the_third_candidate() 
         .unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: sources[0],
+        caster: sources[0].into(),
         ability: burn,
     }])
     .unwrap();
     let cast = sim.cast_sessions(sources[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: sources[0],
+        caster: sources[0].into(),
         cast,
         target: AbilityTarget::Entity(sources[1]),
     }])

@@ -121,6 +121,23 @@ impl App {
                 &self.session.host,
             );
         }
+        let scene = self.visuals.config().and_then(|cfg| {
+            cfg.scene_override(self.session.host.sim())
+                .or_else(|| cfg.explicit_lighting())
+        });
+        if self.lighting.set_scene(scene) {
+            self.lighting
+                .relight(&mut self.terrain_geometry, self.session.host.terrain());
+            let count = self.terrain_geometry.terrain_vertex_count();
+            if count > 0
+                && let Some(gpu) = &self.gpu
+            {
+                gpu.update_terrain_lighting(
+                    &self.terrain_geometry,
+                    std::slice::from_ref(&(0..count)),
+                );
+            }
+        }
         if self.lighting.update_transient(
             &self.frame,
             self.visuals.config(),
@@ -182,7 +199,7 @@ impl App {
                     cursor: self.cursor,
                     volumes: [self.overlay.fx, self.overlay.eva, self.overlay.music],
                     side,
-                    target: self.canvas_cast.current(&self.session.host),
+                    target: self.canvas_cast.prompt(&self.session.host),
                     tactical: self.tactical_mode,
                 },
             ) {
@@ -382,6 +399,9 @@ impl App {
                 let target = hovered.filter(|_| {
                     self.focused && self.world_pressed.is_none() && !self.canvas.modal()
                 });
+                if let Some(config) = self.visuals.config() {
+                    hud.append_clocks(self.session.host.sim(), config);
+                }
                 self.controls
                     .tactical
                     .append_text(hud, now, self.cursor, target);

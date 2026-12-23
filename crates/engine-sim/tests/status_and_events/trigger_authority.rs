@@ -30,12 +30,14 @@ fn automatic_charge_and_manual_activation_share_busy_state_and_cost() {
     assert_eq!(button.cast, Some(weapon));
     let request = Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability,
     };
-    let (_, manual) = sim
-        .step_with_ability_receipt(std::slice::from_ref(&request))
-        .unwrap();
+    let manual = sim
+        .step_with_ability_receipts(std::slice::from_ref(&request))
+        .unwrap()
+        .1
+        .single(0);
     assert!(manual.is_none());
     assert_eq!(sim.cast_sessions(ids[0]).len(), 1);
     assert!(
@@ -52,9 +54,10 @@ fn automatic_charge_and_manual_activation_share_busy_state_and_cost() {
         Some(90)
     );
     assert!(
-        sim.step_with_ability_receipt(&[request])
+        sim.step_with_ability_receipts(&[request])
             .unwrap()
             .1
+            .single(0)
             .is_none()
     );
     assert!(
@@ -124,8 +127,8 @@ fn automatic_casts_reject_manual_targets_but_accept_hold_and_cancel() {
         let session = sim.cast_sessions(ids[0]).into_iter().next().expect(entry);
         assert_eq!(session.phase, CastPhase::Resolving, "{entry}");
         let operation = if entry == "weapon" {
-            OperationId::EntityCast {
-                entity: ids[0],
+            OperationId::Cast {
+                caster: ids[0].into(),
                 cast: session.id,
             }
         } else {
@@ -135,8 +138,10 @@ fn automatic_casts_reject_manual_targets_but_accept_hold_and_cancel() {
             }
         };
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             cast: session.id,
             target: AbilityTarget::Entity(ids[1]),
         }])

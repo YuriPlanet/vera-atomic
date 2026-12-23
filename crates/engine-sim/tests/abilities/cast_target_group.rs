@@ -98,17 +98,20 @@ fn setup(extra: &str) -> (Sim, EntityId, Vec<EntityId>, AbilityId) {
 fn request(sim: &mut Sim, caster: EntityId, ability: AbilityId) {
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }])
     .unwrap();
 }
 
 fn select(sim: &mut Sim, caster: EntityId, x: i32) {
-    let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+    let pending = sim.cast_sessions(caster).into_iter().next().unwrap();
+    let cast = pending.id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: pending.stage,
+        attempt: pending.attempt,
         house: HouseId(0),
-        caster,
+        caster: engine_sim::AbilityCaster::Entity(caster),
         cast,
         target: AbilityTarget::Cell(CellCoord { x, y: 0 }),
     }])
@@ -189,7 +192,16 @@ Effects=Eff_Heal(TargetGroup,1)
 ";
     let (mut sim, caster, victims, ability) = setup(extra);
     request(&mut sim, caster, ability);
+    let money = compile_ini("symbols.ini", &format!("{BASE}{extra}"))
+        .unwrap()
+        .symbols
+        .counter("Money")
+        .unwrap();
+    let balance = |sim: &Sim| sim.counter(ScopeTarget::House(HouseId(0)), money);
+    assert_eq!(balance(&sim), Some(100));
     select(&mut sim, caster, 2);
+    assert_eq!(sim.status_count(victims[0]), Some(1));
+    assert_eq!(balance(&sim), Some(90));
     let previous = sim
         .cast_sessions(caster)
         .into_iter()
@@ -201,15 +213,14 @@ Effects=Eff_Heal(TargetGroup,1)
     assert_eq!(session.stage, 1);
     assert_eq!(session.captured, previous);
     assert_eq!(sim.health(victims[2]), Some((100, 100)));
-    let money = compile_ini("symbols.ini", &format!("{BASE}{extra}"))
-        .unwrap()
-        .symbols
-        .counter("Money")
-        .unwrap();
-    assert_eq!(
-        sim.counter(ScopeTarget::House(HouseId(0)), money),
-        Some(100)
-    );
+    assert_eq!(balance(&sim), Some(90));
+    // Without a gameplay result on either step no payment may be locked.
+    let (mut sim, caster, _, ability) =
+        setup(&extra.replace("Effects=Eff_ApplyStatus(TargetGroup,Slow)", ""));
+    request(&mut sim, caster, ability);
+    select(&mut sim, caster, 2);
+    select(&mut sim, caster, 6);
+    assert_eq!(balance(&sim), Some(100));
 }
 
 #[test]
@@ -285,10 +296,13 @@ Effects=Eff_AddCounter(TargetGroup,Score,Counter(Target,Score)),Eff_DealDamage(T
         .unwrap();
         request(&mut sim, caster, ability);
         select(&mut sim, caster, 2);
-        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+        let pending = sim.cast_sessions(caster).into_iter().next().unwrap();
+        let cast = pending.id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: pending.stage,
+            attempt: pending.attempt,
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             cast,
             target: AbilityTarget::Entity(victims[2]),
         }])

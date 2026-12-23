@@ -368,7 +368,7 @@ impl super::App {
                     && let Some((caster, ability)) = self.approach_input(target)
                     && self.queue_interactive_command(Command::RequestAbility {
                         house: LOCAL_HOUSE,
-                        caster,
+                        caster: caster.into(),
                         ability,
                     })
                 {
@@ -490,7 +490,7 @@ impl super::App {
         let Some(camera) = self.display_camera else {
             return;
         };
-        let target = self.canvas_cast.refresh(&self.session.host);
+        let target = self.canvas_cast.refresh_prompt(&self.session.host);
         let preview = self
             .sidebar
             .as_ref()

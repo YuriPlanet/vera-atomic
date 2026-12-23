@@ -141,7 +141,7 @@ fn run(
 fn submit(host: &SessionHost, caster: EntityId, action: &str) -> Command {
     Command::RequestAbility {
         house: LOCAL_HOUSE,
-        caster,
+        caster: caster.into(),
         ability: host.symbols().ability(action).unwrap(),
     }
 }

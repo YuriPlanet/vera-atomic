@@ -625,7 +625,7 @@ Effects=Eff_DealDamage(Target,12)
     for (extra, hp) in [
         ("", 100),
         ("Container.FireFromHost=yes", 100),
-        ("Container.FireFromHost=yes\nContainer.RangeBonus=2", 76),
+        ("Container.FireFromHost=yes\nContainer.RangeBonus=2", 72),
     ] {
         let compiled = compile_ini(
             "fire.ini",
@@ -661,14 +661,16 @@ Effects=Eff_DealDamage(Target,12)
         for &caster in &ids[1..3] {
             sim.step(&[Command::RequestAbility {
                 house,
-                caster,
+                caster: caster.into(),
                 ability: symbols.ability("Enter").unwrap(),
             }])
             .unwrap();
             let cast = sim.cast_sessions(caster)[0].id;
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house,
-                caster,
+                caster: caster.into(),
                 cast,
                 target: engine_sim::AbilityTarget::Entity(ids[0]),
             }])

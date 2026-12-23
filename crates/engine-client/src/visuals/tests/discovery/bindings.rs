@@ -7,9 +7,10 @@ use super::*;
 pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, theater: &str) {
     use crate::visuals::{FragmentImage, FragmentVoxel};
     let mut tires = 0;
+    let mut hulls = Vec::new();
     for part in config.animations.fragments.choices.iter().flatten() {
         if let FragmentImage::Voxel {
-            voxel: voxel @ FragmentVoxel::Asset(_),
+            voxel: voxel @ FragmentVoxel::Asset(id),
             ..
         } = part.image
         {
@@ -26,9 +27,14 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
                     .any(|p| p[3] != 0),
                 "{theater} invisible fragment"
             );
-            tires += 1;
+            match config.resource_art[id].image.as_str() {
+                "tire.vxl" => tires += 1,
+                image => hulls.push(image),
+            }
         }
     }
+    hulls.sort_unstable();
+    assert_eq!(hulls, ["pdplane.vxl", "spyp.vxl"]);
     assert_eq!(
         tires, 4,
         "{theater} must load each independent wheel binding"
@@ -55,7 +61,14 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     for i in 0..c.rules.entities.len() as u32 {
         assert_eq!(
             cfg.definition(i).is_some(),
-            i != id("SupplySeed") && i != id("NeutralMarker") && i != id("SectionAnchor"),
+            ![
+                "SupplySeed",
+                "NeutralMarker",
+                "SectionAnchor",
+                "StormOrigin"
+            ]
+            .map(id)
+            .contains(&i),
             "template {i}"
         );
     }

@@ -101,8 +101,10 @@ pub(super) fn embark(sim: &mut Sim, s: &Symbols, passenger: EntityId, host: Enti
     request(sim, s, passenger, "EmbarkCarrier");
     if let Some(cast) = sim.cast_sessions(passenger).first().map(|v| v.id) {
         let _ = sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: PLAYER,
-            caster: passenger,
+            caster: passenger.into(),
             cast,
             target: AbilityTarget::Entity(host),
         }]);
@@ -324,8 +326,10 @@ fn timed_charge_detonates_once_on_a_non_demo_target() {
         .unwrap();
     request(&mut sim, &s, caster, "IVANBomber");
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         cast: sim.cast_sessions(caster)[0].id,
         target: AbilityTarget::Entity(victim),
     }])
@@ -370,9 +374,9 @@ fn landable_transport_embarks_takes_off_and_unloads_on_all_three_paths() {
     ]);
     let host = unit(&m.sims[0], &s, "SHAD");
     let rider = unit(&m.sims[0], &s, "GI");
-    let issue = |caster, name| Command::RequestAbility {
+    let issue = |caster: engine_sim::EntityId, name| Command::RequestAbility {
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     };
     assert!(m.sims[0].uses_flight_orders(host));
@@ -382,8 +386,10 @@ fn landable_transport_embarks_takes_off_and_unloads_on_all_three_paths() {
     );
     m.step(&[issue(rider, "EmbarkCarrier")]);
     m.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster: rider,
+        caster: rider.into(),
         cast: m.sims[0].cast_sessions(rider)[0].id,
         target: AbilityTarget::Entity(host),
     }]);

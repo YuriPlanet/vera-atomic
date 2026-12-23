@@ -37,7 +37,7 @@ impl WindowSidebar {
         self.preview = None;
         Some(Command::RequestAbility {
             house: LOCAL_HOUSE,
-            caster,
+            caster: caster.into(),
             ability,
         })
     }
@@ -66,16 +66,16 @@ impl WindowSidebar {
             }),
             SidebarAction::CastHold { caster, cast, held } => Some(Command::SetOperationHold {
                 house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
+                operation: OperationId::Cast {
+                    caster: (EntityId::from_wire(caster.0)?).into(),
                     cast: CastId(cast),
                 },
                 held,
             }),
             SidebarAction::CastCancel { caster, cast } => Some(Command::CancelOperation {
                 house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
+                operation: OperationId::Cast {
+                    caster: (EntityId::from_wire(caster.0)?).into(),
                     cast: CastId(cast),
                 },
             }),
@@ -107,7 +107,7 @@ impl WindowSidebar {
                         self.preview = Some(entity);
                         return Some(Command::RequestAbility {
                             house: LOCAL_HOUSE,
-                            caster: entity,
+                            caster: entity.into(),
                             ability,
                         });
                     } else {
@@ -142,16 +142,16 @@ impl WindowSidebar {
             }),
             SidebarAction::CastHold { caster, cast, held } => Some(Command::SetOperationHold {
                 house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
+                operation: OperationId::Cast {
+                    caster: (EntityId::from_wire(caster.0)?).into(),
                     cast: CastId(cast),
                 },
                 held,
             }),
             SidebarAction::CastCancel { caster, cast } => Some(Command::CancelOperation {
                 house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
+                operation: OperationId::Cast {
+                    caster: (EntityId::from_wire(caster.0)?).into(),
                     cast: CastId(cast),
                 },
             }),
@@ -186,7 +186,7 @@ impl WindowSidebar {
         if shift
             && let Command::RequestAbility {
                 house,
-                caster,
+                caster: engine_sim::AbilityCaster::Entity(caster),
                 ability,
             } = command
         {

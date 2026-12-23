@@ -314,6 +314,7 @@ impl Minimap {
                 }
                 CueKind::Assisted { .. }
                 | CueKind::Charge { .. }
+                | CueKind::Emitted { .. }
                 | CueKind::ProjectileLaunched { .. }
                 | CueKind::EntityTransformed { .. } => None,
             };

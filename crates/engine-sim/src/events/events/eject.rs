@@ -46,6 +46,7 @@ fn ordinary(effect: Effect) -> Effect {
         Effect::VisitOwned(a, t, e) => Effect::VisitOwned(actor(a), t, e),
         Effect::ExploreMap(a) => Effect::ExploreMap(actor(a)),
         Effect::VisitContents(a, effect) => Effect::VisitContents(actor(a), effect),
+        Effect::VisitAttachments(a, effect) => Effect::VisitAttachments(actor(a), effect),
         Effect::VisitLinks(a, id, effect) => Effect::VisitLinks(actor(a), id, effect),
         Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),
         Effect::SearchCells(a, id, effect) => Effect::SearchCells(cell_selector(a), id, effect),
@@ -116,6 +117,9 @@ fn ordinary(effect: Effect) -> Effect {
         }
         Effect::RecordOwner(a) => Effect::RecordOwner(actor(a)),
         Effect::TransferToTaggedHouse(a, t) => Effect::TransferToTaggedHouse(actor(a), t),
+        Effect::BindOwner(a, b, n, r) => Effect::BindOwner(actor(a), actor(b), n, r),
+        Effect::ReleaseOwners(a) => Effect::ReleaseOwners(actor(a)),
+        Effect::ClaimOwner(a, b) => Effect::ClaimOwner(actor(a), actor(b)),
         Effect::TransferOwner(a, b) => Effect::TransferOwner(actor(a), actor(b)),
         Effect::RestoreOwner(a) => Effect::RestoreOwner(actor(a)),
         other => other,
@@ -133,6 +137,7 @@ pub(super) fn problem(
     let context = EffectContext {
         has_map: true,
         entity_subject: true,
+        target_point: true,
         damage_values: false,
         self_damage_source: true,
         launch: false,
@@ -141,8 +146,9 @@ pub(super) fn problem(
         in_area: false,
         owner_change: false,
     };
-    let timer_ok =
-        |a, signal, delay| ability_timer_supported(event_rules, child, actor(a), signal, delay);
+    let timer_ok = |a, signal, delay| {
+        ability_timer_supported(event_rules, Some(child), actor(a), signal, delay)
+    };
     validation.event_problem(rules, &def.eject_effect, &|effect, _, in_area| {
         if let Effect::MoveTo(a, destination) = effect {
             return a == ActorSelector::Child

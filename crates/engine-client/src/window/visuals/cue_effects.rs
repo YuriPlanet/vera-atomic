@@ -367,7 +367,8 @@ impl SceneVisuals {
             CueKind::EntityDestroyed { pose, .. } => {
                 flare(pose?.position, 15.0, [1.0, 0.38, 0.1], DEATH_TICKS)
             }
-            CueKind::UnitProduced { .. }
+            CueKind::Emitted { .. }
+            | CueKind::UnitProduced { .. }
             | CueKind::Charge { .. }
             | CueKind::EntityTransformed { .. }
             | CueKind::BlueprintPlaced { .. }
@@ -402,6 +403,7 @@ pub(super) fn cue_pose(cue: CueKind) -> Option<engine_render_proto::fx::Pose> {
         }
         | ProjectileLaunched { pose, .. }
         | ProjectileArrived { pose, .. }
+        | Emitted { pose, .. }
         | UnitProduced { pose, .. }
         | BlueprintPlaced { pose, .. } => Some(pose),
         EntityTransformed { .. } => None,

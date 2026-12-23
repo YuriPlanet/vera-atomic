@@ -241,7 +241,7 @@ fn imported_damage_opens_lane_and_rebuilds_draw_and_pick_from_survivors() {
         .host
         .step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: scout,
+            caster: scout.into(),
             ability,
         }])
         .unwrap();
@@ -256,8 +256,10 @@ fn imported_damage_opens_lane_and_rebuilds_draw_and_pick_from_survivors() {
     session
         .host
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: scout,
+            caster: scout.into(),
             cast,
             target: AbilityTarget::Entity(middle),
         }])

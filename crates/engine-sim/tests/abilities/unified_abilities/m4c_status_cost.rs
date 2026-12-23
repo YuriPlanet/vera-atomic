@@ -86,7 +86,7 @@ Effects=Eff_ApplyStatus(Self,Timed)
     ] {
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability,
         }])
         .unwrap();
@@ -191,7 +191,7 @@ Input=Entity
     fn cast(sim: &mut Sim, caster: EntityId, target: EntityId, ability: engine_schema::AbilityId) {
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability,
         }])
         .unwrap();
@@ -202,8 +202,10 @@ Input=Entity
             .expect("requested cast")
             .id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             cast: id,
             target: AbilityTarget::Entity(target),
         }])
@@ -211,8 +213,8 @@ Input=Entity
         if sim.cast_sessions(caster).into_iter().next().is_some() {
             sim.step(&[Command::CancelOperation {
                 house: HouseId(0),
-                operation: OperationId::EntityCast {
-                    entity: caster,
+                operation: OperationId::Cast {
+                    caster: caster.into(),
                     cast: id,
                 },
             }])

@@ -13,7 +13,7 @@ impl Sim {
         caster: SlotHandle,
         ability: AbilityId,
     ) -> Result<(), AbilityDiagnosticKind> {
-        if !self.is_spatial(caster) {
+        if !self.ability_caster_active(caster, ability) {
             return Err(AbilityDiagnosticKind::InvalidCaster);
         }
         if self.rules.abilities[ability.0 as usize]
@@ -108,9 +108,18 @@ impl Sim {
         };
         let caster = session.caster;
         let queued = self.operation_store.record(operation).queue;
+        if success && let Some(observations) = &mut self.presentation {
+            observations.transition(operation, crate::OperationPhase::Completed);
+        }
         self.remove_cast(operation, refund && !success);
         if let Some(queued) = queued {
-            self.finish_queued_cast(queued.lane, queued.id, caster, success, refund);
+            self.finish_queued_cast(
+                queued.lane,
+                queued.id,
+                caster.entity().expect("queued producer"),
+                success,
+                refund,
+            );
         }
     }
 

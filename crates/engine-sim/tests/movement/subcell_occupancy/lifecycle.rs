@@ -154,15 +154,18 @@ fn changing_one_owner_is_rejected_and_refunded_but_same_bucket_group_change_succ
             .unwrap();
         sim.step(&[Command::RequestAbility {
             house: HouseId(2),
-            caster,
+            caster: caster.into(),
             ability,
         }])
         .unwrap();
         if !all {
-            let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+            let pending = sim.cast_sessions(caster).into_iter().next().unwrap();
+            let cast = pending.id;
             sim.step(&[Command::SelectAbilityTarget {
+                stage: pending.stage,
+                attempt: pending.attempt,
                 house: HouseId(2),
-                caster,
+                caster: caster.into(),
                 cast,
                 target: AbilityTarget::Entity(group[2]),
             }])
@@ -184,8 +187,8 @@ fn changing_one_owner_is_rejected_and_refunded_but_same_bucket_group_change_succ
             assert_eq!(pending.paid, 10);
             sim.step(&[Command::CancelOperation {
                 house: HouseId(2),
-                operation: OperationId::EntityCast {
-                    entity: caster,
+                operation: OperationId::Cast {
+                    caster: caster.into(),
                     cast: pending.id,
                 },
             }])
@@ -232,15 +235,17 @@ fn relocating_a_group_preserves_bystanders_and_fills_distinct_destination_slots(
         .collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: symbols.ability("LifeRelocate").unwrap(),
     }])
     .unwrap();
     for (stage, at) in [source, destination].into_iter().enumerate() {
         let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: stage as u16,
+            attempt: 0,
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             cast,
             target: AbilityTarget::Cell(at),
         }])
@@ -306,14 +311,16 @@ fn a_same_bucket_exit_and_incompatible_owner_transfer_are_rejected_atomically() 
         let before = (sim.ground_subcell(occupied), sim.position(occupied));
         sim.step(&[Command::RequestAbility {
             house: HouseId(1),
-            caster: host,
+            caster: host.into(),
             ability: symbols.ability("LifeLoadPassenger").unwrap(),
         }])
         .unwrap();
         let cast = sim.cast_sessions(host).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(1),
-            caster: host,
+            caster: host.into(),
             cast,
             target: AbilityTarget::Entity(passenger),
         }])

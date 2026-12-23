@@ -104,7 +104,9 @@ impl Sim {
                 slot: slot as u32,
                 generation: self.entities.generations[slot],
             };
-            if !self.service_weapon_ready(shooter)
+            if !self.service_weapon_ready(shooter, &mut output.remaining)
+                || self.is_attachment(shooter)
+                || self.awaiting_delivery(shooter)
                 || (!self.is_spatial(shooter) && !self.port_ready(shooter))
                 || self.weapons.interrupted.get(shooter.slot) == Some(&shooter.generation)
             {
@@ -133,7 +135,16 @@ impl Sim {
                         slot: slot as u32,
                         generation: self.entities.generations[slot],
                     };
-                    if !self.service_weapon_ready(next)
+                    if self
+                        .entities
+                        .vector_bodies
+                        .get(next.slot)
+                        .is_some_and(|body| body.service.is_some())
+                    {
+                        break;
+                    }
+                    if self.is_attachment(next)
+                        || self.awaiting_delivery(next)
                         || (!self.is_spatial(next) && !self.port_ready(next))
                         || self.weapons.interrupted.get(next.slot) == Some(&next.generation)
                     {
@@ -177,9 +188,16 @@ impl Sim {
             }
             let allowance = output.remaining.min(PER_SHOOTER);
             let mut work = allowance;
+            let inherited = forced.is_some() && !self.is_spatial(shooter);
+            let mut effective_forced = forced;
             let selected = match forced {
                 Some(target) => {
+                    let before = output.shots.len();
                     match self.ordered_attack_target_valid(shooter, target, &mut work) {
+                        Ok(false) if inherited => {
+                            effective_forced = None;
+                            self.select_weapon::<TRACE, OBSERVE>(shooter, &mut work, output.stats)
+                        }
                         Ok(false) => {
                             output.expired.push(shooter);
                             if TRACE {
@@ -195,21 +213,46 @@ impl Sim {
                                 threat: None,
                             })
                         }
-                        Ok(true) => self
-                            .select_forced_weapon::<TRACE>(shooter, target, &mut work, output.shots)
-                            .map(|selection| WeaponSelection {
-                                shot: match selection {
+                        Ok(true) => {
+                            let selected = self
+                                .select_forced_weapon::<TRACE>(
+                                    shooter,
+                                    target,
+                                    &mut work,
+                                    output.shots,
+                                )
+                                .map(|selection| match selection {
                                     ForcedSelection::Ready(shot) => shot,
                                     ForcedSelection::Disabled => None,
-                                },
-                                threat: None,
-                            }),
+                                });
+                            let queued = output.shots.len() > before;
+                            if inherited && !queued && matches!(selected, Ok(None)) {
+                                // The root order is a preference for same-owner
+                                // passengers, never their own order. If it cannot
+                                // apply to this shooter's weapon, select
+                                // independently without disturbing the root.
+                                effective_forced = None;
+                                self.select_weapon::<TRACE, OBSERVE>(
+                                    shooter,
+                                    &mut work,
+                                    output.stats,
+                                )
+                            } else {
+                                selected.map(|shot| WeaponSelection { shot, threat: None })
+                            }
+                        }
                         Err(()) => Err(()),
                     }
                 }
                 None => self.select_weapon::<TRACE, OBSERVE>(shooter, &mut work, output.stats),
             };
-            self.collect_result::<OBSERVE>(shooter, forced, selected, allowance - work, output);
+            self.collect_result::<OBSERVE>(
+                shooter,
+                effective_forced,
+                selected,
+                allowance - work,
+                output,
+            );
         }
     }
 

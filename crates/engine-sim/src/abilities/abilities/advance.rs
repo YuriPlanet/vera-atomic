@@ -4,6 +4,25 @@
 use super::*;
 
 impl Sim {
+    // Only a consumed, unsuccessful player selection opens a new attempt.
+    // Budget deferral keeps its input and never changes the request identity.
+    fn reopen_cast_selection(&mut self, handle: OperationHandle) {
+        let manual = !self.operation_store.record(handle).trigger.is_automatic();
+        let session = self
+            .operation_store
+            .casts
+            .get_mut(handle)
+            .expect("live cast");
+        if session.selection.take().is_some() && manual {
+            if let Some(attempt) = session.attempt.checked_add(1) {
+                session.attempt = attempt;
+            } else {
+                self.abilities.reject(AbilityDiagnosticKind::IdExhausted);
+                self.finish_session_cast(handle, false, true);
+            }
+        }
+    }
+
     pub(crate) fn advance_abilities<const TRACE: bool>(
         &mut self,
         frame_derived: &mut usize,
@@ -47,6 +66,36 @@ impl Sim {
         }
         self.drain_operation_counters::<TRACE>(frame_derived, frame_fused);
     }
+    /// The regular charge pass has already run this frame. Advance only this
+    /// zero-duration request, leaving deferred work on the normal scheduler.
+    pub(crate) fn run_instant_cast<const TRACE: bool>(
+        &mut self,
+        op: OperationHandle,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        if self.abilities.work.attempts >= crate::abilities::MAX_ABILITY_ATTEMPTS_PER_FRAME {
+            // The direct cast already owns its slot and has a scheduled deadline.
+            return;
+        }
+        self.abilities.work.charge_updates += 1;
+        self.advance_charge::<TRACE>(op);
+        if self
+            .operation_store
+            .casts
+            .get(op)
+            .is_some_and(|s| s.ready_due.is_some_and(|d| d <= self.frame))
+        {
+            self.remove_cast_ready(op);
+            if self.advance_one_cast::<TRACE>(op, self.frame, derived, fused)
+                == crate::abilities::CastProgress::Deferred
+                && self.operation_store.casts.get(op).is_some()
+            {
+                self.set_cast_ready(op, self.frame);
+            }
+        }
+    }
+
     /// Execute exactly one already-ready cast without scanning the scheduler.
     pub(crate) fn advance_one_cast<const TRACE: bool>(
         &mut self,
@@ -75,7 +124,7 @@ impl Sim {
         let lateness = self.frame.saturating_sub(ready_due);
         self.abilities.work.delayed_attempts += usize::from(lateness > 0);
         self.abilities.work.max_lateness = self.abilities.work.max_lateness.max(lateness);
-        if !self.is_alive_slot(session.caster) {
+        if !session.caster.live(self) {
             self.finish_session_cast(handle, false, true);
             return CastProgress::Settled;
         }
@@ -107,13 +156,16 @@ impl Sim {
                 return CastProgress::Settled;
             }
         }
-        if !self.is_spatial(session.caster) {
+        if !self.ability_caster_active(session.caster, operation.ability) {
             return CastProgress::Settled;
         }
         let attack_rate = self.rules.abilities[operation.ability.0 as usize]
             .search_area
             .map(|_| {
-                self.combined_modifier(session.caster, engine_schema::ModifierKind::AttackSpeed)
+                self.combined_modifier(
+                    session.caster.entity().expect("entity weapon"),
+                    engine_schema::ModifierKind::AttackSpeed,
+                )
             });
         if attack_rate == Some(0) {
             return CastProgress::Settled;
@@ -152,10 +204,20 @@ impl Sim {
             .get(session.stage as usize)
             .and_then(|id| self.rules.cast_steps.get(id.0 as usize))
             .map(|step| StepInfo {
-                approach_adjacent: step.approach_adjacent,
+                allow_empty: step.effects.iter().any(|op| {
+                    matches!(
+                        op,
+                        engine_schema::EffectOp::Relocate(
+                            _,
+                            _,
+                            engine_schema::RelocationMode::Available
+                        )
+                    )
+                }),
+                approach_adjacent: step.approach_adjacent(),
                 input: step.input,
                 target_filter: step.target_filter,
-                capture_area: step.capture_area,
+                capture: step.capture,
                 auto_search_area: step.auto_search_area,
                 auto_search_origin: step.auto_search_origin,
             });
@@ -203,6 +265,11 @@ impl Sim {
                         .selection = Some(selection);
                     session.selection = Some(selection);
                 }
+                automatic::AutoSelection::InvalidOrigin => {
+                    self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
+                    self.finish_session_cast(handle, false, true);
+                    return CastProgress::Settled;
+                }
                 automatic::AutoSelection::Missing => {
                     self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
                     if operation.trigger.weapon().is_some() && step.auto_search_area.is_none() {
@@ -242,7 +309,7 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             if TRACE {
                 self.trace_cast_outcome(
-                    self.registry.id(session.caster),
+                    session.caster.entity().and_then(|e| self.registry.id(e)),
                     session.id,
                     session.stage,
                     CastTraceOutcome::Rejected(AbilityDiagnosticKind::InvalidTarget),
@@ -252,11 +319,7 @@ impl Sim {
                 self.finish_session_cast(handle, false, true);
                 return CastProgress::Settled;
             }
-            self.operation_store
-                .casts
-                .get_mut(handle)
-                .unwrap()
-                .selection = None;
+            self.reopen_cast_selection(handle);
             if operation.trigger.is_automatic() {
                 if operation.trigger.weapon().is_some()
                     && step.is_none_or(|s| s.auto_search_area.is_none())
@@ -269,37 +332,12 @@ impl Sim {
             return CastProgress::Settled;
         }
         let final_step = usize::from(session.stage) + 1 >= steps;
-        let outstanding = operation.payment.and_then(|payment| {
-            let cost = payment.cost;
-            ((final_step && !targeted || targeted && !session.weapon_effectful)
-                && (targeted || payment.mode == CostMode::PayOnCast)
-                && operation.paid < cost.amount)
-                .then_some((cost.counter, cost.amount - operation.paid))
+        // Prepayment and installments have already advanced the same ledger.
+        // A search area never decides whether or how much to charge.
+        let paid = operation.funded_units();
+        let outstanding = operation.payment.and_then(|p| {
+            (!session.shot_committed && paid < p.units).then_some((p.first, p.units - paid))
         });
-        if !targeted
-            && let Some((counter, amount)) = outstanding
-            && !self.can_pay_ability(operation.payer, counter, amount)
-        {
-            self.abilities
-                .reject(AbilityDiagnosticKind::InsufficientFunds);
-            if TRACE {
-                self.trace_entity(
-                    self.registry.id(session.caster),
-                    RuleTraceEvent::AbilityDiagnostic {
-                        ability: Some(operation.ability),
-                        kind: AbilityDiagnosticKind::InsufficientFunds,
-                    },
-                );
-            }
-            self.operation_store
-                .casts
-                .get_mut(handle)
-                .unwrap()
-                .ready_after_funds = Some(self.frame.saturating_add(1));
-            self.operation_store.record_mut(handle).waiting_for_funds = true;
-            self.operation_store.block_funds(handle);
-            return CastProgress::Settled;
-        }
         let mut previous_capture = None;
         if let Some(step) = step
             && let Some(mut selection) = session.selection
@@ -314,18 +352,14 @@ impl Sim {
                     }
                     if TRACE {
                         self.trace_entity(
-                            self.registry.id(session.caster),
+                            session.caster.entity().and_then(|e| self.registry.id(e)),
                             RuleTraceEvent::AbilityDiagnostic {
                                 ability: Some(operation.ability),
                                 kind: AbilityDiagnosticKind::InvalidTarget,
                             },
                         );
                     }
-                    self.operation_store
-                        .casts
-                        .get_mut(handle)
-                        .unwrap()
-                        .selection = None;
+                    self.reopen_cast_selection(handle);
                     if operation.trigger.is_automatic() {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
@@ -350,7 +384,7 @@ impl Sim {
                     self.abilities.reject(error);
                     if TRACE {
                         self.trace_cast_outcome(
-                            self.registry.id(session.caster),
+                            session.caster.entity().and_then(|e| self.registry.id(e)),
                             session.id,
                             session.stage,
                             CastTraceOutcome::Rejected(error),
@@ -360,11 +394,7 @@ impl Sim {
                         self.finish_session_cast(handle, false, true);
                         return CastProgress::Settled;
                     }
-                    self.operation_store
-                        .casts
-                        .get_mut(handle)
-                        .unwrap()
-                        .selection = None;
+                    self.reopen_cast_selection(handle);
                     if operation.trigger.is_automatic() {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
@@ -386,17 +416,13 @@ impl Sim {
                     self.abilities.reject(error);
                     if TRACE {
                         self.trace_cast_outcome(
-                            self.registry.id(session.caster),
+                            session.caster.entity().and_then(|e| self.registry.id(e)),
                             session.id,
                             session.stage,
                             CastTraceOutcome::Rejected(error),
                         );
                     }
-                    self.operation_store
-                        .casts
-                        .get_mut(handle)
-                        .unwrap()
-                        .selection = None;
+                    self.reopen_cast_selection(handle);
                     if operation.trigger.is_automatic() {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
@@ -442,12 +468,13 @@ impl Sim {
             }
         };
         let request = CastExecution {
+            previous: session.previous_target,
             burst_index: total_burst.saturating_sub(operation.burst_remaining),
             id: session.id,
             caster: session.caster,
             house: operation.initiator_house,
             ability: operation.ability,
-            had_prior_weapon_effect: session.weapon_effectful,
+            had_prior_commit: session.shot_committed,
             stage: session.stage,
             target,
             target_cell,
@@ -467,7 +494,7 @@ impl Sim {
         if result.completed()
             && let Some(selection) = session.selection
         {
-            actual.previous_cell = Some(selection.cell);
+            actual.previous_target = Some(selection.public);
             if total_burst > 1
                 && !operation.trigger.is_automatic()
                 && operation.burst_remaining == total_burst
@@ -483,13 +510,7 @@ impl Sim {
                 }
             }
         }
-        let weapon_effectful = actual.weapon_effectful;
-        if result.completed()
-            && !targeted
-            && let Some((_, amount)) = outstanding
-        {
-            self.operation_store.record_mut(session.operation).paid += amount;
-        }
+        let shot_committed = actual.shot_committed;
         if !result.completed()
             && result != CastStepResult::Deferred
             && !invalidated
@@ -510,11 +531,14 @@ impl Sim {
         if result.completed() && final_step {
             self.abilities.work.completed += 1;
             if targeted {
-                if weapon_effectful {
+                if shot_committed {
                     self.complete_shot(handle);
                 } else {
                     self.abilities.reject(AbilityDiagnosticKind::NoEffect);
-                    self.suppress_weapon_retrigger(session.caster, operation.ability);
+                    self.suppress_weapon_retrigger(
+                        session.caster.entity().expect("entity weapon"),
+                        operation.ability,
+                    );
                     if operation.trigger.weapon().is_some() {
                         self.cancel_weapon_operation(handle);
                     } else {
@@ -527,7 +551,7 @@ impl Sim {
                 }
                 self.complete_shot(handle);
             }
-            return if targeted && weapon_effectful {
+            return if targeted && shot_committed {
                 CastProgress::WeaponCommitted
             } else {
                 CastProgress::Settled
@@ -542,13 +566,14 @@ impl Sim {
             self.finish_session_cast(handle, false, refund);
             return CastProgress::Settled;
         }
-        if self.operation_store.record(handle).waiting_for_funds {
+        if self.operation_store.record(handle).waiting_on.is_some() {
             return CastProgress::Settled;
         }
         match result {
             CastStepResult::Completed | CastStepResult::CompletedEmpty => {
                 let actual = self.operation_store.casts.get_mut(handle).unwrap();
                 actual.stage += 1;
+                actual.attempt = 0;
                 actual.selection = None;
                 let next = &self.rules.cast_steps[self.rules.abilities[operation.ability.0 as usize]
                     .cast_steps[usize::from(actual.stage)]
@@ -564,11 +589,7 @@ impl Sim {
                 {
                     queue.phase = crate::operation_store::QueuePhase::WaitingExit;
                 }
-                self.operation_store
-                    .casts
-                    .get_mut(handle)
-                    .unwrap()
-                    .selection = None;
+                self.reopen_cast_selection(handle);
                 if step.is_none_or(|step| step.input.is_none()) || operation.trigger.is_automatic()
                 {
                     self.set_cast_ready(handle, self.frame.saturating_add(1));
@@ -582,14 +603,168 @@ impl Sim {
                 {
                     self.finish_session_cast(handle, false, true);
                 } else {
-                    self.operation_store
-                        .casts
-                        .get_mut(handle)
-                        .unwrap()
-                        .selection = None;
+                    self.reopen_cast_selection(handle);
                 }
             }
         }
         CastProgress::Settled
+    }
+}
+
+#[cfg(test)]
+mod d1_budget_tests {
+    use super::*;
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_schema::compile_ini;
+    use std::sync::Arc;
+
+    const INI: &str = "\
+[Tag:Victim]
+[Counter:Payload]
+Scope=Entity
+Min=0
+Max=1
+Initial=1
+[Counter:Credits]
+Scope=House
+Min=0
+Max=100
+Initial=100
+[Counter:Shots]
+Scope=House
+Min=0
+Max=10
+Initial=0
+[Filter:Enemy]
+AllowRelation=Enemy
+RequireTags=Victim
+[SearchArea:Aim]
+Radius=5
+TargetFilter=Enemy
+[Event:Fired]
+Event=OnFire
+Condition=Cond_HasTag(Target,Victim)
+Effect=Eff_AddCounter(OwnerHouse,Shots,1)
+[Entity:Caster]
+Counters=Payload
+Events=Fired
+Abilities=Strike
+Vitality.MaxHP=10
+[Ability:Strike]
+TriggerMode=Active
+SearchArea=Aim
+ChargeTime=10
+Burst=5
+BurstDelay=3
+Cooldown=76
+CostMode=PayOnCast
+CostScope=Operation
+Cost=Payload(1)
+Effects=Eff_DealDamage(Target,1)
+[Entity:Enemy]
+Vitality.MaxHP=100
+Tags=Victim
+";
+
+    #[test]
+    fn work_budget_failure_before_first_shot_defers_without_firing_or_charging() {
+        let compiled = compile_ini("d1-budget.ini", INI).unwrap();
+        let caster_type = compiled.symbols.template("Caster").unwrap();
+        let enemy_type = compiled.symbols.template("Enemy").unwrap();
+        let ability = compiled.symbols.ability("Strike").unwrap();
+        let payload = compiled.symbols.counter("Payload").unwrap();
+        let credits = compiled.symbols.counter("Credits").unwrap();
+        let shots = compiled.symbols.counter("Shots").unwrap();
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..8)
+                    .flat_map(|x| {
+                        (0..8).map(move |y| {
+                            (
+                                CellCoord { x, y },
+                                TerrainCell {
+                                    ramp: 0,
+                                    land_type: 0,
+                                    height: 0,
+                                    blocked: false,
+                                    edges: 15,
+                                },
+                            )
+                        })
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                },
+                HouseSetup {
+                    side: 0,
+                    alliance: 1,
+                },
+            ],
+            map,
+        )
+        .unwrap();
+        sim.step(&[
+            Command::Spawn {
+                template: caster_type,
+                house: HouseId(0),
+                position: Position::at_cell_center(CellCoord { x: 1, y: 1 }),
+            },
+            Command::Spawn {
+                template: enemy_type,
+                house: HouseId(1),
+                position: Position::at_cell_center(CellCoord { x: 4, y: 1 }),
+            },
+        ])
+        .unwrap();
+        let (caster, enemy) = {
+            let mut ids = sim.entities();
+            (ids.next().unwrap(), ids.next().unwrap())
+        };
+        let shooter = sim.registry.get(caster).unwrap();
+        let enemy_slot = sim.registry.get(enemy).unwrap();
+        let trigger = crate::operation_store::WeaponTrigger {
+            shooter,
+            origin: shooter,
+            port: None,
+            target: crate::weapons::ForceTarget::HostileEntity(enemy_slot),
+            target_owner: Some(HouseId(1)),
+            automatic: true,
+        };
+        let _operation = sim.start_weapon_operation(ability, trigger).unwrap();
+        let cast = sim.cast_sessions(caster)[0].id;
+        sim.area_work_remaining = 0;
+        sim.advance_abilities::<false>(&mut 0, &mut false);
+        assert_eq!(sim.counter(ScopeTarget::Entity(caster), payload), Some(1));
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), credits),
+            Some(100)
+        );
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), shots), Some(0));
+        assert_eq!(sim.health(enemy), Some((100, 100)));
+        assert!(
+            sim.cast_session(caster, cast).is_some(),
+            "budget exhaustion defers the operation instead of cancelling it"
+        );
+        for _ in 0..25 {
+            if sim.counter(ScopeTarget::House(HouseId(0)), shots) == Some(1) {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.counter(ScopeTarget::Entity(caster), payload), Some(0));
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), credits),
+            Some(100)
+        );
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), shots), Some(1));
+        assert_eq!(sim.health(enemy), Some((99, 100)));
     }
 }

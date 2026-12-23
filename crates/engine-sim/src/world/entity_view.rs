@@ -165,6 +165,14 @@ impl Sim {
     pub fn position(&self, id: EntityId) -> Option<Position> {
         self.position_slot(self.registry.get(id)?)
     }
+    /// Logical age of a released cargo body. Falls out of scope at landing.
+    pub fn delivery_age(&self, id: EntityId) -> Option<u32> {
+        let body = self
+            .entities
+            .vector_bodies
+            .get(self.registry.get(id)?.slot)?;
+        body.resume_on_landing.then_some(body.age)
+    }
     pub fn spatial_pose(&self, id: EntityId) -> Option<SpatialPose> {
         self.spatial_pose_slot(self.registry.get(id)?)
     }
@@ -246,6 +254,23 @@ impl Sim {
             .copied()
             .unwrap_or(false)
             && self.entities.generations[entity.slot as usize] == entity.generation
+    }
+    pub(crate) fn is_parked_service_client(&self, entity: SlotHandle) -> bool {
+        self.is_alive_slot(entity)
+            && self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .and_then(|body| body.service)
+                .is_some_and(|lease| {
+                    lease.phase == crate::air_flight::ServicePhase::Parked
+                        && self
+                            .rules
+                            .queue_managers
+                            .get(lease.queue.0 as usize)
+                            .and_then(|queue| queue.service)
+                            .is_some_and(|service| service.off_map)
+                })
     }
     pub(crate) fn position_slot(&self, entity: SlotHandle) -> Option<Position> {
         (self.is_alive_slot(entity) && self.is_spatial(entity))

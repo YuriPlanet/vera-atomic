@@ -144,6 +144,7 @@ impl Sim {
                 && let Some(depot) = self.movement.occupant(anchor)
                 && self.try_direct_delivery(entity, house, depot, anchor, resource)
             {
+                self.note_orders(&[entity]);
                 continue;
             }
             let locomotor = self.rules.locomotors.get(locomotor.0 as usize);
@@ -169,6 +170,7 @@ impl Sim {
             }
             // Stop clears old move/combat intents while preserving the already
             // reserved half-step; it must precede installation of this task.
+            self.note_orders(&[entity]);
             self.issue_stop(house, &[entity]);
             self.start_route_cycle(entity, house, TaskSource::Resource(resource), target);
         }

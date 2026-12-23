@@ -335,6 +335,7 @@ fn climb_turns_continuously_and_converges_from_every_launch_quadrant() {
                 pitch: ONE / 2,
                 wait: 0,
                 descent: ONE,
+                raise_rate: 0,
             }),
             ..params()
         };

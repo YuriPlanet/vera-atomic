@@ -38,7 +38,7 @@ fn capture(session: &mut ScenarioSession, house: u32, caster: EntityId, target: 
         .host
         .step(&[Command::RequestAbility {
             house: HouseId(house),
-            caster,
+            caster: caster.into(),
             ability,
         }])
         .unwrap();
@@ -46,8 +46,10 @@ fn capture(session: &mut ScenarioSession, house: u32, caster: EntityId, target: 
     session
         .host
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(house),
-            caster,
+            caster: caster.into(),
             cast,
             target: AbilityTarget::Entity(target),
         }])
@@ -151,7 +153,7 @@ fn atomic_structure_rules_capture_income_and_replay_share_one_plan() {
         .host
         .step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: far,
+            caster: far.into(),
             ability,
         }])
         .unwrap();
@@ -159,8 +161,10 @@ fn atomic_structure_rules_capture_income_and_replay_share_one_plan() {
     session
         .host
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: far,
+            caster: far.into(),
             cast: far_cast,
             target: AbilityTarget::Entity(oil),
         }])
@@ -174,7 +178,7 @@ fn atomic_structure_rules_capture_income_and_replay_share_one_plan() {
         .host
         .step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: a,
+            caster: a.into(),
             ability,
         }])
         .unwrap();
@@ -182,8 +186,10 @@ fn atomic_structure_rules_capture_income_and_replay_share_one_plan() {
     session
         .host
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: a,
+            caster: a.into(),
             cast,
             target: AbilityTarget::Entity(b),
         }])
@@ -193,11 +199,15 @@ fn atomic_structure_rules_capture_income_and_replay_share_one_plan() {
         Some(HouseId(1)),
         "the capture filter rejects unrelated entities"
     );
+    let retry = session.host.sim().cast_session(a, cast).unwrap();
+    assert_eq!((retry.stage, retry.attempt), (0, 1));
     session
         .host
         .step(&[Command::SelectAbilityTarget {
+            stage: retry.stage,
+            attempt: retry.attempt,
             house: HouseId(0),
-            caster: a,
+            caster: a.into(),
             cast,
             target: AbilityTarget::Entity(oil),
         }])

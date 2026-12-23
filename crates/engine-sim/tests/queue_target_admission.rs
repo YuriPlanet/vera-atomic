@@ -168,7 +168,7 @@ fn queued_birth_resolves_by_explicit_placement_not_by_trigger() {
         let caster = sim.entities().next().unwrap();
         sim.step(&[Command::RequestAbility {
             house,
-            caster,
+            caster: caster.into(),
             ability: c.symbols.ability("Place").unwrap(),
         }])
         .unwrap();
@@ -180,8 +180,10 @@ fn queued_birth_resolves_by_explicit_placement_not_by_trigger() {
         }
         let cast = sim.cast_sessions(caster)[0].id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house,
-            caster,
+            caster: engine_sim::AbilityCaster::Entity(caster),
             cast,
             target: engine_sim::AbilityTarget::Cell(CellCoord { x: 3, y: 0 }),
         }])
@@ -199,48 +201,60 @@ fn queued_birth_resolves_by_explicit_placement_not_by_trigger() {
 
 #[test]
 fn charge_channels_are_independent_of_queue_ownership() {
+    // The omitted ChargeModifier always samples RechargeSpeed; queued
+    // production opts into BuildSpeed through its authoring binding instead of
+    // changing the skill's meaning merely by joining a queue.
     for queued in [true, false] {
-        for (channel, finished) in [("RechargeSpeed", false), ("BuildSpeed", true)] {
-            let binding = if queued { "QueueManager=Q" } else { "" };
-            let ini = format!(
-                "[Tag:Done]\n[Status:Frozen]\nModifiers=RechargeSpeed(0)\n[Entity:Maker]\nStatuses=Frozen\nAbilities=Build\n\
-            [QueueManager:Q]\n[Ability:Build]\nTriggerMode=Active\n{binding}\nChargeModifier={channel}\nChargeTime=2\nEffects=Eff_SetTag(Self,Done,yes)\n"
-            );
-            let c = compile_ini("charge.ini", &ini).unwrap();
-            let house = HouseId(0);
-            let mut sim = Sim::try_new_on_map(
-                c.rules,
-                vec![HouseSetup {
-                    side: 0,
-                    alliance: 0,
-                }],
-                map(),
-            )
-            .unwrap();
-            sim.step(&[Command::Spawn {
-                house,
-                template: c.symbols.template("Maker").unwrap(),
-                position: Position {
-                    x: SimFixed::from_bits(1 << 31),
-                    y: SimFixed::from_bits(1 << 31),
-                },
-            }])
-            .unwrap();
-            let caster = sim.entities().next().unwrap();
-            sim.step(&[Command::RequestAbility {
-                house,
-                caster,
-                ability: c.symbols.ability("Build").unwrap(),
-            }])
-            .unwrap();
-            for _ in 0..8 {
-                sim.step(&[]).unwrap();
+        for frozen in ["RechargeSpeed", "BuildSpeed"] {
+            for channel in [Some("RechargeSpeed"), Some("BuildSpeed"), None] {
+                let binding = if queued { "QueueManager=Q" } else { "" };
+                let modifier = channel
+                    .map(|channel| format!("ChargeModifier={channel}\n"))
+                    .unwrap_or_default();
+                let finished = match (channel, frozen) {
+                    (Some(channel), frozen) => channel != frozen,
+                    (None, frozen) => frozen != "RechargeSpeed",
+                };
+                let ini = format!(
+                    "[Tag:Done]\n[Status:Frozen]\nModifiers={frozen}(0)\n[Entity:Maker]\nStatuses=Frozen\nAbilities=Build\n\
+                [QueueManager:Q]\n[Ability:Build]\nTriggerMode=Active\n{binding}\n{modifier}ChargeTime=2\nEffects=Eff_SetTag(Self,Done,yes)\n"
+                );
+                let c = compile_ini("charge.ini", &ini).unwrap();
+                let house = HouseId(0);
+                let mut sim = Sim::try_new_on_map(
+                    c.rules,
+                    vec![HouseSetup {
+                        side: 0,
+                        alliance: 0,
+                    }],
+                    map(),
+                )
+                .unwrap();
+                sim.step(&[Command::Spawn {
+                    house,
+                    template: c.symbols.template("Maker").unwrap(),
+                    position: Position {
+                        x: SimFixed::from_bits(1 << 31),
+                        y: SimFixed::from_bits(1 << 31),
+                    },
+                }])
+                .unwrap();
+                let caster = sim.entities().next().unwrap();
+                sim.step(&[Command::RequestAbility {
+                    house,
+                    caster: caster.into(),
+                    ability: c.symbols.ability("Build").unwrap(),
+                }])
+                .unwrap();
+                for _ in 0..8 {
+                    sim.step(&[]).unwrap();
+                }
+                assert_eq!(
+                    sim.has_tag(ScopeTarget::Entity(caster), c.symbols.tag("Done").unwrap()),
+                    finished,
+                    "queue={queued}, frozen={frozen}, channel={channel:?}"
+                );
             }
-            assert_eq!(
-                sim.has_tag(ScopeTarget::Entity(caster), c.symbols.tag("Done").unwrap()),
-                finished,
-                "queue={queued}, channel={channel}"
-            );
         }
     }
 }

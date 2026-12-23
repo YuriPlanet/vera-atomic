@@ -355,7 +355,7 @@ fn classic_low_power_retimes_an_order_already_under_construction() {
     let deploy = host.symbols().ability("Deploy").unwrap();
     host.step(&[Command::RequestAbility {
         house,
-        caster: find(host, mcv).unwrap(),
+        caster: find(host, mcv).unwrap().into(),
         ability: deploy,
     }])
     .unwrap();
@@ -399,7 +399,7 @@ fn classic_low_power_retimes_an_order_already_under_construction() {
         },
         Command::RequestAbility {
             house,
-            caster: find(host, yard).unwrap(),
+            caster: find(host, yard).unwrap().into(),
             ability: plant,
         },
     ])
@@ -705,8 +705,10 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // The current entity, operation, queue and calibrated speed encodings contribute to this replay digest.
-    assert_eq!(digest, 0x4f6a_fd0c_0310_99df);
+    // TankFire now records the first round’s shared three-tick cooldown.
+    // First difference at frame 2, identical winner, finish frame and final state.
+    assert_eq!(replayed.last(), Some(&0x6a98_84d7_9d6a_9a0d));
+    assert_eq!(digest, 0xb14c_c1ab_49b1_dcc8);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

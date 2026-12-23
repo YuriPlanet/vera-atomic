@@ -52,6 +52,13 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
         "NARADR",
         "NADEPT",
         "NAFLAK",
+        "GACSPH",
+        "YAGNTC",
+        "NAIRON",
+        "GAWEAT",
+        "NAMISL",
+        "YAPPET",
+        "YAPSYT",
         "TESLA",
         "YABRCK",
         "YAWEAP",
@@ -261,14 +268,16 @@ fn skirmish_pack_switch_off_captured_and_destroyed_load() {
             let ability = s.ability("CaptureBuilding").unwrap();
             sim.step(&[Command::RequestAbility {
                 house: enemy,
-                caster: eng,
+                caster: eng.into(),
                 ability,
             }])
             .unwrap();
             let cast = sim.cast_sessions(eng)[0].id;
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: enemy,
-                caster: eng,
+                caster: eng.into(),
                 cast,
                 target: AbilityTarget::Entity(radar),
             }])

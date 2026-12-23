@@ -565,7 +565,7 @@ fn produced_worker_starts_the_same_cycle() {
         .unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability: symbols.ability("BuildWorker").unwrap(),
     }])
     .unwrap();

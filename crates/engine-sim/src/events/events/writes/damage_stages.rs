@@ -138,9 +138,11 @@ impl Sim {
     ) {
         if !writes.stage_pending.is_empty() {
             let mut authorized = AuthorizedWrites {
+                bindings: Vec::new(),
                 fog: None,
                 topology: Vec::new(),
                 retired: std::mem::take(&mut writes.stage_retired),
+                revoked: Vec::new(),
                 placement_diagnostics: Vec::new(),
                 cell_contacts: Vec::new(),
                 owner_changes: Vec::new(),

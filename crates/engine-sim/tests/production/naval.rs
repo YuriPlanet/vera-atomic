@@ -171,7 +171,7 @@ fn spawn(h: &mut Harness, template: TemplateId, house: u32, x: i32, y: i32) -> E
 fn request(h: &Harness, caster: EntityId) -> Command {
     Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: h.build,
     }
 }
@@ -187,7 +187,7 @@ fn place_dock(h: &mut Harness, anchor: (i32, i32)) -> (EntityId, bool) {
     h.sim
         .step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: dock,
+            caster: dock.into(),
             ability: h.place,
         }])
         .unwrap();
@@ -225,7 +225,7 @@ fn blueprint_requires_water_adjacent_to_ground() {
     h.sim
         .step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: offshore,
+            caster: offshore.into(),
             ability: h.place,
         }])
         .unwrap();
@@ -313,15 +313,17 @@ fn naval_orders_refund_on_cancel_owner_change_and_factory_loss() {
     h.sim
         .step(&[Command::RequestAbility {
             house: HouseId(1),
-            caster: claim,
+            caster: claim.into(),
             ability: h.take,
         }])
         .unwrap();
     let cast = h.sim.cast_sessions(claim)[0].id;
     h.sim
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(1),
-            caster: claim,
+            caster: claim.into(),
             cast,
             target: AbilityTarget::Entity(dock),
         }])
@@ -342,7 +344,7 @@ fn naval_orders_refund_on_cancel_owner_change_and_factory_loss() {
     h.sim
         .step(&[Command::RequestAbility {
             house: HouseId(1),
-            caster: dock,
+            caster: dock.into(),
             ability: h.build,
         }])
         .unwrap();

@@ -4,6 +4,19 @@
 //! Typed recording command encoding and decoding.
 
 use super::*;
+use engine_sim::AbilityCaster;
+fn caster_to(out: &mut Vec<u8>, caster: AbilityCaster) {
+    target_to(out, caster.scope());
+}
+impl Input<'_> {
+    fn caster(&mut self) -> io::Result<AbilityCaster> {
+        match self.target()? {
+            ScopeTarget::Entity(id) => Ok(AbilityCaster::Entity(id)),
+            ScopeTarget::House(h) => Ok(AbilityCaster::House(h)),
+            _ => Err(invalid("invalid ability subject")),
+        }
+    }
+}
 
 fn cell_to(out: &mut Vec<u8>, value: CellCoord) {
     out.extend_from_slice(&value.x.to_le_bytes());
@@ -24,9 +37,9 @@ fn operation_to(out: &mut Vec<u8>, operation: OperationId) {
             u64_to(out, entity.to_wire());
             u64_to(out, order.0);
         }
-        OperationId::EntityCast { entity, cast } => {
+        OperationId::Cast { caster, cast } => {
             out.push(1);
-            u64_to(out, entity.to_wire());
+            caster_to(out, caster);
             u64_to(out, cast.0);
         }
         OperationId::HouseProduction { manager, order } => {
@@ -191,6 +204,21 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                     cell_to(out, point);
                 }
             }
+            Command::DispatchAbility {
+                house,
+                entities,
+                ability,
+                target,
+            } => {
+                out.push(22);
+                u32_to(out, house.0);
+                handles_to(out, entities)?;
+                u32_to(out, ability.0);
+                out.push(u8::from(target.is_some()));
+                if let Some(t) = target {
+                    ability_target_to(out, *t);
+                }
+            }
             Command::RequestAbility {
                 house,
                 caster,
@@ -198,7 +226,7 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
             } => {
                 out.push(6);
                 u32_to(out, house.0);
-                u64_to(out, caster.to_wire());
+                caster_to(out, *caster);
                 u32_to(out, ability.0);
             }
             Command::CancelOperation { house, operation } => {
@@ -210,12 +238,16 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 house,
                 caster,
                 cast,
+                stage,
+                attempt,
                 target,
             } => {
                 out.push(8);
                 u32_to(out, house.0);
-                u64_to(out, caster.to_wire());
+                caster_to(out, *caster);
                 u64_to(out, cast.0);
+                out.extend_from_slice(&stage.to_le_bytes());
+                out.extend_from_slice(&attempt.to_le_bytes());
                 ability_target_to(out, *target);
             }
             Command::AttackMove {
@@ -318,6 +350,10 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
 fn validate_references(command: &Command) -> io::Result<()> {
     let bad_house = |house: &HouseId| house.0 >= MAX_PLAYERS;
     let bad_handle = |entity: &EntityId| EntityId::from_wire(entity.to_wire()).is_none();
+    let bad_caster = |house: &HouseId, caster: &AbilityCaster| match caster {
+        AbilityCaster::Entity(e) => bad_handle(e),
+        AbilityCaster::House(h) => h != house || bad_house(h),
+    };
     let bad = match command {
         Command::Spawn { house, .. }
         | Command::SpawnOnSurface { house, .. }
@@ -373,15 +409,29 @@ fn validate_references(command: &Command) -> io::Result<()> {
         Command::SetRallyPoint {
             house, factories, ..
         } => bad_house(house) || factories.iter().any(bad_handle),
-        Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
+        Command::DispatchAbility {
+            house,
+            entities,
+            target,
+            ..
+        } => {
+            bad_house(house)
+                || entities.is_empty()
+                || entities.len() > MAX_ENTITIES
+                || entities.iter().any(bad_handle)
+                || matches!(target,Some(AbilityTarget::Entity(entity)) if bad_handle(entity))
+        }
+        Command::RequestAbility { house, caster, .. } => {
+            bad_house(house) || bad_caster(house, caster)
+        }
         Command::CancelOperation { house, operation }
         | Command::SetOperationHold {
             house, operation, ..
         } => {
             bad_house(house)
                 || match operation {
-                    OperationId::EntityProduction { entity, .. }
-                    | OperationId::EntityCast { entity, .. } => bad_handle(entity),
+                    OperationId::EntityProduction { entity, .. } => bad_handle(entity),
+                    OperationId::Cast { caster, .. } => bad_caster(house, caster),
                     OperationId::HouseProduction { .. } => false,
                 }
         }
@@ -392,7 +442,7 @@ fn validate_references(command: &Command) -> io::Result<()> {
             ..
         } => {
             bad_house(house)
-                || bad_handle(caster)
+                || bad_caster(house, caster)
                 || matches!(target, AbilityTarget::Entity(entity) if bad_handle(entity))
         }
     };
@@ -418,8 +468,8 @@ impl Input<'_> {
                 entity: self.handle()?,
                 order: ProductionOrderId(self.u64()?),
             }),
-            1 => Ok(OperationId::EntityCast {
-                entity: self.handle()?,
+            1 => Ok(OperationId::Cast {
+                caster: self.caster()?,
                 cast: CastId(self.u64()?),
             }),
             2 => Ok(OperationId::HouseProduction {
@@ -462,6 +512,11 @@ impl Input<'_> {
         }
     }
     pub(super) fn command(&mut self) -> io::Result<Command> {
+        let command = self.read_command()?;
+        validate_references(&command)?;
+        Ok(command)
+    }
+    fn read_command(&mut self) -> io::Result<Command> {
         match self.u8()? {
             18 => Ok(Command::SpawnOnSurface {
                 template: TemplateId(self.u32()?),
@@ -549,9 +604,19 @@ impl Input<'_> {
                     points,
                 })
             }
+            22 => Ok(Command::DispatchAbility {
+                house: self.house()?,
+                entities: self.list(MAX_ENTITIES, Self::handle)?,
+                ability: AbilityId(self.u32()?),
+                target: match self.u8()? {
+                    0 => None,
+                    1 => Some(self.ability_target()?),
+                    _ => return Err(invalid("invalid selection target presence")),
+                },
+            }),
             6 => Ok(Command::RequestAbility {
                 house: self.house()?,
-                caster: self.handle()?,
+                caster: self.caster()?,
                 ability: AbilityId(self.u32()?),
             }),
             7 => Ok(Command::CancelOperation {
@@ -560,13 +625,17 @@ impl Input<'_> {
             }),
             8 => {
                 let house = self.house()?;
-                let caster = self.handle()?;
+                let caster = self.caster()?;
                 let cast = CastId(self.u64()?);
+                let stage = u16::from_le_bytes(self.take()?);
+                let attempt = u16::from_le_bytes(self.take()?);
                 let target = self.ability_target()?;
                 Ok(Command::SelectAbilityTarget {
                     house,
                     caster,
                     cast,
+                    stage,
+                    attempt,
                     target,
                 })
             }

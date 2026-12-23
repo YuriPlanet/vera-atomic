@@ -38,7 +38,35 @@ pub fn kind(s: &str) -> Option<Kind> {
     })
 }
 
-/// Native host keys, including retired spellings reserved against aliasing.
+/// A denied name is never parsed. It cannot be reintroduced by a preset.
+pub(super) fn retired_name(host: &str, key: &str) -> bool {
+    match host {
+        "QueueManager" => matches!(key, "Mode" | "Service.Replace"),
+        "CastStep" => key == "Range",
+        "Pathfinding" => matches!(
+            key,
+            "SearchClosure" | "DirectionTiebreak" | "RouteAroundSearchBudget"
+        ),
+        "Entity" => matches!(key, "Components" | "WeaponSlot" | "Collider.Enabled"),
+        "Locomotor" => matches!(
+            key,
+            "Speed"
+                | "MinSpeed"
+                | "Acceleration"
+                | "Deceleration"
+                | "TurnRate"
+                | "AngularTurns"
+                | "Trajectory"
+                | "Height"
+                | "BallisticAim"
+                | "CarryOverResidual"
+                | "SubCellSlots"
+        ),
+        _ => false,
+    }
+}
+
+/// Native host keys accepted by the current compiler.
 pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "Entity" => &[
@@ -84,10 +112,23 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "Container.Capacity",
             "Container.FireFromHost",
             "Container.AlternateFire",
+            "Container.NestedFire",
             "Container.FireBlockedBy",
             "Container.RangeBonus",
+            "Container.DamageMultiplier",
             "Container.CountBySize",
             "Container.SizeLimit",
+            "Container.SlingCapacity",
+            "Container.SlingSizeLimit",
+            "Container.SlingRange",
+            "Container.SlingRequireTags",
+            "Container.SlingOffset",
+            "Muzzle.FireFLH",
+            "AlternateFLH0",
+            "AlternateFLH1",
+            "AlternateFLH2",
+            "AlternateFLH3",
+            "AlternateFLH4",
             "CargoSize",
             "ExitSurfaces",
             "Counters",
@@ -108,13 +149,15 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "Visibility.DetectorTag",
             "Visibility.HiddenTag",
             "Vision.Radius",
+            "Vision.Sensors",
             "Vitality.Armor",
             "Vitality.MaxHP",
             "AutoNameTag",
-            "Components",
-            "WeaponSlot",
         ],
         "Ability" => &[
+            "Subject",
+            "GrantTag",
+            "Dispatch",
             "Burst",
             "BurstDelay",
             "CastSteps",
@@ -125,6 +168,7 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "CooldownKey",
             "Cost",
             "CostMode",
+            "CostScope",
             "DataLink",
             "Effects",
             "EjectEffect",
@@ -138,13 +182,6 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
         ],
         "Effect" => &["Op", "Sequence", "Set"],
         "Locomotor" => &[
-            // Retired native spellings stay reserved against preset aliasing.
-            "Acceleration",
-            "AngularTurns",
-            "Deceleration",
-            "MinSpeed",
-            "Speed",
-            "TurnRate",
             "AccelFraction",
             "ApproachAlignment",
             "ApproachTolerance",
@@ -201,6 +238,7 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
             "ReachTolerance",
             "ReentryAlignment",
             "ReentryDistance",
+            "RaiseRate",
             "RestPitch",
             "Scatter",
             "SlowdownDistance",
@@ -216,4 +254,39 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
         ],
         _ => return None,
     })
+}
+
+#[test]
+fn native_host_field_inventory_covers_each_active_name_once() {
+    let inventory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/milestones/m10-native-fields.md");
+    let text = std::fs::read_to_string(inventory).unwrap();
+    let mut expected = ["Entity", "Ability", "Locomotor"]
+        .into_iter()
+        .flat_map(|host| {
+            host_fields(host)
+                .unwrap()
+                .iter()
+                .map(move |field| format!("{host}.{field}"))
+        })
+        .collect::<Vec<_>>();
+    let mut actual = Vec::new();
+    for line in text.lines().filter_map(|s| s.strip_prefix("| `")) {
+        let (key, fields) = line.split_once("` | ").unwrap();
+        let fields = fields
+            .strip_suffix(" |")
+            .unwrap()
+            .split(" | ")
+            .collect::<Vec<_>>();
+        assert!(
+            fields.len() == 3 && fields.iter().all(|f| !f.trim().is_empty()),
+            "{key}"
+        );
+        if !key.starts_with("QueueManager.") {
+            actual.push(key.to_owned());
+        }
+    }
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
 }

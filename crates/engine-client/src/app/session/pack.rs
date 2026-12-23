@@ -146,30 +146,30 @@ impl ScenarioSession {
             .switches
             .iter()
             .any(|(key, on)| key == "crates" && *on);
-        if drops
-            && let Some(name) = &pack.bases_counter
-            && config
-                .switches
-                .iter()
-                .any(|(name, enabled)| name == "bases" && !enabled)
-        {
-            let counter = pack
-                .compiled
-                .symbols
-                .counter(name)
-                .ok_or_else(|| io::Error::other("unknown BasesCounter"))?;
+        // Serialize room choices as ordinary initial commands, before any grants.
+        // An absent switch inherits the authored default, including in headless runs.
+        for (key, name) in &pack.room_counters {
+            let counter =
+                pack.compiled.symbols.counter(name).ok_or_else(|| {
+                    io::Error::other(format!("unknown room switch counter {name}"))
+                })?;
             let def = &pack.compiled.rules.counters()[counter.0 as usize];
-            if def.scope != engine_schema::Scope::Global || def.initial != 1 || def.min > 0 {
-                return Err(io::Error::other(
-                    "BasesCounter must be Global with initial one and accept zero",
-                )
+            if def.scope != engine_schema::Scope::Global || def.min != 0 || def.max != 1 {
+                return Err(io::Error::other(format!(
+                    "room switch {name} must be a Global 0..1 counter"
+                ))
                 .into());
             }
-            setup.push(Command::AddCounter {
-                target: ScopeTarget::Global,
-                counter,
-                delta: -1,
-            });
+            if let Some((_, on)) = config.switches.iter().find(|(k, _)| k == key) {
+                let delta = i64::from(*on) - def.initial;
+                if delta != 0 {
+                    setup.push(Command::AddCounter {
+                        target: ScopeTarget::Global,
+                        counter,
+                        delta,
+                    });
+                }
+            }
         }
         if drops && let Some(name) = &pack.seed_counter {
             let counter = pack
@@ -503,6 +503,47 @@ mod tests {
             !sim.entities()
                 .any(|id| sim.template(id) == session.host.symbols().template("TestCrate"))
         );
+    }
+
+    #[test]
+    fn room_switches_apply_without_requiring_crates() {
+        for (setting, expected) in [("", 1), ("SuperWeapons=Yes", 1), ("SuperWeapons=No", 0)] {
+            let mut imported = super::super::retail_scene::tests::fixture();
+            imported.objects.structures[0].owner = "Special".into();
+            let parts =
+                map::extract(b"[Basic]\nMaxPlayer=2\n[Waypoints]\n0=1001\n1=2007\n").unwrap();
+            let config=cncnet::parse(&format!("[Settings]\n{setting}\nBases=No\nCrates=No\nSide=0\nAIPlayers=1\nUnitCount=1\n[HouseHandicaps]\nMulti2=1\n"),"").unwrap();
+            let pack = Pack::read(&sample(), &parts.typed_layer, 2).unwrap();
+            let session =
+                ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
+            for (name, value) in [("WithBases", 0), ("StrategicEnabled", expected)] {
+                let id = session.host.symbols().counter(name).unwrap();
+                assert_eq!(
+                    session.host.sim().counter(ScopeTarget::Global, id),
+                    Some(value),
+                    "{setting}"
+                );
+            }
+            let id = engine_schema::ConditionId(
+                session
+                    .host
+                    .symbols()
+                    .iter()
+                    .find(|s| {
+                        s.kind == engine_schema::RuleKind::Condition && s.name == "StrategicAllowed"
+                    })
+                    .unwrap()
+                    .id,
+            );
+            assert_eq!(
+                session
+                    .host
+                    .sim()
+                    .observe_house_condition(HouseId(0), id, &mut 100)
+                    .unwrap(),
+                expected == 1
+            );
+        }
     }
 
     #[test]

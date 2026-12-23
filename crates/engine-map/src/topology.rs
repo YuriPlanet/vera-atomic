@@ -516,7 +516,7 @@ impl StaticMap {
         let mut byte = |value: u8| {
             hash = (hash ^ u64::from(value)).wrapping_mul(0x100000001b3);
         };
-        for v in b"surface-v1" {
+        for v in b"surface" {
             byte(*v);
         }
         for v in (self.topology.cells.len() as u64).to_le_bytes() {

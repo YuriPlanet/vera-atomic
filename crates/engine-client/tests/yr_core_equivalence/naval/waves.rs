@@ -18,9 +18,9 @@ fn concurrent_holds_cross_the_shore_with_their_own_crew() {
         sims: inputs.map(|input| coast_input(10, input).0),
         frame: 0,
     };
-    let issue = |caster, name| Command::RequestAbility {
+    let issue = |caster: engine_sim::EntityId, name| Command::RequestAbility {
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     };
     let rows = || (0..12).map(|n| 3 + n * 4);
@@ -47,7 +47,9 @@ fn concurrent_holds_cross_the_shore_with_their_own_crew() {
         .iter()
         .zip(&ships)
         .map(|(&caster, &ship)| Command::SelectAbilityTarget {
-            caster,
+            stage: 0,
+            attempt: 0,
+            caster: caster.into(),
             house: PLAYER,
             cast: m.sims[0].cast_sessions(caster)[0].id,
             target: AbilityTarget::Entity(ship),
