@@ -16,6 +16,37 @@ use crate::{
 };
 use engine_schema::{AbilityCost, AbilityId, AbilityPayment, CostMode, CounterId};
 
+/// One settled fraction per operation. For staggered prices each whole unit
+/// of work advances all counters together, without independent rounding drift.
+#[derive(Clone, Copy)]
+pub(crate) struct PaymentBasis {
+    pub first: CounterId,
+    pub units: i64,
+    pub mode: CostMode,
+}
+impl PaymentBasis {
+    pub fn from_rule(def: &engine_schema::AbilityDef) -> Option<Self> {
+        let first = def.payment.first()?;
+        let units = if def.costs().len() > 1 && first.mode == CostMode::DuringCharge {
+            def.charge_time.unwrap_or(0).max(1)
+        } else {
+            first.cost.amount
+        };
+        Some(Self {
+            first: first.cost.counter,
+            units,
+            mode: first.mode,
+        })
+    }
+    pub fn amount(self, total: i64, settled: i64) -> i64 {
+        if settled == self.units {
+            total
+        } else {
+            (i128::from(total) * i128::from(settled) / i128::from(self.units)) as i64
+        }
+    }
+}
+
 pub(crate) type RefundCredit = ((PayerAccount, CounterId), i128);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,11 +77,14 @@ pub(crate) struct OperationRecord {
     pub trigger: TriggerContext,
     pub payer: Option<PayerAccount>,
     pub queue: Option<QueueOperation>,
-    pub payment: Option<AbilityPayment>,
+    pub payment: Option<PaymentBasis>,
+    /// Refundable fraction only. Consumed on the first effective step.
     pub paid: i64,
+    /// Cost already committed for the whole burst, independent of shot prepay.
+    pub operation_paid: i64,
     pub clock: Option<WorkClock>,
     pub held: bool,
-    pub waiting_for_funds: bool,
+    pub waiting_on: Option<CounterId>,
     pub charge_complete: bool,
     pub charge_due: Option<u64>,
     /// Remaining commits in this operation, including the current shot.
@@ -68,13 +102,18 @@ impl OperationRecord {
         if let Some(clock) = &mut self.clock {
             clock.change_rate(
                 frame,
-                if held || self.waiting_for_funds {
+                if held || self.waiting_on.is_some() {
                     0
                 } else {
                     rate
                 },
             );
         }
+    }
+
+    /// Escrow and an already-settled operation are two states of the same payment.
+    pub(crate) fn funded_units(&self) -> i64 {
+        self.operation_paid.max(self.paid)
     }
 
     pub(crate) fn upfront_cost(payment: Option<AbilityPayment>) -> Option<AbilityCost> {
@@ -87,7 +126,7 @@ impl OperationRecord {
         ability: AbilityId,
         initiator_house: HouseId,
         payer: Option<PayerAccount>,
-        payment: Option<AbilityPayment>,
+        payment: Option<PaymentBasis>,
         clock: Option<WorkClock>,
     ) -> Self {
         Self {
@@ -97,26 +136,19 @@ impl OperationRecord {
             payer,
             queue: None,
             payment,
-            paid: Self::upfront_cost(payment).map_or(0, |cost| cost.amount),
+            paid: payment
+                .filter(|p| p.mode == CostMode::Prepay)
+                .map_or(0, |p| p.units),
+            operation_paid: 0,
             clock,
             held: false,
-            waiting_for_funds: false,
+            waiting_on: None,
             charge_complete: false,
             charge_due: None,
             burst_remaining: 1,
             next_shot_due: None,
             refund_committed: false,
         }
-    }
-
-    pub(crate) fn refund_credit(self) -> Option<RefundCredit> {
-        if self.refund_committed || self.paid <= 0 {
-            return None;
-        }
-        self.payment
-            .map(|p| p.cost)
-            .zip(self.payer)
-            .map(|(cost, payer)| ((payer, cost.counter), i128::from(self.paid)))
     }
 }
 
@@ -232,12 +264,12 @@ impl OperationStore {
         None
     }
 
-    pub(crate) fn block_funds(&mut self, handle: OperationHandle) {
-        let record = self.record(handle);
-        let (payer, counter) = (
-            record.payer.expect("paid operation"),
-            record.payment.expect("paid operation").cost.counter,
-        );
+    pub(crate) fn block_funds(
+        &mut self,
+        handle: OperationHandle,
+        (payer, counter): (PayerAccount, CounterId),
+    ) {
+        self.record_mut(handle).waiting_on = Some(counter);
         self.payers.block(handle, payer, counter);
     }
 
@@ -266,6 +298,7 @@ impl OperationStore {
         let record = self.record_mut(handle);
         record.payment = None;
         record.paid = 0;
+        record.operation_paid = 0;
     }
 
     pub(crate) fn detach_entity_payer(&mut self, entity: SlotHandle) {
@@ -276,11 +309,11 @@ impl OperationStore {
             slot.record
                 .as_mut()
                 .expect("live payer operation")
-                .waiting_for_funds = false;
+                .waiting_on = None;
         });
     }
 
-    pub fn hash(&self, h: &mut hash::Fnv) {
+    pub fn hash(&self, h: &mut hash::Fnv, abilities: &[engine_schema::AbilityDef]) {
         h.u64(self.slots.len() as u64);
         for slot in &self.slots {
             h.u32(slot.generation);
@@ -335,8 +368,8 @@ impl OperationStore {
             }
             if let Some(payment) = record.payment {
                 h.u8(1);
-                h.u32(payment.cost.counter.0);
-                h.i64(payment.cost.amount);
+                h.u32(payment.first.0);
+                h.i64(payment.units);
                 h.u8(match payment.mode {
                     CostMode::Prepay => 0,
                     CostMode::DuringCharge => 1,
@@ -346,6 +379,7 @@ impl OperationStore {
                 h.u8(0);
             }
             h.i64(record.paid);
+            h.i64(record.operation_paid);
             if let Some(clock) = record.clock {
                 h.u8(1);
                 clock.hash(h);
@@ -353,7 +387,14 @@ impl OperationStore {
                 h.u8(0);
             }
             h.u8(record.held as u8);
-            h.u8(record.waiting_for_funds as u8);
+            // Zero means unblocked. Positions in the canonical bill are 1..=16.
+            h.u8(record.waiting_on.map_or(0, |counter| {
+                let bill = abilities[record.ability.0 as usize].costs();
+                1 + bill
+                    .iter()
+                    .position(|line| line.counter == counter)
+                    .expect("pending counter belongs to this operation") as u8
+            }));
             h.u8(record.charge_complete as u8);
             h.u64(record.charge_due.unwrap_or(u64::MAX));
             h.u32(u32::from(record.burst_remaining));

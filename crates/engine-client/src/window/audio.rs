@@ -199,7 +199,9 @@ impl AudioFeedback {
                 self.order = order_voice(frame, AudioEvent::Attack, entities);
             }
             Command::RequestAbility {
-                caster, ability, ..
+                caster: engine_sim::AbilityCaster::Entity(caster),
+                ability,
+                ..
             } => {
                 let Some(caster) = owned(frame, Handle(caster.to_wire())) else {
                     return;
@@ -526,7 +528,7 @@ mod tests {
                 templates += 1;
             }
         }
-        assert_eq!(templates, 43);
+        assert_eq!(templates, 50);
         assert_eq!(unique.len(), 39);
     }
 

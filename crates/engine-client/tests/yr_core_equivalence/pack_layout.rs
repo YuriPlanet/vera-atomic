@@ -97,6 +97,22 @@ fn roster_matches_compiled_producers_and_sidebar_actions() {
     }
     let roster = include_str!("../../../../docs/reference/m8-roster.csv");
     let access = include_str!("../../../../docs/reference/m8-access.csv");
+    // Check each entry. The aggregate can still be correct when a playable
+    // product is left under the locked heading.
+    let guide = include_str!("../../../../docs/reference/skirmish-pack-roster.md");
+    let (_, guide_rows) = guide.split_once(r#"id="playable-roster""#).unwrap();
+    let (playable, rest) = guide_rows.split_once(r#"id="locked-roster""#).unwrap();
+    let (locked_rows, _) = rest.split_once(r#"id="neutral-and-forms""#).unwrap();
+    let mut documented = std::collections::BTreeMap::new();
+    for (section, preview) in [(playable, false), (locked_rows, true)] {
+        for row in section.lines().filter(|row| row.starts_with("| `")) {
+            let name = row.split('`').nth(1).unwrap();
+            assert!(
+                documented.insert(name, (row, preview)).is_none(),
+                "duplicate {name}"
+            );
+        }
+    }
     let mut totals = [0usize; 3];
     let mut registered = BTreeSet::new();
     for row in roster.lines().skip(1) {
@@ -113,6 +129,14 @@ fn roster_matches_compiled_producers_and_sidebar_actions() {
         let (state, declaration) = (
             status.split(',').next().unwrap(),
             status.rsplit(',').next().unwrap(),
+        );
+        let (row, preview) = documented
+            .remove(name)
+            .unwrap_or_else(|| panic!("undocumented {name}"));
+        assert_eq!(preview, state == "待开放", "wrong section for {name}");
+        assert!(
+            preview || row.contains(&format!("**{state}**")),
+            "{name}: expected {state}"
         );
         match state {
             "待开放" => {
@@ -135,6 +159,7 @@ fn roster_matches_compiled_producers_and_sidebar_actions() {
             _ => panic!("invalid access state {state}"),
         }
     }
+    assert!(documented.is_empty(), "unknown entries: {documented:?}");
     assert_eq!(registered.len(), access.lines().skip(1).count());
     assert!(
         products.is_empty() && locked.is_empty(),
@@ -148,7 +173,7 @@ fn roster_matches_compiled_producers_and_sidebar_actions() {
         registered.len()
     );
     assert!(
-        include_str!("../../../../docs/reference/skirmish-pack-roster.md")
+        guide
             .lines()
             .any(|l| l.starts_with("| **全表总计**") && l.ends_with(&summary)),
         "{summary}"

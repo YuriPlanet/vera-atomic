@@ -7,7 +7,7 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x3c");
+        h.bytes(b"VERA-SIM-STATE");
         h.u64(self.rules_fingerprint);
         match self.map_fingerprint {
             Some(fingerprint) => {
@@ -29,6 +29,23 @@ impl Sim {
             h.u8(self.entities.live[i] as u8);
             if self.entities.live[i] {
                 h.u32(self.entities.owners[i].0);
+                if let Some(binding) = self.entities.ownership.get(i as u32) {
+                    use crate::world::owner::Ownership;
+                    match *binding {
+                        Ownership::Lease {
+                            source,
+                            original,
+                            since,
+                        } => {
+                            h.u8(2);
+                            h.u32(source.slot);
+                            h.u32(source.generation);
+                            h.u32(original.0);
+                            h.u64(since);
+                        }
+                        Ownership::Permanent => h.u8(3),
+                    }
+                }
                 if let Some(owner) = self.entities.recorded_owner.get(i as u32) {
                     h.u8(1);
                     h.u32(owner.0);
@@ -48,6 +65,24 @@ impl Sim {
                 if let Some(events) = self.entities.vector_events.get(i as u32) {
                     h.u8(1);
                     events.hash(&mut h);
+                } else {
+                    h.u8(0);
+                }
+                if let Some(host) = self.entities.service_hosts.get(i as u32) {
+                    h.u8(1);
+                    h.u32(host.queue);
+                    h.u64(host.dispatch_due);
+                    h.u64(host.release_due);
+                    h.u64(host.slots.len() as u64);
+                    for slot in &host.slots {
+                        match slot.rebuild_due {
+                            Some(due) => {
+                                h.u8(1);
+                                h.u64(due);
+                            }
+                            None => h.u8(0),
+                        }
+                    }
                 } else {
                     h.u8(0);
                 }
@@ -155,7 +190,7 @@ impl Sim {
         self.entities.data_links.hash_pending(&mut h);
         self.auto_production.hash(&mut h);
         self.abilities.hash(&mut h);
-        self.operation_store.hash(&mut h);
+        self.operation_store.hash(&mut h, &self.rules.abilities);
         if let Some(fog) = &self.fog {
             h.u8(1);
             fog.hash(&mut h);

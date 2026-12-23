@@ -323,6 +323,34 @@ enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Glob
 enumeration!(CornerArc { "None" => None, "CellArc" => CellArc });
 enumeration!(SubCellSlots { "1" => One, "3" => Three, "5" => Five });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
+enumeration!(Dispatch { "All"=>All, "Nearest"=>Nearest, "LeastBusy"=>LeastBusy });
+enumeration!(AbilitySubject { "Entity" => Entity, "House" => House });
+impl Parse for LinkOrders {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        let mut result = Self::default();
+        for item in list(s)? {
+            let flag = match item {
+                "Move" => Self::MOVE,
+                "Patrol" => Self::PATROL,
+                "AttackMove" => Self::ATTACK_MOVE,
+                "Stop" => Self::STOP,
+                "Guard" => Self::GUARD,
+                "Attack" => Self::ATTACK,
+                "ForceAttack" => Self::FORCE_ATTACK,
+                "Dispatch" => Self::DISPATCH,
+                _ => return Err(format!("unknown Forward order {item}")),
+            };
+            if result.permits(flag) {
+                return Err(format!("duplicate Forward order {item}"));
+            }
+            result.0 |= flag.0;
+        }
+        if result.0 == 0 {
+            return Err("empty Forward".into());
+        }
+        Ok(result)
+    }
+}
 impl Parse for TriggerMode {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         let mut result = None;
@@ -330,20 +358,26 @@ impl Parse for TriggerMode {
             let mode = match item {
                 "Active" => Self::ACTIVE,
                 "Auto" => Self::AUTO,
+                "Vacancy" => Self::VACANCY,
                 _ => return Err(format!("invalid TriggerMode value {item}")),
             };
             if result.is_some_and(|previous: Self| {
-                (mode == Self::ACTIVE && previous.allows_active())
+                mode == Self::VACANCY
+                    || previous == Self::VACANCY
+                    || (mode == Self::ACTIVE && previous.allows_active())
                     || (mode == Self::AUTO && previous.allows_auto())
             }) {
-                return Err(format!("duplicate TriggerMode value {item}"));
+                return Err(format!(
+                    "duplicate TriggerMode value or incompatible source {item}"
+                ));
             }
             result = Some(result.map_or(mode, |previous| previous | mode));
         }
-        result.ok_or_else(|| "TriggerMode must contain Active or Auto".into())
+        result.ok_or_else(|| "TriggerMode must contain Active, Auto or Vacancy".into())
     }
 }
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
+enumeration!(CostScope { "Shot" => Shot, "Operation" => Operation });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer, "FollowTransform" => FollowTransform });
 enumeration!(FlightGuidance { "Direct" => Direct, "Course" => Course });
 impl Parse for ProductPlacement {
@@ -374,6 +408,12 @@ enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Sub
 enumeration!(AreaSurfaceSource { "Fixed" => Fixed, "Contact" => Contact });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target, "TargetCell" => TargetCell });
 enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });
+#[derive(PartialEq)]
+pub(super) enum CaptureOrigin {
+    Selected,
+    Previous,
+}
+enumeration!(CaptureOrigin { "Selected" => Selected, "Previous" => Previous });
 enumeration!(AutoSearchOrigin { "Self" => Self_, "Previous" => Previous });
 
 #[derive(PartialEq)]
@@ -444,6 +484,9 @@ impl<'a> Reader<'a> {
             seen: BTreeSet::new(),
         }
     }
+    pub fn mark_seen(&mut self, key: &'static str) {
+        self.seen.insert(key);
+    }
     pub fn optional<T: Parse>(&mut self, key: &'static str) -> Option<T> {
         self.seen.insert(key);
         let f = self.section.fields.get(key)?;
@@ -488,13 +531,6 @@ impl<'a> Reader<'a> {
         }
         result
     }
-    /// Reserve a retired spelling and explain its replacement when it appears.
-    pub fn retired(&mut self, key: &'static str, message: &str) {
-        self.seen.insert(key);
-        if let Some(f) = self.section.fields.get(key) {
-            self.report(f, message);
-        }
-    }
     pub fn report(&mut self, f: &Field, message: impl Into<String>) {
         self.errors.push(error(
             &f.location.source,
@@ -510,7 +546,11 @@ impl<'a> Reader<'a> {
                     &f.location.source,
                     &f.location.section,
                     f.location.line,
-                    format!("unknown key {key}"),
+                    if super::schema::retired_name(&self.section.kind, key) {
+                        format!("unknown key {key} (retired)")
+                    } else {
+                        format!("unknown key {key}")
+                    },
                 ));
             }
         }

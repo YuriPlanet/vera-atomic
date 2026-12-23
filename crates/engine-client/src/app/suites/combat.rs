@@ -264,7 +264,7 @@ fn record_combat(
         let commands = match frame {
             160 => vec![Command::RequestAbility {
                 house: HouseId(0),
-                caster: unit,
+                caster: unit.into(),
                 ability: rally,
             }],
             165 => {
@@ -272,12 +272,13 @@ fn record_combat(
                     .cast_sessions(unit)
                     .into_iter()
                     .next()
-                    .ok_or_else(|| io::Error::other("missing rally cast"))?
-                    .id;
+                    .ok_or_else(|| io::Error::other("missing rally cast"))?;
                 vec![Command::SelectAbilityTarget {
+                    stage: cast.stage,
+                    attempt: cast.attempt,
                     house: HouseId(0),
-                    caster: unit,
-                    cast,
+                    caster: engine_sim::AbilityCaster::Entity(unit),
+                    cast: cast.id,
                     target: AbilityTarget::Cell(CellCoord { x: 0, y: 0 }),
                 }]
             }
@@ -478,6 +479,7 @@ mod tests {
                     PresentationEvent::DamageApplied { .. } => damaged = true,
                     PresentationEvent::EntityDestroyed { .. }
                     | PresentationEvent::EntityTransformed { .. }
+                    | PresentationEvent::Emitted { .. }
                     | PresentationEvent::UnitProduced { .. }
                     | PresentationEvent::Assisted { .. }
                     | PresentationEvent::Charge { .. }

@@ -55,14 +55,16 @@ fn queued_weapon_keeps_its_shooter_for_birth_and_cancels_on_loss() {
                 } else {
                     sim.step(&[Command::RequestAbility {
                         house: HouseId(0),
-                        caster: ids[3],
+                        caster: ids[3].into(),
                         ability: destroy,
                     }])
                     .unwrap();
                     let cast = sim.cast_sessions(ids[3]).into_iter().next().unwrap().id;
                     sim.step(&[Command::SelectAbilityTarget {
+                        stage: 0,
+                        attempt: 0,
                         house: HouseId(0),
-                        caster: ids[3],
+                        caster: ids[3].into(),
                         cast,
                         target: engine_sim::AbilityTarget::Entity(ids[0]),
                     }])

@@ -53,7 +53,7 @@ fn retail_skirmish_pack_canvas_countries() {
         let mcv_start = host.sim().position(mcv).unwrap().cell_floor();
         host.step(&[Command::RequestAbility {
             house: PLAYER,
-            caster: mcv,
+            caster: mcv.into(),
             ability: host.symbols().ability(ability_name).unwrap(),
         }])
         .unwrap();

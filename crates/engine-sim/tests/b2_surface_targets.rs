@@ -641,7 +641,7 @@ fn manual_cell_cast_carries_surface_point_and_rejects_the_wrong_layer() {
     let cast_once = |sim: &mut Sim, target: AbilityTarget| {
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability,
         }])
         .unwrap();
@@ -652,8 +652,10 @@ fn manual_cell_cast_carries_surface_point_and_rejects_the_wrong_layer() {
             return;
         };
         sim.step(&[Command::SelectAbilityTarget {
+            stage: session.stage,
+            attempt: session.attempt,
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             cast: session.id,
             target,
         }])
@@ -697,7 +699,7 @@ fn committed_disable_cancels_an_unfired_manual_surface_cast_and_repair_does_not_
     let ability: AbilityId = symbols.ability("Strike").unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }])
     .unwrap();
@@ -707,8 +709,10 @@ fn committed_disable_cancels_an_unfired_manual_surface_cast_and_repair_does_not_
     let cast = sim.cast_sessions(caster)[0].id;
     sim.step(&[
         Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster,
+            caster: engine_sim::AbilityCaster::Entity(caster),
             cast,
             target: target(7, CellCoord { x: 2, y: 2 }, deck_point()),
         },
@@ -735,4 +739,57 @@ fn committed_disable_cancels_an_unfired_manual_surface_cast_and_repair_does_not_
         sim.cast_sessions(caster).is_empty(),
         "repair must not revive the cancelled cast"
     );
+}
+
+#[test]
+fn repair_cannot_resurrect_a_disabled_previous_point_between_steps() {
+    let rules = MANUAL
+        .replace(
+            "SearchArea=Aim\nChargeTime=4\nCooldown=20\nCastSteps=Pick",
+            "CastSteps=First,Pick\n[CastStep:First]\nInput=Cell",
+        )
+        .replace(
+            "Effects=Eff_SearchArea(TargetCell,Here,Direct)",
+            "CaptureArea=Here\nCaptureOrigin=Previous\nEffects=Eff_DealDamage(TargetGroup,15)",
+        );
+    let (mut sim, symbols) = setup(&rules, 6, 6, 2);
+    let caster = spawn_cell(&mut sim, &symbols, "Caster", 0, 0, 0);
+    let switch = spawn_cell(&mut sim, &symbols, "Switch", 0, 5, 5);
+    sim.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster: caster.into(),
+        ability: symbols.ability("Strike").unwrap(),
+    }])
+    .unwrap();
+    let cast = sim.cast_sessions(caster)[0].id;
+    let point = target(7, CellCoord { x: 2, y: 2 }, deck_center());
+    sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
+        house: HouseId(0),
+        caster: caster.into(),
+        cast,
+        target: point,
+    }])
+    .unwrap();
+    assert_eq!(sim.cast_sessions(caster)[0].stage, 1);
+    let toggle = |name| Command::AddCounter {
+        target: ScopeTarget::Entity(switch),
+        counter: symbols.counter(name).unwrap(),
+        delta: 1,
+    };
+    sim.step(&[toggle("CloseDeck"), toggle("OpenDeck")])
+        .unwrap();
+    assert!(sim.cast_sessions(caster).is_empty());
+    let victim = spawn_surface(&mut sim, &symbols, "Victim", 1, deck_center(), 7);
+    sim.step(&[Command::SelectAbilityTarget {
+        stage: 1,
+        attempt: 0,
+        house: HouseId(0),
+        caster: caster.into(),
+        cast,
+        target: point,
+    }])
+    .unwrap();
+    assert_eq!(sim.health(victim), Some((100, 100)));
 }

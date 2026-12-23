@@ -146,7 +146,7 @@ fn scenario(layer: &str, house_scope: bool) {
 
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: build,
     }])
     .unwrap();
@@ -214,8 +214,10 @@ fn scenario(layer: &str, house_scope: bool) {
     assert!(host.sim().has_tag(ScopeTarget::Entity(caster), marked));
     let area_cast = begin_cast(&mut host, &request, caster, mark_area);
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster,
+        caster: engine_sim::AbilityCaster::Entity(caster),
         cast: area_cast,
         target: AbilityTarget::Cell(CellCoord { x: 7, y: 7 }),
     }])
@@ -231,8 +233,10 @@ fn scenario(layer: &str, house_scope: bool) {
         area_cast
     );
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: host.sim().cast_session(caster, area_cast).unwrap().attempt,
         house: HouseId(0),
-        caster,
+        caster: engine_sim::AbilityCaster::Entity(caster),
         cast: area_cast,
         target: AbilityTarget::Cell(CellCoord { x: 2, y: 2 }),
     }])
@@ -249,8 +253,10 @@ fn cast(
 ) {
     let cast = begin_cast(host, request, caster, ability);
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         cast,
         target,
     }])
@@ -265,7 +271,7 @@ fn begin_cast(
 ) -> CastId {
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }])
     .unwrap();
@@ -354,7 +360,7 @@ fn queue_scope_controls_sharing_between_two_scouts() {
             .iter()
             .map(|&caster| Command::RequestAbility {
                 house: HouseId(0),
-                caster,
+                caster: caster.into(),
                 ability: build,
             })
             .collect();
@@ -453,7 +459,7 @@ fn gpu_synthetic_sidebar_offscreen() {
     let caster = host.sim().entities().next().unwrap();
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: build,
     }])
     .unwrap();

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Every explicit V46 discriminant must decode and re-encode without drift.
+//! Every explicit discriminant must decode and re-encode without drift.
 use super::super::encode::Encode;
 use super::*;
 
@@ -31,6 +31,7 @@ fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8]
 
 #[test]
 fn explicit_variants_roundtrip_and_reject_truncation() {
+    check_variants::<CostScope>(2, |_, _| {});
     check_variants::<InitialAim>(4, |_, _| {});
     check_variants::<CornerArc>(3, |tag, b| {
         if tag == 2 {
@@ -43,8 +44,8 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<AreaShape>(5, |_, _| {});
     check_variants::<AreaSurfaceSource>(2, |_, _| {});
     check_variants::<RouteCycleSource>(2, |_, _| {});
-    check_variants::<ActorSelector>(15, |_, _| {});
-    check_variants::<EventOp>(26, |v, bytes| {
+    check_variants::<ActorSelector>(16, |_, _| {});
+    check_variants::<EventOp>(27, |v, bytes| {
         if v == 5 {
             bytes[1] = 1;
         }
@@ -54,13 +55,16 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
             bytes[1] = 39;
         }
     });
-    check_variants::<ConditionOp>(18, |tag, b| {
+    check_variants::<ConditionOp>(25, |tag, b| {
         if tag == 23 {
             b[2] = 1; // OnLand requires at least one terrain bit after the actor.
         }
     });
     check_variants::<super::super::GroundContactPolicy>(3, |_, _| {});
-    check_variants::<EffectOp>(59, |v, bytes| {
+    check_variants::<EffectOp>(68, |v, bytes| {
+        if v == 87 {
+            bytes[3] = 1;
+        }
         if [22, 23, 24, 26, 66, 76].contains(&v) {
             bytes[6] = 1;
         }
@@ -73,8 +77,37 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     });
     check_variants::<ValueInput>(3, |_, _| {});
     check_variants::<ValueOp>(28, |_, _| {});
-    check_variants::<SourceOp>(1, |_, _| {});
+    check_variants::<SourceOp>(2, |_, _| {});
     check_variants::<CellResourceFilter>(5, |_, _| {});
+}
+
+#[test]
+fn capacity_less_muzzle_and_sling_records_roundtrip() {
+    for def in [
+        crate::EntityDef {
+            muzzle_flh: Some((0, 0, 50 << 24)),
+            ..Default::default()
+        },
+        crate::EntityDef {
+            container_capacity: Some(10),
+            nested_fire: true,
+            sling: Some(crate::SlingDef {
+                capacity: 1,
+                size_limit: 6,
+                range: 2,
+                require_tags: Vec::new(),
+                offset: (0, 0, 0),
+            }),
+            ..Default::default()
+        },
+    ] {
+        let mut bytes = Vec::new();
+        def.encode(&mut bytes);
+        let mut reader = Decoder::new(&bytes);
+        let decoded = crate::EntityDef::decode(&mut reader).unwrap();
+        assert_eq!(decoded, def);
+        assert_eq!(reader.offset, bytes.len());
+    }
 }
 
 #[test]
@@ -293,4 +326,32 @@ fn ground_response_and_transfer_policy_are_checked_at_both_boundaries() {
             "{fields}"
         );
     }
+}
+
+#[test]
+fn landing_policy_and_cost_scope_have_the_same_domain_after_decoding() {
+    use super::super::encode::encode;
+    let ini = "[Locomotor:G]\nMode=Ground\n[Status:Land]\nOverrideLocomotor=G\nLandingFacing=7\nCancelOnMove=yes\n[Ability:Free]\nTriggerMode=Active\n";
+    let compiled = crate::compile_ini("policies", ini).unwrap();
+    let tables = &*compiled.rules;
+    assert!(decode_tables(&encode(tables)).is_ok());
+    for (from, to) in [
+        ("OverrideLocomotor=G", ""),
+        ("LandingFacing=7", "LandingFacing=8"),
+        (
+            "TriggerMode=Active",
+            "TriggerMode=Active\nCostScope=Operation",
+        ),
+    ] {
+        assert!(crate::compile_ini("bad", &ini.replace(from, to)).is_err());
+    }
+    let mut forged = tables.clone();
+    forged.abilities[0].cost_scope = CostScope::Operation;
+    assert!(decode_tables(&encode(&forged)).is_err());
+    let mut forged = tables.clone();
+    forged.statuses[0].landing_facing = Some(8);
+    assert!(decode_tables(&encode(&forged)).is_err());
+    forged.statuses[0].landing_facing = None;
+    forged.statuses[0].override_locomotor = None;
+    assert!(decode_tables(&encode(&forged)).is_err());
 }

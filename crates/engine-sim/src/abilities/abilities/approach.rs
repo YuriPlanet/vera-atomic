@@ -11,6 +11,9 @@ impl Sim {
         target: EntityId,
     ) -> Option<AbilityId> {
         let caster = self.ui_owned(house, actor).ok()?;
+        if !self.is_spatial(caster) || self.is_attachment(caster) {
+            return None;
+        }
         let entity = self.registry.get(target)?;
         let mut budget = crate::search::FORMATION_LIMIT;
         if !self.visible_to_slot(house, entity, &mut budget).ok()?
@@ -39,7 +42,11 @@ impl Sim {
             else {
                 continue;
             };
-            if !step.approach_adjacent || !def.trigger_mode.is_some_and(TriggerMode::allows_active)
+            if !step.approach_adjacent()
+                || !def
+                    .activation
+                    .triggers
+                    .is_some_and(TriggerMode::allows_active)
             {
                 continue;
             }
@@ -86,7 +93,7 @@ impl Sim {
 
     pub(super) fn approach_cast(&mut self, session: &Session, selection: Selection) -> bool {
         let h = session.operation;
-        let actor = session.caster;
+        let actor = session.caster.entity().expect("validated approach");
         let target = selection.entity.expect("validated entity input");
         let owner = self.entities.owners[target.slot as usize];
         let position = self.entities.positions[actor.slot as usize].cell_floor();
@@ -105,7 +112,11 @@ impl Sim {
             self.finish_session_cast(h, false, true);
             return false;
         }
-        if adjacent && !self.movement.in_transit(actor) {
+        let air_approach = self.accepts_flight_order(actor);
+        let ready = adjacent
+            && !self.movement.in_transit(actor)
+            && (!air_approach || self.grounded_pose(actor).is_some());
+        if ready {
             if session.approach.is_some() {
                 self.cancel_combat_movement(actor);
                 self.operation_store.casts.get_mut(h).unwrap().approach = None;
@@ -113,13 +124,18 @@ impl Sim {
             return true;
         }
         if let Some((goal, _)) = session.approach {
-            if !self.movement.approaching(actor, goal) {
+            let active = if air_approach {
+                self.air_approach_active(actor, goal)
+            } else {
+                self.movement.approaching(actor, goal)
+            };
+            if !active {
                 self.finish_session_cast(h, false, true);
                 return false;
             }
         } else {
             let mut candidates = Vec::new();
-            for cell in cells {
+            for &cell in &cells {
                 for dy in -1..=1 {
                     for dx in -1..=1 {
                         let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy))
@@ -135,17 +151,24 @@ impl Sim {
             }
             candidates.sort_unstable();
             candidates.dedup();
-            let goal = self
-                .approach_destination(actor, position, candidates)
-                .unwrap_or_else(|()| {
-                    self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
-                    None
-                });
+            let goal = if air_approach {
+                self.approach_destination_air(actor, &cells, candidates)
+            } else {
+                self.approach_destination(actor, position, candidates)
+                    .unwrap_or_else(|()| {
+                        self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
+                        None
+                    })
+            };
             let Some(goal) = goal else {
                 self.finish_session_cast(h, false, true);
                 return false;
             };
-            self.commit_prepared_movement(actor, goal);
+            if air_approach {
+                self.commit_prepared_air_movement(actor, goal);
+            } else {
+                self.commit_prepared_movement(actor, goal);
+            }
             self.operation_store.casts.get_mut(h).unwrap().approach = Some((goal, owner));
         }
         self.set_cast_ready(h, self.frame.saturating_add(1));

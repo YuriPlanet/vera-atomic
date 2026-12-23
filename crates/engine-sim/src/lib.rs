@@ -187,9 +187,17 @@ pub enum Command {
         factories: Vec<EntityId>,
         target: CellCoord,
     },
+    /// The server validates the selection, ranks candidates and admits each
+    /// surviving actor through the ordinary operation path.
+    DispatchAbility {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        ability: engine_schema::AbilityId,
+        target: Option<AbilityTarget>,
+    },
     RequestAbility {
         house: HouseId,
-        caster: EntityId,
+        caster: AbilityCaster,
         ability: engine_schema::AbilityId,
     },
     CancelOperation {
@@ -198,8 +206,12 @@ pub enum Command {
     },
     SelectAbilityTarget {
         house: HouseId,
-        caster: EntityId,
+        caster: AbilityCaster,
         cast: CastId,
+        /// Zero-based index in the cast sequence that requested this input.
+        stage: u16,
+        /// Generation of this prompt. Only reopening a consumed input advances it.
+        attempt: u16,
         target: AbilityTarget,
     },
     Gather {
@@ -231,8 +243,8 @@ pub enum OperationId {
         entity: EntityId,
         order: ProductionOrderId,
     },
-    EntityCast {
-        entity: EntityId,
+    Cast {
+        caster: AbilityCaster,
         cast: CastId,
     },
     HouseProduction {
@@ -335,10 +347,12 @@ pub(crate) use motion::{
 mod combat;
 pub(crate) use combat::{area_effects, damage, projectile, projectile_math, status, weapons};
 mod world;
+pub(crate) use abilities::CastActor;
 pub use abilities::{
-    AbilityDiagnostic, AbilityDiagnosticKind, AbilityTarget, AbilityWork, CastId, CastPhase,
-    CastSnapshot, MAX_ABILITY_ATTEMPTS_PER_FRAME,
+    AbilityCaster, AbilityDiagnostic, AbilityDiagnosticKind, AbilityTarget, AbilityWork, CastId,
+    CastPhase, CastSnapshot, DispatchSummary, MAX_ABILITY_ATTEMPTS_PER_FRAME,
 };
+pub use core::frame::AbilityReceipts;
 pub use entity_view::{RenderAimTarget, RenderEntityView};
 use events::{Bucket, Event};
 pub use frame_observer::{FogOperation, FrameObserver, FramePhase, FrameStats};
@@ -349,7 +363,8 @@ pub use movement::{
     MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 pub use presentation::{
-    ChargePhase, CounterReceipt, MAX_PRESENTATION_EVENTS_PER_FRAME, PresentationEvent,
+    ChargePhase, CounterReceipt, MAX_PRESENTATION_EVENTS_PER_FRAME, OperationFeedback,
+    OperationPhase, PresentationEvent,
 };
 pub use production::{
     MAX_PRODUCTION_ATTEMPTS_PER_FRAME, ProductionDiagnostic, ProductionDiagnosticKind,
@@ -374,6 +389,7 @@ pub use visibility::VisibilityError;
 pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 pub use world::fog::FogCell;
 pub(crate) use world::fog::{FogOp, PreparedFog};
+pub use world::owner::OwnerBinding;
 pub(crate) use world::{
     data_link, entity_view, gather, house_outcome, house_tags, presentation, spatial, tile_effects,
     tile_resources, topology, ui_view, visibility,

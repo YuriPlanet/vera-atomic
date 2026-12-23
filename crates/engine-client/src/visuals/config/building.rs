@@ -113,6 +113,7 @@ pub(crate) struct LayerState {
     pub event: Option<Placement>,
     pub exit_ability: Option<u32>,
     pub tag: Option<TagId>,
+    pub delivery_age: Option<std::ops::Range<u32>>,
     pub condition: Option<engine_schema::ConditionId>,
     pub exhausted: Option<TemplateId>,
     pub not_tag: Option<TagId>,
@@ -320,6 +321,8 @@ pub(super) fn comparison(
     };
     Ok(Some((counter(left)?, counter(right)?, below)))
 }
+
+mod descent;
 
 pub(super) fn compile(
     fields: &mut Fields,
@@ -660,6 +663,19 @@ pub(super) fn compile(
             Ok(parts)
         })
         .transpose()?;
+    let delivery_age = descent::read(
+        fields,
+        source,
+        section,
+        playback == Playback::Loop
+            && charging.is_none()
+            && !sync_body
+            && pause_tag.is_none()
+            && pause_compare.is_none()
+            && !fields.contains_key("Idle.TicksByRate")
+            && cycles.is_none()
+            && delivery.is_none(),
+    )?;
     Ok(LayerState {
         audience: match fields.remove("When.Audience") {
             None => Audience::All,
@@ -751,6 +767,7 @@ pub(super) fn compile(
         replaces,
         event,
         exit_ability,
+        delivery_age,
         tag,
         not_tag,
         water_type,

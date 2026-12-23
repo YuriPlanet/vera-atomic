@@ -121,9 +121,26 @@ impl Selection {
     }
 }
 
+fn delivery_time(
+    entity: &Entity,
+    host: Option<&SessionHost>,
+    ages: &std::ops::Range<u32>,
+) -> Option<u64> {
+    let age = host?
+        .sim()
+        .delivery_age(engine_sim::EntityId::from_wire(entity.handle.0)?)?;
+    ages.contains(&age).then(|| u64::from(age - ages.start))
+}
 fn matches(layer: &VisualLayer, entity: &Entity, host: Option<&SessionHost>) -> bool {
     let state = &layer.state;
     if (state.tag.is_some() || state.not_tag.is_some()) && host.is_none() {
+        return false;
+    }
+    if state
+        .delivery_age
+        .as_ref()
+        .is_some_and(|range| delivery_time(entity, host, range).is_none())
+    {
         return false;
     }
     if let Some(water) = state.water_type {
@@ -566,6 +583,11 @@ impl Slots {
                 }
                 let delay = self.delay(layer);
                 let layout = layer.visual.idle;
+                if let Some(range) = &layer.state.delivery_age {
+                    return Some(VisualPose::Idle {
+                        elapsed_frames: delivery_time(entity, host, range)?,
+                    });
+                }
                 if let Some(ability) = layer.state.charging {
                     let end = u64::from(layout.frames.saturating_sub(1))
                         * u64::from(layout.ticks_per_frame);

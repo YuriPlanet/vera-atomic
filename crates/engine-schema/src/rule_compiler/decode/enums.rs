@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Explicit V46 variant discriminants.
+//! Explicit variant discriminants.
 use super::*;
 
 impl Decode for AreaShape {
@@ -40,6 +40,7 @@ impl Decode for ActorSelector {
             0 => Ok(Self::Self_),
             1 => Ok(Self::Target),
             14 => Ok(Self::TargetCell),
+            16 => Ok(Self::PreviousCell),
             15 => Ok(Self::FootprintCenter),
             2 => Ok(Self::Actor),
             3 => Ok(Self::OwnerHouse),
@@ -66,6 +67,7 @@ impl Decode for EventOp {
             44 => Ok(Self::Landed),
             45 => Ok(Self::LandingBlocked),
             46 => Ok(Self::MotionTimeout),
+            51 => Ok(Self::OrderAccepted),
             47 => Ok(Self::Contact),
             43 => Ok(Self::CellEntered),
             48 => Ok(Self::CellContact),
@@ -128,9 +130,25 @@ impl Decode for ConditionOp {
             20 => Ok(Self::HasContents(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),
+            24 => Ok(Self::HasAttachments(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
+            25 => Ok(Self::Contains(
+                ActorSelector::decode(r)?.entity_subject()?,
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             21 => Ok(Self::CanEnterContainer(
                 ActorSelector::decode(r)?.entity_subject()?,
                 ActorSelector::decode(r)?.entity_subject()?,
+            )),
+            29 => Ok(Self::OwnerBound(Decode::decode(r)?)),
+            30 => Ok(Self::OwnerLinksGte(Decode::decode(r)?, Decode::decode(r)?)),
+            28 => Ok(Self::HitBy(Decode::decode(r)?)),
+            27 => Ok(Self::InPassRange(Decode::decode(r)?, Decode::decode(r)?)),
+            26 => Ok(Self::TransformFits(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
             )),
             17 => Ok(Self::NavigationIdle(
                 ActorSelector::decode(r)?.entity_subject()?,
@@ -202,6 +220,10 @@ impl Decode for EffectOp {
             )),
             80 => Ok(Self::ExploreMap(Decode::decode(r)?)),
             74 => Ok(Self::VisitContents(Decode::decode(r)?, Decode::decode(r)?)),
+            82 => Ok(Self::VisitAttachments(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             73 => Ok(Self::VisitLinks(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -248,9 +270,36 @@ impl Decode for EffectOp {
             47 => Ok(Self::Heal(Decode::decode(r)?, Decode::decode(r)?)),
             31 => Ok(Self::DestroyEntity(Decode::decode(r)?)),
             18 => Ok(Self::MoveTo(Decode::decode(r)?, Decode::decode(r)?)),
-            48 => Ok(Self::Relocate(Decode::decode(r)?, Decode::decode(r)?)),
+            48 => Ok(Self::Relocate(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                RelocationMode::Atomic,
+            )),
+            86 => Ok(Self::Relocate(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                RelocationMode::Available,
+            )),
             21 => Ok(Self::SpawnEntity(Decode::decode(r)?)),
             81 => Ok(Self::ReconcileSpan(Decode::decode(r)?)),
+            84 => Ok(Self::ReleaseAirborne(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            90 => Ok(Self::EmitAt(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            83 => Ok(Self::SendFlight(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             63 => Ok(Self::PlaceEntity(Decode::decode(r)?)),
             64 => Ok(Self::ChooseWeighted(Decode::decode(r)?)),
             22 => Ok(Self::SignalAfter(
@@ -265,6 +314,11 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
             )),
             24 => Ok(Self::ResetTimer(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            85 => Ok(Self::SetTimerPaused(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -332,6 +386,18 @@ impl Decode for EffectOp {
                 ActorSelector::decode(r)?.entity_subject()?,
                 Decode::decode(r)?,
             )),
+            87 => {
+                let a = Decode::decode(r)?;
+                let b = Decode::decode(r)?;
+                let n = u16::decode(r)?;
+                let replace = bool::decode(r)?;
+                if n == 0 || replace && n != 1 {
+                    return Err("invalid owner capacity");
+                }
+                Ok(Self::BindOwner(a, b, n, replace))
+            }
+            88 => Ok(Self::ClaimOwner(Decode::decode(r)?, Decode::decode(r)?)),
+            89 => Ok(Self::ReleaseOwners(Decode::decode(r)?)),
             56 => Ok(Self::TransferOwner(Decode::decode(r)?, Decode::decode(r)?)),
             57 => Ok(Self::RestoreOwner(Decode::decode(r)?)),
             75 => Ok(Self::SetLinkedSurface(
@@ -412,6 +478,7 @@ impl Decode for SourceOp {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         match u8::decode(r)? {
             0 => Ok(Self::EntityCounter(Decode::decode(r)?)),
+            1 => Ok(Self::PublicTimer(Decode::decode(r)?, Decode::decode(r)?)),
             _ => Err("invalid SourceOp discriminant"),
         }
     }

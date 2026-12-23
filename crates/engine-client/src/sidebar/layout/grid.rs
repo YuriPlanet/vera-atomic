@@ -589,21 +589,19 @@ impl Sidebar {
                     } else {
                         status.clone()
                     };
-                let mut details = if full_cameo {
-                    let name = def.cost.as_ref().map_or_else(
-                        || def.label.clone(),
-                        |(_, amount)| format!("{} ${amount}", def.label),
-                    );
-                    vec![name]
+                let mut details = if full_cameo && let [(_, amount)] = def.costs.as_slice() {
+                    vec![format!("{} ${amount}", def.label)]
                 } else {
                     let mut lines = vec![def.label.clone()];
-                    if let Some((name, amount)) = &def.cost {
+                    for (name, amount) in &def.costs {
                         lines.push(format!("{name}: {amount}"));
                     }
-                    if !combined_status.is_empty() {
-                        lines.push(combined_status.clone());
+                    if !full_cameo {
+                        if !combined_status.is_empty() {
+                            lines.push(combined_status.clone());
+                        }
+                        lines.extend(def.conditions.iter().take(6).cloned());
                     }
-                    lines.extend(def.conditions.iter().take(6).cloned());
                     lines
                 };
                 if let Some(note) = &def.note {

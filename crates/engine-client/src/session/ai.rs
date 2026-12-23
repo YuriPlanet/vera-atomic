@@ -248,7 +248,9 @@ impl Runtime {
                 };
                 if matches!(order, Order::Place { .. } | Order::Cast { .. })
                     && let Some(Command::RequestAbility {
-                        caster, ability, ..
+                        caster: engine_sim::AbilityCaster::Entity(caster),
+                        ability,
+                        ..
                     }) = &command
                 {
                     if human_requests.binary_search(caster).is_ok() {
@@ -418,7 +420,10 @@ impl Controller {
         self.human_requests.clear();
         self.human_requests
             .extend(human.iter().filter_map(|command| match *command {
-                Command::RequestAbility { caster, .. } => Some(caster),
+                Command::RequestAbility {
+                    caster: engine_sim::AbilityCaster::Entity(caster),
+                    ..
+                } => Some(caster),
                 _ => None,
             }));
         self.human_requests.sort_unstable();

@@ -142,8 +142,7 @@ pub(super) fn draw_geometry(
                 pass.draw(range.clone(), 0..1);
             }
         }
-        sprites.draw_terrain_shadows(&mut pass, camera);
-        sprites.draw(&mut pass, camera);
+        sprites.draw_ground(&mut pass, camera);
         if let Some(cache) = wave_cache {
             drop(pass);
             pass = begin(
@@ -157,22 +156,34 @@ pub(super) fn draw_geometry(
             pass.set_bind_group(2, fog, &[]);
             cache.draw(&mut pass, [x, y, width, height], geometry.waves.len());
         }
+        let resources = DynamicResources {
+            pipeline,
+            effect_pipeline,
+            fog_effect_pipeline,
+            camera,
+            dynamic_buffer,
+            sprites,
+            world_fog: geometry
+                .needs_markers()
+                .then_some((marker_pipeline, marker_buffer)),
+            fog,
+        };
+        // Depth-tested world primitives and refraction cannot paint over
+        // aircraft or foreground art. Screen markers and UI stay above both.
         draw_dynamic(
             &mut pass,
             &geometry.textures,
             world,
-            DynamicResources {
-                pipeline,
-                effect_pipeline,
-                fog_effect_pipeline,
-                camera,
-                dynamic_buffer,
-                sprites,
-                world_fog: geometry
-                    .needs_markers()
-                    .then_some((marker_pipeline, marker_buffer)),
-                fog,
-            },
+            resources,
+            DynamicPass::Effects,
+        );
+        sprites.draw_upper(&mut pass, camera);
+        draw_dynamic(
+            &mut pass,
+            &geometry.textures,
+            world,
+            resources,
+            DynamicPass::Markers,
         );
     }
     pass.set_scissor_rect(0, 0, extent[0], extent[1]);
@@ -190,9 +201,17 @@ pub(super) fn draw_geometry(
             world_fog: None,
             fog,
         },
+        DynamicPass::Overlay,
     );
 }
 
+enum DynamicPass {
+    Effects,
+    Markers,
+    Overlay,
+}
+
+#[derive(Clone, Copy)]
 struct DynamicResources<'a> {
     pipeline: &'a wgpu::RenderPipeline,
     effect_pipeline: &'a wgpu::RenderPipeline,
@@ -208,6 +227,7 @@ fn draw_dynamic(
     textures: &[crate::geometry::OverlayTexture],
     commands: &[Draw],
     resources: DynamicResources<'_>,
+    stage: DynamicPass,
 ) {
     let DynamicResources {
         pipeline,
@@ -220,6 +240,12 @@ fn draw_dynamic(
         fog,
     } = resources;
     for command in commands {
+        let effect = matches!(command, Draw::Effect(_) | Draw::WorldEffect(_));
+        match stage {
+            DynamicPass::Effects if !effect => continue,
+            DynamicPass::Markers if effect => continue,
+            _ => {}
+        }
         match command {
             Draw::Terrain(_) | Draw::SurfaceEffect(_) | Draw::WorldSurfaceEffect(_) => {}
             Draw::Dynamic(range) => {

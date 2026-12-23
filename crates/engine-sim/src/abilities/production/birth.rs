@@ -44,6 +44,7 @@ impl Sim {
         ability: AbilityId,
         target_cell: Option<CellCoord>,
         target_surface: Option<SurfaceTarget>,
+        trigger: Option<TriggerContext>,
     ) -> Result<Option<AbilityBirthPlan>, ()> {
         let def = &self.rules.abilities[ability.0 as usize];
         let Some(template) = def.produce_entity else {
@@ -63,16 +64,26 @@ impl Sim {
                 .service
                 .is_some()
         {
+            let requested = match trigger {
+                Some(TriggerContext::Vacancy { host, index, due }) => {
+                    if host != caster || !self.pending_vacancy(caster, queue, index, due) {
+                        return Ok(None);
+                    }
+                    Some(index)
+                }
+                _ if def.activation.triggers == Some(TriggerMode::VACANCY) => return Ok(None),
+                _ => None,
+            };
             return Ok(self
                 .service_vacancies(caster, queue)
-                .next()
+                .find(|(lease, _)| requested.is_none_or(|i| i == lease.index))
                 .map(|(lease, pose)| AbilityBirthPlan {
                     template,
                     position: pose.position,
                     lease: None,
                     ballistic: false,
                     target_cell,
-                    target_surface,
+                    target_surface: None,
                     service: Some(lease),
                 }));
         }
@@ -132,9 +143,19 @@ impl Sim {
             let Some(cell) = cell else { continue };
             let position = Position::at_cell_center(cell);
             let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
-            if let Ok(lease) =
-                self.plan_spawn_lease(&mut leases, template, house, position, false, None)
-            {
+            if let Ok(lease) = self.plan_spawn_lease_on_surface(
+                &mut leases,
+                template,
+                house,
+                (
+                    position,
+                    target_surface
+                        .filter(|_| offsets.is_none())
+                        .map_or(engine_map::SurfaceId(0), |p| p.node.surface),
+                ),
+                false,
+                None,
+            ) {
                 return Ok(Some(AbilityBirthPlan {
                     service: None,
                     template,
@@ -207,38 +228,26 @@ impl Sim {
             }
             .expect("preflighted ballistic launch")
         } else {
-            let position = plan
-                .lease
-                .and_then(|lease| {
-                    crate::movement::slot_center(
-                        lease,
-                        self.ground_access_for_template(plan.template, house).slots,
-                    )
-                })
-                .unwrap_or(plan.position);
-            let pose = SpatialPose {
-                position,
-                z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
-                layer: Layer::Ground,
-                surface_id: 0,
-            };
+            let pose = self
+                .spawn_ground_pose(
+                    plan.template,
+                    house,
+                    plan.position,
+                    plan.target_surface.map_or(0, |p| p.node.surface.0),
+                    plan.lease,
+                )
+                .expect("preflighted product surface");
+            let position = pose.position;
             let child = self
-                .register_spawn(plan.template, house, pose)
+                .register_spawn_with_service(plan.template, house, pose, plan.service)
                 .expect("preflighted product allocation");
             self.spawn_topology_as_with_lease(child, plan.template, position, false, plan.lease);
-            if let Some(lease) = plan.service {
-                let pose = self
-                    .service_pose(lease)
-                    .expect("production reserved a live exit");
-                self.commit_spatial_pose(child, pose);
-                let facing = self.service_facing(lease);
-                let body = self
-                    .entities
-                    .vector_bodies
-                    .get_mut(child.slot)
-                    .expect("validated flight product");
-                body.ground_facing = facing;
-                self.entities.bind_service(child, lease);
+            if let Some(lease) = plan.service
+                && let Some(state) = self.entities.service_hosts.get_mut(caster.slot)
+                && state.queue == lease.queue.0
+                && let Some(slot) = state.slots.get_mut(lease.index as usize)
+            {
+                slot.rebuild_due = None;
             }
             child
         };
@@ -247,11 +256,14 @@ impl Sim {
         for link in links {
             self.materialize_data_link(caster, child, link);
         }
-        if self.rules.abilities[ability.0 as usize].uses_exits() && self.presentation.is_some() {
+        if self.rules.abilities[ability.0 as usize].uses_exits()
+            && self.presentation.is_some()
+            && let Some(pose) = self.spatial_pose_slot(child)
+        {
             self.record_presentation(crate::PresentationEvent::UnitProduced {
                 entity: self.registry.id(child).expect("produced entity"),
                 template: plan.template,
-                pose: self.spatial_pose_slot(child).expect("produced pose"),
+                pose,
                 factory: self.registry.id(caster).expect("producing factory"),
             });
         }

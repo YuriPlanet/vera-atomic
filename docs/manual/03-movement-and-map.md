@@ -332,7 +332,7 @@ Lifetime=15               ; 正整数，逻辑帧
 | `TerrainStep` | 0–65535 地形级 | 0 | 正数要求 `BlockedByTerrain=yes`。相邻上升达到阈值且高于发射地时检查崖面。其他地面允许弹体低于表面至阈值，0 逐段检查地表 |
 | `InitialAim` | `None\|Full\|Horizontal\|Ballistic` | `Full` | 无目标初向、三维、水平或弹道求解。参见[五类运动预设](07-presets-cookbook.md#运动预设) |
 | `LaunchVelocity` | `Vector3(x,y,z)` | `(0,0,0)` | 叠加的初速向量 |
-| `LaunchOffset` | `Vector3(forward,left,up)`，每轴 `-64..64` 格 | `(0,0,0)` | 仅 `Mode=Ballistic` 的武器抛射体。以瞄准方向为前向，移动出生位置。水平瞄准距离为零时使用发射者朝向 |
+| `LaunchOffset` | `Vector3(forward,left,up)`，水平两轴 `-64..64` 格，高度 `-128..128` 格 | `(0,0,0)` | 仅 `Mode=Ballistic` 的武器抛射体。以瞄准方向为前向，移动出生位置。水平瞄准距离为零时使用发射者朝向 |
 | `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `Flight` 无超时、`Ballistic` 为 `3600` | 水平落点散布半径、运动持续帧数；显式 `Lifetime=0` 报错，到期派发 `OnMotionTimeout` |
 | `BlockedByTerrain` / `BlockedByTags` | `yes\|no` / 最多 8 个 Tag | `no` / 空 | 扫掠沿途地形或实体柱体（依被撞实体 `Collider.Height` 判定）；撞击提前终止派发 `OnReachTarget` |
 
@@ -365,4 +365,4 @@ Lifetime=15               ; 正整数，逻辑帧
 
 弹道运动器可成对声明 `LaunchLink`、`LaunchDelay`。关联须以 Detach 断开并占用实体作用域的保留队列。待发帧数须大于零且小于 Lifetime。释放时归还名额，按关联的 `ReuseDelay` 延迟可用。多发镜像由 `MirrorBurst` 控制，奇数序号反转横向偏移，序号从 0 起算。
 
-分段爬升使用 `InitialAim=None`、正 `SpeedPerTick` 和正 `Thrust`。显式给出 `ClimbHeight`、`ClimbPitch`。有待发关联时，挂点与起竖方向跟随来源的瞄准轴，未配置独立轴时跟随来源朝向。离架后保持该航向爬升，转入巡航或俯冲时才朝目标转向。角度模式下，水平转向和三维转角共用 `TurnSpeed` 上限。近距横向转弯时，单帧步长还受转弯剩余空间约束，避免绕目标打转。可用 `TiltDelay` 留出起竖前的静止期，`RestPitch` 和 `ClimbPitch` 分别指定初始和爬升姿态。角度尺度为四分之一圈等于 1，0.5 表示仰角 45°。俯冲系数 `DescentRatio` 默认 1。完整原稿与实测见[两类发射平台](../reference/m10-1-acceptance.md#launch)。
+分段爬升使用 `InitialAim=None`、正 `SpeedPerTick` 和正 `Thrust`。显式给出 `ClimbHeight`、`ClimbPitch`。有待发关联时，挂点与起竖方向跟随来源的瞄准轴，未配置独立轴时跟随来源朝向。离架后保持该航向爬升，转入巡航或俯冲时才朝目标转向。角度模式下，水平转向和三维转角共用 `TurnSpeed` 上限。近距横向转弯时，单帧步长还受转弯剩余空间约束，避免绕目标打转。可用 `TiltDelay` 留出起竖前的静止期，`RestPitch` 和 `ClimbPitch` 分别指定初始和爬升姿态。角度尺度为四分之一圈等于 1，0.5 表示仰角 45°。俯冲系数 `DescentRatio` 默认 1。完整原稿与实测见[两类发射平台](../milestones/m10-1-acceptance.md#launch)。

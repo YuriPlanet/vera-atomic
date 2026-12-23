@@ -17,6 +17,7 @@ enum Role {
 fn role(name: &str, position: usize) -> Role {
     use Role::{DamageOption as D, Expression as E, Literal as L, Reference as R, ValueInput as V};
     match (name, position) {
+        ("Cond_HitBy", 0) | ("PublicTimer", 0 | 1) => R,
         ("Cond_OnLand", _) => L,
         ("Cond_ContentTag", 0 | 1) => L,
         ("Cond_ContentTag", 2) => R,
@@ -29,6 +30,7 @@ fn role(name: &str, position: usize) -> Role {
             | "Eff_SignalAfter"
             | "Eff_SignalAfterIf"
             | "Eff_ResetTimer"
+            | "Eff_SetTimerPaused"
             | "Eff_CancelTimer"
             | "Eff_AddTimerDuration"
             | "Cond_HasTag",
@@ -42,6 +44,7 @@ fn role(name: &str, position: usize) -> Role {
             | "Eff_SignalAfter"
             | "Eff_SignalAfterIf"
             | "Eff_ResetTimer"
+            | "Eff_SetTimerPaused"
             | "Eff_CancelTimer"
             | "Eff_AddTimerDuration"
             | "Cond_HasTag",

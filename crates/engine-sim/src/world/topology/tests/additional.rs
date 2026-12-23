@@ -38,6 +38,7 @@ fn attachment_offsets_reject_fixed_point_overflow() {
             &sim.entities,
             sim.map.as_deref(),
             child,
+            host,
             pose,
             0
         )
@@ -50,6 +51,7 @@ fn attachment_offsets_reject_fixed_point_overflow() {
             &sim.entities,
             sim.map.as_deref(),
             child,
+            host,
             pose,
             32768
         )

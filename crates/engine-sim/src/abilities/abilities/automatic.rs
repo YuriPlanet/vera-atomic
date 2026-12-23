@@ -8,6 +8,7 @@ use engine_schema::AutoSearchOrigin;
 pub(super) enum AutoSelection {
     Selected(Selection),
     Missing,
+    InvalidOrigin,
     Budget,
 }
 
@@ -39,22 +40,8 @@ impl Sim {
                 }
             }
             return match (input, bound) {
-                (
-                    CastInput::Entity,
-                    Some(ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity)),
-                ) => {
-                    let Some(id) = self.registry.id(entity) else {
-                        return AutoSelection::Missing;
-                    };
-                    let Some(position) = self.position_slot(entity) else {
-                        return AutoSelection::Missing;
-                    };
-                    AutoSelection::Selected(Selection {
-                        public: AbilityTarget::Entity(id),
-                        entity: Some(entity),
-                        cell: position.cell_floor(),
-                        prepared: false,
-                    })
+                (input, Some(ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity))) => {
+                    self.selection_from_entity(input, entity)
                 }
                 (CastInput::Cell, Some(ForceTarget::Cell(cell))) => {
                     AutoSelection::Selected(Selection {
@@ -72,42 +59,30 @@ impl Sim {
                         prepared: false,
                     })
                 }
-                (
-                    CastInput::Cell,
-                    Some(ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity)),
-                ) => {
-                    let Some(position) = self.position_slot(entity) else {
-                        return AutoSelection::Missing;
-                    };
-                    let cell = position.cell_floor();
-                    AutoSelection::Selected(Selection {
-                        public: AbilityTarget::Cell(cell),
-                        entity: None,
-                        cell,
-                        prepared: false,
-                    })
-                }
                 _ => AutoSelection::Missing,
             };
         };
         let Some(&area) = self.rules.search_areas.get(area_id.0 as usize) else {
             return AutoSelection::Missing;
         };
-        let Some(mut pose) = self.spatial_pose_slot(session.caster) else {
+        let Some(caster) = session.caster.entity() else {
             return AutoSelection::Missing;
         };
-        if step.auto_search_origin == Some(AutoSearchOrigin::Previous) {
-            let Some(cell) = session.previous_cell else {
+        let pose = if step.auto_search_origin == Some(AutoSearchOrigin::Previous) {
+            let Some(target) = session.previous_target else {
                 return AutoSelection::Missing;
             };
-            let position = Position::at_cell_center(cell);
-            pose = SpatialPose {
-                position,
-                z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
-                layer: Layer::Ground,
-                surface_id: 0,
+            match self.sample_cast_origin(record.initiator_house, target) {
+                Ok(pose) => pose,
+                Err(AbilityDiagnosticKind::CaptureBudget) => return AutoSelection::Budget,
+                Err(_) => return AutoSelection::InvalidOrigin,
+            }
+        } else {
+            let Some(pose) = self.spatial_pose_slot(caster) else {
+                return AutoSelection::Missing;
             };
-        }
+            pose
+        };
         let (target, target_cell, target_surface) = match bound {
             Some(ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity)) => {
                 (Some(entity), None, None)
@@ -118,8 +93,8 @@ impl Sim {
         };
         let event = Event {
             bucket: None,
-            subject: SlotTarget::Entity(session.caster),
-            source: Some(session.caster),
+            subject: SlotTarget::Entity(caster),
+            source: Some(caster),
             caster_house: Some(record.initiator_house),
             target,
             target_cell,
@@ -138,7 +113,7 @@ impl Sim {
             }
         };
         let result = self.visit_area_matches_at(
-            (session.caster, pose),
+            (caster, pose),
             event,
             area,
             (
@@ -151,7 +126,12 @@ impl Sim {
             &mut budget,
             |candidate, bound_event, _, remaining| {
                 if first_acquisition
-                    && !self.acquisition_conditions(session, bound_event, remaining)?
+                    && !self.acquisition_conditions(
+                        session.caster,
+                        record.ability,
+                        bound_event,
+                        remaining,
+                    )?
                 {
                     return Ok(());
                 }
@@ -160,17 +140,14 @@ impl Sim {
                 {
                     return Ok(());
                 }
-                for filter in [ability_filter, step.target_filter].into_iter().flatten() {
-                    if !self.target_filter(
-                        self.rules.filters.get(filter.0 as usize),
-                        bound_event,
-                        session.caster,
-                        candidate.entity,
-                        None,
-                        remaining,
-                    )? {
-                        return Ok(());
-                    }
+                if !self.selection_matches_filters(
+                    session.caster,
+                    candidate.entity,
+                    bound_event,
+                    [ability_filter, step.target_filter],
+                    remaining,
+                )? {
+                    return Ok(());
                 }
                 if best.is_none_or(|current| candidate < current) {
                     best = Some(candidate);
@@ -185,29 +162,39 @@ impl Sim {
         let Some(candidate) = best else {
             return AutoSelection::Missing;
         };
-        let Some(position) = self.position_slot(candidate.entity) else {
+        self.selection_from_entity(input, candidate.entity)
+    }
+
+    /// A point sampled from an entity freezes its cell and supporting surface.
+    /// Entity inputs instead follow the live identity, subject to visibility.
+    fn selection_from_entity(&self, input: CastInput, entity: SlotHandle) -> AutoSelection {
+        let Some(pose) = self.spatial_pose_slot(entity) else {
             return AutoSelection::Missing;
         };
-        let cell = position.cell_floor();
-        match input {
+        let cell = pose.position.cell_floor();
+        let public = match input {
             CastInput::Entity => {
-                self.registry
-                    .id(candidate.entity)
-                    .map_or(AutoSelection::Missing, |id| {
-                        AutoSelection::Selected(Selection {
-                            public: AbilityTarget::Entity(id),
-                            entity: Some(candidate.entity),
-                            cell,
-                            prepared: false,
-                        })
-                    })
+                let Some(id) = self.registry.id(entity) else {
+                    return AutoSelection::Missing;
+                };
+                AbilityTarget::Entity(id)
             }
-            CastInput::Cell => AutoSelection::Selected(Selection {
-                public: AbilityTarget::Cell(cell),
-                entity: None,
-                cell,
-                prepared: false,
-            }),
-        }
+            CastInput::Cell if pose.layer == Layer::Ground && pose.surface_id != 0 => {
+                AbilityTarget::Surface(SurfaceTarget {
+                    node: engine_map::SurfaceNode {
+                        cell,
+                        surface: engine_map::SurfaceId(pose.surface_id),
+                    },
+                    position: Position::at_cell_center(cell),
+                })
+            }
+            CastInput::Cell => AbilityTarget::Cell(cell),
+        };
+        AutoSelection::Selected(Selection {
+            public,
+            entity: (input == CastInput::Entity).then_some(entity),
+            cell,
+            prepared: false,
+        })
     }
 }

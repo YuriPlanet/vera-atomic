@@ -41,7 +41,16 @@ pub(crate) struct PointGuidance {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PassRoute {
+    pub target: CellCoord,
+    pub return_edge: CellCoord,
+    pub limit: u8,
+    pub remaining: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct WaypointGuidance {
+    pub pass: Option<PassRoute>,
     pub points: [CellCoord; MAX_WAYPOINTS],
     pub patrol: [u8; MAX_WAYPOINTS],
     pub head: u8,
@@ -56,6 +65,7 @@ pub(crate) struct WaypointGuidance {
 impl WaypointGuidance {
     pub(crate) fn new(pose: SpatialPose) -> Self {
         Self {
+            pass: None,
             points: [CellCoord { x: 0, y: 0 }; MAX_WAYPOINTS],
             patrol: [u8::MAX; MAX_WAYPOINTS],
             head: 0,
@@ -90,7 +100,7 @@ impl From<engine_schema::GroundContactPolicy> for GroundContactPolicy {
 /// Immutable launch context for an effect emitted when a body reaches a target.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LauncherContext {
-    pub source: SlotHandle,
+    pub source: Option<SlotHandle>,
     pub caster_house: HouseId,
     pub origin_z: SimFixed,
     pub mirrored: bool,
@@ -108,6 +118,7 @@ pub(crate) struct VectorBody {
     pub guidance: VectorGuidance,
     pub ground_contact: GroundContactPolicy,
     pub explicit: bool,
+    pub resume_on_landing: bool,
     pub blocked: bool,
     pub halted: bool,
     pub timed_out: bool,
@@ -177,6 +188,7 @@ impl VectorBody {
             guidance,
             ground_contact,
             explicit: false,
+            resume_on_landing: false,
             blocked: false,
             halted: false,
             timed_out: false,

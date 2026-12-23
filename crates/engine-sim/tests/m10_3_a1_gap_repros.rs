@@ -123,9 +123,10 @@ fn d2_sim(blocking_factories: i32) -> (Sim, Symbols, EntityId) {
 }
 
 #[test]
-fn d2_baseline_continuous_income_can_starve_the_last_factory() {
+fn d2_continuous_income_cannot_starve_the_last_factory() {
     // 17 blocked factories each spend 1 mount + 4095 tautologies + 1 failing
-    // condition: 17 * 4097 > AUTO_WORK_PER_FRAME (65_536).
+    // condition: 17 * 4097 > AUTO_WORK_PER_FRAME (65_536). Wakes keep the
+    // inclusive cursor so the remaining suffix reaches the last factory.
     for blocking in [15, 17] {
         let (mut sim, symbols, last) = d2_sim(blocking);
         let money = symbols.counter("Money").unwrap();
@@ -147,19 +148,13 @@ fn d2_baseline_continuous_income_can_starve_the_last_factory() {
             sim.production_queue(last).len(),
             sim.diagnostics()
         );
-        if blocking == 17 {
-            assert_eq!(
-                ordered_at, None,
-                "baseline A1 records the D2 gap: last factory is still idle at frame 300"
-            );
-            assert!(sim.diagnostics().is_empty());
-        } else {
-            assert_eq!(
-                ordered_at,
-                Some(2),
-                "control without budget exhaustion orders on frame 2"
-            );
-        }
+        assert_eq!(
+            ordered_at,
+            Some(2),
+            "continuous wakes still reach the last factory in the current budget, blocking={blocking}"
+        );
+        assert_eq!(sim.production_queue(last).len(), 1);
+        assert!(sim.diagnostics().is_empty());
     }
 }
 
@@ -234,7 +229,7 @@ fn e2_case(free_cells: usize) -> (usize, i64) {
     let caster = entities_of(&sim, &symbols, "Caster")[0];
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: symbols.ability("Cast").unwrap(),
     }])
     .unwrap();
@@ -403,8 +398,8 @@ fn c4_baseline_vehicle_with_two_passengers_registers_one_kill() {
     );
     assert_eq!(
         xp,
-        Some(20),
-        "baseline A1 records the C4 gap: only the vehicle's price is attributed"
+        Some(40),
+        "C4 attributes the vehicle and both real passenger losses once"
     );
     // Keep AbilityTarget referenced so the import surface stays explicit.
     let _ = AbilityTarget::Cell(CellCoord { x: 0, y: 0 });

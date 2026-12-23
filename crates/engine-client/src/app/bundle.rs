@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-const MAGIC: &[u8; 8] = b"VAMAP\0\x02\0";
+const MAGIC: &[u8; 6] = b"VAMAP\0";
 const LIMIT: usize = 64 * 1024 * 1024;
 
 fn invalid(message: &str) -> io::Error {
@@ -148,7 +148,7 @@ pub(crate) fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
         return Err(invalid("map snapshot exceeds size limit"));
     }
     let mut r = Cursor::new(bytes);
-    if &read_array::<8>(&mut r)? != MAGIC {
+    if &read_array::<6>(&mut r)? != MAGIC {
         return Err(invalid("invalid map snapshot magic"));
     }
     let fingerprint = u64::from_le_bytes(read_array(&mut r)?);
@@ -410,10 +410,10 @@ mod tests {
         ));
         write_map(&path, &map).unwrap();
         let bytes = fs::read(&path).unwrap();
-        assert_eq!(&bytes[..8], b"VAMAP\0\x02\0");
-        let mut previous_version = bytes.clone();
-        previous_version[6] = 1;
-        assert!(decode_map(&previous_version).is_err());
+        assert_eq!(&bytes[..6], b"VAMAP\0");
+        let mut bad_magic = bytes.clone();
+        bad_magic[5] = 1;
+        assert!(decode_map(&bad_magic).is_err());
         let decoded = decode_map(&bytes).unwrap();
         assert!(!decoded.retains_outside_playable());
         assert_eq!(decoded.fingerprint(), map.fingerprint());

@@ -102,6 +102,8 @@ pub struct Assistance {
 pub struct EntityDef {
     /// Circular sight radius in cells; zero disables this entity's sight.
     pub vision_radius: u16,
+    /// Strict circular sensor radius in cells; zero disables sensor detection.
+    pub vision_sensors: u16,
     /// Threat contributed to each affected 4x4 region.
     pub threat_strength: u32,
     /// Square radius in map cells (Chebyshev distance).
@@ -122,15 +124,23 @@ pub struct EntityDef {
     pub container_capacity: Option<u16>,
     /// Count members instead of cargo size, independently of the size limit.
     pub count_members: bool,
-    /// Allow passengers to use the host pose with this additional range in cells.
+    /// Allow directly carried passengers to use the host pose and ports.
     pub fire_from_host: Option<FirePorts>,
+    /// Allow nested weapons to fire through this outer carrier position as well.
+    pub nested_fire: bool,
+    /// Explicit external sling capacity, eligibility, proximity and mount offset.
+    pub sling: Option<SlingDef>,
+    /// Optional own weapon muzzle offset (FLH in Q32.32 cells).
+    pub muzzle_flh: Option<(i64, i64, i64)>,
+    /// Up to five open-topped firing-port offsets in host-local FLH space.
+    pub alternate_flh: Vec<(i64, i64, i64)>,
     pub cargo_size: u16,
     pub container_size_limit: Option<u16>,
     pub exit_surfaces: Option<SurfaceMask>,
     /// Offset from attachment host in Q32.32 cells.
     pub attachment_offset: Option<(i64, i64, i64)>,
     pub footprint: Vec<(i32, i32)>,
-    /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
+    /// Optional terrain restriction for stationary footprints.
     pub footprint_surfaces: Option<SurfaceMask>,
     /// Optional surface types required in the ring adjacent to the footprint.
     pub footprint_adjacent: Option<SurfaceMask>,
@@ -206,8 +216,26 @@ impl EntityDef {
         controllers: &[LocomotorDef],
         statuses: &[StatusDef],
         abilities: &[AbilityDef],
+        queues: &[QueueManagerDef],
         areas: &[SearchAreaDef],
     ) -> Option<&'static str> {
+        if self.abilities.iter().any(|id| {
+            abilities
+                .get(id.0 as usize)
+                .is_some_and(|a| a.activation.subject == AbilitySubject::House)
+        }) {
+            return Some("Abilities cannot mount Subject=House on an entity");
+        }
+        if self
+            .abilities
+            .iter()
+            .filter_map(|id| abilities.get(id.0 as usize))
+            .filter(|a| a.controlled_service(queues))
+            .nth(1)
+            .is_some()
+        {
+            return Some("a host can mount only one dispatch or vacancy ability");
+        }
         if let Some(a) = self.assistance {
             let Some(area) = areas.get(a.area.0 as usize) else {
                 return Some("invalid Assist.Area");
@@ -351,7 +379,21 @@ pub struct ServiceDef {
     pub pulse: EventId,
     pub resource: CounterId,
     pub client_tag: TagId,
+    pub dispatch: u64,
+    pub release: u64,
+    pub off_map: bool,
+    pub maintain_full: bool,
+    pub dependent: bool,
+    pub vacancy_delay: Option<u64>,
+    pub queue_vacancies: bool,
+    pub target_filter: Option<FilterId>,
 }
+impl ServiceDef {
+    pub fn controlled(self) -> bool {
+        self.dispatch != 0 || self.vacancy_delay.is_some()
+    }
+}
+
 impl QueueManagerDef {
     pub fn valid_service(&self) -> bool {
         self.service.is_none_or(|s| {
@@ -362,6 +404,12 @@ impl QueueManagerDef {
                     .iter()
                     .all(|v| v.unsigned_abs() < (1 << 31))
                 && s.period > 0
+                && (!s.controlled() || self.scope == crate::Scope::Entity)
+                && (s.dispatch > 0) == (s.release > 0)
+                && (s.dispatch > 0 || (s.target_filter.is_none() && !s.off_map))
+                && (!s.queue_vacancies || s.vacancy_delay.is_some())
+                && s.vacancy_delay
+                    .is_none_or(|delay| delay != 0 && delay < u64::MAX)
         })
     }
 }
@@ -371,4 +419,14 @@ pub struct FirePorts {
     pub blocked_by: Option<crate::StatusId>,
     pub range_bonus: u8,
     pub alternate: bool,
+    pub damage_multiplier: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlingDef {
+    pub capacity: u16,
+    pub size_limit: u16,
+    pub range: u16,
+    pub require_tags: Vec<TagId>,
+    pub offset: (i64, i64, i64),
 }

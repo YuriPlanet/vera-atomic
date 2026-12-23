@@ -5,7 +5,8 @@ param([ValidateSet('standard','full')][string] $Suite = 'standard')
 
 $ErrorActionPreference = 'Stop'
 $baseline = Get-Content "$PSScriptRoot/../baselines/scale-hashes.json" -Raw | ConvertFrom-Json -AsHashtable
-if ($baseline.format -cne (& "$PSScriptRoot/format-header.ps1")) { throw 'Stale scale baseline format' }
+
+if ($baseline.Count -ne 2) { throw "Expected only streams and recordings in scale baselines" }
 
 # Both execution and comparison consume the same explicit list of expected
 # outputs. Never infer the matrix from files that happened to be uploaded.

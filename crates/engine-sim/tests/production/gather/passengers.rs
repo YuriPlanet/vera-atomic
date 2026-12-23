@@ -92,9 +92,9 @@ fn passengers_stay_off_map_and_keep_timers_without_boarding_again() {
         "{:?}",
         sim.diagnostics()
     );
-    let morph = |caster, a: &str| Command::RequestAbility {
+    let morph = |caster: engine_sim::EntityId, a: &str| Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: symbols.ability(a).unwrap(),
     };
     sim.step(&[morph(home, "Pack")]).unwrap();
@@ -146,7 +146,7 @@ fn replacement_needs_explicit_inheritance_and_enough_space() {
         sim.step(&[spawn(6), spawn(7)]).unwrap();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: home,
+            caster: home.into(),
             ability: symbols.ability("Pack").unwrap(),
         }])
         .unwrap();
@@ -197,7 +197,7 @@ Op=Eff_SignalAfter(Target,Leave,1)
     assert_eq!(sim.container_templates(theirs).count(), 1);
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ours,
+        caster: ours.into(),
         ability: symbols.ability("Open").unwrap(),
     }])
     .unwrap();

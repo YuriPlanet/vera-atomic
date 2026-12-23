@@ -147,7 +147,6 @@ impl Movement {
                 .count();
             if overrides != 0 {
                 h.u8(0xff);
-                h.u8(1); // Threat override hash extension, version 1.
                 h.u64(threat_sources_fingerprint);
                 h.u64(overrides as u64);
                 for (index, order) in unit.orders.iter().enumerate() {

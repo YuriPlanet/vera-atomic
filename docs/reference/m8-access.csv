@@ -2,7 +2,7 @@ Kind,ID,Access,Scope,Declaration
 Building,AMRADR,基础可用,美国四机位与雷达，伞兵待 M10,production declared
 Building,ATESLA,基础可用,28 帧蓄能与最多八路协作,production declared
 Building,GAAIRC,基础可用,非美国盟军四机位与雷达,production declared
-Building,GACSPH,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,GACSPH,基础可用,6300 帧充能，两次选点，按确认时的九格成员分别落位,production declared
 Building,GADEPT,前置可用,基地车重造前置，车辆维修待接,production declared
 Building,GAFWLL,基础可用,连接墙体与损毁,production declared
 Building,GAGAP,基础可用,周期重盖探索，持续遮蔽待 M10,production declared
@@ -16,7 +16,7 @@ Building,GASPYSAT,待开放,全图揭幕待 M10，满足基础条件只读预览
 Building,GATECH,前置可用,高级建筑前置，科技线未齐,production declared
 Building,GAWALL,基础可用,阻挡，连接与破坏另验,production declared
 Building,GAWEAP,基础可用,车辆训练与完工后放行，车型未齐,production declared
-Building,GAWEAT,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,GAWEAT,基础可用,250 帧预告，中心与散布落雷，干扰非盟军雷达,production declared
 Building,GAYARD,基础可用,盟军船厂，临岸落位并生产 DEST/LCRF,production declared
 Building,GTGCAN,基础可用,法国专属，最低距离与区域效果,production declared
 Building,NABNKR,基础可用,进驻与乘员开火,production declared
@@ -25,9 +25,9 @@ Building,NADEPT,前置可用,基地车重造前置，车辆维修待接,producti
 Building,NAFLAK,基础可用,基础防空与供电,production declared
 Building,NAHAND,基础可用,步兵训练，兵种未齐,production declared
 Building,NAINDP,待开放,工业折扣待 M10，满足基础条件只读预览,preview only
-Building,NAIRON,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,NAIRON,基础可用,受供电和房间开关约束的九格铁幕，演出与心控交互待验,production declared
 Building,NALASR,基础可用,地面防御,production declared
-Building,NAMISL,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,NAMISL,基础可用,发射井实弹投射与辐射,production declared
 Building,NANRCT,基础可用,发电，战损核爆及地面残留,production declared
 Building,NAPOWR,基础可用,基础供电与受损出力,production declared
 Building,NAPSIS,基础可用,尤里可建，雷达和范围圈，意图探测待 M10,production declared
@@ -42,11 +42,11 @@ Building,NAYARD,基础可用,苏军船厂，临岸落位并生产 HYD/SAPC,produ
 Building,TESLA,基础可用,28 帧蓄能与有电和缺电两档协作,production declared
 Building,YABRCK,基础可用,尤里兵营与步兵出口,production declared
 Building,YAGGUN,基础可用,地空防御，持续加速待 M10,production declared
-Building,YAGNTC,待开放,超武结算待 M10，满足基础条件只读预览,preview only
+Building,YAGNTC,基础可用,4500 帧充能，半径 5 内按弹头结算，致死后延迟生成狂兽人,production declared
 Building,YAGRND,前置可用,重造基地车的前置，回收待 M10,production declared
 Building,YAPOWR,基础可用,供电、维修和变卖，驻军增压待 M10,production declared
-Building,YAPPET,待开放,超武结算待 M10，满足基础条件只读预览,preview only
-Building,YAPSYT,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
+Building,YAPPET,基础可用,先范围伤害再永久接管,production declared
+Building,YAPSYT,基础可用,最多三条关系，失电释放,production declared
 Building,YAREFN,基础可用,五名独立矿工、装卸与迁矿,production declared
 Building,YATECH,前置可用,高级设计前置,production declared
 Building,YAWEAP,基础可用,载具生产与完工放行,production declared
@@ -79,15 +79,15 @@ Infantry,VIRUS,基础可用,常规攻击，毒云可见，持续伤害待 M10,pr
 Infantry,YADOG,基础可用,尤里持有盟军兵营，侦测伪装待 M10,production declared
 Infantry,YDOG,基础可用,尤里持有苏军兵营，侦测伪装待 M10,production declared
 Infantry,YENGINEER,基础可用,按国家训练，可维修与占领,production declared
-Infantry,YURI,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
-Infantry,YURIPR,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
+Infantry,YURI,基础可用,单控与三格震波,production declared
+Infantry,YURIPR,基础可用,单控含合法建筑，五格震波,production declared
 Vehicle,AEGIS,基础可用,防空导弹巡洋舰，需盟军船厂与雷达设施,production declared
 Vehicle,AMCV,基础可用,展开、收起，重造要求维修厂,production declared
 Vehicle,APOC,基础可用,地空攻击，自愈待后续,production declared
 Vehicle,BFRT,基础可用,运输、基础攻击与乘员开火,production declared
-Vehicle,BSUB,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,BSUB,基础可用,海豚/雷鸣潜射鱼雷与对陆巡航导弹（雷达前置）,production declared
 Vehicle,CAOS,待开放,混乱状态待 M10，满足基础条件只读预览,preview only
-Vehicle,CARRIER,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,CARRIER,基础可用,盟军船厂生产，三机服务槽起降、维护与战损替补,production declared
 Vehicle,CMIN,基础可用,混仓、交矿，泊位姿态待 M9,production declared
 Vehicle,DEST,基础可用,盟军驱逐舰，需盟军船厂,production declared
 Vehicle,DISK,基础可用,空中移动和攻击，吸能待 M10,production declared
@@ -103,18 +103,18 @@ Vehicle,HYD,基础可用,海蝎，需苏军船厂和雷达,production declared
 Vehicle,LCRF,基础可用,盟军两栖运兵船，需盟军船厂,production declared
 Vehicle,LTNK,基础可用,基础装甲载具,production declared
 Vehicle,MGTK,基础可用,常规攻击，伪装待 M10,production declared
-Vehicle,MIND,待开放,心灵控制待 M10，满足基础条件只读预览,preview only
+Vehicle,MIND,基础可用,超过三个目标后按档过载,production declared
 Vehicle,MTNK,基础可用,主炮攻击与独立炮塔转向,production declared
 Vehicle,PCV,基础可用,展开与收车，需重工和回收站重造,production declared
 Vehicle,ROBO,基础可用,可跨岸，失电陆上停机水面损失,production declared
 Vehicle,SAPC,基础可用,苏联两栖运兵船，需苏军船厂,production declared
-Vehicle,SCHP,基础可用,空中移动与攻击，部署待 M10,production declared
+Vehicle,SCHP,基础可用,空中移动、部署 160mm 重炮与收起,production declared
 Vehicle,SHAD,基础可用,空运与基础攻击，空投待后续,production declared
 Vehicle,SMCV,基础可用,展开、收起，重造要求维修厂,production declared
 Vehicle,SMIN,基础可用,携员迁移及矿场部署,production declared
 Vehicle,SQD,待开放,高级海军待 M9，满足基础条件只读预览,preview only
 Vehicle,SREF,基础可用,光束直击，折射待 M10,production declared
-Vehicle,SUB,待开放,高级海军待 M9，满足基础条件只读预览,preview only
+Vehicle,SUB,基础可用,潜航鱼雷与声呐探测,production declared
 Vehicle,TELE,待开放,磁力抬升待 M10，满足基础条件只读预览,preview only
 Vehicle,TNKD,基础可用,德国专属，反装甲载具,production declared
 Vehicle,TTNK,基础可用,苏俄专属，常规电弧攻击,production declared
@@ -124,3 +124,4 @@ Vehicle,YTNK,基础可用,地空攻击，持续加速待 M10,production declared
 Vehicle,ZEP,基础可用,空中移动与对地，紧急加速待 M10,production declared
 Aircraft,BEAG,基础可用,国家互斥、出击、补给,production declared
 Aircraft,ORCA,基础可用,国家互斥、出击、补给,production declared
+Vehicle,HIND,基础可用,苏军四国悬停机炮与双载,production declared

@@ -3,6 +3,8 @@
 
 use super::*;
 
+type RelocationEntry = (SlotHandle, engine_map::SurfaceNode, Option<CellLease>);
+
 /// Outcome of an automatic route-cycle return teleport. A zero or negative
 /// MoveSpeed waits in place without dropping the depot lease or target cell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,8 +37,7 @@ impl Sim {
         if !terrain_allows(self.rules.locomotors.get(controller.0 as usize), terrain) {
             return ReturnTransfer::Failed;
         }
-        let Some(plan) = self.plan_relocation_on_surface(&[(entity, 0, 0)], cell, &[], surface)
-        else {
+        let Some(plan) = self.plan_relocation(&[(entity, 0, 0)], node, &[]) else {
             return ReturnTransfer::Failed;
         };
         let origin = self.stored_spatial_pose(entity.slot as usize);
@@ -53,9 +54,14 @@ impl Sim {
         };
         let cell = lease.cell;
         let old = self.position_slot(entity).map(Position::cell_floor);
-        let Some(mut plan) =
-            self.plan_relocation_on_surface(&[(entity, 0, 0)], cell, &[], lease.surface)
-        else {
+        let Some(mut plan) = self.plan_relocation(
+            &[(entity, 0, 0)],
+            engine_map::SurfaceNode {
+                cell,
+                surface: lease.surface,
+            },
+            &[],
+        ) else {
             return false;
         };
         if !self.nonexclusive_entity(entity) {
@@ -97,22 +103,49 @@ impl Sim {
 
     /// A plan retains captured generations and treats the group's anchors and
     /// reservations as vacated, but blocks every unrelated occupant.
-    pub(crate) fn plan_relocation_with_birth(
+    pub(crate) fn plan_relocation(
         &self,
         captured: &[(SlotHandle, i32, i32)],
-        center: CellCoord,
+        center: engine_map::SurfaceNode,
         birth: &[(CellLease, GroundAccess)],
-    ) -> Option<Vec<(SlotHandle, CellCoord, Option<CellLease>)>> {
-        self.plan_relocation_on_surface(captured, center, birth, engine_map::SurfaceId(0))
+    ) -> Option<Vec<RelocationEntry>> {
+        self.relocation_pass(captured, center, birth, false)
     }
 
-    fn plan_relocation_on_surface(
+    /// Reject failed claims, then re-plan without vacating their source cells.
+    /// Each retry removes at least one candidate. Counts against the same work
+    /// budget as the originating area effect, including overlapping translations.
+    pub(crate) fn plan_available_relocation(
         &self,
         captured: &[(SlotHandle, i32, i32)],
-        center: CellCoord,
+        center: engine_map::SurfaceNode,
         birth: &[(CellLease, GroundAccess)],
-        surface: engine_map::SurfaceId,
-    ) -> Option<Vec<(SlotHandle, CellCoord, Option<CellLease>)>> {
+        budget: &mut usize,
+    ) -> Result<Option<Vec<RelocationEntry>>, ()> {
+        let mut eligible = captured.to_vec();
+        while !eligible.is_empty() {
+            *budget = budget.checked_sub(eligible.len() + birth.len()).ok_or(())?;
+            let Some(plan) = self.relocation_pass(&eligible, center, birth, true) else {
+                return Ok(None);
+            };
+            if plan.len() == eligible.len() {
+                return Ok(Some(plan));
+            }
+            let mut accepted = plan.iter().map(|item| item.0).peekable();
+            eligible.retain(|item| accepted.next_if_eq(&item.0).is_some());
+        }
+        Ok(None)
+    }
+
+    fn relocation_pass(
+        &self,
+        captured: &[(SlotHandle, i32, i32)],
+        center: engine_map::SurfaceNode,
+        birth: &[(CellLease, GroundAccess)],
+        partial: bool,
+    ) -> Option<Vec<RelocationEntry>> {
+        let surface = center.surface;
+        let center = center.cell;
         let map = self.map.as_ref()?;
         let mut members: Vec<_> = captured.iter().map(|&(entity, _, _)| entity).collect();
         members.sort_unstable();
@@ -128,54 +161,63 @@ impl Sim {
         }
         let mut plan = Vec::with_capacity(captured.len());
         for &(entity, dx, dy) in captured {
-            if !self.can_relocate_topology(entity) {
+            let mut candidate = || {
+                if !(self.can_relocate_topology(entity)
+                    || partial
+                        && self.can_move_topology(entity)
+                        && self.attachment_children(entity).is_empty())
+                {
+                    return None;
+                }
+                let pose = self.spatial_pose_slot(entity)?;
+                if pose.layer != Layer::Ground {
+                    return None;
+                }
+                let locomotor = match self.effective_ground_locomotor(entity) {
+                    Ok(Some(id)) => Some(self.rules.locomotors.get(id.0 as usize)?),
+                    Ok(None) => None,
+                    Err(()) => return None,
+                };
+                let cell = CellCoord {
+                    x: center.x.checked_add(dx)?,
+                    y: center.y.checked_add(dy)?,
+                };
+                let nonexclusive = self.nonexclusive_entity(entity);
+                let node = engine_map::SurfaceNode { surface, cell };
+                if !self.surface_enabled(node)
+                    || (map.has_outside_playable_cells() && !self.path_cell_playable(entity, node))
+                    || locomotor.is_some_and(|l| {
+                        l.nav_clearance > 1 && map.clearance(node) < l.nav_clearance
+                    })
+                    || map.surface_cell(node).is_none_or(|terrain| {
+                        if nonexclusive && locomotor.is_none() {
+                            terrain.blocked
+                        } else {
+                            !super::terrain_allows(locomotor, terrain)
+                        }
+                    })
+                {
+                    return None;
+                }
+                let lease = if nonexclusive {
+                    None
+                } else {
+                    Some(leases.claim_node(node, self.ground_access(entity), None)?)
+                };
+                Some((entity, node, lease))
+            };
+            if let Some(item) = candidate() {
+                plan.push(item);
+            } else if !partial {
                 return None;
             }
-            let pose = self.spatial_pose_slot(entity)?;
-            if pose.layer != Layer::Ground || pose.surface_id != surface.0 {
-                return None;
-            }
-            let locomotor = match self.effective_ground_locomotor(entity) {
-                Ok(Some(id)) => Some(self.rules.locomotors.get(id.0 as usize)?),
-                Ok(None) => None,
-                Err(()) => return None,
-            };
-            let cell = CellCoord {
-                x: center.x.checked_add(dx)?,
-                y: center.y.checked_add(dy)?,
-            };
-            let nonexclusive = self.nonexclusive_entity(entity);
-            let node = engine_map::SurfaceNode { surface, cell };
-            if !self.surface_enabled(node)
-                || (map.has_outside_playable_cells() && !self.path_cell_playable(entity, node))
-                || locomotor
-                    .is_some_and(|l| l.nav_clearance > 1 && map.clearance(node) < l.nav_clearance)
-                || map.surface_cell(node).is_none_or(|terrain| {
-                    if nonexclusive && locomotor.is_none() {
-                        terrain.blocked
-                    } else {
-                        !super::terrain_allows(locomotor, terrain)
-                    }
-                })
-            {
-                return None;
-            }
-            let lease = if nonexclusive {
-                None
-            } else {
-                Some(leases.claim_node(node, self.ground_access(entity), None)?)
-            };
-            plan.push((entity, cell, lease));
         }
         Some(plan)
     }
 
     /// The validated batch releases all old anchors and reservations before
     /// claiming any destination, allowing swaps without transient conflicts.
-    pub(crate) fn commit_relocation(
-        &mut self,
-        plan: &[(SlotHandle, CellCoord, Option<CellLease>)],
-    ) {
+    pub(crate) fn commit_relocation(&mut self, plan: &[RelocationEntry]) {
         let facings: Vec<_> = plan
             .iter()
             .map(|&(entity, _, _)| self.movement.facing(entity))
@@ -183,27 +225,16 @@ impl Sim {
         for &(entity, _, _) in plan {
             self.movement.despawn(entity);
         }
-        for (&(entity, cell, lease), facing) in plan.iter().zip(facings) {
+        for (&(entity, node, lease), facing) in plan.iter().zip(facings) {
+            let cell = node.cell;
             let position = lease
                 .and_then(|lease| slot_center(lease, self.ground_access(entity).slots))
                 .unwrap_or(Position {
                     x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
                     y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
                 });
-            let mut pose = self
-                .spatial_pose_slot(entity)
-                .expect("validated relocation member");
-            pose.position = position;
-            pose.z = self
-                .map
-                .as_ref()
-                .and_then(|map| {
-                    map.surface_cell(engine_map::SurfaceNode {
-                        surface: engine_map::SurfaceId(pose.surface_id),
-                        cell,
-                    })
-                })
-                .map(|terrain| crate::world::entity_view::terrain_height(terrain, position))
+            let pose = self
+                .surface_target_pose(crate::SurfaceTarget { node, position })
                 .expect("validated relocation terrain");
             self.commit_spatial_pose(entity, pose);
             if let Some(lease) = lease {

@@ -20,7 +20,6 @@ mod request;
 mod validation;
 mod view;
 
-use admission::ProductionAdmission;
 pub(crate) use birth::AbilityBirthPlan;
 pub(crate) use registry::LaneHandle;
 pub(crate) use validation::{
@@ -220,20 +219,22 @@ impl Sim {
                 .remove_by(operation, |op| production_ready_key(store, op));
         }
         if let Some(operation) = lane.charge {
-            self.production
-                .charge_schedule
-                .remove_by(operation, |op| production_charge_key(store, op));
+            self.production.charge_schedule.remove_by(operation, |op| {
+                production_charge_key(store, &self.rules, op)
+            });
         }
     }
 
     fn schedule_production_lane(&mut self, lane: &Lane) {
         let store = &self.operation_store;
         if let Some(operation) = lane.charge {
-            let due = operation.charge_due(store).expect("scheduled charge");
+            let due = operation
+                .charge_due(store, &self.rules)
+                .expect("scheduled charge");
             self.production
                 .charge_schedule
                 .set_due_by(operation, due, self.frame, |op| {
-                    production_charge_key(store, op)
+                    production_charge_key(store, &self.rules, op)
                 });
         }
         if let Some(operation) = lane.ready {
@@ -289,8 +290,8 @@ impl Sim {
     ) {
         let mut refunds: Vec<_> = orders
             .into_iter()
-            .filter_map(|order| {
-                self.operation_refund_credit(*self.operation_store.record(order), retiring)
+            .flat_map(|order| {
+                self.operation_refund_credits(*self.operation_store.record(order), retiring)
             })
             .collect();
         self.credit_operation_refunds(&mut refunds);
@@ -349,7 +350,7 @@ impl Sim {
                 }
                 continue;
             };
-            let rate = if record.held || record.waiting_for_funds {
+            let rate = if record.held || record.waiting_on.is_some() {
                 0
             } else {
                 self.ability_charge_rate(factory, record.ability)
@@ -375,7 +376,7 @@ impl Sim {
             {
                 ready = Some(((due, id), order, factory));
             }
-            if let Some(due) = order.charge_due(&self.operation_store)
+            if let Some(due) = order.charge_due(&self.operation_store, &self.rules)
                 && charge.is_none_or(|(key, _)| (due, id) < key)
             {
                 charge = Some(((due, id), order));
@@ -405,9 +406,13 @@ fn production_ready_key(
     )
 }
 
-fn production_charge_key(store: &OperationStore, operation: OperationHandle) -> (u64, LaneHandle) {
+fn production_charge_key(
+    store: &OperationStore,
+    rules: &engine_schema::Rules,
+    operation: OperationHandle,
+) -> (u64, LaneHandle) {
     (
-        operation.charge_due(store).unwrap_or(u64::MAX),
+        operation.charge_due(store, rules).unwrap_or(u64::MAX),
         operation.queue(store).lane,
     )
 }

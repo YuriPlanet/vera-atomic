@@ -440,9 +440,14 @@ impl Harness {
         if let Some(body) = body
             && let Some(launcher) = body.launcher
         {
-            let source = sim.registry.id(launcher.source).map_or_else(
-                || format!("{}:{}", launcher.source.slot, launcher.source.generation),
-                |id| id_text(sim, id),
+            let source = launcher.source.map_or_else(
+                || format!("house:{}", launcher.caster_house.0),
+                |source| {
+                    sim.registry.id(source).map_or_else(
+                        || format!("{}:{}", source.slot, source.generation),
+                        |id| id_text(sim, id),
+                    )
+                },
             );
             let _ = write!(line, " lsrc={source}");
         }
@@ -498,6 +503,8 @@ pub(super) fn command_text(command: &Command, names: &Names) -> String {
             names.ability(*ability)
         ),
         Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house,
             caster,
             cast,
@@ -600,6 +607,13 @@ pub(super) fn event_text(sim: &Sim, names: &Names, event: &PresentationEvent) ->
             ..
         } => format!(
             "seq=ev f={frame} ev=DamageApplied entity={} tpl={} prev={previous} cur={current} max={maximum} env={environmental}",
+            id_text(sim, *entity),
+            names.template(*template)
+        ),
+        PresentationEvent::Emitted {
+            entity, template, ..
+        } => format!(
+            "seq=ev f={frame} ev=Emitted entity={} tpl={}",
             id_text(sim, *entity),
             names.template(*template)
         ),

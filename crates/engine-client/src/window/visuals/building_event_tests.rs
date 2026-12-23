@@ -353,7 +353,7 @@ pub(super) fn placed_building(
         .unwrap();
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: blueprint,
+        caster: blueprint.into(),
         ability,
     }])
     .unwrap();
@@ -364,8 +364,10 @@ pub(super) fn placed_building(
         .expect("placement target")
         .id;
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: blueprint,
+        caster: engine_sim::AbilityCaster::Entity(blueprint),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 10, y: 5 }),
     }])
@@ -516,7 +518,7 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
             .unwrap();
         host.step(&[Command::RequestAbility {
             house,
-            caster: factory,
+            caster: factory.into(),
             ability: host.symbols().ability(train).unwrap(),
         }])
         .unwrap();

@@ -8,10 +8,19 @@ use crate::ini::{Fields, IniError, diagnostic, number};
 pub struct Illumination {
     pub extra_light: i32,
     pub airborne_steps: bool,
+    /// Preserve palette hues while retaining the cell brightness.
+    pub intensity_only: bool,
     /// Visibility is in leptons, 256 per cell. Zero disables the source.
     pub visibility: f32,
     pub intensity: f32,
     pub tint: [f32; 3],
+}
+
+#[cfg(feature = "window")]
+impl Illumination {
+    pub(crate) fn modifies_sample(&self) -> bool {
+        self.extra_light != 0 || self.airborne_steps || self.intensity_only
+    }
 }
 
 pub(super) fn compile(
@@ -67,6 +76,7 @@ pub(super) fn compile(
     Ok(Illumination {
         extra_light,
         airborne_steps,
+        intensity_only: super::effects::flag(fields, source, section, "IntensityOnly")?,
         visibility,
         intensity,
         tint,

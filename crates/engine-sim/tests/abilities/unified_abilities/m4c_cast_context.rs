@@ -92,21 +92,25 @@ Effects=Eff_AddCounter(OwnerHouse,Result,1)
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability,
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Entity(ids[1]),
     }])
     .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 1,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: engine_sim::AbilityCaster::Entity(ids[0]),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 2, y: 0 }),
     }])
@@ -145,7 +149,7 @@ Effects=Eff_SetTag(Self,Allowed,true)
 }
 
 #[test]
-fn nonfinal_destroy_of_caster_or_captured_member_refunds_queue_once() {
+fn nonfinal_destroy_of_caster_or_captured_member_locks_payment_once() {
     for scope in ["Entity", "House"] {
         for effect in ["Eff_DestroyEntity(Self)", "Eff_DestroyEntity(TargetGroup)"] {
             let ini = format!(
@@ -223,7 +227,7 @@ Effects=Eff_AddCounter(OwnerHouse,Result,1)
             let ids: Vec<_> = sim.entities().collect();
             sim.step(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster: ids[0],
+                caster: ids[0].into(),
                 ability,
             }])
             .unwrap();
@@ -241,27 +245,32 @@ Effects=Eff_AddCounter(OwnerHouse,Result,1)
                 .expect("queued session ready")
                 .id;
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(0),
-                caster: ids[0],
+                caster: engine_sim::AbilityCaster::Entity(ids[0]),
                 cast,
                 target: AbilityTarget::Cell(CellCoord { x: 2, y: 0 }),
             }])
             .unwrap();
+            let destroyed = usize::from(effect.contains("TargetGroup"));
+            assert!(
+                !sim.entities().any(|id| id == ids[destroyed]),
+                "{scope} {effect}"
+            );
+            assert!(sim.entities().any(|id| id == ids[1 - destroyed]));
             assert!(
                 sim.cast_sessions(ids[0]).into_iter().next().is_none(),
                 "{scope} {effect}"
             );
             assert_eq!(
                 sim.counter(ScopeTarget::House(HouseId(0)), money),
-                Some(100),
+                Some(70),
                 "{scope} {effect}"
             );
             assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), result), Some(0));
             sim.step(&[]).unwrap();
-            assert_eq!(
-                sim.counter(ScopeTarget::House(HouseId(0)), money),
-                Some(100)
-            );
+            assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(70));
         }
     }
 }

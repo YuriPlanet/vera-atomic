@@ -59,7 +59,7 @@ fn rejects_dropped_frames_and_replaced_simulations_without_advancing() {
     let before = wrong_setup.state_hash();
     assert!(
         recorder
-            .step_with_ability_receipt(&mut wrong_setup, &[])
+            .step_with_ability_receipts(&mut wrong_setup, &[])
             .is_err()
     );
     assert_eq!(wrong_setup.state_hash(), before);
@@ -124,16 +124,16 @@ fn recorded_receipt_matches_plain_step_and_replay() {
     let caster = captured.entities().next().unwrap();
     let commands = [Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: compiled.symbols.ability("Pulse").unwrap(),
     }];
     let mut recorder = Recorder::new(&compiled.rules, Arc::clone(&map), houses, setup).unwrap();
     let recorded = recorder
-        .step_with_ability_receipt(&mut captured, &commands)
+        .step_with_ability_receipts(&mut captured, &commands)
         .unwrap();
-    let direct = plain.step_with_ability_receipt(&commands).unwrap().1;
+    let direct = plain.step_with_ability_receipts(&commands).unwrap().1;
     assert_eq!(recorded, direct);
-    assert!(recorded.is_some());
+    assert!(recorded.single(0).is_some());
     assert_eq!(captured.state_hash(), plain.state_hash());
     let replay = recorder.finish().unwrap();
     assert_eq!(

@@ -134,7 +134,7 @@ pub(super) fn apply(
         if s.frame.darken() {
             // Lose the projected shadow before its receiver switches to the cliff.
             s.opacity *= sunlight;
-        } else if !s.frame.unlit {
+        } else if s.band == crate::sprite::DisplayBand::Ground && !s.frame.unlit {
             for v in &mut s.tint {
                 *v *= f;
             }

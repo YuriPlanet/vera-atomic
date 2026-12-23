@@ -85,7 +85,7 @@ pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
     let production = match command {
         Command::SetRallyPoint { .. } => true,
         Command::SetOperationHold { operation, .. } => {
-            !matches!(operation, OperationId::EntityCast { .. })
+            !matches!(operation, OperationId::Cast { .. })
         }
         Command::RequestAbility { ability, .. } => host
             .rules()
@@ -93,7 +93,7 @@ pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
             .get(ability.0 as usize)
             .is_some_and(|ability| ability.queue_manager.is_some()),
         Command::CancelOperation { operation, .. } => {
-            !matches!(operation, OperationId::EntityCast { .. })
+            !matches!(operation, OperationId::Cast { .. })
         }
         Command::SelectAbilityTarget { .. } => return false,
         _ => return false,

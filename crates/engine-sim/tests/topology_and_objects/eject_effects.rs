@@ -101,7 +101,7 @@ fn produce_with_locomotor(
     }
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();
@@ -265,7 +265,7 @@ fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
     let factory = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();

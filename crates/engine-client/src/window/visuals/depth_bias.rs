@@ -45,11 +45,17 @@ fn classify(height: f32, [air, top]: [u16; 2]) -> DisplayBand {
 
 pub(super) fn band(
     entity: &Entity,
-    def: &VisualDef,
+    def: Option<&VisualDef>,
     terrain: Option<&TerrainIndex>,
 ) -> DisplayBand {
+    if let Some(layer) = def.and_then(|d| d.display_layer) {
+        return layer;
+    }
+    if entity.layer == Layer::Subterranean {
+        return DisplayBand::Underground;
+    }
     if entity.layer == Layer::Air
-        && let Some(thresholds) = def.air_bands
+        && let Some(thresholds) = def.and_then(|d| d.air_bands)
     {
         let [x, y, z] = super::world(engine_render_proto::fx::Point {
             x: entity.x,
@@ -69,7 +75,10 @@ pub(super) fn for_entity(
     host: Option<&SessionHost>,
     terrain: Option<&TerrainIndex>,
 ) -> f32 {
-    if entity.layer != Layer::Ground || def.writes_depth {
+    if entity.layer != Layer::Ground
+        || def.writes_depth
+        || def.display_layer.is_some_and(|b| b != DisplayBand::Ground)
+    {
         return 0.0;
     }
     let x = entity.x.div_euclid(1_i64 << 32) as i32;
@@ -148,7 +157,7 @@ impl super::SceneVisuals {
                             (
                                 for_entity(shown, def, Some(host), Some(terrain))
                                     + self.building.exit_depth(shown.handle, current.frame),
-                                band(shown, def, Some(terrain)),
+                                band(shown, Some(def), Some(terrain)),
                                 shown.layer == Layer::Ground,
                             ),
                         )
@@ -160,6 +169,7 @@ impl super::SceneVisuals {
         }
         for sprite in &mut sprites.instances {
             if !sprite.frame.darken()
+                && !sprite.frame.independent_depth
                 && let Some((offset, band, _)) = changed.get(&sprite.entity)
             {
                 sprite.depth_offset = *offset;

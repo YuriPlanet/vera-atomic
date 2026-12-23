@@ -24,6 +24,10 @@ pub(crate) struct EntityStore {
     pub(crate) vector_bodies: DenseSparseSet<super::vector_body::VectorBody>,
     // Derived reverse edges only. Queue, pad and phase belong to VectorBody.
     pub(crate) service_clients: DenseSparseSet<Vec<SlotHandle>>,
+    // Per-host replayable manager timers and slot rebuild deadlines.
+    pub(crate) service_hosts: DenseSparseSet<super::air_flight::ServiceHostState>,
+    // Transient lease-release notifications drained by the simulation.
+    pub(crate) service_releases: Vec<(SlotHandle, u16)>,
     pub(crate) vector_events: DenseSparseSet<super::vector_body::notifications::PendingEvents>,
     pub(crate) network: super::weapons::Network,
     pub(crate) rides: DenseSparseSet<super::movement::RideState>,
@@ -35,6 +39,8 @@ pub(crate) struct EntityStore {
     // Derived reverse index. The authoritative relationship is on each child.
     pub(crate) container_children: DenseSparseSet<super::topology::TopologyChildren>,
     pub(crate) attachment_children: DenseSparseSet<super::topology::TopologyChildren>,
+    pub(crate) ownership: DenseSparseSet<crate::world::owner::Ownership>,
+    pub(crate) dependents: DenseSparseSet<Vec<SlotHandle>>,
     pub(crate) recorded_owner: DenseSparseSet<HouseId>,
     pub(crate) modifiers: super::modifiers::Modifiers,
     pub(crate) data_links: super::data_link::DataLinks,
@@ -60,6 +66,8 @@ impl EntityStore {
             health: DenseSparseSet::default(),
             vector_bodies: DenseSparseSet::default(),
             service_clients: DenseSparseSet::default(),
+            service_hosts: DenseSparseSet::default(),
+            service_releases: Vec::new(),
             vector_events: DenseSparseSet::default(),
             network: Default::default(),
             rides: DenseSparseSet::default(),
@@ -70,6 +78,8 @@ impl EntityStore {
             topology: DenseSparseSet::default(),
             container_children: DenseSparseSet::default(),
             attachment_children: DenseSparseSet::default(),
+            ownership: DenseSparseSet::default(),
+            dependents: DenseSparseSet::default(),
             recorded_owner: DenseSparseSet::default(),
             modifiers: super::modifiers::Modifiers::default(),
             data_links: super::data_link::DataLinks::default(),
@@ -146,6 +156,7 @@ impl EntityStore {
         self.live[i] = false;
         self.health.remove(entity.slot);
         self.retire_vector_body(entity);
+        self.service_hosts.remove(entity.slot);
         self.vector_events.remove(entity.slot);
         self.network.retire(entity);
         self.aim_axes.remove(entity.slot);

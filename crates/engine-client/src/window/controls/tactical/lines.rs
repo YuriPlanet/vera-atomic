@@ -27,6 +27,45 @@ impl Feedback {
     ) {
         let frame = hud.frame;
         let style = hud.style;
+        if style.link_ticks > 0 && orders.sim.has_owner_links() {
+            let mut positions = HashMap::new();
+            let mut pairs = Vec::new();
+            for e in frame
+                .entities
+                .iter()
+                .filter(|e| disclosed(frame, e) && !hud.hidden.contains(&e.handle))
+            {
+                let Some(id) = EntityId::from_wire(e.handle.0) else {
+                    continue;
+                };
+                let end = project_entity(e);
+                positions.insert(id, end);
+                if let Some(engine_sim::OwnerBinding::Temporary { source, since }) =
+                    orders.sim.owner_binding(id)
+                    && (frame.frame.saturating_sub(since) < style.link_ticks
+                        || orders.selection.contains(&e.handle)
+                        || orders.selection.contains(&Handle(source.to_wire())))
+                {
+                    pairs.push((source, end));
+                }
+            }
+            let mut vertices = Vec::new();
+            for (source, end) in pairs {
+                if vertices.len() + 6 > MAX_WORLD_EFFECT_VERTICES {
+                    break;
+                }
+                if let Some(&start) = positions.get(&source) {
+                    line(
+                        &mut vertices,
+                        start,
+                        end,
+                        f32::from(style.width) / camera.zoom,
+                        rgba(style.link_color),
+                    );
+                }
+            }
+            geometry.append_overlay(&vertices);
+        }
         if orders.selection.is_empty()
             || self
                 .confirmed

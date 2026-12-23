@@ -64,6 +64,26 @@ impl Sim {
         result
     }
 
+    pub(crate) fn approach_destination_air(
+        &self,
+        actor: SlotHandle,
+        footprint: &[CellCoord],
+        candidates: Vec<(u64, i32, i32)>,
+    ) -> Option<CellCoord> {
+        let map = self.map.as_ref()?;
+        for (_, x, y) in candidates {
+            let cell = CellCoord { x, y };
+            if footprint.contains(&cell)
+                || self.preflight_air_movement(actor, cell).is_none()
+                || !self.movement.cell_available(Some(map), cell)
+            {
+                continue;
+            }
+            return Some(cell);
+        }
+        None
+    }
+
     /// Resolve once against existing occupancy and cells claimed by this bucket.
     pub(crate) fn preflight_single_movement(
         &self,

@@ -115,15 +115,12 @@ impl super::super::App {
     pub(crate) fn context_cursor(&self, camera: &Camera, picked: Option<EntityId>) -> CursorKind {
         use crate::sidebar::TacticalAbility;
         // World and radar callers have already admitted the pointer through their viewport.
-        let target = self.canvas_cast.current(&self.session.host);
-        let target_valid = target.is_some_and(|target| {
-            target.is_current(&self.session.host)
-                && match target.input {
-                    engine_schema::CastInput::Entity => picked.is_some(),
-                    engine_schema::CastInput::Cell => {
-                        self.terrain_index.pick_cell(camera, self.cursor).is_some()
-                    }
-                }
+        let target = self.canvas_cast.prompt(&self.session.host);
+        let target_valid = target.is_some_and(|target| match target.input {
+            engine_schema::CastInput::Entity => picked.is_some(),
+            engine_schema::CastInput::Cell => {
+                self.terrain_index.pick_cell(camera, self.cursor).is_some()
+            }
         });
         if let Some(sidebar) = &self.sidebar
             && sidebar.preview.is_some()

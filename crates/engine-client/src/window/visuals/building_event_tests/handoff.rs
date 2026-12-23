@@ -24,14 +24,16 @@ fn place_lab(host: &mut crate::session::SessionHost, name: &str) {
         .unwrap();
     host.step(&[Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: host.symbols().ability("PlaceBuilding").unwrap(),
     }])
     .unwrap();
     let cast = host.sim().cast_sessions(caster)[0].id;
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house,
-        caster,
+        caster: engine_sim::AbilityCaster::Entity(caster),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 5, y: 10 }),
     }])
@@ -64,7 +66,7 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
         let ability = host.symbols().ability(train).unwrap();
         let def = &host.rules().abilities[ability.0 as usize];
         let product = def.produce_entity.unwrap();
-        let cost = def.payment.unwrap().cost;
+        let cost = def.payment.first().unwrap().cost;
         let balance = |host: &crate::session::SessionHost| {
             host.sim()
                 .counter(ScopeTarget::House(house), cost.counter)
@@ -73,7 +75,7 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
         let paid = balance(&host) - cost.amount;
         host.step(&[Command::RequestAbility {
             house,
-            caster: factory,
+            caster: factory.into(),
             ability,
         }])
         .unwrap();

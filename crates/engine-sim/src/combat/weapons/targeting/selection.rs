@@ -273,7 +273,7 @@ impl Sim {
             if !allowed {
                 continue;
             }
-            if ability.cost().is_some() || !ability.start_conditions.is_empty() {
+            if !ability.costs().is_empty() || !ability.start_conditions.is_empty() {
                 let event = target.event(shooter, Some(owner));
                 if !self.weapon_can_pay(shooter, ability_id, budget)?
                     || !self.weapon_start_allowed(ability_id, event, budget)?
@@ -283,10 +283,14 @@ impl Sim {
             }
             let firepower =
                 self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
+            let firepower = self.weapon_firepower(shooter, firepower);
             let cooldown = scaled_cooldown(ability.cooldown.frames() as u64, rate)
                 .expect("ready ability has positive attack speed");
+            let (origin, port) = self.weapon_origin_and_port(shooter);
             let intent = FireIntent {
                 source: shooter,
+                origin,
+                port,
                 target,
                 source_owner: owner,
                 target_owner: match target {
@@ -303,7 +307,7 @@ impl Sim {
             };
             if matches!(target, ForceTarget::Cell(_) | ForceTarget::Surface(_))
                 || retry_gated
-                || ability.cost().is_some()
+                || !ability.costs().is_empty()
                 || !ability.start_conditions.is_empty()
             {
                 ground_shots.push(intent);

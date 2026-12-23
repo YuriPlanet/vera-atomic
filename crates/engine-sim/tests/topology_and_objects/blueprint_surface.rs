@@ -68,15 +68,17 @@ fn preview_local_and_targeted_placement_share_surface_policy() {
                 );
                 sim.step(&[Command::RequestAbility {
                     house,
-                    caster,
+                    caster: caster.into(),
                     ability: compiled.symbols.ability("Place").unwrap(),
                 }])
                 .unwrap();
                 if targeted {
                     let cast = sim.cast_sessions(caster)[0].id;
                     sim.step(&[Command::SelectAbilityTarget {
+                        stage: 0,
+                        attempt: 0,
                         house,
-                        caster,
+                        caster: caster.into(),
                         cast,
                         target: AbilityTarget::Cell(anchor),
                     }])

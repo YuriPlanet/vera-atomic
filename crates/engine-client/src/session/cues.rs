@@ -164,6 +164,15 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
                 maximum,
             },
         },
+        PresentationEvent::Emitted {
+            entity,
+            template,
+            pose: place,
+        } => CueKind::Emitted {
+            entity: handle(entity),
+            template: template.0,
+            pose: pose(place),
+        },
         PresentationEvent::UnitProduced {
             entity,
             template,

@@ -57,12 +57,12 @@ impl LocalAction {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Capture {
     pub node: NodeId,
     pub slot: Option<u16>,
     pub button: winit::event::MouseButton,
-    pub caster: Option<EntityId>,
+    pub caster: Option<ButtonIntent>,
     pub hit: Option<crate::sidebar::SidebarHit>,
     pub panel: Option<crate::sidebar::UiPanelId>,
     pub start: [f32; 2],
@@ -78,7 +78,11 @@ pub(crate) struct CanvasState {
     pub disabled: BTreeSet<NodeId>,
     pub budget_exceeded: Option<NodeId>,
     pub(super) motion: super::motion::Motion,
+    pub counts: BTreeMap<NodeId, engine_sim::DispatchSummary>,
     pub timers: BTreeMap<NodeId, (u64, u64)>,
+    visible_nodes: BTreeSet<NodeId>,
+    queries: Queries,
+    session: Option<Arc<()>>,
     key: Option<(u64, [u32; 2], u32, u64)>,
     selection: BTreeSet<Handle>,
     generation: u64,
@@ -144,8 +148,12 @@ impl CanvasState {
             capture: None,
             disabled: BTreeSet::new(),
             budget_exceeded: None,
+            counts: BTreeMap::new(),
             timers: BTreeMap::new(),
             motion: Default::default(),
+            visible_nodes: BTreeSet::new(),
+            queries: Queries::default(),
+            session: None,
             key: None,
             selection: BTreeSet::new(),
             generation: 0,
@@ -341,27 +349,9 @@ impl CanvasState {
                     let Some(ability) = ability.id else {
                         return false;
                     };
-                    let Some(caster) = selected_caster(host, selection, Some(ability)) else {
-                        return false;
-                    };
-                    let Some(def) = host.rules().abilities.get(ability.0 as usize) else {
-                        return false;
-                    };
-                    if def.queue_manager.is_some() {
-                        return host
-                            .sim()
-                            .observe_production_admission(LOCAL_HOUSE, caster, ability, &mut budget)
-                            .unwrap_or(false);
-                    }
-                    return host
-                        .sim()
-                        .observe_ability(LOCAL_HOUSE, caster, ability)
-                        .is_ok_and(|view| {
-                            view.phase == engine_sim::UiAbilityPhase::Idle
-                                && view.upfront_affordable
-                                && !view.busy
-                                && !view.suspended
-                        });
+                    return ability_button(host, selection, ability, &mut budget)
+                        .intent
+                        .is_some();
                 }
                 Action::Unavailable => return false,
                 Action::SwitchPanel(panel) => return panel_available(panel, sidebar),
@@ -463,6 +453,15 @@ impl CanvasState {
         self.resolve_for_side(host, selection, viewport, side, None)
     }
 
+    #[cfg(test)]
+    pub(super) fn query_counts(&self) -> (usize, usize) {
+        self.queries.counts()
+    }
+    #[cfg(test)]
+    pub(super) fn evaluations(&self) -> (usize, usize) {
+        self.queries.evaluations
+    }
+
     pub fn resolve_for_side(
         &mut self,
         host: &SessionHost,
@@ -472,13 +471,39 @@ impl CanvasState {
         sidebar: Option<&WindowSidebar>,
     ) -> Option<&CanvasLayout> {
         let key = (host.sim().frame(), viewport, side, self.generation);
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|session| !Arc::ptr_eq(session, &host.presentation_identity))
+            || self.key.is_some_and(|(_, _, who, _)| who != side)
+        {
+            self.session = Some(host.presentation_identity.clone());
+            self.capture = None;
+            self.presented = None;
+            self.key = None;
+        }
         if self.key != Some(key) || self.selection != *selection {
-            let mut budget = 16_384usize;
+            if self
+                .key
+                .is_none_or(|(_, _, _, generation)| generation != self.generation)
+                || self.selection != *selection
+            {
+                self.queries = Queries::default();
+            }
+            self.queries.begin();
+            let mut budget = engine_sim::MAX_UI_BUTTON_CONDITION_WORK;
             let mut visible = BTreeSet::new();
             let mut disabled = BTreeSet::new();
             let mut timers = BTreeMap::new();
+            let mut counts = BTreeMap::new();
             let Some(active) = self.config.layout_for_side(side) else {
                 self.layout = None;
+                self.presented = None;
+                self.capture = None;
+                self.disabled.clear();
+                self.counts.clear();
+                self.timers.clear();
+                self.visible_nodes.clear();
                 self.key = Some(key);
                 return None;
             };
@@ -497,23 +522,30 @@ impl CanvasState {
                 }
                 let condition = node.visible_when.as_ref().is_none_or(|entry| {
                     entry.id.is_none_or(|id| {
-                        host.sim()
-                            .observe_house_condition(LOCAL_HOUSE, id, &mut budget)
+                        self.queries
+                            .condition(host, id, &mut budget)
                             .unwrap_or(false)
                     })
                 });
                 if !condition {
                     continue;
                 }
-                if let Some(status) = node.timer_status.as_ref().and_then(|entry| entry.id) {
-                    let caster = match &node.widget {
-                        Widget::Button(button) => match &button.action {
-                            Action::RequestAbility(ability) => ability
+                let ability = match &node.widget {
+                    Widget::Button(button) => match &button.action {
+                        Action::RequestAbility(reference) => Some(
+                            reference
                                 .id
-                                .and_then(|id| selected_caster(host, selection, Some(id))),
-                            _ => selected_caster(host, selection, None),
-                        },
-                        _ => selected_caster(host, selection, None),
+                                .map(|id| self.queries.project(host, selection, id, &mut budget))
+                                .unwrap_or_default(),
+                        ),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(status) = node.timer_status.as_ref().and_then(|entry| entry.id) {
+                    let caster = match &ability {
+                        Some(view) => view.focus,
+                        None => owned_selection(host, selection).next(),
                     };
                     if let Some(value) = caster
                         .and_then(|entity| host.sim().observe_status_remaining(entity, status))
@@ -525,8 +557,8 @@ impl CanvasState {
                 if let Widget::Minimap(map) = &node.widget
                     && map.disabled_when.as_ref().is_some_and(|entry| {
                         entry.id.is_some_and(|id| {
-                            host.sim()
-                                .observe_house_condition(LOCAL_HOUSE, id, &mut budget)
+                            self.queries
+                                .condition(host, id, &mut budget)
                                 .unwrap_or(true)
                         })
                     })
@@ -535,33 +567,13 @@ impl CanvasState {
                 }
                 if let Widget::Button(button) = &node.widget {
                     let unavailable = match &button.action {
-                        Action::RequestAbility(ability) => ability.id.is_none_or(|id| {
-                            selected_caster(host, selection, Some(id)).is_none_or(|caster| {
-                                let Some(def) = host.rules().abilities.get(id.0 as usize) else {
-                                    return true;
-                                };
-                                if def.queue_manager.is_some() {
-                                    !host
-                                        .sim()
-                                        .observe_production_admission(
-                                            LOCAL_HOUSE,
-                                            caster,
-                                            id,
-                                            &mut budget,
-                                        )
-                                        .unwrap_or(false)
-                                } else {
-                                    !host
-                                        .sim()
-                                        .observe_ability(LOCAL_HOUSE, caster, id)
-                                        .is_ok_and(|view| {
-                                            view.phase == engine_sim::UiAbilityPhase::Idle
-                                                && view.upfront_affordable
-                                                && !view.busy
-                                                && !view.suspended
-                                        })
-                                }
-                            })
+                        Action::RequestAbility(_) => ability.is_none_or(|view| {
+                            if let Some(summary) = view.counts
+                                && button.dispatch_count.is_some()
+                            {
+                                counts.insert(id, summary);
+                            }
+                            !view.enabled
                         }),
                         Action::Unavailable => true,
                         Action::SwitchPanel(panel) => !panel_available(panel, sidebar),
@@ -575,12 +587,21 @@ impl CanvasState {
                 }
                 pending.extend(node.children.iter().rev().copied());
             }
-            self.layout = CanvasLayout::resolve_filtered(&self.config, viewport, side, |id| {
-                visible.contains(&id)
-            })
-            .map(Arc::new);
+            if self.layout.is_none()
+                || self
+                    .key
+                    .is_none_or(|(_, size, who, _)| size != viewport || who != side)
+                || visible != self.visible_nodes
+            {
+                self.layout = CanvasLayout::resolve_filtered(&self.config, viewport, side, |id| {
+                    visible.contains(&id)
+                })
+                .map(Arc::new);
+                self.visible_nodes = visible;
+            }
             self.disabled = disabled;
             self.timers = timers;
+            self.counts = counts;
             self.key = Some(key);
             self.selection.clone_from(selection);
         }
@@ -588,32 +609,111 @@ impl CanvasState {
     }
 }
 
+mod queries;
+use queries::Queries;
+
 fn visible_area(placed: &crate::ui_canvas::layout::PlacedNode) -> bool {
     let area = crate::ui_canvas::layout::intersect(placed.rect, placed.clip);
     area[0] < area[2] && area[1] < area[3]
 }
 
-/// The same stable owned caster is used for ability input and its timer display.
-pub(super) fn selected_caster(
-    host: &SessionHost,
-    selection: &BTreeSet<Handle>,
-    ability: Option<engine_schema::AbilityId>,
-) -> Option<EntityId> {
+fn owned_selection<'a>(
+    host: &'a SessionHost,
+    selection: &'a BTreeSet<Handle>,
+) -> impl Iterator<Item = EntityId> + 'a {
     selection
         .iter()
-        .filter_map(|handle| EntityId::from_wire(handle.0))
-        .find(|id| {
-            host.sim().owner(*id) == Some(LOCAL_HOUSE)
-                && host.sim().position(*id).is_some()
-                && ability.is_none_or(|ability| {
-                    host.sim()
-                        .template(*id)
-                        .and_then(|template| host.rules().templates().get(template.0 as usize))
-                        .is_some_and(|template| template.abilities.contains(&ability))
-                        && host
-                            .sim()
-                            .observe_ability(LOCAL_HOUSE, *id, ability)
-                            .is_ok()
-                })
+        .filter_map(|h| EntityId::from_wire(h.0))
+        .filter(|&id| {
+            host.sim().owner(id) == Some(LOCAL_HOUSE) && host.sim().position(id).is_some()
         })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ButtonIntent {
+    Single(engine_sim::AbilityCaster),
+    Group(Vec<EntityId>),
+}
+
+#[derive(Default)]
+pub(super) struct AbilityButton {
+    pub(super) intent: Option<ButtonIntent>,
+    counts: Option<engine_sim::DispatchSummary>,
+    pub(super) focus: Option<EntityId>,
+}
+
+/// Project the same native command for draw, press and release. Only the
+/// press retains the identities, never the balances or authority.
+pub(super) fn ability_button(
+    host: &SessionHost,
+    selection: &BTreeSet<Handle>,
+    ability: engine_schema::AbilityId,
+    budget: &mut usize,
+) -> AbilityButton {
+    use engine_sim::AbilityCaster;
+    let Some(def) = host.rules().abilities.get(ability.0 as usize) else {
+        return AbilityButton::default();
+    };
+    let sim = host.sim();
+    let single = |who, budget: &mut usize| {
+        sim.observe_ability_admission(LOCAL_HOUSE, who, ability, budget)
+            .ok()?
+            .then_some(ButtonIntent::Single(who))
+    };
+    if def.activation.subject == engine_schema::AbilitySubject::House {
+        return AbilityButton {
+            intent: single(AbilityCaster::House(LOCAL_HOUSE), budget),
+            focus: None,
+            counts: None,
+        };
+    }
+    let mut focus = None;
+    let mut entities = Vec::new();
+    for entity in owned_selection(host, selection) {
+        if *budget == 0 {
+            return AbilityButton::default();
+        }
+        *budget -= 1;
+        if !sim.template(entity).is_some_and(|t| {
+            host.rules().templates()[t.0 as usize]
+                .abilities
+                .contains(&ability)
+        }) {
+            continue;
+        }
+        focus.get_or_insert(entity);
+        if def.activation.dispatch.is_some() {
+            entities.push(entity);
+        } else if let Some(intent) = single(entity.into(), budget) {
+            return AbilityButton {
+                intent: Some(intent),
+                focus: Some(entity),
+                counts: None,
+            };
+        }
+    }
+    if entities.is_empty() {
+        return AbilityButton {
+            focus,
+            ..Default::default()
+        };
+    }
+    let Ok(counts) = sim.observe_dispatch(LOCAL_HOUSE, &entities, ability, None, budget) else {
+        return AbilityButton::default();
+    };
+    AbilityButton {
+        intent: (counts.estimated.unwrap_or(counts.ready) > 0)
+            .then_some(ButtonIntent::Group(entities)),
+        counts: Some(counts),
+        focus,
+    }
+}
+
+impl crate::ui_canvas::Button {
+    pub(super) fn badge(&self, counts: engine_sim::DispatchSummary) -> Option<usize> {
+        match self.dispatch_count? {
+            crate::ui_canvas::DispatchCount::Ready => Some(counts.ready),
+            crate::ui_canvas::DispatchCount::Estimated => counts.estimated,
+        }
+    }
 }

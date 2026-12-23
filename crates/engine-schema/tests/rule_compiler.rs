@@ -67,9 +67,9 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 }
 
 #[test]
-fn numeric_binary_version_and_little_endian_layout_are_stable() {
+fn numeric_binary_signature_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 46];
+    let mut expected = vec![0x56, 0x41, 0];
     // Zero tags, followed by the empty tables and elevation model.
     expected.extend_from_slice(&[0; 28 * 4]);
     expected.extend_from_slice(&[0, 0, 0]); // heuristic, smoothing, formation
@@ -100,7 +100,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 46];
+    let mut expected = vec![0x56, 0x41, 0];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
@@ -236,13 +236,14 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let dest = &c.rules.cast_steps[ability.cast_steps[1].0 as usize];
     assert_eq!(source.input, Some(engine_schema::CastInput::Cell));
     assert_eq!(
-        source.capture_area.unwrap().0 as usize,
+        source.capture.area().unwrap().0 as usize,
         id(&c, RuleKind::SearchArea, "Area_Chrono")
     );
     assert_eq!(dest.input, Some(engine_schema::CastInput::Cell));
     assert!(dest.effects.contains(&E::Relocate(
         A::TargetGroup,
-        engine_schema::DestinationSelector::TargetCell
+        engine_schema::DestinationSelector::TargetCell,
+        engine_schema::RelocationMode::Atomic
     )));
     assert!(dest.effects.contains(&E::SetTag {
         actor: A::TargetGroup,
@@ -259,7 +260,7 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     ));
     let ability = &c.rules.abilities[ability_id as usize];
     assert_eq!(ability.cost_mode(), Some(engine_schema::CostMode::Prepay));
-    assert_eq!(ability.cost().unwrap().amount, 100);
+    assert_eq!(ability.costs().first().copied().unwrap().amount, 100);
     let factory = &c.rules.entities[id(&c, RuleKind::Entity, "NAWEAP")];
     assert!(factory.abilities.iter().any(|a| a.0 == ability_id));
     let blueprint = &c.rules.entities[id(&c, RuleKind::Entity, "Blueprint_Building_Base")];

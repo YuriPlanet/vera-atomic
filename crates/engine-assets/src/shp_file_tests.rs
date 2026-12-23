@@ -118,7 +118,7 @@ fn format_two_and_three_share_the_rle_zero_grammar() {
 
     assert_eq!(format_two.frames[0].format, 2);
     assert_eq!(format_three.frames[0].format, 3);
-    assert_eq!(format_two.frames[0].pixels, vec![0, 0, 7, 8]);
+    assert_eq!(format_two.frames[0].pixels.as_ref(), &[0, 0, 7, 8]);
     assert_eq!(format_two.frames[0].pixels, format_three.frames[0].pixels);
 }
 
@@ -130,12 +130,12 @@ fn format_dispatch_uses_bit_one_for_extended_rows() {
     ];
     let extended = ShpFile::from_bytes(&make_test_shp_with_format(6, &extended_payload))
         .expect("format 6 has bit 1 set");
-    assert_eq!(extended.frames[0].pixels, vec![0, 0, 5, 6]);
+    assert_eq!(extended.frames[0].pixels.as_ref(), &[0, 0, 5, 6]);
 
     let raw = ShpFile::from_bytes(&make_test_shp_with_format(4, &[0, 2, 5, 9]))
         .expect("format 4 has bit 1 clear");
     assert_eq!(raw.frames[0].format, 4);
-    assert_eq!(raw.frames[0].pixels, vec![0, 2, 5, 9]);
+    assert_eq!(raw.frames[0].pixels.as_ref(), &[0, 2, 5, 9]);
 }
 
 #[test]

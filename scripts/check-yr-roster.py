@@ -62,13 +62,22 @@ def roster(rules, art):
             obj = rules.get(name, {})
             if not 1 <= int(obj.get("techlevel", -1)) <= 10:
                 continue
-            image = obj.get("image", name)
-            sprite = art.get(image, {})
-            yield [kind, name, ALIASES.get((kind, name), name),
-                   *(obj.get(key.lower(), "") for key in FIELDS),
-                   obj.get("primary") or obj.get("weapon1", ""),
-                   obj.get("secondary") or obj.get("weapon2", ""),
-                   image, sprite.get("cameo", ""), sprite.get("foundation", "")]
+            yield registry_row(kind, name, obj, art)
+    # Keep the retail values for additional playable objects outside levels 1..10.
+    for kind, name in (("Vehicle", "HIND"),):
+        if name not in rules[kind + "Types"].values() or int(rules[name]["techlevel"]) != -1:
+            raise SystemExit(f"Unexpected extension registration: {kind} {name}")
+        yield registry_row(kind, name, rules[name], art)
+
+
+def registry_row(kind, name, obj, art):
+    image = obj.get("image", name)
+    sprite = art.get(image, {})
+    return [kind, name, ALIASES.get((kind, name), name),
+           *(obj.get(key.lower(), "") for key in FIELDS),
+           obj.get("primary") or obj.get("weapon1", ""),
+           obj.get("secondary") or obj.get("weapon2", ""),
+           image, sprite.get("cameo", ""), sprite.get("foundation", "")]
 
 
 def check_reference_links(rows, rules, art, sounds):
@@ -191,8 +200,10 @@ def slot_depth(body, art, image):
         if key(sprite) == key(Path(image).stem):
             stem = slot.removesuffix("damaged")
             candidates.add((int(body.get(stem + "zadjust", 0)), int(body.get(stem + "ysort", 0))))
-    if len(candidates) != 1:
-        raise SystemExit(f"{image}: missing or ambiguous ART slot depths: {candidates}")
+    if not candidates:
+        raise SystemExit(f"{image}: missing ART slot depth")
+    if len(candidates) > 1:
+        return None  # One sprite can serve different forward and reverse slots.
     z, sort = candidates.pop()
     # The draw point is the NW corner, 256 leptons before the cell's centre
     # in X+Y. Atomic measures sort adjustments in projected screen rows.
@@ -201,6 +212,7 @@ def slot_depth(body, art, image):
 
 def check_layer_depths(visuals, buildings, rules, art):
     counts = {}
+    layered = {}
     for section, fields in visuals.items():
         if not section.startswith("Layer:"):
             continue
@@ -234,13 +246,30 @@ def check_layer_depths(visuals, buildings, rules, art):
                 continue
             else:
                 group = "animation"
-                expected = (*slot_depth(body, art, effective["image"]), "Mounted", "no")
+                depth = slot_depth(body, art, effective["image"])
+                if depth is None:
+                    # Multi-slot composites have a client-defined back/front pair.
+                    # Validate both passes without claiming a unique ART ZAdjust.
+                    direction = effective.get("playback")
+                    order = effective.get("order")
+                    if direction not in ("Once", "Reverse") or order not in ("Above", "Behind"):
+                        raise SystemExit(f"[{section}] ambiguous ART slots without an explicit pass")
+                    bias = int(fields["depthbias"])
+                    passes = layered.setdefault((template, direction), {})
+                    if passes.setdefault(order, bias) != bias:
+                        raise SystemExit(f"[{section}] inconsistent damage layer depth")
+                    group = "composite"
+                    depth = (bias, -15)
+                expected = (*depth, "Mounted", "no")
             actual = (int(effective.get("depthbias", 0)), int(effective.get("ysortadjust", 0)),
                       effective.get("depthmode", "Building"), effective.get("depthwrite", "yes"))
             if actual != expected:
                 raise SystemExit(f"[{section}] depth {actual}, expected {expected}")
             counts[group] = counts.get(group, 0) + 1
-    print("Matched building layers:", counts)
+    for key, passes in layered.items():
+        if not passes.keys() == {"Behind", "Above"} or passes["Behind"] >= passes["Above"]:
+            raise SystemExit(f"{key}: incomplete or inverted composite layers")
+    print("Checked building layers (composite = relative order only):", counts)
 
 
 def check_building_offsets(rules, art):

@@ -33,6 +33,34 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
         }
         match section.kind.as_str() {
             "Preset" => {
+                for binding in get(section, "Bindings")
+                    .and_then(|s| super::super::parse::list(s).ok())
+                    .unwrap_or_default()
+                {
+                    let Some(def) = sections.get(&("PresetBinding".into(), binding.to_owned()))
+                    else {
+                        continue;
+                    };
+                    let Some(field) = def.fields.get("Field") else {
+                        continue;
+                    };
+                    let target = get(def, "Select").unwrap_or("");
+                    let retired = if target == "Self" {
+                        hosts(section)
+                            .iter()
+                            .any(|host| super::super::schema::retired_name(host, &field.value))
+                    } else {
+                        target.starts_with("Tag:")
+                            && super::super::schema::retired_name("Entity", &field.value)
+                    };
+                    if retired {
+                        fail(
+                            errors,
+                            &field.location,
+                            format!("retired binding field {}", field.value),
+                        );
+                    }
+                }
                 let Some(arguments) =
                     metadata_list(section, "Arguments", errors, &section.location)
                 else {
@@ -94,6 +122,17 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
                 {
                     fail(errors, &field.location, "invalid template Kind");
                 }
+                if let Some(host) = get(section, "Kind") {
+                    for (key, field) in &section.fields {
+                        if super::super::schema::retired_name(host, key) {
+                            fail(
+                                errors,
+                                &field.location,
+                                format!("retired template field {key}"),
+                            );
+                        }
+                    }
+                }
             }
             "PresetBinding" => {
                 for key in ["Select", "Field", "Value"] {
@@ -138,6 +177,7 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
                             .is_some_and(|a| arguments.contains(&a))
                             || name.is_empty()
                             || name.starts_with('@')
+                            || super::super::schema::retired_name(&host, name)
                             || native.iter().any(|n| {
                                 *n == name
                                     || n.split_once('.').is_some_and(|(prefix, _)| {

@@ -81,8 +81,10 @@ fn approach_board_unload_and_hero_limit_survive_live_orders() {
     let vehicle = unit(&sim, &s, "BFRT");
     request(&mut sim, &s, hero, "EmbarkCarrier");
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: PLAYER,
-        caster: hero,
+        caster: hero.into(),
         cast: sim.cast_sessions(hero)[0].id,
         target: AbilityTarget::Entity(vehicle),
     }])
@@ -205,13 +207,15 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
                 assert_eq!(s.ability(&format!("{who}Primary")), Some(skill));
                 sim.step(&[Command::RequestAbility {
                     house: PLAYER,
-                    caster: source,
+                    caster: source.into(),
                     ability: skill,
                 }])
                 .unwrap();
                 let select = Command::SelectAbilityTarget {
+                    stage: 0,
+                    attempt: 0,
                     house: PLAYER,
-                    caster: source,
+                    caster: source.into(),
                     cast: sim.cast_sessions(source)[0].id,
                     target: AbilityTarget::Entity(near),
                 };

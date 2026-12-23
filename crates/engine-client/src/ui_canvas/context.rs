@@ -71,6 +71,20 @@ impl CanvasConfig {
                     }
                 }
                 Widget::Button(button) => {
+                    if button.dispatch_count.is_some()
+                        && let Action::RequestAbility(reference) = &button.action
+                        && let Some(id) = reference.id
+                        && rules
+                            .abilities
+                            .get(id.0 as usize)
+                            .is_none_or(|ability| ability.activation.dispatch.is_none())
+                    {
+                        return Err(self.context_error(
+                            node,
+                            "DispatchCount",
+                            "ability must declare Dispatch",
+                        ));
+                    }
                     if let Action::SwitchPanel(id) = &button.action {
                         panel(id, "Action")?;
                     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+mod topology;
 
 impl Sim {
     pub(super) fn collect_leaf(
@@ -14,7 +15,7 @@ impl Sim {
         budget: &mut WriteBudget,
     ) -> BucketResult {
         let bound_target = binding.target;
-        use crate::topology::TopologyOp;
+
         let fog = match effect {
             Effect::ExploreMap(actor) => Some((
                 engine_schema::CellSelector::Actor(actor),
@@ -234,6 +235,35 @@ impl Sim {
         if let Effect::ReconcileSpan(id) = effect {
             return self.reconcile_span(event, rule, id, writes, budget);
         }
+        if let Effect::EmitAt(a, t, r, n, g) = effect {
+            return self.emit_at(event, rule, (a, t, r, n, g), writes, budget);
+        }
+        if let Effect::SendFlight(host, member, count, passes) = effect {
+            let Some(target) = event.target_cell else {
+                return Err((rule, DiagnosticKind::InvalidAbilityTarget));
+            };
+            let Some(owner @ SlotTarget::House(_)) =
+                self.actor_target(event, ActorSelector::OwnerHouse)
+            else {
+                return Err((rule, DiagnosticKind::InvalidAbilityTarget));
+            };
+            writes.push(PendingWrite {
+                target: owner,
+                op: Write::Flight(super::super::sortie::Flight {
+                    host,
+                    member,
+                    count,
+                    passes,
+                    target,
+                    entry: target,
+                    exit: target,
+                }),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
         if let Effect::PlaceEntity(id) = effect {
             use engine_schema::PlacementHouse;
             let Some(target @ SlotTarget::House(_)) =
@@ -307,16 +337,40 @@ impl Sim {
             return Ok(());
         }
         if let Effect::EnqueueAbility(actor, ability) = effect {
-            let Some(SlotTarget::Entity(factory)) = self.actor_target(event, actor) else {
+            let Some(caster) = self
+                .actor_target(event, actor)
+                .and_then(crate::CastActor::from_target)
+            else {
                 return Ok(());
             };
-            let Some(template) = self.template_slot(factory) else {
+            let Some(house) = caster.owner(self) else {
                 return Ok(());
             };
-            if !self.rules.templates()[template.0 as usize]
-                .abilities
-                .contains(&ability)
+            if self.rules.abilities[ability.0 as usize]
+                .queue_manager
+                .is_none()
             {
+                let payer =
+                    match self.direct_ability_check(house, caster, ability, &mut budget.effects) {
+                        Ok(payer) => payer,
+                        Err(AbilityDiagnosticKind::AdmissionWorkLimit) => {
+                            return Err((rule, DiagnosticKind::EffectWorkLimit));
+                        }
+                        Err(_) => return Ok(()),
+                    };
+                writes.push(PendingWrite {
+                    target: caster.target(),
+                    op: Write::Enqueue(ability, enqueue::Request::Direct(house, payer)),
+                    rule,
+                    event,
+                    damage_origin: None,
+                });
+                return Ok(());
+            }
+            let Some(factory) = caster.entity() else {
+                return Ok(());
+            };
+            if !self.has_cast_authority(caster, ability) {
                 return Ok(());
             }
             if !self.queue_target_input_supported(
@@ -342,7 +396,7 @@ impl Sim {
             }
             writes.push(PendingWrite {
                 target: SlotTarget::Entity(factory),
-                op: Write::Enqueue(ability, None),
+                op: Write::Enqueue(ability, enqueue::Request::Queue),
                 rule,
                 event,
                 damage_origin: None,
@@ -362,6 +416,19 @@ impl Sim {
                     return Err((rule, DiagnosticKind::InvalidAbilityTarget));
                 };
                 Some((actor, Write::TransferOwner(house)))
+            }
+            Effect::BindOwner(actor, source, n, replace) => {
+                let Some(SlotTarget::Entity(id)) = self.actor_target(event, source) else {
+                    return Ok(());
+                };
+                Some((actor, Write::BindOwner(id, n, replace)))
+            }
+            Effect::ReleaseOwners(a) => Some((a, Write::ReleaseOwners)),
+            Effect::ClaimOwner(actor, house) => {
+                let Some(SlotTarget::House(id)) = self.actor_target(event, house) else {
+                    return Ok(());
+                };
+                Some((actor, Write::ClaimOwner(id)))
             }
             Effect::TransferOwner(actor, house) => {
                 let Some(SlotTarget::House(house)) = self.actor_target(event, house) else {
@@ -387,52 +454,7 @@ impl Sim {
             });
             return Ok(());
         }
-        let topology = match effect {
-            Effect::EnterContainer(actor, host) | Effect::AttachEntity(actor, host) => {
-                match (
-                    self.actor_target(event, actor),
-                    self.actor_target(event, host),
-                ) {
-                    (Some(SlotTarget::Entity(entity)), Some(SlotTarget::Entity(host))) => {
-                        Some(if matches!(effect, Effect::EnterContainer(..)) {
-                            TopologyOp::Enter { entity, host }
-                        } else {
-                            TopologyOp::Attach { entity, host }
-                        })
-                    }
-                    _ => return Ok(()),
-                }
-            }
-            Effect::ExitContainer(actor, _)
-            | Effect::DetachEntity(actor)
-            | Effect::PlaceBlueprint(actor) => {
-                let Some(SlotTarget::Entity(entity)) = self.actor_target(event, actor) else {
-                    return Ok(());
-                };
-                Some(match effect {
-                    Effect::ExitContainer(_, stay) => TopologyOp::Exit { entity, stay },
-                    Effect::DetachEntity(_) => TopologyOp::Detach { entity },
-                    _ => TopologyOp::Place { entity },
-                })
-            }
-            Effect::PlaceBlueprintAt(actor, engine_schema::DestinationSelector::TargetCell) => {
-                let (Some(SlotTarget::Entity(entity)), Some(cell)) =
-                    (self.actor_target(event, actor), event.target_cell)
-                else {
-                    return Ok(());
-                };
-                Some(TopologyOp::PlaceAt { entity, cell })
-            }
-            _ => None,
-        };
-        if let Some(op) = topology {
-            writes.push(PendingWrite {
-                target: SlotTarget::Entity(op.entity()),
-                op: Write::Topology(op),
-                rule,
-                event,
-                damage_origin: None,
-            });
+        if self.collect_topology(event, rule, effect, writes) {
             return Ok(());
         }
         if let Effect::DealDamage(actor, input, warhead, source) = effect {
@@ -474,8 +496,7 @@ impl Sim {
         }
 
         if let Effect::SpawnEntity(template) = effect
-            && (matches!(rule, EffectOrigin::Ability(..))
-                || self.weapon_cast_operation(event, rule).is_some())
+            && matches!(rule, EffectOrigin::Ability(..) | EffectOrigin::Cast(..))
             && event.target.is_none()
             && event.target_cell.is_some()
             && bound_target.is_none()
@@ -657,6 +678,16 @@ impl Sim {
             | Effect::ResetTimer(actor, signal, delay) => {
                 (actor, Write::Signal(signal, TimerWrite::reset(delay)))
             }
+            Effect::SetTimerPaused(actor, signal, paused) => (
+                actor,
+                Write::Signal(
+                    signal,
+                    TimerWrite {
+                        paused: Some(paused),
+                        ..Default::default()
+                    },
+                ),
+            ),
             Effect::CancelTimer(actor, signal) => (
                 actor,
                 Write::Signal(
@@ -721,7 +752,7 @@ impl Sim {
             Write::Signal(signal, _) => {
                 let template = match target {
                     SlotTarget::Entity(entity) => self.template_slot(entity),
-                    SlotTarget::Global => None,
+                    SlotTarget::Global | SlotTarget::House(_) => None,
                     _ => unreachable!("unsupported timer target rejected by try_new"),
                 };
                 if !self.event_rules.accepts_signal(template, signal) {

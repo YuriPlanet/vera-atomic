@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod c2;
 mod crossings;
 mod ecology;
 use super::*;
@@ -170,6 +171,69 @@ fn skirmish_pack_audio_binds_mobile_unit_commands_and_weapons() {
     }
 }
 
+#[test]
+fn skirmish_pack_schp_and_hind_bind_deploy_and_weapon_audio() {
+    use engine_render_proto::fx::{Cue, CueKind, Point, Pose};
+    use engine_render_proto::{Handle, Layer as RenderLayer};
+
+    let (compiled, path) = compile_skirmish_pack();
+    let audio = AudioConfig::compile(
+        "audio.ini",
+        &crate::ini::read_bundle(&path.join("audio.ini"), 1024 * 1024).unwrap(),
+        &compiled.symbols,
+    )
+    .unwrap();
+    let point = Point { x: 0, y: 0, z: 0 };
+    let pose = Pose {
+        position: point,
+        layer: RenderLayer::Ground,
+        surface_id: 0,
+    };
+    for (template, ability, asset) in [
+        ("SCHP", "SCHPPrimary", "vchoa1a"),
+        ("SCHP", "SCHPPrimaryElite", "vchoa1a"),
+        ("SCHPDEPL", "160mm", "vchoat2a"),
+        ("SCHPDEPL", "160mmE", "vchoat2a"),
+        ("HIND", "HINDPrimary", "vchoa1a"),
+    ] {
+        let cue = Cue {
+            frame: 1,
+            sequence: 0,
+            kind: CueKind::WeaponFired {
+                port: None,
+                source: Handle(1),
+                source_template: compiled.symbols.template(template).unwrap().0,
+                ability: compiled.symbols.ability(ability).unwrap().0,
+                source_pose: pose,
+                facing: 0,
+                target: None,
+                aim: pose,
+            },
+        };
+        let triggers = audio.triggers(&[cue]);
+        assert_eq!(triggers.len(), 1, "{template} {ability}");
+        assert_eq!(
+            audio.sounds[triggers[0].sound as usize].asset, asset,
+            "{template} {ability}"
+        );
+    }
+    let transformed = Cue {
+        frame: 1,
+        sequence: 0,
+        kind: CueKind::EntityTransformed {
+            old_entity: Some(Handle(1)),
+            old_template: compiled.symbols.template("SCHP").unwrap().0,
+            old_pose: Some(pose),
+            new_entity: Handle(2),
+            new_template: compiled.symbols.template("SCHPDEPL").unwrap().0,
+            new_pose: pose,
+        },
+    };
+    let triggers = audio.triggers(&[transformed]);
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(audio.sounds[triggers[0].sound as usize].asset, "vchodepa");
+}
+
 fn compile_skirmish_pack() -> (engine_schema::Compilation, PathBuf) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let sources = RuleSources::read(&path.join("rules.ini")).unwrap();
@@ -254,14 +318,16 @@ fn place_building(
     let place = symbols.ability("PlaceBuilding").unwrap();
     sim.step(&[Command::RequestAbility {
         house,
-        caster: id,
+        caster: id.into(),
         ability: place,
     }])
     .unwrap();
     let cast = sim.cast_sessions(id).first().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house,
-        caster: id,
+        caster: engine_sim::AbilityCaster::Entity(id),
         cast,
         target: AbilityTarget::Cell(CellCoord { x, y }),
     }])
@@ -301,17 +367,17 @@ fn skirmish_pack_parallel_defense_queue_rally_and_sort_weights() {
     sim.step(&[
         Command::RequestAbility {
             house: PLAYER,
-            caster: yard,
+            caster: yard.into(),
             ability: symbols.ability("BuildGAPOWR").unwrap(),
         },
         Command::RequestAbility {
             house: PLAYER,
-            caster: yard,
+            caster: yard.into(),
             ability: symbols.ability("BuildGAPILL").unwrap(),
         },
         Command::RequestAbility {
             house: PLAYER,
-            caster: barracks,
+            caster: barracks.into(),
             ability: symbols.ability("TrainGI").unwrap(),
         },
     ])

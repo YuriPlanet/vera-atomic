@@ -121,13 +121,13 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
             .is_none()
     );
     assert!(
-        matches!(sidebar.tactical_ability(&host, alternate, TacticalAbility::Deploy), Some(Command::RequestAbility { caster, ability, .. }) if caster == alternate && ability == alt_deploy)
+        matches!(sidebar.tactical_ability(&host, alternate, TacticalAbility::Deploy), Some(Command::RequestAbility { caster: engine_sim::AbilityCaster::Entity(caster), ability, .. }) if caster == alternate && ability == alt_deploy)
     );
     let command = sidebar
         .tactical_ability(&host, owned, TacticalAbility::Deploy)
         .unwrap();
     assert!(
-        matches!(command, Command::RequestAbility { caster, ability, .. } if caster == owned && ability == deploy)
+        matches!(command, Command::RequestAbility { caster: engine_sim::AbilityCaster::Entity(caster), ability, .. } if caster == owned && ability == deploy)
     );
     host.step(&[command]).unwrap();
     assert!(
@@ -141,7 +141,7 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
         .find(|&id| host.sim().template(id) == host.symbols().template("Outpost"))
         .unwrap();
     assert!(
-        matches!(sidebar.tactical_ability(&host, outpost, TacticalAbility::pick("Sell").unwrap()), Some(Command::RequestAbility { caster, .. }) if caster == outpost)
+        matches!(sidebar.tactical_ability(&host, outpost, TacticalAbility::pick("Sell").unwrap()), Some(Command::RequestAbility { caster: engine_sim::AbilityCaster::Entity(caster), .. }) if caster == outpost)
     );
     assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
     assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
@@ -166,11 +166,12 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
 #[test]
 fn target_feedback_uses_its_cast_and_stage_without_global_diagnostics() {
     let step = WaitingTarget {
-        caster: EntityId::from_wire((1_u64 << 32) | 1).unwrap(),
+        caster: EntityId::from_wire((1_u64 << 32) | 1).unwrap().into(),
         cast: CastId(4),
         ability: AbilityId(2),
         input: CastInput::Cell,
         stage: 1,
+        attempt: 0,
     };
     let target = AbilityTarget::Cell(CellCoord { x: 2, y: 3 });
     let mut view = engine_sim::UiAbility {
@@ -180,6 +181,7 @@ fn target_feedback_uses_its_cast_and_stage_without_global_diagnostics() {
         phase: UiAbilityPhase::Resolving,
         progress: None,
         stage: Some(step.stage),
+        attempt: Some(step.attempt),
         selected: Some(target),
         cooldown_until: None,
         waiting_for_funds: false,
@@ -327,7 +329,7 @@ Tags=FactoryEligible
     sidebar.refresh(&host, &frame, &empty, [800, 600]).unwrap();
     assert!(matches!(
         sidebar.click(button(&sidebar, "Build"), &host),
-        Some(Command::RequestAbility { caster, ability, .. })
+        Some(Command::RequestAbility { caster: engine_sim::AbilityCaster::Entity(caster), ability, .. })
             if caster.to_wire() == handles[1].0 && ability == build
     ));
     let first = sidebar
@@ -347,7 +349,9 @@ Tags=FactoryEligible
     track(&mut cast, &host, &first);
     let other = sidebar.click(button(&sidebar, "Mark Area"), &host).unwrap();
     let Command::RequestAbility {
-        caster, ability, ..
+        caster: engine_sim::AbilityCaster::Entity(caster),
+        ability,
+        ..
     } = other
     else {
         panic!("ability")
@@ -403,6 +407,21 @@ Tags=FactoryEligible
     assert_eq!(cancel, next.cancel());
     assert_eq!(token, None);
     queue.clear();
+    // Selecting an already marked unit is an empty final step. It must
+    // neither consume the prompt nor start the cooldown.
+    crate::window::input::queue_target(&mut queue, next, selected);
+    let (empty_step, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    host.step(&empty_step).unwrap();
+    cast.after_step(&host, empty_step.first(), None);
+    assert!(!next.is_current(&host));
+    crate::window::input::queue_target(&mut queue, next, selected);
+    assert!(queue.pop_front().unwrap().resolve(&host).unwrap().is_none());
+    let retry = cast.current(&host).expect("empty step retains a prompt");
+    assert_eq!(retry.cast, next.cast);
+    assert_eq!(retry.stage, next.stage);
+    assert_eq!(retry.attempt, next.attempt + 1);
+    let next = retry;
+    let selected = AbilityTarget::Entity(EntityId::from_wire(handles[1].0).unwrap());
     crate::window::input::queue_target(&mut queue, next, selected);
     let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
     let [command]: [Command; 1] = command.try_into().expect("expected one command");
@@ -424,6 +443,6 @@ Tags=FactoryEligible
         .click(button(&sidebar, "Mark Entity"), &host)
         .unwrap();
     assert!(
-        matches!(second, Command::RequestAbility { caster, .. } if caster.to_wire() == handles[1].0)
+        matches!(second, Command::RequestAbility { caster: engine_sim::AbilityCaster::Entity(caster), .. } if caster.to_wire() == handles[1].0)
     );
 }

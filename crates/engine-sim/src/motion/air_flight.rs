@@ -5,12 +5,14 @@
 use super::*;
 mod course;
 mod service;
-pub(crate) use service::ServiceLease;
+mod service_host;
+pub(crate) use service::{ServiceLease, ServicePhase};
+pub(crate) use service_host::ServiceHostState;
 mod step;
 #[cfg(test)]
 mod tests;
 
-use course::course_target;
+use course::{course_target, service_guide};
 use vector_body::{MotionPhase, VectorBody, VectorGuidance, WaypointGuidance};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 const NO_PATROL: u8 = u8::MAX;

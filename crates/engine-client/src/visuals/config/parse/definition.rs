@@ -524,12 +524,8 @@ pub(super) fn compile(
         rules.templates()[index].locomotor.is_none()
             || matches!(depth_mode, ShpDepthMode::Building(_)),
     )?;
-    let air_bands = depth::air_bands(
-        fields,
-        source,
-        section,
-        writes_depth || layer_name.is_some(),
-    )?;
+    let (display_layer, air_bands) =
+        depth::layers(fields, source, section, line, primary, writes_depth)?;
     let depth_parameter = |fields: &mut Fields, key: &str, default: i32, min: i32, max: i32| {
         let Some((at, value)) = fields.remove(key) else {
             return Ok(default);
@@ -627,6 +623,7 @@ pub(super) fn compile(
         depth_mode,
         depth_only: false,
         writes_depth,
+        display_layer,
         air_bands,
         slope_depth_bias,
         cliff_depth_bias,

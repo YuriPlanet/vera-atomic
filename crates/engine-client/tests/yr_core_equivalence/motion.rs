@@ -130,3 +130,104 @@ fn deck_fire_hover_and_overflight_match_on_all_three_paths() {
         (cell(21, 11), Layer::Ground)
     );
 }
+
+#[test]
+fn landing_and_managed_strafe_share_the_same_clock_on_all_three_paths() {
+    let inputs = inputs();
+    let symbols = inputs[0].symbols.clone();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..32)
+                .flat_map(|x| {
+                    (0..32).map(move |y| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                ramp: 0,
+                                edges: 15,
+                                blocked: false,
+                                land_type: if y < 16 { 3 } else { 0 },
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut game = Match {
+        sims: inputs.map(|input| {
+            Sim::try_new_on_map(
+                input.rules,
+                vec![
+                    HouseSetup {
+                        side: 0,
+                        alliance: 0,
+                    },
+                    HouseSetup {
+                        side: 5,
+                        alliance: 1,
+                    },
+                ],
+                map.clone(),
+            )
+            .unwrap()
+        }),
+        frame: 0,
+    };
+    game.sims[1].set_presentation_enabled(true);
+    let house = HouseId(0);
+    let other = HouseId(1);
+    game.step(&[
+        spawn(&symbols, house, "CARRIER", 6, 6),
+        spawn(&symbols, other, "CARRIER", 13, 6),
+        spawn(&symbols, other, "SCHP", 22, 24),
+    ]);
+    let sim = &game.sims[0];
+    let find = |owner, name: &str| {
+        sim.entities()
+            .find(|&id| sim.owner(id) == Some(owner) && sim.template(id) == symbols.template(name))
+            .unwrap()
+    };
+    let carrier = find(house, "CARRIER");
+    let target = find(other, "CARRIER");
+    let gunship = find(other, "SCHP");
+    let hp = sim.health(target).unwrap().0;
+    game.step(&[
+        Command::Attack {
+            house,
+            entities: vec![carrier],
+            target,
+        },
+        Command::RequestAbility {
+            house: other,
+            caster: gunship.into(),
+            ability: symbols.ability("SCHPDeploy").unwrap(),
+        },
+    ]);
+    let mut peak = 0;
+    let mut launches = 0;
+    let bomb = symbols.template("HornetBombRound").unwrap();
+    while game.frame < 250 {
+        game.step(&[]);
+        let sim = &game.sims[1];
+        let active = sim
+            .entities()
+            .filter(|&id| {
+                sim.owner(id) == Some(house)
+                    && sim.template(id) == symbols.template("HORNET")
+                    && sim.spatial_pose(id).is_some()
+            })
+            .count();
+        peak = peak.max(active);
+        launches += sim.presentation_events().iter().filter(|event| matches!(
+            event, engine_sim::PresentationEvent::ProjectileLaunched { template, .. } if *template == bomb
+        )).count();
+    }
+    let sim = &game.sims[0];
+    assert_eq!(sim.template(gunship), symbols.template("SCHPDEPL"));
+    assert_eq!(peak, 3);
+    assert!(launches > 0);
+    assert!(sim.health(target).unwrap().0 < hp);
+}

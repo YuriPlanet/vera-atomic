@@ -400,7 +400,7 @@ fn run_scene(layout: Layout, output: &Path) -> Result<(), Box<dyn Error>> {
         if tick == 99 {
             commands.push(Command::RequestAbility {
                 house: HouseId(1),
-                caster: captor,
+                caster: captor.into(),
                 ability: capture,
             });
         }
@@ -410,12 +410,13 @@ fn run_scene(layout: Layout, output: &Path) -> Result<(), Box<dyn Error>> {
                 .cast_sessions(captor)
                 .into_iter()
                 .next()
-                .ok_or_else(|| failure("capture not admitted"))?
-                .id;
+                .ok_or_else(|| failure("capture not admitted"))?;
             commands.push(Command::SelectAbilityTarget {
+                stage: cast.stage,
+                attempt: cast.attempt,
                 house: HouseId(1),
-                caster: captor,
-                cast,
+                caster: captor.into(),
+                cast: cast.id,
                 target: AbilityTarget::Entity(oil_id),
             });
         }

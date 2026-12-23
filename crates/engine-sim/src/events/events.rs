@@ -90,6 +90,7 @@ impl TimerTarget {
         match subject {
             SlotTarget::Entity(entity) => Some(Self::Entity(entity)),
             SlotTarget::Global => Some(Self::Global),
+            SlotTarget::House(h) => Some(Self::House(h)),
             _ => None,
         }
     }
@@ -98,6 +99,7 @@ impl TimerTarget {
         match self {
             Self::Entity(entity) => SlotTarget::Entity(entity),
             Self::Global => SlotTarget::Global,
+            Self::House(h) => SlotTarget::House(h),
         }
     }
 }
@@ -182,6 +184,17 @@ impl Sim {
 
     pub(crate) fn matches(&self, event: Event, condition: Condition) -> bool {
         match condition {
+            Condition::OwnerBound(a) => {
+                matches!(self.actor_target(event,a),Some(SlotTarget::Entity(id)) if self.entities.ownership.get(id.slot).is_some())
+            }
+            Condition::OwnerLinksGte(a, n) => {
+                matches!(self.actor_target(event,a),Some(SlotTarget::Entity(id)) if self.dependents(id).len()>=n as usize)
+            }
+            Condition::HitBy(id) => {
+                matches!(event.bucket, Some(Bucket::Damage(_)))
+                    && self.damage.context_active
+                    && self.damage.warhead == Some(id)
+            }
             Condition::HasStatus(actor, status) => match self.actor_target(event, actor) {
                 Some(SlotTarget::Entity(entity)) => self.active_status(entity, status),
                 _ => false,
@@ -189,6 +202,12 @@ impl Sim {
             Condition::Ref(id) => conditions::evaluate(self, event, id),
             Condition::LinkedSurface(actor, enabled) => {
                 matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id)) if self.position_slot(id).is_some_and(|pos| self.surface_passability.linked(pos.cell_floor()).any(|id| self.surface_passability.span_enabled(id)==enabled)))
+            }
+            Condition::InPassRange(actor, radius) => {
+                let Some(SlotTarget::Entity(id)) = self.actor_target(event, actor) else {
+                    return false;
+                };
+                self.in_pass_range(id, radius)
             }
             Condition::OnLand(actor, lands) => {
                 let Some(SlotTarget::Entity(id)) = self.actor_target(event, actor) else {
@@ -215,9 +234,26 @@ impl Sim {
             Condition::HasContents(actor) => {
                 matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id) && !self.container_children(id).is_empty())
             }
+            Condition::HasAttachments(actor) => {
+                matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id) && !self.attachment_children(id).is_empty())
+            }
+            Condition::Contains(host, child) => matches!(
+                (self.actor_target(event, host), self.actor_target(event, child)),
+                (Some(SlotTarget::Entity(host)), Some(SlotTarget::Entity(child)))
+                    if self.is_container_child_of(child, host)
+            ),
             Condition::CanEnterContainer(child, host) => matches!(
                 (self.actor_target(event,child),self.actor_target(event,host)),
                 (Some(SlotTarget::Entity(child)),Some(SlotTarget::Entity(host))) if self.can_enter_container(child,host)),
+            Condition::TransformFits(actor, template, carry) => {
+                let inherit = if carry {
+                    engine_schema::TransformInherit::CONTENTS
+                } else {
+                    engine_schema::TransformInherit::NONE
+                };
+                matches!(self.actor_target(event,actor),Some(SlotTarget::Entity(id))
+                    if self.is_alive_slot(id) && self.transform_pose(id,template,(0,0),inherit).is_some())
+            }
             Condition::NavigationIdle(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.navigation_idle(id))
             }
@@ -225,9 +261,10 @@ impl Sim {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id))
             }
             Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
-                let owner = |actor| match self.actor_target(event, actor) {
-                    Some(SlotTarget::Entity(entity)) => self.owner_slot(entity),
-                    _ => None,
+                let owner = |actor| {
+                    self.actor_target(event, actor)
+                        .and_then(CastActor::from_target)
+                        .and_then(|caster| caster.owner(self))
                 };
                 owner(a).zip(owner(b)).is_some_and(|(a, b)| {
                     a == b

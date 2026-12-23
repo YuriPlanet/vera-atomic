@@ -348,7 +348,7 @@ Op=Eff_SetTag(Self,Leaked,true)
         let payer = HouseId(u32::from(restore));
         sim.step(&[Command::RequestAbility {
             house: payer,
-            caster: factory,
+            caster: factory.into(),
             ability,
         }])
         .unwrap();

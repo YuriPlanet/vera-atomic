@@ -221,7 +221,7 @@ fn mcv_offset_transform_cue_starts_yard_buildup_at_new_handle() {
     slots.finish();
     host.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: source,
+        caster: source.into(),
         ability: deploy,
     }])
     .unwrap();

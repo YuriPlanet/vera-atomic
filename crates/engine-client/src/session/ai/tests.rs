@@ -229,7 +229,7 @@ fn same_house_human_cast_keeps_its_own_target_selection() {
     assert_eq!(host.sim().frame(), 1);
     host.step(&[Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability,
     }])
     .unwrap();
@@ -246,8 +246,10 @@ fn same_house_human_cast_keeps_its_own_target_selection() {
         .unwrap()
         .id;
     host.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house,
-        caster,
+        caster: caster.into(),
         cast,
         target: AbilityTarget::Entity(target),
     }])

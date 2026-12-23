@@ -48,6 +48,7 @@ ExitOffsets=Offset(1,0),Offset(2,0),Offset(3,0)
 [Ability:Build]
 TriggerMode=Active
 QueueManager=Q
+ChargeModifier=BuildSpeed
 {commit}
 Burst=3
 BurstDelay=2
@@ -96,7 +97,7 @@ Cost=Money(10)
         let factory = sim.entities().next().unwrap();
         sim.step(&[Command::RequestAbility {
             house: OWNER,
-            caster: factory,
+            caster: factory.into(),
             ability: c.symbols.ability("Build").unwrap(),
         }])
         .unwrap();
@@ -152,7 +153,11 @@ fn queue_commit_is_orthogonal_to_product_payment_and_optional_cooldown() {
                         );
                         assert_eq!(b.sim.entities().count(), if product { 4 } else { 1 });
                         assert_eq!(produced, if product { 3 } else { 0 });
-                        assert_eq!(b.value(b.money), 70);
+                        assert_eq!(
+                            b.value(b.money),
+                            70,
+                            "{scope} {product} {mode} {time} {cooldown}"
+                        );
                         assert_eq!(b.sim.production_work().pending_orders, 0);
                     }
                 }
@@ -209,7 +214,7 @@ fn concurrent_workstations_share_one_executor_and_settle_each_shot_once() {
         let ability = b.ability;
         b.command(Command::RequestAbility {
             house: OWNER,
-            caster: b.factory,
+            caster: b.factory.into(),
             ability,
         });
         b.until(7);

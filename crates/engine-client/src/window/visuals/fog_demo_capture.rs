@@ -90,7 +90,7 @@ fn retail_fog_demo_retail_ghost_pixels_and_reobserve() {
     let ability = host.symbols().ability("ConsoleFogReveal").unwrap();
     let reveal = || Command::RequestAbility {
         house: HouseId(0),
-        caster: console,
+        caster: console.into(),
         ability,
     };
     let initial = host.snapshot_for(HouseId(0), None);

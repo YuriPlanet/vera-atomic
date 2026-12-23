@@ -15,10 +15,13 @@ impl Sim {
         let targeted = self.rules.abilities[request.ability.0 as usize]
             .search_area
             .is_some();
+        let cast_operation = self.operation_store.casts.find(request.caster, request.id);
         if !targeted
+            && cast_operation.is_none()
             && let Some((payer, counter, amount)) = request.pay_on_cast
             && (amount <= 0
-                || !self.operation_payment_allowed(
+                || !self.can_fund_ability(
+                    request.ability,
                     Some(payer),
                     engine_schema::AbilityCost { counter, amount },
                 ))
@@ -34,11 +37,12 @@ impl Sim {
         let creates_product = final_stage && ability.produce_entity.is_some();
         let birth = if creates_product {
             match self.plan_ability_birth(
-                request.caster,
+                request.caster.entity().expect("entity product"),
                 request.house,
                 request.ability,
                 request.target_cell,
                 request.target_surface,
+                cast_operation.map(|op| self.operation_store.record(op).trigger),
             ) {
                 Ok(Some(plan)) => Some(plan),
                 Ok(None) => return CastStepResult::WaitingExit,
@@ -69,15 +73,20 @@ impl Sim {
             &[]
         };
         let needs_firepower = request.target.is_some()
-            || targeted && request.target_cell.is_some()
+            || request.target_cell.is_some()
+                && (targeted || !local.is_empty() || !ending.is_empty())
             || (!request.captured.is_empty() && (!local.is_empty() || !ending.is_empty()));
-        let result = needs_firepower
-            .then(|| {
+        let result = request
+            .caster
+            .entity()
+            .filter(|_| needs_firepower)
+            .map(|shooter| {
                 self.combined_modifier_bounded(
-                    request.caster,
+                    shooter,
                     ModifierKind::WeaponDamage,
                     &mut budget.effects,
                 )
+                .map(|base| self.weapon_firepower(shooter, base))
                 .map_err(|()| (origin, DiagnosticKind::EffectWorkLimit))
             })
             .transpose()
@@ -103,7 +112,26 @@ impl Sim {
             .and_then(|firepower| {
                 let original = std::mem::take(&mut writes.leaves);
                 for (rule, effect, context) in original {
-                    if matches!(effect, Effect::Relocate(..)) {
+                    if let Effect::SearchArea(ActorSelector::PreviousCell, area, child) = effect {
+                        let mut origin_event = context;
+                        let (cell, surface) = match request.previous {
+                            Some(crate::AbilityTarget::Cell(cell)) => (cell, None),
+                            Some(crate::AbilityTarget::Surface(target)) => {
+                                (target.node.cell, Some(target))
+                            }
+                            _ => {
+                                blocked = true;
+                                continue;
+                            }
+                        };
+                        origin_event.target_cell = Some(cell);
+                        origin_event.target_surface = surface;
+                        writes.leaves.push((
+                            rule,
+                            Effect::SearchArea(ActorSelector::TargetCell, area, child),
+                            origin_event,
+                        ));
+                    } else if let Effect::Relocate(_, _, mode) = effect {
                         let Some(cell) = request.target_cell else {
                             blocked = true;
                             continue;
@@ -121,7 +149,7 @@ impl Sim {
                                         |cell| {
                                             (
                                                 crate::movement::CellLease {
-                                                    surface: engine_map::SurfaceId(0),
+                                                    surface: lease.surface,
                                                     cell,
                                                     slot: crate::movement::SubSlot::Whole,
                                                 },
@@ -132,9 +160,28 @@ impl Sim {
                                 );
                             }
                         }
-                        plan =
-                            self.plan_relocation_with_birth(request.captured, cell, &birth_leases);
-                        blocked |= plan.as_ref().is_none_or(Vec::is_empty);
+                        let node = engine_map::SurfaceNode {
+                            cell,
+                            surface: request
+                                .target_surface
+                                .map_or(engine_map::SurfaceId(0), |target| target.node.surface),
+                        };
+                        plan = match mode {
+                            engine_schema::RelocationMode::Atomic => {
+                                let all =
+                                    self.plan_relocation(request.captured, node, &birth_leases);
+                                blocked |= all.as_ref().is_none_or(Vec::is_empty);
+                                all
+                            }
+                            engine_schema::RelocationMode::Available => self
+                                .plan_available_relocation(
+                                    request.captured,
+                                    node,
+                                    &birth_leases,
+                                    &mut budget.effects,
+                                )
+                                .map_err(|()| (origin, DiagnosticKind::EffectWorkLimit))?,
+                        };
                     } else {
                         writes.leaves.push((rule, effect, context));
                     }
@@ -197,15 +244,12 @@ impl Sim {
             let debit = request.pay_on_cast.map(|(payer, counter, amount)| {
                 PendingWrite::ability_debit(event, origin, payer.target(), counter, amount)
             });
-            if targeted || debit.is_some() {
+            {
                 let payment = super::operation::PaymentContext {
                     event,
                     debit,
-                    operation: weapon_operation,
-                    external_gameplay: plan.is_some()
-                        || birth.is_some()
-                        || ground_impact
-                        || (!targeted && request.had_prior_weapon_effect),
+                    operation: cast_operation,
+                    external_gameplay: plan.is_some() || birth.is_some() || ground_impact,
                 };
                 settlement = self.settle_operation_root(
                     payment,
@@ -223,9 +267,11 @@ impl Sim {
                 let arrivals: Vec<_> = relocation
                     .iter()
                     .copied()
-                    .filter(|&(entity, cell, _)| {
-                        self.position_slot(entity)
-                            .is_some_and(|position| position.cell_floor() != cell)
+                    .filter(|&(entity, node, _)| {
+                        self.spatial_pose_slot(entity).is_some_and(|pose| {
+                            pose.position.cell_floor() != node.cell
+                                || pose.surface_id != node.surface.0
+                        })
                     })
                     .map(|(entity, cell, _)| (entity, cell))
                     .collect();
@@ -251,7 +297,7 @@ impl Sim {
                 relocation_contacts: Some((relocation_contacts.len(), origin)),
                 relocation_cells: plan.as_deref().unwrap_or(&[]),
                 birth: birth.as_ref().map(|plan| super::operation::OperationBirth {
-                    caster: request.caster,
+                    caster: request.caster.entity().expect("entity product"),
                     house: request.house,
                     ability: request.ability,
                     target: request.target,
@@ -273,6 +319,11 @@ impl Sim {
             }
             Ok(None) if !targeted && settlement == Settlement::Empty => {
                 self.chain = queue;
+                if !final_stage {
+                    // A pure selection or capture stage carries the fee forward
+                    // to the next stage without locking or rejecting it.
+                    return CastStepResult::CompletedEmpty;
+                }
                 self.reject_cast_no_effect::<TRACE>(request.id, request.stage);
                 return CastStepResult::Rejected;
             }
@@ -290,14 +341,15 @@ impl Sim {
             self.commit_relocation(&plan);
             queue.extend(relocation_contacts);
         }
-        if immediate && let Some(op) = weapon_operation {
-            self.commit_weapon_cast_effect(op);
+        if immediate && let Some(op) = cast_operation {
+            self.commit_cast_effect(op);
         }
         if let Some(child) = born {
-            self.complete_queued_birth_before_notify(request.caster, request.id);
+            let producer = request.caster.entity().expect("entity product");
+            self.complete_queued_birth_before_notify(producer, request.id);
             self.notify_ability_birth::<TRACE>(
                 crate::production::ProducedNotice::new(
-                    request.caster,
+                    producer,
                     child,
                     request.house,
                     request.ability,
@@ -334,23 +386,22 @@ impl Sim {
                 frame_fused,
             )
         };
-        if !request.had_prior_weapon_effect
+        if !request.had_prior_commit
             && let Some(op) = weapon_operation
-            && self.weapon_cast_effectful(op)
+            && self.cast_effectful(op)
         {
             self.finish_weapon_operation::<TRACE>(op, snapshot, event, frame_derived, frame_fused);
         }
-        if weapon_operation.is_some_and(|op| {
+        if cast_operation.is_some_and(|op| {
             self.operation_store
                 .get(op)
-                .is_some_and(|r| r.waiting_for_funds)
+                .is_some_and(|r| r.waiting_on.is_some())
         }) {
             return CastStepResult::Blocked;
         }
         if !immediate {
             if !staged {
-                if targeted
-                    && (!final_stage || request.had_prior_weapon_effect)
+                if (!final_stage || targeted && request.had_prior_commit)
                     && !*frame_fused
                     && self.ability_diagnostics().len() == diagnostics_before
                 {

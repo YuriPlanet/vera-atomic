@@ -308,7 +308,11 @@ pub(super) fn apply(
         let Some(&(x, y)) = eligible.get(&item.entity) else {
             continue;
         };
-        if item.frame.darken() || item.frame.writes_depth() {
+        if item.frame.darken()
+            || item.frame.independent_depth
+            || item.band != crate::sprite::DisplayBand::Ground
+            || item.frame.writes_depth()
+        {
             continue;
         }
         let reference = if item.primary {
@@ -324,6 +328,7 @@ pub(super) fn apply(
     }
     for item in &mut sprites.instances {
         if !item.frame.darken()
+            && !item.frame.independent_depth
             && let Some(lift) = lifts.get(&item.entity)
         {
             item.depth_offset += lift;

@@ -383,7 +383,7 @@ fn battlefield_with_rules(
                 ] {
                     commands.push(Command::RequestAbility {
                         house: house_id,
-                        caster: actor,
+                        caster: actor.into(),
                         ability: action,
                     });
                 }

@@ -31,6 +31,7 @@ pub(super) struct DrawContext<'a> {
     pub minimap: Option<&'a mut Minimap>,
     pub visuals: Option<&'a crate::window::visuals::SceneVisuals>,
     pub disabled: &'a BTreeSet<NodeId>,
+    pub counts: &'a BTreeMap<NodeId, engine_sim::DispatchSummary>,
     pub timers: &'a BTreeMap<NodeId, (u64, u64)>,
     pub active: &'a BTreeSet<NodeId>,
     pub hover: Option<NodeId>,
@@ -559,6 +560,24 @@ pub(super) fn canvas_draws(
                 budget,
                 matches!(node.widget, Widget::SlotGrid(_)),
             );
+        }
+        if let Some(summary) = context.counts.get(&node.id)
+            && let Widget::Button(button) = &node.widget
+            && let Some(count) = button.badge(*summary)
+        {
+            let mut rect = placed.rect;
+            rect[1] = (rect[3] - 12.0 * scale).max(rect[1]);
+            if let Some(clip) = visible_rect(placed.rect, placed.clip) {
+                text(
+                    &mut out,
+                    rect,
+                    clip,
+                    count.to_string(),
+                    TextAlign::Right,
+                    scale,
+                    budget,
+                );
+            }
         }
         if let Some(&(remaining, total)) = context.timers.get(&node.id)
             && total > 0

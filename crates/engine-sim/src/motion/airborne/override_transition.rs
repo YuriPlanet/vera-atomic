@@ -175,7 +175,7 @@ impl Sim {
             }
         } else if controlled
             && self.movement.has_anchor(entity)
-            && self.can_relocate_topology(entity)
+            && self.can_take_off_with_load(entity)
         {
             OverrideTransition::Takeoff
         } else {
@@ -373,6 +373,21 @@ impl Sim {
                     *work.1 = true;
                     return None;
                 }
+            }
+        }
+        body.ground_contact = GroundContactPolicy::LandToGrid;
+        if let Some(target) = self.desired_facing(entity) {
+            let limit = i32::from(flight.turn_step());
+            let delta = i32::from(target.wrapping_sub(body.ground_facing) as i16);
+            let next = if limit == 0 {
+                target
+            } else {
+                body.ground_facing
+                    .wrapping_add(delta.clamp(-limit, limit) as u16)
+            };
+            if next != body.ground_facing {
+                body.ground_facing = next;
+                body.motion.facing = vector_motion::facing_vector(next);
             }
         }
         body.age = body.age.saturating_add(1);

@@ -75,6 +75,7 @@ impl EventValidation {
                 Effect::Ref(root) => stack.push((root, false, false, false, false)),
                 Effect::VisitOwned(_, _, child)
                 | Effect::VisitContents(_, child)
+                | Effect::VisitAttachments(_, child)
                 | Effect::VisitLinks(_, _, child)
                 | Effect::SearchArea(_, _, child) => {
                     if !primitive(effect, false, false) {
@@ -132,6 +133,7 @@ impl EventValidation {
                     Some(
                         Effect::VisitOwned(_, _, child)
                         | Effect::VisitContents(_, child)
+                        | Effect::VisitAttachments(_, child)
                         | Effect::VisitLinks(_, _, child)
                         | Effect::SearchArea(_, _, child),
                     ) => Some((child, true, 1)),
@@ -219,6 +221,7 @@ impl EventValidation {
                     Effect::Ref(child) => stack.push((child, child_staged, in_area, in_set, false)),
                     Effect::VisitOwned(_, _, child)
                     | Effect::VisitContents(_, child)
+                    | Effect::VisitAttachments(_, child)
                     | Effect::VisitLinks(_, _, child)
                     | Effect::SearchArea(_, _, child) => {
                         if !primitive(op, child_staged, in_area) {
@@ -272,6 +275,7 @@ impl EventValidation {
         for &effect in effects {
             if let Effect::VisitOwned(_, _, child)
             | Effect::VisitContents(_, child)
+            | Effect::VisitAttachments(_, child)
             | Effect::VisitLinks(_, _, child)
             | Effect::SearchArea(_, _, child) = effect
             {

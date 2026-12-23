@@ -15,9 +15,9 @@ fn crew_follows_committed_seat_across_three_independent_inputs() {
     let house = HouseId(0);
     m.step(&[spawn(&s, house, "FV", 6, 6)]);
     let host = m.sims[0].entities().next().unwrap();
-    let request = |caster, name| Command::RequestAbility {
+    let request = |caster: engine_sim::EntityId, name| Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     };
     let mode = |sim: &Sim, name: &str| {
@@ -56,8 +56,10 @@ fn crew_follows_committed_seat_across_three_independent_inputs() {
             .unwrap();
         m.step(&[request(id, "EmbarkCarrier")]);
         m.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house,
-            caster: id,
+            caster: id.into(),
             cast: m.sims[0].cast_sessions(id)[0].id,
             target: AbilityTarget::Entity(host),
         }]);
@@ -109,12 +111,14 @@ fn repair_passenger_actually_restores_a_friendly_vehicle() {
     let host = unit(&m.sims[0], &s, "FV");
     m.step(&[Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: s.ability("EmbarkCarrier").unwrap(),
     }]);
     m.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house,
-        caster,
+        caster: caster.into(),
         cast: m.sims[0].cast_sessions(caster)[0].id,
         target: AbilityTarget::Entity(host),
     }]);
@@ -242,12 +246,14 @@ fn dismount_does_not_reset_the_committed_weapon_clock() {
     );
     m.step(&[Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: s.ability("EmbarkCarrier").unwrap(),
     }]);
     m.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house,
-        caster,
+        caster: caster.into(),
         cast: m.sims[0].cast_sessions(caster)[0].id,
         target: AbilityTarget::Entity(host),
     }]);
@@ -271,7 +277,7 @@ fn dismount_does_not_reset_the_committed_weapon_clock() {
     assert_eq!(m.sims[0].ability_cooldown_until(host, empty), Some(due));
     m.step(&[Command::RequestAbility {
         house,
-        caster: host,
+        caster: host.into(),
         ability: s.ability("ExitCarrier").unwrap(),
     }]);
     while m.sims[0].frame() < due {

@@ -132,7 +132,7 @@ fn transfer_uses_same_house_slot_order_and_detaches_after_last_successor() {
         &mut b,
         &[Command::RequestAbility {
             house: HouseId(0),
-            caster: factory,
+            caster: factory.into(),
             ability,
         }],
     );

@@ -85,6 +85,7 @@ impl SceneVisuals {
                 assets,
                 &mut self.sprites,
                 extended::DrawContext {
+                    fog: frame.fog.as_ref(),
                     bounds: self.bounds,
                     frame: now,
                     terrain,

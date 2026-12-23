@@ -1,0 +1,488 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Exercise real command, snapshot, lighting, overlay and GPU paths together.
+use super::*;
+use crate::window::controls::ControlGroups;
+use engine_sim::{AbilityCaster, OwnerBinding, ScopeTarget};
+
+fn local() -> World {
+    let mut w = World::match_view(
+        "[Settings]\nSide=9\nColor=1\nBases=Yes\nUnitCount=0\nAIPlayers=1\nSuperWeapons=Yes\n[HouseHandicaps]\nMulti2=1\n",
+        "PCV",
+        "DeployYard",
+        "YACNST",
+    );
+    w.host.enable_presentation();
+    w.camera.center = project_cell(
+        w.anchor.x + 4,
+        w.anchor.y + 4,
+        w.index.height(w.anchor.x, w.anchor.y),
+    );
+    w
+}
+
+fn observe(w: &mut World, house: HouseId, reset: bool) {
+    w.frame = w.host.snapshot_for(house, (!reset).then_some(&w.frame));
+    w.visuals
+        .update_with_terrain(
+            &w.frame,
+            &w.frame.transient_fx.cues,
+            &[],
+            Some(&w.index),
+            Some(&w.host),
+        )
+        .unwrap();
+}
+
+fn overlay(w: &mut World, select: Option<EntityId>) -> Vec<u8> {
+    w.render_focus(
+        true,
+        Some(selection::Focus {
+            selected: &select.map(|id| Handle(id.to_wire())).into_iter().collect(),
+            hover: None,
+            groups: &ControlGroups::default(),
+        }),
+    )
+}
+
+fn record(w: &World, group: &str, i: u64, rgba: &[u8]) {
+    capture::png(
+        group,
+        &format!("{i:04}"),
+        w.camera.size.map(|x| x as u32),
+        rgba,
+    );
+}
+
+#[test]
+#[ignore = "installed skirmish art and GPU"]
+fn retail_strategic_control_links() {
+    let mut w = local();
+    let victim = beams::spawn(&mut w, "AMCV", OPPONENT, [6, 4]);
+    let source = beams::spawn(&mut w, "YURIPR", PLAYER, [2, 5]);
+    for _ in 0..10 {
+        if w.host.sim().owner_bound(victim) {
+            break;
+        }
+        w.host.step(&[]).unwrap();
+    }
+    let Some(OwnerBinding::Temporary { since, .. }) = w.host.sim().owner_binding(victim) else {
+        panic!("not controlled")
+    };
+    let mut rings = Vec::new();
+    for i in 0..30 {
+        if i > 0 {
+            w.host.step(&[]).unwrap();
+        }
+        observe(&mut w, PLAYER, i == 0);
+        let age = w.frame.frame - since;
+        let base = w.render_scene();
+        assert_eq!(age, i);
+        let view = overlay(
+            &mut w,
+            match i {
+                24..=26 => Some(source),
+                27.. => Some(victim),
+                _ => None,
+            },
+        );
+        let line = link_pixels(&view);
+        if (20..24).contains(&i) {
+            assert_eq!(line, 0);
+        } else {
+            assert!(line > 100, "link at {age}");
+        }
+        if i < 24 {
+            let mark = mark_pixels(&base, &view);
+            assert!(mark.len() > 24, "missing temporary ring at {age}");
+            if i >= 8 {
+                assert_eq!(mark, rings[i as usize % 8]);
+            } else {
+                rings.push(mark);
+            }
+        }
+        record(&w, "links", i, &view);
+    }
+    verify_cycle(&rings);
+    // Same instant, no inherited permissions for the previous owner.
+    observe(&mut w, OPPONENT, true);
+    let hidden = overlay(&mut w, None);
+    assert_eq!(link_pixels(&hidden), 0);
+    assert!(mark_pixels(&w.render_scene(), &hidden).is_empty());
+    observe(&mut w, PLAYER, true);
+    assert!(link_pixels(&overlay(&mut w, Some(source))) > 100);
+    w.host.step(&[Command::Despawn { entity: source }]).unwrap();
+    observe(&mut w, PLAYER, false);
+    let view = overlay(&mut w, None);
+    record(&w, "links", 30, &view);
+    assert!(!w.host.sim().owner_bound(victim));
+    assert_eq!(w.host.sim().owner(victim), Some(OPPONENT));
+    assert_eq!(link_pixels(&view), 0);
+    assert!(mark_pixels(&w.render_scene(), &view).is_empty());
+    // Same vehicle, permanent claim. No controller link or stale temporary mark.
+    power(&mut w);
+    beams::place(&mut w, "YAPPET", [0, 5]);
+    for _ in 0..9000 {
+        w.host.step(&[]).unwrap();
+    }
+    launch(
+        &mut w,
+        AbilityCaster::House(PLAYER),
+        "PsychicDominatorSpecial",
+        [6, 4],
+    );
+    // Frame the elevated clip as well as the capture ring on the ground.
+    w.camera.size = [560., 480.];
+    w.camera.center[1] -= 40.;
+    let mut claims = Vec::new();
+    for i in 0..=28 {
+        if i > 0 {
+            w.host.step(&[]).unwrap();
+        }
+        observe(&mut w, PLAYER, i == 0);
+        let base = w.render_scene();
+        let view = overlay(&mut w, None);
+        record(&w, "claim", i, &view);
+        if i == 18 {
+            let parts = |name: &str| {
+                let id = w.host.symbols().template(name).unwrap().0;
+                let entity = w
+                    .frame
+                    .entities
+                    .iter()
+                    .find(|e| e.template_id == id)
+                    .unwrap();
+                let item = w
+                    .visuals
+                    .sprites
+                    .instances
+                    .iter()
+                    .find(|s| s.entity == entity.handle && s.primary)
+                    .unwrap();
+                assert_eq!(item.band, crate::sprite::DisplayBand::Air);
+                assert!(item.pick_through && !item.frame.writes_depth());
+                let [x, y, z] = item.position;
+                let top = crate::project(x, y, z)[1] + item.frame.offset_y as f32;
+                top + item.frame.height as f32 / 2.
+            };
+            let rise = parts("DominatorRing") - parts("DominatorOrigin");
+            assert!(
+                (rise - 108.).abs() < 18.,
+                "projected head/ring separation {rise}"
+            );
+        }
+        assert_eq!(link_pixels(&view), 0);
+        let mark = mark_pixels(&base, &view);
+        assert_eq!(
+            w.host.sim().owner_binding(victim),
+            (i >= 13).then_some(OwnerBinding::Permanent)
+        );
+        if i < 13 {
+            assert!(mark.is_empty());
+        } else {
+            assert!(mark.len() > 24);
+            if i < 21 {
+                claims.push(mark);
+            } else {
+                assert_eq!(mark, claims[(i - 21) as usize]);
+            }
+        }
+    }
+    verify_cycle(&claims);
+    assert!(claims.iter().all(|a| !rings.contains(a)));
+}
+
+fn link_pixels(view: &[u8]) -> usize {
+    view.as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[..3] == [176, 96, 255])
+        .count()
+}
+
+fn mark_pixels(base: &[u8], view: &[u8]) -> Vec<(usize, [u8; 3])> {
+    base.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(view.as_chunks::<4>().0.iter())
+        .enumerate()
+        .filter(|(_, (a, b))| a != b && b[..3] != [176, 96, 255])
+        .map(|(i, (_, p))| (i, [p[0], p[1], p[2]]))
+        .collect()
+}
+
+fn verify_cycle<T: PartialEq>(marks: &[T]) {
+    assert_eq!(marks.len(), 8);
+    for (i, mark) in marks.iter().enumerate() {
+        assert!(!marks[..i].contains(mark));
+    }
+}
+
+fn launch(w: &mut World, caster: AbilityCaster, name: &str, at: [i32; 2]) {
+    request(w, caster, name);
+    confirm(w, caster, at);
+}
+
+fn request(w: &mut World, caster: AbilityCaster, name: &str) {
+    let ability = w.host.symbols().ability(name).unwrap();
+    w.host
+        .step(&[Command::RequestAbility {
+            house: PLAYER,
+            caster,
+            ability,
+        }])
+        .unwrap();
+}
+fn confirm(w: &mut World, caster: AbilityCaster, at: [i32; 2]) {
+    let cast = w
+        .host
+        .sim()
+        .cast_sessions(caster)
+        .first()
+        .unwrap_or_else(|| panic!("{caster:?}: {:?}", w.host.sim().diagnostics()))
+        .id;
+    w.host
+        .step(&[Command::SelectAbilityTarget {
+            house: PLAYER,
+            caster,
+            cast,
+            attempt: 0,
+            stage: 0,
+            target: AbilityTarget::Cell(CellCoord {
+                x: w.anchor.x + at[0],
+                y: w.anchor.y + at[1],
+            }),
+        }])
+        .unwrap();
+}
+
+#[test]
+#[ignore = "installed skirmish art and GPU"]
+fn retail_strategic_lighting() {
+    let mut w = local();
+    power(&mut w);
+    let silo = beams::place(&mut w, "NAMISL", [-3, 0]);
+    beams::place(&mut w, "GAWEAT", [5, 1]);
+    beams::place(&mut w, "YAPPET", [0, 5]);
+    for _ in 0..9000 {
+        w.host.step(&[]).unwrap();
+    }
+    launch(&mut w, silo.into(), "NukeSpecial", [10, 10]);
+    let start = w.host.sim().frame();
+    for i in 1..=1050 {
+        match i {
+            599 => request(
+                &mut w,
+                AbilityCaster::House(PLAYER),
+                "LightningStormSpecial",
+            ),
+            600 => confirm(&mut w, AbilityCaster::House(PLAYER), [10, 10]),
+            982 => request(
+                &mut w,
+                AbilityCaster::House(PLAYER),
+                "PsychicDominatorSpecial",
+            ),
+            983 => confirm(&mut w, AbilityCaster::House(PLAYER), [10, 10]),
+            _ => {
+                w.host.step(&[]).unwrap();
+            }
+        }
+        assert_eq!(w.host.sim().frame(), start + i);
+        let expected = match i {
+            1002..=1021 => Some([1.75, 1.5, 1.25]),
+            850..=1001 | 1022..=1030 => Some([0.30, 0.40, 0.75]),
+            1031..=1042 => Some([0.85, 0.20, 0.30]),
+            _ => None,
+        };
+        assert_eq!(
+            w.visuals
+                .config()
+                .unwrap()
+                .scene_override(w.host.sim())
+                .map(|l| l.rgb),
+            expected,
+            "profile at {i}"
+        );
+        if (848..=851).contains(&i) || i >= 980 {
+            observe(&mut w, PLAYER, i == 848 || i == 980);
+            let view = overlay(&mut w, None);
+            record(&w, "sky", i, &view);
+            // Top-layer clouds cross this building. Keep the real composite
+            // and measure its underlying light in a second draw of the same tick.
+            let full = w.visuals.sprites.clone();
+            w.visuals
+                .sprites
+                .instances
+                .retain(|s| s.band != crate::sprite::DisplayBand::Top);
+            let under = if w.visuals.sprites.instances.len() != full.instances.len() {
+                overlay(&mut w, None)
+            } else {
+                view.clone()
+            };
+            w.visuals.sprites = full;
+            let roof = |pixels: &[u8]| {
+                pixels
+                    .as_chunks::<2240>()
+                    .0
+                    .iter()
+                    .skip(111)
+                    .take(76)
+                    .flat_map(|row| row[411 * 4..526 * 4].iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            let building = roof(&under);
+            if i == 1031 {
+                let covered = roof(&view)
+                    .iter()
+                    .zip(&building)
+                    .filter(|(a, b)| a.abs_diff(**b) > 20)
+                    .count();
+                assert!(covered > 2000, "missing cloud over roof: {covered}");
+            }
+            let [r, g, b] = mean_rgb(&building);
+            let valid = match i {
+                1002..=1021 => r > 140 && g > 110 && b > 85,
+                850..=1001 | 1022..=1030 => b > r && b > g && r < 65,
+                1031..=1042 => r > 2 * g && r > b + 30,
+                _ => r > g && g > b && r < 2 * g,
+            };
+            assert!(valid, "frame {i}, RGB {r} {g} {b}");
+        }
+    }
+}
+
+fn mean_rgb(view: &[u8]) -> [usize; 3] {
+    let mut sums = [0; 3];
+    for p in view.as_chunks::<4>().0.iter() {
+        for k in 0..3 {
+            sums[k] += p[k] as usize;
+        }
+    }
+    sums.map(|n| n / (view.len() / 4))
+}
+
+fn power(w: &mut World) {
+    w.host
+        .step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: w.host.symbols().counter("PowerSupply").unwrap(),
+            delta: 2000,
+        }])
+        .unwrap();
+}
+
+#[test]
+#[ignore = "installed skirmish art and GPU"]
+fn retail_strategic_overload_slots() {
+    let mut w = local();
+    let targets =
+        [[5, 3], [5, 4], [5, 5], [5, 6]].map(|at| beams::spawn(&mut w, "AMCV", OPPONENT, at));
+    let source = beams::spawn(&mut w, "MIND", PLAYER, [2, 5]);
+    let mut stages = [false; 5];
+    for i in 0..=65 {
+        if i != 0 {
+            w.host.step(&[]).unwrap();
+        }
+        observe(&mut w, PLAYER, i == 0);
+        let n = w.host.sim().owner_link_count(source);
+        stages[n] = true;
+        let mut slots = vec![0; 3];
+        slots[..n.min(3)].fill(1);
+        if n > 3 {
+            slots.push(3);
+        }
+        selection::verify_strip(
+            &w,
+            Handle(source.to_wire()),
+            [-5, 10],
+            &slots,
+            "pips.shp",
+            5,
+            (3, None),
+        );
+        let view = overlay(&mut w, Some(source));
+        record(&w, "overload", i, &view);
+    }
+    assert!(stages[1..].iter().all(|&seen| seen));
+    assert_eq!(w.host.sim().health(source), Some((450, 500)));
+    for _ in 0..600 {
+        w.host.step(&[]).unwrap();
+        if w.host.sim().health(source).is_none() {
+            break;
+        }
+    }
+    assert!(w.host.sim().health(source).is_none());
+    observe(&mut w, PLAYER, true);
+    for id in targets {
+        assert_eq!(w.host.sim().owner(id), Some(OPPONENT));
+        assert!(!w.host.sim().owner_bound(id));
+    }
+    let view = overlay(&mut w, None);
+    assert_eq!(link_pixels(&view), 0);
+    assert!(mark_pixels(&w.render_scene(), &view).is_empty());
+}
+
+#[test]
+#[ignore = "installed skirmish art and GPU"]
+fn retail_strategic_bolt() {
+    let mut w = local();
+    power(&mut w);
+    beams::place(&mut w, "GAWEAT", [5, 1]);
+    for _ in 0..9000 {
+        w.host.step(&[]).unwrap();
+    }
+    launch(
+        &mut w,
+        AbilityCaster::House(PLAYER),
+        "LightningStormSpecial",
+        [5, 6],
+    );
+    w.camera.center = project_cell(
+        w.anchor.x + 5,
+        w.anchor.y + 6,
+        w.index.height(w.anchor.x + 5, w.anchor.y + 6),
+    );
+    let config = w.visuals.config().unwrap();
+    for (name, expected) in [
+        ("StormBolt", "anim.pal"),
+        ("StormCloud", "uniturb.pal"),
+        ("DominatorOrigin", "anim.pal"),
+        ("DominatorRing", "anim.pal"),
+    ] {
+        let id = w.host.symbols().template(name).unwrap().0;
+        assert_eq!(config.definition(id).unwrap().palette, expected, "{name}");
+        assert!(config.illumination(id).unwrap().intensity_only);
+    }
+    w.camera.center[1] -= 130.;
+    w.camera.size = [620., 460.];
+    w.camera.zoom = 1.25;
+    for i in 1..=304 {
+        w.host.step(&[]).unwrap();
+        if i < 278 {
+            continue;
+        }
+        observe(&mut w, PLAYER, i == 278);
+        let view = w.render_scene();
+        record(&w, "bolt", i, &view);
+        if (288..=294).contains(&i) {
+            // Isolate the first central strike from the adjacent scatter strikes.
+            let flash = view
+                .as_chunks::<{ 620 * 4 }>()
+                .0
+                .iter()
+                .skip(198)
+                .take(200)
+                .flat_map(|row| row[261 * 4..367 * 4].as_chunks::<4>().0.iter())
+                .filter(|p| p[2] > 150 && p[1] > 130 && p[2] > p[0])
+                .count();
+            if (290..293).contains(&i) {
+                assert!(flash > 1200, "central strike at {i}: {flash}");
+            } else {
+                assert_eq!(flash, 0, "leaked strike at {i}");
+            }
+            let [r, g, b] = mean_rgb(&view);
+            assert!(b > g && b > r, "storm tint missing at {i}");
+        }
+    }
+}

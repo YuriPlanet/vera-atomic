@@ -64,7 +64,7 @@ fn advance(
 fn request(host: &SessionHost, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability: host.symbols().ability(name).unwrap(),
     }
 }

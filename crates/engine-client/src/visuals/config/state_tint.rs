@@ -13,6 +13,7 @@ pub(crate) struct StateStyle {
     pub owner_compare: Option<(CounterId, CounterId, bool)>,
     pub tint: [f32; 3],
     pub brightness: f32,
+    pub envelope: Option<std::sync::Arc<Envelope>>,
     pub pulse: Option<(u16, u16)>,
 }
 
@@ -39,9 +40,17 @@ pub(super) fn compile(
                     "StateTint requires template and name",
                 )
             })?;
-        let template = symbols
-            .template(template)
-            .ok_or_else(|| diagnostic(source, section, entry.line, "unknown StateTint template"))?;
+        let scope = if template == "*" {
+            0..rules.templates().len()
+        } else {
+            let id = symbols
+                .template(template)
+                .ok_or_else(|| {
+                    diagnostic(source, section, entry.line, "unknown StateTint template")
+                })?
+                .0 as usize;
+            id..id + 1
+        };
         let fields = &mut entry.fields;
         let tag = fields
             .remove("When.Tag")
@@ -112,6 +121,40 @@ pub(super) fn compile(
                 ));
             }
         };
+        if template == "*" && status.is_none() {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "wildcard StateTint requires When.Status",
+            ));
+        }
+        let mut curve = |key| {
+            fields.remove(key).map(|(at,v)|{
+            Curve::parse(&v).ok_or_else(||diagnostic(source,section,at,format!("{key} needs 2..32 ordered tick:brightness keys starting at zero in 0..2")))
+        }).transpose()
+        };
+        let envelope = match (
+            curve("Brightness.Start")?,
+            curve("Brightness.Loop")?,
+            curve("Brightness.End")?,
+        ) {
+            (None, None, None) => None,
+            (start, Some(repeat), end)
+                if status.is_some_and(|id| rules.statuses[id.0 as usize].duration.is_some())
+                    && pulse.is_none() =>
+            {
+                Some(std::sync::Arc::new(Envelope { start, repeat, end }))
+            }
+            _ => {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    entry.line,
+                    "brightness animation needs a finite When.Status and Brightness.Loop without Pulse",
+                ));
+            }
+        };
         if let Some((key, (at, _))) = fields.iter().next() {
             return Err(diagnostic(
                 source,
@@ -120,23 +163,109 @@ pub(super) fn compile(
                 format!("unknown field {key}"),
             ));
         }
-        let styles = &mut result[template.0 as usize];
-        if styles.len() >= 16 {
-            return Err(diagnostic(
-                source,
-                section,
-                entry.line,
-                "maximum 16 state tints per template",
-            ));
+        for styles in &mut result[scope] {
+            if styles.len() >= 16 {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    entry.line,
+                    "maximum 16 state tints per template",
+                ));
+            }
+            styles.push(StateStyle {
+                tag,
+                status,
+                owner_compare,
+                tint,
+                brightness,
+                envelope: envelope.clone(),
+                pulse,
+            });
         }
-        styles.push(StateStyle {
-            tag,
-            status,
-            owner_compare,
-            tint,
-            brightness,
-            pulse,
-        });
     }
     Ok(result)
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Envelope {
+    start: Option<Curve>,
+    repeat: Curve,
+    end: Option<Curve>,
+}
+#[cfg(any(test, feature = "window"))]
+impl Envelope {
+    pub fn sample(&self, left: u64, total: u64) -> f32 {
+        if let Some(end) = &self.end
+            && left <= end.duration()
+        {
+            return end.sample(end.duration() - left);
+        }
+        let mut age = total.saturating_sub(left);
+        if let Some(start) = &self.start {
+            if age < start.duration() {
+                return start.sample(age);
+            }
+            age -= start.duration();
+        }
+        self.repeat.sample(age % self.repeat.duration())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Curve(Vec<(u16, f32)>);
+impl Curve {
+    fn parse(input: &str) -> Option<Self> {
+        let mut keys = Vec::new();
+        for item in input.split(',') {
+            let (t, b) = item.split_once(':')?;
+            let tick = t.trim().parse::<u16>().ok()?;
+            let brightness = b.trim().parse::<f32>().ok()?;
+            if keys.len() >= 32
+                || !(0.0..=2.0).contains(&brightness)
+                || keys.last().map_or(tick != 0, |(last, _)| tick <= *last)
+            {
+                return None;
+            }
+            keys.push((tick, brightness));
+        }
+        (keys.len() >= 2).then_some(Self(keys))
+    }
+    #[cfg(any(test, feature = "window"))]
+    fn duration(&self) -> u64 {
+        u64::from(self.0[self.0.len() - 1].0)
+    }
+    #[cfg(any(test, feature = "window"))]
+    fn sample(&self, t: u64) -> f32 {
+        let i = self
+            .0
+            .partition_point(|(tick, _)| u64::from(*tick) < t)
+            .max(1);
+        let (a, x) = self.0[i - 1];
+        let (b, y) = self.0[i];
+        x + (y - x) * (t - u64::from(a)) as f32 / f32::from(b - a)
+    }
+}
+
+#[test]
+fn envelope_uses_the_observed_status_age_and_last_ticks() {
+    for bad in ["", "0:1", "0:0,0:2", "1:1,2:2", "0:1,3:NaN", "0:1,2:3"] {
+        assert!(Curve::parse(bad).is_none());
+    }
+    let e = Envelope {
+        start: Curve::parse("0:1,6:2"),
+        repeat: Curve::parse("0:2,4:0,8:2").unwrap(),
+        end: Curve::parse("0:0,4:1"),
+    };
+    for (age, value) in [
+        (0, 1.),
+        (3, 1.5),
+        (6, 2.),
+        (10, 0.),
+        (14, 2.),
+        (96, 0.),
+        (98, 0.5),
+        (100, 1.),
+    ] {
+        assert_eq!(e.sample(100 - age, 100), value);
+    }
 }

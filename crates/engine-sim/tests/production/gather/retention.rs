@@ -69,7 +69,7 @@ fn retained_places_survive_packing_and_reopen_individually() {
     );
     sim.step(&[Command::RequestAbility {
         house,
-        caster: home,
+        caster: home.into(),
         ability: hire,
     }])
     .unwrap();
@@ -82,14 +82,14 @@ fn retained_places_survive_packing_and_reopen_individually() {
     sim.step(&[Command::Despawn { entity: crew[1] }]).unwrap();
     sim.step(&[Command::RequestAbility {
         house,
-        caster: home,
+        caster: home.into(),
         ability: symbols.ability("Pack").unwrap(),
     }])
     .unwrap();
     let mobile = source(&sim, "Transit");
     sim.step(&[Command::RequestAbility {
         house,
-        caster: mobile,
+        caster: mobile.into(),
         ability: symbols.ability("Resume").unwrap(),
     }])
     .unwrap();
@@ -115,6 +115,82 @@ fn retained_places_survive_packing_and_reopen_individually() {
 }
 
 #[test]
+fn retained_places_follow_three_consecutive_pack_cycles() {
+    let (mut sim, symbols) = setup(&fixture());
+    let house = HouseId(0);
+    let ids: Vec<_> = sim.entities().collect();
+    let workers = |sim: &Sim| {
+        sim.entities()
+            .filter(|&e| {
+                sim.owner(e) == Some(house) && sim.template(e) == symbols.template("Worker")
+            })
+            .collect::<Vec<_>>()
+    };
+    let source = |sim: &Sim, name: &str| {
+        sim.entities()
+            .find(|&e| sim.owner(e) == Some(house) && sim.template(e) == symbols.template(name))
+            .unwrap()
+    };
+    let hire = symbols.ability("Hire").unwrap();
+    let pack = symbols.ability("Pack").unwrap();
+    let resume = symbols.ability("Resume").unwrap();
+    sim.step(&[Command::Despawn { entity: ids[0] }]).unwrap();
+    for _ in 0..32 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(workers(&sim).len(), 5);
+    for cycle in 0..3 {
+        let crew = workers(&sim);
+        sim.step(&[Command::Despawn { entity: crew[0] }]).unwrap();
+        let lost = sim.frame();
+        assert_eq!(workers(&sim).len(), 4, "cycle {cycle}");
+        let home = source(&sim, "Depot");
+        sim.step(&[Command::RequestAbility {
+            house,
+            caster: home.into(),
+            ability: pack,
+        }])
+        .unwrap();
+        let mobile = source(&sim, "Transit");
+        for _ in 0..10 {
+            sim.step(&[]).unwrap();
+            assert_eq!(workers(&sim).len(), 4, "cycle {cycle} packing");
+        }
+        sim.step(&[Command::RequestAbility {
+            house,
+            caster: mobile.into(),
+            ability: resume,
+        }])
+        .unwrap();
+        let home = source(&sim, "Depot");
+        while sim.frame() < lost + 19 {
+            sim.step(&[]).unwrap();
+            assert!(sim.production_queue(home).is_empty(), "cycle {cycle}");
+            assert_eq!(workers(&sim).len(), 4, "cycle {cycle}");
+        }
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.production_queue(home).len(), 1, "cycle {cycle}");
+        for _ in 0..80 {
+            sim.step(&[]).unwrap();
+            assert!(workers(&sim).len() <= 5, "cycle {cycle}");
+            if workers(&sim).len() == 5 {
+                break;
+            }
+        }
+        assert_eq!(workers(&sim).len(), 5, "cycle {cycle}");
+        for _ in 0..20 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(workers(&sim).len(), 5, "cycle {cycle}");
+        assert_eq!(
+            sim.observe_production_batch_capacity(house, home, hire)
+                .unwrap(),
+            0
+        );
+    }
+}
+
+#[test]
 fn placement_wakes_a_waiting_auto_queue() {
     let ini = fixture()
         .replace(
@@ -133,7 +209,7 @@ fn placement_wakes_a_waiting_auto_queue() {
     }
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[2],
+        caster: ids[2].into(),
         ability: symbols.ability("Place").unwrap(),
     }])
     .unwrap();
@@ -347,14 +423,16 @@ Effects=Eff_DealDamage(Target,20)
     let house = HouseId(1);
     sim.step(&[Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: sym.ability("Hit").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(caster)[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house,
-        caster,
+        caster: caster.into(),
         cast,
         target: engine_sim::AbilityTarget::Entity(ids[2]),
     }])

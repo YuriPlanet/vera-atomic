@@ -39,7 +39,7 @@ pub(crate) fn validate_queue_fields_after_cast(
         .queue_manager
         .and_then(|id| rules.queue_managers.get(id.0 as usize))
         .ok_or("QueueManager reference")?;
-    if let Some(s) = manager.service {
+    if let Some(s) = manager.service.filter(|_| def.produce_entity.is_some()) {
         let product = def
             .produce_entity
             .and_then(|t| rules.templates().get(t.0 as usize))
@@ -50,6 +50,8 @@ pub(crate) fn validate_queue_fields_after_cast(
                 .get(s.pulse.0 as usize)
                 .is_some_and(|event| event.event == crate::EventKind::CustomSignal(s.pulse))
             || !manager.valid_service()
+            || s.target_filter
+                .is_some_and(|id| !target_filter::supported(rules, id))
             || !def.uses_exits()
             || !product.tags.contains(&s.client_tag)
             || !product.counters.contains(&s.resource)
@@ -93,7 +95,10 @@ pub(crate) fn validate_queue_fields_after_cast(
         return Err(field);
     }
     let conditions_ok = if !context.has_trigger_binding()
-        && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+        && def
+            .activation
+            .triggers
+            .is_some_and(TriggerMode::dependency_driven)
     {
         auto_production::start_conditions_supported(rules, ability)
     } else {

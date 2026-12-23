@@ -3,8 +3,32 @@
 
 use super::*;
 
+/// Explicit permissions on the source -> child edge. Each bit enables a
+/// single family of external orders. No implicit reverse or transitive grant.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LinkOrders(pub(crate) u8);
+
+impl LinkOrders {
+    pub const MOVE: Self = Self(1);
+    pub const PATROL: Self = Self(2);
+    pub const ATTACK_MOVE: Self = Self(4);
+    pub const STOP: Self = Self(8);
+    pub const GUARD: Self = Self(16);
+    pub const ATTACK: Self = Self(32);
+    pub const FORCE_ATTACK: Self = Self(64);
+    pub const DISPATCH: Self = Self(128);
+
+    pub fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+    pub fn permits(self, order: Self) -> bool {
+        self.0 & order.0 != 0
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DataLinkDef {
+    pub forward: LinkOrders,
     pub on_source_lost: Option<SourceLost>,
     pub transfer_filter: Option<FilterId>,
     /// A birth retains one place in this source-local queue until the link ends.

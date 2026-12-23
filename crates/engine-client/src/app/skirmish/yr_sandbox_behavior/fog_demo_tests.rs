@@ -49,7 +49,7 @@ fn click(sidebar: &mut Sidebar, host: &SessionHost, button: &str, ability: &str)
     assert_eq!(selected, ability);
     Command::RequestAbility {
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         ability,
     }
 }

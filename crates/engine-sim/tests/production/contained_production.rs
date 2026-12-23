@@ -83,6 +83,7 @@ ExitOffsets=Offset(1,0),Offset(0,1)
 [Ability:Build]
 TriggerMode=Active
 QueueManager=Queue
+ChargeModifier=BuildSpeed
 ChargeTime=3
 ProduceEntity=Product
 CostMode=Prepay
@@ -91,6 +92,7 @@ Cost=Money(10)
 TriggerMode=Auto
 StartCondition=Cond_OwnerHasEntityWithTag(Enabled)
 QueueManager=Queue
+ChargeModifier=BuildSpeed
 ChargeTime=3
 ProduceEntity=Product
 CostMode=Prepay
@@ -135,7 +137,8 @@ fn setup() -> Case {
         .iter()
         .find(|id| {
             c.rules.abilities[id.0 as usize]
-                .trigger_mode
+                .activation
+                .triggers
                 .is_some_and(TriggerMode::allows_active)
         })
         .unwrap();
@@ -202,7 +205,7 @@ fn setup() -> Case {
 fn order(s: &Case) -> Command {
     Command::RequestAbility {
         house: HouseId(0),
-        caster: s.factory,
+        caster: s.factory.into(),
         ability: s.build,
     }
 }

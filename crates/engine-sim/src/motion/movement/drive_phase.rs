@@ -16,7 +16,7 @@ enum DrivePhase {
         lease: Option<CellLease>,
     },
     // A teleport can clear a lease while preserving the old retreat bit until
-    // the following action. Keep that state so its V54 hash remains stable.
+    // the following action.
     Retreat {
         lease: Option<CellLease>,
     },

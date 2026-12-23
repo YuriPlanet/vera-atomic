@@ -287,7 +287,6 @@ impl SceneVisuals {
         // Regional variants share one bounded pool, independent of region count.
         if !config.regions.is_empty() {
             limits.max_source_bytes = 160 * 1024 * 1024;
-            limits.max_decoded_pixels = 224 * 1024 * 1024;
         }
         let assets = VisualAssets::load(&config, source, limits)?;
         Ok(Self {

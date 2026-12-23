@@ -35,16 +35,20 @@ impl crate::operation_store::CastStore {
             h.u32(s.operation.slot);
             h.u32(s.operation.generation);
             h.u64(s.id.0);
-            h.u32(s.caster.slot);
-            h.u32(s.caster.generation);
-            h.u32(u32::from(s.stage));
-            h.u8(s.weapon_effectful as u8);
-            if let Some(cell) = s.previous_cell {
-                h.u8(1);
-                h.u32(cell.x as u32);
-                h.u32(cell.y as u32);
-            } else {
-                h.u8(0);
+            s.caster.hash_into(h);
+            h.u32(u32::from(s.stage) | (u32::from(s.attempt) << 16));
+            h.u8(s.shot_committed as u8);
+            match s.previous_target {
+                None => h.u8(0),
+                Some(AbilityTarget::Cell(cell)) => {
+                    h.u8(1);
+                    h.u32(cell.x as u32);
+                    h.u32(cell.y as u32);
+                }
+                Some(target) => {
+                    h.u8(2);
+                    hash_target(h, target);
+                }
             }
             h.u64(s.burst_inputs.len() as u64);
             for &(stage, selection) in &s.burst_inputs {

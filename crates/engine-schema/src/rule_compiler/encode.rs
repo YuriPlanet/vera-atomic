@@ -6,7 +6,7 @@
 //! Each table is encoded in the order below, each sequence is prefixed with a
 //! little-endian u32 length, and each optional value with a one-byte presence
 //! marker. Enum discriminants are explicit and must never be renumbered.
-use super::RULES_FORMAT_VERSION;
+use super::RULES_MAGIC;
 use super::cell_placement::{
     CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse, SpanRule,
     WeightedChoice, WeightedChoiceDef,
@@ -174,6 +174,7 @@ impl Encode for TriggerMode {
 }
 plain_enum!(AutoSearchOrigin { AutoSearchOrigin::Self_ => 0, AutoSearchOrigin::Previous => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
+plain_enum!(CostScope { CostScope::Shot => 0, CostScope::Operation => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2, SourceLost::FollowTransform => 3 });
 plain_enum!(LocomotorMode { LocomotorMode::Ground => 0, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
 plain_enum!(FlightGuidance { FlightGuidance::Direct => 0, FlightGuidance::Course => 1 });
@@ -254,6 +255,7 @@ impl Encode for ActorSelector {
             Self::Actor => variant!(out, 2),
             Self::OwnerHouse => variant!(out, 3),
             Self::TargetGroup => variant!(out, 4),
+            Self::PreviousCell => variant!(out, 16),
             Self::Child => variant!(out, 5),
             Self::Source => variant!(out, 6),
             Self::OwnerAlliance => variant!(out, 8),
@@ -274,6 +276,7 @@ impl Encode for EventOp {
             Self::Landed => variant!(out, 44),
             Self::LandingBlocked => variant!(out, 45),
             Self::MotionTimeout => variant!(out, 46),
+            Self::OrderAccepted => variant!(out, 51),
             Self::Contact => variant!(out, 47),
             Self::CellEntered => variant!(out, 43),
             Self::CellContact => variant!(out, 48),
@@ -309,12 +312,19 @@ impl Encode for ConditionOp {
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::LinkedSurface(a, b) => variant!(out, 18, a, b),
+            Self::OwnerBound(a) => variant!(out, 29, a),
+            Self::OwnerLinksGte(a, n) => variant!(out, 30, a, n),
+            Self::HitBy(id) => variant!(out, 28, id),
+            Self::InPassRange(a, n) => variant!(out, 27, a, n),
             Self::OnLand(a, m) => variant!(out, 23, a, m),
             Self::OnLayer(a, l) => variant!(out, 19, a, l),
             Self::ContentTag(a, i, t) => variant!(out, 22, a, i, t),
             Self::HasContents(a) => variant!(out, 20, a),
+            Self::HasAttachments(a) => variant!(out, 24, a),
+            Self::Contains(a, b) => variant!(out, 25, a, b),
             Self::CanEnterContainer(a, b) => variant!(out, 21, a, b),
             Self::NavigationIdle(a) => variant!(out, 17, a),
+            Self::TransformFits(a, t, carry) => variant!(out, 26, a, t, carry),
             Self::EntityAlive(a) => variant!(out, 4, a),
             Self::SameAlliance(a, b) => variant!(out, 16, a, b),
             Self::SameOwner(a, b) => variant!(out, 13, a, b),
@@ -370,6 +380,7 @@ impl Encode for EffectOp {
             Self::VisitOwned(a, tag, e) => variant!(out, 79, a, tag, e),
             Self::ExploreMap(a) => variant!(out, 80, a),
             Self::VisitContents(a, child) => variant!(out, 74, a, child),
+            Self::VisitAttachments(a, child) => variant!(out, 82, a, child),
             Self::VisitLinks(a, link, child) => variant!(out, 73, a, link, child),
             Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
             Self::SearchCells(center, query, child) => variant!(out, 65, center, query, child),
@@ -402,14 +413,23 @@ impl Encode for EffectOp {
             }
             Self::DestroyEntity(actor) => variant!(out, 31, actor),
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
-            Self::Relocate(a, destination) => variant!(out, 48, a, destination),
+            Self::Relocate(a, destination, RelocationMode::Atomic) => {
+                variant!(out, 48, a, destination)
+            }
+            Self::Relocate(a, destination, RelocationMode::Available) => {
+                variant!(out, 86, a, destination)
+            }
             Self::SpawnEntity(e) => variant!(out, 21, e),
             Self::ReconcileSpan(profile) => variant!(out, 81, profile),
+            Self::ReleaseAirborne(h, p, d) => variant!(out, 84, h, p, d),
+            Self::EmitAt(a, t, r, n, g) => variant!(out, 90, a, t, r, n, g),
+            Self::SendFlight(t, c, n, p) => variant!(out, 83, t, c, n, p),
             Self::PlaceEntity(profile) => variant!(out, 63, profile),
             Self::ChooseWeighted(choice) => variant!(out, 64, choice),
             Self::SignalAfter(a, e, n) => variant!(out, 22, a, e, n),
             Self::SignalAfterIf(a, e, n, c) => variant!(out, 23, a, e, n, c),
             Self::ResetTimer(a, e, n) => variant!(out, 24, a, e, n),
+            Self::SetTimerPaused(a, e, p) => variant!(out, 85, a, e, p),
             Self::CancelTimer(a, e) => variant!(out, 25, a, e),
             Self::AddTimerDuration(a, e, n) => variant!(out, 26, a, e, n),
             Self::SetModifier(a, source, kind, factor) => {
@@ -439,6 +459,9 @@ impl Encode for EffectOp {
             }
             Self::RecordOwner(a) => variant!(out, 55, a),
             Self::TransferToTaggedHouse(a, t) => variant!(out, 78, a, t),
+            Self::BindOwner(a, b, n, r) => variant!(out, 87, a, b, n, r),
+            Self::ClaimOwner(a, b) => variant!(out, 88, a, b),
+            Self::ReleaseOwners(a) => variant!(out, 89, a),
             Self::TransferOwner(a, b) => variant!(out, 56, a, b),
             Self::RestoreOwner(a) => variant!(out, 57, a),
         }
@@ -491,6 +514,7 @@ impl Encode for SourceOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Self::EntityCounter(x) => variant!(out, 0, x),
+            Self::PublicTimer(event, stock) => variant!(out, 1, event, stock),
         }
     }
 }
@@ -510,7 +534,15 @@ record!(ServiceDef {
     period,
     pulse,
     resource,
-    client_tag
+    client_tag,
+    dispatch,
+    release,
+    off_map,
+    maintain_full,
+    dependent,
+    vacancy_delay,
+    queue_vacancies,
+    target_filter
 });
 record!(ResourceBatch {
     interval,
@@ -622,7 +654,7 @@ mod fog;
 mod navigation;
 
 fn encode_base(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, RULES_FORMAT_VERSION];
+    let mut out = RULES_MAGIC.to_vec();
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

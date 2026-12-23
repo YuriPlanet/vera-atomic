@@ -32,6 +32,7 @@ ExitOffsets=Offset(1,0),Offset(2,0),Offset(3,0)
 [Ability:Build]
 TriggerMode=Active
 QueueManager=Q
+ChargeModifier=BuildSpeed
 ChargeTime=8
 ProduceEntity=Unit
 CostMode=Prepay
@@ -86,7 +87,7 @@ fn parallel_orders_share_capacity_and_recalculate_remaining_work() {
     let factory = sim.entities().next().unwrap();
     let request = || Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     };
     sim.step(&[request(), request(), request(), request()])
@@ -171,7 +172,7 @@ fn zero_speed_suspends_work_and_resuming_keeps_prior_progress() {
     let factory = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();

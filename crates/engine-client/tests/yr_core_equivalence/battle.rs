@@ -83,9 +83,9 @@ fn relay_windup_loses_power_before_commit_and_restarts_without_phantom_damage() 
     };
     m.sims[0].set_presentation_enabled(true);
     let enemy = HouseId(1);
-    let cast = |caster, name: &str| Command::RequestAbility {
+    let cast = |caster: engine_sim::EntityId, name: &str| Command::RequestAbility {
         house: PLAYER,
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     };
     let add = |m: &mut Match, name: &str, x: i32, y: i32| {
@@ -246,9 +246,9 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
     m.sims[0].set_presentation_enabled(true);
     let rival = HouseId(1);
     let money = s.counter("Money").unwrap();
-    let cast = |house, caster, name: &str| Command::RequestAbility {
+    let cast = |house, caster: engine_sim::EntityId, name: &str| Command::RequestAbility {
         house,
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     };
     m.step(&[
@@ -283,8 +283,10 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
     let engineer = only(&m, &s, "SENGINEER");
     m.step(&[cast(rival, engineer, "CaptureBuilding")]);
     m.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: rival,
-        caster: engineer,
+        caster: engineer.into(),
         cast: m.sims[0].cast_sessions(engineer)[0].id,
         target: AbilityTarget::Entity(factory),
     }]);

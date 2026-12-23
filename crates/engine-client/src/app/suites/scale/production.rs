@@ -27,6 +27,7 @@ ChargeTime=4
 CostMode=DuringCharge
 Cost=Money(4)
 QueueManager=Single
+ChargeModifier=BuildSpeed
 ProduceEntity=Output
 [QueueManager:Single]
 Capacity=1
@@ -100,7 +101,7 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
     let requests: Vec<_> = factories
         .map(|caster| Command::RequestAbility {
             house: sim.owner(caster).unwrap(),
-            caster,
+            caster: caster.into(),
             ability,
         })
         .collect();

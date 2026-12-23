@@ -14,9 +14,6 @@ $issues = [Collections.Generic.List[string]]::new()
 $links = 0
 $fragments = 0
 
-$header = & "$PSScriptRoot/format-header.ps1"
-$baseline = [IO.File]::ReadAllText((Join-Path $root '.github/baselines/scale-hashes.json')) | ConvertFrom-Json
-if ($baseline.format -cne $header) { throw "Scale baselines must match $header" }
 $primary = @('README.md', 'docs/README.md', 'docs/roadmap.md', 'docs/atomic-engine-spec.md')
 
 function Get-HeadingSlug([string]$Text) {
@@ -114,8 +111,8 @@ foreach ($file in $files -clike '*.md') {
         }
         if ($file -cin $primary -and $line -match '^>\s*\*\*规则与回放格式') {
             $hasHeader = $true
-            if (($line -replace '\x60','') -cnotmatch ([regex]::Escape($header) + '\b')) {
-                $issues.Add("$file($lineNumber) expected $header")
+            if ($line -match '\bV\d+') {
+                $issues.Add("$file($lineNumber) obsolete development format number")
             }
         }
         if ($line -match '^ {0,3}#{1,6}\s+(.+)$') {
@@ -142,4 +139,4 @@ if ($issues.Count) {
     foreach ($issue in $issues) { [Console]::Error.WriteLine($issue) }
     throw "Documentation check failed with $($issues.Count) issue(s)."
 }
-Write-Host "Verified $($anchors.Count) Markdown files, $links relative links, $fragments fragments and $($primary.Count) format headers."
+Write-Host "Verified $($anchors.Count) Markdown files, $links relative links, $fragments fragments and $($primary.Count) primary documents."

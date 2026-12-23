@@ -29,23 +29,25 @@ pub struct RuleTraceContext {
 pub enum RuleTraceEvent {
     Request {
         house: HouseId,
-        caster: EntityId,
+        caster: AbilityCaster,
         ability: AbilityId,
     },
     Select {
         house: HouseId,
-        caster: EntityId,
+        caster: AbilityCaster,
         cast: CastId,
+        stage: u16,
+        attempt: u16,
         target: AbilityTarget,
     },
     Cancel {
         house: HouseId,
-        caster: EntityId,
+        caster: AbilityCaster,
         cast: CastId,
     },
     Stage {
         house: HouseId,
-        caster: EntityId,
+        caster: AbilityCaster,
         cast: CastId,
         ability: AbilityId,
         stage: u16,
@@ -260,6 +262,7 @@ impl Sim {
             Bucket::Landed => EventKind::Landed,
             Bucket::LandingBlocked => EventKind::LandingBlocked,
             Bucket::MotionTimeout => EventKind::MotionTimeout,
+            Bucket::OrderAccepted => EventKind::OrderAccepted,
             Bucket::Contact => EventKind::Contact,
             Bucket::CellContact => EventKind::CellContact,
             Bucket::PostHeal(_) => EventKind::PostHeal,
@@ -384,13 +387,13 @@ impl Sim {
     ) {
         let subject = match *command {
             Command::RequestAbility { caster, .. }
-            | Command::SelectAbilityTarget { caster, .. } => Some(ScopeTarget::Entity(caster)),
+            | Command::SelectAbilityTarget { caster, .. } => Some(caster.scope()),
             Command::CancelOperation { operation, house }
             | Command::SetOperationHold {
                 operation, house, ..
             } => Some(match operation {
-                OperationId::EntityProduction { entity, .. }
-                | OperationId::EntityCast { entity, .. } => ScopeTarget::Entity(entity),
+                OperationId::EntityProduction { entity, .. } => ScopeTarget::Entity(entity),
+                OperationId::Cast { caster, .. } => caster.scope(),
                 OperationId::HouseProduction { .. } => ScopeTarget::House(house),
             }),
             Command::SetRallyPoint { ref factories, .. } if factories.len() == 1 => {
@@ -399,7 +402,9 @@ impl Sim {
             _ => None,
         };
         let ability = match *command {
-            Command::RequestAbility { ability, .. } => Some(ability),
+            Command::RequestAbility { ability, .. } | Command::DispatchAbility { ability, .. } => {
+                Some(ability)
+            }
             _ => None,
         };
         let production = self.production_diagnostics();
@@ -458,9 +463,9 @@ impl Sim {
     }
 
     pub(crate) fn trace_cast_stage(&self, request: &CastExecution<'_>) {
-        if let Some(caster) = self.registry.id(request.caster) {
+        if let Some(caster) = request.caster.public(self) {
             self.trace_entity(
-                Some(caster),
+                caster.entity(),
                 RuleTraceEvent::Stage {
                     house: request.house,
                     caster,

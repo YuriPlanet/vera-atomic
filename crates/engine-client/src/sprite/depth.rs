@@ -31,7 +31,12 @@ impl References {
         let attached: HashSet<_> = scene
             .instances
             .iter()
-            .filter(|item| !item.primary && item.entity.0 != u64::MAX && !item.frame.darken())
+            .filter(|item| {
+                !item.primary
+                    && !item.frame.independent_depth
+                    && item.entity.0 != u64::MAX
+                    && !item.frame.darken()
+            })
             .map(|item| item.entity)
             .collect();
         let mut primary = HashMap::new();
@@ -52,6 +57,9 @@ impl References {
         Self(primary)
     }
     pub(crate) fn bottom(&self, item: &SpriteInstance) -> f32 {
+        if item.frame.independent_depth {
+            return bottom(item);
+        }
         self.0.get(&item.entity).map_or_else(
             || bottom(item),
             |&(world_bottom, _, _)| {
@@ -61,6 +69,9 @@ impl References {
         )
     }
     pub(crate) fn sort_key(&self, item: &SpriteInstance, mode: super::DepthMode) -> f32 {
+        if item.frame.independent_depth {
+            return mode.at(item.position) + item.frame.sort_adjust();
+        }
         self.0.get(&item.entity).map_or_else(
             || mode.at(item.position) + item.frame.sort_adjust(),
             |(_, position, adjust)| mode.at(*position) + *adjust,

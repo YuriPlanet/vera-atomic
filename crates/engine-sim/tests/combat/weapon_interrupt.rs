@@ -187,14 +187,16 @@ fn target_changing_to_friendly_cancels_the_charged_shot() {
     assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), wallet), Some(70));
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[2],
+        caster: ids[2].into(),
         ability: capture,
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[2]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[2],
+        caster: ids[2].into(),
         cast,
         target: engine_sim::AbilityTarget::Entity(ids[1]),
     }])

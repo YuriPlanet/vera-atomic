@@ -38,8 +38,9 @@ fn place(host: &mut SessionHost, template: &str, x: i32, y: i32) -> EntityId {
         )
         .unwrap();
     let receipt = host
-        .step_with_ability_receipt(std::slice::from_ref(&request))
-        .unwrap();
+        .step_with_ability_receipts(std::slice::from_ref(&request))
+        .unwrap()
+        .single(0);
     cast.after_step(host, Some(&request), receipt);
     let target = cast
         .current(host)
@@ -287,7 +288,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             .unwrap();
         host.step(&[Command::RequestAbility {
             house: LOCAL_HOUSE,
-            caster,
+            caster: caster.into(),
             ability: host.symbols().ability(power_button).unwrap(),
         }])
         .unwrap();
@@ -391,7 +392,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         let refinery_ability = host.symbols().ability(refinery_button).unwrap();
         host.step(&[Command::RequestAbility {
             house: LOCAL_HOUSE,
-            caster,
+            caster: caster.into(),
             ability: refinery_ability,
         }])
         .unwrap();
@@ -449,7 +450,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         let power_entity = place(&mut host, power, 9, 6);
         host.step(&[Command::RequestAbility {
             house: LOCAL_HOUSE,
-            caster,
+            caster: caster.into(),
             ability: refinery_ability,
         }])
         .unwrap();
@@ -492,7 +493,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         let defense_ability = host.symbols().ability(defense).unwrap();
         host.step(&[Command::RequestAbility {
             house: LOCAL_HOUSE,
-            caster,
+            caster: caster.into(),
             ability: defense_ability,
         }])
         .unwrap();
@@ -539,7 +540,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         let barracks_entity = place(&mut host, barracks, 6, 9);
         host.step(&[Command::RequestAbility {
             house: LOCAL_HOUSE,
-            caster,
+            caster: caster.into(),
             ability: defense_ability,
         }])
         .unwrap();

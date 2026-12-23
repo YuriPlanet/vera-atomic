@@ -265,6 +265,22 @@ impl Sim {
         preserve_unused: bool,
     ) -> Result<(), ()> {
         spend_condition_values(&self.rules, condition, remaining, preserve_unused)?;
+        if let Condition::TransformFits(actor, template, _) = condition
+            && let Some(SlotTarget::Entity(id)) = self.actor_target(event, actor)
+            && let Some(old) = self.template_slot(id)
+        {
+            let footprint = |id: engine_schema::TemplateId| {
+                self.rules.templates()[id.0 as usize].footprint.len().max(1)
+            };
+            *remaining = remaining
+                .checked_sub(
+                    3 * footprint(template)
+                        + footprint(old)
+                        + self.container_children(id).len()
+                        + 1,
+                )
+                .ok_or(())?;
+        }
         if let Condition::CanEnterContainer(_, host) = condition
             && let Some(SlotTarget::Entity(host)) = self.actor_target(event, host)
         {

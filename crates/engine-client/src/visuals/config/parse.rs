@@ -202,6 +202,7 @@ impl VisualConfig {
             terrain_shadows,
             defs: vec![None; rules.templates().len()],
             lighting: None,
+            scenes: BTreeMap::new(),
             illumination: vec![None; rules.templates().len()],
             extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
@@ -276,6 +277,15 @@ impl VisualConfig {
                 result.terrain_animation = Some(super::terrain_animation::compile(
                     fields, source, section, line,
                 )?);
+            } else if let Some(rank) = section.strip_prefix("Lighting:") {
+                let rank = rank.parse::<u8>().map_err(|_| {
+                    error(source, section, line, "lighting priority must be 0..255")
+                })?;
+                let key = super::lighting::switch(fields, source, section, line, symbols, rules)?;
+                let profile = super::lighting::compile(fields, source, section)?;
+                if result.scenes.insert(rank, (key, profile)).is_some() {
+                    return Err(error(source, section, line, "duplicate lighting priority"));
+                }
             } else if section == "Lighting" {
                 result.lighting = Some(super::lighting::compile(fields, source, section)?);
             } else if let Some(name) = section.strip_prefix("Meter:") {

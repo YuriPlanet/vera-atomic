@@ -6,7 +6,7 @@
 use std::{io, sync::Arc};
 
 use engine_map::StaticMap;
-use engine_sim::{Command, HouseSetup, InitialScene, OperationId, Rules, Sim};
+use engine_sim::{AbilityReceipts, Command, HouseSetup, InitialScene, Rules, Sim};
 
 use crate::{InputLog, Replay, ReplayWorld, recording};
 
@@ -84,12 +84,12 @@ impl Recorder {
         self.step_inner::<false>(sim, commands).map(|_| ())
     }
 
-    /// Record a frame and return the first command's actual admission, if any.
-    pub fn step_with_ability_receipt(
+    /// Record a frame and return all admitted operations in command order.
+    pub fn step_with_ability_receipts(
         &mut self,
         sim: &mut Sim,
         commands: &[Command],
-    ) -> io::Result<Option<OperationId>> {
+    ) -> io::Result<AbilityReceipts> {
         self.step_inner::<true>(sim, commands)
     }
 
@@ -97,7 +97,7 @@ impl Recorder {
         &mut self,
         sim: &mut Sim,
         commands: &[Command],
-    ) -> io::Result<Option<OperationId>> {
+    ) -> io::Result<AbilityReceipts> {
         if sim.frame() != self.expected_frame || sim.state_hash() != self.expected_hash {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -112,10 +112,10 @@ impl Recorder {
             return Err(io::Error::other("recording has reached its byte limit"));
         }
         let receipt = if RECEIPT {
-            sim.step_with_ability_receipt(commands)
+            sim.step_with_ability_receipts(commands)
                 .map(|(_, receipt)| receipt)
         } else {
-            sim.step(commands).map(|_| None)
+            sim.step(commands).map(|_| AbilityReceipts::default())
         }
         .map_err(|error| io::Error::other(format!("frame {}: {error:?}", sim.frame())))?;
         self.bytes = bytes;

@@ -112,14 +112,16 @@ fn splash_preset_damages_around_the_chosen_empty_cell_with_falloff() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability: symbols.ability("Pulse").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(ids[0])[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         cast,
         target: AbilityTarget::Cell(cell(3, 1)),
     }])

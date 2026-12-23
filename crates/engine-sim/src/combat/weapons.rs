@@ -56,6 +56,10 @@ pub(crate) enum ForceTarget {
 #[derive(Clone, Copy)]
 struct FireIntent {
     source: SlotHandle,
+    /// Direct firing origin captured with the intent (carrier or shooter).
+    origin: SlotHandle,
+    /// Seat port captured with the intent, used only for host-fire authors.
+    port: Option<u8>,
     target: ForceTarget,
     source_owner: HouseId,
     target_owner: Option<HouseId>,
@@ -70,6 +74,8 @@ impl FireIntent {
     fn trigger(self) -> crate::operation_store::WeaponTrigger {
         crate::operation_store::WeaponTrigger {
             shooter: self.source,
+            origin: self.origin,
+            port: self.port,
             target: self.target,
             target_owner: self.target_owner,
             automatic: self.automatic,

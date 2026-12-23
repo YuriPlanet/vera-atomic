@@ -80,7 +80,7 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
     let labs: Vec<_> = sim.entities().collect();
     let request = Command::RequestAbility {
         house: HouseId(0),
-        caster: labs[0],
+        caster: labs[0].into(),
         ability,
     };
     sim.step(&[request.clone(), request]).unwrap();
@@ -108,13 +108,15 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
         .next()
         .expect("first queued selection")
         .id;
-    let select = |caster, cast| Command::SelectAbilityTarget {
+    let select = |caster, cast, stage| Command::SelectAbilityTarget {
+        stage,
+        attempt: 0,
         house: HouseId(0),
-        caster,
+        caster: engine_sim::AbilityCaster::Entity(caster),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
     };
-    sim.step(&[select(labs[0], cast)]).unwrap();
+    sim.step(&[select(labs[0], cast, 0)]).unwrap();
     assert_eq!(
         sim.counter(ScopeTarget::House(HouseId(0)), progress),
         Some(1)
@@ -124,8 +126,8 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
         manager,
         order: orders[0].id,
     };
-    let cast_operation = OperationId::EntityCast {
-        entity: labs[0],
+    let cast_operation = OperationId::Cast {
+        caster: labs[0].into(),
         cast,
     };
     sim.step(&[Command::SetOperationHold {
@@ -134,7 +136,7 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
         held: true,
     }])
     .unwrap();
-    sim.step(&[select(labs[0], cast)]).unwrap();
+    sim.step(&[select(labs[0], cast, 1)]).unwrap();
     assert_eq!(
         sim.counter(ScopeTarget::House(HouseId(0)), research),
         Some(0)
@@ -172,7 +174,8 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
     }])
     .unwrap();
     sim.step(&[Command::Despawn { entity: labs[0] }]).unwrap();
-    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(70));
+    // The first cast already committed its Mark step, so its prepayment is locked.
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(40));
     assert_eq!(sim.house_production_queue(HouseId(0), manager).len(), 1);
     for _ in 0..4 {
         if sim.cast_sessions(labs[1]).into_iter().next().is_some() {
@@ -192,8 +195,8 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
             .cast,
         Some((labs[1], cast))
     );
-    sim.step(&[select(labs[1], cast)]).unwrap();
-    sim.step(&[select(labs[1], cast)]).unwrap();
+    sim.step(&[select(labs[1], cast, 0)]).unwrap();
+    sim.step(&[select(labs[1], cast, 1)]).unwrap();
     assert_eq!(
         sim.counter(ScopeTarget::House(HouseId(0)), progress),
         Some(2)
@@ -202,7 +205,7 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
         sim.counter(ScopeTarget::House(HouseId(0)), research),
         Some(1)
     );
-    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(70));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(40));
     assert!(sim.house_production_queue(HouseId(0), manager).is_empty());
 }
 
@@ -258,7 +261,7 @@ fn house_research_queue_holds_refunds_and_completes_without_a_product() {
     let labs: Vec<_> = sim.entities().collect();
     let request = Command::RequestAbility {
         house: HouseId(0),
-        caster: labs[0],
+        caster: labs[0].into(),
         ability,
     };
     sim.step(std::slice::from_ref(&request)).unwrap();
@@ -351,7 +354,7 @@ fn product_effect_and_payment_wait_together_for_a_free_exit() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: ids[0],
+        caster: ids[0].into(),
         ability,
     }])
     .unwrap();
@@ -419,12 +422,12 @@ fn active_and_queued_ballistic_birth_notify_once_and_reach_their_targets() {
     sim.step(&[
         Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability: launch,
         },
         Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[1],
+            caster: ids[1].into(),
             ability: build,
         },
     ])
@@ -436,8 +439,10 @@ fn active_and_queued_ballistic_birth_notify_once_and_reach_their_targets() {
         .expect("direct selection")
         .id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: ids[0],
+        caster: engine_sim::AbilityCaster::Entity(ids[0]),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 6, y: 1 }),
     }])
@@ -496,7 +501,7 @@ fn successful_product_that_destroys_its_factory_is_not_refunded() {
     let factory_id = sim.entities().next().unwrap();
     let request = Command::RequestAbility {
         house: HouseId(0),
-        caster: factory_id,
+        caster: factory_id.into(),
         ability,
     };
     sim.step(&[request.clone(), request]).unwrap();
@@ -549,7 +554,7 @@ fn produced_event_can_enqueue_after_order_releases_capacity() {
         let factory_id = sim.entities().next().unwrap();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: factory_id,
+            caster: factory_id.into(),
             ability,
         }])
         .unwrap();
@@ -632,7 +637,7 @@ fn parallel_house_orders_bind_independent_available_casters() {
     let labs: Vec<_> = sim.entities().collect();
     let request = Command::RequestAbility {
         house: HouseId(0),
-        caster: labs[0],
+        caster: labs[0].into(),
         ability,
     };
     sim.step(&[request.clone(), request]).unwrap();
@@ -667,14 +672,18 @@ fn parallel_house_orders_bind_independent_available_casters() {
     );
     sim.step(&[
         Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: labs[0],
+            caster: engine_sim::AbilityCaster::Entity(labs[0]),
             cast: casts[0],
             target: AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
         },
         Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: labs[1],
+            caster: engine_sim::AbilityCaster::Entity(labs[1]),
             cast: casts[1],
             target: AbilityTarget::Cell(CellCoord { x: 4, y: 4 }),
         },
@@ -716,12 +725,12 @@ fn ordinary_parallel_birth_does_not_complete_another_cast_on_the_factory() {
     sim.step(&[
         Command::RequestAbility {
             house: HouseId(0),
-            caster: id,
+            caster: id.into(),
             ability: research,
         },
         Command::RequestAbility {
             house: HouseId(0),
-            caster: id,
+            caster: id.into(),
             ability: build,
         },
     ])
@@ -742,8 +751,10 @@ fn ordinary_parallel_birth_does_not_complete_another_cast_on_the_factory() {
         .id;
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), done), Some(0));
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: id,
+        caster: engine_sim::AbilityCaster::Entity(id),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 3, y: 3 }),
     }])

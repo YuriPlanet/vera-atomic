@@ -36,13 +36,21 @@ fn shared_parallel_queue_wakes_only_credited_payer_and_preserves_hold() {
     ])
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
-    let request = |caster| Command::RequestAbility {
+    let request = |caster: engine_sim::EntityId| Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     };
-    let (_, first) = sim.step_with_ability_receipt(&[request(ids[0])]).unwrap();
-    let (_, second) = sim.step_with_ability_receipt(&[request(ids[1])]).unwrap();
+    let first = sim
+        .step_with_ability_receipts(&[request(ids[0])])
+        .unwrap()
+        .1
+        .single(0);
+    let second = sim
+        .step_with_ability_receipts(&[request(ids[1])])
+        .unwrap()
+        .1
+        .single(0);
     let first = first.expect("first order admitted");
     let second = second.expect("second order admitted");
     assert_ne!(first, second);
@@ -178,13 +186,15 @@ fn shared_queue_cancels_when_original_entity_payer_dies_or_changes_owner() {
         let ids: Vec<_> = sim.entities().collect();
         let payer = ids[0];
         let fallback = ids[1];
-        let (_, operation) = sim
-            .step_with_ability_receipt(&[Command::RequestAbility {
+        let operation = sim
+            .step_with_ability_receipts(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster: payer,
+                caster: payer.into(),
                 ability: build,
             }])
-            .unwrap();
+            .unwrap()
+            .1
+            .single(0);
         let operation = operation.unwrap();
         assert_eq!(sim.counter(ScopeTarget::Entity(payer), money), Some(70));
         assert_eq!(sim.counter(ScopeTarget::Entity(fallback), money), Some(100));
@@ -194,14 +204,16 @@ fn shared_queue_cancels_when_original_entity_payer_dies_or_changes_owner() {
         if transfer {
             sim.step(&[Command::RequestAbility {
                 house: HouseId(1),
-                caster: ids[2],
+                caster: ids[2].into(),
                 ability: capture,
             }])
             .unwrap();
             let cast = sim.cast_sessions(ids[2]).into_iter().next().unwrap().id;
             sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(1),
-                caster: ids[2],
+                caster: ids[2].into(),
                 cast,
                 target: engine_sim::AbilityTarget::Entity(payer),
             }])
@@ -292,7 +304,7 @@ fn shared_queue_handover_keeps_the_living_original_entity_payer() {
     let replacement_factory = ids[1];
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: payer,
+        caster: payer.into(),
         ability,
     }])
     .unwrap();

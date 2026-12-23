@@ -47,7 +47,7 @@ impl crate::window::App {
             if self.right_click_orders {
                 self.release_right(&camera, false);
             }
-        } else if let Some(target) = self.canvas_cast.refresh(&self.session.host) {
+        } else if let Some(target) = self.canvas_cast.refresh_prompt(&self.session.host) {
             self.pick_active_target(&camera, target);
         } else if let Some(role) = self.tactical_mode {
             self.issue_tactical(&camera, self.pick_entity(&camera), role);

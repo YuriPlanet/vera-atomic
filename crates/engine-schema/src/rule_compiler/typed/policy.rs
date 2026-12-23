@@ -21,7 +21,38 @@ impl AbilityDef {
         )
     }
 
+    pub(crate) fn controlled_service(&self, queues: &[QueueManagerDef]) -> bool {
+        self.produce_entity.is_some()
+            && self
+                .queue_manager
+                .and_then(|id| queues.get(id.0 as usize))
+                .and_then(|queue| queue.service)
+                .is_some_and(|service| service.controlled())
+    }
+
     pub fn valid_placement(&self, queues: &[QueueManagerDef]) -> bool {
+        let vacancy = self
+            .queue_manager
+            .and_then(|id| queues.get(id.0 as usize))
+            .and_then(|queue| queue.service)
+            .filter(|s| self.produce_entity.is_some() && s.vacancy_delay.is_some());
+        if self.activation.triggers == Some(TriggerMode::VACANCY) || vacancy.is_some() {
+            return vacancy.is_some_and(|s| s.queue_vacancies || self.charge_time.is_none())
+                && self.activation.triggers == Some(TriggerMode::VACANCY)
+                && self.produce_entity.is_some()
+                && self.product_placement
+                    == (ProductPlacement::Exit {
+                        delay: 0,
+                        transfer: false,
+                    })
+                && self.search_area.is_none()
+                && self.select_conditions.is_empty()
+                && self.target_filter.is_none()
+                && self.cooldown == Cooldown::None
+                && self.burst == 1
+                && self.effects.is_empty()
+                && self.cast_steps.is_empty();
+        }
         // A handoff has one finished product and no unresolved target or debit.
         if let ProductPlacement::Exit {
             delay,
@@ -31,9 +62,7 @@ impl AbilityDef {
                 || self.burst != 1
                 || !self.cast_steps.is_empty()
                 || self.search_area.is_some()
-                || self
-                    .payment
-                    .is_some_and(|payment| payment.mode == CostMode::PayOnCast))
+                || self.cost_mode() == Some(CostMode::PayOnCast))
         {
             return false;
         }
@@ -168,6 +197,7 @@ pub struct LaunchPolicy {
 }
 
 /// Pitch is a fraction of a quarter turn, height is relative to the receiver.
+/// `raise_rate` is the held vertical speed in Q32.32 cells per tick.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ascent {
     pub height: i64,
@@ -175,6 +205,7 @@ pub struct Ascent {
     pub pitch: i64,
     pub wait: u16,
     pub descent: i64,
+    pub raise_rate: i64,
 }
 
 impl super::LocomotorDef {
@@ -201,7 +232,8 @@ impl super::LocomotorDef {
                 || !(1..=ONE).contains(&a.pitch)
                 || !(0..=ONE).contains(&a.rest)
                 || !(1..=8 * ONE).contains(&a.descent)
-                || (hold == 0 && (a.wait != 0 || a.rest != a.pitch))
+                || !(0..=16 * ONE).contains(&a.raise_rate)
+                || (hold == 0 && (a.wait != 0 || a.rest != a.pitch || a.raise_rate != 0))
                 || (hold != 0 && a.wait >= hold)
             {
                 return false;

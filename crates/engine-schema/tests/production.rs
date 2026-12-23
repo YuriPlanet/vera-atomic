@@ -20,7 +20,7 @@ fn production_fields_are_typed_and_preserve_offset_order() {
     let compiled = compile(&input).unwrap();
     let ability = &compiled.rules.abilities[compiled.symbols.ability("Build").unwrap().0 as usize];
     assert_eq!(
-        ability.cost(),
+        ability.costs().first().copied(),
         Some(AbilityCost {
             counter: CounterId(0),
             amount: 100
@@ -33,7 +33,7 @@ fn production_fields_are_typed_and_preserve_offset_order() {
     assert_eq!(compiled.symbols.ability("missing"), None);
 
     let free = compile("[Ability:Free]\n[QueueManager:Default]\n").unwrap();
-    assert_eq!(free.rules.abilities[0].cost(), None);
+    assert_eq!(free.rules.abilities[0].costs().first().copied(), None);
     assert_eq!(free.rules.queue_managers[0].capacity, 1);
     assert!(free.rules.queue_managers[0].exit_offsets.is_empty());
 }

@@ -46,6 +46,7 @@ struct SurfaceIndex(HashMap<(u16, i32, i32), Vec<SurfaceRect>>);
 type SurfaceRect = ([i32; 4], i16);
 
 pub(super) struct DrawContext<'a> {
+    pub fog: Option<&'a engine_render_proto::fog::FogView>,
     pub bounds: Option<CellBounds>,
     pub frame: u64,
     pub terrain: Option<&'a TerrainIndex>,
@@ -193,6 +194,7 @@ impl Debris {
         let mut drops = 0;
         let first_trail = pool.len();
         let DrawContext {
+            fog,
             bounds,
             frame,
             terrain,
@@ -213,8 +215,32 @@ impl Debris {
                 let origin = entry.origin;
                 for tick in (entry.checked_tick + 1)..=until {
                     entry.checked_tick = tick;
+                    let previous_z = entry.position[2];
                     if entry.step(|position| {
-                        floor_height(host, self.1.as_ref(), terrain, surface, origin, position)
+                        let base =
+                            floor_height(host, self.1.as_ref(), terrain, surface, origin, position);
+                        let cell = CellCoord {
+                            x: position[0].floor() as i32,
+                            y: position[1].floor() as i32,
+                        };
+                        if surface != 0
+                            || previous_z <= base
+                            || position[2] >= previous_z
+                            || fog.is_some_and(|f| {
+                                f.get(cell.x, cell.y) != engine_render_proto::fog::FogCell::Visible
+                            })
+                        {
+                            return base;
+                        }
+                        let Some(h) = host else {
+                            return base;
+                        };
+                        h.map()
+                            .additional_surface_cells_at(cell)
+                            .filter(|item| h.sim().surface_enabled(item.node))
+                            .map(|item| f32::from(item.terrain.height) * (13.0 / 32.0))
+                            .filter(|&z| z <= previous_z)
+                            .fold(base, f32::max)
                     }) {
                         entry.landing = Some((tick, entry.position));
                         if let Landing::Clip(id) = entry.part.landing
@@ -272,12 +298,26 @@ impl Debris {
             }) {
                 continue;
             }
+            use crate::sprite::DisplayBand;
+            let mut band = if landed.is_some() {
+                DisplayBand::Ground
+            } else {
+                DisplayBand::Air
+            };
             let resolved = match (landed, entry.part.landing, entry.part.image) {
                 (Some((tick, _)), Landing::Clip(id), _) => {
+                    band = config.animations.clips[id]
+                        .visual
+                        .display_layer
+                        .unwrap_or(DisplayBand::Air);
                     let age = entry.settle_phase.elapsed(elapsed - u64::from(tick));
                     assets.resolve_animation(config, id, age)?
                 }
                 (_, _, Image::Sheet { clip, delay }) => {
+                    band = config.animations.clips[clip]
+                        .visual
+                        .display_layer
+                        .unwrap_or(band);
                     let ticks = delay[0] + entry.facing % (delay[1] - delay[0] + 1);
                     assets.resolve_animation(config, clip, elapsed / u64::from(ticks))?
                 }
@@ -349,7 +389,7 @@ impl Debris {
                 primary: false,
                 pickable: false,
                 pick_through: true,
-                band: Default::default(),
+                band,
                 depth_offset: 0.0,
                 ignore_fog: false,
             });
@@ -372,6 +412,7 @@ fn cue_surface(cue: &Cue) -> u16 {
         }
         | CueKind::ProjectileLaunched { pose, .. }
         | CueKind::ProjectileArrived { pose, .. }
+        | CueKind::Emitted { pose, .. }
         | CueKind::UnitProduced { pose, .. }
         | CueKind::BlueprintPlaced { pose, .. } => pose.surface_id,
         CueKind::EntityDestroyed { pose, .. } | CueKind::DamageApplied { pose, .. } => {
@@ -414,6 +455,10 @@ fn launch(motion: Motion, seed: u64) -> [f32; 3] {
 impl Fragment {
     fn step(&mut self, floor: impl FnOnce([f32; 3]) -> f32) -> bool {
         let m = self.part.motion;
+        if let Some(limit) = m.max_fall_speed {
+            // The shared integrator subtracts gravity before advancing.
+            self.velocity[2] = self.velocity[2].max((m.gravity - f32::from(limit)) / 256.);
+        }
         super::particles::integrate(
             &mut self.position,
             &mut self.velocity,
@@ -632,6 +677,18 @@ mod tests {
             assert_eq!(sheet.step(|_| 0.), voxel.step(|_| 0.));
             assert_eq!(sheet.position, voxel.position);
         }
+        let mut hull = voxel;
+        hull.position = [0., 0., 6.];
+        hull.velocity = [0.; 3];
+        hull.part.motion.gravity = 6.;
+        hull.part.motion.max_fall_speed = Some(100);
+        for _ in 0..18 {
+            assert!(!hull.step(|_| 1.));
+            assert!(hull.velocity[2] >= -100. / 256.);
+        }
+        assert_eq!(hull.velocity[2], -100. / 256.);
+        assert!((0..10).any(|_| hull.step(|_| 1.)));
+        assert_eq!(hull.position[2], 1.);
         let mut wheel = sheet;
         wheel.position = [0., 0., 10. / 256.];
         wheel.velocity = [6. / 256., 0., 30. / 256.];

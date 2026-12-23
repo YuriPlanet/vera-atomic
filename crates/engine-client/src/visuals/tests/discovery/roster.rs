@@ -2,6 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
+    "GACSPH",
+    "YAGNTC",
+    "NAIRON",
+    "GAWEAT",
+    "YAPPET",
+    "NAMISL",
+    "YURI",
+    "YURIPR",
+    "MIND",
+    "YAPSYT",
+    "CAAIRP",
+    "SPYP",
+    "PDPLANE",
     "NABNKR",
     "NATBNK",
     "ORCA",

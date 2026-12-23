@@ -187,7 +187,7 @@ Effect=Eff_DealDamage(Self,5)
 
 | 字段 | 说明 |
 | :--- | :--- |
-| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority` |
+| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority`。声明覆盖运动器时可用 `LandingFacing=0..7` 指定八方向的着陆朝向，按运动器转速逐帧对准。`CancelOnMove=yes` 允许移动命令撤销该状态 |
 | **隐形与反隐** | `[Entity]` 配 `Visibility.HiddenTag=隐形标签` 进入隐身（所有自动索敌、区域与快照均遵循同盟共享可见性）；探测单位配 `Visibility.DetectorTag` + `Visibility.DetectorArea`（引用 `SearchArea`，支持 `Cylinder`/`Sphere`）实施反隐 |
 | **`[TileEffect:名称]`** | 必填 `Duration`（正帧）、`Interval`（正帧）、`Signal`（具名 `Event`）；通过 `Eff_ApplyTileEffect(位置, 名称)` 施加于地格（辐射/修理区/检查点），按周期向该格占用地面实体派发 `OnCustomSignal`（同格每类仅保留 1 份，最大同时保留 65,536 个格-类型组合，每帧最多处理 4,096 节点） |
 
@@ -217,7 +217,7 @@ Effect=Eff_DealDamage(Self,5)
 | 分类 | 事件与参数 |
 | :--- | :--- |
 | 生命周期 | `OnSpawn`、`OnDeath`、`OnOwnerChanged`、`OnProducedFromFactory`、`OnCounterChanged(计数器)` |
-| 移动与接触 | `OnReachTarget`、`OnLanded`、`OnLandingBlocked`、`OnMotionTimeout`、`OnContact`、`OnCellEntered`、`OnCellContact` |
+| 移动与接触 | `OnOrderAccepted`、`OnReachTarget`、`OnLanded`、`OnLandingBlocked`、`OnMotionTimeout`、`OnContact`、`OnCellEntered`、`OnCellContact` |
 | 容器与状态 | `OnEnterContainer`、`OnExitContainer`、`OnStatusExpired(状态)` |
 | 战斗与伤害 | `OnFire`、`OnPreArmorDamage`、`OnPreTakeDamage`、`OnPreFatalDamage`、`OnPostTakeDamage`、`OnPostDealDamage` |
 | 计时与阵营 | `OnPeriodicTick(正整数帧)`、`OnCustomSignal(事件名)`、`OnHouseDefeated`、`OnHouseTagLost(标签)` |
@@ -241,8 +241,8 @@ Effect=Eff_DealDamage(Self,5)
 | 区域视野 | `Eff_RevealArea(地格,半径,持续帧数[,Beneficiary=实体][,IfHidden=yes])`、`Eff_ShroudArea(地格,半径,关系)`。半径为 `0..64` 格，持续帧数为 `0` 时仅探索，正值提供限时实时视野。默认给事件所属方。Beneficiary 选择实体所属方，目标缺失时不执行。IfHidden 按该方及授权共享视野判断中心格，已有实时视野时跳过。实战包的 `OnFire` 用 `Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)`，按射击提交时的目标所属方结算，支持致死一击，强攻空地无对象。重盖可按 `Self`、`Ally` 或 `Enemy` 筛选 House |
 | 瓦片 | `Eff_ApplyTileEffect(地格,TileEffect)`、`Eff_AddTileResource(地格,TileResource,正数量)`、`Eff_TransferTileCounter(TileResource,角色,计数器,正倍率[,上限])`、`Eff_SetSurfaceSpan(SurfaceSpan,true\|false,Reject\|Destroy)` |
 | 移动与拓扑 | `Eff_MoveTo(角色,目的地)`、`Eff_Relocate(角色,目的地)`、`Eff_ApplyImpulse(目标,原点,x,y,z,径向[,Locomotor])`、`Eff_SpawnEntity(模板)`、`Eff_DestroyEntity(角色)`、`Eff_EnterContainer(成员,宿主)`、`Eff_ExitContainer(成员)`、`Eff_AttachEntity(部件,宿主)`、`Eff_DetachEntity(部件)`、`Eff_PlaceBlueprint(角色)`、`Eff_PlaceBlueprintAt(角色,目的地)`、`Eff_TransformEntity(角色,模板[,Inherit=HealthRatio][,Offset=dx,dy])` |
-| 归属与技能 | `Eff_RecordOwner(角色)`、`Eff_TransferOwner(角色,新主)`、`Eff_RestoreOwner(角色)`、`Eff_EnqueueAbility(工厂,Ability)` |
-| 计时器与胜负 | `Eff_SignalAfter(角色,事件,正延迟)`、`Eff_SignalAfterIf(角色,事件,正延迟,Condition)`、`Eff_ResetTimer(角色,事件,正延迟)`、`Eff_CancelTimer(角色,事件)`、`Eff_AddTimerDuration(角色,事件,正增量)`、`Eff_VictoryHouse(角色)`、`Eff_DefeatHouse(角色)` |
+| 归属与技能 | `Eff_RecordOwner(角色)`、`Eff_TransferOwner(角色,新主)`、`Eff_RestoreOwner(角色)`、`Eff_EnqueueAbility(主体,Ability)` |
+| 计时器与胜负 | `Eff_SignalAfter(角色,事件,正延迟)`、`Eff_SignalAfterIf(角色,事件,正延迟,Condition)`、`Eff_ResetTimer(角色,事件,正延迟)`、`Eff_CancelTimer(角色,事件)`、`Eff_AddTimerDuration(角色,事件,正增量)`、`Eff_SetTimerPaused(角色,事件,true或false)`、`Eff_VictoryHouse(角色)`、`Eff_DefeatHouse(角色)` |
 
 > **安全熔断预算**：同步事件单链最大派生深度 **16**、每根最多 **256** 个事件、全帧最多 **4,096** 个事件、全帧效果工作预算 **65,536**；超限仅丢弃违规桶并记录带源位置行号的诊断。
 
@@ -252,7 +252,7 @@ Effect=Eff_DealDamage(Self,5)
 
 `OnPostHeal` 在同桶治疗结算后仅对实际增加的生命派生。`HealAmount()` 读取本次实际增量，满血或无效治疗不派生该事件。能确定治疗来源时可引用 `Source`。发电厂受伤和治疗后重算出力。
 
-`Cond_SameAlliance(Self,Target)` 按当前联盟判定。变形的 `Counter` 选项只携带指定的实体计数器，可与 `Inherit=HealthRatio`、`Inherit=Contents` 或两者以 `|` 连接的组合共用。新形态通过计数变化重建派生状态。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) · [治疗回归](../../crates/engine-sim/src/events/events/cast/tests.rs)
+`Cond_SameOwner` 和 `Cond_SameAlliance` 接受实体选择器、`OwnerHouse` 与 `CasterHouse`。前者要求同一玩家，后者按当前联盟判定。例如筛选施法玩家本人拥有的设施时，用 `Cond_SameOwner(Target,CasterHouse)` 排除盟友。变形的 `Counter` 选项只携带指定的实体计数器，可与 `Inherit=HealthRatio`、`Inherit=Contents` 或两者以 `|` 连接的组合共用。新形态通过计数变化重建派生状态。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) · [治疗回归](../../crates/engine-sim/src/events/events/cast/tests.rs)
 
 ## 强制攻击
 
@@ -274,10 +274,28 @@ Effect=Eff_DealDamage(Self,5)
 
 ### 行进状态与卧倒
 
+`OnOrderAccepted` 仅在对象收到有效的玩家行动指令时发布，涵盖移动、巡逻、停止、警戒、攻击、散开、采集和主动施法。无效指令、效果器内部的移动和队列下单不触发。与 `OnOwnerChanged` 配合，可撤销自动任务的延迟信号。
+
+计时效果的目标可用 `Global`、`OwnerHouse`、`CasterHouse` 或受支持的实体选择器。玩家计时以具体玩家和信号为键，复用 `Global=yes` 监听器，回调主体为该玩家。`Global` 只有一条同名期限。重设、延长、取消都限定在同一目标内。[两个玩家的错峰计时](../../crates/engine-sim/tests/c1_subject.rs)给出全局与独立计时对照。
+
+`Cond_TransformFits(Self,模板,yes)` 只读预检当前锚点的零偏移变形，末项表示是否继承容器内容。支持实体选择器 `Self`、`Source`、`Target`。它不预约地格，提交时仍重新仲裁。不要用作客户端探查隐藏占位的条件。[YRArrival](../../crates/engine-client/scenarios/skirmish-pack/yr-core/economy.ini) 把此预检与一次性计时器组合，在自动选址受阻 30 帧后再试一次，仍受阻才重新选址。手动落点不会被重新指派。[实战包回归](../../crates/engine-client/tests/yr_core_equivalence/skirmish.rs)覆盖释放、持续阻挡、改令、停止和易主。
+
 `Cond_NavigationIdle(Self)` 可换用 `Source` 或 `Target`。对象须存活、已在场、无待完成的移动或飞行任务，原地警戒可满足。用它约束开始卧倒即可，已经卧倒后仍可匍匐。[YRCrawl](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) 只把恐惧计数器和四个事件挂给符合条件的实体。[受击和恢复规则](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)独立计算恐惧衰减、姿态标签、移速和护甲。动作表中有卧倒图像不自动授予减伤。
 
 ## 容器条件与来源生命周期
 
 `Cond_ContentTag(Self,0,CrewRepair)` 查当前容器的第一个有效成员是否具有指定标签。索引为从零起算的无符号 16 位整数。空位、装载失败或成员失效都不能激活模式。多个座位应按装卸后的实际次序重新求值。
 
-实体计数器比较使用 `Cond_Value*` 和 `Counter` 输入。直接属性写入、关联贡献与状态修改按既有顺序合成。同一状态再次施加会刷新期限。要按来源单独撤销倍率，可用来源关联，或在目标明确时由原来源发延迟信号撤销其自身贡献。离开范围后重新搜索可能选到其他目标，不能代替稳定关联。见[机制边界与实测](../reference/m10-1-acceptance.md)。
+实体计数器比较使用 `Cond_Value*` 和 `Counter` 输入。直接属性写入、关联贡献与状态修改按既有顺序合成。同一状态再次施加会刷新期限。要按来源单独撤销倍率，可用来源关联，或在目标明确时由原来源发延迟信号撤销其自身贡献。离开范围后重新搜索可能选到其他目标，不能代替稳定关联。见[机制边界与实测](../milestones/m10-1-acceptance.md)。
+
+## F–H　施法位置、归属与可见反馈
+
+| 接口 | 唯一语义与限制 | 可执行原稿 |
+| --- | --- | --- |
+| `PreviousCell`、`Eff_Relocate` 的 `Available` | 使用已确认的上一步位置，再次检查实际可用的成员和空位。移动与原区域效果分别声明 | [区域释放](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini) |
+| `Cond_HitBy`、`CasterHouse` | 判定实际命中的弹头，延迟转换使用施法玩家。致死才由死亡事件派生新形态 | 同上 |
+| `Eff_BindOwner`、`Eff_ReleaseOwners`、`Eff_ClaimOwner` | 已存在的两个实体间建立临时归还关系，按来源释放或永久撤销归还权。`Replace` 与正数容量互斥，普通易主不占用归还快照 | [控制关系](../../crates/engine-sim/tests/g1_owner_links.rs) |
+| `Cond_OwnerBound`、`Cond_OwnerLinksGTE` | 分别查询是否存在临时或永久接管标记、指定来源的当前临时关联数 | [实战控制](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/control.ini) |
+| `Eff_EmitAt` | `TargetCell` 或 `Self` 的分层地格。可选方形半径、尝试上限及同层同模板曼哈顿最小距离。非排他标记或显式高处起射的非制导弹体，不替代生产订单 | [独立投射](../../crates/engine-sim/tests/c1_subject/emission.rs) |
+| `Source=PublicTimer` 与 `Clock.*` | 只读公开计时绑定。按玩家、计时事件和库存取值 | [反馈](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini) |
+| `Lighting:优先级` | 只允许一个全局标签或全局正计数条件。优先级 0–255 且唯一，最高生效值退出时重新选取，最后回到基础设置或地图 | [光照配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini) |

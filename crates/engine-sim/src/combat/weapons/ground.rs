@@ -102,6 +102,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         | Effect::SignalAfter(actor, ..)
         | Effect::SignalAfterIf(actor, ..)
         | Effect::ResetTimer(actor, ..)
+        | Effect::SetTimerPaused(actor, ..)
         | Effect::CancelTimer(actor, ..)
         | Effect::AddTimerDuration(actor, ..)
         | Effect::ExitContainer(actor, _)

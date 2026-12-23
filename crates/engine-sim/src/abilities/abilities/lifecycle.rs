@@ -5,79 +5,92 @@ use super::*;
 use crate::operation_store::{TriggerContext, WeaponTrigger};
 
 impl Sim {
-    pub(crate) fn find_executing_weapon_cast(
+    pub(crate) fn find_executing_cast(
         &self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
         id: CastId,
         stage: u16,
     ) -> Option<OperationHandle> {
         let operation = self.operation_store.casts.find(caster, id)?;
         let session = self.operation_store.casts.get(operation)?;
-        (session.executing
-            && session.stage == stage
-            && self.rules.abilities[self.operation_store.record(operation).ability.0 as usize]
-                .search_area
-                .is_some())
-        .then_some(operation)
+        (session.executing && session.stage == stage).then_some(operation)
     }
-    /// Wait only after a weapon stage has previewed an actual payable effect.
-    pub(crate) fn wait_weapon_cast_payment(&mut self, operation: OperationHandle) -> bool {
+    /// Wait only after a cast stage has previewed an actual payable effect.
+    pub(crate) fn wait_cast_payment(&mut self, operation: OperationHandle) -> bool {
         let Some(record) = self.operation_store.get(operation).copied() else {
             return false;
         };
-        let Some(cost) = record.payment.map(|p| p.cost) else {
+        let Some(basis) = record.payment else {
             return false;
         };
-        let amount = cost.amount - record.paid;
-        if amount <= 0 || self.can_pay_ability(record.payer, cost.counter, amount) {
+        let Some(gap) = self.funding_gap(record, record.funded_units(), basis.units) else {
             return false;
-        }
+        };
         let Some(session) = self.operation_store.casts.get_mut(operation) else {
             return false;
         };
         session.ready_after_funds = Some(self.frame.saturating_add(1));
-        self.operation_store.record_mut(operation).waiting_for_funds = true;
-        self.operation_store.block_funds(operation);
+        self.operation_store.block_funds(operation, gap);
         self.abilities
             .reject(AbilityDiagnosticKind::InsufficientFunds);
         true
     }
 
-    pub(crate) fn weapon_cast_can_pay(&self, operation: OperationHandle) -> bool {
+    pub(crate) fn cast_can_pay(&self, operation: OperationHandle) -> bool {
         let Some(record) = self.operation_store.get(operation) else {
             return false;
         };
-        let Some(cost) = record.payment.map(|p| p.cost) else {
-            return true;
-        };
-        let amount = cost.amount - record.paid;
-        amount <= 0 || self.can_pay_ability(record.payer, cost.counter, amount)
+        record.payment.is_none_or(|basis| {
+            self.funding_gap(*record, record.funded_units(), basis.units)
+                .is_none()
+        })
     }
 
     /// Settle one shot at its first irreversible gameplay commit.
-    pub(crate) fn commit_weapon_cast_effect(&mut self, operation: OperationHandle) {
+    pub(crate) fn commit_cast_effect(&mut self, operation: OperationHandle) {
+        let cost = self
+            .operation_store
+            .record(operation)
+            .payment
+            .map(|payment| payment.units);
+        let ability = self.operation_store.record(operation).ability;
+        let operation_scope = self.rules.abilities[ability.0 as usize].cost_scope
+            == engine_schema::CostScope::Operation;
         let Some(session) = self.operation_store.casts.get_mut(operation) else {
             return;
         };
-        if session.weapon_effectful {
+        if session.shot_committed {
             return;
         }
-        session.weapon_effectful = true;
+        session.shot_committed = true;
+        if let Some(observations) = &mut self.presentation {
+            observations.transition(operation, crate::OperationPhase::FirstEffect);
+        }
         let caster = session.caster;
-        let ability = self.operation_store.record(operation).ability;
-        self.operation_store.record_mut(operation).paid = 0;
-        self.suppress_weapon_retrigger(caster, ability);
+        let record = self.operation_store.record_mut(operation);
+        if operation_scope && let Some(cost) = cost {
+            record.operation_paid = cost;
+        }
+        // Paid is the refundable escrow, not the cost of completed work.
+        record.paid = 0;
+        if self.rules.abilities[ability.0 as usize]
+            .search_area
+            .is_some()
+            && let Some(entity) = caster.entity()
+        {
+            self.suppress_weapon_retrigger(entity, ability);
+        }
     }
 
-    pub(crate) fn weapon_cast_effectful(&self, operation: OperationHandle) -> bool {
+    pub(crate) fn cast_effectful(&self, operation: OperationHandle) -> bool {
         self.operation_store
             .casts
             .get(operation)
-            .is_some_and(|session| session.weapon_effectful)
+            .is_some_and(|session| session.shot_committed)
     }
     pub(super) fn mount_operation_cast(
         &mut self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
         operation: OperationHandle,
         retain: bool,
     ) -> Result<CastId, AbilityDiagnosticKind> {
@@ -94,6 +107,7 @@ impl Sim {
             self.operation_store.retain(operation);
         }
         let ability = self.operation_store.record(operation).ability;
+        let caster = caster.into();
         self.operation_store.casts.insert(
             operation,
             Session {
@@ -103,10 +117,11 @@ impl Sim {
                 operation,
                 caster_index: 0,
                 stage: 0,
+                attempt: 0,
                 selection: None,
                 burst_inputs: Vec::new(),
-                previous_cell: None,
-                weapon_effectful: false,
+                previous_target: None,
+                shot_committed: false,
                 captured: Vec::new(),
                 watcher_indices: Vec::new(),
                 executing: false,
@@ -129,7 +144,7 @@ impl Sim {
         // The collector rechecks in-flight state under its shared work budget.
         let house = self.owner_slot(trigger.shooter)?;
         let def = self.rules.abilities.get(ability.0 as usize)?;
-        let cost = def.cost();
+        let cost = def.costs().first().copied();
         if def.queue_manager.is_some() {
             let operation = self.enqueue_weapon_operation(ability, trigger)?;
             if !self.register_weapon_operation(trigger.shooter, ability, operation) {
@@ -142,8 +157,8 @@ impl Sim {
             return None;
         }
         let payer = self.resolve_operation_payer(trigger.shooter, house, cost)?;
-        let upfront = OperationRecord::upfront_cost(def.payment);
-        if upfront.is_some_and(|cost| !self.operation_payment_allowed(payer, cost)) {
+        let upfront = OperationRecord::upfront_cost(def.payment.first());
+        if upfront.is_some_and(|cost| !self.can_fund_ability(ability, payer, cost)) {
             return None;
         }
         let duration = def.charge_time.unwrap_or(0) as u64;
@@ -170,12 +185,8 @@ impl Sim {
         }
         self.mount_operation_cast(trigger.shooter, operation, false)
             .expect("cast id checked");
-        if !defer_upfront
-            && let Some(cost) = upfront
-            && let Some(event) =
-                self.operation_debit(payer.expect("cost has payer"), cost.counter, cost.amount)
-        {
-            self.operation_counter_events.push(event);
+        if !defer_upfront && let Some(cost) = upfront {
+            self.debit_installments(*self.operation_store.record(operation), 0, cost.amount);
         }
         self.recruit_on_charge(trigger.shooter, ability);
         self.schedule_charge(operation);
@@ -282,8 +293,8 @@ impl Sim {
                 record.ability,
                 Event {
                     bucket: None,
-                    subject: SlotTarget::Entity(caster),
-                    source: Some(caster),
+                    subject: caster.target(),
+                    source: caster.entity(),
                     caster_house: Some(record.initiator_house),
                     target: None,
                     target_cell: None,
@@ -310,25 +321,27 @@ impl Sim {
                 return false;
             }
         }
-        let upfront = OperationRecord::upfront_cost(record.payment);
-        if upfront.is_some_and(|cost| !self.operation_payment_allowed(record.payer, cost)) {
-            self.operation_store.record_mut(operation).waiting_for_funds = true;
-            self.operation_store.block_funds(operation);
+        let def = &self.rules.abilities[record.ability.0 as usize];
+        let operation_scope = def.cost_scope == engine_schema::CostScope::Operation;
+        let already_paid = operation_scope
+            && record
+                .payment
+                .is_some_and(|payment| record.funded_units() >= payment.units);
+        let upfront = record
+            .payment
+            .filter(|p| !already_paid && p.mode == engine_schema::CostMode::Prepay);
+        if let Some(payment) = upfront
+            && let Some(gap) = self.funding_gap(record, 0, payment.units)
+        {
+            self.operation_store.block_funds(operation, gap);
             self.abilities
                 .reject(AbilityDiagnosticKind::InsufficientFunds);
             return false;
         }
         let def = &self.rules.abilities[record.ability.0 as usize];
         let defer_upfront = record.trigger.weapon().is_some() && def.instant_burst();
-        if !defer_upfront
-            && let Some(cost) = upfront
-            && let Some(event) = self.operation_debit(
-                record.payer.expect("cost has payer"),
-                cost.counter,
-                cost.amount,
-            )
-        {
-            self.operation_counter_events.push(event);
+        if !defer_upfront && let Some(basis) = upfront {
+            self.debit_installments(record, 0, basis.units);
         }
         let duration = self.rules.abilities[record.ability.0 as usize]
             .charge_time
@@ -336,10 +349,10 @@ impl Sim {
         let rate = self.ability_charge_rate(caster, record.ability);
         let current = self.operation_store.record_mut(operation);
         current.next_shot_due = None;
-        current.paid = if defer_upfront {
+        current.paid = if defer_upfront || already_paid {
             0
         } else {
-            upfront.map_or(0, |cost| cost.amount)
+            upfront.map_or(0, |p| p.units)
         };
         current.refund_committed = false;
         current.clock = Some(WorkClock::new(duration, self.frame, rate));
@@ -359,7 +372,7 @@ impl Sim {
         let Some(session) = self.operation_store.casts.get(operation) else {
             return;
         };
-        let invalidated = session.invalidated || !self.is_alive_slot(session.caster);
+        let invalidated = session.invalidated || !session.caster.live(self);
         if record.burst_remaining <= 1 {
             self.finish_session_cast(operation, true, false);
             return;
@@ -373,10 +386,15 @@ impl Sim {
             return;
         }
         let delay = self.rules.abilities[record.ability.0 as usize].burst_delay;
+        let operation_scope = self.rules.abilities[record.ability.0 as usize].cost_scope
+            == engine_schema::CostScope::Operation;
         let due = self.frame.saturating_add(u64::from(delay));
         let current = self.operation_store.record_mut(operation);
         current.burst_remaining -= 1;
         current.next_shot_due = Some(due);
+        if operation_scope {
+            current.operation_paid = current.funded_units();
+        }
         current.paid = 0;
         current.refund_committed = false;
         current.charge_complete = true;
@@ -390,9 +408,10 @@ impl Sim {
             .get_mut(operation)
             .expect("live weapon cast");
         session.stage = 0;
+        session.attempt = 0;
         session.selection = None;
-        session.previous_cell = None;
-        session.weapon_effectful = false;
+        session.previous_target = None;
+        session.shot_committed = false;
         self.set_cast_ready(operation, due);
     }
 }

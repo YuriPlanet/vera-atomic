@@ -21,8 +21,11 @@ pub(super) struct OperationBucket<'a> {
     pub(super) frame_derived: &'a mut usize,
     pub(super) birth: Option<OperationBirth<'a>>,
     pub(super) relocation_contacts: Option<(usize, EffectOrigin)>,
-    pub(super) relocation_cells:
-        &'a [(SlotHandle, CellCoord, Option<crate::movement::CellLease>)],
+    pub(super) relocation_cells: &'a [(
+        SlotHandle,
+        engine_map::SurfaceNode,
+        Option<crate::movement::CellLease>,
+    )],
 }
 
 impl Sim {
@@ -67,8 +70,10 @@ impl Sim {
                 budget.reserve(origin)?;
             }
         }
-        let mut external_cells: Vec<_> =
-            relocation_cells.iter().map(|&(_, cell, _)| cell).collect();
+        let mut external_cells: Vec<_> = relocation_cells
+            .iter()
+            .filter_map(|&(_, node, _)| (node.surface.0 == 0).then_some(node.cell))
+            .collect();
         let mut external_leases: Vec<_> = relocation_cells
             .iter()
             .filter_map(|&(entity, _, lease)| {
@@ -86,7 +91,7 @@ impl Sim {
                 if cell != lease.cell {
                     external_leases.push((
                         crate::movement::CellLease {
-                            surface: engine_map::SurfaceId(0),
+                            surface: lease.surface,
                             cell,
                             slot: crate::movement::SubSlot::Whole,
                         },
@@ -94,8 +99,17 @@ impl Sim {
                     ));
                 }
             }
-            external_cells.extend(cells);
+            if lease.surface.0 == 0 {
+                external_cells.extend(cells);
+            }
         }
+        let external_birth_launch = birth.as_ref().map(|birth| {
+            (
+                birth.caster,
+                birth.plan.template,
+                EffectOrigin::Ability(birth.ability, birth.caster),
+            )
+        });
         let prepared = self.prepare_writes_with_claims(
             &mut writes.pending,
             &mut budget,
@@ -103,6 +117,7 @@ impl Sim {
             &external_cells,
             &external_leases,
             usize::from(birth.is_some()),
+            external_birth_launch,
         );
         self.topology_work_remaining = budget.topology_remaining;
         let prepared = prepared?;
@@ -165,7 +180,7 @@ impl Sim {
         operation: Option<crate::operation_store::OperationHandle>,
         external_gameplay: bool,
     ) -> BucketResult<Settlement> {
-        let can_pay = debit.is_none() || operation.is_none_or(|op| self.weapon_cast_can_pay(op));
+        let can_pay = debit.is_none() || operation.is_none_or(|op| self.cast_can_pay(op));
         if !external_gameplay
             && !writes.preview_gameplay_writes(self, budget, debit.filter(|_| can_pay))?
         {
@@ -175,12 +190,12 @@ impl Sim {
         if let Some(debit) = debit {
             if let Some(op) = operation
                 && !can_pay
-                && self.wait_weapon_cast_payment(op)
+                && self.wait_cast_payment(op)
             {
                 writes.pending.clear();
                 return Ok(Settlement::WaitingForFunds);
             }
-            writes.pending.push(debit);
+            writes.pending.extend(debit.payment_writes(self));
         }
         Ok(Settlement::Effective)
     }

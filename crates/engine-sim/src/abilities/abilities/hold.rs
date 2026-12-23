@@ -7,11 +7,11 @@ impl Sim {
     pub(crate) fn set_cast_hold(
         &mut self,
         house: HouseId,
-        entity: EntityId,
+        entity: AbilityCaster,
         id: CastId,
         held: bool,
     ) {
-        let Some(caster) = self.registry.get(entity) else {
+        let Some(caster) = self.resolve_caster(entity) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         };
@@ -20,7 +20,7 @@ impl Sim {
             return;
         };
         let record = self.operation_store.record(operation);
-        if record.initiator_house != house || self.owner_slot(caster) != Some(house) {
+        if record.initiator_house != house || caster.owner(self) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
@@ -37,12 +37,13 @@ impl Sim {
         };
         let caster = session.caster;
         let record = *self.operation_store.record(operation);
-        let rate =
-            if !self.is_spatial(caster) || self.targeted_ability_disabled(caster, record.ability) {
-                0
-            } else {
-                self.ability_charge_rate(caster, record.ability)
-            };
+        let rate = if !self.ability_caster_active(caster, record.ability)
+            || self.targeted_ability_disabled(caster, record.ability)
+        {
+            0
+        } else {
+            self.ability_charge_rate(caster, record.ability)
+        };
         if held {
             self.remove_cast_ready(operation);
             self.remove_charge(operation);

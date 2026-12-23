@@ -3,8 +3,101 @@
 
 use super::*;
 use crate::frame_observer::{NoFrameObserver, detail, transition};
+use engine_schema::LinkOrders;
+
+/// Per-frame observations in command and stable receiver order. Only admitted
+/// requests produce entries. These are not inputs and never enter the hash.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AbilityReceipts(Vec<(usize, OperationId)>);
+
+impl AbilityReceipts {
+    pub fn for_command(&self, index: usize) -> impl ExactSizeIterator<Item = OperationId> + '_ {
+        let start = self.0.partition_point(|(i, _)| *i < index);
+        let end = self.0.partition_point(|(i, _)| *i <= index);
+        self.0[start..end].iter().map(|&(_, operation)| operation)
+    }
+
+    /// Callers tracking one targeting session cannot adopt a different actor
+    /// when multiple independent requests were admitted.
+    pub fn single(&self, index: usize) -> Option<OperationId> {
+        let mut it = self.for_command(index);
+        if it.len() == 1 { it.next() } else { None }
+    }
+
+    pub fn retain_prefix(&mut self, command_count: usize) {
+        self.0
+            .truncate(self.0.partition_point(|(i, _)| *i < command_count));
+    }
+}
 
 impl Sim {
+    pub(crate) fn issue_ability<const TRACE: bool, const RECEIPT: bool>(
+        &mut self,
+        house: HouseId,
+        caster: crate::AbilityCaster,
+        ability: engine_schema::AbilityId,
+        command: usize,
+    ) -> Option<OperationId> {
+        if TRACE {
+            self.trace_entity(
+                caster.entity(),
+                RuleTraceEvent::Request {
+                    house,
+                    caster,
+                    ability,
+                },
+            );
+        }
+        let (id, handle) = if let Some(caster) = caster.entity()
+            && self
+                .rules
+                .abilities
+                .get(ability.0 as usize)
+                .is_some_and(|def| def.queue_manager.is_some())
+        {
+            self.request_production::<RECEIPT>(house, caster, ability)
+        } else {
+            let admitted = self.request_active_ability(house, caster, ability);
+            if admitted.is_some()
+                && let Some(actor) = caster.entity().and_then(|e| self.registry.get(e))
+            {
+                self.note_orders(&[actor]);
+            }
+            admitted.map(|(cast, op)| (OperationId::Cast { caster, cast }, op))
+        }?;
+        if let Some(observations) = &mut self.presentation {
+            observations.watch_request(handle, house, self.frame, command, id);
+        }
+        Some(id)
+    }
+
+    /// Only accepted commands publish a root. Internal effect movement and
+    /// periodic task updates must not cancel the intent they just installed.
+    pub(crate) fn note_orders(&mut self, entities: &[SlotHandle]) {
+        self.entities.data_links.observe_orders(entities);
+        if !self.event_rules.tracks_orders {
+            return;
+        }
+        let bucket = crate::events::Bucket::OrderAccepted;
+        for &id in entities {
+            if let Some(template) = self.template_slot(id)
+                && self.event_rules.listens(bucket, template)
+            {
+                self.roots.push(crate::events::Event {
+                    bucket: Some(bucket),
+                    subject: SlotTarget::Entity(id),
+                    source: None,
+                    caster_house: self.owner_slot(id),
+                    target: None,
+                    target_cell: None,
+                    target_surface: None,
+                    depth: 0,
+                    sequence_parent: None,
+                });
+            }
+        }
+    }
+
     /// Advances one frame. The first successful step returns frame 1.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.step_with_receipt_inner::<false, false>(commands, &mut NoFrameObserver, &[], &mut None)
@@ -21,12 +114,12 @@ impl Sim {
             .map(|(frame, _)| frame)
     }
 
-    /// Return the operation actually admitted by the first command, if any.
+    /// Return admitted operations indexed by the original command.
     /// Admission is reported even if a later command or frame phase ends it.
-    pub fn step_with_ability_receipt(
+    pub fn step_with_ability_receipts(
         &mut self,
         commands: &[Command],
-    ) -> Result<(u64, Option<OperationId>), StepError> {
+    ) -> Result<(u64, AbilityReceipts), StepError> {
         self.step_with_receipt_inner::<true, false>(commands, &mut NoFrameObserver, &[], &mut None)
     }
 
@@ -36,7 +129,7 @@ impl Sim {
         observer: &mut dyn FrameObserver,
         initial: &[InitialEntitySpawn],
         failed_spawn: &mut Option<(usize, StepError)>,
-    ) -> Result<(u64, Option<OperationId>), StepError> {
+    ) -> Result<(u64, AbilityReceipts), StepError> {
         if self.halted {
             return Err(StepError::Halted);
         }
@@ -85,7 +178,7 @@ impl Sim {
         stats: &mut FrameStats,
         initial: &[InitialEntitySpawn],
         failed_spawn: &mut Option<(usize, StepError)>,
-    ) -> Result<(u64, Option<OperationId>), StepError> {
+    ) -> Result<(u64, AbilityReceipts), StepError> {
         if let Some(capture) = &mut self.presentation {
             capture.begin_frame();
         }
@@ -117,7 +210,7 @@ impl Sim {
         self.finish_transits();
         self.remove_expired_statuses::<TRACE>();
         let mut operation_diagnostics = (0, 0);
-        let mut receipt = None;
+        let mut receipt = AbilityReceipts::default();
         for (command_index, command) in commands.iter().enumerate() {
             let root = match *command {
                 Command::Spawn {
@@ -187,38 +280,32 @@ impl Sim {
                     caster,
                     ability,
                 } => {
-                    if TRACE {
-                        self.trace_entity(
-                            Some(caster),
-                            RuleTraceEvent::Request {
-                                house,
-                                caster,
-                                ability,
-                            },
-                        );
+                    let admitted =
+                        self.issue_ability::<TRACE, RECEIPT>(house, caster, ability, command_index);
+                    if RECEIPT && let Some(id) = admitted {
+                        receipt.0.push((command_index, id));
                     }
-                    if self
-                        .rules
-                        .abilities
-                        .get(ability.0 as usize)
-                        .is_some_and(|def| def.queue_manager.is_some())
-                    {
-                        let (root, admitted) =
-                            self.request_production::<RECEIPT>(house, caster, ability);
-                        if RECEIPT && command_index == 0 {
-                            receipt = admitted;
-                        }
-                        root
-                    } else {
-                        let admitted = self.request_active_ability(house, caster, ability);
-                        if RECEIPT && command_index == 0 {
-                            receipt = admitted.map(|cast| OperationId::EntityCast {
-                                entity: caster,
-                                cast,
-                            });
-                        }
-                        None
-                    }
+                    None
+                }
+                Command::DispatchAbility {
+                    house,
+                    ref entities,
+                    ability,
+                    target,
+                } => {
+                    self.dispatch_ability::<TRACE>(
+                        house,
+                        entities,
+                        ability,
+                        target,
+                        command_index,
+                        |id| {
+                            if RECEIPT {
+                                receipt.0.push((command_index, id));
+                            }
+                        },
+                    );
+                    None
                 }
                 Command::CancelOperation { house, operation } => {
                     self.cancel_operation::<TRACE>(house, operation);
@@ -230,8 +317,8 @@ impl Sim {
                     held,
                 } => {
                     match operation {
-                        OperationId::EntityCast { entity, cast } => {
-                            self.set_cast_hold(house, entity, cast, held);
+                        OperationId::Cast { caster, cast } => {
+                            self.set_cast_hold(house, caster, cast, held);
                         }
                         _ => self.set_production_hold(house, operation, held),
                     }
@@ -241,20 +328,24 @@ impl Sim {
                     house,
                     caster,
                     cast,
+                    stage,
+                    attempt,
                     target,
                 } => {
                     if TRACE {
                         self.trace_entity(
-                            Some(caster),
+                            caster.entity(),
                             RuleTraceEvent::Select {
                                 house,
                                 caster,
                                 cast,
+                                stage,
+                                attempt,
                                 target,
                             },
                         );
                     }
-                    self.select_active_target(house, caster, cast, target);
+                    self.select_active_target(house, caster, cast, stage, attempt, target);
                     None
                 }
                 Command::Move {
@@ -263,8 +354,9 @@ impl Sim {
                     target,
                     append,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    self.issue_combined_movement(house, &entities, &[target], append, false);
+                    self.manual_order(house, entities, LinkOrders::MOVE, |sim, members| {
+                        sim.issue_combined_movement(house, members, &[target], append, false);
+                    });
                     None
                 }
                 Command::MoveWithThreatAvoidance {
@@ -275,23 +367,33 @@ impl Sim {
                     attack_move,
                     coefficient,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    if attack_move {
-                        self.issue_attack_move_with_threat(
-                            house,
-                            &entities,
-                            target,
-                            append,
-                            Some(coefficient),
-                        );
-                    } else {
-                        self.issue_combined_movement_with_threat(
-                            house,
-                            &entities,
-                            &[target],
-                            (append, false, Some(coefficient)),
-                        );
-                    }
+                    self.manual_order(
+                        house,
+                        entities,
+                        if attack_move {
+                            LinkOrders::ATTACK_MOVE
+                        } else {
+                            LinkOrders::MOVE
+                        },
+                        |sim, members| {
+                            if attack_move {
+                                sim.issue_attack_move_with_threat(
+                                    house,
+                                    members,
+                                    target,
+                                    append,
+                                    Some(coefficient),
+                                );
+                            } else {
+                                sim.issue_combined_movement_with_threat(
+                                    house,
+                                    members,
+                                    &[target],
+                                    (append, false, Some(coefficient)),
+                                );
+                            }
+                        },
+                    );
                     None
                 }
                 Command::MoveOnSurface {
@@ -300,10 +402,11 @@ impl Sim {
                     target,
                     append,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    if self.issue_surface_movement(house, &entities, target, append) {
-                        self.finish_movement_order(&entities, false);
-                    }
+                    self.manual_order(house, entities, LinkOrders::MOVE, |sim, members| {
+                        if sim.issue_surface_movement(house, members, target, append) {
+                            sim.finish_movement_order(members, false);
+                        }
+                    });
                     None
                 }
                 Command::Patrol {
@@ -312,8 +415,9 @@ impl Sim {
                     ref points,
                     append,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    self.issue_combined_movement(house, &entities, points, append, true);
+                    self.manual_order(house, entities, LinkOrders::PATROL, |sim, members| {
+                        sim.issue_combined_movement(house, members, points, append, true);
+                    });
                     None
                 }
                 Command::AttackMove {
@@ -322,16 +426,18 @@ impl Sim {
                     target,
                     append,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    self.issue_attack_move(house, &entities, target, append);
+                    self.manual_order(house, entities, LinkOrders::ATTACK_MOVE, |sim, members| {
+                        sim.issue_attack_move(house, members, target, append);
+                    });
                     None
                 }
                 Command::Stop {
                     house,
                     ref entities,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    self.issue_combined_stop(house, &entities);
+                    self.manual_order(house, entities, LinkOrders::STOP, |sim, members| {
+                        sim.issue_combined_stop(house, members);
+                    });
                     None
                 }
                 Command::Guard {
@@ -339,8 +445,9 @@ impl Sim {
                     ref entities,
                     target,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    self.issue_guard(house, &entities, target);
+                    self.manual_order(house, entities, LinkOrders::GUARD, |sim, members| {
+                        sim.issue_guard(house, members, target);
+                    });
                     None
                 }
                 Command::Attack {
@@ -348,8 +455,9 @@ impl Sim {
                     ref entities,
                     target,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    self.issue_attack_order(house, &entities, target);
+                    self.manual_order(house, entities, LinkOrders::ATTACK, |sim, members| {
+                        sim.issue_attack_order(house, members, target);
+                    });
                     None
                 }
                 Command::ForceAttack {
@@ -357,8 +465,9 @@ impl Sim {
                     ref entities,
                     target,
                 } => {
-                    let entities = self.movement_entities(entities);
-                    self.issue_force_attack(house, &entities, target);
+                    self.manual_order(house, entities, LinkOrders::FORCE_ATTACK, |sim, members| {
+                        sim.issue_force_attack(house, members, target);
+                    });
                     None
                 }
                 Command::SetRallyPoint {
@@ -450,13 +559,6 @@ impl Sim {
         }
         transition::<OBSERVE>(observer, FramePhase::Abilities, stats);
         self.advance_abilities::<TRACE>(&mut frame_derived, &mut frame_fused);
-        if OBSERVE {
-            let work = self.ability_work();
-            stats.ability_due_processed = work.attempts as u64;
-            stats.ability_charge_due_processed = work.charge_updates as u64;
-            stats.ability_due_max_lateness = work.max_lateness;
-            stats.ability_oldest_due_lateness = self.ability_oldest_due_lateness();
-        }
         transition::<OBSERVE>(observer, FramePhase::Weapons, stats);
         if !frame_fused {
             self.auto_weapons::<TRACE, OBSERVE>(
@@ -479,6 +581,13 @@ impl Sim {
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
         transition::<OBSERVE>(observer, FramePhase::AutoProduction, stats);
         self.advance_auto_production::<TRACE>(&mut frame_derived, &mut frame_fused);
+        if OBSERVE {
+            let work = self.ability_work();
+            stats.ability_due_processed = work.attempts as u64;
+            stats.ability_charge_due_processed = work.charge_updates as u64;
+            stats.ability_due_max_lateness = work.max_lateness;
+            stats.ability_oldest_due_lateness = self.ability_oldest_due_lateness();
+        }
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_house_tag_lost::<TRACE>(&mut frame_derived, &mut frame_fused);
         if TRACE {

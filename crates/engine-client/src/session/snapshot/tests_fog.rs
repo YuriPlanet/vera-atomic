@@ -215,12 +215,12 @@ fn destroyed_cues_require_current_cell_visibility_and_same_observer_previous_fra
     host.step(&[
         Command::RequestAbility {
             house: HouseId(1),
-            caster: visible,
+            caster: visible.into(),
             ability,
         },
         Command::RequestAbility {
             house: HouseId(1),
-            caster: hidden,
+            caster: hidden.into(),
             ability,
         },
     ])
@@ -288,7 +288,7 @@ fn same_frame_lost_sight_hides_even_previously_observed_death() {
     host.step(&[
         Command::RequestAbility {
             house: HouseId(1),
-            caster: target,
+            caster: target.into(),
             ability,
         },
         Command::Despawn { entity: sight },
@@ -397,7 +397,7 @@ fn cloak_capable_enemy_death_is_not_inferred_from_stale_observation() {
         }
         commands.push(Command::RequestAbility {
             house: HouseId(1),
-            caster: id,
+            caster: id.into(),
             ability,
         });
         host.step(&commands).unwrap();

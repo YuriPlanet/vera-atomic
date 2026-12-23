@@ -50,6 +50,8 @@ pub struct SpriteFrame {
     sort_adjust: i32,
     pub(crate) facing_order: i8,
     vertical_depth: bool,
+    /// Standalone art may follow an entity position without sharing its depth plane.
+    pub(crate) independent_depth: bool,
     pub(crate) depth_only: bool,
     writes_depth: bool,
     /// Keep semantic palette colours independent of world and owner tint.
@@ -88,6 +90,7 @@ impl SpriteFrame {
             sort_adjust: 0,
             facing_order: 0,
             vertical_depth: false,
+            independent_depth: false,
             depth_only: false,
             writes_depth: true,
             unlit: false,
@@ -226,10 +229,26 @@ impl SpriteFrame {
 /// normal terrain-relative depth and the same per-entity painter ordering.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DisplayBand {
+    /// Visible underground transitions precede water-level painters.
+    Underground,
+    /// Terrain-tested painters submitted before ground structures and movers.
+    Surface,
     #[default]
     Ground,
     Air,
     Top,
+}
+
+impl DisplayBand {
+    /// Lower bands share terrain depth and never raise its depth barrier.
+    #[cfg(feature = "window")]
+    pub(crate) fn interval(self) -> u8 {
+        match self {
+            Self::Underground | Self::Surface | Self::Ground => 0,
+            Self::Air => 1,
+            Self::Top => 2,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -291,6 +310,10 @@ impl SpriteInstance {
         }
         self.pixel_depth(point, mode, depth::bottom(self))
     }
+    pub(crate) fn depth_writer(&self) -> bool {
+        self.band >= DisplayBand::Ground && !self.transparent() && self.frame.writes_depth()
+    }
+
     /// Matches the GPU's material-wide blending classification.
     pub(crate) fn transparent(&self) -> bool {
         self.frame.blend != SpriteBlend::Color || self.frame.transparent || self.opacity < 1.0
@@ -316,7 +339,7 @@ pub fn pick(
     let ground = terrain
         .visible_depth(camera, screen)
         .unwrap_or(f32::NEG_INFINITY);
-    let ground = (DisplayBand::Ground, ground);
+    let ground = (DisplayBand::Underground, ground);
     let candidate = |(index, item): (usize, &SpriteInstance)| {
         if item.pick_through
             || !item.opacity.is_finite()
@@ -327,7 +350,7 @@ pub fn pick(
         }
         let depth = item.pixel_depth(point, depth_mode, references.bottom(item))?;
         let depth = (item.band, depth);
-        (depth >= ground).then_some((depth, index))
+        (depth.0 > DisplayBand::Ground || depth.1 >= ground.1).then_some((depth, index))
     };
     // Static opaque pixels write depth; ties follow original submission order.
     let opaque = scene
@@ -335,15 +358,19 @@ pub fn pick(
         .iter()
         .enumerate()
         .filter_map(candidate)
-        .filter(|(_, index)| {
-            !scene.instances[*index].transparent() && scene.instances[*index].frame.writes_depth()
-        })
+        .filter(|(_, index)| scene.instances[*index].depth_writer())
         .max_by(|a, b| {
             if a.0 == b.0 {
                 scene.instances[a.1]
                     .frame
                     .sort_adjust()
                     .total_cmp(&scene.instances[b.1].frame.sort_adjust())
+                    .then(
+                        scene.instances[a.1]
+                            .frame
+                            .facing_order
+                            .cmp(&scene.instances[b.1].frame.facing_order),
+                    )
                     .then(a.1.cmp(&b.1))
             } else {
                 a.0.partial_cmp(&b.0).expect("finite depth")
@@ -357,10 +384,7 @@ pub fn pick(
         .iter()
         .enumerate()
         .filter_map(candidate)
-        .filter(|(depth, index)| {
-            (scene.instances[*index].transparent() || !scene.instances[*index].frame.writes_depth())
-                && *depth >= threshold
-        })
+        .filter(|(depth, index)| !scene.instances[*index].depth_writer() && *depth >= threshold)
         .max_by(|a, b| {
             scene.instances[a.1]
                 .band

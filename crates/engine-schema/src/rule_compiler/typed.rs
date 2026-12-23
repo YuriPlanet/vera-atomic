@@ -11,7 +11,9 @@ use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 /// Bound per-candidate collision matching work for one vector controller.
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
+mod authority;
 mod entity;
+mod flight;
 mod reserve;
 pub use reserve::*;
 mod policy;
@@ -59,6 +61,7 @@ pub enum ActorSelector {
     Target,
     /// A cell coordinate, valid as the center of an area search.
     TargetCell,
+    PreviousCell,
     Actor,
     OwnerHouse,
     CasterHouse,
@@ -71,6 +74,11 @@ pub enum ActorSelector {
     PreviousOwner,
     NewOwner,
     FootprintCenter,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelocationMode {
+    Atomic,
+    Available,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
@@ -90,6 +98,30 @@ pub enum Relation {
     Enemy,
     Neutral,
 }
+/// The authority that owns a cast. A shared queue alone never grants an ability.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AbilitySubject {
+    #[default]
+    Entity,
+    House,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Activation {
+    pub dispatch: Option<Dispatch>,
+    pub subject: AbilitySubject,
+    pub grant_tag: Option<TagId>,
+    pub triggers: Option<TriggerMode>,
+}
+
+/// Arbitration of an explicit selection. No implicit broadcasts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Dispatch {
+    All,
+    Nearest,
+    LeastBusy,
+}
+
 /// Independently enabled sources of requests for an ability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TriggerMode(u8);
@@ -97,6 +129,10 @@ pub struct TriggerMode(u8);
 impl TriggerMode {
     pub const ACTIVE: Self = Self(1);
     pub const AUTO: Self = Self(2);
+    pub const VACANCY: Self = Self(4);
+    pub const fn dependency_driven(self) -> bool {
+        self.allows_auto() || self.0 == Self::VACANCY.0
+    }
 
     pub const fn allows_active(self) -> bool {
         self.0 & Self::ACTIVE.0 != 0
@@ -123,6 +159,12 @@ pub enum CostMode {
     Prepay,
     DuringCharge,
     PayOnCast,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CostScope {
+    #[default]
+    Shot,
+    Operation,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceLost {
@@ -209,7 +251,8 @@ impl VectorMotionDef {
         let (forward, left, up) = self.launch_offset;
         (self.launch_offset == (0, 0, 0) && self.launch_pivot == 0 && !self.launch.mirror)
             || (mode == Some(LocomotorMode::Ballistic)
-                && [forward, left, up, self.launch_pivot]
+                && (-(128_i64 << 32)..=(128_i64 << 32)).contains(&up)
+                && [forward, left, self.launch_pivot]
                     .into_iter()
                     .all(|v| (-LIMIT..=LIMIT).contains(&v)))
     }
@@ -253,6 +296,7 @@ pub enum EventOp {
     Landed,
     LandingBlocked,
     MotionTimeout,
+    OrderAccepted,
     Contact,
     CellEntered,
     CellContact,
@@ -309,10 +353,17 @@ pub enum ConditionOp {
     EntityAlive(ActorSelector),
     LinkedSurface(ActorSelector, bool),
     NavigationIdle(ActorSelector),
+    TransformFits(ActorSelector, TemplateId, bool),
     OnLayer(ActorSelector, AreaLayer),
+    InPassRange(ActorSelector, u16),
+    OwnerBound(ActorSelector),
+    OwnerLinksGte(ActorSelector, u16),
+    HitBy(WarheadId),
     OnLand(ActorSelector, LandTypeMask),
     ContentTag(ActorSelector, u16, TagId),
     HasContents(ActorSelector),
+    HasAttachments(ActorSelector),
+    Contains(ActorSelector, ActorSelector),
     CanEnterContainer(ActorSelector, ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
     SameAlliance(ActorSelector, ActorSelector),
@@ -332,7 +383,9 @@ impl TransformInherit {
     pub const LIFE_RATIO: Self = Self(1, None);
     pub const CONTENTS: Self = Self(2, None);
     pub const TARGET_CELL: Self = Self(4, None);
-    pub const MASK: u16 = Self::LIFE_RATIO.0 | Self::CONTENTS.0 | Self::TARGET_CELL.0;
+    pub const IN_PLACE: Self = Self(8, None);
+    pub const MASK: u16 =
+        Self::LIFE_RATIO.0 | Self::CONTENTS.0 | Self::TARGET_CELL.0 | Self::IN_PLACE.0;
     pub fn contains(self, flag: Self) -> bool {
         self.0 & flag.0 == flag.0
     }
@@ -382,6 +435,7 @@ pub enum EffectOp {
     Ref(EffectId),
     VisitLinks(ActorSelector, DataLinkId, EffectId),
     VisitContents(ActorSelector, EffectId),
+    VisitAttachments(ActorSelector, EffectId),
     VisitOwned(ActorSelector, TagId, EffectId),
     ExploreMap(ActorSelector),
     SearchArea(ActorSelector, SearchAreaId, EffectId),
@@ -415,14 +469,18 @@ pub enum EffectOp {
     DestroyEntity(ActorSelector),
     PreventDeath,
     MoveTo(ActorSelector, DestinationSelector),
-    Relocate(ActorSelector, DestinationSelector),
+    Relocate(ActorSelector, DestinationSelector, RelocationMode),
     SpawnEntity(TemplateId),
+    ReleaseAirborne(ActorSelector, LocomotorId, i64),
+    EmitAt(ActorSelector, TemplateId, u8, u8, u8),
+    SendFlight(TemplateId, Option<TemplateId>, u16, u8),
     PlaceEntity(CellPlacementId),
     ReconcileSpan(CellPlacementId),
     ChooseWeighted(WeightedChoiceId),
     SignalAfter(ActorSelector, EventId, i64),
     SignalAfterIf(ActorSelector, EventId, i64, ConditionId),
     ResetTimer(ActorSelector, EventId, i64),
+    SetTimerPaused(ActorSelector, EventId, bool),
     CancelTimer(ActorSelector, EventId),
     AddTimerDuration(ActorSelector, EventId, i64),
     SetModifier(ActorSelector, ActorSelector, ModifierKind, i64),
@@ -440,6 +498,9 @@ pub enum EffectOp {
     VictoryHouse(ActorSelector),
     TransformEntity(ActorSelector, TemplateId, TransformInherit, (i32, i32)),
     RecordOwner(ActorSelector),
+    BindOwner(ActorSelector, ActorSelector, u16, bool),
+    ClaimOwner(ActorSelector, ActorSelector),
+    ReleaseOwners(ActorSelector),
     TransferOwner(ActorSelector, ActorSelector),
     TransferToTaggedHouse(ActorSelector, TagId),
     RestoreOwner(ActorSelector),
@@ -490,15 +551,15 @@ pub struct ValueExprDef {
     pub ops: Vec<ValueOp>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SourceOp {
-    EntityCounter(CounterId),
-}
-
+mod source;
+pub use source::{SourceOp, UiBindingDef};
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusDef {
     pub override_locomotor: Option<LocomotorId>,
     pub override_priority: i32,
+    /// Heading in eighth-turns for an ordered descent. None preserves heading.
+    pub landing_facing: Option<u8>,
+    pub cancel_on_move: bool,
     pub modifiers: Vec<(ModifierKind, i64)>,
     pub duration: Option<u64>,
     pub period: Option<u64>,
@@ -537,7 +598,7 @@ pub struct AbilityCost {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AbilityDef {
-    pub trigger_mode: Option<TriggerMode>,
+    pub activation: Activation,
     pub start_conditions: Vec<ConditionOp>,
     pub search_area: Option<SearchAreaId>,
     pub select_conditions: Vec<ConditionOp>,
@@ -549,7 +610,8 @@ pub struct AbilityDef {
     pub charge_time: Option<i64>,
     pub charge_modifier: ModifierKind,
     pub product_placement: ProductPlacement,
-    pub payment: Option<AbilityPayment>,
+    pub cost_scope: CostScope,
+    pub payment: PaymentPlan,
     pub cast_steps: Vec<CastStepId>,
     pub queue_manager: Option<QueueManagerId>,
     pub produce_entity: Option<TemplateId>,
@@ -559,7 +621,7 @@ pub struct AbilityDef {
 impl Default for AbilityDef {
     fn default() -> Self {
         Self {
-            trigger_mode: None,
+            activation: Activation::default(),
             start_conditions: Vec::new(),
             search_area: None,
             select_conditions: Vec::new(),
@@ -571,7 +633,8 @@ impl Default for AbilityDef {
             charge_time: None,
             charge_modifier: ModifierKind::RechargeSpeed,
             product_placement: ProductPlacement::Target,
-            payment: None,
+            cost_scope: CostScope::Shot,
+            payment: PaymentPlan::Free,
             cast_steps: Vec::new(),
             queue_manager: None,
             produce_entity: None,
@@ -589,31 +652,15 @@ pub struct FilterDef {
 }
 mod area;
 pub use area::{AreaLayer, AreaPriorityDef, AreaShape, AreaSort, AreaSurfaceSource, SearchAreaDef};
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct UiBindingDef {
-    pub source: Option<SourceOp>,
-    pub visual_slot: Option<UiSlotId>,
-}
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct CastStepDef {
-    pub approach_adjacent: bool,
-    pub input: Option<CastInput>,
-    pub capture_area: Option<SearchAreaId>,
-    /// Automatic selection area; independent of the area captured afterwards.
-    pub auto_search_area: Option<SearchAreaId>,
-    /// Defaults to Self when an automatic search area is configured.
-    pub auto_search_origin: Option<AutoSearchOrigin>,
-    pub target_filter: Option<FilterId>,
-    pub effects: Vec<EffectOp>,
-}
-
+mod step;
+pub use step::{CapturePlan, CastStepDef, StepAdmission};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AutoSearchOrigin {
     Self_,
     Previous,
 }
 mod production;
-pub use production::{Cooldown, DataLinkDef, QueueManagerDef};
+pub use production::{Cooldown, DataLinkDef, LinkOrders, QueueManagerDef};
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiButtonDef {
     pub sort_weight: Option<i64>,
@@ -703,4 +750,5 @@ pub struct TypedTables {
 }
 
 mod payment;
-pub use payment::AbilityPayment;
+pub(crate) use payment::MAX_COSTS;
+pub use payment::{AbilityPayment, PaymentPlan};

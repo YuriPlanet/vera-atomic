@@ -72,7 +72,7 @@ impl OperationHandle {
 
     fn deadline(self, store: &OperationStore) -> Option<u64> {
         let record = store.record(self);
-        if record.held || record.waiting_for_funds {
+        if record.held || record.waiting_on.is_some() {
             return None;
         }
         match self.queue(store).phase {
@@ -89,14 +89,18 @@ impl OperationHandle {
         }
     }
 
-    pub(crate) fn charge_due(self, store: &OperationStore) -> Option<u64> {
+    pub(crate) fn charge_due(
+        self,
+        store: &OperationStore,
+        rules: &engine_schema::Rules,
+    ) -> Option<u64> {
         let record = store.record(self);
         record.outstanding_installments()?;
-        if record.waiting_for_funds || record.held || !record.queue_owns_clock() {
+        if record.waiting_on.is_some() || record.held || !record.queue_owns_clock() {
             return None;
         }
         let clock = record.clock?;
-        clock.deadline(record.next_charge_work())
+        clock.deadline(record.next_charge_work(rules))
     }
 
     pub(crate) fn snapshot(self, sim: &Sim) -> ProductionOrderSnapshot {

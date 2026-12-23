@@ -77,7 +77,7 @@ fn scene() -> SessionHost {
 fn request(host: &SessionHost, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: HOUSE,
-        caster,
+        caster: caster.into(),
         ability: host.symbols().ability(name).unwrap(),
     }
 }
@@ -179,8 +179,10 @@ fn rules_drive_deploy_repair_placement_and_sell_through_a_saved_recording() {
         let forecast = host.sim().preview_blueprint_at(HOUSE, annex, cell).unwrap();
         assert_eq!(forecast.valid, valid);
         host.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: host.sim().cast_session(annex, cast).unwrap().attempt,
             house: HOUSE,
-            caster: annex,
+            caster: annex.into(),
             cast,
             target: AbilityTarget::Cell(cell),
         }])

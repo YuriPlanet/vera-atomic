@@ -19,6 +19,7 @@ mod infantry;
 mod missing;
 mod resource;
 mod shp;
+mod skirmish_c1;
 #[cfg(feature = "window")]
 mod smudge;
 mod voxel;

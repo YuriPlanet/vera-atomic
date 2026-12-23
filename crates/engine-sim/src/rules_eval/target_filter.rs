@@ -24,6 +24,13 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
             | Condition::HasContents(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             )
+            | Condition::HasAttachments(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+            )
+            | Condition::InPassRange(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                _,
+            )
             | Condition::OnLand(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
                 _,
@@ -39,16 +46,25 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             )
             | Condition::HasTag {
-                actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                actor:
+                    ActorSelector::Self_
+                    | ActorSelector::Source
+                    | ActorSelector::Target
+                    | ActorSelector::OwnerHouse
+                    | ActorSelector::CasterHouse
+                    | ActorSelector::OwnerAlliance
+                    | ActorSelector::OwnerSide
+                    | ActorSelector::Global,
                 ..
             } => true,
             Condition::CompareValue { left, right, .. } => {
                 values::value_supported(rules, left, false)
                     && values::value_supported(rules, right, false)
             }
-            Condition::CanEnterContainer(a, b)
-            | Condition::SameAlliance(a, b)
-            | Condition::SameOwner(a, b) => {
+            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
+                a.resolves_owner() && b.resolves_owner()
+            }
+            Condition::CanEnterContainer(a, b) | Condition::Contains(a, b) => {
                 let entity = |actor| {
                     matches!(
                         actor,
@@ -58,6 +74,10 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
                 entity(a) && entity(b)
             }
             Condition::OwnerHasEntityWithTag(_) => true,
+            Condition::OwnerBound(a) | Condition::OwnerLinksGte(a, _) => matches!(
+                a,
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+            ),
             Condition::HasStatus(actor, status) => {
                 matches!(
                     actor,
@@ -94,15 +114,19 @@ impl Sim {
         &self,
         filter: Option<&FilterDef>,
         event: Event,
-        source: SlotHandle,
+        source: impl Into<CastActor>,
         target: SlotHandle,
         default_relation: Option<Relation>,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        let relation = if source == target {
+        let source = source.into();
+        let relation = if source.entity() == Some(target) {
             Relation::Self_
         } else {
-            let a = self.entities.owners[source.slot as usize];
+            let a = match source {
+                CastActor::Entity(e) => self.entities.owners[e.slot as usize],
+                CastActor::House(h) => h,
+            };
             let b = self.entities.owners[target.slot as usize];
             if self.house_setup[a.0 as usize].alliance == self.house_setup[b.0 as usize].alliance {
                 Relation::Ally

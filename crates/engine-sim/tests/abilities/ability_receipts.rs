@@ -65,14 +65,12 @@ fn receipt_is_exact_and_observation_follows_the_live_order() {
     let caster = observed.entities().next().unwrap();
     let request = |house| Command::RequestAbility {
         house: HouseId(house),
-        caster,
+        caster: caster.into(),
         ability,
     };
     let commands = [request(1), request(0)];
-    assert_eq!(
-        observed.step_with_ability_receipt(&commands).unwrap().1,
-        None
-    );
+    let (_, admissions) = observed.step_with_ability_receipts(&commands).unwrap();
+    assert_eq!(admissions.for_command(0).len(), 0);
     plain.step(&commands).unwrap();
     assert_eq!(observed.state_hash(), plain.state_hash());
     let first = observed.house_production_queue(HouseId(0), manager)[0].id;
@@ -80,6 +78,7 @@ fn receipt_is_exact_and_observation_follows_the_live_order() {
         manager,
         order: first,
     };
+    assert_eq!(admissions.single(1), Some(operation));
     let view = observed
         .observe_production_operation(HouseId(0), operation)
         .unwrap();
@@ -127,7 +126,11 @@ fn receipt_is_exact_and_observation_follows_the_live_order() {
             .is_none()
     );
     assert_eq!(observed.state_hash(), plain.state_hash());
-    let (_, admitted) = observed.step_with_ability_receipt(&[request(0)]).unwrap();
+    let admitted = observed
+        .step_with_ability_receipts(&[request(0)])
+        .unwrap()
+        .1
+        .single(0);
     let order = observed.house_production_queue(HouseId(0), manager)[0].id;
     assert_eq!(
         admitted,
@@ -176,14 +179,15 @@ fn direct_receipt_survives_cancellation_in_the_same_frame() {
     }])
     .unwrap();
     let caster = sim.entities().next().unwrap();
-    let operation = OperationId::EntityCast {
-        entity: caster,
+    sim.set_presentation_enabled(true);
+    let operation = OperationId::Cast {
+        caster: caster.into(),
         cast: engine_sim::CastId(0),
     };
     let commands = [
         Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability,
         },
         Command::CancelOperation {
@@ -192,8 +196,29 @@ fn direct_receipt_survives_cancellation_in_the_same_frame() {
         },
     ];
     assert_eq!(
-        sim.step_with_ability_receipt(&commands).unwrap().1,
+        sim.step_with_ability_receipts(&commands)
+            .unwrap()
+            .1
+            .single(0),
         Some(operation)
     );
     assert!(sim.cast_sessions(caster).into_iter().next().is_none());
+    use engine_sim::OperationPhase::*;
+    assert_eq!(
+        sim.operation_feedback(HouseId(0))
+            .map(|row| (row.operation, row.phase))
+            .collect::<Vec<_>>(),
+        [(operation, Waiting), (operation, Cancelled)]
+    );
+    sim.step(&commands[..1]).unwrap();
+    let mut phases = vec![];
+    for _ in 0..6 {
+        phases.extend(sim.operation_feedback(HouseId(0)).map(|row| row.phase));
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        phases,
+        [Waiting, Cancelled],
+        "an empty cast cannot report any gameplay effect"
+    );
 }

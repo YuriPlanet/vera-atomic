@@ -10,9 +10,11 @@ impl Sim {
     ) -> AuthorizedWrites {
         self.mark_operation_refunds(&prepared.refund_operations);
         AuthorizedWrites {
+            bindings: prepared.bindings,
             fog: prepared.fog,
             topology: prepared.topology,
             retired: prepared.retired,
+            revoked: prepared.revoked,
             placement_diagnostics: prepared.placement_diagnostics,
             cell_contacts: prepared.cell_contacts,
             owner_changes: prepared.owner_changes,
@@ -85,14 +87,14 @@ impl Sim {
                         crate::topology::TopologyOp::Enter { entity, host } => {
                             (Bucket::EnterContainer, entity, host)
                         }
-                        crate::topology::TopologyOp::Exit { entity, stay } => {
+                        crate::topology::TopologyOp::Release { entity, .. }
+                        | crate::topology::TopologyOp::Exit { entity, .. } => {
                             // Preflight orders operations by unique entity. Blocked optional
                             // exits reserve no cells and must not publish an exit event.
-                            if stay
-                                && prepared
-                                    .topology
-                                    .binary_search_by_key(&entity, |p| p.op.entity())
-                                    .is_err()
+                            if prepared
+                                .topology
+                                .binary_search_by_key(&entity, |p| p.op.entity())
+                                .is_err()
                             {
                                 return None;
                             }
@@ -141,6 +143,12 @@ impl Sim {
                 elevations.get(index).copied().unwrap_or(1_i64 << 32),
                 &prepared.transforms,
             );
+        }
+        for op in prepared.revoked.drain(..) {
+            self.withdraw_grant(op);
+        }
+        for (id, binding) in prepared.bindings.drain(..) {
+            self.install_binding(id, binding);
         }
         // Lifecycle changes follow ordinary writes so cleanup sees links and
         // modifiers created by other targets in this same bucket.
@@ -226,6 +234,56 @@ impl Sim {
         };
         match write.op {
             Write::Fog(_) => {} // The whole fog batch was committed before ordinary writes.
+            Write::Emit(template, cell, surface) => {
+                let SlotTarget::House(house) = write.target else {
+                    unreachable!()
+                };
+                let pose = self
+                    .spawn_ground_pose(
+                        template,
+                        house,
+                        Position::at_cell_center(cell),
+                        surface,
+                        None,
+                    )
+                    .expect("preflighted point");
+                if self.rules.templates()[template.0 as usize]
+                    .locomotor
+                    .is_some()
+                {
+                    self.emit_projectile(pose, template, house)
+                        .expect("validated independent projectile");
+                    return;
+                }
+                let id = self
+                    .register_spawn(template, house, pose)
+                    .expect("reserved point");
+                self.spawn_topology_as_with_lease(id, template, pose.position, false, None);
+                if self.presentation.is_some() {
+                    self.record_presentation(crate::PresentationEvent::Emitted {
+                        entity: self.registry.id(id).expect("emitted entity"),
+                        template,
+                        pose,
+                    });
+                }
+                queue.push(Event {
+                    bucket: Some(Bucket::Spawn),
+                    subject: SlotTarget::Entity(id),
+                    source: event.entity(),
+                    caster_house: Some(house),
+                    target: None,
+                    target_cell: None,
+                    target_surface: None,
+                    depth: event.depth + 1,
+                    sequence_parent: event.sequence_parent,
+                });
+            }
+            Write::Flight(group) => {
+                let SlotTarget::House(house) = write.target else {
+                    unreachable!()
+                };
+                self.commit_flight(group, house, event, queue);
+            }
             Write::PlaceEntity(_, cell) => {
                 if let Some((cell, template)) = cell {
                     let SlotTarget::House(house) = write.target else {
@@ -293,33 +351,27 @@ impl Sim {
                 if timer.cancel {
                     self.timers.cancel(target, kind);
                 } else {
-                    let base = timer
-                        .reset
-                        .map(|delay| self.frame.saturating_add(delay))
-                        .or_else(|| self.timers.due(target, kind));
-                    if let Some(base) = base {
-                        let due = base.saturating_add(timer.extend);
-                        if timer.reset.is_some() {
-                            let source = if matches!(
-                                event.bucket,
-                                Some(
-                                    Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_)
-                                )
-                            ) {
-                                event.source
-                            } else {
-                                event.source.or_else(|| event.entity())
-                            };
-                            self.timers.set_with_caster(
-                                target,
-                                kind,
-                                due,
-                                event.caster_house,
-                                source,
-                            );
+                    if let Some(delay) = timer.reset {
+                        let due = self.frame.saturating_add(delay);
+                        let source = if matches!(
+                            event.bucket,
+                            Some(Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_))
+                        ) {
+                            event.source
                         } else {
-                            self.timers.set(target, kind, due);
-                        }
+                            event.source.or_else(|| event.entity())
+                        };
+                        self.timers
+                            .set_with_caster(target, kind, due, event.caster_house, source);
+                    }
+                    if timer.paused.is_some() || timer.extend > 0 {
+                        self.timers.edit_signal(
+                            target,
+                            kind,
+                            self.frame,
+                            timer.extend,
+                            timer.paused,
+                        );
                     }
                 }
             }
@@ -429,16 +481,8 @@ impl Sim {
                 self.tile_resources.set_amount(cell, resource, amount, due);
             }
             Write::PreventDeath => self.damage.prevent_death = true,
-            Write::Enqueue(ability, candidate) => {
-                let SlotTarget::Entity(factory) = write.target else {
-                    unreachable!()
-                };
-                self.enqueue_prepaid(
-                    factory,
-                    ability,
-                    candidate.expect("preflighted production admission"),
-                )
-                .expect("preflighted production admission");
+            Write::Enqueue(ability, request) => {
+                self.commit_request(write.target, ability, request);
             }
             Write::Move(cell) => {
                 let SlotTarget::Entity(entity) = write.target else {
@@ -455,6 +499,9 @@ impl Sim {
                 unreachable!("transfers are resolved before commit")
             }
             Write::Topology(_) => unreachable!("topology committed as a batch"),
+            Write::ReleaseOwners | Write::ClaimOwner(_) | Write::BindOwner(..) => {
+                unreachable!("owner binding preflight")
+            }
             Write::RecordOwner => {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
@@ -465,6 +512,7 @@ impl Sim {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
                 };
+                self.forget_binding(entity);
                 self.commit_owner_change(entity, house);
             }
             Write::RestoreOwner => {
@@ -474,6 +522,7 @@ impl Sim {
                 let house = self
                     .saved_owner(entity)
                     .expect("preflighted owner snapshot");
+                self.forget_binding(entity);
                 self.commit_owner_change(entity, house);
                 self.clear_saved_owner(entity);
             }
@@ -492,110 +541,173 @@ impl Sim {
                         self.ground_access_for_template(template, house).slots,
                     )
                     .expect("validated transform slot");
-                    pose.z = self
-                        .terrain_z(pose.position)
-                        .expect("validated transform terrain");
+                    if pose.surface_id == 0 {
+                        pose.z = self
+                            .terrain_z(pose.position)
+                            .expect("validated transform terrain");
+                    }
                 }
-                let mut stocks = Vec::new();
-                for account in self.rules.counters() {
-                    if let Some(r) = &account.reserve
-                        && r.follow_transform
+                if inherit.contains(engine_schema::TransformInherit::IN_PLACE) {
+                    let presentation_source = self.presentation.as_ref().map(|_| {
+                        (
+                            self.registry.id(entity).expect("live transform identity"),
+                            self.entities.templates[entity.slot as usize],
+                            self.spatial_pose_slot(entity).expect("live transform pose"),
+                        )
+                    });
+                    self.replace_template_in_place(
+                        entity,
+                        template,
+                        pose,
+                        lease,
+                        inherit.contains(engine_schema::TransformInherit::LIFE_RATIO),
+                    );
+                    if let Some(profile) = self.template_air_profile(template)
+                        && self.entities.vector_bodies.get(entity.slot).is_none()
                     {
-                        for item in &r.items {
-                            if let Some(amount) =
-                                self.counter_slot(SlotTarget::Entity(entity), item.stock)
-                                && amount > 0
-                            {
-                                stocks.push((item.stock, amount));
+                        self.take_off_controlled(entity, profile);
+                    }
+                    if let Some((old_entity, old_template, old_pose)) = presentation_source {
+                        let new_pose = self.spatial_pose_slot(entity).unwrap_or(pose);
+                        self.record_presentation(crate::PresentationEvent::EntityTransformed {
+                            old_entity,
+                            old_template,
+                            old_pose,
+                            new_entity: self.registry.id(entity).expect("transform identity"),
+                            new_template: template,
+                            new_pose,
+                        });
+                    }
+                    queue.push(Event {
+                        bucket: Some(Bucket::Spawn),
+                        subject: SlotTarget::Entity(entity),
+                        source: None,
+                        caster_house: event.caster_house,
+                        target: None,
+                        target_cell: if inherit
+                            .contains(engine_schema::TransformInherit::TARGET_CELL)
+                        {
+                            write.event.target_cell
+                        } else {
+                            None
+                        },
+                        target_surface: if inherit
+                            .contains(engine_schema::TransformInherit::TARGET_CELL)
+                        {
+                            write.event.target_surface
+                        } else {
+                            None
+                        },
+                        depth: event.depth + 1,
+                        sequence_parent: event.sequence_parent,
+                    });
+                } else {
+                    let mut stocks = Vec::new();
+                    for account in self.rules.counters() {
+                        if let Some(r) = &account.reserve
+                            && r.follow_transform
+                        {
+                            for item in &r.items {
+                                if let Some(amount) =
+                                    self.counter_slot(SlotTarget::Entity(entity), item.stock)
+                                    && amount > 0
+                                {
+                                    stocks.push((item.stock, amount));
+                                }
                             }
                         }
                     }
-                }
-                let carry = inherit.1.and_then(|id| {
-                    self.counter_slot(SlotTarget::Entity(entity), id)
-                        .map(|value| (id, value))
-                });
-                let hp = if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
-                    let old_template = self.entities.templates[entity.slot as usize];
-                    let old_max = self.rules.templates()[old_template.0 as usize]
-                        .max_hp
-                        .unwrap();
-                    let new_max = self.rules.templates()[template.0 as usize].max_hp.unwrap();
-                    let old_hp = *self.entities.health.get(entity.slot).unwrap();
-                    Some(
-                        ((i128::from(old_hp) * i128::from(new_max)) / i128::from(old_max))
-                            .clamp(1, i128::from(new_max)) as i64,
-                    )
-                } else {
-                    None
-                };
-                let presentation_source = self.presentation.as_ref().map(|_| {
-                    (
-                        self.registry.id(entity).expect("live transform identity"),
-                        self.entities.templates[entity.slot as usize],
-                        self.spatial_pose_slot(entity).expect("live transform pose"),
-                    )
-                });
-                let checkpoint = self.transfer_checkpoint(entity);
-                // Preflight rejects children unless Contents is explicit and they all fit.
-                let passengers = self.entities.container_children.remove(entity.slot);
-                self.despawn_entity_with_refund::<TRACE>(entity, false);
-                let child = self
-                    .register_spawn(template, house, pose)
-                    .expect("preflighted birth capacity");
-                self.spawn_topology_as_with_lease(child, template, pose.position, true, lease);
-                if let Some(index) = passengers {
-                    self.adopt_passengers(child, index);
-                }
-                self.pair_transformed_source(checkpoint, entity, child);
-                for (counter, amount) in stocks {
-                    self.set_counter(SlotTarget::Entity(child), counter, amount);
-                }
-                if let Some(hp) = hp {
-                    self.entities.health.insert(child.slot, hp);
-                }
-                if let Some((counter, value)) = carry {
-                    self.set_counter(SlotTarget::Entity(child), counter, value);
-                }
-                if let Some((old_entity, old_template, old_pose)) = presentation_source {
-                    self.record_presentation(crate::PresentationEvent::EntityTransformed {
-                        old_entity,
-                        old_template,
-                        old_pose,
-                        new_entity: self.registry.id(child).expect("new transform identity"),
-                        new_template: template,
-                        new_pose: pose,
+                    let carry = inherit.1.and_then(|id| {
+                        self.counter_slot(SlotTarget::Entity(entity), id)
+                            .map(|value| (id, value))
                     });
-                }
-                queue.push(Event {
-                    bucket: Some(Bucket::Spawn),
-                    subject: SlotTarget::Entity(child),
-                    source: None,
-                    caster_house: event.caster_house,
-                    target: None,
-                    target_cell: if inherit.contains(engine_schema::TransformInherit::TARGET_CELL) {
-                        write.event.target_cell
+                    let hp = if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
+                        let old_template = self.entities.templates[entity.slot as usize];
+                        let old_max = self.rules.templates()[old_template.0 as usize]
+                            .max_hp
+                            .unwrap();
+                        let new_max = self.rules.templates()[template.0 as usize].max_hp.unwrap();
+                        let old_hp = *self.entities.health.get(entity.slot).unwrap();
+                        Some(
+                            ((i128::from(old_hp) * i128::from(new_max)) / i128::from(old_max))
+                                .clamp(1, i128::from(new_max)) as i64,
+                        )
                     } else {
                         None
-                    },
-                    target_surface: if inherit
-                        .contains(engine_schema::TransformInherit::TARGET_CELL)
-                    {
-                        write.event.target_surface
-                    } else {
-                        None
-                    },
-                    depth: event.depth + 1,
-                    sequence_parent: event.sequence_parent,
-                });
-                if let Some((counter, value)) = carry
-                    && value != self.rules.counters()[counter.0 as usize].initial
-                {
+                    };
+                    let presentation_source = self.presentation.as_ref().map(|_| {
+                        (
+                            self.registry.id(entity).expect("live transform identity"),
+                            self.entities.templates[entity.slot as usize],
+                            self.spatial_pose_slot(entity).expect("live transform pose"),
+                        )
+                    });
+                    let checkpoint = self.transfer_checkpoint(entity);
+                    // Preflight rejects children unless Contents is explicit and they all fit.
+                    let binding = self.entities.ownership.get(entity.slot).copied();
+                    let linked = self.entities.dependents.remove(entity.slot);
+                    let passengers = self.entities.container_children.remove(entity.slot);
+                    self.despawn_entity_with_refund::<TRACE>(entity, false);
+                    let child = self
+                        .register_spawn(template, house, pose)
+                        .expect("preflighted birth capacity");
+                    self.rekey_owner_links(entity, child, binding, linked);
+                    self.spawn_topology_as_with_lease(child, template, pose.position, true, lease);
+                    if let Some(index) = passengers {
+                        self.adopt_passengers(child, index);
+                    }
+                    self.pair_transformed_source(checkpoint, entity, child);
+                    for (counter, amount) in stocks {
+                        self.set_counter(SlotTarget::Entity(child), counter, amount);
+                    }
+                    if let Some(hp) = hp {
+                        self.entities.health.insert(child.slot, hp);
+                    }
+                    if let Some((counter, value)) = carry {
+                        self.set_counter(SlotTarget::Entity(child), counter, value);
+                    }
+                    if let Some((old_entity, old_template, old_pose)) = presentation_source {
+                        self.record_presentation(crate::PresentationEvent::EntityTransformed {
+                            old_entity,
+                            old_template,
+                            old_pose,
+                            new_entity: self.registry.id(child).expect("new transform identity"),
+                            new_template: template,
+                            new_pose: pose,
+                        });
+                    }
                     queue.push(Event {
+                        bucket: Some(Bucket::Spawn),
+                        subject: SlotTarget::Entity(child),
+                        source: None,
+                        caster_house: event.caster_house,
+                        target: None,
+                        target_cell: if inherit
+                            .contains(engine_schema::TransformInherit::TARGET_CELL)
+                        {
+                            write.event.target_cell
+                        } else {
+                            None
+                        },
+                        target_surface: if inherit
+                            .contains(engine_schema::TransformInherit::TARGET_CELL)
+                        {
+                            write.event.target_surface
+                        } else {
+                            None
+                        },
+                        depth: event.depth + 1,
                         sequence_parent: event.sequence_parent,
-                        caster_house: Some(house),
-                        ..Event::counter(SlotTarget::Entity(child), counter, event.depth + 1)
                     });
+                    if let Some((counter, value)) = carry
+                        && value != self.rules.counters()[counter.0 as usize].initial
+                    {
+                        queue.push(Event {
+                            sequence_parent: event.sequence_parent,
+                            caster_house: Some(house),
+                            ..Event::counter(SlotTarget::Entity(child), counter, event.depth + 1)
+                        });
+                    }
                 }
             }
             Write::Launch(template, source) => {

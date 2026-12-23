@@ -251,8 +251,10 @@ fn direct_button_uses_the_selected_house_or_entity_wallet() {
             .cast
             .expect("target selection remains available after payment");
         host.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: LOCAL_HOUSE,
-            caster: actor,
+            caster: actor.into(),
             cast,
             target: AbilityTarget::Entity(actor),
         }])

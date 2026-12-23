@@ -95,7 +95,7 @@ pub struct ShpFrame {
     pub radar_color: [u8; 3],
     /// Decoded pixel data (palette indices). Length = frame_width * frame_height.
     /// Index 0 means transparent.
-    pub pixels: Vec<u8>,
+    pub pixels: std::sync::Arc<[u8]>,
 }
 
 /// One frame header's bytes.
@@ -271,7 +271,9 @@ impl ShpFile {
     /// it can succeed on a file whose other frames `from_bytes` rejects.
     pub fn decode_frame(data: &[u8], index: usize) -> Result<Vec<u8>, AssetError> {
         let headers = ShpHeaders::parse(data)?;
-        Ok(Self::frame_at(data, index, headers.frame(index)?)?.pixels)
+        Ok(Self::frame_at(data, index, headers.frame(index)?)?
+            .pixels
+            .to_vec())
     }
 
     /// Return encoded bytes from this frame's file offset onward, without RLE
@@ -324,7 +326,7 @@ impl ShpFile {
                 frame_height,
                 format,
                 radar_color,
-                pixels: Vec::new(),
+                pixels: Default::default(),
             });
         }
 
@@ -354,7 +356,7 @@ impl ShpFile {
             frame_height,
             format,
             radar_color,
-            pixels,
+            pixels: pixels.into(),
         })
     }
 
@@ -380,7 +382,7 @@ impl ShpFile {
         let pixel_count: usize = frame.frame_width as usize * frame.frame_height as usize;
         let mut rgba: Vec<u8> = Vec::with_capacity(pixel_count * 4);
 
-        for &palette_index in &frame.pixels {
+        for &palette_index in frame.pixels.iter() {
             let color = palette.color(palette_index);
             rgba.push(color.r);
             rgba.push(color.g);

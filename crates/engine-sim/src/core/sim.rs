@@ -259,25 +259,20 @@ impl Sim {
         destroyed: bool,
         ability: Option<engine_schema::AbilityId>,
     ) {
+        self.drop_owner_links(entity);
         self.forget_producer(entity, false);
         let owns_retirement = self.retiring_accounts.is_empty();
         if owns_retirement {
-            // Topology has a single, acyclic parent; each descendant occurs once.
-            let mut pending = std::mem::take(&mut self.retiring_accounts);
-            pending.push(entity);
-            let mut index = 0;
-            while index < pending.len() {
-                let current = pending[index];
-                pending.extend_from_slice(self.container_children(current));
-                pending.extend_from_slice(self.attachment_children(current));
-                index += 1;
-            }
-            pending.sort_unstable();
-            self.retiring_accounts = pending;
+            self.retiring_accounts = self.topology_subtree(entity);
         }
         let owns_link_batch = !self.data_link_batch_active();
         if owns_link_batch {
             self.set_data_link_retirements(&[]);
+        }
+        if self.entities.service_clients.get(entity.slot).is_some()
+            || self.controlled_service(entity).is_some()
+        {
+            self.invalidate_service_clients(entity);
         }
         let observation = if destroyed {
             self.capture_presentation_destruction(entity, ability)
@@ -345,6 +340,7 @@ impl Sim {
         if owns_retirement {
             self.retiring_accounts.clear();
         }
+        self.settle_service_releases();
     }
     pub(crate) fn add_counter(&mut self, target: SlotTarget, id: CounterId, delta: i64) -> bool {
         let Some(value) = self.counter_candidate(target, id, i128::from(delta)) else {

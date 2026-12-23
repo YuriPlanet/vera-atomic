@@ -2,8 +2,49 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::{
+    CastActor,
+    operation_store::{OperationRecord, PayerAccount, TriggerContext},
+    production::{ProductionCandidate, QueueKey},
+};
 
+#[derive(Clone, Copy)]
+pub(in crate::events_domain::events) enum Request {
+    Queue,
+    Admitted(ProductionCandidate),
+    Direct(HouseId, Option<PayerAccount>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Capacity {
+    Lane(QueueKey),
+    Direct(CastActor, AbilityId),
+}
+
+#[derive(Clone, Copy)]
+struct Claim {
+    request: Request,
+    initiator_house: HouseId,
+    debit: Option<PayerAccount>,
+}
 impl Sim {
+    pub(super) fn commit_request(&mut self, target: SlotTarget, id: AbilityId, request: Request) {
+        match request {
+            Request::Admitted(candidate) => {
+                let SlotTarget::Entity(factory) = target else {
+                    unreachable!()
+                };
+                self.enqueue_prepaid(factory, id, candidate)
+                    .expect("admitted production");
+            }
+            Request::Direct(house, payer) => {
+                let actor = CastActor::from_target(target).expect("checked direct subject");
+                self.begin_direct_cast(actor, house, id, payer, TriggerContext::Enqueue);
+            }
+            Request::Queue => unreachable!("unprepared queue"),
+        }
+    }
+
     /// Reserve queue and escrow capacity using the shared bucket pre-state.
     /// Append accepted costs as ordinary counter deltas before write merging.
     pub(in crate::events_domain::events) fn prepare_enqueues(
@@ -13,25 +54,77 @@ impl Sim {
     ) -> BucketResult {
         let mut candidates = Vec::new();
         let mut conflict = None;
+        let mut withdrawn = Vec::new();
+        if writes
+            .iter()
+            .any(|w| matches!(w.op, Write::Enqueue(_, Request::Direct(..))))
+        {
+            withdrawn.extend(writes.iter().filter_map(|w| match (w.target, w.op) {
+                (SlotTarget::House(h), Write::Tag(t, false)) => Some((h, t)),
+                _ => None,
+            }));
+            withdrawn.sort_unstable();
+        }
         writes.retain(|write| {
-            let (SlotTarget::Entity(factory), Write::Enqueue(ability, _)) =
-                (write.target, write.op)
-            else {
+            let Write::Enqueue(ability, request) = write.op else {
                 return true;
             };
-            if blocked.binary_search(&factory).is_ok() {
+            if let SlotTarget::Entity(e) = write.target
+                && blocked.binary_search(&e).is_ok()
+            {
                 conflict = Some(conflict.map_or(write.rule, |previous: EffectOrigin| {
                     previous.min(write.rule)
                 }));
-            } else if let (Some(candidate), Some((key, used, capacity))) = (
-                self.queue_candidate(
-                    factory,
-                    ability,
-                    crate::operation_store::TriggerContext::Enqueue,
-                ),
-                self.production_slots(factory, ability),
-            ) {
-                candidates.push((key, factory, ability, candidate, used, capacity, *write));
+                return false;
+            }
+            match (write.target, request) {
+                (SlotTarget::Entity(factory), Request::Queue) => {
+                    if let (Some(candidate), Some((key, used, capacity))) = (
+                        self.queue_candidate(factory, ability, TriggerContext::Enqueue),
+                        self.production_slots(factory, ability),
+                    ) {
+                        let claim = Claim {
+                            request: Request::Admitted(candidate),
+                            initiator_house: candidate.initiator_house,
+                            debit: candidate.cost.and(candidate.payer),
+                        };
+                        candidates.push((
+                            Capacity::Lane(key),
+                            CastActor::Entity(factory),
+                            ability,
+                            claim,
+                            used,
+                            capacity,
+                            *write,
+                        ));
+                    }
+                }
+                (target, Request::Direct(house, payer)) => {
+                    let def = &self.rules.abilities[ability.0 as usize];
+                    if def
+                        .activation
+                        .grant_tag
+                        .is_some_and(|t| withdrawn.binary_search(&(house, t)).is_ok())
+                    {
+                        return false;
+                    }
+                    let actor = CastActor::from_target(target).expect("checked direct subject");
+                    let claim = Claim {
+                        request,
+                        initiator_house: house,
+                        debit: OperationRecord::upfront_cost(def.payment.first()).and(payer),
+                    };
+                    candidates.push((
+                        Capacity::Direct(actor, ability),
+                        actor,
+                        ability,
+                        claim,
+                        0,
+                        1,
+                        *write,
+                    ));
+                }
+                _ => unreachable!(),
             }
             false
         });
@@ -47,11 +140,11 @@ impl Sim {
         });
         let mut keys: Vec<_> = candidates
             .iter()
-            .filter_map(|entry| {
-                entry
-                    .3
-                    .cost
-                    .and_then(|cost| entry.3.payer.map(|payer| (payer.target(), cost.counter)))
+            .flat_map(|entry| {
+                entry.3.debit.into_iter().flat_map(|payer| {
+                    self.bill(entry.2, entry.3.initiator_house, payer)
+                        .map(|(p, c)| (p.target(), c.counter))
+                })
             })
             .collect();
         keys.sort_unstable();
@@ -99,14 +192,18 @@ impl Sim {
         products.dedup();
         let mut claims = vec![0u32; products.len()];
         let mut global = self.production_global_slots();
+        let mut cast_ids = self.cast_ids_left();
         let mut lane = None;
         let mut reserved = 0usize;
-        for (key, factory, ability, candidate, used, capacity, write) in candidates {
+        for (key, actor, ability, candidate, used, capacity, write) in candidates {
             if lane != Some(key) {
                 lane = Some(key);
                 reserved = 0;
             }
-            if global == 0 || used.saturating_add(reserved) >= capacity {
+            let queued = matches!(key, Capacity::Lane(_));
+            if (if queued { global == 0 } else { cast_ids == 0 })
+                || used.saturating_add(reserved) >= capacity
+            {
                 continue;
             }
             let house = candidate.initiator_house;
@@ -121,39 +218,52 @@ impl Sim {
             } else {
                 None
             };
-            if let Some(cost) = candidate.cost {
-                let target = candidate.payer.expect("validated paid operation").target();
-                let i = keys
-                    .binary_search(&(target, cost.counter))
-                    .expect("cost key exists");
-                if !self.operation_balance_allows(cost.counter, balances[i].1, cost.amount) {
+            if let Some(payer) = candidate.debit {
+                let debits = || {
+                    self.bill(ability, house, payer).map(|(p, c)| {
+                        let target = p.target();
+                        let i = keys
+                            .binary_search(&(target, c.counter))
+                            .expect("cost key exists");
+                        (i, target, c)
+                    })
+                };
+                if debits().any(|(i, _, c)| {
+                    !self.operation_balance_allows(c.counter, balances[i].1, c.amount)
+                }) {
                     continue;
                 }
-                balances[i].1 -= i128::from(cost.amount);
-                writes.push(PendingWrite {
-                    target,
-                    op: Write::Counter(
-                        cost.counter,
-                        CounterWrite {
-                            prior: None,
-                            attributable: false,
-                            amount: -i128::from(cost.amount),
-                            set: None,
-                        },
-                    ),
-                    ..write
-                });
+                for (i, target, cost) in debits() {
+                    balances[i].1 -= i128::from(cost.amount);
+                    writes.push(PendingWrite {
+                        target,
+                        op: Write::Counter(
+                            cost.counter,
+                            CounterWrite {
+                                prior: None,
+                                attributable: false,
+                                amount: -i128::from(cost.amount),
+                                set: None,
+                            },
+                        ),
+                        ..write
+                    });
+                }
             }
             writes.push(PendingWrite {
-                target: SlotTarget::Entity(factory),
-                op: Write::Enqueue(ability, Some(candidate)),
+                target: actor.target(),
+                op: Write::Enqueue(ability, candidate.request),
                 ..write
             });
             if let Some((i, units)) = claim {
                 claims[i] += units;
             }
             reserved += 1;
-            global -= 1;
+            if queued {
+                global -= 1;
+            } else {
+                cast_ids -= 1;
+            }
         }
         Ok(())
     }

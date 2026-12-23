@@ -65,10 +65,14 @@ impl Sim {
     /// participate in cycle checks without changing the common filter snapshot.
     pub(crate) fn finalize_data_link_transfers(&mut self) {
         let mut pending = std::mem::take(&mut self.entities.data_links.pending_transfers);
+        if pending.is_empty() {
+            return;
+        }
         pending.sort_unstable_by_key(|p| (p.child, p.index, p.source));
         let mut budget = self.entities.data_links.transfer_work_remaining;
         let mut choices = Vec::new();
-        let mut scratch = TransferScratch::default();
+        let mut scratch = std::mem::take(&mut self.entities.data_links.transfer_scratch);
+        scratch.planned_edges.clear();
         for item in pending {
             if !self.is_alive_slot(item.child) {
                 continue;
@@ -123,6 +127,7 @@ impl Sim {
             }
         }
         for (item, candidate) in choices {
+            scratch.planned_heads[candidate.slot as usize] = None;
             let Some(link) = self
                 .entities
                 .data_links
@@ -135,6 +140,8 @@ impl Sim {
             };
             self.attach_transferred_link(item.child, item.index, link, candidate);
         }
+        scratch.stack.clear();
+        self.entities.data_links.transfer_scratch = scratch;
         self.entities.data_links.transfer_work_remaining = budget;
     }
 

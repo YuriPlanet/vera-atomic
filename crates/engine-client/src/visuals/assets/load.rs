@@ -118,6 +118,9 @@ fn authored_image_error(mut issue: VisualError, authored: &str, selected: &str) 
 pub(super) struct ShpIndex {
     pub(super) invalid: BTreeMap<String, Vec<usize>>,
     sources: BTreeMap<u64, Vec<String>>,
+    // Multiple sheets can reuse a shadow or an idle frame with different
+    // offsets, radar colours or palettes. Only the index plane is immutable.
+    planes: std::collections::HashSet<Arc<[u8]>>,
 }
 
 pub(super) fn load_shp(
@@ -147,12 +150,18 @@ pub(super) fn load_shp(
             return Ok(());
         }
     }
-    let shp = ShpFile::from_bytes_bounded(&bytes, *pixels_left)
+    let mut shp = ShpFile::from_bytes_bounded(&bytes, *pixels_left)
         .map_err(|e| error(name, e.to_string()))?;
     let mut used = 0;
     let mut invalid = Vec::new();
-    for (index, frame) in shp.frames.iter().enumerate() {
-        used += frame.pixels.len();
+    let planes = &mut index.planes;
+    for (index, frame) in shp.frames.iter_mut().enumerate() {
+        if let Some(shared) = planes.get(&frame.pixels) {
+            frame.pixels = Arc::clone(shared);
+        } else {
+            used += frame.pixels.len();
+            planes.insert(Arc::clone(&frame.pixels));
+        }
         if !valid_shp_frame(frame, out.limits.max_frame_pixels) {
             invalid.push(index);
         }

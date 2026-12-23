@@ -8,7 +8,10 @@ use crate::{
     geometry::Geometry,
     sprite::SpriteScene,
     window::{
-        controls::{ControlGroups, tactical::Hud},
+        controls::{
+            ControlGroups,
+            tactical::{Feedback, Hud, Orders},
+        },
         visuals::append_meters_excluding,
     },
 };
@@ -16,8 +19,8 @@ use engine_sim::ScopeTarget;
 
 pub(super) struct Focus<'a> {
     pub selected: &'a BTreeSet<Handle>,
-    hover: Option<Handle>,
-    groups: &'a ControlGroups,
+    pub(super) hover: Option<Handle>,
+    pub(super) groups: &'a ControlGroups,
 }
 
 impl Focus<'_> {
@@ -27,7 +30,7 @@ impl Focus<'_> {
         camera: &Camera,
         frame: &RenderFramePacket,
         scene: &SceneVisuals,
-        host: &SessionHost,
+        (host, index): (&SessionHost, &TerrainIndex),
         sprites: &SpriteScene,
     ) {
         let mut hud = Hud {
@@ -38,6 +41,16 @@ impl Focus<'_> {
             clip: [0., 0., camera.size[0], camera.size[1]],
             draws: Vec::new(),
         };
+        Feedback::default().append_lines(
+            geom,
+            camera,
+            &hud,
+            Orders {
+                sim: host.sim(),
+                terrain: index,
+                selection: self.selected,
+            },
+        );
         append_meters_excluding(
             geom,
             camera,
@@ -329,14 +342,36 @@ fn check_status(w: &mut World, unit: EntityId, rank_name: &str, slots: u8, group
 // Verify the actual emitted quads including the odd-height PIPS2 canvas.
 // Moving the health board must not move the cargo row.
 fn verify_rows(w: &World, member: Handle, offset: [i32; 2], frames: &[u16]) {
+    verify_strip(
+        w,
+        member,
+        offset,
+        frames,
+        "pips2.shp",
+        4,
+        (18, Some([8, 15])),
+    );
+}
+pub(super) fn verify_strip(
+    w: &World,
+    member: Handle,
+    offset: [i32; 2],
+    frames: &[u16],
+    image: &str,
+    step: i32,
+    (last, expected): (u16, Option<[i32; 2]>),
+) {
     use std::sync::Arc;
     let frame = &w.frame;
     let scene = &w.visuals;
     let entity = frame.entities.iter().find(|e| e.handle == member).unwrap();
     let binding = &scene.config().unwrap().insignia.pips[&entity.template_id];
-    assert_eq!(binding.art.image, "pips2.shp");
+    assert_eq!(binding.art.image, image);
     let first = scene.overlay_frame(&binding.art, 0).unwrap();
-    assert_eq!((first.width, first.height), (8, 15));
+    let [width, height] = [first.width as i32, first.height as i32];
+    if let Some(size) = expected {
+        assert_eq!([width, height], size);
+    }
     let project_raw = |a: i64| a as f32 / crate::Q32 as f32;
     let [x, y] = project(
         project_raw(entity.x),
@@ -348,8 +383,8 @@ fn verify_rows(w: &World, member: Handle, offset: [i32; 2], frames: &[u16]) {
         .enumerate()
         .map(|(n, &index)| {
             (
-                x.round() as i32 + offset[0] + 4 * n as i32 - 4,
-                y.round() as i32 + offset[1] - 7,
+                x.round() as i32 + offset[0] + step * n as i32 - width / 2,
+                y.round() as i32 + offset[1] - height / 2,
                 index,
             )
         })
@@ -375,13 +410,13 @@ fn verify_rows(w: &World, member: Handle, offset: [i32; 2], frames: &[u16]) {
             .textures
             .iter()
             .filter_map(|t| {
-                let index = (0..=18).find(|&k| {
+                let index = (0..=last).find(|&k| {
                     scene
                         .overlay_frame(&binding.art, k)
                         .is_some_and(|art| Arc::ptr_eq(&t.frame, art))
                 })?;
                 let [l, t, r, b] = t.rect;
-                assert_eq!([r - l, b - t], [8., 15.]);
+                assert_eq!([r - l, b - t], [width as f32, height as f32]);
                 Some((l as i32, t as i32, index))
             })
             .collect();

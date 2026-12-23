@@ -148,8 +148,10 @@ fn exercise_section(blocked: bool) {
         sim.step(&[mechanics::request(s, e, "RestorePassage")])
             .unwrap();
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: PLAYER,
-            caster: e,
+            caster: e.into(),
             cast: sim.cast_sessions(e)[0].id,
             target: AbilityTarget::Entity(hut),
         }])

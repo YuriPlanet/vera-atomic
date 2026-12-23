@@ -11,7 +11,7 @@ fn unit(sim: &Sim, s: &Symbols, name: &str) -> EntityId {
 fn request(s: &Symbols, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: HouseId(1),
-        caster,
+        caster: caster.into(),
         ability: s.ability(name).unwrap(),
     }
 }

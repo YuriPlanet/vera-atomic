@@ -37,12 +37,20 @@ impl AbilityDef {
     }
 
     pub fn valid_payment(&self, counters: &[CounterDef]) -> bool {
-        self.cost().is_none_or(|cost| {
-            cost.amount > 0
-                && counters
-                    .get(cost.counter.0 as usize)
-                    .is_some_and(|c| matches!(c.scope, Scope::House | Scope::Entity))
-        })
+        if matches!(self.payment, PaymentPlan::Free) {
+            return self.cost_scope == CostScope::Shot;
+        }
+        let costs = self.costs();
+        (1..=MAX_COSTS).contains(&costs.len())
+            && costs.iter().all(|c| {
+                c.amount > 0
+                    && counters
+                        .get(c.counter.0 as usize)
+                        .is_some_and(|d| matches!(d.scope, Scope::House | Scope::Entity))
+            })
+            && costs
+                .windows(2)
+                .all(|p| PaymentPlan::key(&p[0], counters) < PaymentPlan::key(&p[1], counters))
     }
     /// An instant volley has no separate pre-fire phase for each shot.
     pub fn instant_burst(&self) -> bool {

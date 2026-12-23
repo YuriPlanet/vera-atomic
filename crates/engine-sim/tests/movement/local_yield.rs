@@ -321,7 +321,7 @@ fn factory_waits_for_ally_and_keeps_all_exits_clear() {
         let entities: Vec<_> = sim.entities().collect();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: entities[0],
+            caster: entities[0].into(),
             ability,
         }])
         .unwrap();
@@ -350,7 +350,7 @@ fn factory_uses_free_exit_without_disturbing_ally() {
     let entities: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: entities[0],
+        caster: entities[0].into(),
         ability,
     }])
     .unwrap();
@@ -390,7 +390,7 @@ fn a_single_row_factory_exit_can_clear_into_the_cell_beyond_it() {
     let entities: Vec<_> = sim.entities().collect();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: entities[0],
+        caster: entities[0].into(),
         ability,
     }])
     .unwrap();
@@ -432,7 +432,7 @@ fn a_mobile_factory_cannot_yield_to_its_own_order() {
     let factory = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();

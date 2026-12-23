@@ -558,6 +558,7 @@ impl VisualAssets {
             let span = end.wrapping_sub(start) & 31;
             sprite.facing_order = if relative < span { 1 } else { -1 };
         }
+        sprite.independent_depth = entity.is_none();
         sprite.depth_only = key.depth_only;
         sprite.unlit = material.palette_style.unlit;
         if !sprite.valid() {

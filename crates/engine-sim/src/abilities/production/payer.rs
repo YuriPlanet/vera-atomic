@@ -53,7 +53,7 @@ impl Sim {
                     self.cancel_queued_cast(operation);
                 }
                 if refund {
-                    refunds.extend(self.operation_refund_credit(record, retiring));
+                    refunds.extend(self.operation_refund_credits(record, retiring));
                 }
                 if let Some(record) = self.operation_store.get_mut(operation) {
                     record.refund_committed = true;

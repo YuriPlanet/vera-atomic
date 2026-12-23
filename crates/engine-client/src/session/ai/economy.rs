@@ -109,7 +109,7 @@ fn request(
             {
                 return Some(Command::RequestAbility {
                     house: context.house,
-                    caster: unit.id,
+                    caster: unit.id.into(),
                     ability,
                 });
             }
@@ -158,7 +158,7 @@ fn request(
         }
         return Some(Command::RequestAbility {
             house: context.house,
-            caster: unit.id,
+            caster: unit.id.into(),
             ability,
         });
     }
@@ -375,12 +375,14 @@ fn place(
         return match operation.phase {
             UiAbilityPhase::Idle => Some(Command::RequestAbility {
                 house: context.house,
-                caster: unit.id,
+                caster: unit.id.into(),
                 ability,
             }),
             UiAbilityPhase::WaitingTarget => Some(Command::SelectAbilityTarget {
+                stage: operation.stage?,
+                attempt: operation.attempt?,
                 house: context.house,
-                caster: unit.id,
+                caster: unit.id.into(),
                 cast: operation.cast?,
                 target: AbilityTarget::Cell(target),
             }),

@@ -364,7 +364,7 @@ fn retail_anytown_complete_match_with_gpu_profile() {
     } = play(loaded.map);
     if let Some(directory) = &log_dir {
         replay
-            .write_file(directory.join("anytown-v30.vareplay"))
+            .write_file(directory.join("anytown.vareplay"))
             .unwrap();
     }
     let visual_ini = std::fs::read_to_string(fixture("visuals.ini")).unwrap();

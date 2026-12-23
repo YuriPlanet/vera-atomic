@@ -4,7 +4,9 @@
 use super::*;
 
 mod arbitration;
+mod bindings;
 mod damage_stages;
+mod emission;
 mod enqueue;
 mod expansion;
 #[cfg(test)]
@@ -12,6 +14,7 @@ mod outcome_tests;
 mod ownership;
 mod ownership_slots;
 mod placement;
+mod sortie;
 mod submission;
 mod transfer;
 use engine_schema::{CellFieldId, ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
@@ -55,6 +58,8 @@ enum Field {
     HouseOutcome,
     SurfaceSpan(engine_schema::SurfaceSpanId),
     PlaceEntity(Option<CellCoord>),
+    Emit(TemplateId, CellCoord, u16),
+    Flight(TemplateId, Option<TemplateId>, u16, CellCoord),
 }
 
 #[derive(Clone, Copy)]
@@ -82,10 +87,13 @@ enum Write {
     TileSet(TileResourceId, CellCoord, i64),
     Topology(crate::topology::TopologyOp),
     RecordOwner,
+    BindOwner(SlotHandle, u16, bool),
+    ClaimOwner(HouseId),
+    ReleaseOwners,
     TransferOwner(HouseId),
     RestoreOwner,
     Transform(TemplateId, engine_schema::TransformInherit, (i32, i32)),
-    Enqueue(AbilityId, Option<crate::production::ProductionCandidate>),
+    Enqueue(AbilityId, enqueue::Request),
     Move(CellCoord),
     HouseOutcome(crate::HouseOutcome),
     SurfaceSpan(
@@ -93,6 +101,8 @@ enum Write {
         bool,
         engine_schema::OccupiedSurfacePolicy,
     ),
+    Emit(TemplateId, CellCoord, u16),
+    Flight(sortie::Flight),
     PlaceEntity(
         engine_schema::CellPlacementId,
         Option<(CellCoord, engine_schema::TemplateId)>,
@@ -110,6 +120,7 @@ struct CounterWrite {
 
 #[derive(Clone, Copy, Default)]
 struct TimerWrite {
+    paused: Option<bool>,
     reset: Option<u64>,
     extend: u64,
     cancel: bool,
@@ -167,12 +178,16 @@ impl Write {
             Self::Topology(op) => match op {
                 crate::topology::TopologyOp::Enter { host, .. } => Field::Topology(0, Some(host)),
                 crate::topology::TopologyOp::Exit { .. } => Field::Topology(1, None),
+                crate::topology::TopologyOp::Release { .. } => Field::Topology(6, None),
                 crate::topology::TopologyOp::Attach { host, .. } => Field::Topology(2, Some(host)),
                 crate::topology::TopologyOp::Detach { .. } => Field::Topology(3, None),
                 crate::topology::TopologyOp::Place { .. } => Field::Topology(4, None),
                 crate::topology::TopologyOp::PlaceAt { .. } => Field::Topology(5, None),
             },
             Self::RecordOwner => Field::Owner(0, None),
+            Self::BindOwner(..) | Self::ClaimOwner(_) | Self::ReleaseOwners => {
+                Field::Owner(3, None)
+            }
             Self::TransferOwner(house) => Field::Owner(1, Some(house)),
             Self::RestoreOwner => Field::Owner(2, None),
             Self::Transform(template, inherit, offset) => {
@@ -182,6 +197,8 @@ impl Write {
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,
             Self::SurfaceSpan(id, _, _) => Field::SurfaceSpan(id),
+            Self::Emit(t, c, h) => Field::Emit(t, c, h),
+            Self::Flight(f) => Field::Flight(f.host, f.member, f.count, f.target),
             Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell.map(|(pos, _)| pos)),
         }
     }
@@ -203,6 +220,7 @@ impl Write {
                 };
                 a.extend = a.extend.saturating_add(b.extend);
                 a.cancel |= b.cancel;
+                a.paused = a.paused.max(b.paused);
             }
             (Self::Damage(_, a), Self::Damage(_, b)) | (Self::Heal(a), Self::Heal(b)) => *a += b,
             (
@@ -258,8 +276,10 @@ pub(super) struct PreparedWrites {
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
     pub(super) retired: Vec<SlotHandle>,
     pub(super) refund_operations: Vec<crate::operation_store::OperationHandle>,
+    pub(super) revoked: Vec<crate::operation_store::OperationHandle>,
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
+    pub(super) bindings: Vec<(SlotHandle, crate::world::owner::Ownership)>,
     pub(super) owner_changes: Vec<Event>,
     pub(super) transforms: Vec<(
         SlotHandle,
@@ -274,8 +294,10 @@ pub(super) struct AuthorizedWrites {
     pub(super) fog: Option<crate::PreparedFog>,
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
     pub(super) retired: Vec<SlotHandle>,
+    pub(super) revoked: Vec<crate::operation_store::OperationHandle>,
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
+    pub(super) bindings: Vec<(SlotHandle, crate::world::owner::Ownership)>,
     pub(super) owner_changes: Vec<Event>,
     pub(super) transforms: Vec<(
         SlotHandle,
@@ -361,6 +383,30 @@ impl PendingWrite {
         }
     }
 
+    /// Carry a single payment intent through deferred sequences. Expand
+    /// only at the boundary shared by the dry run and the real write set.
+    pub(super) fn payment_writes(self, sim: &Sim) -> impl Iterator<Item = Self> + '_ {
+        let ability = match self.rule {
+            EffectOrigin::Ability(id, _) | EffectOrigin::Cast(_, _, id) => id,
+            EffectOrigin::Event(_) => unreachable!("operation fee requires an ability"),
+        };
+        let other = sim.rules.abilities[ability.0 as usize]
+            .costs()
+            .iter()
+            .skip(1)
+            .map(move |c| {
+                let target = if sim.rules.counters()[c.counter.0 as usize].scope
+                    == engine_schema::Scope::House
+                {
+                    SlotTarget::House(self.event.caster_house.expect("initiating house"))
+                } else {
+                    self.target
+                };
+                Self::ability_debit(self.event, self.rule, target, c.counter, c.amount)
+            });
+        std::iter::once(self).chain(other)
+    }
+
     pub(super) fn ability_debit(
         event: Event,
         origin: EffectOrigin,
@@ -390,11 +436,7 @@ impl BucketWrites {
     /// Check allocator capacity after all of the bucket's other births.
     pub(super) fn birth_fits(&self, sim: &Sim) -> bool {
         let (retired_storage, retired_external) = sim.transform_retired_slots(&self.pending);
-        let launches = self
-            .pending
-            .iter()
-            .filter(|w| matches!(w.op, Write::Launch(..) | Write::PlaceEntity(_, Some(_))))
-            .count();
+        let launches = self.pending.iter().map(|w| w.op.births()).sum::<usize>();
         sim.registry.available().saturating_sub(retired_external) > launches
             && sim.entities.available().saturating_sub(retired_storage) > launches
     }
@@ -409,7 +451,7 @@ impl BucketWrites {
         if self.pending.is_empty() {
             return Ok(false);
         }
-        let fee = debit.map(|debit| {
+        let fee = |debit: PendingWrite| {
             let Write::OperationDebit(counter, fee) = debit.op else {
                 unreachable!("cast debit is a counter write");
             };
@@ -419,26 +461,31 @@ impl BucketWrites {
                 .or_else(|| sim.counter_slot(debit.target, counter))
                 .expect("validated cast debit counter");
             let def = &sim.rules.counters()[counter.0 as usize];
-            let fee_only = (i128::from(fee.set.unwrap_or(current)) + fee.amount)
-                .clamp(i128::from(def.min), i128::from(def.max));
+            let fee_only =
+                (i128::from(current) + fee.amount).clamp(i128::from(def.min), i128::from(def.max));
             (debit.target, counter, i128::from(current), fee_only)
-        });
+        };
+        let fees = || {
+            debit
+                .into_iter()
+                .flat_map(|d| d.payment_writes(sim))
+                .map(fee)
+        };
         let mut all_budget = *budget;
         let result = (|| {
             // Compare the result with the fee alone. Counter writes can merge
             // with the fee, so merely excluding a fee-tagged write is unsound.
             self.stage_pending.clone_from(&self.pending);
             if let Some(debit) = debit {
-                self.stage_pending.push(debit);
+                self.stage_pending.extend(debit.payment_writes(sim));
             }
             sim.prepare_writes(&mut self.stage_pending, &mut all_budget, None)?;
             let other = self.stage_pending.iter().any(|write| {
                 match write.op {
                     Write::PlaceEntity(_, None) => false,
                     Write::Counter(id, counter) => {
-                        if let Some((target, fee_id, _, fee_only)) = fee
-                            && write.target == target
-                            && id == fee_id
+                        if let Some((_, _, _, fee_only)) =
+                            fees().find(|&(t, i, _, _)| t == write.target && i == id)
                         {
                             counter.amount != fee_only
                         } else {
@@ -486,7 +533,7 @@ impl BucketWrites {
                 }
             });
             Ok(other
-                || fee.is_some_and(|(target, id, current, fee_only)| {
+                || fees().any(|(target, id, current, fee_only)| {
                     !self.stage_pending.iter().any(|write| {
                         write.target == target
                             && matches!(write.op, Write::Counter(counter, _) if counter == id)

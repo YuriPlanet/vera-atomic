@@ -14,16 +14,29 @@ pub(crate) enum InstallmentResult {
 }
 
 impl OperationRecord {
-    pub(crate) fn outstanding_installments(&self) -> Option<engine_schema::AbilityCost> {
+    pub(crate) fn outstanding_installments(&self) -> Option<i64> {
+        let paid = self.funded_units();
         self.payment
-            .filter(|p| p.mode == CostMode::DuringCharge && self.paid < p.cost.amount)
-            .map(|p| p.cost)
+            .filter(|p| p.mode == CostMode::DuringCharge && paid < p.units)
+            .map(|p| p.units)
     }
 
-    pub(crate) fn next_charge_work(&self) -> u128 {
+    pub(crate) fn next_charge_work(&self, rules: &Rules) -> u128 {
         let clock = self.clock.expect("operation clock");
         if let Some(cost) = self.outstanding_installments() {
-            return clock.next_payment_work(cost.amount, self.paid);
+            let settled = self.funded_units();
+            let costs = rules.abilities[self.ability.0 as usize].costs();
+            if costs.len() == 1 {
+                return clock.next_payment_work(cost, settled);
+            }
+            let basis = self.payment.expect("outstanding installment");
+            return costs
+                .iter()
+                .map(|line| {
+                    clock.next_payment_work(line.amount, basis.amount(line.amount, settled))
+                })
+                .min()
+                .unwrap_or(clock.duration_units());
         }
         clock.duration_units()
     }
@@ -125,32 +138,24 @@ impl Sim {
             return InstallmentResult::Settled;
         };
         let clock = record.clock.expect("operation clock");
-        let installment = clock.payment_due(self.frame, cost.amount, record.paid);
+        let installment = clock.payment_due(self.frame, cost, record.paid);
         if installment <= 0 {
             return InstallmentResult::Settled;
         }
-        let payer = record.payer.expect("paid operation payer");
-        if !self.operation_payment_allowed(
-            Some(payer),
-            engine_schema::AbilityCost {
-                counter: cost.counter,
-                amount: installment,
-            },
-        ) {
-            let payable = record.next_charge_work().saturating_sub(WORK_PER_FRAME);
+        if let Some(gap) = self.funding_gap(record, record.paid, record.paid + installment) {
+            let payable = record
+                .next_charge_work(&self.rules)
+                .saturating_sub(WORK_PER_FRAME);
             let current = self.operation_store.record_mut(operation);
             current
                 .clock
                 .as_mut()
                 .expect("operation clock")
                 .pause_at(self.frame, payable);
-            current.waiting_for_funds = true;
-            self.operation_store.block_funds(operation);
+            self.operation_store.block_funds(operation, gap);
             return InstallmentResult::InsufficientFunds;
         }
-        if let Some(event) = self.operation_debit(payer, cost.counter, installment) {
-            self.operation_counter_events.push(event);
-        }
+        self.debit_installments(record, record.paid, record.paid + installment);
         self.operation_store.record_mut(operation).paid += installment;
         InstallmentResult::Settled
     }

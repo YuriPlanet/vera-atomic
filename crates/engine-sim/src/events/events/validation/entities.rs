@@ -18,7 +18,10 @@ pub(super) fn problem(
         let automatic_queue = entity.abilities.iter().copied().find(|id| {
             rules.abilities.get(id.0 as usize).is_some_and(|def| {
                 def.queue_manager.is_some()
-                    && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+                    && def
+                        .activation
+                        .triggers
+                        .is_some_and(TriggerMode::dependency_driven)
             })
         });
         let weapon = crate::weapons::weapon_abilities(rules, entity)
@@ -170,7 +173,7 @@ pub(super) fn problem(
                 return Some(Ability(ability, "SelectCondition for its first input"));
             }
         }
-        if def.cost().is_some_and(|cost| {
+        if def.costs().iter().any(|cost| {
             rules
                 .counters()
                 .get(cost.counter.0 as usize)
@@ -191,12 +194,20 @@ pub(super) fn problem(
                 ),
             ));
         }
-        if def.search_area.is_some() && !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
+        if def.search_area.is_some()
+            && !def
+                .activation
+                .triggers
+                .is_some_and(TriggerMode::allows_active)
+        {
             continue;
         }
         if def.queue_manager.is_some() {
             if def.search_area.is_none()
-                && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+                && def
+                    .activation
+                    .triggers
+                    .is_some_and(TriggerMode::allows_auto)
                 && let Err(field) = abilities::validate_automatic_cast_fields(
                     rules,
                     ability,

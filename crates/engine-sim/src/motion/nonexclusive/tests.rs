@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_map::TerrainCell;
+use engine_map::{SurfaceId, SurfaceNode, TerrainCell};
+fn node(cell: CellCoord, id: u16) -> SurfaceNode {
+    SurfaceNode {
+        cell,
+        surface: SurfaceId(id),
+    }
+}
 use engine_schema::compile_ini;
 
 #[test]
@@ -63,9 +69,9 @@ fn batch_contacts_use_all_new_cells_and_charge_before_publishing() {
     let (receiver, first, second) = (handles[0], handles[1], handles[2]);
     let departures = [receiver, first, second];
     let arrivals = [
-        (receiver, CellCoord { x: 2, y: 0 }),
-        (first, CellCoord { x: 2, y: 0 }),
-        (second, CellCoord { x: 1, y: 0 }),
+        (receiver, node(CellCoord { x: 2, y: 0 }, 0)),
+        (first, node(CellCoord { x: 2, y: 0 }, 0)),
+        (second, node(CellCoord { x: 1, y: 0 }, 0)),
     ];
     let mut work = 1000;
     let events = sim
@@ -162,7 +168,7 @@ fn nonexclusive_arrival_contacts_every_actual_subcell_in_slot_order() {
         handles[..5]
     );
     let batch = sim
-        .cell_contact_batch(&[actor], &[(actor, cell)], None, &mut 100)
+        .cell_contact_batch(&[actor], &[(actor, node(cell, 0))], None, &mut 100)
         .unwrap();
     assert_eq!(
         batch
@@ -238,7 +244,11 @@ fn contact_queries_and_batch_use_surface_node_identity() {
     let events = sim
         .cell_contact_batch(
             &entities,
-            &[(ground, cell), (deck, cell), (receiver, cell)],
+            &[
+                (ground, node(cell, 0)),
+                (deck, node(cell, 7)),
+                (receiver, node(cell, 7)),
+            ],
             None,
             &mut 1000,
         )

@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Active, sparse ability sessions and their bounded frame scheduler.
+mod actor;
+pub use actor::AbilityCaster;
+pub(crate) use actor::CastActor;
 mod cancellation;
+mod dispatch;
+pub use dispatch::DispatchSummary;
 
 use super::*;
-use engine_schema::{AbilityId, CastInput, CostMode, TriggerMode};
+use engine_schema::{AbilityId, CastInput, TriggerMode};
 mod advance;
 mod approach;
 mod automatic;
@@ -45,10 +50,11 @@ pub enum CastPhase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CastSnapshot {
     pub id: CastId,
-    pub caster: EntityId,
+    pub caster: AbilityCaster,
     pub house: HouseId,
     pub ability: AbilityId,
     pub stage: u16,
+    pub attempt: u16,
     pub phase: CastPhase,
     pub charged_frames: u64,
     pub charge_frames: u64,
@@ -109,25 +115,27 @@ struct Selection {
 }
 #[derive(Clone, Copy)]
 struct StepInfo {
+    allow_empty: bool,
     approach_adjacent: bool,
     input: Option<CastInput>,
     target_filter: Option<engine_schema::FilterId>,
-    capture_area: Option<engine_schema::SearchAreaId>,
+    capture: engine_schema::CapturePlan,
     auto_search_area: Option<engine_schema::SearchAreaId>,
     auto_search_origin: Option<engine_schema::AutoSearchOrigin>,
 }
 pub(crate) struct Session {
     pub(crate) id: CastId,
-    pub(crate) caster: SlotHandle,
+    pub(crate) caster: CastActor,
     pub(crate) operation: OperationHandle,
     pub(crate) caster_index: usize,
     approach: Option<(CellCoord, HouseId)>,
     stage: u16,
+    attempt: u16,
     selection: Option<Selection>,
     /// Authored selections from the first shot, reused and revalidated for bursts.
     burst_inputs: Vec<(u16, Selection)>,
-    previous_cell: Option<CellCoord>,
-    weapon_effectful: bool,
+    previous_target: Option<AbilityTarget>,
+    shot_committed: bool,
     captured: CapturedGroup,
     watcher_indices: Vec<usize>,
     executing: bool,
@@ -146,10 +154,11 @@ impl Session {
             caster_index: self.caster_index,
             approach: self.approach,
             stage: self.stage,
+            attempt: self.attempt,
             selection: self.selection,
             burst_inputs: Vec::new(),
-            previous_cell: self.previous_cell,
-            weapon_effectful: self.weapon_effectful,
+            previous_target: self.previous_target,
+            shot_committed: self.shot_committed,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: self.executing,
@@ -174,12 +183,13 @@ pub(crate) struct Abilities {
 
 /// Captured generation and cell offsets are stable for the entire session.
 pub(crate) struct CastExecution<'a> {
+    pub(crate) previous: Option<AbilityTarget>,
     pub(crate) burst_index: u16,
     pub(crate) id: CastId,
-    pub(crate) caster: SlotHandle,
+    pub(crate) caster: CastActor,
     pub(crate) house: HouseId,
     pub(crate) ability: AbilityId,
-    pub(crate) had_prior_weapon_effect: bool,
+    pub(crate) had_prior_commit: bool,
     pub(crate) stage: u16,
     pub(crate) target: Option<SlotHandle>,
     pub(crate) target_cell: Option<CellCoord>,
@@ -221,7 +231,7 @@ impl Sim {
     fn cast_ready_key(
         store: &OperationStore,
         operation: OperationHandle,
-    ) -> (u64, SlotHandle, CastId) {
+    ) -> (u64, CastActor, CastId) {
         let session = store.casts.get(operation).expect("scheduled cast");
         (
             session.ready_due.expect("scheduled deadline"),
@@ -288,17 +298,13 @@ impl Sim {
     pub fn ability_diagnostics(&self) -> &[AbilityDiagnostic] {
         &self.abilities.diagnostics
     }
-    pub fn ability_cooldown_until(&self, caster: EntityId, ability: AbilityId) -> Option<u64> {
-        let caster = self.registry.get(caster)?;
-        self.ability_cooldown_due(caster, ability)
-    }
-    fn can_pay_ability(
+    pub fn ability_cooldown_until(
         &self,
-        payer: Option<PayerAccount>,
-        counter: CounterId,
-        amount: i64,
-    ) -> bool {
-        self.operation_payment_allowed(payer, engine_schema::AbilityCost { counter, amount })
+        caster: impl Into<AbilityCaster>,
+        ability: AbilityId,
+    ) -> Option<u64> {
+        let caster = self.resolve_caster(caster.into())?;
+        self.ability_cooldown_due(caster, ability)
     }
     pub(crate) fn reset_ability_diagnostics(&mut self) {
         self.abilities.diagnostics.clear();
@@ -339,36 +345,63 @@ impl Sim {
         Ok(found)
     }
 
-    pub(crate) fn targeted_ability_disabled(&self, caster: SlotHandle, ability: AbilityId) -> bool {
+    pub(crate) fn targeted_ability_disabled(
+        &self,
+        caster: impl Into<CastActor>,
+        ability: AbilityId,
+    ) -> bool {
+        let Some(caster) = caster.into().entity() else {
+            return false;
+        };
         self.rules.abilities[ability.0 as usize]
             .search_area
             .is_some()
             && self.combined_modifier(caster, engine_schema::ModifierKind::AttackSpeed) == 0
     }
-    // Same test for the command and read-only clients. Only the caller owns the work budget.
-    fn manual_ability_check(
+    /// Spatial units always own a world clock. A non-spatial passenger may
+    /// advance only a weapon operation that borrows a live host fire port.
+    pub(crate) fn ability_caster_active(
+        &self,
+        caster: impl Into<CastActor>,
+        ability: AbilityId,
+    ) -> bool {
+        let Some(caster) = caster.into().entity() else {
+            return true;
+        };
+        self.is_spatial(caster)
+            || self
+                .rules
+                .abilities
+                .get(ability.0 as usize)
+                .is_some_and(|definition| {
+                    definition.search_area.is_some() && self.weapon_pose(caster).is_some()
+                })
+    }
+    /// Structural and lifecycle gates precede the condition and payment checks.
+    pub(crate) fn direct_ability_gate(
         &self,
         house: HouseId,
-        caster: SlotHandle,
+        caster: CastActor,
         ability: AbilityId,
-        remaining: &mut usize,
-    ) -> Result<Option<PayerAccount>, AbilityDiagnosticKind> {
-        use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
+    ) -> Result<&engine_schema::AbilityDef, AbilityDiagnosticKind> {
         use AbilityDiagnosticKind as Denied;
-        if !self.is_spatial(caster) {
-            return Err(Denied::InvalidCaster);
-        }
-        let template = self.template_slot(caster).expect("live caster");
-        if !self.rules.templates()[template.0 as usize]
-            .abilities
-            .contains(&ability)
-        {
-            return Err(Denied::NotMounted);
-        }
         let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
             return Err(Denied::Unsupported);
         };
-        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
+        if caster
+            .entity()
+            .is_some_and(|e| !self.is_spatial(e) || self.is_attachment(e))
+        {
+            return Err(Denied::InvalidCaster);
+        }
+        if !self.has_cast_authority(caster, ability) {
+            return Err(Denied::NotMounted);
+        }
+        if !def
+            .activation
+            .triggers
+            .is_some_and(TriggerMode::allows_active)
+        {
             return Err(Denied::Unsupported);
         }
         if !def.select_conditions.is_empty() && self.weapons.first_input_step(ability).is_none() {
@@ -379,11 +412,14 @@ impl Sim {
         {
             return Err(Denied::Disabled);
         }
-        if (def.search_area.is_some() && self.ability_in_flight(caster, ability))
+        if (def.search_area.is_some()
+            && caster
+                .entity()
+                .is_some_and(|e| self.ability_in_flight(e, ability)))
             || self.operation_store.casts.iter_caster(caster).any(|op| {
                 let record = self.operation_store.record(op);
                 record.queue.is_none()
-                    && !record.trigger.is_automatic()
+                    && record.trigger.occupies_direct_slot()
                     && record.ability == ability
             })
         {
@@ -396,17 +432,31 @@ impl Sim {
             return Err(Denied::IdExhausted);
         }
 
-        let cost = def.cost();
+        Ok(def)
+    }
+
+    // Same test for the command and read-only clients. Only the caller owns the work budget.
+    pub(crate) fn direct_ability_check(
+        &self,
+        house: HouseId,
+        caster: CastActor,
+        ability: AbilityId,
+        remaining: &mut usize,
+    ) -> Result<Option<PayerAccount>, AbilityDiagnosticKind> {
+        use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
+        use AbilityDiagnosticKind as Denied;
+        let def = self.direct_ability_gate(house, caster, ability)?;
+        let cost = def.costs().first().copied();
         let Some(payer) = self.resolve_operation_payer(caster, house, cost) else {
             return Err(Denied::Unsupported);
         };
-        let upfront_cost = OperationRecord::upfront_cost(def.payment);
+        let upfront_cost = OperationRecord::upfront_cost(def.payment.first());
         let request = OperationAdmission {
             ability,
             event: Event {
                 bucket: None,
-                subject: SlotTarget::Entity(caster),
-                source: Some(caster),
+                subject: caster.target(),
+                source: caster.entity(),
                 caster_house: Some(house),
                 target: None,
                 target_cell: None,
@@ -429,23 +479,23 @@ impl Sim {
     pub(crate) fn request_active_ability(
         &mut self,
         house: HouseId,
-        caster: EntityId,
+        caster: AbilityCaster,
         ability: AbilityId,
-    ) -> Option<CastId> {
+    ) -> Option<(CastId, OperationHandle)> {
         if house.0 as usize >= self.houses.len() {
             self.abilities.reject(AbilityDiagnosticKind::InvalidHouse);
             return None;
         }
-        let Some(caster) = self.registry.get(caster) else {
+        let Some(caster) = self.resolve_caster(caster) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return None;
         };
-        if self.owner_slot(caster) != Some(house) {
+        if caster.owner(self) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return None;
         }
         let mut remaining = self.operation_store.admission_work[house.0 as usize];
-        let check = self.manual_ability_check(house, caster, ability, &mut remaining);
+        let check = self.direct_ability_check(house, caster, ability, &mut remaining);
         self.operation_store.admission_work[house.0 as usize] = remaining;
         let payer = match check {
             Ok(payer) => payer,
@@ -454,9 +504,39 @@ impl Sim {
                 return None;
             }
         };
+        let (id, operation) = self.begin_direct_cast(
+            caster,
+            house,
+            ability,
+            payer,
+            crate::operation_store::TriggerContext::Manual,
+        );
+        let def = &self.rules.abilities[ability.0 as usize];
+        if let Some(cost) = OperationRecord::upfront_cost(def.payment.first()) {
+            self.debit_installments(*self.operation_store.record(operation), 0, cost.amount);
+        }
+        Some((id, operation))
+    }
+
+    pub(crate) fn cast_ids_left(&self) -> u64 {
+        if self.abilities.exhausted {
+            0
+        } else {
+            (u64::MAX - self.abilities.next_id).saturating_add(1)
+        }
+    }
+
+    /// The issuer or the event bucket owns the single upfront debit.
+    pub(crate) fn begin_direct_cast(
+        &mut self,
+        caster: CastActor,
+        house: HouseId,
+        ability: AbilityId,
+        payer: Option<PayerAccount>,
+        trigger: crate::operation_store::TriggerContext,
+    ) -> (CastId, OperationHandle) {
         let def = &self.rules.abilities[ability.0 as usize];
         let duration = def.charge_time.unwrap_or(0) as u64;
-        let upfront_cost = OperationRecord::upfront_cost(def.payment);
         let rate = self.ability_charge_rate(caster, ability);
         let operation = self.create_operation(
             ability,
@@ -464,31 +544,30 @@ impl Sim {
             payer,
             Some(WorkClock::new(duration, self.frame, rate)),
         );
+        self.operation_store.record_mut(operation).trigger = trigger;
         let id = self
             .mount_operation_cast(caster, operation, false)
             .expect("cast id checked");
-        if let Some(cost) = upfront_cost
-            && cost.amount > 0
-            && let Some(event) =
-                self.operation_debit(payer.expect("cost has payer"), cost.counter, cost.amount)
-        {
-            self.operation_counter_events.push(event);
-        }
         self.schedule_charge(operation);
-        Some(id)
+        (id, operation)
     }
     pub(crate) fn select_active_target(
         &mut self,
         house: HouseId,
-        caster_id: EntityId,
+        caster_id: AbilityCaster,
         cast: CastId,
+        stage: u16,
+        attempt: u16,
         target: AbilityTarget,
     ) {
-        let Some(caster) = self.registry.get(caster_id) else {
+        let Some(caster) = self.resolve_caster(caster_id) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         };
-        if !self.is_spatial(caster) {
+        if caster
+            .entity()
+            .is_some_and(|e| !self.is_spatial(e) || self.is_attachment(e))
+        {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         }
@@ -502,11 +581,16 @@ impl Sim {
             .get(handle)
             .expect("indexed cast");
         let operation = self.operation_store.record(session.operation);
-        if operation.initiator_house != house || self.owner_slot(caster) != Some(house) {
+        if operation.initiator_house != house || caster.owner(self) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
-        if operation.trigger.is_automatic() {
+        if operation.trigger.is_automatic()
+            || session.stage != stage
+            || session.attempt != attempt
+            || session.selection.is_some()
+            || operation.burst_remaining < self.rules.abilities[operation.ability.0 as usize].burst
+        {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return;
         }
@@ -523,48 +607,21 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return;
         };
-        let input = step.input;
-        let (entity, cell) = match (input, target) {
-            (Some(CastInput::Entity), AbilityTarget::Entity(id)) => match self.registry.get(id) {
-                Some(entity) if self.order_target_visible(house, entity) => {
-                    let Some(position) = self.position_slot(entity) else {
-                        self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                        return;
-                    };
-                    (Some(entity), position.cell_floor())
-                }
-                _ => {
-                    self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                    return;
-                }
-            },
-            (Some(CastInput::Cell), AbilityTarget::Cell(cell)) => (None, cell),
-            (Some(CastInput::Cell), AbilityTarget::Surface(target)) => {
-                if self.authorized_surface(house, target).is_none() {
-                    self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                    return;
-                }
-                (None, target.node.cell)
-            }
-            _ => {
-                self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
+        let mut remaining = self.area_work_remaining;
+        let selected = self.input_selection(house, step, target, &mut remaining);
+        self.area_work_remaining = remaining;
+        let selection = match selected {
+            Ok(selection) => selection,
+            Err(error) => {
+                self.abilities.reject(error);
                 return;
             }
         };
-        if self.map.as_ref().and_then(|map| map.cell(cell)).is_none() {
-            self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-            return;
-        }
         self.operation_store
             .casts
             .get_mut(handle)
             .unwrap()
-            .selection = Some(Selection {
-            public: target,
-            entity,
-            cell,
-            prepared: false,
-        });
+            .selection = Some(selection);
         self.set_cast_ready(handle, self.frame);
     }
 }

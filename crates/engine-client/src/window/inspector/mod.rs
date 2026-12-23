@@ -360,7 +360,16 @@ fn describe(symbols: IndexedSymbols<'_>, record: &TraceRecord<Event>) -> String 
             ability: id,
             ..
         } => format!("Cast {} stage {stage} {}", cast.0, ability(Some(id))),
-        Event::Select { cast, target, .. } => format!("Cast {} selected {target:?}", cast.0),
+        Event::Select {
+            cast,
+            stage,
+            attempt,
+            target,
+            ..
+        } => format!(
+            "Cast {} stage {stage} attempt {attempt} selected {target:?}",
+            cast.0
+        ),
         Event::Captured { cast, dx, dy, .. } => format!("Cast {} captured at ({dx},{dy})", cast.0),
         Event::Outcome {
             cast,

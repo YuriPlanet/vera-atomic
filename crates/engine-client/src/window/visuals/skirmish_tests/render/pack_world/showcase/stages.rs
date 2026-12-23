@@ -104,9 +104,9 @@ fn retail_staged_crew_changes() {
         snap(&mut w);
         cam(&mut w, Some(fv), 3., -10.);
         w.camera.size = [300., 232.];
-        let request = |caster, action: &str| Command::RequestAbility {
+        let request = |caster: engine_sim::EntityId, action: &str| Command::RequestAbility {
             house: PLAYER,
-            caster,
+            caster: caster.into(),
             ability: w.host.symbols().ability(action).unwrap(),
         };
         let enter = request(passenger, "EmbarkCarrier");
@@ -115,8 +115,10 @@ fn retail_staged_crew_changes() {
             let command = match i {
                 6 => Some(enter.clone()),
                 7 => Some(Command::SelectAbilityTarget {
+                    stage: 0,
+                    attempt: 0,
                     house: PLAYER,
-                    caster: passenger,
+                    caster: passenger.into(),
                     cast: w.host.sim().cast_sessions(passenger)[0].id,
                     target: AbilityTarget::Entity(fv),
                 }),
@@ -341,9 +343,9 @@ fn retail_staged_emplacement_and_passenger_fire() {
         snap(&mut w);
         cam(&mut w, Some(host), 2., -5.);
         w.camera.size = [440., 288.];
-        let request = |caster, action: &str| Command::RequestAbility {
+        let request = |caster: engine_sim::EntityId, action: &str| Command::RequestAbility {
             house: PLAYER,
-            caster,
+            caster: caster.into(),
             ability: w.host.symbols().ability(action).unwrap(),
         };
         let enter = request(passenger, "EmbarkCarrier");
@@ -358,8 +360,10 @@ fn retail_staged_emplacement_and_passenger_fire() {
             let command = match tick {
                 5 => Some(enter.clone()),
                 6 => Some(Command::SelectAbilityTarget {
+                    stage: 0,
+                    attempt: 0,
                     house: PLAYER,
-                    caster: passenger,
+                    caster: passenger.into(),
                     cast: w.host.sim().cast_sessions(passenger)[0].id,
                     target: AbilityTarget::Entity(host),
                 }),

@@ -12,6 +12,8 @@ const DRAW_POINT: [i32; 2] = [198, 446];
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ShpDepthMode {
     Vertical,
+    /// A free-standing bottom-seeded plane, nearest at its top.
+    Upright,
     Flat,
     /// Follow the projected ground plane: lower image rows are nearer.
     Ground,

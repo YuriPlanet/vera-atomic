@@ -1,10 +1,10 @@
-# 盟军与苏联遭遇战包数值核对
+# 遭遇战包参数与行为核对
 
-[文档目录](../README.md) · [YR-Core 用法](../manual/07-presets-cookbook.md#yr-core) · [画面与 HUD 验证](skirmish-pack-visual-audit.md)
+[文档目录](../README.md) · [YR-Core 用法](../manual/07-presets-cookbook.md#yr-core) · [画面与 HUD 验证](../milestones/m6-acceptance.md)
 
-本文记录盟苏遭遇战的参考来源、数值换算和差异。单位注册名见[单位与工时](#单位建筑与工时)，阵营操作见[局内表现与验收范围](#局内表现与验收范围)。
+本页保留数值换算、源码出处与回归入口。当前准入查[三阵营名录](skirmish-pack-roster.md)，未闭环的行为查[实战差异总表](vera-base-differences.md)。单位注册名见[单位与工时](#单位建筑与工时)，阵营操作见[局内表现与验收范围](#局内表现与验收范围)。
 
-**[M6-5h 原版行为核对与测试](m6-5h-audit.md)**。空指部有四个在图机位，生产入侵者（ORCA，FALC 模型）或韩国黑鹰（BEAG）。两型造价 1200，生命 150 / 200，轻甲，速度 14，ROT 3，视野 8，载弹 1。两者共用飞行与补给原语。
+**[M6-5h 原版行为核对与测试](../milestones/m6-acceptance.md#m65h)**。空指部有四个在图机位，生产入侵者（ORCA，FALC 模型）或韩国黑鹰（BEAG）。两型造价 1200，生命 150 / 200，轻甲，速度 14，ROT 3，视野 8，载弹 1。两者共用飞行与补给原语。
 
 **M6-8a 规则策略**。`YRBuild` 明确按 `BuildSpeed` 计时并使用队列出口。采集路线显式开 `MixResources` 和共享限容。`YRDrive` 将制动下限设为 `0.3`，只在启用终点减速时生效。这些设置属于 Atomic 的预设选择。多人规模与真人对局验收分开记录。
 
@@ -17,7 +17,7 @@
 | 建造场吊臂与常驻灯光 | `src/sim/production/production_placement.rs` → `src/sim/radio/receive.rs` | 蓝图成功落位后原建造场动作播放一次，连续落位重新起播，常驻灯光独立循环。 |
 | 兵营、战车厂出厂 | `src/sim/production/production_spawn.rs`、`src/sim/door.rs`、`src/app/presentation/instances/shp.rs` | 兵营从实际出口偏移衔接 6 帧。三阵营车厂 `DeployTime=.044` 分钟，按完整逻辑帧取 39。完工后等待开门，成功放行才有产品实体，出门显示过渡与关门各 39 帧。地面使用 `_1`、`_2`，空中使用 `_3`、`_4` 并按阵营调整层次。已付清产品随厂交接，堵门持续占用本单。 |
 | 哨戒炮、油井、苏军精炼厂 | `src/app/presentation/instances/shp.rs` 的建筑绘制点、附属层与炮塔提交 | 炮塔在主体绘制点下移 10 像素，单独处理深度。油井补充抽油机及旗帜。按原图修正精炼厂和苏军车厂深度蒙版位置，主体与附属层在同高度地面上保留可见像素。斜坡、高台遮挡和出厂过渡仍需实机观察。 |
-| 矿石、宝石与阵营色 | `src/render/overlay_atlas.rs` → `src/map/theater.rs`、`src/rules/color_scheme.rs` → `src/rules/house_colors.rs` | 按战区指定资源色板，矿层测试场景深度并在移动实体之前绘制。八组 16 色队色按 HSV 明度和饱和度分级，保留地图照明。测试覆盖色板、队色和单位重叠处的绘制与拾取。 |
+| 矿石、宝石与阵营色 | `src/render/overlay_atlas.rs` → `src/map/theater.rs`、`src/rules/color_scheme.rs` → `src/rules/house_colors.rs` | 按地块素材预设指定资源色板，矿层测试场景深度并在移动实体之前绘制。八组 16 色队色按 HSV 明度和饱和度分级，保留地图照明。测试覆盖色板、队色和单位重叠处的绘制与拾取。 |
 | 同号地形变化 | `src/map/theater.rs` → `src/map/tile_variant_selector.rs` | 在地图装配时按连续字母后缀查找同尺寸 TMP，按模板原点和编号稳定选图，雷达与地形同索引。变体与必需图共享预算，优先保留必需图。图案不要求与原版随机序列逐格相同。 |
 | 动画与生产计时 | `src/rules/art_data.rs` → `src/sim/game_options.rs`、`src/sim/animation.rs`、`src/app/match_runtime/frame_pacer.rs`、`src/sim/production/factory.rs` | 建筑常驻及工作层按原图 Rate 和 Normalized 换算档位延迟。客户端 0、1 档统一以 60 TPS 为上限，短时落后时在重绘前补逻辑帧。下表为满电单工厂配置帧数，实际墙钟耗时受客户端负载影响。 |
 
@@ -38,9 +38,9 @@
 
 [宿主规则](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)给出每个模板的参数，[yr-core](../manual/07-presets-cookbook.md#yr-core)负责展开。原版词典中的部署、供电、工厂、仓储、周期收益、晋升和围墙概念仅用于核对职责。延续原包的 15 TPS 工时、低电分档，返厂方式按路线声明，晋升按目标价值计算，未引入零售 INI 运行时读取。载具弧线及炮口位置见[运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
 
-[三路回归](../../crates/engine-client/tests/yr_core_equivalence.rs)在同一提交上对照明文、挂载库和运行规则包。首次拆分的读数见[阶段记录](../archive/release-history.md#yr-core-规则库)。
+[三路回归](../../crates/engine-client/tests/yr_core_equivalence.rs)在同一提交上对照明文、挂载库和运行规则包。
 
-## S3-1b 防御与表现对照
+## M6-6b 防御与表现对照
 
 下表列出本包直接使用的零售规则与 Atomic 表现选择。施工层与武器效果使用本包的原生配置，不在运行时读取零售规则、音效或美术 INI。原版素材的帧数与名称从本机持有的二进制资产只读核对；实际画面、构建与开火结果以对应自动化验收为准。
 
@@ -65,7 +65,7 @@
 
 ## M10-3 A、B 批运动与命中面
 
-本轮用 YR 1.001 `rulesmd.ini` 与词典的 Jumpjet、Hover、Chrono 和 CellSpread 条目核对参数。行为依据为 `ra2-decomp` 的 `f5139faf`。以下区分参考行为、Atomic 的配置选择与本地实测。批次顺序见[执行计划](m10-3-plan.md)。
+本轮用 YR 1.001 `rulesmd.ini` 与词典的 Jumpjet、Hover、Chrono 和 CellSpread 条目核对参数。行为依据为 `ra2-decomp` 的 `f5139faf`。以下区分参考行为、Atomic 的配置选择与本地实测。批次顺序见[执行计划](../milestones/m10-3-plan.md)。
 
 | 专题 | 参考调用位置 | Atomic 约束与验证 |
 | --- | --- | --- |
@@ -77,17 +77,90 @@
 
 实战包定向测试 `crates/engine-sim/tests/pack_surface_orders.rs` 使用明文包和受控地图，计时传送另叠加最小 INI。同一组强攻、悬浮和越桥命令在明文、挂载预设和直接加载运行包三条路径上执行 250 帧，挂载路径开启表现采集，逐帧状态哈希一致。另用 [YR-Core 行为回归](../../crates/engine-client/tests/yr_core_equivalence/field.rs)验证供电切换。运动体与弹体共享帧预算，延期不增加运动年龄。局部溅射按实际触及的表面查找，不分配全图标记表。
 
-A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 组一致。`flak_air_direct` 首差在第 98 帧，跨格预测保留飞行目标高度，弹体初始垂直速度由向下变为向上。第 104 帧仍在同格命中，目标生命由 53 降至 22。V3 首枚发射、最高点、抵达分别在第 63、179、217 帧，无畏首对分别在第 83/92、164/173、195/204 帧。重复运行比较完整记录。两套原场景的 500 帧黄金回放沿用既有文件，末帧分别为 `26f1b3a6eaed27a9` 与 `e2dc481079c41cf5`。
+A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 组一致。`flak_air_direct` 首差在第 98 帧，跨格预测保留飞行目标高度，弹体初始垂直速度由向下变为向上。第 104 帧仍在同格命中，目标生命由 53 降至 22。V3 首枚发射、最高点、抵达分别在第 63、179、217 帧，无畏首对分别在第 83/92、164/173、195/204 帧。重复运行比较完整记录。A、B 批当时的两套 500 帧黄金回放沿用既有文件，末帧分别为 `26f1b3a6eaed27a9` 与 `e2dc481079c41cf5`。
 
-零售离屏用 `examples/crossings.amap` 和新城市参考图复核。前者校速后第 54 帧 FV 仍在洞外，进入洞口后亮度系数为 0.18。测试按实际位置检查进出洞阴影，到达后才返程，双向共隐藏 60 帧。[新城市参考图](m9-plan.md)实测两条隧道路段各隐藏 40 帧，高桥、低桥的在桥读数分别为 87、292 帧。入口轮廓、出口轮廓和正面墙体均做连续像素差分。以上帧数只描述本次命令流。
+零售离屏用 `examples/crossings.amap` 和新城市参考图复核。前者校速后第 54 帧 FV 仍在洞外，进入洞口后亮度系数为 0.18。测试按实际位置检查进出洞阴影，到达后才返程，双向共隐藏 60 帧。[新城市参考图](../milestones/m9-plan.md)实测两条隧道路段各隐藏 40 帧，高桥、低桥的在桥读数分别为 87、292 帧。入口轮廓、出口轮廓和正面墙体均做连续像素差分。以上帧数只描述本次命令流。
 
 本轮只验证 A、B 及已有对象。吊运放车、伞降和新增平台的联动留给后续批次。真人手测与远端规模验证另行记录。
+
+<a id="m10-3-c1"></a>
+
+## M10-3 C1 SCHP 空地同一实体
+
+对照 YR 1.001 `src/unit.cpp:1519–1584,2636–2639,5421–5427,5467–5469`、`src/jumpjet.cpp:163–191,207–212,581–665`、`src/techno.cpp:3142–3148`，以及本地 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 的 SCHP 条目。以下区分规则配置、仿真约束与本次实测。
+
+- **同一实体与形态**。空中 `SCHP` 通过 `SCHPDeploy` 施加 `SCHPDescent` 覆盖运动器，以 2 号方向为请求逐帧旋转到落点，抵达触地占位后由 `OnLanded` 以 `Inherit=InPlace|HealthRatio` 变为 `SCHPDEPL`，保留实体代际、归属、生命比例与 `CombatXP`；`SCHPUndeploy` 变回 `SCHP`。`LandingRadius=0` 禁止落点被占时自动漂移。过渡期间射击被禁，改令可取消下降并复飞。
+- **火控与伤害**。`SCHPPrimary`/`SCHPPrimaryElite` 为 35 SA / 40 SSA、射程 6、ROF 40，`HIND` 共用空中机炮；部署 `160mm`/`160mmE` 为 90 伤害、射程 12、ROF 100、`SCHOPWH`、抛物线弹道，精英两发。空中与地面 `Muzzle.FireFLH` 分别为 `(0,0,50)` 与 `(200,0,250)` leptons；规则流在无容器容量时也会规范编码和回读炮口偏移。
+- **动画与音频**。`schpdepl.shp` 的 22 帧由 11 帧主体和 11 帧配对影帧组成，`[Layer:SCHPDEPL:Deploy]` 使用 `YRDeployStrip`、主体 0–10 帧、固定 1 帧节拍、`ReplaceBody`、`OnceThenHide`、`When.Replaces=SCHP`、`Shadow=yes`。`ChangeStance` 在展开与收起各锁定武器 11 帧，`Packing` 标签控制 `Playback=Reverse`。逆播结束后由到期事件原位复飞，出生事件清理标签。机体和影帧随动参考 `src/app/presentation/instances/shp.rs` 的替换层采样。部署/收起音效为 `SeigeChopperDeploy`，空中与地面开火音效分别为 `SeigeChopperAttackAir`、`SeigeChopperAttackDeployed`。
+- **边界与验证**。`crates/engine-sim/tests/m10_3_c1_schp.rs` 的 7 项纯 INI 集成测试覆盖身份/朝向/生命/军衔、过渡禁射与改令复飞、空中与地面伤害及 ROF、落点被抢重试、封闭地形与展开中销毁、展开中途易主、重复点击与同帧完工交接。`vector_override_transitions` 另固定状态刷新不重置飞行年龄以及地面覆盖在落地同帧到期只交接一次。`crates/engine-client` 的视觉、音频与配置测试验证影条、逆播能力、炮口和音效绑定；`m10_3_c1_pack` 验证包内身份字段与炮口配置。未在本次进行零售窗口像素手测。
+
+<a id="m10-3-c2"></a>
+
+## M10-3 C2 HIND 内载与外吊
+
+对照 YR 1.001 `src/airctype.cpp:171`、`src/aircraft.cpp:1007–1174,1515–1522`、`src/unit.cpp:762–778`，以及包内 `rules/passengers.ini`、`rules/soviet/roster.ini`、`sidebar/commands.ini`。以下区分规则配置、仿真约束与本次实测。
+
+- **双载与带载起降**。`HIND` 内舱容量 10、单体尺寸上限 2，外吊容量 1、尺寸上限 6、范围 2 且要求 `VehiclePassenger`，两套名额独立计数。`PickUpSling` 通过 `ContextCast` 选定目标、`ApproachAdjacent` 接近复验后执行 `Eff_AttachEntity`；飞行中的 HIND 先飞至目标邻近格并落地再挂接。带内载或外吊的 HIND 可起飞与降落，挂载子级的位置和朝向由母机实际姿态与挂点派生，允许被吊车辆保留车内乘员。挂接期间不保留旧地面占格与视野，且拒绝独立移动、主动技能和独立火控选择。
+- **拓扑与延迟关系**。新增 `Cond_Contains(host, child)` 并用于 `[Event:Disembark]` 条件，延迟卸货只退出仍在原宿主中的乘员；同槽新成员不会因旧计时被误卸。Attach 保存原朝向、Detach 后恢复；预检拒绝重复父级、已有外吊子级的宿主再次被吊、过深或成环以及同桶内宿主/子级争用，宿主销毁时递归清理全链。新 Move 指令只取消尚未完成的接近，已完成挂载随母机保留。
+- **独立入口与验收**。`ExitCarrier` 在同一指令中先立即放车，再延迟 1 帧卸本机步兵；`ExitSling` 只放车，`ExitPassengers` 只卸兵。车无落点或空间不足时两类载荷保留，步兵无足够格时余员留舱，车内乘员不变；车辆放下成功后恢复朝向、占格与独立移动。`crates/engine-sim/tests/m10_3_c2_hind.rs`（4 项）、`m10_3_c2_topology.rs`（6 项）覆盖双载顺序、满舱吊车、吊车后装人、载荷组合、阻挡与有限空间、独立入口、延迟关系、槽位复用、环/深度、同桶争用与接近取消；`crates/engine-client` 的 `m10_3_c2_pack` 与侧栏 `c2` 测试验证规则字段、视觉、四个 Orders 按钮与仅 `ExitCarrier` 绑定 `Deploy`。未在本次进行零售窗口手测。
+
+<a id="m10-3-c3"></a>
+
+## M10-3 C3 嵌套射击与命令权限
+
+对照 YR 1.001 `src/techno.cpp:590–630,1524,3180–3189,3847–3848,10009–10030`、`src/infantry.cpp:4070–4078`，以及包内 `rules/passengers.ini`、`rules/garrisons.ini`、`yr-core/combat.ini`、`sidebar/commands.ini`。以下区分规则配置、仿真约束与本次实测。
+
+- **授权边界**。只有直接载车 `Container.FireFromHost=yes` 且所有外层载位同时允许，乘客才能从直接载车射击孔开火；母机机炮独立，内舱、外吊车体与 IFV 换装炮不自动获得射击权。射手、直接宿主、命令所有者与观察对象分开记录；盟友不继承母机命令，普通攻击不会被升格为强攻。乘客的地面与防空炮独立选敌与冷却，冷却耗尽或候选失效时不轮换、不扣费、不撤销母机命令。
+- **炮口与增益**。按母机姿态、挂点、车体和五个 `AlternateFLH` 合成真实三维炮口，`Muzzle.FireFLH` 与轮射时钟归直接载车；射程 +2 与伤害 ×1.2 各只应用一次。`WeaponTrigger` 保存 `origin/port` 并在执行前复验；宿主带子级、容器或外吊时 `fire_port` 拒绝借孔发射。非立即武器施法在执行时快照火力倍率，开放载位蓄力嵌套射击使用同一 ×1.2 规则。
+- **失效事务**。炮口锁定、脱挂、宿主损失或失效会取消在途蓄力并退还预付费，同时保留母机原命令；蓄力宿主射击被锁定时不产生伤害或扣费。`Condition`/`collector` 清理了重复的 `MobileFire`/`JoinMobile` 打包入口，测试夹具全部使用当前 Atomic 原生配置。
+- **验收**。`crates/engine-sim/tests/m10_3_c3_permissions.rs`（6 项）覆盖母机命令优先级、冷却耗尽与攻击范围，地空射手独立开火，火锁取消蓄力并退款且保留母机命令，脱挂/失主取消在途蓄力并退款，载位排序索引变化复验原授权并退款，以及盟友乘客在开放载位内不得借宿主孔位开火；`m10_3_c3_hostfire.rs`（3 项）覆盖直接载车唯一授权与增益单次应用、嵌套 HIND 外吊内的合法 GI 与直接乘客/车体拒绝，以及五孔随八方向与高度变化。C2 的 HIND 定向、外吊与拓扑回归一并复验。未在本次进行零售窗口手测。
+
+<a id="m10-3-c4"></a>
+
+## M10-3 C4 失主、击落与经验
+
+对照 YR 1.001 `src/techno.cpp:5159–5192,6605–6615`、`src/bullet.cpp:700–709,1015–1019`、`src/rocket.cpp:350–372`，以及包内 `yr-core/veterancy.ini`、`rules/veterancy.ini`、`rules/passengers.ini`。以下区分规则配置、仿真约束与本次实测。
+
+- **共享销毁集合与逐层归因**。`topology_subtree` 沿容器与外吊子边生成稳定排序的销毁闭包，退役清理与经验归因共用同一集合；`Phase::Death` 先提交 `RescueContents` 等救援结果，再对仍存活的真实损失逐个补一次归因。每个损失只触发一次 `Phase::PostDeal` 到既有晋升逻辑，不伪造二次伤害、不重复触发弹头，也不以清舱数替代损失数。
+- **收件优先级**。先验证来源/代际/宿主存活、敌我与可计价值；开放载位中可晋升的直接载车优先于合格射手，无晋升响应的导弹子机沿 `VectorBody.launcher.source` 或拓扑宿主回退到有效可晋升平台。宿主与乘客逐层校验敌我：敌方母机内的盟友乘客不加分，敌方乘客仍独立计分。经验归因不通过 `Source=Source` 重读当前火力；不存在的旧伤害保持丢弃语义。
+- **在途弹体与发射快照**。弹体在发射时保存 `LauncherContext` 的射手代际、制导归属与火力倍率；命中时使用该快照来源和火力，即使射手被击落、移除或槽位复用也不取消在途伤害，不向新实体发奖。易主/夺回按命中时的当前归属判定敌我。基础伤害 20、发射时双倍增益在命中前消失仍造成 40 点伤害。
+- **验收**。`crates/engine-sim/tests/m10_3_c4_attribution.rs`（4 项）覆盖真实包内 HIND+BFRT+15 名 GI 的 17 份造价（1000+2000+15×200=6000）与安全放车后的 11 份（3000），开放地形 `RescueContents` 幸存者不入账，母机易主/盟友宿主与敌方乘客逐层拒绝，BFRT 可晋升直接载车优先与无晋升载车回退 GI，以及不可晋升导弹子机回退可晋升平台；`m10_3_c4_projectiles.rs`（4 项）覆盖 4 帧旧弹直击与合法范围伤害各记 200 并晋升造价 50 射手，命中前移除双倍增益或击落射手仍造成 40，移除与槽位复用不取消旧弹且新实体不加分，以及开火后丙接管时敌对加 200、友军击杀加 0，以及夺回后的当前归属判定。`m10_3_a1_gap_repros` 保留一车两人原复现基线并断言 40 XP。未在本次进行零售窗口手测。
+
+<a id="m10-3-d"></a>
+
+## M10-3 D 舰载机与潜艇
+
+行为对照为 `ra2-decomp` 的 `f5139faf`、YR 1.001 的 `rulesmd.ini` 和词典的 `DecloakToFire`、`SensorsSight` 等条目。下表按模拟行为列证据。机位时间、可见性和伤害的断言不替代真人画面验收。
+
+| 专题 | 实现边界 | 回归入口 |
+| --- | --- | --- |
+| D1 扫射 | `YRStrafe` 用普通连发与 `CostScope=Operation` 组合五次投放，首发提交扣一份载弹。取消、暂停与失去目标复用技能生命周期。ORCA、BEAG 继续逐发计费，出发时就对准航路 | `engine-sim/tests/m10_3_d1_operation_cost.rs`、`engine-sim/tests/m10_3_d1_strafe.rs` |
+| D2 机位 | `src/spawnmanager.cpp:171–252` 按宿主判断放行间距。航母三槽、驱逐舰一槽，10 帧调度、20 帧间隔。入库移出空间索引，150 帧服务事件补弹和治疗。损失后分别等 600、400 帧，换主重算实际损失，不接受手工生产补机 | `engine-sim/tests/m10_3_d2_service.rs`、`engine-client/tests/m10_3_d2_pack.rs` |
+| D3 探测 | `src/techno.cpp:457–533` 与 `src/bullet.cpp:398–415`。视野和传感半径分别计算，传感器严格小于半径。保持授权的鱼雷可续追，失探后冻结最后合法坐标，不借此获取新视野。驱逐舰可响应友方探测，航母需要 25 格内显式指令 | `engine-sim/tests/m10_3_d3_underwater.rs`、`engine-client/tests/m10_3_d3_pack.rs` |
+| D4 巡航导弹 | `src/rocket.cpp:148–247` 与 `src/spawnmanager.cpp:368–395`。雷鸣对陆 8–20 格，每枚先等 20 帧再抬升 100 帧，每帧 1 lepton。离架提交帧 R 起独立计算 R+80 补弹。这个起点是本项目明确选择。已离架弹保留目标格 | `engine-client/tests/m10_3_d4_pack.rs`、`engine-client/tests/m10_3_d4_pack/lifecycle.rs` |
+
+`src/weapon.cpp:88,158` 将 `DecloakToFire` 缺省置真，`src/techno.cpp:3282` 与 `src/unit.cpp:649–653` 处理显形。鱼雷显式关闭，`CruiseLauncher` 沿用缺省。实战包在发射提交时撤下隐蔽标签，保留水下目标类别。`CloakDelay=.02` 换算为 18 帧，武器恢复为 50 帧，状态按较长的 50 帧重置。这是重隐窗口的近似，未模拟原版逐阶段淡入淡出和持续锁敌时的全部重隐条件。
+
+`BurstDelay` 是武器两次提交的间距。现有无畏 9 帧、雷鸣 1 帧属于预设的齐射节奏，不能解释为原版普通平台的 20 帧管理器计时。可回收机位由 `Service.Dispatch` 和 `Service.Release` 调度，一次性导弹由 `LaunchLink` 保留槽位，物理离架和重装按各自运动与提交时间计算。未对一次性导弹宣称完整复刻原版子机调度。
+
+<a id="m10-3-cd-check"></a>
+
+### C、D 批的本地证据与边界
+
+| 检查 | 本轮结果 |
+| --- | --- |
+| 仿真与实战包 | 名称以 `m10_3_c`、`m10_3_d` 开头的测试目标共 83 项通过。另由[三路运行](../../crates/engine-client/tests/yr_core_equivalence/motion.rs)对比明文、挂载预设和已编译运行包的逐帧状态 |
+| 真实素材 | `hind.hva` 仅一帧，图标使用 `hindicon.shp`。部署态 `schd.vxl` 使用自身的阴影部件。零售测试首轮 62 项通过，修正素材和登记数后复跑失败的 14 项及未运行的 2 项，全部通过 |
+| 统一战区 | [外观预设编译](../../crates/engine-client/src/visuals/tests/discovery.rs)分别核对包内零售素材，另用[混排离屏回归](../../crates/engine-client/src/window/visuals/mixed_tests.rs)验证多集合共用地图、区域外观、拾取与残影 |
+| 确定性 | [固定场景与首差说明](cncnet-and-testing.md#test-flow)记录当前格式的黄金录像与两条本地规模摘要。没有执行远端双平台组合或真人窗口复测 |
+
+**五维自审**。扫射复用技能费用，机位维护复用周期效果，调度受工作预算限制。降落朝向、失探和机位维护由原生规则组合。原版行为对照保留潜射重隐和齐射间隔的近似说明。去除重复维护路径和开发格式版本字段。玩家卸载操作及作者侧的服务、扫射预设按各自用例验证，视觉手感留给真人复测。
 
 ## 单位、建筑与工时
 
 费用、血量、护甲和视野来自注册段，建筑尺寸来自 `artmd.ini` 的 `Foundation`。灰熊沿用包内 `GTNK` 名称，对照原版 `[MTNK] Image=GTNK`；`GI` 对照 `[E1] Image=GI`，苏联工程师对照 `[SENGINEER] Image=ENGINEER`。原生字段 `SpeedPerTick`、`TurnSpeed` 直接填写每帧格数和每帧圈数；遭遇战 `YRDrive`/`YRHover` 的 `Speed` 按原版 0–100 限幅后乘 256 整除 100 并封顶 255，写入 lepton/帧（256 leptons/格），`TurnRate` 除以 256 写入 `TurnSpeed`。步兵、舰船、悬浮、Jumpjet 与固定翼的共享运动器直填校准后的 `SpeedPerTick`；武器与分段发射预设按每帧 1/64 格换算并封顶 63.75（255 leptons/帧）。 [移动器刻度](../manual/03-movement-and-map.md#locomotor-scales)
 
-**M10-3 A4 速度与悬浮**。地面基础值经 `Calc` 写入 `YRDrive`/`YRHover`；HTNK 为 15、GTNK 17、履带车 10、海蝎/驱逐舰/光棱等共享直填运动器均按零售速度。Jumpjet 按单位 `JumpjetSpeed`/`JumpjetClimb`/`JumpjetTurnRate`/`JumpjetHeight` 区分：JUMPJET/SHAD/SCHP 巡航 30 leptons/帧、ZEP 5、DISK 16；HIND 尚未进入当前包，后续按 40/50/12/500 接线。固定翼 `StrikeFlight` 巡航 35 leptons/帧（原 14 点换算），`MinSpeedPerTick` 与 `Thrust` 为 3.5 leptons/帧。武器 AEGIS 76.5 超过预设上限，按 63.75 即 255 leptons/帧封顶，其余预设弹速（V3 38、无畏 46 等）保持零售换算值。传送恢复、悬浮与飞行净空见下方[实战包回归](#m10-3-ab)。
+**M10-3 A4 速度与悬浮**。地面基础值经 `Calc` 写入 `YRDrive`/`YRHover`；HTNK 为 15、GTNK 17、履带车 10、海蝎/驱逐舰/光棱等共享直填运动器均按零售速度。Jumpjet 按单位 `JumpjetSpeed`/`JumpjetClimb`/`JumpjetTurnRate`/`JumpjetHeight` 区分：JUMPJET/SHAD/SCHP 巡航 30 leptons/帧、ZEP 5、DISK 16；HIND 已接入，`SpeedPerTick=0.15625`、`LiftRate=0.1953125`、`PreferredHeight=1.953125`，对应 40/50/500 leptons。固定翼 `StrikeFlight` 巡航 35 leptons/帧（原 14 点换算），`MinSpeedPerTick` 与 `Thrust` 为 3.5 leptons/帧。武器 AEGIS 76.5 超过预设上限，按 63.75 即 255 leptons/帧封顶，其余预设弹速（V3 38、无畏 46 等）保持零售换算值。传送恢复、悬浮与飞行净空见下方[实战包回归](#m10-3-ab)。
 
 工时以 15 TPS 的逻辑时钟取整。原版基础系数为 `[General] BuildSpeed=.7` × 900 帧/分钟 ÷ 1000，应用显式类型倍率与围墙倍率 3。对照 `vera-mod-base/src/sim/production/factory.rs` 的 `type_base_build_time` 和 `time_to_build`；按 `build_step_rate` 将总帧数除以 54，向下取整后限制在 1 到 255，再乘 54 写入包内工时。Atomic 队列仍按完整逻辑帧计时。
 
@@ -127,8 +200,8 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 - **采集**。对照 `src/sim/miner/miner_system.rs` 的采集阶段，抵达目标矿格后每 19 逻辑帧采一份。路过矿格不采。地图每格初始最多 12 份。采完一格，半载车在曼哈顿距离 6 格内继续找矿，满载或找不到余矿便返厂。搜索从近到远，同格优先当前矿种。出生与交货后允许自动找宝石。普通矿每 660 帧尝试生长、2200 帧尝试扩散，候选率 6%，宝石关闭两项。
 - **泊位**。对照 `src/sim/miner/miner_dock.rs`、`src/sim/miner/refinery_dock.rs` 和 `src/app/input/context_order_retail_entry_tests.rs`。CMIN 离入口 50 格以内尝试占位传送，超距先驶近。HARV 地面驶回。选中有货的矿车，指向己方可接收矿厂会显示进入光标，可以提前交货。自动调度使用同一入口的占格与重试，未实现严格先到先服务。入口在矿厂锚点偏移 `(4,1)`，车头朝外，车身用 10 帧倒至 `(3,1)`，逻辑占格留在入口，卸货后向前驶出让出泊位。
 - **卸矿**。对照 `src/app/presentation/instances/foot_depth.rs` 的卸货车型替换、`src/sim/world/building_anim.rs` 的特殊动画与 `src/app/presentation/instances/shp.rs` 的绘制。倒车结束后以 `cmon` / `horv` 替换车身，矿厂播放 `ggrefnor` / `ngrefnor`。为了播完 19 帧图，卸货时间取 19 逻辑帧，较参考的 15 帧等待多 4 帧。入口停稳并对正后，含倒车合计 29 帧。对正按 `Drive.TurnRate` 逐帧推进，转向耗时另计。占格保留在入口，倒车位移只影响画面。货物在结算时直接转为资金。
-- **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。可选 [Storage](m10-2-acceptance.md) 按每厂 200 份累计，盟军最高 L3，苏军最高 L4。
-- **装甲驻防**。`NATBNK` 占 2×2，造价 400，限一车，伤害与攻击速度倍率 1.3，射程增加 2 格。入位期间禁射。详见[进驻演示和验证边界](m10-2-acceptance.md)。
+- **仓灯**。`src/sim/building_art_storage.rs` 按实际库存选择四档灯图。普通模式没有留存在矿厂的库存，故使用 L1 空仓灯。载货量显示在矿车上，停靠和玩家资金不会点亮满仓灯。可选 [Storage](../milestones/m10-2-acceptance.md) 按每厂 200 份累计，盟军最高 L3，苏军最高 L4。
+- **装甲驻防**。`NATBNK` 占 2×2，造价 400，限一车，伤害与攻击速度倍率 1.3，射程增加 2 格。入位期间禁射。详见[进驻演示和验证边界](../milestones/m10-2-acceptance.md)。
 - **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比至第 1520 帧核对 40 单位满载交货，第 1521、1522 帧额外核对兵营的断电与恢复。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
 
 低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
@@ -136,7 +209,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 ## 战斗规则、老兵晋升与局内玩法原语
 
 - **高地与斜坡**：本包不再配置虚构的高差伤害、射程倍率或统一上下坡倍率。零售高差射程是仅对指定抛射体生效、带上限的射程增量；Atomic 的全局倍率表无法准确表达。原版下坡处理还受移动器与速度上限影响，本包现未作等价实现。
-- **载具受创与树木**：本包保留八种载具（包括战车、基地车与矿车）50% 血量移速 ×0.75；原版参考实现将该倍率用于 Drive/Ship 的受损移动器（`src/sim/pathfinding/terrain_speed.rs`）。Atomic 的状态覆盖范围与原版各移动器尚未逐项验证。[M9-2 地图对象](m9-plan.md#m9-2)中 36 种树及 24 种其他可毁地形沿用 200 生命和木甲，无自动引燃。3 种矿柱单独配置产矿，无生命组件。四组 `HTNK`、`NACNST`、`GAWEAP`、`NAWEAP` 烟雾点粒子仅按零售偏移近似；其他对象也可能有原版烟雾，尚未逐项还原。
+- **载具受创与树木**：本包保留八种载具（包括战车、基地车与矿车）50% 血量移速 ×0.75；原版参考实现将该倍率用于 Drive/Ship 的受损移动器（`src/sim/pathfinding/terrain_speed.rs`）。Atomic 的状态覆盖范围与原版各移动器尚未逐项验证。[M9-2 地图对象](../milestones/m9-plan.md#m9-2)中 36 种树及 24 种其他可毁地形沿用 200 生命和木甲，无自动引燃。3 种矿柱单独配置产矿，无生命组件。四组 `HTNK`、`NACNST`、`GAWEAP`、`NAWEAP` 烟雾点粒子仅按零售偏移近似；其他对象也可能有原版烟雾，尚未逐项还原。
 - **三阶老兵晋升与 FFA 胜负结算**。受训对象按敌方资产标准造价累计 `CombatXP`，自身成本的 3 倍与 6 倍为晋级线。允许跨级，GI 部署与收起继承经验。友军、树木与中立装饰不给分。可训练的碾压者按接触结算一次，塔、工程师及超时空矿车不挂晋升。`NeutralHouse` 以外持有 `MatchAsset` 的参战方通过 `LivingHouses` 统计，支持基地车或起始单位开局，在仅余一家时触发 `Victory`。
 - **并队列、集结点与科技排序**：建筑页区分 `BuildingQueue` 与 `DefenseQueue` 并行建造；兵营/战车厂配置默认集结点偏移与 `Eff_MoveTo(Child,RallyPoint)` 出厂；27 个生产按钮（`production.ini` 中 25 个及防御规则中 2 个）配置 `SortWeight` 分层排序。
 
@@ -170,9 +243,9 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 
 灰熊、犀牛的零售 `Cannon` 和防空履带车对地的 `FlakTProj` 都启用 `Arcing`。两种坦克的 `PrimaryFireFLH` 为 `150,0,100`，防空履带车的两套 FLH 为 `65,0,220`，IFV 基础导弹用 `Weapon1FLH=64,48,180`。Atomic 按 256 leptons/格换算并以瞄准方向旋转炮口偏移。原版 `Gravity=6` 换算为每帧每格 `0.0234375`；地面炮弹用距离求解定点弧线，沿用地形碰撞和范围衰减。坦克炮弹以本体 SHP 遮罩绘制地面阴影，对地防空炮沿用原版 `Shadow=no`。导弹使用制导运动，透明的对空防空弹保持直线，M60 和 Vulcan 等即击武器沿用固定 ROF。
 
-参考核对覆盖 `vera-mod-base` `2b49b6823` 的 `src/sim/combat/fire_coord.rs`、`src/sim/projectile/launch.rs` 与 `src/app/presentation/instances/projectiles.rs`。Atomic 的自动弧线支持飞行时间倍率、移动目标提前量和陡坎容差。HTK 两套发射点先沿车身移动 −80 lepton，再按瞄准方向叠加 FLH。FV 两发横向交替。散布与地形阻挡采用可调的近似。详见[实测与边界](skirmish-pack-visual-audit.md)。
+参考核对覆盖 `vera-mod-base` `2b49b6823` 的 `src/sim/combat/fire_coord.rs`、`src/sim/projectile/launch.rs` 与 `src/app/presentation/instances/projectiles.rs`。Atomic 的自动弧线支持飞行时间倍率、移动目标提前量和陡坎容差。HTK 两套发射点先沿车身移动 −80 lepton，再按瞄准方向叠加 FLH。FV 两发横向交替。散布与地形阻挡采用可调的近似。详见[实测与边界](../milestones/m6-acceptance.md)。
 
-## S3-2b 音乐和阵营播报
+## M6-7b 音乐和阵营播报
 
 [音频配置](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) 依据零售 `evamd.ini` 的 Allied、Russian 两列核对。苏联语音在本次档案中使用 `csof` 前缀。Side 0–4 和 5–8 依次选择下表两列，其他编号回退到默认盟军录音。18 个建筑模板单独绑定竣工音。
 
@@ -187,12 +260,12 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 
 只读比对 `theme.ini`、`thememd.ini` 后选用四首战场音乐，循环顺序为 Grinder → Drok → BrainFre → HM2。Grinder 和 HM2 来自 `theme.mix`，其余来自 `thememd.mix`。逐项通过客户端无设备解码，语音来自 `audiomd.mix`。原版 INI 仅供开发核对。声像沿用投影视口与默认 10 格衰减范围，远侧声道限幅是 Atomic 的混音选择。参考调用路径见[路线图](../roadmap.md#m6-7b)。
 
-## S3-2a 战术操作与绘制对照
+## M6-7a 战术操作与绘制对照
 
 | 项目 | 零售素材与参考实现 | 遭遇战包实际接入 |
 | --- | --- | --- |
 | 光标 | `mouse.sha` 配 `mousepal.pal`。选择 18，移动 31，攻击 53，采集 58，部署 110，八向滚屏 2–9 | 实战包声明 43 个片段，独立绑定工程师维修 150–169、按钮修理 170–189、变卖 129–138。修理和变卖每帧 64 ms。允许或禁止切换供电分别用静态 339、384。 |
-| 单栋供电 | `Power`、`Powered`、`TogglePower` 与 Ares 命令 | 按 `B` 后点选本方可控建筑，再次操作恢复。已付订单暂停并保留，易主恢复接电，新旧两方各结算一次。图标颜色和权限见 [E23](m8-acceptance.md#m8-e23-tools)。 |
+| 单栋供电 | `Power`、`Powered`、`TogglePower` 与 Ares 命令 | 按 `B` 后点选本方可控建筑，再次操作恢复。已付订单暂停并保留，易主恢复接电，新旧两方各结算一次。图标颜色和权限见 [E23](../milestones/m8-acceptance.md#m8-e23-tools)。 |
 | 军衔 | `pips.shp` 的 14 / 15 帧，配 `palette.pal`。参考实现按实体类型定位 | `Veteran` / `Elite` 绑定公开标签，车体中心偏移 `(10,6)`，步兵中心偏移 `(5,2)`。迷雾遮挡时不展示。 |
 | 矿车载荷 | `pips2.shp` 的 0 / 2 / 5 帧分别为空格、矿石、宝石，配 `palette.pal` | `CMIN` 和 `HARV` 复用采集循环已编译的计数器。以车体中心偏移 `(-15,10)` 为首格，选中或悬停己方及可见盟友时显示五格，间距 4 像素，宝石优先。 |
 | 集结点 | 本方选中工厂显示所属方颜色虚线 | 兵营和战车厂显示默认出口目标，重设后取最新目标。取消选择、目标不可见或工厂销毁即撤下。旗标尺寸与线型在 `[RallyLine]` 中声明。 |
@@ -204,8 +277,8 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 - 侧栏使用四个常驻生产页（基础建筑与防御分别走 `BuildingQueue` 与 `DefenseQueue` 并行队列），生产按钮显示就绪后再进入建筑放置（放置中启用光标实时建筑幽灵预览并屏蔽原始占位符）。生产图标优先使用零售 `Cameo`。包内 `ui-layout.ini` 组织阵营资金牌、顶部外交图标（查看关系）和选项按钮（`Options` -> `ToggleOverlay(SettingsOverlay)`）、上条雷达框、维修变卖和页签的中板、生产轨道、随整行排布的尾板与滚动箭头、竖向电力表。生产进度、取消与暂停继续使用现有队列观测与命令。Esc 菜单保留设置和选中对象的技能入口。包内 `hotkeys.ini` 显式配置默认快捷键与 `EdgeScroll=yes`；`audio.ini` 按建筑与单位区分三方 EVA 完成语音、`BaseUnderAttack` 警报、EVA 去重/冷却及防御与油井/围墙摧毁音效。安装素材可用时从对应阵营档案读取图像，图像按钮缺少素材时显示文字。 [布局原稿](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) · [热键配置](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)
 - 局内参考核对：`vera-mod-base/src/app/input/gadget_input.rs` → `src/app/input/dispatch/sidebar.rs` 中外交按钮请求外交界面；`src/sim/combat/projectile_delivery.rs` → `src/app/match_runtime/sim_tick.rs` 创建导弹线性拖尾；`src/sim/particles/spawn.rs` 按对象和受损状态维护烟雾；`src/app/match_runtime/eva_producers.rs` → `src/app/match_runtime/sound_dispatch.rs` 派发 EVA。只读核查零售规则和美术数据确认 `DRAGON` 拖尾色及步兵 Die2 帧，自动化覆盖双方画布配置、命中、表现配置与正版素材解码，不等同真人操作或音频设备播放验收。
 - SHP 参考 `vera-mod-base/src/render/sprite_atlas.rs`，VXL 部件和姿态参考 `src/render/unit_atlas.rs` 与 `src/map/voxel_pose.rs`，声音触发参考 `src/app/match_runtime/sound_dispatch.rs`。素材绑定依据零售注册、序列及实际档案，配置沿用 Atomic 自有锚点、深度、阴影和音频 cue。
-- 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站战损产生瞬时爆炸与独立残留。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用[真实乘员与共享冷却](m10-1-acceptance.md#crew)。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
-- [M6-6c 实战绑定、夹具和验收范围](skirmish-pack-visual-audit.md#m66c)单列记录。[M6-6d 离屏核对](skirmish-pack-visual-audit.md#m66d)覆盖四组八向机枪、单图火光、双发偏移、碎片落地与死亡动画。[实战对象接线表](skirmish-pack-visual-audit.md#live-bindings)列出按弹头选取的瞄准点动画、`TIRE`、电厂专用爆炸、战机语音和矿厂储量档位的边界。三种工程师共享服务预设，招募和语音按国家区分；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
+- 基地车重造由战车厂完成，需对应维修厂有效落位。维修厂目前只提供科技前置，核电站战损产生瞬时爆炸与独立残留。Side=0 建 AMRADR，其余盟军建 GAAIRC，共用四机位。AMRADR 不提供伞兵。车厂训练工时以外另有 39 帧放行等待。建造需邻接有效基地，待放蓝图不揭雾。维修按步计费，工程师可点击目标自动接近。IFV 使用[真实乘员与共享冷却](../milestones/m10-1-acceptance.md#crew)。`MatchAsset` 清空时判该方战败并通过 `LivingHouses` 自动结算唯一胜方，墙及油井不计入存活资产。电脑槽位自主建设沿用当前 CnCNet L1 的能力范围，基础包尚未提供 AI 建设脚本。
+- [M6-6c 实战绑定、夹具和验收范围](../milestones/m6-acceptance.md#m66c)单列记录。[M6-6d 离屏核对](../milestones/m6-acceptance.md#m66d)覆盖四组八向机枪、单图火光、双发偏移、碎片落地与死亡动画。[实战对象接线表](../milestones/m6-acceptance.md#live-bindings)列出按弹头选取的瞄准点动画、`TIRE`、电厂专用爆炸、战机语音和矿厂储量档位的边界。三种工程师共享服务预设，招募和语音按国家区分；正版音频包中缺少的 IFV 选中变体 `vifvseg` 由同组可用变体覆盖。
 - 人工窗口验收使用 `(2) The Alamo`、`GameSpeed=2`，两分钟内检查开局、基地车部署、建造放置、上电、开矿、步坦生产和雷达。出现异常使用 `F9` 记录。 [手测清单](cncnet-and-testing.md#playtest)
 
 ### `vera20k` 侧栏调用链复核
@@ -223,7 +296,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 
 GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复用 `YRCrawl`。恐惧不足 100 时受击置 100，否则按剩余生命分档追加 12、25 或 50，上限 300。移动时仍每帧减 1，至少 50 且导航空闲时开始卧倒，低于 50 起身。匍匐移速系数 0.666667。部署 GI 不挂此组合。`ProneDamage` 显式覆盖 18 项，其余沿用 100%。`C` 发出欢呼信号，最短间隔 300 帧，动作逐个核对 `Cheer`，本方一次播放 `ucheer`。
 
-瞄准轴共用实际 `ROT` 和可配置开火容差。西向静止目标的实战夹具中，灰熊在第 24、84 帧各发射一次。冷却期间保持对有效目标的瞄准，失去目标后才允许回正。两塔均在 28 帧蓄能成功后结算，光棱基础值 120，最多 8 个唯一来源各增加 180，支援冷却 45 帧。[支援连线](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)持续 15 帧，接收点高度为 420 leptons。磁暴正常供电时 1 人强化，缺电时 2 人维持基础输出、3 人强化。实战以 1.5 格方形按实际子格位置判定充能范围。见[D 批次核对记录](m8-acceptance.md#m8-d)。
+瞄准轴共用实际 `ROT` 和可配置开火容差。西向静止目标的实战夹具中，灰熊在第 24、84 帧各发射一次。冷却期间保持对有效目标的瞄准，失去目标后才允许回正。两塔均在 28 帧蓄能成功后结算，光棱基础值 120，最多 8 个唯一来源各增加 180，支援冷却 45 帧。[支援连线](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)持续 15 帧，接收点高度为 420 leptons。磁暴正常供电时 1 人强化，缺电时 2 人维持基础输出、3 人强化。实战以 1.5 格方形按实际子格位置判定充能范围。见[D 批次核对记录](../milestones/m8-acceptance.md#m8-d)。
 
 实体目标的受害方在射手中心尚不可见时获得 3 格、1 帧临时视野，保留探索。纯地格不指定受害方。`AWP`、`Virusgun`、`MirageGun` 的 `RevealOnFire=no` 在当前包由使用这些武器的三个模板声明。此选择不赋予隐形，也不替代授权探测。见[战斗手册](../manual/04-combat-and-status.md)。
 
@@ -235,10 +308,10 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 | --- | --- |
 | YAYARD、YHVR | 尤里建造厂、电厂和矿厂解锁船厂，造价 1000，工时 594。运输船容量 12，单体上限 6。三座船厂有独立的运转与交付图层。 |
 | AEGIS | `GAYARD,RADAR`，雷达组设施满足前置。Medusa 对空制导，普通弹体不承诺专用拦截。 |
-| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。[待发、脱离、补充、拦截](m10-1-acceptance.md#launch)已接。 |
+| DRED、V3 | 分别由苏军船厂加实验室、战车厂加雷达解锁。每发基础伤害 300、200，半径 1.5、1，边缘保留 25%。[待发、脱离、补充、拦截](../milestones/m10-1-acceptance.md#launch)已接。 |
 | IVAN | 苏军兵营加雷达解锁。实际目标挂载一次性状态，450 帧结算，标记不依赖目标注册名。拆弹与死亡爆炸未接。 |
 
-[参考调用链与验证范围](m9-plan.md#m9-5)记录表现近似和真人待验项。
+[参考调用链与验证范围](../milestones/m9-plan.md#m9-5)记录表现近似和真人待验项。
 
 ## 辐射光束、部署与核爆残留
 
@@ -249,7 +322,7 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 | DESO | 普通和精英光束基础伤害 125 / 200，射程 6 / 8，间隔 50。部署时尝试施加 500/10，之后每 60 帧检查足下同心场剩余等级小于 166 才补发 | 变形保留生命比例及经验。普通与精英共用 RadBeamWarhead 和通用军衔修正。场免疫和直击过滤覆盖 DESO 两形态、CMIN、HARV、SMIN、ROBO |
 | DTRUCK | 自爆或提前死亡只结算一次，在本格施加 100/8 | 同一目标若跨过不同数量的 16 帧边界，累计环境伤害可以不同 |
 | NANRCT | 4×4 地基中心落场 500/10。战损 NUKE 爆炸按 600 × 0.5，半径 10，边缘约 2%，独立于场强 | 卖出不爆，不附带超武全局光效。单次搜索受配置的 256 个目标限制 |
-| NAMISL | 保持禁用预览 | 可用 TargetCell 指定落点，本轮未开放发射、全屏天色或战役核弹 |
+| NAMISL | 实际发射井上升，目标格上空投放下落弹，触地伤害 600、半径 10、边缘 2%，辐射 500/10 | 选中发射井下令，核闪覆盖天色。无建筑单次投射单独验证 |
 
 **核对依据**。YR 1.001 规则中的 Radiation、RadEruptionWeapon、RadEruptionWarhead、RadBeamWeapon/E、RadSite、Demobomb、NukePayload 和 NUKE。美术按 DesoSequence 和 NUKEDIE，声音按 DesolatorAttack 与 DesolatorDeploy。VERA `2b49b6823` 的相对路径如下。
 
@@ -262,3 +335,7 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 **验证入口**。仿真 `tests/status_and_events/cell_fields.rs` 覆盖场值、叠加、清理、预算与 20,000 实体补发。客户端 `tests/yr_core_equivalence/fields.rs` 用三种输入逐帧比较 1,003 帧。另以明文规则记录 510 帧，文件读回后用运行包逐帧复验，包含解除部署与消退。开关规则追踪的 502 帧哈希一致。用《The Alamo》实战包离屏实测普通攻击和部署，同帧撤掉已授权的场数据时绿色消失，恢复后整帧像素一致。以上不代替真人手测。CnCNet 待验部署切换、友军避让、光束与融化动画、两类爆心和迷雾边界。
 
 **本地专项测量**。Release 模式下 `over_dispatch_budget_retries_and_skips_reused_generations` 在 142×141 平地布置 4 个半径 51 的场源和 19,996 个目标。第 16 帧包含首批事件分发的整步墙钟耗时三次分别为 3.569、3.287、3.184 ms，中位数 3.287 ms。预算不足的派发在后续帧处理。替换一个排队目标后，到第 31 帧其余 19,995 个目标各收到一次脉冲，新代际没有承接旧脉冲。这是本机单场景测试，不代表全量混战 P95 或双平台规模验收。
+
+## 战略技能与在场控制
+
+原始定位、时序与验证范围统一查[分项记录](../milestones/m10-ability-acceptance.md)。[控制原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/control.ini)通过 `YRLease` 配置替换、容量与获取半径。获取后距离不作为解除条件。两种震波按原弹头护甲表分别处理，普通版对载具无效。[战略设施](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)共享供电与玩家时钟。启用战略房间规则仍须满足正常科技、放置和供电条件。风暴的预告、活动和余云清理分开。控制器先结算伤害，再对核心区仍合法的目标永久交接。发射井与无源投射分别验证，发射后不依赖建筑继续存活。

@@ -200,7 +200,8 @@ impl Sim {
                 }
             }
         }
-        if params.min_speed_per_tick > 0
+        if waypoints.pass.is_none()
+            && params.min_speed_per_tick > 0
             && let Some(bounds) = self.map.as_ref().and_then(|map| map.bounds())
         {
             let radius =
@@ -276,7 +277,21 @@ impl Sim {
             spawn: false,
         };
         if let Some(lease) = body.service {
-            self.service_control(entity, lease, control)
+            let task = match self.service_task(entity, lease, work.0) {
+                Ok(task) => task?,
+                Err(()) => {
+                    *work.1 = true;
+                    return None;
+                }
+            };
+            service_guide(
+                &motion.flight,
+                task,
+                lease.host,
+                body.ground_facing,
+                old.position,
+                control,
+            )
         } else {
             Some(control)
         }

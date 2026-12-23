@@ -31,14 +31,16 @@ fn cell_input_allows_search_leaf_and_captured_group_to_bind_entities() {
         let ids: Vec<_> = sim.entities().collect();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability: symbols.ability("Research").unwrap(),
         }])
         .unwrap();
         let cast = sim.cast_sessions(ids[0])[0].id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: ids[0],
+            caster: engine_sim::AbilityCaster::Entity(ids[0]),
             cast,
             target: AbilityTarget::Cell(CellCoord { x: 3, y: 1 }),
         }])

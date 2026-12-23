@@ -52,12 +52,13 @@ pub(super) fn compile(
         "Flat" => ShpDepthMode::Flat,
         "Ground" => ShpDepthMode::Ground,
         "Vertical" => ShpDepthMode::Vertical,
+        "Upright" => ShpDepthMode::Upright,
         _ => {
             return Err(error(
                 source,
                 section,
                 line,
-                "DepthMode must be Flat, Ground or Vertical",
+                "DepthMode must be Flat, Ground, Upright or Vertical",
             ));
         }
     };
@@ -129,6 +130,7 @@ pub(super) fn compile(
             None => depth_mode != ShpDepthMode::Ground,
             _ => return Err(error(source, section, line, "WriteDepth must be yes or no")),
         },
+        display_layer: None,
         air_bands: None,
         slope_depth_bias: 0,
         cliff_depth_bias: 0,

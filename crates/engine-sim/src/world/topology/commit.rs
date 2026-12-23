@@ -17,11 +17,11 @@ impl Sim {
         let house = self.owner_slot(entity)?;
         let placed = self.rules.templates()[template.0 as usize].blueprint;
         let preferred = self.movement.entity_leases(entity)[0].map(|lease| lease.slot);
-        self.plan_spawn_lease(
+        self.plan_spawn_lease_on_surface(
             &mut leases,
             template,
             house,
-            pose.position,
+            (pose.position, engine_map::SurfaceId(pose.surface_id)),
             placed,
             preferred,
         )
@@ -38,7 +38,6 @@ impl Sim {
     ) -> Option<SpatialPose> {
         let mut pose = self.spatial_pose_slot(entity)?;
         if pose.layer != Layer::Ground
-            || pose.surface_id != 0
             || self
                 .entities
                 .vector_bodies
@@ -68,6 +67,21 @@ impl Sim {
             x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
             y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
         };
+        if pose.surface_id != 0 {
+            let node = engine_map::SurfaceNode {
+                cell,
+                surface: engine_map::SurfaceId(pose.surface_id),
+            };
+            if !self.surface_enabled(node)
+                || !self.template_terrain_node_allows(template, node, false)
+            {
+                return None;
+            }
+            return self.surface_target_pose(crate::SurfaceTarget {
+                node,
+                position: pose.position,
+            });
+        }
         pose.z = self.terrain_z(pose.position)?;
         if !self.template_terrain_allows(template, cell) {
             return None;
@@ -106,6 +120,7 @@ impl Sim {
                 TopologyState {
                     blueprint: true,
                     parent: None,
+                    restore_facing: 0,
                 },
             );
         } else if self.map.is_some() {
@@ -137,7 +152,7 @@ impl Sim {
             self.occupy_cells(entity, position, &cells, lease);
         }
     }
-    pub(super) fn occupy_cells(
+    pub(crate) fn occupy_cells(
         &mut self,
         entity: SlotHandle,
         position: Position,
@@ -320,8 +335,9 @@ impl Sim {
             &self.entities,
             self.map.as_deref(),
             entity,
+            host,
             host_pose,
-            self.movement.facing(host),
+            self.facing_slot(host).unwrap_or(0),
         )
     }
 
@@ -360,22 +376,42 @@ impl Sim {
                         TopologyState {
                             parent: Some(Parent::Container(host)),
                             blueprint: false,
+                            restore_facing: 0,
                         },
                     );
                 }
                 TopologyOp::Attach { host, .. } => {
+                    let restore_facing = self.facing_slot(entity).unwrap_or(0);
+                    if self
+                        .template_slot(host)
+                        .is_some_and(|t| self.rules.templates()[t.0 as usize].sling.is_some())
+                    {
+                        self.entities.network.disconnect(entity);
+                        self.suspend_entity_operations(entity);
+                    }
                     self.release_topology_occupancy(entity);
                     self.set_topology_state(
                         entity,
                         TopologyState {
                             parent: Some(Parent::Attachment(host)),
                             blueprint: false,
+                            restore_facing,
                         },
                     );
                     self.commit_spatial_pose(entity, pose.expect("prepared pose"));
                     self.presentation_teleport(entity);
                 }
-                TopologyOp::Exit { .. } => {
+                TopologyOp::Release { .. } | TopologyOp::Exit { .. } => {
+                    if matches!(op, TopologyOp::Release { .. })
+                        && let Some(Parent::Container(host)) = self.topology_state(entity).parent
+                        && let Some(pass) = self
+                            .entities
+                            .vector_bodies
+                            .get_mut(host.slot)
+                            .and_then(|body| body.waypoints_mut()?.pass.as_mut())
+                    {
+                        pass.remaining = pass.limit + 1;
+                    }
                     self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");
                     let i = entity.slot as usize;
@@ -384,15 +420,38 @@ impl Sim {
                     self.entities.layers[i] = pose.layer;
                     self.entities.surfaces[i] = pose.surface_id;
                     self.insert_spatial_membership(entity);
-                    self.occupy_cells(entity, pose.position, &cells, lease);
-                    self.resume_entity_operations(entity);
+                    if let TopologyOp::Release { profile, .. } = op {
+                        let rate = self.rules.locomotors[profile.0 as usize]
+                            .speed_per_tick
+                            .expect("validated speed");
+                        self.apply_impulse(entity, (0, 0, -i128::from(rate)), profile, true);
+                        self.entities
+                            .vector_bodies
+                            .get_mut(entity.slot)
+                            .expect("airborne")
+                            .resume_on_landing = true;
+                    } else {
+                        self.occupy_cells(entity, pose.position, &cells, lease);
+                        self.resume_entity_operations(entity);
+                    }
                     self.presentation_teleport(entity);
                 }
                 TopologyOp::Detach { .. } => {
+                    let was_sling = match self.topology_state(entity).parent {
+                        Some(Parent::Attachment(host)) => self
+                            .template_slot(host)
+                            .is_some_and(|t| self.rules.templates()[t.0 as usize].sling.is_some()),
+                        _ => false,
+                    };
+                    let restore_facing = self.topology_state(entity).restore_facing;
                     self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");
                     self.commit_spatial_pose(entity, pose);
                     self.occupy_cells(entity, pose.position, &cells, lease);
+                    self.movement.set_facing(entity, restore_facing);
+                    if was_sling {
+                        self.resume_entity_operations(entity);
+                    }
                     self.presentation_teleport(entity);
                 }
                 TopologyOp::Place { .. } => {
@@ -456,6 +515,9 @@ impl Sim {
                 });
                 hash.u32(host.slot);
                 hash.u32(host.generation);
+                if matches!(state.parent, Some(Parent::Attachment(_))) {
+                    hash.u16(state.restore_facing);
+                }
             }
         }
     }

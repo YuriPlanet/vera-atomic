@@ -25,6 +25,7 @@ pub(crate) enum Feedback {
     TargetProcessing(AbilityTarget),
     TargetRejected,
     TargetMissed,
+    NoTerrain,
     OrderRejected,
     FormationLocked,
     FormationUnlocked,
@@ -55,11 +56,12 @@ pub(crate) fn target_outcome(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WaitingTarget {
-    pub(crate) caster: EntityId,
+    pub(crate) caster: engine_sim::AbilityCaster,
     pub(crate) cast: CastId,
     pub(crate) ability: AbilityId,
     pub input: CastInput,
     pub stage: u16,
+    pub attempt: u16,
 }
 
 impl WaitingTarget {
@@ -69,6 +71,7 @@ impl WaitingTarget {
             .is_ok_and(|view| {
                 view.cast == Some(self.cast)
                     && view.stage == Some(self.stage)
+                    && view.attempt == Some(self.attempt)
                     && view.phase == UiAbilityPhase::WaitingTarget
                     && !view.suspended
             })
@@ -76,6 +79,8 @@ impl WaitingTarget {
 
     pub fn choose(self, target: AbilityTarget) -> Command {
         Command::SelectAbilityTarget {
+            stage: self.stage,
+            attempt: self.attempt,
             house: LOCAL_HOUSE,
             caster: self.caster,
             cast: self.cast,
@@ -86,8 +91,8 @@ impl WaitingTarget {
     pub fn cancel(self) -> Command {
         Command::CancelOperation {
             house: LOCAL_HOUSE,
-            operation: OperationId::EntityCast {
-                entity: self.caster,
+            operation: OperationId::Cast {
+                caster: self.caster,
                 cast: self.cast,
             },
         }
@@ -103,7 +108,7 @@ impl WindowSidebar {
         frame: u64,
         blueprint_page: bool,
         blueprint_ready: bool,
-        target: Option<WaitingTarget>,
+        target: Option<crate::window::TargetPrompt>,
     ) -> &'static [Hint] {
         let feedback = self.feedback_at(frame);
         if self.preview.is_some() {
@@ -119,6 +124,11 @@ impl WindowSidebar {
         }
         if let Some(target) = target {
             return match (target.input, feedback) {
+                (CastInput::Cell, Some(Feedback::NoTerrain)) => &[
+                    ("UI:NOUSABLETERRAIN", "NO SUITABLE TERRAIN NEAR TARGET"),
+                    ANOTHER_CELL,
+                    CANCEL,
+                ],
                 (CastInput::Cell, Some(Feedback::TargetRejected)) => {
                     &[TARGET_REJECTED, ANOTHER_CELL, CANCEL]
                 }
@@ -206,7 +216,10 @@ impl WindowSidebar {
         rejected: bool,
     ) -> bool {
         if rejected
-            && let Command::RequestAbility { caster, .. } = *command
+            && let Command::RequestAbility {
+                caster: engine_sim::AbilityCaster::Entity(caster),
+                ..
+            } = *command
             && self.preview == Some(caster)
         {
             self.preview = None;
@@ -233,7 +246,7 @@ pub(crate) fn has_target_input(rules: &Rules, ability: AbilityId) -> bool {
 
 pub(crate) fn waiting_target_live(
     host: &SessionHost,
-    caster: EntityId,
+    caster: engine_sim::AbilityCaster,
     ability: AbilityId,
 ) -> Option<WaitingTarget> {
     let view = host
@@ -255,5 +268,6 @@ pub(crate) fn waiting_target_live(
         ability,
         input: step.input?,
         stage,
+        attempt: view.attempt?,
     })
 }

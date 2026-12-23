@@ -45,6 +45,7 @@ struct Prepared {
 }
 
 struct Batch {
+    upper: bool,
     material: usize,
     range: std::ops::Range<u32>,
     transparent: bool,
@@ -69,7 +70,7 @@ pub(super) struct Sprites {
     #[cfg(test)]
     world_upload_bytes: usize,
     batches: Vec<Batch>,
-    terrain_batches: usize,
+    ground_batches: usize,
     overlay_buffer: wgpu::Buffer,
     overlay_capacity: u64,
     prepared: Vec<Prepared>,
@@ -307,7 +308,7 @@ impl Sprites {
             #[cfg(test)]
             world_upload_bytes: 0,
             batches: Vec::new(),
-            terrain_batches: 0,
+            ground_batches: 0,
             overlay_buffer,
             overlay_capacity: capacity,
             prepared: Vec::new(),
@@ -357,7 +358,7 @@ impl Sprites {
         }
         self.materials = next;
         self.batches.clear();
-        self.terrain_batches = 0;
+        self.ground_batches = 0;
         Ok(())
     }
 
@@ -385,7 +386,7 @@ impl Sprites {
             device.limits().max_buffer_size,
         )?;
         self.batches.clear();
-        self.terrain_batches = 0;
+        self.ground_batches = 0;
         self.world_instances.clear();
         self.world_instances.reserve(instance_count);
         self.prepared.clear();
@@ -429,7 +430,7 @@ impl Sprites {
                 }
             };
             let transparent = item.transparent();
-            let writes = !transparent && item.frame.writes_depth();
+            let writes = item.depth_writer();
             let sort_key = if writes {
                 item.frame.sort_adjust()
             } else {
@@ -440,18 +441,13 @@ impl Sprites {
                 material: key,
                 transparent,
                 writes_depth: writes,
-                // Terrain decals precede depth writers, then painters. Compute
-                // this prefix once per sprite, not once per sort comparison.
-                layer: u16::from_be_bytes([
-                    if item.frame.terrain_darken() {
-                        0
-                    } else if writes {
-                        1
-                    } else {
-                        2
-                    },
-                    item.band as u8,
-                ]),
+                // Order bands before material passes. Ground effects are
+                // composited between ground and the first elevated batch.
+                layer: if item.frame.terrain_darken() {
+                    0
+                } else {
+                    u16::from_be_bytes([item.band as u8, if writes { 1 } else { 2 }])
+                },
                 order: sort_key,
                 facing_order: item.frame.facing_order,
             });
@@ -494,7 +490,7 @@ impl Sprites {
                 depth_opacity: [
                     mode.at(item.position)
                         + item.depth_offset
-                        + item.band as u8 as f32 * depth_stride,
+                        + f32::from(item.band.interval()) * depth_stride,
                     item.opacity,
                 ],
                 tint: if item.frame.unlit { [1.; 3] } else { item.tint },
@@ -527,7 +523,8 @@ impl Sprites {
                 },
             });
             if let Some(last) = self.batches.last_mut().filter(|last| {
-                last.material == key
+                last.upper == (item.band > crate::sprite::DisplayBand::Ground)
+                    && last.material == key
                     && last.transparent == transparent
                     && last.writes_depth == writes_depth
                     && last.range.end == start
@@ -535,6 +532,7 @@ impl Sprites {
                 last.range.end = self.world_instances.len() as u32;
             } else {
                 self.batches.push(Batch {
+                    upper: item.band > crate::sprite::DisplayBand::Ground,
                     material: key,
                     range: start..self.world_instances.len() as u32,
                     transparent,
@@ -542,11 +540,7 @@ impl Sprites {
                 });
             }
         }
-        self.terrain_batches = self.batches.partition_point(|batch| {
-            self.materials.entries[&batch.material]
-                .frame
-                .terrain_darken()
-        });
+        self.ground_batches = self.batches.partition_point(|batch| !batch.upper);
         let data = bytemuck::cast_slice(&self.world_instances);
         if data.len() as u64 > self.capacity {
             self.capacity = super::buffer_limit::capacity(
@@ -664,31 +658,25 @@ impl Sprites {
         Material { frame, bind_group }
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, camera: &wgpu::BindGroup) {
-        self.draw_phase(pass, camera, false);
+    pub(super) fn draw_ground(&self, pass: &mut wgpu::RenderPass<'_>, camera: &wgpu::BindGroup) {
+        self.draw_phase(pass, camera, &self.batches[..self.ground_batches]);
     }
 
-    pub(super) fn draw_terrain_shadows(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        camera: &wgpu::BindGroup,
-    ) {
-        self.draw_phase(pass, camera, true);
+    pub(super) fn draw_upper(&self, pass: &mut wgpu::RenderPass<'_>, camera: &wgpu::BindGroup) {
+        self.draw_phase(pass, camera, &self.batches[self.ground_batches..]);
     }
 
     fn draw_phase(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         camera: &wgpu::BindGroup,
-        terrain_darken: bool,
+        batches: &[Batch],
     ) {
+        if batches.is_empty() {
+            return;
+        }
         pass.set_bind_group(0, camera, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        let batches = if terrain_darken {
-            &self.batches[..self.terrain_batches]
-        } else {
-            &self.batches[self.terrain_batches..]
-        };
         for batch in batches {
             let material = &self.materials.entries[&batch.material];
             let _keep_frame_alive = &material.frame;

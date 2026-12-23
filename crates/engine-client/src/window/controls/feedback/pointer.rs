@@ -92,7 +92,7 @@ impl crate::window::App {
             return State::Default;
         };
         let kind = self.context_cursor(camera, picked);
-        let target = self.canvas_cast.current(&self.session.host);
+        let target = self.canvas_cast.prompt(&self.session.host);
         let cast = target
             .map(|t| t.ability)
             .or_else(|| self.approach_input(picked?).map(|(_, ability)| ability))

@@ -27,7 +27,7 @@ pub(crate) struct FrameContext<'a> {
     pub cursor: [f32; 2],
     pub volumes: [u8; 3],
     pub side: u32,
-    pub target: Option<crate::window::sidebar::WaitingTarget>,
+    pub target: Option<crate::window::TargetPrompt>,
     pub tactical: Option<crate::sidebar::TacticalAbility>,
 }
 
@@ -304,7 +304,7 @@ pub(crate) fn draw_for_frame(
             }
         }
     }
-    let pressed = state.capture.map(|capture| capture.node);
+    let pressed = state.capture.as_ref().map(|capture| capture.node);
     let mut draws = canvas_draws(
         DrawContext {
             motion: &mut state.motion,
@@ -316,6 +316,7 @@ pub(crate) fn draw_for_frame(
             minimap: ctx.minimap,
             visuals: ctx.visuals,
             disabled: &state.disabled,
+            counts: &state.counts,
             timers: &state.timers,
             active: &active,
             hover,
@@ -351,6 +352,14 @@ pub(crate) fn draw_for_frame(
         && let Some(node) = hover.and_then(|id| state.config.node(id))
     {
         let text = match &node.widget {
+            Widget::Button(b) if state.counts.contains_key(&node.id) => {
+                let summary = state.counts[&node.id];
+                let mut title = format!("{}  Ready {}", b.label, summary.ready);
+                if let Some(n) = summary.estimated {
+                    title.push_str(&format!("  Up to {n}"));
+                }
+                Some(title)
+            }
             Widget::Button(b) if !b.label.is_empty() => Some(b.label.clone()),
             Widget::CounterBar(bar) => match &bar.value {
                 crate::ui_canvas::BarValue::SupplyDemand { supply, demand } => {

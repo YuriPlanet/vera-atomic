@@ -69,7 +69,14 @@ pub(super) fn cast_effect_problem(
     ability: AbilityId,
     validation: &mut effects::EventValidation,
 ) -> Option<(AbilityEffectSite, RuntimeUnsupportedEffect)> {
-    cast_effect_problem_for(rules, event_rules, template, ability, validation, false)
+    cast_effect_problem_for(
+        rules,
+        event_rules,
+        Some(template),
+        ability,
+        validation,
+        false,
+    )
 }
 
 pub(super) fn weapon_cast_effect_problem(
@@ -79,13 +86,20 @@ pub(super) fn weapon_cast_effect_problem(
     ability: AbilityId,
     validation: &mut effects::EventValidation,
 ) -> Option<(AbilityEffectSite, RuntimeUnsupportedEffect)> {
-    cast_effect_problem_for(rules, event_rules, template, ability, validation, true)
+    cast_effect_problem_for(
+        rules,
+        event_rules,
+        Some(template),
+        ability,
+        validation,
+        true,
+    )
 }
 
-fn cast_effect_problem_for(
+pub(super) fn cast_effect_problem_for(
     rules: &Rules,
     event_rules: &EventRules,
-    template: TemplateId,
+    template: Option<TemplateId>,
     ability: AbilityId,
     validation: &mut effects::EventValidation,
     weapon: bool,
@@ -97,13 +111,30 @@ fn cast_effect_problem_for(
                     validation: &mut effects::EventValidation| {
         let lists = [stage, (AbilityEffectSite::Effects, ending)];
         let mut relocates = false;
+        let mut previous = false;
         for (site, list) in lists {
             for &effect in list {
-                if let Effect::Relocate(actor, destination) = effect {
+                if let Effect::SearchArea(ActorSelector::PreviousCell, _, _) = effect {
+                    previous = true;
+                    if !matches!(site, AbilityEffectSite::CastStep(id) if matches!(rules.cast_steps[id.0 as usize].capture,engine_schema::CapturePlan::Previous(_)))
+                    {
+                        return Some((
+                            site,
+                            RuntimeUnsupportedEffect::Operation {
+                                operation: effect,
+                                named: None,
+                            },
+                        ));
+                    }
+                }
+                if let Effect::Relocate(actor, destination, mode) = effect {
+                    let missing_group = matches!(mode, engine_schema::RelocationMode::Available)
+                        && !matches!(site,AbilityEffectSite::CastStep(id) if rules.cast_steps[id.0 as usize].capture.area().is_some());
                     if actor != ActorSelector::TargetGroup
                         || destination != DestinationSelector::TargetCell
                         || input != Some(CastInput::Cell)
                         || relocates
+                        || missing_group
                     {
                         return Some((
                             site,
@@ -119,12 +150,13 @@ fn cast_effect_problem_for(
         }
         let context = EffectContext {
             has_map: true,
-            entity_subject: true,
+            entity_subject: template.is_some(),
+            target_point: template.is_some() || input.is_some(),
             damage_values: false,
-            self_damage_source: true,
-            launch: input == Some(CastInput::Entity) || weapon,
+            self_damage_source: template.is_some(),
+            launch: template.is_some() && (input.is_some() || weapon),
             target_entity: input == Some(CastInput::Entity)
-                || (input.is_none() && (weapon || def.cast_steps.is_empty())),
+                || (input.is_none() && (weapon || template.is_some() && def.cast_steps.is_empty())),
             bound_target: false,
             in_area: false,
             owner_change: false,
@@ -159,6 +191,9 @@ fn cast_effect_problem_for(
                         | Effect::PlaceBlueprint(_)
                         | Effect::TransformEntity(..)
                         | Effect::TransferToTaggedHouse(..)
+                        | Effect::BindOwner(..)
+                        | Effect::ClaimOwner(..)
+                        | Effect::ReleaseOwners(_)
                         | Effect::TransferOwner(..)
                         | Effect::RestoreOwner(_)
                         | Effect::ApplyImpulse { .. }
@@ -167,12 +202,18 @@ fn cast_effect_problem_for(
         };
         let mut ordinary = Vec::new();
         for (site, list) in lists {
-            let list = if relocates {
+            let list = if relocates || previous {
                 ordinary.clear();
                 ordinary.extend(
                     list.iter()
                         .copied()
-                        .filter(|e| !matches!(e, Effect::Relocate(..))),
+                        .filter(|e| !matches!(e, Effect::Relocate(..)))
+                        .map(|e| match e {
+                            Effect::SearchArea(ActorSelector::PreviousCell, area, child) => {
+                                Effect::SearchArea(ActorSelector::TargetCell, area, child)
+                            }
+                            other => other,
+                        }),
                 );
                 ordinary.as_slice()
             } else {
@@ -212,7 +253,7 @@ fn cast_effect_problem_for(
 }
 
 impl Sim {
-    pub(super) fn weapon_cast_operation(
+    pub(super) fn cast_operation(
         &self,
         event: Event,
         origin: EffectOrigin,
@@ -220,7 +261,22 @@ impl Sim {
         let EffectOrigin::Cast(id, stage, _) = origin else {
             return None;
         };
-        self.find_executing_weapon_cast(event.source?, id, stage)
+        let actor = match event.subject {
+            SlotTarget::House(h) => CastActor::House(h),
+            _ => CastActor::Entity(event.source?),
+        };
+        self.find_executing_cast(actor, id, stage)
+    }
+    pub(super) fn weapon_cast_operation(
+        &self,
+        event: Event,
+        origin: EffectOrigin,
+    ) -> Option<crate::operation_store::OperationHandle> {
+        self.cast_operation(event, origin).filter(|&op| {
+            self.rules.abilities[self.operation_store.record(op).ability.0 as usize]
+                .search_area
+                .is_some()
+        })
     }
 
     fn reject_cast_no_effect<const TRACE: bool>(&mut self, cast: CastId, stage: u16) {
@@ -243,8 +299,8 @@ impl Sim {
     ) -> CastStepResult {
         let event = Event {
             bucket: None,
-            subject: SlotTarget::Entity(request.caster),
-            source: Some(request.caster),
+            subject: request.caster.target(),
+            source: request.caster.entity(),
             caster_house: Some(request.house),
             target: request.target,
             target_cell: request.target_cell,

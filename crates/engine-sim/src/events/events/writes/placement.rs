@@ -104,6 +104,7 @@ impl Sim {
                 )?;
                 if let Some(cells) = self
                     .transform_pose(entity, template, offset, inherit)
+                    .filter(|pose| pose.surface_id == 0)
                     .and_then(|pose| self.template_cells(template, pose.position.cell_floor()))
                 {
                     claims.extend(cells);
@@ -131,10 +132,7 @@ impl Sim {
         };
         let mut births: Vec<TemplateId> = Vec::new();
         let mut diagnostics = Vec::new();
-        let launches = writes
-            .iter()
-            .filter(|w| matches!(w.op, Write::Launch(..)))
-            .count();
+        let launches = writes.iter().map(|w| w.op.births()).sum::<usize>();
         budget.spend_topology(writes.len(), origin)?;
         let (retired_storage, retired_registry) = self.transform_retired_slots(writes);
         let available = available_births(

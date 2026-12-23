@@ -16,7 +16,7 @@ pub(in crate::window) struct SceneLighting {
     map_profile: Lighting,
     sources: Option<Vec<(SourceKey, PointLight)>>,
     grid: LightGrid,
-    frame: Option<u64>,
+    frame: Option<(u64, Option<u32>)>,
     field_cells: std::sync::Arc<[engine_render_proto::FieldCell]>,
     styles: Vec<Option<crate::visuals::Illumination>>,
     objects: HashMap<Handle, (crate::visuals::Illumination, Layer)>,
@@ -37,6 +37,19 @@ enum SourceKey {
 mod tests;
 
 impl SceneLighting {
+    /// Rebuild cached samples only on a profile transition. Keep the original
+    /// map lighting intact for the last override to expire.
+    pub fn set_scene(&mut self, profile: Option<Lighting>) -> bool {
+        let next = profile.unwrap_or(self.map_profile);
+        if next == self.profile {
+            return false;
+        }
+        self.profile = next;
+        self.samples.clear();
+        self.sample_order.clear();
+        true
+    }
+
     pub fn invalidate(&mut self) {
         self.frame = None;
     }
@@ -49,15 +62,7 @@ impl SceneLighting {
         geometry: &mut crate::geometry::StaticGeometry,
         terrain: &engine_render_proto::TerrainPacket,
     ) -> Vec<std::ops::Range<usize>> {
-        let profile = config
-            .and_then(VisualConfig::explicit_lighting)
-            .unwrap_or(self.map_profile);
-        let changed = self.profile != profile;
-        self.profile = profile;
-        if changed {
-            self.samples.clear();
-            self.sample_order.clear();
-        }
+        let changed = self.set_scene(config.and_then(VisualConfig::explicit_lighting));
         self.invalidate();
         let sources_changed = self.update(frame, config);
         if changed {
@@ -120,30 +125,32 @@ impl SceneLighting {
         } else {
             &[]
         };
-        // Two observers may receive different field visibility at the same tick.
-        if self.frame == Some(frame.frame)
+        // Two observers can see different emitters even when both field sets are empty.
+        let view = (
+            frame.frame,
+            frame
+                .observer
+                .or_else(|| frame.fog.as_ref().map(|f| f.observer)),
+        );
+        if self.frame == Some(view)
             && self.styles == styles
             && (std::sync::Arc::ptr_eq(&self.field_cells, &frame.fields)
                 || self.field_cells == frame.fields)
         {
             return false;
         }
-        self.frame = Some(frame.frame);
+        self.frame = Some(view);
         self.field_cells.clone_from(&frame.fields);
         if self.styles != styles {
             self.styles.clear();
             self.styles.extend_from_slice(styles);
         }
         self.objects.clear();
-        if styles
-            .iter()
-            .flatten()
-            .any(|style| style.extra_light != 0 || style.airborne_steps)
-        {
+        if styles.iter().flatten().any(|style| style.modifies_sample()) {
             for entity in &frame.entities {
                 if let Some(style) =
                     config.and_then(|config| config.illumination(entity.template_id))
-                    && (style.extra_light != 0 || style.airborne_steps)
+                    && style.modifies_sample()
                 {
                     self.objects.insert(entity.handle, (style, entity.layer));
                 }
@@ -348,6 +355,9 @@ impl SceneLighting {
             sample = self
                 .profile
                 .object_sample(sample, style.extra_light, height);
+            if style.intensity_only {
+                sample.tint = [1.; 3];
+            }
         }
         sprite.lighting = [
             sample.tint[0],

@@ -47,13 +47,15 @@ fn direct_and_queued_modes_pay_the_counter_scope_account() {
                 } else {
                     ScopeTarget::Entity(actor)
                 };
-                let (_, receipt) = sim
-                    .step_with_ability_receipt(&[Command::RequestAbility {
+                let receipt = sim
+                    .step_with_ability_receipts(&[Command::RequestAbility {
                         house: HouseId(0),
-                        caster: actor,
+                        caster: actor.into(),
                         ability,
                     }])
-                    .unwrap();
+                    .unwrap()
+                    .1
+                    .single(0);
                 assert!(receipt.is_some(), "{scope} {mode} queued={queued}");
                 for _ in 0..12 {
                     if queued && sim.entities().any(|id| sim.template(id) == Some(unit_type))

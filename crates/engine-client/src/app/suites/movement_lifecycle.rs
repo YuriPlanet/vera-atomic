@@ -46,6 +46,7 @@ Initial=0
 [Ability:Build]
 TriggerMode=Active
 QueueManager=Single
+ChargeModifier=BuildSpeed
 ChargeTime=3
 CostMode=Prepay
 Cost=Funds(50)
@@ -62,6 +63,7 @@ ExitOffsets=Offset(1,0)
 TriggerMode=Auto
 StartCondition=Cond_OwnerHasEntityWithTag(Radar)
 QueueManager=Single
+ChargeModifier=BuildSpeed
 ChargeTime=2
 CostMode=Prepay
 Cost=Progress(1)
@@ -225,7 +227,7 @@ pub fn record_with_workers(workers: Option<usize>) -> io::Result<(Replay, Observ
             }],
             10 | 55 | 90 => vec![Command::RequestAbility {
                 house: HouseId(0),
-                caster: factory,
+                caster: factory.into(),
                 ability: build,
             }],
             18 => vec![Command::Despawn {

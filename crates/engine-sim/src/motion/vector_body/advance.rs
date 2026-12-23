@@ -109,7 +109,12 @@ impl Sim {
             let mut body = stored;
             let control = match body.guidance {
                 VectorGuidance::Point(_) | VectorGuidance::TrackEntity(_) => {
-                    Some(self.prepare_point_guidance(entity, &mut body, old))
+                    let Some(control) = self.prepare_point_guidance(entity, &mut body, old, budget)
+                    else {
+                        *exhausted = true;
+                        continue;
+                    };
+                    Some(control)
                 }
                 VectorGuidance::Inertial | VectorGuidance::Waypoints(_) => {
                     self.prepare_ground_vector(entity, &mut body, old, (budget, exhausted))
@@ -267,6 +272,9 @@ impl Sim {
                 self.finish_vector_impact(update);
             } else {
                 self.finish_ground_vector(update);
+                if update.body.service.is_some() {
+                    self.finish_service_contact(update.entity);
+                }
             }
         }
         scratch.updates.clear();

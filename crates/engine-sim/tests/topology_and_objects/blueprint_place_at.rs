@@ -175,7 +175,7 @@ fn occupied_target_retries_same_cast_and_commits_placement_and_payment_together(
     );
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: blueprint,
+        caster: blueprint.into(),
         ability: place,
     }])
     .unwrap();
@@ -183,8 +183,10 @@ fn occupied_target_retries_same_cast_and_commits_placement_and_payment_together(
     sim.step(&[
         spawn(block, 5, 3),
         Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: blueprint,
+            caster: blueprint.into(),
             cast,
             target: AbilityTarget::Cell(target),
         },
@@ -216,8 +218,10 @@ fn occupied_target_retries_same_cast_and_commits_placement_and_payment_together(
     sim.step(&[
         Command::Despawn { entity: blocker },
         Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: waiting.attempt,
             house: HouseId(0),
-            caster: blueprint,
+            caster: blueprint.into(),
             cast,
             target: AbilityTarget::Cell(target),
         },
@@ -268,7 +272,7 @@ fn stale_caster_cannot_place_a_reused_slot() {
     let old = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: old,
+        caster: old.into(),
         ability: place,
     }])
     .unwrap();
@@ -279,8 +283,10 @@ fn stale_caster_cannot_place_a_reused_slot() {
     assert_ne!(replacement, old);
     assert_eq!(replacement.to_wire() as u32, old.to_wire() as u32);
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: old,
+        caster: engine_sim::AbilityCaster::Entity(old),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 4, y: 3 }),
     }])
@@ -428,14 +434,16 @@ fn mixed_surface_footprint_commits_only_after_full_validation() {
     );
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: blueprint,
+        caster: blueprint.into(),
         ability: place,
     }])
     .unwrap();
     let cast = sim.cast_sessions(blueprint)[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: blueprint,
+        caster: blueprint.into(),
         cast,
         target: AbilityTarget::Cell(invalid),
     }])
@@ -454,8 +462,10 @@ fn mixed_surface_footprint_commits_only_after_full_validation() {
     sim.step(&[
         Command::Despawn { entity: blocker },
         Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: sim.cast_session(blueprint, cast).unwrap().attempt,
             house: HouseId(0),
-            caster: blueprint,
+            caster: blueprint.into(),
             cast,
             target: AbilityTarget::Cell(valid),
         },
@@ -548,7 +558,7 @@ fn mixed_surface_transform_checks_the_entire_destination() {
         let entity = sim.entities().next().unwrap();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: entity,
+            caster: entity.into(),
             ability,
         }])
         .unwrap();

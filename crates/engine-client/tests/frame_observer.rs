@@ -302,7 +302,7 @@ fn due_ability_backlog_reports_oldest_wait_and_processed_lateness() {
         .entities()
         .map(|caster| Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability,
         })
         .collect();

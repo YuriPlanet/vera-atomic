@@ -44,10 +44,13 @@ impl Sim {
 
     pub(super) fn observe_charge_transition(
         &mut self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
         operation: OperationHandle,
         phase: crate::ChargePhase,
     ) {
+        let Some(caster) = caster.into().entity() else {
+            return;
+        };
         if self.presentation.is_none() {
             return;
         }
@@ -73,9 +76,12 @@ impl Sim {
     /// All clocks sample the same authored channel, including resumed and queued casts.
     pub(crate) fn ability_charge_rate(
         &self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
         ability: engine_schema::AbilityId,
     ) -> i64 {
+        let Some(caster) = caster.into().entity() else {
+            return crate::work_clock::WORK_PER_FRAME as i64;
+        };
         self.combined_modifier(
             caster,
             self.rules.abilities[ability.0 as usize].charge_modifier,
@@ -90,7 +96,7 @@ impl Sim {
     fn cast_charge_key(
         store: &OperationStore,
         operation: OperationHandle,
-    ) -> (u64, SlotHandle, CastId) {
+    ) -> (u64, CastActor, CastId) {
         let session = store.casts.get(operation).expect("scheduled cast");
         (
             store
@@ -121,11 +127,11 @@ impl Sim {
         let clock = record.clock.expect("direct operation clock");
         let due = if !record.charge_complete
             && !record.held
-            && self.is_spatial(session.caster)
-            && !record.waiting_for_funds
+            && self.ability_caster_active(session.caster, record.ability)
+            && record.waiting_on.is_none()
             && (clock.duration() == 0 || clock.running())
         {
-            clock.deadline(record.next_charge_work())
+            clock.deadline(record.next_charge_work(&self.rules))
         } else {
             None
         };
@@ -169,8 +175,8 @@ impl Sim {
                 }
                 if record.charge_complete
                     && !record.held
-                    && !record.waiting_for_funds
-                    && self.is_spatial(caster)
+                    && record.waiting_on.is_none()
+                    && self.ability_caster_active(caster, record.ability)
                 {
                     self.resume_cast(operation);
                     continue;
@@ -187,9 +193,9 @@ impl Sim {
         let caster = session.caster;
         let record = self.operation_store.record(operation);
         if record.queue_owns_clock()
-            || !self.is_spatial(caster)
+            || !self.ability_caster_active(caster, record.ability)
             || record.charge_complete
-            || record.waiting_for_funds
+            || record.waiting_on.is_some()
             || record.held
         {
             return;
@@ -230,7 +236,8 @@ impl Sim {
         let Some(session) = self.operation_store.casts.get(operation) else {
             return;
         };
-        if self.cast_is_held(session) || self.operation_store.record(operation).waiting_for_funds {
+        if self.cast_is_held(session) || self.operation_store.record(operation).waiting_on.is_some()
+        {
             return;
         }
         if self.targeted_ability_disabled(
@@ -276,11 +283,14 @@ impl Sim {
             let Some(record) = self.operation_store.get(operation) else {
                 continue;
             };
-            if !record.waiting_for_funds || record.queue_owns_clock() {
+            if record.waiting_on.is_none() || record.queue_owns_clock() {
                 continue;
             }
-            self.operation_store.record_mut(operation).waiting_for_funds = false;
-            if self.is_spatial(caster) && !self.operation_store.record(operation).held {
+            let ability = record.ability;
+            self.operation_store.record_mut(operation).waiting_on = None;
+            if self.ability_caster_active(caster, ability)
+                && !self.operation_store.record(operation).held
+            {
                 if self.targeted_ability_disabled(
                     caster,
                     self.operation_store.record(operation).ability,
@@ -336,7 +346,8 @@ impl Sim {
                 }
                 continue;
             }
-            if !self.is_spatial(caster)
+            let ability = self.operation_store.record(operation).ability;
+            if !self.ability_caster_active(caster, ability)
                 || self.operation_store.record(operation).charge_due.is_none()
             {
                 continue;
@@ -406,7 +417,7 @@ impl Sim {
             if TRACE {
                 let ability = self.operation_store.record(operation).ability;
                 self.trace_entity(
-                    self.registry.id(caster),
+                    caster.entity().and_then(|e| self.registry.id(e)),
                     RuleTraceEvent::AbilityDiagnostic {
                         ability: Some(ability),
                         kind: AbilityDiagnosticKind::InsufficientFunds,

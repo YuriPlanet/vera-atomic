@@ -4,12 +4,28 @@
 use super::*;
 
 impl Sim {
+    fn observed_caster(
+        &self,
+        observer: HouseId,
+        subject: AbilityCaster,
+    ) -> Result<CastActor, crate::UiObservationError> {
+        match subject {
+            AbilityCaster::Entity(id) => self.ui_owned(observer, id).map(CastActor::Entity),
+            AbilityCaster::House(h) => {
+                self.ui_house(observer)?;
+                if h != observer {
+                    return Err(crate::UiObservationError::NotOwner);
+                }
+                Ok(CastActor::House(h))
+            }
+        }
+    }
     /// Check an active command, including queue limits and start conditions,
     /// without spending simulation budget or emitting diagnostics.
     pub fn observe_ability_admission(
         &self,
         observer: HouseId,
-        entity: EntityId,
+        entity: impl Into<AbilityCaster>,
         ability: AbilityId,
         remaining: &mut usize,
     ) -> Result<bool, crate::UiObservationError> {
@@ -19,11 +35,14 @@ impl Sim {
             .abilities
             .get(ability.0 as usize)
             .ok_or(UiObservationError::InvalidReference)?;
-        if def.queue_manager.is_some() {
+        let entity = entity.into();
+        if let Some(entity) = entity.entity()
+            && def.queue_manager.is_some()
+        {
             return self.observe_production_admission(observer, entity, ability, remaining);
         }
-        let caster = self.ui_owned(observer, entity)?;
-        match self.manual_ability_check(observer, caster, ability, remaining) {
+        let caster = self.observed_caster(observer, entity)?;
+        match self.direct_ability_check(observer, caster, ability, remaining) {
             Ok(_) => Ok(true),
             Err(AbilityDiagnosticKind::AdmissionWorkLimit) => {
                 Err(UiObservationError::BudgetExceeded)
@@ -36,18 +55,12 @@ impl Sim {
     pub fn observe_ability(
         &self,
         observer: HouseId,
-        entity: EntityId,
+        entity: impl Into<AbilityCaster>,
         ability: AbilityId,
     ) -> Result<crate::ui_view::UiAbility, crate::ui_view::UiObservationError> {
         use crate::ui_view::UiObservationError;
-        let caster = self.ui_owned(observer, entity)?;
-        let template = self
-            .template_slot(caster)
-            .ok_or(UiObservationError::InvalidEntity)?;
-        if !self.rules.templates()[template.0 as usize]
-            .abilities
-            .contains(&ability)
-        {
+        let caster = self.observed_caster(observer, entity.into())?;
+        if !self.has_cast_authority(caster, ability) {
             return Err(UiObservationError::InvalidReference);
         }
         Ok(self.observe_mounted_ability(caster, ability))
@@ -55,15 +68,16 @@ impl Sim {
 
     pub(crate) fn observe_mounted_ability(
         &self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
         ability: AbilityId,
     ) -> crate::ui_view::UiAbility {
         use crate::ui_view::{UiAbility, UiAbilityPhase, UiProgress};
+        let caster = caster.into();
         let cooldown_until = self.ability_cooldown_due(caster, ability);
         let def = &self.rules.abilities[ability.0 as usize];
-        let upfront = crate::operation_store::OperationRecord::upfront_cost(def.payment);
+        let upfront = crate::operation_store::OperationRecord::upfront_cost(def.payment.first());
         let upfront_affordable = upfront.is_none_or(|cost| {
-            self.operation_payment_allowed(self.resolve_ability_payer(caster, ability), cost)
+            self.can_fund_ability(ability, self.resolve_ability_payer(caster, ability), cost)
         });
         let direct = self
             .operation_store
@@ -74,7 +88,7 @@ impl Sim {
                 let record = self.operation_store.record(s.operation);
                 record.ability == ability
                     && record.queue.is_none()
-                    && !record.trigger.is_automatic()
+                    && record.trigger.occupies_direct_slot()
             });
         let active = direct.or_else(|| {
             self.operation_store
@@ -84,7 +98,7 @@ impl Sim {
                 .filter(|s| {
                     let record = self.operation_store.record(s.operation);
                     record.ability == ability
-                        && (def.search_area.is_some() || !record.trigger.is_automatic())
+                        && (def.search_area.is_some() || record.trigger.occupies_direct_slot())
                 })
                 .min_by_key(|s| s.id)
         });
@@ -125,37 +139,53 @@ impl Sim {
                 )
             }),
             stage: active.map(|s| s.stage),
+            attempt: active.map(|s| s.attempt),
             selected: active.and_then(|s| s.selection.map(|v| v.public)),
             cooldown_until,
-            waiting_for_funds: active
-                .is_some_and(|s| self.operation_store.record(s.operation).waiting_for_funds),
-            suspended: active.is_some_and(|s| self.cast_is_held(s) || !self.is_spatial(caster)),
+            waiting_for_funds: active.is_some_and(|s| {
+                self.operation_store
+                    .record(s.operation)
+                    .waiting_on
+                    .is_some()
+            }),
+            suspended: active.is_some_and(|s| {
+                self.cast_is_held(s) || !self.ability_caster_active(caster, ability)
+            }),
             zero_speed: active.is_some_and(|s| {
                 let record = self.operation_store.record(s.operation);
                 !record.charge_complete
                     && record.clock.is_some_and(|clock| !clock.running())
-                    && !record.waiting_for_funds
+                    && record.waiting_on.is_none()
                     && !record.held
-                    && self.is_spatial(caster)
+                    && self.ability_caster_active(caster, ability)
             }),
             busy: direct.is_some()
                 || def.queue_manager.is_none()
                     && def.produce_entity.is_some()
-                    && self
-                        .owner_slot(caster)
+                    && caster
+                        .owner(self)
                         .is_some_and(|house| self.product_order_capacity(house, ability) == 0)
-                || def.search_area.is_some() && self.ability_in_flight(caster, ability),
+                || def.search_area.is_some()
+                    && caster
+                        .entity()
+                        .is_some_and(|e| self.ability_in_flight(e, ability)),
         }
     }
 
-    pub fn cast_session(&self, caster: EntityId, cast: CastId) -> Option<CastSnapshot> {
-        let handle = self.registry.get(caster)?;
+    pub fn cast_session(
+        &self,
+        caster: impl Into<AbilityCaster>,
+        cast: CastId,
+    ) -> Option<CastSnapshot> {
+        let caster = caster.into();
+        let handle = self.resolve_caster(caster)?;
         let operation = self.operation_store.casts.find(handle, cast)?;
         self.cast_snapshot(caster, operation)
     }
 
-    pub fn cast_sessions(&self, caster: EntityId) -> Vec<CastSnapshot> {
-        let Some(handle) = self.registry.get(caster) else {
+    pub fn cast_sessions(&self, caster: impl Into<AbilityCaster>) -> Vec<CastSnapshot> {
+        let caster = caster.into();
+        let Some(handle) = self.resolve_caster(caster) else {
             return Vec::new();
         };
         self.operation_store
@@ -166,7 +196,11 @@ impl Sim {
             .collect()
     }
 
-    fn cast_snapshot(&self, caster: EntityId, operation: OperationHandle) -> Option<CastSnapshot> {
+    fn cast_snapshot(
+        &self,
+        caster: AbilityCaster,
+        operation: OperationHandle,
+    ) -> Option<CastSnapshot> {
         let s = self.operation_store.casts.get(operation)?;
         let record = self.operation_store.record(s.operation);
         let clock = record.clock.expect("started operation clock");
@@ -181,6 +215,7 @@ impl Sim {
             house: record.initiator_house,
             ability: record.ability,
             stage: s.stage,
+            attempt: s.attempt,
             phase: if !record.charge_complete {
                 CastPhase::Charging
             } else if s.selection.is_some() || record.trigger.is_automatic() {
@@ -191,7 +226,12 @@ impl Sim {
             charged_frames: (clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME)
                 as u64,
             charge_frames: clock.duration(),
-            paid: record.paid,
+            paid: record.payment.map_or(0, |basis| {
+                basis.amount(
+                    self.rules.abilities[record.ability.0 as usize].costs()[0].amount,
+                    record.paid,
+                )
+            }),
             captured,
             selected: s.selection.map(|s| s.public),
         })

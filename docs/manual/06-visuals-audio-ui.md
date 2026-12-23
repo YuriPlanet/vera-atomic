@@ -22,7 +22,7 @@ yr_core_fragments=yr-core/fragments.ini
 
 - `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer`、`Sequence`、`HealthBar`、`Pips`、`Cursor`、`Emitter`、`BeamVisual`、`Animation` 或 `VisualEffects`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
 - 视觉预设不使用参数括号。导出 `.vrules` 时，请另外分发 [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 及其入口文件。
-- 单战区场景的源文件总预算为 128 MiB，SHP 与 VPL 共用 160 MiB 解码预算。加载额外战区变体时两项总预算分别为 160 MiB、224 MiB，不随分区数累加。跨战区同内容的 SHP 逐字节核对后共享解码结果，调色板和绘制参数分别解析。单个文件、帧数和图像尺寸仍有各自的限制。
+- 单一外观和混合外观场景均使用一份 **256 MiB** 的 SHP 索引像素与 VPL 表字节解码预算，不随分区数累加。源文件总预算分别为 128 MiB 和 160 MiB。相同的 SHP 逐字节核对后共享整张图集。不同文件里内容完全相同的帧也可共享索引数据，偏移、雷达色、调色板和绘制参数各自保留。单个文件、帧数和图像尺寸仍有各自的限制。
 
 | 需要的外观 | 预设 | 需要自行指定的内容 |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | `Anchor`、`Remap`、`Alpha` | `Anchor=x,y` 指定图像锚点。`Remap` 可选 `House` 或 `None`。`Alpha` 接受 0 至 1 或 0% 至 100%。 |
 | `DepthMode`、`Shadow` | `Vertical`、`Flat`、`Ground` 或 `Building`。建筑附着层另可用 `Mounted`。`Shadow=yes` 读取 SHP 后半段阴影。 |
 | `DepthBias` | 局部测试深度，单位为像素，正值靠近镜头。建筑 `ReplaceBody` 默认继承主体，可单独填写绝对值，例如工厂开门期间。 |
-| `DepthWrite`、`YSortAdjust` | 仅写深度主体的普通附着层可选 `DepthWrite=no`，保留遮挡测试但不写入深度。此时可用 `YSortAdjust` 单独调整绘制及拾取顺序，单位为投影行，范围 −8192 至 8192，默认 0，较大者后画。它不移动图像，也不改变遮挡测试。 |
+| `DepthWrite`、`YSortAdjust` | 默认写深度的静态主图及其普通附着层可选 `DepthWrite=no`，保留遮挡测试但不写入深度。此时可用 `YSortAdjust` 单独调整绘制及拾取顺序，单位为投影行，范围 −8192 至 8192，默认 0，较大者后画。它不移动图像，也不改变遮挡测试。 |
 | `DepthMode=Mounted` | 要求 `Building` 主体及 `DepthWrite=no`。从附着图像底行向上每三行增加一个深度单位。SHP 和 VXL 附着件以主体深度图为下限，拾取和 GPU 共用同一表面。建筑主体及贴面层的配对 SHP 阴影先画在地面上。参见 [YR-Core 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 的 `YRBuildingLayer` 和 `YRBuildingTurret`。 |
 | `FrontArc=28,12` | 仅供 `Mounted` VXL 使用。按 32 向划分，起点包含、终点不含，允许跨零，端点须不同。此例在 28–31 和 0–11 方向排在同排序值的普通部件前景，其余方向排在后景，不修改像素深度。 |
 | `ZShapePointMove` | `Building` 主体的 `BUILDNGZ.SHA` 采样偏移，按像素填写 X、Y，各轴范围 −8192 至 8192，默认 `0,0`。只影响遮挡和拾取，不移动图像。建筑深度图层沿用主体值，只有 `Role=ReplaceBody` 可单独覆写。受损主体默认继承，`YRBuildUp` 和 `YRDeployStructure` 用 `0,0` 复位，逆播沿用同一图层。 |
@@ -214,9 +214,9 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 | 地面 VXL 微动效 | `HullRockScale`、`HullRockDamping` 为 `0..=1`。两项缺省为 `0`。接受外部冲击的车体另配正数 `HullWeight`（0.001–10000），不填则不接收。`Facing=Turret` 的部件读取实体 `Aim` 轴的实际朝向。转速、对准容差、保持与回正由规则声明。 |
 | 可见冲击 | 主体的 `Impact.Trigger` 选取有坐标的事件，常用 `ProjectileArrived`。可单配摇摆或震屏。用 `Impact.Radians` 给出正角度（最多 2 弧度），`Impact.Cells` 为同表面方格半径 0–8，`Impact.Falloff` 为每格线性衰减比例，`Impact.CenterOffset` 为命中方向的偏移格数 0–1。除以车重后，低于 `Impact.Minimum` 的冲击忽略，超过 `Impact.Limit` 的截断。方向只取连续可见的位置，最后与起停和后坐合成。|
 | 震屏 | `Impact.ShakeX`、`Impact.ShakeY` 各为 0–32 像素的单值或范围，至少一轴非零。持续 `Impact.Ticks` 和周期 `Impact.Period` 各为 1–120 个展示帧，默认 6 和 2。`Impact.Decay` 是剩余时长比例的幂，0.125–8，默认 1。仅战术视口内的可见事件移动世界画面。[纯 INI 验收](../../crates/engine-client/src/window/visuals/impact_tests.rs)覆盖方向、重量、表面隔离、去重和双轴幅度。 |
-| 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FallbackFlash=no`（主视觉可关闭未绑定动画时的默认闪光，缺省开启，保留独立光束与粒子）、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunched`、`ProjectileArrived`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`——注意 `audio.ini` 的 `[Cue:*]` 对应写法为 `ProjectileLaunch` / `ProjectileArrival`；数量 1..16、寿命 1..600、速度 1..256） |
+| 开火与粒子提示 | `FireFLH.<Ability>=F,L,H`、`FallbackFlash=no`（主视觉可关闭未绑定动画时的默认闪光，缺省开启，保留独立光束与粒子）、`FireBeam.<Ability>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunched`、`ProjectileArrived`、`DamageApplied`、`EntityDestroyed`、`Emitted`、`UnitProduced`、`BlueprintPlaced`——注意 `audio.ini` 的 `[Cue:*]` 对应写法为 `ProjectileLaunch` / `ProjectileArrival`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[Meter:UiSlot名]` | 将 `[UiSlot:名]` 的世界空间血条/计量条颜色覆盖为 `Color=Blue \| Red \| Green \| Yellow \| White` |
-| `[ResourceVisual:资源]` | 瓦片矿石视觉：`Image` 或 `Images`、可选 `SlopeImages`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode=Flat \| Ground \| Vertical`、`DepthBias`（默认 `12`）、`Shadow=yes \| no` |
+| `[ResourceVisual:资源]` | 瓦片矿石视觉：`Image` 或 `Images`、可选 `SlopeImages`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode=Flat \| Ground \| Vertical \| Upright`、`DepthBias`（默认 `12`）、`Shadow=yes \| no` |
 | `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡战斗光 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`/`Intensity`（百分比，0–200，默认 25），与地形和实体共享光照网格；抛物碎片用 `Debris.Trigger`、`Debris.Count`，再选 `Debris.Set` 或 `Debris.Visual` 与 `Debris.Motion` |
 
 > [!NOTE]
@@ -278,7 +278,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 状态染色、亮度与闪烁
 
-- `[StateTint:模板:名称]` 可匹配 `When.Tag`、`When.Status` 和所属阵营的计数器比较。`When.OwnerCounter` 可搭配 `When.OwnerBelow` 检查小于，或搭配 `When.OwnerAtLeast` 检查大于等于。配置多项条件时需要同时满足。每模板最多 16 组状态。
+- `[StateTint:模板:名称]` 可匹配 `When.Tag`、`When.Status` 和所属阵营的计数器比较。`When.OwnerCounter` 可搭配 `When.OwnerBelow` 检查小于，或搭配 `When.OwnerAtLeast` 检查大于等于。配置多项条件时需要同时满足。每模板最多 16 组状态。匹配状态时可用 `Brightness.Start`、`Brightness.Loop` 和 `Brightness.End` 按状态的逻辑帧插值，见[铁幕配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini)。
 - `Color` 接受六位十六进制 RGB，`Brightness` 接受 `0..2`。同时生效的样式分别累乘 RGB 和亮度，再把亮度作用到地图和对象光照上。两项默认值分别为白色和 `1`。
 - 可成对设置 `Pulse.Period` 与 `Pulse.On`，用逻辑帧定义周期及每周期启用帧数。周期最多 600 帧，启用帧数至少为 1 并小于周期。按当前逻辑帧对周期取余决定开关，多个脉冲可以与持续状态同时生效。
 - **沙盒手测**。用 `Sample Shield` 为示例坦克显示持续蓝色高亮，用 `Sample Speed` 叠加短周期暖色脉冲。`Toggle Low Power` 会启停同一坦克的低电降亮与红色脉冲。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
@@ -302,6 +302,8 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 在 `[FieldVisual:场名]` 绑定公开的 CellField。Color 为六位 RGB，默认白色。Tint 和 Light 均为 0–100，默认 0，独立调节染色与亮度，按可见格当前强度与上限之比缩放。已探索但当前不可见的格不接收实时场信息。解除部署后显示仍跟随场强，归零时清除光源。该层不改变仿真。遭遇战包使用绿色、Tint 42、Light 10。Radiation 光束的 Amplitude 按世界高度 leptons 投影。
 
+`Eff_EmitAt` 成功生成非弹体对象时，表现层可用 `Emitted` 触发效果，音频用 `[Cue:Emitted:模板]`。事件只含生成物、模板和落点，当前观察方必须同时看见匹配的实体和地格。`Source=Global` 只取消距离衰减，不绕过观察权限。直接生成、生产出厂、过期句柄及弹体发射不会产生这个事件。实战绑定见[落雷](../../crates/engine-client/scenarios/skirmish-pack/audio/allied.ini)和[心灵控制器](../../crates/engine-client/scenarios/skirmish-pack/audio/yuri.ini)。
+
 音频 `[Cue:Transformed:目标模板]` 在变形成功后按新模板选音。实战的 DESO_Deployed 使用该入口播放部署声。
 
 ## 地图外观
@@ -318,24 +320,26 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 地图覆盖物
 
-[地图实体画面](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/ecology.ini)可用 `CenterAnchor=yes` 将 SHP 的 `Anchor` 设为相对画布中心的偏移，适合不同战区画布尺寸不同的树木。正 Y 使图像向上移动。主体和配对阴影使用相同基点。`Remap=Viewer` 按当前观察方选用队色，无观察方颜色时保留原色。`Remap=House` 按实体所有者选色。两者都保留色板 16–31，不能再用 `PaletteRamp` 覆写。预置墙与建造墙采用相同的 `Connectivity.Group`，按北、东、南、西分配 1、2、4、8 四个位，每个损伤段占 16 帧。
+[地图实体画面](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/ecology.ini)可用 `CenterAnchor=yes` 将 SHP 的 `Anchor` 设为相对画布中心的偏移，适合不同预设中画布尺寸不同的树木。正 Y 使图像向上移动。主体和配对阴影使用相同基点。`Remap=Viewer` 按当前观察方选用队色，无观察方颜色时保留原色。`Remap=House` 按实体所有者选色。两者都保留色板 16–31，不能再用 `PaletteRamp` 覆写。预置墙与建造墙采用相同的 `Connectivity.Group`，按北、东、南、西分配 1、2、4、8 四个位，每个损伤段占 16 帧。
 
-`[MapOverlayVisual:名称]` 将已有地图覆盖物的名称绑定到表现资产：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode`、`DepthBias` 沿用资源素材定义。`Shadow=yes` 同时提交对应影帧。`DepthOnly=yes` 仅按有效像素写深度和遮挡拾取，保留地形原色。洞顶可通过 `ImageDiscovery=Extension` 按战区寻找素材。静态覆盖物以地图数据字节选择零基帧，超出声明范围的帧不绘制。已由资源账本或实体负责的记录不重复绘制。无绑定或可选素材缺失时不绘制该覆盖物。表现不会修改占格或实体状态。[遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
+`[MapOverlayVisual:名称]` 将已有地图覆盖物的名称绑定到表现资产：`Image`、`Palette`、`Anchor`、`Start`、`Frames`、`DepthMode`、`DepthBias` 沿用资源素材定义。`Shadow=yes` 同时提交对应影帧。`DepthOnly=yes` 仅按有效像素写深度和遮挡拾取，保留地形原色。洞顶可通过 `ImageDiscovery=Extension` 按所在区域的素材预设寻找素材。静态覆盖物以地图数据字节选择零基帧，超出声明范围的帧不绘制。已由资源账本或实体负责的记录不重复绘制。无绑定或可选素材缺失时不绘制该覆盖物。表现不会修改占格或实体状态。[遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)
 
 ### 地图光照与对象阴影
 
 - Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。该节存在时完整覆盖地图光照；省略时使用既有零售地图导入的 `[Lighting]` 表现参数，地图也缺少该节时保持中性白光。地图参数夹限在 `-2..=2`；地图节存在但键缺失时，`Ambient` 与 RGB 默认 `1`，`Ground` 默认 `.05`，`Level` 默认 `.008`。局部光源和对象附加亮度仍可单独配置。这些参数不进入仿真或录像哈希。
-- `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
+- `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`IntensityOnly=yes` 让该实体保留图像色相，只接受亮度变化，适合按动画色盘绘制的闪电。缺省 `no` 仍接收环境和局部光源的 RGB 染色。这个开关不改变发光范围、所属色或迷雾权限。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 当前 HVA 动画帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
 ### 移动精灵与地形遮挡
 
-动态 VXL 自动使用设备支持的绘制路径，沿用现有姿态、部件、光照和阴影配置，无需新增键。相同模型、HVA 片段、姿态和投影条件可跨阵营色复用阴影。姿态或承影面变化时重新投影。精确拾取、坡面支撑及 GPU 无法处理的图像由 CPU 按需计算。详见[动态绘制验证](../reference/m8-acceptance.md#m8-vxl-gpu)。
+动态 VXL 自动使用设备支持的绘制路径，沿用现有姿态、部件、光照和阴影配置，无需新增键。相同模型、HVA 片段、姿态和投影条件可跨阵营色复用阴影。姿态或承影面变化时重新投影。精确拾取、坡面支撑及 GPU 无法处理的图像由 CPU 按需计算。详见[动态绘制验证](../milestones/m8-acceptance.md#m8-vxl-gpu)。
 
 - VXL 内部仍用体素深度光栅化。世界深度默认用 `DepthMode=Vertical` 的底部扫描线，每向上三行递减一个深度单位。同一移动实体的主件和附着件以主件真实底边为共同参考。SHP 的 `DepthMode=Vertical` 使用同一规则。`DepthBias` 在 VXL 和 SHP 上均可设置。
 - 地形、建筑和静态覆盖物写入硬件深度。具移动定义的精灵只测深度，按实体世界 Y 和同实体的层序绘制，附件继承主体的深度写入行为。CPU 拾取沿用相同顺序与深度。
 - 地面移动型主视觉可用 `SlopeDepthBias`、`CliffDepthBias`（`-256..=256`，默认 `1`）和 `CliffDepthHeight`（`1..=32767`，默认 `4`）微调坡面与崖脚的测试深度（`[Layer:*]` 未单独覆写时继承主视觉）。崖脚检测沿东南方向检查第一、第二格的高度差。
+- `[Visual:*]` 主体或 `[Animation:*]` 可用 `DisplayLayer` 指定固定层。由后向前为 `Underground`（可见地下过渡）、`Surface`（水面鱼雷等）、`Ground`（建筑与地面单位）、`Air`（空中弹体与独立动画）、`Top`（高空与云层）。前两层参与地形深度测试，禁止写深度。显示层不改变可见权限，也不会让隧道中已隐藏的单位现身。附着图层跟随主体，不单独换层。地面效果和折射在上层精灵之前合成，屏幕标记与 HUD 最后绘制。
+- 固定层与 `AirBands` 互斥。未指定固定层的独立动画默认进入 `Air`，跟随宿主或 `Mode=Flat` 的动画默认进入 `Ground`。非平贴动画使用 `DepthMode=Upright`，从图像底行向上每三行增加一个深度单位。锚点改变画面位置，`DepthBias` 调节层内深度，二者均不能代替换层。只作装饰的主体可用 `Pickable=no` 和 `PickThrough=yes` 使指令穿过图像。
 - 移动主体用 `AirBands=208,500` 配置进入空中层和高空层的离地高度，单位为 leptons。要求 `0 ≤ 空中 ≤ 高空 ≤ 65535`，离地高度为正且达到阈值（含）才换层。`0,0` 表示离地即进高空层。不配置时沿用当前地面深度。附件与主图同步换层，影子仍投在接收面。绘制和拾取均在层内比较深度。
 - `[ResourceVisual:*]` 的 `DepthBias` 缺省为 `12`；遭遇战包对 `OreField` 与 `GemField` 显式设为 `1`，补偿 TMP 与贴图的采样行误差。素材包作者可按各自图片的锚点和深度选择其值。
 
@@ -440,7 +444,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 
 单发弹药采用计数器模式。遭遇战包的 `ORCA` 与 `BEAG` 配置 `Counter=Payload`、`Slots=1`、`FullFrames=13` 和 `EmptyFrame=None`，补弹后恢复显示。矿车继续用采集路线的两种货物计数器。
 
-[素材与画面验证](../reference/skirmish-pack-visual-audit.md)
+[素材与画面验证](../milestones/m6-acceptance.md)
 
 <a id="m7-feedback"></a>
 
@@ -496,3 +500,9 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 - `VisibleSeat.EntryStatus` 引用宿主的有限时长公开状态。入位时钟来自这个状态。前后各四分之一时间用于转向，中段从入堡前的世界坐标驶向座位。省略时直接展示停稳姿态。
 - `VisibleSeat.ExitTicks` 取 1–65535，按已观察到的相邻帧从座位驶向实际退出位置。观察者切换、时间回退或失去可见性后不补播。省略时直接绘制离场后的实体。
 - 多个步兵射口用 `FirePorts` 提供按竖线分隔的屏幕坐标对，数量与容量一致。窗口只消费已提交的射击事件。
+
+## 全局光照、关联标记与计时
+
+[实战光照原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini)按 `[Lighting:优先级]` 声明活动配置，数值越大越优先。`When.GlobalTag` 与 `When.GlobalCounter` 二选一，后者要求全局计数大于零。每个配置独立解析，未填分量使用普通光照缺省值。最高优先级失效后立即采用下一项，全部失效时恢复 `[Lighting]` 或地图原色。重复优先级、越界、错误作用域和缺失符号都拒绝加载。逻辑只发布公共状态，视觉变化不触发伤害。
+
+[战术反馈原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini)用 `Clock.<绑定>` 命名公开倒计时，`LinkTicks` 和 `LinkColor` 配置关系线。关系线要求两个端点均在观察包内。`When.Binding=Temporary` 和 `When.Binding=Permanent` 区分在场关联与永久标记。`OwnerLinkFrame` 与 `ExcessFrame` 在[容量格原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/health.ini)中分别表示有效名额和额外关联。

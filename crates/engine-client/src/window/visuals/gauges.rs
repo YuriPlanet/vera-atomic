@@ -103,6 +103,7 @@ pub(in crate::window) fn append_meters_excluding(
     let status = status.filter(|(scene, _)| {
         scene.config().is_some_and(|c| {
             !c.insignia.health.is_empty()
+                || c.insignia.owner_marks.iter().any(Option::is_some)
                 || !c.insignia.badges.is_empty()
                 || !c.insignia.pips.is_empty()
         })

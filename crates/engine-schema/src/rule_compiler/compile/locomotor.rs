@@ -57,22 +57,6 @@ impl Parse for Vector3 {
 pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let section = reader.section;
     let mode = reader.required("Mode");
-    for (key, replacement) in [
-        ("Speed", "SpeedPerTick (cells/tick)"),
-        ("MinSpeed", "MinSpeedPerTick (cells/tick)"),
-        (
-            "Acceleration",
-            "AccelFraction (ground) or Thrust (vector, cells/tick squared)",
-        ),
-        ("Deceleration", "BrakeFraction"),
-        (
-            "TurnRate",
-            "TurnSpeed (turns/tick) or SteeringGain (vector)",
-        ),
-        ("AngularTurns", "TurnSpeed"),
-    ] {
-        reader.retired(key, &format!("{key} is retired; use {replacement}"));
-    }
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
     let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     if mode == Some(LocomotorMode::Teleport) {
@@ -108,6 +92,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         "RestPitch",
         "TiltDelay",
         "DescentRatio",
+        "RaiseRate",
     ]
     .iter()
     .any(|key| section.fields.contains_key(*key))
@@ -122,6 +107,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             descent: reader
                 .optional::<Fixed>("DescentRatio")
                 .map_or(1 << 32, |v| v.0),
+            raise_rate: reader.optional::<Fixed>("RaiseRate").map_or(0, |v| v.0),
         })
     } else {
         None
@@ -573,7 +559,10 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             && !profile.valid_launch_offset(mode)
             && let Some(field) = section.fields.get("LaunchOffset")
         {
-            reader.report(field, "LaunchOffset axes must be between -64 and 64 cells");
+            reader.report(
+                field,
+                "LaunchOffset requires horizontal offsets within ±64 and height within ±128 cells",
+            );
         }
         if !profile.valid_contact(mode)
             && let Some(field) = section.fields.get("GroundContact")

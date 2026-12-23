@@ -1,30 +1,30 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Canonical cooldowns and their derived per-entity deadline index.
+//! Canonical cooldowns and their derived per-caster deadline index.
 use crate::{
-    Sim, SlotHandle,
+    CastActor, Sim, SlotHandle,
     hash::Fnv,
     slot_deadline::{InlineDeadline, SlotDeadline, SlotDeadlineHeap},
     storage::{BitSet, DenseSparseSet},
 };
 use engine_schema::AbilityId;
 
-struct EntityCooldowns {
-    generation: u32,
+struct ActorCooldowns {
+    actor: CastActor,
     entries: Vec<(AbilityId, u64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Deadline {
     due: u64,
-    entity: SlotHandle,
+    entity: CastActor,
 }
 
 impl SlotDeadline for Deadline {
-    type Owner = SlotHandle;
+    type Owner = CastActor;
 
-    fn owner(self) -> SlotHandle {
+    fn owner(self) -> CastActor {
         self.entity
     }
 }
@@ -34,18 +34,19 @@ impl InlineDeadline for Deadline {
     }
 }
 
-/// Rows are authoritative; the heap only indexes each entity's earliest deadline.
+/// Rows are authoritative; the heap only indexes each caster's earliest deadline.
 #[derive(Default)]
 pub(crate) struct Cooldowns {
-    entities: DenseSparseSet<EntityCooldowns>,
+    entities: DenseSparseSet<ActorCooldowns>,
     slots: BitSet,
     deadlines: SlotDeadlineHeap<Deadline>,
 }
 
 impl Cooldowns {
-    fn due(&self, entity: SlotHandle, key: AbilityId) -> Option<u64> {
-        let row = self.entities.get(entity.slot)?;
-        if row.generation != entity.generation {
+    fn due(&self, entity: impl Into<CastActor>, key: AbilityId) -> Option<u64> {
+        let entity = entity.into();
+        let row = self.entities.get(entity.index())?;
+        if row.actor != entity {
             return None;
         }
         let index = row
@@ -55,44 +56,39 @@ impl Cooldowns {
         Some(row.entries[index].1)
     }
 
-    fn schedule(&mut self, entity: SlotHandle) {
+    fn schedule(&mut self, entity: CastActor) {
         let due = self
             .entities
-            .get(entity.slot)
-            .filter(|row| row.generation == entity.generation)
+            .get(entity.index())
+            .filter(|row| row.actor == entity)
             .and_then(|row| row.entries.iter().map(|entry| entry.1).min());
         if let Some(due) = due {
             self.deadlines.set(Deadline { due, entity });
         } else {
             self.deadlines.remove(entity);
-            self.entities.remove(entity.slot);
-            self.slots.set(entity.slot as usize, false);
+            self.entities.remove(entity.index());
+            self.slots.set(entity.index() as usize, false);
         }
     }
 
-    fn set(&mut self, entity: SlotHandle, key: AbilityId, due: u64) {
-        if self
-            .entities
-            .get(entity.slot)
-            .is_some_and(|row| row.generation != entity.generation)
+    fn set(&mut self, entity: impl Into<CastActor>, key: AbilityId, due: u64) {
+        let entity = entity.into();
+        if let Some(previous) = self.entities.get(entity.index()).map(|row| row.actor)
+            && previous != entity
         {
-            let generation = self.entities.get(entity.slot).unwrap().generation;
-            self.retire_all(SlotHandle {
-                slot: entity.slot,
-                generation,
-            });
+            self.retire_all(previous);
         }
-        if self.entities.get(entity.slot).is_none() {
+        if self.entities.get(entity.index()).is_none() {
             self.entities.insert(
-                entity.slot,
-                EntityCooldowns {
-                    generation: entity.generation,
+                entity.index(),
+                ActorCooldowns {
+                    actor: entity,
                     entries: Vec::new(),
                 },
             );
-            self.slots.set(entity.slot as usize, true);
+            self.slots.set(entity.index() as usize, true);
         }
-        let row = self.entities.get_mut(entity.slot).expect("cooldown row");
+        let row = self.entities.get_mut(entity.index()).expect("cooldown row");
         match row.entries.binary_search_by_key(&key, |entry| entry.0) {
             Ok(index) => row.entries[index].1 = due,
             Err(index) => row.entries.insert(index, (key, due)),
@@ -100,15 +96,35 @@ impl Cooldowns {
         self.schedule(entity);
     }
 
-    pub(crate) fn retire_all(&mut self, entity: SlotHandle) {
+    /// Remove one entity's raw deadlines so an in-place form change can keep them.
+    fn detach(&mut self, entity: SlotHandle) -> Vec<(AbilityId, u64)> {
+        let entity = CastActor::from(entity);
+        let entries = self
+            .entities
+            .get(entity.index())
+            .filter(|row| row.actor == entity)
+            .map(|row| row.entries.clone())
+            .unwrap_or_default();
+        self.retire_all(entity);
+        entries
+    }
+
+    fn attach(&mut self, entity: SlotHandle, entries: Vec<(AbilityId, u64)>) {
+        for (key, due) in entries {
+            self.set(entity, key, due);
+        }
+    }
+
+    pub(crate) fn retire_all(&mut self, entity: impl Into<CastActor>) {
+        let entity = entity.into();
         if self
             .entities
-            .get(entity.slot)
-            .is_some_and(|row| row.generation == entity.generation)
+            .get(entity.index())
+            .is_some_and(|row| row.actor == entity)
         {
             self.deadlines.remove(entity);
-            self.entities.remove(entity.slot);
-            self.slots.set(entity.slot as usize, false);
+            self.entities.remove(entity.index());
+            self.slots.set(entity.index() as usize, false);
         }
     }
 
@@ -116,9 +132,9 @@ impl Cooldowns {
         while let Some(deadline) = self.deadlines.pop_due(frame) {
             let row = self
                 .entities
-                .get_mut(deadline.entity.slot)
+                .get_mut(deadline.entity.index())
                 .expect("indexed cooldown row");
-            debug_assert_eq!(row.generation, deadline.entity.generation);
+            debug_assert_eq!(row.actor, deadline.entity);
             row.entries.retain(|entry| entry.1 > frame);
             self.schedule(deadline.entity);
         }
@@ -131,8 +147,7 @@ impl Cooldowns {
                 .entities
                 .get(slot as u32)
                 .expect("indexed cooldown row");
-            h.u32(slot as u32);
-            h.u32(row.generation);
+            row.actor.hash_into(h);
             h.u64(row.entries.len() as u64);
             for &(key, due) in &row.entries {
                 h.u32(key.0);
@@ -145,7 +160,7 @@ impl Cooldowns {
 impl Sim {
     pub(crate) fn ability_cooldown_due(
         &self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
         ability: AbilityId,
     ) -> Option<u64> {
         self.cooldowns
@@ -162,7 +177,7 @@ impl Sim {
 
     pub(crate) fn set_ability_cooldown(
         &mut self,
-        caster: SlotHandle,
+        caster: impl Into<CastActor>,
         ability: AbilityId,
         delay: u64,
     ) {
@@ -177,6 +192,16 @@ impl Sim {
 
     pub(crate) fn retire_ability_cooldowns(&mut self, caster: SlotHandle) {
         self.cooldowns.retire_all(caster);
+    }
+    pub(crate) fn detach_ability_cooldowns(&mut self, caster: SlotHandle) -> Vec<(AbilityId, u64)> {
+        self.cooldowns.detach(caster)
+    }
+    pub(crate) fn attach_ability_cooldowns(
+        &mut self,
+        caster: SlotHandle,
+        entries: Vec<(AbilityId, u64)>,
+    ) {
+        self.cooldowns.attach(caster, entries);
     }
 }
 

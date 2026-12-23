@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Fixed-wing inbound course guidance.
+use super::service::ServiceTask;
 use super::*;
+use crate::vector_body::VectorControl;
 
 fn radius(speed: i64, turn: i64) -> i128 {
     (i128::from(speed) * i128::from(ONE))
@@ -152,4 +154,109 @@ pub(super) fn approach(
         params.speed_per_tick = i128::from(params.speed_per_tick).min(limit.max(1)) as i64;
         params.min_speed_per_tick = params.min_speed_per_tick.min(params.speed_per_tick);
     }
+}
+
+pub(super) fn service_guide(
+    policy: &engine_schema::FlightPolicy,
+    task: super::service::ServiceTask,
+    host: SlotHandle,
+    ground_facing: u16,
+    current: Position,
+    mut control: VectorControl,
+) -> Option<VectorControl> {
+    let params = control.params.as_mut()?;
+    let heading = if control.vector.facing.z == 0 && control.vector.facing != Vector3::default() {
+        control.vector.facing
+    } else {
+        vector_motion::facing_vector(ground_facing)
+    };
+    control.vector.facing = heading;
+    control.ignore = Some(host);
+    let mut aim = None;
+    let mut landing = None;
+    let destination = match task {
+        ServiceTask::Parked => return None,
+        ServiceTask::Departing { aim: target } => {
+            aim = target;
+            None
+        }
+        ServiceTask::Active { aim: target } => {
+            aim = target;
+            target
+        }
+        ServiceTask::Returning { pad } => Some(pad.position),
+        ServiceTask::Landing { pad, facing } => {
+            params.preferred_height = pad.z.to_bits();
+            landing = Some((pad.position, facing));
+            None
+        }
+    };
+    if let Some(pos) = destination.filter(|&p| p != current) {
+        let target = Vector3 {
+            x: pos.x.to_bits(),
+            y: pos.y.to_bits(),
+            z: control.vector.position.z,
+        };
+        params.homing = true;
+        params.homing_delay = 0;
+        params.homing_altitude_enabled = false;
+        if policy.guidance == engine_schema::FlightGuidance::Course {
+            control.vector.velocity.z = 0;
+            if matches!(task, ServiceTask::Returning { .. }) && params.thrust > 0 {
+                let distance = horizontal_distance(current, pos);
+                let limit = (2u128 * distance as u128 * params.thrust as u128)
+                    .isqrt()
+                    .min(i64::MAX as u128) as i64;
+                params.speed_per_tick = params.speed_per_tick.min(limit.max(1));
+                params.min_speed_per_tick = params.min_speed_per_tick.min(params.speed_per_tick);
+            }
+            approach(policy, control.vector, target, params);
+        }
+        control.target = Some(target);
+    } else {
+        control.target = None;
+        params.min_speed_per_tick = 0;
+        let slide_speed = params.speed_per_tick;
+        params.thrust = 0;
+        control.vector.velocity = Vector3::default();
+        let desired = if let Some((pad_position, facing)) = landing {
+            let delta = horizontal_delta(current, pad_position);
+            let distance = vector_motion::magnitude(delta);
+            control.vector.velocity = if distance <= slide_speed {
+                delta
+            } else {
+                vector_motion::scale(
+                    vector_motion::direction(Vector3::default(), delta),
+                    slide_speed,
+                )
+            };
+            vector_motion::facing_vector(facing)
+        } else if let Some(p) = aim.filter(|&p| p != current) {
+            vector_motion::direction(
+                control.vector.position,
+                Vector3 {
+                    x: p.x.to_bits(),
+                    y: p.y.to_bits(),
+                    z: control.vector.position.z,
+                },
+            )
+        } else {
+            heading
+        };
+        control.vector.facing = vector_motion::steer(heading, desired, params);
+        params.homing = true;
+        params.homing_delay = 0;
+    }
+    Some(control)
+}
+
+fn horizontal_delta(from: Position, to: Position) -> Vector3 {
+    Vector3 {
+        x: to.x.to_bits().saturating_sub(from.x.to_bits()),
+        y: to.y.to_bits().saturating_sub(from.y.to_bits()),
+        z: 0,
+    }
+}
+pub(super) fn horizontal_distance(from: Position, to: Position) -> i64 {
+    vector_motion::magnitude(horizontal_delta(from, to))
 }

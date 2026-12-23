@@ -14,7 +14,7 @@ fn activate_all(sim: &mut Sim, s: &Symbols, name: &str, ability: &str) {
         .into_iter()
         .map(|caster| Command::RequestAbility {
             house: PLAYER,
-            caster,
+            caster: caster.into(),
             ability: s.ability(ability).unwrap(),
         })
         .collect::<Vec<_>>();

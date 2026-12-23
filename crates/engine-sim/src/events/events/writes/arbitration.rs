@@ -13,9 +13,10 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
     ) -> BucketResult<PreparedWrites> {
-        self.prepare_writes_with_claims(writes, budget, firepower, &[], &[], 0)
+        self.prepare_writes_with_claims(writes, budget, firepower, &[], &[], 0, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::events_domain::events) fn prepare_writes_with_claims(
         &self,
         writes: &mut Vec<PendingWrite>,
@@ -24,6 +25,10 @@ impl Sim {
         external_cells: &[CellCoord],
         external_leases: &[(crate::movement::CellLease, crate::movement::GroundAccess)],
         external_births: usize,
+        // 同桶外部弹道出生（ProduceEntity 产物）的发射队列需求：
+        // `(出生施法者, 出生弹体模板, 来源)`。它不是 Write::Launch，
+        // 但与效果发射共用同一发射队列，必须在同一次预检中合并计数。
+        external_birth_launch: Option<(SlotHandle, TemplateId, EffectOrigin)>,
     ) -> BucketResult<PreparedWrites> {
         // Resolve every surface write against the same pre-state. Disable wins,
         // and Reject wins over Destroy when policies disagree in the same bucket.
@@ -73,12 +78,12 @@ impl Sim {
             }
             start = end;
         }
-        // A weapon stage that commits this bucket owns its fee until this
+        // A cast stage that commits this bucket owns its fee until this
         // preflight succeeds. Other operations affected by the same writes
         // still receive their normal refund authorization.
-        let committing_weapon = writes
+        let committing_cast = writes
             .iter()
-            .find_map(|write| self.weapon_cast_operation(write.event, write.rule));
+            .find_map(|write| self.cast_operation(write.event, write.rule));
         // A host's children are destroyed by the same commit. Resolve this
         // complete set before preparing any competing identity operation or refund.
         let mut destroyed: Vec<_> = writes
@@ -116,6 +121,7 @@ impl Sim {
         destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
         destroyed.dedup_by_key(|(entity, _)| *entity);
         let destroyed_entities: Vec<_> = destroyed.iter().map(|(entity, _)| *entity).collect();
+        let bindings = self.prepare_bindings(writes, budget, &destroyed_entities)?;
         let mut retired = destroyed_entities.clone();
         retired.extend(
             writes
@@ -274,6 +280,7 @@ impl Sim {
                 if matches!(
                     op,
                     crate::topology::TopologyOp::Enter { .. }
+                        | crate::topology::TopologyOp::Release { .. }
                         | crate::topology::TopologyOp::Exit { .. }
                 ) {
                     budget.reserve(rule)?;
@@ -370,7 +377,39 @@ impl Sim {
                 affected_operations.push((operation, origin));
             }
         }
-        affected_operations.retain(|(operation, _)| Some(*operation) != committing_weapon);
+        // House tags are changed only by a committed bucket. Walk only this
+        // player's live operations when a grant can actually be withdrawn.
+        let mut revoked = Vec::new();
+        for &write in writes.iter() {
+            let (SlotTarget::House(house), Write::Tag(tag, false)) = (write.target, write.op)
+            else {
+                continue;
+            };
+            if !self.has_tag_slot(write.target, tag) {
+                continue;
+            }
+            for op in self
+                .operation_store
+                .casts
+                .iter_caster(crate::AbilityCaster::House(house))
+            {
+                budget.spend_topology(1, write.rule)?;
+                let record = self.operation_store.record(op);
+                if self.rules.abilities[record.ability.0 as usize]
+                    .activation
+                    .grant_tag
+                    == Some(tag)
+                {
+                    revoked.push(op);
+                    if !self.operation_committing(op) {
+                        affected_operations.push((op, write));
+                    }
+                }
+            }
+        }
+        revoked.sort_unstable();
+        revoked.dedup();
+        affected_operations.retain(|(operation, _)| Some(*operation) != committing_cast);
         affected_operations.sort_unstable_by_key(|(operation, write)| (*operation, write.rule));
         affected_operations.dedup_by_key(|(operation, _)| *operation);
         let mut refund_operations = Vec::with_capacity(affected_operations.len());
@@ -458,19 +497,23 @@ impl Sim {
         let (retired_storage, retired_external) = self.transform_retired_slots(writes);
         let mut launch_capacity = (self.registry.available() - retired_external)
             .min(self.entities.available() - retired_storage);
-        launch_capacity = launch_capacity.saturating_sub(
-            writes
-                .iter()
-                .filter(|write| matches!(write.op, Write::PlaceEntity(_, Some(_))))
-                .count(),
-        );
+        launch_capacity = launch_capacity
+            .saturating_sub(external_births)
+            .saturating_sub(
+                writes
+                    .iter()
+                    .filter(|write| matches!(write.op, Write::PlaceEntity(_, Some(_))))
+                    .count(),
+            );
         while read < writes.len() {
             let mut merged = writes[read];
             read += 1;
             while let Some(next) = writes.get(read)
                 && !matches!(
                     merged.op,
-                    Write::PlaceEntity(..)
+                    Write::Emit(..)
+                        | Write::Flight(_)
+                        | Write::PlaceEntity(..)
                         | Write::Launch(..)
                         | Write::Enqueue(..)
                         | Write::Move(..)
@@ -578,6 +621,19 @@ impl Sim {
                     }
                     budget.reserve(merged.rule)?;
                 }
+                Write::Emit(..) => {
+                    launch_capacity = launch_capacity
+                        .checked_sub(1)
+                        .ok_or((merged.rule, DiagnosticKind::EntityCapacity))?;
+                    budget.reserve(merged.rule)?;
+                }
+                Write::Flight(f) => {
+                    let slots = 1 + usize::from(f.count);
+                    launch_capacity = launch_capacity
+                        .checked_sub(slots)
+                        .ok_or((merged.rule, DiagnosticKind::EntityCapacity))?;
+                    self.prepare_flight(f, merged.rule, budget)?;
+                }
                 Write::Launch(template, source) => {
                     if let Some(q) = self.launch_queue(*template) {
                         reserved.push((*source, q, merged.rule));
@@ -600,6 +656,14 @@ impl Sim {
             }
             writes[kept] = merged;
             kept += 1;
+        }
+        // 外部弹道出生（ProduceEntity）在实体化时才调用发射，不经过 Write::Launch，
+        // 但它与同桶效果发射竞争同一发射队列。把它并入 reserved 分组，使「同源同队列
+        // 剩余名额不足」在提交前的预检阶段干净拒绝，而不是在提交阶段 .expect  panic。
+        if let Some((source, template, rule)) = external_birth_launch
+            && let Some(queue) = self.launch_queue(template)
+        {
+            reserved.push((source, queue, rule));
         }
         reserved.sort_unstable();
         for group in reserved.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
@@ -640,11 +704,13 @@ impl Sim {
             None
         };
         Ok(PreparedWrites {
+            bindings,
             fog,
             remaining: rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining),
             topology: prepared_topology,
             retired,
             refund_operations,
+            revoked,
             placement_diagnostics,
             cell_contacts,
             owner_changes,

@@ -57,7 +57,7 @@ fn factory_produces_teleport_child_only_after_exit_is_free() {
         .unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }])
     .unwrap();

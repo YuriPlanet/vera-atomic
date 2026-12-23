@@ -59,6 +59,9 @@ impl UiButtonValidationCache {
 #[cfg(test)]
 mod tests;
 
+mod inputs;
+pub use inputs::UiHouseInputs;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntityBindingValue {
     pub binding: UiBindingId,
@@ -145,6 +148,7 @@ pub struct UiAbility {
     pub phase: UiAbilityPhase,
     pub progress: Option<UiProgress>,
     pub stage: Option<u16>,
+    pub attempt: Option<u16>,
     pub selected: Option<AbilityTarget>,
     pub cooldown_until: Option<u64>,
     pub waiting_for_funds: bool,
@@ -366,7 +370,8 @@ impl Sim {
                     managers.push(manager);
                 }
             } else if def
-                .trigger_mode
+                .activation
+                .triggers
                 .is_some_and(engine_schema::TriggerMode::allows_active)
             {
                 abilities.push(self.observe_mounted_ability(slot, id));
@@ -497,6 +502,8 @@ impl Sim {
             Condition::LinkedSurface(a, _)
             | Condition::ContentTag(a, ..)
             | Condition::HasContents(a)
+            | Condition::HasAttachments(a)
+            | Condition::InPassRange(a, _)
             | Condition::OnLand(a, _)
             | Condition::OnLayer(a, _)
             | Condition::NavigationIdle(a)
@@ -504,14 +511,41 @@ impl Sim {
             Condition::HasStatus(a, status) => {
                 entity(a) && rules.statuses.get(status.0 as usize).is_some()
             }
-            Condition::CanEnterContainer(a, b)
-            | Condition::SameAlliance(a, b)
-            | Condition::SameOwner(a, b) => entity(a) && entity(b),
+            Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
+                a.resolves_owner() && b.resolves_owner() && actor(a) && actor(b)
+            }
+            Condition::CanEnterContainer(a, b) | Condition::Contains(a, b) => {
+                entity(a) && entity(b)
+            }
             Condition::TriggeredTimesGte(a, _, n) => {
-                n >= 0 && (entity(a) || a == ActorSelector::Global)
+                n >= 0 && (a == ActorSelector::Global || actor(a) && a.resolves_owner())
             }
             Condition::CompareValue { left, right, .. } => value(left) && value(right),
-            Condition::Ref(_) => false,
+            Condition::OwnerBound(a) | Condition::OwnerLinksGte(a, _) => entity(a),
+            Condition::HitBy(_) | Condition::Ref(_) | Condition::TransformFits(..) => false,
         }
+    }
+}
+
+impl Sim {
+    /// Only rules declaring a public clock grant cross-house observation.
+    /// Neither the provider nor the target is part of the result.
+    pub fn public_timer(&self, binding: UiBindingId, house: HouseId) -> Option<(u64, bool)> {
+        let SourceOp::PublicTimer(signal, stock) =
+            self.rules.ui_bindings.get(binding.0 as usize)?.source?
+        else {
+            return None;
+        };
+        if house.0 as usize >= self.houses.len() {
+            return None;
+        }
+        let value = self.counter_slot(SlotTarget::House(house), stock)?;
+        if value == 0 {
+            return None;
+        }
+        if value == self.rules.counters[stock.0 as usize].max {
+            return Some((0, false));
+        }
+        self.timers.time_left(house, signal, self.frame)
     }
 }

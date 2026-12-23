@@ -59,7 +59,7 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let def = &self.rules.abilities[ability.0 as usize];
-        let Some(cost) = def.cost() else {
+        let Some(cost) = def.costs().first().copied() else {
             return Ok(true);
         };
         if def.cost_mode() != Some(CostMode::Prepay) && !self.weapon_is_immediate(shooter, ability)
@@ -67,16 +67,19 @@ impl Sim {
             return Ok(true);
         }
         spend(budget)?;
-        Ok(self.operation_payment_allowed(self.resolve_ability_payer(shooter, ability), cost))
+        Ok(self.can_fund_ability(ability, self.resolve_ability_payer(shooter, ability), cost))
     }
 
     // The caller has already checked that the ability is mounted on this live template.
     pub(super) fn weapon_is_immediate(&self, shooter: SlotHandle, ability: AbilityId) -> bool {
         let def = &self.rules.abilities[ability.0 as usize];
-        let affordable = def.cost().is_none_or(|cost| {
+        let affordable = def.costs().first().copied().is_none_or(|cost| {
             def.cost_mode() != Some(CostMode::DuringCharge)
-                || self
-                    .operation_payment_allowed(self.resolve_ability_payer(shooter, ability), cost)
+                || self.can_fund_ability(
+                    ability,
+                    self.resolve_ability_payer(shooter, ability),
+                    cost,
+                )
         });
         def.search_area.is_some() && def.burst == 1 && def.immediate_effect() && affordable
     }

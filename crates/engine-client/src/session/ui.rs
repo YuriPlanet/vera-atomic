@@ -53,6 +53,7 @@ fn ability(a: UiAbility, spatial: bool) -> proto::Ability {
         },
         progress: a.progress.map(progress),
         stage: a.stage,
+        attempt: a.attempt,
         selected: a.selected.map(|target| match target {
             AbilityTarget::Entity(id) => proto::AbilityTarget::Entity(Handle(id.to_wire())),
             AbilityTarget::Cell(cell) => proto::AbilityTarget::Cell {
@@ -388,7 +389,7 @@ mod tests {
         session
             .step(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster: ids[0],
+                caster: ids[0].into(),
                 ability: build,
             }])
             .unwrap();

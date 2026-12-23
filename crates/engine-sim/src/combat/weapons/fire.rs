@@ -71,7 +71,16 @@ impl Sim {
             if finished_shooter == Some(shot.source) {
                 continue;
             }
-            let Some(source_pose) = self.weapon_pose(shot.source) else {
+            let (origin, port) = self.weapon_origin_and_port(shot.source);
+            if (origin != shot.origin || port != shot.port)
+                || (shot.port.is_some() && !self.port_ready(shot.source))
+            {
+                if TRACE {
+                    self.trace_shot(shot, TraceWeaponOutcome::SourceChanged);
+                }
+                continue;
+            }
+            let Some(source_pose) = self.weapon_muzzle_pose(shot.source) else {
                 if TRACE {
                     self.trace_shot(shot, TraceWeaponOutcome::SourceChanged);
                 }
@@ -175,7 +184,7 @@ impl Sim {
                     OperationAdmission {
                         ability: shot.ability,
                         event,
-                        payment: ability.cost().map(|cost| {
+                        payment: ability.costs().first().copied().map(|cost| {
                             (self.resolve_ability_payer(shot.source, shot.ability), cost)
                         }),
                         payment_work: true,

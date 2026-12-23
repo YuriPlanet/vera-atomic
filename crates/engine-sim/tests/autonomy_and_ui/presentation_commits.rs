@@ -140,7 +140,7 @@ fn produced_cue_precedes_spawn_effect_destruction_and_is_not_replayed() {
     let factory = observed.entities().next().unwrap();
     let request = [Command::RequestAbility {
         house: HouseId(0),
-        caster: factory,
+        caster: factory.into(),
         ability,
     }];
     observed.step(&request).unwrap();
@@ -216,7 +216,7 @@ fn active_self_removal_has_commit_provenance_without_hash_changes() {
     plain.step(&spawn).unwrap();
     let caster = observed.entities().next().unwrap();
     let cmd = [Command::RequestAbility {
-        caster,
+        caster: caster.into(),
         house: HouseId(0),
         ability,
     }];

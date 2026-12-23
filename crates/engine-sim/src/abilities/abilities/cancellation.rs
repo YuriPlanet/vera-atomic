@@ -4,6 +4,16 @@
 use super::*;
 
 impl Sim {
+    // Refund credits for revoked grants are part of the bucket's ordinary writes.
+    pub(crate) fn withdraw_grant(&mut self, handle: OperationHandle) {
+        if let Some(session) = self.operation_store.casts.get_mut(handle) {
+            if session.executing {
+                session.invalidated = true;
+            } else {
+                self.finish_session_cast(handle, false, false);
+            }
+        }
+    }
     /// A committed disable invalidates point orders bound to its exact nodes.
     /// Already-firing final stages are left untouched; later repair cannot revive.
     pub(crate) fn cancel_surface_target_operations(&mut self, nodes: &[engine_map::SurfaceNode]) {
@@ -40,7 +50,8 @@ impl Sim {
                 }) || session.burst_inputs.iter().any(|(_, selection)| {
                     matches!(selection.public, AbilityTarget::Surface(target) if bound(target))
                 });
-                (weapon_bound || selection_bound).then_some(session.operation)
+                let previous_bound = matches!(session.previous_target, Some(AbilityTarget::Surface(target)) if bound(target));
+ (weapon_bound || selection_bound || previous_bound).then_some(session.operation)
             })
             .collect();
         for operation in operations {
@@ -72,10 +83,10 @@ impl Sim {
     pub(crate) fn cancel_active_ability(
         &mut self,
         house: HouseId,
-        caster_id: EntityId,
+        caster_id: AbilityCaster,
         id: CastId,
     ) {
-        let Some(caster) = self.registry.get(caster_id) else {
+        let Some(caster) = self.resolve_caster(caster_id) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         };
@@ -84,7 +95,7 @@ impl Sim {
             return;
         };
         if self.operation_store.record(handle).initiator_house != house
-            || self.owner_slot(caster) != Some(house)
+            || caster.owner(self) != Some(house)
         {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
@@ -113,8 +124,11 @@ impl Sim {
             .remove(operation, record.ability)
             .expect("live cast");
         self.observe_charge_transition(session.caster, operation, crate::ChargePhase::Interrupted);
-        if session.approach.is_some() && self.is_alive_slot(session.caster) {
-            self.cancel_combat_movement(session.caster);
+        if session.approach.is_some()
+            && let Some(actor) = session.caster.entity()
+            && self.is_alive_slot(actor)
+        {
+            self.cancel_combat_movement(actor);
         }
         if let Some(weapon) = record.trigger.weapon() {
             self.unregister_weapon_operation(weapon.shooter, record.ability, operation);
@@ -201,14 +215,14 @@ impl Sim {
             }
             let record = *self.operation_store.record(operation);
             if record.queue.is_none() {
-                refunds.extend(self.operation_refund_credit(record, &[]));
+                refunds.extend(self.operation_refund_credits(record, &[]));
             }
             if let Some(queued) = record.queue {
                 self.remove_cast(operation, false);
                 self.finish_queued_cast(
                     queued.lane,
                     queued.id,
-                    session.caster,
+                    session.caster.entity().expect("queued producer"),
                     false,
                     !record.refund_committed,
                 );
@@ -262,7 +276,7 @@ impl Sim {
     pub(super) fn start_cast_cooldown(&mut self, session: &Session, attack_rate: Option<i64>) {
         let ability = self.operation_store.record(session.operation).ability;
         let delay = self.rules.abilities[ability.0 as usize].cooldown.frames() as u64;
-        if delay == 0 || !self.is_alive_slot(session.caster) {
+        if delay == 0 || !session.caster.live(self) {
             return;
         }
         let delay = attack_rate

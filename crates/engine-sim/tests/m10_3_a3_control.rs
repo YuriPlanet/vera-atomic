@@ -327,21 +327,25 @@ fn forced_relocate_is_authorized_separately_and_failure_keeps_both_sides() {
     let source = sim.position(warped_id).unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: caster_id,
+        caster: caster_id.into(),
         ability,
     }])
     .unwrap();
     let cast = sim.cast_sessions(caster_id)[0].id;
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster: caster_id,
+        caster: engine_sim::AbilityCaster::Entity(caster_id),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 1, y: 0 }),
     }])
     .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 1,
+        attempt: 0,
         house: HouseId(0),
-        caster: caster_id,
+        caster: engine_sim::AbilityCaster::Entity(caster_id),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 5, y: 0 }),
     }])
@@ -357,8 +361,10 @@ fn forced_relocate_is_authorized_separately_and_failure_keeps_both_sides() {
         1
     );
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 1,
+        attempt: sim.cast_session(caster_id, cast).unwrap().attempt,
         house: HouseId(0),
-        caster: caster_id,
+        caster: engine_sim::AbilityCaster::Entity(caster_id),
         cast,
         target: AbilityTarget::Cell(CellCoord { x: 8, y: 0 }),
     }])

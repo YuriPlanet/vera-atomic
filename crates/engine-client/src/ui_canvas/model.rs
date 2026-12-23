@@ -118,8 +118,15 @@ pub enum Action {
     ScrollSlotGrid { grid: NodeId, delta: i32 },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DispatchCount {
+    Ready,
+    Estimated,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Button {
+    pub dispatch_count: Option<DispatchCount>,
     pub action: Action,
     pub image: Option<ImageSpec>,
     pub hover_frame: Option<u32>,

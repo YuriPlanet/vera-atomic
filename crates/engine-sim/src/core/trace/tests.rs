@@ -16,7 +16,7 @@ fn trace_is_lazy_bounded_and_outside_the_hash() {
     for cast in 0..MAX_RULE_TRACE_PER_FRAME + 3 {
         sim.trace_event(RuleTraceEvent::Cancel {
             house: HouseId(0),
-            caster: EntityId::from_wire(1_u64 << 32).unwrap(),
+            caster: crate::AbilityCaster::Entity(EntityId::from_wire(1_u64 << 32).unwrap()),
             cast: CastId(cast as u64),
         });
     }

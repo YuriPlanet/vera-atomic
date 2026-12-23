@@ -206,7 +206,11 @@ impl Statuses {
         let mut conflict = false;
         for &id in ids {
             let status = &rules.statuses[id.0 as usize];
-            let profile = status.override_locomotor.expect("override index");
+            let profile = (
+                status.override_locomotor.expect("override index"),
+                status.landing_facing,
+                status.cancel_on_move,
+            );
             match selected {
                 None => selected = Some((status.override_priority, profile)),
                 Some((priority, _)) if status.override_priority > priority => {
@@ -223,7 +227,7 @@ impl Statuses {
         }
         if let Some((_, profile)) = selected {
             self.locomotor_effective
-                .insert(slot, if conflict { Err(()) } else { Ok(profile) });
+                .insert(slot, if conflict { Err(()) } else { Ok(profile.0) });
         } else {
             self.locomotor_effective.remove(slot);
         }
@@ -231,6 +235,24 @@ impl Statuses {
 
     pub(crate) fn ids(&self, entity: SlotHandle) -> impl Iterator<Item = StatusId> + '_ {
         self.entries_for(entity).map(|entry| entry.id)
+    }
+
+    pub(crate) fn ground_override_ids(&self, rules: &Rules, entity: SlotHandle) -> Vec<StatusId> {
+        self.locomotor_overrides
+            .get(entity.slot)
+            .map(|ids| {
+                ids.iter()
+                    .copied()
+                    .filter(|id| {
+                        let profile = rules.statuses[id.0 as usize]
+                            .override_locomotor
+                            .expect("override index");
+                        rules.statuses[id.0 as usize].cancel_on_move
+                            && rules.locomotors[profile.0 as usize].vector_motion.is_none()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn entries_for(&self, entity: SlotHandle) -> impl Iterator<Item = &Entry> {
@@ -440,6 +462,19 @@ impl Sim {
         self.registry
             .get(entity)
             .map(|handle| self.entities.statuses.count(handle))
+    }
+
+    pub(crate) fn desired_facing(&self, entity: SlotHandle) -> Option<u16> {
+        let statuses = &self.entities.statuses;
+        let profile = statuses.locomotor(entity).ok()??;
+        let def = statuses
+            .locomotor_overrides
+            .get(entity.slot)?
+            .iter()
+            .map(|id| &self.rules.statuses[id.0 as usize])
+            .filter(|def| def.override_locomotor == Some(profile))
+            .max_by_key(|def| def.override_priority)?;
+        Some(u16::from(def.landing_facing?) << 13)
     }
 
     pub(crate) fn mount_template_statuses(&mut self, entity: SlotHandle, template: TemplateId) {

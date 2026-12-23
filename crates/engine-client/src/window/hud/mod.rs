@@ -15,7 +15,7 @@ mod state;
 use draw::{DrawContext, canvas_draws};
 pub(crate) use frame::{FrameContext, draw_for_frame};
 pub(crate) use state::CanvasState;
-use state::{Capture, LocalAction, selected_caster};
+use state::{Capture, LocalAction};
 
 #[cfg(test)]
 mod readout_tests;

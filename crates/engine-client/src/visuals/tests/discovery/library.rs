@@ -7,7 +7,7 @@ use super::*;
 fn yr_visual_library_is_independent_of_unit_names_and_rule_encoding() {
     let compiled = compile_ini(
         "sample",
-        "[Locomotor:Flight]\nMode=Flight\nSpeedPerTick=0.21875\n[Entity:Flight]\nLocomotor=Flight\n[Entity:Worker]\n[Entity:Guard]\n[Warhead:TerrorBombWH]\n[Warhead:DemobombWH]\n[Warhead:FlakGuyWH]\n[Warhead:Shock]\n[Warhead:ApocAP]\n[Warhead:SAMWH]\n[Warhead:GUARDWH]\n[Warhead:UltraAP]\n[Warhead:MirageWH]\n[Warhead:SAFlame]\n[Warhead:AP]\n[Warhead:ORCAAP]\n[Warhead:FlakWH]\n[Warhead:FlakTWH]\n[Warhead:Electric]\n[Warhead:Virus]\n[Warhead:PrismWarhead]\n[Warhead:NUKE]\n[Warhead:RadBeamWarhead]\n[Warhead:RadSite]\n",
+        "[Locomotor:Flight]\nMode=Flight\nSpeedPerTick=0.21875\n[Entity:Flight]\nLocomotor=Flight\n[Entity:Worker]\n[Entity:Guard]\n[Warhead:TerrorBombWH]\n[Warhead:DemobombWH]\n[Warhead:FlakGuyWH]\n[Warhead:Shock]\n[Warhead:ApocAP]\n[Warhead:SAMWH]\n[Warhead:GUARDWH]\n[Warhead:UltraAP]\n[Warhead:MirageWH]\n[Warhead:SAFlame]\n[Warhead:AP]\n[Warhead:ORCAAP]\n[Warhead:FlakWH]\n[Warhead:FlakTWH]\n[Warhead:Electric]\n[Warhead:Virus]\n[Warhead:PrismWarhead]\n[Warhead:NUKE]\n[Warhead:RadBeamWarhead]\n[Warhead:Super]\n[Warhead:RadSite]\n",
     )
     .unwrap();
     let original = compiled.rules.fingerprint();

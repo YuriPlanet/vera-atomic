@@ -120,7 +120,7 @@ impl Scenario {
         self.sim
             .step(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster,
+                caster: caster.into(),
                 ability: self.symbols.ability(name).unwrap(),
             }])
             .unwrap();
@@ -135,8 +135,10 @@ impl Scenario {
             .id;
         self.sim
             .step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
                 house: HouseId(0),
-                caster,
+                caster: caster.into(),
                 cast,
                 target,
             }])

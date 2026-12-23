@@ -65,16 +65,26 @@ impl Encode for EntityDef {
         self.ui_bindings.encode(out);
         self.armor.encode(out);
         self.statuses.encode(out);
-        self.container_capacity
-            .map(|n| {
-                n | (u16::from(self.fire_from_host.is_some()) << 15)
+        let muzzle_present = self.muzzle_flh.is_some() || !self.alternate_flh.is_empty();
+        let capacity_record = self.container_capacity.is_some()
+            || self.sling.is_some()
+            || self.muzzle_flh.is_some()
+            || !self.alternate_flh.is_empty();
+        capacity_record
+            .then(|| {
+                self.container_capacity.unwrap_or(0)
+                    | (u16::from(self.fire_from_host.is_some()) << 15)
                     | (u16::from(self.count_members) << 14)
+                    | (u16::from(self.sling.is_some()) << 13)
+                    | (u16::from(muzzle_present) << 12)
+                    | (u16::from(self.nested_fire) << 11)
             })
             .encode(out);
         if let Some(bonus) = self.fire_from_host {
             bonus.range_bonus.encode(out);
             bonus.alternate.encode(out);
             bonus.blocked_by.encode(out);
+            bonus.damage_multiplier.encode(out);
         }
         match self.attachment_offset {
             Some((x, y, z)) => {
@@ -140,6 +150,25 @@ impl Encode for EntityDef {
         (self.collision_height | flags).encode(out);
         self.sub_cell_slots.encode(out);
         self.vision_radius.encode(out);
+        self.vision_sensors.encode(out);
+        if let Some(sling) = &self.sling {
+            sling.capacity.encode(out);
+            sling.size_limit.encode(out);
+            sling.range.encode(out);
+            sling.require_tags.encode(out);
+            sling.offset.0.encode(out);
+            sling.offset.1.encode(out);
+            sling.offset.2.encode(out);
+        }
+        if self.muzzle_flh.is_some() || !self.alternate_flh.is_empty() {
+            self.muzzle_flh.encode(out);
+            (self.alternate_flh.len() as u8).encode(out);
+            for &(x, y, z) in &self.alternate_flh {
+                x.encode(out);
+                y.encode(out);
+                z.encode(out);
+            }
+        }
     }
 }
 impl Encode for DepotSelector {
@@ -194,6 +223,8 @@ record!(RouteCycleDef {
 record!(StatusDef {
     override_locomotor,
     override_priority,
+    landing_facing,
+    cancel_on_move,
     modifiers,
     duration,
     period,
@@ -218,7 +249,33 @@ record!(EventDef {
 });
 record!(ConditionDef { op, all, any, not });
 record!(EffectDef { op, sequence, set });
-record!(AbilityPayment { mode, cost });
+impl Encode for PaymentPlan {
+    fn encode(&self, out: &mut Vec<u8>) {
+        (self.costs().len() as u8).encode(out);
+        if let PaymentPlan::Paid { mode, costs } = self {
+            mode.encode(out);
+            for cost in costs {
+                cost.encode(out);
+            }
+        }
+    }
+}
+impl Decode for PaymentPlan {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let n = usize::from(u8::decode(r)?);
+        if n == 0 {
+            return Ok(Self::Free);
+        }
+        if n > MAX_COSTS {
+            return Err("too many ability costs");
+        }
+        let mode = CostMode::decode(r)?;
+        let costs = (0..n)
+            .map(|_| AbilityCost::decode(r))
+            .collect::<Result<_, _>>()?;
+        Ok(Self::Paid { mode, costs })
+    }
+}
 record!(AbilityCost { counter, amount });
 impl Encode for Cooldown {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -239,8 +296,66 @@ impl Decode for Cooldown {
         }
     }
 }
+// Bit zero introduces trigger flags, bit one selects the house as subject.
+impl Encode for Activation {
+    fn encode(&self, out: &mut Vec<u8>) {
+        let scope = match self.subject {
+            AbilitySubject::Entity => 0u8,
+            AbilitySubject::House => 2u8,
+        };
+        let dispatch = match self.dispatch {
+            None => 0u8,
+            Some(Dispatch::All) => 1,
+            Some(Dispatch::Nearest) => 2,
+            Some(Dispatch::LeastBusy) => 3,
+        };
+        (scope
+            | (dispatch << 3)
+            | u8::from(self.triggers.is_some())
+            | (u8::from(self.grant_tag.is_some()) << 2))
+            .encode(out);
+        if let Some(tag) = self.grant_tag {
+            tag.encode(out);
+        }
+        if let Some(mode) = self.triggers {
+            mode.encode(out);
+        }
+    }
+}
+impl Decode for Activation {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let flags = u8::decode(r)?;
+        if flags & !31 != 0 || flags & 6 == 4 || flags & 2 != 0 && flags & 24 != 0 {
+            return Err("invalid ability activation");
+        }
+        Ok(Self {
+            dispatch: match flags >> 3 {
+                0 => None,
+                1 => Some(Dispatch::All),
+                2 => Some(Dispatch::Nearest),
+                3 => Some(Dispatch::LeastBusy),
+                _ => return Err("invalid dispatch"),
+            },
+            subject: if flags & 2 != 0 {
+                AbilitySubject::House
+            } else {
+                AbilitySubject::Entity
+            },
+            grant_tag: if flags & 4 != 0 {
+                Some(TagId::decode(r)?)
+            } else {
+                None
+            },
+            triggers: if flags & 1 != 0 {
+                Some(TriggerMode::decode(r)?)
+            } else {
+                None
+            },
+        })
+    }
+}
 record!(AbilityDef {
-    trigger_mode,
+    activation,
     start_conditions,
     search_area,
     select_conditions,
@@ -257,7 +372,8 @@ record!(AbilityDef {
     eject_effect,
     data_links,
     charge_modifier,
-    product_placement
+    product_placement,
+    cost_scope
 });
 record!(FilterDef {
     allow_relation,
@@ -308,10 +424,65 @@ record!(UiBindingDef {
     source,
     visual_slot
 });
+impl Encode for CapturePlan {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::None => 0u8.encode(out),
+            Self::Selected(id) => {
+                1u8.encode(out);
+                id.encode(out);
+            }
+            Self::Previous(id) => {
+                2u8.encode(out);
+                id.encode(out);
+            }
+        }
+    }
+}
+impl Decode for CapturePlan {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Selected(Decode::decode(r)?)),
+            2 => Ok(Self::Previous(Decode::decode(r)?)),
+            _ => Err("invalid capture origin"),
+        }
+    }
+}
+impl Encode for StepAdmission {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Direct => 0u8.encode(out),
+            Self::ApproachAdjacent => 1u8.encode(out),
+            Self::KnownTerrain(mask, radius) => {
+                2u8.encode(out);
+                mask.encode(out);
+                radius.encode(out);
+            }
+        }
+    }
+}
+impl Decode for StepAdmission {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Direct),
+            1 => Ok(Self::ApproachAdjacent),
+            2 => {
+                let mask = LandTypeMask::decode(r)?;
+                let radius = u8::decode(r)?;
+                if radius > 16 || mask.0 == 0 || mask.0 & !LandTypeMask::ALL.0 != 0 {
+                    return Err("invalid terrain search");
+                }
+                Ok(Self::KnownTerrain(mask, radius))
+            }
+            _ => Err("invalid step admission"),
+        }
+    }
+}
 record!(CastStepDef {
-    approach_adjacent,
+    admission,
     input,
-    capture_area,
+    capture,
     auto_search_area,
     auto_search_origin,
     target_filter,
@@ -321,12 +492,19 @@ record!(CastStepDef {
 impl Encode for DataLinkDef {
     fn encode(&self, out: &mut Vec<u8>) {
         self.on_source_lost.encode(out);
+        let flag = if self.forward.0 != 0 { 4u8 } else { 0 };
         if let Some(queue) = self.retain_queue {
-            2u8.encode(out);
+            (flag | 2).encode(out);
             queue.encode(out);
             self.reuse_delay.encode(out);
+        } else if let Some(filter) = self.transfer_filter {
+            (flag | 1).encode(out);
+            filter.encode(out);
         } else {
-            self.transfer_filter.encode(out);
+            flag.encode(out);
+        }
+        if flag != 0 {
+            self.forward.0.encode(out);
         }
         self.conditions.encode(out);
         self.apply_to_child.encode(out);
@@ -335,13 +513,24 @@ impl Encode for DataLinkDef {
 impl Decode for DataLinkDef {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let on_source_lost = Decode::decode(r)?;
-        let (transfer_filter, retain_queue, reuse_delay) = match u8::decode(r)? {
+        let flags = u8::decode(r)?;
+        let (transfer_filter, retain_queue, reuse_delay) = match flags & !4 {
             0 => (None, None, 0),
             1 => (Some(FilterId::decode(r)?), None, 0),
             2 => (None, Some(QueueManagerId::decode(r)?), u32::decode(r)?),
             _ => return Err("invalid data link policy"),
         };
+        let forward = if flags & 4 != 0 {
+            let mask = u8::decode(r)?;
+            if mask == 0 {
+                return Err("empty data link order set");
+            }
+            LinkOrders(mask)
+        } else {
+            LinkOrders::default()
+        };
         Ok(Self {
+            forward,
             on_source_lost,
             transfer_filter,
             retain_queue,
@@ -417,7 +606,8 @@ record!(Ascent {
     rest,
     pitch,
     wait,
-    descent
+    descent,
+    raise_rate
 });
 impl Encode for LaunchPolicy {
     fn encode(&self, out: &mut Vec<u8>) {

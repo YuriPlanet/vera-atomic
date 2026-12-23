@@ -34,7 +34,7 @@ fn retail_skirmish_field_relights_only_the_authorized_view() {
                 .host
                 .step(&[Command::RequestAbility {
                     house: PLAYER,
-                    caster: soldier,
+                    caster: soldier.into(),
                     ability,
                 }])
                 .map(|_| ())

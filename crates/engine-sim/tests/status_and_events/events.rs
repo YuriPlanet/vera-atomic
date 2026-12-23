@@ -584,3 +584,64 @@ Effect=Eff_AddCounter(Global,TickCount,1)
     assert_eq!(sim.counter(ScopeTarget::Global, tick_count), Some(2));
     assert_eq!(sim.counter(ScopeTarget::Global, signal_count), Some(0));
 }
+
+#[test]
+fn a_paused_signal_keeps_only_remaining_time_and_resets_clear_pause() {
+    let ini = r#"
+[Tag:Fired]
+[Counter:Step]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Entity:Unit]
+Events=Start,Freeze,More,Resume,Pulse
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_ResetTimer(Self,Pulse,5)
+[Event:Freeze]
+Event=OnCounterChanged(Step)
+Condition=Cond_ValueGTE(Counter(Self,Step),1),Cond_ValueLT(Counter(Self,Step),2)
+Effect=Eff_SetTimerPaused(Self,Pulse,true)
+[Event:More]
+Event=OnCounterChanged(Step)
+Condition=Cond_ValueGTE(Counter(Self,Step),2),Cond_ValueLT(Counter(Self,Step),3)
+Effect=Eff_AddTimerDuration(Self,Pulse,2),Eff_SetTimerPaused(Self,Pulse,true)
+[Event:Resume]
+Event=OnCounterChanged(Step)
+Condition=Cond_ValueGTE(Counter(Self,Step),3),Cond_ValueLT(Counter(Self,Step),4)
+Effect=Eff_SetTimerPaused(Self,Pulse,false)
+[Event:Pulse]
+Event=OnCustomSignal(Pulse)
+Effect=Eff_SetTag(Self,Fired,true)
+"#;
+    for (resume, wait) in [
+        ("Eff_SetTimerPaused(Self,Pulse,false)", 6),
+        ("Eff_ResetTimer(Self,Pulse,3)", 3),
+    ] {
+        let compiled = compile_ini(
+            "held.ini",
+            &ini.replace("Eff_SetTimerPaused(Self,Pulse,false)", resume),
+        )
+        .unwrap();
+        let mut sim = Sim::new(compiled.rules, 1);
+        sim.step(&[spawn(compiled.symbols.template("Unit").unwrap())])
+            .unwrap();
+        let id = sim.entities().next().unwrap();
+        let fired = compiled.symbols.tag("Fired").unwrap();
+        let advance = || change(id, compiled.symbols.counter("Step").unwrap(), 1);
+        for _ in 0..2 {
+            sim.step(&[advance()]).unwrap();
+            for _ in 0..12 {
+                sim.step(&[]).unwrap();
+            }
+            assert!(!sim.has_tag(ScopeTarget::Entity(id), fired));
+        }
+        sim.step(&[advance()]).unwrap();
+        for _ in 0..wait {
+            assert!(!sim.has_tag(ScopeTarget::Entity(id), fired));
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.has_tag(ScopeTarget::Entity(id), fired));
+    }
+}

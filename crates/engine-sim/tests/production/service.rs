@@ -74,9 +74,9 @@ fn service_claims_include_orders_and_release_with_clients() {
     let other = ids.next().unwrap();
     drop(ids);
     let ability = s.ability("Dispatch").unwrap();
-    let issue = |house, caster| Command::RequestAbility {
+    let issue = |house, caster: engine_sim::EntityId| Command::RequestAbility {
         house: HouseId(house),
-        caster,
+        caster: caster.into(),
         ability,
     };
     sim.step(&[
@@ -153,7 +153,7 @@ fn airborne_claim_rehomes_to_owned_vacancy_or_is_lost() {
         let host = sim.entities().next().unwrap();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: host,
+            caster: host.into(),
             ability: s.ability("Dispatch").unwrap(),
         }])
         .unwrap();
@@ -217,7 +217,7 @@ fn service_and_standard_exits_share_surface_filters_before_birth() {
             );
             sim.step(&[Command::RequestAbility {
                 house: HouseId(0),
-                caster: host,
+                caster: host.into(),
                 ability,
             }])
             .unwrap();
@@ -267,9 +267,9 @@ fn assert_rehome_competition(rules: &str) {
     .unwrap();
     let hubs: Vec<_> = sim.entities().collect();
     let ability = s.ability("Dispatch").unwrap();
-    let order = |caster| Command::RequestAbility {
+    let order = |caster: engine_sim::EntityId| Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     };
     sim.step(&[order(hubs[0]), order(hubs[1])]).unwrap();

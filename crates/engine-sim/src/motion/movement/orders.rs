@@ -155,6 +155,7 @@ impl Sim {
         }
         for (actor, destination) in destinations {
             self.install_movement_order(actor, vec![destination], false, OrderKind::Move);
+            self.note_orders(&[actor]);
             self.cancel_gather(&[actor]);
         }
         self.movement.work.orders_accepted += 1;

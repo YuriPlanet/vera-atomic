@@ -3,6 +3,19 @@
 //! Launch boundary for the CnCNet local client. No transport is admitted here.
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+const ROOM_SWITCHES: &[&str] = &[
+    "shortgame",
+    "bases",
+    "bridgedestroy",
+    "superweapons",
+    "buildoffally",
+    "crates",
+    "mcvredeploy",
+    "fogofwar",
+    "multiengineer",
+    "harvestertruce",
+    "alliesallowed",
+];
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -352,19 +365,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
     let unit_count = number(&s, "settings", "unitcount", 0, 0, 20000)? as u32;
     let speed = number(&s, "settings", "gamespeed", 0, 0, 6)? as u8;
     let mut switches = Vec::new();
-    for key in [
-        "shortgame",
-        "bases",
-        "bridgedestroy",
-        "superweapons",
-        "buildoffally",
-        "crates",
-        "mcvredeploy",
-        "fogofwar",
-        "multiengineer",
-        "harvestertruce",
-        "alliesallowed",
-    ] {
+    for &key in ROOM_SWITCHES {
         if get(&s, "settings", key).is_some() {
             switches.push((key.to_owned(), flag(&s, "settings", key, false)?));
         }
@@ -385,23 +386,12 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         "loadsavegame",
         "isspectator",
         "ra2mode",
-        "shortgame",
-        "bases",
-        "bridgedestroy",
-        "superweapons",
-        "buildoffally",
-        "crates",
-        "mcvredeploy",
-        "fogofwar",
-        "multiengineer",
-        "harvestertruce",
-        "alliesallowed",
     ];
     let mut unconsumed = Vec::new();
     for (section, rows) in &s {
         if section == "settings" {
             for key in rows.keys() {
-                if !consumed.contains(&key.as_str()) {
+                if !consumed.contains(&key.as_str()) && !ROOM_SWITCHES.contains(&key.as_str()) {
                     unconsumed.push(format!("[Settings] {key}"));
                 }
             }

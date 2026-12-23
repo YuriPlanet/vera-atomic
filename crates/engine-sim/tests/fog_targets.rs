@@ -130,7 +130,7 @@ fn request(
 ) -> engine_sim::CastId {
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         ability,
     }])
     .unwrap();
@@ -149,8 +149,10 @@ fn ability_id(symbols: &Symbols, name: &str) -> AbilityId {
 
 fn select(sim: &mut Sim, caster: EntityId, cast: engine_sim::CastId, target: AbilityTarget) {
     sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
         house: HouseId(0),
-        caster,
+        caster: caster.into(),
         cast,
         target,
     }])

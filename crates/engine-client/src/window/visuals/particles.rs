@@ -256,7 +256,10 @@ pub(super) fn step(
             primary: false,
             pickable: false,
             pick_through: true,
-            band: Default::default(),
+            band: cfg.animations.clips[clip]
+                .visual
+                .display_layer
+                .unwrap_or(crate::sprite::DisplayBand::Air),
             depth_offset: 0.,
             ignore_fog: false,
         })

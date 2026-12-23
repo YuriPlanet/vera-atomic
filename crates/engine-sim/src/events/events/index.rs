@@ -16,6 +16,7 @@ pub(crate) enum Bucket {
     Landed,
     LandingBlocked,
     MotionTimeout,
+    OrderAccepted,
     Contact,
     CellContact,
     CellEntered,
@@ -80,6 +81,8 @@ impl Buckets {
 pub(crate) struct EventRules {
     pub(super) global: Buckets,
     pub(super) templates: Vec<Buckets>,
+    pub(crate) tracks_orders: bool,
+    pub(crate) forwarded_orders: engine_schema::LinkOrders,
     pub(crate) tracks_cell_entries: bool,
     pub(crate) tracks_cell_contacts: bool,
 }
@@ -91,6 +94,13 @@ impl EventRules {
             templates: (0..rules.templates().len())
                 .map(|_| Buckets::default())
                 .collect(),
+            tracks_orders: false,
+            forwarded_orders: rules
+                .data_links
+                .iter()
+                .fold(engine_schema::LinkOrders::default(), |all, link| {
+                    all.union(link.forward)
+                }),
             tracks_cell_entries: false,
             tracks_cell_contacts: false,
         };
@@ -104,6 +114,10 @@ impl EventRules {
                 EventKind::Landed => Bucket::Landed,
                 EventKind::LandingBlocked => Bucket::LandingBlocked,
                 EventKind::MotionTimeout => Bucket::MotionTimeout,
+                EventKind::OrderAccepted => {
+                    result.tracks_orders |= rule.global || !rule.templates.is_empty();
+                    Bucket::OrderAccepted
+                }
                 EventKind::Contact => Bucket::Contact,
                 EventKind::CellContact => {
                     result.tracks_cell_contacts |= rule.global || !rule.templates.is_empty();

@@ -36,7 +36,7 @@ pub fn compile_preset_library(layers: &[IniLayer<'_>]) -> Result<PresetPack, Vec
 }
 
 fn fingerprint(payload: &[u8]) -> u64 {
-    b"VRULES-PRESET-V1"
+    b"VRULES-PRESET"
         .iter()
         .chain(payload)
         .fold(0xcbf29ce484222325_u64, |hash, byte| {
@@ -44,7 +44,7 @@ fn fingerprint(payload: &[u8]) -> u64 {
         })
 }
 
-/// Encode an anonymous library as a versioned integrity-checked container.
+/// Encode an anonymous library as an integrity-checked container.
 pub fn export_preset_pack(pack: &PresetPack) -> Result<Vec<u8>, PackError> {
     let payload = codec::encode(pack)?;
     encode_envelope(
@@ -163,4 +163,32 @@ pub fn compile_with_preset_packs(
         }
     }
     Ok(compilation)
+}
+
+#[test]
+fn packed_alias_cannot_reintroduce_a_retired_field() {
+    let mut pack = compile_preset_library(&[IniLayer{
+        name: "test.ini",
+        text: "[Preset:Move]\nHostKinds=Locomotor\nArguments=Rate\nType.Rate=Int\n[PresetCompat:Alias]\nPreset=Move\nHostKinds=Locomotor\nMap.Rate=Drive.Rate\n"
+    }]).unwrap();
+    assert_eq!(
+        read_preset_pack(&export_preset_pack(&pack).unwrap()).unwrap(),
+        pack
+    );
+    let record = pack
+        .records
+        .iter_mut()
+        .find(|record| record.kind == "PresetCompat")
+        .unwrap();
+    let (_, alias) = record
+        .fields
+        .iter_mut()
+        .find(|(_, value)| value == &[Part::Text("Drive.Rate".into())])
+        .unwrap();
+    *alias = vec![Part::Text("Speed".into())];
+    let bytes = export_preset_pack(&pack).unwrap();
+    assert!(matches!(
+        read_preset_pack(&bytes),
+        Err(PackError::InvalidPayload("invalid preset definitions"))
+    ));
 }

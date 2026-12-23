@@ -158,7 +158,7 @@ impl Sim {
     pub(crate) fn cell_contact_batch(
         &self,
         departures: &[SlotHandle],
-        arrivals: &[(SlotHandle, CellCoord)],
+        arrivals: &[(SlotHandle, engine_map::SurfaceNode)],
         parent: Option<Event>,
         work: &mut usize,
     ) -> Result<Vec<Event>, ()> {
@@ -175,21 +175,7 @@ impl Sim {
         departing.dedup();
         let mut placed: Vec<_> = arrivals
             .iter()
-            .map(|&(entity, cell)| {
-                (
-                    engine_map::SurfaceNode {
-                        surface: engine_map::SurfaceId(
-                            self.entities
-                                .surfaces
-                                .get(entity.slot as usize)
-                                .copied()
-                                .unwrap_or(0),
-                        ),
-                        cell,
-                    },
-                    entity,
-                )
-            })
+            .map(|&(entity, node)| (node, entity))
             .collect();
         placed.sort_unstable();
         placed.dedup();

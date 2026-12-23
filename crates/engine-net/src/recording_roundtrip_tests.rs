@@ -111,7 +111,7 @@ fn surface_spawn_and_initial_scene_round_trip_from_disk() {
 }
 
 #[test]
-fn v38_scene_round_trip_and_changed_initial_health_diverges() {
+fn scene_round_trip_and_changed_initial_health_diverges() {
     let compiled = compile_ini("scene.ini", "[Entity:Wall]\nVitality.MaxHP=10\nBlueprint=yes\nFootprint=Rect(1,1)\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(0,0,1)\n").unwrap();
     let map = Arc::new(synthetic_map(false));
     let houses = vec![HouseSetup {
@@ -156,7 +156,7 @@ fn v38_scene_round_trip_and_changed_initial_health_diverges() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[7], 60);
+    assert_eq!(&bytes[..7], b"VAREPL\0");
     let mut saved = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(saved.world.as_ref().unwrap().scene, scene);
@@ -384,7 +384,7 @@ fn threat_avoidance_order_replay_round_trips_and_detects_changed_coefficient() {
     });
     let path = recording_path();
     replay.write_file(&path).unwrap();
-    assert_eq!(fs::read(&path).unwrap()[7], 60);
+    assert_eq!(&fs::read(&path).unwrap()[..7], b"VAREPL\0");
     let mut saved = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(

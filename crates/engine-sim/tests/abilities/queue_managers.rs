@@ -42,12 +42,12 @@ fn one_entity_runs_independent_queue_managers_and_scopes() {
         sim.step(&[
             Command::RequestAbility {
                 house: HouseId(0),
-                caster: actor,
+                caster: actor.into(),
                 ability: a,
             },
             Command::RequestAbility {
                 house: HouseId(0),
-                caster: actor,
+                caster: actor.into(),
                 ability: b,
             },
         ])

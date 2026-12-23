@@ -75,6 +75,16 @@ impl Sim {
         Some((product, free, u32::from(def.burst)))
     }
 
+    pub(crate) fn template_product_free(
+        &self,
+        house: HouseId,
+        template: TemplateId,
+    ) -> Option<u32> {
+        let limit = self.rules.templates()[template.0 as usize].production_limit?;
+        let counts = self.production.limits.0[template.0 as usize].as_ref()?;
+        Some(u32::from(limit).saturating_sub(counts[house.0 as usize]))
+    }
+
     pub(crate) fn product_order_capacity(&self, house: HouseId, ability: AbilityId) -> usize {
         self.product_quota(house, ability)
             .map_or(MAX_ENTITIES, |(_, free, units)| (free / units) as usize)

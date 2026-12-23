@@ -33,6 +33,10 @@ pub(crate) struct Pips {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PipSource {
+    OwnerLinks {
+        filled: u16,
+        excess: Option<u16>,
+    },
     Counters(Vec<(CounterId, i64, i64, u16)>),
     Passengers {
         fallback: u16,
@@ -136,14 +140,25 @@ impl HealthBar {
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub(crate) struct Insignia {
+    pub owner_marks: [Option<OwnerMark>; 2],
     pub health: BTreeMap<u32, HealthBar>,
     pub badges: Vec<Badge>,
     pub pips: BTreeMap<u32, Pips>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OwnerMark {
+    pub art: OverlayArt,
+    pub offset: [i16; 2],
+    pub frames: u16,
+    pub ticks: u64,
+}
 impl Insignia {
     pub(super) fn frames(&self) -> Vec<(&OverlayArt, u16)> {
         let mut result: Vec<_> = self.badges.iter().map(|b| (&b.art, b.frame)).collect();
+        for m in self.owner_marks.iter().flatten() {
+            result.extend((0..m.frames).map(|i| (&m.art, i)));
+        }
         for b in self.health.values() {
             result.extend(b.frames.into_iter().chain(b.empty).map(|i| (&b.art, i)));
             if let Some((art, index, _)) = &b.board {
@@ -153,6 +168,10 @@ impl Insignia {
         for p in self.pips.values() {
             result.extend(p.empty.map(|frame| (&p.art, frame)));
             match &p.source {
+                PipSource::OwnerLinks { filled, excess } => {
+                    result.push((&p.art, *filled));
+                    result.extend(excess.map(|v| (&p.art, v)));
+                }
                 PipSource::Counters(counters) => {
                     result.extend(counters.iter().map(|c| (&p.art, c.3)))
                 }
@@ -279,6 +298,26 @@ impl Insignia {
                     return Err(error("duplicate health template"));
                 }
             }
+        } else if kind == "Badge" && fields.contains_key("When.Binding") {
+            let index = match ini::required(fields, source, section, line, "When.Binding")?.as_str()
+            {
+                "Temporary" => 0,
+                "Permanent" => 1,
+                _ => return Err(error("expected Temporary or Permanent")),
+            };
+            let frames = bounded(fields, source, section, "Frames", 1u16, 1..=256)?;
+            let ticks = bounded(fields, source, section, "Ticks", 1u64, 1..=3600)?;
+            if self.owner_marks[index]
+                .replace(OwnerMark {
+                    art,
+                    offset,
+                    frames,
+                    ticks,
+                })
+                .is_some()
+            {
+                return Err(error("duplicate binding mark"));
+            }
         } else if kind == "Badge" {
             let name = ini::required(fields, source, section, line, "When.Tag")?;
             let tag = symbols
@@ -322,7 +361,17 @@ impl Insignia {
                 Some((_, v)) => Some(v.parse().map_err(|_| error("invalid EmptyFrame"))?),
                 None => Some(0),
             };
-            let data = if let Some((_, value)) = passengers {
+            let data = if let Some((_, value)) = fields.remove("OwnerLinkFrame") {
+                if passengers.is_some() {
+                    return Err(error("conflicting Pip sources"));
+                }
+                let filled = value.parse().map_err(|_| error("invalid OwnerLinkFrame"))?;
+                let excess = fields
+                    .remove("ExcessFrame")
+                    .map(|(_, v)| v.parse().map_err(|_| error("invalid ExcessFrame")))
+                    .transpose()?;
+                PipSource::OwnerLinks { filled, excess }
+            } else if let Some((_, value)) = passengers {
                 let fallback = value.parse().map_err(|_| error("invalid PassengerFrame"))?;
                 let mut frames = BTreeMap::new();
                 for (key, (at, value)) in std::mem::take(fields) {

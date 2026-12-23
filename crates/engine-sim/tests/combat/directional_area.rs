@@ -243,14 +243,16 @@ fn selected_cell_sets_direction_and_zero_vector_uses_caster_facing() {
         let ids: Vec<_> = sim.entities().collect();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability: symbols.ability("Scan").unwrap(),
         }])
         .unwrap();
         let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             cast,
             target: AbilityTarget::Cell(aim),
         }])
@@ -285,14 +287,16 @@ fn non_integral_explicit_aim_keeps_exact_zero_width_and_zero_angle() {
         let ids: Vec<_> = sim.entities().collect();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability: symbols.ability("Scan").unwrap(),
         }])
         .unwrap();
         let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: ids[0],
+            caster: engine_sim::AbilityCaster::Entity(ids[0]),
             cast,
             target: AbilityTarget::Cell(CellCoord { x: 4, y: 3 }),
         }])
@@ -331,14 +335,16 @@ fn exact_five_twelve_thirteen_line_includes_its_length_boundary() {
         let ids: Vec<_> = sim.entities().collect();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: ids[0],
+            caster: ids[0].into(),
             ability: symbols.ability("Scan").unwrap(),
         }])
         .unwrap();
         let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: HouseId(0),
-            caster: ids[0],
+            caster: engine_sim::AbilityCaster::Entity(ids[0]),
             cast,
             target: AbilityTarget::Cell(CellCoord { x: 6, y: 13 }),
         }])

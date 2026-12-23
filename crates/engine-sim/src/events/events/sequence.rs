@@ -182,6 +182,10 @@ impl Sim {
                         .lanes
                         .iter()
                         .any(|lane| matches!(lane.rule, EffectOrigin::Ability(..)));
+                let cast_operation = group
+                    .lanes
+                    .iter()
+                    .find_map(|lane| self.cast_operation(lane.event, lane.rule));
                 let weapon_operation = group
                     .lanes
                     .iter()
@@ -225,14 +229,14 @@ impl Sim {
                         budget.reserve(lane.rule)?;
                     }
                     let accepted = if direct_weapon
-                        || weapon_operation.is_some()
+                        || cast_operation.is_some()
                         || group.pending_cast_debit.is_some()
                     {
                         match self.stage_operation_payment(
                             &mut writes,
                             &mut budget,
                             group.pending_cast_debit,
-                            weapon_operation,
+                            cast_operation,
                             ground_impact,
                         )? {
                             operation::Settlement::Effective => {
@@ -264,8 +268,8 @@ impl Sim {
                         &mut queue,
                         &mut chain,
                     );
-                    if accepted && let Some(operation) = weapon_operation {
-                        self.commit_weapon_cast_effect(operation);
+                    if accepted && let Some(operation) = cast_operation {
+                        self.commit_cast_effect(operation);
                     }
                     Ok(accepted
                         && (!(ability_action || weapon_operation.is_some())

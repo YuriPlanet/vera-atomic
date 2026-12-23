@@ -273,7 +273,7 @@ impl SceneVisuals {
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
             {
-                let band = depth_bias::band(entity, def, terrain);
+                let band = depth_bias::band(entity, Some(def), terrain);
                 if let Some(style) = def.wake
                     && let Some((clip, origin)) =
                         self.wake.track(entity, host, position, now, style)
@@ -763,7 +763,7 @@ impl SceneVisuals {
                     primary: true,
                     pickable: policy.is_none_or(|def| def.pickable),
                     pick_through: policy.is_some_and(|def| def.pick_through),
-                    band: Default::default(),
+                    band: depth_bias::band(entity, policy, terrain),
                     depth_offset: 0.0,
                     ignore_fog,
                 });

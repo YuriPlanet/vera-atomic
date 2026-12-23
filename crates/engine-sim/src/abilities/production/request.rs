@@ -31,7 +31,13 @@ impl Sim {
         if self.rules.abilities.get(ability.0 as usize).is_none() {
             return Err(crate::UiObservationError::InvalidReference);
         }
-        match self.manual_production_check(observer, factory, ability, remaining) {
+        match self.manual_production_check(
+            observer,
+            factory,
+            ability,
+            remaining,
+            AdmissionOrder::PaymentFirst,
+        ) {
             Err(ProductionDiagnosticKind::AdmissionWorkLimit) => {
                 Err(crate::UiObservationError::BudgetExceeded)
             }
@@ -39,12 +45,13 @@ impl Sim {
         }
     }
 
-    fn manual_production_check(
+    pub(crate) fn manual_production_check(
         &self,
         house: HouseId,
         factory: SlotHandle,
         ability: AbilityId,
         remaining: &mut usize,
+        order: AdmissionOrder,
     ) -> Result<(), ProductionDiagnosticKind> {
         use ProductionDiagnosticKind as Denied;
         let template = self.template_slot(factory).ok_or(Denied::InvalidFactory)?;
@@ -55,7 +62,11 @@ impl Sim {
             return Err(Denied::AbilityNotMounted);
         }
         let def = &self.rules.abilities[ability.0 as usize];
-        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
+        if !def
+            .activation
+            .triggers
+            .is_some_and(TriggerMode::allows_active)
+        {
             return Err(Denied::Unsupported);
         }
         if self.production_global_slots() == 0 {
@@ -92,7 +103,7 @@ impl Sim {
             },
             payment: candidate.cost.map(|cost| (candidate.payer, cost)),
             payment_work: false,
-            order: AdmissionOrder::PaymentFirst,
+            order,
         };
         match self.check_operation_admission(request, remaining) {
             AdmissionResult::Allowed => Ok(()),
@@ -160,46 +171,54 @@ impl Sim {
         house: HouseId,
         caster: EntityId,
         ability: AbilityId,
-    ) -> (Option<Event>, Option<OperationId>) {
+    ) -> Option<(OperationId, OperationHandle)> {
         if house.0 as usize >= self.houses.len() {
             self.production_reject(ProductionDiagnosticKind::InvalidHouse);
-            return (None, None);
+            return None;
         }
         let Some(factory) = self.registry.get(caster) else {
             self.production_reject(ProductionDiagnosticKind::InvalidFactory);
-            return (None, None);
+            return None;
         };
         if self.owner_slot(factory) != Some(house) {
             self.production_reject(ProductionDiagnosticKind::NotOwner);
-            return (None, None);
+            return None;
         }
         let mut remaining = self.operation_store.admission_work[house.0 as usize];
-        let result = self.manual_production_check(house, factory, ability, &mut remaining);
+        let result = self.manual_production_check(
+            house,
+            factory,
+            ability,
+            &mut remaining,
+            AdmissionOrder::PaymentFirst,
+        );
         self.operation_store.admission_work[house.0 as usize] = remaining;
         if let Err(reason) = result {
             self.production_reject(reason);
-            return (None, None);
+            return None;
         }
-        let key = if RECEIPT {
+        let key = if RECEIPT || self.presentation.is_some() {
             self.production_slots(factory, ability)
                 .map(|(key, _, _)| key)
         } else {
             None
         };
-        let Some(ProductionAdmission {
-            id, counter_event, ..
-        }) = self.admit_production(factory, ability, TriggerContext::Manual)
-        else {
-            return (None, None);
-        };
-        let operation = key.map(|key| match key {
-            QueueKey::Entity(_, _) => OperationId::EntityProduction {
-                entity: caster,
-                order: id,
-            },
-            QueueKey::House(_, manager) => OperationId::HouseProduction { manager, order: id },
-        });
-        (counter_event, operation)
+        let admitted = self.admit_production(factory, ability, TriggerContext::Manual)?;
+        let id = admitted.id;
+        key.map(|key| {
+            (
+                match key {
+                    QueueKey::Entity(_, _) => OperationId::EntityProduction {
+                        entity: caster,
+                        order: id,
+                    },
+                    QueueKey::House(_, manager) => {
+                        OperationId::HouseProduction { manager, order: id }
+                    }
+                },
+                admitted.operation,
+            )
+        })
     }
     pub(crate) fn request_cancel_production(
         &mut self,

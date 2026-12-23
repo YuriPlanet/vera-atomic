@@ -93,6 +93,24 @@ impl<'a> Batches<'a> {
             return;
         }
         let layout = &config.insignia;
+        if layout.owner_marks.iter().any(Option::is_some)
+            && let Some(id) = EntityId::from_wire(entity.handle.0)
+            && let Some(binding) = host.sim().owner_binding(id)
+        {
+            let index = usize::from(binding == engine_sim::OwnerBinding::Permanent);
+            if let Some(m) = &layout.owner_marks[index] {
+                let top = layout.health.get(&entity.template_id).map_or(0, |h| h.rise);
+                let at = [
+                    origin[0] + f32::from(m.offset[0]),
+                    origin[1] + f32::from(m.offset[1]) - f32::from(top),
+                ];
+                self.add(
+                    &m.art,
+                    ((frame.frame / m.ticks) % u64::from(m.frames)) as u16,
+                    at,
+                );
+            }
+        }
 
         for b in layout
             .badges
@@ -122,6 +140,7 @@ impl<'a> Batches<'a> {
                 std::array::from_fn(|i| origin[i] + f32::from(style.offset[i])),
                 |counter| host.sim().counter(ScopeTarget::Entity(id), counter),
                 host.sim().container_slots(id),
+                host.sim().owner_link_count(id),
             );
         }
     }
@@ -131,9 +150,22 @@ impl<'a> Batches<'a> {
         base: [f32; 2],
         value: impl Fn(engine_schema::CounterId) -> Option<i64>,
         occupants: impl Iterator<Item = engine_schema::TemplateId>,
+        links: usize,
     ) {
         let mut frames = [p.empty; 64];
         match &p.source {
+            PipSource::OwnerLinks { filled, excess } => {
+                frames[..links.min(p.slots as usize)].fill(Some(*filled));
+                if links > p.slots as usize
+                    && let Some(excess) = excess
+                {
+                    self.add(
+                        &p.art,
+                        *excess,
+                        [base[0] + f32::from(p.slots) * f32::from(p.step[0]), base[1]],
+                    );
+                }
+            }
             PipSource::Passengers {
                 fallback,
                 frames: art,
@@ -229,7 +261,7 @@ pub(in crate::window::visuals) fn append_scale_pips(geometry: &mut Geometry<'_>,
         if health {
             assert!(batches.health(&scene, bar, point, (100, 100), true));
         } else {
-            batches.cargo(style, point, |_| Some(i % 21), std::iter::empty());
+            batches.cargo(style, point, |_| Some(i % 21), std::iter::empty(), 0);
         }
     }
     if health {

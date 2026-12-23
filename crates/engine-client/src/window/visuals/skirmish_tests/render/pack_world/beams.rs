@@ -34,7 +34,7 @@ pub(super) fn place(w: &mut World, name: &str, at: [i32; 2]) -> EntityId {
     w.host
         .step(&[Command::RequestAbility {
             house: PLAYER,
-            caster,
+            caster: caster.into(),
             ability,
         }])
         .unwrap();
@@ -50,8 +50,10 @@ pub(super) fn place(w: &mut World, name: &str, at: [i32; 2]) -> EntityId {
     let target = AbilityTarget::Cell(cell(w.anchor.x + at[0], w.anchor.y + at[1]));
     w.host
         .step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
             house: PLAYER,
-            caster,
+            caster: caster.into(),
             cast,
             target,
         }])
@@ -208,7 +210,7 @@ fn retail_skirmish_beam_mounts() {
     w.host
         .step(&plants.map(|caster| Command::RequestAbility {
             house: PLAYER,
-            caster,
+            caster: caster.into(),
             ability: sell,
         }))
         .unwrap();

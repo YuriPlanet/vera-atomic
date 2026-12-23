@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Optional presentation observations; never authoritative simulation state.
+mod feedback;
 use super::{EntityId, Position, Sim, SimFixed, SlotHandle, SpatialPose};
 use engine_schema::{AbilityId, TemplateId, WarheadId};
+pub use feedback::{OperationFeedback, OperationPhase};
 
 /// Maximum observations retained for one frame; later observations are counted.
 pub const MAX_PRESENTATION_EVENTS_PER_FRAME: usize = 65_536;
@@ -78,6 +80,12 @@ pub enum PresentationEvent {
         current: i64,
         maximum: i64,
     },
+    /// A committed non-projectile point emission. Carries no creator or intended target.
+    Emitted {
+        entity: EntityId,
+        template: TemplateId,
+        pose: SpatialPose,
+    },
     UnitProduced {
         entity: EntityId,
         template: TemplateId,
@@ -115,6 +123,7 @@ pub struct CounterReceipt {
 pub(crate) struct PresentationCapture {
     signals: [Option<engine_schema::UiSlotId>; crate::MAX_PLAYERS as usize],
     receipts: Vec<CounterReceipt>,
+    operations: feedback::Observations,
     events: Vec<PresentationEvent>,
     dropped: usize,
     teleports: Vec<Option<(u32, u64)>>,
@@ -129,6 +138,7 @@ impl PresentationCapture {
     pub(crate) fn begin_frame(&mut self) {
         self.events.clear();
         self.receipts.clear();
+        self.operations.begin_frame();
         self.signals.fill(None);
         self.dropped = 0;
         self.lethal_hit = None;

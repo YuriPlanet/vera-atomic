@@ -120,7 +120,7 @@ fn production_retries_narrow_exit_and_uses_wide_or_default_exit() {
         let id = sim.entities().next().unwrap();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: id,
+            caster: id.into(),
             ability,
         }])
         .unwrap();

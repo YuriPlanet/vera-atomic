@@ -103,16 +103,18 @@ fn full_primary_weapon_queue_does_not_starve_an_independent_secondary_slot() {
     sim.step(&[spawn(symbols.template("Shooter").unwrap(), 0, 1, 1)])
         .unwrap();
     let shooter = sim.entities().next().unwrap();
-    let (_, receipt) = sim
-        .step_with_ability_receipt(&[
+    let receipt = sim
+        .step_with_ability_receipts(&[
             Command::RequestAbility {
                 house: HouseId(0),
-                caster: shooter,
+                caster: shooter.into(),
                 ability: symbols.ability("Research").unwrap(),
             },
             spawn(symbols.template("Target").unwrap(), 1, 3, 1),
         ])
-        .unwrap();
+        .unwrap()
+        .1
+        .single(0);
     assert!(receipt.is_some());
     let target = sim.entities().find(|&entity| entity != shooter).unwrap();
     for _ in 0..4 {

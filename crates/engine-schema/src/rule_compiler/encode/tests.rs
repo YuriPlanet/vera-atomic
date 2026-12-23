@@ -17,6 +17,24 @@ fn locomotor_radius_has_explicit_little_endian_layout() {
 }
 
 #[test]
+fn held_ascent_raise_rate_has_explicit_little_endian_layout() {
+    let ascent = Ascent {
+        height: 3_i64 << 32,
+        rest: 1_i64 << 32,
+        pitch: 1_i64 << 32,
+        wait: 20,
+        descent: 1_i64 << 32,
+        raise_rate: 1_i64 << 24,
+    };
+    let mut bytes = Vec::new();
+    ascent.encode(&mut bytes);
+    assert_eq!(bytes.len(), 42);
+    assert_eq!(&bytes[..8], &(3_i64 << 32).to_le_bytes());
+    assert_eq!(&bytes[24..26], &20_u16.to_le_bytes());
+    assert_eq!(&bytes[34..], &(1_i64 << 24).to_le_bytes());
+}
+
+#[test]
 fn fog_effects_have_stable_codes_and_unsigned_fields() {
     let mut bytes = Vec::new();
     EffectOp::RevealArea {
@@ -176,13 +194,13 @@ fn production_records_have_stable_encodings() {
     assert_eq!(bytes, [2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
     bytes.clear();
     AbilityDef {
-        payment: Some(AbilityPayment {
+        payment: PaymentPlan::Paid {
             mode: CostMode::Prepay,
-            cost: AbilityCost {
+            costs: vec![AbilityCost {
                 counter: CounterId(258),
                 amount: 100,
-            },
-        }),
+            }],
+        },
         ..AbilityDef::default()
     }
     .encode(&mut bytes);
@@ -196,7 +214,7 @@ fn production_records_have_stable_encodings() {
     expected.extend_from_slice(&[0, 0]); // queue and entity
     expected.extend_from_slice(&[0; 4]); // eject effects
     expected.extend_from_slice(&[0; 4]); // data links
-    expected.extend_from_slice(&[6, 0]); // RechargeSpeed, Target
+    expected.extend_from_slice(&[6, 0, 0]); // RechargeSpeed, Target, Shot cost scope
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {
@@ -224,7 +242,12 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
     assert_eq!(bytes, [13, 0, 1]);
     bytes.clear();
     AbilityDef {
-        trigger_mode: Some(TriggerMode::ACTIVE),
+        activation: Activation {
+            subject: AbilitySubject::Entity,
+            grant_tag: None,
+            dispatch: None,
+            triggers: Some(TriggerMode::ACTIVE),
+        },
         start_conditions: vec![ConditionOp::SameOwner(
             ActorSelector::Self_,
             ActorSelector::Target,
@@ -268,8 +291,12 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
 #[test]
 fn cast_inputs_and_relocation_have_stable_layouts() {
     let mut bytes = Vec::new();
-    EffectOp::Relocate(ActorSelector::TargetGroup, DestinationSelector::TargetCell)
-        .encode(&mut bytes);
+    EffectOp::Relocate(
+        ActorSelector::TargetGroup,
+        DestinationSelector::TargetCell,
+        RelocationMode::Atomic,
+    )
+    .encode(&mut bytes);
     assert_eq!(bytes, [48, 4, 2]);
     bytes.clear();
     EffectOp::PlaceBlueprintAt(ActorSelector::Self_, DestinationSelector::TargetCell)
@@ -278,7 +305,7 @@ fn cast_inputs_and_relocation_have_stable_layouts() {
     bytes.clear();
     CastStepDef {
         input: Some(CastInput::Cell),
-        capture_area: Some(SearchAreaId(258)),
+        capture: CapturePlan::Selected(SearchAreaId(258)),
         ..CastStepDef::default()
     }
     .encode(&mut bytes);
@@ -295,7 +322,7 @@ fn trigger_flags_and_auto_search_have_explicit_codes() {
     bytes.clear();
     CastStepDef {
         input: Some(CastInput::Entity),
-        capture_area: Some(SearchAreaId(1)),
+        capture: CapturePlan::Selected(SearchAreaId(1)),
         auto_search_area: Some(SearchAreaId(258)),
         auto_search_origin: Some(AutoSearchOrigin::Previous),
         ..CastStepDef::default()
@@ -342,6 +369,7 @@ fn topology_operations_have_explicit_encodings() {
         fire_from_host: Some(crate::FirePorts {
             range_bonus: 2,
             alternate: true,
+            damage_multiplier: 6_i64 << 32,
             blocked_by: None,
         }),
         cargo_size: 3,
@@ -355,23 +383,15 @@ fn topology_operations_have_explicit_encodings() {
         ..EntityDef::default()
     }
     .encode(&mut bytes);
-    let mut expected = vec![0; 29]; // Includes occupancy and the absent route cycle.
-    expected.extend_from_slice(&[1, 0, 0xc1, 2, 1, 0, 1]); // capacity 256, ports, count, range, rotation, offset
-    expected.extend_from_slice(&1i64.to_le_bytes());
-    expected.extend_from_slice(&(-2i64).to_le_bytes());
-    expected.extend_from_slice(&3i64.to_le_bytes());
-    expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
-    expected.extend_from_slice(&[0; 8]);
-    expected.extend_from_slice(&[1, 3]); // footprint surface policy presence and mask
-    expected.push(0b1110_0001); // blueprint, adjacent, exit, cargo
-    expected.extend_from_slice(&[2, 2]); // adjacent and exit masks
-    expected.extend_from_slice(&[3, 0, 1, 6, 0]); // size 3, present limit 6
-    expected.push(0); // no placement constraint
-    expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
-    expected.extend_from_slice(&0i64.to_le_bytes()); // collision height
-    expected.push(1); // whole cell
-    expected.extend_from_slice(&64_u16.to_le_bytes()); // sight radius
-    assert_eq!(bytes, expected);
+    assert_eq!(
+        bytes,
+        [
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            1, 0, 193, 2, 1, 0, 0, 0, 0, 0, 6, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 254, 255, 255,
+            255, 255, 255, 255, 255, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+            3, 225, 2, 2, 3, 0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 64, 0, 0, 0
+        ]
+    );
     bytes.clear();
     QueueManagerDef {
         rally_offset: Some((-1, 2)),
@@ -477,4 +497,25 @@ fn scalar_field_payload_is_checked_on_both_paths() {
     }
     bytes[base + 8..base + 12].fill(255);
     assert!(decode(&bytes).is_err());
+}
+
+#[test]
+fn house_activation_is_tagged_and_rejects_wrong_scope_or_reference() {
+    let c=crate::compile_ini("grant.ini", "[Tag:Permit]\n[Ability:A]\nSubject=House\nGrantTag=Permit\nTriggerMode=Active\nEffects=Eff_SetTag(OwnerHouse,Permit,false)\n").unwrap();
+    let bytes = c.rules.to_bytes();
+    let decode = super::super::decode::decode_tables;
+    assert_eq!(decode(&bytes).unwrap().abilities, c.rules.abilities);
+    let mut record = Vec::new();
+    c.rules.abilities[0].encode(&mut record);
+    let at = bytes
+        .windows(record.len())
+        .position(|b| b == record)
+        .unwrap();
+    assert_eq!(&record[..6], &[7, 0, 0, 0, 0, 1]);
+    for (offset, v) in [(0, 5), (0, 15), (1, 1), (5, 0), (5, 2), (5, 3)] {
+        let mut bad = bytes.clone();
+        bad[at + offset] = v;
+        assert!(decode(&bad).is_err(), "offset {offset}={v}");
+    }
+    assert!(decode(&bytes[..at + 4]).is_err());
 }

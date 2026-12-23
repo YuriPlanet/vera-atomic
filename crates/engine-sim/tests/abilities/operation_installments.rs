@@ -115,12 +115,12 @@ fn queued_and_direct_installments_compete_and_retry_in_phase_order() {
     sim.step(&[
         Command::RequestAbility {
             house,
-            caster,
+            caster: caster.into(),
             ability: cast,
         },
         Command::RequestAbility {
             house,
-            caster: factory,
+            caster: factory.into(),
             ability: build,
         },
     ])

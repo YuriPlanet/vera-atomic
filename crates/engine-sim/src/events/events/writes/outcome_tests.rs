@@ -276,7 +276,7 @@ fn surface_abilities_charge_and_cool_down_only_for_merged_state_changes() {
         let caster = sim.entities().next().unwrap();
         let request = |ability| Command::RequestAbility {
             house: HouseId(0),
-            caster,
+            caster: caster.into(),
             ability,
         };
         let balance = |sim: &Sim| sim.counter(ScopeTarget::House(HouseId(0)), money).unwrap();

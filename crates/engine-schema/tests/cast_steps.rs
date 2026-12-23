@@ -17,12 +17,13 @@ fn cast_steps_and_relocate_preserve_typed_configuration() {
     let c = compile("[SearchArea:Area]\nRadius=3\n[CastStep:Source]\nInput=Cell\nCaptureArea=Area\n[CastStep:Target]\nInput=Cell\nEffects=Eff_Relocate(TargetGroup,TargetCell)\n").unwrap();
     let source = &c.rules.cast_steps[0];
     assert_eq!(source.input, Some(CastInput::Cell));
-    assert_eq!(source.capture_area, Some(SearchAreaId(0)));
+    assert_eq!(source.capture.area(), Some(SearchAreaId(0)));
     assert_eq!(
         c.rules.cast_steps[1].effects,
         [EffectOp::Relocate(
             ActorSelector::TargetGroup,
-            DestinationSelector::TargetCell
+            DestinationSelector::TargetCell,
+            engine_schema::RelocationMode::Atomic
         )]
     );
     assert_eq!(
@@ -51,5 +52,20 @@ fn malformed_cast_input_and_references_are_rejected() {
 fn unimplemented_cast_fields_are_rejected_by_the_compiler() {
     for key in ["Range=3", "InhibitorFilter=Unknown", "GuideFilter=Unknown"] {
         assert!(compile(&format!("[CastStep:Step]\n{key}\n")).is_err());
+    }
+}
+
+#[test]
+fn a_capture_origin_requires_an_area_an_input_and_an_earlier_selection() {
+    for fields in [
+        "CaptureOrigin=Previous",
+        "CaptureArea=A",
+        "Input=Cell\nCaptureArea=A\nCaptureOrigin=Earlier",
+        "Input=Cell\nCaptureArea=A\nCaptureOrigin=Previous",
+    ] {
+        let ini = format!(
+            "[SearchArea:A]\nRadius=1\n[Ability:B]\nCastSteps=One\n[CastStep:One]\n{fields}\n"
+        );
+        assert!(compile(&ini).is_err(), "{fields}");
     }
 }

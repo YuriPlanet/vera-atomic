@@ -41,7 +41,7 @@ fn self_transform_newborn_can_spend_its_own_wallet_from_on_spawn() {
         let old = sim.entities().next().unwrap();
         sim.step(&[Command::RequestAbility {
             house: HouseId(0),
-            caster: old,
+            caster: old.into(),
             ability: morph,
         }])
         .unwrap();
@@ -101,7 +101,7 @@ Effects=Eff_AddCounter(Self,Wallet,-1),Eff_TransformEntity(Self,New)\n";
     let old = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: old,
+        caster: old.into(),
         ability,
     }])
     .unwrap();
@@ -145,7 +145,7 @@ Effects=Eff_TransformEntity(Self,New),{effects}\n{counters}"
     let old = sim.entities().next().unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
-        caster: old,
+        caster: old.into(),
         ability,
     }])
     .unwrap();
