@@ -3,3 +3,9 @@
 /LOCAL.md
 docs/reference/ra2-decomp-weapon-logic-parity.md
 docs/reference/ra2-decomp-ux-parity-audit.md
+docs/reference/ra2-decomp-nuke-parity.md
+scripts/yr-architecture.mjs
+scripts/yr-architecture/graph.mjs
+scripts/yr-architecture/graph.test.mjs
+scripts/yr-architecture/overview.mjs
+scripts/yr-architecture/viewer.html

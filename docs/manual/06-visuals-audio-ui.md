@@ -4,6 +4,10 @@
 
 在 `visuals.ini` 中设置单位和地形的外观。在沙盒中按 `F5` 即可查看修改。声音、侧栏和键位分别见[音效与 EVA](audio.md)和[界面与操控](interface.md)。
 
+## 电力显示
+
+电力表可用 `OfflineCounter` 引用房间内各玩家自己的公开计数器。正值期间侧栏和画布显示有效供电为零，需求保持原值。停电结束后读取当前供电，显示层不改发电账本。
+
 ## 视觉预设
 
 - `[Visual:单位名称]` 指定主体。`[Layer:单位名称:部件名]` 定义炮塔、地基、天线等附加图像。`[Sequence:名称]` 指定各动作使用的帧。
@@ -97,7 +101,7 @@ When.Replaces=GI_Deployed  ; 变形前的单位名称
 ### 载具和炮塔
 
 - `TurretOffset3D` 在车身的模型坐标中移动炮塔图层。炮管另有图层时，请同时检查它的偏移。
-- `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。 `FireOrigin` 在转动前平移世界坐标原点，`FirePixelOffset.<技能名>` 把屏幕像素偏移投回世界平面，`FireFacing.<技能名>=Aim` 使用已观察的瞄准方向。用 `ChargeAction` 指定已挂载的蓄能技能，使步兵先表演开火序列的前段，提交后续播。充能时间必须小于片段长度。
+- `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。 `FireOrigin` 在转动前平移世界坐标原点，`FirePixelOffset.<技能名>` 把屏幕像素偏移投回世界平面，`FireFacing.<技能名>=Aim` 使用已观察的瞄准方向。用 `ChargeAction` 指定已挂载的蓄能技能（多个技能用逗号分隔，不能重复，按声明顺序取首个正在蓄能的技能），使步兵先表演开火序列的前段，提交后续播。充能时间必须小于片段长度。
 - 下例中 HTK 的炮塔向车尾偏移 13 个模型单位。调整美术时，请分别核对转轴和图层所用的单位。
 
 **在 [visuals/units/vehicles.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini) 中** · 原稿节选

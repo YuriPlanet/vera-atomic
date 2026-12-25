@@ -20,6 +20,10 @@ mod control;
 mod handoff;
 #[path = "ports.rs"]
 mod ports;
+#[path = "room.rs"]
+mod room;
+#[path = "service_limits.rs"]
+mod service_limits;
 #[path = "storage.rs"]
 mod storage;
 #[path = "support.rs"]
@@ -128,7 +132,7 @@ fn funds(sim: &Sim, s: &Symbols) -> i64 {
 }
 fn tick(sim: &mut Sim, n: u64) {
     for _ in 0..n {
-        sim.step(&[]).unwrap();
+        super::profile::step(sim, &[]);
     }
 }
 fn place(sim: &mut Sim, s: &Symbols, id: EntityId, x: i32, y: i32) {

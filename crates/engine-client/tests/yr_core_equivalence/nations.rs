@@ -83,57 +83,47 @@ fn national_orders_share_one_admission_with_captured_factories_and_the_test_side
 }
 
 #[test]
-fn previews_use_public_house_visibility_with_no_queue_or_payment_target() {
-    use engine_schema::UiButtonId;
-    use engine_sim::UiButtonContext;
+fn advanced_orders_follow_actual_factory_and_live_prerequisites() {
     for side in [9, 10] {
         let (mut sim, s) = economy(side, 15000, &[]);
-        let cards: Vec<_> = s
-            .iter()
-            .filter(|entry| entry.kind == RuleKind::UiButton && entry.name.starts_with("Locked"))
-            .collect();
-        let visible = |sim: &Sim| {
-            cards
-                .iter()
-                .filter_map(|entry| {
-                    let state = sim
-                        .observe_ui_button(
-                            PLAYER,
-                            UiButtonContext::House,
-                            UiButtonId(entry.id),
-                            &mut 2048,
-                        )
-                        .unwrap();
-                    state.visible.then_some(entry.name.as_str())
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(cards.len(), 14);
-        assert!(s.template("NAIRON").is_some() && s.ability("BuildNAIRON").is_some());
-        for card in &cards {
-            let name = card.name.trim_start_matches("Locked");
-            assert!(s.template(name).is_none() && s.ability(&card.name).is_none());
-            assert!(s.ability(&format!("Build{name}")).is_none());
-            assert!(s.ability(&format!("Train{name}")).is_none());
+        assert!(
+            !s.iter()
+                .any(|entry| entry.kind == RuleKind::UiButton && entry.name.starts_with("Locked"))
+        );
+        for product in ["CLEG", "TELE", "CAOS"] {
+            assert!(s.template(product).is_some());
+            assert!(s.ability(&format!("Train{product}")).is_some());
         }
-        if side == 10 {
-            assert_eq!(visible(&sim).len(), cards.len());
-        } else {
-            assert!(visible(&sim).is_empty());
-            let mobile = fixture(&mut sim, &s, "PCV", 11, 11);
-            request(&mut sim, &s, mobile, "DeployYard");
-            assert!(visible(&sim).is_empty());
-            fixture(&mut sim, &s, "YAWEAP", 10, 15);
-            assert!(!visible(&sim).contains(&"LockedTELE"));
-            let sensor = fixture(&mut sim, &s, "NAPSIS", 15, 10);
-            assert!(visible(&sim).contains(&"LockedTELE"));
-            assert!(visible(&sim).contains(&"LockedCAOS"));
-            assert!(!visible(&sim).contains(&"LockedSQD"));
+        let mobile = fixture(&mut sim, &s, "PCV", 11, 11);
+        request(&mut sim, &s, mobile, "DeployYard");
+        fixture(&mut sim, &s, "YAPOWR", 15, 10);
+        let factory = fixture(&mut sim, &s, "YAWEAP", 10, 15);
+        if side == 9 {
+            request(&mut sim, &s, factory, "TrainTELE");
+            assert!(sim.production_queue(factory).is_empty());
             assert_eq!(funds(&sim, &s), 15000);
+        }
+        let sensor = (side == 9).then(|| fixture(&mut sim, &s, "NAPSIS", 6, 10));
+        order(&mut sim, &s, factory, "TrainTELE", "TELE");
+        assert_eq!(funds(&sim, &s), 14000);
+        if let Some(sensor) = sensor {
             request(&mut sim, &s, sensor, "SellBuilding");
-            assert!(!visible(&sim).contains(&"LockedTELE"));
+            let balance = funds(&sim, &s);
+            request(&mut sim, &s, factory, "TrainTELE");
+            assert!(sim.production_queue(factory).is_empty());
+            assert_eq!(funds(&sim, &s), balance);
         }
     }
+    let (mut sim, s) = economy(0, 15000, &[]);
+    let mobile = fixture(&mut sim, &s, "AMCV", 11, 11);
+    request(&mut sim, &s, mobile, "Deploy");
+    fixture(&mut sim, &s, "GAPOWR", 15, 10);
+    let barracks = fixture(&mut sim, &s, "GAPILE", 5, 10);
+    request(&mut sim, &s, barracks, "TrainCLEG");
+    assert!(sim.production_queue(barracks).is_empty());
+    fixture(&mut sim, &s, "GATECH", 10, 15);
+    order(&mut sim, &s, barracks, "TrainCLEG", "CLEG");
+    assert_eq!(funds(&sim, &s), 13500);
 }
 
 #[test]
@@ -159,4 +149,185 @@ fn landable_products_clear_the_factory_exit_and_can_be_boarded_at_rally() {
         sim.context_cast(PLAYER, rider, craft),
         s.ability("EmbarkCarrier")
     );
+}
+
+#[test]
+fn chaos_pulse_changes_automatic_acquisition_without_transferring_control() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 9, 15000, &[]);
+        let yard = fixture(&mut sim, &s, "PCV", 11, 11);
+        request(&mut sim, &s, yard, "DeployYard");
+        fixture(&mut sim, &s, "YAPOWR", 15, 10);
+        let factory = fixture(&mut sim, &s, "YAWEAP", 10, 15);
+        let before = funds(&sim, &s);
+        let drone = order(&mut sim, &s, factory, "TrainCAOS", "CAOS");
+        assert_eq!(funds(&sim, &s), before - 1000);
+        tick(&mut sim, 80);
+        let pos = sim.position(drone).unwrap().cell_floor();
+        let victim = HouseId(1);
+        sim.step(&[
+            spawn(&s, victim, "HTNK", pos.x + 2, pos.y),
+            spawn(&s, victim, "AMCV", pos.x + 3, pos.y),
+            spawn(&s, victim, "ENGINEER", pos.x, pos.y + 2),
+            spawn(&s, victim, "CAOS", pos.x + 1, pos.y + 1),
+            spawn(&s, PLAYER, "SENGINEER", pos.x - 1, pos.y + 1),
+        ])
+        .unwrap();
+        let other = |name: &str| {
+            sim.entities()
+                .find(|&e| sim.template(e) == s.template(name) && sim.owner(e) == Some(victim))
+                .unwrap()
+        };
+        let (gun, truck, foot, immune) = (
+            other("HTNK"),
+            other("AMCV"),
+            other("ENGINEER"),
+            other("CAOS"),
+        );
+        let own = unit(&sim, &s, "SENGINEER");
+        let hp = sim.health(truck).unwrap().0;
+        let affected = |sim: &Sim, e, kind: &str| {
+            sim.active_statuses(e).any(|id| {
+                s.iter()
+                    .any(|def| def.kind == RuleKind::Status && def.name == kind && def.id == id.0)
+            })
+        };
+        request(&mut sim, &s, drone, "ChaosAttack");
+        assert!(
+            affected(&sim, gun, "ConfusedHull"),
+            "{:?}",
+            sim.diagnostics()
+        );
+        assert!(affected(&sim, foot, "ConfusedFoot"));
+        for e in [immune, own, drone] {
+            assert!(!affected(&sim, e, "ConfusedHull") && !affected(&sim, e, "ConfusedFoot"));
+        }
+        sim.step(&[
+            Command::Despawn { entity: drone },
+            Command::Despawn { entity: own },
+            Command::Despawn { entity: immune },
+        ])
+        .unwrap();
+        tick(&mut sim, 80);
+        assert_eq!(sim.owner(gun), Some(victim));
+        assert!(
+            sim.health(truck).unwrap().0 < hp,
+            "must engage a friendly without a force order"
+        );
+        tick(&mut sim, 218);
+        assert!(affected(&sim, gun, "ConfusedHull"));
+        tick(&mut sim, 1);
+        assert!(!affected(&sim, gun, "ConfusedHull"));
+        assert!(affected(&sim, foot, "ConfusedFoot"));
+        tick(&mut sim, 300);
+        assert!(!affected(&sim, foot, "ConfusedFoot"));
+    }
+}
+
+#[test]
+fn temporal_contributors_stack_and_only_the_last_departure_releases_the_target() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 0, 15000, &[]);
+        sim.step(&[
+            spawn(&s, PLAYER, "CLEG", 10, 10),
+            spawn(&s, PLAYER, "CLEG", 11, 10),
+            spawn(&s, HouseId(1), "ENGINEER", 12, 10),
+        ])
+        .unwrap();
+        let victims = |sim: &Sim| {
+            sim.entities()
+                .find(|&id| sim.template(id) == s.template("ENGINEER"))
+        };
+        let target = victims(&sim).unwrap();
+        let shooters = find(&sim, &s, "CLEG");
+        let progress = |sim: &Sim| {
+            sim.counter(
+                ScopeTarget::Entity(target),
+                s.counter("Displacement").unwrap(),
+            )
+            .unwrap()
+        };
+        tick(&mut sim, 4);
+        let start = progress(&sim);
+        assert!(start > 0, "no acquire: {:?}", sim.diagnostics());
+        tick(&mut sim, 2);
+        assert_eq!(progress(&sim), start + 32);
+        sim.step(&[Command::Despawn {
+            entity: shooters[0],
+        }])
+        .unwrap();
+        assert_eq!(progress(&sim), start + 40);
+        sim.step(&[Command::Despawn {
+            entity: shooters[1],
+        }])
+        .unwrap();
+        tick(&mut sim, 3);
+        assert_eq!(progress(&sim), 0);
+        let (hp, max) = sim.health(target).unwrap();
+        assert_eq!(hp, max);
+        sim.step(&[
+            spawn(&s, PLAYER, "CLEG", 10, 10),
+            spawn(&s, PLAYER, "CLEG", 11, 10),
+        ])
+        .unwrap();
+        for _ in 0..150 {
+            let old = progress(&sim);
+            tick(&mut sim, 1);
+            if victims(&sim).is_none() {
+                assert!(old < max * 10 && old + 16 >= max * 10);
+                break;
+            }
+        }
+        assert!(victims(&sim).is_none(), "{:?}", sim.diagnostics());
+    }
+}
+
+#[test]
+fn magnetic_orders_require_a_command_and_move_an_actual_hull() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 9, 15000, &[]);
+        let shooter = fixture(&mut sim, &s, "TELE", 10, 10);
+        let target = fixture(&mut sim, &s, "AMCV", 17, 10);
+        let start = sim.spatial_pose(target).unwrap();
+        tick(&mut sim, 35);
+        assert_eq!(sim.spatial_pose(target), Some(start));
+        let attack = |target| Command::ForceAttack {
+            house: PLAYER,
+            entities: vec![shooter],
+            target: AbilityTarget::Entity(target),
+        };
+        sim.step(&[attack(target)]).unwrap();
+        let mut lifted = false;
+        for _ in 0..60 {
+            tick(&mut sim, 1);
+            if sim.spatial_pose(target).unwrap().z > start.z {
+                lifted = true;
+                break;
+            }
+        }
+        assert!(lifted, "{:?}", sim.diagnostics());
+        sim.step(&[Command::Despawn { entity: shooter }]).unwrap();
+        tick(&mut sim, 40);
+        let end = sim.spatial_pose(target).unwrap();
+        assert_eq!(end.z, start.z);
+        assert!(end.position.x < start.position.x);
+        assert_eq!(sim.owner(target), Some(PLAYER));
+        request(&mut sim, &s, target, "Deploy");
+        let yard = unit(&sim, &s, "GACNST");
+        let old = sim.health(yard).unwrap().0;
+        let another = fixture(&mut sim, &s, "TELE", 10, 10);
+        sim.step(&[Command::ForceAttack {
+            house: PLAYER,
+            entities: vec![another],
+            target: AbilityTarget::Entity(yard),
+        }])
+        .unwrap();
+        tick(&mut sim, 65);
+        assert_eq!(
+            sim.health(yard).unwrap().0,
+            old - 80,
+            "{:?}",
+            sim.diagnostics()
+        );
+    }
 }

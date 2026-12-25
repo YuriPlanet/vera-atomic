@@ -8,6 +8,11 @@ fn charge(sim: &Sim, s: &Symbols, house: HouseId, name: &str) -> i64 {
         .unwrap()
 }
 
+fn unit_charge(sim: &Sim, s: &Symbols, entity: EntityId, name: &str) -> i64 {
+    sim.counter(ScopeTarget::Entity(entity), s.counter(name).unwrap())
+        .unwrap()
+}
+
 fn capture(sim: &mut Sim, s: &Symbols, h: HouseId, host: EntityId, x: i32) {
     sim.step(&[spawn(s, h, "ENGINEER", x - 1, 10)]).unwrap();
     let id = sim
@@ -112,6 +117,7 @@ fn air_support_only_charges_from_placed_facilities_even_without_power() {
         dispatch(
             &mut sim,
             &s,
+            plan,
             if side == 0 {
                 "AmericanParaDropSpecial"
             } else {
@@ -133,22 +139,30 @@ fn air_support_only_charges_from_placed_facilities_even_without_power() {
     }
 }
 
-pub(super) fn dispatch(sim: &mut Sim, s: &Symbols, ability: &str) {
-    let caster = engine_sim::AbilityCaster::House(PLAYER);
+pub(super) fn dispatch(sim: &mut Sim, s: &Symbols, caster: EntityId, ability: &str) {
+    dispatch_at(sim, s, caster, ability, CellCoord { x: 28, y: 22 })
+}
+
+fn dispatch_at(sim: &mut Sim, s: &Symbols, caster: EntityId, ability: &str, cell: CellCoord) {
+    let caster = engine_sim::AbilityCaster::Entity(caster);
     sim.step(&[Command::RequestAbility {
         house: PLAYER,
         caster,
         ability: s.ability(ability).unwrap(),
     }])
     .unwrap();
-    let cast = sim.cast_sessions(caster)[0].id;
+    let cast = sim
+        .cast_sessions(caster)
+        .first()
+        .unwrap_or_else(|| panic!("{ability}: {:?}", sim.diagnostics()))
+        .id;
     sim.step(&[Command::SelectAbilityTarget {
         house: PLAYER,
         caster,
         cast,
         attempt: 0,
         stage: 0,
-        target: AbilityTarget::Cell(CellCoord { x: 28, y: 22 }),
+        target: AbilityTarget::Cell(cell),
     }])
     .unwrap();
 }
@@ -170,7 +184,12 @@ fn tech_flight_uses_the_captor_roster() {
                 .unwrap();
             capture(&mut sim, &s, PLAYER, airport, 10);
             tick(&mut sim, 3600);
-            dispatch(&mut sim, &s, id);
+            assert_eq!(
+                charge(&sim, &s, PLAYER, "ParaDropStock"),
+                1,
+                "side={side} stock"
+            );
+            dispatch(&mut sim, &s, airport, id);
             assert_eq!(
                 charge(&sim, &s, PLAYER, "ParaDropStock"),
                 0,
@@ -208,97 +227,257 @@ fn tech_flight_uses_the_captor_roster() {
 }
 
 #[test]
-fn installed_source_pauses_and_restores_exact_remaining_grid_charge() {
+fn installed_source_keeps_its_own_grid_charge_and_pauses_while_offline() {
     for input in inputs() {
         let (mut sim, s) = match_with(input, 5, 10000, &[]);
         sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
         let mcv = unit(&sim, &s, "SMCV");
         request(&mut sim, &s, mcv, "DeploySoviet");
-        sim.step(&[spawn(&s, PLAYER, "NAIRON", 2, 2)]).unwrap();
-        let generator = unit(&sim, &s, "NAIRON");
-        let stock = |sim: &Sim| charge(sim, &s, PLAYER, "NAIRONCharge");
-        let clock = engine_schema::UiBindingId(
-            s.iter()
-                .find(|e| e.kind == RuleKind::UiBinding && e.name == "NAIRONClock")
-                .unwrap()
-                .id,
-        );
-        assert_eq!(sim.public_timer(clock, PLAYER), None);
-        assert_eq!(sim.public_timer(clock, HouseId(1)), None);
-        let online =
-            |sim: &Sim| sim.has_tag(ScopeTarget::House(PLAYER), s.tag("NAIRONEnabled").unwrap());
-        let supply = |delta| Command::AddCounter {
-            target: ScopeTarget::House(PLAYER),
-            counter: s.counter("PowerSupply").unwrap(),
-            delta,
-        };
-        assert_eq!(stock(&sim), 0);
-        place(&mut sim, &s, generator, 15, 10);
-        assert_eq!(charge(&sim, &s, PLAYER, "PowerDemand"), 200);
-        assert_eq!(stock(&sim), 1);
-        assert!(!online(&sim));
-        tick(&mut sim, 50);
-        assert_eq!(sim.public_timer(clock, PLAYER), Some((4500, true)));
-        sim.step(&[supply(200)]).unwrap();
-        assert!(online(&sim));
-        tick(&mut sim, 99);
-        request(&mut sim, &s, generator, "TogglePower");
-        assert!(!online(&sim));
-        tick(&mut sim, 53);
-        assert_eq!(sim.public_timer(clock, PLAYER), Some((4400, true)));
-        request(&mut sim, &s, generator, "TogglePower");
-        assert!(online(&sim));
-        tick(&mut sim, 4399);
-        assert_eq!(stock(&sim), 1);
-        tick(&mut sim, 1);
-        assert_eq!(stock(&sim), 2);
-        assert_eq!(sim.public_timer(clock, PLAYER), Some((0, false)));
-        sim.step(&[supply(-200)]).unwrap();
-        assert!(!online(&sim));
-        assert_eq!(stock(&sim), 2);
-        sim.step(&[supply(200)]).unwrap();
-        assert!(online(&sim));
-        // Releasing over an empty area still starts one cooldown.
-        dispatch(&mut sim, &s, "IronCurtainSpecial");
-        assert_eq!(stock(&sim), 1, "{:?}", sim.diagnostics());
-        tick(&mut sim, 4499);
-        assert_eq!(stock(&sim), 1);
-        tick(&mut sim, 1);
-        assert_eq!(stock(&sim), 2);
         sim.step(&[
-            spawn(&s, PLAYER, "HTNK", 27, 21),
-            spawn(&s, PLAYER, "HTNK", 30, 22),
-            spawn(&s, PLAYER, "E2", 29, 23),
+            spawn(&s, PLAYER, "NAIRON", 2, 2),
+            Command::AddCounter {
+                target: ScopeTarget::House(PLAYER),
+                counter: s.counter("PowerSupply").unwrap(),
+                delta: 200,
+            },
         ])
         .unwrap();
-        let hulls = find(&sim, &s, "HTNK");
-        assert_eq!(hulls.len(), 2);
-        let troop = unit(&sim, &s, "E2");
-        let shield = engine_schema::StatusId(
-            s.iter()
-                .find(|x| x.kind == RuleKind::Status && x.name == "IronCurtain")
-                .unwrap()
-                .id,
-        );
-        dispatch(&mut sim, &s, "IronCurtainSpecial");
-        assert_eq!(stock(&sim), 1);
-        assert!(sim.template(troop).is_none());
-        assert_eq!(
-            sim.observe_status_remaining(hulls[0], shield),
-            Some((750, 750))
-        );
-        assert_eq!(sim.observe_status_remaining(hulls[1], shield), None);
-        tick(&mut sim, 749);
-        assert_eq!(
-            sim.observe_status_remaining(hulls[0], shield),
-            Some((1, 750))
-        );
-        tick(&mut sim, 1);
-        assert_eq!(sim.observe_status_remaining(hulls[0], shield), None);
-        sim.step(&[Command::Despawn { entity: generator }]).unwrap();
-        assert_eq!(sim.public_timer(clock, PLAYER), None);
+        let tower = unit(&sim, &s, "NAIRON");
+        let stock = |sim: &Sim| unit_charge(sim, &s, tower, "NAIRONCharge");
+        let online =
+            |sim: &Sim| sim.has_tag(ScopeTarget::Entity(tower), s.tag("NAIRONOnline").unwrap());
+        let ready =
+            |sim: &Sim| sim.has_tag(ScopeTarget::Entity(tower), s.tag("NAIRONReady").unwrap());
         assert_eq!(stock(&sim), 0);
         assert!(!online(&sim));
+        place(&mut sim, &s, tower, 15, 10);
+        assert_eq!(charge(&sim, &s, PLAYER, "PowerDemand"), 200);
+        assert_eq!(stock(&sim), 1);
+        assert!(online(&sim));
+        tick(&mut sim, 100);
+        request(&mut sim, &s, tower, "TogglePower");
+        assert!(!online(&sim));
+        tick(&mut sim, 500);
+        assert_eq!(stock(&sim), 1);
+        request(&mut sim, &s, tower, "TogglePower");
+        assert!(online(&sim));
+        let mut elapsed = 0;
+        while stock(&sim) < 2 && elapsed < 4500 {
+            tick(&mut sim, 1);
+            elapsed += 1;
+        }
+        assert_eq!(stock(&sim), 2, "{elapsed}");
+        assert_eq!(elapsed, 4399, "{elapsed}");
+        assert!(ready(&sim));
+        dispatch(&mut sim, &s, tower, "IronCurtainSpecial");
+        assert_eq!(stock(&sim), 1, "{:?}", sim.diagnostics());
+        assert!(!ready(&sim));
+        // Low power pauses the same deadline without removing the online tag.
+        tick(&mut sim, 1000);
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("PowerSupply").unwrap(),
+            delta: -200,
+        }])
+        .unwrap();
+        tick(&mut sim, 30);
+        assert_eq!(stock(&sim), 1);
+        assert!(online(&sim));
+        tick(&mut sim, 4500);
+        assert_eq!(stock(&sim), 1);
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("PowerSupply").unwrap(),
+            delta: 200,
+        }])
+        .unwrap();
+        let mut resumed = 0;
+        while stock(&sim) < 2 && resumed < 3600 {
+            tick(&mut sim, 1);
+            resumed += 1;
+        }
+        assert_eq!(stock(&sim), 2, "{resumed}");
+        assert!(ready(&sim));
+        sim.step(&[Command::Despawn { entity: tower }]).unwrap();
+        assert!(
+            sim.counter(
+                ScopeTarget::Entity(tower),
+                s.counter("NAIRONCharge").unwrap()
+            )
+            .is_none()
+        );
+        assert!(!online(&sim));
+    }
+}
+
+#[test]
+fn twin_superweapon_buildings_charge_fire_and_pause_independently() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 5, 10000, &[]);
+        sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
+        let mcv = unit(&sim, &s, "SMCV");
+        request(&mut sim, &s, mcv, "DeploySoviet");
+        sim.step(&[
+            spawn(&s, PLAYER, "NAMISL", 2, 2),
+            spawn(&s, PLAYER, "NAMISL", 2, 3),
+            Command::AddCounter {
+                target: ScopeTarget::House(PLAYER),
+                counter: s.counter("PowerSupply").unwrap(),
+                delta: 400,
+            },
+        ])
+        .unwrap();
+        let silos = find(&sim, &s, "NAMISL");
+        assert_eq!(silos.len(), 2);
+        let (a, b) = (silos[0], silos[1]);
+        place(&mut sim, &s, a, 15, 10);
+        place(&mut sim, &s, b, 15, 15);
+        let stock = |sim: &Sim, silo: EntityId| unit_charge(sim, &s, silo, "NAMISLCharge");
+        let ready = |sim: &Sim, silo: EntityId| {
+            sim.has_tag(ScopeTarget::Entity(silo), s.tag("NAMISLReady").unwrap())
+        };
+        let online = |sim: &Sim, silo: EntityId| {
+            sim.has_tag(ScopeTarget::Entity(silo), s.tag("NAMISLOnline").unwrap())
+        };
+        assert_eq!((stock(&sim, a), stock(&sim, b)), (1, 1));
+        assert!(!ready(&sim, a) && !ready(&sim, b));
+        tick(&mut sim, 100);
+        request(&mut sim, &s, b, "TogglePower");
+        assert!(!online(&sim, b) && online(&sim, a));
+        tick(&mut sim, 1000);
+        assert_eq!(stock(&sim, b), 1);
+        assert_eq!(stock(&sim, a), 1);
+        request(&mut sim, &s, b, "TogglePower");
+        assert!(online(&sim, b));
+        let mut elapsed = 0;
+        while stock(&sim, a) < 2 && elapsed < 9000 {
+            tick(&mut sim, 1);
+            elapsed += 1;
+        }
+        assert_eq!(stock(&sim, a), 2, "a elapsed={elapsed}");
+        assert!((7890..=7905).contains(&elapsed), "a elapsed={elapsed}");
+        assert!(ready(&sim, a));
+        assert_eq!(stock(&sim, b), 1);
+        assert!(!ready(&sim, b));
+        let mut b_elapsed = 0;
+        while stock(&sim, b) < 2 && b_elapsed < 2000 {
+            tick(&mut sim, 1);
+            b_elapsed += 1;
+        }
+        assert_eq!(stock(&sim, b), 2, "b elapsed={b_elapsed}");
+        assert!((1000..=1015).contains(&b_elapsed), "b elapsed={b_elapsed}");
+        assert!(ready(&sim, b));
+        let origin_a = sim.position(a).unwrap();
+        dispatch(&mut sim, &s, a, "NukeSpecial");
+        assert_eq!(stock(&sim, a), 1, "{:?}", sim.diagnostics());
+        assert!(!ready(&sim, a));
+        assert_eq!(stock(&sim, b), 2);
+        assert!(ready(&sim, b));
+        let first = unit(&sim, &s, "NuclearAscent");
+        let first_pos = sim.position(first).unwrap();
+        assert_eq!(first_pos.x.to_bits() - origin_a.x.to_bits(), 375 << 24);
+        assert_eq!(first_pos.y.to_bits() - origin_a.y.to_bits(), 375 << 24);
+        let origin_b = sim.position(b).unwrap();
+        dispatch(&mut sim, &s, b, "NukeSpecial");
+        assert_eq!(stock(&sim, b), 1, "{:?}", sim.diagnostics());
+        assert!(!ready(&sim, b));
+        assert_eq!(stock(&sim, a), 1);
+        let second = find(&sim, &s, "NuclearAscent")
+            .into_iter()
+            .find(|&id| id != first)
+            .unwrap();
+        let second_pos = sim.position(second).unwrap();
+        assert_eq!(second_pos.x.to_bits() - origin_b.x.to_bits(), 375 << 24);
+        assert_eq!(second_pos.y.to_bits() - origin_b.y.to_bits(), 375 << 24);
+    }
+}
+
+#[test]
+fn sensor_reveals_only_exploration_without_power_or_strategic_permission() {
+    use engine_sim::FogCell;
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 9, 10000, &[]);
+        sim.step(&[
+            Command::AddCounter {
+                target: ScopeTarget::Global,
+                counter: s.counter("StrategicEnabled").unwrap(),
+                delta: -1,
+            },
+            spawn(&s, PLAYER, "YACNST", 5, 5),
+            spawn(&s, PLAYER, "NAPSIS", 2, 2),
+        ])
+        .unwrap();
+        let sensor = unit(&sim, &s, "NAPSIS");
+        tick(&mut sim, 3601);
+        assert_eq!(charge(&sim, &s, PLAYER, "PsychicRevealStock"), 0);
+        place(&mut sim, &s, sensor, 9, 5);
+        tick(&mut sim, 3600);
+        assert_eq!(charge(&sim, &s, PLAYER, "PsychicRevealStock"), 1);
+        let point = |x| CellCoord { x, y: 22 };
+        assert_eq!(sim.fog_cell_with_mask(1, point(13)), FogCell::Unexplored);
+        dispatch(&mut sim, &s, sensor, "PsychicRevealSpecial");
+        assert_eq!(charge(&sim, &s, PLAYER, "PsychicRevealStock"), 0);
+        assert_eq!(sim.fog_cell_with_mask(1, point(28)), FogCell::Fog);
+        assert_eq!(sim.fog_cell_with_mask(1, point(13)), FogCell::Fog);
+        assert_eq!(sim.fog_cell_with_mask(1, point(12)), FogCell::Unexplored);
+        assert_eq!(sim.fog_cell_with_mask(2, point(28)), FogCell::Unexplored);
+        tick(&mut sim, 1800);
+        sim.step(&[spawn(&s, PLAYER, "MapNAPSIS", 16, 4)]).unwrap();
+        sim.step(&[Command::Despawn { entity: sensor }]).unwrap();
+        tick(&mut sim, 1798);
+        assert_eq!(charge(&sim, &s, PLAYER, "PsychicRevealStock"), 1);
+        let other = unit(&sim, &s, "MapNAPSIS");
+        sim.step(&[Command::Despawn { entity: other }]).unwrap();
+        assert_eq!(charge(&sim, &s, PLAYER, "PsychicRevealStock"), 0);
+    }
+}
+
+#[test]
+fn twin_radars_share_one_spy_plane_charge_and_cooldown() {
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 5, 10000, &[]);
+        sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
+        let mcv = unit(&sim, &s, "SMCV");
+        request(&mut sim, &s, mcv, "DeploySoviet");
+        sim.step(&[
+            spawn(&s, PLAYER, "NARADR", 2, 2),
+            spawn(&s, PLAYER, "NARADR", 2, 3),
+            Command::AddCounter {
+                target: ScopeTarget::House(PLAYER),
+                counter: s.counter("PowerSupply").unwrap(),
+                delta: 200,
+            },
+        ])
+        .unwrap();
+        let radars = find(&sim, &s, "NARADR");
+        assert_eq!(radars.len(), 2);
+        let (a, b) = (radars[0], radars[1]);
+        place(&mut sim, &s, a, 15, 10);
+        place(&mut sim, &s, b, 15, 13);
+        assert_eq!(charge(&sim, &s, PLAYER, "SpyPlaneStock"), 0);
+        tick(&mut sim, 3600);
+        assert_eq!(charge(&sim, &s, PLAYER, "SpyPlaneStock"), 1);
+        dispatch(&mut sim, &s, a, "SpyPlaneSpecial");
+        assert_eq!(charge(&sim, &s, PLAYER, "SpyPlaneStock"), 0);
+        let caster_b = engine_sim::AbilityCaster::Entity(b);
+        sim.step(&[Command::RequestAbility {
+            house: PLAYER,
+            caster: caster_b,
+            ability: s.ability("SpyPlaneSpecial").unwrap(),
+        }])
+        .unwrap();
+        assert!(sim.cast_sessions(caster_b).is_empty());
+        tick(&mut sim, 100);
+        assert_eq!(charge(&sim, &s, PLAYER, "SpyPlaneStock"), 0);
+        let mut elapsed = 0;
+        while charge(&sim, &s, PLAYER, "SpyPlaneStock") < 1 && elapsed < 3700 {
+            tick(&mut sim, 1);
+            elapsed += 1;
+        }
+        assert_eq!(charge(&sim, &s, PLAYER, "SpyPlaneStock"), 1, "{elapsed}");
+        assert!((3490..=3505).contains(&elapsed), "{elapsed}");
+        dispatch(&mut sim, &s, b, "SpyPlaneSpecial");
+        assert_eq!(charge(&sim, &s, PLAYER, "SpyPlaneStock"), 0);
     }
 }
 
@@ -339,18 +518,18 @@ fn grid_follows_factory_prerequisites_room_switch_and_one_order_limit() {
             sim.step(&[spawn(&s, PLAYER, "NAIRON", 2, 2)]).unwrap();
             let provider = unit(&sim, &s, "NAIRON");
             place(&mut sim, &s, provider, 10, 15);
-            assert_eq!(charge(&sim, &s, PLAYER, "NAIRONCharge"), 0);
+            assert_eq!(unit_charge(&sim, &s, provider, "NAIRONCharge"), 0);
             continue;
         }
         let blueprint = order(&mut sim, &s, yard, "BuildNAIRON", "NAIRON");
-        assert_eq!(charge(&sim, &s, PLAYER, "NAIRONCharge"), 0);
+        assert_eq!(unit_charge(&sim, &s, blueprint, "NAIRONCharge"), 0);
         request(&mut sim, &s, yard, "BuildNAIRON");
         assert!(sim.production_queue(yard).is_empty());
         assert_eq!(cash - funds(&sim, &s), 2500);
         place(&mut sim, &s, blueprint, 10, 15);
         request(&mut sim, &s, yard, "BuildNAIRON");
         assert!(sim.production_queue(yard).is_empty());
-        assert_eq!(charge(&sim, &s, PLAYER, "NAIRONCharge"), 1);
+        assert_eq!(unit_charge(&sim, &s, blueprint, "NAIRONCharge"), 1);
     }
 }
 
@@ -373,25 +552,21 @@ fn chrono_preserves_offsets_and_only_moves_available_members_at_confirmation() {
         let device = unit(&sim, &s, "GACSPH");
         place(&mut sim, &s, device, 15, 10);
         tick(&mut sim, 6300);
-        let stock = |sim: &Sim| charge(sim, &s, PLAYER, "GACSPHCharge");
+        let stock = |sim: &Sim| unit_charge(sim, &s, device, "GACSPHCharge");
         assert_eq!(stock(&sim), 2);
-        dispatch(&mut sim, &s, "ChronoSphereSpecial");
-        let subject = engine_sim::AbilityCaster::House(PLAYER);
-        let old = sim.cast_sessions(subject)[0].id;
+        let subject = engine_sim::AbilityCaster::Entity(device);
         request(&mut sim, &s, device, "TogglePower");
-        assert!(sim.cast_sessions(subject).is_empty());
-        request(&mut sim, &s, device, "TogglePower");
-        sim.step(&[Command::SelectAbilityTarget {
+        assert!(!sim.has_tag(ScopeTarget::Entity(device), s.tag("GACSPHOnline").unwrap()));
+        sim.step(&[Command::RequestAbility {
             house: PLAYER,
             caster: subject,
-            cast: old,
-            attempt: 0,
-            stage: 1,
-            target: AbilityTarget::Cell(CellCoord { x: 24, y: 22 }),
+            ability: s.ability("ChronoSphereSpecial").unwrap(),
         }])
         .unwrap();
-        assert_eq!(stock(&sim), 2);
-        dispatch(&mut sim, &s, "ChronoSphereSpecial");
+        assert!(sim.cast_sessions(subject).is_empty());
+        request(&mut sim, &s, device, "TogglePower");
+        assert!(sim.has_tag(ScopeTarget::Entity(device), s.tag("GACSPHOnline").unwrap()));
+        dispatch(&mut sim, &s, device, "ChronoSphereSpecial");
         assert_eq!(stock(&sim), 2);
         sim.step(&[
             spawn(&s, PLAYER, "GTNK", 28, 22),
@@ -400,7 +575,7 @@ fn chrono_preserves_offsets_and_only_moves_available_members_at_confirmation() {
             spawn(&s, PLAYER, "FV", 23, 22),
         ])
         .unwrap();
-        let caster = engine_sim::AbilityCaster::House(PLAYER);
+        let caster = subject;
         let cast = sim.cast_sessions(caster)[0].id;
         let choose = Command::SelectAbilityTarget {
             house: PLAYER,
@@ -457,9 +632,9 @@ fn mutation_is_tied_to_a_lethal_hit_then_delayed_at_the_original_cell() {
         let hull = unit(&sim, &s, "HTNK");
         let far = unit(&sim, &s, "GI");
         let before = sim.health(hull);
-        dispatch(&mut sim, &s, "GeneticConverterSpecial");
+        dispatch(&mut sim, &s, device, "GeneticConverterSpecial");
         assert_eq!(
-            charge(&sim, &s, PLAYER, "YAGNTCCharge"),
+            unit_charge(&sim, &s, device, "YAGNTCCharge"),
             1,
             "{:?}",
             sim.diagnostics()
@@ -487,297 +662,115 @@ fn mutation_is_tied_to_a_lethal_hit_then_delayed_at_the_original_cell() {
     }
 }
 
-fn strategic_site(sim: &mut Sim, s: &Symbols, id: &str) -> EntityId {
-    let (mcv, deploy, yard, lab) = match id {
-        "YAPPET" => ("PCV", "DeployYard", "YACNST", "YATECH"),
-        "GAWEAT" => ("AMCV", "Deploy", "GACNST", "GATECH"),
-        "NAMISL" => ("SMCV", "DeploySoviet", "NACNST", "NATECH"),
-        _ => unreachable!(),
-    };
-    sim.step(&[spawn(s, PLAYER, mcv, 11, 11)]).unwrap();
-    request(sim, s, unit(sim, s, mcv), deploy);
-    let factory = unit(sim, s, yard);
-    let build = format!("Build{id}");
-    request(sim, s, factory, &build);
-    assert!(sim.production_queue(factory).is_empty());
-    sim.step(&[
-        spawn(s, PLAYER, lab, 2, 2),
-        Command::AddCounter {
-            target: ScopeTarget::House(PLAYER),
-            counter: s.counter("PowerSupply").unwrap(),
-            delta: 500,
-        },
-    ])
-    .unwrap();
-    place(sim, s, unit(sim, s, lab), 15, 10);
-    let before = funds(sim, s);
-    let site = order(sim, s, factory, &build, id);
-    assert_eq!(before - funds(sim, s), 5000);
-    place(sim, s, site, 10, 15);
-    let stock = format!("{id}Charge");
-    tick(sim, 8999);
-    assert_eq!(charge(sim, s, PLAYER, &stock), 1);
-    tick(sim, 1);
-    assert_eq!(charge(sim, s, PLAYER, &stock), 2);
-    site
-}
-
-fn charged_strike(side: u32, name: &str) -> (Match, Symbols, EntityId) {
-    let inputs = inputs();
-    let s = inputs[0].symbols.clone();
-    let sims = inputs.map(|input| {
-        let (mut sim, symbols) = match_with(input, side, 10000, &[]);
-        strategic_site(&mut sim, &symbols, name);
-        sim
-    });
-    let mut m = Match { sims, frame: 0 };
-    m.check();
-    for (sim, workers) in m.sims.iter_mut().zip([1, 4, 8]) {
-        assert!(sim.set_simulation_workers(workers));
-        sim.set_presentation_enabled(workers == 4);
-    }
-    let site = unit(&m.sims[0], &s, name);
-    (m, s, site)
-}
-
-fn fire(m: &mut Match, s: &Symbols, caster: engine_sim::AbilityCaster, ability: &str) {
-    m.step(&[Command::RequestAbility {
-        house: PLAYER,
-        caster,
-        ability: s.ability(ability).unwrap(),
-    }]);
-    let sim = &m.sims[0];
-    let cast = sim
-        .cast_sessions(caster)
-        .first()
-        .unwrap_or_else(|| panic!("{:?}", sim.diagnostics()))
-        .id;
-    m.step(&[Command::SelectAbilityTarget {
-        house: PLAYER,
-        caster,
-        cast,
-        attempt: 0,
-        stage: 0,
-        target: AbilityTarget::Cell(CellCoord { x: 28, y: 22 }),
-    }]);
-}
-
 #[test]
-fn dominator_claims_survivors_after_damage_but_not_the_outer_ring() {
-    let (mut m, s, _) = charged_strike(9, "YAPPET");
-    m.step(&[
-        spawn(&s, HouseId(1), "AMCV", 28, 22),
-        spawn(&s, HouseId(1), "SMCV", 30, 22),
-    ]);
-    let enemy = |name: &str| {
-        m.sims[0]
-            .entities()
-            .find(|&e| m.sims[0].template(e) == s.template(name))
-            .unwrap()
-    };
-    let near = enemy("AMCV");
-    let far = enemy("SMCV");
-    fire(
-        &mut m,
-        &s,
-        engine_sim::AbilityCaster::House(PLAYER),
-        "PsychicDominatorSpecial",
-    );
-    assert_eq!(
-        charge(&m.sims[0], &s, PLAYER, "YAPPETCharge"),
-        1,
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    assert!(m.sims[0].has_tag(ScopeTarget::Global, s.tag("PsychicBusy").unwrap()));
-    m.until(m.frame + 12);
-    assert_eq!(m.sims[0].owner(near), Some(HouseId(1)));
-    m.step(&[]);
-    assert_eq!(
-        m.sims[0].owner(near),
-        Some(PLAYER),
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    assert_eq!(m.sims[0].owner(far), Some(HouseId(1)));
-    m.until(m.frame + 47);
-    assert!(!m.sims[0].has_tag(ScopeTarget::Global, s.tag("PsychicBusy").unwrap()));
-    assert!(find(&m.sims[0], &s, "DominatorRing").is_empty());
-}
-
-#[test]
-fn weather_has_separate_warning_activity_and_cloud_drain() {
-    let (mut m, s, _) = charged_strike(0, "GAWEAT");
-    m.step(&[spawn(&s, PLAYER, "AMCV", 28, 22)]);
-    let target = unit(&m.sims[0], &s, "AMCV");
-    let hp = m.sims[0].health(target).unwrap().0;
-    fire(
-        &mut m,
-        &s,
-        engine_sim::AbilityCaster::House(PLAYER),
-        "LightningStormSpecial",
-    );
-    assert_eq!(
-        charge(&m.sims[0], &s, PLAYER, "GAWEATCharge"),
-        1,
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    let tag = |world: &Sim, name: &str| world.has_tag(ScopeTarget::Global, s.tag(name).unwrap());
-    assert!(tag(&m.sims[0], "WeatherBusy"));
-    m.until(m.frame + 249);
-    assert!(find(&m.sims[0], &s, "StormCloud").is_empty());
-    assert!(!tag(&m.sims[0], "RadarBlackout"));
-    m.step(&[]);
-    assert!(
-        tag(&m.sims[0], "RadarBlackout"),
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    let mut first = Vec::new();
-    for dt in 250..431 {
-        if first.len() < 6 {
-            for e in find(&m.sims[0], &s, "StormCloud") {
-                if !first.iter().any(|&(id, _, _)| id == e) {
-                    first.push((e, dt, m.sims[0].position(e).unwrap().cell_floor()));
-                }
-            }
-        }
-        if dt > 250 && dt % 5 == 0 {
-            let cells: Vec<_> = find(&m.sims[0], &s, "StormCloud")
-                .into_iter()
-                .map(|id| m.sims[0].position(id).unwrap().cell_floor())
-                .collect();
-            let center = CellCoord { x: 28, y: 22 };
-            let expected = (dt / 10 - 25).min(6);
-            assert_eq!(
-                cells.iter().filter(|&&p| p == center).count() as u64,
-                expected
-            );
-            for (i, a) in cells.iter().enumerate() {
-                for b in &cells[..i] {
-                    if *a != center || *b != center {
-                        assert!(
-                            a.x.abs_diff(b.x) + a.y.abs_diff(b.y) >= 3,
-                            "{dt}: {cells:?}"
-                        );
-                    }
-                }
-            }
-        }
-        if dt == 279 {
-            assert_eq!(m.sims[0].health(target).unwrap().0, hp);
-        }
-        if dt == 285 {
-            let pulse = s.template("StormBolt").unwrap();
-            for (idx, sim) in m.sims.iter().enumerate() {
-                let emitted=sim.presentation_events().iter().filter(|e|matches!(e,engine_sim::PresentationEvent::Emitted{template,..} if *template==pulse)).count();
-                assert_eq!(emitted, usize::from(idx == 1));
-            }
-        }
-        if dt == 290 {
-            assert!(
-                m.sims[0].health(target).is_none_or(|(v, _)| v <= hp - 250),
-                "{:?} {:?}",
-                first,
-                m.sims[0].diagnostics()
-            );
-        }
-        m.step(&[]);
-    }
-    assert_eq!(
-        first
+fn laboratory_force_shield_observes_centers_relations_and_independent_house_timer() {
+    for (input, lab) in inputs().into_iter().zip(["NATECH", "GATECH", "YATECH"]) {
+        let (mut sim, s) = match_roster(input, 5, 10000, &[], 3);
+        sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
+        let mcv = unit(&sim, &s, "SMCV");
+        request(&mut sim, &s, mcv, "DeploySoviet");
+        sim.step(&[
+            spawn(&s, PLAYER, lab, 2, 2),
+            Command::AddCounter {
+                target: ScopeTarget::House(PLAYER),
+                counter: s.counter("PowerSupply").unwrap(),
+                delta: 500,
+            },
+            Command::SetAlliance {
+                house: HouseId(1),
+                alliance: 0,
+            },
+        ])
+        .unwrap();
+        let source = unit(&sim, &s, lab);
+        place(&mut sim, &s, source, 15, 10);
+        tick(&mut sim, 4501);
+        assert_eq!(unit_charge(&sim, &s, source, "BarrierStock"), 2, "{lab}");
+        sim.step(&[
+            spawn(&s, HouseId(1), "GACNST", 18, 9),
+            spawn(&s, HouseId(2), "YACNST", 18, 13),
+            spawn(&s, PLAYER, "GTNK", 17, 13),
+        ])
+        .unwrap();
+        let owner_yard = |name| {
+            sim.entities()
+                .find(|&e| sim.template(e) == s.template(name))
+                .unwrap()
+        };
+        let allied = owner_yard("GACNST");
+        let enemy = owner_yard("YACNST");
+        let tank = unit(&sim, &s, "GTNK");
+        let status = s
             .iter()
-            .map(|(_, dt, c)| (*dt, c.x, c.y))
-            .collect::<Vec<_>>(),
-        [
-            (255, 25, 25),
-            (260, 28, 22),
-            (260, 32, 27),
-            (265, 30, 18),
-            (270, 28, 22),
-            (270, 28, 25)
-        ]
-    );
-    assert!(!tag(&m.sims[0], "RadarBlackout"));
-    assert!(tag(&m.sims[0], "WeatherBusy"));
-    m.until(m.frame + 59);
-    assert!(!tag(&m.sims[0], "WeatherBusy"));
-    for name in ["StormOrigin", "StormCloud", "StormBolt"] {
-        assert!(find(&m.sims[0], &s, name).is_empty());
+            .find(|x| x.kind == RuleKind::Status && x.name == "ForceShield")
+            .unwrap()
+            .id;
+        let protected = |sim: &Sim, e| sim.active_statuses(e).any(|st| st.0 == status);
+        let outage = |sim: &Sim| charge(sim, &s, PLAYER, "GridOutage");
+        // Soviet lab is 3x3, centered at (16,11). Other labs are 3x2.
+        let boundary = lab == "NATECH";
+        dispatch_at(
+            &mut sim,
+            &s,
+            source,
+            "ForceShieldSpecial",
+            CellCoord {
+                x: if boundary { 20 } else { 19 },
+                y: 11,
+            },
+        );
+        assert_eq!(outage(&sim), 1, "{lab} {:?}", sim.diagnostics());
+        assert_eq!(charge(&sim, &s, HouseId(1), "GridOutage"), 0);
+        assert_eq!(protected(&sim, source), !boundary, "{lab}");
+        assert!(protected(&sim, allied));
+        assert!(!protected(&sim, enemy));
+        assert!(!protected(&sim, tank));
+        tick(&mut sim, 499);
+        assert!(protected(&sim, allied));
+        tick(&mut sim, 1);
+        assert!(!protected(&sim, allied));
+        tick(&mut sim, 499);
+        assert_eq!(outage(&sim), 1);
+        tick(&mut sim, 1);
+        assert_eq!(outage(&sim), 0);
+        assert_eq!(charge(&sim, &s, PLAYER, "PowerSupply"), 500);
+        tick(&mut sim, 3600);
+        assert_eq!(unit_charge(&sim, &s, source, "BarrierStock"), 1);
+        tick(&mut sim, 950);
+        assert_eq!(unit_charge(&sim, &s, source, "BarrierStock"), 2);
     }
 }
 
+#[path = "support/intelligence.rs"]
+mod intelligence;
+#[path = "support/strategic.rs"]
+mod strategic;
+
 #[test]
-fn silo_launch_survives_loss_of_its_source_and_hits_once() {
-    let (mut m, s, site) = charged_strike(5, "NAMISL");
-    m.step(&[spawn(&s, PLAYER, "AMCV", 28, 22)]);
-    let target = unit(&m.sims[0], &s, "AMCV");
-    let hp = m.sims[0].health(target).unwrap().0;
-    fire(&mut m, &s, site.into(), "NukeSpecial");
-    assert_eq!(
-        charge(&m.sims[0], &s, PLAYER, "NAMISLCharge"),
-        1,
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    let ascent = unit(&m.sims[0], &s, "NuclearAscent");
-    let origin = m.sims[0].position(ascent).unwrap();
-    m.step(&[Command::Despawn { entity: site }]);
-    m.until(m.frame + 187);
-    assert_eq!(m.sims[0].position(ascent), Some(origin));
-    assert!(m.sims[0].projectile_altitude(ascent).unwrap() > SimFixed::from_int(75));
-    assert!(find(&m.sims[0], &s, "NuclearPayload").is_empty());
-    m.until(m.frame + 2);
-    assert!(
-        m.sims[0].position(ascent).is_none(),
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    let missile = unit(&m.sims[0], &s, "NuclearPayload");
-    let aim = m.sims[0].position(target).unwrap().cell_floor();
-    assert_eq!(m.sims[0].position(missile).unwrap().cell_floor(), aim);
-    assert!(m.sims[0].projectile_altitude(missile).unwrap() >= SimFixed::from_int(78));
-    m.until(m.frame + 810);
-    assert_eq!(m.sims[0].position(missile).unwrap().cell_floor(), aim);
-    assert_eq!(m.sims[0].health(target).unwrap().0, hp);
-    m.until(m.frame + 2);
-    assert!(
-        m.sims[0].position(missile).is_none(),
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    assert_eq!(
-        find(&m.sims[0], &s, "NuclearFlash").len(),
-        1,
-        "{:?}",
-        m.sims[0].diagnostics()
-    );
-    assert!(m.sims[0].health(target).is_none_or(|(v, _)| v <= hp - 600));
-    m.until(m.frame + 20);
-    assert!(find(&m.sims[0], &s, "NuclearFlash").is_empty());
-    let field = engine_schema::CellFieldId(
-        s.iter()
-            .find(|i| i.kind == RuleKind::CellField && i.name == "Radiation")
-            .unwrap()
-            .id,
-    );
-    let world = &m.sims[0];
-    assert_eq!(world.active_field_sites(), 1);
-    assert_eq!(world.field_level(aim, field), 500);
-    let edge = CellCoord {
-        x: aim.x + 10,
-        ..aim
-    };
-    let outside = CellCoord {
-        x: aim.x + 11,
-        ..aim
-    };
-    assert!((1..500).contains(&world.field_level(edge, field)));
-    assert_eq!(world.field_level(outside, field), 0);
-    m.until(m.frame + 71);
-    assert_eq!(m.sims[0].field_level(aim, field), 400);
-    m.until(m.frame + 409);
-    assert_eq!(m.sims[0].active_field_sites(), 0);
-    assert_eq!(m.sims[0].field_level(aim, field), 0);
+fn outpost_needs_capture_and_engages_a_real_enemy() {
+    for input in inputs() {
+        let (mut sim, s) = match_with_houses(input, 0, 100, &[], true);
+        let neutral = HouseId(2);
+        sim.step(&[spawn(&s, neutral, "NeutralMarker", 2, 2)])
+            .unwrap();
+        sim.step(&[
+            spawn(&s, neutral, "CAOUTP", 10, 10),
+            spawn(&s, HouseId(1), "AMCV", 14, 10),
+        ])
+        .unwrap();
+        let post = sim
+            .entities()
+            .find(|&id| sim.template(id) == s.template("CAOUTP"))
+            .unwrap();
+        let truck = sim
+            .entities()
+            .find(|&id| sim.template(id) == s.template("AMCV"))
+            .unwrap();
+        let hp = sim.health(truck).unwrap().0;
+        tick(&mut sim, 80);
+        assert_eq!(sim.health(truck).unwrap().0, hp);
+        capture(&mut sim, &s, PLAYER, post, 10);
+        tick(&mut sim, 80);
+        assert!(sim.health(truck).unwrap().0 < hp);
+    }
 }

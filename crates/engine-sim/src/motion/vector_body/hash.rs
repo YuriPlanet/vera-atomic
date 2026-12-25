@@ -84,7 +84,9 @@ impl VectorBody {
         hash_handle(h, self.impact_target);
         hash_cell(h, self.impact_cell);
         h.u8(u8::from(self.terminal));
-        h.u8(u8::from(self.spawned));
+        // The low bit is the spawn flag. Validated remaining contacts fit in five bits.
+        debug_assert!(self.bounces_left <= 16);
+        h.u8(u8::from(self.spawned) | (self.bounces_left << 1));
         if let Some(launcher) = self.launcher {
             h.u8(if launcher.mirrored { 2 } else { 1 });
             hash_handle(h, launcher.source);

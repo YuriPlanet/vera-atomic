@@ -53,7 +53,7 @@ fn fixed_values_use_signed_q32_and_checked_input() {
             ActorSelector::Child,
             ActorSelector::Source,
             engine_schema::ModifierKind::WeaponDamage,
-            5i64 << 30
+            engine_schema::ModifierFactor::Fixed(5i64 << 30)
         )]
     );
 }

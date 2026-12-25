@@ -118,7 +118,15 @@ impl Sim {
 
     pub(crate) fn lending_to(&self, source: SlotHandle, ability: AbilityId) -> Option<SlotHandle> {
         let root = *self.entities.network.assigned.get(source.slot)?;
-        (self.cooperation(root)?.source_ability == ability).then_some(root)
+        // Lending reserves the shared firing channel across loadout changes.
+        let reserved = self.cooperation(root)?.source_ability;
+        let key = |id: AbilityId| {
+            self.rules
+                .abilities
+                .get(id.0 as usize)
+                .map(|a| a.cooldown.key(id))
+        };
+        (key(reserved)? == key(ability)?).then_some(root)
     }
     pub(crate) fn charge_owner(
         &self,
@@ -326,6 +334,20 @@ impl Sim {
                     target: Some(receiver),
                     ..event
                 };
+                let key = self.rules.abilities[ability.0 as usize]
+                    .cooldown
+                    .key(ability);
+                for op in self.weapon_operations(actor) {
+                    spend(budget)?;
+                    let current = self.operation_store.record(op).ability;
+                    if self.rules.abilities[current.0 as usize]
+                        .cooldown
+                        .key(current)
+                        == key
+                    {
+                        return Ok(false);
+                    }
+                }
                 return Ok(!self.ability_in_flight_bounded(actor, ability, budget)?
                     && self.combined_modifier_bounded(
                         actor,

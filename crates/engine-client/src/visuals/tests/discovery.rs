@@ -162,7 +162,10 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         let on = ability_clip("TogglePower");
         assert_eq!((on.start, on.frames), (339, 1));
         assert_eq!(clips.clips[&clips.denied[&power.0]].start, 384);
-        assert_eq!(clips.clips.len(), 43);
+        let disarm = ability_clip("DefuseBomb");
+        assert_eq!((disarm.start, disarm.frames), (369, 1));
+        assert_eq!(disarm.frame(std::time::Duration::from_secs(30)), 369);
+        assert_eq!(clips.clips.len(), 44);
         for (i, def) in compiled.rules.templates().iter().enumerate() {
             let marker = config
                 .layers(i as u32)
@@ -188,7 +191,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         );
         assert_eq!(config.insignia.badges.len(), 3);
         assert!(config.insignia.owner_marks.iter().all(Option::is_some));
-        assert_eq!(config.insignia.pips.len(), 15 + 147);
+        assert_eq!(config.insignia.pips.len(), 16 + 147);
         for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG", "MIND", "YAPSYT"] {
             assert!(
                 config
@@ -202,14 +205,14 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             config.insignia.pips[&compiled.symbols.template("FV").unwrap().0].slots,
             1
         );
-        for name in ["SHAD", "BFRT", "NABNKR"] {
+        for name in ["SHAD", "BFRT", "NABNKR", "HTK"] {
             let pip = &config.insignia.pips[&compiled.symbols.template(name).unwrap().0];
             assert_eq!((pip.empty, pip.slots), (Some(0), 5));
         }
         let style = config.tactical.as_ref().unwrap();
         assert_eq!(
             (style.names.len(), style.line_ticks, style.limit),
-            (SKIRMISH_UNITS_AND_BUILDINGS.len() - 2, 25, 6)
+            (SKIRMISH_UNITS_AND_BUILDINGS.len() - 3, 25, 6)
         );
         // YR 1.001 ART. AMRADR shares GAAIRC, while the two depots differ.
         use crate::visuals::config::ShpDepthMode::{Building, Mounted};
@@ -291,7 +294,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 );
             }
         }
-        assert_eq!(mounted, [145, 7], "{theater} SHP/VXL building mounts");
+        assert_eq!(mounted, [151, 8], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"
@@ -307,14 +310,14 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
-            if !matches!(*name, "MaverickRound" | "Maverick2Round") {
+            if !matches!(*name, "MaverickRound" | "Maverick2Round" | "MigRound") {
                 assert!(style.names.contains_key(&template.0), "{theater} {name}");
             }
         }
         assert!(config.has_state_tints(), "{theater}");
         let styled = config.state_styles(compiled.symbols.template("HTNK").unwrap().0);
-        assert_eq!(styled.len(), 1);
-        assert!(styled[0].envelope.is_some());
+        assert_eq!(styled.len(), 5);
+        assert!(styled.iter().all(|style| style.envelope.is_some()));
         for name in [
             "GACNST", "NACNST", "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAWEAP", "NAWEAP",
             "GAPILE", "NAHAND", "GAAIRC", "AMRADR", "NARADR", "GAPILL", "NALASR", "ATESLA",
@@ -440,6 +443,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             "IFVMissile",
             "MaverickRound",
             "Maverick2Round",
+            "MigRound",
         ] {
             let template = compiled.symbols.template(name).unwrap();
             let visual = config.definition(template.0).unwrap();
@@ -460,7 +464,10 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             assert!(visual.flash.is_none(), "{theater} {name}");
             assert_eq!(
                 visual.trail.is_some(),
-                matches!(name, "IFVMissile" | "MaverickRound" | "Maverick2Round"),
+                matches!(
+                    name,
+                    "IFVMissile" | "MaverickRound" | "Maverick2Round" | "MigRound"
+                ),
                 "{theater} {name}"
             );
             if let Some(trail) = visual.trail {

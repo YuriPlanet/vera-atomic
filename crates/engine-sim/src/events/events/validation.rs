@@ -167,6 +167,7 @@ pub(crate) fn compute_unsupported(
                 }) && match op {
                     Condition::Always
                     | Condition::Chance { .. }
+                    | Condition::FramePhase { .. }
                     | Condition::OwnerHasEntityWithTag(_) => true,
                     Condition::LinkedSurface(actor, _)
                     | Condition::InPassRange(actor, _)

@@ -184,7 +184,7 @@ fn mapped_audio_triggers<'a>(
                 phase: engine_render_proto::fx::ChargePhase::Started,
                 ..
             } => (AudioKey::Charge(ability), source_pose.position),
-            CueKind::Charge { .. } => continue,
+            CueKind::Distributed { .. } | CueKind::Charge { .. } => continue,
             CueKind::EntityTransformed {
                 new_template,
                 new_pose,

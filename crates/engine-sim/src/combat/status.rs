@@ -209,7 +209,7 @@ impl Statuses {
             let profile = (
                 status.override_locomotor.expect("override index"),
                 status.landing_facing,
-                status.cancel_on_move,
+                status.policy.cancel_on_move,
             );
             match selected {
                 None => selected = Some((status.override_priority, profile)),
@@ -247,7 +247,7 @@ impl Statuses {
                         let profile = rules.statuses[id.0 as usize]
                             .override_locomotor
                             .expect("override index");
-                        rules.statuses[id.0 as usize].cancel_on_move
+                        rules.statuses[id.0 as usize].policy.cancel_on_move
                             && rules.locomotors[profile.0 as usize].vector_motion.is_none()
                     })
                     .collect()

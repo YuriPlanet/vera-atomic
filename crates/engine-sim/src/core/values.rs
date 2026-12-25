@@ -110,6 +110,7 @@ pub(crate) fn value_supported_in_area(
             }
             ValueOp::HeightAboveSupport(actor)
             | ValueOp::Contributors(actor)
+            | ValueOp::ContentsCount(actor)
             | ValueOp::Hp(actor)
             | ValueOp::MaxHp(actor)
                 if entity_actor(actor) && actor_ok(actor) =>
@@ -140,6 +141,7 @@ pub(crate) fn value_supported_in_area(
             | ValueOp::Sub
             | ValueOp::Mul
             | ValueOp::Div
+            | ValueOp::PowInt
             | ValueOp::Min
             | ValueOp::Max => 2,
             ValueOp::Floor => 1,
@@ -200,6 +202,22 @@ fn binary(op: ValueOp, a: i128, b: i128) -> i128 {
             let fraction = low * (b >> 32) + ((low * (b & FRACTION_MASK)) >> 32);
             signed_bits(whole.saturating_add(fraction), negative)
         }
+        ValueOp::PowInt => {
+            // Nonnegative integer exponent. Bound the work to 32 squarings.
+            let mut exponent = (b / ONE).clamp(0, i128::from(u32::MAX)) as u32;
+            let mut result = ONE;
+            let mut base = a;
+            while exponent != 0 {
+                if exponent & 1 != 0 {
+                    result = binary(ValueOp::Mul, result, base);
+                }
+                exponent >>= 1;
+                if exponent != 0 {
+                    base = binary(ValueOp::Mul, base, base);
+                }
+            }
+            result
+        }
         ValueOp::Div if b != 0 => {
             signed_bits(divide_bits(a.unsigned_abs(), b.unsigned_abs()), negative)
         }
@@ -236,7 +254,13 @@ pub(crate) fn spend_condition_values(
 
 fn value_work(rules: &Rules, input: ValueInput) -> Result<usize, ()> {
     match input {
-        ValueInput::Expr(id) => Ok(rules.value_exprs.get(id.0 as usize).ok_or(())?.ops.len()),
+        ValueInput::Expr(id) => {
+            let ops = &rules.value_exprs.get(id.0 as usize).ok_or(())?.ops;
+            Ok(ops
+                .iter()
+                .map(|op| if matches!(op, ValueOp::PowInt) { 64 } else { 1 })
+                .sum())
+        }
         ValueInput::Integer(_) | ValueInput::Counter(_, _) => Ok(0),
     }
 }
@@ -325,10 +349,23 @@ impl Sim {
             .or_else(|| self.counter_slot(target, id))
     }
 
-    fn eval_bits(&self, event: Event, input: ValueInput) -> Option<i128> {
+    pub(crate) fn eval_bits(&self, event: Event, input: ValueInput) -> Option<i128> {
         self.eval_bits_in_area(event, input, None)
     }
 
+    pub(crate) fn factor_at(
+        &self,
+        event: Event,
+        distance: Option<i64>,
+        factor: engine_schema::ModifierFactor,
+    ) -> Option<i64> {
+        match factor {
+            engine_schema::ModifierFactor::Fixed(bits) => Some(bits),
+            engine_schema::ModifierFactor::Expr(id) => self
+                .eval_bits_in_area(event, ValueInput::Expr(id), distance)
+                .map(|n| n.clamp(0, i128::from(i64::MAX)) as i64),
+        }
+    }
     fn eval_bits_in_area(
         &self,
         event: Event,
@@ -433,6 +470,12 @@ impl Sim {
                     };
                     integer_bits(i64::from(self.contribution_count(entity)))
                 }
+                ValueOp::ContentsCount(actor) => {
+                    let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
+                        return None;
+                    };
+                    integer_bits(self.container_children(entity).len() as i64)
+                }
                 ValueOp::Hp(actor) | ValueOp::MaxHp(actor) => {
                     let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
                         return None;
@@ -521,6 +564,7 @@ impl Sim {
                 | ValueOp::Sub
                 | ValueOp::Mul
                 | ValueOp::Div
+                | ValueOp::PowInt
                 | ValueOp::Min
                 | ValueOp::Max => {
                     len = len.checked_sub(2)?;

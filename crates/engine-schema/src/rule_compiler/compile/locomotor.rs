@@ -117,6 +117,14 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let lifetime = reader
         .optional::<u32>("Lifetime")
         .or_else(|| (mode == Some(LocomotorMode::Ballistic)).then_some(3600));
+    let bounce_count = reader.optional::<u8>("Bounce.Count").unwrap_or(0);
+    let bounce_restitution = reader
+        .optional::<Fixed>("Bounce.Restitution")
+        .map_or(1_i64 << 32, |v| v.0);
+    let bounce_loss = reader.optional::<Fixed>("Bounce.Loss").map_or(0, |v| v.0);
+    let bounce_min_speed = reader
+        .optional::<Fixed>("Bounce.MinSpeed")
+        .map_or(0, |v| v.0);
     let brake_floor = reader
         .optional::<Fixed>("BrakeFloor")
         .map_or(DEFAULT_BRAKE_FLOOR, |v| v.0);
@@ -422,6 +430,25 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if !(0..=(64_i64 << 32)).contains(&scatter) || flight_time > 65535 {
         invalid.push("invalid Scatter or FlightTime");
     }
+    if bounce_count > 16
+        || !(0..=1_i64 << 32).contains(&bounce_restitution)
+        || bounce_loss < 0
+        || bounce_min_speed < 0
+    {
+        invalid.push(
+            "Bounce.Count must be 0..16, Restitution in [0,1], Loss and MinSpeed nonnegative",
+        );
+    }
+    if bounce_count == 0
+        && ["Bounce.Restitution", "Bounce.Loss", "Bounce.MinSpeed"]
+            .iter()
+            .any(|k| section.fields.contains_key(*k))
+    {
+        invalid.push("bounce response requires positive Bounce.Count");
+    }
+    if bounce_count > 0 && mode != Some(LocomotorMode::Ballistic) {
+        invalid.push("Bounce.Count requires Mode=Ballistic");
+    }
     if let Some(field) = section.fields.get("LaunchOffset")
         && mode != Some(LocomotorMode::Ballistic)
     {
@@ -468,6 +495,10 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "FlightTime",
             "Scatter",
             "Lifetime",
+            "Bounce.Count",
+            "Bounce.Restitution",
+            "Bounce.Loss",
+            "Bounce.MinSpeed",
             "GroundContact",
             "LandingRadius",
             "MinSpeedPerTick",
@@ -540,6 +571,10 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         homing_altitude: homing_altitude.unwrap_or(0),
         scatter,
         lifetime,
+        bounce_count,
+        bounce_restitution,
+        bounce_loss,
+        bounce_min_speed,
         landing_radius: landing_radius as u8,
         flight,
         ground_contact: ground_contact.unwrap_or(

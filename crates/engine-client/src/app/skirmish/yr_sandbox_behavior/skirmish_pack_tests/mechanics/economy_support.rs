@@ -1,0 +1,470 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use engine_schema::QueueManagerId;
+
+fn funds(sim: &engine_sim::Sim, s: &engine_schema::Symbols) -> i64 {
+    sim.counter(ScopeTarget::House(PLAYER), s.counter("Money").unwrap())
+        .unwrap()
+}
+
+fn deliver_for_test(compiled: &engine_schema::Compilation, purifiers: u8, split: bool) -> i64 {
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(compiled, 2);
+    spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    place_building(&mut sim, s, "GAREFN", PLAYER, 15, 10);
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    let free: Vec<_> = sim
+        .entities()
+        .filter(|&id| sim.template(id) == s.template("CMIN"))
+        .map(|entity| Command::Despawn { entity })
+        .collect();
+    sim.step(&free).unwrap();
+    for index in 0..purifiers {
+        let purifier = place_building(&mut sim, s, "GAOREP", PLAYER, 10 + i32::from(index) * 4, 14);
+        assert_eq!(
+            sim.is_blueprint_pending(purifier),
+            Some(false),
+            "GAOREP placement"
+        );
+    }
+    sim.step(&[]).unwrap();
+    let miner = spawn_template(&mut sim, s, "CMIN", PLAYER, 3, 5);
+    let cargo = s.counter("ChronoOre").unwrap();
+    let target = ScopeTarget::Entity(miner);
+    let before = funds(&sim, s);
+    let mut remaining = 4;
+    while remaining > 0 {
+        let batch = if split { 1 } else { remaining };
+        sim.step(&[Command::AddCounter {
+            target,
+            counter: cargo,
+            delta: batch,
+        }])
+        .unwrap();
+        remaining -= batch;
+        for _ in 0..1500 {
+            sim.step(&[]).unwrap();
+            if sim.counter(target, cargo) == Some(0) {
+                break;
+            }
+        }
+        assert_eq!(sim.counter(target, cargo), Some(0));
+    }
+    funds(&sim, s) - before
+}
+
+#[test]
+fn skirmish_pack_ore_purifier_scales_actual_deliveries_and_split_carry() {
+    let (compiled, _) = compile_skirmish_pack();
+    assert_eq!(deliver_for_test(&compiled, 0, false), 100);
+    assert_eq!(deliver_for_test(&compiled, 1, false), 125);
+    assert_eq!(deliver_for_test(&compiled, 1, true), 125);
+    assert_eq!(deliver_for_test(&compiled, 2, false), 150);
+}
+
+#[test]
+fn skirmish_pack_industrial_plant_discounts_future_orders_and_sale_restores_price() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = skirmish_with_side(&compiled, 2, 5);
+    spawn_template(&mut sim, s, "NACNST", PLAYER, 10, 10);
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::House(PLAYER),
+        counter: s.counter("Money").unwrap(),
+        delta: 10000,
+    }])
+    .unwrap();
+    let power1 = place_building(&mut sim, s, "NAPOWR", PLAYER, 14, 10);
+    let power2 = place_building(&mut sim, s, "NAPOWR", PLAYER, 14, 12);
+    let factory = place_building(&mut sim, s, "NAWEAP", PLAYER, 10, 14);
+    assert_eq!(sim.is_blueprint_pending(power1), Some(false), "power1");
+    assert_eq!(sim.is_blueprint_pending(power2), Some(false), "power2");
+    assert_eq!(sim.is_blueprint_pending(factory), Some(false), "factory");
+    let queue = QueueManagerId(named_id(s, RuleKind::QueueManager, "VehicleQueue"));
+    let start_funds = funds(&sim, s);
+
+    sim.step(&[request(s, factory, "TrainHTNK")]).unwrap();
+    sim.step(&[]).unwrap();
+    let plant = place_building(&mut sim, s, "NAINDP", PLAYER, 5, 10);
+    assert_eq!(
+        sim.is_blueprint_pending(plant),
+        Some(false),
+        "NAINDP placement"
+    );
+    sim.step(&[]).unwrap();
+    assert!(sim.has_tag(
+        ScopeTarget::Entity(plant),
+        s.tag("IndustrialPlantActive").unwrap()
+    ));
+    sim.step(&[request(s, factory, "TrainHTNK")]).unwrap();
+    for _ in 0..2200 {
+        sim.step(&[]).unwrap();
+        if sim.house_production_queue(PLAYER, queue).is_empty()
+            && sim
+                .entities()
+                .filter(|&id| sim.template(id) == s.template("HTNK"))
+                .count()
+                == 2
+        {
+            break;
+        }
+    }
+    assert!(sim.house_production_queue(PLAYER, queue).is_empty());
+    assert_eq!(
+        sim.entities()
+            .filter(|&id| sim.template(id) == s.template("HTNK"))
+            .count(),
+        2
+    );
+    assert_eq!(start_funds - funds(&sim, s), 900 + 675);
+
+    sim.step(&[request(s, plant, "SellBuilding")]).unwrap();
+    sim.step(&[]).unwrap();
+    assert!(!sim.has_tag(
+        ScopeTarget::Entity(plant),
+        s.tag("IndustrialPlantActive").unwrap()
+    ));
+    let after_sale = funds(&sim, s);
+    sim.step(&[request(s, factory, "TrainHTNK")]).unwrap();
+    for _ in 0..1400 {
+        sim.step(&[]).unwrap();
+        if sim.house_production_queue(PLAYER, queue).is_empty()
+            && sim
+                .entities()
+                .filter(|&id| sim.template(id) == s.template("HTNK"))
+                .count()
+                == 3
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        sim.entities()
+            .filter(|&id| sim.template(id) == s.template("HTNK"))
+            .count(),
+        3
+    );
+    assert_eq!(after_sale - funds(&sim, s), 900);
+}
+
+#[test]
+fn skirmish_pack_spy_satellite_needs_power_to_explore_and_radar_reopens() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(&compiled, 2);
+    spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    let sat = place_building(&mut sim, s, "GASPYSAT", PLAYER, 14, 10);
+    assert_eq!(
+        sim.is_blueprint_pending(sat),
+        Some(false),
+        "GASPYSAT placement"
+    );
+    sim.step(&[]).unwrap();
+    let far = CellCoord { x: 30, y: 30 };
+    let radar = engine_schema::ConditionId(named_id(s, RuleKind::Condition, "RadarAvailable"));
+    assert_eq!(
+        sim.fog_at(PLAYER, far),
+        Some(engine_sim::FogCell::Unexplored)
+    );
+    assert!(
+        !sim.observe_entity_condition(PLAYER, sat, radar, &mut 4096)
+            .unwrap()
+    );
+
+    place_building(&mut sim, s, "GAPOWR", PLAYER, 14, 14);
+    for _ in 0..130 {
+        sim.step(&[]).unwrap();
+    }
+    assert_ne!(
+        sim.fog_at(PLAYER, far),
+        Some(engine_sim::FogCell::Unexplored)
+    );
+    assert!(
+        sim.observe_entity_condition(PLAYER, sat, radar, &mut 4096)
+            .unwrap()
+    );
+    sim.step(&[request(s, sat, "TogglePower")]).unwrap();
+    assert!(
+        !sim.observe_entity_condition(PLAYER, sat, radar, &mut 4096)
+            .unwrap()
+    );
+}
+
+#[test]
+fn skirmish_pack_spy_sat_full_sight_is_overridden_by_power_and_gap_generator() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(&compiled, 2);
+    spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    let plant = place_building(&mut sim, s, "GAPOWR", PLAYER, 14, 14);
+    let sat = place_building(&mut sim, s, "GASPYSAT", PLAYER, 14, 10);
+    assert_eq!(sim.is_blueprint_pending(sat), Some(false));
+    let far = CellCoord { x: 30, y: 10 };
+    let covered = CellCoord { x: 27, y: 24 };
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.fog_at(PLAYER, far),
+        Some(engine_sim::FogCell::Visible),
+        "powered satellite provides persistent full-map sight"
+    );
+    assert_eq!(
+        sim.fog_at(PLAYER, covered),
+        Some(engine_sim::FogCell::Visible)
+    );
+
+    let _enemy_yard = spawn_template(&mut sim, s, "GACNST", HouseId(1), 24, 20);
+    let enemy_plant = place_building(&mut sim, s, "GAPOWR", HouseId(1), 28, 24);
+    let gap = place_building(&mut sim, s, "GAGAP", HouseId(1), 24, 24);
+    assert_eq!(sim.is_blueprint_pending(enemy_plant), Some(false));
+    assert_eq!(sim.is_blueprint_pending(gap), Some(false));
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    assert_ne!(
+        sim.fog_at(PLAYER, covered),
+        Some(engine_sim::FogCell::Visible),
+        "enemy gap generator overrides satellite sight locally"
+    );
+    assert_eq!(
+        sim.fog_at(PLAYER, far),
+        Some(engine_sim::FogCell::Visible),
+        "cells outside the gap radius stay visible"
+    );
+
+    sim.step(&[Command::Despawn { entity: gap }]).unwrap();
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.fog_at(PLAYER, covered),
+        Some(engine_sim::FogCell::Visible),
+        "removing the gap source restores the live satellite view"
+    );
+
+    sim.step(&[request(s, plant, "SellBuilding")]).unwrap();
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    assert_ne!(
+        sim.fog_at(PLAYER, far),
+        Some(engine_sim::FogCell::Visible),
+        "power loss ends live full-map sight without erasing exploration"
+    );
+}
+
+#[test]
+fn skirmish_pack_psychic_sensor_pulse_detects_powered_enemies_within_fifteen() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(&compiled, 2);
+    spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    let sensor = place_building(&mut sim, s, "NAPSIS", PLAYER, 14, 10);
+    assert_eq!(
+        sim.is_blueprint_pending(sensor),
+        Some(false),
+        "NAPSIS placement"
+    );
+    let inside = spawn_template(&mut sim, s, "GGI", HouseId(1), 27, 10);
+    let outside = spawn_template(&mut sim, s, "GGI", HouseId(1), 30, 10);
+    let cell = |entity| sim.position(entity).unwrap().cell_floor();
+    let inside_cell = cell(inside);
+    let outside_cell = cell(outside);
+    sim.step(&[]).unwrap();
+    assert_ne!(
+        sim.fog_at(PLAYER, inside_cell),
+        Some(engine_sim::FogCell::Visible)
+    );
+    assert_ne!(
+        sim.fog_at(PLAYER, outside_cell),
+        Some(engine_sim::FogCell::Visible)
+    );
+
+    place_building(&mut sim, s, "GAPOWR", PLAYER, 14, 14);
+    for _ in 0..40 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.fog_at(PLAYER, inside_cell),
+        Some(engine_sim::FogCell::Visible)
+    );
+    assert_ne!(
+        sim.fog_at(PLAYER, outside_cell),
+        Some(engine_sim::FogCell::Visible)
+    );
+
+    sim.step(&[request(s, sensor, "SellBuilding")]).unwrap();
+    for _ in 0..30 {
+        sim.step(&[]).unwrap();
+    }
+    assert_ne!(
+        sim.fog_at(PLAYER, inside_cell),
+        Some(engine_sim::FogCell::Visible)
+    );
+}
+
+#[test]
+fn skirmish_pack_grinder_consumes_own_unit_and_pays_standard_price_once() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(&compiled, 2);
+    spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    let grinder = place_building(&mut sim, s, "YAGRND", PLAYER, 14, 10);
+    assert_eq!(
+        sim.is_blueprint_pending(grinder),
+        Some(false),
+        "YAGRND placement"
+    );
+    place_building(&mut sim, s, "GAPOWR", PLAYER, 14, 14);
+    let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 15, 13);
+    let before = funds(&sim, s);
+    let _ = sim.step(&[request(s, tank, "EmbarkCarrier")]);
+    if let Some(cast) = sim.cast_sessions(tank).first().map(|v| v.id) {
+        let _ = sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
+            house: PLAYER,
+            caster: tank.into(),
+            cast,
+            target: AbilityTarget::Entity(grinder),
+        }]);
+    }
+    for _ in 0..120 {
+        sim.step(&[]).unwrap();
+        if sim.position(tank).is_none() {
+            break;
+        }
+    }
+    assert!(sim.position(tank).is_none(), "grinder consumes the unit");
+    assert_eq!(funds(&sim, s) - before, 900);
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(funds(&sim, s) - before, 900, "no duplicate payout");
+
+    let rival = spawn_template(&mut sim, s, "HTNK", HouseId(1), 15, 13);
+    let _ = sim.step(&[Command::RequestAbility {
+        house: HouseId(1),
+        caster: rival.into(),
+        ability: s.ability("EmbarkCarrier").unwrap(),
+    }]);
+    if let Some(cast) = sim.cast_sessions(rival).first().map(|v| v.id) {
+        let _ = sim.step(&[Command::SelectAbilityTarget {
+            stage: 0,
+            attempt: 0,
+            house: HouseId(1),
+            caster: rival.into(),
+            cast,
+            target: AbilityTarget::Entity(grinder),
+        }]);
+    }
+    for _ in 0..30 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(
+        sim.position(rival).is_some(),
+        "rival cannot enter the grinder"
+    );
+    assert_eq!(funds(&sim, s) - before, 900, "rival boarding pays nothing");
+}
+
+#[test]
+fn skirmish_pack_grinder_follows_industrial_discount_and_restores_on_sale() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(&compiled, 2);
+    spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
+    let grinder = place_building(&mut sim, s, "YAGRND", PLAYER, 14, 10);
+    place_building(&mut sim, s, "GAPOWR", PLAYER, 14, 14);
+    let plant = place_building(&mut sim, s, "NAINDP", PLAYER, 5, 10);
+    assert_eq!(
+        sim.is_blueprint_pending(grinder),
+        Some(false),
+        "YAGRND placement"
+    );
+    assert_eq!(
+        sim.is_blueprint_pending(plant),
+        Some(false),
+        "NAINDP placement"
+    );
+    let sunk = |tank: EntityId, sim: &mut engine_sim::Sim| {
+        let before = funds(sim, s);
+        let _ = sim.step(&[request(s, tank, "EmbarkCarrier")]);
+        if let Some(cast) = sim.cast_sessions(tank).first().map(|v| v.id) {
+            let _ = sim.step(&[Command::SelectAbilityTarget {
+                stage: 0,
+                attempt: 0,
+                house: PLAYER,
+                caster: tank.into(),
+                cast,
+                target: AbilityTarget::Entity(grinder),
+            }]);
+        }
+        for _ in 0..120 {
+            sim.step(&[]).unwrap();
+            if sim.position(tank).is_none() {
+                break;
+            }
+        }
+        assert!(sim.position(tank).is_none());
+        funds(sim, s) - before
+    };
+    let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 15, 13);
+    assert_eq!(sunk(tank, &mut sim), 675);
+    sim.step(&[request(s, plant, "SellBuilding")]).unwrap();
+    sim.step(&[]).unwrap();
+    let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 15, 13);
+    assert_eq!(sunk(tank, &mut sim), 900);
+}
+
+#[test]
+fn skirmish_pack_tech_services_share_hospital_access_and_grant_vehicle_shop() {
+    let (compiled, _) = compile_skirmish_pack();
+    let s = &compiled.symbols;
+    let mut sim = flat_skirmish_sim(&compiled, 2);
+    let hospital = spawn_template(&mut sim, s, "CAHOSP", PLAYER, 2, 2);
+    let tech_hospital = spawn_template(&mut sim, s, "CATHOSP", PLAYER, 10, 2);
+    let machine = spawn_template(&mut sim, s, "CAMACH", PLAYER, 4, 10);
+    sim.step(&[]).unwrap();
+    let infantry = s.tag("InfantryTechAccess").unwrap();
+    let machine_shop = s.tag("MachineTechAccess").unwrap();
+    assert!(sim.has_tag(ScopeTarget::House(PLAYER), infantry));
+    assert!(sim.has_tag(ScopeTarget::House(PLAYER), machine_shop));
+    sim.step(&[request(s, hospital, "SellBuilding")]).unwrap();
+    sim.step(&[]).unwrap();
+    assert!(
+        sim.has_tag(ScopeTarget::House(PLAYER), infantry),
+        "second hospital keeps access"
+    );
+    sim.step(&[request(s, tech_hospital, "SellBuilding")])
+        .unwrap();
+    sim.step(&[]).unwrap();
+    assert!(
+        !sim.has_tag(ScopeTarget::House(PLAYER), infantry),
+        "last hospital revokes access"
+    );
+    assert!(sim.has_tag(ScopeTarget::House(PLAYER), machine_shop));
+    sim.step(&[request(s, machine, "SellBuilding")]).unwrap();
+    sim.step(&[]).unwrap();
+    assert!(!sim.has_tag(ScopeTarget::House(PLAYER), machine_shop));
+
+    let supply = s.counter("PowerSupply").unwrap();
+    let before = sim.counter(ScopeTarget::House(PLAYER), supply).unwrap();
+    let power = spawn_template(&mut sim, s, "CAPOWR", PLAYER, 14, 10);
+    sim.step(&[]).unwrap();
+    assert_eq!(
+        sim.counter(ScopeTarget::House(PLAYER), supply),
+        Some(before + 200)
+    );
+    sim.step(&[request(s, power, "SellBuilding")]).unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(
+        sim.counter(ScopeTarget::House(PLAYER), supply),
+        Some(before)
+    );
+}

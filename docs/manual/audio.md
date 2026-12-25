@@ -37,7 +37,7 @@ Sound=ConscriptAttack  ; 声音名称
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini -->
 ```ini
 [Audio]
-SampleCacheMiB=64              ; 实战包解码缓存，支持 1 至 128 MiB
+SampleCacheMiB=72              ; 实战包解码缓存，支持 1 至 128 MiB
 IgnoreDestroyedBy=SellBuilding
 Limit=32                        ; 普通音效上限，默认 32
 EVAQueue=4                      ; 待播放的 EVA 数量上限，默认 16
@@ -122,7 +122,7 @@ Channel=Music                   ; 音乐通道
 Duration=1                      ; 播放列表按实际音频长度换曲
 ```
 
-- `[MusicPlaylist]` 用 `Tracks` 按顺序列出 1–256 个声音名，逗号分隔。每项必须声明为 `Channel=Music` 且只有一个素材。`Loop=yes` 为默认值，设为 `no` 则末曲播完停止。声音名未定义时编译报错。启动时跳过缺失、解码失败或超出缓存预算的素材并输出诊断，全部不可用时保持静音。音乐解码缓存为 96 MiB，效果音与 EVA 共用 `[Audio] SampleCacheMiB` 声明的独立解码预算（1–128 MiB，默认 32，三阵营包 64）。最多登记 1024 个声音定义，播放列表、并发声道上限各自独立。同一音乐素材重复引用只解码一次。
+- `[MusicPlaylist]` 用 `Tracks` 按顺序列出 1–256 个声音名，逗号分隔。每项必须声明为 `Channel=Music` 且只有一个素材。`Loop=yes` 为默认值，设为 `no` 则末曲播完停止。声音名未定义时编译报错。启动时跳过缺失、解码失败或超出缓存预算的素材并输出诊断，全部不可用时保持静音。音乐解码缓存为 96 MiB，效果音与 EVA 共用 `[Audio] SampleCacheMiB` 声明的独立解码预算（1–128 MiB，默认 32，三阵营包 72）。最多登记 1024 个声音定义，播放列表、并发声道上限各自独立。同一音乐素材重复引用只解码一次。
 
 ### 音量和声像
 

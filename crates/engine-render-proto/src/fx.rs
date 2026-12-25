@@ -55,6 +55,15 @@ pub enum CueKind {
         ability: u32,
         phase: ChargePhase,
     },
+    Distributed {
+        source: Handle,
+        source_template: u32,
+        ability: u32,
+        origin: Option<Handle>,
+        source_pose: Pose,
+        target: Option<Handle>,
+        aim: Pose,
+    },
     WeaponFired {
         port: Option<u8>,
         source: Handle,

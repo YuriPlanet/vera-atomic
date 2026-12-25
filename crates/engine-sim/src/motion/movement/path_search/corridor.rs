@@ -28,21 +28,19 @@ pub(super) fn prepare_graphs(sim: &mut Sim, tasks: &mut [PathTask]) {
         {
             continue;
         }
-        let (start, target) = job.surface.map_or_else(
-            || {
-                (
-                    SurfaceNode {
-                        surface: SurfaceId(0),
-                        cell: job.start,
-                    },
-                    SurfaceNode {
-                        surface: SurfaceId(0),
-                        cell: job.target,
-                    },
-                )
-            },
-            |(start, target, _)| (start, target),
-        );
+        let (start, target) = match job.surface {
+            Some((start, target, _)) => (start, target),
+            None => (
+                SurfaceNode {
+                    surface: SurfaceId(0),
+                    cell: job.start,
+                },
+                SurfaceNode {
+                    surface: SurfaceId(0),
+                    cell: job.target,
+                },
+            ),
+        };
         let locomotor = &sim.rules.locomotors[job.locomotor];
         let speed = locomotor.speed_by_land;
         let profile = SearchProfile {

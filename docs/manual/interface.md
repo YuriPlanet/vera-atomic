@@ -130,6 +130,7 @@ FlashSteps=10
 Optional=yes
 Supply=PowerSupply  ; 供电计数器
 Demand=PowerDemand  ; 用电计数器
+OfflineCounter=GridOutage  ; 停电期间按零供电显示
 Orientation=Vertical
 ```
 

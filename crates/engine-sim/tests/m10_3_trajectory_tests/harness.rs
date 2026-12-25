@@ -530,6 +530,21 @@ pub(super) fn event_text(sim: &Sim, names: &Names, event: &PresentationEvent) ->
             id_text(sim, *source),
             names.ability(*ability)
         ),
+        PresentationEvent::Distributed {
+            source,
+            ability,
+            origin,
+            target,
+            aim,
+            ..
+        } => format!(
+            "seq=ev f={frame} ev=Distributed src={} ability={} origin={} target={} at={:?}",
+            id_text(sim, *source),
+            names.ability(*ability),
+            origin.map_or("-".into(), |id| id_text(sim, id)),
+            target.map_or("-".into(), |id| id_text(sim, id)),
+            aim.position.cell_floor()
+        ),
         PresentationEvent::Assisted {
             source,
             ability,

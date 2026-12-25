@@ -193,6 +193,6 @@ fn composite_ini_replays_every_frame_with_observable_results() {
         (acc ^ hash).wrapping_mul(0x100000001b3)
     });
     println!("600-frame composite digest {digest:016x}");
-    // Both entity-source routes and the current rule/motion encodings contribute to this digest.
-    assert_eq!(digest, 0xddc3_ad08_af35_590c);
+    // Even an absent AbandonWhen contributes to the rules fingerprint from frame one.
+    assert_eq!(digest, 0xd1a0_a704_a2ec_88ac);
 }

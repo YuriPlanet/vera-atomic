@@ -157,6 +157,11 @@ impl Sim {
             queue,
             chain,
         );
+        if committed {
+            for ray in writes.rays.drain(..) {
+                self.record_presentation(ray);
+            }
+        }
         Ok(Some((committed, child)))
     }
 }

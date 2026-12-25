@@ -106,6 +106,10 @@ impl Decode for ConditionOp {
             }),
             2 => Ok(Self::Ref(Decode::decode(r)?)),
             3 => Ok(Self::Always),
+            32 => Ok(Self::FramePhase {
+                period: Decode::decode(r)?,
+                offset: Decode::decode(r)?,
+            }),
             18 => Ok(Self::LinkedSurface(
                 ActorSelector::decode(r)?.entity_subject()?,
                 Decode::decode(r)?,
@@ -139,6 +143,9 @@ impl Decode for ConditionOp {
             )),
             21 => Ok(Self::CanEnterContainer(
                 ActorSelector::decode(r)?.entity_subject()?,
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
+            31 => Ok(Self::WeaponEngaged(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),
             29 => Ok(Self::OwnerBound(Decode::decode(r)?)),
@@ -218,8 +225,23 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
             )),
-            80 => Ok(Self::ExploreMap(Decode::decode(r)?)),
+            80 => Ok(Self::ExploreMap(Decode::decode(r)?, Decode::decode(r)?)),
+            92 => Ok(Self::SetMapSight(Decode::decode(r)?, Decode::decode(r)?)),
+            93 => Ok(Self::SetMapShroud(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             74 => Ok(Self::VisitContents(Decode::decode(r)?, Decode::decode(r)?)),
+            94 => Ok(Self::VisitAttachmentHost(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            95 => Ok(Self::LinkEntities(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             82 => Ok(Self::VisitAttachments(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -229,6 +251,20 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
             )),
+            91 => {
+                let actor = Decode::decode(r)?;
+                let area = Decode::decode(r)?;
+                let contact = Decode::decode(r)?;
+                let radius = u8::decode(r)?;
+
+                Ok(Self::Distribute(
+                    actor,
+                    area,
+                    contact,
+                    radius,
+                    Decode::decode(r)?,
+                ))
+            }
             30 => Ok(Self::SearchArea(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -251,7 +287,29 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
                 Decode::decode(r)?,
-                Decode::decode(r)?,
+                {
+                    let flags = u8::decode(r)?;
+                    if flags > 7 {
+                        return Err("invalid transfer flags");
+                    }
+                    crate::TransferTerms {
+                        share: if flags & 4 != 0 {
+                            Some(i64::decode(r)?)
+                        } else {
+                            None
+                        },
+                        limit: if flags & 1 != 0 {
+                            Some(i64::decode(r)?)
+                        } else {
+                            None
+                        },
+                        scale: if flags & 2 != 0 {
+                            Some((Decode::decode(r)?, Decode::decode(r)?))
+                        } else {
+                            None
+                        },
+                    }
+                },
             )),
             61 => Ok(Self::TransferTileCounter(
                 Decode::decode(r)?,
@@ -288,6 +346,7 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
             )),
             90 => Ok(Self::EmitAt(
+                Decode::decode(r)?,
                 Decode::decode(r)?,
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -333,7 +392,11 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
                 Decode::decode(r)?,
-                Decode::decode(r)?,
+                match i64::decode(r)? {
+                    -1 => crate::ModifierFactor::Expr(Decode::decode(r)?),
+                    value if value >= 0 => crate::ModifierFactor::Fixed(value),
+                    _ => return Err("invalid modifier factor"),
+                },
             )),
             28 => Ok(Self::RemoveModifier(
                 Decode::decode(r)?,
@@ -452,6 +515,7 @@ impl Decode for ValueOp {
             18 => Ok(Self::Integer(Decode::decode(r)?)),
             26 => Ok(Self::Draw(Decode::decode(r)?, Decode::decode(r)?)),
             27 => Ok(Self::OwnedCount(Decode::decode(r)?)),
+            28 => Ok(Self::PowInt),
             20 => Ok(Self::HealAmount),
             21 => Ok(Self::Side(Decode::decode(r)?)),
             23 => Ok(Self::FieldLevel(
@@ -466,6 +530,9 @@ impl Decode for ValueOp {
                 ActorSelector::decode(r)?.entity_subject()?,
             )),
             22 => Ok(Self::Contributors(
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
+            29 => Ok(Self::ContentsCount(
                 ActorSelector::decode(r)?.entity_subject()?,
             )),
             19 => Ok(Self::AreaDistance),

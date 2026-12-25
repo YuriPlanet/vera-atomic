@@ -362,9 +362,8 @@ pub(crate) fn draw_for_frame(
             }
             Widget::Button(b) if !b.label.is_empty() => Some(b.label.clone()),
             Widget::CounterBar(bar) => match &bar.value {
-                crate::ui_canvas::BarValue::SupplyDemand { supply, demand } => {
-                    super::draw::counter(ctx.host, supply.id)
-                        .zip(super::draw::counter(ctx.host, demand.id))
+                crate::ui_canvas::BarValue::SupplyDemand { .. } => {
+                    super::draw::power_levels(ctx.host, &bar.value)
                         .map(|(s, d)| format!("{d} / {s}"))
                 }
                 _ => None,

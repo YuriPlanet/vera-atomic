@@ -129,6 +129,7 @@ pub(crate) struct VectorBody {
     pub spawned: bool,
     pub launcher: Option<LauncherContext>,
     pub service: Option<crate::air_flight::ServiceLease>,
+    pub bounces_left: u8,
 }
 
 /// Transient, immutable-frame plan returned by one guidance policy.
@@ -199,6 +200,7 @@ impl VectorBody {
             spawned: false,
             launcher: None,
             service: None,
+            bounces_left: 0,
         }
     }
 }

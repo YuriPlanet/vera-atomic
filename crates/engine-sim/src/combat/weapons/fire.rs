@@ -12,6 +12,7 @@ impl Sim {
         stats: &mut crate::FrameStats,
         observer: &mut dyn crate::FrameObserver,
     ) {
+        self.weapons.clear_engaged();
         if self.weapons.active_count == 0 {
             crate::frame_observer::detail::<OBSERVE>(
                 observer,
@@ -24,15 +25,18 @@ impl Sim {
         let mut observations = std::mem::take(&mut self.weapons.observations);
         let mut expired_orders = std::mem::take(&mut self.weapons.expired_orders);
         let mut diagnostics = std::mem::take(&mut self.weapons.diagnostics);
+        let mut engaged = std::mem::take(&mut self.weapons.engaged);
         let cursor = self.collect_weapons::<TRACE, OBSERVE>(
             &mut shots,
             &mut observations,
             &mut expired_orders,
             &mut diagnostics,
+            &mut engaged,
             stats,
         );
         self.weapons.cursor = cursor;
         self.weapons.diagnostics = diagnostics;
+        self.weapons.engaged = engaged;
         crate::frame_observer::detail::<OBSERVE>(observer, crate::FramePhase::WeaponCommit, stats);
         for observation in observations.drain(..) {
             match observation {

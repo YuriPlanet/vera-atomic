@@ -44,6 +44,7 @@ impl Sim {
                 true,
             );
         }
+        self.transfer_map_sources(entity, old, house);
         let releases = self.detach_releases(entity);
         self.retire_entity_operations(entity, false, &releases);
         self.forget_weapon_operations(entity);

@@ -48,7 +48,14 @@ impl CanvasConfig {
                     }
                 }
                 Widget::CounterBar(bar) => match &bar.value {
-                    BarValue::SupplyDemand { supply, demand } => {
+                    BarValue::SupplyDemand {
+                        supply,
+                        demand,
+                        offline,
+                    } => {
+                        if let Some(flag) = offline {
+                            counter(flag.id, "OfflineCounter")?;
+                        }
                         counter(supply.id, "Supply")?;
                         counter(demand.id, "Demand")?;
                     }

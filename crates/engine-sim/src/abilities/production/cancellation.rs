@@ -153,4 +153,81 @@ impl Sim {
             self.production.registry.release(handle);
         }
     }
+
+    /// Check uncommitted orders in lane and FIFO order, including paid exits.
+    /// Decide before refunding so one credit cannot change a sibling's result.
+    pub(crate) fn abandon_disallowed_production(&mut self) {
+        let mut removals = VecDeque::new();
+        for index in self.production.active_lanes.iter_from(0) {
+            let Some(lane) = self.production.lanes[index].as_ref() else {
+                continue;
+            };
+            for &order in &lane.orders {
+                let record = self.operation_store.record(order);
+                let Some(condition) = self.rules.abilities[record.ability.0 as usize].abandon_when
+                else {
+                    continue;
+                };
+                if (record.charge_complete && !order.queue(&self.operation_store).releasing())
+                    || record.refund_committed
+                    || self.queued_cast_executing(order)
+                {
+                    continue;
+                }
+                let house = record.initiator_house;
+                let event = Event {
+                    bucket: None,
+                    subject: SlotTarget::House(house),
+                    source: None,
+                    caster_house: Some(house),
+                    target: None,
+                    target_cell: None,
+                    target_surface: None,
+                    depth: 0,
+                    sequence_parent: None,
+                };
+                // A shared, reset-every-frame counter can starve later lanes forever.
+                let mut budget = crate::MAX_UI_BUTTON_CONDITION_WORK;
+                match self.target_condition(event, condition, &mut budget) {
+                    Ok(true) => removals.push_back((lane.handle, order)),
+                    Ok(false) => {}
+                    Err(()) => self.production.diagnostics.push(ProductionDiagnostic {
+                        kind: ProductionDiagnosticKind::AdmissionWorkLimit,
+                    }),
+                }
+            }
+        }
+        while let Some(&(handle, _)) = removals.front() {
+            let index = handle.slot as usize;
+            let mut lane = self.production.lanes[index]
+                .take()
+                .expect("active production lane");
+            self.unschedule_production_lane(&lane);
+            // Both sequences are in FIFO order, even after a factory handoff.
+            let mut removed = VecDeque::new();
+            lane.orders.retain(|&order| {
+                if removals.front() == Some(&(handle, order)) {
+                    removals.pop_front();
+                    removed.push_back(order);
+                    false
+                } else {
+                    true
+                }
+            });
+            for &order in &removed {
+                if order.queue(&self.operation_store).casting() {
+                    self.cancel_queued_cast(order);
+                }
+                self.release_production_capacity(
+                    self.operation_store.record(order).initiator_house,
+                    1,
+                );
+            }
+            self.refund_orders(removed.iter().copied(), &[]);
+            for order in removed {
+                self.release_queue_owner(order);
+            }
+            self.reschedule_next(lane);
+        }
+    }
 }

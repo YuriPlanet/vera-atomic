@@ -87,7 +87,7 @@ fn burst_reserves_remaining_products_and_releases_unfinished_shots() {
 
 use engine_schema::vrules::{StripMode, export_runtime_rules, read_runtime_rules};
 
-fn limited(n: u16) -> String {
+fn limited(n: impl std::fmt::Display) -> String {
     include_str!("../fixtures/production.ini").replace(
         "[Entity:UnitA]",
         &format!("[Entity:UnitA]\nProductionLimit={n}"),
@@ -154,10 +154,10 @@ fn direct_cast_and_queue_share_one_reservation_until_cancelled() {
 
 #[test]
 fn validates_and_roundtrips_product_limits() {
-    for n in [0, 20001, u16::MAX] {
+    for n in [0, 20001, -20001, 65535, -32768] {
         assert!(compile_ini("limit.ini", &limited(n)).is_err());
     }
-    for n in [1, 20000] {
+    for n in [1, 20000, -1, -20000] {
         let c = compile_ini("limit.ini", &limited(n)).unwrap();
         let bytes = export_runtime_rules(&c, StripMode::All).unwrap();
         let loaded = read_runtime_rules(&bytes).unwrap();
@@ -167,6 +167,57 @@ fn validates_and_roundtrips_product_limits() {
             Some(n)
         );
     }
+}
+
+#[test]
+fn cumulative_limit_only_spends_on_committed_production() {
+    let mut s = scenario_from(&limited(-1));
+    s.sim
+        .step(&[
+            spawn(s.factory, 0, 1, 1),
+            spawn(s.factory, 0, 4, 4),
+            spawn(s.factory, 1, 7, 7),
+            spawn(s.unit_a, 0, 3, 3),
+        ])
+        .unwrap();
+    let ids = s.sim.entities().collect::<Vec<_>>();
+    let (a, b, other, gift) = (ids[0], ids[1], ids[2], ids[3]);
+    let train = s.abilities[0];
+    s.sim
+        .step(&[request(0, a, train), request(0, b, train)])
+        .unwrap();
+    assert!(s.sim.production_queue(b).is_empty());
+    let order = s.sim.production_queue(a)[0].id;
+    s.sim
+        .step(&[
+            Command::CancelOperation {
+                house: HouseId(0),
+                operation: engine_sim::OperationId::EntityProduction { entity: a, order },
+            },
+            request(0, b, train),
+        ])
+        .unwrap();
+    assert_eq!(s.sim.production_queue(b).len(), 1);
+    for _ in 0..4 {
+        s.sim.step(&[]).unwrap();
+    }
+    let child = s
+        .sim
+        .entities()
+        .find(|&u| u != gift && s.sim.template(u) == Some(s.unit_a))
+        .unwrap();
+    let balance_before = balance(&s, 0);
+    s.sim
+        .step(&[
+            Command::Despawn { entity: child },
+            Command::Despawn { entity: gift },
+            request(0, a, train),
+            request(1, other, train),
+        ])
+        .unwrap();
+    assert_eq!(balance(&s, 0), balance_before);
+    assert!(s.sim.production_queue(a).is_empty());
+    assert_eq!(s.sim.production_queue(other).len(), 1);
 }
 
 #[test]

@@ -65,7 +65,9 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
                 "SupplySeed",
                 "NeutralMarker",
                 "SectionAnchor",
-                "StormOrigin"
+                "StormOrigin",
+                "NukeBurst",
+                "NukeTargetSiren"
             ]
             .map(id)
             .contains(&i),
@@ -106,7 +108,7 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
                 "{name}"
             );
         }
-        for name in ["MaverickRound", "Maverick2Round"] {
+        for name in ["MaverickRound", "Maverick2Round", "MigRound"] {
             let key = (Trigger::ProjectileArrived, id(name));
             assert_eq!(cfg.animations.by_key[&key].len(), 1);
         }

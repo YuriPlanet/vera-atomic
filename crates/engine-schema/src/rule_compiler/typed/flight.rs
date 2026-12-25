@@ -54,14 +54,20 @@ impl TypedTables {
                             })
                     })
             }
-            EffectOp::EmitAt(a, t, r, n, g) => {
+            EffectOp::EmitAt(a, t, r, n, g, from) => {
                 matches!(a, ActorSelector::TargetCell | ActorSelector::Self_)
+                    && from.is_none_or(|v| {
+                        matches!(
+                            v,
+                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                        )
+                    })
                     && r <= 64
                     && (1..=32).contains(&n)
                     && g <= 16
                     && self.entities.get(t.0 as usize).is_some_and(|d| {
                         (match d.locomotor {
-                            None => d.occupancy == CellOccupancy::NonExclusive,
+                            None => from.is_none() && d.occupancy == CellOccupancy::NonExclusive,
                             Some(id) => {
                                 g == 0
                                     && self.locomotors.get(id.0 as usize).is_some_and(|l| {
@@ -69,7 +75,7 @@ impl TypedTables {
                                             && l.vector_motion.as_ref().is_some_and(|p| {
                                                 p.launch.hold.is_none()
                                                     && !p.tracking.enabled()
-                                                    && p.launch_offset.2 > 0
+                                                    && (from.is_some() || p.launch_offset.2 > 0)
                                             })
                                     })
                             }

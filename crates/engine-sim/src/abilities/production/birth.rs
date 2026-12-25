@@ -251,6 +251,7 @@ impl Sim {
             }
             child
         };
+        self.record_production(house, plan.template);
         self.record_producer(child, caster);
         let links = self.rules.abilities[ability.0 as usize].data_links.clone();
         for link in links {

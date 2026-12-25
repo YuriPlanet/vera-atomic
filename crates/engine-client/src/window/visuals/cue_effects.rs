@@ -245,6 +245,14 @@ impl SceneVisuals {
                 destination: aim,
                 ..
             }
+            | CueKind::Distributed {
+                source,
+                ability,
+                source_pose,
+                source_template,
+                aim,
+                ..
+            }
             | CueKind::WeaponFired {
                 source,
                 ability,
@@ -256,7 +264,12 @@ impl SceneVisuals {
                 if !self.in_map(source_pose.position) {
                     return None;
                 }
-                let muzzle = muzzle.unwrap_or(source_pose.position);
+                let derived = matches!(cue.kind, CueKind::Distributed { .. });
+                let muzzle = if derived {
+                    source_pose.position
+                } else {
+                    muzzle.unwrap_or(source_pose.position)
+                };
                 if let Some(mut style) = config.and_then(|config| config.beam(&cue.kind)) {
                     let e = self.animation.visible_source(source, source_template);
                     if style.house_color {
@@ -274,17 +287,15 @@ impl SceneVisuals {
                         style.fork = color;
                     }
 
-                    let source = style
-                        .follow
-                        .then_some(e)
-                        .flatten()
-                        .map(|e| effects::Source {
+                    let source = (style.follow && !derived).then_some(e).flatten().map(|e| {
+                        effects::Source {
                             handle: e.handle,
                             template: source_template,
                             ability,
                             previous: world(muzzle),
                             last: cue.frame,
-                        });
+                        }
+                    });
                     let destination = if let Some(mount) = style.target_muzzle {
                         let handle = match cue.kind {
                             CueKind::Assisted { receiver, .. } => receiver,
@@ -331,7 +342,10 @@ impl SceneVisuals {
                         duration: u64::from(style.ticks),
                     });
                 }
-                if matches!(cue.kind, CueKind::Assisted { .. }) {
+                if matches!(
+                    cue.kind,
+                    CueKind::Assisted { .. } | CueKind::Distributed { .. }
+                ) {
                     return None;
                 }
                 if config.is_some_and(|config| config.is_beam(&cue.kind))
@@ -396,6 +410,9 @@ pub(super) fn cue_pose(cue: CueKind) -> Option<engine_render_proto::fx::Pose> {
             source_pose: pose, ..
         }
         | Charge {
+            source_pose: pose, ..
+        }
+        | Distributed {
             source_pose: pose, ..
         }
         | WeaponFired {

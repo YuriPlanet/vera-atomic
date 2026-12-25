@@ -72,6 +72,9 @@ fn expression(
         ("Contributors", [a]) => {
             ValueOp::Contributors(ActorSelector::parse(a, index)?.entity_subject()?)
         }
+        ("ContentsCount", [a]) => {
+            ValueOp::ContentsCount(ActorSelector::parse(a, index)?.entity_subject()?)
+        }
         ("HP", [a]) => ValueOp::Hp(ActorSelector::parse(a, index)?),
         ("MaxHP", [a]) => ValueOp::MaxHp(ActorSelector::parse(a, index)?),
         ("Counter", [a, c]) => {
@@ -96,7 +99,7 @@ fn expression(
         ("Raw" | "DamageContext.Raw", []) => ValueOp::Raw,
         ("Absorbed" | "DamageContext.Absorbed", []) => ValueOp::Absorbed,
         ("Final" | "DamageContext.Final", []) => ValueOp::Final,
-        (name @ ("Add" | "Sub" | "Mul" | "Div" | "Min" | "Max"), [a, b]) => {
+        (name @ ("Add" | "Sub" | "Mul" | "Div" | "PowInt" | "Min" | "Max"), [a, b]) => {
             expression(a, index, depth + 1, out)?;
             expression(b, index, depth + 1, out)?;
             match name {
@@ -104,6 +107,7 @@ fn expression(
                 "Sub" => ValueOp::Sub,
                 "Mul" => ValueOp::Mul,
                 "Div" => ValueOp::Div,
+                "PowInt" => ValueOp::PowInt,
                 "Min" => ValueOp::Min,
                 _ => ValueOp::Max,
             }

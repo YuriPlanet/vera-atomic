@@ -12,6 +12,7 @@ use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 mod authority;
+mod effect_links;
 mod entity;
 mod flight;
 mod reserve;
@@ -241,6 +242,10 @@ pub struct VectorMotionDef {
     pub homing_altitude: i64,
     pub scatter: i64,
     pub lifetime: Option<u32>,
+    pub bounce_count: u8,
+    pub bounce_restitution: i64,
+    pub bounce_loss: i64,
+    pub bounce_min_speed: i64,
     pub ground_contact: GroundContactPolicy,
     pub landing_radius: u8,
     pub flight: FlightPolicy,
@@ -277,15 +282,27 @@ impl VectorMotionDef {
         {
             return false;
         }
-        if self.initial_aim != InitialAim::Ballistic {
-            self.flight_time == 0
-        } else if self.flight_time > 0 {
-            self.lifetime.is_none_or(|n| self.flight_time <= n)
-        } else {
-            mode == Some(LocomotorMode::Ballistic)
-                && self.gravity > 0
-                && self.lifetime.is_none_or(|n| n >= 2)
-        }
+        let bounce_ok = self.bounce_count <= 16
+            && (0..=one).contains(&self.bounce_restitution)
+            && self.bounce_loss >= 0
+            && self.bounce_min_speed >= 0
+            && if self.bounce_count == 0 {
+                self.bounce_restitution == one
+                    && self.bounce_loss == 0
+                    && self.bounce_min_speed == 0
+            } else {
+                mode == Some(LocomotorMode::Ballistic)
+            };
+        bounce_ok
+            && if self.initial_aim != InitialAim::Ballistic {
+                self.flight_time == 0
+            } else if self.flight_time > 0 {
+                self.lifetime.is_none_or(|n| self.flight_time <= n)
+            } else {
+                mode == Some(LocomotorMode::Ballistic)
+                    && self.gravity > 0
+                    && self.lifetime.is_none_or(|n| n >= 2)
+            }
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -356,6 +373,11 @@ pub enum ConditionOp {
     TransformFits(ActorSelector, TemplateId, bool),
     OnLayer(ActorSelector, AreaLayer),
     InPassRange(ActorSelector, u16),
+    /// Tests the match clock without starting a timer on the subject.
+    FramePhase {
+        period: u32,
+        offset: u32,
+    },
     OwnerBound(ActorSelector),
     OwnerLinksGte(ActorSelector, u16),
     HitBy(WarheadId),
@@ -365,6 +387,7 @@ pub enum ConditionOp {
     HasAttachments(ActorSelector),
     Contains(ActorSelector, ActorSelector),
     CanEnterContainer(ActorSelector, ActorSelector),
+    WeaponEngaged(ActorSelector),
     SameOwner(ActorSelector, ActorSelector),
     SameAlliance(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
@@ -435,10 +458,17 @@ pub enum EffectOp {
     Ref(EffectId),
     VisitLinks(ActorSelector, DataLinkId, EffectId),
     VisitContents(ActorSelector, EffectId),
+    VisitAttachmentHost(ActorSelector, EffectId),
     VisitAttachments(ActorSelector, EffectId),
     VisitOwned(ActorSelector, TagId, EffectId),
-    ExploreMap(ActorSelector),
+    ExploreMap(ActorSelector, bool),
+    /// Persistent full-map visibility source controlled by an entity toggle.
+    SetMapSight(ActorSelector, bool),
+    /// Persistent area shroud source that suppresses map visibility for enemies.
+    SetMapShroud(ActorSelector, u16, bool),
     SearchArea(ActorSelector, SearchAreaId, EffectId),
+    /// Candidate area, fallback hit area, random cell radius, child.
+    Distribute(ActorSelector, SearchAreaId, SearchAreaId, u8, EffectId),
     SearchCells(CellSelector, CellQueryId, EffectId),
     SetCounter(ActorSelector, CounterId, ValueInput),
     ResetCounter(ActorSelector, CounterId),
@@ -448,7 +478,7 @@ pub enum EffectOp {
         ActorSelector,
         CounterId,
         i64,
-        Option<i64>,
+        TransferTerms,
     ),
     TransferTileCounter(TileResourceId, ActorSelector, CounterId, i64, Option<i64>),
     SetDamage(ValueInput),
@@ -472,7 +502,7 @@ pub enum EffectOp {
     Relocate(ActorSelector, DestinationSelector, RelocationMode),
     SpawnEntity(TemplateId),
     ReleaseAirborne(ActorSelector, LocomotorId, i64),
-    EmitAt(ActorSelector, TemplateId, u8, u8, u8),
+    EmitAt(ActorSelector, TemplateId, u8, u8, u8, Option<ActorSelector>),
     SendFlight(TemplateId, Option<TemplateId>, u16, u8),
     PlaceEntity(CellPlacementId),
     ReconcileSpan(CellPlacementId),
@@ -483,7 +513,7 @@ pub enum EffectOp {
     SetTimerPaused(ActorSelector, EventId, bool),
     CancelTimer(ActorSelector, EventId),
     AddTimerDuration(ActorSelector, EventId, i64),
-    SetModifier(ActorSelector, ActorSelector, ModifierKind, i64),
+    SetModifier(ActorSelector, ActorSelector, ModifierKind, ModifierFactor),
     RemoveModifier(ActorSelector, ActorSelector, ModifierKind),
     ApplyStatus(ActorSelector, StatusId),
     RemoveStatus(ActorSelector, StatusId),
@@ -491,6 +521,7 @@ pub enum EffectOp {
     /// Actor and whether a blocked destination leaves this actor inside.
     ExitContainer(ActorSelector, bool),
     AttachEntity(ActorSelector, ActorSelector),
+    LinkEntities(ActorSelector, ActorSelector, DataLinkId),
     DetachEntity(ActorSelector),
     PlaceBlueprint(ActorSelector),
     PlaceBlueprintAt(ActorSelector, DestinationSelector),
@@ -505,6 +536,15 @@ pub enum EffectOp {
     TransferToTaggedHouse(ActorSelector, TagId),
     RestoreOwner(ActorSelector),
 }
+mod transfer;
+pub use transfer::TransferTerms;
+/// A Q32.32 multiplier, resolved once from the event pre-state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModifierFactor {
+    Fixed(i64),
+    Expr(ValueExprId),
+}
+
 /// A numeric operand. Direct integers and counters retain their full signed range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueInput {
@@ -520,6 +560,7 @@ pub enum ValueOp {
     OwnedCount(TagId),
     Constant(i64),
     Contributors(ActorSelector),
+    ContentsCount(ActorSelector),
     FieldLevel(ActorSelector, CellFieldId),
     SiteLevel(ActorSelector, CellFieldId),
     HeightAboveSupport(ActorSelector),
@@ -538,6 +579,7 @@ pub enum ValueOp {
     Sub,
     Mul,
     Div,
+    PowInt,
     Min,
     Max,
     Clamp,
@@ -553,21 +595,8 @@ pub struct ValueExprDef {
 
 mod source;
 pub use source::{SourceOp, UiBindingDef};
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct StatusDef {
-    pub override_locomotor: Option<LocomotorId>,
-    pub override_priority: i32,
-    /// Heading in eighth-turns for an ordered descent. None preserves heading.
-    pub landing_facing: Option<u8>,
-    pub cancel_on_move: bool,
-    pub modifiers: Vec<(ModifierKind, i64)>,
-    pub duration: Option<u64>,
-    pub period: Option<u64>,
-    pub pulse: Option<EventId>,
-    pub damage_response: Option<EventId>,
-    pub disable_validator: Option<ConditionId>,
-    pub remove_validator: Option<ConditionId>,
-}
+mod status;
+pub use status::{StatusDef, StatusPolicy};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventDef {
     pub event: EventOp,
@@ -600,6 +629,7 @@ pub struct AbilityCost {
 pub struct AbilityDef {
     pub activation: Activation,
     pub start_conditions: Vec<ConditionOp>,
+    pub abandon_when: Option<ConditionOp>,
     pub search_area: Option<SearchAreaId>,
     pub select_conditions: Vec<ConditionOp>,
     pub burst: u16,
@@ -623,6 +653,7 @@ impl Default for AbilityDef {
         Self {
             activation: Activation::default(),
             start_conditions: Vec::new(),
+            abandon_when: None,
             search_area: None,
             select_conditions: Vec::new(),
             burst: 1,
@@ -651,7 +682,9 @@ pub struct FilterDef {
     pub conditions: Vec<ConditionOp>,
 }
 mod area;
-pub use area::{AreaLayer, AreaPriorityDef, AreaShape, AreaSort, AreaSurfaceSource, SearchAreaDef};
+pub use area::{
+    AreaLayer, AreaPriorityDef, AreaSample, AreaShape, AreaSort, AreaSurfaceSource, SearchAreaDef,
+};
 mod step;
 pub use step::{CapturePlan, CastStepDef, StepAdmission};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

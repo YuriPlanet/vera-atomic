@@ -6,12 +6,14 @@
 
 ## 从这里开始
 
+查秘密实验室与空袭的实际范围，请看 [M10 的 40 项核查表](milestones/m10-foundations-plan.md#closeout)。查询克隆、间谍和海战用例时，可先看[预设组合](manual/07-presets-cookbook.md#出厂派生设施交互与挂接)，再对照[分项验证记录](milestones/m10-foundations-plan.md#evidence)。
+
 | 我想做什么 | 入口 |
 | --- | --- |
 | 配置单位、地图和局内界面 | [Mod 手册](manual/README.md) · [按键名查找](manual/README.md#索引) · [统一战区与地块混排](manual/02-entities-and-world.md#mixed-tiles) |
-| 查某个对象能做什么 | [实战名录](reference/skirmish-pack-roster.md) · [原版参数与实测](reference/skirmish-pack-yr-parity.md) |
+| 查某个对象能做什么 | [实战名录](reference/skirmish-pack-roster.md)（120 项基础用途、6 项前置用途）· [特殊作战的回归和边界](milestones/m10-foundations-plan.md#special-ops) · [原版参数与实测](reference/skirmish-pack-yr-parity.md) |
 | 查和原版的差异 | [差异总表](reference/vera-base-differences.md) · 操作与画面、武器与弹道的专项审查仅在本地保留 · [差异如何排期](roadmap.md#gap-routing) |
-| 找正在做的工作 | [M10 三大支柱与战略技能](milestones/m10-ability-plan.md) · [M10-3 空中与载荷](milestones/m10-3-plan.md) · [未完成工作](roadmap.md#pending) · [集中复测](roadmap.md#playtest-batch) |
+| 找正在做的工作 | [M10-4 至 M10-11 实施与回归](milestones/m10-foundations-plan.md) · [M10 三大支柱与战略技能](milestones/m10-ability-plan.md) · [M10-3 空中与载荷](milestones/m10-3-plan.md) · [未完成工作](roadmap.md#pending) · [集中复测](roadmap.md#playtest-batch) |
 | 了解引擎边界 | [规格](atomic-engine-spec.md) · [架构与数据流](reference/architecture.md) · [原语与仿真契约](reference/primitive-contracts.md) |
 
 `manual/` 面向作者，按功能解释用法。`reference/` 维护当前行为、测试方法和机器可读的数据。`milestones/` 记录阶段方案和验收证据。后续工作的顺序统一见[路线图](roadmap.md#里程碑总览)。

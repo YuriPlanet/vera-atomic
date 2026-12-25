@@ -33,7 +33,10 @@ impl OperationRecord {
             return costs
                 .iter()
                 .map(|line| {
-                    clock.next_payment_work(line.amount, basis.amount(line.amount, settled))
+                    clock.next_payment_work(
+                        basis.quote(line.amount),
+                        basis.amount(line.amount, settled),
+                    )
                 })
                 .min()
                 .unwrap_or(clock.duration_units());

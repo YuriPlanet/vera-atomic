@@ -122,7 +122,10 @@ impl App {
             );
         }
         let scene = self.visuals.config().and_then(|cfg| {
-            cfg.scene_override(self.session.host.sim())
+            let base = cfg
+                .explicit_lighting()
+                .unwrap_or_else(|| self.lighting.base_lighting());
+            cfg.scene_override_over(self.session.host.sim(), base)
                 .or_else(|| cfg.explicit_lighting())
         });
         if self.lighting.set_scene(scene) {

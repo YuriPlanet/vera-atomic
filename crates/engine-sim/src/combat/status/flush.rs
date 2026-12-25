@@ -183,6 +183,9 @@ impl Sim {
             {
                 self.entities.statuses.timers.set(target, kind, due);
             }
+            if active && !was_active && def.policy.acquire_allies {
+                self.clear_force_attack(entity);
+            }
             if active != was_active {
                 self.invalidate_effective_modifiers(entity);
             }

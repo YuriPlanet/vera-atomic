@@ -205,7 +205,7 @@ impl Sim {
                     if old != template
                         && self.rules.templates()[template.0 as usize]
                             .production_limit
-                            .is_some()
+                            .is_some_and(|limit| limit > 0)
                     {
                         product_demands.push((house, template));
                     }

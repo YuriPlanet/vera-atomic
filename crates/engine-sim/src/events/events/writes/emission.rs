@@ -9,11 +9,31 @@ impl Sim {
         &self,
         event: Event,
         rule: EffectOrigin,
-        config: (ActorSelector, TemplateId, u8, u8, u8),
+        config: (ActorSelector, TemplateId, u8, u8, u8, Option<ActorSelector>),
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
-        let (actor, template, radius, tries, gap) = config;
+        let (actor, template, radius, tries, gap, from) = config;
+        // Snapshot before commit. The parent can die in the same bucket.
+        let launch = if let Some(selector) = from {
+            let Some(SlotTarget::Entity(anchor)) = self.actor_target(event, selector) else {
+                return Ok(());
+            };
+            let Some(pose) = self.spatial_pose_slot(anchor) else {
+                return Ok(());
+            };
+            let parent = event.entity().filter(|&e| self.is_alive_slot(e));
+            let prior = parent
+                .and_then(|e| self.entities.vector_bodies.get(e.slot))
+                .and_then(|body| body.launcher);
+            Some(crate::projectile::EmissionOrigin {
+                pose,
+                source: prior.map_or(parent, |p| p.source),
+                firepower: prior.map_or(1_i64 << 32, |p| p.firepower),
+            })
+        } else {
+            None
+        };
         let bad = (rule, DiagnosticKind::InvalidAbilityTarget);
         let target @ SlotTarget::House(_) = self
             .actor_target(event, ActorSelector::OwnerHouse)
@@ -79,7 +99,7 @@ impl Sim {
             if gap > 0 {
                 spend_effect_work(&mut budget.effects, writes.len(), rule)?;
                 if writes.iter().any(|w| {
-                    let Write::Emit(other, point, layer) = w.op else {
+                    let Write::Emit(other, point, layer, _) = w.op else {
                         return false;
                     };
                     other == template
@@ -95,7 +115,7 @@ impl Sim {
             }
             writes.push(PendingWrite {
                 target,
-                op: Write::Emit(template, cell, surface.0),
+                op: Write::Emit(template, cell, surface.0, launch),
                 event,
                 rule,
                 damage_origin: None,

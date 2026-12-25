@@ -19,6 +19,7 @@ pub enum PaymentPlan {
     Paid {
         mode: CostMode,
         costs: Vec<AbilityCost>,
+        scale: Option<ValueExprId>,
     },
 }
 impl PaymentPlan {
@@ -31,7 +32,7 @@ impl PaymentPlan {
     pub fn first(&self) -> Option<AbilityPayment> {
         match self {
             Self::Free => None,
-            Self::Paid { mode, costs } => Some(AbilityPayment {
+            Self::Paid { mode, costs, .. } => Some(AbilityPayment {
                 mode: *mode,
                 cost: *costs.first()?,
             }),
@@ -45,6 +46,50 @@ impl PaymentPlan {
     }
 }
 impl AbilityDef {
+    pub fn cost_scale(&self) -> Option<ValueExprId> {
+        match self.payment {
+            PaymentPlan::Free => None,
+            PaymentPlan::Paid { scale, .. } => scale,
+        }
+    }
+
+    /// Initial work has a payer but no target, damage context or area contact.
+    /// Restrict prices to deterministic inputs that exist for every eligible factory.
+    pub fn valid_cost_scale(&self, expressions: &[ValueExprDef], counters: &[CounterDef]) -> bool {
+        let Some(id) = self.cost_scale() else {
+            return true;
+        };
+        self.queue_manager.is_some()
+            && self.charge_time.is_some_and(|t| t > 0)
+            && self.cost_mode() == Some(CostMode::DuringCharge)
+            && expressions.get(id.0 as usize).is_some_and(|expr| {
+                expr.ops.iter().all(|op| match *op {
+                    ValueOp::OwnedCount(_)
+                    | ValueOp::Side(ActorSelector::OwnerHouse)
+                    | ValueOp::Constant(_)
+                    | ValueOp::Integer(_)
+                    | ValueOp::IfGte
+                    | ValueOp::Add
+                    | ValueOp::Sub
+                    | ValueOp::Mul
+                    | ValueOp::Min
+                    | ValueOp::Max
+                    | ValueOp::PowInt
+                    | ValueOp::Floor => true,
+                    ValueOp::Counter(actor, counter) => {
+                        counters.get(counter.0 as usize).is_some_and(|def| {
+                            matches!(
+                                (actor, def.scope),
+                                (ActorSelector::OwnerHouse, Scope::House)
+                                    | (ActorSelector::Global, Scope::Global)
+                            )
+                        })
+                    }
+                    _ => false,
+                })
+            })
+    }
+
     pub fn costs(&self) -> &[AbilityCost] {
         self.payment.costs()
     }

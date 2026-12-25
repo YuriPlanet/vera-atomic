@@ -169,7 +169,11 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
             A::OwnerHouse,
             _,
             25,
-            None
+            engine_schema::TransferTerms {
+                limit: None,
+                share: None,
+                scale: None
+            }
         ))
     ));
     let filter = &c.rules.filters[id(&c, RuleKind::Filter, "Filter_OwnHarvester")];

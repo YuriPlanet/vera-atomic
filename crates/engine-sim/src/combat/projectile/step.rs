@@ -4,7 +4,7 @@
 use super::*;
 use crate::events::{Bucket, Event};
 use crate::vector_body::{VectorControl, VectorUpdate};
-use crate::vector_motion::VectorState;
+use crate::vector_motion::{Vector3, VectorState};
 
 impl Sim {
     /// Prepare one projectile from the common frame snapshot. Returns `None`
@@ -226,7 +226,7 @@ impl Sim {
     }
 
     /// Finish one published proposal, then enqueue its notifications.
-    pub(crate) fn finish_vector_impact(&mut self, update: VectorUpdate) {
+    pub(crate) fn finish_vector_impact(&mut self, mut update: VectorUpdate) {
         let entity = update.entity;
         let mut body = update.body;
         let context = body.launcher;
@@ -273,8 +273,6 @@ impl Sim {
             }
             self.detach_launch_link(entity, link);
         }
-        let arrived =
-            !update.deferred && !body.terminal && (update.reached || update.hit.is_some());
         let lifetime = self.rules.locomotors[body.profile.0 as usize]
             .vector_motion
             .as_ref()
@@ -282,8 +280,41 @@ impl Sim {
             .lifetime;
         let expired = !update.deferred
             && !body.terminal
-            && !arrived
+            && !update.reached
+            && update.hit.is_none()
             && (body.timed_out || lifetime.is_some_and(|n| body.age >= n));
+        let mut bounced = false;
+        if !update.deferred
+            && !body.terminal
+            && !expired
+            && body.bounces_left > 0
+            && let Some((hit_pose, target, cell)) = update.hit
+            && let Some(profile) = self.rules.locomotors[body.profile.0 as usize]
+                .vector_motion
+                .as_ref()
+        {
+            let target_pose = target.and_then(|target| self.spatial_pose_slot(target));
+            let normal = bounce_normal(update.old, target_pose, cell);
+            if let Some(velocity) = bounce_velocity(
+                body.motion.velocity,
+                normal,
+                profile.bounce_restitution,
+                profile.bounce_loss,
+                profile.bounce_min_speed,
+            ) {
+                body.motion.velocity = velocity;
+                body.bounces_left -= 1;
+                let nudged = nudge_from_contact(hit_pose, normal);
+                update.pose = nudged;
+                update.hit = None;
+                self.commit_spatial_pose(entity, nudged);
+                bounced = true;
+            }
+        }
+        let arrived = !update.deferred
+            && !body.terminal
+            && !bounced
+            && (update.reached || update.hit.is_some());
         if let Some((pose, target, cell)) = update.hit {
             if let Some(point) = body.point_guidance_mut() {
                 point.aim = pose.position;
@@ -292,6 +323,12 @@ impl Sim {
             body.impact_target = target;
             body.impact_cell = Some(cell);
         }
+        let expired = expired
+            || (!update.deferred
+                && !body.terminal
+                && !bounced
+                && !arrived
+                && (body.timed_out || lifetime.is_some_and(|n| body.age >= n)));
         body.terminal |= arrived || expired;
         let point = body.point_guidance().copied();
         *self
@@ -401,4 +438,83 @@ impl Sim {
         }
         true
     }
+}
+
+fn bounce_normal(
+    old: SpatialPose,
+    target_pose: Option<SpatialPose>,
+    cell: CellCoord,
+) -> (i8, i8, i8) {
+    let axis = |dx: i128, dy: i128| -> (i8, i8, i8) {
+        if dx == 0 && dy == 0 {
+            return (0, 0, 1);
+        }
+        if dx.unsigned_abs() >= dy.unsigned_abs() {
+            (if dx > 0 { 1 } else { -1 }, 0, 0)
+        } else {
+            (0, if dy > 0 { 1 } else { -1 }, 0)
+        }
+    };
+    if let Some(target) = target_pose {
+        let dx = i128::from(old.position.x.to_bits()) - i128::from(target.position.x.to_bits());
+        let dy = i128::from(old.position.y.to_bits()) - i128::from(target.position.y.to_bits());
+        if dx != 0 || dy != 0 {
+            return axis(dx, dy);
+        }
+    }
+    let old_cell = old.position.cell_floor();
+    axis(
+        i128::from(old_cell.x) - i128::from(cell.x),
+        i128::from(old_cell.y) - i128::from(cell.y),
+    )
+}
+
+fn nudge_from_contact(pose: SpatialPose, normal: (i8, i8, i8)) -> SpatialPose {
+    let step = 1_i64 << 20;
+    let mut nudged = pose;
+    match normal {
+        (x, 0, 0) => {
+            nudged.position.x =
+                SimFixed::from_bits(nudged.position.x.to_bits().saturating_add(x as i64 * step));
+        }
+        (0, y, 0) => {
+            nudged.position.y =
+                SimFixed::from_bits(nudged.position.y.to_bits().saturating_add(y as i64 * step));
+        }
+        (0, 0, z) => {
+            nudged.z = SimFixed::from_bits(nudged.z.to_bits().saturating_add(z as i64 * step));
+        }
+        _ => {}
+    }
+    nudged
+}
+
+fn bounce_velocity(
+    velocity: Vector3,
+    normal: (i8, i8, i8),
+    restitution: i64,
+    loss: i64,
+    min_speed: i64,
+) -> Option<Vector3> {
+    let speed = crate::vector_motion::magnitude(velocity);
+    if speed <= 0 {
+        return None;
+    }
+    let mut reflected = velocity;
+    if normal.0 != 0 {
+        reflected.x = reflected.x.saturating_neg();
+    }
+    if normal.1 != 0 {
+        reflected.y = reflected.y.saturating_neg();
+    }
+    if normal.2 != 0 {
+        reflected.z = reflected.z.saturating_neg();
+    }
+    let scaled = i64::try_from((i128::from(speed) * i128::from(restitution)) >> 32).ok()?;
+    let desired = scaled.saturating_sub(loss);
+    if desired <= 0 || desired < min_speed {
+        return None;
+    }
+    let factor = i64::try_from((i128::from(desired) << 32) / i128::from(speed)).ok()?;
+    Some(crate::vector_motion::scale(reflected, factor))
 }

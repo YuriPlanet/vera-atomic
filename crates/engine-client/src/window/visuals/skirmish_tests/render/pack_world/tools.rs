@@ -17,6 +17,7 @@ fn retail_skirmish_repair_cursors_use_distinct_rows() {
         ("RepairBuilding", false, "button", 170),
         ("EngineerRepair", false, "engineer", 150),
         ("RepairBuilding", true, "denied", 190),
+        ("DefuseBomb", false, "disarm", 369),
     ] {
         let id = w.host.symbols().ability(ability).unwrap();
         let cfg = w.visuals.config().unwrap();
@@ -48,7 +49,9 @@ fn retail_skirmish_repair_cursors_use_distinct_rows() {
             );
             sequence.push(pixels);
         }
-        if !denied {
+        if label == "disarm" {
+            assert_eq!(count, 1, "zero-rate cursor must stay on its first frame");
+        } else if !denied {
             assert!(
                 sequence.iter().skip(1).any(|p| p != &sequence[0]),
                 "static {label}"
@@ -58,6 +61,7 @@ fn retail_skirmish_repair_cursors_use_distinct_rows() {
     }
     assert_ne!(samples[0], samples[1]);
     assert_ne!(samples[0], samples[2]);
+    assert_ne!(samples[1], samples[3]);
 }
 
 #[test]

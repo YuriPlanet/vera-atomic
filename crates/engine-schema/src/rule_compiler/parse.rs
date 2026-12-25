@@ -78,6 +78,15 @@ fn integer_result<T: TryFrom<i128>>(value: Number) -> Result<T, String> {
     }
     T::try_from(n >> 32).map_err(|_| "Calc integer overflow".into())
 }
+impl Parse for i16 {
+    fn calculated(value: Number) -> Result<Self, String> {
+        integer_result(value)
+    }
+
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        s.trim().parse().map_err(|_| format!("invalid i16 {s}"))
+    }
+}
 impl Parse for i32 {
     fn calculated(value: Number) -> Result<Self, String> {
         integer_result(value)
@@ -405,6 +414,7 @@ enumeration!(GroundContactPolicy { "LandToGrid" => LandToGrid, "HoverClamp" => H
 enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic" => Ballistic, "Teleport" => Teleport });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom, "HighestPriority" => HighestPriority });
 enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });
+enumeration!(AreaSample { "Auto" => Auto, "Occupied" => Occupied, "Center" => Center, "Anchor" => Anchor });
 enumeration!(AreaSurfaceSource { "Fixed" => Fixed, "Contact" => Contact });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target, "TargetCell" => TargetCell });
 enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });

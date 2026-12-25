@@ -116,13 +116,7 @@ impl Sim {
             (caster, pose),
             event,
             area,
-            (
-                None,
-                matches!(
-                    area.shape,
-                    engine_schema::AreaShape::Cone { .. } | engine_schema::AreaShape::Line { .. }
-                ),
-            ),
+            (None, false),
             &mut budget,
             |candidate, bound_event, _, remaining| {
                 if first_acquisition

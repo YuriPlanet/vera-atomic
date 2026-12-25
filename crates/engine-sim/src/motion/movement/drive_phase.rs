@@ -35,6 +35,156 @@ enum RouteGeometry {
     Straight,
 }
 
+#[derive(Clone, Copy, Default)]
+enum Pause {
+    #[default]
+    Running,
+    Surface,
+    Combat,
+    SurfaceAndCombat,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct DriveState {
+    phase: DrivePhase,
+    geometry: RouteGeometry,
+    pause: Pause,
+}
+
+impl Unit {
+    /// Cancel the active curve and direct segment while retaining any lease.
+    pub(super) fn clear_arc_and_straight(&mut self) {
+        self.drive.phase = match self.drive.phase {
+            DrivePhase::Arc { lease, .. } => DrivePhase::Step { lease },
+            phase => phase,
+        };
+        self.drive.geometry = RouteGeometry::CellSteps;
+    }
+
+    /// Clear an invalid transition, preserving an already active arc.
+    pub(super) fn release_invalid_reservation(&mut self) {
+        self.drive.phase = match self.drive.phase {
+            DrivePhase::Arc { progress, .. } => DrivePhase::Arc {
+                progress,
+                lease: None,
+            },
+            _ => DrivePhase::Step { lease: None },
+        };
+        self.drive.geometry = RouteGeometry::CellSteps;
+    }
+
+    /// Teleport clears the active route and lease, retaining pause reasons.
+    pub(super) fn clear_relocated_route(&mut self) {
+        self.guide = None;
+        self.clear_arc_and_straight();
+        self.set_reserved(None);
+    }
+
+    pub(super) fn arc(&self) -> Option<ArcProgress> {
+        match self.drive.phase {
+            DrivePhase::Arc { progress, .. } => Some(progress),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_arc(&mut self, progress: Option<ArcProgress>) {
+        self.drive.phase = match (self.drive.phase, progress) {
+            (DrivePhase::Step { lease } | DrivePhase::Arc { lease, .. }, Some(progress)) => {
+                DrivePhase::Arc { progress, lease }
+            }
+            (DrivePhase::Arc { lease, .. }, None) => DrivePhase::Step { lease },
+            (phase, None) => phase,
+            _ => unreachable!("arc cannot overlap an active retreat"),
+        };
+    }
+
+    pub(super) fn take_arc(&mut self) -> Option<ArcProgress> {
+        let progress = self.arc();
+        self.set_arc(None);
+        progress
+    }
+
+    pub(super) fn straight(&self) -> bool {
+        matches!(self.drive.geometry, RouteGeometry::Straight)
+    }
+
+    pub(super) fn set_straight(&mut self, straight: bool) {
+        self.drive.geometry = if straight {
+            RouteGeometry::Straight
+        } else {
+            RouteGeometry::CellSteps
+        };
+    }
+
+    pub(super) fn reserved(&self) -> Option<CellLease> {
+        match self.drive.phase {
+            DrivePhase::Step { lease }
+            | DrivePhase::Arc { lease, .. }
+            | DrivePhase::Retreat { lease } => lease,
+        }
+    }
+
+    pub(super) fn set_reserved(&mut self, lease: Option<CellLease>) {
+        self.drive.phase = match self.drive.phase {
+            DrivePhase::Step { .. } => DrivePhase::Step { lease },
+            DrivePhase::Arc { progress, .. } => DrivePhase::Arc { progress, lease },
+            DrivePhase::Retreat { .. } => DrivePhase::Retreat { lease },
+        };
+    }
+
+    pub(super) fn take_reserved(&mut self) -> Option<CellLease> {
+        let lease = self.reserved();
+        self.set_reserved(None);
+        lease
+    }
+
+    pub(super) fn retreat(&self) -> bool {
+        matches!(self.drive.phase, DrivePhase::Retreat { .. })
+    }
+
+    pub(super) fn begin_retreat(&mut self) {
+        self.drive.phase = match self.drive.phase {
+            DrivePhase::Step { lease: Some(lease) } => DrivePhase::Retreat { lease: Some(lease) },
+            DrivePhase::Retreat { lease } => DrivePhase::Retreat { lease },
+            _ => unreachable!("retreat requires a reserved step"),
+        };
+    }
+
+    pub(super) fn finish_retreat(&mut self) -> CellLease {
+        let DrivePhase::Retreat { lease: Some(lease) } = self.drive.phase else {
+            unreachable!("retreat requires a reserved step");
+        };
+        self.drive.phase = DrivePhase::Step { lease: None };
+        lease
+    }
+
+    pub(super) fn surface_paused(&self) -> bool {
+        matches!(self.drive.pause, Pause::Surface | Pause::SurfaceAndCombat)
+    }
+
+    pub(super) fn set_surface_paused(&mut self, paused: bool) {
+        self.drive.pause = match (paused, self.combat_paused()) {
+            (false, false) => Pause::Running,
+            (true, false) => Pause::Surface,
+            (false, true) => Pause::Combat,
+            (true, true) => Pause::SurfaceAndCombat,
+        };
+    }
+
+    pub(super) fn combat_paused(&self) -> bool {
+        matches!(self.drive.pause, Pause::Combat | Pause::SurfaceAndCombat)
+    }
+
+    pub(super) fn set_combat_paused(&mut self, paused: bool) {
+        self.drive.pause = match (self.surface_paused(), paused) {
+            (false, false) => Pause::Running,
+            (true, false) => Pause::Surface,
+            (false, true) => Pause::Combat,
+            (true, true) => Pause::SurfaceAndCombat,
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,155 +435,5 @@ mod tests {
         assert!(unit.arc().is_some());
         assert!(unit.straight());
         assert_ne!(sim.position(id), Some(arc.curve.start));
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-enum Pause {
-    #[default]
-    Running,
-    Surface,
-    Combat,
-    SurfaceAndCombat,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct DriveState {
-    phase: DrivePhase,
-    geometry: RouteGeometry,
-    pause: Pause,
-}
-
-impl Unit {
-    /// Cancel the active curve and direct segment while retaining any lease.
-    pub(super) fn clear_arc_and_straight(&mut self) {
-        self.drive.phase = match self.drive.phase {
-            DrivePhase::Arc { lease, .. } => DrivePhase::Step { lease },
-            phase => phase,
-        };
-        self.drive.geometry = RouteGeometry::CellSteps;
-    }
-
-    /// Clear an invalid transition, preserving an already active arc.
-    pub(super) fn release_invalid_reservation(&mut self) {
-        self.drive.phase = match self.drive.phase {
-            DrivePhase::Arc { progress, .. } => DrivePhase::Arc {
-                progress,
-                lease: None,
-            },
-            _ => DrivePhase::Step { lease: None },
-        };
-        self.drive.geometry = RouteGeometry::CellSteps;
-    }
-
-    /// Teleport clears the active route and lease, retaining pause reasons.
-    pub(super) fn clear_relocated_route(&mut self) {
-        self.guide = None;
-        self.clear_arc_and_straight();
-        self.set_reserved(None);
-    }
-
-    pub(super) fn arc(&self) -> Option<ArcProgress> {
-        match self.drive.phase {
-            DrivePhase::Arc { progress, .. } => Some(progress),
-            _ => None,
-        }
-    }
-
-    pub(super) fn set_arc(&mut self, progress: Option<ArcProgress>) {
-        self.drive.phase = match (self.drive.phase, progress) {
-            (DrivePhase::Step { lease } | DrivePhase::Arc { lease, .. }, Some(progress)) => {
-                DrivePhase::Arc { progress, lease }
-            }
-            (DrivePhase::Arc { lease, .. }, None) => DrivePhase::Step { lease },
-            (phase, None) => phase,
-            _ => unreachable!("arc cannot overlap an active retreat"),
-        };
-    }
-
-    pub(super) fn take_arc(&mut self) -> Option<ArcProgress> {
-        let progress = self.arc();
-        self.set_arc(None);
-        progress
-    }
-
-    pub(super) fn straight(&self) -> bool {
-        matches!(self.drive.geometry, RouteGeometry::Straight)
-    }
-
-    pub(super) fn set_straight(&mut self, straight: bool) {
-        self.drive.geometry = if straight {
-            RouteGeometry::Straight
-        } else {
-            RouteGeometry::CellSteps
-        };
-    }
-
-    pub(super) fn reserved(&self) -> Option<CellLease> {
-        match self.drive.phase {
-            DrivePhase::Step { lease }
-            | DrivePhase::Arc { lease, .. }
-            | DrivePhase::Retreat { lease } => lease,
-        }
-    }
-
-    pub(super) fn set_reserved(&mut self, lease: Option<CellLease>) {
-        self.drive.phase = match self.drive.phase {
-            DrivePhase::Step { .. } => DrivePhase::Step { lease },
-            DrivePhase::Arc { progress, .. } => DrivePhase::Arc { progress, lease },
-            DrivePhase::Retreat { .. } => DrivePhase::Retreat { lease },
-        };
-    }
-
-    pub(super) fn take_reserved(&mut self) -> Option<CellLease> {
-        let lease = self.reserved();
-        self.set_reserved(None);
-        lease
-    }
-
-    pub(super) fn retreat(&self) -> bool {
-        matches!(self.drive.phase, DrivePhase::Retreat { .. })
-    }
-
-    pub(super) fn begin_retreat(&mut self) {
-        self.drive.phase = match self.drive.phase {
-            DrivePhase::Step { lease: Some(lease) } => DrivePhase::Retreat { lease: Some(lease) },
-            DrivePhase::Retreat { lease } => DrivePhase::Retreat { lease },
-            _ => unreachable!("retreat requires a reserved step"),
-        };
-    }
-
-    pub(super) fn finish_retreat(&mut self) -> CellLease {
-        let DrivePhase::Retreat { lease: Some(lease) } = self.drive.phase else {
-            unreachable!("retreat requires a reserved step");
-        };
-        self.drive.phase = DrivePhase::Step { lease: None };
-        lease
-    }
-
-    pub(super) fn surface_paused(&self) -> bool {
-        matches!(self.drive.pause, Pause::Surface | Pause::SurfaceAndCombat)
-    }
-
-    pub(super) fn set_surface_paused(&mut self, paused: bool) {
-        self.drive.pause = match (paused, self.combat_paused()) {
-            (false, false) => Pause::Running,
-            (true, false) => Pause::Surface,
-            (false, true) => Pause::Combat,
-            (true, true) => Pause::SurfaceAndCombat,
-        };
-    }
-
-    pub(super) fn combat_paused(&self) -> bool {
-        matches!(self.drive.pause, Pause::Combat | Pause::SurfaceAndCombat)
-    }
-
-    pub(super) fn set_combat_paused(&mut self, paused: bool) {
-        self.drive.pause = match (self.surface_paused(), paused) {
-            (false, false) => Pause::Running,
-            (true, false) => Pause::Surface,
-            (false, true) => Pause::Combat,
-            (true, true) => Pause::SurfaceAndCombat,
-        };
     }
 }

@@ -15,6 +15,27 @@ fn compile(text: &str) -> Result<engine_schema::RuleCompilation, Vec<engine_sche
 const COUNTERS: &str = "[Counter:Load]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n[Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=0\n";
 
 #[test]
+fn transfer_fraction_is_unique_and_within_the_source_balance() {
+    let compile_share = |args: &str| {
+        compile(&format!(
+            "{COUNTERS}\n[Effect:Fraction]\nOp=Eff_TransferCounterScaled(Self,Load,OwnerHouse,Money,1,{args})\n"
+        ))
+    };
+    for valid in ["Share=50%", "Share=1,Limit=2", "Limit=2,Share=0.5"] {
+        compile_share(valid).unwrap();
+    }
+    for invalid in [
+        "Share=0",
+        "Share=-1",
+        "Share=101%",
+        "Share=1,Share=1",
+        "Share=no",
+    ] {
+        assert!(compile_share(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn ability_conditions_and_transfer_are_typed() {
     let input = format!(
         "{COUNTERS}\n[Tag:Radar]\n[Condition:Eligible]\nOp=Cond_Always\n[Ability:Reward]\nStartCondition=Cond_OwnerHasEntityWithTag(Radar),Eligible\n[Filter:Own]\nCondition=Cond_SameOwner(Self,Target)\n[Effect:Limited]\nOp=Eff_TransferCounterScaled(Self,Load,OwnerHouse,Money,25,Limit=2)\n[Effect:Unlimited]\nOp=Eff_TransferCounterScaled(Self,Load,OwnerHouse,Money,25)\n"
@@ -36,7 +57,10 @@ fn ability_conditions_and_transfer_are_typed() {
             A::OwnerHouse,
             CounterId(1),
             25,
-            Some(2)
+            engine_schema::TransferTerms {
+                limit: Some(2),
+                ..Default::default()
+            }
         ))
     );
     assert_eq!(
@@ -47,7 +71,7 @@ fn ability_conditions_and_transfer_are_typed() {
             A::OwnerHouse,
             CounterId(1),
             25,
-            None
+            engine_schema::TransferTerms::default()
         ))
     );
     assert!(

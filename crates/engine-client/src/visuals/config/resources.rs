@@ -175,7 +175,7 @@ pub(super) fn compile(
         fire_ports: Vec::new(),
         fire_flh: BTreeMap::new(),
         assist_fire: BTreeSet::new(),
-        charge_action: None,
+        charge_actions: Vec::new(),
         fire_beam: BTreeSet::new(),
         particle: None,
         smudge: None,

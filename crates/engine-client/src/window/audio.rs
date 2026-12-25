@@ -528,8 +528,8 @@ mod tests {
                 templates += 1;
             }
         }
-        assert_eq!(templates, 50);
-        assert_eq!(unique.len(), 39);
+        assert_eq!(templates, 51);
+        assert_eq!(unique.len(), 45);
     }
 
     #[test]

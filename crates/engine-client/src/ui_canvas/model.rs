@@ -196,6 +196,7 @@ pub enum BarValue {
     SupplyDemand {
         supply: NamedId<CounterId>,
         demand: NamedId<CounterId>,
+        offline: Option<NamedId<CounterId>>,
     },
     CounterMax {
         counter: NamedId<CounterId>,

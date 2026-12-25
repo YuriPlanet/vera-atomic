@@ -130,6 +130,25 @@ fn remaining_value_primitives_and_signed_extrema_compile() {
 }
 
 #[test]
+fn contents_count_reads_only_entity_selectors() {
+    let c = compile("[ValueExpr:Count]\nExpr=ContentsCount(Self)\n").unwrap();
+    assert_eq!(
+        c.rules.value_exprs[0].ops,
+        vec![ValueOp::ContentsCount(A::Self_)]
+    );
+    for bad in [
+        "ContentsCount(OwnerHouse)",
+        "ContentsCount(Global)",
+        "ContentsCount()",
+    ] {
+        assert!(
+            compile(&format!("[ValueExpr:Bad]\nExpr={bad}\n")).is_err(),
+            "accepted {bad}"
+        );
+    }
+}
+
+#[test]
 fn damage_order_rejects_other_triggers_and_out_of_range_values() {
     for event in [
         "OnSpawn",

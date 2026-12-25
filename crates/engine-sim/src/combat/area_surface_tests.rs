@@ -356,7 +356,7 @@ fn scene(areas: &str, extra: &str, map: Arc<StaticMap>) -> Scene {
 }
 
 const CONTACT_2: &str =
-    "[SearchArea:Contact]\nRadius=2\nSurfaceSource=Contact\nMaxTargets=64\nSampleFootprints=yes\n";
+    "[SearchArea:Contact]\nRadius=2\nSurfaceSource=Contact\nMaxTargets=64\nSample=Occupied\n";
 
 fn contact_scene(map: Arc<StaticMap>) -> Scene {
     scene(CONTACT_2, "", map)
@@ -365,11 +365,11 @@ fn contact_scene(map: Arc<StaticMap>) -> Scene {
 #[test]
 fn fixed_layer_cylinder_and_sphere_cannot_isolate_seam_like_contact_source() {
     let areas = "\
-[SearchArea:Contact]\nRadius=2.5\nSurfaceSource=Contact\nMaxTargets=64\nSampleFootprints=yes\n\
-[SearchArea:FixedDeck]\nRadius=2.5\nLayer=Ground\nSurfaceId=1\nMaxTargets=64\nSampleFootprints=yes\n\
-[SearchArea:FixedBase]\nRadius=2.5\nLayer=Ground\nSurfaceId=0\nMaxTargets=64\nSampleFootprints=yes\n\
-[SearchArea:Cylinder]\nRadius=2.5\nShape=Cylinder\nLayer=Ground\nMaxTargets=64\nSampleFootprints=yes\n\
-[SearchArea:Sphere]\nRadius=2.5\nShape=Sphere\nLayer=Ground\nMaxTargets=64\nSampleFootprints=yes\n";
+[SearchArea:Contact]\nRadius=2.5\nSurfaceSource=Contact\nMaxTargets=64\nSample=Occupied\n\
+[SearchArea:FixedDeck]\nRadius=2.5\nLayer=Ground\nSurfaceId=1\nMaxTargets=64\nSample=Occupied\n\
+[SearchArea:FixedBase]\nRadius=2.5\nLayer=Ground\nSurfaceId=0\nMaxTargets=64\nSample=Occupied\n\
+[SearchArea:Cylinder]\nRadius=2.5\nShape=Cylinder\nLayer=Ground\nMaxTargets=64\nSample=Occupied\n\
+[SearchArea:Sphere]\nRadius=2.5\nShape=Sphere\nLayer=Ground\nMaxTargets=64\nSample=Occupied\n";
     let mut scene = scene(areas, "", crossings_map(false, 30));
     let deck = scene.target_at(CellCoord { x: 17, y: 12 }, 1);
     let shore = scene.target_at(CellCoord { x: 19, y: 12 }, 0);
@@ -518,7 +518,8 @@ fn local_domain_excludes_detour_outside_radius_and_remains_occupant_independent(
 
 #[test]
 fn contact_area_filters_before_max_targets_and_samples_footprint_once() {
-    let area = "[SearchArea:NearestOne]\nRadius=2\nSurfaceSource=Contact\nMaxTargets=1\nSampleFootprints=yes\n";
+    let area =
+        "[SearchArea:NearestOne]\nRadius=2\nSurfaceSource=Contact\nMaxTargets=1\nSample=Occupied\n";
     let mut nearest_scene = scene(
         area,
         "[Entity:Building]\nVitality.MaxHP=200\nFootprint=Rect(3,1)\n",
@@ -576,7 +577,7 @@ fn contact_area_budget_and_radius_are_bounded() {
 #[test]
 fn contact_ground_area_skips_air_targets_while_fixed_air_area_keeps_them() {
     let areas = "\
-[SearchArea:Contact]\nRadius=2\nSurfaceSource=Contact\nMaxTargets=64\nSampleFootprints=yes\n\
+[SearchArea:Contact]\nRadius=2\nSurfaceSource=Contact\nMaxTargets=64\nSample=Occupied\n\
 [SearchArea:AirFixed]\nRadius=2\nLayer=Air\nMaxTargets=64\n";
     let mut scene = scene(areas, "", crossings_map(false, 30));
     let ground = scene.target_at(CellCoord { x: 18, y: 12 }, 1);

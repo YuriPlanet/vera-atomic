@@ -87,11 +87,17 @@ impl Sim {
         }
         let host_def =
             &self.rules.templates()[self.entities.templates[host.slot as usize].0 as usize];
+        let child_def =
+            &self.rules.templates()[self.entities.templates[child.slot as usize].0 as usize];
+        let foreign_allowed = child_def.attachment_foreign || host_def.sling.is_none();
+        if (!foreign_allowed && self.owner_slot(child) != self.owner_slot(host))
+            || (host_def.attachment_exclusive && !self.attachment_children(host).is_empty())
+        {
+            return false;
+        }
         let Some(sling) = &host_def.sling else {
             return !self.has_children(child);
         };
-        let child_def =
-            &self.rules.templates()[self.entities.templates[child.slot as usize].0 as usize];
         if child_def.cargo_size > sling.size_limit
             || !self.attachment_children(child).is_empty()
             || self.topology_depth(host).is_none_or(|depth| {
@@ -102,7 +108,6 @@ impl Sim {
                 .require_tags
                 .iter()
                 .all(|&tag| self.has_tag_slot(SlotTarget::Entity(child), tag))
-            || self.owner_slot(child) != self.owner_slot(host)
             || self.topology_state(host).blueprint
         {
             return false;

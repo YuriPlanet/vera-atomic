@@ -607,3 +607,61 @@ fn global_lighting_restores_each_lower_priority_and_counts_overlaps() {
         assert_eq!(cfg.scene_override(&sim).map(|p| p.ambient), expected);
     }
 }
+
+#[test]
+fn global_lighting_ramp_blends_over_base_and_restores() {
+    use crate::lighting::Lighting;
+    use engine_sim::{Command, ScopeTarget, Sim};
+    let counter = "[Counter:Phase]\nScope=Global\nMin=0\nMax=45\nInitial=0\n";
+    let c = engine_schema::compile_ini("scene.ini", counter).unwrap();
+    let compile = |text: &str| VisualConfig::compile("visuals.ini", text, &c.rules, &c.symbols);
+    for bad in [
+        "[Lighting:1]\nWhen.GlobalTag=Phase\nWhen.Ramp=30,15\n",
+        "[Lighting:1]\nWhen.GlobalCounter=Phase\nWhen.Ramp=0,15\n",
+        "[Lighting:1]\nWhen.GlobalCounter=Phase\nWhen.Ramp=30\n",
+        "[Lighting:1]\nWhen.GlobalCounter=Phase\nWhen.Ramp=200,60\n",
+    ] {
+        assert!(compile(bad).is_err(), "{bad}");
+    }
+    let cfg = compile(
+        "[Lighting:1]\nWhen.GlobalCounter=Phase\nWhen.Ramp=30,15\nAmbient=2\nRed=1.75\nGreen=1.5\nBlue=1.25\nGround=.1\nLevel=.1\n",
+    )
+    .unwrap();
+    let mut sim = Sim::try_new(c.rules, 1).unwrap();
+    let base = Lighting {
+        ambient: 0.8,
+        rgb: [0.9, 0.85, 0.7],
+        ground: 0.02,
+        level: 0.01,
+    };
+    let step = |sim: &mut Sim, delta| {
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::Global,
+            counter: c.symbols.counter("Phase").unwrap(),
+            delta,
+        }])
+        .unwrap();
+    };
+    step(&mut sim, 1);
+    let ramp = cfg.scene_override_over(&sim, base).unwrap();
+    let alpha = 1.0 / 30.0;
+    assert!((ramp.ambient - (0.8 + 1.2 * alpha)).abs() < 1e-6);
+    assert!((ramp.rgb[0] - (0.9 + 0.85 * alpha)).abs() < 1e-6);
+    assert!((ramp.rgb[2] - (0.7 + 0.55 * alpha)).abs() < 1e-6);
+    assert!((ramp.ground - (0.02 + 0.08 * alpha)).abs() < 1e-6);
+    step(&mut sim, 29);
+    assert_eq!(
+        cfg.scene_override_over(&sim, base),
+        Some(Lighting {
+            ambient: 2.,
+            rgb: [1.75, 1.5, 1.25],
+            ground: 0.1,
+            level: 0.1,
+        })
+    );
+    step(&mut sim, 10);
+    let fade = cfg.scene_override_over(&sim, base).unwrap();
+    assert!((fade.ambient - (0.8 + 1.2 * (5.0 / 15.0))).abs() < 1e-6);
+    step(&mut sim, 5);
+    assert_eq!(cfg.scene_override_over(&sim, base), None);
+}

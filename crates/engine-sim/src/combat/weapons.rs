@@ -126,6 +126,8 @@ pub(crate) struct Weapons {
     hit_warheads: Vec<Option<engine_schema::WarheadId>>,
     /// Derived once from immutable templates; never authored or hashed.
     template_has_weapon: Vec<bool>,
+    // Templates whose events, abilities or filters read Cond_WeaponEngaged.
+    engagement_observed: Vec<bool>,
     first_input_step: Vec<Option<usize>>,
     active: BitSet,
     active_count: usize,
@@ -137,11 +139,19 @@ pub(crate) struct Weapons {
     operations: operations::WeaponOperations,
     interrupted: DenseSparseSet<u32>,
     suppressed_slots: DenseSparseSet<(u32, Vec<u32>)>,
+    // Snapshot-only engagement during the current tick; excluded from the hash.
+    engaged: DenseSparseSet<u32>,
     maximum_elevation_range: i64,
 }
 impl Weapons {
     pub(crate) fn template_has_weapon(&self, template: TemplateId) -> bool {
         self.template_has_weapon
+            .get(template.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+    pub(crate) fn observes_engagement(&self, template: TemplateId) -> bool {
+        self.engagement_observed
             .get(template.0 as usize)
             .copied()
             .unwrap_or(false)
@@ -185,6 +195,30 @@ impl Weapons {
                 hit_warheads[index] = hit_warhead::resolve(rules, &ability.effects, global_impact);
             }
         }
+        let mut engagement_observed = vec![false; rules.templates().len()];
+        for event in rules.rules() {
+            if conditions_mention_engagement(rules, &event.conditions) {
+                for template in &event.templates {
+                    if let Some(observed) = engagement_observed.get_mut(template.0 as usize) {
+                        *observed = true;
+                    }
+                }
+            }
+        }
+        for (template, entity) in rules.templates().iter().enumerate() {
+            if entity.abilities.iter().any(|ability| {
+                let ability = &rules.abilities[ability.0 as usize];
+                conditions_mention_engagement(rules, &ability.start_conditions)
+                    || conditions_mention_engagement(rules, &ability.select_conditions)
+                    || ability.target_filter.is_some_and(|id| {
+                        rules.filters.get(id.0 as usize).is_some_and(|filter| {
+                            conditions_mention_engagement(rules, &filter.conditions)
+                        })
+                    })
+            }) {
+                engagement_observed[template] = true;
+            }
+        }
         Self {
             selection_workers: 1,
             ground_possible,
@@ -197,6 +231,7 @@ impl Weapons {
                         || weapon_abilities(rules, entity).next().is_some()
                 })
                 .collect(),
+            engagement_observed,
             first_input_step: rules
                 .abilities
                 .iter()
@@ -219,6 +254,7 @@ impl Weapons {
             operations: operations::WeaponOperations::default(),
             interrupted: DenseSparseSet::default(),
             suppressed_slots: DenseSparseSet::default(),
+            engaged: DenseSparseSet::default(),
             maximum_elevation_range: rules
                 .elevation_model
                 .range_by_delta
@@ -228,6 +264,14 @@ impl Weapons {
                 .unwrap_or(1_i64 << 32)
                 .max(1_i64 << 32),
         }
+    }
+    pub(crate) fn clear_engaged(&mut self) {
+        while let Some(&slot) = self.engaged.slots.last() {
+            self.engaged.remove(slot);
+        }
+    }
+    pub(crate) fn weapon_engaged_slot(&self, entity: SlotHandle) -> bool {
+        self.engaged.get(entity.slot) == Some(&entity.generation)
     }
     pub(crate) fn clear_diagnostics(&mut self) {
         self.diagnostics.clear();
@@ -284,6 +328,38 @@ impl Sim {
         self.weapons.selection_workers = workers;
         true
     }
+}
+
+fn conditions_mention_engagement(rules: &Rules, roots: &[engine_schema::ConditionOp]) -> bool {
+    let mut work: Vec<engine_schema::ConditionOp> = roots.to_vec();
+    let mut seen = vec![false; rules.conditions.len()];
+    while let Some(condition) = work.pop() {
+        match condition {
+            engine_schema::ConditionOp::WeaponEngaged(_) => return true,
+            engine_schema::ConditionOp::Ref(id) => {
+                let Some(seen) = seen.get_mut(id.0 as usize) else {
+                    continue;
+                };
+                if *seen {
+                    continue;
+                }
+                *seen = true;
+                let Some(def) = rules.conditions.get(id.0 as usize) else {
+                    continue;
+                };
+                if let Some(op) = def.op {
+                    work.push(op);
+                }
+                if let Some(not) = def.not {
+                    work.push(engine_schema::ConditionOp::Ref(not));
+                }
+                work.extend(def.all.iter().copied().map(engine_schema::ConditionOp::Ref));
+                work.extend(def.any.iter().copied().map(engine_schema::ConditionOp::Ref));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 pub(crate) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_map: bool) -> bool {

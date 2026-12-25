@@ -36,6 +36,7 @@ pub struct MatchConfig {
     pub credits: u32,
     pub speed: u8,
     pub unit_count: u32,
+    pub tech_level: Option<u8>,
     pub video: [u32; 2],
     pub audio: [f32; 3],
     pub switches: Vec<(String, bool)>,
@@ -364,6 +365,9 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
     let credits = number(&s, "settings", "credits", 10000, 0, i32::MAX as i64)? as u32;
     let unit_count = number(&s, "settings", "unitcount", 0, 0, 20000)? as u32;
     let speed = number(&s, "settings", "gamespeed", 0, 0, 6)? as u8;
+    let tech_level = get(&s, "settings", "techlevel")
+        .map(|_| number(&s, "settings", "techlevel", 10, 1, 10).map(|n| n as u8))
+        .transpose()?;
     let mut switches = Vec::new();
     for &key in ROOM_SWITCHES {
         if get(&s, "settings", key).is_some() {
@@ -379,6 +383,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         "seed",
         "credits",
         "unitcount",
+        "techlevel",
         "gamespeed",
         "issingleplayer",
         "forcesingleplayer",
@@ -474,6 +479,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         credits,
         speed,
         unit_count,
+        tech_level,
         video: [width, height],
         audio,
         switches,

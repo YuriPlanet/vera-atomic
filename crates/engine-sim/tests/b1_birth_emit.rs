@@ -12,7 +12,8 @@ use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_schema::{TemplateId, compile_ini};
 use engine_sim::{
-    AbilityTarget, Command, HouseId, HouseSetup, Position, PresentationEvent, ScopeTarget, Sim,
+    AbilityTarget, Command, HouseId, HouseSetup, OperationId, Position, PresentationEvent,
+    ScopeTarget, Sim,
 };
 use std::sync::Arc;
 
@@ -112,7 +113,7 @@ fn birth_emit_ini(capacity: u32, same_queue: bool) -> String {
          {links}\
          {locomotors}\
          [Warhead:Blast]\n\
-         [SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n\
+         [SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSample=Occupied\n\
          [ValueExpr:BlastDamage]\nExpr=Mul(20,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n\
          [Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
          [Entity:Caster]\nVitality.MaxHP=100\nAbilities=Volley\nEvents=Boost\n\
@@ -367,4 +368,135 @@ Effect=Eff_AddCounter(OwnerHouse,MadeCount,1)
     assert_eq!(sim.counter(house, spawn_count), Some(1), "OnSpawn 恰好一次");
     assert_eq!(sim.counter(house, made_count), Some(1), "生产通知恰好一次");
     assert_eq!(sim.counter(house, money), Some(90), "出生受理扣一次费");
+}
+
+/// F24：待放行且被堵住订单保持一次有效出厂通知，恢复后只发一次并绑定产物、来源工厂与付款方。
+#[test]
+fn produced_from_factory_fires_once_after_hold_and_blocked_exit_resume() {
+    let ini = r#"
+[Counter:Money]
+Scope=House
+Min=0
+Max=200
+Initial=100
+[Counter:Made]
+Scope=House
+Min=0
+Max=10
+Initial=0
+[Tag:Born]
+[Tag:FactorySource]
+[Entity:Factory]
+Abilities=Train
+[Entity:Blocker]
+[Entity:Child]
+Events=Made
+[Event:Made]
+Event=OnProducedFromFactory
+Effect=Eff_SetTag(Self,Born,true),Eff_SetTag(Source,FactorySource,true),Eff_AddCounter(CasterHouse,Made,1)
+[QueueManager:Q]
+Capacity=2
+ExitOffsets=Offset(1,0),Offset(0,1)
+[Ability:Train]
+TriggerMode=Active
+QueueManager=Q
+ChargeTime=2
+ProduceEntity=Child
+CostMode=Prepay
+Cost=Money(10)
+"#;
+    let compiled = compile_ini("f24-produced.ini", ini).unwrap();
+    let s = &compiled.symbols;
+    let factory_t = s.template("Factory").unwrap();
+    let blocker_t = s.template("Blocker").unwrap();
+    let child_t = s.template("Child").unwrap();
+    let ability = s.ability("Train").unwrap();
+    let money = s.counter("Money").unwrap();
+    let made = s.counter("Made").unwrap();
+    let born = s.tag("Born").unwrap();
+    let source = s.tag("FactorySource").unwrap();
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map_16x16(),
+    )
+    .unwrap();
+    sim.step(&[
+        spawn(factory_t, 0, 2, 2),
+        spawn(blocker_t, 0, 3, 2),
+        spawn(blocker_t, 0, 2, 3),
+    ])
+    .unwrap();
+    let factory = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(factory_t))
+        .unwrap();
+    let blocker = sim
+        .entities()
+        .find(|&id| {
+            sim.template(id) == Some(blocker_t)
+                && sim.position(id).unwrap().cell_floor() == CellCoord { x: 2, y: 3 }
+        })
+        .unwrap();
+    sim.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster: factory.into(),
+        ability,
+    }])
+    .unwrap();
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        count_template(&sim, child_t),
+        0,
+        "blocked exit keeps child pending"
+    );
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), made), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(90));
+    let order = sim.production_queue(factory)[0].id;
+    sim.step(&[Command::SetOperationHold {
+        house: HouseId(0),
+        operation: OperationId::EntityProduction {
+            entity: factory,
+            order,
+        },
+        held: true,
+    }])
+    .unwrap();
+    sim.step(&[Command::Despawn { entity: blocker }]).unwrap();
+    for _ in 0..4 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        count_template(&sim, child_t),
+        0,
+        "held completion stays pending"
+    );
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), made), Some(0));
+    sim.step(&[Command::SetOperationHold {
+        house: HouseId(0),
+        operation: OperationId::EntityProduction {
+            entity: factory,
+            order,
+        },
+        held: false,
+    }])
+    .unwrap();
+    let child = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(child_t))
+        .unwrap();
+    assert_eq!(count_template(&sim, child_t), 1);
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), made), Some(1));
+    assert!(sim.has_tag(ScopeTarget::Entity(child), born));
+    assert!(sim.has_tag(ScopeTarget::Entity(factory), source));
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(count_template(&sim, child_t), 1);
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), made), Some(1));
 }

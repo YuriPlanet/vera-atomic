@@ -47,7 +47,10 @@ impl Sim {
                 counters.push(*write);
                 false
             }
-            Write::Transfer(source, target, destination, _, _) => {
+            Write::Transfer(source, target, destination, _, terms) => {
+                if let Some((_, id)) = terms.scale {
+                    candidates.push(((target, id), *write));
+                }
                 candidates.push(((write.target, source), *write));
                 candidates.push(((target, destination), *write));
                 transfers.push(*write);
@@ -146,7 +149,7 @@ impl Sim {
             (write.target, write.op.field(), preferred_event(write.event))
         });
         for write in transfers {
-            let (from, target, destination, factor, limit) = match write.op {
+            let (from, target, destination, factor, terms) = match write.op {
                 Write::Transfer(source, target, destination, factor, limit) => (
                     Debit::Counter(index(&ledger, (write.target, source))),
                     target,
@@ -163,7 +166,11 @@ impl Sim {
                     write.target,
                     destination,
                     factor,
-                    limit,
+                    TransferTerms {
+                        limit,
+                        share: None,
+                        scale: None,
+                    },
                 ),
                 _ => unreachable!("only transfer writes are retained"),
             };
@@ -199,8 +206,23 @@ impl Sim {
             }
             let free = i128::from(self.rules.counters()[destination.0 as usize].max)
                 - i128::from(ledger[to].value);
-            let offered = available.min(limit.map_or(i128::MAX, i128::from));
-            let mut amount = offered.min(free / factor).min(shared);
+            // Share applies to still spendable units before conversion, never to the recipient credit.
+            let portion = terms
+                .share
+                .map_or(available, |q| (available * i128::from(q)) >> 32);
+            let offered = portion.min(terms.limit.map_or(i128::MAX, i128::from));
+            // Carry belongs to the destination account, never to a vehicle. Only
+            // the integral credit must fit. Bound quantity BEFORE multiplying.
+            let carry = terms.scale.map(|(scale, id)| {
+                let at = index(&ledger, (target, id));
+                (at, i128::from(ledger[at].value), factor * i128::from(scale))
+            });
+            let capacity = match carry {
+                Some(_) if free <= 0 => 0,
+                Some((_, prior, unit)) => (((free + 1) << 32) - 1 - prior) / unit,
+                None => free / factor,
+            };
+            let mut amount = offered.min(capacity).min(shared);
             let mut loss = 0;
             let mut prepaid = false;
             if let (Debit::Counter(i), SlotTarget::House(house)) = (&from, target)
@@ -271,7 +293,15 @@ impl Sim {
             };
             *debit = (i128::from(*debit) - amount - loss) as i64;
             if !prepaid {
-                ledger[to].value = (i128::from(ledger[to].value) + amount * factor) as i64;
+                let credit = if let Some((at, prior, unit)) = carry {
+                    let bits = prior + amount * unit;
+                    ledger[at].value = (bits & i128::from(u32::MAX)) as i64;
+                    ledger[at].attributable = false;
+                    bits >> 32
+                } else {
+                    amount * factor
+                };
+                ledger[to].value = (i128::from(ledger[to].value) + credit) as i64;
             }
         }
         // Transfers use the shared pre-state; additions cannot be harvested

@@ -65,6 +65,23 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
                 engine_sim::ChargePhase::Interrupted => ChargePhase::Interrupted,
             },
         },
+        PresentationEvent::Distributed {
+            source,
+            source_template,
+            ability,
+            origin,
+            source_pose,
+            target,
+            aim,
+        } => CueKind::Distributed {
+            source: handle(source),
+            source_template: source_template.0,
+            ability: ability.0,
+            origin: origin.map(handle),
+            source_pose: pose(source_pose),
+            target: target.map(handle),
+            aim: pose(aim),
+        },
         PresentationEvent::WeaponFired {
             port,
             source,

@@ -41,6 +41,15 @@ pub enum AreaSurfaceSource {
     Fixed,
     Contact,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AreaSample {
+    /// Weapon searches and directed shapes sample occupied cells.
+    #[default]
+    Auto,
+    Occupied,
+    Center,
+    Anchor,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SearchAreaDef {
     /// Radius in Q32.32 cells.
@@ -51,8 +60,7 @@ pub struct SearchAreaDef {
     pub layer: Option<AreaLayer>,
     pub surface_id: Option<u16>,
     pub surface_source: AreaSurfaceSource,
-    /// Include occupied cells of multi-cell entities in area matching.
-    pub sample_footprints: bool,
+    pub sample: AreaSample,
     pub index_tag: Option<TagId>,
     pub target_filter: Option<FilterId>,
     pub priority_profile: Option<u32>,
@@ -67,7 +75,7 @@ impl Default for SearchAreaDef {
             layer: None,
             surface_id: None,
             surface_source: AreaSurfaceSource::Fixed,
-            sample_footprints: false,
+            sample: AreaSample::Auto,
             index_tag: None,
             target_filter: None,
             priority_profile: None,

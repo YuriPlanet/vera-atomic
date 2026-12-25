@@ -55,8 +55,10 @@ impl GroundGraph {
                     self.pending
                         .extend(def.sequence.iter().copied().map(Effect::Ref));
                 }
-                Effect::SearchArea(ActorSelector::Target, _, _) if !target_bound => {}
-                Effect::SearchArea(..) => return true,
+                Effect::Distribute(ActorSelector::Target, ..)
+                | Effect::SearchArea(ActorSelector::Target, _, _)
+                    if !target_bound => {}
+                Effect::Distribute(..) | Effect::SearchArea(..) => return true,
                 effect if leaf_possible(effect, target_bound) => return true,
                 _ => {}
             }
@@ -112,7 +114,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         | Effect::DefeatHouse(actor)
         | Effect::VictoryHouse(actor)
         | Effect::TransformEntity(actor, ..)
-        | Effect::ExploreMap(actor)
+        | Effect::ExploreMap(actor, _)
         | Effect::TransferToTaggedHouse(actor, _)
         | Effect::RecordOwner(actor)
         | Effect::RestoreOwner(actor) => bound(actor),
@@ -134,6 +136,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         Effect::TransferCounterScaled(from, _, to, ..)
         | Effect::EnterContainer(from, to)
         | Effect::AttachEntity(from, to)
+        | Effect::LinkEntities(from, to, _)
         | Effect::TransferOwner(from, to)
         | Effect::SetModifier(from, to, ..)
         | Effect::RemoveModifier(from, to, ..) => bound(from) && bound(to),

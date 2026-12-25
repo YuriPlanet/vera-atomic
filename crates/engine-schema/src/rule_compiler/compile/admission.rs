@@ -138,6 +138,13 @@ pub(super) fn validate(
                 true
             });
         }
+        if !ability.valid_cost_scale(&tables.value_exprs, &tables.counters) {
+            let loc = section
+                .fields
+                .get("CostScale")
+                .map_or(&section.location, |f| &f.location);
+            errors.push(error(&loc.source,&loc.section,loc.line,"CostScale requires a queued DuringCharge bill, positive ChargeTime and a total, owner/global price expression"));
+        }
         if !ability.valid_payment(&tables.counters) {
             let loc = section
                 .fields

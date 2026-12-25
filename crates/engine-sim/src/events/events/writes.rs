@@ -19,6 +19,13 @@ mod submission;
 mod transfer;
 use engine_schema::{CellFieldId, ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct TransferTerms {
+    share: Option<i64>,
+    limit: Option<i64>,
+    scale: Option<(i64, CounterId)>,
+}
+
 fn preferred_event(event: Event) -> (bool, Option<HouseId>, bool, Option<SlotHandle>) {
     (
         event.caster_house.is_none(),
@@ -38,6 +45,8 @@ enum Field {
     Heal,
     TileEffect(TileEffectId, CellCoord),
     Fog(bool, bool, u32, CellCoord, u16, u32),
+    MapSight,
+    MapShroud(u16),
     PreventDeath,
     SetDamage,
     Destroy,
@@ -45,12 +54,13 @@ enum Field {
     Status(StatusId),
     Impulse,
     Launch(TemplateId, SlotHandle),
-    Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
+    Transfer(CounterId, SlotTarget, CounterId, i64, TransferTerms),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
     Deposit(CellFieldId, CellCoord),
     TileAdd(TileResourceId, CellCoord),
     TileSet(TileResourceId, CellCoord),
     Topology(u8, Option<SlotHandle>),
+    LinkEntities,
     Owner(u8, Option<HouseId>),
     Transform(TemplateId, engine_schema::TransformInherit, (i32, i32)),
     Enqueue(AbilityId),
@@ -73,6 +83,8 @@ enum Write {
     Heal(i128),
     TileEffect(TileEffectId, CellCoord),
     Fog(crate::FogOp),
+    MapSight(bool),
+    MapShroud(u16, bool),
     PreventDeath,
     SetDamage(i64),
     Destroy,
@@ -80,12 +92,13 @@ enum Write {
     Status(StatusId, bool),
     Impulse(i128, i128, i128, engine_schema::LocomotorId, bool),
     Launch(TemplateId, SlotHandle),
-    Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
+    Transfer(CounterId, SlotTarget, CounterId, i64, TransferTerms),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
     AddField(CellFieldId, CellCoord, u32, u16),
     TileAdd(TileResourceId, CellCoord, i128),
     TileSet(TileResourceId, CellCoord, i64),
     Topology(crate::topology::TopologyOp),
+    LinkEntities(SlotHandle, SlotHandle, engine_schema::DataLinkId),
     RecordOwner,
     BindOwner(SlotHandle, u16, bool),
     ClaimOwner(HouseId),
@@ -101,7 +114,12 @@ enum Write {
         bool,
         engine_schema::OccupiedSurfacePolicy,
     ),
-    Emit(TemplateId, CellCoord, u16),
+    Emit(
+        TemplateId,
+        CellCoord,
+        u16,
+        Option<crate::projectile::EmissionOrigin>,
+    ),
     Flight(sortie::Flight),
     PlaceEntity(
         engine_schema::CellPlacementId,
@@ -159,6 +177,8 @@ impl Write {
                 op.radius,
                 op.duration,
             ),
+            Self::MapSight(_) => Field::MapSight,
+            Self::MapShroud(radius, _) => Field::MapShroud(radius),
             Self::PreventDeath => Field::PreventDeath,
             Self::SetDamage(_) => Field::SetDamage,
             Self::Destroy => Field::Destroy,
@@ -175,6 +195,7 @@ impl Write {
             Self::AddField(id, cell, ..) => Field::Deposit(id, cell),
             Self::TileAdd(id, cell, _) => Field::TileAdd(id, cell),
             Self::TileSet(id, cell, _) => Field::TileSet(id, cell),
+            Self::LinkEntities(..) => Field::LinkEntities,
             Self::Topology(op) => match op {
                 crate::topology::TopologyOp::Enter { host, .. } => Field::Topology(0, Some(host)),
                 crate::topology::TopologyOp::Exit { .. } => Field::Topology(1, None),
@@ -197,7 +218,7 @@ impl Write {
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,
             Self::SurfaceSpan(id, _, _) => Field::SurfaceSpan(id),
-            Self::Emit(t, c, h) => Field::Emit(t, c, h),
+            Self::Emit(t, c, h, _) => Field::Emit(t, c, h),
             Self::Flight(f) => Field::Flight(f.host, f.member, f.count, f.target),
             Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell.map(|(pos, _)| pos)),
         }
@@ -243,9 +264,13 @@ impl Write {
                 *r = (*r).max(s);
             }
             (Self::TileAdd(_, _, a), Self::TileAdd(_, _, b)) => *a = a.saturating_add(b),
+            (Self::MapSight(a), Self::MapSight(b))
+            | (Self::MapShroud(_, a), Self::MapShroud(_, b)) => *a &= b,
             (
                 Self::TileEffect(..)
                 | Self::Fog(_)
+                | Self::MapSight(_)
+                | Self::MapShroud(..)
                 | Self::PreventDeath
                 | Self::SetDamage(_)
                 | Self::Destroy,
@@ -351,6 +376,7 @@ pub(crate) struct BucketWrites {
     pub(super) leaves: Vec<(EffectOrigin, Effect, Event)>,
     expanded: Vec<(EffectOrigin, Effect, Event)>,
     expanded_rebound: Vec<Option<i64>>,
+    pub(super) rays: Vec<crate::PresentationEvent>,
     bound_targets: Vec<Option<SlotHandle>>,
     pub(super) pending: Vec<PendingWrite>,
     ordered_rules: Vec<(i32, usize)>,
@@ -549,6 +575,7 @@ impl BucketWrites {
 
     pub(super) fn clear(&mut self) {
         self.leaves.clear();
+        self.rays.clear();
         self.expanded.clear();
         self.expanded_rebound.clear();
         self.bound_targets.clear();

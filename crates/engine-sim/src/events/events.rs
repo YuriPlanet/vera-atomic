@@ -260,6 +260,9 @@ impl Sim {
             Condition::EntityAlive(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id))
             }
+            Condition::WeaponEngaged(actor) => {
+                matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id) && self.weapons.weapon_engaged_slot(id))
+            }
             Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
                 let owner = |actor| {
                     self.actor_target(event, actor)
@@ -296,6 +299,9 @@ impl Sim {
             } => self.compare_values(event, left, right, comparison),
             Condition::Chance { pct, salt } => {
                 conditions::passes_chance(self.frame, event, pct, salt)
+            }
+            Condition::FramePhase { period, offset } => {
+                self.frame.checked_rem(u64::from(period)) == Some(u64::from(offset))
             }
             Condition::Always => true,
         }

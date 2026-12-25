@@ -11,6 +11,13 @@ use super::vector_motion::{self, Vector3, VectorParams};
 use super::*;
 use engine_schema::{LocomotorDef, LocomotorMode};
 
+#[derive(Clone, Copy)]
+pub(crate) struct EmissionOrigin {
+    pub pose: SpatialPose,
+    pub source: Option<SlotHandle>,
+    pub firepower: i64,
+}
+
 pub(crate) fn valid_locomotor(locomotor: &LocomotorDef) -> bool {
     locomotor.mode == Some(LocomotorMode::Ballistic) && vector_motion::valid_locomotor(locomotor)
 }
@@ -133,7 +140,7 @@ impl Sim {
             .spatial_pose_slot(target)
             .ok_or(StepError::InvalidProjectileTarget)?;
         self.launch_projectile_to(
-            Some(source),
+            (Some(source), None),
             (Some(target), target_pose),
             template,
             firepower,
@@ -155,7 +162,7 @@ impl Sim {
             .ground_pose_at_cell(cell)
             .ok_or(StepError::InvalidProjectileTarget)?;
         self.launch_projectile_to(
-            Some(source),
+            (Some(source), None),
             (None, target_pose),
             template,
             firepower,
@@ -177,7 +184,7 @@ impl Sim {
             .surface_target_pose(target)
             .ok_or(StepError::InvalidProjectileTarget)?;
         self.launch_projectile_to(
-            Some(source),
+            (Some(source), None),
             (None, target_pose),
             template,
             firepower,
@@ -186,18 +193,22 @@ impl Sim {
         )
     }
 
-    /// Point-origin launches have no shooter or local ammunition ledger.
+    /// A detached launch can retain attribution without borrowing a mount or ammo.
     pub(crate) fn emit_projectile(
         &mut self,
         target: SpatialPose,
         template: TemplateId,
         house: HouseId,
+        origin: Option<EmissionOrigin>,
     ) -> Result<SlotHandle, StepError> {
         self.launch_projectile_to(
-            None,
+            (
+                origin.and_then(|o| o.source),
+                Some(origin.map_or(target, |o| o.pose)),
+            ),
             (None, target),
             template,
-            SimFixed::from_int(1).to_bits(),
+            origin.map_or(1_i64 << 32, |o| o.firepower),
             house,
             0,
         )
@@ -205,19 +216,17 @@ impl Sim {
 
     fn launch_projectile_to(
         &mut self,
-        source: Option<SlotHandle>,
+        (source, detached): (Option<SlotHandle>, Option<SpatialPose>),
         (target, target_pose): (Option<SlotHandle>, SpatialPose),
         template: TemplateId,
         firepower: i64,
         owner: HouseId,
         burst_index: u16,
     ) -> Result<SlotHandle, StepError> {
-        let source_pose = match source {
-            Some(id) => self
-                .weapon_muzzle_pose(id)
-                .ok_or(StepError::InvalidProjectileSource)?,
-            None => target_pose,
-        };
+        let mount = source.filter(|_| detached.is_none());
+        let source_pose = detached
+            .or_else(|| mount.and_then(|id| self.weapon_muzzle_pose(id)))
+            .ok_or(StepError::InvalidProjectileSource)?;
         let mut target_position = target_pose.position;
         let def = self
             .rules
@@ -236,7 +245,7 @@ impl Sim {
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
         let hold = profile.launch.hold;
         if let Some(queue) = self.launch_queue(template)
-            && source.is_none_or(|id| self.local_queue_free(id, queue) == 0)
+            && mount.is_none_or(|id| self.local_queue_free(id, queue) == 0)
         {
             return Err(StepError::InvalidProjectileSource);
         }
@@ -250,9 +259,9 @@ impl Sim {
         if mirrored {
             offset.1 = -offset.1;
         }
-        let facing = source.and_then(|id| self.weapon_facing(id)).unwrap_or(0);
+        let facing = mount.and_then(|id| self.weapon_facing(id)).unwrap_or(0);
         // Attached launch offsets rotate with the mount, even with an off-axis target.
-        let axis = source
+        let axis = mount
             .and_then(|id| self.entities.aim_axes.get(id.slot))
             .map(|a| a.facing)
             .or_else(|| hold.map(|_| facing));
@@ -373,6 +382,10 @@ impl Sim {
             guidance,
             GroundContactPolicy::Impact,
         );
+        body.bounces_left = self.rules.locomotors[profile_id.0 as usize]
+            .vector_motion
+            .as_ref()
+            .map_or(0, |profile| profile.bounce_count);
         body.launcher = Some(LauncherContext {
             source,
             caster_house: owner,
@@ -384,7 +397,7 @@ impl Sim {
         if let (Some((link, _)), Some(source)) = (hold, source) {
             self.materialize_data_link(source, entity, link);
         }
-        if hold.is_none() {
+        if hold.is_none() && detached.is_none() {
             self.observe_launch(entity, body);
         }
         Ok(entity)

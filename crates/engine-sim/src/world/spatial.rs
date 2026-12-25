@@ -128,6 +128,9 @@ impl ChunkList {
 /// Chunk memberships derive from committed poses, vitality and interaction
 /// tags. Ground cells are indexed only inside chunks used by ground entities.
 pub(crate) struct SpatialIndex {
+    // Derived from immutable rules. No per-entity cache or second spatial index.
+    centers: Vec<(i64, i64)>,
+    pub(crate) center_margin: i64,
     bounds: Option<CellBounds>,
     chunk_width: usize,
     vitality: ChunkList,
@@ -141,11 +144,43 @@ pub(crate) struct SpatialIndex {
 }
 
 impl SpatialIndex {
+    pub(crate) fn configure_centers(&mut self, templates: &[engine_schema::EntityDef]) {
+        self.centers = templates
+            .iter()
+            .map(|template| {
+                let axis = |project: fn(&(i32, i32)) -> i32| {
+                    let mut values = template.footprint.iter().map(project);
+                    let Some(first) = values.next() else { return 0 };
+                    let (min, max) =
+                        values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                    (i64::from(min) + i64::from(max)) << 31
+                };
+                (axis(|v| v.0), axis(|v| v.1))
+            })
+            .collect();
+        self.center_margin = self
+            .centers
+            .iter()
+            .map(|&(x, y)| x.saturating_abs().max(y.saturating_abs()))
+            .max()
+            .unwrap_or(0);
+    }
+
+    pub(crate) fn center(&self, id: usize, mut pose: SpatialPose) -> Option<SpatialPose> {
+        let &(dx, dy) = self.centers.get(id)?;
+        let position = &mut pose.position;
+        position.x = super::SimFixed::from_bits(position.x.to_bits().checked_add(dx)?);
+        position.y = super::SimFixed::from_bits(position.y.to_bits().checked_add(dy)?);
+        Some(pose)
+    }
+
     pub(crate) fn new(map: Option<&StaticMap>) -> Self {
         let bounds = map.and_then(StaticMap::bounds);
         let chunk_width = bounds.map_or(0, |b| b.width().div_ceil(8));
         let chunk_height = bounds.map_or(0, |b| b.height().div_ceil(8));
         Self {
+            centers: Vec::new(),
+            center_margin: 0,
             bounds,
             chunk_width,
             vitality: ChunkList::new(chunk_width * chunk_height * 2),

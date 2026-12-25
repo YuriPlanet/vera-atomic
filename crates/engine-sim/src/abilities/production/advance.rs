@@ -16,6 +16,7 @@ impl Sim {
         fused: &mut bool,
         stats: &mut FrameStats,
     ) {
+        self.abandon_disallowed_production();
         self.advance_production_charges::<TRACE, OBSERVE>(derived, fused, stats);
         if !*fused && let Some(notice) = self.production.produced_notice.take() {
             self.notify_produced::<TRACE>(notice, derived, fused);

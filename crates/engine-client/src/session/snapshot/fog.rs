@@ -169,6 +169,20 @@ pub(super) fn retain_feedback(
         })
         .collect();
     cues.retain(|cue| match cue.kind {
+        CueKind::Distributed {
+            source,
+            origin,
+            source_pose,
+            aim,
+            target,
+            ..
+        } => {
+            known(source)
+                && target_known(origin)
+                && target_known(target)
+                && pose_visible(view, source_pose)
+                && pose_visible(view, aim)
+        }
         CueKind::Assisted {
             source,
             source_pose,

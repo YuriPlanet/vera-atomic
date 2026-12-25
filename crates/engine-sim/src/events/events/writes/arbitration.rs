@@ -520,6 +520,7 @@ impl Sim {
                         | Write::Transfer(..)
                         | Write::TileTransfer(..)
                         | Write::Topology(..)
+                        | Write::LinkEntities(..)
                         | Write::RecordOwner
                         | Write::TransferOwner(_)
                         | Write::RestoreOwner

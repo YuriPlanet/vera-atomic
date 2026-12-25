@@ -113,9 +113,11 @@ fn condition_supported_with_target(
 ) -> bool {
     let actor_ok = |actor| entity_actor(actor) && (actor != ActorSelector::Target || target_entity);
     conditions::supported(rules, condition, &|op| match op {
-        Condition::OwnerBound(a) | Condition::OwnerLinksGte(a, _) => actor_ok(a),
+        Condition::OwnerBound(a) | Condition::OwnerLinksGte(a, _) | Condition::WeaponEngaged(a) => {
+            actor_ok(a)
+        }
         Condition::HitBy(id) => damage_context && rules.warheads.get(id.0 as usize).is_some(),
-        Condition::Always | Condition::Chance { .. } => true,
+        Condition::Always | Condition::Chance { .. } | Condition::FramePhase { .. } => true,
         Condition::SameAlliance(a, b) | Condition::SameOwner(a, b) => {
             a.resolves_owner()
                 && b.resolves_owner()
@@ -200,8 +202,9 @@ pub(in crate::events_domain::events) fn effect_supported(
                     .get(id.0 as usize)
                     .is_some_and(vector_motion::valid_locomotor)
         }
-        Effect::EmitAt(actor, ..) => {
+        Effect::EmitAt(actor, _, _, _, _, from) => {
             context.has_map
+                && from.is_none_or(bound_entity)
                 && match actor {
                     ActorSelector::TargetCell => context.target_point,
                     ActorSelector::Self_ => context.entity_subject,
@@ -213,6 +216,15 @@ pub(in crate::events_domain::events) fn effect_supported(
             context.has_map
                 && rules.cell_placements.get(id.0 as usize).is_some_and(|def| {
                     def.span.is_some() == matches!(effect, Effect::ReconcileSpan(_))
+                        && match def.order {
+                            engine_schema::CellPlacementOrder::NearTarget => {
+                                bound_entity(ActorSelector::Target)
+                            }
+                            engine_schema::CellPlacementOrder::NearSubject => {
+                                context.entity_subject
+                            }
+                            _ => true,
+                        }
                         && def.max_candidates > 0
                         && def.max_candidates <= 65_536
                         && def.max_existing <= crate::MAX_ENTITIES as u32
@@ -271,6 +283,9 @@ pub(in crate::events_domain::events) fn effect_supported(
         }
         Effect::EnterContainer(entity, host) | Effect::AttachEntity(entity, host) => {
             context.has_map && bound_entity(entity) && bound_entity(host)
+        }
+        Effect::LinkEntities(a, b, link) => {
+            bound_entity(a) && bound_entity(b) && (link.0 as usize) < rules.data_links.len()
         }
         Effect::ExitContainer(entity, _)
         | Effect::DetachEntity(entity)
@@ -333,9 +348,14 @@ pub(in crate::events_domain::events) fn effect_supported(
         } => counter_ok(actor, counter) && value_ok(delta),
         Effect::SetCounter(actor, counter, value) => counter_ok(actor, counter) && value_ok(value),
         Effect::ResetCounter(actor, counter) => counter_ok(actor, counter),
-        Effect::TransferCounterScaled(from, source, to, destination, factor, limit) => {
+        Effect::TransferCounterScaled(from, source, to, destination, factor, terms) => {
             factor > 0
-                && limit.is_none_or(|n| n > 0)
+                && terms.valid(source, destination, rules.counters())
+                && terms.scale.is_none_or(|(id, c)| {
+                    to == ActorSelector::OwnerHouse
+                        && counter_ok(to, c)
+                        && value_ok(engine_schema::ValueInput::Expr(id))
+                })
                 && counter_ok(from, source)
                 && counter_ok(to, destination)
                 && rules.counters[destination.0 as usize]
@@ -371,12 +391,29 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::VisitOwned(actor, t, _) => {
             bound_entity(actor) && (t.0 as usize) < rules.tag_count()
         }
-        Effect::ExploreMap(actor) => context.has_map && bound_entity(actor),
-        Effect::VisitContents(actor, _) | Effect::VisitAttachments(actor, _) => bound_entity(actor),
+        Effect::ExploreMap(actor, _) => context.has_map && bound_entity(actor),
+        Effect::SetMapSight(actor, _) => context.has_map && bound_entity(actor),
+        Effect::SetMapShroud(actor, radius, _) => {
+            context.has_map && radius <= 64 && bound_entity(actor)
+        }
+        Effect::VisitContents(actor, _)
+        | Effect::VisitAttachmentHost(actor, _)
+        | Effect::VisitAttachments(actor, _) => bound_entity(actor),
         Effect::VisitLinks(actor, id, _) => {
             bound_entity(actor) && rules.data_links.get(id.0 as usize).is_some()
         }
-        Effect::SearchArea(actor, id, _) => {
+        Effect::Distribute(actor, id, _, _, _) | Effect::SearchArea(actor, id, _) => {
+            if let Effect::Distribute(_, _, contact, radius, _) = effect
+                && (radius > 64
+                    || !rules
+                        .search_areas
+                        .get(contact.0 as usize)
+                        .is_some_and(|&area| {
+                            area.max_targets == 1 && area_effects::supported(rules, area)
+                        }))
+            {
+                return false;
+            }
             context.has_map
                 && (bound_entity(actor)
                     || actor == ActorSelector::TargetCell && context.target_point
@@ -548,8 +585,12 @@ pub(in crate::events_domain::events) fn effect_supported(
             actor_ok(actor) && timer_ok(actor, signal, 1)
         }
         Effect::SetModifier(actor, source, _, factor) => {
-            factor >= 0
-                && entity_actor(actor)
+            (match factor {
+                engine_schema::ModifierFactor::Fixed(bits) => bits >= 0,
+                engine_schema::ModifierFactor::Expr(id) => {
+                    value_ok(engine_schema::ValueInput::Expr(id))
+                }
+            }) && entity_actor(actor)
                 && actor_ok(actor)
                 && entity_actor(source)
                 && (source != ActorSelector::Target || context.target_entity)

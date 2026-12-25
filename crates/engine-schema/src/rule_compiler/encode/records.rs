@@ -86,14 +86,15 @@ impl Encode for EntityDef {
             bonus.blocked_by.encode(out);
             bonus.damage_multiplier.encode(out);
         }
-        match self.attachment_offset {
-            Some((x, y, z)) => {
-                1u8.encode(out);
-                x.encode(out);
-                y.encode(out);
-                z.encode(out);
-            }
-            None => 0u8.encode(out),
+        // A host can reserve a single slot without being attachable itself.
+        let tag = u8::from(self.attachment_offset.is_some())
+            | (u8::from(self.attachment_foreign) << 1)
+            | (u8::from(self.attachment_exclusive) << 2);
+        tag.encode(out);
+        if let Some((x, y, z)) = self.attachment_offset {
+            x.encode(out);
+            y.encode(out);
+            z.encode(out);
         }
         u32::try_from(self.footprint.len())
             .expect("footprint length exceeds u32")
@@ -220,11 +221,28 @@ record!(RouteCycleDef {
     return_motion,
     transfer_range
 });
+impl Encode for StatusPolicy {
+    fn encode(&self, out: &mut Vec<u8>) {
+        (u8::from(self.cancel_on_move) | (u8::from(self.acquire_allies) << 1)).encode(out);
+    }
+}
+impl Decode for StatusPolicy {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let bits = u8::decode(r)?;
+        if bits & !3 != 0 {
+            return Err("unknown status policy");
+        }
+        Ok(Self {
+            cancel_on_move: bits & 1 != 0,
+            acquire_allies: bits & 2 != 0,
+        })
+    }
+}
 record!(StatusDef {
     override_locomotor,
     override_priority,
     landing_facing,
-    cancel_on_move,
+    policy,
     modifiers,
     duration,
     period,
@@ -249,34 +267,7 @@ record!(EventDef {
 });
 record!(ConditionDef { op, all, any, not });
 record!(EffectDef { op, sequence, set });
-impl Encode for PaymentPlan {
-    fn encode(&self, out: &mut Vec<u8>) {
-        (self.costs().len() as u8).encode(out);
-        if let PaymentPlan::Paid { mode, costs } = self {
-            mode.encode(out);
-            for cost in costs {
-                cost.encode(out);
-            }
-        }
-    }
-}
-impl Decode for PaymentPlan {
-    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        let n = usize::from(u8::decode(r)?);
-        if n == 0 {
-            return Ok(Self::Free);
-        }
-        if n > MAX_COSTS {
-            return Err("too many ability costs");
-        }
-        let mode = CostMode::decode(r)?;
-        let costs = (0..n)
-            .map(|_| AbilityCost::decode(r))
-            .collect::<Result<_, _>>()?;
-        Ok(Self::Paid { mode, costs })
-    }
-}
-record!(AbilityCost { counter, amount });
+mod payment;
 impl Encode for Cooldown {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
@@ -357,6 +348,7 @@ impl Decode for Activation {
 record!(AbilityDef {
     activation,
     start_conditions,
+    abandon_when,
     search_area,
     select_conditions,
     burst,
@@ -389,7 +381,7 @@ record!(SearchAreaDef {
     layer,
     surface_id,
     surface_source,
-    sample_footprints,
+    sample,
     index_tag,
     target_filter,
     priority_profile
@@ -645,36 +637,7 @@ impl Decode for LaunchPolicy {
         })
     }
 }
-record!(VectorMotionDef {
-    circling_radius,
-    blocked_by_tags,
-    blocked_by_terrain,
-    min_speed_per_tick,
-    thrust,
-    drag,
-    gravity,
-    max_fall_speed,
-    steering_gain,
-    tracking,
-    preferred_height,
-    lift_rate,
-    initial_aim,
-    flight_time,
-    arc_time_scale,
-    lead_factor,
-    launch_pivot,
-    terrain_step,
-    launch,
-    launch_offset,
-    launch_velocity,
-    homing_delay,
-    homing_altitude,
-    scatter,
-    lifetime,
-    ground_contact,
-    landing_radius,
-    flight
-});
+mod vector;
 record!(Suspension {
     clearance,
     acceleration,

@@ -66,6 +66,11 @@ impl Encode for u64 {
         out.extend_from_slice(&self.to_le_bytes());
     }
 }
+impl Encode for i16 {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_le_bytes());
+    }
+}
 impl Encode for i32 {
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.to_le_bytes());
@@ -216,6 +221,7 @@ plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundCo
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2, InitialAim::Ballistic => 3 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
+plain_enum!(AreaSample { AreaSample::Auto => 0, AreaSample::Occupied => 1, AreaSample::Center => 2, AreaSample::Anchor => 3 });
 plain_enum!(AreaSurfaceSource { AreaSurfaceSource::Fixed => 0, AreaSurfaceSource::Contact => 1 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
 impl Encode for ModifierKind {
@@ -311,6 +317,7 @@ impl Encode for ConditionOp {
             } => variant!(out, 0, actor, tag, present),
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
+            Self::FramePhase { period, offset } => variant!(out, 32, period, offset),
             Self::LinkedSurface(a, b) => variant!(out, 18, a, b),
             Self::OwnerBound(a) => variant!(out, 29, a),
             Self::OwnerLinksGte(a, n) => variant!(out, 30, a, n),
@@ -323,6 +330,7 @@ impl Encode for ConditionOp {
             Self::HasAttachments(a) => variant!(out, 24, a),
             Self::Contains(a, b) => variant!(out, 25, a, b),
             Self::CanEnterContainer(a, b) => variant!(out, 21, a, b),
+            Self::WeaponEngaged(a) => variant!(out, 31, a),
             Self::NavigationIdle(a) => variant!(out, 17, a),
             Self::TransformFits(a, t, carry) => variant!(out, 26, a, t, carry),
             Self::EntityAlive(a) => variant!(out, 4, a),
@@ -378,16 +386,35 @@ impl Encode for EffectOp {
             } => variant!(out, 1, actor, counter, delta),
             Self::Ref(x) => variant!(out, 2, x),
             Self::VisitOwned(a, tag, e) => variant!(out, 79, a, tag, e),
-            Self::ExploreMap(a) => variant!(out, 80, a),
+            Self::ExploreMap(a, v) => variant!(out, 80, a, v),
+            Self::SetMapSight(a, present) => variant!(out, 92, a, present),
+            Self::SetMapShroud(a, radius, present) => variant!(out, 93, a, radius, present),
             Self::VisitContents(a, child) => variant!(out, 74, a, child),
+            Self::VisitAttachmentHost(a, child) => variant!(out, 94, a, child),
             Self::VisitAttachments(a, child) => variant!(out, 82, a, child),
             Self::VisitLinks(a, link, child) => variant!(out, 73, a, link, child),
+            Self::Distribute(a, area, contact, radius, child) => {
+                variant!(out, 91, a, area, contact, radius, child)
+            }
             Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
             Self::SearchCells(center, query, child) => variant!(out, 65, center, query, child),
             Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
             Self::ResetCounter(a, c) => variant!(out, 5, a, c),
-            Self::TransferCounterScaled(a, b, c, d, n, limit) => {
-                variant!(out, 6, a, b, c, d, n, limit)
+            Self::TransferCounterScaled(a, b, c, d, n, terms) => {
+                let flags = u8::from(terms.limit.is_some())
+                    | (u8::from(terms.scale.is_some()) << 1)
+                    | (u8::from(terms.share.is_some()) << 2);
+                variant!(out, 6, a, b, c, d, n, flags);
+                if let Some(share) = terms.share {
+                    share.encode(out);
+                }
+                if let Some(limit) = terms.limit {
+                    limit.encode(out);
+                }
+                if let Some((id, carry)) = terms.scale {
+                    id.encode(out);
+                    carry.encode(out);
+                }
             }
             Self::TransferTileCounter(resource, actor, counter, factor, limit) => {
                 variant!(out, 61, resource, actor, counter, factor, limit)
@@ -422,7 +449,7 @@ impl Encode for EffectOp {
             Self::SpawnEntity(e) => variant!(out, 21, e),
             Self::ReconcileSpan(profile) => variant!(out, 81, profile),
             Self::ReleaseAirborne(h, p, d) => variant!(out, 84, h, p, d),
-            Self::EmitAt(a, t, r, n, g) => variant!(out, 90, a, t, r, n, g),
+            Self::EmitAt(a, t, r, n, g, from) => variant!(out, 90, a, t, r, n, g, from),
             Self::SendFlight(t, c, n, p) => variant!(out, 83, t, c, n, p),
             Self::PlaceEntity(profile) => variant!(out, 63, profile),
             Self::ChooseWeighted(choice) => variant!(out, 64, choice),
@@ -432,9 +459,10 @@ impl Encode for EffectOp {
             Self::SetTimerPaused(a, e, p) => variant!(out, 85, a, e, p),
             Self::CancelTimer(a, e) => variant!(out, 25, a, e),
             Self::AddTimerDuration(a, e, n) => variant!(out, 26, a, e, n),
-            Self::SetModifier(a, source, kind, factor) => {
-                variant!(out, 27, a, source, kind, factor)
-            }
+            Self::SetModifier(a, source, kind, factor) => match factor {
+                crate::ModifierFactor::Fixed(bits) => variant!(out, 27, a, source, kind, bits),
+                crate::ModifierFactor::Expr(id) => variant!(out, 27, a, source, kind, (-1_i64), id),
+            },
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
             Self::AddField(a, id, level, radius) => variant!(out, 76, a, id, level, radius),
             Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
@@ -449,6 +477,7 @@ impl Encode for EffectOp {
             Self::ExitContainer(a, false) => variant!(out, 50, a),
             Self::ExitContainer(a, true) => variant!(out, 77, a),
             Self::AttachEntity(a, b) => variant!(out, 51, a, b),
+            Self::LinkEntities(a, b, link) => variant!(out, 95, a, b, link),
             Self::DetachEntity(a) => variant!(out, 52, a),
             Self::PlaceBlueprint(a) => variant!(out, 53, a),
             Self::PlaceBlueprintAt(a, destination) => variant!(out, 58, a, destination),
@@ -491,6 +520,7 @@ impl Encode for ValueOp {
             Self::Sub => variant!(out, 9),
             Self::Mul => variant!(out, 10),
             Self::Div => variant!(out, 11),
+            Self::PowInt => variant!(out, 28),
             Self::Min => variant!(out, 12),
             Self::Max => variant!(out, 13),
             Self::Clamp => variant!(out, 14),
@@ -505,6 +535,7 @@ impl Encode for ValueOp {
             Self::SiteLevel(a, id) => variant!(out, 24, a, id),
             Self::HeightAboveSupport(a) => variant!(out, 25, a),
             Self::Contributors(a) => variant!(out, 22, a),
+            Self::ContentsCount(a) => variant!(out, 29, a),
             Self::Side(actor) => variant!(out, 21, actor),
             Self::AreaDistance => variant!(out, 19),
         }
@@ -563,7 +594,7 @@ record!(TileResourceDef {
 });
 
 plain_enum!(CellOccupancy { CellOccupancy::Exclusive => 0, CellOccupancy::NonExclusive => 1 });
-plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1, CellPlacementOrder::NearSubject => 2 });
+plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1, CellPlacementOrder::NearSubject => 2, CellPlacementOrder::NearTarget => 3 });
 impl Encode for PlacementHouse {
     fn encode(&self, out: &mut Vec<u8>) {
         out.push(match self {

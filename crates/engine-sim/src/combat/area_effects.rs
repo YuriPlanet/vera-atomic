@@ -207,7 +207,20 @@ impl Sim {
         } else {
             0
         };
-        let footprints = weapon_footprints
+        let center = area.sample == engine_schema::AreaSample::Center;
+        let occupied = match area.sample {
+            engine_schema::AreaSample::Occupied => true,
+            engine_schema::AreaSample::Anchor | engine_schema::AreaSample::Center => false,
+            engine_schema::AreaSample::Auto => {
+                weapon_footprints
+                    || matches!(
+                        area.shape,
+                        engine_schema::AreaShape::Cone { .. }
+                            | engine_schema::AreaShape::Line { .. }
+                    )
+            }
+        };
+        let footprints = occupied
             && area.layer.is_none_or(|value| layer(value) == Layer::Ground)
             && area.surface_id.is_none_or(|value| value == 0)
             && self.movement.has_footprints();
@@ -296,10 +309,23 @@ impl Sim {
         };
         for &requested_lane in lanes {
             self.spatial.visit_area_in_lane(
-                geometry,
+                if center {
+                    geometry.with_index_margin(self.spatial.center_margin)
+                } else {
+                    geometry
+                },
                 area.index_tag,
                 requested_lane,
-                |index| self.indexed_pose(index),
+                |index| {
+                    let (entity, pose) = self.indexed_pose(index)?;
+                    let sample = if center {
+                        self.spatial
+                            .center(self.template_slot(entity)?.0 as usize, pose)?
+                    } else {
+                        pose
+                    };
+                    Some((entity, sample))
+                },
                 budget,
                 |target, pose, distance, budget| {
                     if footprints && self.has_occupied_multi_cell_footprint(target, pose) {
@@ -380,6 +406,55 @@ impl Sim {
             .collect())
     }
 
+    /// A distribution visits each eligible cell once. Compare equal-ranked
+    /// contacts in map order before resolving ties between occupants.
+    pub(crate) fn distributed_matches_at(
+        &self,
+        origin: CastActor,
+        pose: SpatialPose,
+        event: Event,
+        area: SearchAreaDef,
+        budget: &mut usize,
+    ) -> Result<Vec<AreaMatch>, ()> {
+        let limit = usize::from(area.max_targets);
+        // Reduce batches in place. A discarded cell already has K distinct
+        // better cells, so only a new, better occupant can promote it later.
+        let reduce = |cells: &mut Vec<((i32, i32, u16), AreaMatch)>| {
+            cells.sort_unstable();
+            cells.dedup_by_key(|(cell, _)| *cell);
+            cells.sort_unstable_by_key(|&(cell, m)| (m.rank, m.tie_distance, cell, m.entity));
+            cells.truncate(limit);
+        };
+        let mut cells = Vec::new();
+        let center = pose.position.cell_floor();
+        self.visit_area_matches_at(
+            (origin, pose),
+            event,
+            area,
+            (None, false),
+            budget,
+            |candidate, _, at, _| {
+                let cell = at.position.cell_floor();
+                if cell != center
+                    && Some(candidate.entity) != origin.entity()
+                    && SlotTarget::Entity(candidate.entity) != event.subject
+                {
+                    cells.push(((cell.y, cell.x, at.surface_id), candidate));
+                    if cells.len() == limit * 2 {
+                        reduce(&mut cells);
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        reduce(&mut cells);
+        Ok(cells
+            .into_iter()
+            .take(usize::from(area.max_targets))
+            .map(|(_, m)| m)
+            .collect())
+    }
+
     pub(crate) fn search_area_matches_at(
         &self,
         origin: impl Into<CastActor>,
@@ -395,15 +470,7 @@ impl Sim {
             (origin, pose),
             event,
             area,
-            (
-                None,
-                area.sample_footprints
-                    || matches!(
-                        area.shape,
-                        engine_schema::AreaShape::Cone { .. }
-                            | engine_schema::AreaShape::Line { .. }
-                    ),
-            ),
+            (None, false),
             budget,
             |candidate, _, _, remaining| {
                 if !include(candidate.entity, remaining)? {

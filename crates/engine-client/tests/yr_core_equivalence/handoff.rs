@@ -38,10 +38,11 @@ fn shield(sim: &mut Sim, s: &Symbols) {
         },
     ])
     .unwrap();
-    place(sim, s, unit(sim, s, "NAIRON"), 15, 10);
+    let tower = unit(sim, s, "NAIRON");
+    place(sim, s, tower, 15, 10);
     tick(sim, 4500);
     sim.step(&[spawn(s, PLAYER, "MIND", 28, 22)]).unwrap();
-    super::support::dispatch(sim, s, "IronCurtainSpecial");
+    super::support::dispatch(sim, s, tower, "IronCurtainSpecial");
 }
 
 #[test]
@@ -74,9 +75,10 @@ fn final_overload_band_does_not_wrap_at_fifty_and_releases_every_survivor() {
             assert_eq!(m.sims[0].owner_link_count(source), 10);
             assert_eq!(m.sims[0].health(source), Some((400, 500)));
             m.until(837);
-            assert_eq!(m.sims[0].health(source), Some((400, 500)));
+            assert_eq!(m.sims[0].health(source), Some((400 + 4, 500)));
             m.step(&[]);
-            assert_eq!(m.sims[0].health(source), Some((300, 500)));
+            // The fifth +1 recovery pulse and the second -100 hit share this frame.
+            assert_eq!(m.sims[0].health(source), Some((300 + 5, 500)));
             m.step(&[Command::Despawn { entity: source }]);
         }
         assert!(m.sims[0].health(source).is_none());
@@ -100,6 +102,37 @@ fn twins(sim: &mut Sim, s: &Symbols) {
         place(sim, s, id, x, y);
         assert_eq!(sim.is_blueprint_pending(id), Some(false));
     }
+    tick(sim, 16);
+    for id in find(sim, s, "GAWEAP") {
+        assert_eq!(
+            sim.modifier_factor(id, engine_schema::ModifierKind::BuildSpeed),
+            Some(5 << 30)
+        );
+    }
+}
+
+// The order and payer survive a handoff. Re-sample the finish time once the
+// surviving factory has lost its second line's contribution.
+fn single_line_finish(
+    m: &mut Match,
+    factory: EntityId,
+    order: engine_sim::ProductionOrderSnapshot,
+) -> u64 {
+    advance(m, m.sims[0].frame() + 16);
+    let queue = m.sims[0].production_queue(factory);
+    assert_eq!(queue.len(), 1);
+    assert_eq!(
+        queue[0],
+        engine_sim::ProductionOrderSnapshot {
+            due_frame: queue[0].due_frame,
+            ..order
+        }
+    );
+    assert_eq!(
+        m.sims[0].modifier_factor(factory, engine_schema::ModifierKind::BuildSpeed),
+        Some(1 << 32)
+    );
+    queue[0].due_frame.unwrap()
 }
 
 fn money(m: &Match, s: &Symbols) -> [i64; 2] {
@@ -158,13 +191,14 @@ fn only_the_paid_exit_moves_between_two_house_queues() {
     assert_eq!(original[0].id, q[1].id);
     assert_eq!(original[0].initiator_house, PLAYER);
     assert_eq!(original[0].payer, q[1].payer);
-    let next = original[0].due_frame.unwrap();
+
     assert_eq!(money(&m, &s), [old - 700, rival]);
     advance(&mut m, finish + 38);
     assert!(tanks(&m, &s).is_empty());
     m.step(&[]);
     assert_eq!(tanks(&m, &s), [OTHER]);
     assert!(m.sims[0].production_queue(a).is_empty());
+    let next = single_line_finish(&mut m, b, original[0]);
     advance(&mut m, next + 38);
     assert_eq!(tanks(&m, &s), [OTHER]);
     m.step(&[]);
@@ -246,7 +280,9 @@ fn unfinished_work_stays_with_the_surviving_factory() {
     m.step(&[Command::Despawn { entity: a }]);
     assert_eq!(m.sims[0].owner_link_count(source), 0);
     assert_eq!(m.sims[0].production_queue(b), q);
-    advance(&mut m, q[0].due_frame.unwrap() + 39);
+    let finish = single_line_finish(&mut m, b, q[0]);
+    assert!(finish > q[0].due_frame.unwrap());
+    advance(&mut m, finish + 39);
     assert_eq!(tanks(&m, &s), [PLAYER]);
     assert_eq!(money(&m, &s), [old - 700, rival]);
 }
@@ -265,8 +301,9 @@ fn destruction_of_transferred_exit_does_not_refund_or_cancel_the_other_line() {
     let other = m.sims[0].production_queue(b);
     m.step(&[Command::Despawn { entity: a }]);
     assert_eq!(m.sims[0].owner_link_count(source), 0);
-    assert_eq!(m.sims[0].production_queue(b), other);
-    advance(&mut m, other[0].due_frame.unwrap() + 39);
+    let finish = single_line_finish(&mut m, b, other[0]);
+    assert!(finish > other[0].due_frame.unwrap());
+    advance(&mut m, finish + 39);
     assert_eq!(tanks(&m, &s), [PLAYER]);
     assert_eq!(money(&m, &s), [old - 1400, rival]);
 }

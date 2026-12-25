@@ -707,8 +707,11 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     );
     // TankFire now records the first round’s shared three-tick cooldown.
     // First difference at frame 2, identical winner, finish frame and final state.
-    assert_eq!(replayed.last(), Some(&0x6a98_84d7_9d6a_9a0d));
-    assert_eq!(digest, 0xb14c_c1ab_49b1_dcc8);
+    // AbilityDef gained the AbandonWhen field (an Option tag byte), shifting
+    // rules_fingerprint mixed into state_hash from frame 1; winner, finish frame
+    // and all milestone and damage assertions above are unchanged.
+    assert_eq!(replayed.last(), Some(&0x6493_7ab7_e0fb_627d));
+    assert_eq!(digest, 0x2b2f_d2c3_0330_b987);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

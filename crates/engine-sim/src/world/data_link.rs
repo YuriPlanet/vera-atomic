@@ -159,11 +159,12 @@ pub(crate) fn supported(rules: &Rules, id: DataLinkId) -> bool {
                 tag,
                 present: true,
             } if (tag.0 as usize) < rules.tag_count() => tags.push(tag),
-            Effect::SetModifier(ActorSelector::Child, ActorSelector::Source, kind, factor)
-                if factor >= 0 =>
-            {
-                modifiers.push(kind)
-            }
+            Effect::SetModifier(
+                ActorSelector::Child,
+                ActorSelector::Source,
+                kind,
+                engine_schema::ModifierFactor::Fixed(factor),
+            ) if factor >= 0 => modifiers.push(kind),
             _ => return false,
         }
     }
@@ -263,7 +264,12 @@ impl DataLinks {
         let mut result = base;
         for link in links.links.iter().filter(|link| link.active) {
             for effect in &rules.data_links[link.id.0 as usize].apply_to_child {
-                if let Effect::SetModifier(_, _, effect_kind, factor) = effect
+                if let Effect::SetModifier(
+                    _,
+                    _,
+                    effect_kind,
+                    engine_schema::ModifierFactor::Fixed(factor),
+                ) = effect
                     && *effect_kind == kind
                 {
                     *budget = budget.checked_sub(1).ok_or(())?;

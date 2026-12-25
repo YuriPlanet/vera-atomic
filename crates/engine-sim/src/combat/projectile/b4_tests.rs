@@ -10,7 +10,7 @@ use std::sync::Arc;
 const INI: &str = "\
 [Tag:Solid]\n\
 [Warhead:Blast]\n\
-[SearchArea:ContactBlast]\nRadius=2.5\nSurfaceSource=Contact\nMaxTargets=64\nSampleFootprints=yes\n\
+[SearchArea:ContactBlast]\nRadius=2.5\nSurfaceSource=Contact\nMaxTargets=64\nSample=Occupied\n\
 [Effect:Splash]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=1.5625\nBlockedByTerrain=yes\nBlockedByTags=Solid\n\
 [Entity:Source]\nVitality.MaxHP=100\n\

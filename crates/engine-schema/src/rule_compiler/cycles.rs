@@ -42,8 +42,10 @@ fn graph(t: &TypedTables) -> Graph {
             EffectOp::Ref(x)
             | EffectOp::VisitOwned(_, _, x)
             | EffectOp::VisitContents(_, x)
+            | EffectOp::VisitAttachmentHost(_, x)
             | EffectOp::VisitAttachments(_, x)
             | EffectOp::VisitLinks(_, _, x)
+            | EffectOp::Distribute(_, _, _, _, x)
             | EffectOp::SearchArea(_, _, x)
             | EffectOp::SearchCells(_, _, x),
         ) = e.op

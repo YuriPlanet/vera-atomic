@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+mod fog;
 mod topology;
 
 impl Sim {
@@ -16,106 +17,11 @@ impl Sim {
     ) -> BucketResult {
         let bound_target = binding.target;
 
-        let fog = match effect {
-            Effect::ExploreMap(actor) => Some((
-                engine_schema::CellSelector::Actor(actor),
-                0,
-                0,
-                None,
-                Some(actor),
-                false,
-            )),
-            Effect::RevealArea {
-                center,
-                radius,
-                duration_frames,
-                beneficiary,
-                if_hidden,
-            } => Some((
-                center,
-                radius,
-                duration_frames,
-                None,
-                beneficiary,
-                if_hidden,
-            )),
-            Effect::ShroudArea {
-                center,
-                radius,
-                relation,
-            } => Some((center, radius, 0, Some(relation), None, false)),
-            _ => None,
-        };
-        if let Some((selector, radius, duration, relation, beneficiary, if_hidden)) = fog {
-            if self.fog_mode().is_none() {
-                return Ok(());
-            }
-            let Some(center) = self.resolve_cell_selector(event, selector, bound_target) else {
-                return Ok(());
-            };
-            if self.map.as_ref().and_then(|map| map.cell(center)).is_none() {
-                return Ok(());
-            }
-            let recipient = match beneficiary {
-                None => event.house(self).or(event.caster_house),
-                // OnFire is dispatched after damage. Use the committed owner even
-                // if that shot destroyed its victim. Area bindings take precedence.
-                Some(ActorSelector::Target) => match (bound_target, event.bucket) {
-                    (None, Some(Bucket::Fire(owner))) => owner,
-                    _ => bound_target
-                        .or(event.target)
-                        .and_then(|id| self.owner_slot(id)),
-                },
-                Some(actor) => match self.actor_target(event, actor) {
-                    Some(SlotTarget::Entity(id)) => self.owner_slot(id),
-                    _ => None,
-                },
-            };
-            let Some(owner) = recipient else {
-                return Ok(());
-            };
-            if if_hidden && self.fog_at(owner, center) == Some(crate::FogCell::Visible) {
-                return Ok(());
-            }
-            let house_mask = if let Some(relation) = relation {
-                self.house_setup
-                    .iter()
-                    .enumerate()
-                    .fold(0_u32, |mask, (index, setup)| {
-                        let other = HouseId(index as u32);
-                        let actual = if other == owner {
-                            engine_schema::Relation::Self_
-                        } else if setup.alliance == self.house_setup[owner.0 as usize].alliance {
-                            engine_schema::Relation::Ally
-                        } else {
-                            engine_schema::Relation::Enemy
-                        };
-                        if actual == relation {
-                            mask | (1_u32 << index)
-                        } else {
-                            mask
-                        }
-                    })
-            } else {
-                1_u32 << owner.0
-            };
-            if house_mask != 0 {
-                writes.push(PendingWrite {
-                    target: SlotTarget::Global,
-                    op: Write::Fog(crate::FogOp {
-                        house_mask,
-                        center,
-                        radius,
-                        duration,
-                        reveal: relation.is_none(),
-                        full_map: matches!(effect, Effect::ExploreMap(_)),
-                    }),
-                    rule,
-                    event,
-                    damage_origin: None,
-                });
-            }
-            return Ok(());
+        if matches!(
+            effect,
+            Effect::ExploreMap(..) | Effect::RevealArea { .. } | Effect::ShroudArea { .. }
+        ) {
+            return self.collect_fog(event, rule, effect, bound_target, writes);
         }
         if let Effect::ApplyTileEffect(selector, id) = effect {
             let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
@@ -235,11 +141,16 @@ impl Sim {
         if let Effect::ReconcileSpan(id) = effect {
             return self.reconcile_span(event, rule, id, writes, budget);
         }
-        if let Effect::EmitAt(a, t, r, n, g) = effect {
-            return self.emit_at(event, rule, (a, t, r, n, g), writes, budget);
+        if let Effect::EmitAt(a, t, r, n, g, from) = effect {
+            return self.emit_at(event, rule, (a, t, r, n, g, from), writes, budget);
         }
         if let Effect::SendFlight(host, member, count, passes) = effect {
-            let Some(target) = event.target_cell else {
+            let Some(target) = event.target_cell.or_else(|| {
+                event
+                    .target
+                    .and_then(|id| self.position_slot(id))
+                    .map(Position::cell_floor)
+            }) else {
                 return Err((rule, DiagnosticKind::InvalidAbilityTarget));
             };
             let Some(owner @ SlotTarget::House(_)) =
@@ -262,6 +173,21 @@ impl Sim {
                 event,
                 damage_origin: None,
             });
+            return Ok(());
+        }
+        if let Effect::LinkEntities(source_actor, child_actor, link) = effect {
+            if let (Some(SlotTarget::Entity(source)), Some(SlotTarget::Entity(child))) = (
+                self.actor_target(event, source_actor),
+                self.actor_target(event, child_actor),
+            ) {
+                writes.push(PendingWrite {
+                    target: SlotTarget::Entity(child),
+                    op: Write::LinkEntities(source, child, link),
+                    rule,
+                    event,
+                    damage_origin: None,
+                });
+            }
             return Ok(());
         }
         if let Effect::PlaceEntity(id) = effect {
@@ -523,13 +449,38 @@ impl Sim {
                 };
                 (actor, Write::Heal(i128::from(amount.max(0))))
             }
-            Effect::TransferCounterScaled(from, source, to, destination, factor, limit) => {
+            Effect::TransferCounterScaled(from, source, to, destination, factor, terms) => {
+                let scale = if let Some((id, carry)) = terms.scale {
+                    let Some(bits) = self
+                        .factor_at(
+                            event,
+                            binding.area_distance,
+                            engine_schema::ModifierFactor::Expr(id),
+                        )
+                        .filter(|v| *v > 0)
+                    else {
+                        return Ok(());
+                    };
+                    Some((bits, carry))
+                } else {
+                    None
+                };
                 let Some(target) = self.actor_target(event, to) else {
                     return Ok(());
                 };
                 (
                     from,
-                    Write::Transfer(source, target, destination, factor, limit),
+                    Write::Transfer(
+                        source,
+                        target,
+                        destination,
+                        factor,
+                        TransferTerms {
+                            limit: terms.limit,
+                            share: terms.share,
+                            scale,
+                        },
+                    ),
                 )
             }
             Effect::TransferTileCounter(resource, actor, counter, factor, limit) => {
@@ -562,6 +513,10 @@ impl Sim {
                 tag,
                 present,
             } => (actor, Write::Tag(tag, present)),
+            Effect::SetMapSight(actor, present) => (actor, Write::MapSight(present)),
+            Effect::SetMapShroud(actor, radius, present) => {
+                (actor, Write::MapShroud(radius, present))
+            }
             Effect::AddCounter {
                 actor,
                 counter,
@@ -709,6 +664,9 @@ impl Sim {
                 ),
             ),
             Effect::SetModifier(actor, source, kind, factor) => {
+                let Some(factor) = self.factor_at(event, binding.area_distance, factor) else {
+                    return Ok(());
+                };
                 let Some(SlotTarget::Entity(source)) = self.actor_target(event, source) else {
                     return Ok(());
                 };

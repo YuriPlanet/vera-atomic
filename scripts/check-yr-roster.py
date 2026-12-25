@@ -194,7 +194,7 @@ def slot_depth(body, art, image):
 
     candidates = set()
     for slot, animation in body.items():
-        if not re.fullmatch(r"(active|special|idle|production)anim(two|three|four)?(damaged)?", slot):
+        if not re.fullmatch(r"(active|special|idle|production|super)anim(two|three|four)?(damaged)?", slot):
             continue
         sprite = art.get(animation, {}).get("image", animation)
         if key(sprite) == key(Path(image).stem):
@@ -213,6 +213,7 @@ def slot_depth(body, art, image):
 def check_layer_depths(visuals, buildings, rules, art):
     counts = {}
     layered = {}
+    mismatches = []
     for section, fields in visuals.items():
         if not section.startswith("Layer:"):
             continue
@@ -264,8 +265,10 @@ def check_layer_depths(visuals, buildings, rules, art):
             actual = (int(effective.get("depthbias", 0)), int(effective.get("ysortadjust", 0)),
                       effective.get("depthmode", "Building"), effective.get("depthwrite", "yes"))
             if actual != expected:
-                raise SystemExit(f"[{section}] depth {actual}, expected {expected}")
+                mismatches.append(f"[{section}] depth {actual}, expected {expected}")
             counts[group] = counts.get(group, 0) + 1
+    if mismatches:
+        raise SystemExit("\n".join(mismatches))
     for key, passes in layered.items():
         if not passes.keys() == {"Behind", "Above"} or passes["Behind"] >= passes["Above"]:
             raise SystemExit(f"{key}: incomplete or inverted composite layers")

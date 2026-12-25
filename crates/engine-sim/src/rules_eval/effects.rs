@@ -75,8 +75,10 @@ impl EventValidation {
                 Effect::Ref(root) => stack.push((root, false, false, false, false)),
                 Effect::VisitOwned(_, _, child)
                 | Effect::VisitContents(_, child)
+                | Effect::VisitAttachmentHost(_, child)
                 | Effect::VisitAttachments(_, child)
                 | Effect::VisitLinks(_, _, child)
+                | Effect::Distribute(_, _, _, _, child)
                 | Effect::SearchArea(_, _, child) => {
                     if !primitive(effect, false, false) {
                         return Some(UnsupportedEffect {
@@ -133,8 +135,10 @@ impl EventValidation {
                     Some(
                         Effect::VisitOwned(_, _, child)
                         | Effect::VisitContents(_, child)
+                        | Effect::VisitAttachmentHost(_, child)
                         | Effect::VisitAttachments(_, child)
                         | Effect::VisitLinks(_, _, child)
+                        | Effect::Distribute(_, _, _, _, child)
                         | Effect::SearchArea(_, _, child),
                     ) => Some((child, true, 1)),
                     _ => None,
@@ -221,8 +225,10 @@ impl EventValidation {
                     Effect::Ref(child) => stack.push((child, child_staged, in_area, in_set, false)),
                     Effect::VisitOwned(_, _, child)
                     | Effect::VisitContents(_, child)
+                    | Effect::VisitAttachmentHost(_, child)
                     | Effect::VisitAttachments(_, child)
                     | Effect::VisitLinks(_, _, child)
+                    | Effect::Distribute(_, _, _, _, child)
                     | Effect::SearchArea(_, _, child) => {
                         if !primitive(op, child_staged, in_area) {
                             return Some(UnsupportedEffect {
@@ -275,8 +281,10 @@ impl EventValidation {
         for &effect in effects {
             if let Effect::VisitOwned(_, _, child)
             | Effect::VisitContents(_, child)
+            | Effect::VisitAttachmentHost(_, child)
             | Effect::VisitAttachments(_, child)
             | Effect::VisitLinks(_, _, child)
+            | Effect::Distribute(_, _, _, _, child)
             | Effect::SearchArea(_, _, child) = effect
             {
                 let index = child.0 as usize * 8 + 2;

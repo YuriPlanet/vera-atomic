@@ -62,6 +62,29 @@ fn amount(sim: &Sim, sy: &Symbols, name: &str, slot: Option<usize>) -> i64 {
 }
 
 #[test]
+fn warehouse_bonuses_are_only_credited_for_stored_units() {
+    for (policy, left) in [("Retain", 15), ("Discard", 0)] {
+        let ini = RULES
+            .replace(
+                "Reserve.Capacity=5",
+                &format!("Reserve.Capacity=5\nReserve.Overflow={policy}"),
+            )
+            .replace("Cash,25)", "Cash,25,Scale=Rate,Remainder=Part)")
+            + "[Counter:Part]\nScope=House\nMin=0\nMax=4294967295\nInitial=0\n[ValueExpr:Rate]\nExpr=1.25\n";
+        let (sim, sy) = setup(&ini, 1);
+        assert_eq!(amount(&sim, &sy, "Cash", None), 166);
+        assert_eq!(amount(&sim, &sy, "Part", None), 1 << 30);
+        assert_eq!(amount(&sim, &sy, "Bins", Some(0)), 5);
+        assert_eq!(amount(&sim, &sy, "Load", Some(2)), left);
+        assert!(sim.diagnostics().is_empty());
+        let (sim, sy) = setup(&ini, 0);
+        assert_eq!(amount(&sim, &sy, "Cash", None), 10);
+        assert_eq!(amount(&sim, &sy, "Part", None), 0);
+        assert_eq!(amount(&sim, &sy, "Load", Some(1)), 20);
+    }
+}
+
+#[test]
 fn all_stores_before_discard_and_no_store_is_not_overflow() {
     for (policy, discard) in [
         ("", false),

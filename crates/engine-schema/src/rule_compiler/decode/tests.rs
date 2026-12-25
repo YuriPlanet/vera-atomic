@@ -42,6 +42,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<super::super::PathSmoothing>(2, |_, _| {});
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
     check_variants::<AreaShape>(5, |_, _| {});
+    check_variants::<AreaSample>(4, |_, _| {});
     check_variants::<AreaSurfaceSource>(2, |_, _| {});
     check_variants::<RouteCycleSource>(2, |_, _| {});
     check_variants::<ActorSelector>(16, |_, _| {});
@@ -55,13 +56,13 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
             bytes[1] = 39;
         }
     });
-    check_variants::<ConditionOp>(25, |tag, b| {
+    check_variants::<ConditionOp>(26, |tag, b| {
         if tag == 23 {
             b[2] = 1; // OnLand requires at least one terrain bit after the actor.
         }
     });
     check_variants::<super::super::GroundContactPolicy>(3, |_, _| {});
-    check_variants::<EffectOp>(68, |v, bytes| {
+    check_variants::<EffectOp>(73, |v, bytes| {
         if v == 87 {
             bytes[3] = 1;
         }
@@ -76,7 +77,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<ValueInput>(3, |_, _| {});
-    check_variants::<ValueOp>(28, |_, _| {});
+    check_variants::<ValueOp>(30, |_, _| {});
     check_variants::<SourceOp>(2, |_, _| {});
     check_variants::<CellResourceFilter>(5, |_, _| {});
 }
@@ -354,4 +355,45 @@ fn landing_policy_and_cost_scope_have_the_same_domain_after_decoding() {
     forged.statuses[0].landing_facing = None;
     forged.statuses[0].override_locomotor = None;
     assert!(decode_tables(&encode(&forged)).is_err());
+}
+
+#[test]
+fn host_only_exclusivity_survives_the_rule_package() {
+    let host = crate::EntityDef {
+        attachment_exclusive: true,
+        ..Default::default()
+    };
+    let mut bytes = Vec::new();
+    host.encode(&mut bytes);
+    let mut reader = Decoder::new(&bytes);
+    let decoded = crate::EntityDef::decode(&mut reader).unwrap();
+    assert_eq!(reader.offset, bytes.len());
+    assert!(decoded.attachment_exclusive);
+    assert!(!decoded.attachment_foreign);
+    assert_eq!(decoded.attachment_offset, None);
+}
+
+#[test]
+fn attachment_policy_roundtrips_in_record_tag() {
+    let def = crate::EntityDef {
+        attachment_offset: Some((1, 2, 3)),
+        attachment_foreign: true,
+        attachment_exclusive: true,
+        ..crate::EntityDef::default()
+    };
+    let mut bytes = Vec::new();
+    def.encode(&mut bytes);
+    let mut reader = Decoder::new(&bytes);
+    let decoded = crate::EntityDef::decode(&mut reader).unwrap();
+    assert_eq!(reader.offset, bytes.len());
+    assert_eq!(decoded.attachment_offset, Some((1, 2, 3)));
+    assert!(decoded.attachment_foreign);
+    assert!(decoded.attachment_exclusive);
+    let mut canonical = Vec::new();
+    decoded.encode(&mut canonical);
+    assert_eq!(canonical, bytes);
+    let mut forged = bytes.clone();
+    let tag = forged.iter().position(|&b| b == 7).expect("policy tag");
+    forged[tag] = 8;
+    assert!(crate::EntityDef::decode(&mut Decoder::new(&forged)).is_err());
 }

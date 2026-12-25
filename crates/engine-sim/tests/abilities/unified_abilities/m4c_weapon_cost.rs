@@ -396,7 +396,7 @@ fn empty_ground_slot_falls_through_to_paid_splash_including_sequence() {
             .replace("Abilities=Shot", "Abilities=EmptyShot,Shot")
             .replace("Eff_DealDamage(Target,10)\n", &format!("{effect}\n"))
             .replace("[Ability:Shot]", "[Ability:EmptyShot]\nSearchArea=Aim\nTriggerMode=Auto\nCooldown=10\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n[Ability:Shot]")
-            + "\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastDamage]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
+            + "\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=1\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSample=Occupied\n[Effect:BlastDamage]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)\n";
         let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
         let ammo = compiled.symbols.counter("Ammo").unwrap();
         let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1)]);

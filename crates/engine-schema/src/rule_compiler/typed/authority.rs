@@ -21,6 +21,7 @@ impl ConditionOp {
             | Self::OnLayer(actor, _)
             | Self::TransformFits(actor, ..)
             | Self::NavigationIdle(actor)
+            | Self::WeaponEngaged(actor)
             | Self::EntityAlive(actor)
             | Self::HasTag { actor, .. }
             | Self::TriggeredTimesGte(actor, ..) => available(actor),
@@ -53,6 +54,7 @@ impl ValueInput {
                     | ValueOp::FieldLevel(actor, _)
                     | ValueOp::SiteLevel(actor, _)
                     | ValueOp::Contributors(actor)
+                    | ValueOp::ContentsCount(actor)
                     | ValueOp::Hp(actor)
                     | ValueOp::MaxHp(actor)
                     | ValueOp::Counter(actor, _) => available(actor),
@@ -122,6 +124,7 @@ impl AbilityDef {
             self.start_conditions
                 .iter()
                 .chain(&self.select_conditions)
+                .chain(self.abandon_when.iter())
                 .copied(),
         );
         requirements.effects.extend_from_slice(&self.effects);
@@ -213,8 +216,15 @@ impl Bindings {
                 }
                 VisitLinks(a, _, id)
                 | VisitContents(a, id)
+                | VisitAttachmentHost(a, id)
                 | VisitAttachments(a, id)
                 | VisitOwned(a, _, id) => {
+                    self.effects.push(Ref(id));
+                    bound(a)
+                }
+                Distribute(a, area, contact, _, id) => {
+                    self.area(t, contact)?;
+                    self.area(t, area)?;
                     self.effects.push(Ref(id));
                     bound(a)
                 }
@@ -228,7 +238,9 @@ impl Bindings {
                     cell(c)
                 }
                 SetTag { actor: a, .. }
-                | ExploreMap(a)
+                | ExploreMap(a, _)
+                | SetMapSight(a, _)
+                | SetMapShroud(a, ..)
                 | ResetCounter(a, _)
                 | EnqueueAbility(a, _)
                 | SetLinkedSurface(a, ..)
@@ -257,17 +269,32 @@ impl Bindings {
                 }
                 | SetCounter(a, _, v)
                 | Heal(a, v) => bound(a) && value(v),
+                SetModifier(a, b, _, factor) => {
+                    bound(a)
+                        && bound(b)
+                        && match factor {
+                            crate::ModifierFactor::Fixed(v) => v >= 0,
+                            crate::ModifierFactor::Expr(id) => value(ValueInput::Expr(id)),
+                        }
+                }
+                TransferCounterScaled(a, src, b, dst, _, terms) => {
+                    bound(a)
+                        && bound(b)
+                        && terms.valid(src, dst, &t.counters)
+                        && terms.scale.is_none_or(|(id, _)| {
+                            b == ActorSelector::OwnerHouse && value(ValueInput::Expr(id))
+                        })
+                }
                 DealDamage(a, v, _, source) => bound(a) && value(v) && source.is_none_or(bound),
                 ApplyImpulse {
                     actor: a,
                     origin: b,
                     ..
                 }
-                | SetModifier(a, b, ..)
                 | RemoveModifier(a, b, ..)
-                | TransferCounterScaled(a, _, b, ..)
                 | EnterContainer(a, b)
                 | AttachEntity(a, b)
+                | LinkEntities(a, b, _)
                 | ClaimOwner(a, b)
                 | BindOwner(a, b, ..)
                 | TransferOwner(a, b) => bound(a) && bound(b),
@@ -287,7 +314,9 @@ impl Bindings {
                 }
                 PlaceBlueprint(_) | PlaceBlueprintAt(..) | SpawnEntity(_) | PreventDeath
                 | SetDamage(_) => false,
-                EmitAt(a, ..) => a == ActorSelector::TargetCell,
+                EmitAt(a, _, _, _, _, from) => {
+                    a == ActorSelector::TargetCell && from.is_none_or(bound)
+                }
                 SendFlight(..) | SetSurfaceSpan(..) | PlaceEntity(_) | ReconcileSpan(_) => true,
             };
             if !valid {
