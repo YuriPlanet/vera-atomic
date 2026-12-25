@@ -74,7 +74,11 @@ impl Grid {
                 .and_then(|e| {
                     let [x, y] = [delta(point.x, e.x), delta(point.y, e.y)];
                     let len = x.hypot(y);
-                    (len > 0.).then(|| [x / len, y / len])
+                    if len > 0. {
+                        Some([x / len, y / len])
+                    } else {
+                        None
+                    }
                 })
                 .unwrap_or([0., 0.]);
             let id = self.hits.len();

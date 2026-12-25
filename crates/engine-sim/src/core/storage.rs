@@ -369,28 +369,6 @@ impl ScopedTags {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ScopedTags;
-
-    #[test]
-    fn wide_tag_id_retains_only_the_touched_word() {
-        let mut tags = ScopedTags::default();
-        tags.set(1_048_575, true);
-        assert_eq!(tags.0.len(), 1);
-        tags.set(2, true);
-        tags.set(65, true);
-        assert!(tags.contains(1_048_575));
-        assert_eq!(tags.iter().collect::<Vec<_>>(), [2, 65, 1_048_575]);
-        tags.set(65, false);
-        assert_eq!(tags.0.len(), 2);
-        assert_eq!(tags.len(), 2);
-        tags.set(2, false);
-        tags.set(1_048_575, false);
-        assert!(tags.is_empty());
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PagedBitSet(pub(crate) Vec<Option<Box<[u64; 4]>>>);
 impl PagedBitSet {
@@ -460,4 +438,26 @@ pub(crate) struct House {
     pub(crate) tags: ScopedTags,
     pub(crate) counters: Vec<i64>,
     pub(crate) changed_counters: Vec<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScopedTags;
+
+    #[test]
+    fn wide_tag_id_retains_only_the_touched_word() {
+        let mut tags = ScopedTags::default();
+        tags.set(1_048_575, true);
+        assert_eq!(tags.0.len(), 1);
+        tags.set(2, true);
+        tags.set(65, true);
+        assert!(tags.contains(1_048_575));
+        assert_eq!(tags.iter().collect::<Vec<_>>(), [2, 65, 1_048_575]);
+        tags.set(65, false);
+        assert_eq!(tags.0.len(), 2);
+        assert_eq!(tags.len(), 2);
+        tags.set(2, false);
+        tags.set(1_048_575, false);
+        assert!(tags.is_empty());
+    }
 }
