@@ -6,7 +6,7 @@ use engine_map::TerrainCell;
 use engine_schema::compile_ini;
 use std::sync::Arc;
 
-const INI: &str = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[ValueExpr:BlastDamage]\nExpr=Mul(100,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
+const INI: &str = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSample=Occupied\n[ValueExpr:BlastDamage]\nExpr=Mul(100,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=1.5625\n\
 [Entity:Attacker]\n\
 [Entity:Victim]\nVitality.MaxHP=200\n\
@@ -108,7 +108,7 @@ fn area_damage_hits_a_unit_with_two_leases_once() {
 [Locomotor:Track]\nMode=Ground\nSpeedPerTick=0.5\n\
 [Entity:Controller]\nCounters=Fire\nEvents=Pulse\n\
 [Entity:Runner]\nLocomotor=Track\nVitality.MaxHP=200\n\
-[SearchArea:BlastArea]\nRadius=8\nLayer=Ground\nSurfaceId=0\nIndexTag=Runner\nSampleFootprints=yes\n\
+[SearchArea:BlastArea]\nRadius=8\nLayer=Ground\nSurfaceId=0\nIndexTag=Runner\nSample=Occupied\n\
 [Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,40)\n\
 [Event:Pulse]\nEvent=OnCounterChanged(Fire)\nEffect=Eff_SearchArea(Self,BlastArea,BlastLeaf)\n";
     let compiled = compile_ini("area-reserved.ini", ini).unwrap();
@@ -181,7 +181,7 @@ fn area_damage_hits_a_unit_with_two_leases_once() {
 fn area_damage_samples_nearest_footprint_cell_once() {
     let ini = "[Entity:Emitter]\nEvents=Pulse\n\
 [Entity:Building]\nVitality.MaxHP=200\nFootprint=Rect(2,2)\n\
-[SearchArea:Blast]\nRadius=2\nLayer=Ground\nSurfaceId=0\nSampleFootprints=yes\n\
+[SearchArea:Blast]\nRadius=2\nLayer=Ground\nSurfaceId=0\nSample=Occupied\n\
 [ValueExpr:Damage]\nExpr=Mul(100,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n\
 [Effect:Hit]\nOp=Eff_DealDamage(Target,Damage)\n\
 [Event:Pulse]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Blast,Hit)\n";
@@ -352,7 +352,7 @@ fn impact_cell_and_neighboring_entities_receive_falloff_once() {
 
 #[test]
 fn square_splash_hits_diagonal_at_the_same_falloff_as_axial_boundary() {
-    let ini = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Square\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[ValueExpr:BlastDamage]\nExpr=Mul(40,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
+    let ini = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Square\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSample=Occupied\n[ValueExpr:BlastDamage]\nExpr=Mul(40,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
 [Entity:Emitter]\nEvents=Blast\n[Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Blast]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,BlastArea,BlastLeaf)\n";
     let compiled = compile_ini("square-splash.ini", ini).unwrap();
@@ -389,7 +389,7 @@ fn square_splash_hits_diagonal_at_the_same_falloff_as_axial_boundary() {
 
 #[test]
 fn default_circle_uses_radial_falloff_and_excludes_square_corners() {
-    let ini = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[ValueExpr:BlastDamage]\nExpr=Mul(40,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
+    let ini = "[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSample=Occupied\n[ValueExpr:BlastDamage]\nExpr=Mul(40,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
 [Entity:Emitter]\nEvents=Blast\n[Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Blast]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,BlastArea,BlastLeaf)\n";
     let compiled = compile_ini("circle-splash.ini", ini).unwrap();

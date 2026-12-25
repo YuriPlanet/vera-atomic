@@ -106,7 +106,17 @@ impl Decode for EntityDef {
             .transpose()?;
         let nested_fire = capacity.is_some_and(|n| n & 0x0800 != 0);
         let container_capacity = capacity.filter(|n| n & 0x07ff != 0).map(|n| n & 0x07ff);
-        let attachment_offset = Decode::decode(r)?;
+        let attachment_tag = u8::decode(r)?;
+        if attachment_tag > 7 || attachment_tag & 3 == 2 {
+            return Err("invalid attachment record tag");
+        }
+        let attachment_offset: Option<(i64, i64, i64)> = if attachment_tag & 1 != 0 {
+            Some((i64::decode(r)?, i64::decode(r)?, i64::decode(r)?))
+        } else {
+            None
+        };
+        let attachment_foreign = attachment_tag & 2 != 0;
+        let attachment_exclusive = attachment_tag & 4 != 0;
         let footprint = Decode::decode(r)?;
         let footprint_surfaces = Decode::decode(r)?;
         let flags = u8::decode(r)?;
@@ -127,7 +137,7 @@ impl Decode for EntityDef {
             (1, None)
         };
         let blueprint = flags & 1 != 0;
-        let production_limit = (flags & 2 != 0).then(|| u16::decode(r)).transpose()?;
+        let production_limit = (flags & 2 != 0).then(|| i16::decode(r)).transpose()?;
         let aim = if flags & 8 != 0 {
             Some(crate::AimAxis {
                 turn_rate: u8::decode(r)?,
@@ -203,6 +213,8 @@ impl Decode for EntityDef {
             container_size_limit,
             exit_surfaces,
             attachment_offset,
+            attachment_foreign,
+            attachment_exclusive,
             footprint,
             footprint_surfaces,
             footprint_adjacent,

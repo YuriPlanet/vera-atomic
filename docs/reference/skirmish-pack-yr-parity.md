@@ -204,7 +204,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 - **装甲驻防**。`NATBNK` 占 2×2，造价 400，限一车，伤害与攻击速度倍率 1.3，射程增加 2 格。入位期间禁射。详见[进驻演示和验证边界](../milestones/m10-2-acceptance.md)。
 - **验收**。纯 INI 测试覆盖混装容量、跨格采集、提前交货、泊位竞争、空场离开、阵营隔离和到账时点。盟苏合成场景逐帧对比至第 1520 帧核对 40 单位满载交货，第 1521、1522 帧额外核对兵营的断电与恢复。倒车位移与朝向有客户端测试，实际地图上的坡地、遮挡和转向衔接仍需窗口手测。
 
-低电生产速率按原版 0.5 和 0.8 上下限分段，区间内采用 0.65，每 15 帧更新修饰器。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
+工时每 15 帧采样一次。满电倍率为 1，低电按有效供需比限制在 0.5 至 0.8，强制停电取下限。手动关闭工厂立即停工。同一所属方按建造厂、兵营、车厂、船厂分组，每多一座已落位且接通的同组设施，剩余工时乘 0.8。已完成工时和已付出厂的开门计时保持不变。雷达要求电力和已放置的空指部或雷达站。机枪碉堡可在低电时射击，哨戒炮虽为零耗电，仍依原版 `Powered=yes` 停火。
 
 ## 战斗规则、老兵晋升与局内玩法原语
 
@@ -321,8 +321,8 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 |---|---|---|
 | DESO | 普通和精英光束基础伤害 125 / 200，射程 6 / 8，间隔 50。部署时尝试施加 500/10，之后每 60 帧检查足下同心场剩余等级小于 166 才补发 | 变形保留生命比例及经验。普通与精英共用 RadBeamWarhead 和通用军衔修正。场免疫和直击过滤覆盖 DESO 两形态、CMIN、HARV、SMIN、ROBO |
 | DTRUCK | 自爆或提前死亡只结算一次，在本格施加 100/8 | 同一目标若跨过不同数量的 16 帧边界，累计环境伤害可以不同 |
-| NANRCT | 4×4 地基中心落场 500/10。战损 NUKE 爆炸按 600 × 0.5，半径 10，边缘约 2%，独立于场强 | 卖出不爆，不附带超武全局光效。单次搜索受配置的 256 个目标限制 |
-| NAMISL | 实际发射井上升，目标格上空投放下落弹，触地伤害 600、半径 10、边缘 2%，辐射 500/10 | 选中发射井下令，核闪覆盖天色。无建筑单次投射单独验证 |
+| NANRCT | 4×4 地基中心落场 500/10。战损 NUKE 爆炸按 600 × 0.5，半径 10，边缘约 2%，独立于场强；同时无条件清除半径 10 内已放置的己方围墙（对应原版 NUKE 的 `WallAbsoluteDestroyer`，经 `Warhead=Super` 的绝对伤害生效） | 卖出不爆，不附带超武全局光效，不发 `NukeBurst`/`NuclearFlash`（原版直调 `Detonate` 不闪）。单次搜索受配置的 256 个目标限制 |
+| NAMISL | 实际发射井上升，从发射台偏移 (+375,+375) leptons 出弹（`PrimaryFirePixelOffset=0,44`），目标格上空投放下落弹；下落末速 10 leptons/tick，约 2004 帧落地。落地先播 `NUKEBALL`（`nukeball.shp`，20 帧），动画结束后由 `NukeBurstStart` 统一结算：伤害 600、半径 10、边缘 2%，辐射 500/10，无条件清除半径 10 内已放置的围墙（`GAWALL`/`NAWALL`/`GAFWLL`），并发 `NuclearFlash`。核闪 30 帧淡入 + 15 帧淡出（`When.Ramp=30,15`，`NukeFlashPhase` 1..45），核闪动画 `nukeanim.shp` 按 2 tick/帧播放。发射时在目标格触发 `NukeTargetSiren`（`NukeSiren`/`snuksire`），命中时经 `RadarEvent=NukeBall` 生成雷达事件脉冲；就绪与发射播 `EVA_NuclearMissileReady`/`EVA_NuclearMissileLaunched`（三方语音 `ceva/csof/cyur` 003/002） | 侧栏 Defense 页全局核弹 cameo 下令（无需选中发射井），每座井持有实体级 `NAMISLCharge`/`NukeReady`/`NAMISLReady` 独立充能与出弹，一座发射不重置另一座；这是对零售 House 级 `SuperClass` 的有意差异。核闪覆盖天色并已 30+15 渐变；未实现对象调色板闪白、敌方建井 `EVA_NuclearSiloDetected` 与条件可见的 `PSIWARN`。无建筑单次投射单独验证。原版 `Tiberium=yes` 在零售规则下无 `ChainReaction` 矿 overlay 可作用，且 `Wood=yes` 对墙被绝对破坏覆盖，未额外实现 |
 
 **核对依据**。YR 1.001 规则中的 Radiation、RadEruptionWeapon、RadEruptionWarhead、RadBeamWeapon/E、RadSite、Demobomb、NukePayload 和 NUKE。美术按 DesoSequence 和 NUKEDIE，声音按 DesolatorAttack 与 DesolatorDeploy。VERA `2b49b6823` 的相对路径如下。
 
@@ -338,4 +338,10 @@ GI、E2、三种工程师、GGI、GHOST、SNIPE、TANY、VIRUS、SHK、INIT 复�
 
 ## 战略技能与在场控制
 
-原始定位、时序与验证范围统一查[分项记录](../milestones/m10-ability-acceptance.md)。[控制原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/control.ini)通过 `YRLease` 配置替换、容量与获取半径。获取后距离不作为解除条件。两种震波按原弹头护甲表分别处理，普通版对载具无效。[战略设施](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)共享供电与玩家时钟。启用战略房间规则仍须满足正常科技、放置和供电条件。风暴的预告、活动和余云清理分开。控制器先结算伤害，再对核心区仍合法的目标永久交接。发射井与无源投射分别验证，发射后不依赖建筑继续存活。
+原始定位、时序与验证范围统一查[分项记录](../milestones/m10-ability-acceptance.md)。[控制原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/control.ini)通过 `YRLease` 配置替换、容量与获取半径。获取后距离不作为解除条件。两种震波按原弹头护甲表分别处理，普通版对载具无效。[战略设施](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)共享供电，六座超武建筑（`NAIRON`/`GACSPH`/`YAGNTC`/`YAPPET`/`GAWEAT`/`NAMISL`）经 `YRUnitGrant` 各自持有实体级充能计数器、计时器与就绪标签，独立充能、各自暂停并在发射时只重置自身；空援设施（`AMRADR`/`NARADR`/`CAAIRP`）的库存与 3600 帧冷却仍为 House 级共享。11 个支援/超武 cameo 统一挂在侧栏 Defense 页（`sidebar/support.ini`），有在线设施即显示、未就绪/低电/全局忙时置灰，超武点击由侧栏自动选择已就绪建筑，空援点击从己方对应设施派发；`ui/support.ini` 的浮动控件保留不挂。启用战略房间规则仍须满足正常科技、放置和供电条件。风暴的预告、活动和余云清理分开。控制器先结算伤害，再对核心区仍合法的目标永久交接。发射井与无源投射分别验证，发射后不依赖建筑继续存活。
+
+## 实验室与机群
+
+原版 `rulesmd.ini` 的 `SecretInfantry`、`SecretUnits`、`SecretBuildings` 三组依次为 SNIPE、TERROR、DESO、YURI / TNKD、TTNK、DTRUCK / GTGCAN。对照 `src/scenario.cpp` 3440–3469 和 `src/building.cpp` 9388 起，固定步兵、载具、建筑优先于随机结果。原程序同时有删除候选与用随机下标直接查表的行为，不能据此承诺不放回。实战每座生成时独立等权抽取，允许同奖多来源，换主不重抽。固定奖励用单项预设直接指定。授权与生产限制分开判断，参见 `src/house.cpp` 的生产资格和限额路径。
+
+普通 / 精英鲍里斯标定建筑分别派出 2 / 4 架。只在自身机群检查为空时启动 100 / 50 帧恢复，检查节拍与恢复时间分开。前哨站以 2.5 格占格距离查找一辆合格载具，测试中犀牛每次恢复 8、付费 2，余款 1 时不成交。飞碟吸取按 `src/techno.cpp` 2456–2475 的全局 30 帧相位，单次不超过 30，余额 7 只转 7。

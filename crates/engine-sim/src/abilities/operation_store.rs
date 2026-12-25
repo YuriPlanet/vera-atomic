@@ -22,6 +22,7 @@ use engine_schema::{AbilityCost, AbilityId, AbilityPayment, CostMode, CounterId}
 pub(crate) struct PaymentBasis {
     pub first: CounterId,
     pub units: i64,
+    pub locked_scale: Option<i64>,
     pub mode: CostMode,
 }
 impl PaymentBasis {
@@ -34,11 +35,18 @@ impl PaymentBasis {
         };
         Some(Self {
             first: first.cost.counter,
+            locked_scale: None,
             units,
             mode: first.mode,
         })
     }
+    pub fn quote(self, base: i64) -> i64 {
+        self.locked_scale.map_or(base, |scale| {
+            ((i128::from(base) * i128::from(scale)) >> 32).min(i128::from(i64::MAX)) as i64
+        })
+    }
     pub fn amount(self, total: i64, settled: i64) -> i64 {
+        let total = self.quote(total);
         if settled == self.units {
             total
         } else {
@@ -370,6 +378,9 @@ impl OperationStore {
                 h.u8(1);
                 h.u32(payment.first.0);
                 h.i64(payment.units);
+                if abilities[record.ability.0 as usize].cost_scale().is_some() {
+                    h.i64(payment.locked_scale.unwrap_or(-1));
+                }
                 h.u8(match payment.mode {
                     CostMode::Prepay => 0,
                     CostMode::DuringCharge => 1,

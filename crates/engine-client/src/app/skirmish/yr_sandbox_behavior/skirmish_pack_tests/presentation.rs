@@ -87,6 +87,40 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
             "destroyed {template}"
         );
     }
+    for (tag_name, assets) in [
+        ("NAMISLReady", ["ceva003", "csof003", "cyur003"]),
+        ("NukeLaunchedNotice", ["ceva002", "csof002", "cyur002"]),
+    ] {
+        let event = AudioEvent::TagEntered(symbols.tag(tag_name).unwrap().0);
+        for (side, asset) in [(1, assets[0]), (5, assets[1]), (9, assets[2])] {
+            let trigger = audio
+                .trigger_for_side(event, None, Some(side), 1, 0, point)
+                .unwrap_or_else(|| panic!("{tag_name} side {side}"));
+            assert_eq!(audio.sound(trigger.sound).unwrap().asset, asset);
+        }
+    }
+    let siren = symbols.template("NukeTargetSiren").unwrap().0;
+    let cue = Cue {
+        frame: 1,
+        sequence: 0,
+        kind: CueKind::Emitted {
+            entity: Handle(1),
+            template: siren,
+            pose: Pose {
+                position: point,
+                layer: RenderLayer::Ground,
+                surface_id: 0,
+            },
+        },
+    };
+    let triggers = audio.triggers(&[cue]);
+    assert_eq!(triggers.len(), 1);
+    let sound = audio.sound(triggers[0].sound).unwrap();
+    assert_eq!(sound.asset, "snuksire");
+    assert_eq!(
+        sound.spatial.mode,
+        crate::presentation::audio::SourceMode::Global
+    );
 
     #[cfg(feature = "window")]
     for (clip, asset) in [

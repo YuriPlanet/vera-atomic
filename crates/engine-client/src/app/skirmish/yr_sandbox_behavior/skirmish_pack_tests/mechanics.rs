@@ -749,38 +749,11 @@ fn skirmish_pack_replacement_mcv_requires_its_own_depot() {
     }
 }
 
-#[test]
-fn skirmish_pack_reactor_removes_the_full_output_on_loss() {
-    let (compiled, _) = compile_skirmish_pack();
-    let s = &compiled.symbols;
-    let mut sim = skirmish_with_side(&compiled, 2, 5);
-    spawn_template(&mut sim, s, "NACNST", PLAYER, 10, 10);
-    let reactor = place_building(&mut sim, s, "NANRCT", PLAYER, 15, 10);
-    let output = s.counter("PowerSupply").unwrap();
-    assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(2000));
-    sim.step(&[request(s, reactor, "SellBuilding")]).unwrap();
-    assert!(sim.health(reactor).is_none());
-    assert_eq!(sim.active_field_sites(), 0);
-    assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(0));
-    let reactor = place_building(&mut sim, s, "NANRCT", PLAYER, 15, 10);
-    let hostile = spawn_template(&mut sim, s, "HTNK", HouseId(1), 20, 11);
-    sim.step(&[Command::Attack {
-        house: HouseId(1),
-        entities: vec![hostile],
-        target: reactor,
-    }])
-    .unwrap();
-    for _ in 0..2400 {
-        if sim.health(reactor).is_none() {
-            break;
-        }
-        sim.step(&[]).unwrap();
-    }
-    let field =
-        engine_schema::CellFieldId(named_id(s, engine_schema::RuleKind::CellField, "Radiation"));
-    assert_eq!(sim.site_level(CellCoord { x: 17, y: 12 }, field), 500);
-    assert_eq!(sim.site_level(CellCoord { x: 15, y: 10 }, field), 0);
-    assert!(sim.health(hostile).is_none_or(|(hp, max)| hp < max));
-    assert!(sim.health(reactor).is_none());
-    assert_eq!(sim.counter(ScopeTarget::House(PLAYER), output), Some(0));
-}
+#[path = "mechanics/economy_support.rs"]
+mod economy_support;
+#[path = "mechanics/garrison_power.rs"]
+mod garrison_power;
+#[path = "mechanics/gattling.rs"]
+mod gattling;
+#[path = "mechanics/reactor.rs"]
+mod reactor;

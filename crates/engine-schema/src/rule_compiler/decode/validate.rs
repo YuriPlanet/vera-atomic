@@ -9,6 +9,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     if t.ui_bindings.iter().any(|b| !b.valid_clock(t)) {
         return Err("invalid public timer binding");
     }
+    if let Some((_, _, reason)) = t.invalid_effect_link() {
+        return Err(reason);
+    }
     if t.invalid_reserve().is_some() {
         return Err("invalid counter reserve");
     }
@@ -95,6 +98,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if ability.invalid_timing().is_some() || !ability.valid_placement(&t.queue_managers) {
             return Err("invalid ability timing");
         }
+        if !ability.valid_cost_scale(&t.value_exprs, &t.counters) {
+            return Err("invalid cost scale");
+        }
         if !ability.valid_payment(&t.counters) {
             return Err("invalid ability cost");
         }
@@ -177,7 +183,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || status.period == Some(0)
             || status.duration == Some(0)
             || ((status.override_priority != 0
-                || status.cancel_on_move
+                || status.policy.cancel_on_move
                 || status.landing_facing.is_some())
                 && status.override_locomotor.is_none())
             || status.landing_facing.is_some_and(|dir| dir > 7)
@@ -370,7 +376,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for query in &t.cell_queries {
-        if query.order == crate::CellPlacementOrder::NearSubject
+        if query.order.is_local()
             || !query.valid_site()
             || query
                 .site
@@ -476,6 +482,7 @@ fn validate_expression(expr: &ValueExprDef) -> Result<(), &'static str> {
             | ValueOp::Sub
             | ValueOp::Mul
             | ValueOp::Div
+            | ValueOp::PowInt
             | ValueOp::Min
             | ValueOp::Max => 2,
             ValueOp::Clamp => 3,

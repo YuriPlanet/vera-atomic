@@ -18,7 +18,7 @@ const RULES: &str = "\
 [SurfaceLink:EastDown]\nFrom=5,1,0\nTo=4,1,7\nEntryDirections=W\n\
 [SurfaceLink:EastUp]\nFrom=4,1,7\nTo=5,1,0\nEntryDirections=E\n\
 [Warhead:Blast]\n\
-[SearchArea:ContactArea]\nRadius=2.5\nSurfaceSource=Contact\nMaxTargets=64\nSampleFootprints=yes\n\
+[SearchArea:ContactArea]\nRadius=2.5\nSurfaceSource=Contact\nMaxTargets=64\nSample=Occupied\n\
 [Effect:Blast]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n\
 [Entity:Caster]\nVitality.MaxHP=100\nAbilities=Pulse\n\
 [Entity:DeckVictim]\nVitality.MaxHP=100\n\

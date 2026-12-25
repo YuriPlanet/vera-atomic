@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod distribution;
 mod leaf;
 mod span;
 mod weighted;
@@ -86,8 +87,10 @@ impl Sim {
                 op,
                 Effect::VisitOwned(..)
                     | Effect::VisitContents(..)
+                    | Effect::VisitAttachmentHost(..)
                     | Effect::VisitAttachments(..)
                     | Effect::VisitLinks(..)
+                    | Effect::Distribute(..)
                     | Effect::SearchArea(..)
                     | Effect::SearchCells(..)
             )
@@ -96,7 +99,8 @@ impl Sim {
             writes
                 .leaves
                 .sort_unstable_by_key(|(_, op, event)| match *op {
-                    Effect::SearchArea(actor, area, child) => {
+                    Effect::Distribute(actor, area, _, _, child)
+                    | Effect::SearchArea(actor, area, child) => {
                         let actor = match actor {
                             ActorSelector::Self_ => 0,
                             ActorSelector::Source => 1,
@@ -118,6 +122,9 @@ impl Sim {
                             _ => unreachable!("invalid cell selector rejected at initialization"),
                         };
                         (1, actor, query.0, child.0, event.caster_house, event.source)
+                    }
+                    Effect::VisitAttachmentHost(actor, child) => {
+                        (5, actor as u8, 0, child.0, event.caster_house, event.source)
                     }
                     Effect::VisitAttachments(actor, child) => {
                         (2, actor as u8, 1, child.0, event.caster_house, event.source)
@@ -166,6 +173,7 @@ impl Sim {
                         Effect::VisitOwned(actor, _, child)
                         | Effect::VisitLinks(actor, _, child)
                         | Effect::VisitContents(actor, child)
+                        | Effect::VisitAttachmentHost(actor, child)
                         | Effect::VisitAttachments(actor, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
@@ -194,6 +202,15 @@ impl Sim {
                             } else if let Effect::VisitLinks(_, id, _) = effect {
                                 self.spatial_link_targets(parent, id, &mut budget.effects)
                                     .ok_or((rule, DiagnosticKind::EffectWorkLimit))?
+                            } else if let Effect::VisitAttachmentHost(..) = effect {
+                                let Some(host) = self.attachment_host(parent) else {
+                                    continue;
+                                };
+                                budget.effects = budget
+                                    .effects
+                                    .checked_sub(1)
+                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
+                                vec![host]
                             } else if let Effect::VisitAttachments(_, _) = effect {
                                 let children = self.attachment_children(parent);
                                 budget.effects = budget
@@ -229,7 +246,8 @@ impl Sim {
                                 ));
                             }
                         }
-                        Effect::SearchArea(actor, id, child) => {
+                        Effect::Distribute(actor, id, _, _, child)
+                        | Effect::SearchArea(actor, id, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
                             }
@@ -310,8 +328,17 @@ impl Sim {
                             {
                                 budget.ground_impact = true;
                             }
-                            let targets = self
-                                .search_area_matches_at(
+                            let distribution = matches!(effect, Effect::Distribute(..));
+                            let targets = if distribution {
+                                self.distributed_matches_at(
+                                    origin,
+                                    pose,
+                                    event,
+                                    area,
+                                    &mut budget.area,
+                                )
+                            } else {
+                                self.search_area_matches_at(
                                     origin,
                                     pose,
                                     event,
@@ -319,12 +346,32 @@ impl Sim {
                                     &mut budget.area,
                                     |_, _| Ok(true),
                                 )
-                                .map_err(|()| (rule, DiagnosticKind::AreaWorkLimit))?;
+                            }
+                            .map_err(|()| (rule, DiagnosticKind::AreaWorkLimit))?;
+                            if let Effect::Distribute(_, _, fallback, radius, _) = effect {
+                                let draws = self.fill_distribution(
+                                    (origin, pose),
+                                    event,
+                                    rule,
+                                    (area.max_targets as usize, fallback, radius),
+                                    budget,
+                                    (&targets, &mut writes.rays),
+                                )?;
+                                spend_effect_work(&mut budget.effects, draws.len(), rule)?;
+                                for (binding, distance) in draws.into_iter().rev() {
+                                    stack.push((binding, Effect::Ref(child), depth + 1, distance));
+                                }
+                            }
                             spend_effect_work(&mut budget.effects, targets.len(), rule)?;
                             for target in targets.into_iter().rev() {
                                 stack.push((
                                     Event {
                                         target: Some(target.entity),
+                                        target_cell: if distribution {
+                                            None
+                                        } else {
+                                            event.target_cell
+                                        },
                                         target_surface: None,
                                         ..event
                                     },
@@ -446,6 +493,20 @@ impl Sim {
                 effect = Effect::SignalAfter(actor, signal, delay);
             }
             let value = match effect {
+                Effect::TransferCounterScaled(
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    engine_schema::TransferTerms {
+                        scale: Some((id, _)),
+                        ..
+                    },
+                ) => Some(engine_schema::ValueInput::Expr(id)),
+                Effect::SetModifier(_, _, _, engine_schema::ModifierFactor::Expr(id)) => {
+                    Some(engine_schema::ValueInput::Expr(id))
+                }
                 Effect::DealDamage(_, id, _, _)
                 | Effect::AddField(_, _, id, _)
                 | Effect::Heal(_, id)

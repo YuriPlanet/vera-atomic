@@ -148,6 +148,7 @@ impl Sim {
             None
         };
         let mut spatial = spatial::SpatialIndex::new(map.as_deref());
+        spatial.configure_centers(rules.templates());
         spatial.configure_tags(
             rules.tag_count(),
             rules
@@ -291,6 +292,7 @@ impl Sim {
             self.house_tags.change(house, TagId(tag), false);
             self.auto_production.wake_tag(house, TagId(tag));
         }
+        self.clear_map_sources(entity);
         if let Some(pose) = self.spatial_pose_slot(entity) {
             if !self.topology_blueprint_pending(entity) {
                 self.fog_sight(

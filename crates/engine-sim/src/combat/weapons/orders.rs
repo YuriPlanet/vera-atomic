@@ -13,6 +13,20 @@ impl Sim {
         visible
     }
 
+    // Only the implicit enemy filter of an automatic weapon is widened.
+    // Explicit relation filters, player orders and damage attribution keep their owners.
+    pub(crate) fn acquires_allies(&self, shooter: SlotHandle) -> bool {
+        self.entities
+            .statuses
+            .active(shooter)
+            .any(|id| self.rules.statuses[id.0 as usize].policy.acquire_allies)
+    }
+
+    pub(crate) fn automatic_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
+        shooter != target
+            && (self.hostile_attack_pair(shooter, target) || self.acquires_allies(shooter))
+    }
+
     pub(crate) fn hostile_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
         let (Some(source), Some(target)) = (self.owner_slot(shooter), self.owner_slot(target))
         else {

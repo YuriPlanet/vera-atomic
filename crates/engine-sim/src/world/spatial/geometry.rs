@@ -94,6 +94,7 @@ fn offsets(a: Position, b: Position) -> (i128, i128) {
 
 #[derive(Clone, Copy)]
 pub(crate) struct SearchArea {
+    index_margin: i64,
     origin: Position,
     radius: i64,
     z: i64,
@@ -102,6 +103,12 @@ pub(crate) struct SearchArea {
 }
 
 impl SearchArea {
+    /// Only broad-phase clipping changes. Distances use the original geometry.
+    pub(crate) fn with_index_margin(mut self, margin: i64) -> Self {
+        self.index_margin = margin;
+        self
+    }
+
     #[cfg(test)]
     pub(super) fn square(mut self) -> Self {
         self.shape = AreaShape::Square;
@@ -137,6 +144,7 @@ impl SearchArea {
             return Err(());
         }
         Ok(Self {
+            index_margin: 0,
             origin: origin.position,
             radius,
             z: origin.z.to_bits(),
@@ -249,7 +257,7 @@ impl SearchArea {
             AreaShape::Line { half_width } => self.radius.saturating_add(half_width),
             _ => self.radius,
         };
-        let radius = i128::from(extent);
+        let radius = i128::from(extent) + i128::from(self.index_margin);
         let clip_axis = |origin: i64, first: i32, length: usize| {
             let origin = i128::from(origin);
             let first = i128::from(first);

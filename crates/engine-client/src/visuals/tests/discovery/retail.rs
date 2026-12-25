@@ -180,6 +180,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     if mounted && v.opacity > 0. {
                         let f = &v.frame;
                         assert!(!f.writes_depth());
+                        audit_building_slot(name, &l.name, l.visual.depth_bias, f, &host);
                         if name == "YAGGUN" && l.name == "Turret" && matches!(direction, 12 | 28) {
                             check_housing_axis(f, theater, direction);
                         }
@@ -243,6 +244,45 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 "{theater} {name} shadow empty"
             );
         }
+    }
+}
+
+// Values derived from the host animation slot, including damaged frames.
+fn audit_building_slot(
+    name: &str,
+    layer: &str,
+    bias: i32,
+    f: &Arc<crate::sprite::SpriteFrame>,
+    host: &Arc<crate::sprite::SpriteFrame>,
+) {
+    let layer = layer.strip_suffix("Damaged").unwrap_or(layer);
+    let (z, sort) = match (name, layer) {
+        ("CAAIRP", "Activity") => (-3, -15),
+        ("CAAIRP", "Flag") => (102, 6),
+        ("CASLAB", "Flag") => (52, 6),
+        ("YAPSYT", "Active" | "DamagedActive") => (52, -15),
+        ("NAIRON", "Ready" | "Standby") => (9, -15),
+        ("GACSPH", "Ready" | "Standby") => (22, 27),
+        ("YAGNTC", "Standby") => (202, -15),
+        ("YAGNTC", "Ready") => (52, -15),
+        ("YAPPET" | "GAWEAT", "Ready" | "Standby") => (22, 17),
+        ("NAMISL", "Ready") => (6, 17),
+        _ => return,
+    };
+    assert_eq!((bias, f.sort_adjust()), (z, sort as f32), "{name} {layer}");
+    if let Some(index) = f
+        .depth()
+        .iter()
+        .enumerate()
+        .position(|(i, d)| d.is_finite() && f.rgba()[4 * i + 3] != 0)
+    {
+        verify_overlap(host, f, index, sort);
+    }
+    let bottom = (f.offset_y + f.height as i32 - 1) as f32;
+    for (index, &depth) in f.depth().iter().enumerate().filter(|(_, d)| d.is_finite()) {
+        let row = f.offset_y + (index / f.width as usize) as i32;
+        let local = crate::sprite::depth::mounted(row as f32, bottom);
+        assert!(depth >= local + z as f32);
     }
 }
 
@@ -357,5 +397,67 @@ fn retail_storage_profile_light_tiers() {
             }
             assert_eq!(total, count, "{theater} {name}");
         }
+    }
+}
+
+// Retain the real depth-writing host. Move a one-pixel witness across the
+// layer's static depth threshold and then its independent painter order.
+fn verify_overlap(
+    host: &Arc<crate::sprite::SpriteFrame>,
+    frame: &Arc<crate::sprite::SpriteFrame>,
+    index: usize,
+    sort: i32,
+) {
+    use crate::{
+        Camera,
+        sprite::{self, SpriteFrame, SpriteInstance, SpriteScene},
+        terrain::TerrainIndex,
+    };
+    use engine_render_proto::{Handle, TerrainPacket};
+    let x = frame.offset_x + (index % frame.width as usize) as i32;
+    let y = frame.offset_y + (index / frame.width as usize) as i32;
+    let camera = Camera {
+        center: [0.; 2],
+        zoom: 1.,
+        size: [1024.; 2],
+    };
+    let terrain = TerrainIndex::new(&TerrainPacket::default());
+    let point = [512.5 + x as f32, 512.5 + y as f32];
+    let instance = |id, frame, primary| SpriteInstance {
+        entity: Handle(id),
+        frame,
+        primary,
+        position: [0.; 3],
+        opacity: 1.,
+        tint: [1.; 3],
+        lighting: [1.; 4],
+        pickable: true,
+        pick_through: false,
+        band: Default::default(),
+        depth_offset: 0.,
+        ignore_fog: false,
+    };
+    let z = frame.depth()[index];
+    for (opaque, depth, order, winner) in [
+        (true, z - 1., sort + 1, 1),
+        (true, z + 1., sort - 1, 2),
+        (false, z + 1., sort - 1, 1),
+        (false, z + 1., sort + 1, 2),
+    ] {
+        let other = SpriteFrame::new(1, 1, x, y, vec![255; 4], vec![depth])
+            .with_world_depth(false, opaque)
+            .with_sort_adjust(order);
+        let scene = SpriteScene {
+            instances: vec![
+                instance(1, host.clone(), true),
+                instance(1, frame.clone(), false),
+                instance(2, Arc::new(other), true),
+            ],
+        };
+        assert_eq!(
+            sprite::pick(&camera, &terrain, &scene, point),
+            Some(Handle(winner)),
+            "opaque={opaque}, depth={depth}, order={order}, z={z}, sort={sort}"
+        );
     }
 }

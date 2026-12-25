@@ -85,6 +85,10 @@ impl SceneLighting {
         Self::with_map(profile, Lighting::default())
     }
 
+    pub fn base_lighting(&self) -> Lighting {
+        self.map_profile
+    }
+
     pub fn from_map(
         config: Option<&VisualConfig>,
         map: Option<engine_map::retail::MapLighting>,

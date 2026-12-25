@@ -159,7 +159,7 @@ fn stock_tree01_takes_damage_without_igniting() {
         engine_schema::IniLayer { name: "base.ini", text: &base },
         engine_schema::IniLayer { name: "extended.ini", text: include_str!("fixtures/classic-rules/extended.ini") },
         engine_schema::IniLayer { name: "retail.ini", text: include_str!("fixtures/classic-rules/retail.ini") },
-        engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[SearchArea:GunRange]\nTargetFilter=RetailCombatTarget\n[SearchArea:InfantryRange]\nRadius=3\n[SearchArea:TankRange]\nRadius=4\n[SearchArea:DefenseRange]\nRadius=5\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,5,Warhead=Blast)\n" },
+        engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[SearchArea:GunRange]\nTargetFilter=RetailCombatTarget\n[SearchArea:InfantryRange]\nRadius=3\n[SearchArea:TankRange]\nRadius=4\n[SearchArea:DefenseRange]\nRadius=5\n[Warhead:Blast]\n[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSample=Occupied\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,5,Warhead=Blast)\n" },
     ]).unwrap();
     let cells = (0..4)
         .flat_map(|y| {

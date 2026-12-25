@@ -335,6 +335,7 @@ Lifetime=15               ; 正整数，逻辑帧
 | `LaunchOffset` | `Vector3(forward,left,up)`，水平两轴 `-64..64` 格，高度 `-128..128` 格 | `(0,0,0)` | 仅 `Mode=Ballistic` 的武器抛射体。以瞄准方向为前向，移动出生位置。水平瞄准距离为零时使用发射者朝向 |
 | `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `Flight` 无超时、`Ballistic` 为 `3600` | 水平落点散布半径、运动持续帧数；显式 `Lifetime=0` 报错，到期派发 `OnMotionTimeout` |
 | `BlockedByTerrain` / `BlockedByTags` | `yes\|no` / 最多 8 个 Tag | `no` / 空 | 扫掠沿途地形或实体柱体（依被撞实体 `Collider.Height` 判定）；撞击提前终止派发 `OnReachTarget` |
+| `Bounce.Count` / `Bounce.Restitution` / `Bounce.Loss` / `Bounce.MinSpeed` | `0..16` / `0..1` / `>=0` 格每帧 / `>=0` 格每帧 | `0` / `1` / `0` / `0` | 仅 `Mode=Ballistic`。每次撞击按接触法向反射，速度乘保留率再减损耗；剩余速度低于最低值、次数耗尽或总 `Lifetime` 到期时不再反弹并走原到达/超时事件。未声明 `Bounce.Count` 的旧 `Bouncy` 标签不会开启反弹 |
 
 自动弧线按炮口至落点的三维距离 `d` 估算飞行时间 `sqrt(2d / Gravity) × ArcTimeScale`，向上取整并夹到寿命内，再用实际积分步数解初速度。默认使用出生时的目标位置，启用 `LeadFactor` 时估计一次目标位移，沿途地形扫掠和命中事件照常执行。炮口、机翼挂架或发射管均可用同一个位置偏移表达。INI 原稿见 [遭遇战炮弹配置](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)，运行验证见 [炮口与地形碰撞回归](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)。
 

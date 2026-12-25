@@ -282,8 +282,9 @@ impl VisualConfig {
                     error(source, section, line, "lighting priority must be 0..255")
                 })?;
                 let key = super::lighting::switch(fields, source, section, line, symbols, rules)?;
+                let ramp = super::lighting::ramp(fields, source, section, line, &key)?;
                 let profile = super::lighting::compile(fields, source, section)?;
-                if result.scenes.insert(rank, (key, profile)).is_some() {
+                if result.scenes.insert(rank, (key, ramp, profile)).is_some() {
                     return Err(error(source, section, line, "duplicate lighting priority"));
                 }
             } else if section == "Lighting" {

@@ -206,7 +206,7 @@ impl Manifest {
             } else if name == "RoomSwitches" {
                 for (field, (_, counter)) in std::mem::take(&mut section.fields) {
                     let key = field.to_ascii_lowercase();
-                    if !super::ROOM_SWITCHES.contains(&key.as_str())
+                    if (key != "techlevel" && !super::ROOM_SWITCHES.contains(&key.as_str()))
                         || counter.is_empty()
                         || room_counters
                             .values()

@@ -75,114 +75,32 @@ impl Sim {
                     continue;
                 }
             }
-            let mut area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
-            let base_range = self.weapon_radius(shooter, area.radius, range);
-            let event = Event {
-                bucket: None,
-                subject: SlotTarget::Entity(shooter),
-                source: Some(shooter),
-                caster_house: self.owner_slot(shooter),
-                target: None,
-                target_cell: None,
-                target_surface: None,
-                depth: 0,
-                sequence_parent: None,
+            let base_range = {
+                let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
+                self.weapon_radius(shooter, area.radius, range)
             };
-            let mut best = None;
             let source_pose = self.weapon_pose(shooter).ok_or(())?;
-            let discovery_event = event;
-            let exact_area = area;
-            area.radius = elevation_radius(base_range, self.weapons.maximum_elevation_range);
-            self.visit_area_matches_at(
-                (shooter, source_pose),
-                event,
-                area,
-                (Some(Relation::Enemy), true),
+            let mut failure = None;
+            let best = self.best_automatic_target::<OBSERVE>(
+                shooter,
+                ability_id,
+                ability,
+                base_range,
+                source_pose,
+                ready,
+                TRACE && ready,
+                &mut failure,
                 budget,
-                |candidate, event, contact, budget| {
-                    if OBSERVE {
-                        stats.weapon_candidates += 1;
-                    }
-                    let target = candidate.entity;
-                    if !self.visible_to_slot(
-                        self.entities.owners[shooter.slot as usize],
-                        target,
-                        budget,
-                    )? {
-                        return Ok(());
-                    }
-                    let mut target_area = exact_area;
-                    target_area.radius = elevation_radius(
-                        base_range,
-                        elevation_factor(
-                            &self.rules.elevation_model.range_by_delta,
-                            source_pose.z,
-                            contact.z,
-                        ),
-                    );
-                    let geometry =
-                        self.area_geometry(shooter, source_pose, discovery_event, target_area)?;
-                    // The existing contact is already the nearest footprint
-                    // cell. Radial shapes can check it directly; directional
-                    // shapes may need a different cell that satisfies the arc.
-                    let inside = match target_area.shape {
-                        engine_schema::AreaShape::Cylinder | engine_schema::AreaShape::Sphere => {
-                            geometry.distance_squared(contact).is_some()
-                        }
-                        _ => self
-                            .weapon_area_contact_pose(source_pose, target, geometry, budget)?
-                            .is_some(),
-                    };
-                    if !inside {
-                        return Ok(());
-                    }
-                    if area.target_filter.is_none()
-                        && ability.target_filter.is_none()
-                        && self.house_setup[self.entities.owners[shooter.slot as usize].0 as usize]
-                            .alliance
-                            == self.house_setup
-                                [self.entities.owners[target.slot as usize].0 as usize]
-                                .alliance
-                    {
-                        return Ok(());
-                    }
-                    for &condition in &ability.select_conditions {
-                        if !self.target_condition(event, condition, budget)? {
-                            if TRACE && ready && condition_failure.is_none() {
-                                condition_failure = Some((ability_id, condition, target));
-                            }
-                            return Ok(());
-                        }
-                    }
-                    if ready
-                        && !ability.start_conditions.is_empty()
-                        && !self.weapon_start_allowed(ability_id, event, budget)?
-                    {
-                        return Ok(());
-                    }
-                    if !self.target_filter(
-                        ability
-                            .target_filter
-                            .map(|id| &self.rules.filters[id.0 as usize]),
-                        event,
-                        shooter,
-                        target,
-                        Some(Relation::Enemy),
-                        budget,
-                    )? {
-                        return Ok(());
-                    }
-                    if !self.automatic_hit_possible(ability_id, target, budget)? {
-                        return Ok(());
-                    }
-                    if best.is_none_or(|previous| candidate < previous) {
-                        best = Some(candidate);
-                    }
-                    Ok(())
-                },
+                stats,
             )?;
-            if let Some(candidate) = best {
-                let target = candidate.entity;
+            if TRACE
+                && ready
+                && condition_failure.is_none()
+                && let Some((condition, target)) = failure
+            {
+                condition_failure = Some((ability_id, condition, target));
+            }
+            if let Some(target) = best {
                 if combat_move && threat.is_none() {
                     threat = Some(target);
                 }
@@ -239,5 +157,179 @@ impl Sim {
             self.trace_weapon(self.registry.id(shooter), target, ability, outcome);
         }
         Ok(WeaponSelection { shot: None, threat })
+    }
+
+    /// Shared bounded candidate scan. Cooldown, payment and queue availability
+    /// stay at the caller so engagement can ask whether a current weapon stage
+    /// still has a valid target during aiming, burst gaps and reload.
+    #[allow(clippy::too_many_arguments)]
+    fn best_automatic_target<const OBSERVE: bool>(
+        &self,
+        shooter: SlotHandle,
+        ability_id: AbilityId,
+        ability: &engine_schema::AbilityDef,
+        base_range: i128,
+        source_pose: crate::SpatialPose,
+        check_start: bool,
+        record_failure: bool,
+        failure: &mut Option<(Condition, SlotHandle)>,
+        budget: &mut usize,
+        stats: &mut crate::FrameStats,
+    ) -> Result<Option<SlotHandle>, ()> {
+        let mut area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(shooter),
+            source: Some(shooter),
+            caster_house: self.owner_slot(shooter),
+            target: None,
+            target_cell: None,
+            target_surface: None,
+            depth: 0,
+            sequence_parent: None,
+        };
+        let discovery_event = event;
+        let exact_area = area;
+        area.radius = elevation_radius(base_range, self.weapons.maximum_elevation_range);
+        let owner = self.entities.owners[shooter.slot as usize];
+        let mut best = None;
+        self.visit_area_matches_at(
+            (shooter, source_pose),
+            event,
+            area,
+            (Some(Relation::Enemy), true),
+            budget,
+            |candidate, event, contact, budget| {
+                if OBSERVE {
+                    stats.weapon_candidates += 1;
+                }
+                let target = candidate.entity;
+                if !self.visible_to_slot(owner, target, budget)? {
+                    return Ok(());
+                }
+                let mut target_area = exact_area;
+                target_area.radius = elevation_radius(
+                    base_range,
+                    elevation_factor(
+                        &self.rules.elevation_model.range_by_delta,
+                        source_pose.z,
+                        contact.z,
+                    ),
+                );
+                let geometry =
+                    self.area_geometry(shooter, source_pose, discovery_event, target_area)?;
+                // The existing contact is already the nearest footprint
+                // cell. Radial shapes can check it directly; directional
+                // shapes may need a different cell that satisfies the arc.
+                let inside = match target_area.shape {
+                    engine_schema::AreaShape::Cylinder | engine_schema::AreaShape::Sphere => {
+                        geometry.distance_squared(contact).is_some()
+                    }
+                    _ => self
+                        .weapon_area_contact_pose(source_pose, target, geometry, budget)?
+                        .is_some(),
+                };
+                if !inside {
+                    return Ok(());
+                }
+                if area.target_filter.is_none()
+                    && ability.target_filter.is_none()
+                    && !self.automatic_attack_pair(shooter, target)
+                {
+                    return Ok(());
+                }
+                for &condition in &ability.select_conditions {
+                    if !self.target_condition(event, condition, budget)? {
+                        if record_failure && failure.is_none() {
+                            *failure = Some((condition, target));
+                        }
+                        return Ok(());
+                    }
+                }
+                if check_start
+                    && !ability.start_conditions.is_empty()
+                    && !self.weapon_start_allowed(ability_id, event, budget)?
+                {
+                    return Ok(());
+                }
+                if !self.target_filter(
+                    ability
+                        .target_filter
+                        .map(|id| &self.rules.filters[id.0 as usize]),
+                    event,
+                    shooter,
+                    target,
+                    Some(Relation::Enemy),
+                    budget,
+                )? {
+                    return Ok(());
+                }
+                if !self.automatic_hit_possible(ability_id, target, budget)? {
+                    return Ok(());
+                }
+                if best.is_none_or(|previous| candidate < previous) {
+                    best = Some(candidate);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(best.map(|candidate| candidate.entity))
+    }
+
+    /// Whether a current-stage automatic weapon has a valid target in range.
+    /// This ignores reload and cooldown keys so rate-up survives rearm/bursts.
+    pub(super) fn weapon_engaged_for_shooter(
+        &self,
+        shooter: SlotHandle,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let template = self.entities.templates[shooter.slot as usize];
+        let entity = &self.rules.templates()[template.0 as usize];
+        let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
+        let combat_move = self.combat_move_enabled(shooter);
+        if self.recovering(shooter) || rate == 0 && !combat_move {
+            return Ok(false);
+        }
+        let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
+        let Some(source_pose) = self.weapon_pose(shooter) else {
+            return Ok(false);
+        };
+        for &ability_id in &entity.abilities {
+            if *budget == 0 {
+                return Err(());
+            }
+            *budget -= 1;
+            let ability = &self.rules.abilities[ability_id.0 as usize];
+            let Some(area_id) = ability.search_area else {
+                continue;
+            };
+            if !ability
+                .activation
+                .triggers
+                .is_some_and(engine_schema::TriggerMode::allows_auto)
+            {
+                continue;
+            }
+            let area = self.rules.search_areas[area_id.0 as usize];
+            let base_range = self.weapon_radius(shooter, area.radius, range);
+            if self
+                .best_automatic_target::<false>(
+                    shooter,
+                    ability_id,
+                    ability,
+                    base_range,
+                    source_pose,
+                    true,
+                    false,
+                    &mut None,
+                    budget,
+                    &mut crate::FrameStats::default(),
+                )?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }

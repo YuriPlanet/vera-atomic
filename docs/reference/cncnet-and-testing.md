@@ -122,8 +122,8 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 
 - `standard` 每平台 20 条 500 帧流。混战和迷雾各覆盖 1、4、8 worker 与观察开关，另在关闭观察时分别对比三种 worker 下的导出规则包，另测对象和子格。两套黄金录像各录制与复验三次，对照录像字节、对象录像和满世界变形末帧。
 - `full` 每平台 34 条流。涉及调度、并行或专项压力时追加 8 条强制串行对照与 `mixed`、`burst`、`status`、`production`、`abilities`、`yielding`。
-- 开发格式不带版本号。移除规则头和状态哈希域的版本字节会改变规则指纹和每帧输入，原场景从第 1 帧起 500 帧均不同。重新录制后 `movement-lifecycle` 末帧 `c35e51bd4d204445`，`combat` 末帧 `2f2c11dfa89c164b`。变更第 200 帧命令仍在该帧检出差异。开发期旧现场应使用录制时的提交复验。
-- 本机仅重算 `m54-mixed-1-off` 与 `m54-fog-1-off` 两条 500 帧固定流，末帧分别为 `5d2b8f3fd52be2a6` 与 `e1d5c1317d335e81`。SHA-256 见下方基准。跨平台、跨线程与观察开关组合留给远端规模验收。
+- 开发格式不带版本号。移除规则头和状态哈希域的版本字节会改变规则指纹和每帧输入，原场景从第 1 帧起 500 帧均不同。M10 的技能编码调整后，`movement-lifecycle` 末帧 `4f569db827af42ef`，`combat` 末帧 `1cc22281f0f3d31f`。首差与诊断对照见[回放复核](../milestones/m10-foundations-plan.md#closeout)。变更第 200 帧命令仍在该帧检出差异。开发期旧现场应使用录制时的提交复验。
+- 以下是移除版本号时的历史规模基准，尚未复验本轮技能编码。彼时本机仅重算 `m54-mixed-1-off` 与 `m54-fog-1-off` 两条 500 帧固定流，末帧分别为 `5d2b8f3fd52be2a6` 与 `e1d5c1317d335e81`。SHA-256 见下方基准。跨平台、跨线程与观察开关组合留给远端规模验收。
 - 两档都先核对[固定 SHA-256](../../.github/baselines/scale-hashes.json) 和黄金夹具，再比较平台间的逐帧文件。仅在可解释的语义或编码变化后同步更新基线。涉及手感的变更还需以下真人手测。
 
 <a id="playtest"></a>

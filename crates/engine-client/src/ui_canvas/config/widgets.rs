@@ -400,6 +400,9 @@ pub(super) fn parse(
                 (Some((a, supply)), Some((b, demand)), None, None) => BarValue::SupplyDemand {
                     supply: counter(&supply, optional, symbols, source, section, a)?,
                     demand: counter(&demand, optional, symbols, source, section, b)?,
+                    offline: field(fields, "OfflineCounter")
+                        .map(|(line, name)| counter(&name, false, symbols, source, section, line))
+                        .transpose()?,
                 },
                 (None, None, Some((line, number)), Some((at, max))) => {
                     let max = max

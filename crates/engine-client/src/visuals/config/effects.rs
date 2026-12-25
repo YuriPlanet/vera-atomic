@@ -75,6 +75,7 @@ impl<T> Triggered<T> {
 /// These are presentation trigger names and carry no simulation behavior.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Trigger {
+    Distributed,
     Assisted,
     ChargeStarted,
     ChargeReady,
@@ -93,6 +94,9 @@ pub(super) enum Trigger {
 pub(super) fn cue_owner(cue: &CueKind) -> (Trigger, u32) {
     use engine_render_proto::fx::ChargePhase;
     match *cue {
+        CueKind::Distributed {
+            source_template, ..
+        } => (Trigger::Distributed, source_template),
         CueKind::Assisted {
             source_template, ..
         } => (Trigger::Assisted, source_template),
@@ -134,6 +138,7 @@ pub(super) fn trigger(
     let at = fields.get(key).map_or(line, |(at, _)| *at);
     let value = required(fields, source, section, line, key)?;
     match value.as_str() {
+        "Distributed" => Ok(Trigger::Distributed),
         "Assisted" => Ok(Trigger::Assisted),
         "ChargeStarted" => Ok(Trigger::ChargeStarted),
         "ChargeReady" => Ok(Trigger::ChargeReady),

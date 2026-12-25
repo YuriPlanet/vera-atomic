@@ -195,6 +195,7 @@ fn production_records_have_stable_encodings() {
     bytes.clear();
     AbilityDef {
         payment: PaymentPlan::Paid {
+            scale: None,
             mode: CostMode::Prepay,
             costs: vec![AbilityCost {
                 counter: CounterId(258),
@@ -204,7 +205,7 @@ fn production_records_have_stable_encodings() {
         ..AbilityDef::default()
     }
     .encode(&mut bytes);
-    let mut expected = vec![0; 10]; // trigger, start conditions, search area and select conditions
+    let mut expected = vec![0; 11]; // trigger, start conditions, abandon_when(None), search area and select conditions
     expected.extend_from_slice(&1_u16.to_le_bytes()); // default burst
     expected.extend_from_slice(&[0; 6]); // burst delay, filter and cooldown
     expected.extend_from_slice(&[0; 4]); // effects
@@ -263,7 +264,10 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
         ActorSelector::OwnerHouse,
         CounterId(3),
         25,
-        Some(2),
+        crate::TransferTerms {
+            limit: Some(2),
+            ..Default::default()
+        },
     )
     .encode(&mut bytes);
     assert_eq!(
@@ -279,7 +283,7 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
         ActorSelector::Target,
         CounterId(1),
         1,
-        None,
+        crate::TransferTerms::default(),
     )
     .encode(&mut bytes);
     assert_eq!(
@@ -518,4 +522,29 @@ fn house_activation_is_tagged_and_rejects_wrong_scope_or_reference() {
         assert!(decode(&bad).is_err(), "offset {offset}={v}");
     }
     assert!(decode(&bytes[..at + 4]).is_err());
+}
+
+#[test]
+fn match_phase_checks_source_and_binary_bounds() {
+    let source = |args: &str| {
+        crate::compile_ini(
+            "phase.ini",
+            &format!("[Condition:Pulse]\nOp=Cond_FramePhase({args})\n"),
+        )
+    };
+    for args in ["0,0", "5,5", "4,7", "-1,0", "9,-1", "30", "4294967296,0"] {
+        assert!(source(args).is_err(), "{args}");
+    }
+    let bytes = source("30,7").unwrap().rules.to_bytes();
+    let decode = super::super::decode::decode_tables;
+    assert!(decode(&bytes).is_ok());
+    let pos = bytes
+        .windows(9)
+        .position(|window| window == [32, 30, 0, 0, 0, 7, 0, 0, 0])
+        .unwrap();
+    for (index, value) in [(1, 0), (5, 30), (5, 31)] {
+        let mut bad = bytes.clone();
+        bad[pos + index] = value;
+        assert!(decode(&bad).is_err());
+    }
 }

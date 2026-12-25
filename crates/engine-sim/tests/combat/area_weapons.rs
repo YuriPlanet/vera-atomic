@@ -240,7 +240,7 @@ Op=Eff_DealDamage(Target,20,Warhead=Burst)
 Radius=1
 Shape=Square
 MaxTargets=256
-SampleFootprints=yes
+Sample=Occupied
 ";
 
 #[test]

@@ -374,7 +374,7 @@ pub struct VisualDef {
     pub fire_beam: BTreeSet<u32>,
     pub(crate) assist_fire: BTreeSet<u32>,
     /// Align the start of a firing strip with an existing operation's charge clock.
-    pub(crate) charge_action: Option<(engine_schema::AbilityId, u64)>,
+    pub(crate) charge_actions: Vec<(engine_schema::AbilityId, u64)>,
     particle: Option<Triggered<ParticleStyle>>,
     smudge: Option<Triggered<SmudgeStyle>>,
     pub(crate) hide_pending_blueprint: bool,
@@ -464,7 +464,14 @@ pub struct VisualConfig {
     pub(crate) terrain_shadows: BTreeMap<u32, TerrainShadowDef>,
     pub(crate) defs: Vec<Option<VisualDef>>,
     lighting: Option<crate::lighting::Lighting>,
-    scenes: std::collections::BTreeMap<u8, (lighting::Switch, crate::lighting::Lighting)>,
+    scenes: std::collections::BTreeMap<
+        u8,
+        (
+            lighting::Switch,
+            Option<lighting::Ramp>,
+            crate::lighting::Lighting,
+        ),
+    >,
     illumination: Vec<Option<Illumination>>,
     extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,
@@ -504,6 +511,11 @@ impl VisualConfig {
     #[cfg(feature = "window")]
     pub(crate) fn beam_name(&self, cue: &CueKind) -> Option<&str> {
         let (template, key) = match *cue {
+            CueKind::Distributed {
+                source_template,
+                ability,
+                ..
+            } => (source_template, (ability, beam::Binding::Fire)),
             CueKind::WeaponFired {
                 source_template,
                 ability,

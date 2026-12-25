@@ -105,6 +105,17 @@ fn validate_cast_fields_for(
     {
         return Err("StartCondition requires a target unavailable at admission");
     }
+    if ability.abandon_when.is_some_and(|condition| {
+        ability.queue_manager.is_none()
+            || !conditions::supported_list(rules, &[condition], &|c| {
+                admission_condition_available(rules, c)
+            })
+    }) {
+        return Err("AbandonWhen requires QueueManager and a target available at admission");
+    }
+    if !ability.valid_cost_scale(&rules.value_exprs, rules.counters()) {
+        return Err("CostScale");
+    }
     if !ability.valid_payment(rules.counters()) {
         return Err("Cost (requires a positive House or Entity counter debit)");
     }

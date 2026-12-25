@@ -7,6 +7,9 @@ pub(crate) fn template_unsupported_field(
     ballistic: bool,
 ) -> Option<&'static str> {
     let footprint = &def.footprint;
+    if def.attachment_foreign && def.attachment_offset.is_none() {
+        return Some("Attachment.Foreign (requires Attachment.Offset)");
+    }
     if def
         .footprint_surfaces
         .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)

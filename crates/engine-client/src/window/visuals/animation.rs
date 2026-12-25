@@ -240,8 +240,12 @@ impl Animation {
             let lead = match cue.kind {
                 CueKind::WeaponFired { ability, .. } => config
                     .definition(source_template)
-                    .and_then(|d| d.charge_action)
-                    .filter(|(id, _)| id.0 == ability)
+                    .and_then(|d| {
+                        d.charge_actions
+                            .iter()
+                            .copied()
+                            .find(|(id, _)| id.0 == ability)
+                    })
                     .map_or(0, |(_, lead)| lead),
                 _ => 0,
             };
@@ -512,7 +516,7 @@ impl Animation {
         let fired = fire.map(|shot| (shot.frame, shot.sequence));
         // A charged strip includes the wind-up. The cue keeps the true
         // discharge time for the flash, motion impulse and impact consumers.
-        let charging = def.charge_action.and_then(|(id, lead)| {
+        let charging = def.charge_actions.iter().find_map(|&(id, lead)| {
             let (elapsed, bearing) = host?
                 .sim()
                 .charge_action(engine_sim::EntityId::from_wire(handle.0)?, id)?;

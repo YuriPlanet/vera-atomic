@@ -160,6 +160,10 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 
 ### 费用和取消订单
 
+有正工时且采用 `DuringCharge` 的队列技能可以在 `CostScale` 引用具名数值表达式。按发起方在首次能以正速推进时锁定倍率，尚缺首笔资金也会锁价。零速等待不锁价。此后暂停、继续或丢失折扣均沿用该订单报价。各费用行分别向下取整，倍率下限为零。只允许不依赖实体和战斗上下文的受检输入（含 `OwnedCount` 与常量底数的 `PowInt`）。取消按实付额和退款策略结算。
+
+生产速度通过 `ChargeModifier` 接到已有工作时钟。改变速率前先按旧速率结转工时，余下工作按新速率推进。运行时用例见生产测试的 `opening_price.rs`，覆盖两笔订单分别锁价、多费用、零价和中途变速。
+
 一项技能可以同时花费玩家资金和实体弹药。[组合费用运行回归](../../crates/engine-sim/tests/b3_shared_payment/bundles.rs)中的 `Cost=Wallet(30),Ammo(2),Wallet(30)` 与 `Cost=Ammo(2),Wallet(60)` 编译结果相同。启动预付有一项不足就拒绝受理。已经受理的操作等待资金时，任一项不足都不扣本期其他费用。补足后复查全部账户。分期按已完成整帧工时逐项向下取整，只结算相对上次的差额。
 
 首次产生有效结果即消耗本次费用。此前取消只退实际预付和已扣分期。纯选点、捕获、没有改变结果的写入和被拒绝的事务不算有效提交。第一步已改变目标状态时，后续选点失败或取消不会再次扣费或返还首步费用。[多步及自毁回归](../../crates/engine-sim/tests/abilities/operation_refunds.rs)同时覆盖同桶移除与退款。
@@ -167,6 +171,8 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 队列工位驻留至最后一发完成。`CostScope=Shot` 按发结算，`Operation` 按整轮结算。每发按 `ChargeModifier` 指定的倍率推进工时。即时武器的费用跟有效效果同次提交。空地开火遵循[战斗与弹头规则](04-combat-and-status.md)。[冷却和中断回归](../../crates/engine-sim/tests/b4_cooldown_retry.rs)覆盖技能换装、连发、弹药和槽位复用。
 
 出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
+
+遭遇战预设 [YRLowPower](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini) 使用 `LowPower.Group` 指定生产线的在线标签，`LowPower.Period` 设采样间隔。只统计本方已落位且开关开启的同组设施。低电按供需比限制在 0.5 至 0.8，满电倍率为 1。每多一座同组工厂，工作速率乘 1.25。手动关闭的工厂立即停工，其他厂的速率在下个采样点更新。
 
 ### 产物继承工厂效果
 
@@ -271,7 +277,9 @@ Effect=Eff_TransferCounterScaled(Self,OreCargo,OwnerHouse,Money,25)
 | `RouteCycle.MixResources` | 瓦片路线默认 `no`。`yes` 允许续采时搜索其他已声明矿种。与共享容量独立。 |
 | `RouteCycle.Period` / `AutoStart` | 调度周期（正整数帧）与出生是否自动开采（`yes \| no`） |
 
-- **原子转账**：采矿脉冲用 `Eff_TransferTileCounter(TileResource, Actor, Counter, 倍率[, 上限])`；卸货结算用 `Eff_TransferCounterScaled(源, 源计数, 目, 目计数, 倍率[, Limit=上限])`（折算不同矿物单价与账户限幅，溢出部分留存车内）。
+- 采矿脉冲用 `Eff_TransferTileCounter`，卸货结算用 `Eff_TransferCounterScaled`。正整数基础单价和可选 `Limit` 分别指定每份入账额和一次最多转出多少份。`Scale` 可引用按收款方计算的 `ValueExpr`，`Remainder` 指定独立 House 结转计数器；`YRMiner`/`YRSortie` 默认把矿石与宝石分别接到 `HarvesterOreScale`/`HarvesterGemScale`（每座已落位 `GAOREP` 加 25%）与 `OreBonusCarry`/`GemBonusCarry`，一次交与分次交均按确定性定点累计。
+- 收款目标为 `OwnerHouse` 时可成对传入 `Scale` 与 `Remainder`。前者引用具名数值表达式，按事件前态求倍率。结果不为正时不成交。后者引用专用 House 计数器，初值和下限为 0，上限为 4294967295，不能带仓储或与本笔借贷计数器重名。同一玩家共用该计数器的交易共享 Q32.32 小数，独立渠道请分别声明。只对实际成交数量结转，超出上限、丢弃的余货和内部调仓不重复计价。
+- 纯 INI 回归见 [分批交矿](../../crates/engine-sim/tests/production/economy_transfer.rs) 与 [仓储容量](../../crates/engine-sim/tests/production/reserve.rs)。单价 25、倍率 1.25 时连续四次交一份，实收依次为 31、31、31、32。
 
 ### 胜负规则
 
@@ -357,3 +365,20 @@ When=OwnBelow(HeavyTank,4),CounterAtLeast(Money,500)  ; 所有条件均需满足
 ## 多个技能共用冷却
 
 `Cooldown` 是本次技能提交后写入的时间，`CooldownKey` 用另一个技能的 ID 标识同一施法者上的冷却。省略键时用自身 ID。键是直接索引，不递归继承另一个技能的配置。声明键必须同时声明冷却。换装、切换精英武器不会绕过已写入的截止帧，不同实体及复用槽位不共享。参看[一人舱装卸与换装](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)和[三路输入回归](../../crates/engine-client/tests/yr_core_equivalence/gunners.rs)。
+
+### 按余额提取
+
+`Eff_TransferCounterScaled` 可指定 `Share`，取值大于零且不超过 100%。按可用来源余额计算份额，向下取整后仍受单次上限及目标容量约束。未成交部分保留在来源。该字段和调整收款倍率的 `Scale` 独立。参见遭遇战包 `rules/intelligence.ini` 中的 `CompromiseReserve` 和 `yr_core_equivalence/support/intelligence.rs` 中的奇数余额回归。
+
+### 出厂价值与回收
+
+[YRTrain](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) 默认取标准价的一半。用 `Train.SalvageShare` 改比例，`Train.SalvageCap` 限制折扣前的整数基值。超时空伊文的配置取全额再封顶 500。回收提交时读取该产品的 `Train.Scale`，因此工业工厂只影响声明相应倍率的产品。受益方沿用已有余数计数器，产物移除与入账同桶提交。
+
+`yr_core_equivalence/support/intelligence.rs` 验证有无折扣、显式上限、未配置基值的 50% 回收和实际到账金额。
+
+<a id="order-revoke"></a>
+### 队列撤权和来源关联
+
+`AbandonWhen` 仅可用于带 `QueueManager` 的技能。它引用一个条件，**成立才撤单**。启动校验只决定能否下单。生产推进前按发起 House 对活跃订单检查持续资格。尚在排队、付款或已付等待出口的订单允许撤销。正在执行提交、已放行的产品不回滚。撤销沿用队列释放、会话取消与已付金额退款路径，同一笔最多退一次。条件预算不足时保留订单并报告 `AdmissionWorkLimit`。用例在 `engine-sim/tests/production/abandon_when.rs` 和[实验室授权](07-presets-cookbook.md#lab-grant)。
+
+`Eff_LinkEntities(Source,Self,FlightGroupLink)` 在遭遇战包 `rules/soviet/weapons.ini` 的出生事件中把本次派遣来源与新实体按具名 DataLink 关联。用来源句柄区分同时派出的不同机群。建链与断链沿用同一套代际检查和来源失效策略。周期判定 `Cond_FramePhase(30,0)` 见 `rules/yuri/weapons.ini`，按全局逻辑帧取相位，不以附着时刻重置。

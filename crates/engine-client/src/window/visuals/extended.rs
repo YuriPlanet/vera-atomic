@@ -401,7 +401,10 @@ impl Debris {
 
 fn cue_surface(cue: &Cue) -> u16 {
     match cue.kind {
-        CueKind::Assisted {
+        CueKind::Distributed {
+            source_pose: pose, ..
+        }
+        | CueKind::Assisted {
             source_pose: pose, ..
         }
         | CueKind::Charge {

@@ -25,6 +25,7 @@ struct Collected<'a> {
     observations: &'a mut Vec<WeaponObservation>,
     expired: &'a mut Vec<SlotHandle>,
     diagnostics: &'a mut Vec<WeaponDiagnostic>,
+    engaged: &'a mut DenseSparseSet<u32>,
     stats: &'a mut crate::FrameStats,
     cursor: Option<u32>,
     remaining: usize,
@@ -37,6 +38,7 @@ impl Sim {
         observations: &mut Vec<WeaponObservation>,
         expired: &mut Vec<SlotHandle>,
         diagnostics: &mut Vec<WeaponDiagnostic>,
+        engaged: &mut DenseSparseSet<u32>,
         stats: &mut crate::FrameStats,
     ) -> Option<u32> {
         let mut output = Collected {
@@ -44,6 +46,7 @@ impl Sim {
             observations,
             expired,
             diagnostics,
+            engaged,
             stats,
             cursor: self.weapons.cursor,
             remaining: PER_FRAME,
@@ -88,6 +91,19 @@ impl Sim {
         output.cursor
     }
 
+    // A through-flight may execute its assigned attack, never acquire
+    // another target. Dropped cargo remains inert even with a saved order.
+    fn delivery_blocks_fire(&self, entity: SlotHandle) -> bool {
+        self.entities
+            .vector_bodies
+            .get(entity.slot)
+            .is_some_and(|body| {
+                body.resume_on_landing
+                    || (body.waypoints().is_some_and(|w| w.pass.is_some())
+                        && self.entities.force_attack.get(entity.slot).is_none())
+            })
+    }
+
     fn collect_weapon_order<const TRACE: bool, const OBSERVE: bool>(
         &self,
         output: &mut Collected<'_>,
@@ -106,7 +122,7 @@ impl Sim {
             };
             if !self.service_weapon_ready(shooter, &mut output.remaining)
                 || self.is_attachment(shooter)
-                || self.awaiting_delivery(shooter)
+                || self.delivery_blocks_fire(shooter)
                 || (!self.is_spatial(shooter) && !self.port_ready(shooter))
                 || self.weapons.interrupted.get(shooter.slot) == Some(&shooter.generation)
             {
@@ -144,7 +160,7 @@ impl Sim {
                         break;
                     }
                     if self.is_attachment(next)
-                        || self.awaiting_delivery(next)
+                        || self.delivery_blocks_fire(next)
                         || (!self.is_spatial(next) && !self.port_ready(next))
                         || self.weapons.interrupted.get(next.slot) == Some(&next.generation)
                     {
@@ -266,6 +282,7 @@ impl Sim {
     ) {
         let mut spent = spent;
         let result = selected.and_then(|selection| {
+            let mut weapon_engaged = selection.shot.is_some();
             if forced.is_none() && self.combat_move_enabled(shooter) {
                 output
                     .observations
@@ -281,6 +298,9 @@ impl Sim {
                 .last()
                 .is_some_and(|shot| shot.source == shooter)
             {
+                // Forced stage weapons queue their shot directly instead of
+                // returning it; the queued round still proves engagement.
+                output.engaged.insert(shooter.slot, shooter.generation);
                 return Ok(());
             }
             if let Some((ability, trigger)) = self
@@ -295,7 +315,22 @@ impl Sim {
                 let mut work = allowance;
                 let lock = self.observe_lock(trigger, ability, forced, &mut work);
                 spent += allowance - work;
+                if matches!(lock, Ok(WeaponObservation::Track(_))) {
+                    weapon_engaged = true;
+                }
                 output.observations.push(lock?);
+            }
+            if !weapon_engaged {
+                let template = self.entities.templates[shooter.slot as usize];
+                if self.weapons.observes_engagement(template) {
+                    let allowance = output.remaining.min(PER_SHOOTER) - spent;
+                    let mut work = allowance;
+                    weapon_engaged = self.weapon_engaged_for_shooter(shooter, &mut work)?;
+                    spent += allowance - work;
+                }
+            }
+            if weapon_engaged {
+                output.engaged.insert(shooter.slot, shooter.generation);
             }
             Ok(())
         });

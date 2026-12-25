@@ -13,6 +13,7 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
         }) && match op {
             Condition::Always
             | Condition::Chance { .. }
+            | Condition::FramePhase { .. }
             | Condition::LinkedSurface(
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
                 _,
@@ -78,6 +79,10 @@ pub(crate) fn condition_supported(rules: &Rules, c: Condition) -> bool {
                 a,
                 ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
             ),
+            Condition::WeaponEngaged(a) => matches!(
+                a,
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+            ),
             Condition::HasStatus(actor, status) => {
                 matches!(
                     actor,
@@ -133,6 +138,17 @@ impl Sim {
             } else {
                 Relation::Enemy
             }
+        };
+        let default_relation = if relation == Relation::Ally
+            && default_relation == Some(Relation::Enemy)
+            && filter.is_some_and(|f| f.allow_relation.is_empty())
+            && source
+                .entity()
+                .is_some_and(|actor| self.acquires_allies(actor))
+        {
+            None
+        } else {
+            default_relation
         };
         self.target_filter_with_relation(filter, event, target, relation, default_relation, budget)
     }

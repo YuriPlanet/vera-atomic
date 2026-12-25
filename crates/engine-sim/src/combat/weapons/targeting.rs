@@ -359,8 +359,7 @@ impl Sim {
         if check.default_relation == Some(Relation::Enemy)
             && area.target_filter.is_none()
             && ability.target_filter.is_none()
-            && self.house_setup[self.entities.owners[shooter.slot as usize].0 as usize].alliance
-                == self.house_setup[self.entities.owners[target.slot as usize].0 as usize].alliance
+            && !self.automatic_attack_pair(shooter, target)
         {
             return Ok(false);
         }

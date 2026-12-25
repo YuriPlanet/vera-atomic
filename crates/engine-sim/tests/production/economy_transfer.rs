@@ -40,6 +40,89 @@ fn map() -> Arc<StaticMap> {
     )
 }
 
+const FRACTIONAL: &str = r#"
+[Counter:Stock]
+Scope=Entity
+Min=0
+Max=10
+Initial=4
+[Counter:Bank]
+Scope=House
+Min=0
+Max=125
+Initial=0
+[Counter:Fraction]
+Scope=House
+Min=0
+Max=4294967295
+Initial=0
+[Entity:Source]
+Events=Unload
+[ValueExpr:Rate]
+Expr=1.25
+[Event:Unload]
+Event=OnPeriodicTick(1)
+Effect=Eff_TransferCounterScaled(Self,Stock,OwnerHouse,Bank,25,Scale=Rate,Remainder=Fraction,Limit=1)
+"#;
+
+#[test]
+fn transfer_carries_only_completed_units_by_owner_and_channel() {
+    use engine_schema::vrules::{StripMode, export_runtime_rules, read_runtime_rules};
+    for limit in [1, 4] {
+        let src = FRACTIONAL.replace("Limit=1", &format!("Limit={limit}"));
+        let c = compile_ini("transfer.ini", &src).unwrap();
+        let rules = read_runtime_rules(&export_runtime_rules(&c, StripMode::All).unwrap())
+            .unwrap()
+            .rules;
+        let stock = c.symbols.counter("Stock").unwrap();
+        let money = c.symbols.counter("Bank").unwrap();
+        let carry = c.symbols.counter("Fraction").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0
+                };
+                2
+            ],
+            map(),
+        )
+        .unwrap();
+        let owner = ScopeTarget::House(HouseId(0));
+        let peer = ScopeTarget::House(HouseId(1));
+        sim.step(&[spawn(&c.symbols, "Source", 0, 0)]).unwrap();
+        for _ in 0..5 {
+            sim.step(&[]).unwrap();
+            let qty = 4 - sim
+                .counter(ScopeTarget::Entity(sim.entities().next().unwrap()), stock)
+                .unwrap();
+            assert_eq!(sim.counter(owner, money), Some(qty * 125 / 4));
+            assert_eq!(sim.counter(owner, carry), Some((qty % 4) << 30));
+            assert_eq!(sim.counter(peer, carry), Some(0));
+        }
+        assert_eq!(sim.counter(owner, money), Some(125));
+        sim.step(&[
+            spawn(&c.symbols, "Source", 0, 1),
+            spawn(&c.symbols, "Source", 1, 2),
+        ])
+        .unwrap();
+        sim.step(&[]).unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        assert_eq!(sim.counter(ScopeTarget::Entity(ids[1]), stock), Some(4));
+        assert_eq!(sim.counter(owner, carry), Some(0));
+        assert!(sim.counter(peer, money).unwrap() > 0);
+    }
+    for bad in [
+        FRACTIONAL.replace("Scale=Rate,", ""),
+        FRACTIONAL.replace("Remainder=Fraction", "Remainder=Bank"),
+        FRACTIONAL.replace("4294967295", "99"),
+        FRACTIONAL.replace("Scale=Rate", "Scale=Missing"),
+    ] {
+        assert!(compile_ini("invalid.ini", &bad).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn periodic_harvest_unloads_only_same_house_and_keeps_remainder() {
     let c = compile_ini(

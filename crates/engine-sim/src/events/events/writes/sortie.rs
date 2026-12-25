@@ -113,6 +113,18 @@ impl Sim {
             .register_spawn(group.host, house, pose)
             .expect("reserved carrier");
         self.commit_prepared_air_movement(host, group.exit);
+        // An entity-directed pass uses the ordinary, generation-checked attack
+        // order. Cell-only passes never acquire an implicit combat target.
+        if event.target_cell.is_none()
+            && let Some(target) = event.target
+            && self.template_has_weapon(group.host)
+            && self.hostile_attack_pair(host, target)
+        {
+            self.entities.force_attack.insert(
+                host.slot,
+                crate::weapons::ForceTarget::HostileEntity(target),
+            );
+        }
         let body = self
             .entities
             .vector_bodies
@@ -144,7 +156,7 @@ impl Sim {
             queue.push(Event {
                 bucket: Some(Bucket::Spawn),
                 subject: SlotTarget::Entity(entity),
-                source: None,
+                source: event.entity(),
                 caster_house: Some(house),
                 target: None,
                 target_cell: None,

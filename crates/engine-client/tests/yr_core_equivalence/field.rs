@@ -296,7 +296,7 @@ fn low_power_and_manual_switch_revoke_only_their_own_factor() {
         tick(sim, 16);
     };
     let deficit = supply * 3 / 2 - load;
-    let slow = (65_i64 << 32) / 100;
+    let slow = (supply << 32) / (load + deficit);
     adjust(&mut sim, deficit);
     assert_eq!(sim.modifier_factor(factory, BuildSpeed), Some(slow));
     for restore in [false, true] {
@@ -304,10 +304,47 @@ fn low_power_and_manual_switch_revoke_only_their_own_factor() {
         adjust(&mut sim, if restore { -deficit } else { 0 });
         assert_eq!(sim.modifier_factor(factory, BuildSpeed), Some(0));
         request(&mut sim, &s, factory, "TogglePower");
+        tick(&mut sim, 16);
         assert_eq!(
             sim.modifier_factor(factory, BuildSpeed),
             Some(if restore { 1 << 32 } else { slow })
         );
     }
     assert_eq!(balance(&sim, "PowerDemand"), load);
+    // Check both clamps and one ratio inside the interval. Restore the
+    // original demand after every trial so the probes remain independent.
+    for (demand, rate) in [
+        (supply + 1, (4_i64 << 32) / 5),
+        (supply * 3, 1 << 31),
+        (supply, 1 << 32),
+    ] {
+        adjust(&mut sim, demand - load);
+        assert_eq!(sim.modifier_factor(factory, BuildSpeed), Some(rate));
+        adjust(&mut sim, load - demand);
+    }
+}
+
+#[test]
+fn work_rates_count_only_installed_active_peers_of_the_same_line() {
+    use engine_schema::ModifierKind::BuildSpeed;
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 0, 20000, &[]);
+
+        let yard = test_yard(&mut sim, &s);
+        build(&mut sim, &s, yard, "GAPOWR", 15, 10);
+        let first = build(&mut sim, &s, yard, "GAPILE", 11, 15);
+        let second = order(&mut sim, &s, yard, "BuildGAPILE", "GAPILE");
+        tick(&mut sim, 16);
+        assert_eq!(sim.modifier_factor(first, BuildSpeed), Some(1 << 32));
+        place(&mut sim, &s, second, 15, 15);
+        tick(&mut sim, 16);
+        for id in [first, second] {
+            assert_eq!(sim.modifier_factor(id, BuildSpeed), Some(5 << 30));
+        }
+        assert_eq!(sim.modifier_factor(yard, BuildSpeed), Some(1 << 32));
+        request(&mut sim, &s, second, "TogglePower");
+        tick(&mut sim, 16);
+        assert_eq!(sim.modifier_factor(first, BuildSpeed), Some(1 << 32));
+        assert_eq!(sim.modifier_factor(second, BuildSpeed), Some(0));
+    }
 }

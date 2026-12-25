@@ -25,6 +25,7 @@ pub(crate) struct TacticalStyle {
     pub positive: [u8; 3],
     pub negative: [u8; 3],
     pub rings: BTreeMap<u32, RangeStyle>,
+    pub radar_events: Vec<u32>,
     pub pulse_ticks: u64,
     pub suppress_ticks: u64,
     pub radius: u16,
@@ -219,6 +220,7 @@ pub(super) fn parse(
         tip_text: color(&mut fields, source, section, "TipText", [255, 240, 145])?,
         group_color: color(&mut fields, source, section, "GroupColor", [240, 248, 64])?,
         group_fill: color(&mut fields, source, section, "GroupFill", [0; 3])?,
+        radar_events: Vec::new(),
         delay_ms: bounded(
             &mut fields,
             source,
@@ -356,6 +358,17 @@ pub(super) fn parse(
             "Message.Placed" => style.placed = Some(value),
             "Message.Lost" => style.lost = Some(value),
             "Message.Rejected" => style.rejected = Some(value),
+            "RadarEvent" => {
+                for name in value.split(',').map(str::trim) {
+                    let template = resolve(name, RuleKind::Entity)?;
+                    if style.radar_events.len() >= 16 {
+                        return Err(err("RadarEvent accepts at most 16 templates"));
+                    }
+                    if !style.radar_events.contains(&template) {
+                        style.radar_events.push(template);
+                    }
+                }
+            }
             _ => {
                 let template = key
                     .strip_prefix("Name.")

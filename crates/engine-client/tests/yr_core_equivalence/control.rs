@@ -67,10 +67,13 @@ fn overload_follows_actual_links_instead_of_weapon_damage() {
     }
     tick(&mut sim, 70);
     assert_eq!(sim.owner_link_count(host), 4, "{:?}", sim.diagnostics());
-    assert_eq!(sim.health(host), Some((450, 500)));
+    // Native recovery ticks every 14 frames, independently of the 60-frame hits.
+    assert_eq!(sim.health(host), Some((450 + 1, 500)));
     tick(&mut sim, 60);
-    assert_eq!(sim.health(host), Some((400, 500)));
+    assert_eq!(sim.health(host), Some((400 + 5, 500)));
     tick(&mut sim, 500);
+    assert_eq!(sim.health(host), Some((41, 500)));
+    tick(&mut sim, 30);
     assert_eq!(sim.health(host), None);
     assert!(find(&sim, &s, "AMCV").is_empty());
 }
@@ -193,12 +196,97 @@ fn control_roster_requires_real_tech_and_one_prime_per_house() {
 }
 
 #[test]
+fn vat_copies_only_released_infantry_at_the_installed_house_site() {
+    let mut streams = Vec::new();
+    for input in inputs() {
+        let (mut sim, s) = match_with(input, 9, 25000, &[]);
+        sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
+        let base = unit(&sim, &s, "PCV");
+        request(&mut sim, &s, base, "DeployYard");
+        let yard = unit(&sim, &s, "YACNST");
+        request(&mut sim, &s, yard, "BuildNACLON");
+        assert!(sim.production_queue(yard).is_empty());
+        build(&mut sim, &s, yard, "YAPOWR", 15, 10);
+        build(&mut sim, &s, yard, "YAREFN", 17, 13);
+        let infantry = build(&mut sim, &s, yard, "YABRCK", 10, 15);
+        build(&mut sim, &s, yard, "YAWEAP", 14, 6);
+        build(&mut sim, &s, yard, "NAPSIS", 13, 15);
+        build(&mut sim, &s, yard, "YAPOWR", 7, 11);
+        build(&mut sim, &s, yard, "YATECH", 10, 6);
+        let vat = order(&mut sim, &s, yard, "BuildNACLON", "NACLON");
+        order(&mut sim, &s, infantry, "TrainINIT", "INIT");
+        assert_eq!(find(&sim, &s, "INIT").len(), 1, "pending blueprint");
+        place(&mut sim, &s, vat, 7, 6);
+        request(&mut sim, &s, yard, "BuildNACLON");
+        assert!(sim.production_queue(yard).is_empty());
+        let before = funds(&sim, &s);
+        request(&mut sim, &s, infantry, "TrainINIT");
+        let mut stream = Vec::new();
+        for _ in 0..300 {
+            sim.step(&[]).unwrap();
+            stream.push(sim.state_hash());
+        }
+        let units = find(&sim, &s, "INIT");
+        assert_eq!(units.len(), 3, "{:?}", sim.diagnostics());
+        assert_eq!(funds(&sim, &s), before - 200);
+        assert_eq!(
+            units
+                .iter()
+                .filter(|&&e| {
+                    let pos = sim.position(e).unwrap().cell_floor();
+                    pos.x.abs_diff(7) <= 2 && pos.y.abs_diff(6) <= 2
+                })
+                .count(),
+            1
+        );
+        streams.push(stream);
+
+        // Cover both candidate rings. The paid order must still complete at the
+        // barracks, and freeing the vat later must not replay a missed copy.
+        let copy = units
+            .into_iter()
+            .find(|&e| {
+                let pos = sim.position(e).unwrap().cell_floor();
+                pos.x.abs_diff(7) <= 2 && pos.y.abs_diff(6) <= 2
+            })
+            .unwrap();
+        sim.step(&[Command::Despawn { entity: copy }]).unwrap();
+        let mut block = Vec::new();
+        for x in 5..=9 {
+            for y in 4..=8 {
+                if !(7..=8).contains(&x) || !(6..=7).contains(&y) {
+                    block.push(spawn(&s, PLAYER, "GTNK", x, y));
+                }
+            }
+        }
+        sim.step(&block).unwrap();
+        let tanks = find(&sim, &s, "GTNK");
+        assert_eq!(tanks.len(), 21);
+        let before = funds(&sim, &s);
+        order(&mut sim, &s, infantry, "TrainINIT", "INIT");
+        assert_eq!(funds(&sim, &s), before - 200);
+        assert_eq!(find(&sim, &s, "INIT").len(), 3);
+        let clear = tanks
+            .into_iter()
+            .map(|entity| Command::Despawn { entity })
+            .collect::<Vec<_>>();
+        sim.step(&clear).unwrap();
+        tick(&mut sim, 60);
+        assert_eq!(find(&sim, &s, "INIT").len(), 3);
+        request(&mut sim, &s, vat, "SellBuilding");
+        order(&mut sim, &s, infantry, "TrainINIT", "INIT");
+        assert_eq!(find(&sim, &s, "INIT").len(), 4);
+    }
+    assert!(streams.windows(2).all(|w| w[0] == w[1]));
+}
+
+#[test]
 fn overload_samples_live_links_at_the_due_frame() {
     for (count, expected) in [
         (3, Some(500)),
-        (6, Some(400)),
-        (7, Some(350)),
-        (10, Some(350)),
+        (6, Some(400 + 4)),
+        (7, Some(350 + 4)),
+        (10, Some(350 + 4)),
         (11, None),
     ] {
         let (mut sim, s) = economy(9, 10000, &[]);
@@ -210,7 +298,7 @@ fn overload_samples_live_links_at_the_due_frame() {
         sim.step(&commands).unwrap();
         tick(&mut sim, 118);
         assert_eq!(sim.owner_link_count(host), count as usize);
-        let prior = if count < 4 { 500 } else { 450 };
+        let prior = if count < 4 { 500 } else { 450 + 4 };
         assert_eq!(sim.health(host), Some((prior, 500)), "{count}");
         tick(&mut sim, 1);
         assert_eq!(sim.health(host).map(|h| h.0), expected, "{count}");
@@ -242,11 +330,11 @@ fn dropping_links_before_the_overload_deadline_uses_the_remaining_band() {
     m.until(119);
     let victims = find(&m.sims[0], &s, "AMCV");
     assert_eq!(victims.len(), 7);
-    assert_eq!(m.sims[0].health(host), Some((450, 500)));
+    assert_eq!(m.sims[0].health(host), Some((450 + 4, 500)));
     m.step(&[Command::Despawn { entity: victims[0] }]);
     assert_eq!(m.sims[0].owner_link_count(host), 6);
     m.until(121);
-    assert_eq!(m.sims[0].health(host), Some((400, 500)));
+    assert_eq!(m.sims[0].health(host), Some((400 + 4, 500)));
     m.until(179);
     let lost: Vec<_> = victims[1..4]
         .iter()
@@ -255,7 +343,7 @@ fn dropping_links_before_the_overload_deadline_uses_the_remaining_band() {
     m.step(&lost);
     m.until(181);
     assert_eq!(m.sims[0].owner_link_count(host), 3);
-    assert_eq!(m.sims[0].health(host), Some((400, 500)));
+    assert_eq!(m.sims[0].health(host), Some((400 + 8, 500)));
     m.step(&[Command::Despawn { entity: host }]);
     for &id in &victims[4..] {
         assert_eq!(m.sims[0].owner(id), Some(HouseId(1)));

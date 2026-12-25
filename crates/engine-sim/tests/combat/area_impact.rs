@@ -100,7 +100,7 @@ fn area_uses_nearest_occupied_footprint_cell_for_distance() {
     let ini = "\
 [Entity:Caster]\nAbilities=Pulse\n\
 [Entity:Building]\nVitality.MaxHP=200\nFootprint=Rect(2,2)\n\
-[SearchArea:PulseArea]\nRadius=2\nLayer=Ground\nSurfaceId=0\nMaxTargets=8\nSampleFootprints=yes\n\
+[SearchArea:PulseArea]\nRadius=2\nLayer=Ground\nSurfaceId=0\nMaxTargets=8\nSample=Occupied\n\
 [ValueExpr:Falloff]\nExpr=Mul(100,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n\
 [Effect:Damage]\nOp=Eff_DealDamage(Target,Falloff)\n\
 [Ability:Pulse]\nTriggerMode=Active\nCastSteps=Pick\n\

@@ -33,6 +33,15 @@ pub(crate) struct FogOp {
 pub(crate) struct PreparedFog(Vec<FogOp>);
 
 type Expiry = Reverse<(u64, u32, i32, i32, u16)>;
+
+#[derive(Clone, Copy)]
+struct ShroudSource {
+    house: u16,
+    mask: u32,
+    radius: u16,
+    center: CellCoord,
+}
+
 #[derive(Default)]
 struct Edge {
     removed: Vec<(i16, i16)>,
@@ -45,6 +54,14 @@ pub(crate) struct FogState {
     explored: Vec<u32>,
     visible: Vec<u32>,
     counts: Vec<u16>,
+    // Persistent full-map sight and local enemy shroud sources. Counts keep
+    // overlapping sources balanced while the masks make cell queries O(1).
+    map_sight_sources: Vec<u16>,
+    map_sight_counts: Vec<u16>,
+    map_sight_mask: u32,
+    map_shroud_sources: Vec<Option<ShroudSource>>,
+    map_shroud_counts: Vec<u16>,
+    map_shroud_mask: Vec<u32>,
     offsets: Vec<Option<Vec<(i16, i16)>>>,
     edges: Vec<[Option<Edge>; 8]>,
     timers: BinaryHeap<Expiry>,
@@ -61,9 +78,13 @@ impl FogState {
         let mut explored = Vec::new();
         let mut visible = Vec::new();
         let mut counts = Vec::new();
+        let mut map_shroud_counts = Vec::new();
+        let mut map_shroud_mask = Vec::new();
         explored.try_reserve_exact(len).ok()?;
         visible.try_reserve_exact(len).ok()?;
         counts.try_reserve_exact(count_len).ok()?;
+        map_shroud_counts.try_reserve_exact(count_len).ok()?;
+        map_shroud_mask.try_reserve_exact(len).ok()?;
         let all = if houses == 32 {
             u32::MAX
         } else {
@@ -72,12 +93,20 @@ impl FogState {
         explored.resize(len, if mode == FogMode::FogOnly { all } else { 0 });
         visible.resize(len, 0);
         counts.resize(count_len, 0);
+        map_shroud_counts.resize(count_len, 0);
+        map_shroud_mask.resize(len, 0);
         Some(Self {
             bounds,
             houses,
             explored,
             visible,
             counts,
+            map_sight_sources: vec![0; crate::MAX_ENTITIES],
+            map_sight_counts: vec![0; houses],
+            map_sight_mask: 0,
+            map_shroud_sources: vec![None; crate::MAX_ENTITIES],
+            map_shroud_counts,
+            map_shroud_mask,
             offsets: vec![None; usize::from(MAX_RADIUS) + 1],
             edges: (0..=MAX_RADIUS)
                 .map(|_| std::array::from_fn(|_| None))
@@ -210,6 +239,161 @@ impl FogState {
         }
     }
 
+    fn set_sight_bit(&mut self, house: u32, delta: i8) {
+        let count = &mut self.map_sight_counts[house as usize];
+        if delta > 0 {
+            *count = count.checked_add(1).expect("bounded map sight sources");
+            self.map_sight_mask |= 1_u32 << house;
+        } else {
+            *count = count.checked_sub(1).expect("balanced map sight sources");
+            if *count == 0 {
+                self.map_sight_mask &= !(1_u32 << house);
+            }
+        }
+    }
+
+    fn set_shroud_area(&mut self, mask: u32, center: CellCoord, radius: u16, delta: i8) {
+        self.ensure_offsets(radius);
+        let count_len = self.map_shroud_counts.len();
+        let houses = self.houses;
+        for &(dx, dy) in self.offsets[usize::from(radius)].as_ref().unwrap() {
+            let (Some(x), Some(y)) = (
+                center.x.checked_add(i32::from(dx)),
+                center.y.checked_add(i32::from(dy)),
+            ) else {
+                continue;
+            };
+            let Some(index) = self.bounds.index(CellCoord { x, y }).map(|i| i.as_usize()) else {
+                continue;
+            };
+            for house in 0..houses as u32 {
+                let bit = 1_u32 << house;
+                if mask & bit == 0 {
+                    continue;
+                }
+                let slot = index * houses + house as usize;
+                debug_assert!(slot < count_len);
+                let count = &mut self.map_shroud_counts[slot];
+                if delta > 0 {
+                    *count = count.checked_add(1).expect("bounded map shroud sources");
+                    self.map_shroud_mask[index] |= bit;
+                } else {
+                    *count = count.checked_sub(1).expect("balanced map shroud sources");
+                    if *count == 0 {
+                        self.map_shroud_mask[index] &= !bit;
+                    }
+                }
+            }
+        }
+    }
+
+    fn house_mask_excluding_allies(&self, house: u32) -> u32 {
+        let full = if self.houses == 32 {
+            u32::MAX
+        } else {
+            (1_u32 << self.houses) - 1
+        };
+        full & !self.allied_masks[house as usize]
+    }
+
+    pub(crate) fn set_map_sight(
+        &mut self,
+        entity: crate::SlotHandle,
+        house: crate::HouseId,
+        present: bool,
+    ) {
+        let slot = entity.slot as usize;
+        let old = self.map_sight_sources[slot];
+        let wanted = if present { house.0 as u16 + 1 } else { 0 };
+        if old == wanted {
+            return;
+        }
+        if old != 0 {
+            self.set_sight_bit(u32::from(old - 1), -1);
+        }
+        if wanted != 0 {
+            self.set_sight_bit(house.0, 1);
+        }
+        self.map_sight_sources[slot] = wanted;
+    }
+
+    pub(crate) fn set_map_shroud(
+        &mut self,
+        entity: crate::SlotHandle,
+        house: crate::HouseId,
+        center: CellCoord,
+        radius: u16,
+        present: bool,
+    ) {
+        let slot = entity.slot as usize;
+        let wanted = present.then_some(ShroudSource {
+            house: house.0 as u16,
+            mask: self.house_mask_excluding_allies(house.0),
+            radius,
+            center,
+        });
+        let old = self.map_shroud_sources[slot];
+        match (old, wanted) {
+            (None, None) => return,
+            (Some(a), Some(b))
+                if a.house == b.house
+                    && a.mask == b.mask
+                    && a.radius == b.radius
+                    && a.center == b.center =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        if let Some(old) = old {
+            self.set_shroud_area(old.mask, old.center, old.radius, -1);
+        }
+        if let Some(new) = wanted {
+            self.set_shroud_area(new.mask, new.center, new.radius, 1);
+        }
+        self.map_shroud_sources[slot] = wanted;
+    }
+
+    pub(crate) fn transfer_map_sources(
+        &mut self,
+        entity: crate::SlotHandle,
+        old: crate::HouseId,
+        house: crate::HouseId,
+    ) {
+        if old == house {
+            return;
+        }
+        let slot = entity.slot as usize;
+        let sight = self.map_sight_sources[slot];
+        if sight != 0 {
+            self.set_sight_bit(u32::from(sight - 1), -1);
+            self.set_sight_bit(house.0, 1);
+            self.map_sight_sources[slot] = house.0 as u16 + 1;
+        }
+        if let Some(source) = self.map_shroud_sources[slot] {
+            self.set_shroud_area(source.mask, source.center, source.radius, -1);
+            let next = ShroudSource {
+                house: house.0 as u16,
+                mask: self.house_mask_excluding_allies(house.0),
+                ..source
+            };
+            self.set_shroud_area(next.mask, next.center, next.radius, 1);
+            self.map_shroud_sources[slot] = Some(next);
+        }
+    }
+
+    pub(crate) fn clear_map_sources(&mut self, entity: crate::SlotHandle) {
+        let slot = entity.slot as usize;
+        let house = self.map_sight_sources[slot];
+        if house != 0 {
+            self.set_sight_bit(u32::from(house - 1), -1);
+            self.map_sight_sources[slot] = 0;
+        }
+        if let Some(old) = self.map_shroud_sources[slot].take() {
+            self.set_shroud_area(old.mask, old.center, old.radius, -1);
+        }
+    }
+
     pub(crate) fn expire(&mut self, frame: u64) {
         while self
             .timers
@@ -234,6 +418,24 @@ impl FogState {
                 }
             });
         }
+        let updates: Vec<_> = self
+            .map_shroud_sources
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, source)| {
+                let old = (*source)?;
+                let next = ShroudSource {
+                    mask: self.house_mask_excluding_allies(u32::from(old.house)),
+                    ..old
+                };
+                (old.mask != next.mask).then_some((slot, old, next))
+            })
+            .collect();
+        for (slot, old, next) in updates {
+            self.set_shroud_area(old.mask, old.center, old.radius, -1);
+            self.set_shroud_area(next.mask, next.center, next.radius, 1);
+            self.map_shroud_sources[slot] = Some(next);
+        }
     }
 
     pub(crate) fn hash(&self, h: &mut Fnv) {
@@ -247,6 +449,32 @@ impl FogState {
         h.u64(self.counts.len() as u64);
         for &count in &self.counts {
             h.u16(count);
+        }
+        h.u32(self.map_sight_mask);
+        for &count in &self.map_sight_counts {
+            h.u16(count);
+        }
+        for &source in &self.map_sight_sources {
+            h.u16(source);
+        }
+        for &mask in &self.map_shroud_mask {
+            h.u32(mask);
+        }
+        for &count in &self.map_shroud_counts {
+            h.u16(count);
+        }
+        for source in &self.map_shroud_sources {
+            match source {
+                Some(source) => {
+                    h.u8(1);
+                    h.u16(source.house);
+                    h.u32(source.mask);
+                    h.u16(source.radius);
+                    h.u32(source.center.x as u32);
+                    h.u32(source.center.y as u32);
+                }
+                None => h.u8(0),
+            }
         }
         let timers = self.timers.clone().into_sorted_vec();
         h.u64(self.expiry_work as u64);
@@ -302,7 +530,9 @@ impl Sim {
         let Some(index) = fog.bounds.index(cell).map(|i| i.as_usize()) else {
             return FogCell::Unexplored;
         };
-        if fog.visible[index] & mask != 0 {
+        if fog.visible[index] & mask != 0
+            || (fog.map_sight_mask & mask & !fog.map_shroud_mask[index]) != 0
+        {
             FogCell::Visible
         } else if fog.explored[index] & mask != 0 {
             FogCell::Fog
@@ -333,6 +563,46 @@ impl Sim {
             if let Some(probe) = fog.probe {
                 probe(crate::FogOperation::Sight, false);
             }
+        }
+    }
+    pub(crate) fn commit_map_sight(&mut self, entity: crate::SlotHandle, present: bool) {
+        let Some(house) = self.owner_slot(entity) else {
+            return;
+        };
+        if let Some(fog) = &mut self.fog {
+            fog.set_map_sight(entity, house, present);
+        }
+    }
+    pub(crate) fn commit_map_shroud(
+        &mut self,
+        entity: crate::SlotHandle,
+        radius: u16,
+        present: bool,
+    ) {
+        let Some(house) = self.owner_slot(entity) else {
+            return;
+        };
+        let center = self
+            .spatial_pose_slot(entity)
+            .map(|pose| pose.position.cell_floor())
+            .unwrap_or(CellCoord { x: 0, y: 0 });
+        if let Some(fog) = &mut self.fog {
+            fog.set_map_shroud(entity, house, center, radius, present);
+        }
+    }
+    pub(crate) fn clear_map_sources(&mut self, entity: crate::SlotHandle) {
+        if let Some(fog) = &mut self.fog {
+            fog.clear_map_sources(entity);
+        }
+    }
+    pub(crate) fn transfer_map_sources(
+        &mut self,
+        entity: crate::SlotHandle,
+        old: crate::HouseId,
+        house: crate::HouseId,
+    ) {
+        if let Some(fog) = &mut self.fog {
+            fog.transfer_map_sources(entity, old, house);
         }
     }
     pub(crate) fn fog_move_sight(
@@ -416,7 +686,14 @@ impl Sim {
             .iter()
             .filter(|op| !op.reveal && op.house_mask != 0)
         {
-            fog.shroud(op.house_mask, op.center, op.radius);
+            if op.full_map {
+                // Preserve direct observation and only remove exploration memory.
+                for (bits, visible) in fog.explored.iter_mut().zip(&fog.visible) {
+                    *bits &= !op.house_mask | *visible;
+                }
+            } else {
+                fog.shroud(op.house_mask, op.center, op.radius);
+            }
         }
         for op in prepared.0.iter().filter(|op| op.reveal) {
             if op.full_map {

@@ -73,7 +73,7 @@ fn search_area_compiles_all_fields_and_child_reference() {
         layer: Some(AreaLayer::Air),
         surface_id: Some(65535),
         surface_source: AreaSurfaceSource::Fixed,
-        sample_footprints: false,
+        sample: engine_schema::AreaSample::Auto,
         index_tag: Some(TagId(0)),
         target_filter: Some(FilterId(0)),
         priority_profile: None,

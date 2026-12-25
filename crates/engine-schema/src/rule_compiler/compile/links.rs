@@ -4,6 +4,12 @@
 use super::*;
 
 pub(super) fn validate(tables: &TypedTables, ordered: &[&Section], errors: &mut Vec<Diagnostic>) {
+    if let Some((kind, index, reason)) = tables.invalid_effect_link()
+        && let Some(section) = ordered.iter().filter(|s| s.kind == kind).nth(index)
+    {
+        let loc = &section.location;
+        errors.push(error(&loc.source, &loc.section, loc.line, reason));
+    }
     if let Some(i) = tables.invalid_reserve() {
         let loc = &ordered
             .iter()

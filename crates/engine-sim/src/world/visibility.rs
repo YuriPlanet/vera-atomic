@@ -6,6 +6,17 @@
 use super::*;
 use engine_schema::{AreaShape, EntityDef};
 
+/// Observer-relative permissions separated by consumer. Identity and automatic
+/// targeting require current sight; tracking only requires concealment exposure
+/// once a projectile or order already exists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VisibilityAccess {
+    pub visible: bool,
+    pub identified: bool,
+    pub auto_attack: bool,
+    pub tracking: bool,
+}
+
 /// A bounded visibility observation could not be completed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VisibilityError {
@@ -87,6 +98,52 @@ impl Sim {
             .get(entity)
             .ok_or(VisibilityError::InvalidObserverOrEntity)?;
         self.visible_to_slot(observer, slot, budget)
+            .map_err(|()| VisibilityError::BudgetExceeded)
+    }
+
+    /// Resolve all observer-facing permissions from one consistent pre-state.
+    pub fn visibility_access(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        budget: &mut usize,
+    ) -> Result<VisibilityAccess, VisibilityError> {
+        if self.house_setup.get(observer.0 as usize).is_none() {
+            return Err(VisibilityError::InvalidObserverOrEntity);
+        }
+        let slot = self
+            .registry
+            .get(entity)
+            .ok_or(VisibilityError::InvalidObserverOrEntity)?;
+        let visible = self
+            .visible_to_slot(observer, slot, budget)
+            .map_err(|()| VisibilityError::BudgetExceeded)?;
+        let tracking = self
+            .tracking_permitted_slot(observer, slot, budget)
+            .map_err(|()| VisibilityError::BudgetExceeded)?;
+        Ok(VisibilityAccess {
+            visible,
+            identified: visible,
+            auto_attack: visible,
+            tracking,
+        })
+    }
+    /// Projectile lock permission after launch: dry terrain and fog do not
+    /// cancel tracking, but an undisclosed cloaked target still does.
+    pub fn tracking_permitted(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        budget: &mut usize,
+    ) -> Result<bool, VisibilityError> {
+        if self.house_setup.get(observer.0 as usize).is_none() {
+            return Err(VisibilityError::InvalidObserverOrEntity);
+        }
+        let slot = self
+            .registry
+            .get(entity)
+            .ok_or(VisibilityError::InvalidObserverOrEntity)?;
+        self.tracking_permitted_slot(observer, slot, budget)
             .map_err(|()| VisibilityError::BudgetExceeded)
     }
 

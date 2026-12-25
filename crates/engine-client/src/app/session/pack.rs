@@ -154,14 +154,27 @@ impl ScenarioSession {
                     io::Error::other(format!("unknown room switch counter {name}"))
                 })?;
             let def = &pack.compiled.rules.counters()[counter.0 as usize];
-            if def.scope != engine_schema::Scope::Global || def.min != 0 || def.max != 1 {
+            let (min, max, choice) = if key == "techlevel" {
+                (1, 10, config.tech_level.map(i64::from))
+            } else {
+                (
+                    0,
+                    1,
+                    config
+                        .switches
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, on)| i64::from(*on)),
+                )
+            };
+            if def.scope != engine_schema::Scope::Global || (def.min, def.max) != (min, max) {
                 return Err(io::Error::other(format!(
-                    "room switch {name} must be a Global 0..1 counter"
+                    "room setting {name} must be a Global {min}..{max} counter"
                 ))
                 .into());
             }
-            if let Some((_, on)) = config.switches.iter().find(|(k, _)| k == key) {
-                let delta = i64::from(*on) - def.initial;
+            if let Some(value) = choice {
+                let delta = value - def.initial;
                 if delta != 0 {
                     setup.push(Command::AddCounter {
                         target: ScopeTarget::Global,
@@ -507,16 +520,44 @@ mod tests {
 
     #[test]
     fn room_switches_apply_without_requiring_crates() {
-        for (setting, expected) in [("", 1), ("SuperWeapons=Yes", 1), ("SuperWeapons=No", 0)] {
+        for level in ["0", "11", "-1", "NaN"] {
+            let settings = format!(
+                "[Settings]\nSide=0\nAIPlayers=1\nTechLevel={level}\n[HouseHandicaps]\nMulti2=1\n"
+            );
+            assert!(cncnet::parse(&settings, "").is_err(), "{settings}");
+        }
+        for (setting, expected, level, repack, engineers) in [
+            ("", 1, 10, 1, 0),
+            (
+                "SuperWeapons=Yes\nTechLevel=1\nMCVRedeploy=No\nMultiEngineer=Yes",
+                1,
+                1,
+                0,
+                1,
+            ),
+            (
+                "SuperWeapons=No\nTechLevel=7\nMCVRedeploy=Yes\nMultiEngineer=No",
+                0,
+                7,
+                1,
+                0,
+            ),
+        ] {
             let mut imported = super::super::retail_scene::tests::fixture();
             imported.objects.structures[0].owner = "Special".into();
             let parts =
                 map::extract(b"[Basic]\nMaxPlayer=2\n[Waypoints]\n0=1001\n1=2007\n").unwrap();
             let config=cncnet::parse(&format!("[Settings]\n{setting}\nBases=No\nCrates=No\nSide=0\nAIPlayers=1\nUnitCount=1\n[HouseHandicaps]\nMulti2=1\n"),"").unwrap();
             let pack = Pack::read(&sample(), &parts.typed_layer, 2).unwrap();
-            let session =
+            let mut session =
                 ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
-            for (name, value) in [("WithBases", 0), ("StrategicEnabled", expected)] {
+            for (name, value) in [
+                ("WithBases", 0),
+                ("StrategicEnabled", expected),
+                ("RoomTechLevel", level),
+                ("RepackEnabled", repack),
+                ("RequireBreach", engineers),
+            ] {
                 let id = session.host.symbols().counter(name).unwrap();
                 assert_eq!(
                     session.host.sim().counter(ScopeTarget::Global, id),
@@ -542,6 +583,11 @@ mod tests {
                     .observe_house_condition(HouseId(0), id, &mut 100)
                     .unwrap(),
                 expected == 1
+            );
+            let replay = session.record_empty(8).unwrap();
+            assert_eq!(
+                session.host.verify(&replay).unwrap().last().copied(),
+                Some(session.host.sim().state_hash())
             );
         }
     }

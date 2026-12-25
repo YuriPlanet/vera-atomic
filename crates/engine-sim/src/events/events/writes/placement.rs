@@ -166,8 +166,12 @@ impl Sim {
             if births.len() >= available {
                 return Err((w.rule, DiagnosticKind::EntityCapacity));
             }
-            let near = if profile.order == CellPlacementOrder::NearSubject {
-                let SlotTarget::Entity(actor) = w.event.subject else {
+            let near = if profile.order.is_local() {
+                let anchor = match profile.order {
+                    CellPlacementOrder::NearTarget => ActorSelector::Target,
+                    _ => ActorSelector::Self_,
+                };
+                let Some(SlotTarget::Entity(actor)) = self.actor_target(w.event, anchor) else {
                     return Err((w.rule, DiagnosticKind::InvalidAbilityTarget));
                 };
                 Some(

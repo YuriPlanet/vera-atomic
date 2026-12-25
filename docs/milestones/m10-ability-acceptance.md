@@ -8,7 +8,7 @@
 
 ## 按批次看进度
 
-32 步中，A1 至 D4 均有实现或测试，仍有联合场景待验。E 批三项空援已有局部自动化证据，F 批已接入房间开关和铁幕基础功能，E 至 H 尚未整批签收。目标为三项空援、六项战略技能、四类普通心控，当前没有一项具备完整的正常科技取得、成功、失败、再次使用与表现验收记录。其余五座战略设施和四种普通心控对象在[实战预览配置](../../crates/engine-client/scenarios/skirmish-pack/rules/previews.ini)中仍是禁用项。旧场景验证不能代替这些记录。
+32 步中，A1 至 D4 均有实现或测试，仍有联合场景待验。E 批三项空援已有局部自动化证据，F 批已接入房间开关和铁幕基础功能，E 至 H 尚未整批签收。目标为三项空援、六项战略技能、四类普通心控，当前没有一项具备完整的正常科技取得、成功、失败、再次使用与表现验收记录。本段是早期验收记录。后续生产准入见[实战名录](../reference/skirmish-pack-roster.md)。旧场景验证不能代替这些记录。
 
 | 批次 | 已有证据 | 未验范围 |
 | --- | --- | --- |
@@ -173,7 +173,7 @@
 
 ### E2–E4　整队入场、侦察和投放
 
-- [实战包](../../crates/engine-client/tests/yr_core_equivalence/support.rs)核对授权、更换拥有方、低电、待放蓝图和三种阵营编组。`rules/support.ini` 复用 `YRFacilityGrant`，战术画布在 `ui/support.ini` 绑定玩家技能。`CAAIRP` 走零售建筑映射，原版素材 `ctairp` 主体、活动层和旗帜分别为 8、20、32 帧。
+- [实战包](../../crates/engine-client/tests/yr_core_equivalence/support.rs)核对授权、更换拥有方、低电、待放蓝图和三种阵营编组。`rules/support.ini` 复用 `YRFacilityGrant`，五个空援技能挂在对应设施实体上，库存与 3600 帧冷却仍为 House 共享；对应 cameo 已迁入侧栏 Defense 页（`sidebar/support.ini`），`ui/support.ini` 的浮动控件保留但不再挂载。`CAAIRP` 走零售建筑映射，原版素材 `ctairp` 主体、活动层和旗帜分别为 8、20、32 帧。
 - [独立 INI 回归](../../crates/engine-sim/tests/e2_sortie.rs)覆盖一机八人余 8 位拒绝、余 9 位同帧竞争、已知深水与未知地形、非法编组、飞机移动揭雾、正常离场、连续三趟受阻第四趟成功和五趟受阻离场。核对 `ra2-decomp` 的 `src/aircraft.cpp:647–741,787–825`，`rulesmd.ini` 的 SPYP 与 PDPLANE，`artmd.ini` 的 PARACH。仅已离舱的乘员进入下降阶段。
 - 表现核对 `vera-mod-base` 的 `src/app/input/commands.rs`、`src/app/presentation/sidebar_build.rs` 及 `src/app/presentation/instances/shp.rs`、`overlays.rs`。零售视觉加载通过，SPYP 的 HVA 为 2 帧 4 部件，PDPLANE 为 1 帧 1 部件。已修正侦察机动画帧和影子部件。实际画面、选点交互和击落表现仍待核验。
 
@@ -204,31 +204,35 @@
 
 | 对象 | 准入、提交、结算与限制 | 测试定位或待验 |
 | --- | --- | --- |
-| 侦察机 | 已放置授权，失电与失去设施分开；地面目标投放 | `air_support_only_charges_from_placed_facilities_even_without_power` |
+| 侦察机 | 已放置授权，失电与失去设施分开；地面目标投放；多雷达仍共享一份库存与冷却 | `air_support_only_charges_from_placed_facilities_even_without_power`、`twin_radars_share_one_spy_plane_charge_and_cooldown` |
 | 美国伞降 | 部署、编队、空中损失、已释放人员与未释放乘员分开 | [整队实测](../../crates/engine-sim/tests/e2_sortie.rs)，地图联动待验 |
-| 科技机场 | 占领授予，按现主阵容派出，失去最后来源重置 | `tech_flight_uses_the_captor_roster`、`tech_airport_changes_hands_and_only_last_loss_resets_charge` |
-| NAIRON | 关房与限额拒绝，实放后充能 4500，断电保留，九格效果 750 | `grid_follows_factory_prerequisites_room_switch_and_one_order_limit`、`installed_source_pauses_and_restores_exact_remaining_grid_charge` |
-| GACSPH | 充能 6300，二次确认保留相对偏移，受阻者留在原处 | `chrono_preserves_offsets_and_only_moves_available_members_at_confirmation`，`super.cpp:572–679` |
-| YAGNTC | 充能 4500，按实际致死弹头转换，原格等待 60 帧 | `mutation_is_tied_to_a_lethal_hit_then_delayed_at_the_original_cell`，`super.cpp:890–923`、`infantry.cpp:389–413`、`anim.cpp:875–907`，GENDEATH 共 60 帧 |
+| 科技机场 | 占领授予，按现主阵容派出，失去最后来源重置；多机场共享库存 | `tech_flight_uses_the_captor_roster`、`tech_airport_changes_hands_and_only_last_loss_resets_charge` |
+| NAIRON | 关房与限额拒绝，实放后该建筑自身充能 4500，断电/低电/关闭战略暂停并从余量恢复，九格效果 750 | `grid_follows_factory_prerequisites_room_switch_and_one_order_limit`、`installed_source_keeps_its_own_grid_charge_and_pauses_while_offline` |
+| GACSPH | 逐建筑充能 6300，关闭供电时拒绝新施法，二次确认保留相对偏移，受阻者留在原处 | `chrono_preserves_offsets_and_only_moves_available_members_at_confirmation`，`super.cpp:572–679` |
+| YAGNTC | 逐建筑充能 4500，按实际致死弹头转换，原格等待 60 帧 | `mutation_is_tied_to_a_lethal_hit_then_delayed_at_the_original_cell`，`super.cpp:890–923`、`infantry.cpp:389–413`、`anim.cpp:875–907`，GENDEATH 共 60 帧 |
 | YURI | 兵营与探测器，单一来源，归还和免疫，受控基地车不得部署 | `single_controller_returns_a_live_vehicle_and_rejects_immune_units` |
 | YURIPR | 兵营与实验室，限额一，可接管明确许可建筑。接管已结清车厂后旧主支付 700，放行一辆，归还工厂保留已放行产物归属 | `prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone` |
 | YAPSYT | 建造厂与探测器，三目标上限，断电释放，复电重获 | `tower_caps_at_three_and_power_loss_releases_all` |
 | MIND | 重工与实验室，四个目标时实测生命 500→450→400，相邻损伤相隔 60 帧，致死释放 | `overload_follows_actual_links_instead_of_weapon_damage` |
-| YAPPET | 无实验室拒绝，付款 5000，充能 9000。释放后第 12 帧七格伤害，第 13 帧永久接收合格存活者，第 60 帧释放全局名额 | `dominator_claims_survivors_after_damage_but_not_the_outer_ring`，`ion.cpp:666–788` |
-| GAWEAT | 相同成本与充能。预告 250，活动至第 431 帧关闭干扰，云层独立清理，第 490 帧可再竞争 | `weather_has_separate_warning_activity_and_cloud_drain`，`ion.cpp:327–396,441–479,494–587` |
-| NAMISL | 相同成本与充能。由真实发射井执行，已发射后拆除不撤回，落地一次，核闪持续 20 帧 | `silo_launch_survives_loss_of_its_source_and_hits_once`，`super.cpp:925–968`、`building.cpp:5118–5164`、`bullet.cpp:1345–1363` |
+| YAPPET | 无实验室拒绝，付款 5000，逐建筑充能 9000。释放后第 12 帧七格伤害，第 13 帧永久接收合格存活者，第 60 帧释放全局名额 | `dominator_claims_survivors_after_damage_but_not_the_outer_ring`，`ion.cpp:666–788` |
+| GAWEAT | 相同成本与逐建筑充能。预告 250，活动至第 431 帧关闭干扰，云层独立清理，第 490 帧可再竞争 | `weather_has_separate_warning_activity_and_cloud_drain`，`ion.cpp:327–396,441–479,494–587` |
+| NAMISL | 相同成本与逐建筑充能 9000。由真实发射井执行，已发射后拆除不撤回，落地先播 `NUKEBALL` 20 帧再结算一次，核闪持续 45 帧（30 帧淡入 + 15 帧淡出），并无条件清除半径 10 内各方墙段；两座井各自充能、各自出弹，一座发射不重置另一座 | `silo_launch_survives_loss_of_its_source_and_hits_once`、`nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls`、`twin_superweapon_buildings_charge_fire_and_pause_independently`，`super.cpp:925–968`、`building.cpp:5118–5164`、`bullet.cpp:598–614,1345–1363`、`combat.cpp:189–208`、`ion.cpp:494–510,600–618` |
+
+六座超武建筑（`NAIRON`/`GACSPH`/`YAGNTC`/`YAPPET`/`GAWEAT`/`NAMISL`）现由 `yr-core/grid.ini` 的 `YRUnitGrant` 预设持有实体级 `*Charge` 计数器（`Scope=Entity`）、实体 `*Ready` 计时器与 `*Ready` 标签：安装/接管时置 1 并计时，到期置 2 并挂就绪标签；施法为挂在建筑上的实体技能，扣自身计数器、重置自身计时器并摘除就绪标签。手动关电立即暂停，低电或关闭战略准入由 15 帧周期检查暂停/恢复（最坏 15 帧粒度），另一座建筑不受影响。这是对零售 `SuperClass`（House 级一份充能、发射时查找 `IsNukeSilo` 建筑）的有意差异，不再提供房主级 `*Clock` 倒计时绑定。全局 cameo 在侧栏 Defense 页（`rules/` 的 `[UiButton:Call*]` 与 `sidebar/support.ini`）：房主任一在线设施存在即显示，未就绪/低电/全局忙时经 `EnabledCondition` 置灰，点击由侧栏 House 面板自动选择已准入的设施施法；多座就绪时取较早的实体。空援五技能同样挂在设施实体上，但 `*Stock` 与 `SupportReady*` 仍为 House 级共享，不随设施数量复制。
 
 ### 细节与未验项
 
 - 核对 `capturemanager.cpp:106–305`、`techno.cpp:7567–7581`、`factory.cpp:213–245` 及 `rulesmd.ini:848–853,5197,5246,8639,13685,24040–24108,27125–27133,27169–27183`。震波范围为 3 和 5，边缘 85%，普通版对载具为零，强化版对三类载具护甲为 50%。`YURIPR` 排除震波。控制数 0–3、4–6、7–10、11 以上对应 0、50、100、500，自检间隔为 30 或 60。两厂迁移、堵门后反复接管与极端 51 目标见[收尾专项](#gh-boundaries)。
-- 以 (28,22) 为中心的固定输入中，前六朵云分别在 +255 (25,25)、+260 (28,22)、+260 (32,27)、+265 (30,18)、+270 (28,22)、+270 (28,25) 出现。每朵云延迟 30 帧打击，首个中心打击在 +290。散布用格偏移 ±5、同层曼哈顿距离 3、最多三次候选。中心不受散布间距限制。未宣称随机流与原程序逐位一致。
-- 全局同类技能使用选择阶段复验。先前单靠启动条件会允许两份待选会话同时扣费。两份独立锁允许异类并存。天色参考 `ion.cpp:1200–1216` 和 `scenario.cpp` 的缺省光照，按核闪、风暴、心灵控制器、地图依次回退。使用瞬时切换，未还原渐变曲线。
+- 以 (28,22) 为中心的固定输入中，施法者改为实体后前六朵云分别在 +255 (26,27)、+260 (24,17)、+260 (28,22)、+265 (32,24)、+270 (28,22)、+270 (29,27) 出现。每朵云延迟 30 帧打击，首个中心打击在 +290。散布用格偏移 ±5、同层曼哈顿距离 3、最多三次候选。中心不受散布间距限制。未宣称随机流与原程序逐位一致。
+- 全局同类技能使用选择阶段复验。先前单靠启动条件会允许两份待选会话同时扣费。两份独立锁允许异类并存。天色参考 `ion.cpp:1200–1216` 和 `scenario.cpp` 的缺省光照，按核闪、风暴、心灵控制器、地图依次回退。静态天色仍瞬时切换；核闪改用 `When.Ramp=30,15` 按 `NukeFlashPhase` 逐帧在基础光照与目标色之间插值（`scene_override_over`），测试见 `global_lighting_ramp_blends_over_base_and_restores`。
 - 已在统一战区实查 `ygpsyt.shp`、`yuri.shp`、`yurix.shp`、`nukeball.shp`、`nuketo.shp`。发射井主体采用有像素的 `ngmisl_e`。临时与永久环、20 帧关联线及选中端、容量格、公开计时和语音分别走既有表现接口。环和连线需要真实可见端点。`YuriXSequence` 末段保留有效两帧，动画一致性须连续帧核验。
 
 ### 联合回归中的修正
 
 - `skirmish::control::both_pulses_exclude_friendlies_and_only_the_strong_one_damages_armor` 首次复现普通震波在载具上造成 250 伤害。缺省倍率会继承，现按 `PsiPulse` 和 `SuperPsiPulse` 明列全部护甲，实际子格距离参与衰减。相同输入下普通为 0，强化为 116，再次立即调用无额外损失。`overload_samples_live_links_at_the_due_frame` 在第 119 帧确认有效关系数，第 120 帧检查 3、6、7、10、11 个目标的存活及释放。另有四目标持续过载直至损失的回归。
-- 初版投射按连续弧线实现。复核 `bullet.cpp:475–500,1345–1363`、`building.cpp:5120–5163`、`weapon.cpp:176` 与 `artmd.ini:14813–14818,16174–16177` 后，改用两个垂直向量阶段。由初速 10 和每帧加速 1 计算，189 帧累计 19845 leptons，第 190 帧越过 20000。上升到期保留选定表面，向目标格上空 78.125 格投出下落段。原发射偏移高度上界 64 不足，现仅高度允许 ±128，前向、横向、转轴保持 ±64。无新积分器。零售 `NKMSLUP`、`NKMSLDN` 分别为 68×288 的 2 帧与 68×318 的 1 帧。`NUKETO` 仅用于起飞动画。独立夹具另验无建筑授权。
+- 初版投射按连续弧线实现。复核 `bullet.cpp:475–500,1345–1363`、`building.cpp:5120–5163`、`weapon.cpp:176` 与 `artmd.ini:14813–14818,16174–16177` 后，改用两个垂直向量阶段。由初速 10 和每帧加速 1 计算，189 帧累计 19845 leptons，第 190 帧越过 20000。上升到期保留选定表面，向目标格上空 78.125 格投出下落段；下落初速 1 leptons/tick、每帧加 1，上限 10 leptons/tick（对应 NukePayload 的 `Speed=10`），2004 帧落地，`Lifetime=2100` 兜底。原发射偏移高度上界 64 不足，现仅高度允许 ±128，前向、横向、转轴保持 ±64。无新积分器。出弹点按 `PrimaryFirePixelOffset=(0,44)` 的像素换算为 `(+375,+375)` leptons，由 `NAMISL` 的 `Muzzle.FireFLH=375,-375,0` 给出。零售 `NKMSLUP`、`NKMSLDN` 分别为 68×288 的 2 帧与 68×318 的 1 帧。`NUKETO` 仅用于起飞动画。独立夹具另验无建筑授权。
+- NUKE 弹头的附加字段按 `combat.cpp:189–208`、`terrain.cpp:94`、`warhead.cpp:85,172–174` 复核：只有 `WallAbsoluteDestroyer=yes` 产生可观察差距——半径 10 内墙 overlay 走 `Reduce_Wall(-1)` 无条件拆除，而原子弹墙是 300 HP / `Concrete` 实体，只吃 `Verses` 的 8%（爆心至多 48）。现由 `rules/soviet/fields.ini` 的 `YWallAllied/YWallSoviet/YWallYuri`（`GAWALL`/`NAWALL`/`GAFWLL` + `Combatant` 标签）与 `YWallBreak`（`Eff_DealDamage(Target,MaxHP(Target),Warhead=Super)`，经全局 `[Event:AbsoluteDamage]` 置满伤）挂在核弹与核电站殉爆上。`Wood=yes` 对墙被绝对破坏短路，对树由 `Verses Wood(60%)` 等价；`Tiberium=yes` 依赖的 `IsChainReaction` 默认 false 且零售矿 overlay 未开启，实际无行为；`Sparky=no` 仅影响建筑受击电火花。`ReactorBlast` 清墙见 `skirmish_pack_reactor_blast_clears_walls_in_its_blast_radius`。新增段名排在各自类别末尾，已有表项序号不变。
+- 核闪触发按 `bullet.cpp:598–614`、`ion.cpp:600`、`techno.cpp:8636–8667` 复核：原版在 `BulletClass::AI` 的爆炸分支对 `Warhead=="NUKE"` 的子弹判一次，同时做 `NukeFlash` 光照、`RADAREVENT_SUPERWEAPON_ACTIVATED` 与 `NUKEBALL`；`FireDeathWeapon` 直调 `Detonate` 所以殉爆不闪。原子弹侧保持单一 `[Entity:NukeBurst]` 结算入口：`NuclearImpact` 先 `Eff_EmitAt(Self,NukeBall)` 生成 20 帧 `NUKEBALL` 标记，`NukeBallEnd` 再 `Eff_EmitAt(Self,NukeBurst)`；`NukeBurstStart` 的 `OnSpawn` 统一执行伤害搜索、清墙、`AddField` 辐射与 `Eff_EmitAt(Self,NuclearFlash)`；`ReactorBlast` 不经过 `NukeBurst`，且由 `skirmish_pack_reactor_blast_clears_walls_in_its_blast_radius` 断言无 `NuclearFlash` 且 `FlashCount==0`。核弹用例断言落地后先出现 `NukeBall`、伤害延后，`NukeFlashPhase` 从 1 计到 45 后归零，`FlashCount` 同期归零。核闪以外新增：发射时 `NukeTargetSiren` 经 `[Cue:Emitted:NukeTargetSiren]` 播 `NukeSiren`（`snuksire`，Global），命中时 `Emitted:NukeBall` 触发 `TacticalFeedback.RadarEvent` 脉冲，就绪/发射分别经 `TagEntered:NAMISLReady`/`TagEntered:NukeLaunchedNotice` 播三方 EVA 语音（`ceva/csof/cyur` 003/002）。敌方建井的 `EVA_NuclearSiloDetected`、对象调色板闪白和条件可见的 `PSIWARN` 仍未接。新增 NUKE 投送只需 `Eff_EmitAt(..., NukeBurst)` 一次；`NukeBurst` 作为实体插入按名分配的表，实体表序号随名称顺序变化。
 - 增加上升段模板时，旧散布算法把模板序号当作随机输入，第一个候选由 (33,25) 变为 (33,26)。改成实际格坐标、表面及事件熵后暴露了两个独立周期桶的顺序问题，第 260 帧出现两朵中心云。最终按到期事件交替调度，每次双发先写中心再散布。`weather_has_separate_warning_activity_and_cloud_drain` 比较上述六次生成，逐个五帧采样检查有效中心云数与散布间距。开局固定摘要与这些新增场景的坐标断言分别维护。
 
 ### 五维自审
@@ -237,9 +241,9 @@
 | --- | --- |
 | 可维护性与确定性 | 归属变动沿用同一提交路径，候选和接管使用预算。客户端关联线只在存在关联且配置启用时遍历可见包。光照优先级切换重建采样，持续帧不重复全图重算。大规模同时解除及天色切换耗时尚未量测。 |
 | 项目初心 | 不读取零售规则。关系、数量、治疗或伤害响应、时钟、候选生成、授权都由原生字段组合，角色名只在预设、测试和文档中出现。 |
-| 原版行为 | 核对射程与护甲、过载间隔、中心云优先、垂直分段、光照恢复。使用定点步进及规则帧，未按渲染回调推进伤害。原始 `rulesmd.ini` 无启用 `LightningRod` 的对象。`techtype.cpp:313,734,1418` 有默认值、读取和校验和，`ion.cpp:423–484,539–576` 的候选与打击链未见重定向，本批不凭字段名推断玩法。闪光曲线与动画音效完整时序仍待核。 |
+| 原版行为 | 核对射程与护甲、过载间隔、中心云优先、垂直分段、光照恢复、核弹落地动画延迟与核闪 30+15 渐变。使用定点步进及规则帧，未按渲染回调推进伤害。原始 `rulesmd.ini` 无启用 `LightningRod` 的对象。`techtype.cpp:313,734,1418` 有默认值、读取和校验和，`ion.cpp:423–484,539–576` 的候选与打击链未见重定向，本批不凭字段名推断玩法。对象调色板闪白、敌方建井 EVA 与 `PSIWARN` 仍待核。 |
 | 历史包袱 | 删除已开放对象的只读占位入口，演示乘员不再占用正式尤里 X 的符号。无旧格式读取分支。 |
-| UX 与封装 | 共享 `YRLease`、`YRGridGrant`、`YRPowerService`、断电与维修图层。玩家技能与发射井技能分开选源，当前常规核弹需选中实际发射井。观察端和三方 HUD 仍须真人复核。 |
+| UX 与封装 | 共享 `YRLease`、`YRGridGrant`、`YRUnitGrant`、`YRFacilityGrant`、`YRPowerService`、断电与维修图层。11 个支援/超武 cameo 统一走侧栏 Defense 页全局按钮，超武点击自动选已就绪设施，无需先选中建筑；`ui/support.ini` 浮钮定义保留但不挂载。观察端和三方 HUD 仍须真人复核。 |
 
 ### G/H 联合验收
 
@@ -275,7 +279,7 @@
 | --- | --- |
 | `retail_strategic_control_links` | 临时控制相对帧 0–30。0–19 显示连线，20–23 只留环，24–26 选来源、27–29 选目标恢复连线，同帧切到无视野的原主再切回，30 移除来源。另对同一目标施放控制器，0–12 未接收，13–28 连续两圈永久环。对每帧比较带和不带 HUD 的画面，排除连线后分别核对八帧互异和周期复现。 |
 | `retail_strategic_overload_slots` | 四个实战目标逐个建立关系。连续 66 帧检查选中、悬停和无选择时的标记帧与位置。三格依次填满，第四个目标额外显示过载标记。核对扣 50，继续运行至控制车死亡，确认四车归还并清除标记。 |
-| `retail_strategic_lighting` | 核弹确认后 +600 启动风暴、+983 启动控制器。逐帧核对 +1 至 +1050 的光照优先级，画面取 +848–851 和 +980–1050 两段。+850 风暴，+1002 核闪，+1022 回风暴，+1031 回心灵控制器，+1043 恢复地图光照。在同一帧移除顶层作对照，取右侧受光建筑区域的 RGB 均值。另在 +1031 比较有无顶层的像素差，确认云团实际遮挡屋顶。 |
+| `retail_strategic_lighting` | 旧版核闪 20 帧硬切光照时的逐帧记录（+2194 核闪、+2214 回风暴、+2223 回心灵控制器、+2235 恢复地图光照）；改为 30+15 帧渐变后需按新时序重录。画面取 +2040–2043 和 +2172–2242 两段，在同一帧移除顶层作对照，取右侧受光建筑区域的 RGB 均值。另在 +2223 比较有无顶层的像素差，确认云团实际遮挡屋顶。 |
 | `retail_strategic_bolt` | 独立风暴相对帧 +278–304。取首个中心落雷区域检查 +290–292 三帧蓝白像素和相邻各两帧的清理。`GH-bolt-before` 三帧均为 0，`GH-bolt-after` 分别为 2386、2344、1777。边界外样本为 0。 |
 
 核对 `ra2-decomp` 的 `src/ion.cpp:426–462,674,742`、`src/animtype.cpp:118–122,314`、`src/anim.cpp:502–533`、`src/init.cpp:5855–5860` 与 `artmd.ini:14858–14882,15760–15765`。词典 `3.art词典2024.ini` 的 `AltPalette` 条目与默认色盘选择一致。`vera-mod-base` 的 `src/app/presentation/lighting.rs:222–265,1074–1089` 区分动画亮度和场景色，`ui_overlays.rs`、`mind_control_pip_tests.rs` 记录容量与解除。只有云团使用单位色盘，闪电、控制器头像和地面环使用 `anim.pal`。四者通过 `IntensityOnly=yes` 保留亮度，避免再次乘环境色。无新增仿真分支。测试地图的云团最终解析为 `uniturb.pal`，早期按温带猜测的断言已纠正。

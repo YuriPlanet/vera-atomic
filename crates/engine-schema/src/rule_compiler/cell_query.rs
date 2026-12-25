@@ -166,10 +166,10 @@ pub(super) fn compile(r: &mut Reader<'_>) -> CellQueryDef {
         order: r.required("Order").unwrap_or(CellPlacementOrder::RowMajor),
         seed: r.required("Seed").unwrap_or(0),
     };
-    if query.order == CellPlacementOrder::NearSubject
+    if query.order.is_local()
         && let Some(field) = r.section.fields.get("Order")
     {
-        r.report(field, "NearSubject belongs to CellPlacement");
+        r.report(field, "NearSubject and NearTarget belong to CellPlacement");
     }
     if !query.valid_site()
         && let Some(field) = r.section.fields.get("Site.Template")

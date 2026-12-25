@@ -495,9 +495,10 @@ impl Sim {
             }
         };
         match condition {
-            Condition::Always | Condition::Chance { .. } | Condition::OwnerHasEntityWithTag(_) => {
-                true
-            }
+            Condition::Always
+            | Condition::Chance { .. }
+            | Condition::FramePhase { .. }
+            | Condition::OwnerHasEntityWithTag(_) => true,
             Condition::HasTag { actor: a, .. } => actor(a),
             Condition::LinkedSurface(a, _)
             | Condition::ContentTag(a, ..)
@@ -507,6 +508,7 @@ impl Sim {
             | Condition::OnLand(a, _)
             | Condition::OnLayer(a, _)
             | Condition::NavigationIdle(a)
+            | Condition::WeaponEngaged(a)
             | Condition::EntityAlive(a) => entity(a),
             Condition::HasStatus(a, status) => {
                 entity(a) && rules.statuses.get(status.0 as usize).is_some()

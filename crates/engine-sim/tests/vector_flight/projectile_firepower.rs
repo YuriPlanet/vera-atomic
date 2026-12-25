@@ -8,7 +8,7 @@ use engine_sim::{Command, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
 
 const INI: &str = "[Tag:Target]\n[Warhead:Blast]\n\
-[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSampleFootprints=yes\n\
+[SearchArea:BlastArea]\nRadius=2\nShape=Cylinder\nLayer=Ground\nSurfaceId=0\nMaxTargets=256\nSample=Occupied\n\
 [ValueExpr:BlastDamage]\nExpr=Mul(20,Sub(1,Mul(0.5,Div(Distance(AreaCenter,Target),2))))\n\
 [Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,BlastDamage,Warhead=Blast)\n\
 [Locomotor:Shell]\nMode=Ballistic\nArc.Height=1\nArc.Frames=4\n\

@@ -12,6 +12,7 @@ use engine_render_proto::fog::FogCell;
 mod beams;
 mod fields;
 mod impacts;
+mod lab_airstrike;
 mod motion;
 mod mounts;
 mod selection;
@@ -196,7 +197,10 @@ impl World {
         } = self;
         let mut sprites = visuals.sprites.clone();
         lighting.set_scene(visuals.config().and_then(|cfg| {
-            cfg.scene_override(host.sim())
+            let base = cfg
+                .explicit_lighting()
+                .unwrap_or_else(|| lighting.base_lighting());
+            cfg.scene_override_over(host.sim(), base)
                 .or_else(|| cfg.explicit_lighting())
         }));
         lighting.update(frame, visuals.config());

@@ -30,9 +30,11 @@
 | `Entity.Blueprint` | bool，默认否 | 待放生命周期 | 待放不提供视野和有效邻接 |
 | `Entity.Placement.ProviderTag` | TagId，与距离成对 | 提供者筛选 | 敌方同标签不能提供落位 |
 | `Entity.Placement.Range` | u16 格，与标签成对 | 邻接预检 | 距离外拒绝，不改变地表要求 |
-| `Entity.ProductionLimit` | u16，可缺 | 产物配额 | 在场和在造合计，变形换模板只计一次 |
+| `Entity.ProductionLimit` | i16，可缺 | 产物配额 | 在造加正数模式的当前持有或负数模式的累计生产 |
 | `Entity.ProductionRequiresPlacement` | bool，默认否 | 产物交接 | 区分直接部署与生产后待放 |
 | `Entity.Attachment.Offset` | 三轴定点，可缺 | 挂点位姿 | 改变附着偏移不改变枪口 |
+| `Entity.Attachment.Foreign` | 布尔，默认 no | 外吊位异主挂接资格 | 带外吊位宿主关闭时拒绝异主，开启仍需 Offset；无外吊位宿主沿用原异主资格 |
+| `Entity.Attachment.Exclusive` | 布尔，默认 no | 宿主占用上限 | 开启后第二个挂点子体被拒 |
 | `Entity.ExitSurfaces` | SurfaceMask，可缺 | 退出候选 | 运载体能站立不保证乘员可落位 |
 | `Entity.Vitality.MaxHP` | i64，可缺 | 生命与伤害 | 无生命组件不能按常规血量受击 |
 | `Entity.Vitality.Armor` | ArmorId，可缺 | 弹头倍率 | 相同上限切换护甲检查实际伤害 |
@@ -110,6 +112,7 @@
 | `Ability.SearchArea` | SearchAreaId，可缺 | 空间候选 | 扩大索敌范围不改费用时点 |
 | `Ability.SelectCondition` | ConditionOp 列表，空 | 候选选择 | 只从可攻击对象中选缺血者 |
 | `Ability.TargetFilter` | FilterId，可缺 | 整次目标准入 | 与单步输入约束取交集 |
+| `Ability.AbandonWhen` | 条件表达式，缺省无 | 队列订单存活期撤单条件 | 条件为真即撤未放行订单并按已付额退款一次，需配 QueueManager，不得配非队列技能 |
 | `Ability.Burst` | u16 发，1 | 连发总量 | 一次付款仍可发多次 |
 | `Ability.BurstDelay` | u32 帧，0 | 下一发最早时刻 | 中断不抹去短间隔，单发拒绝正值 |
 | `Ability.Cooldown` | i64 帧，缺省无 | 截止帧 | 末发冷却与连发间隔可不同 |
@@ -117,6 +120,7 @@
 | `Ability.ChargeTime` | i64 帧，可缺 | 工时与蓄能 | 相同冷却的预热可不同 |
 | `Ability.ChargeModifier` | ModifierKind，RechargeSpeed | 速率修正 | 显式 BuildSpeed 才应用建造倍率，入队不换倍率 |
 | `Ability.Cost` | AbilityCost 列表，缺省免费 | 账本与扣费 | 同币合并，弹药和资金不能互相抵扣 |
+| `Ability.CostScale` | 可选的具名 ValueExpr，仅限正工时的分期队列 | 首次正速推进时锁定全部费用行倍率 | 同一队列两单开工之间取得折扣，只有第二单享受 |
 | `Ability.CostMode` | CostMode，随 Cost 必填 | 预付、按工时或提交支付 | 费用相同但撤销前可退额不同 |
 | `Ability.CostScope` | CostScope，Shot | 支付覆盖范围 | Operation 下首发与续发不重复支付 |
 | `Ability.QueueManager` | QueueManagerId，可缺 | 工位分配 | 仅效果研发也能排队 |
@@ -189,6 +193,10 @@
 | `Locomotor.GroundReachDelay` | u16 帧，0 | 地面近炸等待 | 不延迟空中命中 |
 | `Locomotor.ExpireOnTargetLoss` | bool，否 | 失锁终止 | 复用旧槽不续锁 |
 | `Locomotor.Lifetime` | u32 帧，弹道 3600、飞行无限 | 寿命 | 无命中时仍可按时终止 |
+| `Locomotor.Bounce.Count` | u8，0..16，默认 0 | 弹道反弹次数 | 0 次时撞墙即到达，不受旧 Bouncy 影响 |
+| `Locomotor.Bounce.Restitution` | 定点，0..1，默认 1 | 反弹速度保留率 | 与损耗共同限制出射速度 |
+| `Locomotor.Bounce.Loss` | 定点，>=0 格每帧，默认 0 | 每次反弹速度损耗 | 损耗过高时不再反弹 |
+| `Locomotor.Bounce.MinSpeed` | 定点，>=0 格每帧，默认 0 | 最低有效反弹速度 | 低于门槛按原到达事件结束 |
 | `Locomotor.BlockedByTerrain` | bool，否 | 地表扫掠 | 不指定实体标签仍可撞地 |
 | `Locomotor.BlockedByTags` | TagId 列表，空 | 柱体碰撞 | 不能靠地形开关排除己方 |
 | `Locomotor.TerrainStep` | u16 地形级，0 | 上升沿检查 | 0 逐段检查，正值依赖地形阻挡 |

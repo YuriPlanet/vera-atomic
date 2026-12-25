@@ -6,6 +6,7 @@ use super::typed::*;
 use super::{CellSelector, OccupiedSurfacePolicy};
 use crate::{CounterId, TagId, TemplateId};
 
+mod transfer;
 impl ActorSelector {
     /// Only these selectors denote a player or an entity with a player owner.
     pub fn resolves_owner(self) -> bool {
@@ -111,6 +112,10 @@ impl Parse for ConditionOp {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
             ("Cond_Always", []) => Self::Always,
+            ("Cond_FramePhase", [period, offset]) => Self::FramePhase {
+                period: u32::parse(period, i)?,
+                offset: u32::parse(offset, i)?,
+            },
             ("Cond_Chance", [pct]) | ("Cond_Chance", [pct, _]) => {
                 let pct = Fixed::parse(pct.strip_suffix('%').unwrap_or(pct), i)?.0;
                 let salt = args.get(1).map_or(Ok(0), |salt| u64::parse(salt, i))?;
@@ -158,6 +163,9 @@ impl Parse for ConditionOp {
                 ActorSelector::parse(a, i)?.entity_subject()?,
                 ActorSelector::parse(b, i)?.entity_subject()?,
             ),
+            ("Cond_WeaponEngaged", [a]) => {
+                Self::WeaponEngaged(ActorSelector::parse(a, i)?.entity_subject()?)
+            }
             ("Cond_TransformFits", [a, t, contents]) => Self::TransformFits(
                 ActorSelector::parse(a, i)?.entity_subject()?,
                 TemplateId::parse(t, i)?,
@@ -293,6 +301,12 @@ impl Parse for EffectOp {
             }
             ("Eff_EmitAt", [actor, name, tail @ ..]) => {
                 let a = ActorSelector::parse(actor, i)?;
+                let (tail, from) = match tail.split_last() {
+                    Some((arg, rest)) if arg.starts_with("From=") => {
+                        (rest, Some(ActorSelector::parse(&arg[5..], i)?))
+                    }
+                    _ => (tail, None),
+                };
                 let (radius, tries, gap) =
                     match tail {
                         [] => (0, 1, 0),
@@ -306,7 +320,7 @@ impl Parse for EffectOp {
                                 .into(),
                         ),
                     };
-                Self::EmitAt(a, TemplateId::parse(name, i)?, radius, tries, gap)
+                Self::EmitAt(a, TemplateId::parse(name, i)?, radius, tries, gap, from)
             }
             ("Eff_SendFlight", [host]) => Self::SendFlight(TemplateId::parse(host, i)?, None, 0, 1),
             ("Eff_SendFlight", [host, child, n]) | ("Eff_SendFlight", [host, child, n, _]) => {
@@ -375,6 +389,11 @@ impl Parse for EffectOp {
             ("Eff_AttachEntity", [a, b]) => {
                 Self::AttachEntity(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }
+            ("Eff_LinkEntities", [a, b, link]) => Self::LinkEntities(
+                ActorSelector::parse(a, i)?,
+                ActorSelector::parse(b, i)?,
+                DataLinkId::parse(link, i)?,
+            ),
             ("Eff_DetachEntity", [a]) => Self::DetachEntity(ActorSelector::parse(a, i)?),
             ("Eff_PlaceBlueprint", [a]) => Self::PlaceBlueprint(ActorSelector::parse(a, i)?),
             ("Eff_PlaceBlueprintAt", [actor, destination]) => Self::PlaceBlueprintAt(
@@ -472,10 +491,24 @@ impl Parse for EffectOp {
                 TagId::parse(t, i)?,
                 EffectId::parse(e, i)?,
             ),
-            ("Eff_ExploreMap", [a]) => Self::ExploreMap(ActorSelector::parse(a, i)?),
+            ("Eff_ExploreMap", [a, explored]) => {
+                Self::ExploreMap(ActorSelector::parse(a, i)?, bool::parse(explored, i)?)
+            }
+            ("Eff_SetMapSight", [a, present]) => {
+                Self::SetMapSight(ActorSelector::parse(a, i)?, bool::parse(present, i)?)
+            }
+            ("Eff_SetMapShroud", [a, radius, present]) => Self::SetMapShroud(
+                ActorSelector::parse(a, i)?,
+                u16::parse(radius, i)?,
+                bool::parse(present, i)?,
+            ),
             ("Eff_VisitContents", [actor, child]) => {
                 Self::VisitContents(ActorSelector::parse(actor, i)?, EffectId::parse(child, i)?)
             }
+            ("Eff_VisitAttachmentHost", [actor, child]) => Self::VisitAttachmentHost(
+                ActorSelector::parse(actor, i)?,
+                EffectId::parse(child, i)?,
+            ),
             ("Eff_VisitAttachments", [actor, child]) => {
                 Self::VisitAttachments(ActorSelector::parse(actor, i)?, EffectId::parse(child, i)?)
             }
@@ -484,6 +517,18 @@ impl Parse for EffectOp {
                 DataLinkId::parse(link, i)?,
                 EffectId::parse(child, i)?,
             ),
+            ("Eff_Distribute", [actor, area, contact, radius, child]) => {
+                let origin = area_origin(actor, i)?;
+                let radius = u8::parse(radius, i)?;
+
+                Self::Distribute(
+                    origin,
+                    SearchAreaId::parse(area, i)?,
+                    SearchAreaId::parse(contact, i)?,
+                    radius,
+                    EffectId::parse(child, i)?,
+                )
+            }
             ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(
                 area_origin(actor, i)?,
                 SearchAreaId::parse(area, i)?,
@@ -508,26 +553,7 @@ impl Parse for EffectOp {
                 Self::ResetCounter(ActorSelector::parse(a0, i)?, CounterId::parse(a1, i)?)
             }
             ("Eff_TransferCounterScaled", [a0, a1, a2, a3, factor, options @ ..]) => {
-                let factor = i64::parse(factor, i)?;
-                let mut limit = None;
-                for option in options {
-                    let (name, value) = option
-                        .split_once('=')
-                        .ok_or("expected named Limit= argument")?;
-                    if name.trim() != "Limit" || limit.is_some() {
-                        return Err(format!("unknown or duplicate transfer option {name}"));
-                    }
-                    let parsed = i64::parse(value, i)?;
-                    limit = Some(parsed);
-                }
-                Self::TransferCounterScaled(
-                    ActorSelector::parse(a0, i)?,
-                    CounterId::parse(a1, i)?,
-                    ActorSelector::parse(a2, i)?,
-                    CounterId::parse(a3, i)?,
-                    factor,
-                    limit,
-                )
+                transfer::parse([a0, a1, a2, a3, factor], options, i)?
             }
             ("Eff_SetDamage", [v]) => Self::SetDamage(ValueInput::parse(v, i)?),
             ("Eff_EnqueueAbility", [a0, a1]) => {
@@ -611,7 +637,10 @@ impl Parse for EffectOp {
                 ActorSelector::parse(a, i)?,
                 ActorSelector::parse(source, i)?,
                 ModifierKind::parse(kind, i)?,
-                super::parse::Fixed::parse(factor, i)?.0,
+                match i.resolve(super::Kind::ValueExpr, factor) {
+                    Some(id) => crate::ModifierFactor::Expr(crate::ValueExprId(id)),
+                    None => crate::ModifierFactor::Fixed(super::parse::Fixed::parse(factor, i)?.0),
+                },
             ),
             ("Eff_RemoveModifier", [a, source, kind]) => Self::RemoveModifier(
                 ActorSelector::parse(a, i)?,
@@ -634,6 +663,9 @@ pub(super) fn validate_event(op: &EventOp) -> Result<(), &'static str> {
 }
 
 pub(super) fn validate_condition(op: &ConditionOp) -> Result<(), &'static str> {
+    if matches!(op, ConditionOp::FramePhase {period,offset} if offset>=period) {
+        return Err("Cond_FramePhase expects 0 <= offset < period");
+    }
     if matches!(op, ConditionOp::Chance { pct, .. } if !(0..=(100_i64 << 32)).contains(pct)) {
         return Err("Cond_Chance percentage must be between 0 and 100");
     }
@@ -641,11 +673,24 @@ pub(super) fn validate_condition(op: &ConditionOp) -> Result<(), &'static str> {
 }
 
 pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
+    if let EffectOp::Distribute(origin, _, _, radius, _) = op
+        && (!matches!(
+            origin,
+            ActorSelector::Self_
+                | ActorSelector::Target
+                | ActorSelector::TargetCell
+                | ActorSelector::Source
+                | ActorSelector::FootprintCenter
+        ) || *radius > 64)
+    {
+        return Err("invalid Eff_Distribute origin or radius (0..64)");
+    }
     if matches!(op, EffectOp::SignalAfter(_, _, delay) | EffectOp::SignalAfterIf(_, _, delay, _) | EffectOp::ResetTimer(_, _, delay) | EffectOp::AddTimerDuration(_, _, delay) if *delay <= 0)
     {
         return Err("scheduled signal delay must be positive");
     }
-    if matches!(op, EffectOp::SetModifier(_, _, _, factor) if *factor < 0) {
+    if matches!(op, EffectOp::SetModifier(_, _, _, crate::ModifierFactor::Fixed(factor)) if *factor < 0)
+    {
         return Err("modifier factor must be nonnegative");
     }
     match op {
@@ -667,6 +712,9 @@ pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
         }
         EffectOp::ShroudArea { radius, .. } if *radius > 64 => {
             return Err("ShroudArea radius must be between 0 and 64");
+        }
+        EffectOp::SetMapShroud(_, radius, _) if *radius > 64 => {
+            return Err("SetMapShroud radius must be between 0 and 64");
         }
         EffectOp::AddField(CellSelector::Actor(actor), ..)
             if *actor != ActorSelector::FootprintCenter && actor.entity_subject().is_err() =>
@@ -690,7 +738,16 @@ pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
         EffectOp::TransferCounterScaled(_, _, _, _, factor, _) if *factor <= 0 => {
             return Err("transfer factor must be positive");
         }
-        EffectOp::TransferCounterScaled(_, _, _, _, _, Some(limit)) if *limit <= 0 => {
+        EffectOp::TransferCounterScaled(
+            _,
+            _,
+            _,
+            _,
+            _,
+            TransferTerms {
+                limit: Some(limit), ..
+            },
+        ) if *limit <= 0 => {
             return Err("transfer Limit must be positive");
         }
         _ => {}

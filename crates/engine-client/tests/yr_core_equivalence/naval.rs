@@ -3,6 +3,8 @@
 
 use super::*;
 
+#[path = "naval/grip.rs"]
+mod grip;
 #[path = "naval/waves.rs"]
 mod waves;
 
@@ -313,13 +315,19 @@ fn dreadnought_uses_the_carried_missile_damage_not_the_launchers() {
 
 #[test]
 fn timed_charge_detonates_once_on_a_non_demo_target() {
+    for bomber in ["IVAN", "CIVAN"] {
+        check_fuse(bomber);
+    }
+}
+
+fn check_fuse(bomber: &str) {
     let (mut sim, s) = coast(5);
     sim.step(&[
-        spawn(&s, PLAYER, "IVAN", 8, 9),
+        spawn(&s, PLAYER, bomber, 8, 9),
         spawn(&s, HouseId(1), "AMCV", 10, 9),
     ])
     .unwrap();
-    let caster = unit(&sim, &s, "IVAN");
+    let caster = unit(&sim, &s, bomber);
     let victim = sim
         .entities()
         .find(|&id| sim.owner(id) == Some(HouseId(1)))

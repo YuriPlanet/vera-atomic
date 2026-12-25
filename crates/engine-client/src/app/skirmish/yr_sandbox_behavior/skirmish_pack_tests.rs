@@ -4,6 +4,7 @@
 mod c2;
 mod crossings;
 mod ecology;
+mod secret_lab;
 use super::*;
 use crate::sidebar::{TacticalAbility, TacticalTab};
 use engine_schema::{RuleSources, compile_layers};
@@ -57,6 +58,27 @@ fn skirmish_pack_sidebar_uses_resolved_rules_and_explicit_tactical_bindings() {
         assert_eq!(
             sidebar.canvas_button_ability(sidebar.panel_id(panel).unwrap(), button),
             compiled.symbols.ability(name)
+        );
+    }
+    let defense = sidebar.panel_id("Defense").unwrap();
+    for (button, ability) in [
+        ("CallAmericanParaDropSpecial", "AmericanParaDropSpecial"),
+        ("CallParaDropSpecial", "ParaDropSpecial"),
+        ("CallParaDropSoviet", "ParaDropSoviet"),
+        ("CallParaDropYuri", "ParaDropYuri"),
+        ("CallSpyPlaneSpecial", "SpyPlaneSpecial"),
+        ("CallPsychicReveal", "PsychicRevealSpecial"),
+        ("CallIronCurtain", "IronCurtainSpecial"),
+        ("CallGeneticConverter", "GeneticConverterSpecial"),
+        ("CallChronoSphere", "ChronoSphereSpecial"),
+        ("CallPsychicDominator", "PsychicDominatorSpecial"),
+        ("CallLightningStorm", "LightningStormSpecial"),
+        ("CallNuke", "NukeSpecial"),
+    ] {
+        let button = UiButtonId(named_id(&compiled.symbols, RuleKind::UiButton, button));
+        assert_eq!(
+            sidebar.canvas_button_ability(defense, button),
+            compiled.symbols.ability(ability)
         );
     }
 }

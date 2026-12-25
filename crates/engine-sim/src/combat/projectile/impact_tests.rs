@@ -109,7 +109,7 @@ fn natural_air_impact_requires_current_height_and_generation() {
 fn area_search_uses_actual_cliff_impact_and_preserves_impact_cell() {
     for shape in ["Cylinder", "Square"] {
         let ini = format!(
-            "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(2,0,10)\n[Warhead:Blast]\n[SearchArea:ImpactArea]\nRadius=0.75\nShape={shape}\nLayer=Ground\nMaxTargets=256\nSampleFootprints=yes\n[Effect:ImpactDamage]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n[Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=1\nBlockedByTerrain=yes\n[Entity:Source]\nCounters=Cargo\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Victim]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,ImpactArea,ImpactDamage),Eff_TransferTileCounter(Ore,Source,Cargo,1,1),Eff_DestroyEntity(Self)\n"
+            "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(2,0,10)\n[Warhead:Blast]\n[SearchArea:ImpactArea]\nRadius=0.75\nShape={shape}\nLayer=Ground\nMaxTargets=256\nSample=Occupied\n[Effect:ImpactDamage]\nOp=Eff_DealDamage(Target,40,Warhead=Blast)\n[Locomotor:Shell]\nMode=Ballistic\nSpeedPerTick=1\nBlockedByTerrain=yes\n[Entity:Source]\nCounters=Cargo\n[Entity:Target]\nVitality.MaxHP=100\n[Entity:Victim]\nVitality.MaxHP=100\n[Entity:Shot]\nLocomotor=Shell\nEvents=Hit\n[Event:Hit]\nEvent=OnReachTarget\nEffect=Eff_SearchArea(Self,ImpactArea,ImpactDamage),Eff_TransferTileCounter(Ore,Source,Cargo,1,1),Eff_DestroyEntity(Self)\n"
         );
         let compiled = compile_ini("cliff-impact.ini", &ini).unwrap();
         let source = compiled.symbols.template("Source").unwrap();

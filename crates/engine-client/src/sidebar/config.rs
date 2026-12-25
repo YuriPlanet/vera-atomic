@@ -258,6 +258,7 @@ impl SidebarConfig {
         let power_meter = sections
             .remove("PowerMeter")
             .map(|(line, mut fields)| {
+                let has_offline = fields.contains_key("OfflineCounter");
                 let mut counter = |key| -> Result<CounterId, SidebarError> {
                     let name = required(&mut fields, source, "PowerMeter", line, key)?;
                     let id = symbols.counter(&name).ok_or_else(|| {
@@ -284,8 +285,13 @@ impl SidebarConfig {
                 };
                 let supply = counter("SupplyCounter")?;
                 let demand = counter("DemandCounter")?;
+                let offline = has_offline.then(|| counter("OfflineCounter")).transpose()?;
                 no_fields(fields, source, "PowerMeter")?;
-                Ok(super::power_meter::PowerMeterConfig { supply, demand })
+                Ok(super::power_meter::PowerMeterConfig {
+                    supply,
+                    demand,
+                    offline,
+                })
             })
             .transpose()?;
         if !(100..=1024).contains(&width)
@@ -659,6 +665,7 @@ impl SidebarConfig {
         }
         if let Some(meter) = power_meter {
             seen_counters.extend([meter.supply, meter.demand]);
+            seen_counters.extend(meter.offline);
         }
         if buttons.len() > MAX_ITEMS || seen_counters.len() > MAX_ITEMS {
             return Err(err(source, "Sidebar", at, "sidebar item limit exceeded"));

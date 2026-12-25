@@ -298,6 +298,15 @@ impl Sim {
         }
         delay
     }
+    pub(crate) fn attachment_host(&self, child: SlotHandle) -> Option<SlotHandle> {
+        if !self.is_alive_slot(child) {
+            return None;
+        }
+        match self.topology_state(child).parent {
+            Some(Parent::Attachment(host)) if self.is_alive_slot(host) => Some(host),
+            _ => None,
+        }
+    }
     pub(crate) fn topology_host(&self, entity: SlotHandle) -> Option<SlotHandle> {
         if !self.is_alive_slot(entity) {
             return None;

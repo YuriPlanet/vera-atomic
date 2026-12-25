@@ -24,7 +24,7 @@
 
 |最小场景|参考与原版数据|原行为与检查点|
 |---|---|---|
-|低电工厂切换|rulesmd 的 Power，实战包 yr-core/power.ini|每 15 帧低电更新与手动关机叠加，查 0.65 → 0 → 0.65|
+|低电工厂切换|rulesmd 的 Power，实战包 yr-core/power.ini|每 15 帧低电更新与手动关机叠加，当时查固定中档，现按[动态倍率](m10-foundations-plan.md#evidence)验证|
 |两个限时来源|Atomic 状态和延迟信号|同 ID 刷新，检查各来源撤销而不串写|
 |单座车换乘|rulesmd 的 FV、IFVMode，artmd 的 WeaponN，src/sim/passenger.rs 与 game_entity/gunner.rs|车只能作为乘客，要求四塔共用真实载员|
 |跨岸失电|rulesmd 的 Hover 参数，src/sim/movement/hover.rs、powered_unit.rs|已可过水，查水陆支撑与控制失效|
@@ -85,7 +85,7 @@
 
 - 对照 `src/sim/movement/hover.rs`、`src/sim/movement/hover_process.rs`、`src/sim/powered_unit.rs` 与原版 Hover 参数。`YRHover` 复用格网运动，0.02 与 0.03 分钟按 15 TPS 换算为 18 和 27 帧，视觉浮高 120 leptons、振幅 2、周期 36 帧。画面高度不改变航路、受击层或占格。尚未逐点还原阻尼、越障增益和断电下沉过渡。
 - `Cond_OnLand` 使用当前表面。实测水上控制失效、陆地停机、桥面与桥下隔离，以及 LCRF、SAPC、YHVR 不继承控制依赖。三路测试让 12 艘 YHVR 分别携带乘员跨岸、返航和卸载。供电恢复与易主另由控制中心测试覆盖。
-- `low_power_and_manual_switch_revoke_only_their_own_factor` 验证手动关机只撤销本来源，低电倍率依次为 0.65、0、0.65。延时信号和状态到期共享索引实现，各自保留载荷与提交顺序。两个固定来源的限时属性通过来源键和撤销信号分开，到期或失效独立清理。相同状态 ID 依然刷新同一实例，未增加任意多来源状态栈。重搜区域撤销不能保证撤销已移出范围的对象。
+- `low_power_and_manual_switch_revoke_only_their_own_factor` 验证手动关机只撤销本来源，该阶段使用固定中档 0.65，后续按实际供需比计算。延时信号和状态到期共享索引实现，各自保留载荷与提交顺序。两个固定来源的限时属性通过来源键和撤销信号分开，到期或失效独立清理。相同状态 ID 依然刷新同一实例，未增加任意多来源状态栈。重搜区域撤销不能保证撤销已移出范围的对象。
 - 在 12 个双槽来源与防空单位的并发用例中，峰值至少 24 枚，每个平台两轮共离架四枚，未触发武器预算诊断。这个回归不代表 20,000 实体仿真吞吐。
 
 ## 本地验收

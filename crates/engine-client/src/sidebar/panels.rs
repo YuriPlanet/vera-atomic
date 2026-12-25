@@ -175,6 +175,7 @@ impl Sidebar {
             .collect();
         if let Some(meter) = self.config.power_meter {
             house_counters.extend([meter.supply, meter.demand]);
+            house_counters.extend(meter.offline);
         }
         house_counters.sort_unstable();
         house_counters.dedup();

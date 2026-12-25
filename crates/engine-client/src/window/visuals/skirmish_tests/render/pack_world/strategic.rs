@@ -122,16 +122,11 @@ fn retail_strategic_control_links() {
     assert!(mark_pixels(&w.render_scene(), &view).is_empty());
     // Same vehicle, permanent claim. No controller link or stale temporary mark.
     power(&mut w);
-    beams::place(&mut w, "YAPPET", [0, 5]);
+    let dominator = beams::place(&mut w, "YAPPET", [0, 5]);
     for _ in 0..9000 {
         w.host.step(&[]).unwrap();
     }
-    launch(
-        &mut w,
-        AbilityCaster::House(PLAYER),
-        "PsychicDominatorSpecial",
-        [6, 4],
-    );
+    launch(&mut w, dominator.into(), "PsychicDominatorSpecial", [6, 4]);
     // Frame the elevated clip as well as the capture ring on the ground.
     w.camera.size = [560., 480.];
     w.camera.center[1] -= 40.;
@@ -263,36 +258,37 @@ fn retail_strategic_lighting() {
     let mut w = local();
     power(&mut w);
     let silo = beams::place(&mut w, "NAMISL", [-3, 0]);
-    beams::place(&mut w, "GAWEAT", [5, 1]);
-    beams::place(&mut w, "YAPPET", [0, 5]);
+    let weather = beams::place(&mut w, "GAWEAT", [5, 1]);
+    let dominator = beams::place(&mut w, "YAPPET", [0, 5]);
     for _ in 0..9000 {
         w.host.step(&[]).unwrap();
     }
     launch(&mut w, silo.into(), "NukeSpecial", [10, 10]);
     let start = w.host.sim().frame();
-    for i in 1..=1050 {
+    // Ascent ends at 190 ticks, the 10 lepton/tick fall lands at 2194.
+    for i in 1..=2266 {
         match i {
-            599 => request(
-                &mut w,
-                AbilityCaster::House(PLAYER),
-                "LightningStormSpecial",
-            ),
-            600 => confirm(&mut w, AbilityCaster::House(PLAYER), [10, 10]),
-            982 => request(
-                &mut w,
-                AbilityCaster::House(PLAYER),
-                "PsychicDominatorSpecial",
-            ),
-            983 => confirm(&mut w, AbilityCaster::House(PLAYER), [10, 10]),
+            1791 => request(&mut w, weather.into(), "LightningStormSpecial"),
+            1792 => confirm(&mut w, weather.into(), [10, 10]),
+            2204 => request(&mut w, dominator.into(), "PsychicDominatorSpecial"),
+            2205 => confirm(&mut w, dominator.into(), [10, 10]),
             _ => {
                 w.host.step(&[]).unwrap();
             }
         }
         assert_eq!(w.host.sim().frame(), start + i);
         let expected = match i {
-            1002..=1021 => Some([1.75, 1.5, 1.25]),
-            850..=1001 | 1022..=1030 => Some([0.30, 0.40, 0.75]),
-            1031..=1042 => Some([0.85, 0.20, 0.30]),
+            2214..=2257 => {
+                let phase = (i - 2213) as f32;
+                let alpha = if phase <= 30. {
+                    phase / 30.
+                } else {
+                    (45. - phase) / 15.
+                };
+                Some([0.75, 0.50, 0.25].map(|gain| 1. + gain * alpha))
+            }
+            2042..=2213 => Some([0.30, 0.40, 0.75]),
+            2258..=2264 => Some([0.85, 0.20, 0.30]),
             _ => None,
         };
         assert_eq!(
@@ -304,8 +300,8 @@ fn retail_strategic_lighting() {
             expected,
             "profile at {i}"
         );
-        if (848..=851).contains(&i) || i >= 980 {
-            observe(&mut w, PLAYER, i == 848 || i == 980);
+        if (2040..=2043).contains(&i) || i >= 2172 {
+            observe(&mut w, PLAYER, i == 2040 || i == 2172);
             let view = overlay(&mut w, None);
             record(&w, "sky", i, &view);
             // Top-layer clouds cross this building. Keep the real composite
@@ -332,7 +328,7 @@ fn retail_strategic_lighting() {
                     .collect::<Vec<_>>()
             };
             let building = roof(&under);
-            if i == 1031 {
+            if i == 2223 {
                 let covered = roof(&view)
                     .iter()
                     .zip(&building)
@@ -342,9 +338,10 @@ fn retail_strategic_lighting() {
             }
             let [r, g, b] = mean_rgb(&building);
             let valid = match i {
-                1002..=1021 => r > 140 && g > 110 && b > 85,
-                850..=1001 | 1022..=1030 => b > r && b > g && r < 65,
-                1031..=1042 => r > 2 * g && r > b + 30,
+                2243 => r > 140 && g > 110 && b > 85,
+                2214..=2257 => r > g && g > b,
+                2042..=2213 => b > r && b > g && r < 65,
+                2258..=2264 => r > 2 * g && r > b + 30,
                 _ => r > g && g > b && r < 2 * g,
             };
             assert!(valid, "frame {i}, RGB {r} {g} {b}");
@@ -405,7 +402,8 @@ fn retail_strategic_overload_slots() {
         record(&w, "overload", i, &view);
     }
     assert!(stages[1..].iter().all(|&seen| seen));
-    assert_eq!(w.host.sim().health(source), Some((450, 500)));
+    // One overload hit, then two 14-tick regeneration pulses during the capture.
+    assert_eq!(w.host.sim().health(source), Some((500 - 50 + 2, 500)));
     for _ in 0..600 {
         w.host.step(&[]).unwrap();
         if w.host.sim().health(source).is_none() {
@@ -428,16 +426,11 @@ fn retail_strategic_overload_slots() {
 fn retail_strategic_bolt() {
     let mut w = local();
     power(&mut w);
-    beams::place(&mut w, "GAWEAT", [5, 1]);
+    let weather = beams::place(&mut w, "GAWEAT", [5, 1]);
     for _ in 0..9000 {
         w.host.step(&[]).unwrap();
     }
-    launch(
-        &mut w,
-        AbilityCaster::House(PLAYER),
-        "LightningStormSpecial",
-        [5, 6],
-    );
+    launch(&mut w, weather.into(), "LightningStormSpecial", [5, 6]);
     w.camera.center = project_cell(
         w.anchor.x + 5,
         w.anchor.y + 6,
@@ -457,6 +450,7 @@ fn retail_strategic_bolt() {
     w.camera.center[1] -= 130.;
     w.camera.size = [620., 460.];
     w.camera.zoom = 1.25;
+    let mut strike = [0; 3];
     for i in 1..=304 {
         w.host.step(&[]).unwrap();
         if i < 278 {
@@ -477,7 +471,7 @@ fn retail_strategic_bolt() {
                 .filter(|p| p[2] > 150 && p[1] > 130 && p[2] > p[0])
                 .count();
             if (290..293).contains(&i) {
-                assert!(flash > 1200, "central strike at {i}: {flash}");
+                strike[(i - 290) as usize] = flash;
             } else {
                 assert_eq!(flash, 0, "leaked strike at {i}");
             }
@@ -485,4 +479,10 @@ fn retail_strategic_bolt() {
             assert!(b > g && b > r, "storm tint missing at {i}");
         }
     }
+    // Two full frames, then a shorter fading stroke before the cloud clears.
+    let [first, second, tail] = strike;
+    assert!(
+        first > 1200 && second > 1200 && tail > 600 && tail < first.min(second),
+        "{strike:?}"
+    );
 }

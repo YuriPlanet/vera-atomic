@@ -79,6 +79,9 @@ CostMode=DuringCharge
 Cost=Money(40)
 "#;
 
+#[path = "opening_price.rs"]
+mod opening_price;
+
 struct Case {
     sim: Sim,
     factory_type: TemplateId,

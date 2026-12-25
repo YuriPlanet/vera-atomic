@@ -156,6 +156,7 @@ pub struct ProductionDiagnostic {
 impl Production {
     pub(crate) fn hash(&self, h: &mut hash::Fnv) {
         self.registry.hash(h);
+        self.limits.hash(h);
         h.u64(self.next_id);
         h.u8(self.exhausted as u8);
         h.u64(self.count as u64);
@@ -355,7 +356,40 @@ impl Sim {
             } else {
                 self.ability_charge_rate(factory, record.ability)
             };
+            // A queued order can already have a clock while held or stopped.
+            // Freeze the immutable rule bill at its first positive work rate.
+            let quote = if rate > 0 && record.payment.is_some_and(|p| p.locked_scale.is_none()) {
+                let ability = &self.rules.abilities[record.ability.0 as usize];
+                ability.cost_scale().map(|id| {
+                    let event = Event {
+                        bucket: None,
+                        subject: SlotTarget::House(record.initiator_house),
+                        source: Some(factory),
+                        caster_house: Some(record.initiator_house),
+                        target: None,
+                        target_cell: None,
+                        target_surface: None,
+                        depth: 0,
+                        sequence_parent: None,
+                    };
+                    let scale = self
+                        .eval_bits(event, engine_schema::ValueInput::Expr(id))
+                        .expect("validated owner-only price expression")
+                        .clamp(0, i128::from(i64::MAX)) as i64;
+                    let mut basis = record.payment.expect("priced operation");
+                    basis.locked_scale = Some(scale);
+                    if ability.costs().len() == 1 {
+                        basis.units = basis.quote(ability.costs()[0].amount);
+                    }
+                    basis
+                })
+            } else {
+                None
+            };
             let record = self.operation_store.record_mut(order);
+            if let Some(quote) = quote {
+                record.payment = Some(quote);
+            }
             let queue = record.queue.as_mut().expect("queued operation");
             if record.trigger.weapon().is_none() {
                 queue.factory = Some(factory);

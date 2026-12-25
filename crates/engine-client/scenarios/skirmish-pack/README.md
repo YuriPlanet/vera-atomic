@@ -9,7 +9,7 @@
 | 公共预设 | [规则库](yr-core/library.ini) · [视觉库](yr-core/visuals.ini) | 放可复用的默认值和映射。具体对象只填差异 |
 | 外观与反馈 | [visuals.ini](visuals.ini) | `structures/` 建筑、`units/` 单位、`effects/` 特效、`hud/` 战术标识、`world/` 地图、`naval/` 船厂与舰船 |
 | 声音 | [audio.ini](audio.ini) | 按用途与阵营维护音效、语音和事件路由 |
-| 可点什么 | [sidebar.ini](sidebar.ini) | 生产卡按阵营和海军归档，操作在 `commands.ini`，未开放预览单列在 `previews.ini` |
+| 可点什么 | [sidebar.ini](sidebar.ini) | 生产卡按阵营和海军归档，操作在 `commands.ini` |
 | 界面位置 | [ui-layout.ini](ui-layout.ini) · [hotkeys.ini](hotkeys.ini) | 布局、主题、控件、热键 |
 
 ## 用无畏舰追一条生产链
@@ -20,3 +20,5 @@
 4. 新文件用相对路径在所属清单登记一次。独立挂载预设包时只编译 `rules/rules.ini`，不要再次引入明文规则库。分发时保留入口和子目录。
 
 在仓库根目录运行 `cargo test --locked -p engine-client --test yr_core_equivalence` 检查目录、生产挂载和三路等价。零售图像与声音另走 [retail 门禁](../../../../docs/reference/cncnet-and-testing.md#test-flow)。
+
+**设施授权和支援任务**　实验室的固定与加权配置见[预设用例](../../../../docs/manual/07-presets-cookbook.md#lab-grant)。候选、效果和设施授权在 `rules/support.ini`，抽选绑定在 `yr-core/support.ini`。空袭派遣、子机建链和补充判定在 `rules/soviet/weapons.ini`。替换时保持所属关系按派遣来源隔离。

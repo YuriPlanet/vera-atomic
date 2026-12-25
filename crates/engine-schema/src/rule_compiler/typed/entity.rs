@@ -139,6 +139,10 @@ pub struct EntityDef {
     pub exit_surfaces: Option<SurfaceMask>,
     /// Offset from attachment host in Q32.32 cells.
     pub attachment_offset: Option<(i64, i64, i64)>,
+    /// Allow attaching to a host owned by another house (parasite relation).
+    pub attachment_foreign: bool,
+    /// Host accepts at most one attachment child.
+    pub attachment_exclusive: bool,
     pub footprint: Vec<(i32, i32)>,
     /// Optional terrain restriction for stationary footprints.
     pub footprint_surfaces: Option<SurfaceMask>,
@@ -147,8 +151,9 @@ pub struct EntityDef {
     pub blueprint: bool,
     pub aim: Option<AimAxis>,
     pub assistance: Option<Assistance>,
-    /// Maximum owned instances plus outstanding queued products, per house.
-    pub production_limit: Option<u16>,
+    /// Per house, including reservations. Positive counts live instances,
+    /// negative counts all successful operation births.
+    pub production_limit: Option<i16>,
     pub production_requires_placement: bool,
     pub placement: Option<(TagId, u16)>,
     pub tags: Vec<TagId>,
@@ -295,9 +300,9 @@ impl EntityDef {
         }
         if self
             .production_limit
-            .is_some_and(|n| !(1..=20_000).contains(&n))
+            .is_some_and(|n| !(1..=20_000).contains(&n.unsigned_abs()))
         {
-            return Some("ProductionLimit must be in 1..=20000");
+            return Some("absolute ProductionLimit must be in 1..=20000");
         }
         if self
             .placement

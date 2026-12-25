@@ -390,6 +390,7 @@ pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 pub use world::fog::FogCell;
 pub(crate) use world::fog::{FogOp, PreparedFog};
 pub use world::owner::OwnerBinding;
+pub use world::visibility::VisibilityAccess;
 pub(crate) use world::{
     data_link, entity_view, gather, house_outcome, house_tags, presentation, spatial, tile_effects,
     tile_resources, topology, ui_view, visibility,

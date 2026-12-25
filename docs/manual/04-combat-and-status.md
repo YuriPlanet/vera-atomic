@@ -59,7 +59,7 @@ MaxTargets=4          ; 整数，默认 1
 
 | 节 / 字段 | 值域与说明 |
 | :--- | :--- |
-| **`[SearchArea:名称]`** | `Radius`（必填，`0..64` 世界格）、`Shape`（`Cylinder` 缺省 \| `Square` \| `Sphere` \| `Cone` 需 `CosHalfAngle` 0..1 \| `Line` 需 `HalfWidth` 0..64）、`Layer`（`Ground \| Air \| Subterranean`）、`SurfaceId`、`SurfaceSource`（`Fixed` 缺省 \| `Contact`，动态使用命中接触面；仅限地面且与 `SurfaceId` 互斥）、`IndexTag`（指定时仅扫该标签分桶，可选中无生命组件对象）、`SampleFootprints=yes`（按多格目标实际占地搜索）、`TargetFilter`、`MaxTargets`（`1..256`，缺省 `1`） |
+| **`[SearchArea:名称]`** | `Radius`（必填，`0..64` 世界格）、`Shape`（`Cylinder` 缺省 \| `Square` \| `Sphere` \| `Cone` 需 `CosHalfAngle` 0..1 \| `Line` 需 `HalfWidth` 0..64）、`Layer`（`Ground \| Air \| Subterranean`）、`SurfaceId`、`SurfaceSource`（`Fixed` 缺省 \| `Contact`，动态使用命中接触面；仅限地面且与 `SurfaceId` 互斥）、`IndexTag`（指定时仅扫该标签分桶，可选中无生命组件对象）、`Sample`（`Auto` 采用默认采样，`Anchor` 取实体锚点，`Center` 取占地中心，`Occupied` 按实际占格搜索）、`TargetFilter`、`MaxTargets`（`1..256`，缺省 `1`） |
 | `SearchArea.SortMode` | `Nearest`（缺省） \| `Farthest` \| `LowestHP` \| `DeterministicRandom` \| `HighestPriority`（可配 `PriorityTemplates=模板(权重)` 与 `PriorityTags=标签(权重)`） |
 | **`[Filter:名称]`** | `AllowRelation`（`Self \| Ally \| Enemy \| Neutral` 列表，注意运行期自动索敌与区域筛选默认支持 `Self \| Ally \| Enemy`）、`RequireTags`、`ForbidTags`、`Condition` |
 | **`[Ability:名称]`** | `SearchArea` 引用共享区域；`SelectCondition` 在候选选择时求值；`TargetFilter` 校验能力目标；`Burst`（`1..256`，缺省 `1`）大于 `1` 时须配正数 `BurstDelay` 帧间隔 |
@@ -74,9 +74,14 @@ MaxTargets=4          ; 整数，默认 1
 
 运行时验收原稿见 [自动技能优先与筛选 fixture](../../crates/engine-sim/tests/fixtures/auto-weapons.ini)、[连发与开火事件测试](../../crates/engine-sim/tests/combat/weapon_burst_order.rs) 和[队列武器付款矩阵](../../crates/engine-sim/tests/combat/weapon_costs.rs)；这些测试的存在不代表跨平台或规模性能已经验收。
 
+### 命中后派生投射物
+
+`Eff_EmitAt` 的可选参数 `From` 指定发射位置，可取 `Self`、`Target`、`Source`。在接触时取样，父弹销毁后子弹仍保留原发射者。与即时分配效果不同，每发子弹独立推进并独立终止。运行时用例见 [空爆九格与补发误伤](../../crates/engine-sim/src/combat/area_rebound_tests.rs)。
+
 ### 范围伤害
 
 - `Eff_SearchArea` 从指定位置搜索对象，对每个选中的目标执行一次效果。
+- `Eff_Distribute(中心,候选区域,补发区域,散布半径,子效果)` 按候选区域的排序每格取一个目标，排除中心格、原点实体和发起者。数量取候选区域的 `MaxTargets`。缺额在中心前后各半径格的方形内有放回地逐次抽格，半径 0–64。越界或无连通面的抽取消耗次数，空格不执行伤害，也不重新选敌。补发区域须设 `MaxTargets=1` 并与候选区使用相同的表面来源，它的过滤条件独立决定是否误伤。命中时只绑定 `Target`，补发落空时只绑定所抽取的 `TargetCell` 及表面。默认分裂预设只消费对象命中，作者可在子效果中显式选择 `TargetCell` 处理落空。所有分支仍受原桶预算和引用环检查。示例见 [YRSpread](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 和[实战回归](../../crates/engine-client/tests/yr_core_equivalence/distribution.rs)。
 - `Distance(AreaCenter,Target)` 返回当前搜索中心到该目标的距离。下例中玩家选择一个地格，距离中心 1 格的目标受到 30 点伤害，距离 2 格的目标受到 20 点伤害。
 
 **在 `rules.ini` 中** · 静态编译
@@ -110,7 +115,7 @@ Input=Cell       ; 由玩家选择一个地格
 Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 ```
 
-搜索中心 `Target` 使用目标实体坐标，`TargetCell` 使用选中格中心；抛射体 `OnReachTarget` 中使用 `Self` 可取实际落点，包括提前扫掠碰撞点。范围子效果中的 `Target` 是当前命中对象；嵌套搜索使用最近一层搜索中心。需要多格建筑按最近实际占地格计算范围与衰减时配置 `SampleFootprints=yes`。面积查询每帧共享工作预算，超限时记录 `AreaWorkLimit` 并拒绝整桶写入。
+搜索中心 `Target` 使用目标实体坐标，`TargetCell` 使用选中格中心；抛射体 `OnReachTarget` 中使用 `Self` 可取实际落点，包括提前扫掠碰撞点。范围子效果中的 `Target` 是当前命中对象；嵌套搜索使用最近一层搜索中心。需要多格建筑按最近实际占地格计算范围与衰减时配置 `Sample=Occupied`。面积查询每帧共享工作预算，超限时记录 `AreaWorkLimit` 并拒绝整桶写入。
 
 `SearchArea.SurfaceSource=Contact` 让地面区域使用实际接触面而非固定编号：爆点位于桥面时从该桥面出发，沿局部相邻、共享边实际等高、区段启用且零延时的同面格或跨面连接传播，再截取 `MaxTargets`。它不会跨断口、平行独立桥、延时隧道、桥下同 XY、仅差一层或半径外的绕行岸路，也不受站位占用或移动单向入口限制。抛射体命中时保存接触面快照，延迟到达的效果仍以命中面为准，不按已移动目标倒推；固定 `Layer`/`SurfaceId` 与原有三维形状筛选行为保持不变。
 
@@ -137,12 +142,15 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 
 ### 数值表达式
 
+`PowInt` 将第二个参数向零取整并限制在 0 到 4294967295，指数为零时返回 1。每次定点乘法沿用 `Mul` 的截断和饱和。事件中 `Eff_SetModifier` 的倍率可以填非负定点常量或具名 `ValueExpr`。按事件前态求一次，动态结果最低为零，条件变化后须再次触发才能刷新。持续关联的 `DataLink` 仍只接收常量倍率。
+
 - `[ValueExpr:名称]` 中的 `Expr` 定义可以反复使用的数值表达式，也可以把表达式直接写入接受它的参数。
 - 最多嵌套 16 层、包含 64 条指令。按 Q32.32 定点数计算，向零截断，溢出时取边界值。
 
 | 原语 | 含义 |
 | :--- | :--- |
 | `HP(选择器)` / `MaxHP(选择器)` | 实体的当前生命 / 最大生命 |
+| `ContentsCount(选择器)` | 实体容器中的直属成员数，不含外挂与嵌套成员 |
 | `Counter(选择器, 计数器)` | 读取作用域计数器数值 |
 | `Distance(角色A, 角色B)` | 两实体水平欧氏距离（格） |
 | `Distance(AreaCenter,Target)` | 当前范围搜索中心到命中目标的距离；圆柱使用水平距离、球形包含高度、方形使用轴向最大距离，可反转参数顺序。仅在搜索的子效果中可用。 |
@@ -187,7 +195,7 @@ Effect=Eff_DealDamage(Self,5)
 
 | 字段 | 说明 |
 | :--- | :--- |
-| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority`。声明覆盖运动器时可用 `LandingFacing=0..7` 指定八方向的着陆朝向，按运动器转速逐帧对准。`CancelOnMove=yes` 允许移动命令撤销该状态 |
+| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority`。声明覆盖运动器时可用 `LandingFacing=0..7` 指定八方向的着陆朝向，按运动器转速逐帧对准。`CancelOnMove=yes` 允许移动命令撤销该状态。`AcquireAllies=yes` 让自动索敌也考虑己方和盟军的其他对象，首次生效清除原攻击指令，默认关闭。显式 `AllowRelation` 优先，所有权和视野不变，详见[混乱回归](../milestones/m10-foundations-plan.md#special-ops) |
 | **隐形与反隐** | `[Entity]` 配 `Visibility.HiddenTag=隐形标签` 进入隐身（所有自动索敌、区域与快照均遵循同盟共享可见性）；探测单位配 `Visibility.DetectorTag` + `Visibility.DetectorArea`（引用 `SearchArea`，支持 `Cylinder`/`Sphere`）实施反隐 |
 | **`[TileEffect:名称]`** | 必填 `Duration`（正帧）、`Interval`（正帧）、`Signal`（具名 `Event`）；通过 `Eff_ApplyTileEffect(位置, 名称)` 施加于地格（辐射/修理区/检查点），按周期向该格占用地面实体派发 `OnCustomSignal`（同格每类仅保留 1 份，最大同时保留 65,536 个格-类型组合，每帧最多处理 4,096 节点） |
 
@@ -228,6 +236,7 @@ Effect=Eff_DealDamage(Self,5)
 - 无条件或随机触发可用 `Cond_Always`、`Cond_Chance(pct[,salt])`。概率为 0 至 100%，可指定随机盐值。
 - 检查对象可用 `Cond_EntityAlive(角色)`、`Cond_HasStatus(角色,状态)`、`Cond_SameOwner(A,B)`、`Cond_TriggeredTimesGTE(角色,事件,次数)`。
 - 检查标签可用 `Cond_HasTag(角色,标签[,true|false])`、`Cond_OwnerHasEntityWithTag(标签)`。
+- 检查武器交战可用 `Cond_WeaponEngaged(角色)`，只接受 `Self`、`Source`、`Target`。角色存活时，以当前帧武器选择的同一有界候选扫描判断当前阶段任一自动武器是否仍有合法可见目标；瞄准、连射间隔和装填冷却期间保持为真，目标失效、超出射程、能力准入或阶段条件不满足时为假。它只读观察结果，不替代开火、扣费、冷却或目标选择。见 [YRGattlingMeter](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 与 `weapon_engagement.rs` 纯 INI 回归。
 - 计数器作为普通数值输入，例如 `Cond_ValueGT(Counter(Self,Placed),0)`。比较表达式可用 `Cond_ValueGT(左值,右值)`、`Cond_ValueGTE`、`Cond_ValueLT`。
 
 ### 效果列表
@@ -238,7 +247,7 @@ Effect=Eff_DealDamage(Self,5)
 | 修饰与状态 | `Eff_SetModifier(目标,来源,种类,非负倍率)`、`Eff_RemoveModifier(目标,来源,种类)`、`Eff_ApplyStatus(角色,状态)`、`Eff_RemoveStatus(角色,状态)` |
 | 伤害与治疗 | `Eff_DealDamage(目标,值[,Warhead=弹头,Source=来源])`、`Eff_Heal(目标,正值)`、`Eff_SetDamage(值)`（仅同步伤害钩子）、`Eff_PreventDeath`（仅 `OnPreFatalDamage`） |
 | 空间与搜索 | `Eff_SearchArea(中心角色或TargetCell,SearchArea,效果)`、`Eff_SearchCells(中心格,CellQuery,效果)`、`Eff_PlaceEntity(CellPlacement)`、`Eff_ChooseWeighted(种子,Choice(权,效果),...)` |
-| 区域视野 | `Eff_RevealArea(地格,半径,持续帧数[,Beneficiary=实体][,IfHidden=yes])`、`Eff_ShroudArea(地格,半径,关系)`。半径为 `0..64` 格，持续帧数为 `0` 时仅探索，正值提供限时实时视野。默认给事件所属方。Beneficiary 选择实体所属方，目标缺失时不执行。IfHidden 按该方及授权共享视野判断中心格，已有实时视野时跳过。实战包的 `OnFire` 用 `Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)`，按射击提交时的目标所属方结算，支持致死一击，强攻空地无对象。重盖可按 `Self`、`Ally` 或 `Enemy` 筛选 House |
+| 区域视野 | `Eff_RevealArea(地格,半径,持续帧数[,Beneficiary=实体][,IfHidden=yes])`、`Eff_ShroudArea(地格,半径,关系)`。半径为 `0..64` 格，持续帧数为 `0` 时仅探索，正值提供限时实时视野。默认给事件所属方。Beneficiary 选择实体所属方，目标缺失时不执行。IfHidden 按该方及授权共享视野判断中心格，已有实时视野时跳过。实战包的 `OnFire` 用 `Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)`，按射击提交时的目标所属方结算，支持致死一击，强攻空地无对象。重盖可按 `Self`、`Ally` 或 `Enemy` 筛选 House。全图实时视野源用 `Eff_SetMapSight(实体,true|false)` 增删，局部遮蔽源用 `Eff_SetMapShroud(实体,半径0..64,true|false)` 增删；两类源按实体计数、实体移除或易主时清理或转移，解除后只保留已写入的探索记忆 |
 | 瓦片 | `Eff_ApplyTileEffect(地格,TileEffect)`、`Eff_AddTileResource(地格,TileResource,正数量)`、`Eff_TransferTileCounter(TileResource,角色,计数器,正倍率[,上限])`、`Eff_SetSurfaceSpan(SurfaceSpan,true\|false,Reject\|Destroy)` |
 | 移动与拓扑 | `Eff_MoveTo(角色,目的地)`、`Eff_Relocate(角色,目的地)`、`Eff_ApplyImpulse(目标,原点,x,y,z,径向[,Locomotor])`、`Eff_SpawnEntity(模板)`、`Eff_DestroyEntity(角色)`、`Eff_EnterContainer(成员,宿主)`、`Eff_ExitContainer(成员)`、`Eff_AttachEntity(部件,宿主)`、`Eff_DetachEntity(部件)`、`Eff_PlaceBlueprint(角色)`、`Eff_PlaceBlueprintAt(角色,目的地)`、`Eff_TransformEntity(角色,模板[,Inherit=HealthRatio][,Offset=dx,dy])` |
 | 归属与技能 | `Eff_RecordOwner(角色)`、`Eff_TransferOwner(角色,新主)`、`Eff_RestoreOwner(角色)`、`Eff_EnqueueAbility(主体,Ability)` |
@@ -296,6 +305,12 @@ Effect=Eff_DealDamage(Self,5)
 | `Cond_HitBy`、`CasterHouse` | 判定实际命中的弹头，延迟转换使用施法玩家。致死才由死亡事件派生新形态 | 同上 |
 | `Eff_BindOwner`、`Eff_ReleaseOwners`、`Eff_ClaimOwner` | 已存在的两个实体间建立临时归还关系，按来源释放或永久撤销归还权。`Replace` 与正数容量互斥，普通易主不占用归还快照 | [控制关系](../../crates/engine-sim/tests/g1_owner_links.rs) |
 | `Cond_OwnerBound`、`Cond_OwnerLinksGTE` | 分别查询是否存在临时或永久接管标记、指定来源的当前临时关联数 | [实战控制](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/control.ini) |
-| `Eff_EmitAt` | `TargetCell` 或 `Self` 的分层地格。可选方形半径、尝试上限及同层同模板曼哈顿最小距离。非排他标记或显式高处起射的非制导弹体，不替代生产订单 | [独立投射](../../crates/engine-sim/tests/c1_subject/emission.rs) |
+| `Eff_EmitAt` | `TargetCell` 或 `Self` 的分层地格。可选方形半径、尝试上限及同层同模板曼哈顿最小距离。非排他标记或非制导弹体。弹体默认从落点上方起射，须声明正的发射高度。末参数 `From=Self`、`From=Source` 或 `From=Target` 可改用提交前的实体姿态作为发射原点，子弹保留母弹的射手代际与火力，不重新借用发射平台。禁用挂载等待 | [独立投射](../../crates/engine-sim/tests/c1_subject/emission.rs) |
 | `Source=PublicTimer` 与 `Clock.*` | 只读公开计时绑定。按玩家、计时事件和库存取值 | [反馈](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini) |
 | `Lighting:优先级` | 只允许一个全局标签或全局正计数条件。优先级 0–255 且唯一，最高生效值退出时重新选取，最后回到基础设置或地图 | [光照配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini) |
+
+### 挂接关系与接触效果
+
+`Eff_VisitAttachmentHost(Self,效果)` 只将当前有效的挂接宿主绑定为子效果目标。没有宿主时跳过，宿主失效不会改选邻近单位。反向遍历用 `Eff_VisitAttachments`。见[挂接和解缠规则](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/guns.ini)与三路时序测试 `yr_core_equivalence/naval/grip.rs`。
+
+可选的运动器 `Bounce.Count`、`Bounce.Restitution`、`Bounce.Loss`、`Bounce.MinSpeed` 控制接触后的反弹次数、恢复系数、损失和停止速度。遭遇战包不启用该扩展。命中后发射子弹使用独立的分发效果。

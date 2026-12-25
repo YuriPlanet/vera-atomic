@@ -71,6 +71,7 @@ pub(super) fn describe(symbols: &Symbols, condition: &ConditionOp) -> String {
         ConditionOp::TransformFits(..) => "REQUIRES FREE SPACE".to_owned(),
         ConditionOp::NavigationIdle(_) => "WAIT FOR ARRIVAL".to_owned(),
         ConditionOp::EntityAlive(_) => "ENTITY MUST BE ALIVE".to_owned(),
+        ConditionOp::WeaponEngaged(_) => "WEAPON ENGAGED".to_owned(),
         ConditionOp::SameAlliance(_, _) => "ALLIANCE REQUIRED".to_owned(),
         ConditionOp::SameOwner(_, _) => "SAME OWNER REQUIRED".to_owned(),
         ConditionOp::TriggeredTimesGte(_, _, count) => {
@@ -78,5 +79,6 @@ pub(super) fn describe(symbols: &Symbols, condition: &ConditionOp) -> String {
         }
         ConditionOp::InPassRange(_, r) => format!("WITHIN {r} OF PASS TARGET"),
         ConditionOp::Chance { .. } => "CHANCE REQUIREMENT".to_owned(),
+        ConditionOp::FramePhase { period, offset } => format!("MATCH TICK {offset} MOD {period}"),
     }
 }

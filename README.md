@@ -10,6 +10,9 @@ VERA Atomic 是面向红警 Mod 作者的局内 RTS 引擎。用 INI 定义单�
 
 ## 当前进展
 
+- 遭遇战包已接入步兵克隆、间谍渗透与被盗科技生产，海战增加缠绕、处决和解缠。实战准入与剩余限制见[对象名录](docs/reference/skirmish-pack-roster.md)。
+
+- [M10-4 至 M10-11](docs/milestones/m10-foundations-plan.md) 的[逐项验收](docs/milestones/m10-foundations-plan.md#closeout)覆盖秘密实验室授权、失权退款、鲍里斯独立机群和实际生产入口。[实战名录](docs/reference/skirmish-pack-roster.md) 126 项均有生产入口，含 6 项前置用途。混乱、合力抹除、磁电牵引与既有经济和战斗机制的验证范围见[分项记录](docs/milestones/m10-foundations-plan.md#evidence)。
 - [M10 三大支柱与战略技能](docs/milestones/m10-ability-plan.md)正在实施。已接入[多资源支付、首次生效锁费、玩家施法、按槽补充、分层选点、多选派发与单跳联动](docs/manual/05-abilities-and-econ.md)。[技能按钮](docs/manual/interface.md)可显示自身就绪数或预计可发动数。进度和待验项见[分批核验](docs/milestones/m10-ability-acceptance.md)。
 - [M10-3 空中、载荷与跨层战斗](docs/milestones/m10-3-plan.md)已推进到 D 批。查[运动与地表](docs/reference/skirmish-pack-yr-parity.md#m10-3-ab)、[直升机与载位](docs/reference/skirmish-pack-yr-parity.md#m10-3-c1)、[舰载机与潜艇](docs/reference/skirmish-pack-yr-parity.md#m10-3-d)的落地范围。侦察机、美国伞兵和科技机场伞兵已接入[空援回归](docs/milestones/m10-ability-acceptance.md)。六座战略设施与四种普通心控对象已接入遭遇战。极限过载、双厂订单归属、控制环和天色叠加已有自动化回归。分项实测和剩余差异见[技能验收记录](docs/milestones/m10-ability-acceptance.md)，真人待验。
 - [统一战区](docs/manual/02-entities-and-world.md#mixed-tiles)允许一张地图混排不同地块集。用[原生示例](crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)查看地块、地貌和对象外观如何分开配置。

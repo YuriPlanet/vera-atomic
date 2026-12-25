@@ -24,12 +24,20 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+#[path = "yr_core_equivalence/distribution.rs"]
+mod distribution;
+#[path = "yr_core_equivalence/econ_entry.rs"]
+mod econ_entry;
 #[path = "yr_core_equivalence/fields.rs"]
 mod fields;
 #[path = "yr_core_equivalence/gunners.rs"]
 mod gunners;
+#[path = "yr_core_equivalence/lab_production.rs"]
+mod lab_production;
 #[path = "yr_core_equivalence/motion.rs"]
 mod motion;
+#[path = "yr_core_equivalence/profile.rs"]
+mod profile;
 #[path = "yr_core_equivalence/skirmish.rs"]
 mod skirmish;
 
@@ -203,7 +211,8 @@ impl<const N: usize> Match<N> {
     }
 
     fn step(&mut self, commands: &[Command]) {
-        for sim in &mut self.sims {
+        profile::step(&mut self.sims[0], commands);
+        for sim in &mut self.sims[1..] {
             sim.step(commands).unwrap();
         }
         self.frame += 1;

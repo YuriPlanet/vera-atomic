@@ -234,7 +234,17 @@ impl Sim {
         };
         match write.op {
             Write::Fog(_) => {} // The whole fog batch was committed before ordinary writes.
-            Write::Emit(template, cell, surface) => {
+            Write::MapSight(present) => {
+                if let SlotTarget::Entity(entity) = write.target {
+                    self.commit_map_sight(entity, present);
+                }
+            }
+            Write::MapShroud(radius, present) => {
+                if let SlotTarget::Entity(entity) = write.target {
+                    self.commit_map_shroud(entity, radius, present);
+                }
+            }
+            Write::Emit(template, cell, surface, origin) => {
                 let SlotTarget::House(house) = write.target else {
                     unreachable!()
                 };
@@ -251,7 +261,7 @@ impl Sim {
                     .locomotor
                     .is_some()
                 {
-                    self.emit_projectile(pose, template, house)
+                    self.emit_projectile(pose, template, house, origin)
                         .expect("validated independent projectile");
                     return;
                 }
@@ -481,6 +491,11 @@ impl Sim {
                 self.tile_resources.set_amount(cell, resource, amount, due);
             }
             Write::PreventDeath => self.damage.prevent_death = true,
+            Write::LinkEntities(source, child, link) => {
+                if self.is_alive_slot(source) && self.is_alive_slot(child) {
+                    self.materialize_data_link(source, child, link);
+                }
+            }
             Write::Enqueue(ability, request) => {
                 self.commit_request(write.target, ability, request);
             }

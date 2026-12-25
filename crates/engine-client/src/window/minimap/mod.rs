@@ -304,22 +304,29 @@ impl Minimap {
             .iter()
             .filter(|cue| style.is_none_or(|s| s.removals.accepts(&cue.kind)))
         {
+            let radar_event = matches!(
+                cue.kind,
+                CueKind::Emitted { template, .. }
+                    if style.is_some_and(|s| s.radar_events.contains(&template))
+            );
             let point = match cue.kind {
                 CueKind::WeaponFired { source_pose, .. } => Some(source_pose.position),
                 CueKind::ProjectileArrived { pose, .. }
                 | CueKind::UnitProduced { pose, .. }
                 | CueKind::BlueprintPlaced { pose, .. } => Some(pose.position),
+                CueKind::Emitted { pose, .. } if radar_event => Some(pose.position),
                 CueKind::EntityDestroyed { pose, .. } | CueKind::DamageApplied { pose, .. } => {
                     pose.map(|pose| pose.position)
                 }
-                CueKind::Assisted { .. }
+                CueKind::Distributed { .. }
+                | CueKind::Assisted { .. }
                 | CueKind::Charge { .. }
                 | CueKind::Emitted { .. }
                 | CueKind::ProjectileLaunched { .. }
                 | CueKind::EntityTransformed { .. } => None,
             };
             if let Some(point) = point {
-                if !fog::point_visible(frame.fog.as_ref(), point) {
+                if !radar_event && !fog::point_visible(frame.fog.as_ref(), point) {
                     continue;
                 }
                 if style.is_some()

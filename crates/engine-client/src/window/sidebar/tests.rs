@@ -50,6 +50,7 @@ mod batch;
 mod canvas;
 mod casters;
 mod production_visibility;
+mod secret_lab_visibility;
 mod targeting;
 
 #[test]

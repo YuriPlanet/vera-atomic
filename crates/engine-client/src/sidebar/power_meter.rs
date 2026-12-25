@@ -15,6 +15,7 @@ pub(crate) fn ratio(value: i64, other: i64) -> f32 {
 pub(super) struct PowerMeterConfig {
     pub supply: CounterId,
     pub demand: CounterId,
+    pub offline: Option<CounterId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,6 +27,24 @@ pub(super) struct PowerReading {
     pub low: bool,
 }
 
+pub(crate) fn supply_demand(
+    supply: CounterId,
+    demand: CounterId,
+    offline: Option<CounterId>,
+    read: impl Fn(CounterId) -> Option<i64>,
+) -> Option<(i64, i64)> {
+    let supply = read(supply)?;
+    let demand = read(demand)?;
+    if supply < 0 || demand < 0 {
+        return None;
+    }
+    let disabled = match offline {
+        Some(id) => read(id)? > 0,
+        None => false,
+    };
+    Some((if disabled { 0 } else { supply }, demand))
+}
+
 impl PowerMeterConfig {
     pub fn reading(self, resources: &[CounterValue]) -> Option<PowerReading> {
         let find = |id: CounterId| {
@@ -34,10 +53,7 @@ impl PowerMeterConfig {
                 .find(|value| value.counter == id.0)
                 .map(|value| value.value)
         };
-        let (supply, demand) = (find(self.supply)?, find(self.demand)?);
-        if supply < 0 || demand < 0 {
-            return None;
-        }
+        let (supply, demand) = supply_demand(self.supply, self.demand, self.offline, find)?;
         Some(PowerReading {
             supply,
             demand,
@@ -66,12 +82,24 @@ mod tests {
         let config = PowerMeterConfig {
             supply: CounterId(1),
             demand: CounterId(2),
+            offline: None,
         };
         let reading = |supply, demand| {
             config
                 .reading(&[value(1, supply), value(2, demand)])
                 .unwrap()
         };
+        let offline = PowerMeterConfig {
+            offline: Some(CounterId(3)),
+            ..config
+        };
+        for (flag, expected) in [(0, 100), (1, 0)] {
+            let projected = offline
+                .reading(&[value(1, 100), value(2, 50), value(3, flag)])
+                .unwrap();
+            assert_eq!(projected.supply, expected);
+            assert_eq!(projected.low, flag > 0);
+        }
         let normal = reading(100, 50);
         assert_eq!(
             (normal.supply_ratio, normal.demand_ratio, normal.low),

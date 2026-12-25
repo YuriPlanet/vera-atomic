@@ -44,10 +44,16 @@ fn ordinary(effect: Effect) -> Effect {
             delta,
         },
         Effect::VisitOwned(a, t, e) => Effect::VisitOwned(actor(a), t, e),
-        Effect::ExploreMap(a) => Effect::ExploreMap(actor(a)),
+        Effect::ExploreMap(a, v) => Effect::ExploreMap(actor(a), v),
+        Effect::SetMapSight(a, present) => Effect::SetMapSight(actor(a), present),
+        Effect::SetMapShroud(a, radius, present) => Effect::SetMapShroud(actor(a), radius, present),
         Effect::VisitContents(a, effect) => Effect::VisitContents(actor(a), effect),
+        Effect::VisitAttachmentHost(a, effect) => Effect::VisitAttachmentHost(actor(a), effect),
         Effect::VisitAttachments(a, effect) => Effect::VisitAttachments(actor(a), effect),
         Effect::VisitLinks(a, id, effect) => Effect::VisitLinks(actor(a), id, effect),
+        Effect::Distribute(a, id, contact, radius, child) => {
+            Effect::Distribute(actor(a), id, contact, radius, child)
+        }
         Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),
         Effect::SearchCells(a, id, effect) => Effect::SearchCells(cell_selector(a), id, effect),
         Effect::EnqueueAbility(a, id) => Effect::EnqueueAbility(actor(a), id),
@@ -110,6 +116,7 @@ fn ordinary(effect: Effect) -> Effect {
         Effect::EnterContainer(a, b) => Effect::EnterContainer(actor(a), actor(b)),
         Effect::ExitContainer(a, stay) => Effect::ExitContainer(actor(a), stay),
         Effect::AttachEntity(a, b) => Effect::AttachEntity(actor(a), actor(b)),
+        Effect::LinkEntities(a, b, link) => Effect::LinkEntities(actor(a), actor(b), link),
         Effect::DetachEntity(a) => Effect::DetachEntity(actor(a)),
         Effect::PlaceBlueprint(a) => Effect::PlaceBlueprint(actor(a)),
         Effect::TransformEntity(a, id, inherit, offset) => {

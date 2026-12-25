@@ -40,6 +40,23 @@ pub(super) struct DrawContext<'a> {
     pub extras: &'a BTreeMap<NodeId, Vec<SidebarDraw>>,
 }
 
+pub(super) fn power_levels(host: &SessionHost, value: &BarValue) -> Option<(i64, i64)> {
+    let BarValue::SupplyDemand {
+        supply,
+        demand,
+        offline,
+    } = value
+    else {
+        return None;
+    };
+    crate::sidebar::power_meter::supply_demand(
+        supply.id?,
+        demand.id?,
+        offline.as_ref().and_then(|v| v.id),
+        |id| counter(host, Some(id)),
+    )
+}
+
 pub(super) fn counter(host: &SessionHost, id: Option<engine_schema::CounterId>) -> Option<i64> {
     host.sim().counter(ScopeTarget::House(LOCAL_HOUSE), id?)
 }
@@ -321,12 +338,7 @@ pub(super) fn canvas_draws(
             }
             Widget::CounterBar(bar) => {
                 if bar.segment_style.is_some() {
-                    let values = match &bar.value {
-                        BarValue::SupplyDemand { supply, demand } => {
-                            counter(context.host, supply.id).zip(counter(context.host, demand.id))
-                        }
-                        _ => None,
-                    };
+                    let values = power_levels(context.host, &bar.value);
 
                     out.extend(super::power_bar::draw(
                         bar,
@@ -339,11 +351,8 @@ pub(super) fn canvas_draws(
                     ));
                 } else {
                     let ratio = match &bar.value {
-                        BarValue::SupplyDemand { supply, demand } => {
-                            counter(context.host, supply.id)
-                                .zip(counter(context.host, demand.id))
-                                .map(|(s, d)| supply_demand_ratio(s, d))
-                        }
+                        BarValue::SupplyDemand { .. } => power_levels(context.host, &bar.value)
+                            .map(|(s, d)| supply_demand_ratio(s, d)),
                         BarValue::CounterMax { counter: id, max } => {
                             counter(context.host, id.id).map(|v| v.max(0) as f32 / *max as f32)
                         }

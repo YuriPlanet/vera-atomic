@@ -3,6 +3,7 @@
 
 #[path = "production"]
 mod suite {
+    mod abandon_when;
     mod burst_lifecycle;
     mod contained_production;
     mod data_link_transfer;

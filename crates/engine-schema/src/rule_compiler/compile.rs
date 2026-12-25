@@ -256,6 +256,10 @@ pub fn compile(
                     attachment_offset: r
                         .optional::<AttachmentOffset>("Attachment.Offset")
                         .map(|v| v.0),
+                    attachment_foreign: r.optional::<bool>("Attachment.Foreign").unwrap_or(false),
+                    attachment_exclusive: r
+                        .optional::<bool>("Attachment.Exclusive")
+                        .unwrap_or(false),
                     footprint,
                     footprint_surfaces,
                     footprint_adjacent,
@@ -328,7 +332,10 @@ pub fn compile(
                 }
                 tables.statuses.push(StatusDef {
                     landing_facing,
-                    cancel_on_move: r.optional("CancelOnMove").unwrap_or_default(),
+                    policy: StatusPolicy {
+                        cancel_on_move: r.optional("CancelOnMove").unwrap_or_default(),
+                        acquire_allies: r.optional("AcquireAllies").unwrap_or_default(),
+                    },
                     override_locomotor: r.optional("OverrideLocomotor"),
                     override_priority: r.optional("OverridePriority").unwrap_or_default(),
                     modifiers,
@@ -363,6 +370,12 @@ pub fn compile(
                 let burst_delay = r.optional::<u32>("BurstDelay").unwrap_or(0);
                 let cost = r.optional::<Vec<AbilityCost>>("Cost");
                 let mode = r.optional("CostMode");
+                let scale = r.optional("CostScale");
+                if cost.is_none()
+                    && let Some(field) = s.fields.get("CostScale")
+                {
+                    r.report(field, "CostScale requires Cost");
+                }
                 if s.fields.contains_key("Cost") != s.fields.contains_key("CostMode") {
                     let field = s
                         .fields
@@ -393,6 +406,7 @@ pub fn compile(
                         triggers: r.optional("TriggerMode"),
                     },
                     start_conditions: r.optional("StartCondition").unwrap_or_default(),
+                    abandon_when: r.optional("AbandonWhen"),
                     search_area: r.optional("SearchArea"),
                     select_conditions: r.optional("SelectCondition").unwrap_or_default(),
                     burst,
@@ -411,7 +425,7 @@ pub fn compile(
                     charge_time: r.optional("ChargeTime"),
                     cost_scope,
                     payment: cost.zip(mode).map_or(PaymentPlan::Free, |(costs, mode)| {
-                        PaymentPlan::Paid { costs, mode }
+                        PaymentPlan::Paid { costs, mode, scale }
                     }),
                     cast_steps: r.optional("CastSteps").unwrap_or_default(),
                     queue_manager,
@@ -478,7 +492,7 @@ pub fn compile(
                     layer,
                     surface_id,
                     surface_source,
-                    sample_footprints: r.optional("SampleFootprints").unwrap_or(false),
+                    sample: r.optional("Sample").unwrap_or_default(),
                     index_tag: r.optional("IndexTag"),
                     target_filter: r.optional("TargetFilter"),
                     priority_profile,
