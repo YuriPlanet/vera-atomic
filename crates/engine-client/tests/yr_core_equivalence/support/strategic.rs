@@ -252,7 +252,7 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
     let aim = m.sims[0].position(target).unwrap().cell_floor();
     assert_eq!(m.sims[0].position(missile).unwrap().cell_floor(), aim);
     assert!(m.sims[0].projectile_altitude(missile).unwrap() >= SimFixed::from_int(78));
-    m.until(m.frame + 2002);
+    m.until(m.frame + 810);
     assert_eq!(m.sims[0].position(missile).unwrap().cell_floor(), aim);
     assert_eq!(m.sims[0].health(target).unwrap().0, hp);
     m.until(m.frame + 2);
@@ -267,12 +267,13 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         "{:?}",
         m.sims[0].diagnostics()
     );
-    assert!(find(&m.sims[0], &s, "NuclearFlash").is_empty());
+    assert_eq!(find(&m.sims[0], &s, "NuclearFlash").len(), 1);
+    assert!(find(&m.sims[0], &s, "NuclearMushroom").is_empty());
     assert_eq!(m.sims[0].health(target).unwrap().0, hp);
     let mut burst = None;
     for _ in 0..25 {
         m.step(&[]);
-        if !find(&m.sims[0], &s, "NuclearFlash").is_empty() {
+        if !find(&m.sims[0], &s, "NuclearMushroom").is_empty() {
             burst = Some(m.frame);
             break;
         }
@@ -286,12 +287,18 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         m.sims[0].diagnostics()
     );
     assert_eq!(
+        find(&m.sims[0], &s, "NuclearMushroom").len(),
+        1,
+        "{:?}",
+        m.sims[0].diagnostics()
+    );
+    assert_eq!(
         m.sims[0].counter(ScopeTarget::Global, s.counter("FlashCount").unwrap()),
         Some(1)
     );
     assert_eq!(
         m.sims[0].counter(ScopeTarget::Global, s.counter("NukeFlashPhase").unwrap()),
-        Some(1)
+        Some(21)
     );
     assert!(m.sims[0].health(target).is_none_or(|(v, _)| v <= hp - 600));
     let field = engine_schema::CellFieldId(
@@ -315,14 +322,14 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         assert!((1..500).contains(&world.field_level(edge, field)));
         assert_eq!(world.field_level(outside, field), 0);
     }
-    m.until(burst + 44);
+    m.until(burst + 24);
     assert_eq!(
         find(&m.sims[0], &s, "NuclearFlash").len(),
         1,
         "{:?}",
         m.sims[0].diagnostics()
     );
-    m.until(burst + 45);
+    m.until(burst + 25);
     assert!(find(&m.sims[0], &s, "NuclearFlash").is_empty());
     assert_eq!(
         m.sims[0].counter(ScopeTarget::Global, s.counter("FlashCount").unwrap()),
@@ -332,6 +339,21 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         m.sims[0].counter(ScopeTarget::Global, s.counter("NukeFlashPhase").unwrap()),
         Some(0)
     );
+    assert_eq!(
+        find(&m.sims[0], &s, "NuclearMushroom").len(),
+        1,
+        "{:?}",
+        m.sims[0].diagnostics()
+    );
+    m.until(burst + 77);
+    assert_eq!(
+        find(&m.sims[0], &s, "NuclearMushroom").len(),
+        1,
+        "{:?}",
+        m.sims[0].diagnostics()
+    );
+    m.until(burst + 78);
+    assert!(find(&m.sims[0], &s, "NuclearMushroom").is_empty());
     m.until(burst + 91);
     assert_eq!(m.sims[0].field_level(aim, field), 400);
     m.until(burst + 500);
@@ -426,7 +448,7 @@ fn nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls() {
     m.until(m.frame + 187);
     m.until(m.frame + 2);
     let missile = unit(&m.sims[0], &s, "NuclearPayload");
-    m.until(m.frame + 2002);
+    m.until(m.frame + 810);
     m.until(m.frame + 2);
     assert!(
         m.sims[0].position(missile).is_none(),
@@ -434,7 +456,8 @@ fn nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls() {
         m.sims[0].diagnostics()
     );
     assert_eq!(find(&m.sims[0], &s, "NukeBall").len(), 1);
-    assert!(find(&m.sims[0], &s, "NuclearFlash").is_empty());
+    assert_eq!(find(&m.sims[0], &s, "NuclearFlash").len(), 1);
+    assert!(find(&m.sims[0], &s, "NuclearMushroom").is_empty());
     for &wall in &[allied, soviet, yuri] {
         assert_eq!(
             m.sims[0].health(wall),
@@ -444,12 +467,13 @@ fn nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls() {
     }
     for _ in 0..25 {
         m.step(&[]);
-        if !find(&m.sims[0], &s, "NuclearFlash").is_empty() {
+        if find(&m.sims[0], &s, "NukeBall").is_empty() {
             break;
         }
     }
     assert_eq!(find(&m.sims[0], &s, "NukeBall").len(), 0);
     assert_eq!(find(&m.sims[0], &s, "NuclearFlash").len(), 1);
+    assert_eq!(find(&m.sims[0], &s, "NuclearMushroom").len(), 1);
     // Retail NUKE is WallAbsoluteDestroyer: the 8% Concrete blast hit alone
     // (at most 48) leaves a 300 HP wall standing, so removal is absolute.
     for &wall in &[allied, soviet, yuri] {

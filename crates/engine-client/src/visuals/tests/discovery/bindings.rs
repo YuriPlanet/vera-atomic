@@ -67,6 +67,7 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
                 "SectionAnchor",
                 "StormOrigin",
                 "NukeBurst",
+                "NuclearFlash",
                 "NukeTargetSiren"
             ]
             .map(id)

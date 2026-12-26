@@ -121,6 +121,26 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
         sound.spatial.mode,
         crate::presentation::audio::SourceMode::Global
     );
+    for (template, asset) in [("NukeBall", "snukintr"), ("NuclearMushroom", "snukexpl")] {
+        let template = symbols.template(template).unwrap().0;
+        let cue = Cue {
+            frame: 1,
+            sequence: 0,
+            kind: CueKind::Emitted {
+                entity: Handle(1),
+                template,
+                pose: Pose {
+                    position: point,
+                    layer: RenderLayer::Ground,
+                    surface_id: 0,
+                },
+            },
+        };
+        let triggers = audio.triggers(&[cue]);
+        assert_eq!(triggers.len(), 1);
+        let sound = audio.sound(triggers[0].sound).unwrap();
+        assert_eq!(sound.asset, asset);
+    }
 
     #[cfg(feature = "window")]
     for (clip, asset) in [

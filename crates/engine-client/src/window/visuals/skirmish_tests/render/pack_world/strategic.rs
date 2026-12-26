@@ -265,21 +265,21 @@ fn retail_strategic_lighting() {
     }
     launch(&mut w, silo.into(), "NukeSpecial", [10, 10]);
     let start = w.host.sim().frame();
-    // Ascent ends at 190 ticks, the 10 lepton/tick fall lands at 2194.
-    for i in 1..=2266 {
+    // Ascent ends at 190 ticks, the 25 lepton/tick fall lands at 1002.
+    for i in 1..=1054 {
         match i {
-            1791 => request(&mut w, weather.into(), "LightningStormSpecial"),
-            1792 => confirm(&mut w, weather.into(), [10, 10]),
-            2204 => request(&mut w, dominator.into(), "PsychicDominatorSpecial"),
-            2205 => confirm(&mut w, dominator.into(), [10, 10]),
+            579 => request(&mut w, weather.into(), "LightningStormSpecial"),
+            580 => confirm(&mut w, weather.into(), [10, 10]),
+            992 => request(&mut w, dominator.into(), "PsychicDominatorSpecial"),
+            993 => confirm(&mut w, dominator.into(), [10, 10]),
             _ => {
                 w.host.step(&[]).unwrap();
             }
         }
         assert_eq!(w.host.sim().frame(), start + i);
         let expected = match i {
-            2214..=2257 => {
-                let phase = (i - 2213) as f32;
+            1002..=1045 => {
+                let phase = (i - 1001) as f32;
                 let alpha = if phase <= 30. {
                     phase / 30.
                 } else {
@@ -287,8 +287,8 @@ fn retail_strategic_lighting() {
                 };
                 Some([0.75, 0.50, 0.25].map(|gain| 1. + gain * alpha))
             }
-            2042..=2213 => Some([0.30, 0.40, 0.75]),
-            2258..=2264 => Some([0.85, 0.20, 0.30]),
+            830..=1001 => Some([0.30, 0.40, 0.75]),
+            1046..=1052 => Some([0.85, 0.20, 0.30]),
             _ => None,
         };
         assert_eq!(
@@ -300,8 +300,8 @@ fn retail_strategic_lighting() {
             expected,
             "profile at {i}"
         );
-        if (2040..=2043).contains(&i) || i >= 2172 {
-            observe(&mut w, PLAYER, i == 2040 || i == 2172);
+        if (828..=831).contains(&i) || i >= 960 {
+            observe(&mut w, PLAYER, i == 828 || i == 960);
             let view = overlay(&mut w, None);
             record(&w, "sky", i, &view);
             // Top-layer clouds cross this building. Keep the real composite
@@ -328,7 +328,7 @@ fn retail_strategic_lighting() {
                     .collect::<Vec<_>>()
             };
             let building = roof(&under);
-            if i == 2223 {
+            if i == 1011 {
                 let covered = roof(&view)
                     .iter()
                     .zip(&building)
@@ -338,10 +338,10 @@ fn retail_strategic_lighting() {
             }
             let [r, g, b] = mean_rgb(&building);
             let valid = match i {
-                2243 => r > 140 && g > 110 && b > 85,
-                2214..=2257 => r > g && g > b,
-                2042..=2213 => b > r && b > g && r < 65,
-                2258..=2264 => r > 2 * g && r > b + 30,
+                1031 => r > 140 && g > 110 && b > 85,
+                1002..=1045 => r > g && g > b,
+                830..=1001 => b > r && b > g && r < 65,
+                1046..=1052 => r > 2 * g && r > b + 30,
                 _ => r > g && g > b && r < 2 * g,
             };
             assert!(valid, "frame {i}, RGB {r} {g} {b}");

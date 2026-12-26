@@ -83,6 +83,13 @@ fn skirmish_pack_reactor_blast_clears_walls_in_its_blast_radius() {
             .count(),
         0
     );
+    let mushroom = s.template("NuclearMushroom").unwrap();
+    assert_eq!(
+        sim.entities()
+            .filter(|&e| sim.template(e) == Some(mushroom))
+            .count(),
+        0
+    );
     assert_eq!(
         sim.counter(ScopeTarget::Global, s.counter("FlashCount").unwrap()),
         Some(0)
